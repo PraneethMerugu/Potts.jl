@@ -2,8 +2,8 @@
 # lists events in slot order, lists the first free slots in ascending order and gives each
 # event its first daughter rank, with the longest prefix of events that fits proceeding.
 # Every case compares with a plain serial reference on random inputs; rounds of stand-in
-# stages check the free counts kept per tile against a recount and the visited tiles
-# against a reference.
+# stages check the free words and counts kept per tile against a recount and the visited
+# tiles against a reference.
 
 @testsetup module CP_allocation_scan
 using Test, CorePotts, Random
@@ -74,18 +74,32 @@ function alloc_input(rng, n; pe = 0.1, pf = 0.3, dmin = 0, dmax = 2)
     return events, daughters, free
 end
 
-"""Recount the free flags of every tile and compare with the scan's kept counts."""
-function tile_counts_ok(a, free)
-    n, T, c, f = a.capacity, a.lanes * a.per_lane, Array(a.free_counts), Array(free)
-    return all(g -> c[g] == count(f[((g - 1) * T + 1):min(g * T, n)]), 1:cld(n, T))
+"""Flags packed into 32-bit words: slot `i` is bit `(i - 1) % 32` of word
+`(i - 1) ÷ 32 + 1`."""
+function pack(flags)
+    w = zeros(UInt32, cld(length(flags), 32))
+    for i in eachindex(flags)
+        flags[i] != 0 && (w[(i - 1) ÷ 32 + 1] |= UInt32(1) << ((i - 1) % 32))
+    end
+    return w
 end
 
-"""Rebuild the free counts, run the scan on `a` (device arrays from `todev`) and compare
+"""Recount the free flags of every tile and compare with the scan's kept counts and
+words."""
+function tile_counts_ok(a, free)
+    n, T, c, f = a.capacity, a.lanes * a.per_lane, Array(a.free_counts), Array(free)
+    return all(g -> c[g] == count(f[((g - 1) * T + 1):min(g * T, n)]), 1:cld(n, T)) &&
+        Array(a.free_words) == pack(f)
+end
+
+"""Rebuild the free slots, run the scan on `a` (device arrays from `todev`) and compare
 it with the reference; returns the result."""
 function check_alloc(a, todev, events, daughters, free)
     f = todev(free)
     allocation_rebuild!(a, f)
-    allocation_scan!(a, todev(events), todev(daughters), f)
+    @test tile_counts_ok(a, f)
+    allocation_scan!(a, todev(events), todev(daughters))
+    @test Array(a.event_words) == pack(events)
     r = alloc_result(a)
     ref = alloc_reference(events, daughters, free)
     @test r.totals == ref.totals
@@ -114,7 +128,8 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
     a = AllocationScan(backend, big)
     tile = a.lanes * a.per_lane
     @test tile >= 1
-    @testset "capacity $n" for n in (1, 2, 3, 100, 101, 4097, 30_011, big)
+    @testset "capacity $n" for n in
+        (1, 2, 3, 31, 32, 33, 63, 64, 65, 100, 4097, 30_011, big)
         s = n == big ? a : AllocationScan(backend, n)
         events, daughters, free = alloc_input(rng, n)
         check_alloc(s, todev, events, daughters, free)
@@ -123,6 +138,41 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         s = AllocationScan(backend, 3000)
         r = check_alloc(s, todev, zeros(Bool, 3000), zeros(Int32, 3000), zeros(Bool, 3000))
         @test r.totals == zeros(Int32, 6)
+    end
+    @testset "one item" begin
+        for (n, i) in ((1, 1), (5000, 1), (5000, 32), (5000, 33), (5000, 5000))
+            s = AllocationScan(backend, n)
+            e, d, f = zeros(Bool, n), zeros(Int32, n), zeros(Bool, n)
+            e[i] = true
+            d[i] = 1
+            # one event and no free slot: it waits
+            r = check_alloc(s, todev, e, d, f)
+            @test r.totals[4] == 0
+            # one event and one free slot (itself): it proceeds and takes the slot
+            f[i] = true
+            r = check_alloc(s, todev, e, d, f)
+            @test r.list == [i] && r.free == [i]
+        end
+    end
+    @testset "word boundaries" begin
+        # events and free slots at bit 0 and bit 31 of words, and in the last partial word
+        for n in (33, 95, 97, 1000, 4096 + 7, 40_000 + 17)
+            s = AllocationScan(backend, n)
+            e, d, f = zeros(Bool, n), zeros(Int32, n), zeros(Bool, n)
+            edges = filter(<=(n), sort!(vcat(1:32:n, 32:32:n, [n])))
+            e[edges[1:2:end]] .= true
+            d[edges] .= Int32(2)
+            f[edges[2:2:end]] .= true
+            r = check_alloc(s, todev, e, d, f)
+            @test !isempty(r.list)
+            # the last slot alone
+            e .= false
+            f .= false
+            e[n] = f[n] = true
+            d[n] = 1
+            r = check_alloc(s, todev, e, d, f)
+            @test r.list == [n] && r.free == [n]
+        end
     end
     @testset "one tile" begin
         s = AllocationScan(backend, 50, 64)
@@ -141,12 +191,19 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         # one proceed
         check_alloc(s, todev, events, daughters, zeros(Bool, n))
     end
-    @testset "every slot an event, every slot free" begin
-        n = 2001
-        check_alloc(
+    @testset "every slot an event, every slot free (capacity $n)" for n in (2001, 4096)
+        r = check_alloc(
             AllocationScan(backend, n), todev, ones(Bool, n), ones(Int32, n),
             ones(Bool, n)
         )
+        @test r.list == 1:n && r.free == 1:n
+    end
+    @testset "scarce free slots spread over every tile" begin
+        n = 30_011
+        events, daughters, free =
+            alloc_input(rng, n; pe = 0.3, pf = 0.01, dmin = 1, dmax = 3)
+        r = check_alloc(AllocationScan(backend, n), todev, events, daughters, free)
+        @test 0 < r.totals[4] < r.totals[1]
     end
     @testset "a small capacity" begin
         s = AllocationScan(backend, 3)
@@ -163,7 +220,8 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
     @testset "$L lanes" for L in unique((1, 2, 5, 8, 64, min(a.lanes, 256), a.lanes))
         for n in (1, 2, 6000)
             s = AllocationScan(backend, n, L)
-            @test s.lanes == L && cld(n, L * s.per_lane) <= L * s.per_lane
+            @test s.lanes == L && s.per_lane % 32 == 0
+            @test cld(n, L * s.per_lane) <= L * s.spine_per_lane
             events, daughters, free = alloc_input(rng, n; pe = 0.3, pf = 0.3)
             check_alloc(s, todev, events, daughters, free)
         end
@@ -187,13 +245,14 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test_throws ArgumentError AllocationScan(backend, 10, 0)
         s = AllocationScan(backend, 4)
         e, d, f = todev(zeros(Bool, 4)), todev(zeros(Int32, 4)), todev(zeros(Bool, 4))
-        @test_throws DimensionMismatch allocation_scan!(a, e, d, f)
+        @test_throws DimensionMismatch allocation_scan!(a, e, d)
+        @test_throws DimensionMismatch allocation_allocate!(a, d)
         @test_throws DimensionMismatch allocation_rebuild!(a, f)
         # element types other than Bool events and free, Int32 daughters
-        @test_throws ArgumentError allocation_scan!(s, todev(zeros(Int32, 4)), d, f)
-        @test_throws ArgumentError allocation_scan!(s, e, d, todev(zeros(UInt8, 4)))
-        @test_throws ArgumentError allocation_scan!(s, e, todev(zeros(Int64, 4)), f)
-        @test_throws ArgumentError allocation_rebuild!(s, todev(zeros(Int32, 4)))
+        @test_throws ArgumentError allocation_scan!(s, todev(zeros(Int32, 4)), d)
+        @test_throws ArgumentError allocation_scan!(s, e, todev(zeros(Int64, 4)))
+        @test_throws ArgumentError allocation_allocate!(s, todev(zeros(Int64, 4)))
+        @test_throws ArgumentError allocation_rebuild!(s, todev(zeros(UInt8, 4)))
     end
     return nothing
 end
@@ -202,7 +261,7 @@ end
 # trigger in the scan's tile shape that sets events and stores its tile counts, a
 # placement that fills the allocated free slots, a removal that frees slots.
 @kernel function _stand_in_trigger!(
-        events, daughters, counts, src_e, src_d, n, tiles, K, steps, L, ::Val{M}
+        events, daughters, words, counts, src_e, src_d, n, tiles, K, steps, L, ::Val{M}
     ) where {M}
     lds = @localmem Int32 (M, 2, 2)
     g = @index(Group, Linear)
@@ -211,7 +270,7 @@ end
         events[i] = src_e[i]
         daughters[i] = src_d[i]
     end
-    s = CorePotts._alloc_lane_events(events, daughters, g, t, K, n, L)
+    s = CorePotts._alloc_lane_events!(words, events, daughters, g, t, K ÷ 32, n, L)
     CorePotts._lds_set!(lds, t, 1, s)
     @synchronize
     for k in 1:steps
@@ -223,19 +282,19 @@ end
         counts, lds, @index(Group, Linear), @index(Local, Linear), steps, L, tiles
     )
 end
-@kernel function _stand_in_place!(free, free_counts, freel, taken, tile_map)
+@kernel function _stand_in_place!(free, free_slots, freel, taken)
     k = @index(Global, Linear)
     if k <= taken
         s = freel[k]
         free[s] = false
-        CorePotts._alloc_slot_filled!(free_counts, s, tile_map)
+        CorePotts._alloc_slot_filled!(free_slots, s)
     end
 end
-@kernel function _stand_in_remove!(free, free_counts, slots, tile_map)
+@kernel function _stand_in_remove!(free, free_slots, slots)
     k = @index(Global, Linear)
     s = slots[k]
     free[s] = true
-    CorePotts._alloc_slot_freed!(free_counts, s, tile_map)
+    CorePotts._alloc_slot_freed!(free_slots, s)
 end
 
 """Set tile `g`'s count `which` (`:events` or `:free`) of `a` to `v` on the device."""
@@ -268,10 +327,10 @@ function alloc_rounds(backend, todev, a, rounds, rng)
         pe = rand(rng, (0.0, 0.01, 0.2, 0.6))
         events, daughters, _ = alloc_input(rng, n; pe, dmin = -1, dmax = 3)
         trigger!(
-            ed, dd, a.counts, todev(events), todev(daughters), n, tiles, a.per_lane,
-            a.steps, L, a.bound; ndrange = tiles * L, workgroupsize = L
+            ed, dd, a.event_words, a.counts, todev(events), todev(daughters), n, tiles,
+            a.per_lane, a.steps, L, a.bound; ndrange = tiles * L, workgroupsize = L
         )
-        allocation_allocate!(a, ed, dd, fd)
+        allocation_allocate!(a, dd)
         r = alloc_result(a)
         ref = alloc_reference(events, daughters, free)
         @test r == ref
@@ -281,14 +340,13 @@ function alloc_rounds(backend, todev, a, rounds, rng)
         pe == 0 && @test all(iszero, visits)
         taken = Int(r.totals[5])
         place! = _stand_in_place!(backend)
-        taken > 0 && place!(fd, a.free_counts, a.free, taken, a.tile_map; ndrange = taken)
+        fs = CorePotts._alloc_free_slots(a)
+        taken > 0 && place!(fd, fs, a.free, taken; ndrange = taken)
         free[ref.free[1:taken]] .= false
         occupied = findall(!, free)
         gone = Int32.(occupied[rand(rng, length(occupied)) .< 0.05])
         if !isempty(gone)
-            _stand_in_remove!(backend)(
-                fd, a.free_counts, todev(gone), a.tile_map; ndrange = length(gone)
-            )
+            _stand_in_remove!(backend)(fd, fs, todev(gone); ndrange = length(gone))
             free[gone] .= true
         end
         @test Array(fd) == free
@@ -308,11 +366,11 @@ function alloc_rounds(backend, todev, a, rounds, rng)
     ref = alloc_reference(events, daughters, free)
     for (which, v) in ((:events, slots + 1), (:free, slots + 1), (:free, -1))
         trigger!(
-            ed, dd, a.counts, todev(events), todev(daughters), n, tiles, a.per_lane,
-            a.steps, L, a.bound; ndrange = tiles * L, workgroupsize = L
+            ed, dd, a.event_words, a.counts, todev(events), todev(daughters), n, tiles,
+            a.per_lane, a.steps, L, a.bound; ndrange = tiles * L, workgroupsize = L
         )
         set_count!(a, which, g, Int32(v))
-        allocation_allocate!(a, ed, dd, fd)
+        allocation_allocate!(a, dd)
         r = alloc_result(a)
         @test r.totals[6] == 1 && r.totals[4] == 0 && r.totals[5] == 0
         @test r != ref
