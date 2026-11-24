@@ -124,9 +124,10 @@ function main()
     rng = Xoshiro(1)
     for n in (10^4, 10^6), (name, pe, nd, pf) in INPUTS
         a = AllocationScan(b, n)
-        e = todev(rand(rng, n) .< pe)
+        # Vector{Bool}, not the BitVector that a broadcast returns
+        e = todev(collect(rand(rng, n) .< pe))
         d = todev(fill(Int32(nd), n))
-        fr = todev(rand(rng, n) .< pf)
+        fr = todev(collect(rand(rng, n) .< pf))
         allocation_rebuild!(a, fr)
         scan() = allocation_scan!(a, e, d, fr)
         host, total = measure(scan, b, spin)
