@@ -51,24 +51,8 @@ KA.@kernel function _spin!(a, n)
 end
 
 # The stage launches of the scan, as `allocation_allocate!` makes them
-function spine!(a)
-    L, K, n, tiles = a.lanes, a.per_lane, a.capacity, length(a.free_counts)
-    a.spine!(
-        a.sums, a.totals, a.counts, a.free_counts, a.groupsize, tiles, K, a.steps, L,
-        L * K, n, a.bound; ndrange = L, workgroupsize = L
-    )
-    return nothing
-end
-function compact!(a, e, d, fr)
-    L, K, n, tiles = a.lanes, a.per_lane, a.capacity, length(a.free_counts)
-    out = (; list = a.list, first = a.first, free = a.free, totals = a.totals)
-    inp = (; events = e, daughters = d, free = fr)
-    a.compact!(
-        out, inp, a.sums, a.groupsize, n, tiles, K, a.steps, L, a.bound;
-        ndrange = tiles * L, workgroupsize = L
-    )
-    return nothing
-end
+spine!(a) = CorePotts._alloc_spine_launch!(a)
+compact!(a, d) = CorePotts._alloc_compact_launch!(a, d)
 
 """Time per call of `f` (µs): host and device time on ROCm, wall time on the CPU."""
 function timed(f::F, b, spin) where {F}
@@ -129,11 +113,11 @@ function main()
         d = todev(fill(Int32(nd), n))
         fr = todev(collect(rand(rng, n) .< pf))
         allocation_rebuild!(a, fr)
-        scan() = allocation_scan!(a, e, d, fr)
+        scan() = allocation_scan!(a, e, d)
         host, total = measure(scan, b, spin)
         _, tc = measure(() -> allocation_count!(a, e, d), b, spin)
         _, spine = measure(() -> spine!(a), b, spin)
-        _, comp = measure(() -> compact!(a, e, d, fr), b, spin)
+        _, comp = measure(() -> compact!(a, d), b, spin)
         scan()
         sync(b)
         totals = Array(a.totals)
