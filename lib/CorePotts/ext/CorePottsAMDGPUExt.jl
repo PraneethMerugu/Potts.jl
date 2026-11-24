@@ -12,6 +12,7 @@ module CorePottsAMDGPUExt
 
 using AMDGPU: AMDGPU, ROCArray, ROCBackend
 using CorePotts: CorePotts
+using KernelAbstractions: KernelAbstractions
 
 const HIP_SUCCESS = UInt32(0)
 const HIP_ERROR_NOT_READY = UInt32(600)
@@ -103,7 +104,7 @@ function CorePotts._wait_frame_copied(e::AMDGPU.HIP.HIPEvent)
     return nothing
 end
 function CorePotts._pin!(b::ROCBackend, a::Array)
-    CorePotts.KernelAbstractions.pagelock!(b, a)
+    KernelAbstractions.pagelock!(b, a)
     return nothing
 end
 CorePotts._unpin!(::ROCBackend, a::Array) = (AMDGPU.Mem.unpin(pointer(a)); nothing)
