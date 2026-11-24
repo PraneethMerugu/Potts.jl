@@ -43,8 +43,9 @@
 # (`_scan_per_lane`), so the spine is a single pass.
 #
 # Index bounds of the `@inbounds` below: a slot `i` is ≤ `n` ≤ the capacity, the length of
-# the input vectors; `list`, `first` and `free` hold `capacity + 1` entries (the last
-# takes the writes of slots that list nothing); a tile `g` is ≤ the tiles of the capacity,
+# the input vectors; `list`, `first` and `free` hold `capacity + tiles` entries (entry
+# `capacity + g` takes the writes of tile `g`'s slots that list nothing); a tile `g` is ≤
+# the tiles of the capacity,
 # the columns of `counts` and `sums`; a lane `t` is ≤ the workgroup size ≤ `M`, the first
 # dimension of the workgroup memory, and `L` ≤ `M`; counter `j` ≤ 4 and buffer `b` ≤ 2;
 # `totals` has 5 entries, `groupsize` 1.
@@ -127,8 +128,8 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     tiles = cld(capacity, L * K)
     return AllocationScan(
         backend, Int(capacity), Int(L), K, _scan_steps(L), Val(Int(M)),
-        z(3, tiles), z(4, tiles), z(5), z(capacity + 1), z(capacity + 1),
-        z(capacity + 1), z(1), _alloc_count!(backend), _alloc_rebuild!(backend),
+        z(3, tiles), z(4, tiles), z(5), z(capacity + tiles), z(capacity + tiles),
+        z(capacity + tiles), z(1), _alloc_count!(backend), _alloc_rebuild!(backend),
         _alloc_spine!(backend), _alloc_compact!(backend)
     )
 end
@@ -559,30 +560,30 @@ end
 """
 The outputs of lane `t`'s slots of tile `g`, from the running prefix `run` (events,
 daughters, free slots before the slot). Every slot writes its id to both lists: at the
-next position if it lists, else at the last entry (`dump`), which nothing reads. An event
+next position if it lists, else at its tile's spare entry `dump`, which nothing reads (a
+spare entry per tile keeps workgroups off each other's cache lines). An event
 that does not fit while the daughters before it still do is the first one that waits
 (there is exactly one such event): it writes what proceeds into the totals.
 """
 @inline function _lane_compact!(
-        list, first, freel, totals, run, events, daughters, free, g, t, K, n, L
+        list, first, freel, totals, run, events, daughters, free, g, t, K, n, L, dump
     )
     # bounds: totals has 5 entries
     F = @inbounds totals[_ALLOC_FREE]
     need = min(F, @inbounds totals[_ALLOC_DAUGHTERS])
-    dump = length(list) % Int32
     for i in _lane_slots(g, t, K, n, L)
         c = _alloc_item(events, daughters, free, i)
         fits = run[2] + c[2] <= F
         lists = (c[1] != 0) & fits
         k = ifelse(lists, run[1] + Int32(1), dump)
-        # bounds: k ≤ the events ≤ n, or the last entry (list and first hold capacity + 1)
+        # bounds: k ≤ the events ≤ n, or the spare entry ≤ capacity + tiles
         @inbounds list[k] = i % Int32
         @inbounds first[k] = run[2]
         if (c[1] != 0) & !fits & (run[2] <= F)
             @inbounds totals[_ALLOC_LISTED] = run[1]
             @inbounds totals[_ALLOC_TAKEN] = run[2]
         end
-        # bounds: run[3] < need ≤ the free slots ≤ n, or the last entry
+        # bounds: run[3] < need ≤ the free slots ≤ n, or the spare entry
         f = ifelse((c[3] != 0) & (run[3] < need), run[3] + Int32(1), dump)
         @inbounds freel[f] = i % Int32
         run = _add3(run, c)
@@ -621,7 +622,8 @@ list, if the spine marked the tile; any other workgroup reads no slot.
         _lane_compact!(
             list, first, freel, totals,
             _add3(_sum_get(sums, gz), _lane_prefix(lds, tz, steps)),
-            events, daughters, free, gz, tz, Kz, n, L
+            events, daughters, free, gz, tz, Kz, n, L,
+            (length(list) - size(sums, 2) + gz) % Int32
         )
     end
 end
