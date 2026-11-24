@@ -13,8 +13,9 @@
 #             never waits
 #   dev_us    ROCm only: device time per scan (HIP events around the same R scans)
 #   wall_us   one scan, then one synchronize (median); wall_min_us its minimum
-#   count_us  wall time of the count launch alone (`allocation_count!`, the stand-in for
-#             the producer's pass over the slots); the allocation is the rest
+#   count_us  the count launch alone (`allocation_count!`, the stand-in for the producer's
+#             pass over the slots): on ROCm device time (HIP events, as dev_us), on the
+#             CPU wall time (median); the allocation is the rest
 # Medians over SAMPLES repetitions after two warm-ups. The tile shape is the probe's.
 
 using Printf, Statistics, Random
@@ -99,7 +100,11 @@ function main()
         hd = [host_dev(f, b, spin) for _ in 1:(SAMPLES + 2)][3:end]
         ws = [wall(f, b) for _ in 1:(SAMPLES + 2)][3:end]
         c() = allocation_count!(a, e, d)
-        cs = median([wall(c, b) for _ in 1:(SAMPLES + 2)][3:end])
+        cs = if ROCM
+            median(last.([host_dev(c, b, spin) for _ in 1:(SAMPLES + 2)][3:end]))
+        else
+            median([wall(c, b) for _ in 1:(SAMPLES + 2)][3:end])
+        end
         @printf(
             "%-9d %-7s %6d %9d %9d %9.2f %9.2f %9.2f %11.2f %9.2f\n", n, input, a.lanes,
             a.per_lane, cld(n, a.lanes * a.per_lane), median(first.(hd)),
