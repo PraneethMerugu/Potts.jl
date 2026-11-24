@@ -64,10 +64,10 @@ Preallocated buffers and kernels of the allocation scan over `capacity` cell slo
 KernelAbstractions `backend` (`1 ≤ capacity ≤ typemax(Int32)`: slot ids and counters are
 `Int32`). A round is: the producer counts its events ([`allocation_count!`](@ref), or
 `_alloc_count_event!` inside the producer's own kernel), then
-[`allocation_allocate!`](@ref); [`allocation_scan!`](@ref) does both. The free counts per tile persist across rounds:
-[`allocation_rebuild!`](@ref) sets them from the free flags (after host edits), and the
-stages that free or fill a slot keep them current (`_alloc_slot_freed!`,
-`_alloc_slot_filled!`). The results stay on the device:
+[`allocation_allocate!`](@ref); [`allocation_scan!`](@ref) does both. The free counts per
+tile persist across rounds: [`allocation_rebuild!`](@ref) sets them from the free flags
+(after host edits), and the stages that free or fill a slot keep them current
+(`_alloc_slot_freed!`, `_alloc_slot_filled!`). The results stay on the device:
 
 - `list[1:m]`: the slots whose events proceed, in ascending order (`m` = `totals[4]`);
 - `first[1:m]`: the daughters wanted before each listed event (its first daughter takes
