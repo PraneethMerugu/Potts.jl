@@ -10,7 +10,8 @@ module CorePotts
 using Adapt: Adapt
 using Atomix: Atomix
 using CommonSolve: CommonSolve, init, solve, solve!, step!
-using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, @uniform, CPU
+using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, @uniform, CPU,
+    @localmem, @groupsize
 using Logging: @logmsg, LogLevel
 using PrecompileTools: @setup_workload, @compile_workload
 using LatticeFields: LatticeFields, Exec, Problems, isfatal
@@ -119,6 +120,7 @@ include("chains.jl")
 include("compartments.jl")
 include("lifecycle.jl")
 include("lifecycle_planner.jl")
+include("allocation_scan.jl")
 include("convert.jl")
 include("trackers.jl")
 include("algorithms.jl")

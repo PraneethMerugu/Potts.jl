@@ -119,4 +119,11 @@ function CorePotts._workgroup_limit_error(e::AMDGPU.HIP.HIPError)
     )
 end
 
+# AMDGPU.jl 2.8 tags `workitem.id` with the LLVM range [0, 1023), one short of its
+# 1024-item limit (LLVM ranges exclude their upper end; 2.13 adds the missing one). In a
+# workgroup of 1024 items the compiler then drops every comparison that only the last item
+# can satisfy (`t == 1024` folds to false). Workgroups that compare item indices stay
+# at 1023 items until the AMDGPU upgrade.
+CorePotts._workitem_limit(::ROCBackend) = AMDGPU.Device._max_group_size - 1
+
 end # module CorePottsAMDGPUExt
