@@ -448,15 +448,15 @@ end
 """The word of flags of slots `base + 1` to `base + m` and (flags set, their daughters)."""
 @inline function _alloc_pack_word(flags, daughters, base, m)
     x = UInt32(0)
-    s = (Int32(0), Int32(0))
+    d = Int32(0)
     for b in 0:(_alloc_length(m) - 1)
         i = base + b + 1
         # bounds: i ≤ n, the length of flags and daughters (m ≤ n - base)
         e = @inbounds(flags[i])
         x |= UInt32(e) << (b % UInt32)
-        s = _add(s, (Int32(e), _alloc_weight(daughters, i) * Int32(e)))
+        d += _alloc_weight(daughters, i) * Int32(e)
     end
-    return x, s
+    return x, (count_ones(x) % Int32, d)
 end
 @inline _alloc_length(m) = m
 @inline _alloc_length(::Val{M}) where {M} = M
@@ -469,8 +469,8 @@ end
 
 Lane `t` of tile `g` in the scan's tile shape (`L` lanes of `Kw` words, `n` the capacity)
 stores the event words of its slots from `events` and returns its events `e` and
-daughters wanted `d` (negative read as 0). The producer stores the pair in workgroup memory, adds the
-lanes and calls `_alloc_tile_counts!`.
+daughters wanted `d` (negative read as 0). The producer stores the pair in workgroup
+memory, adds the lanes and calls `_alloc_tile_counts!`.
 """
 @inline _alloc_lane_events!(event_words, events, daughters, g, t, Kw, n, L) =
     _alloc_lane_pack!(event_words, events, daughters, g, t, Kw, n, L)
