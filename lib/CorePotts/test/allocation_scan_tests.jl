@@ -1,11 +1,14 @@
 # The allocation scan (`src/allocation_scan.jl`): a multi-workgroup reduce-then-scan that
-# lists events in slot order, lists free slots in ascending order and gives each event its
-# first daughter rank, with the longest prefix of events that fits proceeding. Every case
-# compares with a plain serial reference on random inputs.
+# lists events in slot order, lists the first free slots in ascending order and gives each
+# event its first daughter rank, with the longest prefix of events that fits proceeding.
+# Every case compares with a plain serial reference on random inputs; rounds of stand-in
+# stages check the free counts kept per tile against a recount.
 
 @testsetup module CP_allocation_scan
 using Test, CorePotts, Random
-using CorePotts: AllocationScan, allocation_scan!
+using CorePotts: AllocationScan, allocation_scan!, allocation_allocate!, allocation_count!,
+    allocation_rebuild!
+using CorePotts.KernelAbstractions: @kernel, @index
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
 """The serial reference: the outputs of the scan over slots `1:n`."""
@@ -28,13 +31,14 @@ function alloc_reference(events, daughters, free, n)
     totals = Int32[
         count(i -> events[i] != 0, 1:n), sum(want, 1:n; init = 0), F, length(list), taken,
     ]
-    return (; list, first, free = freel, totals)
+    # the free list holds the first free slots, as many as the daughters wanted (or all)
+    return (; list, first, free = freel[1:min(F, totals[2])], totals)
 end
 
 """The scan's outputs, copied to the host."""
 function alloc_result(a::AllocationScan)
     totals = Array(a.totals)
-    m, f = totals[4], totals[3]
+    m, f = totals[4], min(totals[3], totals[2])
     return (;
         list = Array(a.list)[1:m], first = Array(a.first)[1:m],
         free = Array(a.free)[1:f], totals,
@@ -50,10 +54,21 @@ function alloc_input(rng, n; pe = 0.1, pf = 0.3, dmin = 0, dmax = 2)
     return events, daughters, free
 end
 
-"""Run the scan of `n` slots on `a` (device arrays from `todev`) and compare it with the
-reference; returns the result."""
+"""Recount the free flags of every tile and compare with the scan's kept counts (the event
+counts must be clear between rounds)."""
+function tile_counts_ok(a, free, n)
+    T, c, f = a.lanes * a.per_lane, Array(a.counts), Array(free)
+    return all(1:cld(n, T)) do g
+        c[1, g] == 0 && c[2, g] == 0 && c[3, g] == count(f[((g - 1) * T + 1):min(g * T, n)])
+    end
+end
+
+"""Rebuild the free counts, run the scan of `n` slots on `a` (device arrays from `todev`)
+and compare it with the reference; returns the result."""
 function check_alloc(a, todev, events, daughters, free, n)
-    allocation_scan!(a, todev(events), todev(daughters), todev(free); n)
+    f = todev(free)
+    allocation_rebuild!(a, f; n)
+    allocation_scan!(a, todev(events), todev(daughters), f; n)
     r = alloc_result(a)
     ref = alloc_reference(events, daughters, free, n)
     @test r.totals == ref.totals
@@ -109,6 +124,13 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         events, daughters, free = alloc_input(rng, 6000; pe = 0.5, pf = 0.05, dmax = 3)
         check_alloc(s, todev, events, daughters, free, 6000)
     end
+    @testset "rounds of stand-in stages, $n slots" for n in (1, tile, 3tile + 5, 20_000)
+        alloc_rounds(backend, todev, a, n, 12, rng)
+    end
+    @testset "rounds with few free slots (overflow)" begin
+        s = AllocationScan(backend, 5000)
+        alloc_rounds(backend, todev, s, 5000, 8, rng)
+    end
     @testset "deterministic across repeated runs" begin
         events, daughters, free = alloc_input(rng, big; pe = 0.3, pf = 0.2)
         r1 = check_alloc(a, todev, events, daughters, free, big)
@@ -126,9 +148,80 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test_throws ArgumentError allocation_scan!(a, todev(zeros(Int32, 4)), d, f; n = 4)
         @test_throws ArgumentError allocation_scan!(a, e, d, todev(zeros(UInt8, 4)); n = 4)
         @test_throws ArgumentError allocation_scan!(a, e, todev(zeros(Int64, 4)), f; n = 4)
+        @test_throws ArgumentError allocation_rebuild!(a, todev(zeros(Int32, 4)); n = 4)
     end
     return nothing
 end
+# Stand-in stages that call the scan's device helpers as the lifecycle's stages will: a
+# trigger that sets events and counts them, a placement that fills the allocated free
+# slots, a removal that frees slots.
+@kernel function _stand_in_trigger!(events, daughters, counts, src_e, src_d, n, T)
+    i = @index(Global, Linear)
+    if i <= n
+        e = src_e[i]
+        events[i] = e
+        daughters[i] = src_d[i]
+        e && CorePotts._alloc_count_event!(counts, i, src_d[i], T)
+    end
+end
+@kernel function _stand_in_place!(free, counts, freel, taken, T)
+    k = @index(Global, Linear)
+    if k <= taken
+        s = freel[k]
+        free[s] = false
+        CorePotts._alloc_slot_filled!(counts, s, T)
+    end
+end
+@kernel function _stand_in_remove!(free, counts, slots, T)
+    k = @index(Global, Linear)
+    s = slots[k]
+    free[s] = true
+    CorePotts._alloc_slot_freed!(counts, s, T)
+end
+
+"""`rounds` rounds of trigger, allocation, placement and removal over `n` slots, each
+checked against the reference and the free counts against a recount."""
+function alloc_rounds(backend, todev, a, n, rounds, rng)
+    T = a.lanes * a.per_lane
+    free = rand(rng, n) .< 0.3
+    fd, ed, dd = todev(free), todev(zeros(Bool, n)), todev(zeros(Int32, n))
+    allocation_rebuild!(a, fd; n)
+    @test tile_counts_ok(a, fd, n)
+    for _ in 1:rounds
+        pe = rand(rng, (0.0, 0.01, 0.2, 0.6))
+        events, daughters, _ = alloc_input(rng, n; pe, dmin = -1, dmax = 3)
+        _stand_in_trigger!(backend)(
+            ed, dd, a.counts, todev(events), todev(daughters), n, T; ndrange = n
+        )
+        allocation_allocate!(a, ed, dd, fd; n)
+        r = alloc_result(a)
+        ref = alloc_reference(events, daughters, free, n)
+        @test r == ref
+        # a quiet round: compaction visits no tile
+        pe == 0 && @test all(iszero, Array(a.sums)[4, 1:cld(n, T)])
+        taken = Int(r.totals[5])
+        place! = _stand_in_place!(backend)
+        taken > 0 && place!(fd, a.counts, a.free, taken, T; ndrange = taken)
+        free[ref.free[1:taken]] .= false
+        occupied = findall(!, free)
+        gone = Int32.(occupied[rand(rng, length(occupied)) .< 0.05])
+        if !isempty(gone)
+            _stand_in_remove!(backend)(fd, a.counts, todev(gone), T; ndrange = length(gone))
+            free[gone] .= true
+        end
+        @test Array(fd) == free
+        @test tile_counts_ok(a, fd, n)
+    end
+    # negative control: one wrong count is caught by the recount; a rebuild repairs it
+    c = Array(a.counts)
+    c[3, cld(n, 2T)] += Int32(1)
+    copyto!(a.counts, c)
+    @test !tile_counts_ok(a, fd, n)
+    allocation_rebuild!(a, fd; n)
+    @test tile_counts_ok(a, fd, n)
+    return nothing
+end
+
 """A probed workgroup of `lanes` lanes (the device's largest): every tile sum is right,
 the last lane's included."""
 function alloc_full_workgroup(backend, todev, lanes)

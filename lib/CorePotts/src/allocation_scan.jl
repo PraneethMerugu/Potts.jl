@@ -2,36 +2,51 @@
 # daughter ids deterministically (prior work: Merrill and Garland's reduce-then-scan).
 #
 # Every slot `i` carries three counters: an event (0 or 1), the daughters its event wants
-# (0 without an event) and whether the slot is free (0 or 1). Three launches:
+# (0 without an event) and whether the slot is free (0 or 1). The slots fall into tiles of
+# `L·K` consecutive slots, and every tile keeps three counts on the device (`counts`):
 #
-#   reduce   (one workgroup per tile) the tile's counter sums
-#   spine    (one workgroup) the exclusive scan of the tile sums, a chunk of tiles at a
-#            time, and the totals
-#   compact  (one workgroup per tile) the scan of the tile, seeded with its prefix; writes
-#            the event list in slot order, each listed event's first daughter rank and the
-#            free list in ascending slot order
+#   events, daughters wanted   added this round by the producer of the events (the
+#                              trigger) through `_alloc_count_event!`, one atomic add per
+#                              event; zeroed by the spine once read
+#   free slots                 kept across rounds: `_alloc_slot_freed!` and
+#                              `_alloc_slot_filled!` update it when a slot is freed or
+#                              a daughter fills one; `allocation_rebuild!` recounts it
+#                              from the free flags after host edits
 #
-# Daughter `j` (1-based) of listed event `m` takes free slot `free[first[m] + j]`, so the
-# k-th daughter in slot order gets the k-th free slot in ascending order. Event `i`
-# proceeds when its daughters fit, `D_i + d_i ≤ F` (`D_i` the daughters wanted before `i`,
-# `F` the free slots). `D_i` never decreases, so the events that proceed are the longest
-# prefix of the events that fits; the rest wait. No block waits for another inside a
-# launch (the launch boundaries synchronize), so the scan needs no forward-progress
-# guarantee, and integer sums make every output independent of scheduling.
+# Atomic adds only sum counts, which does not depend on their order; no atomic decides an
+# id. Two launches allocate:
+#
+#   spine    (one workgroup) the exclusive scan of the tile counts, the totals, and which
+#            tiles compaction must visit: a tile with an event before the first that does
+#            not fit, or holding one of the first `min(F, D)` free slots (`F` free slots,
+#            `D` daughters wanted)
+#   compact  (one workgroup per tile) a visited tile scans its slots from its prefix and
+#            writes the event list in slot order, each listed event's first daughter rank
+#            and its part of the free list; any other tile reads no slot
+#
+# A quiet round therefore reads every tile count once and no slot. Daughter `j` (1-based)
+# of listed event `m` takes free slot `free[first[m] + j]`, so the k-th daughter in slot
+# order gets the k-th free slot in ascending order. Event `i` proceeds when its daughters
+# fit, `D_i + d_i ≤ F` (`D_i` the daughters wanted before `i`). `D_i` never decreases, so
+# the events that proceed are the longest prefix of the events that fits; the rest wait.
+# No block waits for another inside a launch (the launch boundaries synchronize), so the
+# scan needs no forward-progress guarantee, and integer sums make every output independent
+# of scheduling.
 #
 # Tile shape: a workgroup of `lanes` work items, each walking `per_lane` consecutive slots
 # serially, then a scan across the lanes in workgroup memory (Hillis-Steele, ping-pong
-# buffers). The lanes: the fewest work items any of the three compiled scan kernels takes
-# in a launch whose workgroup the backend picks (`_kernel_groupsize`), at most the
-# capacity. KernelAbstractions' CPU backend runs the items of a workgroup one after another
-# in one task, so there one lane walks the whole tile (`_scan_lanes`). The slots per lane:
-# the fewest such that the tiles of the capacity fit one spine workgroup (`_scan_per_lane`),
-# so the spine is a single pass.
+# buffers). The lanes: the fewest work items that the backend picks for the compiled spine
+# and compact kernels in a launch whose workgroup it chooses (`_kernel_groupsize`), at most
+# the capacity. KernelAbstractions' CPU backend runs the items of a workgroup one after
+# another in one task, so there one lane walks the whole tile (`_scan_lanes`). The slots
+# per lane: the fewest such that the tiles of the capacity fit one spine workgroup
+# (`_scan_per_lane`), so the spine is a single pass.
 #
 # Index bounds of the `@inbounds` below: a slot `i` is ≤ `n` ≤ the capacity, the length of
-# the input vectors and of `list`, `first` and `free`; a tile `g` is ≤ the tiles of the
-# capacity, the columns of `sums`; a lane `t` is ≤ the workgroup size ≤ `M`, the first
-# dimension of the workgroup memory, and `L` ≤ `M`; counter `j` ≤ 3 and buffer `b` ≤ 2;
+# the input vectors; `list`, `first` and `free` hold `capacity + 1` entries (the last
+# takes the writes of slots that list nothing); a tile `g` is ≤ the tiles of the capacity,
+# the columns of `counts` and `sums`; a lane `t` is ≤ the workgroup size ≤ `M`, the first
+# dimension of the workgroup memory, and `L` ≤ `M`; counter `j` ≤ 4 and buffer `b` ≤ 2;
 # `totals` has 5 entries, `groupsize` 1.
 
 # totals: what was wanted, and what proceeds
@@ -46,37 +61,45 @@ const _ALLOC_TAKEN = 5         # daughters allocated (free slots taken)
 
 Preallocated buffers and kernels of the allocation scan over `capacity` cell slots on a
 KernelAbstractions `backend` (`1 ≤ capacity ≤ typemax(Int32)`: slot ids and counters are
-`Int32`). [`allocation_scan!`](@ref) runs it; its results stay on the device:
+`Int32`). A round is: the producer counts its events ([`allocation_count!`](@ref), or
+`_alloc_count_event!` inside the producer's own kernel), then
+[`allocation_allocate!`](@ref); [`allocation_scan!`](@ref) does both. The free counts per tile persist across rounds:
+[`allocation_rebuild!`](@ref) sets them from the free flags (after host edits), and the
+stages that free or fill a slot keep them current (`_alloc_slot_freed!`,
+`_alloc_slot_filled!`). The results stay on the device:
 
 - `list[1:m]`: the slots whose events proceed, in ascending order (`m` = `totals[4]`);
 - `first[1:m]`: the daughters wanted before each listed event (its first daughter takes
   free slot `free[first[k] + 1]`);
-- `free[1:f]`: the free slots in ascending order (`f` = `totals[3]`);
+- `free[1:min(f, d)]`: the first free slots in ascending order (`f` = `totals[3]`, `d` =
+  `totals[2]`), at least the daughters allocated;
 - `totals`: events wanted, daughters wanted, free slots, events that proceed, daughters
   allocated (`Int32`).
 
-The workgroup is probed once here from the compiled scan kernels (`_kernel_groupsize`), and
-every buffer is sized by `capacity`; a scan allocates nothing but what the backend's
+The workgroup is probed once here from the compiled kernels (`_kernel_groupsize`), and
+every buffer is sized by `capacity`; a round allocates nothing but what the backend's
 launches allocate.
 """
 struct AllocationScan{
-        B, V <: AbstractVector{Int32}, S <: AbstractMatrix{Int32}, K1, K2, K3, M,
+        B, V <: AbstractVector{Int32}, S <: AbstractMatrix{Int32}, K1, K2, K3, K4, M,
     }
     backend::B
     capacity::Int
     lanes::Int          # work items per workgroup
-    per_lane::Int       # consecutive slots (or tile sums) per work item
+    per_lane::Int       # consecutive slots (or tile counts) per work item
     steps::Int          # steps of the scan across the lanes
     bound::Val{M}       # the rows of the workgroup memory, at least `lanes`
-    sums::S             # (3, tiles): tile sums, then their exclusive prefixes
+    counts::S           # (3, tiles): events, daughters wanted (this round), free slots
+    sums::S             # (4, tiles): exclusive prefixes of the counts; visit flag
     totals::V
     list::V
     first::V
     free::V
     groupsize::V        # the work items per workgroup of the last launch
-    reduce!::K1
-    spine!::K2
-    compact!::K3
+    count!::K1
+    rebuild!::K2
+    spine!::K3
+    compact!::K4
 end
 
 function AllocationScan(backend, capacity::Integer)
@@ -101,10 +124,12 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
     z(dims...) = KernelAbstractions.zeros(backend, Int32, dims...)
     K = _scan_per_lane(capacity, L)
+    tiles = cld(capacity, L * K)
     return AllocationScan(
         backend, Int(capacity), Int(L), K, _scan_steps(L), Val(Int(M)),
-        z(3, cld(capacity, L * K)), z(5), z(capacity), z(capacity), z(capacity), z(1),
-        _alloc_reduce!(backend), _alloc_spine!(backend), _alloc_compact!(backend)
+        z(3, tiles), z(4, tiles), z(5), z(capacity + 1), z(capacity + 1),
+        z(capacity + 1), z(1), _alloc_count!(backend), _alloc_rebuild!(backend),
+        _alloc_spine!(backend), _alloc_compact!(backend)
     )
 end
 
@@ -122,40 +147,174 @@ function Base.show(io::IO, a::AllocationScan)
     )
 end
 
-"""
-    allocation_scan!(a::AllocationScan, events, daughters, free; n = a.capacity)
+"""The slots per tile of `a`: the tile of slot `i` is `(i - 1) ÷ tile + 1`."""
+_alloc_tile_slots(a::AllocationScan) = a.lanes * a.per_lane
 
-Enqueue the allocation scan of slots `1:n` on `a`'s backend (no wait). `events[i]` and
-`free[i]` (`Bool`) are true when slot `i` has an event or is free; `daughters[i]`
-(`Int32`) is the number of daughters its event wants (ignored without an event, read as 0
-when negative). The daughters wanted must sum to at most `typemax(Int32)`. The results are
-in `a.list`, `a.first`, `a.free` and `a.totals` ([`AllocationScan`](@ref)). Other element
-types throw an `ArgumentError`: the workgroup was probed for these.
+function _check_inputs(a, n, vs...)
+    0 <= n <= a.capacity ||
+        throw(ArgumentError("n = $n is outside 0:$(a.capacity), the scan's capacity"))
+    all(v -> length(v) >= n, vs) ||
+        throw(DimensionMismatch("the input vectors must hold n = $n slots"))
+    return nothing
+end
+
+function _check_flags(vs...)
+    all(v -> eltype(v) === Bool, vs) ||
+        throw(ArgumentError("events and free must hold Bool, daughters Int32"))
+    return nothing
+end
+function _check_daughters(d)
+    eltype(d) === Int32 ||
+        throw(ArgumentError("events and free must hold Bool, daughters Int32"))
+    return nothing
+end
+
 """
-function allocation_scan!(
+    allocation_rebuild!(a::AllocationScan, free; n = a.capacity)
+
+Set the free count of every tile from the free flags `free[1:n]` (`Bool`) and clear the
+event counts: after `free` was edited on the host (a new state, a reinitialization).
+"""
+function allocation_rebuild!(
+        a::AllocationScan, free::AbstractVector; n::Integer = a.capacity
+    )
+    _check_flags(free)
+    _check_inputs(a, n, free)
+    tiles = size(a.counts, 2)
+    a.rebuild!(a.counts, free, Int(n), _alloc_tile_slots(a), tiles; ndrange = tiles)
+    return nothing
+end
+
+"""
+    allocation_count!(a::AllocationScan, events, daughters; n = a.capacity)
+
+The producer's part of a round as a kernel of its own: count every event of slots `1:n`
+(`events` `Bool`, `daughters` `Int32`) into its tile with `_alloc_count_event!`. A producer
+kernel (the trigger) calls `_alloc_count_event!` itself instead.
+"""
+function allocation_count!(
+        a::AllocationScan, events::AbstractVector, daughters::AbstractVector;
+        n::Integer = a.capacity
+    )
+    _check_flags(events)
+    _check_daughters(daughters)
+    _check_inputs(a, n, events, daughters)
+    T = _alloc_tile_slots(a)
+    n > 0 && a.count!(a.counts, events, daughters, Int(n), T; ndrange = n)
+    return nothing
+end
+
+"""
+    allocation_allocate!(a::AllocationScan, events, daughters, free; n = a.capacity)
+
+Enqueue the allocation of slots `1:n` on `a`'s backend (no wait), once the round's events
+are counted: `events[i]` and `free[i]` (`Bool`) are true when slot `i` has an event or is
+free; `daughters[i]` (`Int32`) is the number of daughters its event wants (ignored without
+an event, read as 0 when negative). The daughters wanted must sum to at most
+`typemax(Int32)`. The tile counts must match the inputs. The results are in `a.list`,
+`a.first`, `a.free` and `a.totals` ([`AllocationScan`](@ref)); the event counts are
+cleared for the next round. Other element types throw an `ArgumentError`.
+"""
+function allocation_allocate!(
         a::AllocationScan, events::AbstractVector, daughters::AbstractVector,
         free::AbstractVector; n::Integer = a.capacity
     )
-    (eltype(events) === Bool && eltype(free) === Bool && eltype(daughters) === Int32) ||
-        throw(ArgumentError("events and free must hold Bool, daughters Int32"))
-    0 <= n <= a.capacity ||
-        throw(ArgumentError("n = $n is outside 0:$(a.capacity), the scan's capacity"))
-    (length(events) >= n && length(daughters) >= n && length(free) >= n) ||
-        throw(DimensionMismatch("events, daughters and free must hold n = $n slots"))
+    _check_flags(events, free)
+    _check_daughters(daughters)
+    _check_inputs(a, n, events, daughters, free)
     L, K, M, gsz, n = a.lanes, a.per_lane, a.bound, a.groupsize, Int(n)
     tiles = cld(n, L * K)
-    a.reduce!(
-        a.sums, gsz, events, daughters, free, n, tiles, K, a.steps, L, M;
-        ndrange = tiles * L, workgroupsize = L
-    )
     a.spine!(
-        a.sums, a.totals, gsz, tiles, K, a.steps, L, M; ndrange = L, workgroupsize = L
+        a.sums, a.totals, a.counts, gsz, tiles, K, a.steps, L, M; ndrange = L,
+        workgroupsize = L
     )
     a.compact!(
         a.list, a.first, a.free, a.totals, a.sums, gsz, events, daughters, free, n, tiles,
         K, a.steps, L, M; ndrange = tiles * L, workgroupsize = L
     )
     return nothing
+end
+
+"""
+    allocation_scan!(a::AllocationScan, events, daughters, free; n = a.capacity)
+
+One round: [`allocation_count!`](@ref), then [`allocation_allocate!`](@ref).
+"""
+function allocation_scan!(
+        a::AllocationScan, events::AbstractVector, daughters::AbstractVector,
+        free::AbstractVector; n::Integer = a.capacity
+    )
+    allocation_count!(a, events, daughters; n)
+    allocation_allocate!(a, events, daughters, free; n)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Device helpers for the stages of a round
+
+@inline _alloc_tile(i, T) = (Int(i) - 1) ÷ Int(T) + 1
+
+"""
+    _alloc_count_event!(counts, i, d, tile)
+
+Count an event at slot `i` wanting `d` daughters (read as 0 when negative) into its tile:
+the producer of a round's events calls it once per event, in any order (`counts` =
+`a.counts`, `tile` = the slots per tile).
+"""
+@inline function _alloc_count_event!(counts, i, d, T)
+    g = _alloc_tile(i, T)
+    # bounds: i ≤ the capacity, so g ≤ the tiles, the columns of counts
+    @inbounds Atomix.@atomic counts[1, g] += Int32(1)
+    @inbounds Atomix.@atomic counts[2, g] += max(d % Int32, Int32(0))
+    return nothing
+end
+
+"""
+    _alloc_slot_freed!(counts, i, tile)
+
+Slot `i` became free (its cell was removed): one more free slot in its tile. Called after
+the round's allocation, so the slot is usable from the next round on.
+"""
+@inline function _alloc_slot_freed!(counts, i, T)
+    # bounds: as in `_alloc_count_event!`
+    @inbounds Atomix.@atomic counts[3, _alloc_tile(i, T)] += Int32(1)
+    return nothing
+end
+
+"""
+    _alloc_slot_filled!(counts, i, tile)
+
+A daughter filled free slot `i`: one free slot fewer in its tile.
+"""
+@inline function _alloc_slot_filled!(counts, i, T)
+    # bounds: as in `_alloc_count_event!`
+    @inbounds Atomix.@atomic counts[3, _alloc_tile(i, T)] -= Int32(1)
+    return nothing
+end
+
+"""The standalone producer: every event of slots `1:n` counted into its tile."""
+@kernel function _alloc_count!(counts, events, daughters, n, T)
+    i = @index(Global, Linear)
+    # bounds: i ≤ n ≤ the length of events and daughters
+    if i <= n && @inbounds(events[i])
+        _alloc_count_event!(counts, i, @inbounds(daughters[i]), T)
+    end
+end
+
+"""The free count of tile `g` from the free flags of its slots (at most `n`)."""
+@kernel function _alloc_rebuild!(counts, free, n, T, tiles)
+    g = @index(Global, Linear)
+    if g <= tiles
+        s = Int32(0)
+        for i in ((g - 1) * T + 1):min(g * T, n)
+            # bounds: i ≤ n ≤ the length of free
+            s += Int32(@inbounds(free[i]))
+        end
+        # bounds: g ≤ tiles, the columns of counts
+        @inbounds counts[1, g] = Int32(0)
+        @inbounds counts[2, g] = Int32(0)
+        @inbounds counts[3, g] = s
+    end
 end
 
 # ---------------------------------------------------------------------------------------
@@ -184,27 +343,28 @@ end
 """
     _kernel_groupsize(a::AllocationScan) -> Int
 
-The fewest work items per workgroup that the backend picks for any of `a`'s three compiled
-scan kernels, launched over `M` items (`a.bound`) with the workgroup left open: the
+The fewest work items per workgroup that the backend picks for `a`'s compiled spine and
+compact kernels, launched over `M` items (`a.bound`) with the workgroup left open: the
 backend sizes it from the compiled kernel's own limit (on Metal each pipeline has its
-own). The launches scan no slot (`n = 0`, no tile) and use the input element types that
-[`allocation_scan!`](@ref) accepts, so they compile the kernels a scan launches.
+own). The launches visit no tile (`n = 0`) and use the input element types that
+[`allocation_allocate!`](@ref) accepts, so they compile the kernels a round launches.
 """
 function _kernel_groupsize(a::AllocationScan)
     b, gsz, V = a.backend, a.groupsize, a.bound
     M = _bound(V)
     e, d = KernelAbstractions.zeros(b, Bool, 1), KernelAbstractions.zeros(b, Int32, 1)
-    # n = 0 and no tile: no slot is read and no sum written; one lane's scan
+    # n = 0 and no tile: no slot or count is read; one lane's scan
     probe(f::F) where {F} = (fill!(gsz, Int32(0)); f(); Int(only(_host_copy(gsz))))
-    w1 = probe(() -> a.reduce!(a.sums, gsz, e, d, e, 0, 0, 1, 0, 1, V; ndrange = M))
-    w2 = probe(() -> a.spine!(a.sums, a.totals, gsz, 0, 1, 0, 1, V; ndrange = M))
-    w3 = probe() do
+    w1 = probe() do
+        a.spine!(a.sums, a.totals, a.counts, gsz, 0, 1, 0, 1, V; ndrange = M)
+    end
+    w2 = probe() do
         a.compact!(
             a.list, a.first, a.free, a.totals, a.sums, gsz, e, d, e, 0, 0, 1, 0, 1, V;
             ndrange = M
         )
     end
-    return min(w1, w2, w3)
+    return min(w1, w2)
 end
 
 _bound(::Val{M}) where {M} = M
@@ -223,7 +383,7 @@ _scan_lanes(::CPU, tile) = 1
     _scan_per_lane(capacity, L) -> Int
 
 The fewest slots per lane `K` such that the tiles of the capacity, `⌈capacity / (L·K)⌉`,
-fit one spine workgroup of `L` lanes with `K` tile sums each: the smallest `K` with
+fit one spine workgroup of `L` lanes with `K` tile counts each: the smallest `K` with
 `L·K ≥ ⌈√capacity⌉`.
 """
 function _scan_per_lane(capacity, L)
@@ -240,7 +400,7 @@ _scan_steps(L) = L <= 1 ? 0 : 8 * sizeof(Int) - leading_zeros(L - 1)
 
 """The counters of slot `i`: (event, daughters wanted, free), as `Int32`."""
 @inline function _alloc_item(events, daughters, free, i)
-    # bounds: i ≤ n ≤ the length of each vector (`allocation_scan!` checks it)
+    # bounds: i ≤ n ≤ the length of each vector (`allocation_allocate!` checks it)
     e = @inbounds(events[i]) != 0
     d = e ? max(@inbounds(daughters[i]) % Int32, Int32(0)) : Int32(0)
     f = @inbounds(free[i]) != 0
@@ -286,7 +446,7 @@ end
         (Int32(0), Int32(0), Int32(0))
 end
 
-"""The sums of lane `t`'s slots of tile `g` into buffer 1."""
+"""The sums of lane `t`'s slots of tile `g` into buffer 1 (none when `K = 0`)."""
 @inline function _lane_reduce!(lds, events, daughters, free, g, t, K, n, L)
     s = (Int32(0), Int32(0), Int32(0))
     for i in _lane_slots(g, t, K, n, L)
@@ -296,7 +456,7 @@ end
     return nothing
 end
 
-# bounds: m ≤ the tiles, the columns of `sums`
+# bounds: m ≤ the tiles, the columns of `counts` and `sums`
 @inline function _sum_get(sums, m)
     return (@inbounds(sums[1, m]), @inbounds(sums[2, m]), @inbounds(sums[3, m]))
 end
@@ -307,61 +467,42 @@ end
     return nothing
 end
 
-# lane 1 of workgroup 1 records the workgroup size (probed by `_kernel_groupsize`)
-@inline function _groupsize_set!(gsz, g, t, w)
-    # bounds: gsz has one entry
-    (g == 1 && t == 1) && (@inbounds gsz[1] = w % Int32)
-    return nothing
-end
-
 # ---------------------------------------------------------------------------------------
-# Reduce: the counter sums of each tile into `sums[:, g]`
+# Spine: the exclusive scan of the tile counts in one pass (`tiles ≤ L·K`)
 #
-# Lane 1, not lane `L`, writes the sums a workgroup ends with (`lds[L, :, b]`): a comparison
-# that only the last lane can satisfy is one a device compiler may fold away when it
-# mis-states the index range (AMDGPU.jl 2.8 drops lane 1024).
+# Lane 1, not lane `L`, writes the totals a workgroup ends with (`lds[L, :, b]`): a
+# comparison that only the last lane can satisfy is one a device compiler may fold away
+# when it mis-states the index range (AMDGPU.jl 2.8 drops lane 1024).
 
-"""
-Pass 1 of the allocation scan: workgroup `g` of `L` lanes sums the counters of tile `g`
-into `sums[:, g]` (tiles ≤ `tiles` only).
-"""
-@kernel function _alloc_reduce!(
-        sums, gsz, events, daughters, free, n, tiles, K, steps, L, ::Val{M}
-    ) where {M}
-    lds = @localmem Int32 (M, 3, 2)
-    g = @index(Group, Linear)
-    t = @index(Local, Linear)
-    _groupsize_set!(gsz, g, t, prod(@groupsize()))
-    _lane_reduce!(lds, events, daughters, free, g, t, K, n, L)
-    @synchronize
-    for k in 1:steps
-        tk = @index(Local, Linear)
-        _lane_scan_step!(lds, tk, k)
-        @synchronize
-    end
-    gz = @index(Group, Linear)
-    tz = @index(Local, Linear)
-    (tz == 1 && gz <= tiles) && _sum_set!(sums, gz, _lds_get(lds, L, _scan_buffer(steps)))
-end
-
-# ---------------------------------------------------------------------------------------
-# Spine: the exclusive scan of the tile sums in one pass (`tiles ≤ L·K`)
-
-@inline function _spine_reduce!(lds, sums, t, K, tiles, L)
+@inline function _spine_reduce!(lds, counts, t, K, tiles, L)
     s = (Int32(0), Int32(0), Int32(0))
     for m in _lane_slots(1, t, K, tiles, L)
-        s = _add3(s, _sum_get(sums, m))
+        s = _add3(s, _sum_get(counts, m))
     end
     _lds_set!(lds, t, 1, s)
     return nothing
 end
 
-@inline function _spine_store!(sums, lds, t, K, tiles, steps, L)
+"""
+The exclusive prefix of each of lane `t`'s tiles into `sums[1:3, m]`, and whether
+compaction visits the tile (`sums[4, m]`): it holds an event before the first that does
+not fit (`D_m ≤ F`), or one of the first `min(F, D)` free slots. The event counts are
+cleared for the next round.
+"""
+@inline function _spine_store!(sums, counts, lds, t, K, tiles, steps, L)
+    total = _lds_get(lds, L, _scan_buffer(steps))
+    F = total[3]
+    need = min(F, total[2])
     run = _lane_prefix(lds, t, steps)
     for m in _lane_slots(1, t, K, tiles, L)
-        v = _sum_get(sums, m)
+        c = _sum_get(counts, m)
         _sum_set!(sums, m, run)
-        run = _add3(run, v)
+        visit = (c[1] > 0) & (run[2] <= F) | (c[3] > 0) & (run[3] < need)
+        # bounds: m ≤ the tiles, the columns of sums and counts
+        @inbounds sums[4, m] = Int32(visit)
+        @inbounds counts[1, m] = Int32(0)
+        @inbounds counts[2, m] = Int32(0)
+        run = _add3(run, c)
     end
     return nothing
 end
@@ -377,15 +518,24 @@ end
     return nothing
 end
 
+# lane 1 of workgroup 1 records the workgroup size (probed by `_kernel_groupsize`)
+@inline function _groupsize_set!(gsz, g, t, w)
+    # bounds: gsz has one entry
+    (g == 1 && t == 1) && (@inbounds gsz[1] = w % Int32)
+    return nothing
+end
+
 """
-Pass 2 of the allocation scan, one workgroup of `L` lanes with `K` tile sums each: the
-exclusive prefix of every tile sum (in place) and the totals.
+Pass 1 of the allocation, one workgroup of `L` lanes with `K` tile counts each: the
+exclusive prefix of every tile's counts, the visit flags and the totals.
 """
-@kernel function _alloc_spine!(sums, totals, gsz, tiles, K, steps, L, ::Val{M}) where {M}
+@kernel function _alloc_spine!(
+        sums, totals, counts, gsz, tiles, K, steps, L, ::Val{M}
+    ) where {M}
     lds = @localmem Int32 (M, 3, 2)
     t = @index(Local, Linear)
     _groupsize_set!(gsz, 1, t, prod(@groupsize()))
-    _spine_reduce!(lds, sums, t, K, tiles, L)
+    _spine_reduce!(lds, counts, t, K, tiles, L)
     @synchronize
     for k in 1:steps
         tk = @index(Local, Linear)
@@ -393,46 +543,57 @@ exclusive prefix of every tile sum (in place) and the totals.
         @synchronize
     end
     tz = @index(Local, Linear)
-    _spine_store!(sums, lds, tz, K, tiles, steps, L)
+    _spine_store!(sums, counts, lds, tz, K, tiles, steps, L)
     tz == 1 && _totals_set!(totals, _lds_get(lds, L, _scan_buffer(steps)))
 end
 
 # ---------------------------------------------------------------------------------------
 # Compact: the event list, first daughter ranks and the free list
 
+"""The slots per lane that compaction walks in tile `g`: `K` if visited, else none."""
+@inline function _visit_slots(sums, g, tiles, K)
+    # bounds: g ≤ tiles, the columns of sums, when read
+    return g <= tiles && @inbounds(sums[4, g]) != 0 ? K : 0
+end
+
 """
 The outputs of lane `t`'s slots of tile `g`, from the running prefix `run` (events,
-daughters, free slots before the slot). An event that does not fit while the daughters
-before it still do is the first one that waits (there is exactly one such event): it
-writes what proceeds into the totals.
+daughters, free slots before the slot). Every slot writes its id to both lists: at the
+next position if it lists, else at the last entry (`dump`), which nothing reads. An event
+that does not fit while the daughters before it still do is the first one that waits
+(there is exactly one such event): it writes what proceeds into the totals.
 """
 @inline function _lane_compact!(
         list, first, freel, totals, run, events, daughters, free, g, t, K, n, L
     )
     # bounds: totals has 5 entries
     F = @inbounds totals[_ALLOC_FREE]
+    need = min(F, @inbounds totals[_ALLOC_DAUGHTERS])
+    dump = length(list) % Int32
     for i in _lane_slots(g, t, K, n, L)
         c = _alloc_item(events, daughters, free, i)
-        if c[1] != 0
-            if run[2] + c[2] <= F
-                # bounds: run[1] < the events, ≤ n − 1 (list and first hold capacity)
-                @inbounds list[run[1] + 1] = i % Int32
-                @inbounds first[run[1] + 1] = run[2]
-            elseif run[2] <= F
-                @inbounds totals[_ALLOC_LISTED] = run[1]
-                @inbounds totals[_ALLOC_TAKEN] = run[2]
-            end
+        fits = run[2] + c[2] <= F
+        lists = (c[1] != 0) & fits
+        k = ifelse(lists, run[1] + Int32(1), dump)
+        # bounds: k ≤ the events ≤ n, or the last entry (list and first hold capacity + 1)
+        @inbounds list[k] = i % Int32
+        @inbounds first[k] = run[2]
+        if (c[1] != 0) & !fits & (run[2] <= F)
+            @inbounds totals[_ALLOC_LISTED] = run[1]
+            @inbounds totals[_ALLOC_TAKEN] = run[2]
         end
-        # bounds: run[3] < the free slots ≤ n
-        c[3] != 0 && (@inbounds freel[run[3] + 1] = i % Int32)
+        # bounds: run[3] < need ≤ the free slots ≤ n, or the last entry
+        f = ifelse((c[3] != 0) & (run[3] < need), run[3] + Int32(1), dump)
+        @inbounds freel[f] = i % Int32
         run = _add3(run, c)
     end
     return nothing
 end
 
 """
-Pass 3 of the allocation scan: workgroup `g` of `L` lanes scans tile `g` from its prefix
-`sums[:, g]` and writes the event list, the first daughter ranks and the free list.
+Pass 2 of the allocation: workgroup `g` of `L` lanes scans tile `g` from its prefix
+`sums[:, g]` and writes the event list, the first daughter ranks and its part of the free
+list, if the spine marked the tile; any other workgroup reads no slot.
 """
 @kernel function _alloc_compact!(
         list, first, freel, totals, sums, gsz, events, daughters, free, n, tiles, K, steps,
@@ -443,7 +604,10 @@ Pass 3 of the allocation scan: workgroup `g` of `L` lanes scans tile `g` from it
     t = @index(Local, Linear)
     _groupsize_set!(gsz, g, t, prod(@groupsize()))
     # one lane has no prefix within its workgroup (`_lane_prefix` never reads the sums)
-    L > 1 && _lane_reduce!(lds, events, daughters, free, g, t, K, n, L)
+    if L > 1
+        Kg = _visit_slots(sums, g, tiles, K)
+        _lane_reduce!(lds, events, daughters, free, g, t, Kg, n, L)
+    end
     @synchronize
     for k in 1:steps
         tk = @index(Local, Linear)
@@ -452,11 +616,12 @@ Pass 3 of the allocation scan: workgroup `g` of `L` lanes scans tile `g` from it
     end
     gz = @index(Group, Linear)
     tz = @index(Local, Linear)
-    if gz <= tiles
+    Kz = _visit_slots(sums, gz, tiles, K)
+    if Kz > 0
         _lane_compact!(
             list, first, freel, totals,
             _add3(_sum_get(sums, gz), _lane_prefix(lds, tz, steps)),
-            events, daughters, free, gz, tz, K, n, L
+            events, daughters, free, gz, tz, Kz, n, L
         )
     end
 end

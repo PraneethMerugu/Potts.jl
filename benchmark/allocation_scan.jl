@@ -8,15 +8,18 @@
 # For n = 10², 10⁴ and 10⁶ slots (capacity n), two inputs:
 #   random    10% of slots with an event wanting one daughter, 30% free, at random
 #   quiet     no event; the last 10% of slots free (a quiet round)
-#   host_us   host time per scan (three launches), the mean of R scans enqueued back to
-#             back; on ROCm behind a spinner kernel, so the host never waits
+#   host_us   host time per scan (count, spine, compact: three launches), the mean of R
+#             scans enqueued back to back; on ROCm behind a spinner kernel, so the host
+#             never waits
 #   dev_us    ROCm only: device time per scan (HIP events around the same R scans)
 #   wall_us   one scan, then one synchronize (median); wall_min_us its minimum
+#   count_us  wall time of the count launch alone (`allocation_count!`, the stand-in for
+#             the producer's pass over the slots); the allocation is the rest
 # Medians over SAMPLES repetitions after two warm-ups. The tile shape is the probe's.
 
 using Printf, Statistics, Random
 using CorePotts
-using CorePotts: AllocationScan, allocation_scan!
+using CorePotts: AllocationScan, allocation_scan!, allocation_count!, allocation_rebuild!
 const KA = CorePotts.KernelAbstractions
 
 const BACKEND_NAME = get(ARGS, 1, "cpu")
@@ -81,8 +84,8 @@ function main()
         " julia=", VERSION, " KA=", pkgversion(KA)
     )
     @printf(
-        "%-9s %-7s %6s %9s %9s %9s %9s %9s %11s\n", "n", "input", "lanes", "per_lane",
-        "tiles", "host_us", "dev_us", "wall_us", "wall_min_us"
+        "%-9s %-7s %6s %9s %9s %9s %9s %9s %11s %9s\n", "n", "input", "lanes", "per_lane",
+        "tiles", "host_us", "dev_us", "wall_us", "wall_min_us", "count_us"
     )
     rng = Xoshiro(1)
     for n in (10^2, 10^4, 10^6), input in ("random", "quiet")
@@ -91,13 +94,16 @@ function main()
         e = todev(quiet ? zeros(Bool, n) : rand(rng, n) .< 0.1)
         d = todev(ones(Int32, n))
         fr = todev(quiet ? (1:n) .> n - cld(n, 10) : rand(rng, n) .< 0.3)
+        allocation_rebuild!(a, fr)
         f() = allocation_scan!(a, e, d, fr)
         hd = [host_dev(f, b, spin) for _ in 1:(SAMPLES + 2)][3:end]
         ws = [wall(f, b) for _ in 1:(SAMPLES + 2)][3:end]
+        c() = allocation_count!(a, e, d)
+        cs = median([wall(c, b) for _ in 1:(SAMPLES + 2)][3:end])
         @printf(
-            "%-9d %-7s %6d %9d %9d %9.2f %9.2f %9.2f %11.2f\n", n, input, a.lanes,
+            "%-9d %-7s %6d %9d %9d %9.2f %9.2f %9.2f %11.2f %9.2f\n", n, input, a.lanes,
             a.per_lane, cld(n, a.lanes * a.per_lane), median(first.(hd)),
-            median(last.(hd)), median(ws), minimum(ws)
+            median(last.(hd)), median(ws), minimum(ws), cs
         )
     end
     return nothing
