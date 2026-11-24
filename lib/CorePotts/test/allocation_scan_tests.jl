@@ -105,8 +105,10 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
             for i in Int32[1, 2, T % Int32, (T + 1) % Int32, typemax(Int32)]
                 i >= 1 && @test CorePotts._alloc_tile(i, m) == (i - 1) ÷ T + 1
             end
-            @test all(i -> CorePotts._alloc_tile(i, m) == (i - 1) ÷ T + 1,
-                rand(rng, Int32(1):typemax(Int32), 1000))
+            @test all(
+                i -> CorePotts._alloc_tile(i, m) == (i - 1) ÷ T + 1,
+                rand(rng, Int32(1):typemax(Int32), 1000)
+            )
         end
     end
     a = AllocationScan(backend, big)
@@ -141,8 +143,10 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
     end
     @testset "every slot an event, every slot free" begin
         n = 2001
-        check_alloc(AllocationScan(backend, n), todev, ones(Bool, n), ones(Int32, n),
-            ones(Bool, n))
+        check_alloc(
+            AllocationScan(backend, n), todev, ones(Bool, n), ones(Int32, n),
+            ones(Bool, n)
+        )
     end
     @testset "a small capacity" begin
         s = AllocationScan(backend, 3)
