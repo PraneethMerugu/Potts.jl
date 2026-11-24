@@ -41,11 +41,12 @@
 #
 # The status therefore catches counts out of range anywhere, and words that disagree with
 # their counts in a visited tile: a slot freed twice or filled while not free (the atomic
-# `or` and `and` are idempotent, the count is not). A tile that is not visited is not read,
-# so a mismatch there goes unseen. It cannot put a daughter on an occupied slot or write
-# out of range: every listed entry comes from a visited tile whose words match its counts,
-# and those tiles hold the first `min(F, D)` counted free slots. With the status set, the
-# round's results are invalid and must not be applied.
+# `or` and `and` are idempotent, the count is not). Two errors in one tile that cancel go
+# unseen. A tile that is not visited is not read, so a mismatch there goes unseen too. It
+# cannot put a daughter on an occupied slot or write out of range: every listed entry
+# comes from a visited tile whose words match its counts, and those tiles hold the first
+# `min(F, D)` counted free slots. With the status set, the round's results are invalid and
+# must not be applied.
 #
 # A quiet round therefore reads every tile count once and no word. In a visited tile the
 # cost is its words plus its listed events and free slots: an event walk stops at the
