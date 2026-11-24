@@ -11,7 +11,7 @@
 #   host_us   host time per scan (three launches), the mean of R scans enqueued back to
 #             back; on ROCm behind a spinner kernel, so the host never waits
 #   dev_us    ROCm only: device time per scan (HIP events around the same R scans)
-#   wall_us   one scan, then one synchronize
+#   wall_us   one scan, then one synchronize (median); wall_min_us its minimum
 # Medians over SAMPLES repetitions after two warm-ups. The tile shape is the probe's.
 
 using Printf, Statistics, Random
@@ -81,8 +81,8 @@ function main()
         " julia=", VERSION, " KA=", pkgversion(KA)
     )
     @printf(
-        "%-9s %-7s %6s %9s %9s %9s %9s %9s\n", "n", "input", "lanes", "per_lane",
-        "tiles", "host_us", "dev_us", "wall_us"
+        "%-9s %-7s %6s %9s %9s %9s %9s %9s %11s\n", "n", "input", "lanes", "per_lane",
+        "tiles", "host_us", "dev_us", "wall_us", "wall_min_us"
     )
     rng = Xoshiro(1)
     for n in (10^2, 10^4, 10^6), input in ("random", "quiet")
@@ -93,10 +93,11 @@ function main()
         fr = todev(quiet ? (1:n) .> n - cld(n, 10) : rand(rng, n) .< 0.3)
         f() = allocation_scan!(a, e, d, fr)
         hd = [host_dev(f, b, spin) for _ in 1:(SAMPLES + 2)][3:end]
-        w = median([wall(f, b) for _ in 1:(SAMPLES + 2)][3:end])
+        ws = [wall(f, b) for _ in 1:(SAMPLES + 2)][3:end]
         @printf(
-            "%-9d %-7s %6d %9d %9d %9.2f %9.2f %9.2f\n", n, input, a.lanes, a.per_lane,
-            cld(n, a.lanes * a.per_lane), median(first.(hd)), median(last.(hd)), w
+            "%-9d %-7s %6d %9d %9d %9.2f %9.2f %9.2f %11.2f\n", n, input, a.lanes,
+            a.per_lane, cld(n, a.lanes * a.per_lane), median(first.(hd)),
+            median(last.(hd)), median(ws), minimum(ws)
         )
     end
     return nothing

@@ -41,11 +41,11 @@ function alloc_result(a::AllocationScan)
     )
 end
 
-"""Random slots: an event with probability `pe` (wanting 0 to `dmax` daughters), free with
-probability `pf`."""
-function alloc_input(rng, n; pe = 0.1, pf = 0.3, dmax = 2)
+"""Random slots: an event with probability `pe` (wanting `dmin` to `dmax` daughters), free
+with probability `pf`."""
+function alloc_input(rng, n; pe = 0.1, pf = 0.3, dmin = 0, dmax = 2)
     events = rand(rng, n) .< pe
-    daughters = Int32.(rand(rng, 0:dmax, n))
+    daughters = Int32.(rand(rng, dmin:dmax, n))
     free = rand(rng, n) .< pf
     return events, daughters, free
 end
@@ -93,10 +93,16 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         r = check_alloc(s, todev, events, daughters, free, 3)
         @test r.list == [1] && r.first == [0] && r.free == [2, 3]
     end
-    shapes = ((1, 1), (2, 1), (5, 3), (8, 4), (64, 1), (min(tile, 256), 1))
-    @testset "tile shape $L lanes × $K slots" for (L, K) in shapes
-        s = AllocationScan(backend, 6000, L, K)
-        for n in (0, 1, L * K, L * K + 1, 6000)
+    @testset "negative daughters are read as 0" begin
+        n = 2tile + 7
+        events, daughters, free = alloc_input(rng, n; pe = 0.5, dmin = -3, dmax = 2)
+        r = check_alloc(a, todev, events, daughters, free, n)
+        @test r.totals[2] == sum(i -> events[i] ? max(daughters[i], 0) : 0, 1:n)
+    end
+    @testset "$L lanes" for L in unique((1, 2, 5, 8, 64, min(a.lanes, 256), a.lanes))
+        s = AllocationScan(backend, 6000, L)
+        @test s.lanes == L && cld(6000, L * s.per_lane) <= L * s.per_lane
+        for n in (0, 1, L * s.per_lane, L * s.per_lane + 1, 6000)
             events, daughters, free = alloc_input(rng, max(n, 1); pe = 0.3, pf = 0.3)
             check_alloc(s, todev, events, daughters, free, n)
         end
@@ -111,9 +117,28 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
     end
     @testset "refusals" begin
         @test_throws ArgumentError AllocationScan(backend, 0)
+        @test_throws ArgumentError AllocationScan(backend, Int(typemax(Int32)) + 1)
+        @test_throws ArgumentError AllocationScan(backend, 10, 0)
         e, d, f = todev(zeros(Bool, 4)), todev(zeros(Int32, 4)), todev(zeros(Bool, 4))
         @test_throws ArgumentError allocation_scan!(a, e, d, f; n = big + 1)
         @test_throws DimensionMismatch allocation_scan!(a, e, d, f; n = 5)
+        # element types other than Bool events and free, Int32 daughters
+        @test_throws ArgumentError allocation_scan!(a, todev(zeros(Int32, 4)), d, f; n = 4)
+        @test_throws ArgumentError allocation_scan!(a, e, d, todev(zeros(UInt8, 4)); n = 4)
+        @test_throws ArgumentError allocation_scan!(a, e, todev(zeros(Int64, 4)), f; n = 4)
+    end
+    return nothing
+end
+"""A probed workgroup of `lanes` lanes (the device's largest): every tile sum is right,
+the last lane's included."""
+function alloc_full_workgroup(backend, todev, lanes)
+    rng = Xoshiro(7)
+    a = AllocationScan(backend, 10^6 + 17)
+    @test a.lanes == lanes
+    for n in (lanes, lanes + 1, 3lanes + 5, 10^6 + 17)
+        events, daughters, free = alloc_input(rng, n; pe = 0.3)
+        r = check_alloc(a, todev, events, daughters, free, n)
+        @test r.totals[1] == count(events) && r.totals[3] == count(free)
     end
     return nothing
 end
@@ -130,7 +155,11 @@ end
     CP_allocation_scan,
 ] tags = [:corepotts, :allocation_scan, :gpu, :device, :gpu_only] begin
     if PottsDevices.on_device()
-        alloc_suite(PottsDevices.device_backend(), PottsDevices.device_array)
+        backend = PottsDevices.device_backend()
+        alloc_suite(backend, PottsDevices.device_array)
+        if PottsDevices.device_name() == "rocm"
+            alloc_full_workgroup(backend, PottsDevices.device_array, 1024)
+        end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end
