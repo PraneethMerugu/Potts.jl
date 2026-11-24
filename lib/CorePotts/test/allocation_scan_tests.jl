@@ -174,6 +174,23 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
             @test r.list == [n] && r.free == [n]
         end
     end
+    @testset "bits past the capacity are ignored (capacity $n)" for n in (33, 97)
+        # the last word holds one slot (an event, free); every bit past it is set
+        s = AllocationScan(backend, n)
+        events, daughters, free = alloc_input(rng, n; pe = 0.3)
+        events[n] = free[n] = true
+        daughters[n] = Int32(1)
+        dd = todev(daughters)
+        allocation_rebuild!(s, todev(free))
+        allocation_count!(s, todev(events), dd)
+        w = length(s.event_words)
+        ones32 = todev(fill(typemax(UInt32), 1))
+        copyto!(s.event_words, w, ones32, 1, 1)
+        copyto!(s.free_words, w, ones32, 1, 1)
+        allocation_allocate!(s, dd)
+        @test alloc_result(s) == alloc_reference(events, daughters, free)
+        @test Array(s.sums)[4, :] == visit_reference(s, events, daughters, free)
+    end
     @testset "one tile" begin
         s = AllocationScan(backend, 50, 64)
         @test size(s.counts, 2) == 1
@@ -360,9 +377,8 @@ function alloc_rounds(backend, todev, a, rounds, rng)
     @test !tile_counts_ok(a, fd)
     allocation_rebuild!(a, fd)
     @test tile_counts_ok(a, fd)
-    # A count out of range (a slot counted twice, freed twice or filled twice) sets the
-    # status: nothing proceeds, no tile is visited, and the result differs from the
-    # reference.
+    # A count out of range (above the tile's slots, or negative) sets the status: nothing
+    # proceeds, no tile is visited, and the result differs from the reference.
     ref = alloc_reference(events, daughters, free)
     for (which, v) in ((:events, slots + 1), (:free, slots + 1), (:free, -1))
         trigger!(
@@ -377,6 +393,52 @@ function alloc_rounds(backend, todev, a, rounds, rng)
         @test all(iszero, Array(a.sums)[4, :])
         allocation_rebuild!(a, fd)
     end
+    word_controls(backend, todev, a, events, daughters, free)
+    return nothing
+end
+
+"""A round on `a` after `corrupt!(fd)` edits the free slots on the device: the status is
+set. Slot 1 is occupied and its tile holds an event, so compaction visits tile 1 unless a
+count is out of range."""
+function word_control(corrupt!::F, backend, todev, a, events, daughters, free) where {F}
+    n, T = a.capacity, a.lanes * a.per_lane
+    f = copy(free)
+    f[1] = false
+    e, d = copy(events), copy(daughters)
+    e[1] = true
+    d[1] = Int32(1)
+    fd = todev(f)
+    allocation_rebuild!(a, fd)
+    corrupt!(fd)
+    @test !tile_counts_ok(a, fd)
+    allocation_scan!(a, todev(e), todev(d))
+    totals = Array(a.totals)
+    @test totals[6] == 1
+    # a count in range passes the spine: compaction visited tile 1 and caught the words
+    c = Array(a.free_counts)[1]
+    0 <= c <= min(T, n) && @test Array(a.sums)[4, 1] == 1
+    return nothing
+end
+
+"""Negative controls on the free words: a slot freed twice, a slot filled while not free
+and a stale free bit each set the status."""
+function word_controls(backend, todev, a, events, daughters, free)
+    fs = CorePotts._alloc_free_slots(a)
+    # freed twice: the atomic `or` sets the bit once, the count rises twice
+    word_control(backend, todev, a, events, daughters, free) do fd
+        _stand_in_remove!(backend)(fd, fs, todev(Int32[1, 1]); ndrange = 2)
+    end
+    # filled while not free: the bit stays clear, the count falls
+    word_control(backend, todev, a, events, daughters, free) do fd
+        _stand_in_place!(backend)(fd, fs, todev(Int32[1]), 1; ndrange = 1)
+    end
+    # a stale free bit: slot 1's bit set with no count
+    word_control(backend, todev, a, events, daughters, free) do fd
+        w = Array(a.free_words)
+        w[1] |= UInt32(1)
+        copyto!(a.free_words, w)
+    end
+    allocation_rebuild!(a, todev(free))
     return nothing
 end
 
