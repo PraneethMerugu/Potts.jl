@@ -1,0 +1,511 @@
+# The site walk (`src/site_walk.jl`): after an allocation scan, the walk gives the sites of
+# every proceeding event cell their new owners and updates the trackers by exact deltas.
+# Every case checks the new ownership against a serial application of the same rule, and
+# every tracker against a recount from the new ownership (the moments against a recount
+# about the expected anchors); the float site sums also bit for bit against a serial sum
+# in the walk's fixed order. Negative controls: a corrupted delta fails the recount, a
+# one-pass walk that reads the live lattice fails next to a neighboring division, and a
+# rule that moves a site to a third cell sets the status.
+
+@testsetup module CP_site_walk
+using Test, CorePotts, Random
+using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, coordinates,
+    linear_index, min_image, relation, shift, _recenter!, _accumulate!, _walk_region,
+    _alloc_proceeds, _kind_bit
+include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
+
+const DIVIDE, REMOVE, TRANSITION, CONVERT, STRAY = Int32.(1:5)
+
+# two contact counts: kinds 1-3 by Moore(1), and the medium and kind 2 by VonNeumann(1)
+const SPECS = (Moore(1), VonNeumann(1))
+const MASKS = (UInt64(0b1110), UInt64(0b0101))
+
+"""The event data of cell `c` (list position `k`, daughter `d`): the operation, the kinds,
+the division plane (an integer normal through the centroid) and the lattice."""
+function event_data(args, c, k, d)
+    N = ndims(args.lat)
+    return (;
+        c = Int32(c), d = Int32(d), op = args.op[c], kc = args.kind[c],
+        kn = args.knew[c], n = ntuple(q -> Int64(args.normal[q, c]), Val(N)),
+        V = Int64(args.volume[c]), m1 = ntuple(q -> args.m1[q, c], Val(N)),
+        a = ntuple(q -> Int(args.anchor[q, c]), Val(N)), lat = args.lat,
+    )
+end
+
+"""The new owner and kind of site `i` (coordinates `x`) of the event cell: a division
+gives the daughter the sites on the positive side of the plane, `Σ (V δ - m1)·n > 0`
+(exact in integers); a removal gives every site to the medium; a transition changes the
+kind; a conversion gives every site to the daughter; a stray event moves every site to
+cell 1 or 2 (it breaks the daughter rule)."""
+function new_owner(e, i, x)
+    N = ndims(e.lat)
+    if e.op == DIVIDE
+        δ = min_image(e.lat, x, e.a)
+        s = sum(ntuple(q -> (e.V * δ[q] - e.m1[q]) * e.n[q], Val(N)))
+        return s > 0 ? (e.d, e.kn) : (e.c, e.kc)
+    elseif e.op == REMOVE
+        return (Int32(0), Int32(0))
+    elseif e.op == TRANSITION
+        return (e.c, e.kn)
+    elseif e.op == CONVERT
+        return (e.d, e.kn)
+    elseif e.op == STRAY
+        return (ifelse(e.c == Int32(1), Int32(2), Int32(1)), e.kc)
+    end
+    return (e.c, e.kc)
+end
+
+"""A case: the lattice, the ownership and kinds of `ncell` cells in `capacity` slots (the
+rest free, kind 7, in no mask), the boxes, the trackers, the site values and the events."""
+function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, pad = 2, ops = nothing)
+    N = ndims(lat)
+    kind = fill(Int32(7), capacity)
+    kind[1:ncell] .= something(kinds, rand(rng, Int32(1):Int32(3), ncell))
+    boxes = boxes_of(rng, lat, σ, capacity, pad)
+    values = rand(rng, Float32, nsites(lat)) .+ 0.5f0
+    mom = init_moments(σ, lat, capacity)
+    volume = zeros(Int32, capacity)
+    foreach(c -> c > 0 && (volume[c] += 1), σ)
+    contacts = map(SPECS, MASKS) do s, m
+        count = recompute_contact_count(σ, kind, lat, s, m, capacity)
+        (; count, relation = relation(s, lat), mask = m)
+    end
+    sums = ((; sum = recompute_site_sum(σ, values, capacity), values),)
+    trk = (; volume, mom.anchor, mom.m1, mom.m2, contacts, sums)
+    op = something(ops, random_ops(rng, ncell, capacity))
+    normal = zeros(Int32, N, capacity)
+    for c in 1:capacity
+        while all(iszero, view(normal, :, c))
+            normal[:, c] .= rand(rng, Int32(-3):Int32(3), N)
+        end
+    end
+    knew = rand(rng, Int32(1):Int32(3), capacity)
+    return (; lat, σ, kind, ncell, boxes, trk, values, ev = (; op, normal, knew))
+end
+
+"""Each cell divides, is removed, changes kind, converts into a new cell or does nothing."""
+function random_ops(rng, ncell, capacity)
+    op = zeros(Int32, capacity)
+    op[1:ncell] .= rand(
+        rng, [DIVIDE, DIVIDE, DIVIDE, REMOVE, TRANSITION, CONVERT, 0, 0, 0],
+        ncell
+    )
+    return op
+end
+
+"""Random Voronoi cells: each site belongs to the nearest of `ncell` seeds, or with
+probability `medium` to the medium."""
+function voronoi(rng, lat, ncell; medium = 0.05)
+    N = ndims(lat)
+    seeds = [ntuple(d -> rand(rng, 1:lat.dims[d]), N) for _ in 1:ncell]
+    σ = zeros(Int32, nsites(lat))
+    for i in 1:nsites(lat)
+        rand(rng) < medium && continue
+        x = coordinates(lat, i)
+        σ[i] = argmin(c -> sum(abs2, min_image(lat, x, seeds[c])), 1:ncell)
+    end
+    return σ
+end
+
+"""The box of each cell around its sites (offsets from its first site), widened by up to
+`pad` on each side (the walk cuts it on a closed axis); a cell without sites gets an empty
+box."""
+function boxes_of(rng, lat, σ, capacity, pad)
+    N = ndims(lat)
+    ref, hi = zeros(Int32, N, capacity), zeros(Int32, N, capacity)
+    lo = ones(Int32, N, capacity)
+    seen = falses(capacity)
+    for i in 1:nsites(lat)
+        c = σ[i]
+        c == 0 && continue
+        x = coordinates(lat, i)
+        if !seen[c]
+            seen[c] = true
+            ref[:, c] .= x
+            lo[:, c] .= 0
+        end
+        δ = min_image(lat, x, ntuple(d -> Int(ref[d, c]), N))
+        for d in 1:N
+            lo[d, c] = min(lo[d, c], δ[d])
+            hi[d, c] = max(hi[d, c], δ[d])
+        end
+    end
+    for c in 1:capacity, d in 1:N
+        seen[c] || continue
+        lo[d, c] -= rand(rng, 0:pad)
+        hi[d, c] += rand(rng, 0:pad)
+    end
+    return (; ref, lo, hi)
+end
+
+"""The trackers on the device (`todev` copies; on the CPU, `copy`)."""
+function dev_trackers(todev, t)
+    return (;
+        volume = todev(t.volume), anchor = todev(t.anchor), m1 = todev(t.m1),
+        m2 = todev(t.m2),
+        contacts = map(x -> (; count = todev(x.count), x.relation, x.mask), t.contacts),
+        sums = map(x -> (; sum = todev(x.sum), values = todev(x.values)), t.sums),
+    )
+end
+
+"""The scan and walk of a case on `backend`, ready to run: the state is copied."""
+function setup_round(backend, todev, case; lanes = nothing)
+    (; lat, σ, kind, boxes, trk, ev) = case
+    cap = length(kind)
+    scan = AllocationScan(backend, cap)
+    events = ev.op .!= 0
+    daughters = Int32.((ev.op .== DIVIDE) .| (ev.op .== CONVERT))
+    free = [c > case.ncell for c in 1:cap]
+    allocation_scan!(scan, todev(events), todev(daughters), todev(free))
+    dσ, dkind, dboxes = todev(σ), todev(kind), map(todev, boxes)
+    dtrk = dev_trackers(todev, trk)
+    args = (;
+        op = todev(ev.op), normal = todev(ev.normal), knew = todev(ev.knew), kind = dkind,
+        volume = todev(trk.volume), m1 = todev(trk.m1), anchor = todev(trk.anchor), lat,
+    )
+    w = if lanes === nothing
+        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk; rule = (event_data, new_owner, args))
+    else
+        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk, lanes)
+    end
+    return (; scan, w, σ = dσ, trk = dtrk, args)
+end
+
+"""The round's results on the host."""
+function results(s)
+    t = Array(s.scan.totals)
+    return (;
+        totals = t, list = Array(s.scan.list)[1:t[4]], first = Array(s.scan.first)[1:t[4]],
+        free = Array(s.scan.free), proceed = Array(s.scan.proceed_words),
+        wtot = Array(s.w.buffers.wtot), σ = Array(s.σ), volume = Array(s.trk.volume),
+        anchor = Array(s.trk.anchor), m1 = Array(s.trk.m1), m2 = Array(s.trk.m2),
+        counts = map(x -> Array(x.count), s.trk.contacts),
+        sums = map(x -> Array(x.sum), s.trk.sums),
+    )
+end
+
+"""One round of a case on `backend`; `corrupt!(walk)` runs between pass 1 and pass 2."""
+function run_round(backend, todev, case; lanes = nothing, corrupt! = nothing)
+    s = setup_round(backend, todev, case; lanes)
+    if corrupt! === nothing
+        site_walk!(s.w, event_data, new_owner, s.args)
+    else
+        CorePotts._walk_regions_launch!(s.w)
+        CorePotts._walk_pass1_launch!(s.w, event_data, new_owner, s.args)
+        corrupt!(s.w)
+        CorePotts._walk_pass2_launch!(s.w, event_data, new_owner, s.args)
+        CorePotts._walk_fold_launch!(s.w)
+    end
+    return results(s)
+end
+
+"""The host form of the rule's arguments."""
+host_args(case) = (;
+    case.ev.op, case.ev.normal, case.ev.knew, case.kind, case.trk.volume, case.trk.m1,
+    case.trk.anchor, case.lat,
+)
+
+"""Daughter of list entry `k` of the scan's results."""
+daughter(r, k) = k > r.totals[7] ? r.free[r.first[k] + 1] : Int32(0)
+
+"""The serial expectation of a round: the new ownership and kinds by the rule applied to
+the old ownership, and every tracker recounted from them."""
+function expected(case, r)
+    (; lat, σ, kind, trk) = case
+    N, cap, a = ndims(lat), length(kind), host_args(case)
+    evk = zeros(Int, cap)
+    foreach(k -> evk[r.list[k]] = k, eachindex(r.list))
+    σn, kn = copy(σ), copy(kind)
+    for i in 1:nsites(lat)
+        c = σ[i]
+        (c == 0 || evk[c] == 0) && continue
+        k = evk[c]
+        n, κ = new_owner(event_data(a, c, k, daughter(r, k)), i, coordinates(lat, i))
+        σn[i] = n
+        n != 0 && (kn[n] = κ)
+    end
+    volume = zeros(Int32, cap)
+    foreach(c -> c > 0 && (volume[c] += 1), σn)
+    counts = map((s, m) -> recompute_contact_count(σn, kn, lat, s, m, cap), SPECS, MASKS)
+    sums = (recompute_site_sum(σn, case.values, cap),)
+    # moments: each touched cell and daughter about its old (the parent's) anchor, then
+    # recentred; every other cell keeps its moments
+    anchor, m1, m2 = copy(trk.anchor), copy(trk.m1), copy(trk.m2)
+    touched = falses(cap)
+    for k in eachindex(r.list)
+        c, d = r.list[k], daughter(r, k)
+        touched[c] = true
+        d > 0 && (touched[d] = true; anchor[:, d] .= trk.anchor[:, c])
+    end
+    m1[:, touched] .= 0
+    m2[:, touched] .= 0
+    for i in 1:nsites(lat)
+        c = σn[i]
+        (c == 0 || !touched[c]) && continue
+        ac = ntuple(d -> Int(anchor[d, c]), N)
+        _accumulate!(m1, m2, c, min_image(lat, coordinates(lat, i), ac), 1)
+    end
+    cell = (; anchor, m1, m2)
+    foreach(c -> touched[c] && _recenter!(cell, lat, c, Int(volume[c])), 1:cap)
+    return (; σ = σn, kind = kn, volume, anchor, m1, m2, counts, sums)
+end
+
+"""The site sums in the walk's order on the CPU (one lane per workgroup): per event, the
+values of its moved sites added in item order within each workgroup's items, then the
+workgroups' partials in increasing order."""
+function ordered_sums(case, r, σn)
+    (; lat, σ, boxes, values) = case
+    N = ndims(lat)
+    regs = map(c -> _walk_region(boxes, c, lat), r.list)
+    off = [0; cumsum([prod(t[2] for t in g) for g in regs])]
+    Q = max(cld(off[end], CorePotts._WALK_CHUNKS), 1)
+    s = copy(case.trk.sums[1].sum)
+    for k in eachindex(r.list)
+        c, d, g = r.list[k], daughter(r, k), regs[k]
+        parts = Dict{Int, Float32}()
+        for (j, I) in enumerate(CartesianIndices(ntuple(q -> g[q][2], N)))
+            x = ntuple(N) do q
+                v = g[q][1] + I[q] - 1
+                v > g[q][3] ? v - g[q][3] : v
+            end
+            i = linear_index(lat, x)
+            (σ[i] == c && σn[i] != c) || continue
+            w = (off[k] + j - 1) ÷ Q
+            parts[w] = get(parts, w, 0.0f0) + values[i]
+        end
+        total = 0.0f0
+        foreach(w -> total += parts[w], sort!(collect(keys(parts))))
+        s[c] -= total
+        d > 0 && (s[d] = total)
+    end
+    return s
+end
+
+"""Which parts of a round agree with the serial expectation (`ordered`: the float sums
+bit for bit in the CPU walk's order)."""
+function round_ok(case, r; ordered = false)
+    x = expected(case, r)
+    sums = all(map((a, b) -> isapprox(a, b; rtol = 1.0f-5), r.sums, x.sums))
+    ordered && (sums &= r.sums[1] == ordered_sums(case, r, x.σ))
+    return (;
+        valid = r.wtot[2] == 0, σ = r.σ == x.σ, volume = r.volume == x.volume,
+        moments = (r.anchor, r.m1, r.m2) == (x.anchor, x.m1, x.m2),
+        contacts = r.counts == x.counts, sums,
+    )
+end
+
+const ALL_OK = (;
+    valid = true, σ = true, volume = true, moments = true, contacts = true,
+    sums = true,
+)
+
+"""A one-pass walk that reads the live lattice: every event's sites take their new owners
+right after its deltas (event by event, in list order), with the same half-edge rule.
+Returns whether contact count `tr` then equals a recount."""
+function one_pass_live(case, r, tr)
+    (; lat, trk) = case
+    σ, kind, count = copy(case.σ), copy(case.kind), copy(trk.contacts[tr].count)
+    rel, mask, a = relation(SPECS[tr], lat), MASKS[tr], host_args(case)
+    evk = zeros(Int, length(kind))
+    foreach(k -> evk[r.list[k]] = k, eachindex(r.list))
+    bit(k) = Int(_kind_bit(mask, k))
+    for k in eachindex(r.list)
+        c, d = r.list[k], daughter(r, k)
+        e = event_data(a, c, k, d)
+        sites = filter(i -> σ[i] == c, 1:nsites(lat))
+        new = Dict(i => new_owner(e, i, coordinates(lat, i)) for i in sites)
+        dc = dt = 0
+        for i in sites
+            x = coordinates(lat, i)
+            n, kn = new[i]
+            for o in rel.offsets
+                inside, y = shift(lat, x, o)
+                inside || continue
+                s = linear_index(lat, y)
+                q = σ[s]
+                qn, kqo, kqn, touched = if q == c
+                    (new[s][1], e.kc, new[s][2], true)
+                elseif q == 0
+                    (0, 0, 0, false)
+                elseif _alloc_proceeds(r.proceed, q)
+                    k2 = evk[q]
+                    nq = new_owner(event_data(a, q, k2, daughter(r, k2)), s, y)
+                    (nq[1], kind[q], nq[2], true)
+                else
+                    (q, kind[q], kind[q], false)
+                end
+                old, nb = q != c ? bit(kqo) : 0, n != qn ? bit(kqn) : 0
+                dc -= old
+                n == c && (dc += nb)
+                (n != c && n != 0) && (dt += nb)
+                if !touched && q != 0
+                    count[q] += (q != n ? bit(kn) : 0) - bit(e.kc)
+                end
+            end
+        end
+        for i in sites
+            σ[i] = new[i][1]
+            new[i][1] != 0 && (kind[new[i][1]] = new[i][2])
+        end
+        count[c] += dc
+        d > 0 && (count[d] = dt)
+    end
+    return count == recompute_contact_count(σ, kind, lat, SPECS[tr], mask, length(kind))
+end
+
+"""Two touching cells (kind 1) above a strip of kind 3 on a closed 16 × 10 lattice: cell 1
+fills x ≤ 8, cell 2 x ≥ 9, cell 3 the rows y ≥ 9. With `both`, both divide into daughters
+of kind 2 that touch (cell 1 gives its right half, cell 2 its left half); else only cell
+1 divides. `ops` replaces the operations of cells 1 and 2."""
+function adjacent_case(; both = true, ops = (DIVIDE, both ? DIVIDE : Int32(0)))
+    lat = Lattice((16, 10); boundary = Closed())
+    σ = Int32[y >= 9 ? 3 : (x <= 8 ? 1 : 2) for x in 1:16, y in 1:10][:]
+    op = zeros(Int32, 8)
+    op[1], op[2] = ops
+    case = make_case(Xoshiro(1), lat, σ, 3, 8; kinds = Int32[1, 1, 3], pad = 0, ops = op)
+    case.ev.normal[:, 1] .= (1, 0)
+    case.ev.normal[:, 2] .= (-1, 0)
+    case.ev.knew .= 2
+    return case
+end
+
+"""Random cases: Voronoi cells on closed, periodic and mixed lattices in 2D and 3D."""
+function random_cases(rng)
+    cases = []
+    for (dims, b, ncell) in (
+            ((24, 20), Closed(), 12), ((24, 20), Periodic(), 12), ((40, 8), Periodic(), 6),
+            ((12, 10, 8), Periodic(), 10),
+            ((12, 10, 8), (Closed(), Periodic(), Closed()), 9),
+        )
+        lat = Lattice(dims; boundary = b)
+        σ = voronoi(rng, lat, ncell)
+        push!(cases, make_case(rng, lat, σ, ncell, 3ncell))
+    end
+    return cases
+end
+
+"""Special shapes: one giant cell on a periodic lattice (its box the whole lattice), a
+diagonal band (its box 8 times its volume), cells without sites (an empty box, a box off a
+closed lattice) and removals next to divisions."""
+function shape_cases(rng)
+    cases = []
+    # one giant cell around a small one, both dividing
+    lat = Lattice((48, 40))
+    σ = Int32[(x in 10:17 && y in 5:12) ? 2 : 1 for x in 1:48, y in 1:40][:]
+    push!(cases, make_case(rng, lat, σ, 2, 6; pad = 50, ops = Int32[1, 1, 0, 0, 0, 0]))
+    # a diagonal band between two cells, dividing along the band
+    lat = Lattice((64, 64); boundary = Closed())
+    σ = Int32[abs(x - y) <= 3 ? 1 : (x > y ? 2 : 3) for x in 1:64, y in 1:64][:]
+    c = make_case(rng, lat, σ, 3, 8; ops = Int32[1, 2, 0, 0, 0, 0, 0, 0])
+    c.ev.normal[:, 1] .= (1, 1)
+    push!(cases, c)
+    # cells 4 and 5 hold no sites: 4 has an empty box, 5 a box off the closed lattice
+    lat = Lattice((20, 12); boundary = Closed())
+    σ = voronoi(rng, lat, 3)
+    c = make_case(rng, lat, σ, 5, 10; ops = Int32[1, 2, 1, 3, 4, 0, 0, 0, 0, 0])
+    c.boxes.ref[:, 5] .= (100, 100)
+    c.boxes.lo[:, 5] .= 0
+    c.boxes.hi[:, 5] .= 2
+    push!(cases, c)
+    # removals next to divisions, and the touching daughters
+    push!(cases, adjacent_case(; ops = (REMOVE, DIVIDE)), adjacent_case())
+    return cases
+end
+
+"""Every case on `backend`, with each workgroup width in `lanes` (`nothing`: probed)."""
+function walk_suite(backend, todev; lanes = (nothing,), ordered = false)
+    rng = Xoshiro(2024)
+    for case in [random_cases(rng); shape_cases(rng)], L in lanes
+        r = run_round(backend, todev, case; lanes = L)
+        @test round_ok(case, r; ordered = ordered && L === nothing) == ALL_OK
+    end
+    return nothing
+end
+
+"""Negative controls: a corrupted delta fails the recount, a stray rule sets the status
+and writes nothing, and a one-pass walk on the live lattice fails the touching daughters
+(but not one division alone, so the failure is the live read)."""
+function walk_controls(backend, todev)
+    case = adjacent_case()
+    function bump!(w)
+        v = Array(w.buffers.pint)
+        v[2] += Int32(1)
+        return copyto!(w.buffers.pint, todev(v))
+    end
+    r = run_round(backend, todev, case; corrupt! = bump!)
+    @test !round_ok(case, r).contacts
+    r = run_round(backend, todev, case)
+    @test round_ok(case, r) == ALL_OK
+    @test !one_pass_live(case, r, 2)
+    single = adjacent_case(; both = false)
+    r = run_round(backend, todev, single)
+    @test round_ok(single, r) == ALL_OK
+    @test one_pass_live(single, r, 2)
+    stray = adjacent_case(; ops = (STRAY, Int32(0)))
+    r = run_round(backend, todev, stray)
+    @test r.wtot[2] == 1
+    @test r.σ == stray.σ && r.volume == stray.trk.volume && r.m1 == stray.trk.m1
+    return nothing
+end
+
+include("shared/export_all.jl")
+end
+
+@testitem "site walk: serial references on the CPU" setup = [CP_site_walk] tags = [
+    :corepotts, :site_walk,
+] begin
+    walk_suite(CorePotts.CPU(), copy; lanes = (nothing, 4, 32), ordered = true)
+    walk_controls(CorePotts.CPU(), copy)
+end
+
+@testitem "site walk: no allocation of ours on the launch paths" setup = [
+    CP_site_walk,
+] tags = [:corepotts, :site_walk] begin
+    using AllocCheck: check_allocs
+    # As in the allocation scan's check: an allocation counts as ours when the innermost
+    # frame of its backtrace outside Base is in CorePotts' source.
+    s = setup_round(CorePotts.CPU(), copy, adjacent_case())
+    src = joinpath("CorePotts", "src")
+    function ours(alloc)
+        for sf in alloc.backtrace
+            file = string(sf.file)
+            (sf.file === :unknown || startswith(file, "./")) && continue
+            return occursin(src, file)
+        end
+        return false
+    end
+    rule = typeof.((event_data, new_owner, s.args))
+    for (fn, types) in (
+            (site_walk!, (typeof(s.w), rule...)),
+            (CorePotts._walk_regions_launch!, (typeof(s.w),)),
+            (CorePotts._walk_pass1_launch!, (typeof(s.w), rule...)),
+            (CorePotts._walk_pass2_launch!, (typeof(s.w), rule...)),
+            (CorePotts._walk_fold_launch!, (typeof(s.w),)),
+        )
+        @test isempty(filter(ours, check_allocs(fn, types)))
+    end
+    # negative control: the constructor allocates the buffers, and the rule sees it
+    boxes = adjacent_case().boxes
+    types = typeof.((s.scan, s.w.params.lat, s.σ, s.args.kind, boxes, s.trk, 1))
+    control = check_allocs(SiteWalk, types)
+    @test !isempty(filter(ours, control))
+end
+
+@testitem "site walk: serial references on the device" setup = [CP_site_walk] tags = [
+    :corepotts, :site_walk, :gpu, :device, :gpu_only,
+] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        todev = PottsDevices.device_array
+        walk_suite(backend, todev; lanes = (nothing, 1, 64))
+        walk_controls(backend, todev)
+        # the ownership and the integer trackers repeat exactly
+        for case in shape_cases(Xoshiro(5))
+            a, b = run_round(backend, todev, case), run_round(backend, todev, case)
+            @test (a.σ, a.volume, a.anchor, a.m1, a.m2, a.counts) ==
+                (b.σ, b.volume, b.anchor, b.m1, b.m2, b.counts)
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
