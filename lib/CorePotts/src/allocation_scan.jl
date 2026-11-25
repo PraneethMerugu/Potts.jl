@@ -510,24 +510,55 @@ sums.
     return s
 end
 
-"""The event word of slots `base + 1` to `base + m` and (events, daughters, events with
-daughters)."""
+"""The event of slot `i` and the daughters it wants: `(event, daughters)`, the daughters
+0 without an event and negative ones read as 0."""
+@inline function _alloc_slot_event(f::F, args, i) where {F}
+    ev, dv = f(args, i)
+    e = ev != zero(ev)
+    return e, ifelse(e, max(dv % Int32, Int32(0)), Int32(0))
+end
+
+"""
+    _alloc_pack_events(daughters, f, args, base, m) -> (word, (events, daughters,
+                                                       events with daughters))
+
+The event word of slots `base + 1` to `base + m` and its sums, with the daughters stored
+at the event slots. A whole word (`m = Val(32)`) evaluates every slot, unrolled, before it
+stores any daughters: a store between the producer's reads, which may alias `daughters`,
+keeps a GPU compiler from merging and hoisting them (on ROCm 3-10 times slower). The
+daughters wanted add up in 64 bits within a word and saturate once per word.
+"""
+@inline function _alloc_pack_events(daughters, f::F, args, base, ::Val{N}) where {F, N}
+    r = ntuple(b -> _alloc_slot_event(f, args, base + b), Val(N))
+    x = UInt32(0)
+    d = Int64(0)
+    k = Int32(0)
+    @unroll for b in 1:N
+        e, v = r[b]
+        x |= _alloc_bit(e, b - 1)
+        d += Int64(v)
+        k += min(v, Int32(1))
+    end
+    @unroll for b in 1:N
+        e, v = r[b]
+        # bounds: base + b ≤ n, the length of daughters (a whole word: N ≤ n - base)
+        e && (@inbounds daughters[base + b] = v)
+    end
+    return x, (count_ones(x) % Int32, _sat(Int32(0), d), k)
+end
 @inline function _alloc_pack_events(daughters, f::F, args, base, m) where {F}
     x = UInt32(0)
-    d = Int32(0)
+    d = Int64(0)
     k = Int32(0)
-    for b in 0:(_alloc_length(m) - 1)
-        i = base + b + 1
-        ev, dv = f(args, i)
-        e = ev != zero(ev)
-        want = max(dv % Int32, Int32(0))
-        x |= _alloc_bit(e, b)
-        # bounds: i ≤ n, the length of daughters (m ≤ n - base)
-        e && (@inbounds daughters[i] = want)
-        d = _sat(d, ifelse(e, want, Int32(0)))
-        k += (e & (want > Int32(0))) % Int32
+    for b in 1:m
+        e, v = _alloc_slot_event(f, args, base + b)
+        x |= _alloc_bit(e, b - 1)
+        d += Int64(v)
+        k += min(v, Int32(1))
+        # bounds: base + b ≤ n, the length of daughters (m ≤ n - base)
+        e && (@inbounds daughters[base + b] = v)
     end
-    return x, (count_ones(x) % Int32, d, k)
+    return x, (count_ones(x) % Int32, _sat(Int32(0), d), k)
 end
 @inline _alloc_length(m) = m
 @inline _alloc_length(::Val{M}) where {M} = M
