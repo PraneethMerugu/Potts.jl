@@ -49,7 +49,7 @@ end
 const SAMPLES = 11
 const ROW = Printf.Format(
     "%-9s %-4s %7d %9d %9d %9d %10.1f %9.1f %9.1f %8.1f %9.1f %8.2f %7.3f %8.2f " *
-        "%8s %s %s\n"
+        "%8s %s %s %d\n"
 )
 
 backend() = ROCM ? AMDGPU.ROCBackend() : KA.CPU()
@@ -243,7 +243,7 @@ function run_case(b, spin, name, dims, frac, rng)
             m[1], m[2], m[3], m[4],
             total, 1.0e3 * total / owned, 1.0e3 * total / S,
             1.0e3 * total * Threads.nthreads() / owned,
-            ROCM ? @sprintf("%.1f", m[5]) : "-", ok ? "ok" : "INVALID", h
+            ROCM ? @sprintf("%.1f", m[5]) : "-", ok ? "ok" : "INVALID", h, w.chunks
         )
     end
     return nothing
@@ -255,13 +255,13 @@ function main()
     spin() = sk(sa, Int32(8_000_000); ndrange = 1, workgroupsize = 1)
     println(
         "# site_walk backend=", BACKEND_NAME, " threads=", Threads.nthreads(),
-        " julia=", VERSION, " KA=", pkgversion(KA), " chunks=", CorePotts._WALK_CHUNKS
+        " julia=", VERSION, " KA=", pkgversion(KA)
     )
     @printf(
-        "%-9s %-4s %7s %9s %9s %9s %10s %9s %9s %8s %9s %8s %7s %8s %8s %s %s\n", "case",
+        "%-9s %-4s %7s %9s %9s %9s %10s %9s %9s %8s %9s %8s %7s %8s %8s %s %s %s\n", "case",
         "trk", "events", "box_sites", "owned", "moved", "regions_us", "pass1_us",
         "pass2_us", "fold_us", "total_us", "ns_owned", "ns_box", "ns_o_thr", "host_us",
-        "status", "sum_hash"
+        "status", "sum_hash", "groups"
     )
     rng = Xoshiro(1)
     # a second argument selects the cases by name (a smoke run)

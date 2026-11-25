@@ -7,7 +7,8 @@
 #            an exclusive scan of the region sizes gives each event's first item `off[k]`
 #            and the total `S` (`off[m + 1]`), and each event cell records its list
 #            position (`event_of`)
-#   pass 1   (one launch) a fixed grid of `G` workgroups of `W` lanes; workgroup `w` takes
+#   pass 1   (one launch) a grid of `G` workgroups of `W` lanes, `G` the workgroups the
+#            backend runs at once (`_concurrent_groups`); workgroup `w` takes
 #            the items `(w - 1)·Q` to `w·Q - 1` (`Q = ⌈S / G⌉`), and each lane
 #            `⌈Q / W⌉` consecutive items of them. A lane finds the event of its first
 #            item by one binary search over `off`, then walks its items in order with an
@@ -15,8 +16,9 @@
 #            unmodified lattice and adds the exact deltas of the round's changes
 #            (below).
 #   pass 2   (one launch) the same walk writes the new owners
-#   fold     (one launch) each event reduces its partials in a fixed order and updates the
-#            trackers of its cell and of its daughter
+#   fold     (one launch) each workgroup takes events `w, w + G, …`: its lanes reduce an
+#            event's partials by a fixed pairwise tree, then one lane updates the trackers
+#            of its cell and of its daughter
 #
 # The new owner. The caller gives two pure functions: `f(args, c, k, d)`, the event data of
 # event cell `c` at list position `k` with daughter `d` (0 without one), and
@@ -41,12 +43,15 @@
 # Accumulation. A lane adds the deltas of a run (its consecutive items of one event) in
 # registers and adds them, once per run, to the partial slot of the event and its
 # workgroup: slot `k + w - 1` for event `k` and workgroup `w` (each event's items are
-# consecutive, so these slots are distinct and at most `m + G - 1`). The fold reads the
-# slots of event `k` in increasing workgroup order. The volume, the moment sums and the
-# contact deltas of the event cell and its daughter go through the slots; the contact
-# deltas of third cells are atomic adds to their columns in pass 1. On the CPU a workgroup
-# is one lane, so each slot has one writer and the fold's order fixes every sum: float
-# site sums repeat bitwise, whatever the thread count. On a device several lanes of a
+# consecutive, so these slots are distinct and at most `m + G - 1`). The fold reduces the
+# `n` slots of event `k` by a fixed tree: at level `l` slot `a` takes slot `a + 2^(l-1)`
+# for every `a` that is a multiple of `2^l` (offsets within the event's slots), whichever
+# lane does it. The volume, the moment sums and the contact deltas of the event cell and
+# its daughter go through the slots; the contact deltas of third cells are atomic adds to
+# their columns in pass 1. On the CPU a workgroup
+# is one lane, so each slot has one writer and the tree fixes every sum: float site sums
+# repeat bitwise for a given `G` (the thread count, so not across thread counts: the
+# chunks, and so the partials, change with it). On a device several lanes of a
 # workgroup add to a slot atomically: integer sums are exact, float sums may differ in
 # the last bits between runs.
 #
@@ -61,11 +66,24 @@ const _WALK_ITEMS = 1          # wtot: the items S of the round (0 if the round 
 const _WALK_STATUS = 2         # wtot: 0, or 1 when the round is invalid
 const _WALK_TOTALS = 2
 
-# The workgroups of the walk and fold launches: the items are split into this many chunks.
-# Each chunk costs one binary search per lane and one partial per event it holds, and an
-# event's fold reads at most this many slots. 256 chunks give 64 per thread at 4 threads
-# and about 6 workgroups per compute unit on a 40-unit GPU.
-const _WALK_CHUNKS = 256
+"""
+    _concurrent_groups(kernel, lanes, args...) -> Int
+
+The workgroups of `lanes` work items that the backend runs at once for the compiled
+`kernel` with `args`: the walk's grid (its chunks). On the CPU it is the thread count (a
+workgroup is one lane there). A device backend answers in its extension from the
+compiled kernel's occupancy (ROCm: compute units × resident workgroups per unit); other
+backends have no answer, and `SiteWalk` then needs `groups`.
+"""
+_concurrent_groups(::KernelAbstractions.Kernel{<:CPU}, L, args...) = Threads.nthreads()
+function _concurrent_groups(k::KernelAbstractions.Kernel, L, args...)
+    throw(
+        ArgumentError(
+            "no workgroup occupancy query for $(KernelAbstractions.backend(k)); " *
+                "pass `groups`"
+        )
+    )
+end
 
 """
     SiteWalk(scan::AllocationScan, lattice, ownership, kind, boxes, trackers;
@@ -94,13 +112,16 @@ exact deltas. A round is [`site_walk!`](@ref) after the scan's round.
 
 # Keywords
 - `rule = (f, g, args)`: the new-owner functions and arguments of the rounds, used to
-  probe the backend's workgroup limit for the compiled kernels (as the scan's
-  `producer`). Rounds must use functions and arguments of these types.
+  probe the backend's workgroup limit and occupancy for the compiled kernels (as the
+  scan's `producer`). Rounds must use functions and arguments of these types.
+- `groups = nothing`: the workgroups of the walk; by default the workgroups the backend
+  runs at once for the compiled pass 1 (`_concurrent_groups`: the thread count on the
+  CPU). Tests pass others.
 
 The workgroup has the scan's lane rule (one lane on the CPU; on a device the fewest work
-items the backend picks for the compiled kernels). The walk uses `_WALK_CHUNKS`
-workgroups, whatever the round's size. Every buffer is sized by the capacity; a round
-allocates nothing but what the backend's launches allocate.
+items the backend picks for the compiled kernels). The walk launches the same `groups`
+workgroups whatever the round's size. Every buffer is sized by the capacity and
+`groups`; a round allocates nothing but what the backend's launches allocate.
 """
 struct SiteWalk{B, H, P, K1, K2, K3, K4, K5, K6, M}
     backend::B
@@ -127,39 +148,59 @@ function Base.show(io::IO, w::SiteWalk)
 end
 
 function SiteWalk(
-        scan::AllocationScan, lat::Lattice, σ, kind, boxes, trackers; rule = nothing
+        scan::AllocationScan, lat::Lattice, σ, kind, boxes, trackers; rule = nothing,
+        groups = nothing
     )
     b = scan.backend
     _walk_check(scan, lat, σ, kind, boxes, trackers)
     M = _scan_lanes(b, _probe_groupsize(b, nsites(lat)))
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
-    p = _walk_params(scan, lat, σ, kind, boxes, trackers, 1)
+    p = _walk_params(scan, lat, σ, kind, boxes, trackers, 1, 1)
     L = min(M, _walk_groupsize(b, Val(M), p, f, g, args))
-    return SiteWalk(scan, lat, σ, kind, boxes, trackers, L, M)
+    return SiteWalk(scan, lat, σ, kind, boxes, trackers, L, M; rule, groups)
 end
 
 """
-    SiteWalk(scan, lattice, ownership, kind, boxes, trackers, lanes)
+    SiteWalk(scan, lattice, ownership, kind, boxes, trackers, lanes; rule, groups)
 
 The site walk with `lanes` work items per workgroup (tests run several on every backend;
 `lanes` must not exceed the kernels' limit).
 """
-SiteWalk(scan::AllocationScan, lat::Lattice, σ, kind, boxes, trackers, L::Integer) =
-    SiteWalk(scan, lat, σ, kind, boxes, trackers, Int(L), Int(L))
+function SiteWalk(
+        scan::AllocationScan, lat::Lattice, σ, kind, boxes, trackers, L::Integer;
+        rule = nothing, groups = nothing
+    )
+    return SiteWalk(scan, lat, σ, kind, boxes, trackers, Int(L), Int(L); rule, groups)
+end
 
 function SiteWalk(
-        scan::AllocationScan, lat::Lattice, σ, kind, boxes, trackers, L::Int, M::Int
+        scan::AllocationScan, lat::Lattice, σ, kind, boxes, trackers, L::Int, M::Int;
+        rule = nothing, groups = nothing
     )
     _walk_check(scan, lat, σ, kind, boxes, trackers)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
     b = scan.backend
-    p = _walk_params(scan, lat, σ, kind, boxes, trackers, L)
     k1, k2, k3 = _walk_sizes!(b, L), _walk_spine!(b, L), _walk_offsets!(b, L)
     k4, k5, k6 = _walk_pass1!(b, L), _walk_pass2!(b, L), _walk_fold!(b, L)
+    G = if isnothing(groups)
+        _walk_concurrent(k4, L, scan, lat, σ, kind, boxes, trackers, rule)
+    else
+        Int(groups)
+    end
+    G >= 1 || throw(ArgumentError("groups must be at least 1, got $G"))
+    p = _walk_params(scan, lat, σ, kind, boxes, trackers, L, G)
     return SiteWalk(
         b, scan.capacity, L, Int(p.G), Int(p.tiles), Val(M), p,
         KernelAbstractions.argconvert(k1, p), k1, k2, k3, k4, k5, k6
     )
+end
+
+"""The concurrent workgroups for pass 1 compiled with the walk's argument types and the
+rule (the keep rule without one)."""
+function _walk_concurrent(k, L, scan, lat, σ, kind, boxes, trackers, rule)
+    f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
+    p = _walk_params(scan, lat, σ, kind, boxes, trackers, L, 1)
+    return _concurrent_groups(k, L, p, f, g, args)
 end
 
 function _walk_check(scan, lat::Lattice{N}, σ, kind, boxes, trackers) where {N}
@@ -218,15 +259,17 @@ function _walk_groups(contacts)
     )
 end
 
-"""The kernels' arguments with `L` lanes per workgroup: the scan's results, the state, the
-trackers and the walk's buffers, each built once."""
-function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L) where {N}
+"""The levels of a pairwise tree over `n` leaves, `⌈log2 n⌉`."""
+_tree_levels(n) = n <= 1 ? 0 : 8 * sizeof(Int) - leading_zeros(n - 1)
+
+"""The kernels' arguments with `L` lanes per workgroup and `G` workgroups: the scan's
+results, the state, the trackers and the walk's buffers, each built once."""
+function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L, G) where {N}
     b = scan.backend
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     cap = scan.capacity
     K = _scan_per_lane(cap, L)
     tiles = cld(cap, L * K)
-    G = _WALK_CHUNKS
     slots = cap + G
     contacts = _walk_groups(_walk_contacts(trackers))
     nc = length(_walk_contacts(trackers))
@@ -248,7 +291,7 @@ function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L) where
         psum = map(x -> z(eltype(x.sum), slots), sums), gsz = z(Int32, 1),
         # sizes
         L = Int(L), K = Int(K), tiles = Int(tiles), Ks = cld(tiles, L),
-        steps = _scan_steps(L), G = Int(G), W = Int(L),
+        steps = _scan_steps(L), G = Int(G), W = Int(L), levels = _tree_levels(G),
     )
 end
 
@@ -264,7 +307,7 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args) where {M, F, G}
     q = merge(
         p, (;
             stotals = KernelAbstractions.zeros(b, Int32, _ALLOC_TOTALS),
-            wtot = KernelAbstractions.zeros(b, Int32, _WALK_TOTALS), tiles = 0, G = 0,
+            wtot = KernelAbstractions.zeros(b, Int32, _WALK_TOTALS), tiles = 0,
         )
     )
     probe(h::H) where {H} = (fill!(q.gsz, Int32(0)); h(); Int(only(_host_copy(q.gsz))))
@@ -860,29 +903,36 @@ end
 end
 
 # ---------------------------------------------------------------------------------------
-# Fold: each event's partials, in workgroup order, into its cell's and daughter's trackers
+# Fold: each event's partials by a fixed tree into its cell's and daughter's trackers
 
-"""The partials of event `k`: its slots of the workgroups that hold its items, in
-increasing order, each cleared after the read (`Q` items per workgroup)."""
-@inline function _walk_gather!(p, k, Q)
-    acc = _walk_zero(p, p.lat)
+"""Column `i` of the slot arrays added into column `j`, then cleared."""
+@inline function _walk_slot_merge!(p, j, i)
     N = ndims(p.lat)
-    b0, b1 = Int(@inbounds p.off[k]), Int(@inbounds p.off[k + 1])
-    b1 > b0 || return acc
-    for w in (b0 ÷ Q + 1):((b1 - 1) ÷ Q + 1)
-        j = k + w - 1
-        acc = _walk_slot_add(p, acc, j)
-        # bounds: j ≤ m + G - 1 < the columns of the slot arrays (file header)
-        @inbounds p.pint[1, j] = Int32(0)
-        for q in 1:(2 * p.nc)
-            @inbounds p.pint[1 + q, j] = Int32(0)
-        end
-        for q in 1:(N + npairs(N))
-            @inbounds p.pmom[q, j] = zero(eltype(p.pmom))
-        end
-        map(_SlotClear(j), p.psum)
+    # bounds: i, j ≤ m + G - 1 < the columns of the slot arrays (file header); pint has
+    # 1 + 2nc rows, pmom N + npairs(N)
+    for q in 1:(1 + 2 * p.nc)
+        @inbounds p.pint[q, j] += p.pint[q, i]
     end
-    return acc
+    for q in 1:(N + npairs(N))
+        @inbounds p.pmom[q, j] += p.pmom[q, i]
+    end
+    map(_SlotMerge(j, i), p.psum)
+    _walk_slot_clear!(p, i)
+    return nothing
+end
+
+"""Column `j` of the slot arrays set to zero."""
+@inline function _walk_slot_clear!(p, j)
+    N = ndims(p.lat)
+    # bounds: as in `_walk_slot_merge!`
+    for q in 1:(1 + 2 * p.nc)
+        @inbounds p.pint[q, j] = Int32(0)
+    end
+    for q in 1:(N + npairs(N))
+        @inbounds p.pmom[q, j] = zero(eltype(p.pmom))
+    end
+    map(_SlotClear(j), p.psum)
+    return nothing
 end
 
 """`acc` plus the partials of slot `j`."""
@@ -919,19 +969,27 @@ end
 struct _SlotClear
     j::Int
 end
+struct _SlotMerge
+    j::Int
+    i::Int
+end
+@inline function (s::_SlotMerge)(a)
+    # bounds: i, j ≤ capacity + G = length(a)
+    @inbounds a[s.j] += a[s.i]
+    return nothing
+end
 @inline function (s::_SlotClear)(a)
     # bounds: j ≤ capacity + G = length(a)
     @inbounds a[s.j] = zero(eltype(a))
     return nothing
 end
 
-"""Event `k`'s deltas into the trackers of its cell `c` and its daughter `d`: `c`'s are
-added, `d`'s set (with `c`'s anchor), then both are recentred."""
-@inline function _walk_fold_event!(p, k, Q)
+"""Event `k`'s deltas `acc` into the trackers of its cell `c` and its daughter `d`: `c`'s
+are added, `d`'s set (with `c`'s anchor), then both are recentred."""
+@inline function _walk_fold_event!(p, k, acc)
     N = ndims(p.lat)
     c = @inbounds p.list[k]
     d = _walk_daughter(p, k)
-    acc = _walk_gather!(p, k, Q)
     V = eltype(p.volume)
     # bounds: c, d ≤ the capacity, the columns of every tracker; rows ≤ N, npairs(N)
     Vc = @inbounds(p.volume[c]) - acc.moved % V
@@ -982,29 +1040,59 @@ struct _SumSet
 end
 @inline (f::_SumSet)(s, v) = (@inbounds s.sum[f.c] = v; nothing)
 
-"""Lane `t` of workgroup `wg` folds the events `lane, lane + G·W, …` of the round, when
-it is valid."""
-@inline function _walk_fold_lane!(p, wg, t)
-    _walk_valid(p) || return nothing
+"""The steps of the fold, the same for every lane: `levels + 1` per round, a round being
+one event per workgroup (none when the round is invalid)."""
+@inline function _walk_fold_steps(p)
+    _walk_valid(p) || return 0
     S = Int(@inbounds p.wtot[_WALK_ITEMS])
     m = ifelse(S > 0, _walk_events(p), 0)
-    Q = ifelse(S > 0, cld(S, max(p.G, 1)), 1)
-    n = p.G * p.W
-    k = (wg - 1) * p.W + t
-    while k <= m
-        _walk_fold_event!(p, k, Q)
-        k += n
+    return cld(m, max(p.G, 1)) * (p.levels + 1)
+end
+
+"""
+Step `s` of the fold for lane `t` of workgroup `wg`. The workgroup takes event
+`k = wg + (r - 1) G` in round `r`; its partials are the `n` slots `j0, …, j0 + n - 1` of
+the chunks that hold its items. At level `l ≤ levels` the lanes merge slot `j0 + a + h`
+into `j0 + a` for every `a` that is a multiple of `2h`, `h = 2^(l - 1)` (lane `t` takes
+the pairs `t, t + W, …`); after the last level lane 1 folds slot `j0` into the trackers.
+"""
+@inline function _walk_fold_step!(p, wg, t, s)
+    S = Int(@inbounds p.wtot[_WALK_ITEMS])
+    r, l = divrem(s - 1, p.levels + 1)
+    k = wg + r * p.G
+    k <= _walk_events(p) || return nothing
+    Q = cld(S, p.G)
+    b0, b1 = Int(@inbounds p.off[k]), Int(@inbounds p.off[k + 1])
+    n = ifelse(b1 > b0, (b1 - 1) ÷ Q - b0 ÷ Q + 1, 0)
+    j0 = k + b0 ÷ Q
+    if l < p.levels
+        h = 1 << l
+        i = t - 1
+        while (2i + 1) * h < n
+            _walk_slot_merge!(p, j0 + 2i * h, j0 + (2i + 1) * h)
+            i += p.W
+        end
+    elseif t == 1
+        acc = _walk_zero(p, p.lat)
+        if n > 0
+            acc = _walk_slot_add(p, acc, j0)
+            _walk_slot_clear!(p, j0)
+        end
+        _walk_fold_event!(p, k, acc)
     end
     return nothing
 end
 
 """
-The fold, `G` workgroups of `W` lanes over the listed events: each event's partials in a
-fixed order into its cell's and its daughter's trackers.
+The fold, `G` workgroups of `W` lanes over the listed events: each event's partials by a
+fixed tree into its cell's and its daughter's trackers (`_walk_fold_step!`).
 """
 @kernel function _walk_fold!(p)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    _walk_fold_lane!(p, wg, t)
+    for s in 1:_walk_fold_steps(p)
+        _walk_fold_step!(p, @index(Group, Linear), @index(Local, Linear), s)
+        @synchronize
+    end
 end

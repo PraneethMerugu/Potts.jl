@@ -150,7 +150,7 @@ function dev_trackers(todev, t)
 end
 
 """The scan and walk of a case on `backend`, ready to run: the state is copied."""
-function setup_round(backend, todev, case; lanes = nothing)
+function setup_round(backend, todev, case; lanes = nothing, groups = nothing)
     (; lat, σ, kind, boxes, trk, ev) = case
     cap = length(kind)
     scan = AllocationScan(backend, cap)
@@ -165,9 +165,10 @@ function setup_round(backend, todev, case; lanes = nothing)
         volume = todev(trk.volume), m1 = todev(trk.m1), anchor = todev(trk.anchor), lat,
     )
     w = if lanes === nothing
-        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk; rule = (event_data, new_owner, args))
+        rule = (event_data, new_owner, args)
+        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk; rule, groups)
     else
-        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk, lanes)
+        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk, lanes; groups)
     end
     return (; scan, w, σ = dσ, trk = dtrk, args)
 end
@@ -181,13 +182,15 @@ function results(s)
         wtot = Array(s.w.buffers.wtot), σ = Array(s.σ), volume = Array(s.trk.volume),
         anchor = Array(s.trk.anchor), m1 = Array(s.trk.m1), m2 = Array(s.trk.m2),
         counts = map(x -> Array(x.count), s.trk.contacts),
-        sums = map(x -> Array(x.sum), s.trk.sums),
+        sums = map(x -> Array(x.sum), s.trk.sums), groups = s.w.chunks,
     )
 end
 
 """One round of a case on `backend`; `corrupt!(walk)` runs between pass 1 and pass 2."""
-function run_round(backend, todev, case; lanes = nothing, corrupt! = nothing)
-    s = setup_round(backend, todev, case; lanes)
+function run_round(
+        backend, todev, case; lanes = nothing, groups = nothing, corrupt! = nothing
+    )
+    s = setup_round(backend, todev, case; lanes, groups)
     if corrupt! === nothing
         site_walk!(s.w, event_data, new_owner, s.args)
     else
@@ -251,19 +254,31 @@ function expected(case, r)
     return (; σ = σn, kind = kn, volume, anchor, m1, m2, counts, sums)
 end
 
+"""The sum of `v` by the fold's pairwise tree: at each level `v[a]` takes `v[a + h]` for
+every `a - 1` that is a multiple of `2h`, `h = 1, 2, 4, …`."""
+function tree_sum(v)
+    v, h = copy(v), 1
+    while h < length(v)
+        foreach(a -> a + h <= length(v) && (v[a] += v[a + h]), 1:(2h):length(v))
+        h *= 2
+    end
+    return isempty(v) ? 0.0f0 : v[1]
+end
+
 """The site sums in the walk's order on the CPU (one lane per workgroup): per event, the
 values of its moved sites added in item order within each workgroup's items, then the
-workgroups' partials in increasing order."""
+workgroups' partials (`r.groups` workgroups) by the fold's tree."""
 function ordered_sums(case, r, σn)
     (; lat, σ, boxes, values) = case
     N = ndims(lat)
     regs = map(c -> _walk_region(boxes, c, lat), r.list)
     off = [0; cumsum([prod(t[2] for t in g) for g in regs])]
-    Q = max(cld(off[end], CorePotts._WALK_CHUNKS), 1)
+    Q = max(cld(off[end], r.groups), 1)
     s = copy(case.trk.sums[1].sum)
     for k in eachindex(r.list)
         c, d, g = r.list[k], daughter(r, k), regs[k]
-        parts = Dict{Int, Float32}()
+        w0, w1 = off[k] ÷ Q, (off[k + 1] - 1) ÷ Q
+        parts = zeros(Float32, max(w1 - w0 + 1, 0))
         for (j, I) in enumerate(CartesianIndices(ntuple(q -> g[q][2], N)))
             x = ntuple(N) do q
                 v = g[q][1] + I[q] - 1
@@ -271,11 +286,10 @@ function ordered_sums(case, r, σn)
             end
             i = linear_index(lat, x)
             (σ[i] == c && σn[i] != c) || continue
-            w = (off[k] + j - 1) ÷ Q
-            parts[w] = get(parts, w, 0.0f0) + values[i]
+            w = (off[k] + j - 1) ÷ Q - w0 + 1
+            parts[w] += values[i]
         end
-        total = 0.0f0
-        foreach(w -> total += parts[w], sort!(collect(keys(parts))))
+        total = 0.0f0 + tree_sum(parts)
         s[c] -= total
         d > 0 && (s[d] = total)
     end
@@ -413,11 +427,14 @@ function shape_cases(rng)
     return cases
 end
 
-"""Every case on `backend`, with each workgroup width in `lanes` (`nothing`: probed)."""
-function walk_suite(backend, todev; lanes = (nothing,), ordered = false)
+"""Every case on `backend`, with each workgroup width in `lanes` and each count of
+workgroups in `groups` (`nothing`: probed)."""
+function walk_suite(
+        backend, todev; lanes = (nothing,), groups = (nothing,), ordered = false
+    )
     rng = Xoshiro(2024)
-    for case in [random_cases(rng); shape_cases(rng)], L in lanes
-        r = run_round(backend, todev, case; lanes = L)
+    for case in [random_cases(rng); shape_cases(rng)], L in lanes, G in groups
+        r = run_round(backend, todev, case; lanes = L, groups = G)
         @test round_ok(case, r; ordered = ordered && L === nothing) == ALL_OK
     end
     return nothing
@@ -455,8 +472,13 @@ end
 @testitem "site walk: serial references on the CPU" setup = [CP_site_walk] tags = [
     :corepotts, :site_walk,
 ] begin
-    walk_suite(CorePotts.CPU(), copy; lanes = (nothing, 4, 32), ordered = true)
+    walk_suite(
+        CorePotts.CPU(), copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64),
+        ordered = true,
+    )
     walk_controls(CorePotts.CPU(), copy)
+    # the default grid is the thread count
+    @test setup_round(CorePotts.CPU(), copy, adjacent_case()).w.chunks == Threads.nthreads()
 end
 
 @testitem "site walk: no allocation of ours on the launch paths" setup = [
@@ -498,7 +520,7 @@ end
     if PottsDevices.on_device()
         backend = PottsDevices.device_backend()
         todev = PottsDevices.device_array
-        walk_suite(backend, todev; lanes = (nothing, 1, 64))
+        walk_suite(backend, todev; lanes = (nothing, 1, 64), groups = (nothing, 1, 7))
         walk_controls(backend, todev)
         # the ownership and the integer trackers repeat exactly
         for case in shape_cases(Xoshiro(5))

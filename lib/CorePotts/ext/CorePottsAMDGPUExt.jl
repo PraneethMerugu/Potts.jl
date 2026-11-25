@@ -120,4 +120,23 @@ function CorePotts._workgroup_limit_error(e::AMDGPU.HIP.HIPError)
     )
 end
 
+"""
+The workgroups of `L` lanes that the device runs at once for the compiled kernel: HIP's
+resident workgroups per compute unit for the kernel's registers and workgroup memory
+(`hipModuleOccupancyMaxActiveBlocksPerMultiprocessor`, no dynamic workgroup memory)
+times the device's compute units.
+"""
+function CorePotts._concurrent_groups(
+        obj::KernelAbstractions.Kernel{<:ROCBackend}, L, args...
+    )
+    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, nothing)
+    ctx = KernelAbstractions.mkcontext(obj, ndrange, iterspace)
+    k = AMDGPU.@roc launch = false obj.f(ctx, args...)
+    n = Ref{Cint}(0)
+    H = AMDGPU.HIP
+    H.hipModuleOccupancyMaxActiveBlocksPerMultiprocessor(n, k.fun, Cint(L), Csize_t(0))
+    units = H.attribute(AMDGPU.device(), H.hipDeviceAttributeMultiprocessorCount)
+    return Int(n[]) * Int(units)
+end
+
 end # module CorePottsAMDGPUExt
