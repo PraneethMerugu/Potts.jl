@@ -144,6 +144,12 @@ KA.@kernel function pass1_atomic!(p, f::F, g::G, args) where {F, G}
     )
 end
 
+# Linear probing stops after `PROBES` slots and adds to the global count instead. Unbounded
+# probing made a full table cost a scan of all `T` slots per insert (6.1 s instead of 50 ms
+# at 10⁶ cells, 1% dividing, one CPU thread). Sixteen probes find a key with high
+# probability up to a load of about 90%.
+const PROBES = 16
+
 struct TableSink{K, V}
     keys::K
     vals::V
@@ -153,7 +159,7 @@ end
 @inline function (s::TableSink)(count, q, idx, δ)
     key = q * s.nc + idx    # ≥ nc ≥ 1, so never the empty key 0
     h = Int32((UInt32(key) * 0x9e3779b1) % UInt32(s.T)) + Int32(1)
-    for _ in 1:s.T
+    for _ in 1:min(s.T, Int32(PROBES))
         r = Atomix.@atomicreplace s.keys[h] Int32(0) => key
         if r.success || r.old == key
             Atomix.@atomic s.vals[h] += δ
