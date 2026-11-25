@@ -4,6 +4,7 @@
 #   julia -t 1 --project=lib/CorePotts/test benchmark/site_walk.jl cpu
 #   julia -t 4 --project=lib/CorePotts/test benchmark/site_walk.jl cpu
 #   julia      --project=lib/CorePotts/test benchmark/site_walk.jl rocm
+# (`--backend=rocm` works too.)
 #
 # Cases (2D; every listed event divides its cell by the plane through its centroid normal
 # to the first axis, giving one half to a new cell):
@@ -40,7 +41,7 @@ using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, relatio
     init_moments, recompute_contact_count, recompute_site_sum, min_image
 const KA = CorePotts.KernelAbstractions
 
-const BACKEND_NAME = get(ARGS, 1, "cpu")
+const BACKEND_NAME = replace(get(ARGS, 1, "cpu"), "--backend=" => "")
 const ROCM = BACKEND_NAME == "rocm"
 if ROCM
     using AMDGPU
