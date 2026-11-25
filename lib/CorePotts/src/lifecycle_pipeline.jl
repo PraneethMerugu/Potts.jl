@@ -204,7 +204,6 @@ function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mc
     allocation_count!(D.scan, _lc_count, a)
     _alloc_spine_launch!(D.scan)
     _pipeline_quiet(backend, D) && return 2
-    _PIPELINE_SYNC[] && _pipeline_read_quiet(backend, D) && return 2 # measurement only
     _alloc_compact_launch!(D.scan, _lc_listed, a)
     site_walk!(D.walk, _lc_record, _lc_owner, a, D.hooks)
     D.cells!(a, D.items; ndrange = D.items)
@@ -216,16 +215,6 @@ end
 _pipeline_quiet(backend, D) = false
 # bounds: the totals have 7 entries
 _pipeline_quiet(::CPU, D) = @inbounds(D.scan.totals[_ALLOC_EVENTS]) == 0
-
-# Measurement only, removed before merge. On: a device round reads the scan's event count
-# after the spine (one synchronizing read of 4 bytes, not counted in the statistics) and
-# ends there when it is zero.
-const _PIPELINE_SYNC = Ref(false)
-_pipeline_read_quiet(::CPU, D) = false    # measurement only, removed before merge
-function _pipeline_read_quiet(backend, D)    # measurement only, removed before merge
-    _copy_to_host!(D.flagh, 1, D.scan.totals, _ALLOC_EVENTS, 1)
-    return @inbounds(D.flagh[1]) == 0    # bounds: `flagh` has one entry
-end
 
 """Whether the last checked round had an event (the CPU: a read of host memory; a device:
 one synchronizing read of 4 bytes, counted in `stats`)."""

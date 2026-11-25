@@ -26,8 +26,7 @@
 #                synchronize, per MCS; `events` counts the lifecycle events among them
 #   mcs host     the same, the host time until the 16th MCS is enqueued
 #
-# Medians over `samples` (default 31). `LC_SYNC=1` turns on the pipeline's measurement-only
-# quiet read (`CorePotts._PIPELINE_SYNC`), where the checkout has it.
+# Medians over `samples` (default 31).
 
 using Printf, Statistics
 using Potts, PottsModels
@@ -292,7 +291,6 @@ function per_launch(integ, snap, b, ns)
     isdefined(CorePotts, :_with_round) || return nothing
     D isa getfield(CorePotts, :LifecyclePipeline) || return nothing
     # stages launched alone need the state of a round with events before them
-    CorePotts._PIPELINE_SYNC[] && return nothing
     round = (; integ.p, mcs = 3)
     sp, wp = D.scan.params, D.walk.params
     after = stage_launches(D, CorePotts._with_round(D.args, round), sp, wp)
@@ -435,10 +433,8 @@ function main(args)
     b = DEV == "rocm" ? AMDGPU.ROCBackend() : KA.CPU()
     cases = split(get(args, 2, "min64,openvt,reference"), ',')
     ns = parse(Int, get(args, 3, "31"))
-    sync_on = get(ENV, "LC_SYNC", "") == "1" && isdefined(CorePotts, :_PIPELINE_SYNC)
-    sync_on && (CorePotts._PIPELINE_SYNC[] = true)
     println(
-        "# lifecycle_cost $(join(args, ' ')) threads=$(Threads.nthreads()) sync=$sync_on ",
+        "# lifecycle_cost $(join(args, ' ')) threads=$(Threads.nthreads()) ",
         "loadavg $(strip(read("/proc/loadavg", String)))"
     )
     for c in cases
