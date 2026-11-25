@@ -1,15 +1,14 @@
 # The allocation scan (`src/allocation_scan.jl`): a multi-workgroup reduce-then-scan that
 # lists the events without daughters, then the longest prefix of the events with daughters
 # that fits, lists the first free slots in ascending order and gives each event its first
-# daughter rank. Every case compares with a plain serial reference on random inputs;
-# rounds of stand-in stages check the free words and counts kept per tile against a
-# recount and the visited tiles against a reference; negative controls corrupt the counts,
-# the words and the daughters.
+# daughter rank. Every case compares with a plain serial reference on random inputs and
+# the producer's free words and counts against a recount; rounds of stand-in stages check
+# the visited tiles against a reference; negative controls corrupt the counts, the words
+# and the daughters.
 
 @testsetup module CP_allocation_scan
 using Test, CorePotts, Random
-using CorePotts: AllocationScan, allocation_scan!, allocation_allocate!, allocation_count!,
-    allocation_rebuild!
+using CorePotts: AllocationScan, allocation_scan!, allocation_allocate!, allocation_count!
 using CorePotts.KernelAbstractions: @kernel, @index
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
@@ -97,7 +96,7 @@ function pack(flags)
     return w
 end
 
-"""Recount the free flags of every tile and compare with the scan's kept counts and
+"""Recount the free flags of every tile and compare with the producer's counts and
 words."""
 function tile_counts_ok(a, free)
     n, T, c, f = a.capacity, a.lanes * a.per_lane, Array(a.free_counts), Array(free)
@@ -105,13 +104,12 @@ function tile_counts_ok(a, free)
         Array(a.free_words) == pack(f)
 end
 
-"""Rebuild the free slots, run the scan on `a` (device arrays from `todev`) and compare
-it with the reference; returns the result."""
+"""Run the scan on `a` (device arrays from `todev`) and compare it with the reference;
+returns the result."""
 function check_alloc(a, todev, events, daughters, free)
     f = todev(free)
-    allocation_rebuild!(a, f)
+    allocation_scan!(a, todev(events), todev(daughters), f)
     @test tile_counts_ok(a, f)
-    allocation_scan!(a, todev(events), todev(daughters))
     @test Array(a.event_words) == pack(events)
     r = alloc_result(a)
     ref = alloc_reference(events, daughters, free)
@@ -198,8 +196,7 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         s = AllocationScan(backend, n)
         events, daughters, free = alloc_input(rng, n; pe = 0.3)
         events[n], free[n], daughters[n] = true, false, Int32(1)
-        allocation_rebuild!(s, todev(free))
-        allocation_count!(s, todev(events), todev(daughters))
+        allocation_count!(s, todev(events), todev(daughters), todev(free))
         w = length(s.event_words)
         ones32 = todev(fill(typemax(UInt32) - UInt32(1), 1))
         copyto!(s.event_words, w, todev(fill(typemax(UInt32), 1)), 1, 1)
@@ -314,38 +311,31 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test_throws ArgumentError AllocationScan(backend, 10, 0)
         s = AllocationScan(backend, 4)
         e, d, f = todev(zeros(Bool, 4)), todev(zeros(Int32, 4)), todev(zeros(Bool, 4))
-        @test_throws DimensionMismatch allocation_scan!(a, e, d)
-        @test_throws DimensionMismatch allocation_count!(a, e, d)
-        @test_throws DimensionMismatch allocation_rebuild!(a, f)
+        @test_throws DimensionMismatch allocation_scan!(a, e, d, f)
+        @test_throws DimensionMismatch allocation_count!(a, e, d, f)
         # element types other than Bool events and free, Int32 daughters
-        @test_throws ArgumentError allocation_scan!(s, todev(zeros(Int32, 4)), d)
-        @test_throws ArgumentError allocation_scan!(s, e, todev(zeros(Int64, 4)))
-        @test_throws ArgumentError allocation_rebuild!(s, todev(zeros(UInt8, 4)))
+        @test_throws ArgumentError allocation_scan!(s, todev(zeros(Int32, 4)), d, f)
+        @test_throws ArgumentError allocation_scan!(s, e, todev(zeros(Int64, 4)), f)
+        @test_throws ArgumentError allocation_scan!(s, e, d, todev(zeros(UInt8, 4)))
     end
     return nothing
 end
 
-# Stand-in stages that call the scan's device helpers as the lifecycle's stages will: a
-# trigger (the producer's function) that stores event codes, among them negative ones, a
-# placement that fills the allocated free slots, a removal that frees slots.
+# Stand-in stages as the lifecycle's stages will run: a trigger (the producer's function)
+# that stores event codes, among them negative ones, and reads the free flags, a placement
+# that fills the allocated free slots, a removal that frees slots.
 function stand_in_trigger(args, i)
     c = args.src[i]
     args.codes[i] = c
-    return c, args.src_d[i]
+    return c, args.src_d[i], args.src_f[i]
 end
-@kernel function _stand_in_place!(free, free_slots, freel, taken)
+@kernel function _stand_in_place!(free, freel, taken)
     k = @index(Global, Linear)
-    if k <= taken
-        s = freel[k]
-        free[s] = false
-        CorePotts._alloc_slot_filled!(free_slots, s)
-    end
+    k <= taken && (free[freel[k]] = false)
 end
-@kernel function _stand_in_remove!(free, free_slots, slots)
+@kernel function _stand_in_remove!(free, slots)
     k = @index(Global, Linear)
-    s = slots[k]
-    free[s] = true
-    CorePotts._alloc_slot_freed!(free_slots, s)
+    free[slots[k]] = true
 end
 
 """Set tile `g`'s count `which` (`:events`, `:with_daughters` or `:free`) of `a` to `v`
@@ -367,10 +357,11 @@ end
 codes_of(rng, events) =
     Int32[e ? rand(rng, Int32[1, 2, 3, -5, typemin(Int32)]) : Int32(0) for e in events]
 
-"""One trigger launch for `events` and `daughters`; checks the stored event codes."""
-function trigger!(a, todev, codes, rng, events, daughters)
+"""One trigger launch for `events`, `daughters` and the free flags `fd` on the device;
+checks the stored event codes."""
+function trigger!(a, todev, codes, rng, events, daughters, fd)
     c = codes_of(rng, events)
-    args = (; src = todev(c), src_d = todev(daughters), codes)
+    args = (; src = todev(c), src_d = todev(daughters), src_f = fd, codes)
     allocation_count!(a, stand_in_trigger, args)
     @test Array(codes) == c
     return nothing
@@ -384,14 +375,13 @@ function alloc_rounds(backend, todev, a, rounds, rng)
     tiles = cld(n, T)
     free = rand(rng, n) .< 0.3
     fd, codes = todev(free), todev(zeros(Int32, n))
-    allocation_rebuild!(a, fd)
-    @test tile_counts_ok(a, fd)
     events, daughters = zeros(Bool, n), zeros(Int32, n)
     for _ in 1:rounds
         pe = rand(rng, (0.0, 0.01, 0.2, 0.6))
         events = collect(.!free .& (rand(rng, n) .< pe))
         daughters = Int32.(rand(rng, -1:3, n))
-        trigger!(a, todev, codes, rng, events, daughters)
+        trigger!(a, todev, codes, rng, events, daughters, fd)
+        @test tile_counts_ok(a, fd)
         allocation_allocate!(a)
         r = alloc_result(a)
         ref = alloc_reference(events, daughters, free)
@@ -402,28 +392,20 @@ function alloc_rounds(backend, todev, a, rounds, rng)
         pe == 0 && @test all(iszero, visits)
         taken = Int(r.totals[5])
         place! = _stand_in_place!(backend)
-        fs = CorePotts._alloc_free_slots(a)
-        taken > 0 && place!(fd, fs, a.free, taken; ndrange = taken)
+        taken > 0 && place!(fd, a.free, taken; ndrange = taken)
         free[ref.free[1:taken]] .= false
         occupied = findall(!, free)
         gone = Int32.(occupied[rand(rng, length(occupied)) .< 0.05])
         if !isempty(gone)
-            _stand_in_remove!(backend)(fd, fs, todev(gone); ndrange = length(gone))
+            _stand_in_remove!(backend)(fd, todev(gone); ndrange = length(gone))
             free[gone] .= true
         end
         @test Array(fd) == free
-        @test tile_counts_ok(a, fd)
     end
-    # negative controls. One wrong free count is caught by the recount; a rebuild repairs
-    # it.
     g = cld(tiles, 2)
     slots = min(g * T, n) - (g - 1) * T
-    set_count!(a, :free, g, Array(a.free_counts)[g] + Int32(1))
-    @test !tile_counts_ok(a, fd)
-    allocation_rebuild!(a, fd)
-    @test tile_counts_ok(a, fd)
-    # A count out of range sets the status: nothing proceeds, no tile is visited, and the
-    # result differs from the reference.
+    # negative controls. A count out of range sets the status: nothing proceeds, no tile
+    # is visited, and the result differs from the reference.
     events = collect(.!free .& (rand(rng, n) .< 0.3))
     daughters = Int32.(rand(rng, 0:2, n))
     ref = alloc_reference(events, daughters, free)
@@ -431,26 +413,23 @@ function alloc_rounds(backend, todev, a, rounds, rng)
             (:events, slots + 1), (:free, slots + 1), (:free, -1), (:with_daughters, -1),
             (:with_daughters, slots + 1),
         )
-        trigger!(a, todev, codes, rng, events, daughters)
+        trigger!(a, todev, codes, rng, events, daughters, fd)
         set_count!(a, which, g, Int32(v))
         allocation_allocate!(a)
         r = alloc_result(a)
         @test r.totals[6] == 1 && r.totals[4] == 0 && r.totals[5] == 0
         @test r != ref
         @test all(iszero, Array(a.sums)[5, :])
-        allocation_rebuild!(a, fd)
     end
     word_controls(backend, todev, a, free)
     return nothing
 end
 
-"""A round on `a` after `corrupt!(fd)` edits the free slots on the device (or
-`spoil!()` the daughters after counting): the status is set. Slot 1 is occupied and holds
-an event that wants one daughter, and slot 2 is free, so compaction visits and walks tile
-1 unless a count is out of range."""
-function word_control(
-        corrupt!::F, backend, todev, a, free; spoil! = () -> nothing, slot1 = false
-    ) where {F}
+"""A round on `a` in which `corrupt!()` edits the scan's words or daughters after
+counting: the status is set. Slot 1 holds an event that wants one daughter (and is free
+when `slot1`), and slot 2 is free, so compaction visits and walks tile 1 unless a count is
+out of range."""
+function word_control(corrupt!::F, backend, todev, a, free; slot1 = false) where {F}
     n, T = a.capacity, a.lanes * a.per_lane
     f = copy(free)
     f[1] = slot1
@@ -458,11 +437,8 @@ function word_control(
     e = zeros(Bool, n)
     d = zeros(Int32, n)
     e[1], d[1] = true, Int32(1)
-    fd = todev(f)
-    allocation_rebuild!(a, fd)
-    corrupt!(fd)
-    allocation_count!(a, todev(e), todev(d))
-    spoil!()
+    allocation_count!(a, todev(e), todev(d), todev(f))
+    corrupt!()
     allocation_allocate!(a)
     totals = Array(a.totals)
     @test totals[6] == 1
@@ -472,37 +448,23 @@ function word_control(
     return nothing
 end
 
-"""Negative controls on the free words and the daughters: a slot freed twice, a slot
-filled while not free, a stale free bit, an event on a free slot, and daughters changed
-after counting each set the status."""
+"""Negative controls on the free words and the daughters: a free bit set after counting,
+an event on a free slot, and daughters changed after counting each set the status."""
 function word_controls(backend, todev, a, free)
-    fs = CorePotts._alloc_free_slots(a)
-    # freed twice: the atomic `or` sets the bit once, the count rises twice
-    word_control(backend, todev, a, free) do fd
-        _stand_in_remove!(backend)(fd, fs, todev(Int32[1, 1]); ndrange = 2)
-        @test !tile_counts_ok(a, fd)
-    end
-    # filled while not free: the bit stays clear, the count falls
-    word_control(backend, todev, a, free) do fd
-        _stand_in_place!(backend)(fd, fs, todev(Int32[1]), 1; ndrange = 1)
-        @test !tile_counts_ok(a, fd)
-    end
     # a stale free bit: slot 1's bit set with no count
-    word_control(backend, todev, a, free) do fd
+    word_control(backend, todev, a, free) do
         w = Array(a.free_words)
         w[1] |= UInt32(1)
         copyto!(a.free_words, w)
-        @test !tile_counts_ok(a, fd)
     end
     # an event on a free slot: the words and counts agree, but the bits overlap
-    word_control(fd -> @test(tile_counts_ok(a, fd)), backend, todev, a, free; slot1 = true)
+    word_control(() -> nothing, backend, todev, a, free; slot1 = true)
     # the daughters changed after counting: more daughters, and none (the event then
     # counts as one without daughters)
     for v in (Int32(2), Int32(0))
         spoil!() = copyto!(a.daughters, 1, todev(Int32[v]), 1, 1)
-        word_control(fd -> nothing, backend, todev, a, free; spoil!)
+        word_control(spoil!, backend, todev, a, free)
     end
-    allocation_rebuild!(a, todev(free))
     return nothing
 end
 
@@ -538,7 +500,7 @@ end
     # whose frames AllocCheck may collapse into "multiple call sites") do not count.
     a = AllocationScan(CorePotts.CPU(), 1000)
     e, d, f = zeros(Bool, 1000), zeros(Int32, 1000), zeros(Bool, 1000)
-    args = (; src = zeros(Int32, 1000), src_d = d, codes = zeros(Int32, 1000))
+    args = (; src = zeros(Int32, 1000), src_d = d, src_f = f, codes = zeros(Int32, 1000))
     src = joinpath("CorePotts", "src")
     function ours(alloc)
         for sf in alloc.backtrace
@@ -550,11 +512,10 @@ end
     end
     for (fn, types) in (
             (allocation_allocate!, (typeof(a),)),
-            (allocation_count!, typeof.((a, e, d))),
+            (allocation_count!, typeof.((a, e, d, f))),
             (allocation_count!, typeof.((a, stand_in_trigger, args))),
-            (allocation_scan!, typeof.((a, e, d))),
+            (allocation_scan!, typeof.((a, e, d, f))),
             (allocation_scan!, typeof.((a, stand_in_trigger, args))),
-            (allocation_rebuild!, typeof.((a, f))),
             (CorePotts._alloc_spine_launch!, (typeof(a),)),
             (CorePotts._alloc_compact_launch!, (typeof(a),)),
         )
