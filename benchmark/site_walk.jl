@@ -208,7 +208,7 @@ function run_case(b, spin, name, dims, frac, rng)
                     AMDGPU.HIP.record(ev[j + 1])
                 end
                 AMDGPU.HIP.synchronize(ev[5])
-                d = ntuple(j -> AMDGPU.HIP.elapsed(ev[j], ev[j + 1]) * 1.0e3, 4)
+                d = ntuple(j -> AMDGPU.HIP.elapsed(ev[j], ev[j + 1]) * 1.0e6, 4)  # s → µs
                 # the host's enqueue of a whole round, behind a spinner
                 restore!()
                 spin()
