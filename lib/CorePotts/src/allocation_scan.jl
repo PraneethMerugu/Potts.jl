@@ -38,10 +38,11 @@
 #            gives each lane's prefix within the tile, and each lane then walks the set bits
 #            of its words (trailing-zero count), evaluates the producer's function at the
 #            event bits only, for their daughters, and writes each listed entry once. Any
-#            other tile reads no word. A visited tile whose population counts differ from
-#            its event count or free count, or whose event and free words share a bit (an
-#            event on a free slot), sets the status word and writes nothing; so does a walk
-#            whose daughters differ from the counts.
+#            other tile reads no word and skips the lane scan (`_visit_steps`). A visited
+#            tile whose population counts differ from its event count or free count, or
+#            whose event and free words share a bit (an event on a free slot), sets the
+#            status word and writes nothing; so does a walk whose daughters differ from the
+#            counts.
 #
 # The status therefore catches counts out of range anywhere, and in a visited tile: words
 # that disagree with their counts, an event on a free slot, and daughters that differ from
@@ -770,6 +771,15 @@ end
     return g <= p.tiles && @inbounds(p.sums[5, g]) != 0 ? p.Kw : 0
 end
 
+"""
+The lane-scan steps of compaction: none in a tile that is not visited (lane 1 reported
+`-1` events, `_lane_reduce!`), else `steps`. Every lane reads it after the first barrier;
+step 1 writes only buffer 2, and buffer 1 is written again only after step 1's barrier,
+so every lane reads the flag before it can change. It needs no workgroup memory beyond the
+scan's: the compaction's two buffers of four counters fill Metal's 32 KB at 1024 lanes.
+"""
+@inline _visit_steps(lds, steps) = @inbounds(lds[1, 1, 1]) < Int32(0) ? 0 : steps
+
 """Whether visited tile `g`'s events are walked: it holds an event without daughters, or
 the daughters wanted before it are at most `F`."""
 @inline function _tile_walks(p, g)
@@ -784,7 +794,8 @@ free slots by population count, and the daughters and events with daughters of a
 tile. With one lane its prefix within the tile is zero, so it reads no daughters here and
 reports the tile's counts; its walk checks them (`_lane_compact!`). A word whose event and
 free bits overlap (an event on a free slot) reports `typemax(Int32)` free slots, more than
-any tile holds.
+any tile holds. In a tile that is not visited (`Kw = 0`) lane 1 reports `-1` events, the
+visit flag that `_visit_steps` reads; no other count is ever negative.
 """
 @inline function _lane_reduce!(lds, p, f::F, args, g, t, Kw) where {F}
     s = ntuple(_ -> Int32(0), Val(4))
@@ -809,6 +820,7 @@ any tile holds.
         # bounds: Kw > 0, so g is a visited tile, ≤ the tiles
         s = (s[1], @inbounds(p.counts[2, g]), s[3], @inbounds(p.counts[3, g]))
     end
+    (t == 1) & (Kw == 0) && (s = (Int32(-1), s[2], s[3], s[4]))
     _lds_set!(lds, t, 1, s)
     return nothing
 end
@@ -901,8 +913,9 @@ end
 Pass 2 of the allocation: workgroup `g` of `L` lanes reads tile `g`'s words from its
 prefix `sums[:, g]` and writes the event list, the first daughter ranks and its part of the
 free list, if the spine marked the tile and its words match its counts (else it sets the
-status and writes nothing); any other workgroup reads no word. Every workgroup runs the
-lane-scan steps, so the barrier count is uniform without workgroup memory beyond the scan.
+status and writes nothing). Any other workgroup reads no word and skips the lane-scan
+steps: the trip count comes from lane 1's first counter in buffer 1 (`_visit_steps`), the
+same for every lane of the workgroup.
 """
 @kernel function _alloc_compact!(p, f::F, args, ::Val{M}) where {F, M}
     lds = @localmem Int32 (M, 4, 2)
@@ -911,7 +924,7 @@ lane-scan steps, so the barrier count is uniform without workgroup memory beyond
     _groupsize_set!(p.gsz, g, t, prod(@groupsize()))
     _lane_reduce!(lds, p, f, args, g, t, _visit_words(p, g))
     @synchronize
-    for k in 1:p.steps
+    for k in 1:_visit_steps(lds, p.steps)
         tk = @index(Local, Linear)
         _lane_scan_step!(lds, tk, k, Val(4))
         @synchronize
