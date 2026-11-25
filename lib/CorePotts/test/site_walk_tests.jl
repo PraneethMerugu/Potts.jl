@@ -61,12 +61,11 @@ function new_owner(e, i, x)
 end
 
 """A case: the lattice, the ownership and kinds of `ncell` cells in `capacity` slots (the
-rest free, kind 7, in no mask), the boxes, the trackers, the site values and the events."""
-function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, pad = 2, ops = nothing)
+rest free, kind 7, in no mask), the trackers, the site values and the events."""
+function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, ops = nothing)
     N = ndims(lat)
     kind = fill(Int32(7), capacity)
     kind[1:ncell] .= something(kinds, rand(rng, Int32(1):Int32(3), ncell))
-    boxes = boxes_of(rng, lat, σ, capacity, pad)
     values = rand(rng, Float32, nsites(lat)) .+ 0.5f0
     mom = init_moments(σ, lat, capacity)
     volume = zeros(Int32, capacity)
@@ -85,7 +84,7 @@ function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, pad = 2, ops 
         end
     end
     knew = rand(rng, Int32(1):Int32(3), capacity)
-    return (; lat, σ, kind, ncell, boxes, trk, values, ev = (; op, normal, knew))
+    return (; lat, σ, kind, ncell, trk, values, ev = (; op, normal, knew))
 end
 
 """Each cell divides, is removed, changes kind, converts into a new cell or does nothing."""
@@ -112,35 +111,20 @@ function voronoi(rng, lat, ncell; medium = 0.05)
     return σ
 end
 
-"""The box of each cell around its sites (offsets from its first site), widened by up to
-`pad` on each side (the walk cuts it on a closed axis); a cell without sites gets an empty
-box."""
-function boxes_of(rng, lat, σ, capacity, pad)
+"""The exact box of each cell about its anchor (the walk's boxes of a round); a cell
+without sites gets an empty box."""
+function exact_boxes(lat, σ, anchor, capacity)
     N = ndims(lat)
-    ref, hi = zeros(Int32, N, capacity), zeros(Int32, N, capacity)
-    lo = ones(Int32, N, capacity)
-    seen = falses(capacity)
+    lo = fill(typemax(Int32), N, capacity)
+    hi = fill(typemin(Int32), N, capacity)
     for i in 1:nsites(lat)
         c = σ[i]
         c == 0 && continue
-        x = coordinates(lat, i)
-        if !seen[c]
-            seen[c] = true
-            ref[:, c] .= x
-            lo[:, c] .= 0
-        end
-        δ = min_image(lat, x, ntuple(d -> Int(ref[d, c]), N))
-        for d in 1:N
-            lo[d, c] = min(lo[d, c], δ[d])
-            hi[d, c] = max(hi[d, c], δ[d])
-        end
+        δ = min_image(lat, coordinates(lat, i), ntuple(d -> Int(anchor[d, c]), N))
+        lo[:, c] .= min.(lo[:, c], δ)
+        hi[:, c] .= max.(hi[:, c], δ)
     end
-    for c in 1:capacity, d in 1:N
-        seen[c] || continue
-        lo[d, c] -= rand(rng, 0:pad)
-        hi[d, c] += rand(rng, 0:pad)
-    end
-    return (; ref, lo, hi)
+    return (; ref = anchor, lo, hi)
 end
 
 """The trackers on the device (`todev` copies; on the CPU, `copy`)."""
@@ -167,10 +151,10 @@ end
 
 """The scan and walk of a case on `backend`, ready to run: the state is copied."""
 function setup_round(backend, todev, case; lanes = nothing, groups = nothing)
-    (; lat, σ, kind, boxes, trk, ev) = case
+    (; lat, σ, kind, trk, ev) = case
     scan = AllocationScan(backend, length(kind))
     scan!(scan, todev, case)
-    dσ, dkind, dboxes = todev(σ), todev(kind), map(todev, boxes)
+    dσ, dkind = todev(σ), todev(kind)
     dtrk = dev_trackers(todev, trk)
     args = (;
         op = todev(ev.op), normal = todev(ev.normal), knew = todev(ev.knew), kind = dkind,
@@ -178,20 +162,19 @@ function setup_round(backend, todev, case; lanes = nothing, groups = nothing)
     )
     w = if lanes === nothing
         rule = (event_data, new_owner, args)
-        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk; rule, groups)
+        SiteWalk(scan, lat, dσ, dkind, dtrk; rule, groups)
     else
-        SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk, lanes; groups)
+        SiteWalk(scan, lat, dσ, dkind, dtrk, lanes; groups)
     end
-    return (; scan, w, σ = dσ, boxes = dboxes, trk = dtrk, args)
+    return (; scan, w, σ = dσ, trk = dtrk, args)
 end
 
 """Another round on the scan and walk of `s`: loads `case` (a case of the same lattice and
-capacity: its state, boxes and events), runs its scan and walk, and returns the results."""
+capacity: its state and events), runs its scan and walk, and returns the results."""
 function rerun!(s, todev, case)
-    (; σ, kind, boxes, trk, ev) = case
+    (; σ, kind, trk, ev) = case
     copyto!(s.σ, σ)
     copyto!(s.args.kind, kind)
-    foreach(copyto!, s.boxes, boxes)
     for k in (:volume, :anchor, :m1, :m2)
         copyto!(s.trk[k], trk[k])
     end
@@ -210,8 +193,8 @@ function with_ops(case, ops)
     return (; case..., ev = (; case.ev..., op))
 end
 
-"""The case after round `r` (valid): the new ownership, kinds and trackers, boxes around
-the new cells, and free slots recomputed from the volume (as a producer does)."""
+"""The case after round `r` (valid): the new ownership, kinds and trackers, and free slots
+recomputed from the volume (as a producer does)."""
 function advance(case, r)
     x = expected(case, r)
     trk = (;
@@ -219,8 +202,7 @@ function advance(case, r)
         contacts = map((c, n) -> (; c..., count = n), case.trk.contacts, r.counts),
         sums = map((t, v) -> (; t..., sum = v), case.trk.sums, r.sums),
     )
-    boxes = boxes_of(Xoshiro(0), case.lat, x.σ, length(case.kind), 0)
-    return (; case..., σ = x.σ, kind = x.kind, boxes, trk, free = r.volume .== 0)
+    return (; case..., σ = x.σ, kind = x.kind, trk, free = r.volume .== 0)
 end
 
 """The round's results on the host."""
@@ -319,8 +301,9 @@ end
 values of its moved sites added in item order within each workgroup's items, then the
 workgroups' partials (`r.groups` workgroups) by the fold's tree."""
 function ordered_sums(case, r, σn)
-    (; lat, σ, boxes, values) = case
+    (; lat, σ, values) = case
     N = ndims(lat)
+    boxes = exact_boxes(lat, σ, case.trk.anchor, length(case.kind))
     regs = map(c -> _walk_region(boxes, c, lat), r.list)
     off = [0; cumsum([prod(t[2] for t in g) for g in regs])]
     Q = max(cld(off[end], r.groups), 1)
@@ -430,7 +413,7 @@ function adjacent_case(;
     op = zeros(Int32, capacity)
     op[1:length(ops)] .= ops
     case = make_case(
-        Xoshiro(1), lat, σ, 3, capacity; kinds = Int32[1, 1, 3], pad = 0, ops = op
+        Xoshiro(1), lat, σ, 3, capacity; kinds = Int32[1, 1, 3], ops = op
     )
     case.ev.normal[:, 1] .= (1, 0)
     case.ev.normal[:, 2] .= (-1, 0)
@@ -454,28 +437,24 @@ function random_cases(rng)
 end
 
 """Special shapes: one giant cell on a periodic lattice (its box the whole lattice), a
-diagonal band (its box 8 times its volume), cells without sites (an empty box, a box off a
-closed lattice) and removals next to divisions."""
+diagonal band (its box 8 times its volume), cells without sites (an empty box) and
+removals next to divisions."""
 function shape_cases(rng)
     cases = []
     # one giant cell around a small one, both dividing
     lat = Lattice((48, 40))
     σ = Int32[(x in 10:17 && y in 5:12) ? 2 : 1 for x in 1:48, y in 1:40][:]
-    push!(cases, make_case(rng, lat, σ, 2, 6; pad = 50, ops = Int32[1, 1, 0, 0, 0, 0]))
+    push!(cases, make_case(rng, lat, σ, 2, 6; ops = Int32[1, 1, 0, 0, 0, 0]))
     # a diagonal band between two cells, dividing along the band
     lat = Lattice((64, 64); boundary = Closed())
     σ = Int32[abs(x - y) <= 3 ? 1 : (x > y ? 2 : 3) for x in 1:64, y in 1:64][:]
     c = make_case(rng, lat, σ, 3, 8; ops = Int32[1, 2, 0, 0, 0, 0, 0, 0])
     c.ev.normal[:, 1] .= (1, 1)
     push!(cases, c)
-    # cells 4 and 5 hold no sites: 4 has an empty box, 5 a box off the closed lattice
+    # cells 4 and 5 hold no sites (empty boxes)
     lat = Lattice((20, 12); boundary = Closed())
     σ = voronoi(rng, lat, 3)
-    c = make_case(rng, lat, σ, 5, 10; ops = Int32[1, 2, 1, 3, 4, 0, 0, 0, 0, 0])
-    c.boxes.ref[:, 5] .= (100, 100)
-    c.boxes.lo[:, 5] .= 0
-    c.boxes.hi[:, 5] .= 2
-    push!(cases, c)
+    push!(cases, make_case(rng, lat, σ, 5, 10; ops = Int32[1, 2, 1, 3, 4, 0, 0, 0, 0, 0]))
     # removals next to divisions, and the touching daughters
     push!(cases, adjacent_case(; ops = (REMOVE, DIVIDE)), adjacent_case())
     return cases
@@ -619,8 +598,7 @@ end
         @test isempty(filter(ours, check_allocs(fn, types)))
     end
     # negative control: the constructor allocates the buffers, and the rule sees it
-    boxes = adjacent_case().boxes
-    types = typeof.((s.scan, s.w.params.lat, s.σ, s.args.kind, boxes, s.trk, 1))
+    types = typeof.((s.scan, s.w.params.lat, s.σ, s.args.kind, s.trk, 1))
     control = check_allocs(SiteWalk, types)
     @test !isempty(filter(ours, control))
 end

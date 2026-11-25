@@ -23,7 +23,8 @@
 # Columns:
 #   events     listed events; box_sites = S, the items of the walk; owned_sites = the
 #              sites of the event cells; moved = the sites that change owner
-#   regions_us, pass1_us, pass2_us, fold_us   the stages (three, one, one, one launches)
+#   regions_us, pass1_us, pass2_us, fold_us   the stages (three, one, one, one launches;
+#              the regions start with the exact box pass over the lattice)
 #   total_us   the four stages
 #   ns_owned, ns_box   total per owned site and per box site
 #   ns_owned_thr       ns_owned times the threads (the CPU target is ≤ 3)
@@ -107,27 +108,6 @@ const CASES = (
     ("1e6", (8000, 8000), 0.01), ("1e6", (8000, 8000), 0.1), ("small", (64, 64), 0.1),
 )
 
-"""The boxes of every cell: exact bounding boxes (the band's is the whole lattice)."""
-function boxes_of(lat, σ, cap)
-    ref, lo, hi = ones(Int32, 2, cap), ones(Int32, 2, cap), zeros(Int32, 2, cap)
-    big = fill(typemax(Int32), 2, cap)
-    small = fill(typemin(Int32), 2, cap)
-    for i in eachindex(σ)
-        c = σ[i]
-        c == 0 && continue
-        x = CorePotts.coordinates(lat, i)
-        for d in 1:2
-            big[d, c] = min(big[d, c], x[d])
-            small[d, c] = max(small[d, c], x[d])
-        end
-    end
-    for c in 1:cap, d in 1:2
-        big[d, c] > small[d, c] && continue
-        ref[d, c], lo[d, c], hi[d, c] = big[d, c], 0, small[d, c] - big[d, c]
-    end
-    return (; ref, lo, hi)
-end
-
 """Median of each column of a vector of tuples."""
 medians(s) = ntuple(j -> median(getindex.(s, j)), length(first(s)))
 
@@ -150,7 +130,6 @@ function run_case(b, spin, name, dims, frac, rng)
     surface = recompute_contact_count(σ, kind, lat, Moore(1), 0b1111, cap)
     bykind = recompute_contact_count(σ, kind, lat, Moore(1), 0b0110, cap)
     sum0 = recompute_site_sum(σ, values, cap)
-    boxes = map(todev, boxes_of(lat, σ, cap))
     dkind = todev(kind)
     scan = AllocationScan(b, cap)
     allocation_scan!(scan, todev(events), todev(fill(Int32(1), cap)), todev(free))
@@ -171,7 +150,7 @@ function run_case(b, spin, name, dims, frac, rng)
         t = merge(base, extra)
         # the rule reads the trackers that only the fold writes (the walk's contract)
         args = (; t.volume, t.m1, t.anchor, lat)
-        w = SiteWalk(scan, lat, dσ, dkind, boxes, t; rule = (event_data, new_owner, args))
+        w = SiteWalk(scan, lat, dσ, dkind, t; rule = (event_data, new_owner, args))
         # the rule's arguments converted once, as a caller would
         rule = (event_data, new_owner, CorePotts.walk_args(w, args))
         function restore!()

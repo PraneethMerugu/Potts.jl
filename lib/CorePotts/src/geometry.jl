@@ -39,12 +39,12 @@ julia> min_image(l, (9,), (1,)), min_image(l, (6,), (1,))
 ```
 """
 @inline function min_image(l::Lattice{N}, x::NTuple{N, Int}, a::NTuple{N, Int}) where {N}
-    return ntuple(Val(N)) do d
-        δ = x[d] - a[d]
-        n = l.dims[d]
-        l.periodic[d] ? δ - n * fld(δ + cld(n, 2) - 1, n) : δ
-    end
+    return ntuple(d -> _axis_image(x[d] - a[d], l.dims[d], l.periodic[d]), Val(N))
 end
+
+"""The minimum image of offset `δ` on one axis of length `n`: wrapped into `(-n/2, n/2]`
+on a periodic axis, unchanged on a closed one."""
+@inline _axis_image(δ, n, periodic) = periodic ? δ - n * fld(δ + cld(n, 2) - 1, n) : δ
 
 # bounds: c ≤ capacity and d ≤ N, the rows of anchor
 @inline function anchor(cell, c, ::Val{N}) where {N}
