@@ -1,15 +1,17 @@
 # The allocation scan: a multi-workgroup reduce-then-scan over cell slots that allocates
 # daughter ids deterministically (prior work: Merrill and Garland's reduce-then-scan).
 #
-# Two bitmasks of 32-bit words cover the slots: slot `i` is bit `(i - 1) % 32` of word
+# Three bitmasks of 32-bit words cover the slots: slot `i` is bit `(i - 1) % 32` of word
 # `(i - 1) ÷ 32 + 1`.
 #
-#   event words   one bit per slot with an event
-#   free words    one bit per free slot
+#   event words     one bit per slot with an event
+#   free words      one bit per free slot
+#   proceed words   one bit per slot whose event proceeds this round: cleared by the
+#                   count, set by compaction (so a later stage asks it in O(1))
 #
-# Both are written each round by the producer's count (`allocation_count!`); the free
-# slots are recomputed every round, and nothing about them persists between rounds. The
-# count stores nothing else: compaction evaluates the producer's function again at the
+# The first two are written each round by the producer's count (`allocation_count!`); the
+# free slots are recomputed every round, and nothing about them persists between rounds.
+# The count stores nothing else: compaction evaluates the producer's function again at the
 # event slots for the daughters each event wants. The function must therefore give the
 # same daughters at both calls of a round (pure within the round; any store it makes must
 # be idempotent). A store between the producer's reads, which might alias them, would keep
@@ -41,8 +43,9 @@
 #            other tile reads no word and skips the lane scan (`_visit_steps`). A visited
 #            tile whose population counts differ from its event count or free count, or
 #            whose event and free words share a bit (an event on a free slot), sets the
-#            status word and writes nothing; so does a walk whose daughters differ from the
-#            counts.
+#            status word and writes nothing. A walk whose daughters differ from the counts
+#            sets the status after its entries are written (all within the lists). The walk
+#            also stores one bit per slot whose event proceeds (`proceed_words`).
 #
 # The status therefore catches counts out of range anywhere, and in a visited tile: words
 # that disagree with their counts, an event on a free slot, and daughters that differ from
@@ -137,7 +140,7 @@ end
 end
 
 """
-    AllocationScan(backend, capacity)
+    AllocationScan(backend, capacity; producer = nothing)
 
 Preallocated buffers and kernels of the allocation scan over `capacity` cell slots on a
 KernelAbstractions `backend` (`1 ≤ capacity < typemax(Int32)`: slot ids and counters are
@@ -155,15 +158,24 @@ device (`z` = `totals[7]`, `m` = `totals[4]`):
 - `free[1:t]`: the first free slots in ascending order, `t` = `totals[5]` of them (the
   daughters allocated); up to `min(f, d)` are written (`f` = `totals[3]`, `d` =
   `totals[2]`);
+- `proceed_words`: one bit per slot (the layout of the event words), set when the slot's
+  event proceeds (is in `list[1:m]`); read with `_alloc_proceeds`;
 - `totals`: events wanted, daughters wanted, free slots, events that proceed, daughters
   allocated, status, events without daughters (`Int32`). The status is 1 when a tile count
-  is out of range (then nothing proceeds and the lists are not written), or when a visited
-  tile's words or daughters disagree with its counts, or an event is on a free slot (that
-  tile writes nothing). With status 1 the round is invalid and must not be applied.
+  is out of range (then nothing proceeds and the lists are not written), when a visited
+  tile's words disagree with its counts or an event is on a free slot (that tile writes
+  nothing), or when the daughters a walk reads from the producer disagree with the counts
+  (an impure producer; the walk may already have written entries, all within the lists).
+  With status 1 the round is invalid and must not be applied.
 
 The workgroup is probed once here from the compiled kernels (`_kernel_groupsize`), and
 every buffer is sized by `capacity`; a round allocates nothing but what the backend's
-launches allocate.
+launches allocate. `producer = (f, args)` gives the producer's function and arguments of
+the rounds (device arrays, or [`allocation_args`](@ref)): the count and compact kernels
+inline `f`, and a heavy `f` may allow fewer work items per workgroup (a backend may size
+each compiled kernel's limit, as Metal does), so the probe launches them with these types.
+Without it the probe uses flag inputs (`events`, `daughters`, `free`). Rounds must use `f`
+and `args` of the probed types; another producer may need a scan of its own.
 """
 struct AllocationScan{
         B, V <: AbstractVector{Int32}, W <: AbstractVector{UInt32},
@@ -179,6 +191,7 @@ struct AllocationScan{
     tile_map::_TileMap  # the tile of a slot
     event_words::W      # (words): one bit per slot with an event (stored by the producer)
     free_words::W       # (words): one bit per free slot (stored by the producer)
+    proceed_words::W    # (words): one bit per slot whose event proceeds (compaction)
     counts::S           # (3, tiles): events, daughters wanted, events that want daughters
     free_counts::V      # (tiles): free slots (stored by the producer)
     sums::S             # (5, tiles): exclusive prefixes of the four counts; visit flag
@@ -193,10 +206,18 @@ struct AllocationScan{
     compact!::K4
 end
 
-function AllocationScan(backend, capacity::Integer)
+function AllocationScan(backend, capacity::Integer; producer = nothing)
     _check_capacity(capacity)
     M = _scan_lanes(backend, _probe_groupsize(backend, cld(capacity, _ALLOC_BITS)))
-    return AllocationScan(backend, capacity, min(M, _kernel_groupsize(backend, Val(M))), M)
+    f, args = something(producer, (_flag_slot, _flag_args(backend)))
+    L = min(M, _kernel_groupsize(backend, Val(M), f, args))
+    return AllocationScan(backend, capacity, L, M)
+end
+
+"""Flag inputs of one slot on `backend`, the types of `allocation_count!`'s vector form."""
+function _flag_args(b)
+    e, d = KernelAbstractions.zeros(b, Bool, 1), KernelAbstractions.zeros(b, Int32, 1)
+    return (; events = e, daughters = d, free = e)
 end
 
 """
@@ -217,7 +238,7 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     spine!, compact! = _alloc_spine!(backend, Int(L)), _alloc_compact!(backend, Int(L))
     return AllocationScan(
         backend, Int(capacity), Int(L), p.Kw * _ALLOC_BITS, p.Ks, p.steps, Val(Int(M)),
-        p.tile_map, p.event_words, p.free_words, p.counts, p.free_counts,
+        p.tile_map, p.event_words, p.free_words, p.proceed_words, p.counts, p.free_counts,
         p.sums, p.totals, p.list, p.first, p.free, p.gsz,
         KernelAbstractions.argconvert(spine!, p), count!, spine!, compact!
     )
@@ -233,6 +254,7 @@ function _alloc_params(backend, capacity, L)
         n = Int(capacity), tiles, Kw = K ÷ _ALLOC_BITS, Ks = cld(tiles, L),
         steps = _scan_steps(L), L = Int(L), T = Int(L * K), tile_map = _TileMap(L * K),
         event_words = z(UInt32, words), free_words = z(UInt32, words),
+        proceed_words = z(UInt32, words),
         counts = z(Int32, 3, tiles),
         free_counts = z(Int32, tiles), sums = z(Int32, 5, tiles),
         totals = z(Int32, _ALLOC_TOTALS), list = z(Int32, capacity),
@@ -297,8 +319,9 @@ tile's counts. `f` runs in a kernel, so it must be device code. It must be pure 
 round: [`allocation_allocate!`](@ref) evaluates it again at the event slots and expects
 the same daughters (a walked tile whose daughters differ sets the status). Any per-slot
 result it stores (the trigger's event codes) must be the same at both calls. `args` is
-converted for the device at every launch, and `f`'s kernel must accept the scan's
-workgroup size.
+converted for the device at every launch, unless it is already in device form
+([`allocation_args`](@ref)). `f`'s kernel must accept the scan's workgroup size (give
+`f` and `args` to [`AllocationScan`](@ref) as `producer`).
 
 The second form reads `events` and `free` (`Bool`) and `daughters` (`Int32`), one per
 slot of the capacity.
@@ -321,6 +344,17 @@ end
 # bounds: i ≤ the capacity, the length of the vectors (checked by `allocation_count!`)
 @inline _flag_slot(args, i) =
     (@inbounds(args.events[i]), @inbounds(args.daughters[i]), @inbounds(args.free[i]))
+
+"""
+    allocation_args(a::AllocationScan, args)
+
+`args` in the device form that the scan's kernels take (KernelAbstractions' argument
+conversion of `a`'s backend). Pass the result to [`allocation_count!`](@ref),
+[`allocation_allocate!`](@ref) and [`allocation_scan!`](@ref) to convert once instead of
+at every launch, which costs host time per array. The result refers to the arrays of
+`args` without keeping them alive: keep `args` while it is used.
+"""
+allocation_args(a::AllocationScan, args) = KernelAbstractions.argconvert(a.count!, args)
 
 """
     allocation_allocate!(a::AllocationScan, f, args)
@@ -403,6 +437,18 @@ end
 @inline function _alloc_word_bit(i)
     j = (i - 1) % UInt32
     return Int(j >> 5) + 1, UInt32(1) << (j & UInt32(31))
+end
+
+"""
+    _alloc_proceeds(proceed_words, i) -> Bool
+
+Whether the event of slot `i` (`1 ≤ i ≤` the capacity) proceeds this round, from the scan's
+`proceed_words` (device code; valid after the round's compaction, when the status is 0).
+"""
+@inline function _alloc_proceeds(words, i)
+    w, bit = _alloc_word_bit(i)
+    # bounds: i ≤ the capacity, so w ≤ the words, the length of `words`
+    return @inbounds(words[w]) & bit != UInt32(0)
 end
 
 """Word `w` of `words`, with the bits of slots past the capacity `n` cleared."""
@@ -496,6 +542,7 @@ with daughters, free slots.
         # bounds: w ≤ the words, the length of both word vectors
         @inbounds p.event_words[w] = x
         @inbounds p.free_words[w] = y
+        @inbounds p.proceed_words[w] = UInt32(0)
         s = _add(s, c)
     end
     return s
@@ -613,27 +660,24 @@ function _probe_groupsize(backend, n::Integer)
 end
 
 """
-    _kernel_groupsize(backend, Val(M)) -> Int
+    _kernel_groupsize(backend, Val(M), f, args) -> Int
 
-The fewest work items per workgroup that the backend picks for the producer (with flag
-inputs), spine and compact kernels, launched over `M` items with the workgroup
-left open: the backend sizes it from the compiled kernel's own limit (on Metal each
-pipeline has its own). The probe's buffers have the scan's types and its sizes are zero,
-so the launches read and store nothing but the workgroup size.
+The fewest work items per workgroup that the backend picks for the producer, spine and
+compact kernels, the first and last with the producer's `f` and `args` inlined, launched
+over `M` items with the workgroup left open: the backend sizes it from the compiled
+kernel's own limit (on Metal each pipeline has its own). The probe's buffers have the
+scan's types and its sizes are zero, so the launches call no `f`, and read and store
+nothing but the workgroup size.
 """
-function _kernel_groupsize(b, V::Val{M}) where {M}
+function _kernel_groupsize(b, V::Val{M}, f::F, args) where {M, F}
     p = merge(
         _alloc_params(b, 1, 1),
         (; n = 0, tiles = 0, Kw = 1, Ks = 1, steps = 0, L = 1, T = 1)
     )
-    e, d = KernelAbstractions.zeros(b, Bool, 1), KernelAbstractions.zeros(b, Int32, 1)
-    args = (; events = e, daughters = d, free = e)
-    probe(f::F) where {F} = (fill!(p.gsz, Int32(0)); f(); Int(only(_host_copy(p.gsz))))
-    w0 = probe() do
-        _alloc_count!(b)(p, _flag_slot, args, V; ndrange = M)
-    end
+    probe(g::G) where {G} = (fill!(p.gsz, Int32(0)); g(); Int(only(_host_copy(p.gsz))))
+    w0 = probe(() -> _alloc_count!(b)(p, f, args, V; ndrange = M))
     w1 = probe(() -> _alloc_spine!(b)(p, V; ndrange = M))
-    w2 = probe(() -> _alloc_compact!(b)(p, _flag_slot, args, V; ndrange = M))
+    w2 = probe(() -> _alloc_compact!(b)(p, f, args, V; ndrange = M))
     return min(w0, w1, w2)
 end
 
@@ -862,12 +906,11 @@ end
 @inline _sum_get(sums, m) = ntuple(j -> @inbounds(sums[j, m]), Val(4))
 
 """List entry `k`: slot `i` with `first` daughters before it. A walk whose daughters
-disagree with the counts may count past the capacity; it sets the status and the entry is
+disagree with the counts may count outside `1:n`; it sets the status, and such an entry is
 dropped."""
 @inline function _alloc_list!(p, k, i, first)
-    if k <= p.n
-        # bounds: 1 ≤ k (the counters start at 0 and only grow) and k ≤ n, the length of
-        # list and first
+    if 1 <= k <= p.n
+        # bounds: 1 ≤ k ≤ n, the length of list and first
         @inbounds p.list[k] = i % Int32
         @inbounds p.first[k] = first
     end
@@ -880,9 +923,10 @@ before it: events, daughters, free slots, events with daughters). In a walked ti
 lane walks the set bits of its event words: an event without daughters is listed in the
 first run, an event whose daughters fit in the second run with the daughters wanted
 before it, and the first event that does not fit (`D ≤ F < D + d`, exactly one) writes
-the totals of what proceeds before it. A free slot is listed until `min(F, D)` are. The
-walk ends with the lane's daughters and events with daughters, which must match its
-counts.
+the totals of what proceeds before it. The lane stores the bits of the listed events as
+its words of `proceed_words`. A free slot is listed until `min(F, D)` are. The walk ends
+with the lane's daughters and events with daughters, which must match its counts; if they
+do not, the lane sets the status after its entries are written.
 """
 @inline function _lane_compact!(p, producer::P, args, lds, g, t, Kw) where {P}
     # bounds: totals has 7 entries
@@ -895,16 +939,19 @@ counts.
     for w in _lane_slots(g, t, Kw, _alloc_words(p.n), p.L)
         base = (w - 1) * _ALLOC_BITS
         x = ifelse(walk, _alloc_word(p.event_words, w, p.n), UInt32(0))
+        go = UInt32(0)
         while x != UInt32(0)
             i = _alloc_lowest(x, base)
             d = _alloc_wanted(producer, args, i)
             if d == Int32(0)
                 z += Int32(1)
                 _alloc_list!(p, z, i, Int32(0))
+                go |= x & -x
             else
                 W += Int32(1)
                 if d <= F - D
                     _alloc_list!(p, Z + W, i, D)
+                    go |= x & -x
                 elseif D <= F
                     @inbounds p.totals[_ALLOC_LISTED] = Z + W - Int32(1)
                     @inbounds p.totals[_ALLOC_TAKEN] = D
@@ -913,6 +960,8 @@ counts.
             end
             x &= x - UInt32(1)
         end
+        # bounds: w ≤ the words, the length of proceed_words
+        @inbounds p.proceed_words[w] = go
         y = _alloc_word(p.free_words, w, p.n)
         while (f < need) & (y != UInt32(0))
             f += Int32(1)

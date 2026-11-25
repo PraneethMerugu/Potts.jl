@@ -8,7 +8,8 @@
 
 @testsetup module CP_allocation_scan
 using Test, CorePotts, Random
-using CorePotts: AllocationScan, allocation_scan!, allocation_allocate!, allocation_count!
+using CorePotts: AllocationScan, allocation_scan!, allocation_allocate!, allocation_count!,
+    allocation_args, _alloc_proceeds
 using CorePotts.KernelAbstractions: @kernel, @index
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
@@ -96,6 +97,20 @@ function pack(flags)
     return w
 end
 
+"""The flags of the slots whose event proceeds: those in the reference's list."""
+function proceeds_of(n, list)
+    p = zeros(Bool, n)
+    p[list] .= true
+    return p
+end
+
+"""The scan's proceed words against the reference's list, as words and as asked slot by
+slot."""
+function proceeds_ok(a, list)
+    p, w = proceeds_of(a.capacity, list), Array(a.proceed_words)
+    return w == pack(p) && all(i -> _alloc_proceeds(w, i) == p[i], 1:a.capacity)
+end
+
 """Recount the free flags of every tile and compare with the producer's counts and
 words."""
 function tile_counts_ok(a, free)
@@ -117,6 +132,7 @@ function check_alloc(a, todev, events, daughters, free)
     @test r.list == ref.list
     @test r.first == ref.first
     @test r.free == ref.free
+    @test proceeds_ok(a, ref.list)
     @test Array(a.sums)[5, :] == visit_reference(a, events, daughters, free)
     return r
 end
@@ -241,6 +257,27 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
             @test r.totals[4] == r.totals[7] && r.totals[5] == 0
         end
     end
+    @testset "the proceed bits at the first that waits" begin
+        # two free slots: slot 4 (one daughter) fits, slot 5 (two) is the first that
+        # waits, slot 6 (one) waits although it would fit alone, slot 7 (none) proceeds;
+        # later events in every tile proceed when they want no daughters
+        for n in (7, 200, 6000, 30_011)
+            s = AllocationScan(backend, n)
+            e, d, f = zeros(Bool, n), zeros(Int32, n), zeros(Bool, n)
+            f[2:3] .= true
+            e[4:7] .= true
+            d[4:7] .= Int32[1, 2, 1, 0]
+            later = 8:max(1, n ÷ 97):n
+            e[later] .= true
+            d[later] .= Int32.(isodd.(later))
+            r = check_alloc(s, todev, e, d, f)
+            w = Array(s.proceed_words)
+            @test _alloc_proceeds(w, 4) && _alloc_proceeds(w, 7)
+            @test !_alloc_proceeds(w, 5) && !_alloc_proceeds(w, 6)
+            @test filter(i -> _alloc_proceeds(w, i), 1:n) == sort(r.list)
+            @test r.totals[5] == 1
+        end
+    end
     @testset "daughter sums past typemax(Int32)" begin
         # D + d wraps in Int32: the second event must wait, and the sums saturate
         for n in (40, 5000)
@@ -298,7 +335,11 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         alloc_rounds(backend, todev, s, 4, rng)
     end
     @testset "rounds of stand-in stages, capacity $n" for n in (1, 77, 5003, 20_000)
-        alloc_rounds(backend, todev, AllocationScan(backend, n), 12, rng)
+        # probed with the trigger and arguments of the rounds' types
+        z(T) = todev(zeros(T, 1))
+        args = (; src = z(Int32), src_d = z(Int32), src_f = z(Bool), codes = z(Int32))
+        s = AllocationScan(backend, n; producer = (stand_in_trigger, args))
+        alloc_rounds(backend, todev, s, 12, rng)
     end
     @testset "deterministic across repeated runs" begin
         events, daughters, free = alloc_input(rng, big; pe = 0.3, pf = 0.2)
@@ -358,14 +399,16 @@ end
 codes_of(rng, events) =
     Int32[e ? rand(rng, Int32[1, 2, 3, -5, typemin(Int32)]) : Int32(0) for e in events]
 
-"""One trigger launch for `events`, `daughters` and the free flags `fd` on the device;
-checks the stored event codes and returns the trigger's arguments."""
-function trigger!(a, todev, codes, rng, events, daughters, fd)
+"""One trigger launch for `events`, `daughters` and the free flags `fd` on the device,
+with the arguments converted once when `convert`; checks the stored event codes and
+returns the trigger's arguments and those of the launches."""
+function trigger!(a, todev, codes, rng, events, daughters, fd; convert = false)
     c = codes_of(rng, events)
     args = (; src = todev(c), src_d = todev(daughters), src_f = fd, codes)
-    allocation_count!(a, stand_in_trigger, args)
+    launch = convert ? allocation_args(a, args) : args
+    allocation_count!(a, stand_in_trigger, launch)
     @test Array(codes) == c
-    return args
+    return args, launch
 end
 
 """`rounds` rounds of trigger, allocation, placement and removal over the capacity of `a`,
@@ -377,18 +420,23 @@ function alloc_rounds(backend, todev, a, rounds, rng)
     free = rand(rng, n) .< 0.3
     fd, codes = todev(free), todev(zeros(Int32, n))
     events, daughters = zeros(Bool, n), zeros(Int32, n)
-    for _ in 1:rounds
+    for round in 1:rounds
         pe = rand(rng, (0.0, 0.01, 0.2, 0.6))
         events = collect(.!free .& (rand(rng, n) .< pe))
         daughters = Int32.(rand(rng, -1:3, n))
-        args = trigger!(a, todev, codes, rng, events, daughters, fd)
+        # every other round launches with the arguments converted once
+        args, launch = trigger!(
+            a, todev, codes, rng, events, daughters, fd; convert = iseven(round)
+        )
         @test tile_counts_ok(a, fd)
         # compaction calls the trigger again at the event slots: the same codes are stored
-        allocation_allocate!(a, stand_in_trigger, args)
+        allocation_allocate!(a, stand_in_trigger, launch)
         @test Array(codes) == Array(args.src)
         r = alloc_result(a)
         ref = alloc_reference(events, daughters, free)
         @test r == ref
+        # the proceed bits of the last round are cleared by this round's count
+        @test proceeds_ok(a, ref.list)
         visits = Array(a.sums)[5, :]
         @test visits == visit_reference(a, events, daughters, free)
         # a quiet round: compaction visits no tile
@@ -416,13 +464,14 @@ function alloc_rounds(backend, todev, a, rounds, rng)
             (:events, slots + 1), (:free, slots + 1), (:free, -1), (:with_daughters, -1),
             (:with_daughters, slots + 1),
         )
-        args = trigger!(a, todev, codes, rng, events, daughters, fd)
+        args, _ = trigger!(a, todev, codes, rng, events, daughters, fd)
         set_count!(a, which, g, Int32(v))
         allocation_allocate!(a, stand_in_trigger, args)
         r = alloc_result(a)
         @test r.totals[6] == 1 && r.totals[4] == 0 && r.totals[5] == 0
         @test r != ref
         @test all(iszero, Array(a.sums)[5, :])
+        @test all(iszero, Array(a.proceed_words))
     end
     word_controls(backend, todev, a, free)
     return nothing
