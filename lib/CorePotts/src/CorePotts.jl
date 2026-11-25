@@ -75,8 +75,9 @@ export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameW
 # Public but not exported: generic lattice and randomness primitives for hand-written models
 # and generated code, and the frozen-mask hooks a model system extends (ExplicitImports
 # checks qualified accesses against this list).
-public Part, BindingScratch, coordinates, shift, interior, neighbor_index, linear_index,
-    draw, cell_entity, uniform, normal, bounded_normal, radius, weight, RNGKey,
+public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_neighbors,
+    linear_index, draw, cell_entity, uniform, normal, bounded_normal, radius, weight,
+    RNGKey,
     frozen_varies, frozen_kinds, frozen_reads, DeviceTimeoutError, isfatal,
     TrackEnergyChange, track_eltype, phase_contexts, field_clamp, shell_offsets,
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
