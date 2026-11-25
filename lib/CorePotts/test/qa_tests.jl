@@ -217,9 +217,8 @@ end
     @testset "QA: Docs and extensions (CorePotts)" begin
         qa_api_docs(CorePotts; docs_dir = joinpath(@__DIR__, "..", "..", "..", "docs"))
         for (ext_sym, trigger) in (
-                (:CorePottsAMDGPUExt, "AMDGPU"), (
-                    :CorePottsMetalExt, "Metal",
-                ),
+                (:CorePottsAMDGPUExt, "AMDGPU"), (:CorePottsCUDAExt, "CUDA"),
+                (:CorePottsMetalExt, "Metal"),
             )
             if any(k -> k.name == trigger, keys(Base.loaded_modules))
                 @test Base.get_extension(CorePotts, ext_sym) !== nothing
