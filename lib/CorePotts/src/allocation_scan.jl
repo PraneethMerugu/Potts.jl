@@ -488,8 +488,7 @@ with daughters, free slots.
     for w in _lane_slots(g, t, p.Kw, _alloc_words(p.n), p.L)
         base = (w - 1) * _ALLOC_BITS
         # the slots of word w: 32, or fewer in the capacity's last word (at least one,
-        # since w ≤ the words). A whole word takes the loop of constant length, which the
-        # compiler unrolls.
+        # since w ≤ the words). A whole word takes the loop of constant length.
         m = p.n - base
         x, y, c = m >= _ALLOC_BITS ? _alloc_pack_events(f, args, base, Val(_ALLOC_BITS)) :
             _alloc_pack_events(f, args, base, m)
@@ -514,16 +513,22 @@ end
     _alloc_pack_events(f, args, base, m) -> (event word, free word, sums)
 
 The event and free words of slots `base + 1` to `base + m` and their sums (events,
-daughters, events with daughters, free slots). It only reads, so a compiler may merge and
-hoist the producer's reads. The daughters wanted add up in 64 bits within a word and
-saturate once per word.
+daughters, events with daughters, free slots). It only reads, so a compiler may merge the
+producer's reads. The daughters wanted add up in 64 bits within a word and saturate once
+per word.
+
+A whole word (`m = Val(32)`) runs a loop of constant length unrolled by 16. A partial
+count is applied after LLVM's loop vectorizer, so the CPU loop still vectorizes, and the
+unrolled body lets a GPU compiler merge the reads of neighboring slots. Measured at 10⁶
+slots (launch-cost §2.6): a full unroll vectorizes nothing on the CPU, no unroll merges
+nothing on ROCm.
 """
 @inline function _alloc_pack_events(f::F, args, base, m) where {F}
     x = UInt32(0)
     y = UInt32(0)
     d = Int64(0)
     k = Int32(0)
-    for b in 1:_alloc_length(m)
+    for b in 1:m
         e, v, fr = _alloc_slot_event(f, args, base + b)
         x |= _alloc_bit(e, b - 1)
         y |= _alloc_bit(fr, b - 1)
@@ -532,8 +537,20 @@ saturate once per word.
     end
     return x, y, (count_ones(x) % Int32, _sat(Int32(0), d), k, count_ones(y) % Int32)
 end
-@inline _alloc_length(m) = m
-@inline _alloc_length(::Val{M}) where {M} = M
+@inline function _alloc_pack_events(f::F, args, base, ::Val{N}) where {F, N}
+    x = UInt32(0)
+    y = UInt32(0)
+    d = Int64(0)
+    k = Int32(0)
+    @unroll 16 for b in 1:N
+        e, v, fr = _alloc_slot_event(f, args, base + b)
+        x |= _alloc_bit(e, b - 1)
+        y |= _alloc_bit(fr, b - 1)
+        d += Int64(v)
+        k += min(v, Int32(1))
+    end
+    return x, y, (count_ones(x) % Int32, _sat(Int32(0), d), k, count_ones(y) % Int32)
+end
 
 """After the producer's lane scan, lane 1 stores tile `g`'s four counts (plain stores).
 Lane 1, not lane `L`, stores (see the spine)."""
