@@ -567,7 +567,8 @@ See also [`neighbor_index`](@ref).
         ntuple(
             k -> foldl(max, ntuple(d -> abs(Int(@inbounds rel.offsets[k][d])), Val(N))),
             Val(K)
-        )
+        );
+        init = 0,  # a relation without offsets: every site is interior
     )
     return all(ntuple(d -> r < x[d] <= l.dims[d] - r, Val(N)))
 end

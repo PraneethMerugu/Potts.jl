@@ -67,7 +67,8 @@ end
         )
         specs = (VonNeumann(1), Moore(1), Moore(2), NeighborOrder(4))
         for l in lattices, spec in specs
-            l.geometry isa Hexagonal && spec isa Union{VonNeumann, NeighborOrder} && continue
+            hex = l.geometry isa Hexagonal
+            hex && spec isa Union{VonNeumann, NeighborOrder} && continue
             r = relation(spec, l)
             bad_fold = bad_edge = bad_inner = inner_sites = 0
             for t in 1:nsites(l)
@@ -88,6 +89,10 @@ end
             n_inner = l.mask === nothing ? prod(d -> max(0, d - 2rr), l.dims) : 0
             @test inner_sites == n_inner
         end
+        # a relation without offsets: every site is interior, and the fold visits nothing
+        l, none = Lattice((4, 3); boundary = Closed()), CorePotts.Relation{2, 0}(())
+        @test interior(l, (1, 1), none)
+        @test isempty(fold_neighbors(collect!, Any[], l, (1, 1), 1, none))
     end
 end
 
