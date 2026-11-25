@@ -266,24 +266,23 @@ function measure(integ, snap, b, ns, k)
 end
 
 # The host time of each launch of the pipeline in the quiet round on ROCm (enqueued 32
-# times behind the spinner), with its arguments converted once (`after`) and as a
-# `NamedTuple` that every launch converts (`before`, the arguments of the earlier form)
-function stage_launches(D, a)
+# times behind the spinner), with its arguments converted once (`after`) and as
+# `NamedTuple`s that every launch converts (`before`, the arguments of the earlier form)
+function stage_launches(D, a, sp, wp)
     w, h, s = D.walk, D.hooks, D.scan
     rec, own = CorePotts._lc_record, CorePotts._lc_owner
+    ns, nw, nt = CorePotts._alloc_tiles(s) * s.lanes, w.chunks * w.lanes, w.tiles * w.lanes
+    V = Val(ndims(D.keep.lat))
     return (
-        count = () -> CorePotts.allocation_count!(s, CorePotts._lc_count, a),
-        spine = () -> CorePotts._alloc_spine_launch!(s),
-        compact = () -> CorePotts._alloc_compact_launch!(s, CorePotts._lc_listed, a),
-        boxes = () -> w.boxes!(
-            w.params, w.bound, Val(ndims(w.params.lat));
-            ndrange = w.chunks * w.lanes
-        ),
-        sizes = () -> w.sizes!(w.params, w.bound, h, a; ndrange = w.tiles * w.lanes),
-        offsets = () -> w.offsets!(w.params, w.bound; ndrange = w.tiles * w.lanes),
-        pass1 = () -> CorePotts._walk_pass1_launch!(w, rec, own, a),
-        pass2 = () -> CorePotts._walk_pass2_launch!(w, rec, own, a, h),
-        fold = () -> CorePotts._walk_fold_launch!(w, h, a),
+        count = () -> s.count!(sp, CorePotts._lc_count, a, s.bound; ndrange = ns),
+        spine = () -> s.spine!(sp, s.bound; ndrange = s.lanes),
+        compact = () -> s.compact!(sp, CorePotts._lc_listed, a, s.bound; ndrange = ns),
+        boxes = () -> w.boxes!(wp, w.bound, V; ndrange = nw),
+        sizes = () -> w.sizes!(wp, w.bound, h, a; ndrange = nt),
+        offsets = () -> w.offsets!(wp, w.bound; ndrange = nt),
+        pass1 = () -> w.pass1!(wp, rec, own, a; ndrange = nw),
+        pass2 = () -> w.pass2!(wp, rec, own, a, h; ndrange = nw),
+        fold = () -> w.fold!(wp, h, a; ndrange = nw),
         cells = () -> D.cells!(a, D.items; ndrange = D.items),
     )
 end
@@ -292,9 +291,14 @@ function per_launch(integ, snap, b, ns)
     D = integ.lcache.device
     isdefined(CorePotts, :_with_round) || return nothing
     D isa getfield(CorePotts, :LifecyclePipeline) || return nothing
+    # stages launched alone need the state of a round with events before them
+    CorePotts._PIPELINE_SYNC[] && return nothing
     round = (; integ.p, mcs = 3)
-    after = stage_launches(D, CorePotts._with_round(D.args, round))
-    before = stage_launches(D, merge(getfield(D.args, :once), round))
+    sp, wp = D.scan.params, D.walk.params
+    after = stage_launches(D, CorePotts._with_round(D.args, round), sp, wp)
+    before = stage_launches(
+        D, merge(getfield(D.args, :once), round), getfield(sp, :once), getfield(wp, :once)
+    )
     t(f) = (
         restore!(integ, snap); sync(b); f(); sync(b);
         median([behind_spinner(f, b, 32, 2_000_000)[1] for _ in 1:ns])
