@@ -25,6 +25,7 @@
 #   mcs wall     16 whole MCS (sweep and lifecycle) from the quiet round, then one
 #                synchronize, per MCS; `events` counts the lifecycle events among them
 #   mcs host     the same, the host time until the 16th MCS is enqueued
+#   sweep16      the same 16 MCS without the lifecycle (its share of the whole MCS)
 #
 # Medians over `samples` (default 31).
 
@@ -270,15 +271,14 @@ end
 function stage_launches(D, a, sp, wp)
     w, h, s = D.walk, D.hooks, D.scan
     rec, own = CorePotts._lc_record, CorePotts._lc_owner
-    ns, nw, nt = CorePotts._alloc_tiles(s) * s.lanes, w.chunks * w.lanes, w.tiles * w.lanes
+    ns, nw = CorePotts._alloc_tiles(s) * s.lanes, w.chunks * w.lanes
     V = Val(ndims(D.keep.lat))
     return (
         count = () -> s.count!(sp, CorePotts._lc_count, a, s.bound; ndrange = ns),
         spine = () -> s.spine!(sp, s.bound; ndrange = s.lanes),
         compact = () -> s.compact!(sp, CorePotts._lc_listed, a, s.bound; ndrange = ns),
         boxes = () -> w.boxes!(wp, w.bound, V; ndrange = nw),
-        sizes = () -> w.sizes!(wp, w.bound, h, a; ndrange = nt),
-        offsets = () -> w.offsets!(wp, w.bound; ndrange = nt),
+        regions = () -> w.regions!(wp, w.bound, h, a; ndrange = w.lanes),
         pass1 = () -> w.pass1!(wp, rec, own, a; ndrange = nw),
         pass2 = () -> w.pass2!(wp, rec, own, a, h; ndrange = nw),
         fold = () -> w.fold!(wp, h, a; ndrange = nw),
@@ -304,18 +304,22 @@ function per_launch(integ, snap, b, ns)
     return map((x, y) -> (t(x), t(y)), before, after)
 end
 
-# one whole MCS: the model's phases, the lifecycle last
-function one_mcs!(integ)
+# one whole MCS: the model's phases, the lifecycle last (left out when `lc` is false)
+function one_mcs!(integ, lc)
     for e in integ.f.phases.mcs
-        e isa CorePotts.LifecyclePhase ? lifecycle!(integ) : CorePotts._run_entry!(integ, e)
+        if e isa CorePotts.LifecyclePhase
+            lc && lifecycle!(integ)
+        else
+            CorePotts._run_entry!(integ, e)
+        end
     end
     integ.t += 1
     return nothing
 end
 
 # `k` whole MCS from the quiet snapshot (its round finished first): (host, wall, events)
-# medians per MCS
-function measure_mcs(integ, snap, b, ns, k)
+# medians per MCS; without the lifecycle when `lc` is false
+function measure_mcs(integ, snap, b, ns, k, lc)
     host, wl, ev = Float64[], Float64[], Int[]
     t0 = integ.t
     for i in 1:(ns + 2)
@@ -327,7 +331,7 @@ function measure_mcs(integ, snap, b, ns, k)
         sync(b)
         a = time_ns()
         for _ in 1:k
-            one_mcs!(integ)
+            one_mcs!(integ, lc)
         end
         h = time_ns() - a
         sync(b)
@@ -422,9 +426,11 @@ function run_case(name, b, ns)
         end
     end
     if quiet !== nothing
-        h, w, e = measure_mcs(integ, quiet[1], b, ns, 16)
-        @printf("ROW %s %s mcs16 host=%.2f wall=%.2f events=%d\n", tag, name, h, w, e)
-        flush(stdout)
+        for (row, lc) in (("mcs16", true), ("sweep16", false))
+            h, w, e = measure_mcs(integ, quiet[1], b, ns, 16, lc)
+            @printf("ROW %s %s %s host=%.2f wall=%.2f events=%d\n", tag, name, row, h, w, e)
+            flush(stdout)
+        end
     end
     return nothing
 end
