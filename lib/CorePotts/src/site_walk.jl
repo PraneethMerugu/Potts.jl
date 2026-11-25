@@ -29,11 +29,11 @@
 # (pass 2) and the contact counts of third cells (pass 1; a cell whose event waits is a
 # third cell); `f` and `g` must not read these. The volume, the moments, the anchors, the
 # site sums and the listed cells' contact counts are written only by the fold, after both
-# passes, so the rule may read them (the walk never writes the kinds). An event that has a daughter may move sites only to it,
-# and an event without one only to the medium (0): a division, a removal, a transition
-# (no site moves; the kind may change) and a conversion into a new cell all have this
-# form. A moved site that breaks it sets the status. A new owner 0 (the medium) has kind
-# 0, whatever kind `g` gives.
+# passes, so the rule may read them (the walk never writes the kinds). An event that has a
+# daughter may move sites only to it, and an event without one only to the medium (0): a
+# division, a removal, a transition (no site moves; the kind may change) and a conversion
+# into a new cell all have this form. A moved site that breaks it sets the status. A new
+# owner 0 (the medium) has kind 0, whatever kind `g` gives.
 #
 # Half edges. A tracker that counts pairs (contact counts, surfaces) counts ordered pairs
 # `(s, s′)` for the owner of `s`. A site is touched when its owner's event proceeds.
@@ -341,8 +341,8 @@ daughters); `g(e, i, x)` gives the new owner and kind `(n, κ)` of site `i` (coo
 pure within the round: they must not read the ownership or the contact counts of third
 cells (including cells whose event waits), which the passes write. The volume, moments,
 anchors, site sums and the listed cells' contact counts change only in the fold, after
-both passes, so `f` may read them (for example the centroid of a division plane). An event with a daughter may move sites
-only to it, one without only to the medium.
+both passes, so `f` may read them (for example the centroid of a division plane). An event
+with a daughter may move sites only to it, one without only to the medium.
 
 After a valid round (`w.buffers.wtot[2] == 0`):
 - every site of a listed event cell in its box holds `g`'s new owner;
