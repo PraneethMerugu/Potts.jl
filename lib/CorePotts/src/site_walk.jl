@@ -66,22 +66,17 @@ const _WALK_STATUS = 2         # wtot: 0, or 1 when the round is invalid
 const _WALK_TOTALS = 2
 
 """
-    _concurrent_groups(kernel, lanes, args...) -> Int
+    _concurrent_groups(backend, kernel, lanes, args...) -> Int
 
-The workgroups of `lanes` work items that the backend runs at once for the compiled
+The workgroups of `lanes` work items that `backend` runs at once for the compiled
 `kernel` with `args`: the walk's grid (its chunks). On the CPU it is the thread count (a
 workgroup is one lane there). A device backend answers in its extension from the
 compiled kernel's occupancy (ROCm: compute units × resident workgroups per unit); other
 backends have no answer, and `SiteWalk` then needs `groups`.
 """
-_concurrent_groups(::KernelAbstractions.Kernel{<:CPU}, L, args...) = Threads.nthreads()
-function _concurrent_groups(k::KernelAbstractions.Kernel, L, args...)
-    throw(
-        ArgumentError(
-            "no workgroup occupancy query for $(KernelAbstractions.backend(k)); " *
-                "pass `groups`"
-        )
-    )
+_concurrent_groups(::CPU, k, L, args...) = Threads.nthreads()
+function _concurrent_groups(b, k, L, args...)
+    throw(ArgumentError("no workgroup occupancy query for $b; pass `groups`"))
 end
 
 """
@@ -182,7 +177,7 @@ function SiteWalk(
     k1, k2, k3 = _walk_sizes!(b, L), _walk_spine!(b, L), _walk_offsets!(b, L)
     k4, k5, k6 = _walk_pass1!(b, L), _walk_pass2!(b, L), _walk_fold!(b, L)
     G = if isnothing(groups)
-        _walk_concurrent(k4, L, scan, lat, σ, kind, boxes, trackers, rule)
+        _walk_concurrent(b, k4, L, scan, lat, σ, kind, boxes, trackers, rule)
     else
         Int(groups)
     end
@@ -196,10 +191,10 @@ end
 
 """The concurrent workgroups for pass 1 compiled with the walk's argument types and the
 rule (the keep rule without one)."""
-function _walk_concurrent(k, L, scan, lat, σ, kind, boxes, trackers, rule)
+function _walk_concurrent(b, k, L, scan, lat, σ, kind, boxes, trackers, rule)
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
     p = _walk_params(scan, lat, σ, kind, boxes, trackers, L, 1)
-    return _concurrent_groups(k, L, p, f, g, args)
+    return _concurrent_groups(b, k, L, p, f, g, args)
 end
 
 function _walk_check(scan, lat::Lattice{N}, σ, kind, boxes, trackers) where {N}

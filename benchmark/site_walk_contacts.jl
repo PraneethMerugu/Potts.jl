@@ -374,7 +374,7 @@ function run_variants(b, spin, name, dims, frac, rng)
     T = table_entries()
     ka, kt = pass1_atomic!(b, L), pass1_table!(b, L)
     Gt = CP._concurrent_groups(
-        kt, L, w0.params, event_data, new_owner, c.args, cnts, Val(T)
+        b, kt, L, w0.params, event_data, new_owner, c.args, cnts, Val(T)
     )
     wt = mk(Gt)
     R = length(c.rel) * nc
