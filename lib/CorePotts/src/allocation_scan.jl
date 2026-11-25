@@ -687,17 +687,27 @@ wants any.
     return (e, d, f, w), ok
 end
 
-"""Lane `t`'s sums of its tile counts into buffer 1; a lane holding a count out of range
-reports `typemax(Int32)` events, so the total events exceed the capacity."""
+"""
+Lane `t`'s sums of its tile counts into buffer 1; a lane holding a count out of range
+reports `typemax(Int32)` events, so the total events exceed the capacity.
+
+The daughters add up in 64 bits and saturate once (`_sat`), off the loop's chain of adds.
+The other sums wrap: while every tile count is in range they are at most the capacity,
+below `typemax(Int32)`, and otherwise the lane reports `typemax(Int32)` events instead
+and the round is invalid. The lane scan saturates every counter (`_add`).
+"""
 @inline function _spine_reduce!(lds, p, t)
-    s = ntuple(_ -> Int32(0), Val(4))
+    e, d, f, w = Int32(0), Int64(0), Int32(0), Int32(0)
     ok = true
     for m in _lane_slots(1, t, p.Ks, p.tiles, p.L)
         c, okm = _tile_get(p, m)
-        s = _add(s, c)
+        e += c[1]
+        d += Int64(c[2])
+        f += c[3]
+        w += c[4]
         ok &= okm
     end
-    _lds_set!(lds, t, 1, (ifelse(ok, s[1], typemax(Int32)), s[2], s[3], s[4]))
+    _lds_set!(lds, t, 1, (ifelse(ok, e, typemax(Int32)), _sat(Int32(0), d), f, w))
     return nothing
 end
 
@@ -706,7 +716,8 @@ The exclusive prefix of each of lane `t`'s tiles into `sums[1:4, m]`, and whethe
 compaction visits the tile (`sums[5, m]`): no tile count is out of range, and the tile
 holds an event without daughters, an event with daughters while the daughters wanted
 before the tile are at most `F` (the first that waits may be there), or one of the first
-`min(F, D)` free slots.
+`min(F, D)` free slots. The sums run as in `_spine_reduce!`: the daughters in 64 bits,
+saturated at each store.
 """
 @inline function _spine_store!(p, lds, t)
     total = _lane_total(lds, p.steps, p.L, Val(4))
@@ -714,18 +725,23 @@ before the tile are at most `F` (the first that waits may be there), or one of t
     F = total[3]
     need = min(F, total[2])
     run = _lane_prefix(lds, t, p.steps, Val(4))
+    e, d, f, w = run[1], Int64(run[2]), run[3], run[4]
     for m in _lane_slots(1, t, p.Ks, p.tiles, p.L)
         c, _ = _tile_get(p, m)
+        ds = _sat(Int32(0), d)
         visit = ok & (
-            (c[1] > c[4]) | (c[4] > Int32(0)) & (run[2] <= F) |
-                (c[3] > Int32(0)) & (run[3] < need)
+            (c[1] > c[4]) | (c[4] > Int32(0)) & (ds <= F) | (c[3] > Int32(0)) & (f < need)
         )
         # bounds: m ≤ the tiles, the columns of sums
-        for j in 1:4
-            @inbounds p.sums[j, m] = run[j]
-        end
+        @inbounds p.sums[1, m] = e
+        @inbounds p.sums[2, m] = ds
+        @inbounds p.sums[3, m] = f
+        @inbounds p.sums[4, m] = w
         @inbounds p.sums[5, m] = Int32(visit)
-        run = _add(run, c)
+        e += c[1]
+        d += Int64(c[2])
+        f += c[3]
+        w += c[4]
     end
     return nothing
 end
