@@ -22,7 +22,12 @@
 #   event wall   one event round between two synchronizes
 #   launches     `stats.launches` per round
 #
-# Medians over `samples` (default 31).
+#   mcs wall     16 whole MCS (sweep and lifecycle) from the quiet round, then one
+#                synchronize, per MCS; `events` counts the lifecycle events among them
+#   mcs host     the same, the host time until the 16th MCS is enqueued
+#
+# Medians over `samples` (default 31). `LC_SYNC=1` turns on the pipeline's measurement-only
+# quiet read (`CorePotts._PIPELINE_SYNC`), where the checkout has it.
 
 using Printf, Statistics
 using Potts, PottsModels
@@ -260,6 +265,83 @@ function measure(integ, snap, b, ns, k)
     return median(host), median(dev), median(wl), Int(median(la))
 end
 
+# The host time of each launch of the pipeline in the quiet round on ROCm (enqueued 32
+# times behind the spinner), with its arguments converted once (`after`) and as a
+# `NamedTuple` that every launch converts (`before`, the arguments of the earlier form)
+function stage_launches(D, a)
+    w, h, s = D.walk, D.hooks, D.scan
+    rec, own = CorePotts._lc_record, CorePotts._lc_owner
+    return (
+        count = () -> CorePotts.allocation_count!(s, CorePotts._lc_count, a),
+        spine = () -> CorePotts._alloc_spine_launch!(s),
+        compact = () -> CorePotts._alloc_compact_launch!(s, CorePotts._lc_listed, a),
+        boxes = () -> w.boxes!(
+            w.params, w.bound, Val(ndims(w.params.lat));
+            ndrange = w.chunks * w.lanes
+        ),
+        sizes = () -> w.sizes!(w.params, w.bound, h, a; ndrange = w.tiles * w.lanes),
+        offsets = () -> w.offsets!(w.params, w.bound; ndrange = w.tiles * w.lanes),
+        pass1 = () -> CorePotts._walk_pass1_launch!(w, rec, own, a),
+        pass2 = () -> CorePotts._walk_pass2_launch!(w, rec, own, a, h),
+        fold = () -> CorePotts._walk_fold_launch!(w, h, a),
+        cells = () -> D.cells!(a, D.items; ndrange = D.items),
+    )
+end
+
+function per_launch(integ, snap, b, ns)
+    D = integ.lcache.device
+    isdefined(CorePotts, :_with_round) || return nothing
+    D isa getfield(CorePotts, :LifecyclePipeline) || return nothing
+    round = (; integ.p, mcs = 3)
+    after = stage_launches(D, CorePotts._with_round(D.args, round))
+    before = stage_launches(D, merge(getfield(D.args, :once), round))
+    t(f) = (
+        restore!(integ, snap); sync(b); f(); sync(b);
+        median([behind_spinner(f, b, 32, 2_000_000)[1] for _ in 1:ns])
+    )
+    return map((x, y) -> (t(x), t(y)), before, after)
+end
+
+# one whole MCS: the model's phases, the lifecycle last
+function one_mcs!(integ)
+    for e in integ.f.phases.mcs
+        e isa CorePotts.LifecyclePhase ? lifecycle!(integ) : CorePotts._run_entry!(integ, e)
+    end
+    integ.t += 1
+    return nothing
+end
+
+# `k` whole MCS from the quiet snapshot (its round finished first): (host, wall, events)
+# medians per MCS
+function measure_mcs(integ, snap, b, ns, k)
+    host, wl, ev = Float64[], Float64[], Int[]
+    t0 = integ.t
+    for i in 1:(ns + 2)
+        restore!(integ, snap)
+        integ.t = t0
+        lifecycle!(integ)
+        integ.t += 1
+        n0 = events!(integ)
+        sync(b)
+        a = time_ns()
+        for _ in 1:k
+            one_mcs!(integ)
+        end
+        h = time_ns() - a
+        sync(b)
+        w = time_ns() - a
+        n1 = events!(integ)
+        i > 2 || continue
+        push!(host, h / (1.0e3 * k))
+        push!(wl, w / (1.0e3 * k))
+        push!(ev, n1 - n0)
+    end
+    restore!(integ, snap)
+    integ.t = t0
+    sync(b)
+    return median(host), median(wl), maximum(ev)
+end
+
 # the snapshots before the first quiet and the first event round of a model run from its
 # start
 function find_rounds(integ, b; nmax = 4000)
@@ -323,6 +405,25 @@ function run_case(name, b, ns)
         )
         flush(stdout)
     end
+    if quiet !== nothing && isrocm(b)
+        r = per_launch(integ, quiet[1], b, ns)
+        restore!(integ, quiet[1])
+        if r !== nothing
+            for (k, (x, y)) in pairs(r)
+                @printf("ROW %s %s launch %s before=%.2f after=%.2f\n", tag, name, k, x, y)
+            end
+            @printf(
+                "ROW %s %s launch sum before=%.2f after=%.2f\n", tag, name,
+                sum(first, r), sum(last, r)
+            )
+            flush(stdout)
+        end
+    end
+    if quiet !== nothing
+        h, w, e = measure_mcs(integ, quiet[1], b, ns, 16)
+        @printf("ROW %s %s mcs16 host=%.2f wall=%.2f events=%d\n", tag, name, h, w, e)
+        flush(stdout)
+    end
     return nothing
 end
 
@@ -330,8 +431,10 @@ function main(args)
     b = DEV == "rocm" ? AMDGPU.ROCBackend() : KA.CPU()
     cases = split(get(args, 2, "min64,openvt,reference"), ',')
     ns = parse(Int, get(args, 3, "31"))
+    sync_on = get(ENV, "LC_SYNC", "") == "1" && isdefined(CorePotts, :_PIPELINE_SYNC)
+    sync_on && (CorePotts._PIPELINE_SYNC[] = true)
     println(
-        "# lifecycle_cost $(join(args, ' ')) threads=$(Threads.nthreads()) ",
+        "# lifecycle_cost $(join(args, ' ')) threads=$(Threads.nthreads()) sync=$sync_on ",
         "loadavg $(strip(read("/proc/loadavg", String)))"
     )
     for c in cases
