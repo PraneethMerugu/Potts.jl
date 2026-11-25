@@ -577,9 +577,9 @@ end
     _alloc_pack_events(f, args, base, m) -> (event word, free word, sums)
 
 The event and free words of slots `base + 1` to `base + m` and their sums (events,
-daughters, events with daughters other than fallback events, free slots). It only reads, so a compiler may merge the
-producer's reads. The daughters wanted add up in 64 bits within a word and saturate once
-per word.
+daughters, events with daughters other than fallback events, free slots). It only
+reads, so a compiler may merge the producer's reads. The daughters wanted add up in 64
+bits within a word and saturate once per word.
 
 A whole word (`m = Val(32)`) runs a loop of constant length unrolled by 16 (launch-cost
 §2.6). A partial unroll leaves the loop to the CPU loop vectorizer, so the CPU code is the
@@ -940,10 +940,11 @@ lane walks the set bits of its event words: an event without daughters is listed
 first run, an event whose daughters fit in the second run with the daughters wanted
 before it, and the first event that does not fit (`D ≤ F < D + d`, exactly one) writes
 the totals of what proceeds before it. A fallback event is listed in the first run, with
-`first = -(D + 1)` when its daughter fits and 0 when it does not. The lane stores the bits of the listed events as
-its words of `proceed_words`. A free slot is listed until `min(F, D)` are. The walk ends
-with the lane's daughters and events with daughters, which must match its counts; if they
-do not, the lane sets the status after its entries are written.
+`first = -(D + 1)` when its daughter fits and 0 when it does not (a fallback event that
+does not fit may be the first that does not fit). The lane stores the bits of the listed
+events as its words of `proceed_words`. A free slot is listed until `min(F, D)` are. The
+walk ends with the lane's daughters and events with daughters, which must match its
+counts; if they do not, the lane sets the status after its entries are written.
 """
 @inline function _lane_compact!(p, producer::P, args, lds, g, t, Kw) where {P}
     # bounds: totals has 7 entries
