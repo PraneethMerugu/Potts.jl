@@ -274,7 +274,7 @@ function main()
     return nothing
 end
 
-# `site_walk_contacts.jl` includes this file for its cases
+# including this file defines the cases without running them
 if abspath(PROGRAM_FILE) == @__FILE__
     main()
 end
