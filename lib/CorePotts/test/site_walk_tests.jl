@@ -5,7 +5,9 @@
 # about the expected anchors); the float site sums also bit for bit against a serial sum
 # in the walk's fixed order. Negative controls: a corrupted delta fails the recount, a
 # one-pass walk that reads the live lattice fails next to a neighboring division, and a
-# rule that moves a site to a third cell sets the status.
+# rule that moves a site to a third cell sets the status. Several rounds on one walk check
+# that an invalid round leaves nothing behind, an event that waits for a slot, a scan with
+# its status set, and a daughter that receives no site.
 
 @testsetup module CP_site_walk
 using Test, CorePotts, Random
@@ -14,7 +16,7 @@ using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, coordin
     _alloc_proceeds, _kind_bit
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
-const DIVIDE, REMOVE, TRANSITION, CONVERT, STRAY = Int32.(1:5)
+const DIVIDE, REMOVE, TRANSITION, CONVERT, STRAY, NO_SITES = Int32.(1:6)
 
 # three contact counts: kinds 1-3 by Moore(1), the medium and kind 2 by VonNeumann(1), and
 # the medium and kind 3 by Moore(1) (two counts share a relation, so the walk groups them)
@@ -22,7 +24,8 @@ const SPECS = (Moore(1), VonNeumann(1), Moore(1))
 const MASKS = (UInt64(0b1110), UInt64(0b0101), UInt64(0b1001))
 
 """The event data of cell `c` (list position `k`, daughter `d`): the operation, the kinds,
-the division plane (an integer normal through the centroid) and the lattice."""
+the division plane (an integer normal through the centroid) and the lattice. It reads the
+volume, `m1` and anchor of the walk's own trackers: only the fold writes them."""
 function event_data(args, c, k, d)
     N = ndims(args.lat)
     return (;
@@ -35,9 +38,10 @@ end
 
 """The new owner and kind of site `i` (coordinates `x`) of the event cell: a division
 gives the daughter the sites on the positive side of the plane, `Σ (V δ - m1)·n > 0`
-(exact in integers); a removal gives every site to the medium; a transition changes the
-kind; a conversion gives every site to the daughter; a stray event moves every site to
-cell 1 or 2 (it breaks the daughter rule)."""
+(exact in integers); a removal gives every site to the medium, with a nonzero kind that the
+walk must ignore (the medium's kind is 0); a transition changes the kind; a conversion gives
+every site to the daughter; a stray event moves every site to cell 1 or 2 (it breaks the
+daughter rule); a division with no sites keeps every site (its daughter stays empty)."""
 function new_owner(e, i, x)
     N = ndims(e.lat)
     if e.op == DIVIDE
@@ -45,7 +49,7 @@ function new_owner(e, i, x)
         s = sum(ntuple(q -> (e.V * δ[q] - e.m1[q]) * e.n[q], Val(N)))
         return s > 0 ? (e.d, e.kn) : (e.c, e.kc)
     elseif e.op == REMOVE
-        return (Int32(0), Int32(0))
+        return (Int32(0), e.kn)
     elseif e.op == TRANSITION
         return (e.c, e.kn)
     elseif e.op == CONVERT
@@ -149,20 +153,28 @@ function dev_trackers(todev, t)
     )
 end
 
+"""The free slots of a case: its `free`, or the slots after its cells."""
+function free_of(case)
+    return haskey(case, :free) ? case.free : [c > case.ncell for c in eachindex(case.kind)]
+end
+
+"""The allocation scan of a case's events."""
+function scan!(scan, todev, case)
+    op = case.ev.op
+    daughters = Int32.((op .== DIVIDE) .| (op .== CONVERT) .| (op .== NO_SITES))
+    return allocation_scan!(scan, todev(op .!= 0), todev(daughters), todev(free_of(case)))
+end
+
 """The scan and walk of a case on `backend`, ready to run: the state is copied."""
 function setup_round(backend, todev, case; lanes = nothing, groups = nothing)
     (; lat, σ, kind, boxes, trk, ev) = case
-    cap = length(kind)
-    scan = AllocationScan(backend, cap)
-    events = ev.op .!= 0
-    daughters = Int32.((ev.op .== DIVIDE) .| (ev.op .== CONVERT))
-    free = [c > case.ncell for c in 1:cap]
-    allocation_scan!(scan, todev(events), todev(daughters), todev(free))
+    scan = AllocationScan(backend, length(kind))
+    scan!(scan, todev, case)
     dσ, dkind, dboxes = todev(σ), todev(kind), map(todev, boxes)
     dtrk = dev_trackers(todev, trk)
     args = (;
         op = todev(ev.op), normal = todev(ev.normal), knew = todev(ev.knew), kind = dkind,
-        volume = todev(trk.volume), m1 = todev(trk.m1), anchor = todev(trk.anchor), lat,
+        dtrk.volume, dtrk.m1, dtrk.anchor, lat,
     )
     w = if lanes === nothing
         rule = (event_data, new_owner, args)
@@ -170,7 +182,45 @@ function setup_round(backend, todev, case; lanes = nothing, groups = nothing)
     else
         SiteWalk(scan, lat, dσ, dkind, dboxes, dtrk, lanes; groups)
     end
-    return (; scan, w, σ = dσ, trk = dtrk, args)
+    return (; scan, w, σ = dσ, boxes = dboxes, trk = dtrk, args)
+end
+
+"""Another round on the scan and walk of `s`: loads `case` (a case of the same lattice and
+capacity: its state, boxes and events), runs its scan and walk, and returns the results."""
+function rerun!(s, todev, case)
+    (; σ, kind, boxes, trk, ev) = case
+    copyto!(s.σ, σ)
+    copyto!(s.args.kind, kind)
+    foreach(copyto!, s.boxes, boxes)
+    for k in (:volume, :anchor, :m1, :m2)
+        copyto!(s.trk[k], trk[k])
+    end
+    foreach((a, b) -> copyto!(a.count, b.count), s.trk.contacts, trk.contacts)
+    foreach((a, b) -> copyto!(a.sum, b.sum), s.trk.sums, trk.sums)
+    foreach(copyto!, (s.args.op, s.args.normal, s.args.knew), Tuple(ev))
+    scan!(s.scan, todev, case)
+    site_walk!(s.w, event_data, new_owner, s.args)
+    return results(s)
+end
+
+"""`case` with the operations `ops` for its first slots and none for the rest."""
+function with_ops(case, ops)
+    op = zeros(Int32, length(case.kind))
+    op[1:length(ops)] .= ops
+    return (; case..., ev = (; case.ev..., op))
+end
+
+"""The case after round `r` (valid): the new ownership, kinds and trackers, boxes around
+the new cells, and free slots recomputed from the volume (as a producer does)."""
+function advance(case, r)
+    x = expected(case, r)
+    trk = (;
+        r.volume, r.anchor, r.m1, r.m2,
+        contacts = map((c, n) -> (; c..., count = n), case.trk.contacts, r.counts),
+        sums = map((t, v) -> (; t..., sum = v), case.trk.sums, r.sums),
+    )
+    boxes = boxes_of(Xoshiro(0), case.lat, x.σ, length(case.kind), 0)
+    return (; case..., σ = x.σ, kind = x.kind, boxes, trk, free = r.volume .== 0)
 end
 
 """The round's results on the host."""
@@ -233,7 +283,7 @@ function expected(case, r)
     counts = map((s, m) -> recompute_contact_count(σn, kn, lat, s, m, cap), SPECS, MASKS)
     sums = (recompute_site_sum(σn, case.values, cap),)
     # moments: each touched cell and daughter about its old (the parent's) anchor, then
-    # recentred; every other cell keeps its moments
+    # recentered; every other cell keeps its moments
     anchor, m1, m2 = copy(trk.anchor), copy(trk.m1), copy(trk.m2)
     touched = falses(cap)
     for k in eachindex(r.list)
@@ -371,13 +421,17 @@ end
 """Two touching cells (kind 1) above a strip of kind 3 on a closed 16 × 10 lattice: cell 1
 fills x ≤ 8, cell 2 x ≥ 9, cell 3 the rows y ≥ 9. With `both`, both divide into daughters
 of kind 2 that touch (cell 1 gives its right half, cell 2 its left half); else only cell
-1 divides. `ops` replaces the operations of cells 1 and 2."""
-function adjacent_case(; both = true, ops = (DIVIDE, both ? DIVIDE : Int32(0)))
+1 divides. `ops` replaces the operations of the first cells; `capacity` slots."""
+function adjacent_case(;
+        both = true, ops = (DIVIDE, both ? DIVIDE : Int32(0)), capacity = 8
+    )
     lat = Lattice((16, 10); boundary = Closed())
     σ = Int32[y >= 9 ? 3 : (x <= 8 ? 1 : 2) for x in 1:16, y in 1:10][:]
-    op = zeros(Int32, 8)
-    op[1], op[2] = ops
-    case = make_case(Xoshiro(1), lat, σ, 3, 8; kinds = Int32[1, 1, 3], pad = 0, ops = op)
+    op = zeros(Int32, capacity)
+    op[1:length(ops)] .= ops
+    case = make_case(
+        Xoshiro(1), lat, σ, 3, capacity; kinds = Int32[1, 1, 3], pad = 0, ops = op
+    )
     case.ev.normal[:, 1] .= (1, 0)
     case.ev.normal[:, 2] .= (-1, 0)
     case.ev.knew .= 2
@@ -466,6 +520,62 @@ function walk_controls(backend, todev)
     return nothing
 end
 
+"""
+Five rounds on one walk over 4 slots (cells 1-3 and one free slot), each from a state
+loaded into the same buffers:
+1. a stray rule: the status is set and nothing is written; its partial slots must not
+   reach the next round;
+2. from the rebuilt state, cells 1 and 2 divide and cell 3 changes kind: one free slot for
+   two daughters, so cell 2 waits next to the dividing cell 1;
+3. cell 1 divides with no sites: the daughter's volume and trackers end at 0, even over
+   stale values in its slot;
+4. from round 3's state, an event on the free slot: the scan's status is set and the walk
+   writes nothing;
+5. from round 3's state, the empty daughter's slot is free again: cell 1 divides into it
+   and cell 2 is removed next to it.
+"""
+function walk_rounds(backend, todev)
+    base = adjacent_case(; capacity = 4, ops = ())
+    stray = with_ops(base, (STRAY,))
+    s = setup_round(backend, todev, stray)
+    site_walk!(s.w, event_data, new_owner, s.args)
+    r = results(s)
+    @test r.wtot[2] == 1
+    @test r.σ == stray.σ && r.volume == stray.trk.volume && r.m1 == stray.trk.m1
+    # 2: the waiter keeps its sites; the recount covers its contacts with the daughter
+    c2 = with_ops(base, (DIVIDE, DIVIDE, TRANSITION))
+    r = rerun!(s, todev, c2)
+    @test round_ok(c2, r) == ALL_OK
+    @test (r.totals[1], r.totals[4]) == (3, 2) && sort(r.list) == [1, 3]
+    @test !_alloc_proceeds(r.proceed, 2)
+    # 3: stale values in the free slot 4
+    c3 = with_ops(base, (NO_SITES,))
+    c3.trk.m1[:, 4] .= 5
+    c3.trk.m2[:, 4] .= 7
+    foreach(x -> x.count[4] = 3, c3.trk.contacts)
+    c3.trk.sums[1].sum[4] = 2.0f0
+    r = rerun!(s, todev, c3)
+    @test round_ok(c3, r) == ALL_OK
+    @test daughter(r, 1) == 4
+    @test r.volume[4] == 0 && iszero(r.m1[:, 4]) && iszero(r.m2[:, 4])
+    @test all(c -> c[4] == 0, r.counts) && r.sums[1][4] == 0
+    after = advance(c3, r)
+    @test after.free == [false, false, false, true]
+    # 4: an event on a free slot sets the scan's status
+    c4 = with_ops(after, (DIVIDE, 0, 0, TRANSITION))
+    r = rerun!(s, todev, c4)
+    @test r.totals[6] == 1 && r.wtot[2] == 1
+    t = c4.trk
+    @test (r.σ, r.volume, r.m1, r.m2) == (c4.σ, t.volume, t.m1, t.m2)
+    @test r.counts == map(x -> x.count, t.contacts) && r.sums == map(x -> x.sum, t.sums)
+    # 5: the removal's rule gives the medium kind 2, which the walk ignores
+    c5 = with_ops(after, (DIVIDE, REMOVE))
+    r = rerun!(s, todev, c5)
+    @test round_ok(c5, r) == ALL_OK
+    @test r.list == [2, 1] && daughter(r, 2) == 4
+    return nothing
+end
+
 include("shared/export_all.jl")
 end
 
@@ -477,6 +587,7 @@ end
         ordered = true,
     )
     walk_controls(CorePotts.CPU(), copy)
+    walk_rounds(CorePotts.CPU(), copy)
     # the default grid is the thread count
     @test setup_round(CorePotts.CPU(), copy, adjacent_case()).w.chunks == Threads.nthreads()
 end
@@ -522,6 +633,7 @@ end
         todev = PottsDevices.device_array
         walk_suite(backend, todev; lanes = (nothing, 1, 64), groups = (nothing, 1, 7))
         walk_controls(backend, todev)
+        walk_rounds(backend, todev)
         # the ownership and the integer trackers repeat exactly
         for case in shape_cases(Xoshiro(5))
             a, b = run_round(backend, todev, case), run_round(backend, todev, case)

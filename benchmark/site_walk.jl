@@ -154,9 +154,6 @@ function run_case(b, spin, name, dims, frac, rng)
     dkind = todev(kind)
     scan = AllocationScan(b, cap)
     allocation_scan!(scan, todev(events), todev(fill(Int32(1), cap)), todev(free))
-    args = (;
-        volume = todev(volume), m1 = todev(mom.m1), anchor = todev(mom.anchor), lat,
-    )
     for trk in ("min", "trk")
         dσ = todev(σ)
         base = (;
@@ -172,6 +169,8 @@ function run_case(b, spin, name, dims, frac, rng)
                 sums = ((; sum = todev(sum0), values = todev(values)),),
             )
         t = merge(base, extra)
+        # the rule reads the trackers that only the fold writes (the walk's contract)
+        args = (; t.volume, t.m1, t.anchor, lat)
         w = SiteWalk(scan, lat, dσ, dkind, boxes, t; rule = (event_data, new_owner, args))
         # the rule's arguments converted once, as a caller would
         rule = (event_data, new_owner, CorePotts.walk_args(w, args))

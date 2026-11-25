@@ -24,12 +24,16 @@
 # `g(e, i, x)`, the new owner and its kind `(n, κ)` of site `i` at coordinates `x` owned
 # by `c`, from that event data `e`. Pass 1 calls them at each site of an event cell and at
 # each neighbor owned by an event cell (found in O(1) from the scan's proceed bits and
-# `event_of`); pass 2 calls them again at each site. So `f` and `g` must read nothing that
-# the walk writes (the ownership, and the trackers that the fold updates) and must give
-# the same result at every call of a round. An event that has a daughter may move sites
-# only to it, and an event without one only to the medium (0): a division, a removal, a
-# transition (no site moves; the kind may change) and a conversion into a new cell all
-# have this form. A moved site that breaks it sets the status.
+# `event_of`); pass 2 calls them again at each site. So `f` and `g` must give the same
+# result at every call of a round. During the passes the walk writes only the ownership
+# (pass 2) and the contact counts of third cells (pass 1; a cell whose event waits is a
+# third cell); `f` and `g` must not read these. The volume, the moments, the anchors, the
+# site sums and the listed cells' contact counts are written only by the fold, after both
+# passes, so the rule may read them (the walk never writes the kinds). An event that has a daughter may move sites only to it,
+# and an event without one only to the medium (0): a division, a removal, a transition
+# (no site moves; the kind may change) and a conversion into a new cell all have this
+# form. A moved site that breaks it sets the status. A new owner 0 (the medium) has kind
+# 0, whatever kind `g` gives.
 #
 # Half edges. A tracker that counts pairs (contact counts, surfaces) counts ordered pairs
 # `(s, s′)` for the owner of `s`. A site is touched when its owner's event proceeds.
@@ -61,7 +65,7 @@
 # ≤ capacity + `G`, the columns of the slot arrays; a tile `j` is ≤ the tiles, the
 # length of `tsum` and `texc`; `wtot` has 2 entries.
 
-const _WALK_ITEMS = 1          # wtot: the items S of the round (0 if the round is invalid)
+const _WALK_ITEMS = 1          # wtot: the items S of the round (0: invalid regions)
 const _WALK_STATUS = 2         # wtot: 0, or 1 when the round is invalid
 const _WALK_TOTALS = 2
 
@@ -70,9 +74,11 @@ const _WALK_TOTALS = 2
 
 The workgroups of `lanes` work items that `backend` runs at once for the compiled
 `kernel` with `args`: the walk's grid (its chunks). On the CPU it is the thread count (a
-workgroup is one lane there). A device backend answers in its extension from the
-compiled kernel's occupancy (ROCm: compute units × resident workgroups per unit); other
-backends have no answer, and `SiteWalk` then needs `groups`.
+workgroup is one lane there). A device backend answers in its package extension from the
+compiled kernel: ROCm and CUDA from their occupancy queries (compute units ×
+resident workgroups per unit), Metal from the GPU core count and the pipeline's thread
+limit (Metal has no residency query). A backend without an extension (or a query that
+fails) has no answer, and `SiteWalk` then needs `groups`.
 """
 _concurrent_groups(::CPU, k, L, args...) = Threads.nthreads()
 function _concurrent_groups(b, k, L, args...)
@@ -331,17 +337,22 @@ Enqueue the site walk of the round that `w`'s scan has just allocated (no wait):
 regions, pass 1, pass 2 and the fold. `f(args, c, k, d)` gives the event data `e` of
 event cell `c` at list position `k` with daughter `d` (the free slot it takes, 0 without
 daughters); `g(e, i, x)` gives the new owner and kind `(n, κ)` of site `i` (coordinates
-`x`) owned by `c`. Both are device code, pure within the round: they must not read the
-ownership or the trackers. An event with a daughter may move sites only to it, one
-without only to the medium.
+`x`) owned by `c` (the medium, `n = 0`, takes kind 0 whatever `κ`). Both are device code,
+pure within the round: they must not read the ownership or the contact counts of third
+cells (including cells whose event waits), which the passes write. The volume, moments,
+anchors, site sums and the listed cells' contact counts change only in the fold, after
+both passes, so `f` may read them (for example the centroid of a division plane). An event with a daughter may move sites
+only to it, one without only to the medium.
 
 After a valid round (`w.buffers.wtot[2] == 0`):
 - every site of a listed event cell in its box holds `g`'s new owner;
-- the volume, moments (`m1`, `m2` about the anchor, recentred as in `geometry.jl`) and
+- the volume, moments (`m1`, `m2` about the anchor, recentered as in `geometry.jl`) and
   site sums of every event cell and daughter, and every contact count, equal a recount
   from the new ownership with the new kinds (`g`'s kinds; the walk does not write the
-  kind column). A daughter takes its parent's anchor before recentring; its trackers are
-  set, not added, so a free slot's stale values do not matter;
+  kind column). A daughter takes its parent's anchor before recentering; its trackers are
+  set, not added, so a free slot's stale values do not matter. A daughter that receives
+  no site ends with volume 0 and zero moments, contact counts and site sums: the next
+  round's producer, which recomputes the free slots from the volume, sees its slot free;
 - the integer results do not depend on the backend's scheduling. On the CPU the float site
   sums repeat bitwise for the same settings (a fixed reduction order for a given `groups`,
   by default the thread count); they may differ in the last bits between thread counts.
@@ -349,8 +360,8 @@ After a valid round (`w.buffers.wtot[2] == 0`):
 The round is invalid (status 1) when the scan's status is set, when the region sizes add
 up to `typemax(Int32)` or more (the walk then visits nothing and writes nothing), or when
 a moved site breaks the daughter rule. In the last case pass 1 has already added the
-contact deltas of third cells; pass 2 and the fold then write nothing, and the state must
-be rebuilt.
+contact deltas of third cells; pass 2 writes nothing, the fold only clears the walk's
+partial slots (so the next round on `w` starts clean), and the state must be rebuilt.
 """
 function site_walk!(w::SiteWalk, f::F, g::G, args) where {F, G}
     _walk_regions_launch!(w)
@@ -404,6 +415,13 @@ daughters (the list's first run)."""
     # daughters allocated ≤ the free slots listed, ≤ the capacity
     z = @inbounds p.stotals[_ALLOC_NO_DAUGHTERS]
     return k > z ? @inbounds(p.free[@inbounds(p.first[k]) + 1]) : Int32(0)
+end
+
+"""The new owner and kind `(n, κ)` that `g` gives, as `Int32`: the medium (`n = 0`) has
+kind 0 whatever `κ`, so a rule cannot change the medium's counts."""
+@inline function _walk_new(nk)
+    n = nk[1] % Int32
+    return n, ifelse(n == Int32(0), Int32(0), nk[2] % Int32)
 end
 
 """Whether the round is valid so far (pass 2 and the fold write only then)."""
@@ -465,7 +483,7 @@ end
     end
 end
 
-"""The last list position `k ≤ m` with `off[k] ≤ it` (one binary search, `off[1] = 0`)."""
+"""The last position `k ≤ m` with `off[k] ≤ it`, by binary search (`off[1] = 0`)."""
 @inline function _walk_search(off, m, it)
     lo, hi = 1, m
     while lo < hi
@@ -705,8 +723,7 @@ end
 """The deltas of site `i` (coordinates `x`) of event cell `ev.c`, added to `acc`."""
 @inline function _walk_site(p, f::F, g::G, args, e, ev, i, x, acc) where {F, G}
     N = ndims(p.lat)
-    nk = @inline g(e, i, x)
-    n, kn = nk[1] % Int32, nk[2] % Int32
+    n, kn = _walk_new(@inline g(e, i, x))
     mv = n != ev.c
     # bounds: wtot has 2 entries
     (mv & (n != ev.d)) && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
@@ -821,15 +838,15 @@ end
 @inline function _walk_label(w::_WalkNeighbors, q, s, y)
     p = w.p
     if q == w.c
-        nk = @inline w.g(w.e, s, y)
-        return nk[1] % Int32, w.kc, nk[2] % Int32, true
+        n, kn = _walk_new(@inline w.g(w.e, s, y))
+        return n, w.kc, kn, true
     elseif q == Int32(0)
         return Int32(0), Int32(0), Int32(0), false
     elseif _alloc_proceeds(p.proceed, q)
         # bounds: q's event proceeds, so it is listed and event_of[q] ≤ m
         k = Int(@inbounds p.event_of[q])
-        nk = w.g(w.f(w.args, q, k, _walk_daughter(p, k)), s, y)
-        return nk[1] % Int32, _owner_kind(p.kind, q), nk[2] % Int32, true
+        n, kn = _walk_new(w.g(w.f(w.args, q, k, _walk_daughter(p, k)), s, y))
+        return n, _owner_kind(p.kind, q), kn, true
     else
         kq = _owner_kind(p.kind, q)
         return q, kq, kq, false
@@ -984,7 +1001,7 @@ end
 end
 
 """Event `k`'s deltas `acc` into the trackers of its cell `c` and its daughter `d`: `c`'s
-are added, `d`'s set (with `c`'s anchor), then both are recentred."""
+are added, `d`'s set (with `c`'s anchor), then both are recentered."""
 @inline function _walk_fold_event!(p, k, acc)
     N = ndims(p.lat)
     c = @inbounds p.list[k]
@@ -1046,9 +1063,7 @@ hold its items (`Q` items per chunk); at each level `h = 1, 2, 4, …` slot `j0 
 slot `j0 + a + h` for every `a` that is a multiple of `2h`.
 """
 @inline function _walk_fold_event_tree!(p, k, Q)
-    b0, b1 = Int(@inbounds p.off[k]), Int(@inbounds p.off[k + 1])
-    n = ifelse(b1 > b0, (b1 - 1) ÷ Q - b0 ÷ Q + 1, 0)
-    j0 = k + b0 ÷ Q
+    j0, n = _walk_event_slots(p, k, Q)
     h = 1
     while h < n
         a = 0
@@ -1067,17 +1082,36 @@ slot `j0 + a + h` for every `a` that is a multiple of `2h`.
     return nothing
 end
 
-"""Lane `t` of workgroup `wg` folds the events `lane, lane + G·W, …` of the round, when
-it is valid."""
+"""The partial slots of event `k` (`Q` items per chunk): the first, `j0`, and their number
+`n` (0 for an empty region), `j0, …, j0 + n - 1`."""
+@inline function _walk_event_slots(p, k, Q)
+    # bounds: k ≤ m, and off holds m + 1 entries
+    b0, b1 = Int(@inbounds p.off[k]), Int(@inbounds p.off[k + 1])
+    n = ifelse(b1 > b0, (b1 - 1) ÷ Q - b0 ÷ Q + 1, 0)
+    return k + b0 ÷ Q, n
+end
+
+"""The partial slots of event `k` cleared, unread (a round that pass 1 made invalid)."""
+@inline function _walk_event_clear!(p, k, Q)
+    j0, n = _walk_event_slots(p, k, Q)
+    for j in j0:(j0 + n - 1)
+        _walk_slot_clear!(p, j)
+    end
+    return nothing
+end
+
+"""Lane `t` of workgroup `wg` folds the events `lane, lane + G·W, …` of the round when it
+is valid. When pass 1 has made it invalid (it walked items: `S > 0`), the lane clears the
+events' partial slots instead, so the next round does not read them."""
 @inline function _walk_fold_lane!(p, wg, t)
-    _walk_valid(p) || return nothing
     S = Int(@inbounds p.wtot[_WALK_ITEMS])
     m = ifelse(S > 0, _walk_events(p), 0)
     Q = ifelse(S > 0, cld(S, max(p.G, 1)), 1)
+    ok = _walk_valid(p)
     n = p.G * p.W
     k = (wg - 1) * p.W + t
     while k <= m
-        _walk_fold_event_tree!(p, k, Q)
+        ok ? _walk_fold_event_tree!(p, k, Q) : _walk_event_clear!(p, k, Q)
         k += n
     end
     return nothing
