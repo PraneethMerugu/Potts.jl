@@ -268,8 +268,11 @@ end
                 # the pass ran on the oracle arm
                 @test bs_serial_rule(b)
             end
-            # both forms of the lifecycle planner on the CPU backend (fused forced)
+            # both forms of the lifecycle planner on the CPU backend (fused forced; the
+            # routing to the lifecycle pipeline off, removed with the planner)
+            on = CorePotts._PIPELINE_ON[]
             CorePotts._FORCE_FUSED_LIFECYCLE[] = true
+            CorePotts._PIPELINE_ON[] = false
             try
                 for form in (CorePotts._FORM_FUSED, CorePotts._FORM_STAGED)
                     function go(p)
@@ -284,6 +287,7 @@ end
                 end
             finally
                 CorePotts._FORCE_FUSED_LIFECYCLE[] = false
+                CorePotts._PIPELINE_ON[] = on
             end
         end
     end
@@ -385,7 +389,15 @@ end
                 with = bs_with_serials(prob)
                 for form in (CorePotts._FORM_FUSED, CorePotts._FORM_STAGED)
                     function go(p)
-                        integ = init(p, alg; backend, saveat = 1)
+                        # the planner: the routing to the lifecycle pipeline off (removed
+                        # with the planner)
+                        on = CorePotts._PIPELINE_ON[]
+                        CorePotts._PIPELINE_ON[] = false
+                        integ = try
+                            init(p, alg; backend, saveat = 1)
+                        finally
+                            CorePotts._PIPELINE_ON[] = on
+                        end
                         integ.lcache.device.form[] = form
                         return solve!(integ)
                     end

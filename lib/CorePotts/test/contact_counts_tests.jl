@@ -64,7 +64,11 @@ end
                     "fused", CheckerboardCPM().fused_lifecycle_max_sites,
                 ), ("staged", 0),
             )
+            # the planner (the routing to the lifecycle pipeline off; removed with the
+            # planner)
+            on = CorePotts._PIPELINE_ON[]
             CorePotts._FORCE_FUSED_LIFECYCLE[] = true
+            CorePotts._PIPELINE_ON[] = false
             try
                 integ = init(
                     cc_problem(), CheckerboardCPM(;
@@ -79,6 +83,7 @@ end
                 @test cc_bad(sol, lat) == 0
             finally
                 CorePotts._FORCE_FUSED_LIFECYCLE[] = false
+                CorePotts._PIPELINE_ON[] = on
             end
         end
         @testset "rebuild_trackers! after a host edit" begin

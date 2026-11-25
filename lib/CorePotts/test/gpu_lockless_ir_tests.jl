@@ -423,6 +423,17 @@ end
         clusters, frozen mask)" begin
         backend = PottsDevices.device_backend()
         staged = CheckerboardCPM(; fused_lifecycle_max_sites = 0)
+        # the planner's staged form: the routing to the lifecycle pipeline off (removed
+        # with the planner)
+        function pinit(args...; kw...)
+            on = CorePotts._PIPELINE_ON[]
+            CorePotts._PIPELINE_ON[] = false
+            try
+                return init(args...; kw...)
+            finally
+                CorePotts._PIPELINE_ON[] = on
+            end
+        end
         begin
             # a cluster divides as a unit; cell surface and cluster surface tracked
             # (Moore(1))
@@ -452,7 +463,7 @@ end
             prob = PottsProblem(
                 fd, std, latd, (0, 1), pd; relations = (; surface = Moore(1))
             )
-            integ = init(prob, staged; backend)
+            integ = pinit(prob, staged; backend)
             # control: staged
             @test integ.lcache.device.fused! === nothing
             u = solve!(integ).u[end]
@@ -473,7 +484,7 @@ end
                     )
                 )
             )
-            integ = init(cp, staged; backend, saveat = 1)
+            integ = pinit(cp, staged; backend, saveat = 1)
             @test integ.lcache.device.fused! === nothing
             sol = solve!(integ)
             @test sol.stats.lifecycle.divisions >= 3 && sol.stats.lifecycle.transitions >= 1
@@ -482,7 +493,7 @@ end
             S = 10
             rm2(st, p, ctx, key, mcs, c) = mcs == S && c == 2 ? EVENT_REMOVE : EVENT_NONE
             fp = fk_problem(rm2; T = Float32)
-            integ = init(fp, staged; backend)
+            integ = pinit(fp, staged; backend)
             @test integ.lcache.device.fused! === nothing
             sol = solve!(integ)
             @test sol.stats.attempts == (S + 1) * (900 - 36) + (30 - S - 1) * 900
@@ -497,7 +508,7 @@ end
                     )
                 )
             )
-            integ = init(ep, staged; backend, saveat = 1)
+            integ = pinit(ep, staged; backend, saveat = 1)
             @test integ.lcache.device.fused! === nothing
             sol = solve!(integ)
             @test sol.stats.lifecycle.divisions >= 2

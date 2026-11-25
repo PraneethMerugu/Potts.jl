@@ -21,11 +21,14 @@ end
         @test CorePotts.site_index_type(typemax(Int32)) === Int32
         @test CorePotts.site_index_type(Int64(typemax(Int32)) + 1) === Int64
         function forced(f, wide::Bool; device = false)
+            on = CorePotts._PIPELINE_ON[]     # the planner: removed with it
             CorePotts._FORCE_WIDE_SITES[] = wide
             CorePotts._FORCE_FUSED_LIFECYCLE[] = device
+            CorePotts._PIPELINE_ON[] = false
             try
                 return f()
             finally
+                CorePotts._PIPELINE_ON[] = on
                 CorePotts._FORCE_WIDE_SITES[] = false
                 CorePotts._FORCE_FUSED_LIFECYCLE[] = false
             end

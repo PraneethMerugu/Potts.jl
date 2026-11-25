@@ -107,7 +107,7 @@ function unfuse(prob; extra = ())
     @assert lc.before !== nothing
     lc0 = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
-        lc.rebuild!, lc.every, lc.rules, nothing, nothing, nothing
+        lc.rebuild!, lc.every, lc.rules, nothing, nothing, nothing, lc.daughter_kind
     )
     ph = f.phases
     ph0 = CorePotts.Phases(
@@ -186,6 +186,8 @@ end
 # `fault = true` makes its first launch fail; returns the solution, the final form and the
 # MCS at which the form changed (or -1)
 function lifecycle_run(prob, fault::Bool; fused::Bool = true, backend = nothing)
+    on = CorePotts._PIPELINE_ON[]     # the planner: removed with it
+    CorePotts._PIPELINE_ON[] = false
     CorePotts._FORCE_FUSED_LIFECYCLE[] = fused
     CorePotts._LAUNCH_FAULT[] = fault ? CorePotts._FORM_FUSED : 0
     try
@@ -202,6 +204,7 @@ function lifecycle_run(prob, fault::Bool; fused::Bool = true, backend = nothing)
         end
         return solve!(integ), D.form[], handover
     finally
+        CorePotts._PIPELINE_ON[] = on
         CorePotts._FORCE_FUSED_LIFECYCLE[] = false
         CorePotts._LAUNCH_FAULT[] = 0
     end
