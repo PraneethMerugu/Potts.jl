@@ -3090,8 +3090,8 @@ function _ref_columns(c::CompiledPottsSystem)
 end
 
 # D-066 item 5 (a): `Lifecycle.release`, the reset of a live cell's references to dead cells
-# (at every event round, before any id is allocated); `nothing` for a model without
-# references
+# (at every checked MCS, before the trigger and any id allocation); `nothing` for a model
+# without references
 function _release(c::CompiledPottsSystem)
     refs = _ref_columns(c)
     isempty(refs) && return nothing

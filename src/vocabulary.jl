@@ -2262,7 +2262,9 @@ A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`
 vector expression), daughter state rules `x => value` (applied to both parent and daughter)
 or `x => Split()`, and at most one `kind => k`: the daughter's kind (a kind or an
 expression of the parent's variables, such as `ifelse(rand() < q, stem, progenitor)`; by
-default the parent's kind). The parent keeps its kind. With `clusters`,
+default the parent's kind). The parent keeps its kind. `when`, `along` and `kind` read
+the parent before the division; the state rules run after the split, when the volume and
+the other trackers of parent and daughter are their own. With `clusters`,
 a compartment cluster whose root is of `kinds` divides as a unit when `when` holds at the
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
 cluster centroid and the state rules apply to every member.

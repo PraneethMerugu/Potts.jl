@@ -259,7 +259,10 @@ its generation, so cell-addressed random draws never repeat.
   (volume 0) to 0, so no reference points at the cell that reuses the slot, and
   daughters copy the reset value. It writes only cell `c`'s own columns and reads
   `volume`. A `normal` or `cluster_normal` that reads cell references sees them before
-  this reset.
+  this reset. Where the lifecycle runs as the pipeline, `release` runs for every cell at
+  every MCS the lifecycle checks, with or without events, in the same work item as the
+  trigger and before it (after `before`): the trigger, the normals and the rules see the
+  reset references.
 - `owner_changed = nothing`: `owner_changed(st, i)`, the ownership hook, run at every site
   `i` whose owner the lifecycle changes (a removed cell's sites, a daughter's sites), for
   example to reset site variables declared `clear_on_ownership_change`. It writes only

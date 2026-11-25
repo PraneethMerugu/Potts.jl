@@ -47,8 +47,11 @@ A cell is alive while it owns a site. A reference to a dead cell, or the referen
 - `alive` is `false`;
 - every cell variable has its declared default.
 
-At the MCS where cells are born or removed, every reference to a dead cell is reset to 0
-before any slot is reused. A new cell never inherits a reference meant for the old one.
+At every MCS where the lifecycle checks its rules, every reference to a dead cell is
+reset to 0 before the division conditions are read and before any slot is reused. A
+reference to a cell that died in the sweep is therefore reset at the next checked MCS,
+whether or not a cell divides. A new cell never inherits a reference meant for the old
+one.
 `birth[c]` is a serial number that a reused slot never repeats. Use it to tell whether
 the cell you stored is still the same cell.
 
