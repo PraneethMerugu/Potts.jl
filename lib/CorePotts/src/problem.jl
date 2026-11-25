@@ -1222,8 +1222,15 @@ Base.@nospecializeinfer function _init(
     _check_repeat(prob.f.phases, alg, cache)
     key = RNGKey(prob.seed, prob.replica, prob.repeat)
     fused_limits = _fused_lifecycle_limits(alg)
-    lcache = prob.f.lifecycle === nothing ? nothing :
-        LifecycleCache(backend, ndims(lat), ncells(prob.u0), state; fused_limits)
+    lc = prob.f.lifecycle
+    # removed before merge: the pipeline for the models in its slice
+    pipeline = if lc !== nothing && _pipeline_slice(lc, state, ctx, prob.f.sys)
+        (; lc, p, ctx, key, refresh = _lc_refresh(prob.f.sys, ctx.mobility))
+    else
+        nothing
+    end
+    lcache = lc === nothing ? nothing :
+        LifecycleCache(backend, ndims(lat), ncells(prob.u0), state; fused_limits, pipeline)
     integ = PottsIntegrator(
         prob, alg, _device_law(_law(alg, prob.f), backend), state, cache,
         lcache, prob.f, device_functions(prob.f), p, ctx, backend, key,
@@ -1752,12 +1759,8 @@ end
 # The lifecycle planner (D-089, D-332): enqueued, with the standard-rule mask refresh; then
 # the host stage (`_host_stage!`) where the backend is the CPU or the model has host hooks
 function _step_lifecycle!(integ)
-    sc = integ.mscratch
-    refresh = if sc === nothing
-        nothing
-    else
-        (; integ.ctx.mobility.frozen, kinds = frozen_kinds(integ.f.sys))
-    end
+    refresh = integ.mscratch === nothing ? nothing :
+        _lc_refresh(integ.f.sys, integ.ctx.mobility)
     lc = integ.f.lifecycle
     _stats(integ).launches += run_lifecycle!(
         lc, integ.lcache, integ.state, integ.p, integ.ctx, integ.key, integ.t,

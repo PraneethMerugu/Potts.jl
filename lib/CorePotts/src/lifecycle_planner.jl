@@ -790,12 +790,13 @@ end
 end
 
 @inline function _drules_body!(
-        c, dv, par, events, daughter, kindf::KF, divide!::DF, cluster_divide!::CF, st, p,
-        ctx, key, mcs, ruled
-    ) where {KF, DF, CF}
+        c, dv, par, events, daughter, kindf::KF, dkind::DK, divide!::DF,
+        cluster_divide!::CF, st, p, ctx, key, mcs, ruled
+    ) where {KF, DK, DF, CF}
     _on(dv, par) || return nothing
     _cell_rule!(
-        c, events, daughter, kindf, divide!, cluster_divide!, st, p, ctx, key, mcs, ruled
+        c, events, daughter, kindf, dkind, divide!, cluster_divide!, st, p, ctx, key, mcs,
+        ruled
     )
     return nothing
 end
@@ -1012,6 +1013,9 @@ synchronized or transferred; on the CPU a quiet round ends after the trigger ker
 """
 function run_lifecycle!(lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, refresh)
     D = cache.device
+    # removed before merge: the pipeline (`_pipeline_slice`)
+    D isa LifecyclePipeline &&
+        return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend)
     mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
     r = (D.round[] += 1)
     par = Int32(isodd(r) ? 1 : 2)
@@ -1021,7 +1025,7 @@ function run_lifecycle!(lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, ref
     buf = (; cache.events, cache.daughter, cache.removed, cache.normals, cache.bias)
     fns = (;
         lc.before, lc.trigger, normal = _plane(lc.normal, T),
-        cnormal = _plane(lc.cluster_normal, T), lc.kind, lc.divide!,
+        cnormal = _plane(lc.cluster_normal, T), lc.kind, lc.daughter_kind, lc.divide!,
         lc.cluster_divide!, lc.release, lc.owner_changed,
     )
     surface = haskey(st.cell, :surface) && haskey(ctx, :surface)
@@ -1224,7 +1228,7 @@ function _run_staged!(
         backend,
         cap,
         (
-            dv, par, buf.events, buf.daughter, fns.kind, fns.divide!,
+            dv, par, buf.events, buf.daughter, fns.kind, fns.daughter_kind, fns.divide!,
             fns.cluster_divide!, st, p, ctx, key, mcs, ruled,
         )
     )
@@ -1410,7 +1414,7 @@ end
         _drules_body!, (tu, wg),
         length(buf.events),
         (
-            dv, par, buf.events, buf.daughter, fns.kind, fns.divide!,
+            dv, par, buf.events, buf.daughter, fns.kind, fns.daughter_kind, fns.divide!,
             fns.cluster_divide!, st, p, ctx, key, mcs, ruled,
         )
     )
@@ -1505,6 +1509,7 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
     s.empty_daughters += δ(_ACC_EMPTY)
     nocluster = δ(_ACC_NOCLUSTER)
     badtrans = δ(_ACC_BADTRANS)
+    invalid = _invalid_rounds(D)
     D.acc_seen .= D.acc
     if integ.mscratch !== nothing
         counted_copy!(stats, D.mask, D.dv.mask)
@@ -1530,5 +1535,11 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
         throw(ArgumentError("lifecycle: EVENT_DIVIDE_CLUSTER needs cluster state \
             (`init_clusters`)"))
     badtrans > 0 && throw(_bad_transition_error(badtrans))
+    invalid > 0 && throw(
+        AssertionError(
+            "lifecycle: $invalid round(s) with an invalid allocation or site walk; " *
+                "the state is not consistent (internal error: please report it)"
+        )
+    )
     return nothing
 end

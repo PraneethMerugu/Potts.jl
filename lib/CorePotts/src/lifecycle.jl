@@ -167,7 +167,8 @@ end
     Lifecycle(trigger; normal = AlongMinorAxis(), kind, divide! = no_divide_rule,
               rebuild!, every = 1,
               cluster_normal = normal, cluster_divide! = divide!, rules = false,
-              before = nothing, release = nothing, owner_changed = nothing)
+              before = nothing, release = nothing, owner_changed = nothing,
+              daughter_kind = parent_kind)
 
 Construct the lifecycle of a model: cell division, removal and kind transition.
 
@@ -220,7 +221,14 @@ its generation, so cell-addressed random draws never repeat.
   The default keeps the cell's kind.
 - `divide! = no_divide_rule`: `divide!(st, p, ctx, key, mcs, parent, daughter)`, the
   daughter state rule, run after the default copy of every non-tracker cell quantity (for
-  example, to halve extensive quantities). [`no_divide_rule`](@ref) does nothing.
+  example, to halve extensive quantities). [`no_divide_rule`](@ref) does nothing. It
+  does not set the daughter's kind (`daughter_kind` does). Where the lifecycle runs as
+  the pipeline it runs after the split's trackers are set, so it may read them.
+- `daughter_kind = parent_kind`: `daughter_kind(st, p, ctx, key, mcs, c, k) -> Int32`,
+  the kind of the daughter of dividing cell `c`, whose own kind is `k` (its new kind when
+  it also transitions). It reads the parent's state before the division. The default,
+  [`parent_kind`](@ref), returns `k`. With `rules = true` it takes the rule index as an
+  eighth argument.
 - `rebuild!`: `rebuild!(st, p, ctx, backend)`, a host hook run after the planner on
   every MCS with an event, once the built-in trackers are updated. Model trackers that the
   lifecycle cannot know, such as the arrays of `commit_site_sum!` and `commit_site_min!`,
@@ -266,7 +274,7 @@ lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
 
 See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 """
-struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC}
+struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC, DK}
     trigger::TR
     normal::NO
     cluster_normal::CN
@@ -280,17 +288,19 @@ struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC}
     release::RL                 # the reference reset of an event round, or `nothing`
     # the site hook at every site whose owner changes, or `nothing`
     owner_changed::OC
+    daughter_kind::DK           # the kind of a division's daughter
 end
 function Lifecycle(
         trigger; normal = AlongMinorAxis(), kind = keep_kind, divide! = no_divide_rule,
         rebuild! = no_rebuild, every::Integer = 1, cluster_normal = normal,
         cluster_divide! = divide!,
-        rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing
+        rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
+        daughter_kind = parent_kind
     )
     return Lifecycle(
         trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
         rebuild!, Int(every), Val(rules), before,
-        release, owner_changed
+        release, owner_changed, daughter_kind
     )
 end
 
@@ -322,6 +332,25 @@ no_rebuild(st, p, ctx, backend) = nothing
 
 # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
 @inline keep_kind(st, p, ctx, key, mcs, c) = @inbounds st.cell.kind[c]
+"""
+    parent_kind(st, p, ctx, key, mcs, c, k) -> Int32
+    parent_kind(st, p, ctx, key, mcs, c, k, rule) -> Int32
+
+The default daughter-kind rule of a [`Lifecycle`](@ref): the daughter of cell `c` takes
+the parent's kind `k` (its new kind when the parent also transitions).
+
+# Arguments
+- `st`, `p`, `ctx`, `key`, `mcs`: the state, parameters, context, RNG key and MCS.
+- `c`: the dividing cell.
+- `k`: the parent's kind.
+- `rule`: the index of the firing rule, with rule-carrying events.
+
+# Returns
+- `Int32`: `k`.
+"""
+@inline parent_kind(st, p, ctx, key, mcs, c, k) = k % Int32
+@inline parent_kind(st, p, ctx, key, mcs, c, k, rule) = k % Int32
+public parent_kind
 """
     no_divide_rule(st, p, ctx, key, mcs, parent, daughter) -> nothing
     no_divide_rule(st, p, ctx, key, mcs, parent, daughter, rule) -> nothing
@@ -509,7 +538,8 @@ end
 # parent's, the daughter holds their copy), both halves take the new kind, and the daughter
 # state rule reads it.
 @inline function _cell_rule!(
-        c, events, daughter, kindf, divide!, cluster_divide!, st, p, ctx, key, mcs, ruled
+        c, events, daughter, kindf, dkind, divide!, cluster_divide!, st, p, ctx, key, mcs,
+        ruled
     )
     # bounds: launched over c ∈ 1:capacity; daughters are cell ids ≤ capacity
     raw = @inbounds events[c]
@@ -520,7 +550,12 @@ end
     if _transitions(e)
         k = kindf(st, p, ctx, key, mcs, Int32(c))
         @inbounds st.cell.kind[c] = k
-        divides && (@inbounds st.cell.kind[d] = k)
+    end
+    if divides
+        k = @inbounds st.cell.kind[c]
+        @inbounds st.cell.kind[d] = _daughter_kind(
+            ruled, dkind, st, p, ctx, key, mcs, Int32(c), k, raw
+        )
     end
     return if divides
         if b == EVENT_DIVIDE
@@ -545,17 +580,26 @@ struct LifecycleCache{E, D, R, NM, B, DL}
     device::DL
 end
 
+# `pipeline`: `(; lc, p, ctx, key, refresh)` of a model in the pipeline's slice
+# (`_pipeline_slice`; removed before merge), else `nothing`
 function LifecycleCache(
-        backend, N::Int, capacity::Int, st = nothing; fused_limits = (;)
+        backend, N::Int, capacity::Int, st = nothing; fused_limits = (;),
+        pipeline = nothing
     )
     T = Exec.default_float(backend)
+    device = if pipeline === nothing
+        LifecyclePlanner(backend, N, capacity, st; fused_limits...)
+    else
+        q = pipeline
+        LifecyclePipeline(backend, st, q.lc, q.p, q.ctx, q.key, q.refresh)
+    end
     return LifecycleCache(
         KernelAbstractions.zeros(backend, Int32, capacity),
         KernelAbstractions.zeros(backend, Int32, capacity),
         KernelAbstractions.zeros(backend, Bool, capacity),
         KernelAbstractions.zeros(backend, T, N, capacity),
         KernelAbstractions.zeros(backend, T, capacity),
-        LifecyclePlanner(backend, N, capacity, st; fused_limits...)
+        device
     )
 end
 

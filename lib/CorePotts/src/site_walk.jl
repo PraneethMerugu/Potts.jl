@@ -738,10 +738,14 @@ end
             x -= dims[k]
             c += 1
         end
-        o = Base.setindex(o, x, k)
+        o = _with_entry(o, x, k)
     end
     return o
 end
+
+"""The tuple `o` with entry `k` replaced by `x`."""
+@inline _with_entry(o::NTuple{N, Int}, x::Int, k::Int) where {N} =
+    ntuple(j -> j == k ? x : o[j], Val(N))
 
 """Run box `b` grown by the sites of a row (offsets `o`, 0-based, of the row's first-axis
 start) whose first-axis offsets about anchor `a` span `r` (nothing when `r` is empty)."""

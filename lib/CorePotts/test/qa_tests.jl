@@ -200,7 +200,11 @@ end
 
 @testitem "QA: error and message rules" setup = [CP_qa] tags = [:corepotts, :qa] begin
     @testset "QA: error and message rules" begin
-        qa_error_rules(pkgdir(CorePotts); reviewed_invariants = ["src/fields.jl"])
+        qa_error_rules(
+            pkgdir(CorePotts); reviewed_invariants = [
+                "src/fields.jl", "src/lifecycle_planner.jl",
+            ]
+        )
     end
 end
 
