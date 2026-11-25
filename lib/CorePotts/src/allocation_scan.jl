@@ -358,12 +358,42 @@ end
     allocation_args(a::AllocationScan, args)
 
 `args` in the device form that the scan's kernels take (KernelAbstractions' argument
-conversion of `a`'s backend). Pass the result to [`allocation_count!`](@ref),
-[`allocation_allocate!`](@ref) and [`allocation_scan!`](@ref) to convert once instead of
-at every launch, which costs host time per array. The result refers to the arrays of
-`args` without keeping them alive: keep `args` while it is used.
+conversion of `a`'s backend), which a launch passes as it is. Pass the result to
+[`allocation_count!`](@ref), [`allocation_allocate!`](@ref) and
+[`allocation_scan!`](@ref) to convert once instead of at every launch, which costs host
+time per field. The result refers to the arrays of `args` without keeping them alive:
+keep `args` while it is used.
 """
-allocation_args(a::AllocationScan, args) = KernelAbstractions.argconvert(a.count!, args)
+allocation_args(a::AllocationScan, args) = _launch_args(a.count!, args)
+
+"""
+Kernel arguments that a launch converts in part: `once`, converted once (`argconvert`),
+and `round`, a few values converted at every launch. A kernel reads the fields of both
+as those of `merge(once, round)`. KernelAbstractions converts every argument at every
+launch, a walk over all of its fields; a large `NamedTuple` of arguments costs host time
+per launch even when it is already in device form, and this type's conversion skips it.
+"""
+struct _LaunchArgs{X, R <: NamedTuple}
+    once::X
+    round::R
+end
+
+"""`args` converted once for the kernel `k`'s backend, with no round values."""
+_launch_args(k, args) = _LaunchArgs(KernelAbstractions.argconvert(k, args), (;))
+
+"""The converted arguments `a` with the round values `round` (a `NamedTuple`)."""
+_with_round(a::_LaunchArgs, round::NamedTuple) = _LaunchArgs(getfield(a, :once), round)
+
+function Adapt.adapt_structure(to, a::_LaunchArgs)
+    return _LaunchArgs(getfield(a, :once), Adapt.adapt(to, getfield(a, :round)))
+end
+
+@inline function Base.getproperty(a::_LaunchArgs, k::Symbol)
+    r = getfield(a, :round)
+    return isdefined(r, k) ? getfield(r, k) : getproperty(getfield(a, :once), k)
+end
+Base.propertynames(a::_LaunchArgs) =
+    (propertynames(getfield(a, :once))..., propertynames(getfield(a, :round))...)
 
 """
     allocation_allocate!(a::AllocationScan, f, args)

@@ -368,7 +368,7 @@ end
 `args` in the device form that the walk's kernels take, converted once (see
 [`allocation_args`](@ref)). Keep `args` alive while the result is used.
 """
-walk_args(w::SiteWalk, args) = KernelAbstractions.argconvert(w.pass1!, args)
+walk_args(w::SiteWalk, args) = _launch_args(w.pass1!, args)
 
 """
     site_walk!(w::SiteWalk, f, g, args, hooks = WalkHooks())

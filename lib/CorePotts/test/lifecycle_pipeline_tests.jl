@@ -254,7 +254,7 @@ end
     end
     types = typeof.((D, a.f.lifecycle, a.state, a.p, a.ctx, a.key, 1, CorePotts.CPU()))
     @test isempty(filter(ours, check_allocs(CorePotts._run_pipeline!, types)))
-    args = merge(D.args, (; p = a.p, mcs = 1))
+    args = CorePotts._with_round(D.args, (; p = a.p, mcs = 1))
     @test isempty(
         filter(ours, check_allocs(CorePotts._lc_cells_item!, typeof.((args, 1, 1))))
     )
