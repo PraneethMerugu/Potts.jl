@@ -196,12 +196,13 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         s = AllocationScan(backend, n)
         events, daughters, free = alloc_input(rng, n; pe = 0.3)
         events[n], free[n], daughters[n] = true, false, Int32(1)
-        allocation_count!(s, todev(events), todev(daughters), todev(free))
+        ins = (todev(events), todev(daughters), todev(free))
+        allocation_count!(s, ins...)
         w = length(s.event_words)
         ones32 = todev(fill(typemax(UInt32) - UInt32(1), 1))
         copyto!(s.event_words, w, todev(fill(typemax(UInt32), 1)), 1, 1)
         copyto!(s.free_words, w, ones32, 1, 1)
-        allocation_allocate!(s)
+        allocation_allocate!(s, ins...)
         @test alloc_result(s) == alloc_reference(events, daughters, free)
         @test Array(s.sums)[5, :] == visit_reference(s, events, daughters, free)
     end
@@ -358,13 +359,13 @@ codes_of(rng, events) =
     Int32[e ? rand(rng, Int32[1, 2, 3, -5, typemin(Int32)]) : Int32(0) for e in events]
 
 """One trigger launch for `events`, `daughters` and the free flags `fd` on the device;
-checks the stored event codes."""
+checks the stored event codes and returns the trigger's arguments."""
 function trigger!(a, todev, codes, rng, events, daughters, fd)
     c = codes_of(rng, events)
     args = (; src = todev(c), src_d = todev(daughters), src_f = fd, codes)
     allocation_count!(a, stand_in_trigger, args)
     @test Array(codes) == c
-    return nothing
+    return args
 end
 
 """`rounds` rounds of trigger, allocation, placement and removal over the capacity of `a`,
@@ -380,9 +381,11 @@ function alloc_rounds(backend, todev, a, rounds, rng)
         pe = rand(rng, (0.0, 0.01, 0.2, 0.6))
         events = collect(.!free .& (rand(rng, n) .< pe))
         daughters = Int32.(rand(rng, -1:3, n))
-        trigger!(a, todev, codes, rng, events, daughters, fd)
+        args = trigger!(a, todev, codes, rng, events, daughters, fd)
         @test tile_counts_ok(a, fd)
-        allocation_allocate!(a)
+        # compaction calls the trigger again at the event slots: the same codes are stored
+        allocation_allocate!(a, stand_in_trigger, args)
+        @test Array(codes) == Array(args.src)
         r = alloc_result(a)
         ref = alloc_reference(events, daughters, free)
         @test r == ref
@@ -413,9 +416,9 @@ function alloc_rounds(backend, todev, a, rounds, rng)
             (:events, slots + 1), (:free, slots + 1), (:free, -1), (:with_daughters, -1),
             (:with_daughters, slots + 1),
         )
-        trigger!(a, todev, codes, rng, events, daughters, fd)
+        args = trigger!(a, todev, codes, rng, events, daughters, fd)
         set_count!(a, which, g, Int32(v))
-        allocation_allocate!(a)
+        allocation_allocate!(a, stand_in_trigger, args)
         r = alloc_result(a)
         @test r.totals[6] == 1 && r.totals[4] == 0 && r.totals[5] == 0
         @test r != ref
@@ -425,10 +428,10 @@ function alloc_rounds(backend, todev, a, rounds, rng)
     return nothing
 end
 
-"""A round on `a` in which `corrupt!()` edits the scan's words or daughters after
-counting: the status is set. Slot 1 holds an event that wants one daughter (and is free
-when `slot1`), and slot 2 is free, so compaction visits and walks tile 1 unless a count is
-out of range."""
+"""A round on `a` in which `corrupt!(daughters)` edits the scan's words, or the daughters
+input (on the device), after counting: the status is set. Slot 1 holds an event that
+wants one daughter (and is free when `slot1`), and slot 2 is free, so compaction visits
+and walks tile 1 unless a count is out of range."""
 function word_control(corrupt!::F, backend, todev, a, free; slot1 = false) where {F}
     n, T = a.capacity, a.lanes * a.per_lane
     f = copy(free)
@@ -437,9 +440,10 @@ function word_control(corrupt!::F, backend, todev, a, free; slot1 = false) where
     e = zeros(Bool, n)
     d = zeros(Int32, n)
     e[1], d[1] = true, Int32(1)
-    allocation_count!(a, todev(e), todev(d), todev(f))
-    corrupt!()
-    allocation_allocate!(a)
+    ins = (todev(e), todev(d), todev(f))
+    allocation_count!(a, ins...)
+    corrupt!(ins[2])
+    allocation_allocate!(a, ins...)
     totals = Array(a.totals)
     @test totals[6] == 1
     # a count in range passes the spine: compaction visited tile 1 and caught the words
@@ -449,20 +453,21 @@ function word_control(corrupt!::F, backend, todev, a, free; slot1 = false) where
 end
 
 """Negative controls on the free words and the daughters: a free bit set after counting,
-an event on a free slot, and daughters changed after counting each set the status."""
+an event on a free slot, and a producer that is not pure within the round (daughters
+changed between the count and compaction) each set the status."""
 function word_controls(backend, todev, a, free)
     # a stale free bit: slot 1's bit set with no count
-    word_control(backend, todev, a, free) do
+    word_control(backend, todev, a, free) do _
         w = Array(a.free_words)
         w[1] |= UInt32(1)
         copyto!(a.free_words, w)
     end
     # an event on a free slot: the words and counts agree, but the bits overlap
-    word_control(() -> nothing, backend, todev, a, free; slot1 = true)
-    # the daughters changed after counting: more daughters, and none (the event then
-    # counts as one without daughters)
+    word_control(_ -> nothing, backend, todev, a, free; slot1 = true)
+    # the producer is not pure within the round: compaction reads other daughters than the
+    # count did, more, and none (the event then counts as one without daughters)
     for v in (Int32(2), Int32(0))
-        spoil!() = copyto!(a.daughters, 1, todev(Int32[v]), 1, 1)
+        spoil!(d) = copyto!(d, 1, todev(Int32[v]), 1, 1)
         word_control(spoil!, backend, todev, a, free)
     end
     return nothing
@@ -511,13 +516,14 @@ end
         return false
     end
     for (fn, types) in (
-            (allocation_allocate!, (typeof(a),)),
+            (allocation_allocate!, typeof.((a, e, d, f))),
+            (allocation_allocate!, typeof.((a, stand_in_trigger, args))),
             (allocation_count!, typeof.((a, e, d, f))),
             (allocation_count!, typeof.((a, stand_in_trigger, args))),
             (allocation_scan!, typeof.((a, e, d, f))),
             (allocation_scan!, typeof.((a, stand_in_trigger, args))),
             (CorePotts._alloc_spine_launch!, (typeof(a),)),
-            (CorePotts._alloc_compact_launch!, (typeof(a),)),
+            (CorePotts._alloc_compact_launch!, typeof.((a, stand_in_trigger, args))),
         )
         @test isempty(filter(ours, check_allocs(fn, types)))
     end

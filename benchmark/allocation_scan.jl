@@ -53,7 +53,10 @@ end
 
 # The stage launches of the scan, as `allocation_allocate!` makes them
 spine!(a) = CorePotts._alloc_spine_launch!(a)
-compact!(a) = CorePotts._alloc_compact_launch!(a)
+function compact!(a, e, d, fr)
+    args = (; events = e, daughters = d, free = fr)
+    return CorePotts._alloc_compact_launch!(a, CorePotts._flag_slot, args)
+end
 
 """Time per call of `f` (µs): host and device time on ROCm, wall time on the CPU."""
 function timed(f::F, b, spin) where {F}
@@ -119,7 +122,7 @@ function main()
         host, total = measure(scan, b, spin)
         _, tc = measure(() -> allocation_count!(a, e, d, fr), b, spin)
         _, spine = measure(() -> spine!(a), b, spin)
-        _, comp = measure(() -> compact!(a), b, spin)
+        _, comp = measure(() -> compact!(a, e, d, fr), b, spin)
         scan()
         sync(b)
         totals = Array(a.totals)
