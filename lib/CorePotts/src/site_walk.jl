@@ -343,7 +343,8 @@ After a valid round (`w.buffers.wtot[2] == 0`):
   kind column). A daughter takes its parent's anchor before recentring; its trackers are
   set, not added, so a free slot's stale values do not matter;
 - the integer results do not depend on the backend's scheduling. On the CPU the float site
-  sums do not depend on the thread count either (a fixed reduction order).
+  sums repeat bitwise for the same settings (a fixed reduction order for a given `groups`,
+  by default the thread count); they may differ in the last bits between thread counts.
 
 The round is invalid (status 1) when the scan's status is set, when the region sizes add
 up to `typemax(Int32)` or more (the walk then visits nothing and writes nothing), or when
