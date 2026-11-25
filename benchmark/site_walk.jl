@@ -46,6 +46,10 @@ if ROCM
     using AMDGPU
 end
 const SAMPLES = 11
+const ROW = Printf.Format(
+    "%-9s %-4s %7d %9d %9d %9d %10.1f %9.1f %9.1f %8.1f %9.1f %8.2f %7.3f %8.2f " *
+        "%8s %s %s\n"
+)
 
 backend() = ROCM ? AMDGPU.ROCBackend() : KA.CPU()
 todev(x) = ROCM ? AMDGPU.ROCArray(x) : copy(x)
@@ -158,13 +162,14 @@ function run_case(b, spin, name, dims, frac, rng)
             volume = todev(volume), anchor = todev(mom.anchor), m1 = todev(mom.m1),
             m2 = todev(mom.m2),
         )
+        rel = relation(Moore(1), lat)
         extra = trk == "min" ? (; contacts = (), sums = ()) : (;
-            contacts = (
-                (; count = todev(surface), relation = relation(Moore(1), lat), mask = 0b1111),
-                (; count = todev(bykind), relation = relation(Moore(1), lat), mask = 0b0110),
-            ),
-            sums = ((; sum = todev(sum0), values = todev(values)),),
-        )
+                contacts = (
+                    (; count = todev(surface), relation = rel, mask = 0b1111),
+                    (; count = todev(bykind), relation = rel, mask = 0b0110),
+                ),
+                sums = ((; sum = todev(sum0), values = todev(values)),),
+            )
         t = merge(base, extra)
         w = SiteWalk(scan, lat, dσ, dkind, boxes, t; rule = (event_data, new_owner, args))
         # the rule's arguments converted once, as a caller would
@@ -232,9 +237,9 @@ function run_case(b, spin, name, dims, frac, rng)
         h = trk == "trk" ? string(hash(Array(t.sums[1].sum)); base = 16) : "-"
         total = sum(m[1:4])
         lab = name in ("1e4", "1e6") ? @sprintf("%s/%g%%", name, 100frac) : name
-        @printf(
-            "%-9s %-4s %7d %9d %9d %9d %10.1f %9.1f %9.1f %8.1f %9.1f %8.2f %7.3f %8.2f %8s %s %s\n",
-            lab, trk, Int(Array(scan.totals)[4]), S, owned, moved, m[1], m[2], m[3], m[4],
+        Printf.format(
+            stdout, ROW, lab, trk, Int(Array(scan.totals)[4]), S, owned, moved,
+            m[1], m[2], m[3], m[4],
             total, 1.0e3 * total / owned, 1.0e3 * total / S,
             1.0e3 * total * Threads.nthreads() / owned,
             ROCM ? @sprintf("%.1f", m[5]) : "-", ok ? "ok" : "INVALID", h

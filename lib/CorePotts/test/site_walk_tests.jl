@@ -16,9 +16,10 @@ include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
 const DIVIDE, REMOVE, TRANSITION, CONVERT, STRAY = Int32.(1:5)
 
-# two contact counts: kinds 1-3 by Moore(1), and the medium and kind 2 by VonNeumann(1)
-const SPECS = (Moore(1), VonNeumann(1))
-const MASKS = (UInt64(0b1110), UInt64(0b0101))
+# three contact counts: kinds 1-3 by Moore(1), the medium and kind 2 by VonNeumann(1), and
+# the medium and kind 3 by Moore(1) (two counts share a relation, so the walk groups them)
+const SPECS = (Moore(1), VonNeumann(1), Moore(1))
+const MASKS = (UInt64(0b1110), UInt64(0b0101), UInt64(0b1001))
 
 """The event data of cell `c` (list position `k`, daughter `d`): the operation, the kinds,
 the division plane (an integer normal through the centroid) and the lattice."""
@@ -300,7 +301,7 @@ const ALL_OK = (;
 )
 
 """A one-pass walk that reads the live lattice: every event's sites take their new owners
-right after its deltas (event by event, in list order), with the same half-edge rule.
+right after its deltas (event by event, in list order), with a half-edge rule.
 Returns whether contact count `tr` then equals a recount."""
 function one_pass_live(case, r, tr)
     (; lat, trk) = case

@@ -184,6 +184,8 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, boxes, trackers) where {N}
             throw(ArgumentError("a contact count needs a resolved relation"))
         is_symmetric(x.relation) ||
             throw(ArgumentError("a contact count needs a symmetric relation"))
+        x.relation.weights === nothing ||
+            throw(ArgumentError("a contact count needs an unweighted relation"))
     end
     foreach(_walk_sums(t)) do x
         length(x.sum) == cap && length(x.values) == nsites(lat) ||
@@ -195,6 +197,27 @@ end
 _walk_contacts(t) = haskey(t, :contacts) ? t.contacts : ()
 _walk_sums(t) = haskey(t, :sums) ? t.sums : ()
 
+"""
+The contact counts grouped by relation: `(; relation, counts, masks, row)` per relation,
+with the counts that use it, their kind masks and the partial row before the group's
+first (the counts of a group share one visit of each neighbor).
+"""
+function _walk_groups(contacts)
+    rels, members = [], Vector{Any}[]
+    for x in contacts
+        i = findfirst(==(x.relation), rels)
+        i === nothing ? (push!(rels, x.relation); push!(members, Any[x])) :
+            push!(members[i], x)
+    end
+    rows = cumsum([0; length.(members)])
+    return Tuple(
+        (;
+            relation = rels[i], counts = Tuple(x.count for x in members[i]),
+            masks = Tuple(UInt64(x.mask) for x in members[i]), row = Int32(rows[i]),
+        ) for i in eachindex(rels)
+    )
+end
+
 """The kernels' arguments with `L` lanes per workgroup: the scan's results, the state, the
 trackers and the walk's buffers, each built once."""
 function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L) where {N}
@@ -205,9 +228,8 @@ function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L) where
     tiles = cld(cap, L * K)
     G = _WALK_CHUNKS
     slots = cap + G
-    contacts = map(_walk_contacts(trackers)) do x
-        (; x.count, x.relation, mask = UInt64(x.mask))
-    end
+    contacts = _walk_groups(_walk_contacts(trackers))
+    nc = length(_walk_contacts(trackers))
     sums = map(x -> (; x.sum, x.values), _walk_sums(trackers))
     TM = eltype(trackers.m1)
     return (;
@@ -221,7 +243,7 @@ function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L) where
         # the walk's buffers
         event_of = z(Int32, cap), off = z(Int32, cap + 1), tsum = z(Int32, tiles),
         texc = z(Int32, tiles), wtot = z(Int32, _WALK_TOTALS),
-        pint = z(Int32, 1 + 2 * length(contacts), slots),
+        pint = z(Int32, 1 + 2 * nc, slots), nc,
         pmom = z(TM, N + npairs(N), slots),
         psum = map(x -> z(eltype(x.sum), slots), sums), gsz = z(Int32, 1),
         # sizes
@@ -594,7 +616,7 @@ end
         x = _walk_coords(o, reg)
         i = linear_index(p.lat, x)
         if @inbounds(p.σ[i]) == c
-            n = first(g(e, i, x)) % Int32
+            n = first(@inline g(e, i, x)) % Int32
             n != c && (@inbounds p.σ[i] = n)
         end
         o = _walk_next(o, reg)
@@ -605,15 +627,21 @@ end
 """The zero deltas of a run."""
 @inline function _walk_zero(p, ::Lattice{N}) where {N}
     TM = eltype(p.pmom)
-    K = length(p.contacts)
+    dc = map(_ZeroCounts(), p.contacts)
     return (;
         moved = Int32(0), m1 = ntuple(_ -> zero(TM), Val(N)),
-        m2 = ntuple(_ -> zero(TM), Val(npairs(N))), dc = ntuple(_ -> Int32(0), Val(K)),
-        dt = ntuple(_ -> Int32(0), Val(K)), sums = map(_ZeroOf(), p.psum),
+        m2 = ntuple(_ -> zero(TM), Val(npairs(N))), dc, dt = dc,
+        sums = map(_ZeroOf(), p.psum),
     )
 end
 struct _ZeroOf end
 @inline (::_ZeroOf)(a) = zero(eltype(a))
+struct _ZeroCounts end
+@inline (::_ZeroCounts)(grp) = map(_ -> Int32(0), grp.masks)
+struct _AddFirst end
+@inline (::_AddFirst)(a, r) = map(+, a, r[1])
+struct _AddSecond end
+@inline (::_AddSecond)(a, r) = map(+, a, r[2])
 
 """Items `r0` to `r1 - 1` of event `k`'s region (pass 1: the deltas), added once to the
 event's slot of workgroup `wg`."""
@@ -642,7 +670,7 @@ end
 """The deltas of site `i` (coordinates `x`) of event cell `ev.c`, added to `acc`."""
 @inline function _walk_site(p, f::F, g::G, args, e, ev, i, x, acc) where {F, G}
     N = ndims(p.lat)
-    nk = g(e, i, x)
+    nk = @inline g(e, i, x)
     n, kn = nk[1] % Int32, nk[2] % Int32
     mv = n != ev.c
     # bounds: wtot has 2 entries
@@ -659,8 +687,7 @@ end
     sums = map(_SiteValue(i, mv), p.sums, acc.sums)
     return (;
         moved = acc.moved + Int32(mv), m1, m2,
-        dc = map((s, r) -> s + r[1], acc.dc, cs), dt = map((s, r) -> s + r[2], acc.dt, cs),
-        sums,
+        dc = map(_AddFirst(), acc.dc, cs), dt = map(_AddSecond(), acc.dt, cs), sums,
     )
 end
 
@@ -675,9 +702,10 @@ end
 
 """
 The neighbors of a touched site `x` (old owner `c` of kind `kc`, new owner `n` of kind
-`kn`), for one contact count: the change of the pairs `(x, y)`, as the deltas of `c` and
-of the daughter, and the change of each pair `(y, x)` with `y` untouched, added to `y`'s
-owner at once (atomic).
+`kn`), for the contact counts of one relation: the change of the pairs `(x, y)`, as the
+deltas of `c` and of the daughter per count, and the change of each pair `(y, x)` with `y`
+untouched, added to `y`'s owner at once (atomic). Each neighbor's label is found once for
+all the counts of the relation.
 """
 struct _WalkNeighbors{P, F, G, A, E, X}
     p::P
@@ -692,29 +720,58 @@ struct _WalkNeighbors{P, F, G, A, E, X}
     x::X
 end
 
-@inline function (w::_WalkNeighbors)(tr)
-    p, rel, mask = w.p, tr.relation, tr.mask
-    dc, dt = Int32(0), Int32(0)
-    for j in 1:length(rel)
+@inline function (w::_WalkNeighbors)(grp)
+    p, rel = w.p, grp.relation
+    dc = map(_ -> Int32(0), grp.masks)
+    dt = dc
+    @unroll for j in 1:length(rel)
         # bounds: j ≤ length(rel); inside sites have linear indices ≤ the sites
         inside, y = shift(p.lat, w.x, @inbounds rel.offsets[j])
         inside || continue
         s = linear_index(p.lat, y)
         q = @inbounds p.σ[s]
         qn, kqo, kqn, touched = _walk_label(w, q, s, y)
-        old = ifelse(q != w.c, _kind_bit(mask, kqo), Int32(0))
-        new = ifelse(w.n != qn, _kind_bit(mask, kqn), Int32(0))
-        dc -= old
-        dc += ifelse(w.n == w.c, new, Int32(0))
-        dt += ifelse((w.n != w.c) & (w.n != Int32(0)), new, Int32(0))
-        if !touched & (q != Int32(0))
-            δ = ifelse(q != w.n, _kind_bit(mask, w.kn), Int32(0)) - _kind_bit(mask, w.kc)
-            count = tr.count
-            # bounds: q is an owner from the ownership, ≤ the capacity = length(count)
-            δ != Int32(0) && Atomix.@atomic count[q] += δ % eltype(count)
-        end
+        h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
+        r = map(h, grp.masks)
+        dc = map(_AddFirst(), dc, r)
+        dt = map(_AddSecond(), dt, r)
+        (!touched & (q != Int32(0))) && map(_WalkReverse(h), grp.counts, grp.masks)
     end
     return (dc, dt)
+end
+
+"""One edge `(x, y)` of a touched site `x`: the owners and kinds of both ends, before and
+after the round."""
+struct _WalkEdge
+    q::Int32
+    qn::Int32
+    kqo::Int32
+    kqn::Int32
+    c::Int32
+    n::Int32
+    kc::Int32
+    kn::Int32
+end
+
+"""The edge's change for one kind mask: `(δ of c, δ of the daughter)`."""
+@inline function (h::_WalkEdge)(mask)
+    old = ifelse(h.q != h.c, _kind_bit(mask, h.kqo), Int32(0))
+    new = ifelse(h.n != h.qn, _kind_bit(mask, h.kqn), Int32(0))
+    dc = ifelse(h.n == h.c, new, Int32(0)) - old
+    dt = ifelse((h.n != h.c) & (h.n != Int32(0)), new, Int32(0))
+    return (dc, dt)
+end
+
+"""The change of the reverse edge `(y, x)`, `y` untouched, added to its owner's count."""
+struct _WalkReverse
+    h::_WalkEdge
+end
+@inline function (r::_WalkReverse)(count, mask)
+    h = r.h
+    δ = ifelse(h.q != h.n, _kind_bit(mask, h.kn), Int32(0)) - _kind_bit(mask, h.kc)
+    # bounds: q is an owner from the ownership, ≤ the capacity = length(count)
+    δ != Int32(0) && Atomix.@atomic count[h.q] += δ % eltype(count)
+    return nothing
 end
 
 """The old kind, new owner, new kind and whether the event of the owner `q` of neighbor
@@ -722,7 +779,7 @@ end
 @inline function _walk_label(w::_WalkNeighbors, q, s, y)
     p = w.p
     if q == w.c
-        nk = w.g(w.e, s, y)
+        nk = @inline w.g(w.e, s, y)
         return nk[1] % Int32, w.kc, nk[2] % Int32, true
     elseif q == Int32(0)
         return Int32(0), Int32(0), Int32(0), false
@@ -740,14 +797,10 @@ end
 """Add a run's deltas to slot `j` (atomic: several lanes of a device workgroup share it)."""
 @inline function _walk_flush!(p, acc, j)
     N = ndims(p.lat)
-    K = length(p.contacts)
     pint, pmom = p.pint, p.pmom
-    # bounds: j ≤ capacity + G columns; rows 1 + 2K of pint and N + npairs(N) of pmom
+    # bounds: j ≤ capacity + G columns; rows 1 + 2nc of pint and N + npairs(N) of pmom
     acc.moved != 0 && Atomix.@atomic pint[1, j] += acc.moved
-    for q in 1:K
-        acc.dc[q] != 0 && Atomix.@atomic pint[1 + q, j] += acc.dc[q]
-        acc.dt[q] != 0 && Atomix.@atomic pint[1 + K + q, j] += acc.dt[q]
-    end
+    map(_FlushCounts(pint, j, p.nc), p.contacts, acc.dc, acc.dt)
     for q in 1:N
         v = acc.m1[q]
         v != 0 && Atomix.@atomic pmom[q, j] += v
@@ -757,6 +810,24 @@ end
         v != 0 && Atomix.@atomic pmom[N + q, j] += v
     end
     map(_FlushSum(j), p.psum, acc.sums)
+    return nothing
+end
+
+"""Add the contact deltas of one relation's counts to slot `j`: count `q` of a group has
+rows `1 + row + q` (its event cell) and `1 + nc + row + q` (its daughter)."""
+struct _FlushCounts{A}
+    pint::A
+    j::Int
+    nc::Int
+end
+@inline function (f::_FlushCounts)(grp, dc, dt)
+    pint, j = f.pint, f.j
+    for q in 1:length(dc)
+        a, b = 1 + Int(grp.row) + q, 1 + f.nc + Int(grp.row) + q
+        # bounds: a, b ≤ 1 + 2nc rows of pint; j ≤ its columns
+        dc[q] != 0 && Atomix.@atomic pint[a, j] += dc[q]
+        dt[q] != 0 && Atomix.@atomic pint[b, j] += dt[q]
+    end
     return nothing
 end
 
@@ -796,7 +867,6 @@ increasing order, each cleared after the read (`Q` items per workgroup)."""
 @inline function _walk_gather!(p, k, Q)
     acc = _walk_zero(p, p.lat)
     N = ndims(p.lat)
-    K = length(p.contacts)
     b0, b1 = Int(@inbounds p.off[k]), Int(@inbounds p.off[k + 1])
     b1 > b0 || return acc
     for w in (b0 ÷ Q + 1):((b1 - 1) ÷ Q + 1)
@@ -804,7 +874,7 @@ increasing order, each cleared after the read (`Q` items per workgroup)."""
         acc = _walk_slot_add(p, acc, j)
         # bounds: j ≤ m + G - 1 < the columns of the slot arrays (file header)
         @inbounds p.pint[1, j] = Int32(0)
-        for q in 1:(2K)
+        for q in 1:(2 * p.nc)
             @inbounds p.pint[1 + q, j] = Int32(0)
         end
         for q in 1:(N + npairs(N))
@@ -818,17 +888,27 @@ end
 """`acc` plus the partials of slot `j`."""
 @inline function _walk_slot_add(p, acc, j)
     N = ndims(p.lat)
-    K = length(p.contacts)
     # bounds: j ≤ m + G - 1 < the columns of the slot arrays (file header); rows as in
     # `_walk_flush!`
     return (;
         moved = acc.moved + @inbounds(p.pint[1, j]),
         m1 = ntuple(q -> acc.m1[q] + @inbounds(p.pmom[q, j]), Val(N)),
         m2 = ntuple(q -> acc.m2[q] + @inbounds(p.pmom[N + q, j]), Val(npairs(N))),
-        dc = ntuple(q -> acc.dc[q] + @inbounds(p.pint[1 + q, j]), Val(K)),
-        dt = ntuple(q -> acc.dt[q] + @inbounds(p.pint[1 + K + q, j]), Val(K)),
+        dc = map(_SlotCounts(p.pint, j, 1), p.contacts, acc.dc),
+        dt = map(_SlotCounts(p.pint, j, 1 + p.nc), p.contacts, acc.dt),
         sums = map(_SlotAdd(j), p.psum, acc.sums),
     )
+end
+
+"""A group's counts plus their partials in slot `j` (rows `base + row + q`)."""
+struct _SlotCounts{A}
+    pint::A
+    j::Int
+    base::Int
+end
+@inline function (s::_SlotCounts)(grp, a::NTuple{K, Int32}) where {K}
+    # bounds: base + row + q ≤ 1 + 2nc rows of pint; j ≤ its columns
+    return ntuple(q -> a[q] + @inbounds(s.pint[s.base + Int(grp.row) + q, s.j]), Val(K))
 end
 
 struct _SlotAdd
@@ -886,11 +966,13 @@ end
 struct _CountAdd
     c::Int32
 end
-@inline (f::_CountAdd)(t, v) = (@inbounds t.count[f.c] += v % eltype(t.count); nothing)
+@inline (f::_CountAdd)(grp, v) = (map(f, grp.counts, v); nothing)
+@inline (f::_CountAdd)(t::AbstractVector, v) = (@inbounds t[f.c] += v % eltype(t); nothing)
 struct _CountSet
     c::Int32
 end
-@inline (f::_CountSet)(t, v) = (@inbounds t.count[f.c] = v % eltype(t.count); nothing)
+@inline (f::_CountSet)(grp, v) = (map(f, grp.counts, v); nothing)
+@inline (f::_CountSet)(t::AbstractVector, v) = (@inbounds t[f.c] = v % eltype(t); nothing)
 struct _SumSub
     c::Int32
 end
