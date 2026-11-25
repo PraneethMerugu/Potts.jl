@@ -157,6 +157,50 @@ end
     end
 end
 
+@testitem "@divide kind => k: the daughter's kind" setup = [SymbolicSetup] tags = [
+    :potts, :symbolic,
+] begin
+    @testset "@divide kind => k: the daughter's kind" begin
+        @potts_model DaughterKinds begin
+            @kinds medium A B C
+            @parameters T = 1.0
+            @lattice Lattice((16, 16))
+            @energy cells(A, B, C) => (volume - 9.0)^2
+            @divide cells(A) when = mcs == 2, along = (1.0, 0.0),
+                kind => ifelse(rand() < 0.5, B, C)
+            @divide cells(B) when = mcs == 2, along = (1.0, 0.0), kind => A
+            @sweep Metropolis(; temperature = T)
+        end
+        σ = zeros(Int32, 16, 16)
+        for (k, (i, j)) in enumerate(((2, 2), (2, 10), (10, 2), (10, 10)))
+            σ[i:(i + 3), j:(j + 3)] .= k
+        end
+        kinds = [:A, :A, :A, :B]
+        prob = PottsProblem(
+            DaughterKinds(; name = :dk), [ownership => σ, kind => kinds], (0, 3);
+            seed = 3, capacity = 8
+        )
+        st = solve(prob, SequentialCPM(); save_start = false).u[end].cell
+        k = Array(st.kind)
+        live = findall(>(0), Array(st.volume))
+        @test length(live) == 8
+        # the parents keep their kinds (1 = A, 2 = B, 3 = C)
+        @test k[1:4] == [1, 1, 1, 2]
+        # the daughters of A are B or C, the daughter of B is A
+        daughters = 5:8
+        @test count(==(1), k[daughters]) == 1
+        @test all(in((2, 3)), filter(!=(1), k[daughters]))
+        @potts_model SplitKind begin
+            @kinds medium A
+            @lattice Lattice((8, 8))
+            @energy cells(A) => volume
+            @divide cells(A) when = mcs == 2, kind => Split()
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        @test_throws Potts.PottsCompileError mtkcompile(SplitKind(; name = :sk))
+    end
+end
+
 @testitem "centroid/displacement: persistent motility" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin

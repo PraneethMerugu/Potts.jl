@@ -809,7 +809,17 @@ function _compile_bound(
                 d.when, _CELL_BUILTINS, "a division condition";
                 between_copies = true
             )
+            kinds = count(((x, _),) -> _is_kind_target(x), d.rules)
+            kinds <= 1 || throw(
+                PottsCompileError("@divide: one `kind => …` per rule; got $kinds")
+            )
             for (x, r) in d.rules
+                _is_kind_target(x) && r isa Split && throw(
+                    PottsCompileError(
+                        "@divide: `kind => Split()`; the daughter's kind is a kind, " *
+                            "`kind => k` or an expression of one"
+                    )
+                )
                 _is_ref_var(x) || continue
                 r isa Split && throw(
                     PottsCompileError(

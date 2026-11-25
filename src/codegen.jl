@@ -1667,7 +1667,8 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     _reads_own_only(_trigger_expr(c, T).args[2], cand.writes) || return phases, lc
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
-        lc.rebuild!, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed
+        lc.rebuild!, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
+        lc.daughter_kind
     )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
@@ -2800,8 +2801,43 @@ function _lifecycle(c::CompiledPottsSystem, T)
             c, clusterids, T, :(CorePotts.cluster_of(st.cell, parent)), ruled
         ),
         every = g, rules = ruled, release = _release(c),
-        owner_changed = _ownership_hook(c, T)
+        owner_changed = _ownership_hook(c, T),
+        daughter_kind = _daughter_kind_rule(c, T, ruled)
     )
+end
+
+# `kind => expr` in `@divide`: the daughter's kind, not a state rule of both cells
+function _is_kind_target(x)
+    i = info(x)
+    return i !== nothing && i.role === :builtin && i.name === :kind
+end
+
+# The daughter's kind: the `kind => expr` of the rule that fired (gated as the state rules
+# are, by the parent's kind or the cluster root's kind, or by the rule index), evaluated
+# for the parent `c` whose kind after any transition is `k`; else `k`.
+function _daughter_kind_rule(c::CompiledPottsSystem, T, ruled)
+    rn = getfield(c, :gather_names)
+    env = _cell_env(T, :c, rn; kind = :k, mcs = :mcs, key = :key)
+    tests = Any[]
+    for (i, d) in enumerate(getfield(c, :divisions))
+        for (x, r) in d.rules
+            _is_kind_target(x) || continue
+            who = d.domain isa ClusterDomain ? :(CorePotts.cluster_of(st.cell, c)) : :c
+            test = if ruled
+                :(rule == $i)
+            else
+                _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
+            end
+            push!(tests, :($test && return $(lower(r, env)) % Int32))
+        end
+    end
+    isempty(tests) && return CorePotts.parent_kind
+    args = if ruled
+        :((st, p, ctx, key, mcs, c, k, rule))
+    else
+        :((st, p, ctx, key, mcs, c, k))
+    end
+    return _rgf(:($args -> $(Expr(:block, tests..., :(return k % Int32)))))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -3115,6 +3151,7 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
         d = getfield(c, :divisions)[i]
         block = Any[]
         for (x, r) in d.rules
+            _is_kind_target(x) && continue
             name = info(x).name
             role(x) === :cell ||
                 throw(ArgumentError("division rules set cell variables; `$name` \

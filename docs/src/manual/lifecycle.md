@@ -13,6 +13,7 @@ x => rule, …`:
 | `along` | the division plane: `RandomPlane()` (uniformly random), `principal_axis()` (across the long axis, the default), `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), or a fixed normal `(1.0, 0.0)` |
 | `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter |
 | `x => Split()` | halve the parent's `x` between the daughters |
+| `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
 
 Rules run at the end of the MCS. The daughter takes a new cell number and its sites are
 on one side of the plane through the centroid; state without a rule is copied. Several
