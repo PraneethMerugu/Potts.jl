@@ -29,12 +29,13 @@
 # plain store and the scan uses no atomics. Two launches allocate:
 #
 #   spine    (one workgroup) the exclusive scan of the tile counts, the totals, and which
-#            tiles compaction must visit: a tile with an event that wants no daughter, with
+#            tiles compaction must visit: a tile with an event that wants no daughter (or a
+#            fallback event), with
 #            an event that wants daughters while the daughters wanted before it are at most
 #            `F`, or holding one of the first `min(F, D)` free slots (`F` free slots, `D`
 #            daughters wanted). A tile count out of range (events, free slots outside
 #            `0:slots`; events that want daughters outside `0:events` or above the
-#            daughters; daughters without such an event) sets the status word, and then no
+#            daughters; daughters without any event) sets the status word, and then no
 #            tile is visited.
 #   compact  (one workgroup per tile) a visited tile reads its words: the population count
 #            gives each lane's prefix within the tile, and each lane then walks the set bits
@@ -66,6 +67,14 @@
 # Daughter `j` (1-based) of a listed event with `first[m]` takes free slot
 # `free[first[m] + j]`, so the k-th daughter in slot order gets the k-th free slot in
 # ascending order.
+#
+# Fallback events. A producer may return a fourth value, true for an event that wants
+# daughters but proceeds without them when they do not fit (a division that also changes
+# the cell's kind: the kind changes even when the division waits). Such an event takes
+# part in the prefix like any event with daughters, but it is always listed, in the first
+# run: the tile counts of events with daughters leave it out, so the spine knows the first
+# run's length as before. Its `first` entry is `-(D + 1)` when its daughter fits (its
+# daughter takes `free[D + 1]`; a fallback event wants one daughter) and 0 when it waits.
 #
 # A quiet round reads every tile count once and no word. In a visited tile the cost is its
 # words plus its events and free slots: the event walk covers the tile's events when it
@@ -467,9 +476,14 @@ end
 """The daughters the event of slot `i` wants (negative read as 0), from the producer's
 function `f`, as the count read them."""
 @inline function _alloc_wanted(f::F, args, i) where {F}
-    _, dv, _ = f(args, i)
-    return max(dv % Int32, Int32(0))
+    r = f(args, i)
+    d = max(r[2] % Int32, Int32(0))
+    return d, _alloc_fallback(r) & (d > Int32(0))
 end
+
+"""Whether a producer's result marks a fallback event (its optional fourth value)."""
+@inline _alloc_fallback(::Tuple{Any, Any, Any}) = false
+@inline _alloc_fallback(r::Tuple{Any, Any, Any, Any}) = r[4] != zero(r[4])
 
 """Bit `b` set when `x` is nonzero (any integer or `Bool`; no conversion that throws)."""
 @inline _alloc_bit(x, b) = ((x != zero(x)) % UInt32) << (b % UInt32)
@@ -548,20 +562,22 @@ with daughters, free slots.
     return s
 end
 
-"""The event of slot `i`, the daughters it wants and whether the slot is free:
-`(event, daughters, free)`, the daughters 0 without an event and negative ones read as
-0."""
+"""The event of slot `i`, the daughters it wants, whether the slot is free and whether
+the event is a fallback event that wants daughters: `(event, daughters, free, fallback)`,
+the daughters 0 without an event and negative ones read as 0."""
 @inline function _alloc_slot_event(f::F, args, i) where {F}
-    ev, dv, fv = f(args, i)
+    r = f(args, i)
+    ev, dv, fv = r[1], r[2], r[3]
     e = ev != zero(ev)
-    return e, ifelse(e, max(dv % Int32, Int32(0)), Int32(0)), fv != zero(fv)
+    d = ifelse(e, max(dv % Int32, Int32(0)), Int32(0))
+    return e, d, fv != zero(fv), _alloc_fallback(r) & (d > Int32(0))
 end
 
 """
     _alloc_pack_events(f, args, base, m) -> (event word, free word, sums)
 
 The event and free words of slots `base + 1` to `base + m` and their sums (events,
-daughters, events with daughters, free slots). It only reads, so a compiler may merge the
+daughters, events with daughters other than fallback events, free slots). It only reads, so a compiler may merge the
 producer's reads. The daughters wanted add up in 64 bits within a word and saturate once
 per word.
 
@@ -578,11 +594,11 @@ inputs too.
     d = Int64(0)
     k = Int32(0)
     for b in 1:m
-        e, v, fr = _alloc_slot_event(f, args, base + b)
+        e, v, fr, fb = _alloc_slot_event(f, args, base + b)
         x |= _alloc_bit(e, b - 1)
         y |= _alloc_bit(fr, b - 1)
         d += Int64(v)
-        k += min(v, Int32(1))
+        k += ifelse(fb, Int32(0), min(v, Int32(1)))
     end
     return x, y, (count_ones(x) % Int32, _sat(Int32(0), d), k, count_ones(y) % Int32)
 end
@@ -594,11 +610,11 @@ end
     # partial unroll: the CPU loop vectorizer still runs; the count sets how many loads the
     # GPU compiler merges
     @unroll 16 for b in 1:N
-        e, v, fr = _alloc_slot_event(f, args, base + b)
+        e, v, fr, fb = _alloc_slot_event(f, args, base + b)
         x |= _alloc_bit(e, b - 1)
         y |= _alloc_bit(fr, b - 1)
         d += Int64(v)
-        k += min(v, Int32(1))
+        k += ifelse(fb, Int32(0), min(v, Int32(1)))
     end
     return x, y, (count_ones(x) % Int32, _sat(Int32(0), d), k, count_ones(y) % Int32)
 end
@@ -717,8 +733,8 @@ _scan_steps(L) = L <= 1 ? 0 : 8 * sizeof(Int) - leading_zeros(L - 1)
 """
 The counts of tile `m`, `(events, daughters wanted, free slots, events with daughters)`,
 and whether they are in range: events and free slots in `0:slots` (the tile's slots),
-events with daughters in `0:events` and at most the daughters, which are 0 when no event
-wants any.
+events with daughters (fallback events left out) in `0:events` and at most the daughters,
+which are 0 when the tile holds no event.
 """
 @inline function _tile_get(p, m)
     # bounds: m ≤ the tiles, the columns of counts and the length of free_counts
@@ -727,7 +743,7 @@ wants any.
     f = @inbounds(p.free_counts[m])
     slots = (min(m * p.T, p.n) - (m - 1) * p.T) % Int32
     ok = (Int32(0) <= e <= slots) & (Int32(0) <= f <= slots) & (Int32(0) <= w <= e) &
-        (w <= d) & ((w > Int32(0)) | (d == Int32(0)))
+        (w <= d) & ((d == Int32(0)) | (e > Int32(0)))
     return (e, d, f, w), ok
 end
 
@@ -871,9 +887,9 @@ visit flag that `_visit_steps` reads; no other count is ever negative.
         d, k = Int32(0), Int32(0)
         x = ew
         while walk & many & (x != UInt32(0))
-            want = _alloc_wanted(f, args, _alloc_lowest(x, base))
+            want, fb = _alloc_wanted(f, args, _alloc_lowest(x, base))
             d = _sat(d, want)
-            k += (want > Int32(0)) % Int32
+            k += ((want > Int32(0)) & !fb) % Int32
             x &= x - UInt32(1)
         end
         fc = ifelse(ew & fw == UInt32(0), count_ones(fw) % Int32, typemax(Int32))
@@ -923,7 +939,8 @@ before it: events, daughters, free slots, events with daughters). In a walked ti
 lane walks the set bits of its event words: an event without daughters is listed in the
 first run, an event whose daughters fit in the second run with the daughters wanted
 before it, and the first event that does not fit (`D ≤ F < D + d`, exactly one) writes
-the totals of what proceeds before it. The lane stores the bits of the listed events as
+the totals of what proceeds before it. A fallback event is listed in the first run, with
+`first = -(D + 1)` when its daughter fits and 0 when it does not. The lane stores the bits of the listed events as
 its words of `proceed_words`. A free slot is listed until `min(F, D)` are. The walk ends
 with the lane's daughters and events with daughters, which must match its counts; if they
 do not, the lane sets the status after its entries are written.
@@ -942,11 +959,18 @@ do not, the lane sets the status after its entries are written.
         go = UInt32(0)
         while x != UInt32(0)
             i = _alloc_lowest(x, base)
-            d = _alloc_wanted(producer, args, i)
-            if d == Int32(0)
+            d, fb = _alloc_wanted(producer, args, i)
+            if (d == Int32(0)) | fb
+                fits = d <= F - D
                 z += Int32(1)
-                _alloc_list!(p, z, i, Int32(0))
+                _alloc_list!(p, z, i, ifelse(fb & fits, -(D + Int32(1)), Int32(0)))
                 go |= x & -x
+                if fb & !fits & (D <= F)
+                    # the first that does not fit: what proceeds with daughters is before it
+                    @inbounds p.totals[_ALLOC_LISTED] = Z + W
+                    @inbounds p.totals[_ALLOC_TAKEN] = D
+                end
+                D = _sat(D, d)
             else
                 W += Int32(1)
                 if d <= F - D

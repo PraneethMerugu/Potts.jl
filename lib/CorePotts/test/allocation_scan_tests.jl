@@ -17,11 +17,13 @@ const TMAX = Int(typemax(Int32))
 
 want(events, daughters, i) = events[i] != 0 ? max(Int(daughters[i]), 0) : 0
 
-"""The serial reference: the outputs of the scan over all slots."""
-function alloc_reference(events, daughters, free)
+"""The serial reference: the outputs of the scan over all slots. A fallback event (one that
+wants daughters, `fallback[i]`) is listed in the first run, with `first = -(D + 1)` when
+its daughter fits and 0 when it waits."""
+function alloc_reference(events, daughters, free; fallback = falses(length(events)))
     n = length(events)
     F = count(i -> free[i] != 0, 1:n)
-    zero_list, list, first, freel = Int32[], Int32[], Int32[], Int32[]
+    zero_list, zero_first, list, first, freel = Int32[], Int32[], Int32[], Int32[], Int32[]
     D, taken, waiting = 0, 0, false
     for i in 1:n
         free[i] != 0 && push!(freel, i)
@@ -29,6 +31,12 @@ function alloc_reference(events, daughters, free)
         d = want(events, daughters, i)
         if d == 0
             push!(zero_list, i)
+            push!(zero_first, 0)
+        elseif fallback[i]
+            fits = !waiting && D + d <= F
+            push!(zero_list, i)
+            push!(zero_first, fits ? -(D + 1) : 0)
+            !fits && !waiting && ((waiting, taken) = (true, D))
         elseif !waiting && D + d <= F
             push!(list, i)
             push!(first, D)
@@ -43,7 +51,7 @@ function alloc_reference(events, daughters, free)
     totals = Int32[E, Dt, F, length(zero_list) + length(list), taken, 0, length(zero_list)]
     # the free list holds the first free slots, as many as the daughters wanted (or all)
     return (;
-        list = vcat(zero_list, list), first = vcat(zeros(Int32, length(zero_list)), first),
+        list = vcat(zero_list, list), first = vcat(zero_first, first),
         free = freel[1:min(F, Dt)], totals,
     )
 end
@@ -51,15 +59,17 @@ end
 """The tiles compaction must visit: those with an event without daughters, with an event
 with daughters while the daughters wanted before the tile are at most `F`, or with one of
 the first `min(F, D)` free slots."""
-function visit_reference(a, events, daughters, free)
+function visit_reference(a, events, daughters, free; fallback = falses(length(events)))
     n, T = a.capacity, a.lanes * a.per_lane
     F = count(i -> free[i] != 0, 1:n)
     need = min(F, sum(i -> want(events, daughters, i), 1:n; init = 0))
     D0, F0 = 0, 0
     return map(1:cld(n, T)) do g
         slots = ((g - 1) * T + 1):min(g * T, n)
-        z = count(i -> events[i] != 0 && want(events, daughters, i) == 0, slots)
-        w = count(i -> want(events, daughters, i) > 0, slots)
+        z = count(
+            i -> events[i] != 0 && (want(events, daughters, i) == 0 || fallback[i]), slots
+        )
+        w = count(i -> want(events, daughters, i) > 0 && !fallback[i], slots)
         f = count(i -> free[i] != 0, slots)
         v = z > 0 || (w > 0 && D0 <= F) || (f > 0 && F0 < need)
         D0 += sum(i -> want(events, daughters, i), slots; init = 0)
@@ -71,10 +81,11 @@ end
 """The scan's outputs, copied to the host."""
 function alloc_result(a::AllocationScan)
     totals = Array(a.totals)
-    m, f = totals[4], min(totals[3], totals[2])
+    # a corrupted count (a negative control) may report more free slots than the capacity
+    m, f = totals[4], clamp(min(totals[3], totals[2]), 0, a.capacity)
     return (;
         list = Array(a.list)[1:m], first = Array(a.first)[1:m],
-        free = Array(a.free)[1:max(f, 0)], totals,
+        free = Array(a.free)[1:f], totals,
     )
 end
 
@@ -134,6 +145,25 @@ function check_alloc(a, todev, events, daughters, free)
     @test r.free == ref.free
     @test proceeds_ok(a, ref.list)
     @test Array(a.sums)[5, :] == visit_reference(a, events, daughters, free)
+    return r
+end
+
+# a producer with fallback events (its fourth value)
+fallback_slot(args, i) = (args.events[i], args.daughters[i], args.free[i], args.fallback[i])
+
+"""Run the scan with fallback events on `a` and compare it with the reference; also checks
+the proceed bits (every fallback event proceeds) and the visited tiles."""
+function check_fallback(a, todev, events, daughters, free, fallback)
+    args = (;
+        events = todev(events), daughters = todev(daughters), free = todev(free),
+        fallback = todev(fallback),
+    )
+    allocation_scan!(a, fallback_slot, args)
+    r = alloc_result(a)
+    ref = alloc_reference(events, daughters, free; fallback)
+    @test r == ref
+    @test proceeds_ok(a, ref.list)
+    @test Array(a.sums)[5, :] == visit_reference(a, events, daughters, free; fallback)
     return r
 end
 
@@ -308,6 +338,38 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
             alloc_input(rng, n; pe = 0.3, pf = 0.01, dmin = 1, dmax = 3)
         r = check_alloc(AllocationScan(backend, n), todev, events, daughters, free)
         @test 0 < r.totals[4] < r.totals[1]
+    end
+    @testset "fallback events (capacity $n)" for n in (3, 200, 6000, 30_011)
+        s = AllocationScan(backend, n)
+        for (pe, pf) in ((0.3, 0.3), (0.5, 0.02), (0.6, 0.0))
+            events, daughters, free = alloc_input(rng, n; pe, pf, dmax = 1)
+            fallback = collect(rand(rng, n) .< 0.4)
+            r = check_fallback(s, todev, events, daughters, free, fallback)
+            # every fallback event is listed, in the first run
+            fb = findall(i -> events[i] && daughters[i] > 0 && fallback[i], 1:n)
+            @test fb ⊆ r.list[1:r.totals[7]]
+        end
+        # the first that waits is a fallback event: it is listed without a daughter, later
+        # fallback events too, and later events with daughters wait
+        e, d, f, fb = zeros(Bool, n), zeros(Int32, n), zeros(Bool, n), zeros(Bool, n)
+        n >= 3 || continue
+        f[1] = true
+        e[2:3] .= true
+        d[2:3] .= 1
+        fb[3] = true
+        later = 4:max(1, n ÷ 97):n
+        e[later] .= true
+        d[later] .= 1
+        fb[later] .= isodd.(later)
+        r = check_fallback(s, todev, e, d, f, fb)
+        @test r.totals[5] == 1 && r.list[1] == 3 && r.first[1] == 0
+        @test all(iszero, r.first[1:r.totals[7]])
+        # a fallback event that fits takes its daughter (`first = -(D + 1)`)
+        f[1] = false
+        e[2] = false
+        f[2] = true
+        r = check_fallback(s, todev, e, d, f, fb)
+        @test r.list[1] == 3 && r.first[1] == -1 && r.free[1] == 2
     end
     @testset "a small capacity" begin
         s = AllocationScan(backend, 3)

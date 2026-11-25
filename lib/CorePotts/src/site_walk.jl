@@ -454,12 +454,16 @@ end
 end
 
 """The daughter of list entry `k` (the free slot it takes), 0 for an event without
-daughters (the list's first run)."""
+daughters: in the list's first run, only a fallback event whose daughter fits has one
+(`first[k] = -(D + 1)`, the scan's encoding)."""
 @inline function _walk_daughter(p, k)
-    # bounds: totals has 7 entries; a listed event with daughters has first[k] + 1 ≤ the
-    # daughters allocated ≤ the free slots listed, ≤ the capacity
+    # bounds: totals has 7 entries, k ≤ m ≤ the length of first; a listed event with a
+    # daughter has its free rank ≤ the daughters allocated ≤ the free slots listed, ≤ the
+    # capacity
     z = @inbounds p.stotals[_ALLOC_NO_DAUGHTERS]
-    return k > z ? @inbounds(p.free[@inbounds(p.first[k]) + 1]) : Int32(0)
+    j = @inbounds p.first[k]
+    r = ifelse(k > z, j + Int32(1), -j)
+    return r > Int32(0) ? @inbounds(p.free[r]) : Int32(0)
 end
 
 """The new owner and kind `(n, κ)` that `g` gives, as `Int32`: the medium (`n = 0`) has
