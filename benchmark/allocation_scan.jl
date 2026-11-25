@@ -5,7 +5,8 @@
 #   julia -t 4 --project=lib/CorePotts/test benchmark/allocation_scan.jl cpu
 #   julia      --project=lib/CorePotts/test benchmark/allocation_scan.jl rocm
 #
-# For capacities n = 10⁴ and 10⁶, the inputs:
+# For capacities n = 10², 10⁴ and 10⁶, the inputs (10² is about the slots of the 64²
+# lattice with 10 cells, where the host-enqueue budget of `launch-cost.md` §3 is set):
 #   quiet, 0.1%, 1%, 10%   events at random with that density, each wanting one daughter;
 #                          30% of the slots free at random
 #   scarce                 10% events wanting two daughters each, 1% of the slots free:
@@ -18,6 +19,9 @@
 #   total_us         a whole round (`allocation_scan!`: count, spine, compaction)
 #   host_us          ROCm only: host time per round, the mean of R rounds enqueued back to
 #                    back behind a spinner kernel (the host never waits)
+#   upkeep_us        the free-slot upkeep of a round: one launch over the taken slots that
+#                    clears their free bits and counts and sets them back (atomics; the
+#                    state is unchanged), launch cost included; 0 when nothing is taken
 # Each stage reads only what the stages before it wrote, so each is timed alone by R
 # launches back to back: on ROCm device time (HIP events around the R launches), on the
 # CPU wall time of the R launches and one synchronize, divided by R. Medians over SAMPLES
@@ -29,6 +33,7 @@ using Printf, Statistics, Random
 using CorePotts
 using CorePotts: AllocationScan, allocation_scan!, allocation_count!, allocation_rebuild!
 const KA = CorePotts.KernelAbstractions
+using .KA: @index
 
 const BACKEND_NAME = get(ARGS, 1, "cpu")
 const ROCM = BACKEND_NAME == "rocm"
@@ -52,7 +57,18 @@ end
 
 # The stage launches of the scan, as `allocation_allocate!` makes them
 spine!(a) = CorePotts._alloc_spine_launch!(a)
-compact!(a, d) = CorePotts._alloc_compact_launch!(a, d)
+compact!(a) = CorePotts._alloc_compact_launch!(a)
+
+# the free-slot upkeep of the placement and removal stages: fill the taken slots, then
+# free them again
+KA.@kernel function _upkeep!(slots, free, taken)
+    k = @index(Global, Linear)
+    if k <= taken
+        s = @inbounds free[k]
+        CorePotts._alloc_slot_filled!(slots, s)
+        CorePotts._alloc_slot_freed!(slots, s)
+    end
+end
 
 """Time per call of `f` (µs): host and device time on ROCm, wall time on the CPU."""
 function timed(f::F, b, spin) where {F}
@@ -101,31 +117,37 @@ function main()
         " julia=", VERSION, " KA=", pkgversion(KA)
     )
     @printf(
-        "%-8s %-7s %5s %8s %6s %7s %8s %8s %8s %10s %9s %8s %8s\n", "n", "input", "lanes",
-        "per_lane", "tiles", "visited", "listed", "count_us", "spine_us", "compact_us",
-        "total_us", "host_us", "taken"
+        "%-8s %-7s %5s %8s %6s %7s %8s %8s %8s %10s %9s %8s %9s %8s\n", "n", "input",
+        "lanes", "per_lane", "tiles", "visited", "listed", "count_us", "spine_us",
+        "compact_us", "total_us", "host_us", "upkeep_us", "taken"
     )
     rng = Xoshiro(1)
-    for n in (10^4, 10^6), (name, pe, nd, pf) in INPUTS
+    upkeep = _upkeep!(b)
+    for n in (10^2, 10^4, 10^6), (name, pe, nd, pf) in INPUTS
         a = AllocationScan(b, n)
-        # Vector{Bool}, not the BitVector that a broadcast returns
-        e = todev(collect(rand(rng, n) .< pe))
+        # Vector{Bool}, not the BitVector that a broadcast returns; events on occupied
+        # slots only
+        free = rand(rng, n) .< pf
+        e = todev(collect(.!free .& (rand(rng, n) .< pe)))
         d = todev(fill(Int32(nd), n))
-        fr = todev(collect(rand(rng, n) .< pf))
-        allocation_rebuild!(a, fr)
+        allocation_rebuild!(a, todev(collect(free)))
         scan() = allocation_scan!(a, e, d)
         host, total = measure(scan, b, spin)
         _, tc = measure(() -> allocation_count!(a, e, d), b, spin)
         _, spine = measure(() -> spine!(a), b, spin)
-        _, comp = measure(() -> compact!(a, d), b, spin)
+        _, comp = measure(() -> compact!(a), b, spin)
         scan()
         sync(b)
         totals = Array(a.totals)
-        visited = count(!iszero, Array(a.sums)[4, :])
+        taken = Int(totals[5])
+        fs = CorePotts._alloc_free_slots(a)
+        _, up = taken == 0 ? (0.0, 0.0) :
+            measure(() -> upkeep(fs, a.free, taken; ndrange = taken), b, spin)
+        visited = count(!iszero, Array(a.sums)[5, :])
         @printf(
-            "%-8d %-7s %5d %8d %6d %7d %8d %8.2f %8.2f %10.2f %9.2f %8s %8d\n", n, name,
-            a.lanes, a.per_lane, length(a.free_counts), visited, totals[4], tc, spine,
-            comp, total, ROCM ? @sprintf("%.2f", host) : "-", totals[5]
+            "%-8d %-7s %5d %8d %6d %7d %8d %8.2f %8.2f %10.2f %9.2f %8s %9.2f %8d\n", n,
+            name, a.lanes, a.per_lane, length(a.free_counts), visited, totals[4], tc,
+            spine, comp, total, ROCM ? @sprintf("%.2f", host) : "-", up, taken
         )
     end
     return nothing
