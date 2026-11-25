@@ -9,8 +9,9 @@
 #   compact   the event list; daughter `k` takes the `k`-th free slot; the longest prefix
 #             of the divisions that fits proceeds, the rest wait; a transitioning division
 #             that waits is listed without a daughter and still transitions
-#   regions   (three launches) the exact boxes of the listed cells; the event records (new
-#             kind, daughter kind, plane normal and centroid) by list position; the offsets
+#   boxes     the exact boxes of the listed cells (one pass over the lattice)
+#   regions   (one workgroup) the event records (new kind, daughter kind, plane normal and
+#             centroid) by list position; the region sizes and their offsets
 #   pass 1    the tracker deltas of the new owners, from the unmodified lattice
 #   pass 2    the new owners; `owner_changed` at every moved site; the frozen mask at
 #             every visited site (the standard rule)
@@ -19,6 +20,12 @@
 #   cells     per event: the kinds, `divide!` (after the fold: it reads the split's
 #             trackers), the statistics; one lane advances the serial counter and folds
 #             the round's counts
+#
+# The regions cannot fold into the scan (count, spine, compact): a region is the exact box
+# of a cell whose event proceeds, so its size is known only after compaction has set the
+# proceed bits and every workgroup of the box pass has added to the box, and the end of a
+# launch is the only barrier across workgroups. So the box pass and the regions are two
+# launches after compaction, nine in all.
 #
 # A quiet device MCS runs the same launches; their work items return at once. The
 # statistics accumulate on the device (`dv.acc`, as the planner's) and are folded at the
@@ -207,7 +214,7 @@ function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mc
     _alloc_compact_launch!(D.scan, _lc_listed, a)
     site_walk!(D.walk, _lc_record, _lc_owner, a, D.hooks)
     D.cells!(a, D.items; ndrange = D.items)
-    return 10
+    return 9
 end
 
 # A round without events on the CPU: the scan's totals are host memory, and the

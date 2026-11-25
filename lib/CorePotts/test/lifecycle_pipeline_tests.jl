@@ -230,7 +230,7 @@ end
     a, b = run(3), run(3)
     @test host(a.state) == host(b.state)
     @test a.stats.lifecycle.divisions == b.stats.lifecycle.divisions
-    # a round without events is two launches on the CPU; a round with events ten
+    # a round without events is two launches on the CPU; a round with events nine
     D = a.lcache.device
     quiet = pl_problem(Xoshiro(3), lat; n = 24, spare = 6, r = (0.0, 0.0, 0.0, 0.0))
     q = init(quiet, SequentialCPM(); save_start = false)
@@ -240,7 +240,7 @@ end
     ) == 2
     @test CorePotts._run_pipeline!(
         D, a.f.lifecycle, a.state, a.p, a.ctx, a.key, 1, CorePotts.CPU()
-    ) in (2, 10)
+    ) in (2, 9)
     # As in the site walk's check: an allocation counts as ours when the innermost frame
     # of its backtrace outside Base is in CorePotts' source.
     src = joinpath("CorePotts", "src")
