@@ -16,9 +16,8 @@
 #            unmodified lattice and adds the exact deltas of the round's changes
 #            (below).
 #   pass 2   (one launch) the same walk writes the new owners
-#   fold     (one launch) each workgroup takes events `w, w + G, …`: its lanes reduce an
-#            event's partials by a fixed pairwise tree, then one lane updates the trackers
-#            of its cell and of its daughter
+#   fold     (one launch) one lane per event reduces its partials by a fixed pairwise
+#            tree and updates the trackers of its cell and of its daughter
 #
 # The new owner. The caller gives two pure functions: `f(args, c, k, d)`, the event data of
 # event cell `c` at list position `k` with daughter `d` (0 without one), and
@@ -45,15 +44,15 @@
 # workgroup: slot `k + w - 1` for event `k` and workgroup `w` (each event's items are
 # consecutive, so these slots are distinct and at most `m + G - 1`). The fold reduces the
 # `n` slots of event `k` by a fixed tree: at level `l` slot `a` takes slot `a + 2^(l-1)`
-# for every `a` that is a multiple of `2^l` (offsets within the event's slots), whichever
-# lane does it. The volume, the moment sums and the contact deltas of the event cell and
-# its daughter go through the slots; the contact deltas of third cells are atomic adds to
-# their columns in pass 1. On the CPU a workgroup
-# is one lane, so each slot has one writer and the tree fixes every sum: float site sums
-# repeat bitwise for a given `G` (the thread count, so not across thread counts: the
-# chunks, and so the partials, change with it). On a device several lanes of a
-# workgroup add to a slot atomically: integer sums are exact, float sums may differ in
-# the last bits between runs.
+# for every `a` that is a multiple of `2^l` (offsets within the event's slots), so the
+# order does not depend on the lanes. The volume, the moment sums and the contact deltas
+# of the event cell and its daughter go through the slots; the contact deltas of third
+# cells are atomic adds to their columns in pass 1. On the CPU a workgroup is one lane, so
+# each slot has one writer and the tree fixes every sum: float site sums repeat bitwise
+# for a given `G` (the thread count, so not across thread counts: the chunks, and so the
+# partials, change with it). On a device several lanes of a workgroup add to a slot
+# atomically: integer sums are exact, float sums may differ in the last bits between
+# runs.
 #
 # Index bounds of the `@inbounds` below: a list position `k` is ≤ `m` ≤ the capacity,
 # the length of `list`, `first` and `free`; `off` holds capacity + 1 entries; cell ids (`c`,
@@ -259,9 +258,6 @@ function _walk_groups(contacts)
     )
 end
 
-"""The levels of a pairwise tree over `n` leaves, `⌈log2 n⌉`."""
-_tree_levels(n) = n <= 1 ? 0 : 8 * sizeof(Int) - leading_zeros(n - 1)
-
 """The kernels' arguments with `L` lanes per workgroup and `G` workgroups: the scan's
 results, the state, the trackers and the walk's buffers, each built once."""
 function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L, G) where {N}
@@ -291,7 +287,7 @@ function _walk_params(scan, lat::Lattice{N}, σ, kind, boxes, trackers, L, G) wh
         psum = map(x -> z(eltype(x.sum), slots), sums), gsz = z(Int32, 1),
         # sizes
         L = Int(L), K = Int(K), tiles = Int(tiles), Ks = cld(tiles, L),
-        steps = _scan_steps(L), G = Int(G), W = Int(L), levels = _tree_levels(G),
+        steps = _scan_steps(L), G = Int(G), W = Int(L),
     )
 end
 
@@ -1040,59 +1036,57 @@ struct _SumSet
 end
 @inline (f::_SumSet)(s, v) = (@inbounds s.sum[f.c] = v; nothing)
 
-"""The steps of the fold, the same for every lane: `levels + 1` per round, a round being
-one event per workgroup (none when the round is invalid)."""
-@inline function _walk_fold_steps(p)
-    _walk_valid(p) || return 0
-    S = Int(@inbounds p.wtot[_WALK_ITEMS])
-    m = ifelse(S > 0, _walk_events(p), 0)
-    return cld(m, max(p.G, 1)) * (p.levels + 1)
-end
-
 """
-Step `s` of the fold for lane `t` of workgroup `wg`. The workgroup takes event
-`k = wg + (r - 1) G` in round `r`; its partials are the `n` slots `j0, …, j0 + n - 1` of
-the chunks that hold its items. At level `l ≤ levels` the lanes merge slot `j0 + a + h`
-into `j0 + a` for every `a` that is a multiple of `2h`, `h = 2^(l - 1)` (lane `t` takes
-the pairs `t, t + W, …`); after the last level lane 1 folds slot `j0` into the trackers.
+Event `k`'s partials reduced into its first slot by a fixed pairwise tree, then folded
+into the trackers. Its partials are the `n` slots `j0, …, j0 + n - 1` of the chunks that
+hold its items (`Q` items per chunk); at each level `h = 1, 2, 4, …` slot `j0 + a` takes
+slot `j0 + a + h` for every `a` that is a multiple of `2h`.
 """
-@inline function _walk_fold_step!(p, wg, t, s)
-    S = Int(@inbounds p.wtot[_WALK_ITEMS])
-    r, l = divrem(s - 1, p.levels + 1)
-    k = wg + r * p.G
-    k <= _walk_events(p) || return nothing
-    Q = cld(S, p.G)
+@inline function _walk_fold_event_tree!(p, k, Q)
     b0, b1 = Int(@inbounds p.off[k]), Int(@inbounds p.off[k + 1])
     n = ifelse(b1 > b0, (b1 - 1) ÷ Q - b0 ÷ Q + 1, 0)
     j0 = k + b0 ÷ Q
-    if l < p.levels
-        h = 1 << l
-        i = t - 1
-        while (2i + 1) * h < n
-            _walk_slot_merge!(p, j0 + 2i * h, j0 + (2i + 1) * h)
-            i += p.W
+    h = 1
+    while h < n
+        a = 0
+        while a + h < n
+            _walk_slot_merge!(p, j0 + a, j0 + a + h)
+            a += 2h
         end
-    elseif t == 1
-        acc = _walk_zero(p, p.lat)
-        if n > 0
-            acc = _walk_slot_add(p, acc, j0)
-            _walk_slot_clear!(p, j0)
-        end
-        _walk_fold_event!(p, k, acc)
+        h *= 2
+    end
+    acc = _walk_zero(p, p.lat)
+    if n > 0
+        acc = _walk_slot_add(p, acc, j0)
+        _walk_slot_clear!(p, j0)
+    end
+    _walk_fold_event!(p, k, acc)
+    return nothing
+end
+
+"""Lane `t` of workgroup `wg` folds the events `lane, lane + G·W, …` of the round, when
+it is valid."""
+@inline function _walk_fold_lane!(p, wg, t)
+    _walk_valid(p) || return nothing
+    S = Int(@inbounds p.wtot[_WALK_ITEMS])
+    m = ifelse(S > 0, _walk_events(p), 0)
+    Q = ifelse(S > 0, cld(S, max(p.G, 1)), 1)
+    n = p.G * p.W
+    k = (wg - 1) * p.W + t
+    while k <= m
+        _walk_fold_event_tree!(p, k, Q)
+        k += n
     end
     return nothing
 end
 
 """
-The fold, `G` workgroups of `W` lanes over the listed events: each event's partials by a
-fixed tree into its cell's and its daughter's trackers (`_walk_fold_step!`).
+The fold, `G` workgroups of `W` lanes over the listed events, one lane per event: each
+event's partials by a fixed tree into its cell's and its daughter's trackers.
 """
 @kernel function _walk_fold!(p)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    for s in 1:_walk_fold_steps(p)
-        _walk_fold_step!(p, @index(Group, Linear), @index(Local, Linear), s)
-        @synchronize
-    end
+    _walk_fold_lane!(p, wg, t)
 end

@@ -274,4 +274,7 @@ function main()
     return nothing
 end
 
-main()
+# `site_walk_contacts.jl` includes this file for its cases
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end
