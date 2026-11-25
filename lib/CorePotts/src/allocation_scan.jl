@@ -249,7 +249,7 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
         backend, Int(capacity), Int(L), p.Kw * _ALLOC_BITS, p.Ks, p.steps, Val(Int(M)),
         p.tile_map, p.event_words, p.free_words, p.proceed_words, p.counts, p.free_counts,
         p.sums, p.totals, p.list, p.first, p.free, p.gsz,
-        KernelAbstractions.argconvert(spine!, p), count!, spine!, compact!
+        _launch_args(spine!, p), count!, spine!, compact!
     )
 end
 
@@ -721,9 +721,10 @@ function _kernel_groupsize(b, V::Val{M}, f::F, args) where {M, F}
         (; n = 0, tiles = 0, Kw = 1, Ks = 1, steps = 0, L = 1, T = 1)
     )
     probe(g::G) where {G} = (fill!(p.gsz, Int32(0)); g(); Int(only(_host_copy(p.gsz))))
-    w0 = probe(() -> _alloc_count!(b)(p, f, args, V; ndrange = M))
-    w1 = probe(() -> _alloc_spine!(b)(p, V; ndrange = M))
-    w2 = probe(() -> _alloc_compact!(b)(p, f, args, V; ndrange = M))
+    a = _launch_args(_groupsize_probe!(b), p)     # the scan's argument type
+    w0 = probe(() -> _alloc_count!(b)(a, f, args, V; ndrange = M))
+    w1 = probe(() -> _alloc_spine!(b)(a, V; ndrange = M))
+    w2 = probe(() -> _alloc_compact!(b)(a, f, args, V; ndrange = M))
     return min(w0, w1, w2)
 end
 

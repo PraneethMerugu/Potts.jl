@@ -219,7 +219,7 @@ function SiteWalk(
     p = _walk_params(scan, lat, σ, kind, trackers, L, G)
     return SiteWalk(
         b, scan.capacity, L, Int(p.G), Int(p.tiles), Val(M), p,
-        KernelAbstractions.argconvert(k1, p), k0, k1, k2, k3, k4, k5
+        _launch_args(k1, p), k0, k1, k2, k3, k4, k5
     )
 end
 
@@ -228,7 +228,7 @@ rule (the keep rule without one)."""
 function _walk_concurrent(b, k, L, scan, lat, σ, kind, trackers, rule)
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
     p = _walk_params(scan, lat, σ, kind, trackers, L, 1)
-    return _concurrent_groups(b, k, L, p, f, g, args)
+    return _concurrent_groups(b, k, L, _launch_args(k, p), f, g, args)
 end
 
 function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
@@ -348,13 +348,14 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G
         )
     )
     probe(r::R) where {R} = (fill!(q.gsz, Int32(0)); r(); Int(only(_host_copy(q.gsz))))
+    a = _launch_args(_groupsize_probe!(b), q)     # the walk's argument type
     return min(
-        probe(() -> _walk_boxes!(b)(q, V, Val(ndims(q.lat)); ndrange = M)),
-        probe(() -> _walk_sizes!(b)(q, V, h, args; ndrange = M)),
-        probe(() -> _walk_offsets!(b)(q, V; ndrange = M)),
-        probe(() -> _walk_pass1!(b)(q, f, g, args; ndrange = M)),
-        probe(() -> _walk_pass2!(b)(q, f, g, args, h; ndrange = M)),
-        probe(() -> _walk_fold!(b)(q, h, args; ndrange = M)),
+        probe(() -> _walk_boxes!(b)(a, V, Val(ndims(q.lat)); ndrange = M)),
+        probe(() -> _walk_sizes!(b)(a, V, h, args; ndrange = M)),
+        probe(() -> _walk_offsets!(b)(a, V; ndrange = M)),
+        probe(() -> _walk_pass1!(b)(a, f, g, args; ndrange = M)),
+        probe(() -> _walk_pass2!(b)(a, f, g, args, h; ndrange = M)),
+        probe(() -> _walk_fold!(b)(a, h, args; ndrange = M)),
     )
 end
 
