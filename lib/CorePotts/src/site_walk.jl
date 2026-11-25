@@ -757,38 +757,29 @@ struct _WalkNeighbors{P, F, G, A, E, X}
 end
 
 @inline function (w::_WalkNeighbors)(grp)
-    p, rel = w.p, grp.relation
-    dc = map(_ -> Int32(0), grp.masks)
-    dt = dc
-    # as the sweep does: a site at least the relation's radius from every face takes its
-    # neighbors as `x + offset`, without the wrap arithmetic
-    inner = interior(p.lat, w.x, rel)
-    @unroll for j in 1:length(rel)
-        # bounds: j ≤ length(rel); inside sites have linear indices ≤ the sites
-        inside, y, s = _walk_neighbor(p.lat, w.x, w.i, @inbounds(rel.offsets[j]), inner)
-        inside || continue
-        q = @inbounds p.σ[s]
-        qn, kqo, kqn, touched = _walk_label(w, q, s, y)
-        h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
-        r = map(h, grp.masks)
-        dc = map(_AddFirst(), dc, r)
-        dt = map(_AddSecond(), dt, r)
-        (!touched & (q != Int32(0))) && map(_WalkReverse(h), grp.counts, grp.masks)
-    end
-    return (dc, dt)
+    z = map(_ -> Int32(0), grp.masks)
+    # one geometric branch per site: interior sites take their neighbors as `x + offset`
+    return fold_neighbors(_WalkPair(w, grp), (z, z), w.p.lat, w.x, w.i, grp.relation)
 end
 
-"""
-The neighbor of site `i` (coordinates `x`) at offset `o`: `(inside, y, index)`. With
-`inner` ([`interior`](@ref)) it is `x + o` and `i` plus the offset's linear stride, as in
-[`neighbor_index`](@ref); otherwise [`shift`](@ref) and [`linear_index`](@ref).
-"""
-@inline function _walk_neighbor(l::Lattice{N}, x, i, o, inner) where {N}
-    if inner
-        return true, ntuple(d -> x[d] + Int(o[d]), Val(N)), i + _linear_offset(l, o)
-    end
-    inside, y = shift(l, x, o)
-    return inside, y, linear_index(l, y)
+"""The pair `(x, y)` of a touched site `x` and its neighbor `y` (linear index `s`) for one
+relation's counts: adds the pair's deltas to `acc = (dc, dt)`."""
+struct _WalkPair{W, R}
+    w::W
+    grp::R
+end
+@inline function (v::_WalkPair)(acc, k, y, s)
+    w, grp = v.w, v.grp
+    dc, dt = acc
+    # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
+    q = @inbounds w.p.σ[s]
+    qn, kqo, kqn, touched = _walk_label(w, q, s, y)
+    h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
+    r = map(h, grp.masks)
+    dc = map(_AddFirst(), dc, r)
+    dt = map(_AddSecond(), dt, r)
+    (!touched & (q != Int32(0))) && map(_WalkReverse(h), grp.counts, grp.masks)
+    return (dc, dt)
 end
 
 """One edge `(x, y)` of a touched site `x`: the owners and kinds of both ends, before and
