@@ -518,11 +518,12 @@ daughters, events with daughters, free slots). It only reads, so a compiler may 
 producer's reads. The daughters wanted add up in 64 bits within a word and saturate once
 per word.
 
-A whole word (`m = Val(32)`) runs a loop of constant length unrolled by 16. A partial
-count is applied after LLVM's loop vectorizer, so the CPU loop still vectorizes, and the
-unrolled body lets a GPU compiler merge the reads of neighboring slots. Measured at 10⁶
-slots (launch-cost §2.6): a full unroll vectorizes nothing on the CPU, no unroll merges
-nothing on ROCm.
+A whole word (`m = Val(32)`) runs a loop of constant length unrolled by 16 (launch-cost
+§2.6). A partial unroll leaves the loop to the CPU loop vectorizer, so the CPU code is the
+same as without it; a full unroll removes the loop before the loop vectorizer runs and
+gives code about four times longer. On a GPU the unrolled body of 16 slots lets the
+compiler merge each input's 16 neighboring reads into 16-byte loads, those of 1-byte
+inputs too.
 """
 @inline function _alloc_pack_events(f::F, args, base, m) where {F}
     x = UInt32(0)
@@ -543,6 +544,8 @@ end
     y = UInt32(0)
     d = Int64(0)
     k = Int32(0)
+    # partial unroll: the CPU loop vectorizer still runs; the count sets how many loads the
+    # GPU compiler merges
     @unroll 16 for b in 1:N
         e, v, fr = _alloc_slot_event(f, args, base + b)
         x |= _alloc_bit(e, b - 1)
