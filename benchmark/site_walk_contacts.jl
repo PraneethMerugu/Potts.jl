@@ -146,8 +146,8 @@ end
 
 # Linear probing stops after `PROBES` slots and adds to the global count instead. Unbounded
 # probing made a full table cost a scan of all `T` slots per insert (6.1 s instead of 50 ms
-# at 10⁶ cells, 1% dividing, one CPU thread). Sixteen probes find a key with high
-# probability up to a load of about 90%.
+# at 10⁶ cells, 1% dividing, one CPU thread). Linear probing expects about 8.5 probes for
+# a missing key at 75% load, so sixteen rarely overflow below that load.
 const PROBES = 16
 
 struct TableSink{K, V}
