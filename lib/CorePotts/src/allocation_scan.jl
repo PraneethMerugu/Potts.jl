@@ -5,8 +5,8 @@
 # `(i - 1) ÷ 32 + 1`.
 #
 #   event words   one bit per slot with an event, written each round by the producer of
-#                 the events (the trigger). The daughters an event wants stay in the
-#                 producer's own `daughters` vector, which compaction reads at event bits.
+#                 the events (`allocation_count!`), which also stores the daughters each
+#                 event wants into the scan's own `daughters` vector
 #   free words    one bit per free slot, kept across rounds: `_alloc_slot_freed!` and
 #                 `_alloc_slot_filled!` set and clear a bit when a slot is freed or a
 #                 daughter fills it; `allocation_rebuild!` packs them from free flags
@@ -15,12 +15,12 @@
 # lanes, each owning `K` consecutive slots, a whole number of words. Every tile keeps its
 # counts on the device:
 #
-#   events, daughters wanted   stored each round by the producer, which runs in the tile
-#                              shape: each lane packs and stores its event words and sums
-#                              its slots (`_alloc_lane_events!`), the workgroup adds the
-#                              lanes, and lane 1 stores the tile's sums
-#                              (`_alloc_tile_counts!`)
-#   free slots                 kept across rounds with the free words, by the same helpers
+#   events, daughters wanted,   stored each round by the producer, which runs in the tile
+#   events that want daughters  shape: each lane evaluates the producer's function at its
+#                               slots, packs and stores its event words and sums its
+#                               slots; the workgroup adds the lanes, and lane 1 stores the
+#                               tile's sums
+#   free slots                  kept across rounds with the free words, by the same helpers
 #
 # A lane owns its event words, so the producer stores them without atomics. Free bits
 # change at scattered slots, so the helpers set and clear them with 32-bit atomic `or` and
@@ -28,36 +28,49 @@
 # atomic decides an id. Two launches allocate:
 #
 #   spine    (one workgroup) the exclusive scan of the tile counts, the totals, and which
-#            tiles compaction must visit: a tile with an event before the first that does
-#            not fit, or holding one of the first `min(F, D)` free slots (`F` free slots,
-#            `D` daughters wanted). A tile count outside `0:slots` (free slots, events) or
-#            below 0 (daughters) sets the status word, and then no tile is visited.
+#            tiles compaction must visit: a tile with an event that wants no daughter, with
+#            an event that wants daughters while the daughters wanted before it are at most
+#            `F`, or holding one of the first `min(F, D)` free slots (`F` free slots, `D`
+#            daughters wanted). A tile count out of range (events, free slots outside
+#            `0:slots`; events that want daughters outside `0:events` or above the
+#            daughters; daughters without such an event) sets the status word, and then no
+#            tile is visited.
 #   compact  (one workgroup per tile) a visited tile reads its words: the population count
 #            gives each lane's prefix within the tile, and each lane then walks the set bits
 #            of its words (trailing-zero count), reads the daughters of the event bits only,
-#            and writes each listed entry once. Any other tile reads no word and skips the
-#            lane scan. A visited tile whose population counts differ from its event count
-#            or free count sets the status word and writes nothing.
+#            and writes each listed entry once. Any other tile reads no word. A visited tile
+#            whose population counts differ from its event count or free count, or whose
+#            event and free words share a bit (an event on a free slot), sets the status
+#            word and writes nothing; so does a walk whose daughters differ from the counts.
 #
-# The status therefore catches counts out of range anywhere, and words that disagree with
-# their counts in a visited tile: a slot freed twice or filled while not free (the atomic
-# `or` and `and` are idempotent, the count is not). Two errors in one tile that cancel go
-# unseen. A tile that is not visited is not read, so a mismatch there goes unseen too. It
-# cannot put a daughter on an occupied slot or write out of range: every listed entry
-# comes from a visited tile whose words match its counts, and those tiles hold the first
-# `min(F, D)` counted free slots. With the status set, the round's results are invalid and
-# must not be applied.
+# The status therefore catches counts out of range anywhere, and in a visited tile: words
+# that disagree with their counts, as after a slot freed twice or filled while not free
+# (the atomic `or` and `and` are idempotent, the count is not), and daughters that differ
+# from those counted. Two errors in one tile that cancel go unseen, and so does a mismatch
+# in a tile that is not visited. Freeing a slot that a live cell still owns cannot be
+# detected here: its bit and count agree. The status cannot put a daughter on an occupied
+# slot or write out of range: every listed entry comes from a visited tile whose words
+# match its counts, and those tiles hold the first `min(F, D)` counted free slots. With the
+# status set, the round's results are invalid and must not be applied.
 #
-# A quiet round therefore reads every tile count once and no word. In a visited tile the
-# cost is its words plus its listed events and free slots: an event walk stops at the
-# first event that does not fit, a free walk at the `min(F, D)`-th free slot. Daughter `j`
-# (1-based) of listed event `m` takes free slot `free[first[m] + j]`, so the k-th daughter
-# in slot order gets the k-th free slot in ascending order. Event `i` proceeds when its
-# daughters fit, `D_i + d_i ≤ F` (`D_i` the daughters wanted before `i`). `D_i` never
-# decreases, so the events that proceed are the longest prefix of the events that fits; the
-# rest wait. No block waits for another inside a launch (the launch boundaries
-# synchronize), so the scan needs no forward-progress guarantee, and integer sums make every
-# output independent of scheduling.
+# Which events proceed. An event that wants no daughter (a removal, a transition) always
+# proceeds. An event `i` that wants `d_i > 0` daughters proceeds when they fit,
+# `d_i ≤ F - D_i` (`D_i` the daughters wanted before `i`); `D_i` never decreases, so these
+# are the longest prefix of the events that want daughters that fits, and the rest wait.
+# The list holds the events without daughters first, then the events with daughters that
+# proceed, each run in ascending slot order: a list position needs the events before it,
+# and only the run without daughters has a prefix that the spine knows before compaction.
+# Daughter `j` (1-based) of a listed event with `first[m]` takes free slot
+# `free[first[m] + j]`, so the k-th daughter in slot order gets the k-th free slot in
+# ascending order.
+#
+# A quiet round reads every tile count once and no word. In a visited tile the cost is its
+# words plus its events and free slots: the event walk covers the tile's events when it
+# holds one without daughters or one that may fit, and the free walk stops at the
+# `min(F, D)`-th free slot. No block waits for another inside a launch (the launch
+# boundaries synchronize), so the scan needs no forward-progress guarantee, and integer
+# sums make every output independent of scheduling. Sums of daughters saturate at
+# `typemax(Int32)` instead of wrapping (`_sat`); the other sums are at most the capacity.
 #
 # Words are 32 bits because the free words take atomic `or` and `and`, and Metal offers
 # those on 32-bit integers only. The event words use the same width, so a lane's event and
@@ -70,24 +83,32 @@
 # whole tile (`_scan_lanes`). The slots per lane: the fewest whole words such that the tile
 # holds at least `⌈√capacity⌉` slots (`_scan_per_lane`), so the spine is one pass over at
 # most `⌈√capacity⌉` tiles, each spine lane adding `⌈tiles / L⌉` of them. The lanes of a
-# workgroup are added by a scan in workgroup memory (Hillis-Steele, ping-pong buffers).
+# workgroup are added by a scan in workgroup memory (Hillis-Steele, ping-pong buffers). The
+# spine and compaction scan four `Int32` counters in two buffers: 32 KB at 1024 lanes,
+# exactly Metal's limit, so neither kernel holds any other workgroup memory.
 #
-# Index bounds of the `@inbounds` below: a slot `i` is ≤ the capacity, the length of the
-# input vectors; a word `w` is ≤ the words, `⌈capacity / 32⌉`, the length of both word
-# vectors; a tile `g` is ≤ the tiles, the columns of `counts` and `sums` and the length of
-# `free_counts`; `list`, `first` and `free` hold `capacity` entries; a lane `t` is ≤ the
-# workgroup size ≤ `M`, the first dimension of the workgroup memory, and `L` ≤ `M`; a
-# counter `j` is ≤ the second dimension, and a buffer `b` ≤ 2; `totals` has 6 entries,
-# `groupsize` 1.
+# Launches: every kernel has a static workgroup of `L` items and takes the scan's buffers
+# and sizes as one NamedTuple converted to its device form once, at construction
+# (`params`); KernelAbstractions then converts nothing else per launch.
+#
+# Index bounds of the `@inbounds` below: a slot `i` is ≤ the capacity `n`, the length of
+# `daughters` and of the producer's and rebuild's inputs; a word `w` is ≤ the words,
+# `⌈n / 32⌉`, the length of both word vectors; a tile `g` is ≤ the tiles, the columns of
+# `counts` and `sums` and the length of `free_counts`; `list`, `first` and `free` hold `n`
+# entries; a lane `t` is ≤ the workgroup size ≤ `M`, the first dimension of the workgroup
+# memory, and `L` ≤ `M`; a counter `j` is ≤ the second dimension, and a buffer `b` ≤ 2;
+# `totals` has 7 entries, `gsz` 1.
 
 # totals: what was wanted, what proceeds, and whether the counts were valid
 const _ALLOC_EVENTS = 1        # events wanted
-const _ALLOC_DAUGHTERS = 2     # daughters wanted
+const _ALLOC_DAUGHTERS = 2     # daughters wanted (saturating at typemax(Int32))
 const _ALLOC_FREE = 3          # free slots
 const _ALLOC_LISTED = 4        # events that proceed (the length of the event list)
 const _ALLOC_TAKEN = 5         # daughters allocated (free slots taken)
 # 0; 1 when a tile's counts are out of range or disagree with its words (an invalid round)
 const _ALLOC_STATUS = 6
+const _ALLOC_NO_DAUGHTERS = 7  # events without daughters (the list's first run)
+const _ALLOC_TOTALS = 7
 
 const _ALLOC_BITS = 32         # slots per word (the words are `UInt32`)
 
@@ -121,26 +142,29 @@ end
     AllocationScan(backend, capacity)
 
 Preallocated buffers and kernels of the allocation scan over `capacity` cell slots on a
-KernelAbstractions `backend` (`1 ≤ capacity ≤ typemax(Int32)`: slot ids and counters are
-`Int32`). A round is: the producer marks its events ([`allocation_count!`](@ref), or the
-same helpers inside the producer's own kernel), then [`allocation_allocate!`](@ref);
-[`allocation_scan!`](@ref) does both. A slot that holds no cell is a free slot without an
-event. The free slots persist across rounds as a bitmask with a count per tile:
-[`allocation_rebuild!`](@ref) sets both from free flags (after host edits), and the stages
-that free or fill a slot keep them current (`_alloc_slot_freed!`, `_alloc_slot_filled!`).
-The results stay on the device:
+KernelAbstractions `backend` (`1 ≤ capacity < typemax(Int32)`: slot ids and counters are
+`Int32`). A round is: the producer marks its events ([`allocation_count!`](@ref)), then
+[`allocation_allocate!`](@ref); [`allocation_scan!`](@ref) does both. A slot that holds no
+cell is a free slot, and an event belongs to a slot that holds a cell. The free slots
+persist across rounds as a bitmask with a count per tile: [`allocation_rebuild!`](@ref)
+sets both from free flags (after host edits), and the stages that free or fill a slot keep
+them current (`_alloc_slot_freed!`, `_alloc_slot_filled!`). The results stay on the device
+(`z` = `totals[7]`, `m` = `totals[4]`):
 
-- `list[1:m]`: the slots whose events proceed, in ascending order (`m` = `totals[4]`);
-- `first[1:m]`: the daughters wanted before each listed event (its first daughter takes
-  free slot `free[first[k] + 1]`);
+- `list[1:z]`: the slots whose events want no daughter, in ascending order (they always
+  proceed); `list[z+1:m]`: the slots whose events want daughters and proceed, in ascending
+  order;
+- `first[1:m]`: 0 for an event without daughters, else the daughters wanted before the
+  event (its first daughter takes free slot `free[first[k] + 1]`);
 - `free[1:t]`: the first free slots in ascending order, `t` = `totals[5]` of them (the
   daughters allocated); up to `min(f, d)` are written (`f` = `totals[3]`, `d` =
   `totals[2]`);
 - `totals`: events wanted, daughters wanted, free slots, events that proceed, daughters
-  allocated, status (`Int32`). The status is 1 when a tile count is out of range (then
-  nothing proceeds and the lists are not written), or when a visited tile's words
-  disagree with its counts, as after a slot freed twice or filled while not free (that
-  tile writes nothing). With status 1 the round is invalid and must not be applied.
+  allocated, status, events without daughters (`Int32`). The status is 1 when a tile count
+  is out of range (then nothing proceeds and the lists are not written), or when a visited
+  tile's words or daughters disagree with its counts, as after a slot freed twice or
+  filled while not free, or an event on a free slot (that tile writes nothing). With
+  status 1 the round is invalid and must not be applied.
 
 The workgroup is probed once here from the compiled kernels (`_kernel_groupsize`), and
 every buffer is sized by `capacity`; a round allocates nothing but what the backend's
@@ -148,7 +172,7 @@ launches allocate.
 """
 struct AllocationScan{
         B, V <: AbstractVector{Int32}, W <: AbstractVector{UInt32},
-        S <: AbstractMatrix{Int32}, K1, K2, K3, K4, M,
+        S <: AbstractMatrix{Int32}, P, K1, K2, K3, K4, M,
     }
     backend::B
     capacity::Int
@@ -160,14 +184,16 @@ struct AllocationScan{
     tile_map::_TileMap  # the tile of a slot
     event_words::W      # (words): one bit per slot with an event (stored by the producer)
     free_words::W       # (words): one bit per free slot, kept across rounds
-    counts::S           # (2, tiles): events, daughters wanted (stored by the producer)
+    daughters::V        # (capacity): daughters wanted, stored by the producer at events
+    counts::S           # (3, tiles): events, daughters wanted, events that want daughters
     free_counts::V      # (tiles): free slots, kept across rounds
-    sums::S             # (4, tiles): exclusive prefixes of the counts; visit flag
+    sums::S             # (5, tiles): exclusive prefixes of the four counts; visit flag
     totals::V
     list::V
     first::V
     free::V
-    groupsize::V        # the work items per workgroup of the last launch
+    groupsize::V        # the work items per workgroup of the last probe launch
+    params::P           # all of the above and the sizes, in the kernels' device form
     count!::K1
     rebuild!::K2
     spine!::K3
@@ -177,8 +203,7 @@ end
 function AllocationScan(backend, capacity::Integer)
     _check_capacity(capacity)
     M = _scan_lanes(backend, _probe_groupsize(backend, cld(capacity, _ALLOC_BITS)))
-    a = AllocationScan(backend, capacity, M, M)
-    return AllocationScan(backend, capacity, min(M, _kernel_groupsize(a)), M)
+    return AllocationScan(backend, capacity, min(M, _kernel_groupsize(backend, Val(M))), M)
 end
 
 """
@@ -194,22 +219,41 @@ AllocationScan(backend, capacity::Integer, L::Integer) =
 function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     _check_capacity(capacity)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
+    p = _alloc_params(backend, capacity, L)
+    count!, rebuild! = _alloc_count!(backend, Int(L)), _alloc_rebuild!(backend, Int(L))
+    spine!, compact! = _alloc_spine!(backend, Int(L)), _alloc_compact!(backend, Int(L))
+    return AllocationScan(
+        backend, Int(capacity), Int(L), p.Kw * _ALLOC_BITS, p.Ks, p.steps, Val(Int(M)),
+        p.tile_map, p.event_words, p.free_words, p.daughters, p.counts, p.free_counts,
+        p.sums, p.totals, p.list, p.first, p.free, p.gsz,
+        KernelAbstractions.argconvert(spine!, p), count!, rebuild!, spine!, compact!
+    )
+end
+
+"""The buffers and sizes of a scan over `capacity` slots with `L` lanes, each built once."""
+function _alloc_params(backend, capacity, L)
     z(T, dims...) = KernelAbstractions.zeros(backend, T, dims...)
     K = _scan_per_lane(capacity, L)
     tiles = cld(capacity, L * K)
     words = cld(capacity, _ALLOC_BITS)
-    return AllocationScan(
-        backend, Int(capacity), Int(L), K, cld(tiles, L), _scan_steps(L), Val(Int(M)),
-        _TileMap(L * K), z(UInt32, words), z(UInt32, words), z(Int32, 2, tiles),
-        z(Int32, tiles), z(Int32, 4, tiles), z(Int32, 6), z(Int32, capacity),
-        z(Int32, capacity), z(Int32, capacity), z(Int32, 1), _alloc_count!(backend),
-        _alloc_rebuild!(backend), _alloc_spine!(backend), _alloc_compact!(backend)
+    return (;
+        n = Int(capacity), tiles, Kw = K ÷ _ALLOC_BITS, Ks = cld(tiles, L),
+        steps = _scan_steps(L), L = Int(L), T = Int(L * K), tile_map = _TileMap(L * K),
+        event_words = z(UInt32, words), free_words = z(UInt32, words),
+        daughters = z(Int32, capacity), counts = z(Int32, 3, tiles),
+        free_counts = z(Int32, tiles), sums = z(Int32, 5, tiles),
+        totals = z(Int32, _ALLOC_TOTALS), list = z(Int32, capacity),
+        first = z(Int32, capacity), free = z(Int32, capacity), gsz = z(Int32, 1),
     )
 end
 
+# A tile count out of range makes its spine lane report `typemax(Int32)` events, so the
+# total exceeds the capacity: the capacity stays below `typemax(Int32)`.
 function _check_capacity(capacity)
-    1 <= capacity <= typemax(Int32) || throw(
-        ArgumentError("capacity must be in 1:$(typemax(Int32)) (Int32 ids), got $capacity")
+    1 <= capacity < typemax(Int32) || throw(
+        ArgumentError(
+            "capacity must be in 1:$(typemax(Int32) - 1) (Int32 ids), got $capacity"
+        )
     )
     return nothing
 end
@@ -266,99 +310,96 @@ reinitialization).
 function allocation_rebuild!(a::AllocationScan, free::AbstractVector)
     _check_flags(free)
     _check_inputs(a, free)
-    L, tiles = a.lanes, _alloc_tiles(a)
-    a.rebuild!(
-        a.free_counts, a.free_words, a.groupsize, free, a.capacity, tiles,
-        _alloc_lane_words(a), a.steps, L, a.bound; ndrange = tiles * L, workgroupsize = L
-    )
+    a.rebuild!(a.params, free, a.bound; ndrange = _alloc_tiles(a) * a.lanes)
     return nothing
 end
 
 """
+    allocation_count!(a::AllocationScan, f, args)
     allocation_count!(a::AllocationScan, events, daughters)
 
-The producer's part of a round as a kernel of its own (`events` `Bool`, `daughters`
-`Int32`, one per slot of the capacity): the event words, and each tile's events and
-daughters wanted. A producer kernel (the trigger) runs the same helpers in the same tile
-shape instead (`_alloc_lane_events!`, then `_alloc_tile_counts!`).
+The producer's part of a round: one launch in the scan's tile shape that evaluates
+`f(args, i)` once at every slot `i` of the capacity, by the lane that owns the slot. `f`
+returns `(event, daughters)`: an integer event code (any nonzero value, negative too, is
+an event) and the daughters the event wants (`Int32`; negative read as 0). The launch
+stores the event words, the daughters at event slots and each tile's counts. `f` runs in a
+kernel, so it must be device code; it may also store per-slot results (the trigger's
+event codes). `args` is converted for the device at every launch, and `f`'s kernel must
+accept the scan's workgroup size.
+
+The second form reads `events` (`Bool`) and `daughters` (`Int32`), one per slot of the
+capacity.
 """
+function allocation_count!(a::AllocationScan, f::F, args) where {F}
+    a.count!(a.params, f, args, a.bound; ndrange = _alloc_tiles(a) * a.lanes)
+    return nothing
+end
+
 function allocation_count!(
         a::AllocationScan, events::AbstractVector, daughters::AbstractVector
     )
     _check_flags(events)
     _check_daughters(daughters)
     _check_inputs(a, events, daughters)
-    L, tiles = a.lanes, _alloc_tiles(a)
-    a.count!(
-        a.counts, a.event_words, a.groupsize, events, daughters, a.capacity, tiles,
-        _alloc_lane_words(a), a.steps, L, a.bound; ndrange = tiles * L, workgroupsize = L
-    )
-    return nothing
+    return allocation_count!(a, _flag_slot, (; events, daughters))
 end
 
+# bounds: i ≤ the capacity, the length of both vectors (checked by `allocation_count!`)
+@inline _flag_slot(args, i) = (@inbounds(args.events[i]), @inbounds(args.daughters[i]))
+
 """
-    allocation_allocate!(a::AllocationScan, daughters)
+    allocation_allocate!(a::AllocationScan)
 
 Enqueue the allocation over the capacity on `a`'s backend (no wait), once the round's
-events are marked: `daughters[i]` (`Int32`) is the number of daughters the event of slot
-`i` wants (read only at event slots, as 0 when negative), the vector the producer counted.
-The daughters wanted must sum to at most `typemax(Int32)`. The tile counts must match the
-words; counts out of range, or words that disagree with the counts of a visited tile, set
-the status. The results are in `a.list`, `a.first`,
-`a.free` and `a.totals` ([`AllocationScan`](@ref)). Other element types throw an
-`ArgumentError`.
+events are counted. The results are in `a.list`, `a.first`, `a.free` and `a.totals`
+([`AllocationScan`](@ref)). Counts out of range, or words and daughters that disagree with
+the counts of a visited tile, set the status.
 """
-function allocation_allocate!(a::AllocationScan, daughters::AbstractVector)
-    _check_daughters(daughters)
-    _check_inputs(a, daughters)
+function allocation_allocate!(a::AllocationScan)
     _alloc_spine_launch!(a)
-    _alloc_compact_launch!(a, daughters)
+    _alloc_compact_launch!(a)
     return nothing
 end
 
 """
+    allocation_scan!(a::AllocationScan, f, args)
     allocation_scan!(a::AllocationScan, events, daughters)
 
 One round: [`allocation_count!`](@ref), then [`allocation_allocate!`](@ref).
 """
+function allocation_scan!(a::AllocationScan, f::F, args) where {F}
+    allocation_count!(a, f, args)
+    allocation_allocate!(a)
+    return nothing
+end
+
 function allocation_scan!(
         a::AllocationScan, events::AbstractVector, daughters::AbstractVector
     )
     allocation_count!(a, events, daughters)
-    allocation_allocate!(a, daughters)
+    allocation_allocate!(a)
     return nothing
 end
 
 """The spine launch of `allocation_allocate!` (also timed alone by the benchmark)."""
 function _alloc_spine_launch!(a::AllocationScan)
-    L = a.lanes
-    a.spine!(
-        a.sums, a.totals, a.counts, a.free_counts, a.groupsize, _alloc_tiles(a),
-        a.spine_per_lane, a.steps, L, _alloc_tile_slots(a), a.capacity, a.bound;
-        ndrange = L, workgroupsize = L
-    )
+    a.spine!(a.params, a.bound; ndrange = a.lanes)
     return nothing
 end
 
 """The compaction launch of `allocation_allocate!` (also timed alone by the benchmark)."""
-function _alloc_compact_launch!(a::AllocationScan, daughters)
-    L, tiles = a.lanes, _alloc_tiles(a)
-    out = (; list = a.list, first = a.first, free = a.free, totals = a.totals)
-    inp = (;
-        event_words = a.event_words, free_words = a.free_words, daughters,
-        counts = a.counts, free_counts = a.free_counts,
-    )
-    a.compact!(
-        out, inp, a.sums, a.groupsize, a.capacity, tiles, _alloc_lane_words(a), a.steps,
-        L, a.bound; ndrange = tiles * L, workgroupsize = L
-    )
+function _alloc_compact_launch!(a::AllocationScan)
+    a.compact!(a.params, a.bound; ndrange = _alloc_tiles(a) * a.lanes)
     return nothing
 end
 
 # ---------------------------------------------------------------------------------------
 # Leaf primitives
 
-@inline _add(a, b) = map(+, a, b)
+"""`a + b` for `Int32` counters, clamped to the `Int32` range instead of wrapping."""
+@inline _sat(a, b) =
+    clamp(Int64(a) + Int64(b), Int64(typemin(Int32)), Int64(typemax(Int32))) % Int32
+@inline _add(a, b) = map(_sat, a, b)
 
 # The items of lane `t` of tile `g`: `L` lanes of `K` consecutive items per tile, at most
 # `n` (slots, words or tile counts)
@@ -392,6 +433,9 @@ end
 """The daughters the event of slot `i` wants (negative read as 0)."""
 @inline _alloc_wanted(daughters, i) = max(@inbounds(daughters[i]) % Int32, Int32(0))
 
+"""Bit `b` set when `x` is nonzero (any integer or `Bool`; no conversion that throws)."""
+@inline _alloc_bit(x, b) = ((x != zero(x)) % UInt32) << (b % UInt32)
+
 # bounds: t ≤ L ≤ M, j ≤ N = the second dimension of lds, b ≤ 2
 @inline _lds_get(lds, t, b, ::Val{N}) where {N} =
     ntuple(j -> @inbounds(lds[t, j, b]), Val(N))
@@ -423,6 +467,10 @@ end
         ntuple(_ -> Int32(0), Val(N))
 end
 
+"""Lane `t`'s inclusive prefix within its workgroup, after the lane scan."""
+@inline _lane_inclusive(lds, t, steps, ::Val{N}) where {N} =
+    _lds_get(lds, t, _scan_buffer(steps), Val(N))
+
 """The workgroup's sums after the lane scan (lane `L`'s inclusive prefix)."""
 @inline _lane_total(lds, steps, L, ::Val{N}) where {N} =
     _lds_get(lds, L, _scan_buffer(steps), Val(N))
@@ -438,73 +486,86 @@ end
 # Producer: the event words and tile counts of a round's events
 
 """
-    _alloc_lane_pack!(words, flags, daughters, g, t, Kw, n, L) -> (set, daughters)
+    _alloc_lane_events!(p, f, args, g, t) -> (events, daughters, events with daughters)
 
-Pack the flags of lane `t`'s slots of tile `g` (`Kw` whole words per lane, `L` lanes, `n`
-the capacity) into its words, with plain stores: the lane owns them. Returns the flags set
-and the daughters they want (`daughters === nothing`: 0).
+Lane `t` of tile `g` evaluates `f(args, i)` at its slots, stores its event words with
+plain stores (the lane owns them) and the daughters at its event slots, and returns its
+sums.
 """
-@inline function _alloc_lane_pack!(words, flags, daughters, g, t, Kw, n, L)
-    s = (Int32(0), Int32(0))
-    for w in _lane_slots(g, t, Kw, _alloc_words(n), L)
+@inline function _alloc_lane_events!(p, f::F, args, g, t) where {F}
+    s = (Int32(0), Int32(0), Int32(0))
+    for w in _lane_slots(g, t, p.Kw, _alloc_words(p.n), p.L)
         base = (w - 1) * _ALLOC_BITS
         # the slots of word w: 32, or fewer in the capacity's last word (at least one,
         # since w ≤ the words). A whole word takes the loop of constant length, which the
-        # compiler unrolls and vectorizes.
-        m = n - base
+        # compiler unrolls.
+        m = p.n - base
         x, c = m >= _ALLOC_BITS ?
-            _alloc_pack_word(flags, daughters, base, Val(_ALLOC_BITS)) :
-            _alloc_pack_word(flags, daughters, base, m)
-        # bounds: w ≤ the words, the length of words
-        @inbounds words[w] = x
+            _alloc_pack_events(p.daughters, f, args, base, Val(_ALLOC_BITS)) :
+            _alloc_pack_events(p.daughters, f, args, base, m)
+        # bounds: w ≤ the words, the length of event_words
+        @inbounds p.event_words[w] = x
         s = _add(s, c)
     end
     return s
 end
 
-"""The word of flags of slots `base + 1` to `base + m` and (flags set, their daughters)."""
-@inline function _alloc_pack_word(flags, daughters, base, m)
+"""The event word of slots `base + 1` to `base + m` and (events, daughters, events with
+daughters)."""
+@inline function _alloc_pack_events(daughters, f::F, args, base, m) where {F}
     x = UInt32(0)
     d = Int32(0)
+    k = Int32(0)
     for b in 0:(_alloc_length(m) - 1)
         i = base + b + 1
-        # bounds: i ≤ n, the length of flags and daughters (m ≤ n - base)
-        e = @inbounds(flags[i])
-        x |= UInt32(e) << (b % UInt32)
-        d += _alloc_weight(daughters, i) * Int32(e)
+        ev, dv = f(args, i)
+        e = ev != zero(ev)
+        want = max(dv % Int32, Int32(0))
+        x |= _alloc_bit(e, b)
+        # bounds: i ≤ n, the length of daughters (m ≤ n - base)
+        e && (@inbounds daughters[i] = want)
+        d = _sat(d, ifelse(e, want, Int32(0)))
+        k += (e & (want > Int32(0))) % Int32
     end
-    return x, (count_ones(x) % Int32, d)
+    return x, (count_ones(x) % Int32, d, k)
 end
 @inline _alloc_length(m) = m
 @inline _alloc_length(::Val{M}) where {M} = M
 
-@inline _alloc_weight(::Nothing, i) = Int32(0)
-@inline _alloc_weight(daughters, i) = _alloc_wanted(daughters, i)
+"""The free word of flags `base + 1` to `base + m` and its population count."""
+@inline function _alloc_pack_flags(flags, base, m)
+    x = UInt32(0)
+    for b in 0:(_alloc_length(m) - 1)
+        # bounds: base + b + 1 ≤ n, the length of flags (m ≤ n - base)
+        x |= _alloc_bit(@inbounds(flags[base + b + 1]), b)
+    end
+    return x, (count_ones(x) % Int32,)
+end
 
-"""
-    _alloc_lane_events!(event_words, events, daughters, g, t, Kw, n, L) -> (e, d)
+"""Lane `t` of tile `g` packs its free words from `flags` and returns its free slots."""
+@inline function _alloc_lane_free!(p, flags, g, t)
+    s = (Int32(0),)
+    for w in _lane_slots(g, t, p.Kw, _alloc_words(p.n), p.L)
+        base = (w - 1) * _ALLOC_BITS
+        m = p.n - base
+        x, c = m >= _ALLOC_BITS ? _alloc_pack_flags(flags, base, Val(_ALLOC_BITS)) :
+            _alloc_pack_flags(flags, base, m)
+        # bounds: w ≤ the words, the length of free_words
+        @inbounds p.free_words[w] = x
+        s = _add(s, c)
+    end
+    return s
+end
 
-Lane `t` of tile `g` in the scan's tile shape (`L` lanes of `Kw` words, `n` the capacity)
-stores the event words of its slots from `events` and returns its events `e` and
-daughters wanted `d` (negative read as 0). The producer stores the pair in workgroup
-memory, adds the lanes and calls `_alloc_tile_counts!`.
-"""
-@inline _alloc_lane_events!(event_words, events, daughters, g, t, Kw, n, L) =
-    _alloc_lane_pack!(event_words, events, daughters, g, t, Kw, n, L)
-
-"""
-    _alloc_tile_counts!(counts, lds, g, t, steps, L, tiles)
-
-After the producer's lane scan (`steps` steps over buffer 1 holding the lanes' pairs),
-lane 1 stores tile `g`'s events and daughters wanted into `counts` (a plain store, no
-atomic). Lane 1, not lane `L`, stores (see the spine).
-"""
-@inline function _alloc_tile_counts!(counts, lds, g, t, steps, L, tiles)
-    if t == 1 && g <= tiles
-        v = _lane_total(lds, steps, L, Val(2))
+"""After the producer's lane scan, lane 1 stores tile `g`'s three counts (plain stores).
+Lane 1, not lane `L`, stores (see the spine)."""
+@inline function _alloc_tile_counts!(p, lds, g, t)
+    if t == 1 && g <= p.tiles
+        v = _lane_total(lds, p.steps, p.L, Val(3))
         # bounds: g ≤ tiles, the columns of counts
-        @inbounds counts[1, g] = v[1]
-        @inbounds counts[2, g] = v[2]
+        @inbounds p.counts[1, g] = v[1]
+        @inbounds p.counts[2, g] = v[2]
+        @inbounds p.counts[3, g] = v[3]
     end
     return nothing
 end
@@ -541,48 +602,41 @@ fewer.
 end
 
 """
-The standalone producer, one workgroup of `L` lanes per tile: every tile's event words,
-events and daughters wanted, from the same helpers a producer kernel calls.
+The producer, one workgroup of `L` lanes per tile: every tile's event words, daughters at
+event slots, and counts, from `f(args, i)` at every slot.
 """
-@kernel function _alloc_count!(
-        counts, words, gsz, events, daughters, n, tiles, Kw, steps, L, ::Val{M}
-    ) where {M}
-    lds = @localmem Int32 (M, 2, 2)
+@kernel function _alloc_count!(p, f::F, args, ::Val{M}) where {F, M}
+    lds = @localmem Int32 (M, 3, 2)
     g = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(gsz, g, t, prod(@groupsize()))
-    s = _alloc_lane_events!(words, events, daughters, g, t, Kw, n, L)
-    _lds_set!(lds, t, 1, s)
+    _groupsize_set!(p.gsz, g, t, prod(@groupsize()))
+    _lds_set!(lds, t, 1, _alloc_lane_events!(p, f, args, g, t))
     @synchronize
-    for k in 1:steps
+    for k in 1:p.steps
         tk = @index(Local, Linear)
-        _lane_scan_step!(lds, tk, k, Val(2))
+        _lane_scan_step!(lds, tk, k, Val(3))
         @synchronize
     end
-    _alloc_tile_counts!(
-        counts, lds, @index(Group, Linear), @index(Local, Linear), steps, L, tiles
-    )
+    _alloc_tile_counts!(p, lds, @index(Group, Linear), @index(Local, Linear))
 end
 
 """The free words and free counts of every tile from the free flags, in the tile shape."""
-@kernel function _alloc_rebuild!(
-        free_counts, words, gsz, free, n, tiles, Kw, steps, L, ::Val{M}
-    ) where {M}
-    lds = @localmem Int32 (M, 2, 2)
+@kernel function _alloc_rebuild!(p, free, ::Val{M}) where {M}
+    lds = @localmem Int32 (M, 1, 2)
     g = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(gsz, g, t, prod(@groupsize()))
-    _lds_set!(lds, t, 1, _alloc_lane_pack!(words, free, nothing, g, t, Kw, n, L))
+    _groupsize_set!(p.gsz, g, t, prod(@groupsize()))
+    _lds_set!(lds, t, 1, _alloc_lane_free!(p, free, g, t))
     @synchronize
-    for k in 1:steps
+    for k in 1:p.steps
         tk = @index(Local, Linear)
-        _lane_scan_step!(lds, tk, k, Val(2))
+        _lane_scan_step!(lds, tk, k, Val(1))
         @synchronize
     end
     gz = @index(Group, Linear)
-    if @index(Local, Linear) == 1 && gz <= tiles
+    if @index(Local, Linear) == 1 && gz <= p.tiles
         # bounds: gz ≤ tiles, the length of free_counts
-        @inbounds free_counts[gz] = _lane_total(lds, steps, L, Val(2))[1]
+        @inbounds p.free_counts[gz] = _lane_total(lds, p.steps, p.L, Val(1))[1]
     end
 end
 
@@ -610,44 +664,29 @@ function _probe_groupsize(backend, n::Integer)
 end
 
 """
-    _kernel_groupsize(a::AllocationScan) -> Int
+    _kernel_groupsize(backend, Val(M)) -> Int
 
-The fewest work items per workgroup that the backend picks for `a`'s compiled producer,
-rebuild, spine and compact kernels, launched over `M` items (`a.bound`) with the workgroup
+The fewest work items per workgroup that the backend picks for the producer (with flag
+inputs), rebuild, spine and compact kernels, launched over `M` items with the workgroup
 left open: the backend sizes it from the compiled kernel's own limit (on Metal each
-pipeline has its own). The launches visit no tile (no slot, no word, no tile) and use the
-input element types that the scan accepts, so they compile the kernels a round launches.
+pipeline has its own). The probe's buffers have the scan's types and its sizes are zero,
+so the launches read and store nothing but the workgroup size.
 """
-function _kernel_groupsize(a::AllocationScan)
-    b, gsz, V = a.backend, a.groupsize, a.bound
-    M = _bound(V)
-    e, d = KernelAbstractions.zeros(b, Bool, 1), KernelAbstractions.zeros(b, Int32, 1)
-    # no slot and no tile: nothing is read or stored; one lane's scan
-    probe(f::F) where {F} = (fill!(gsz, Int32(0)); f(); Int(only(_host_copy(gsz))))
-    w0 = probe() do
-        a.count!(a.counts, a.event_words, gsz, e, d, 0, 0, 1, 0, 1, V; ndrange = M)
-    end
-    w1 = probe() do
-        a.spine!(
-            a.sums, a.totals, a.counts, a.free_counts, gsz, 0, 1, 0, 1, 1, 0, V;
-            ndrange = M
-        )
-    end
-    out = (; list = a.list, first = a.first, free = a.free, totals = a.totals)
-    inp = (;
-        event_words = a.event_words, free_words = a.free_words, daughters = d,
-        counts = a.counts, free_counts = a.free_counts,
+function _kernel_groupsize(b, V::Val{M}) where {M}
+    p = merge(
+        _alloc_params(b, 1, 1),
+        (; n = 0, tiles = 0, Kw = 1, Ks = 1, steps = 0, L = 1, T = 1)
     )
-    w2 = probe() do
-        a.compact!(out, inp, a.sums, gsz, 0, 0, 1, 0, 1, V; ndrange = M)
+    e, d = KernelAbstractions.zeros(b, Bool, 1), KernelAbstractions.zeros(b, Int32, 1)
+    probe(f::F) where {F} = (fill!(p.gsz, Int32(0)); f(); Int(only(_host_copy(p.gsz))))
+    w0 = probe() do
+        _alloc_count!(b)(p, _flag_slot, (; events = e, daughters = d), V; ndrange = M)
     end
-    w3 = probe() do
-        a.rebuild!(a.free_counts, a.free_words, gsz, e, 0, 0, 1, 0, 1, V; ndrange = M)
-    end
+    w1 = probe(() -> _alloc_spine!(b)(p, V; ndrange = M))
+    w2 = probe(() -> _alloc_compact!(b)(p, V; ndrange = M))
+    w3 = probe(() -> _alloc_rebuild!(b)(p, e, V; ndrange = M))
     return min(w0, w1, w2, w3)
 end
-
-_bound(::Val{M}) where {M} = M
 
 """
     _scan_lanes(backend, tile) -> Int
@@ -678,54 +717,65 @@ _scan_steps(L) = L <= 1 ? 0 : 8 * sizeof(Int) - leading_zeros(L - 1)
 # ---------------------------------------------------------------------------------------
 # Spine: the exclusive scan of the tile counts in one pass (`tiles ≤ L·Ks`)
 #
-# Lane 1, not lane `L`, writes the totals a workgroup ends with (`lds[L, :, b]`): a
-# comparison that only the last lane can satisfy is one a device compiler may fold away
-# when it mis-states the index range (AMDGPU.jl 2.8 drops lane 1024).
+# Lane 1, not lane `L`, writes the totals a workgroup ends with (`lds[L, :, b]`): a device
+# compiler that mis-states the range of the lane index may fold away a comparison that
+# only the last lane can satisfy, and then no lane writes.
 
 """
-The counts of tile `m` (`T` slots per tile, `n` the capacity): (events, daughters wanted,
-free slots, 1 if a count is out of range else 0). Events and free slots are in range when
-in `0:slots` (the tile's slots), daughters when `≥ 0`.
+The counts of tile `m`, `(events, daughters wanted, free slots, events with daughters)`,
+and whether they are in range: events and free slots in `0:slots` (the tile's slots),
+events with daughters in `0:events` and at most the daughters, which are 0 when no event
+wants any.
 """
-@inline function _tile_get(counts, free_counts, m, T, n)
+@inline function _tile_get(p, m)
     # bounds: m ≤ the tiles, the columns of counts and the length of free_counts
-    e, d, f = @inbounds(counts[1, m]), @inbounds(counts[2, m]), @inbounds(free_counts[m])
-    slots = (min(m * T, n) - (m - 1) * T) % Int32
-    ok = (Int32(0) <= e <= slots) & (Int32(0) <= f <= slots) & (d >= Int32(0))
-    return (e, d, f, Int32(!ok))
+    e, d = @inbounds(p.counts[1, m]), @inbounds(p.counts[2, m])
+    w = @inbounds(p.counts[3, m])
+    f = @inbounds(p.free_counts[m])
+    slots = (min(m * p.T, p.n) - (m - 1) * p.T) % Int32
+    ok = (Int32(0) <= e <= slots) & (Int32(0) <= f <= slots) & (Int32(0) <= w <= e) &
+        (w <= d) & ((w > Int32(0)) | (d == Int32(0)))
+    return (e, d, f, w), ok
 end
 
-@inline function _spine_reduce!(lds, counts, free_counts, t, Ks, tiles, L, T, n)
+"""Lane `t`'s sums of its tile counts into buffer 1; a lane holding a count out of range
+reports `typemax(Int32)` events, so the total events exceed the capacity."""
+@inline function _spine_reduce!(lds, p, t)
     s = ntuple(_ -> Int32(0), Val(4))
-    for m in _lane_slots(1, t, Ks, tiles, L)
-        s = _add(s, _tile_get(counts, free_counts, m, T, n))
+    ok = true
+    for m in _lane_slots(1, t, p.Ks, p.tiles, p.L)
+        c, okm = _tile_get(p, m)
+        s = _add(s, c)
+        ok &= okm
     end
-    _lds_set!(lds, t, 1, s)
+    _lds_set!(lds, t, 1, (ifelse(ok, s[1], typemax(Int32)), s[2], s[3], s[4]))
     return nothing
 end
 
 """
-The exclusive prefix of each of lane `t`'s tiles into `sums[1:3, m]`, and whether
-compaction visits the tile (`sums[4, m]`): no tile count is out of range, and the tile
-holds an event before the first that does not fit (`D_m ≤ F`) or one of the first
+The exclusive prefix of each of lane `t`'s tiles into `sums[1:4, m]`, and whether
+compaction visits the tile (`sums[5, m]`): no tile count is out of range, and the tile
+holds an event without daughters, an event with daughters while the daughters wanted
+before the tile are at most `F` (the first that waits may be there), or one of the first
 `min(F, D)` free slots.
 """
-@inline function _spine_store!(
-        sums, counts, free_counts, lds, t, Ks, tiles, steps, L, T, n
-    )
-    total = _lane_total(lds, steps, L, Val(4))
-    ok = total[4] == 0
+@inline function _spine_store!(p, lds, t)
+    total = _lane_total(lds, p.steps, p.L, Val(4))
+    ok = total[1] <= p.n
     F = total[3]
     need = min(F, total[2])
-    run = _lane_prefix(lds, t, steps, Val(4))
-    for m in _lane_slots(1, t, Ks, tiles, L)
-        c = _tile_get(counts, free_counts, m, T, n)
-        visit = ok & ((c[1] > 0) & (run[2] <= F) | (c[3] > 0) & (run[3] < need))
+    run = _lane_prefix(lds, t, p.steps, Val(4))
+    for m in _lane_slots(1, t, p.Ks, p.tiles, p.L)
+        c, _ = _tile_get(p, m)
+        visit = ok & (
+            (c[1] > c[4]) | (c[4] > Int32(0)) & (run[2] <= F) |
+                (c[3] > Int32(0)) & (run[3] < need)
+        )
         # bounds: m ≤ the tiles, the columns of sums
-        @inbounds sums[1, m] = run[1]
-        @inbounds sums[2, m] = run[2]
-        @inbounds sums[3, m] = run[3]
-        @inbounds sums[4, m] = Int32(visit)
+        for j in 1:4
+            @inbounds p.sums[j, m] = run[j]
+        end
+        @inbounds p.sums[5, m] = Int32(visit)
         run = _add(run, c)
     end
     return nothing
@@ -733,15 +783,16 @@ end
 
 # the totals; what proceeds is everything until `compact` finds an event that does not
 # fit, and nothing when a tile count is out of range
-@inline function _totals_set!(totals, v)
-    ok = v[4] == 0
-    # bounds: totals has 6 entries
-    @inbounds totals[_ALLOC_EVENTS] = v[1]
-    @inbounds totals[_ALLOC_DAUGHTERS] = v[2]
-    @inbounds totals[_ALLOC_FREE] = v[3]
-    @inbounds totals[_ALLOC_LISTED] = ifelse(ok, v[1], Int32(0))
-    @inbounds totals[_ALLOC_TAKEN] = ifelse(ok, v[2], Int32(0))
-    @inbounds totals[_ALLOC_STATUS] = Int32(!ok)
+@inline function _totals_set!(p, v)
+    ok = v[1] <= p.n
+    # bounds: totals has 7 entries
+    @inbounds p.totals[_ALLOC_EVENTS] = v[1]
+    @inbounds p.totals[_ALLOC_DAUGHTERS] = v[2]
+    @inbounds p.totals[_ALLOC_FREE] = v[3]
+    @inbounds p.totals[_ALLOC_LISTED] = ifelse(ok, v[1], Int32(0))
+    @inbounds p.totals[_ALLOC_TAKEN] = ifelse(ok, v[2], Int32(0))
+    @inbounds p.totals[_ALLOC_STATUS] = Int32(!ok)
+    @inbounds p.totals[_ALLOC_NO_DAUGHTERS] = ifelse(ok, v[1] - v[4], Int32(0))
     return nothing
 end
 
@@ -749,104 +800,154 @@ end
 Pass 1 of the allocation, one workgroup of `L` lanes with `Ks` tile counts each: the
 exclusive prefix of every tile's counts, the visit flags, the totals and the status.
 """
-@kernel function _alloc_spine!(
-        sums, totals, counts, free_counts, gsz, tiles, Ks, steps, L, T, n, ::Val{M}
-    ) where {M}
+@kernel function _alloc_spine!(p, ::Val{M}) where {M}
     lds = @localmem Int32 (M, 4, 2)
     t = @index(Local, Linear)
-    _groupsize_set!(gsz, 1, t, prod(@groupsize()))
-    _spine_reduce!(lds, counts, free_counts, t, Ks, tiles, L, T, n)
+    _groupsize_set!(p.gsz, 1, t, prod(@groupsize()))
+    _spine_reduce!(lds, p, t)
     @synchronize
-    for k in 1:steps
+    for k in 1:p.steps
         tk = @index(Local, Linear)
         _lane_scan_step!(lds, tk, k, Val(4))
         @synchronize
     end
     tz = @index(Local, Linear)
-    _spine_store!(sums, counts, free_counts, lds, tz, Ks, tiles, steps, L, T, n)
-    tz == 1 && _totals_set!(totals, _lane_total(lds, steps, L, Val(4)))
+    _spine_store!(p, lds, tz)
+    tz == 1 && _totals_set!(p, _lane_total(lds, p.steps, p.L, Val(4)))
 end
 
 # ---------------------------------------------------------------------------------------
 # Compact: the event list, first daughter ranks and the free list
 
 """The words per lane that compaction reads in tile `g`: `Kw` if visited, else none."""
-@inline function _visit_words(sums, g, tiles, Kw)
+@inline function _visit_words(p, g)
     # bounds: g ≤ tiles, the columns of sums, when read
-    return g <= tiles && @inbounds(sums[4, g]) != 0 ? Kw : 0
+    return g <= p.tiles && @inbounds(p.sums[5, g]) != 0 ? p.Kw : 0
 end
 
-"""The lane-scan steps of a workgroup: `steps` if its tile is visited, else none. Lane 1
-stores the visit flag in `visit[1]` before a barrier, so every lane reads the same
-count (a workgroup-uniform trip count)."""
-@inline _visit_steps(visit, steps) = ifelse(@inbounds(visit[1]) != 0, steps, 0)
+"""Whether visited tile `g`'s events are walked: it holds an event without daughters, or
+the daughters wanted before it are at most `F`."""
+@inline function _tile_walks(p, g)
+    # bounds: g ≤ the tiles (a visited tile); totals has 7 entries
+    return (@inbounds(p.counts[1, g]) > @inbounds(p.counts[3, g])) |
+        (@inbounds(p.sums[2, g]) <= @inbounds(p.totals[_ALLOC_FREE]))
+end
 
 """
 The counts of lane `t`'s words of tile `g` (none when `Kw = 0`) into buffer 1: events and
-free slots by population count, and the daughters its events want. The daughters are read
-only with more than one lane, while the tile's prefix of daughters wanted is at most `F`
-(else no event of the tile proceeds, and every lane's prefix stays above `F`).
+free slots by population count, and the daughters and events with daughters of a walked
+tile. With one lane its prefix within the tile is zero, so it reads no daughters here and
+reports the tile's counts; its walk checks them (`_lane_compact!`). A word whose event and
+free bits overlap (an event on a free slot) reports `typemax(Int32)` free slots, more than
+any tile holds.
 """
-@inline function _lane_reduce!(lds, inp, sums, totals, g, t, Kw, n, L)
-    s = ntuple(_ -> Int32(0), Val(3))
-    for w in _lane_slots(g, t, Kw, _alloc_words(n), L)
-        ew = _alloc_word(inp.event_words, w, n)
-        fw = _alloc_word(inp.free_words, w, n)
-        # bounds: w is one of tile g's words, so g ≤ the tiles; totals has 6 entries
-        # one lane's prefix within its tile is zero, so it needs no daughters
-        lists = (L > 1) & (@inbounds(sums[2, g]) <= @inbounds(totals[_ALLOC_FREE]))
-        d = Int32(0)
+@inline function _lane_reduce!(lds, p, g, t, Kw)
+    s = ntuple(_ -> Int32(0), Val(4))
+    walk = Kw > 0 && _tile_walks(p, g)
+    many = p.L > 1
+    for w in _lane_slots(g, t, Kw, _alloc_words(p.n), p.L)
+        ew = _alloc_word(p.event_words, w, p.n)
+        fw = _alloc_word(p.free_words, w, p.n)
         base = (w - 1) * _ALLOC_BITS
+        d, k = Int32(0), Int32(0)
         x = ew
-        while lists & (x != UInt32(0))
-            d += _alloc_wanted(inp.daughters, _alloc_lowest(x, base))
+        while walk & many & (x != UInt32(0))
+            want = _alloc_wanted(p.daughters, _alloc_lowest(x, base))
+            d = _sat(d, want)
+            k += (want > Int32(0)) % Int32
             x &= x - UInt32(1)
         end
-        s = _add(s, (count_ones(ew) % Int32, d, count_ones(fw) % Int32))
+        f = ifelse(ew & fw == UInt32(0), count_ones(fw) % Int32, typemax(Int32))
+        s = _add(s, (count_ones(ew) % Int32, d, f, k))
+    end
+    if !many & (Kw > 0)
+        # bounds: Kw > 0, so g is a visited tile, ≤ the tiles
+        s = (s[1], @inbounds(p.counts[2, g]), s[3], @inbounds(p.counts[3, g]))
     end
     _lds_set!(lds, t, 1, s)
     return nothing
 end
 
 """
-The outputs of lane `t`'s words of tile `g`, from the running prefix `run` (events,
-daughters, free slots before the lane). The lane walks the set bits of each word: an event
-that fits is listed at the next position with the daughters before it, until the first
-event that does not fit; a free slot is listed until `min(F, D)` are. The first event that
-does not fit while the daughters before it still do is the first that waits (there is
-exactly one such event): the lane writes what proceeds before it into the totals.
+Whether visited tile `g`'s words match its counts: `c` holds the population counts of its
+event and free words (`c[1]`, `c[3]`), compared with the events the producer stored and
+the free slots the helpers kept, and in a walked tile the daughters and events with
+daughters (`c[2]`, `c[4]`). A tile that does not match writes nothing, since its entries
+could fall outside its range of the lists.
 """
-@inline function _lane_compact!(out, inp, run, g, t, Kw, n, L)
-    # bounds: totals has 6 entries
-    F = @inbounds out.totals[_ALLOC_FREE]
-    need = min(F, @inbounds out.totals[_ALLOC_DAUGHTERS])
-    e, D, f = run
-    for w in _lane_slots(g, t, Kw, _alloc_words(n), L)
+@inline function _tile_matches(p, c, g)
+    # bounds: g ≤ the tiles, the columns of counts and the length of free_counts
+    ok = (c[1] == @inbounds(p.counts[1, g])) & (c[3] == @inbounds(p.free_counts[g]))
+    same = (c[2] == @inbounds(p.counts[2, g])) & (c[4] == @inbounds(p.counts[3, g]))
+    return ok & (same | !_tile_walks(p, g))
+end
+
+# bounds: m ≤ the tiles, the columns of sums
+@inline _sum_get(sums, m) = ntuple(j -> @inbounds(sums[j, m]), Val(4))
+
+"""List entry `k`: slot `i` with `first` daughters before it. A walk whose daughters
+disagree with the counts may count past the capacity; it sets the status and the entry is
+dropped."""
+@inline function _alloc_list!(p, k, i, first)
+    if k <= p.n
+        # bounds: 1 ≤ k (the counters start at 0 and only grow) and k ≤ n, the length of
+        # list and first
+        @inbounds p.list[k] = i % Int32
+        @inbounds p.first[k] = first
+    end
+    return nothing
+end
+
+"""
+The outputs of lane `t`'s words of tile `g`, from its prefix (the tile's plus the lanes'
+before it: events, daughters, free slots, events with daughters). In a walked tile the
+lane walks the set bits of its event words: an event without daughters is listed in the
+first run, an event whose daughters fit in the second run with the daughters wanted
+before it, and the first event that does not fit (`D ≤ F < D + d`, exactly one) writes
+the totals of what proceeds before it. A free slot is listed until `min(F, D)` are. The
+walk ends with the lane's daughters and events with daughters, which must match its
+counts.
+"""
+@inline function _lane_compact!(p, lds, g, t, Kw)
+    # bounds: totals has 7 entries
+    F = @inbounds p.totals[_ALLOC_FREE]
+    need = min(F, @inbounds p.totals[_ALLOC_DAUGHTERS])
+    Z = @inbounds p.totals[_ALLOC_NO_DAUGHTERS]
+    E, D, f, W = _add(_sum_get(p.sums, g), _lane_prefix(lds, t, p.steps, Val(4)))
+    walk = _tile_walks(p, g)
+    z = E - W
+    for w in _lane_slots(g, t, Kw, _alloc_words(p.n), p.L)
         base = (w - 1) * _ALLOC_BITS
-        x = _alloc_word(inp.event_words, w, n)
-        while (D <= F) & (x != UInt32(0))
+        x = ifelse(walk, _alloc_word(p.event_words, w, p.n), UInt32(0))
+        while x != UInt32(0)
             i = _alloc_lowest(x, base)
-            d = _alloc_wanted(inp.daughters, i)
-            if D + d <= F
-                e += Int32(1)
-                # bounds: the tile counts are in range (else no tile is visited), so the
-                # prefix plus the tile's own slots is ≤ the capacity: e ≤ the capacity
-                @inbounds out.list[e] = i % Int32
-                @inbounds out.first[e] = D
+            d = _alloc_wanted(p.daughters, i)
+            if d == Int32(0)
+                z += Int32(1)
+                _alloc_list!(p, z, i, Int32(0))
             else
-                @inbounds out.totals[_ALLOC_LISTED] = e
-                @inbounds out.totals[_ALLOC_TAKEN] = D
+                W += Int32(1)
+                if d <= F - D
+                    _alloc_list!(p, Z + W, i, D)
+                elseif D <= F
+                    @inbounds p.totals[_ALLOC_LISTED] = Z + W - Int32(1)
+                    @inbounds p.totals[_ALLOC_TAKEN] = D
+                end
+                D = _sat(D, d)
             end
-            D += d
             x &= x - UInt32(1)
         end
-        y = _alloc_word(inp.free_words, w, n)
+        y = _alloc_word(p.free_words, w, p.n)
         while (f < need) & (y != UInt32(0))
             f += Int32(1)
             # bounds: f ≤ need ≤ F, the sum of in-range free counts, ≤ the capacity
-            @inbounds out.free[f] = _alloc_lowest(y, base) % Int32
+            @inbounds p.free[f] = _alloc_lowest(y, base) % Int32
             y &= y - UInt32(1)
         end
+    end
+    if walk
+        c = _add(_sum_get(p.sums, g), _lane_inclusive(lds, t, p.steps, Val(4)))
+        ((D != c[2]) | (W != c[4])) && (@inbounds p.totals[_ALLOC_STATUS] = Int32(1))
     end
     return nothing
 end
@@ -854,56 +955,31 @@ end
 """
 Pass 2 of the allocation: workgroup `g` of `L` lanes reads tile `g`'s words from its
 prefix `sums[:, g]` and writes the event list, the first daughter ranks and its part of the
-free list (`out`: `list`, `first`, `free`, `totals`), if the spine marked the tile and its
-words match its counts (else it sets the status and writes nothing); any other workgroup
-reads no word and runs no lane-scan step. `inp` holds the `event_words`, the `free_words`,
-the producer's `daughters` and the tile counts (`counts`, `free_counts`).
+free list, if the spine marked the tile and its words match its counts (else it sets the
+status and writes nothing); any other workgroup reads no word. Every workgroup runs the
+lane-scan steps, so the barrier count is uniform without workgroup memory beyond the scan.
 """
-@kernel function _alloc_compact!(
-        out, inp, sums, gsz, n, tiles, Kw, steps, L, ::Val{M}
-    ) where {M}
-    lds = @localmem Int32 (M, 3, 2)
-    visit = @localmem Int32 (1,)
+@kernel function _alloc_compact!(p, ::Val{M}) where {M}
+    lds = @localmem Int32 (M, 4, 2)
     g = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(gsz, g, t, prod(@groupsize()))
-    Kg = _visit_words(sums, g, tiles, Kw)
-    # bounds: visit has one entry
-    t == 1 && (@inbounds visit[1] = Kg % Int32)
-    _lane_reduce!(lds, inp, sums, out.totals, g, t, Kg, n, L)
+    _groupsize_set!(p.gsz, g, t, prod(@groupsize()))
+    _lane_reduce!(lds, p, g, t, _visit_words(p, g))
     @synchronize
-    for k in 1:_visit_steps(visit, steps)
+    for k in 1:p.steps
         tk = @index(Local, Linear)
-        _lane_scan_step!(lds, tk, k, Val(3))
+        _lane_scan_step!(lds, tk, k, Val(4))
         @synchronize
     end
     gz = @index(Group, Linear)
     tz = @index(Local, Linear)
-    Kz = _visit_words(sums, gz, tiles, Kw)
+    Kz = _visit_words(p, gz)
     if Kz > 0
-        if _tile_matches(inp, _lane_total(lds, steps, L, Val(3)), gz)
-            _lane_compact!(
-                out, inp, _add(_sum_get(sums, gz), _lane_prefix(lds, tz, steps, Val(3))),
-                gz, tz, Kz, n, L
-            )
+        if _tile_matches(p, _lane_total(lds, p.steps, p.L, Val(4)), gz)
+            _lane_compact!(p, lds, gz, tz, Kz)
         elseif tz == 1
-            # bounds: totals has 6 entries
-            @inbounds out.totals[_ALLOC_STATUS] = Int32(1)
+            # bounds: totals has 7 entries
+            @inbounds p.totals[_ALLOC_STATUS] = Int32(1)
         end
     end
 end
-
-"""
-Whether visited tile `g`'s words match its counts: `c` holds the population counts of its
-event and free words (`c[1]`, `c[3]`), compared with the events the producer stored and
-the free slots the helpers kept. A tile that does not match writes nothing, since its
-entries would fall outside its range of the lists.
-"""
-@inline function _tile_matches(inp, c, g)
-    # bounds: g ≤ the tiles, the columns of counts and the length of free_counts
-    return (c[1] == @inbounds(inp.counts[1, g])) & (c[3] == @inbounds(inp.free_counts[g]))
-end
-
-# bounds: m ≤ the tiles, the columns of sums
-@inline _sum_get(sums, m) =
-    (@inbounds(sums[1, m]), @inbounds(sums[2, m]), @inbounds(sums[3, m]))
