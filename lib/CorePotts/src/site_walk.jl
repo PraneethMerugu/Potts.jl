@@ -711,7 +711,7 @@ another event cell starts a new run. Returns the last run: `(cell, box)`, cell 0
                 end
             end
             if (q == cc) & (cc != Int32(0))
-                δ = _axis_image(o[1] + j * W + 1 - a[1], n1, lat.periodic[1]) % Int32
+                δ = _wrap(o[1] + j * W + 1 - a[1], n1, lat.periodic[1]) % Int32
                 r = (min(r[1], δ), max(r[2], δ))
             end
         end
@@ -748,7 +748,7 @@ start) whose first-axis offsets about anchor `a` span `r` (nothing when `r` is e
 @inline function _walk_row_add(b, r, o::NTuple{N, Int}, a, lat) where {N}
     r[1] > r[2] && return b
     δ = ntuple(Val(N)) do k
-        k == 1 ? 0 : _axis_image(o[k] + 1 - a[k], lat.dims[k], lat.periodic[k])
+        k == 1 ? 0 : _wrap(o[k] + 1 - a[k], lat.dims[k], lat.periodic[k])
     end
     lo = ntuple(k -> min(b[1][k], k == 1 ? r[1] : δ[k] % Int32), Val(N))
     hi = ntuple(k -> max(b[2][k], k == 1 ? r[2] : δ[k] % Int32), Val(N))
