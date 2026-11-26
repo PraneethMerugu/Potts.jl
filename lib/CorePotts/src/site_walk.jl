@@ -115,7 +115,8 @@ about its anchor, in one pass over the lattice (a round without events walks no 
 - `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = ())`: the volume and the
   moment columns (`geometry.jl`; integer moment sums), contact counts
   `(; count, relation, mask)` (a resolved symmetric relation and a kind mask, as in
-  [`ContactCount`](@ref); integer counts) and site sums `(; sum, values)`
+  [`ContactCount`](@ref), or `mask = nothing` to count every other owner, as a surface
+  does, whatever its kind; integer counts) and site sums `(; sum, values)`
   (`sum[c] = Σ values[s]` over the sites of `c`, any number type).
 
 # Keywords
@@ -296,10 +297,14 @@ function _walk_groups(contacts)
     return Tuple(
         (;
             relation = rels[i], counts = Tuple(x.count for x in members[i]),
-            masks = Tuple(UInt64(x.mask) for x in members[i]), row = Int32(rows[i]),
+            masks = Tuple(_walk_mask(x.mask) for x in members[i]), row = Int32(rows[i]),
         ) for i in eachindex(rels)
     )
 end
+
+# a kind mask, or `nothing`: every owner counts (`_kind_bit`)
+_walk_mask(m) = UInt64(m)
+_walk_mask(::Nothing) = nothing
 
 """The kernels' arguments with `L` lanes per workgroup, `G` workgroups and the bound
 `items` on a round's items: the scan's results, the state, the trackers and the walk's

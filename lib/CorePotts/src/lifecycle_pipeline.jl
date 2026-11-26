@@ -183,11 +183,12 @@ function _lc_scan_args(scan, walk)
     )
 end
 
-"""The contact counts the walk keeps: the surface over `ctx.surface` (every kind) and
-the counts of `ctx.contact_counts`."""
+"""The contact counts the walk keeps: the surface over `ctx.surface` (no kind mask: every
+other owner counts, as in the sweep) and the counts of `ctx.contact_counts` (kinds 0 to
+63, as in the sweep)."""
 function _lc_contacts(st, ctx)
     surface = if haskey(st.cell, :surface) && haskey(ctx, :surface)
-        ((; count = st.cell.surface, relation = ctx.surface, mask = typemax(UInt64)),)
+        ((; count = st.cell.surface, relation = ctx.surface, mask = nothing),)
     else
         ()
     end

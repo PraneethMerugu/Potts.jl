@@ -105,6 +105,8 @@ radius(c::ContactCounts) = maximum(x -> radius(x.relation), c.counts; init = 0)
         )
     )
 end   # kind ≥ 64: never
+# no mask (a surface): every owner counts, whatever its kind
+@inline _kind_bit(::Nothing, k) = Int32(1)
 # bounds: q is an owner from σ, so q ≤ capacity = length(kind)
 """Kind of owner `q` (0 for the medium)."""
 @inline _owner_kind(kind, q) = q == 0 ? Int32(0) : Int32(@inbounds kind[q])
