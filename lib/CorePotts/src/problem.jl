@@ -1224,7 +1224,7 @@ Base.@nospecializeinfer function _init(
     fused_limits = _fused_lifecycle_limits(alg)
     lc = prob.f.lifecycle
     # removed before merge: the pipeline for the models in its slice
-    pipeline = if lc !== nothing && _pipeline_slice(lc, state, ctx, prob.f.sys)
+    pipeline = if lc !== nothing && _pipeline_slice(lc, state, ctx, prob.f.sys, backend)
         (; lc, p, ctx, key, refresh = _lc_refresh(prob.f.sys, ctx.mobility))
     else
         nothing
