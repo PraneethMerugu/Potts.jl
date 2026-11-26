@@ -19,11 +19,15 @@ using SciMLBase: init, step!
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")
 include("shared/lifecycle_reference.jl")
+include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
 # a cell's draw in MCS `mcs` (stream `s`), keyed by its id and generation
 cell_draw(st, key, mcs, c, s) = uniform(
-    Float32, draw(key, mcs, cell_entity(c, st.cell.generation[c]), stream_id(s))[1]
+    Float32, draw(key, mcs, cell_entity(c, st.cell.generation[c]), s)[1]
 )
+# the streams, hashed on the host: device code cannot read a string
+const PL_EVENT = stream_id("pl.event")
+const PL_DAUGHTER = stream_id("pl.daughter")
 # the volume energy alone: the dynamics are frozen, and a kind of 64 has no contact energy
 function pl_delta_H(st, p, prop, ctx)
     return volume_delta(st.cell.volume, prop, (v, c) -> p.λ * (v - p.V0)^2)
@@ -33,7 +37,7 @@ end
 # transition
 function pl_trigger(r)
     return function (st, p, ctx, key, mcs, c)
-        x = cell_draw(st, key, mcs, c, "pl.event")
+        x = cell_draw(st, key, mcs, c, PL_EVENT)
         v = st.cell.volume[c]
         x < r[1] && return EVENT_REMOVE
         v >= 4 || return EVENT_NONE
@@ -45,7 +49,7 @@ function pl_trigger(r)
 end
 pl_kind(st, p, ctx, key, mcs, c) = Int32(st.cell.kind[c] % 3 + 1)
 function pl_daughter_kind(st, p, ctx, key, mcs, c, k)
-    return cell_draw(st, key, mcs, c, "pl.daughter") < 0.5 ? k : Int32(k % 3 + 1)
+    return cell_draw(st, key, mcs, c, PL_DAUGHTER) < 0.5 ? k : Int32(k % 3 + 1)
 end
 # `divide!` reads the split's trackers: the daughter's volume and the parent's surface
 function pl_divide!(st, p, ctx, key, mcs, parent, daughter)
@@ -60,7 +64,7 @@ end
 # `every = 2`. Rule 2's daughter has kind 64.
 function pl_rich_trigger(r)
     return function (st, p, ctx, key, mcs, c)
-        x = cell_draw(st, key, mcs, c, "pl.event")
+        x = cell_draw(st, key, mcs, c, PL_EVENT)
         # `release` ran first: the reference is to a live cell or 0
         i = st.cell.partner[c] == 0 ? Int32(1) : Int32(2)
         v = st.cell.volume[c]
@@ -250,6 +254,8 @@ function pl_compare(
         fz === nothing || (same &= Array(refresh.frozen) == fz)
         recount &= recount_ok(u, lat, ctx)
     end
+    # a read point: a device's counts reach `integ.stats` here
+    current_state(integ)
     s = integ.stats.lifecycle
     stats = (; s.divisions, s.deferred, s.transitions, s.removals)
     return (; same, recount, stats, rstats = rs, integ)
