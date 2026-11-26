@@ -1,20 +1,30 @@
-# A serial host reference of one checked lifecycle round, for models without clusters or
-# rule-carrying events. It applies the lifecycle's rules cell by cell in id order:
+# A serial host reference of one lifecycle MCS, for models without clusters. It applies
+# the lifecycle's rules cell by cell in id order:
 #
-#   1. the trigger of every live cell, on the state before the round
+#   0. `before` for every slot; on an MCS the lifecycle does not check (`every`) nothing
+#      else
+#   1. `release` for every slot, then the trigger of every live cell (with rule-carrying
+#      events, the event and the rule index of its value)
 #   2. the free slots: the dead cells without an event, in ascending id order
 #   3. the divisions in id order: the j-th takes the j-th free slot when there is one and
 #      waits otherwise; a transitioning division that waits still transitions
-#   4. the new owners from the state before the round: a removed cell's sites go to the
+#   4. the list: the events without a daughter (removals, transitions, transitioning
+#      divisions, a rule's value without an event) in id order, then the divisions with
+#      one in id order. Its longest prefix whose regions (each cell's exact box about its
+#      anchor) add up to fewer sites than `items` proceeds; the rest wait (counted as
+#      deferred; their daughters stay free, and their serials are skipped)
+#   5. the new owners from the state before the round: a removed cell's sites go to the
 #      medium; a division gives its daughter the sites on the positive side of the plane
 #      through the centroid
-#   5. the kinds (a transition's `kind` hook, the daughter's `daughter_kind`)
-#   6. per division: the daughter copies the parent's other columns, takes the next
-#      generation and its serial
-#   7. the trackers recounted from the new ownership: the volume, the moments about the
-#      anchor (a daughter takes its parent's) then recentered, the surface and the contact
-#      counts; then `divide!` per division
-#   8. the frozen mask by the standard rule, recomputed over every site
+#   6. the kinds (a transition's `kind` hook, the daughter's `daughter_kind`)
+#   7. per division: the daughter copies the parent's other columns, takes the next
+#      generation and its serial; then a removed cell and every daughter lose their links
+#      (each partner drops them)
+#   8. the trackers recounted from the new ownership: the volume, the moments about the
+#      anchor (a daughter takes its parent's) then recentered, the surface (every other
+#      owner counts, whatever its kind) and the contact counts; then `divide!` per
+#      division
+#   9. the frozen mask by the standard rule, recomputed over every site
 #
 # It returns the counts of the round. `st` is a host copy of the state (`ownership`, `cell`
 # and `model`), changed in place.
@@ -25,24 +35,61 @@ function ref_event(e)
     return (b == EVENT_TRANSITION || b != e, b)
 end
 
+"""The number of sites in the exact box of each cell of `σ` about its anchor (0 without
+sites): the walk's region of the cell."""
+function ref_regions(σ, lat, anchor, cap)
+    N = ndims(lat)
+    lo = fill(typemax(Int), N, cap)
+    hi = fill(typemin(Int), N, cap)
+    for i in eachindex(σ)
+        c = σ[i]
+        c == 0 && continue
+        δ = min_image(lat, coordinates(lat, i), ntuple(q -> Int(anchor[q, c]), N))
+        lo[:, c] .= min.(lo[:, c], δ)
+        hi[:, c] .= max.(hi[:, c], δ)
+    end
+    # a periodic axis wraps: a span of the whole axis or more covers it once
+    span(c) = prod(min.(hi[:, c] .- lo[:, c] .+ 1, collect(lat.dims)))
+    return [lo[1, c] > hi[1, c] ? 0 : span(c) for c in 1:cap]
+end
+
+"""Cell `c` loses its links in adjacency `L`: each partner drops `c`, and `c`'s row is
+cleared."""
+function ref_unlink!(L, c)
+    for q in axes(L, 1)
+        b = L[q, c]
+        b == 0 && continue
+        foreach(r -> L[r, b] == c && (L[r, b] = 0), axes(L, 1))
+        L[q, c] = 0
+    end
+    return nothing
+end
+
 function reference_round!(
-        st, lc, p, ctx, key, mcs, T; frozen = nothing, fkinds = (), divide_first = false
+        st, lc, p, ctx, key, mcs, T; frozen = nothing, fkinds = (), divide_first = false,
+        items = typemax(Int32)
     )
     lat = ctx.lattice
     N = ndims(lat)
     cell = st.cell
     cap = length(cell.kind)
+    none = (; divisions = 0, deferred = 0, transitions = 0, removals = 0)
+    # 0-1: `before`, and on an MCS the lifecycle checks, `release`, then the triggers
+    lc.before === nothing || foreach(c -> lc.before(st, p, ctx, key, mcs, Int32(c)), 1:cap)
+    mcs % lc.every == 0 || return none
+    lc.release === nothing || foreach(c -> lc.release(st, Int32(c)), 1:cap)
     σ0 = copy(st.ownership)
     vol0 = copy(cell.volume)
     anchor0 = copy(cell.anchor)
     m10 = copy(cell.m1)
     kind0 = copy(cell.kind)
-    # 1-3: events, free slots, daughters
-    ev = [
+    raw = [
         vol0[c] > 0 ? Int32(lc.trigger(st, p, ctx, key, mcs, Int32(c))) : Int32(0)
             for c in 1:cap
     ]
-    free = [c for c in 1:cap if vol0[c] == 0 && ev[c] == 0]
+    ev = [CorePotts._event(lc.rules, r) for r in raw]
+    # 2-3: free slots, daughters
+    free = [c for c in 1:cap if vol0[c] == 0 && raw[c] == 0]
     daughter = zeros(Int32, cap)
     rank = zeros(Int, cap)
     j = 0
@@ -59,7 +106,22 @@ function reference_round!(
         end
     end
     taken = count(>(0), daughter)
-    # 4-5: records on the state before the round, then the new owners and kinds
+    # 4: the list and its prefix whose regions fit; the rest wait
+    plain(c) = ev[c] == EVENT_DIVIDE
+    list = [
+        filter(c -> raw[c] != 0 && !plain(c), 1:cap);
+        filter(c -> plain(c) && daughter[c] > 0, 1:cap)
+    ]
+    reach = cumsum(ref_regions(σ0, lat, anchor0, cap)[list])
+    walked = count(<(items), reach)
+    for c in list[(walked + 1):end]
+        deferred += 1
+        # a transitioning division that waits for its daughter was counted above
+        ref_event(ev[c])[2] == EVENT_DIVIDE && daughter[c] == 0 && (deferred -= 1)
+        raw[c] = ev[c] = 0
+        daughter[c] = 0
+    end
+    # 5-6: records on the state before the round, then the new owners and kinds
     plane = CorePotts._plane(lc.normal, T)
     kn = copy(kind0)
     kd = zeros(Int32, cap)
@@ -71,7 +133,11 @@ function reference_round!(
         tr && (kn[c] = Int32(lc.kind(st, p, ctx, key, mcs, Int32(c))))
         d = daughter[c]
         d > 0 || continue
-        kd[c] = Int32(lc.daughter_kind(st, p, ctx, key, mcs, Int32(c), kn[c]))
+        kd[c] = Int32(
+            CorePotts._daughter_kind(
+                lc.rules, lc.daughter_kind, st, p, ctx, key, mcs, Int32(c), kn[c], raw[c]
+            )
+        )
         normal[c] = Tuple(plane(st, p, ctx, key, mcs, Int32(c)))
         center[c] = ntuple(q -> T(m10[q, c]) / T(vol0[c]), N)
     end
@@ -96,7 +162,7 @@ function reference_round!(
     end
     cell.kind .= kn
     foreach(c -> daughter[c] > 0 && (cell.kind[daughter[c]] = kd[c]), 1:cap)
-    # 6: the daughter copies the parent's other columns (the trackers are recounted after),
+    # 7: the daughter copies the parent's other columns (the trackers are recounted after),
     # takes the next generation and its serial
     owned = CorePotts._LIFECYCLE_OWNED
     births = CorePotts._births(st)
@@ -118,14 +184,20 @@ function reference_round!(
         births === nothing || (births.col[d] = next + rank[c])
     end
     births === nothing || (births.next[1] += taken)
+    # a removed cell and every daughter lose their links
+    for k in keys(cell)
+        CorePotts._is_adjacency(k) || continue
+        L = getfield(cell, k)
+        foreach(c -> ref_event(ev[c])[2] == EVENT_REMOVE && ref_unlink!(L, c), 1:cap)
+        foreach(c -> daughter[c] > 0 && ref_unlink!(L, daughter[c]), 1:cap)
+    end
+    divide!(c) = CorePotts._divide_rule!(
+        lc.rules, lc.divide!, st, p, ctx, key, mcs, Int32(c), daughter[c], raw[c]
+    )
     # a negative control: `divide!` before the trackers (it reads the volumes before the
     # round)
-    if divide_first
-        for c in 1:cap
-            daughter[c] > 0 && lc.divide!(st, p, ctx, key, mcs, Int32(c), daughter[c])
-        end
-    end
-    # 7: trackers
+    divide_first && foreach(c -> daughter[c] > 0 && divide!(c), 1:cap)
+    # 8: trackers
     parent = zeros(Int, cap)
     foreach(c -> daughter[c] > 0 && (parent[daughter[c]] = c), 1:cap)
     for c in 1:cap
@@ -146,9 +218,8 @@ function reference_round!(
         CorePotts._recenter!(cell, lat, c, Int(cell.volume[c]))
     end
     if haskey(cell, :surface) && haskey(ctx, :surface)
-        cell.surface .= recompute_contact_count(
-            σ, cell.kind, lat, ctx.surface, typemax(UInt64), cap
-        )
+        T_s = eltype(cell.surface)
+        cell.surface .= recompute_surface(σ, lat, ctx.surface, cap; T = T_s)
     end
     cc = CorePotts._contact_counts(ctx)
     if cc !== nothing
@@ -157,10 +228,8 @@ function reference_round!(
         end
     end
     # then `divide!`, which reads the recounted trackers
-    divide_first || for c in 1:cap
-        daughter[c] > 0 && lc.divide!(st, p, ctx, key, mcs, Int32(c), daughter[c])
-    end
-    # 8: the frozen mask
+    divide_first || foreach(c -> daughter[c] > 0 && divide!(c), 1:cap)
+    # 9: the frozen mask
     if frozen !== nothing
         for i in eachindex(σ)
             frozen[i] = !in_domain(lat, i) || (σ[i] != 0 && cell.kind[σ[i]] in fkinds)
@@ -168,5 +237,6 @@ function reference_round!(
     end
     transitions = count(c -> ev[c] != 0 && ref_event(ev[c])[1], 1:cap)
     removals = count(c -> ref_event(ev[c])[2] == EVENT_REMOVE, 1:cap)
-    return (; divisions = taken, deferred, transitions, removals)
+    divisions = count(>(0), daughter)
+    return (; divisions, deferred, transitions, removals)
 end

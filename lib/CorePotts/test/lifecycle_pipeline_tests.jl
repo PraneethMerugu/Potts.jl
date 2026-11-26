@@ -2,15 +2,19 @@
 # transition through the allocation scan and the site walk. Random models under frozen
 # dynamics (only the lifecycle changes σ) step one MCS at a time; after every MCS the
 # state must equal a serial host reference of the same rules in cell-id order
-# (`shared/lifecycle_reference.jl`): ids, serials, generations, σ, kinds, columns and every
-# tracker, and the statistics. The trackers are also recounted from σ after every MCS.
+# (`shared/lifecycle_reference.jl`): ids, serials, generations, σ, kinds, columns, links
+# and every tracker, and the statistics. The trackers are also recounted from σ after
+# every MCS. The models cover rule-carrying events, `before`, `release`, links, `every`, a
+# daughter kind of 64 (outside the contact counts' kinds, inside the surface), and a walk
+# bound small enough that events wait for their regions; on the CPU and on a device.
 # Negative controls: a corrupted tracker fails the recount, and a reference whose
 # `divide!` runs before the trackers are folded differs from the pipeline.
 
 @testsetup module CP_lifecycle_pipeline
 using Test, CorePotts, Random
 using CorePotts: RNGKey, draw, uniform, stream_id, cell_entity, coordinates, min_image,
-    in_domain, recompute_contact_count, LifecyclePipeline, NEXT_BIRTH
+    in_domain, recompute_contact_count, recompute_surface, LifecyclePipeline, NEXT_BIRTH,
+    ruled_event, transitioning
 using SciMLBase: init, step!
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")
@@ -18,8 +22,12 @@ include("shared/lifecycle_reference.jl")
 
 # a cell's draw in MCS `mcs` (stream `s`), keyed by its id and generation
 cell_draw(st, key, mcs, c, s) = uniform(
-    Float64, draw(key, mcs, cell_entity(c, st.cell.generation[c]), stream_id(s))[1]
+    Float32, draw(key, mcs, cell_entity(c, st.cell.generation[c]), stream_id(s))[1]
 )
+# the volume energy alone: the dynamics are frozen, and a kind of 64 has no contact energy
+function pl_delta_H(st, p, prop, ctx)
+    return volume_delta(st.cell.volume, prop, (v, c) -> p.λ * (v - p.V0)^2)
+end
 
 # events of every kind, with rates `r`: removal, division, transitioning division,
 # transition
@@ -30,7 +38,7 @@ function pl_trigger(r)
         x < r[1] && return EVENT_REMOVE
         v >= 4 || return EVENT_NONE
         x < r[1] + r[2] && return EVENT_DIVIDE
-        x < r[1] + r[2] + r[3] && return CorePotts.transitioning(EVENT_DIVIDE)
+        x < r[1] + r[2] + r[3] && return transitioning(EVENT_DIVIDE)
         x < r[1] + r[2] + r[3] + r[4] && return EVENT_TRANSITION
         return EVENT_NONE
     end
@@ -47,6 +55,59 @@ function pl_divide!(st, p, ctx, key, mcs, parent, daughter)
     return nothing
 end
 
+# The rich lifecycle: rule-carrying events (rule 1, or rule 2 when the cell holds a
+# reference), `before` (the cell's age), `release` (references to dead cells), links and
+# `every = 2`. Rule 2's daughter has kind 64.
+function pl_rich_trigger(r)
+    return function (st, p, ctx, key, mcs, c)
+        x = cell_draw(st, key, mcs, c, "pl.event")
+        # `release` ran first: the reference is to a live cell or 0
+        i = st.cell.partner[c] == 0 ? Int32(1) : Int32(2)
+        v = st.cell.volume[c]
+        x < r[1] && st.cell.age[c] > 2 && return ruled_event(EVENT_REMOVE, i)
+        x < r[1] && return EVENT_NONE
+        v >= 4 || return x < 0.5f0 ? ruled_event(EVENT_NONE, i) : EVENT_NONE
+        x < r[1] + r[2] && return ruled_event(EVENT_DIVIDE, i)
+        x < r[1] + r[2] + r[3] && return ruled_event(transitioning(EVENT_DIVIDE), i)
+        x < r[1] + r[2] + r[3] + r[4] && return ruled_event(EVENT_TRANSITION, i)
+        # a rule's value without an event
+        x < 0.9f0 && return ruled_event(EVENT_NONE, i)
+        return EVENT_NONE
+    end
+end
+function pl_before(st, p, ctx, key, mcs, c)
+    st.cell.volume[c] > 0 && (st.cell.age[c] += Int32(1))
+    return nothing
+end
+function pl_release(st, c)
+    b = st.cell.partner[c]
+    b != 0 && st.cell.volume[b] == 0 && (st.cell.partner[c] = Int32(0))
+    return nothing
+end
+pl_rich_daughter_kind(st, p, ctx, key, mcs, c, k, i) = i == 2 ? Int32(64) : k
+# the daughter refers to its parent; rule 1 links them
+function pl_rich_divide!(st, p, ctx, key, mcs, parent, daughter, i)
+    st.cell.target[daughter] = st.cell.volume[daughter]
+    st.cell.age[daughter] = Int32(0)
+    st.cell.partner[daughter] = parent
+    i == 1 && pl_link!(st.cell.links, parent, daughter)
+    return nothing
+end
+# a link between `a` and `b` in the first empty entries of their rows (none when a row is
+# full)
+function pl_link!(L, a, b)
+    qa, qb = 0, 0
+    for q in 1:size(L, 1)
+        qa == 0 && L[q, a] == 0 && (qa = q)
+        qb == 0 && L[q, b] == 0 && (qb = q)
+    end
+    if qa > 0 && qb > 0
+        L[qa, a] = b
+        L[qb, b] = a
+    end
+    return nothing
+end
+
 # a random ownership: Voronoi cells of `n` seeds, with medium at a fraction of the sites
 function pl_ownership(rng, lat, n, medium)
     seeds = [Tuple(rand(rng, 1:lat.dims[q]) for q in 1:ndims(lat)) for _ in 1:n]
@@ -60,8 +121,12 @@ function pl_ownership(rng, lat, n, medium)
 end
 
 """A random model on `lat`: `n` cells, `spare` free slots, the rates `r`, a surface and
-two contact counts, a birth counter, `frozen` sites of kind 3 when `frozen`."""
-function pl_problem(rng, lat; n, spare, r, frozen = false, normal = AlongMinorAxis())
+two contact counts, a birth counter, `frozen` sites of kind 3 when `frozen`, floats of type
+`T`. `rich`: the rich lifecycle, with random references and links."""
+function pl_problem(
+        rng, lat; n, spare, r, frozen = false, normal = AlongMinorAxis(), T = Float64,
+        rich = false
+    )
     σ = pl_ownership(rng, lat, n, 0.15)
     used = sort!(unique(filter(>(0), vec(σ))))
     remap = zeros(Int32, n)
@@ -77,18 +142,34 @@ function pl_problem(rng, lat; n, spare, r, frozen = false, normal = AlongMinorAx
             surface = recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
             n_a = recompute_contact_count(σ, kinds, lat, Moore(1), masks[1], m),
             n_b = recompute_contact_count(σ, kinds, lat, VonNeumann(1), masks[2], m),
-            target = Float64.(1:m), tag = zeros(Int32, m), birth = Int32.(1:m),
+            target = T.(1:m), tag = zeros(Int32, m), birth = Int32.(1:m),
         )
     )
+    if rich
+        links = empty_links(3, m)
+        for _ in 1:m
+            add_link!(links, rand(rng, 1:m), rand(rng, 1:m))
+        end
+        refs = (; age = zeros(Int32, m), partner = rand(rng, Int32(0):Int32(m), m))
+        cell = merge(cell, links, refs)
+    end
     st = with_capacity(
         initial_state(σ, kinds; cell, model = (; NEXT_BIRTH => Int32[m + 1])), cap
     )
-    lc = Lifecycle(
-        pl_trigger(r); kind = pl_kind, daughter_kind = pl_daughter_kind,
-        divide! = pl_divide!, normal
-    )
+    lc = if rich
+        Lifecycle(
+            pl_rich_trigger(r); kind = pl_kind, daughter_kind = pl_rich_daughter_kind,
+            divide! = pl_rich_divide!, normal, rules = true, before = pl_before,
+            release = pl_release, every = 2
+        )
+    else
+        Lifecycle(
+            pl_trigger(r); kind = pl_kind, daughter_kind = pl_daughter_kind,
+            divide! = pl_divide!, normal
+        )
+    end
     f = CPMFunction(
-        gg_delta_H; commit! = gg_commit!, temperature = gg_temperature,
+        pl_delta_H; commit! = gg_commit!, temperature = gg_temperature,
         constraint = frozen_dynamics, lifecycle = lc,
         sys = frozen ? FrozenKind(3) : nothing
     )
@@ -100,7 +181,7 @@ function pl_problem(rng, lat; n, spare, r, frozen = false, normal = AlongMinorAx
     )
     kw = frozen ? (; frozen = fk_mask(st, 3)) : (;)
     return PottsProblem(
-        f, st, lat, (0, 1000), gg_params(); relations = (;
+        f, st, lat, (0, 1000), gg_params(T); relations = (;
             surface = Moore(1),
             contact_counts = cc,
         ), seed = rand(rng, 1:(10^6)), kw...
@@ -111,15 +192,16 @@ host(u) = (;
     ownership = Array(u.ownership), cell = map(Array, u.cell), model = map(Array, u.model),
 )
 
-"""The trackers of state `u` against a recount from its σ: the volume, the surface, the
-contact counts and the moments about each cell's own anchor (centered)."""
+"""The trackers of state `u` against a recount from its σ: the volume, the surface (every
+other owner, whatever its kind), the contact counts (kinds 0 to 63) and the moments about
+each cell's own anchor (centered)."""
 function recount_ok(u, lat, ctx)
     σ, cell = u.ownership, u.cell
     cap = length(cell.kind)
     vol = zeros(Int32, cap)
     foreach(c -> c > 0 && (vol[c] += 1), σ)
     vol == cell.volume || return false
-    S = recompute_contact_count(σ, cell.kind, lat, Moore(1), typemax(UInt64), cap)
+    S = recompute_surface(σ, lat, ctx.surface, cap; T = Int32)
     cell.surface == S || return false
     cc = CorePotts._contact_counts(ctx)
     for (x, col) in zip(cc.counts, CorePotts._count_columns(u, cc))
@@ -142,8 +224,10 @@ end
 the reference's `divide!` runs before its trackers are recounted, a negative control).
 Returns `(; same, recount, stats, rstats)`: all MCS equal, all recounts exact, the
 integrator's statistics and the reference's."""
-function pl_compare(prob, rounds; alg = SequentialCPM(), divide_first = false)
-    integ = init(prob, alg; save_start = false, save_everystep = false)
+function pl_compare(
+        prob, rounds; alg = SequentialCPM(), divide_first = false, backend = CorePotts.CPU()
+    )
+    integ = init(prob, alg; save_start = false, save_everystep = false, backend)
     D = integ.lcache.device
     D isa LifecyclePipeline || error("the model is outside the pipeline's slice")
     lc, ctx, lat = integ.f.lifecycle, integ.ctx, integ.ctx.lattice
@@ -170,6 +254,36 @@ function pl_compare(prob, rounds; alg = SequentialCPM(), divide_first = false)
     stats = (; s.divisions, s.deferred, s.transitions, s.removals)
     return (; same, recount, stats, rstats = rs, integ)
 end
+
+"""Run the lifecycle of `prob` (without a frozen mask) alone for `rounds` MCS through a
+pipeline whose walk takes fewer than `items` items per round, comparing every MCS with
+the reference under the same bound. Returns `(; same, recount, counts, rcounts, regions,
+invalid)`: the pipeline's counts and the reference's, the events that waited for their
+regions and the invalid rounds."""
+function pl_bounded(prob, rounds, items)
+    integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
+    lc, ctx, p, key, st = integ.f.lifecycle, integ.ctx, integ.p, integ.key, integ.state
+    D = LifecyclePipeline(CorePotts.CPU(), st, lc, p, ctx, key, nothing; items)
+    T = eltype(D.keep.rec.normal)
+    rs = (; divisions = 0, deferred = 0, transitions = 0, removals = 0)
+    same, recount = true, true
+    for mcs in 1:rounds
+        ref = deepcopy(host(st))
+        rs = map(+, rs, reference_round!(ref, lc, p, ctx, key, mcs, T; items))
+        CorePotts._run_pipeline!(D, lc, st, p, ctx, key, mcs, CorePotts.CPU())
+        u = host(st)
+        same &= u.ownership == ref.ownership && u.cell == ref.cell && u.model == ref.model
+        recount &= recount_ok(u, ctx.lattice, ctx)
+    end
+    acc = Int.(D.dv.acc)
+    I = CorePotts
+    counts = (;
+        divisions = acc[I._ACC_DIVISIONS], deferred = acc[I._ACC_DEFERRED],
+        transitions = acc[I._ACC_TRANSITIONS], removals = acc[I._ACC_REMOVALS],
+    )
+    regions, invalid = acc[I._ACC_REGIONS], acc[I._ACC_INVALID]
+    return (; same, recount, counts, rcounts = rs, regions, invalid)
+end
 include("shared/export_all.jl")
 end
 
@@ -193,6 +307,69 @@ end
         @test res.recount
         @test res.stats == res.rstats
         @test res.stats.divisions > 0 && res.stats.deferred > 0
+    end
+end
+
+@testitem "lifecycle pipeline: rules, before, release, links, every, kind 64" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    rng = Xoshiro(11)
+    cases = (
+        (Lattice((36, 36)), 24, 6, (0.05, 0.2, 0.05, 0.05)),
+        (Lattice((12, 12, 10)), 16, 3, (0.05, 0.25, 0.05, 0.05)),
+    )
+    for (lat, n, spare, r) in cases, frozen in (false, true)
+        prob = pl_problem(rng, lat; n, spare, r, frozen, rich = true)
+        res = pl_compare(prob, 16)
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0 && res.stats.deferred > 0
+        u = host(res.integ.state)
+        # rule 2 gave daughters of kind 64, and rule 1 links
+        @test Int32(64) in u.cell.kind[u.cell.volume .> 0]
+        @test any(c -> link_count(u.cell, c) > 0, findall(>(0), u.cell.volume))
+    end
+end
+
+@testitem "lifecycle pipeline: events wait when their regions do not fit" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    # a walk bound of a few cells' regions: each round walks the longest prefix of its
+    # list that fits, and the rest wait (deferred, not an error)
+    rng = Xoshiro(19)
+    lat = Lattice((36, 36))
+    for rich in (false, true), items in (150, 400)
+        prob = pl_problem(rng, lat; n = 24, spare = 12, r = (0.05, 0.3, 0.05, 0.05), rich)
+        res = pl_bounded(prob, 12, items)
+        @test res.same
+        @test res.recount
+        @test res.counts == res.rcounts
+        @test res.regions > 0 && res.invalid == 0
+        @test res.counts.divisions > 0
+    end
+end
+
+@testitem "lifecycle pipeline: the serial reference on the device" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        rng = Xoshiro(2025)
+        cases = (
+            (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05)),
+            (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05)),
+        )
+        for (lat, n, spare, r) in cases, frozen in (false, true), rich in (false, true)
+            prob = pl_problem(rng, lat; n, spare, r, frozen, rich, T = Float32)
+            res = pl_compare(prob, 12; alg = CheckerboardCPM(), backend)
+            @test res.same
+            @test res.recount
+            @test res.stats == res.rstats
+            @test res.stats.divisions > 0
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
     end
 end
 
@@ -238,9 +415,12 @@ end
     @test CorePotts._run_pipeline!(
         q.lcache.device, lc, st, q.p, q.ctx, q.key, 0, CorePotts.CPU()
     ) == 2
+    # every live cell of four sites or more divides: the round has events
+    busy = pl_problem(Xoshiro(3), lat; n = 24, spare = 6, r = (0.0, 1.0, 0.0, 0.0))
+    b = init(busy, SequentialCPM(); save_start = false)
     @test CorePotts._run_pipeline!(
-        D, a.f.lifecycle, a.state, a.p, a.ctx, a.key, 1, CorePotts.CPU()
-    ) in (2, 9)
+        b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU()
+    ) == 9
     # As in the site walk's check: an allocation counts as ours when the innermost frame
     # of its backtrace outside Base is in CorePotts' source.
     src = joinpath("CorePotts", "src")
