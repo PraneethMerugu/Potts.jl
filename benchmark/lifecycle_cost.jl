@@ -289,7 +289,7 @@ end
 
 function per_launch(integ, snap, b, ns)
     D = integ.lcache.device
-    isdefined(CorePotts, :_with_round) || return nothing
+    isdefined(CorePotts, :LifecyclePipeline) || return nothing
     D isa getfield(CorePotts, :LifecyclePipeline) || return nothing
     # stages launched alone need the state of a round with events before them
     round = (; integ.p, mcs = 3)
