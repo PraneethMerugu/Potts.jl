@@ -32,6 +32,10 @@
 # binding.
 if !isdefined(Main, :PottsDevices)
     Core.eval(Main, :(module PottsDevices end))
-    Base.include(Main.PottsDevices, joinpath(@__DIR__, "devices_module_body.jl"))
+    # the binding is newer than this block's world: read it in the latest world
+    Base.include(
+        Base.invokelatest(getglobal, Main, :PottsDevices),
+        joinpath(@__DIR__, "devices_module_body.jl")
+    )
 end
 import Main.PottsDevices

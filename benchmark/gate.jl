@@ -62,7 +62,8 @@ function load_device!(dev = DEVICE)
     isdefined(@__MODULE__, :PottsDevices) ||
         include(joinpath(@__DIR__, "..", "test", "shared", "devices.jl"))
     if dev == "rocm"
-        amdgpu = Base.invokelatest(PottsDevices.device_package)
+        # `PottsDevices` may be defined by the include above: read it in the latest world
+        amdgpu = Base.invokelatest(() -> PottsDevices.device_package())
         @eval @__MODULE__() function device_sync(::$(amdgpu).ROCBackend)
             s = $(amdgpu).stream()
             t0 = time_ns()
@@ -89,7 +90,9 @@ end
 The device backend object for `DEVICE` (`nothing` when none was named).
 """
 function device_backend()
-    return isempty(DEVICE) ? nothing : Base.invokelatest(PottsDevices.device_backend)
+    # `PottsDevices` is newer than the caller's world (`load_device!`)
+    isempty(DEVICE) && return nothing
+    return Base.invokelatest(() -> PottsDevices.device_backend())
 end
 
 const TOLERANCE = 0.05

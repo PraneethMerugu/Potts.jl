@@ -43,7 +43,8 @@ if DEV == "rocm"
     Base.find_package("AMDGPU") === nothing &&
         push!(LOAD_PATH, joinpath(@__DIR__, "..", "test"))
     include(joinpath(@__DIR__, "..", "test", "shared", "devices.jl"))
-    const AMDGPU = Base.invokelatest(PottsDevices.device_package)
+    # `PottsDevices` is defined by the include above: read it in the latest world
+    const AMDGPU = @invokelatest PottsDevices.device_package()
 end
 
 # ---------------------------------------------------------------------------------------
