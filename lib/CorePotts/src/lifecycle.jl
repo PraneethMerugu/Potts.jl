@@ -207,6 +207,15 @@ serial is never reused, and a checkpoint keeps the counter.
 Cell ids are `1:capacity`; an id is free when its volume is zero. Reusing an id increments
 its generation, so cell-addressed random draws never repeat.
 
+The order of the hooks depends on the model. Most models use the split order: `release`
+and the trigger per cell, then the split with its trackers, then `divide!`. Models with
+any of the following use the copy order, in which `release` runs in the copy stage of an
+event round and `divide!` runs before the trackers are set: compartment clusters,
+`pieces` columns, Euler columns, a conversion pass, `rebuild!`, a custom frozen rule, a
+surface or contact count that is weighted, asymmetric or not an integer count, an
+ownership other than `Int32`, or `typemax(Int32)` sites or more. Every model on Metal
+also uses the copy order.
+
 # Arguments
 - `trigger`: `trigger(st, p, ctx, key, mcs, c) -> Int32`, the event for live cell `c`:
   `EVENT_NONE`, `EVENT_DIVIDE`, `EVENT_DIVIDE_CLUSTER`, `EVENT_REMOVE` or
@@ -222,8 +231,8 @@ its generation, so cell-addressed random draws never repeat.
 - `divide! = no_divide_rule`: `divide!(st, p, ctx, key, mcs, parent, daughter)`, the
   daughter state rule, run after the default copy of every non-tracker cell quantity (for
   example, to halve extensive quantities). [`no_divide_rule`](@ref) does nothing. It
-  does not set the daughter's kind (`daughter_kind` does). Where the lifecycle runs as
-  the pipeline it runs after the split's trackers are set, so it may read them.
+  does not set the daughter's kind (`daughter_kind` does). In the split order it runs
+  after the split's trackers are set, so it may read them.
 - `daughter_kind = parent_kind`: `daughter_kind(st, p, ctx, key, mcs, c, k) -> Int32`,
   the kind of the daughter of dividing cell `c`, whose own kind is `k` (its new kind when
   it also transitions). It reads the parent's state before the division. The default,
@@ -259,10 +268,11 @@ its generation, so cell-addressed random draws never repeat.
   (volume 0) to 0, so no reference points at the cell that reuses the slot, and
   daughters copy the reset value. It writes only cell `c`'s own columns and reads
   `volume`. A `normal` or `cluster_normal` that reads cell references sees them before
-  this reset. Where the lifecycle runs as the pipeline, `release` runs for every cell at
-  every MCS the lifecycle checks, with or without events, in the same work item as the
-  trigger and before it (after `before`): the trigger, the normals and the rules see the
-  reset references.
+  this reset. In the split order, `release` runs for every cell at every MCS the
+  lifecycle checks, with or without events, in the same work item as the trigger and
+  before it (after `before`): the trigger, the normals and the rules see the reset
+  references. The cells run concurrently, so in that round a trigger or a normal may read
+  only its own cell's references: another cell's may or may not be reset yet.
 - `owner_changed = nothing`: `owner_changed(st, i)`, the ownership hook, run at every site
   `i` whose owner the lifecycle changes (a removed cell's sites, a daughter's sites), for
   example to reset site variables declared `clear_on_ownership_change`. It writes only

@@ -19,9 +19,9 @@ Rules run at the end of the MCS. The daughter takes a new cell number and its si
 on one side of the plane through the centroid; state without a rule is copied. The `when`
 condition, the plane and `kind =>` read the parent before the division. The `x => …`
 rules run after the split, when the volume, moments and contacts of the parent and the
-daughter are already their own: `volume` in a rule's value is the parent's new volume. Several
-rules are tried in order and the first that fires for a cell wins. A problem reserves
-`capacity` cell slots (by default twice the initial cells plus 64); pass a larger
+daughter are already their own: `volume` in a rule's value is the parent's new volume.
+Several rules are tried in order and the first that fires for a cell wins. A problem
+reserves `capacity` cell slots (by default twice the initial cells plus 64); pass a larger
 `capacity` for long growth runs. When the slots run out, divisions wait and a warning says
 so.
 
