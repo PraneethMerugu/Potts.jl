@@ -33,9 +33,10 @@ function pl_delta_H(st, p, prop, ctx)
     return volume_delta(st.cell.volume, prop, (v, c) -> p.λ * (v - p.V0)^2)
 end
 
-# events of every kind, with rates `r`: removal, division, transitioning division,
-# transition
-function pl_trigger(r)
+# events of every kind, with `rates`: removal, division, transitioning division,
+# transition (in Float32, the draws' type: device code holds no Float64)
+function pl_trigger(rates)
+    r = map(Float32, rates)
     return function (st, p, ctx, key, mcs, c)
         x = cell_draw(st, key, mcs, c, PL_EVENT)
         v = st.cell.volume[c]
@@ -49,7 +50,7 @@ function pl_trigger(r)
 end
 pl_kind(st, p, ctx, key, mcs, c) = Int32(st.cell.kind[c] % 3 + 1)
 function pl_daughter_kind(st, p, ctx, key, mcs, c, k)
-    return cell_draw(st, key, mcs, c, PL_DAUGHTER) < 0.5 ? k : Int32(k % 3 + 1)
+    return cell_draw(st, key, mcs, c, PL_DAUGHTER) < 0.5f0 ? k : Int32(k % 3 + 1)
 end
 # `divide!` reads the split's trackers: the daughter's volume and the parent's surface
 function pl_divide!(st, p, ctx, key, mcs, parent, daughter)
@@ -62,7 +63,8 @@ end
 # The rich lifecycle: rule-carrying events (rule 1, or rule 2 when the cell holds a
 # reference), `before` (the cell's age), `release` (references to dead cells), links and
 # `every = 2`. Rule 2's daughter has kind 64.
-function pl_rich_trigger(r)
+function pl_rich_trigger(rates)
+    r = map(Float32, rates)
     return function (st, p, ctx, key, mcs, c)
         x = cell_draw(st, key, mcs, c, PL_EVENT)
         # `release` ran first: the reference is to a live cell or 0
