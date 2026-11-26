@@ -51,18 +51,18 @@ transfer_division_counts(u0) = (0, 0, 0)
 
 """Hand count of `current_state(integ)` (a host read point) for a model with a device
 lifecycle: one sync (`current_state`), the fold of the device lifecycle statistics
-(`_fold_lifecycle!`: one transfer of the `Int32` accumulators), the fold of the
+(`_fold_lifecycle!`: one transfer of the `nacc` `Int32` accumulators), the fold of the
 checkerboard's copy counts (one transfer of its per-block `Int32` counters, `nblocks`), and
 the snapshot (one transfer per array leaf of the state, `sizeof` bytes each). `u0` is the
 problem's host state."""
-function transfer_read_counts(u0, nblocks)
+function transfer_read_counts(u0, nblocks, nacc)
     leaves = Any[
         u0.ownership, values(u0.cell)..., values(u0.site)...,
         values(u0.model)..., values(u0.history)...,
     ]
     return (
         1, 2 + length(leaves),
-        (CorePotts._NACC + nblocks) * sizeof(Int32) + sum(sizeof, leaves),
+        (nacc + nblocks) * sizeof(Int32) + sum(sizeof, leaves),
     )
 end
 
@@ -309,10 +309,14 @@ end
             step!(integ)
             @test transfer_counts(integ.stats) .- c0 == transfer_division_counts(prob.u0)
             c1 = transfer_counts(integ.stats)
-            # a host read point
+            # a host read point; the pipeline also counts invalid rounds and the events
+            # that waited for their regions
+            pipe = integ.lcache.device isa CorePotts.LifecyclePipeline
+            @test pipe == CorePotts._atomic64(backend)
+            nacc = pipe ? CorePotts._PIPE_NACC : CorePotts._NACC
             u = current_state(integ)
             @test transfer_counts(integ.stats) .- c1 ==
-                transfer_read_counts(prob.u0, CorePotts.nblocks(integ.cache.layout))
+                transfer_read_counts(prob.u0, CorePotts.nblocks(integ.cache.layout), nacc)
             # folded at the read
             @test integ.stats.lifecycle.divisions == 2
             @test count(>(0), u.cell.volume) == 4
