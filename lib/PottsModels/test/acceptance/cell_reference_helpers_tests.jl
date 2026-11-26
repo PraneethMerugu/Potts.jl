@@ -146,7 +146,7 @@ function define(name::Symbol, ex::Expr)
 end
 function model(name::Symbol)
     if isdefined(@__MODULE__, name)
-        return getfield(@__MODULE__, name)
+        return Base.invokelatest(getglobal, @__MODULE__, name)
     else
         error("cell reference helpers fixture $name did not \
             build: $(get(DEFINE_ERRORS, name, "unknown"))")
@@ -161,7 +161,9 @@ ctx(prob) = Potts._host_ctx(prob)
 function build_error(name::Symbol, ex::Expr, op)
     try
         Core.eval(@__MODULE__, ex)
-        sys = Base.invokelatest(getfield(@__MODULE__, name); name = :bad)
+        sys = Base.invokelatest(
+            Base.invokelatest(getglobal, @__MODULE__, name); name = :bad
+        )
         Base.invokelatest(PottsProblem, sys, op(sys), (0, 1))
         return nothing
     catch e

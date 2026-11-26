@@ -1174,7 +1174,7 @@ end
                     end
                 end
             )
-            getfield(@__MODULE__, name)
+            Base.invokelatest(getglobal, @__MODULE__, name)
         end
         codes = map(M -> Base.invokelatest(code, M), Ms)
         fps = map(M -> Base.invokelatest(connectivity_fp, M), Ms)
