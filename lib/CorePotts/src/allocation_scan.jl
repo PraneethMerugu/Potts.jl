@@ -253,6 +253,27 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     )
 end
 
+"""`a` with its kernels' arguments converted again from its own buffers (`_alloc_host`), in
+the current task (see `_launch_holds`)."""
+function _reconvert(a::AllocationScan)
+    return AllocationScan(
+        a.backend, a.capacity, a.lanes, a.per_lane, a.spine_per_lane, a.steps, a.bound,
+        a.tile_map, a.event_words, a.free_words, a.proceed_words, a.counts, a.free_counts,
+        a.sums, a.totals, a.list, a.first, a.free, a.groupsize,
+        _launch_args(a.spine!, _alloc_host(a)), a.count!, a.spine!, a.compact!
+    )
+end
+
+"""The buffers and sizes of `a` in the form of `_alloc_params`, read from its fields."""
+function _alloc_host(a::AllocationScan)
+    return (;
+        n = a.capacity, tiles = _alloc_tiles(a), Kw = _alloc_lane_words(a),
+        Ks = a.spine_per_lane, a.steps, L = a.lanes, T = _alloc_tile_slots(a), a.tile_map,
+        a.event_words, a.free_words, a.proceed_words, a.counts, a.free_counts, a.sums,
+        a.totals, a.list, a.first, a.free, gsz = a.groupsize,
+    )
+end
+
 """The buffers and sizes of a scan over `capacity` slots with `L` lanes, each built once."""
 function _alloc_params(backend, capacity, L)
     z(T, dims...) = KernelAbstractions.zeros(backend, T, dims...)

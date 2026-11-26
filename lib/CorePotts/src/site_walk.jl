@@ -316,32 +316,53 @@ function _walk_params(
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     cap = scan.capacity
     slots = cap + G
-    contacts = _walk_groups(_walk_contacts(trackers))
     nc = length(_walk_contacts(trackers))
+    own = (;
+        # the exact boxes of the round's event cells about their anchors, empty between
+        # rounds (the box pass sets them, the fold empties them)
+        boxes = (;
+            lo = _walk_fill(b, typemax(Int32), N, cap),
+            hi = _walk_fill(b, typemin(Int32), N, cap),
+        ),
+        event_of = z(Int32, cap), off = z(Int32, cap + 1),
+        wtot = z(Int32, _WALK_TOTALS),
+        pint = z(Int32, 1 + 2 * nc, slots),
+        pmom = z(eltype(trackers.m1), N + npairs(N), slots),
+        psum = map(x -> z(eltype(x.sum), slots), _walk_sums(trackers)), gsz = z(Int32, 1),
+        L = Int(L), steps = _scan_steps(L), G = Int(G), W = Int(L),
+        items = Int32(items),
+    )
+    return _walk_bind(scan, lat, σ, kind, trackers, own)
+end
+
+"""The kernels' arguments from the scan's results, the state, the trackers and the walk's
+own buffers and sizes `own` (`_walk_params`, or the arguments of a walk)."""
+function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
     sums = map(x -> (; x.sum, x.values), _walk_sums(trackers))
-    TM = eltype(trackers.m1)
     return (;
         # the scan's results
         list = scan.list, first = scan.first, free = scan.free,
         proceed = scan.proceed_words, stotals = scan.totals,
         # the state
-        # the exact boxes of the round's event cells about their anchors, empty between
-        # rounds (the box pass sets them, the fold empties them)
-        lat, σ, kind, boxes = (;
-            ref = trackers.anchor, lo = _walk_fill(b, typemax(Int32), N, cap),
-            hi = _walk_fill(b, typemin(Int32), N, cap),
-        ),
+        lat, σ, kind, boxes = (; ref = trackers.anchor, own.boxes.lo, own.boxes.hi),
         volume = trackers.volume, anchor = trackers.anchor, m1 = trackers.m1,
-        m2 = trackers.m2, contacts, sums,
+        m2 = trackers.m2, contacts = _walk_groups(_walk_contacts(trackers)), sums,
         # the walk's buffers
-        event_of = z(Int32, cap), off = z(Int32, cap + 1),
-        wtot = z(Int32, _WALK_TOTALS),
-        pint = z(Int32, 1 + 2 * nc, slots), nc,
-        pmom = z(TM, N + npairs(N), slots),
-        psum = map(x -> z(eltype(x.sum), slots), sums), gsz = z(Int32, 1),
+        own.event_of, own.off, own.wtot, own.pint, nc = length(_walk_contacts(trackers)),
+        own.pmom, own.psum, own.gsz,
         # sizes
-        L = Int(L), steps = _scan_steps(L), G = Int(G), W = Int(L),
-        items = Int32(items),
+        own.L, own.steps, own.G, own.W, own.items,
+    )
+end
+
+"""The walk `w` with its kernels' arguments bound again to the scan `scan`, the lattice
+`lat`, the ownership `σ`, `kind` and `trackers`, and converted in the current task (see
+`_launch_holds`); `w`'s own buffers are kept."""
+function _reconvert(w::SiteWalk, scan::AllocationScan, lat::Lattice, σ, kind, trackers)
+    p = _walk_bind(scan, lat, σ, kind, trackers, w.buffers)
+    return SiteWalk(
+        w.backend, w.capacity, w.lanes, w.chunks, w.bound, p, _launch_args(w.regions!, p),
+        w.boxes!, w.regions!, w.pass1!, w.pass2!, w.fold!
     )
 end
 
