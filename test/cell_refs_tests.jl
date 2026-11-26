@@ -207,8 +207,8 @@ function cr_dead_problem(; track = ())
     return remake(p; u0 = u)
 end
 
-# The reference reset of an event round on the device (D-066 item 5 (a)): both lifecycle
-# forms run `Lifecycle.release` inside the copies stage. Compared with the CPU Float32 run.
+# The reference reset on the device: the lifecycle runs `Lifecycle.release` in its count,
+# with each cell's trigger, at every checked MCS. Compared with the CPU Float32 run.
 @potts_model CRRelease begin
     @kinds medium blob doomed
     @parameters begin
@@ -553,7 +553,11 @@ end
             cpu = cr_release_summary(solve(prob, CheckerboardCPM()).u[end])
             @test cpu == (; nalive = 4, slot3 = true, names2 = 2, names0 = 2, other = 0)
             integ = init(prob, CheckerboardCPM(); backend)
-            # both forms (release inside the copies stage) agree with the CPU
+            # the pipeline needs 64-bit atomics: Metal keeps the planner
+            pipe = CorePotts._atomic64(backend)
+            D = integ.lcache.device
+            @test D isa (pipe ? CorePotts.LifecyclePipeline : CorePotts.LifecyclePlanner)
+            # release in the count, with the trigger: the same as the CPU
             dev = cr_release_summary(solve!(integ).u[end])
             @test Symbol(integ.retcode) === :Success
             @test dev == cpu

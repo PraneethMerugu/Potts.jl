@@ -190,6 +190,27 @@ end
         daughters = 5:8
         @test count(==(1), k[daughters]) == 1
         @test all(in((2, 3)), filter(!=(1), k[daughters]))
+        # two rules fire for the cells with `tag = 1`: the first rule wins, and only its
+        # `kind =>` sets the daughter's kind
+        @potts_model OverlapKinds begin
+            @kinds medium A B C
+            @parameters T = 1.0
+            @variables tag(cell)
+            @lattice Lattice((16, 16))
+            @energy cells(A, B, C) => (volume - 9.0)^2
+            @divide cells(A) when = mcs == 2 && tag > 0.5, along = (1.0, 0.0), kind => B
+            @divide cells(A) when = mcs == 2, along = (1.0, 0.0), kind => C
+            @sweep Metropolis(; temperature = T)
+        end
+        prob = PottsProblem(
+            OverlapKinds(; name = :ok),
+            [ownership => σ, kind => [:A, :A, :A, :A], :tag => [1.0, 0.0, 1.0, 0.0]],
+            (0, 3); seed = 3, capacity = 8
+        )
+        st = solve(prob, SequentialCPM(); save_start = false).u[end].cell
+        @test findall(>(0), Array(st.volume)) == 1:8
+        # parent j's daughter takes slot 4 + j: B (2) after tag 1, C (3) after tag 0
+        @test Array(st.kind) == [1, 1, 1, 1, 2, 3, 2, 3]
         @potts_model SplitKind begin
             @kinds medium A
             @lattice Lattice((8, 8))
