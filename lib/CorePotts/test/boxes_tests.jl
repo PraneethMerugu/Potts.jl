@@ -138,7 +138,7 @@ function exact_round(rng, lat, backend, todev, seed; lanes = nothing, groups = n
     allocation_scan!(scan, todev(falses(cap)), todev(zeros(Int32, cap)), todev(vol .== 0))
     CorePotts._walk_regions_launch!(w)
     @test all(==(typemax(Int32)), Array(w.buffers.boxes.lo))
-    @test Array(w.buffers.wtot) == [0, 0]
+    @test Array(w.buffers.wtot) == [0, 0, 0]
     return nothing
 end
 

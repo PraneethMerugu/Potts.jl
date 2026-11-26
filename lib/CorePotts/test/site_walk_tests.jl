@@ -7,7 +7,8 @@
 # one-pass walk that reads the live lattice fails next to a neighboring division, and a
 # rule that moves a site to a third cell sets the status. Several rounds on one walk check
 # that an invalid round leaves nothing behind, an event that waits for a slot, a scan with
-# its status set, and a daughter that receives no site.
+# its status set, and a daughter that receives no site. A bound on a round's items walks
+# only the longest prefix of the list below it.
 
 @testsetup module CP_site_walk
 using Test, CorePotts, Random
@@ -149,8 +150,11 @@ function scan!(scan, todev, case)
     return allocation_scan!(scan, todev(op .!= 0), todev(daughters), todev(free_of(case)))
 end
 
-"""The scan and walk of a case on `backend`, ready to run: the state is copied."""
-function setup_round(backend, todev, case; lanes = nothing, groups = nothing)
+"""The scan and walk of a case on `backend`, ready to run: the state is copied. `items`
+bounds the items of a round (the walk's keyword)."""
+function setup_round(
+        backend, todev, case; lanes = nothing, groups = nothing, items = typemax(Int32)
+    )
     (; lat, σ, kind, trk, ev) = case
     scan = AllocationScan(backend, length(kind))
     scan!(scan, todev, case)
@@ -162,9 +166,9 @@ function setup_round(backend, todev, case; lanes = nothing, groups = nothing)
     )
     w = if lanes === nothing
         rule = (event_data, new_owner, args)
-        SiteWalk(scan, lat, dσ, dkind, dtrk; rule, groups)
+        SiteWalk(scan, lat, dσ, dkind, dtrk; rule, groups, items)
     else
-        SiteWalk(scan, lat, dσ, dkind, dtrk, lanes; groups)
+        SiteWalk(scan, lat, dσ, dkind, dtrk, lanes; groups, items)
     end
     return (; scan, w, σ = dσ, trk = dtrk, args)
 end
@@ -220,9 +224,10 @@ end
 
 """One round of a case on `backend`; `corrupt!(walk)` runs between pass 1 and pass 2."""
 function run_round(
-        backend, todev, case; lanes = nothing, groups = nothing, corrupt! = nothing
+        backend, todev, case; lanes = nothing, groups = nothing, corrupt! = nothing,
+        items = typemax(Int32)
     )
-    s = setup_round(backend, todev, case; lanes, groups)
+    s = setup_round(backend, todev, case; lanes, groups, items)
     if corrupt! === nothing
         site_walk!(s.w, event_data, new_owner, s.args)
     else
@@ -555,6 +560,36 @@ function walk_rounds(backend, todev)
     return nothing
 end
 
+"""The results `r` of a round cut to the events walked (`wtot[3]`)."""
+walked(r) = (; r..., list = r.list[1:r.wtot[3]], first = r.first[1:r.wtot[3]])
+
+"""
+The bound on a round's items. A round of each random case runs with bounds that cut its
+list before an event, at an event, and before the first event. The events walked must
+be the longest prefix of the list whose regions (from the exact boxes) add up to fewer
+items than the bound, and the walked prefix must equal the serial expectation; the cut
+events are third cells and keep their sites, kinds and trackers. The default bound walks
+every event.
+"""
+function walk_bound(backend, todev; lanes = nothing)
+    for case in random_cases(Xoshiro(31))
+        r = run_round(backend, todev, case; lanes)
+        m = length(r.list)
+        boxes = exact_boxes(case.lat, case.σ, case.trk.anchor, length(case.kind))
+        sizes = [prod(t[2] for t in _walk_region(boxes, c, case.lat)) for c in r.list]
+        off = cumsum(sizes)
+        @test m >= 4 && r.wtot[3] == m && r.wtot[1] == off[end]
+        j = m ÷ 2
+        for B in (off[j], off[j] + 1, off[1])
+            r = run_round(backend, todev, case; lanes, items = B)
+            n = count(<(B), off)
+            @test r.wtot[3] == n && r.wtot[1] == (n == 0 ? 0 : off[n])
+            @test round_ok(case, walked(r)) == ALL_OK
+        end
+    end
+    return nothing
+end
+
 include("shared/export_all.jl")
 end
 
@@ -567,6 +602,8 @@ end
     )
     walk_controls(CorePotts.CPU(), copy)
     walk_rounds(CorePotts.CPU(), copy)
+    walk_bound(CorePotts.CPU(), copy)
+    walk_bound(CorePotts.CPU(), copy; lanes = 4)
     # the default grid is the thread count
     @test setup_round(CorePotts.CPU(), copy, adjacent_case()).w.chunks == Threads.nthreads()
 end
@@ -612,6 +649,8 @@ end
         walk_suite(backend, todev; lanes = (nothing, 1, 64), groups = (nothing, 1, 7))
         walk_controls(backend, todev)
         walk_rounds(backend, todev)
+        walk_bound(backend, todev)
+        walk_bound(backend, todev; lanes = 64)
         # the ownership and the integer trackers repeat exactly
         for case in shape_cases(Xoshiro(5))
             a, b = run_round(backend, todev, case), run_round(backend, todev, case)

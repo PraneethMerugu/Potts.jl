@@ -1499,7 +1499,9 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
     s = stats.lifecycle
     deferred = δ(_ACC_DEFERRED)
     large = δ(_ACC_LARGE)              # of which for the moment scratch (warned below)
-    deferred > large && s.deferred == 0 && report &&
+    # of which because the round's regions did not fit (not a capacity limit)
+    regions = _region_waits(D)
+    deferred > large + regions && s.deferred == 0 && report &&
         @warn "lifecycle: all $(length(lc.events)) cell slots are in use; " *
         "divisions are deferred until slots free up. Pass a larger `capacity`."
     s.divisions += δ(_ACC_DIVISIONS)

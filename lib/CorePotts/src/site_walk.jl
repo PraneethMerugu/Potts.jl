@@ -9,9 +9,13 @@
 #   regions  (one launch, one workgroup) the box of each listed event cell gives its
 #            region of sites, and each event cell records its list position
 #            (`event_of`); an exclusive scan of the region sizes gives each event's first
-#            item `off[k]` and the total `S` (`off[m + 1]`). The sizes cannot join the
-#            box pass: a box is final only when every workgroup of the box pass has added
-#            to it, and a launch ends the only barrier across workgroups
+#            item `off[k]`. The events walked are the longest prefix of the list whose
+#            regions add up to fewer than `typemax(Int32)` items (`items`); the rest wait
+#            for the next round, as events whose daughters do not fit. A single region
+#            always fits (a lattice has fewer sites). `S = off[m′ + 1]` for the `m′`
+#            events walked. The sizes cannot join the box pass: a box is final only when
+#            every workgroup of the box pass has added to it, and a launch ends the only
+#            barrier across workgroups
 #   pass 1   (one launch) a grid of `G` workgroups of `W` lanes, `G` the workgroups the
 #            backend runs at once (`_concurrent_groups`); workgroup `w` takes
 #            the items `(w - 1)·Q` to `w·Q - 1` (`Q = ⌈S / G⌉`), and each lane
@@ -42,12 +46,12 @@
 # owner 0 (the medium) has kind 0, whatever kind `g` gives.
 #
 # Half edges. A tracker that counts pairs (contact counts, surfaces) counts ordered pairs
-# `(s, s′)` for the owner of `s`. A site is touched when its owner's event proceeds.
-# Pass 1 at a touched site `s` adds the change of every pair `(s, s′)` (to the event cell
-# and its daughter), and of every pair `(s′, s)` whose `s′` is untouched (to the owner
-# of `s′`, a third cell, by an atomic add). A pair of two touched sites is then counted
-# once, by its first site, and a pair of two untouched sites does not change. The
-# relation must be symmetric.
+# `(s, s′)` for the owner of `s`. A site is touched when its owner's event is walked. Pass
+# 1 at a touched site `s` adds the change of every pair `(s, s′)` (to the event cell and
+# its daughter), and of every pair `(s′, s)` whose `s′` is untouched (to the owner of
+# `s′`, a third cell, by an atomic add). A pair of two touched sites is then counted once,
+# by its first site, and a pair of two untouched sites does not change. The relation must
+# be symmetric.
 #
 # Accumulation. A lane adds the deltas of a run (its consecutive items of one event) in
 # registers and adds them, once per run, to the partial slot of the event and its
@@ -68,11 +72,12 @@
 # the length of `list`, `first` and `free`; `off` holds capacity + 1 entries; cell ids (`c`,
 # `d`, `q`) are ≤ the capacity, the columns of every tracker and of the boxes; a site `i`
 # is ≤ the sites, the length of the ownership and of every site field; a slot is
-# ≤ capacity + `G`, the columns of the slot arrays; `wtot` has 2 entries.
+# ≤ capacity + `G`, the columns of the slot arrays; `wtot` has 3 entries.
 
-const _WALK_ITEMS = 1          # wtot: the items S of the round (0: invalid regions)
+const _WALK_ITEMS = 1          # wtot: the items S of the round's walked events
 const _WALK_STATUS = 2         # wtot: 0, or 1 when the round is invalid
-const _WALK_TOTALS = 2
+const _WALK_EVENTS = 3         # wtot: the events walked, a prefix of the scan's list
+const _WALK_TOTALS = 3
 
 """
     _concurrent_groups(backend, kernel, lanes, args...) -> Int
@@ -92,7 +97,8 @@ end
 
 """
     SiteWalk(scan::AllocationScan, lattice, ownership, kind, trackers;
-             rule = nothing, hooks = WalkHooks(), groups = nothing)
+             rule = nothing, hooks = WalkHooks(), groups = nothing,
+             items = typemax(Int32))
 
 The site walk of an event round: preallocated buffers and kernels that visit the sites of
 the events that `scan` lists, give them their new owners and update the trackers by
@@ -120,6 +126,10 @@ about its anchor, in one pass over the lattice (a round without events walks no 
 - `groups = nothing`: the workgroups of the walk; by default the workgroups the backend
   runs at once for the compiled pass 1 (`_concurrent_groups`: the thread count on the
   CPU). Tests pass others.
+- `items = typemax(Int32)`: the items of a round are fewer than `items`. The events of the
+  list whose regions add up to `items` or more wait: only the longest prefix of the list
+  below the bound is walked. The default is the `Int32` range, which one region never
+  reaches (the lattice has fewer sites). Tests pass smaller bounds.
 
 The workgroup has the scan's lane rule (one lane on the CPU; on a device the fewest work
 items the backend picks for the compiled kernels). The box pass, the passes and the fold
@@ -178,7 +188,7 @@ end
 
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers; rule = nothing,
-        hooks = WalkHooks(), groups = nothing
+        hooks = WalkHooks(), groups = nothing, items = typemax(Int32)
     )
     b = scan.backend
     _walk_check(scan, lat, σ, kind, trackers)
@@ -186,28 +196,32 @@ function SiteWalk(
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
     p = _walk_params(scan, lat, σ, kind, trackers, 1, 1)
     L = min(M, _walk_groupsize(b, Val(M), p, f, g, args, hooks))
-    return SiteWalk(scan, lat, σ, kind, trackers, L, M; rule, hooks, groups)
+    return SiteWalk(scan, lat, σ, kind, trackers, L, M; rule, hooks, groups, items)
 end
 
 """
-    SiteWalk(scan, lattice, ownership, kind, trackers, lanes; rule, hooks, groups)
+    SiteWalk(scan, lattice, ownership, kind, trackers, lanes; rule, hooks, groups, items)
 
 The site walk with `lanes` work items per workgroup (tests run several on every backend;
 `lanes` must not exceed the kernels' limit).
 """
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers, L::Integer;
-        rule = nothing, hooks = WalkHooks(), groups = nothing
+        rule = nothing, hooks = WalkHooks(), groups = nothing, items = typemax(Int32)
     )
-    return SiteWalk(scan, lat, σ, kind, trackers, Int(L), Int(L); rule, hooks, groups)
+    return SiteWalk(
+        scan, lat, σ, kind, trackers, Int(L), Int(L); rule, hooks, groups, items
+    )
 end
 
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers, L::Int, M::Int;
-        rule = nothing, hooks = WalkHooks(), groups = nothing
+        rule = nothing, hooks = WalkHooks(), groups = nothing, items = typemax(Int32)
     )
     _walk_check(scan, lat, σ, kind, trackers)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
+    1 <= items <= typemax(Int32) ||
+        throw(ArgumentError("items must be in 1:$(typemax(Int32)), got $items"))
     b = scan.backend
     k0, k1 = _walk_boxes!(b, L), _walk_regions!(b, L)
     k2, k3, k4 = _walk_pass1!(b, L), _walk_pass2!(b, L), _walk_fold!(b, L)
@@ -217,7 +231,7 @@ function SiteWalk(
         Int(groups)
     end
     G >= 1 || throw(ArgumentError("groups must be at least 1, got $G"))
-    p = _walk_params(scan, lat, σ, kind, trackers, L, G)
+    p = _walk_params(scan, lat, σ, kind, trackers, L, G, items)
     return SiteWalk(
         b, scan.capacity, L, Int(p.G), Val(M), p, _launch_args(k1, p), k0, k1, k2, k3, k4
     )
@@ -287,9 +301,12 @@ function _walk_groups(contacts)
     )
 end
 
-"""The kernels' arguments with `L` lanes per workgroup and `G` workgroups: the scan's
-results, the state, the trackers and the walk's buffers, each built once."""
-function _walk_params(scan, lat::Lattice{N}, σ, kind, trackers, L, G) where {N}
+"""The kernels' arguments with `L` lanes per workgroup, `G` workgroups and the bound
+`items` on a round's items: the scan's results, the state, the trackers and the walk's
+buffers, each built once."""
+function _walk_params(
+        scan, lat::Lattice{N}, σ, kind, trackers, L, G, items = typemax(Int32)
+    ) where {N}
     b = scan.backend
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     cap = scan.capacity
@@ -319,6 +336,7 @@ function _walk_params(scan, lat::Lattice{N}, σ, kind, trackers, L, G) where {N}
         psum = map(x -> z(eltype(x.sum), slots), sums), gsz = z(Int32, 1),
         # sizes
         L = Int(L), steps = _scan_steps(L), G = Int(G), W = Int(L),
+        items = Int32(items),
     )
 end
 
@@ -383,23 +401,31 @@ An event with a daughter may move sites only to it, one without only to the medi
 `hooks` ([`WalkHooks`](@ref)) run at fixed points of the round.
 
 After a valid round (`w.buffers.wtot[2] == 0`):
-- every site of a listed event cell holds `g`'s new owner;
+- every site of a walked event cell holds `g`'s new owner;
 - the volume, moments (`m1`, `m2` about the anchor, recentered as in `geometry.jl`) and
-  site sums of every event cell and daughter, and every contact count, equal a recount
-  from the new ownership with the new kinds (`g`'s kinds; the walk does not write the
-  kind column). A daughter takes its parent's anchor before recentering; its trackers are
-  set, not added, so a free slot's stale values do not matter. A daughter that receives
-  no site ends with volume 0 and zero moments, contact counts and site sums: the next
-  round's producer, which recomputes the free slots from the volume, sees its slot free;
+  site sums of every walked event cell and daughter, and every contact count, equal a
+  recount from the new ownership with the new kinds (`g`'s kinds; the walk does not write
+  the kind column). A daughter takes its parent's anchor before recentering; its trackers
+  are set, not added, so a free slot's stale values do not matter. A daughter that
+  receives no site ends with volume 0 and zero moments, contact counts and site sums: the
+  next round's producer, which recomputes the free slots from the volume, sees its slot
+  free;
 - the integer results do not depend on the backend's scheduling. On the CPU the float site
   sums repeat bitwise for the same settings (a fixed reduction order for a given `groups`,
   by default the thread count); they may differ in the last bits between thread counts.
 
-The round is invalid (status 1) when the scan's status is set, when the region sizes add
-up to `typemax(Int32)` or more (the walk then visits nothing and writes nothing), or when
-a moved site breaks the daughter rule. In the last case pass 1 has already added the
-contact deltas of third cells; pass 2 writes nothing, the fold only clears the walk's
-partial slots (so the next round on `w` starts clean), and the state must be rebuilt.
+The events walked are the longest prefix of the scan's list whose regions add up to
+fewer items than the walk's bound (`items`, by default `typemax(Int32)`, which a single
+region never reaches); `w.buffers.wtot[3]` holds their number. The rest of the list is not
+walked: those cells, their daughters and their trackers stay as they were, and the cells
+are third cells of the round. A caller treats them as events that wait.
+
+The round is invalid (status 1) when the scan's status is set (the walk then visits
+nothing and writes nothing), or when a moved site breaks the daughter rule. In the last
+case pass 1 has already added the contact deltas of third cells; pass 2 writes nothing,
+the fold only clears the walk's partial slots (so the next round on `w` starts clean), and
+the state must be rebuilt. Both arise only from a caller's error: a producer that is not
+pure within the round, or a rule `g` that moves a site to an undeclared cell.
 """
 function site_walk!(w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()) where {F, G, H}
     _walk_regions_launch!(w, h, args)
@@ -447,6 +473,9 @@ end
     ok = @inbounds(p.stotals[_ALLOC_STATUS]) == Int32(0)
     return ifelse(ok, Int(@inbounds p.stotals[_ALLOC_LISTED]), 0)
 end
+
+"""The events walked, a prefix of the list (after the regions)."""
+@inline _walk_walked(p) = Int(@inbounds p.wtot[_WALK_EVENTS])     # bounds: wtot has 3
 
 """The daughter of list entry `k` (the free slot it takes), 0 for an event without
 daughters: in the list's first run, only a fallback event whose daughter fits has one
@@ -580,36 +609,47 @@ event hook and stores its region size in `off[k + 1]`; returns the lane's sum
     return s
 end
 
-"""The totals of the regions: the items `S` (0 when the round is invalid), the status,
-and `off[1] = 0`."""
-@inline function _walk_totals_set!(p, S)
-    # bounds: the scan's totals have 7 entries, wtot 2, off at least 1
-    bad = (S == typemax(Int32)) | (@inbounds(p.stotals[_ALLOC_STATUS]) != Int32(0))
-    @inbounds p.wtot[_WALK_ITEMS] = ifelse(bad, Int32(0), S)
-    @inbounds p.wtot[_WALK_STATUS] = Int32(bad)
-    @inbounds p.off[1] = Int32(0)
+"""The walked prefix of the regions: its items `S` and its events `m′` (both 0 when the
+scan's status is set)."""
+@inline function _walk_walked_set!(p, S, m)
+    # bounds: the scan's totals have 7 entries, wtot 3
+    ok = @inbounds(p.stotals[_ALLOC_STATUS]) == Int32(0)
+    @inbounds p.wtot[_WALK_ITEMS] = ifelse(ok, S, Int32(0))
+    @inbounds p.wtot[_WALK_EVENTS] = ifelse(ok, m % Int32, Int32(0))
     return nothing
 end
 
 """Lane `t` replaces the sizes of its entries (its own stores) by their inclusive
-prefixes: `off[k + 1]` becomes the first item after event `k`. Lane 1 writes the
-totals."""
+prefixes: `off[k + 1]` becomes the first item after event `k` (saturating). The lane
+whose entry `k` first reaches the bound `items` writes the walked prefix, `k - 1`
+events; when the whole list stays below the bound, lane 1 writes it, all `m` events.
+Exactly one lane writes it. Lane 1 also writes the status and `off[1] = 0`."""
 @inline function _walk_lane_offsets!(p, lds, t)
+    B = p.items
     run = _lane_prefix(lds, t, p.steps, Val(1))[1]
     for k in _walk_lane_events(p, t)
         # bounds: k ≤ m, and off holds capacity + 1 entries
+        prev = run
         run = _sat(run, @inbounds p.off[k + 1])
         @inbounds p.off[k + 1] = run
+        ((prev < B) & (run >= B)) && _walk_walked_set!(p, prev, k - 1)
     end
-    t == 1 && _walk_totals_set!(p, _lane_total(lds, p.steps, p.L, Val(1))[1])
+    if t == 1
+        S = _lane_total(lds, p.steps, p.L, Val(1))[1]
+        S < B && _walk_walked_set!(p, S, _walk_events(p))
+        # bounds: wtot has 3 entries, off at least 1
+        @inbounds p.wtot[_WALK_STATUS] =
+            Int32(@inbounds(p.stotals[_ALLOC_STATUS]) != Int32(0))
+        @inbounds p.off[1] = Int32(0)
+    end
     return nothing
 end
 
 """
 The regions, one workgroup of `L` lanes, each with `⌈m / L⌉` consecutive list entries:
-the event hook, the region sizes, their exclusive scan (the first item of every event,
-`off[k]`) and the totals: `off[m + 1] = S` and the status (the scan's status, or `S`
-saturated at `typemax(Int32)`).
+the event hook, the region sizes, their inclusive scan (the first item of every event,
+`off[k]`, with `off[1] = 0`) and the totals: the walked prefix (its items `S` and its
+events) and the status (the scan's status).
 """
 @kernel function _walk_regions!(p, ::Val{M}, h::H, args) where {M, H}
     lds = @localmem Int32 (M, 1, 2)
@@ -802,10 +842,10 @@ calls `_walk_event!` on each event's run of them.
     lo = (wg - 1) * Q + (t - 1) * V
     hi = min(lo + V, wg * Q, S)
     lo < hi || return nothing
-    k = _walk_search(p.off, _walk_events(p), lo)
+    k = _walk_search(p.off, _walk_walked(p), lo)
     it = lo
     while it < hi
-        # bounds: k ≤ m, since it < hi ≤ S = off[m + 1]
+        # bounds: k ≤ m′ (the events walked), since it < hi ≤ S = off[m′ + 1]
         base = Int(@inbounds p.off[k])
         r0, r1 = it - base, min(hi - base, Int(@inbounds p.off[k + 1]) - base)
         r1 > r0 && _walk_event!(op, p, f, g, args, h, k, wg, r0, r1)
@@ -997,7 +1037,7 @@ end
 end
 
 """The old kind, new owner, new kind and whether the event of the owner `q` of neighbor
-`s` (coordinates `y`) proceeds: `(new owner, old kind, new kind, touched)`."""
+`s` (coordinates `y`) is walked: `(new owner, old kind, new kind, touched)`."""
 @inline function _walk_label(w::_WalkNeighbors, q, s, y)
     p = w.p
     if q == w.c
@@ -1005,8 +1045,8 @@ end
         return n, w.kc, kn, true
     elseif q == Int32(0)
         return Int32(0), Int32(0), Int32(0), false
-    elseif _alloc_proceeds(p.proceed, q)
-        # bounds: q's event proceeds, so it is listed and event_of[q] ≤ m
+    elseif _walk_touched(p, q)
+        # bounds: q's event is walked, so it is listed and event_of[q] ≤ m
         k = Int(@inbounds p.event_of[q])
         n, kn = _walk_new(w.g(w.f(w.args, q, k, _walk_daughter(p, k)), s, y))
         return n, _owner_kind(p.kind, q), kn, true
@@ -1014,6 +1054,14 @@ end
         kq = _owner_kind(p.kind, q)
         return q, kq, kq, false
     end
+end
+
+"""Whether cell `q` (not the medium) is walked this round: its event proceeds, and its
+list position is in the walked prefix."""
+@inline function _walk_touched(p, q)
+    _alloc_proceeds(p.proceed, q) || return false
+    # bounds: q's event proceeds, so it is listed and event_of[q] was set this round
+    return Int(@inbounds p.event_of[q]) <= _walk_walked(p)
 end
 
 """Add a run's deltas to slot `j` (atomic: several lanes of a device workgroup share it)."""
@@ -1272,7 +1320,7 @@ events' partial slots instead, so the next round does not read them. It also emp
 box of every listed event cell, valid round or not."""
 @inline function _walk_fold_lane!(p, h::H, args, wg, t) where {H}
     S = Int(@inbounds p.wtot[_WALK_ITEMS])
-    m = ifelse(S > 0, _walk_events(p), 0)
+    m = ifelse(S > 0, _walk_walked(p), 0)
     Q = ifelse(S > 0, cld(S, max(p.G, 1)), 1)
     ok = _walk_valid(p)
     n = p.G * p.W

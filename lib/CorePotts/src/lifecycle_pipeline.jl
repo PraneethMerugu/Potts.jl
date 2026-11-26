@@ -11,13 +11,16 @@
 #             that waits is listed without a daughter and still transitions
 #   boxes     the exact boxes of the listed cells (one pass over the lattice)
 #   regions   (one workgroup) the event records (new kind, daughter kind, plane normal and
-#             centroid) by list position; the region sizes and their offsets
+#             centroid) by list position; the region sizes and their offsets. The longest
+#             prefix of the list whose regions add up to fewer than `typemax(Int32)` sites
+#             is walked; the other events wait for the next checked round and are counted
+#             as deferred, as divisions whose daughters do not fit
 #   pass 1    the tracker deltas of the new owners, from the unmodified lattice
 #   pass 2    the new owners; `owner_changed` at every moved site; the frozen mask at
 #             every visited site (the standard rule)
 #   fold      per event: column copies, generation, serial and link cleanup of the cell
 #             and its daughter, then the trackers
-#   cells     per event: the kinds, `divide!` (after the fold: it reads the split's
+#   cells     per walked event: the kinds, `divide!` (after the fold: it reads the split's
 #             trackers), the statistics; one lane advances the serial counter and folds
 #             the round's counts
 #
@@ -39,11 +42,13 @@
 # capacity, the length of every cell column and of `events`; a list position `k` is ≤ the
 # listed events ≤ the capacity, the columns of the event records; a site `i` is ≤ the
 # sites, the length of the frozen mask; `acc` has `_PIPE_NACC` entries, `mcnt` 3, `mask`
-# 4, the scan's totals 7 and the walk's `wtot` 2; `next` (the serial counter) has 1.
+# 4, the scan's totals 7 and the walk's `wtot` 3; `next` (the serial counter) has 1.
 
-# the planner's accumulators, and the rounds whose scan or walk status was set
+# the planner's accumulators, the rounds whose scan or walk status was set, and the events
+# that wait because their regions do not fit (also in the deferred count)
 const _ACC_INVALID = _NACC + 1
-const _PIPE_NACC = _NACC + 1
+const _ACC_REGIONS = _NACC + 2
+const _PIPE_NACC = _NACC + 2
 
 # The switch of the routing: off, every model keeps the planner (the planner's own tests
 # turn it off). Removed before merge.
@@ -92,7 +97,8 @@ end
 The pipeline of a lifecycle: the allocation scan and the site walk over the state, the
 event records, the cells kernel, the device statistics and their host fold buffers (the
 fields `dv`, `acc`, `acc_seen`, `mask` and `mask_seen` are read by `_fold_lifecycle!` as
-the planner's).
+the planner's). `items` bounds the items of a round's walk (`SiteWalk`; tests pass smaller
+bounds).
 """
 struct LifecyclePipeline{S, W, H, A, K, DV, KP}
     scan::S
@@ -110,7 +116,9 @@ struct LifecyclePipeline{S, W, H, A, K, DV, KP}
     flagh::Vector{Int32}
 end
 
-function LifecyclePipeline(backend, st, lc::Lifecycle, p, ctx, key, refresh)
+function LifecyclePipeline(
+        backend, st, lc::Lifecycle, p, ctx, key, refresh; items = typemax(Int32)
+    )
     N = ndims(ctx.lattice)
     cap = length(st.cell.kind)
     T = Exec.default_float(backend)
@@ -153,7 +161,9 @@ function LifecyclePipeline(backend, st, lc::Lifecycle, p, ctx, key, refresh)
         _lc_record, _lc_owner,
         _with_round(_launch_args(k, merge(host, _lc_scan_args(scan, nothing))), round),
     )
-    walk = SiteWalk(scan, ctx.lattice, st.ownership, st.cell.kind, trackers; rule, hooks)
+    walk = SiteWalk(
+        scan, ctx.lattice, st.ownership, st.cell.kind, trackers; rule, hooks, items
+    )
     keep = merge(host, _lc_scan_args(scan, walk))
     args = allocation_args(scan, keep)
     cells! = _lc_cells!(backend, walk.lanes)
@@ -232,9 +242,12 @@ function _events_on(stats, backend, D::LifecyclePipeline)
     return D.flagh[1] != 0
 end
 
-# the rounds whose status was set since the last fold (the planner has none)
+# since the last fold: the rounds whose status was set, and the events that waited because
+# their regions did not fit (the planner has neither)
 _invalid_rounds(D) = 0
 _invalid_rounds(D::LifecyclePipeline) = Int(D.acc[_ACC_INVALID] - D.acc_seen[_ACC_INVALID])
+_region_waits(D) = 0
+_region_waits(D::LifecyclePipeline) = Int(D.acc[_ACC_REGIONS] - D.acc_seen[_ACC_REGIONS])
 
 # ---------------------------------------------------------------------------------------
 # Count and compaction: the producers of the scan
@@ -425,14 +438,14 @@ end
 # Cells: kinds, `divide!` and the statistics, one lane per listed event
 
 """Item `j` of `n`: when the round has events, item 1 folds the round's counts; each item
-then applies its listed events `j, j + n, …` of a valid round."""
+then applies its walked events `j, j + n, …` of a valid round."""
 @inline function _lc_cells_item!(a, j, n)
     s = a.stotals
     E = @inbounds s[_ALLOC_EVENTS]
     ok = (@inbounds(s[_ALLOC_STATUS]) == 0) & (@inbounds(a.wtot[_WALK_STATUS]) == 0)
-    (j == 1 && E > 0) && _lc_round!(a, ok, E)
+    m = Int(@inbounds a.wtot[_WALK_EVENTS])
+    (j == 1 && E > 0) && _lc_round!(a, ok, E, m)
     ok || return nothing
-    m = Int(@inbounds s[_ALLOC_LISTED])
     k = j
     while k <= m
         _lc_cell!(a, k)
@@ -441,19 +454,20 @@ then applies its listed events `j, j + n, …` of a valid round."""
     return nothing
 end
 
-"""The counts of a round with events: divisions (the daughters taken), the events that
-wait, the serial counter and the frozen mask's counts; an invalid round is counted."""
-@inline function _lc_round!(a, ok, E)
+"""The counts of a round with `E` events, `m` of them walked: the events that wait (whose
+daughters or regions do not fit), the serial counter and the frozen mask's counts; an
+invalid round is counted. The serial counter advances by every daughter the scan
+allocated, so a daughter of an event that is not walked leaves a gap in the serials."""
+@inline function _lc_round!(a, ok, E, m)
     acc = a.dv.acc
     if !ok
         Atomix.@atomic acc[_ACC_INVALID] += Int32(1)
         return nothing
     end
-    s = a.stotals
-    taken = @inbounds s[_ALLOC_TAKEN]
-    Atomix.@atomic acc[_ACC_DIVISIONS] += taken
-    Atomix.@atomic acc[_ACC_DEFERRED] += E - @inbounds(s[_ALLOC_LISTED])
-    _lc_advance!(a.births, taken)
+    Atomix.@atomic acc[_ACC_DEFERRED] += E - m % Int32
+    listed = @inbounds a.stotals[_ALLOC_LISTED]
+    listed > m && Atomix.@atomic acc[_ACC_REGIONS] += listed - m % Int32
+    _lc_advance!(a.births, @inbounds a.stotals[_ALLOC_TAKEN])
     _lc_mask_fold!(a.refresh, a.dv, a.mcs)
     return nothing
 end
@@ -471,7 +485,7 @@ end
     return nothing
 end
 
-"""Listed event `k`: the new kinds of the cell and its daughter, then `divide!`, which
+"""Walked event `k`: the new kinds of the cell and its daughter, then `divide!`, which
 reads the split's trackers; its counts."""
 @inline function _lc_cell!(a, k)
     st = a.st
@@ -487,6 +501,7 @@ reads the split's trackers; its counts."""
     e == EVENT_REMOVE && Atomix.@atomic acc[_ACC_REMOVALS] += Int32(1)
     if d > 0
         @inbounds st.cell.kind[d] = a.rec.kd[k]
+        Atomix.@atomic acc[_ACC_DIVISIONS] += Int32(1)
         @inbounds(st.cell.volume[d]) == 0 && Atomix.@atomic acc[_ACC_EMPTY] += Int32(1)
         _divide_rule!(a.ruled, a.divide!, st, a.p, a.ctx, a.key, a.mcs, c, d, raw)
     elseif _base_event(e) == EVENT_DIVIDE
