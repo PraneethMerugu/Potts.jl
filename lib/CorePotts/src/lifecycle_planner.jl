@@ -1014,8 +1014,10 @@ synchronized or transferred; on the CPU a quiet round ends after the trigger ker
 function run_lifecycle!(lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, refresh)
     D = cache.device
     # removed before merge: the pipeline (`_pipeline_slice`)
-    D isa LifecyclePipeline &&
+    if D isa LifecyclePipeline
+        sync_launch!(D, (; st, ctx, key, lc, refresh))
         return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend)
+    end
     mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
     r = (D.round[] += 1)
     par = Int32(isodd(r) ? 1 : 2)

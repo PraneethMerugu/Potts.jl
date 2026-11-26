@@ -237,7 +237,7 @@ function pl_compare(
     D = integ.lcache.device
     D isa LifecyclePipeline || error("the model is outside the pipeline's slice")
     lc, ctx, lat = integ.f.lifecycle, integ.ctx, integ.ctx.lattice
-    T = eltype(D.keep.rec.normal)
+    T = eltype(D.rec.normal)
     refresh = CorePotts._lc_refresh(integ.f.sys, ctx.mobility)
     rs = (; divisions = 0, deferred = 0, transitions = 0, removals = 0)
     same, recount = true, true
@@ -272,7 +272,7 @@ function pl_bounded(prob, rounds, items)
     integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
     lc, ctx, p, key, st = integ.f.lifecycle, integ.ctx, integ.p, integ.key, integ.state
     D = LifecyclePipeline(CorePotts.CPU(), st, lc, p, ctx, key, nothing; items)
-    T = eltype(D.keep.rec.normal)
+    T = eltype(D.rec.normal)
     rs = (; divisions = 0, deferred = 0, transitions = 0, removals = 0)
     same, recount = true, true
     for mcs in 1:rounds
@@ -440,10 +440,101 @@ end
         end
         return false
     end
+    # the identity check before each MCS
+    o = (;
+        st = a.state, a.ctx, a.key, lc = a.f.lifecycle,
+        refresh = CorePotts._lc_refresh(a.f.sys, a.ctx.mobility),
+    )
+    sync_bytes(D, o) = @allocated CorePotts.sync_launch!(D, o)
+    sync_bytes(D, o)
+    @test sync_bytes(D, o) == 0
     types = typeof.((D, a.f.lifecycle, a.state, a.p, a.ctx, a.key, 1, CorePotts.CPU()))
     @test isempty(filter(ours, check_allocs(CorePotts._run_pipeline!, types)))
     args = CorePotts._with_round(D.args, (; p = a.p, mcs = 1))
     @test isempty(
         filter(ours, check_allocs(CorePotts._lc_cells_item!, typeof.((args, 1, 1))))
     )
+end
+
+@testitem "lifecycle pipeline: a reconversion moves the stages to other arrays" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    lat = Lattice((36, 36))
+    # every live cell of four sites or more divides: every round has events
+    prob = pl_problem(Xoshiro(5), lat; n = 24, spare = 30, r = (0.0, 1.0, 0.0, 0.0))
+    cpu = CorePotts.CPU()
+    function setup()
+        integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
+        D = integ.lcache.device
+        o = (;
+            st = integ.state, integ.ctx, integ.key, lc = integ.f.lifecycle,
+            refresh = CorePotts._lc_refresh(integ.f.sys, integ.ctx.mobility),
+        )
+        # a state with arrays of its own (on the CPU a conversion keeps the arrays, so only
+        # the identity check makes the stages write these)
+        st = deepcopy(integ.state)
+        return integ, D, o, st
+    end
+    # one round of the stages as they stand (no identity check)
+    run!(integ, st) = CorePotts._run_pipeline!(
+        integ.lcache.device, integ.f.lifecycle, st, integ.p, integ.ctx, integ.key, 2, cpu
+    )
+    # an ordinary run holds the integrator's objects: no reconversion
+    integ, D, o, st = setup()
+    @test CorePotts._launch_holds(D.launch, D.task, merge(o, (; D.dv)))
+    old, new = host(integ.state), host(st)
+    CorePotts.sync_launch!(D, merge(o, (; st)))
+    @test D.launch.st === st && D.args.st === st && D.walk.buffers.σ === st.ownership
+    @test D.walk.buffers.volume === st.cell.volume
+    @test run!(integ, st) == 9
+    @test host(st) != new                           # the stages wrote the new arrays
+    @test host(integ.state) == old                  # and left the old ones
+    @test recount_ok(host(st), lat, o.ctx)
+    # negative control: with no reconversion the stages write the stale arrays
+    integ, D, o, st = setup()
+    old, new = host(integ.state), host(st)
+    @test run!(integ, st) == 9
+    @test host(st) == new && host(integ.state) != old
+end
+
+@testitem "lifecycle pipeline: a copy and a step from another task" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle, :device] begin
+    dev = PottsDevices.on_device()
+    backend = dev ? PottsDevices.device_backend() : CorePotts.CPU()
+    lat = Lattice((36, 36))
+    # frozen dynamics: only the lifecycle changes σ, so a device run is reproducible
+    prob = pl_problem(
+        Xoshiro(23), lat; n = 24, spare = 6, r = (0.03, 0.2, 0.05, 0.05),
+        T = Float32
+    )
+    alg = CheckerboardCPM()
+    start() = init(prob, alg; save_start = false, save_everystep = false, backend)
+    run!(integ, n) = (foreach(_ -> step!(integ), 1:n); host(integ.state))
+    ref = run!(start(), 8)
+    # a copy steps its own arrays and leaves the original's
+    integ = start()
+    run!(integ, 3)
+    before = host(integ.state)
+    c = deepcopy(integ)
+    @test run!(c, 5) == ref
+    @test host(integ.state) == before
+    @test run!(integ, 5) == ref                     # the original continues as before
+    @test ref != host(start().state)                # the lifecycle changes the state
+    # negative control (a device copy splits its arrays): stages launched without the
+    # identity check write the original's arrays
+    if dev
+        c = deepcopy(integ)
+        before = host(integ.state)
+        D = c.lcache.device
+        CorePotts._run_pipeline!(
+            D, c.f.lifecycle, c.state, c.p, c.ctx, c.key, Int(c.t) + 1, backend
+        )
+        @test host(integ.state) != before
+    end
+    # `init` in one task, the steps in another
+    integ = fetch(Threads.@spawn start())
+    @test integ.lcache.device.task !== current_task()
+    @test run!(integ, 8) == ref
+    @test integ.lcache.device.task === current_task()   # converted again in this task
 end

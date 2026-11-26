@@ -101,21 +101,30 @@ event records, the cells kernel, the device statistics and their host fold buffe
 fields `dv`, `acc`, `acc_seen`, `mask` and `mask_seen` are read by `_fold_lifecycle!` as
 the planner's). `items` bounds the items of a round's walk (`SiteWalk`; tests pass smaller
 bounds).
+
+The stages' arguments are converted once and follow the integrator (`sync_launch!`):
+`launch` holds the objects they were converted from, the integrator's `(; st, ctx, key,
+lc, refresh)` and `dv`, and `task` the task that converted them. A reconversion binds
+the scan, the walk and `args` again to the integrator's objects and the pipeline's own
+buffers (`scan`, `walk`, `events`, `rec`, `dv`).
 """
-struct LifecyclePipeline{S, W, H, A, K, DV, KP}
+mutable struct LifecyclePipeline{S, W, H, A, K, DV, E, R, L}
     scan::S
     walk::W
-    hooks::H
+    const hooks::H
     args::A             # every argument but `p` and `mcs`, converted once
-    cells!::K
-    items::Int          # work items of the cells kernel (the walk's grid)
-    dv::DV
-    keep::KP            # the host form of `args`, kept alive while `args` is used
-    acc::Vector{Int32}
-    acc_seen::Vector{Int32}
-    mask::Vector{Int64}
-    mask_seen::Vector{Int64}
-    flagh::Vector{Int32}
+    const cells!::K
+    const items::Int    # work items of the cells kernel (the walk's grid)
+    const dv::DV
+    const events::E     # the normalized event code per cell
+    const rec::R        # the event records by list position
+    launch::L
+    task::Task
+    const acc::Vector{Int32}
+    const acc_seen::Vector{Int32}
+    const mask::Vector{Int64}
+    const mask_seen::Vector{Int64}
+    const flagh::Vector{Int32}
 end
 
 function LifecyclePipeline(
@@ -125,13 +134,6 @@ function LifecyclePipeline(
     cap = length(st.cell.kind)
     T = Exec.default_float(backend)
     z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
-    names = keys(st.cell)
-    cols = Tuple(
-        getfield(st.cell, k)
-            for k in names
-            if !(k in _LIFECYCLE_OWNED) && !_is_link_data(k) && !_is_scratch_column(k)
-    )
-    links = Tuple(getfield(st.cell, k) for k in names if _is_adjacency(k))
     nsite = length(st.ownership)
     dv = (;
         acc = z(Int32, _PIPE_NACC), mask = z(Int64, 4),
@@ -141,22 +143,14 @@ function LifecyclePipeline(
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),
         normal = z(T, N, cap), center = z(T, N, cap),
     )
-    host = (;
-        st, ctx, key, lat = ctx.lattice, events = z(Int32, cap), rec, dv,
-        before = lc.before, release = lc.release, trigger = lc.trigger, kind = lc.kind,
-        daughter_kind = lc.daughter_kind, normal = _plane(lc.normal, T),
-        divide! = lc.divide!, owner_changed = lc.owner_changed, ruled = lc.rules, cols,
-        links, births = _births(st), refresh,
-    )
+    events = z(Int32, cap)
+    o = (; st, ctx, key, lc, refresh)
+    host = _lc_host(o, events, rec, dv)
     # the probes launch with the argument types of the rounds
     k = _groupsize_probe!(backend)
     round = (; p, mcs = 0)
     scan = AllocationScan(
         backend, cap; producer = (_lc_count, _with_round(_launch_args(k, host), round))
-    )
-    trackers = (;
-        st.cell.volume, st.cell.anchor, st.cell.m1, st.cell.m2,
-        contacts = _lc_contacts(st, ctx), sums = (),
     )
     hooks = WalkHooks(; event = _lc_event!, site = _lc_site!, fold = _lc_fold!)
     rule = (
@@ -164,16 +158,73 @@ function LifecyclePipeline(
         _with_round(_launch_args(k, merge(host, _lc_scan_args(scan, nothing))), round),
     )
     walk = SiteWalk(
-        scan, ctx.lattice, st.ownership, st.cell.kind, trackers; rule, hooks, items
+        scan, ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, ctx); rule, hooks,
+        items
     )
-    keep = merge(host, _lc_scan_args(scan, walk))
-    args = allocation_args(scan, keep)
+    args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk)))
     cells! = _lc_cells!(backend, walk.lanes)
     return LifecyclePipeline(
-        scan, walk, hooks, args, cells!, walk.chunks * walk.lanes, dv, keep,
-        zeros(Int32, _PIPE_NACC), zeros(Int32, _PIPE_NACC), zeros(Int64, 4),
-        zeros(Int64, 4), zeros(Int32, 1)
+        scan, walk, hooks, args, cells!, walk.chunks * walk.lanes, dv, events, rec,
+        merge(o, (; dv)), current_task(), zeros(Int32, _PIPE_NACC),
+        zeros(Int32, _PIPE_NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
     )
+end
+
+"""The host form of every stage argument but the scan's and the walk's results and `p`
+and `mcs`: the integrator's objects `o = (; st, ctx, key, lc, refresh)`, the event codes,
+the records and the device statistics."""
+function _lc_host(o, events, rec, dv)
+    st, lc = o.st, o.lc
+    names = keys(st.cell)
+    cols = Tuple(
+        getfield(st.cell, k)
+            for k in names
+            if !(k in _LIFECYCLE_OWNED) && !_is_link_data(k) && !_is_scratch_column(k)
+    )
+    links = Tuple(getfield(st.cell, k) for k in names if _is_adjacency(k))
+    return (;
+        st, o.ctx, o.key, lat = o.ctx.lattice, events, rec, dv,
+        before = lc.before, release = lc.release, trigger = lc.trigger, kind = lc.kind,
+        daughter_kind = lc.daughter_kind, normal = _plane(lc.normal, eltype(rec.normal)),
+        divide! = lc.divide!, owner_changed = lc.owner_changed, ruled = lc.rules, cols,
+        links, births = _births(st), o.refresh,
+    )
+end
+
+"""The trackers the walk keeps (`SiteWalk`)."""
+function _lc_trackers(st, ctx)
+    return (;
+        st.cell.volume, st.cell.anchor, st.cell.m1, st.cell.m2,
+        contacts = _lc_contacts(st, ctx), sums = (),
+    )
+end
+
+# The identity check of the stages' arguments (`_launch_holds`), before each MCS. `o` is
+# the integrator's `(; st, ctx, key, lc, refresh)`. In a run in one task the objects stay
+# the same, so the arguments are converted once.
+function sync_launch!(D::LifecyclePipeline, o)
+    _launch_holds(D.launch, D.task, merge(o, (; D.dv))) ||
+        Base.invokelatest(_relaunch!, D, o)
+    return nothing
+end
+function _relaunch!(D::LifecyclePipeline, o)
+    host = _lc_host(o, D.events, D.rec, D.dv)
+    scan = _reconvert(D.scan)
+    st = o.st
+    walk = _reconvert(
+        D.walk, scan, o.ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, o.ctx)
+    )
+    full = merge(host, _lc_scan_args(scan, walk))
+    # three launches, each argument no larger than one a round launches
+    backend = scan.backend
+    _handoff!(backend, full)
+    _handoff!(backend, _alloc_host(scan))
+    _handoff!(backend, walk.buffers)
+    D.scan, D.walk = scan, walk
+    D.args = allocation_args(scan, full)
+    D.launch = merge(o, (; D.dv))
+    D.task = current_task()
+    return nothing
 end
 
 """The scan's and the walk's results that the hooks read (the walk's status: `nothing`

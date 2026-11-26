@@ -273,7 +273,7 @@ function stage_launches(D, a, sp, wp)
     w, h, s = D.walk, D.hooks, D.scan
     rec, own = CorePotts._lc_record, CorePotts._lc_owner
     ns, nw = CorePotts._alloc_tiles(s) * s.lanes, w.chunks * w.lanes
-    V = Val(ndims(D.keep.lat))
+    V = Val(ndims(D.walk.buffers.lat))
     return (
         count = () -> s.count!(sp, CorePotts._lc_count, a, s.bound; ndrange = ns),
         spine = () -> s.spine!(sp, s.bound; ndrange = s.lanes),
