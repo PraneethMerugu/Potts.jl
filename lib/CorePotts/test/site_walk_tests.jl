@@ -10,6 +10,14 @@
 # its status set, and a daughter that receives no site. A bound on a round's items walks
 # only the longest prefix of the list below it.
 #
+# Weighted and float contact counts, Euler characteristics and site minima: the same
+# cases with these trackers added, against their recounts (`_recompute_surface`,
+# `recompute_contact_count`, `recompute_euler`, a serial minimum), also on short periodic
+# axes and the hexagonal lattice. Negative controls: a wrong element rule and a skipped
+# first-site rule each fail the Euler recount. Relations that alias on a short periodic
+# axis, integer columns of weighted relations and mistyped minima or Euler columns are
+# refused. A frozen rule as a site hook (pass 2) against a serial pass.
+#
 # Record targets (target and join hooks): random cases where several events join or give
 # sites to one live target (many into one), against the same serial expectation; the
 # target's float sum bit for bit in list order, and a crafted case where list order gives
@@ -99,9 +107,11 @@ function new_owner(e, i, x)
 end
 
 """A case: the lattice, the ownership and kinds of `ncell` cells in `capacity` slots (the
-rest free, kind 7, in no mask), the trackers, the site values and the events (no
-targets)."""
-function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, ops = nothing)
+rest free, kind 7, in no mask), the trackers (without `counts`, no contact counts), the
+site values and the events (no targets)."""
+function make_case(
+        rng, lat, σ, ncell, capacity; kinds = nothing, ops = nothing, counts = true
+    )
     N = ndims(lat)
     kind = fill(Int32(7), capacity)
     kind[1:ncell] .= something(kinds, rand(rng, Int32(1):Int32(3), ncell))
@@ -109,10 +119,11 @@ function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, ops = nothing
     mom = init_moments(σ, lat, capacity)
     volume = zeros(Int32, capacity)
     foreach(c -> c > 0 && (volume[c] += 1), σ)
-    contacts = map(SPECS, MASKS) do s, m
+    function contact((s, m))
         count = recompute_contact_count(σ, kind, lat, s, m, capacity)
-        (; count, relation = relation(s, lat), mask = m)
+        return (; count, relation = relation(s, lat), mask = m)
     end
+    contacts = counts ? map(contact, map(tuple, SPECS, MASKS)) : ()
     sums = ((; sum = recompute_site_sum(σ, values, capacity), values),)
     trk = (; volume, mom.anchor, mom.m1, mom.m2, contacts, sums)
     op = something(ops, random_ops(rng, ncell, capacity))
@@ -135,6 +146,52 @@ function random_ops(rng, ncell, capacity)
         ncell
     )
     return op
+end
+
+# The extra trackers: a weighted surface (every other owner) and the medium and kind 2 by
+# VonNeumann(1), both in Float32 columns (weight units), the two Euler columns, and
+# Float32 and Int32 site minima
+const WSPEC = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+
+"""`case` with the extra trackers (the float counts only when it has counts). The site
+minima have random stale flags; a stale cell holds a value below its true minimum, which
+only a recount from its sites fixes."""
+function with_extra(case; rng = Xoshiro(11))
+    (; lat, σ, kind, trk) = case
+    cap = length(kind)
+    function float_count((sp, m))
+        x = (; count = Float32[], relation = relation(sp, lat), mask = m)
+        return (; x..., count = recount(x, σ, kind, lat, cap))
+    end
+    contacts = isempty(trk.contacts) ? () : (
+            trk.contacts...,
+            map(float_count, ((WSPEC, nothing), (VonNeumann(1), MASKS[2])))...,
+        )
+    n = nsites(lat)
+    mins = map((randn(rng, Float32, n), rand(rng, Int32(-1000):Int32(1000), n))) do v
+        m = zeros(eltype(v), cap)
+        recompute_site_min!(m, falses(cap), σ, v; all = true)
+        stale = rand(rng, Bool, cap)
+        m[stale] .= m[stale] .- one(eltype(v))
+        (; min = m, stale, values = v)
+    end
+    euler = recompute_euler(σ, lat, Val(:face), cap)
+    euler_full = recompute_euler(σ, lat, Val(:full), cap)
+    return (; case..., trk = (; trk..., contacts, euler, euler_full, mins))
+end
+
+"""A recount of contact count `x` from the ownership `σ` and the kinds: a surface
+(`mask = nothing`; weighted, its exact sum in weight units converted once) or a masked
+count."""
+function recount(x, σ, kind, lat, cap)
+    T, rel = eltype(x.count), x.relation
+    if x.mask === nothing
+        u = CorePotts._weight_units(rel, nsites(lat))
+        return CorePotts._recompute_surface(T, σ, lat, rel, cap, u)
+    end
+    return CorePotts._recompute_contact_count(
+        T, σ, kind, lat, x.relation, UInt64(x.mask), cap
+    )
 end
 
 """Random Voronoi cells: each site belongs to the nearest of `ncell` seeds, or with
@@ -169,11 +226,15 @@ end
 
 """The trackers on the device (`todev` copies; on the CPU, `copy`)."""
 function dev_trackers(todev, t)
+    eu = (; (k => todev(t[k]) for k in (:euler, :euler_full) if haskey(t, k))...)
+    dmin(x) = (; min = todev(x.min), stale = todev(x.stale), values = todev(x.values))
+    mins = haskey(t, :mins) ? (; mins = map(dmin, t.mins)) : (;)
     return (;
         volume = todev(t.volume), anchor = todev(t.anchor), m1 = todev(t.m1),
         m2 = todev(t.m2),
         contacts = map(x -> (; count = todev(x.count), x.relation, x.mask), t.contacts),
         sums = map(x -> (; sum = todev(x.sum), values = todev(x.values)), t.sums),
+        eu..., mins...,
     )
 end
 
@@ -191,10 +252,10 @@ end
 
 """The scan and walk of a case on `backend`, ready to run: the state is copied. `items`
 bounds the items of a round (the walk's keyword); with `targets`, the walk has the target
-and join hooks."""
+and join hooks; a `site` hook writes the `frozen` site flags of the arguments."""
 function setup_round(
         backend, todev, case; lanes = nothing, groups = nothing, items = typemax(Int32),
-        targets = false
+        targets = false, site = nothing
     )
     (; lat, σ, kind, trk, ev) = case
     cap = length(kind)
@@ -207,7 +268,10 @@ function setup_round(
         target = todev(ev.target), add = todev(ev.add), dtrk.volume, dtrk.m1, dtrk.anchor,
         lat, jlog = todev(zeros(Int64, cap)), jvol = todev(zeros(Int32, cap)),
     )
-    hooks = targets ? WalkHooks(; target = target_of, join = join_log) : WalkHooks()
+    site === nothing || (args = (; args..., frozen = todev(fill(false, nsites(lat)))))
+    sh = something(site, CorePotts._walk_no_site)
+    hooks = targets ? WalkHooks(; target = target_of, join = join_log, site = sh) :
+        WalkHooks(; site = sh)
     w = if lanes === nothing
         rule = (event_data, new_owner, args)
         SiteWalk(scan, lat, dσ, dkind, dtrk; rule, hooks, groups, items)
@@ -228,6 +292,11 @@ function rerun!(s, todev, case)
     end
     foreach((a, b) -> copyto!(a.count, b.count), s.trk.contacts, trk.contacts)
     foreach((a, b) -> copyto!(a.sum, b.sum), s.trk.sums, trk.sums)
+    foreach(k -> haskey(trk, k) && copyto!(s.trk[k], trk[k]), (:euler, :euler_full))
+    foreach(get(s.trk, :mins, ()), get(trk, :mins, ())) do a, b
+        copyto!(a.min, b.min)
+        copyto!(a.stale, b.stale)
+    end
     a = s.args
     foreach(copyto!, (a.op, a.normal, a.knew, a.target, a.add), Tuple(ev))
     fill!(a.jlog, 0)
@@ -251,10 +320,14 @@ recomputed from the volume (as a producer does)."""
 function advance(case, r)
     x = expected(case, r)
     trk = (;
-        r.volume, r.anchor, r.m1, r.m2,
+        case.trk..., r.volume, r.anchor, r.m1, r.m2,
         contacts = map((c, n) -> (; c..., count = n), case.trk.contacts, r.counts),
         sums = map((t, v) -> (; t..., sum = v), case.trk.sums, r.sums),
     )
+    if haskey(trk, :euler)
+        mins = map((t, m) -> (; t..., min = m[1], stale = m[2]), trk.mins, r.mins)
+        trk = (; trk..., r.euler, r.euler_full, mins)
+    end
     return (; case..., σ = x.σ, kind = x.kind, trk, free = r.volume .== 0)
 end
 
@@ -269,15 +342,19 @@ function results(s)
         counts = map(x -> Array(x.count), s.trk.contacts),
         sums = map(x -> Array(x.sum), s.trk.sums), groups = s.w.chunks,
         jlog = Array(s.args.jlog), jvol = Array(s.args.jvol),
+        euler = haskey(s.trk, :euler) ? Array(s.trk.euler) : nothing,
+        euler_full = haskey(s.trk, :euler_full) ? Array(s.trk.euler_full) : nothing,
+        mins = map(x -> (Array(x.min), Array(x.stale)), get(s.trk, :mins, ())),
+        frozen = haskey(s.args, :frozen) ? Array(s.args.frozen) : nothing,
     )
 end
 
 """One round of a case on `backend`; `corrupt!(walk)` runs between pass 1 and pass 2."""
 function run_round(
         backend, todev, case; lanes = nothing, groups = nothing, corrupt! = nothing,
-        items = typemax(Int32), targets = false
+        items = typemax(Int32), targets = false, site = nothing
     )
-    s = setup_round(backend, todev, case; lanes, groups, items, targets)
+    s = setup_round(backend, todev, case; lanes, groups, items, targets, site)
     (; w, args, hooks) = s
     if corrupt! === nothing
         site_walk!(w, event_data, new_owner, args, hooks)
@@ -320,8 +397,11 @@ function expected(case, r)
     end
     volume = zeros(Int32, cap)
     foreach(c -> c > 0 && (volume[c] += 1), σn)
-    counts = map((s, m) -> recompute_contact_count(σn, kn, lat, s, m, cap), SPECS, MASKS)
+    counts = map(x -> recount(x, σn, kn, lat, cap), trk.contacts)
     sums = (recompute_site_sum(σn, case.values, cap),)
+    euler = haskey(trk, :euler) ? recompute_euler(σn, lat, Val(:face), cap) : nothing
+    euler_full = haskey(trk, :euler) ? recompute_euler(σn, lat, Val(:full), cap) : nothing
+    mins = map(x -> expected_min(case, r, σn, x), get(trk, :mins, ()))
     # moments: each touched cell and target about its old (a set target: the event
     # cell's) anchor, then recentered; every other cell keeps its moments
     anchor, m1, m2 = copy(trk.anchor), copy(trk.m1), copy(trk.m2)
@@ -342,7 +422,33 @@ function expected(case, r)
     end
     cell = (; anchor, m1, m2)
     foreach(c -> touched[c] && _recenter!(cell, lat, c, Int(volume[c])), 1:cap)
-    return (; σ = σn, kind = kn, volume, anchor, m1, m2, counts, sums)
+    return (;
+        σ = σn, kind = kn, volume, anchor, m1, m2, counts, sums, euler, euler_full, mins,
+    )
+end
+
+"""The expected site minimum `x` and its stale flags after round `r` (new ownership
+`σn`): the walked cells and set targets the minimum of their sites, not stale; an add
+target the smaller of its own and its new sites', its flag kept; every other cell
+unchanged."""
+function expected_min(case, r, σn, x)
+    a, cap = host_args(case), length(case.kind)
+    m, stale = copy(x.min), copy(x.stale)
+    exact, added = falses(cap), falses(cap)
+    for k in eachindex(r.list)
+        c = r.list[k]
+        t, add = target_of(a, c, k, daughter(r, k))
+        exact[c] = true
+        t > 0 && (add ? (added[t] = true) : (exact[t] = true))
+    end
+    m[exact] .= typemax(eltype(m))
+    stale[exact] .= false
+    for i in eachindex(σn)
+        n = σn[i]
+        (n != 0 && (exact[n] || (added[n] && case.σ[i] != n))) || continue
+        m[n] = min(m[n], x.values[i])
+    end
+    return (m, stale)
 end
 
 """The sum of `v` by the fold's pairwise tree: at each level `v[a]` takes `v[a + h]` for
@@ -420,14 +526,22 @@ function round_ok(case, r; ordered = false)
     return (;
         valid = r.wtot[2] == 0, σ = r.σ == x.σ, volume = r.volume == x.volume,
         moments = (r.anchor, r.m1, r.m2) == (x.anchor, x.m1, x.m2),
-        contacts = r.counts == x.counts, sums,
+        contacts = all(map(counts_ok, r.counts, x.counts)), sums,
         join = (r.jlog, r.jvol) == expected_join(case, r),
+        euler = (r.euler, r.euler_full) == (x.euler, x.euler_full), mins = r.mins == x.mins,
     )
+end
+
+# integer counts exactly; float counts (one rounding of the exact unit sum per round,
+# against a float recount) to a tolerance
+counts_ok(a::Vector{<:Integer}, b) = a == b
+function counts_ok(a::Vector{<:AbstractFloat}, b)
+    return all(isapprox.(a, b; rtol = 1.0f-5, atol = 1.0f-4))
 end
 
 const ALL_OK = (;
     valid = true, σ = true, volume = true, moments = true, contacts = true,
-    sums = true, join = true,
+    sums = true, join = true, euler = true, mins = true,
 )
 
 """A one-pass walk that reads the live lattice: every event's sites take their new owners
@@ -599,8 +713,9 @@ loaded into the same buffers:
 5. from round 3's state, the empty daughter's slot is free again: cell 1 divides into it
    and cell 2 is removed next to it.
 """
-function walk_rounds(backend, todev)
+function walk_rounds(backend, todev; extra = false)
     base = adjacent_case(; capacity = 4, ops = ())
+    extra && (base = with_extra(base))
     stray = with_ops(base, (STRAY,))
     s = setup_round(backend, todev, stray)
     site_walk!(s.w, event_data, new_owner, s.args)
@@ -619,6 +734,10 @@ function walk_rounds(backend, todev)
     c3.trk.m2[:, 4] .= 7
     foreach(x -> x.count[4] = 3, c3.trk.contacts)
     c3.trk.sums[1].sum[4] = 2.0f0
+    if extra
+        c3.trk.euler[4] = c3.trk.euler_full[4] = 5
+        foreach(x -> (x.min[4] = 0; x.stale[4] = false), c3.trk.mins)
+    end
     r = rerun!(s, todev, c3)
     @test round_ok(c3, r) == ALL_OK
     @test daughter(r, 1) == 4
@@ -769,13 +888,16 @@ end
 
 """The stress cases on `backend` against the serial recount, with each workgroup width
 in `lanes`."""
-function target_stress(backend, todev; lanes = (nothing,), ordered = false)
+function target_stress(
+        backend, todev; lanes = (nothing,), ordered = false, extra = false
+    )
     rng = Xoshiro(404)
     for (dims, b, ncell) in (
             ((128, 128), Periodic(), 3000),
             ((32, 32, 24), (Closed(), Periodic(), Closed()), 2500),
         )
         case, t = stress_case(rng, dims, b, ncell)
+        extra && (case = with_extra(case))
         @test count(==(t), case.ev.target) == ncell - 1
         for L in lanes
             r = run_round(backend, todev, case; lanes = L, targets = true)
@@ -898,8 +1020,9 @@ is set; nothing of the round may reach the next), then from the same state cells
 give their odd sites to cell 3, then from that round's state cell 1 joins cell 3 again
 next to the division of cell 2 (the target's list is empty again after a valid round).
 """
-function target_rounds(backend, todev)
+function target_rounds(backend, todev; extra = false)
     base = adjacent_case(; capacity = 6, ops = ())
+    extra && (base = with_extra(base))
     bad = with_target!(with_target!(deepcopy(base), 1, 3; add = false), 2, 3; add = false)
     s = setup_round(backend, todev, bad; targets = true)
     site_walk!(s.w, event_data, new_owner, s.args, s.hooks)
@@ -911,6 +1034,195 @@ function target_rounds(backend, todev)
     c3 = with_target!(with_ops(advance(c2, r), (0, DIVIDE)), 1, 3)
     r = rerun!(s, todev, c3)
     @test round_ok(c3, r) == ALL_OK
+    return nothing
+end
+
+
+# ---------------------------------------------------------------------------------------
+# Weighted and float counts, Euler characteristics, site minima
+
+"""Cases without contact counts on short periodic axes (length 2: each wrapped site read
+once) and on the hexagonal lattice, with the extra trackers."""
+function short_cases(rng)
+    cases = []
+    for (dims, b, geometry, ncell) in (
+            ((12, 2), Periodic(), Square(), 4),
+            ((10, 2, 6), (Closed(), Periodic(), Periodic()), Square(), 5),
+            ((2, 2, 8), Periodic(), Square(), 3),
+            ((16, 14), Periodic(), Hexagonal(), 8),
+            ((15, 13), Closed(), Hexagonal(), 7),
+        )
+        lat = Lattice(dims; boundary = b, geometry)
+        σ = voronoi(rng, lat, ncell)
+        push!(cases, with_extra(make_case(rng, lat, σ, ncell, 3ncell; counts = false)))
+    end
+    return cases
+end
+
+"""`case` with two cells joining or giving their odd sites to its largest cell, which
+does not act (many into one)."""
+function joined(case)
+    case = deepcopy(case)
+    t = argmax(case.trk.volume)
+    a, b = filter(c -> c != t && case.trk.volume[c] > 0, 1:case.ncell)[1:2]
+    with_target!(case, a, t)
+    with_target!(case, b, t; op = PART)
+    case.ev.op[t] = 0
+    return case
+end
+
+"""
+The extra trackers on `backend` against their recounts: the random and special cases,
+the record target cases (many into one), the short and hexagonal cases with and without
+targets, several rounds on one walk, and the stress cases (`stress`).
+"""
+function extra_suite(
+        backend, todev; lanes = (nothing,), groups = (nothing,), stress = true
+    )
+    rng = Xoshiro(2025)
+    cases = map(with_extra, [random_cases(rng); shape_cases(rng)])
+    walk_suite(backend, todev; lanes, groups, cases)
+    tcases = map(with_extra, [target_cases(rng); target_cases(rng; tight = true)])
+    walk_suite(backend, todev; lanes, groups, targets = true, cases = tcases)
+    short = short_cases(rng)
+    walk_suite(backend, todev; lanes, groups, cases = short)
+    walk_suite(backend, todev; lanes, groups, targets = true, cases = map(joined, short))
+    walk_rounds(backend, todev; extra = true)
+    target_rounds(backend, todev; extra = true)
+    stress && target_stress(backend, todev; extra = true)
+    # the minima are exact: a set target's, and an add target's from its own and the
+    # moved sites
+    case = with_extra(order_case())
+    r = run_round(backend, todev, case; targets = true)
+    @test (; round_ok(case, r)..., sums = true) == ALL_OK
+    rebound(backend, todev)
+    return nothing
+end
+
+"""A walk bound again to its state (`_reconvert`, as the lifecycle pipeline does when the
+arguments change) keeps its argument types and its rounds' results."""
+function rebound(backend, todev)
+    for targets in (false, true)
+        cases = targets ? target_cases(Xoshiro(3)) : random_cases(Xoshiro(3))
+        case = with_extra(first(cases))
+        s = setup_round(backend, todev, case; targets)
+        w = CorePotts._reconvert(s.w, s.scan, case.lat, s.σ, s.args.kind, s.trk)
+        @test typeof(w.buffers) == typeof(s.w.buffers)
+        site_walk!(w, event_data, new_owner, s.args, s.hooks)
+        @test round_ok(case, results((; s..., w))) == ALL_OK
+    end
+    return nothing
+end
+
+"""
+Negative controls of the Euler deltas: a rule that drops the elements of extent 2 on
+every axis (a wrong element rule) and one that credits an element at every site of the
+cell (no first-site rule) each fail the recount of every random case, while the other
+trackers still match.
+"""
+function euler_controls(backend, todev)
+    cases = map(with_extra, random_cases(Xoshiro(2024)))
+    for ctl in (1, 2)
+        CorePotts._WALK_EULER_CONTROL[] = ctl
+        try
+            for case in cases
+                ok = round_ok(case, run_round(backend, todev, case))
+                @test !ok.euler && (; ok..., euler = true) == ALL_OK
+            end
+        finally
+            CorePotts._WALK_EULER_CONTROL[] = 0
+        end
+    end
+    return nothing
+end
+
+"""A frozen rule given as a site hook: a site is frozen when its new owner has kind 2 and
+its first coordinate is even (a rule of the site, not of kinds alone)."""
+function frozen_site(args, i, x, c, n, κ)
+    @inbounds args.frozen[i] = (n != 0) & (κ == 2) & iseven(x[1])    # bounds: i ≤ sites
+    return nothing
+end
+
+"""The frozen flags a serial pass gives the walked sites of round `r` (else `false`)."""
+function expected_frozen(case, r)
+    (; lat, σ) = case
+    x = expected(case, r)
+    walked = falses(length(case.kind))
+    walked[r.list] .= true
+    return map(1:nsites(lat)) do i
+        n = x.σ[i]
+        (σ[i] != 0 && walked[σ[i]]) && n != 0 && x.kind[n] == 2 &&
+            iseven(coordinates(lat, i)[1])
+    end
+end
+
+"""The frozen rule in pass 2 on the random and record target cases, with the extra
+trackers."""
+function frozen_suite(backend, todev)
+    rng = Xoshiro(606)
+    for case in map(with_extra, random_cases(rng))
+        r = run_round(backend, todev, case; site = frozen_site)
+        @test round_ok(case, r) == ALL_OK && r.frozen == expected_frozen(case, r)
+    end
+    for case in map(with_extra, target_cases(rng))
+        r = run_round(backend, todev, case; targets = true, site = frozen_site)
+        @test round_ok(case, r) == ALL_OK && r.frozen == expected_frozen(case, r)
+    end
+    return nothing
+end
+
+"""The walk's refusals (on the host, at construction)."""
+function extra_refusals(backend, todev)
+    rng = Xoshiro(8)
+    base = with_extra(random_cases(rng)[1])
+    t = base.trk
+    bad(; kw...) = (; base..., trk = (; t..., kw...))
+    # an integer column of a weighted relation
+    w = (;
+        count = zeros(Int32, length(base.kind)), relation = relation(WSPEC, base.lat),
+        mask = nothing,
+    )
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, bad(; contacts = (t.contacts..., w))
+    )
+    @test occursin("weighted", err.value.msg)
+    # minima whose values have another type, or of an unsupported type
+    m = t.mins[1]
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, bad(; mins = ((; m..., values = Float64.(m.values)),))
+    )
+    @test occursin("site minimum", err.value.msg)
+    err = @test_throws ArgumentError setup_round(
+        backend, todev,
+        bad(; mins = ((; m..., min = Float16.(m.min), values = Float16.(m.values)),))
+    )
+    @test occursin("site minimum", err.value.msg)
+    # an Euler column of another type
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, bad(; euler = Int64.(t.euler))
+    )
+    @test occursin("Euler", err.value.msg)
+    # a periodic axis of length 1: the Euler shell wraps onto the site itself
+    lat = Lattice((12, 1); boundary = Periodic())
+    σ = Int32[x <= 6 ? 1 : 2 for x in 1:12]
+    case = make_case(rng, lat, σ, 2, 4; counts = false)
+    eu = (; euler = zeros(Int32, 4))
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, (; case..., trk = (; case.trk..., eu...))
+    )
+    @test occursin("periodic", err.value.msg)
+    # a relation that wraps two offsets onto one site on a periodic axis of length 2:
+    # refused by `relation`, and by the walk when built on another lattice
+    lat = Lattice((12, 2); boundary = Periodic())
+    @test_throws ArgumentError relation(Moore(1), lat)
+    σ = Int32[x <= 6 ? 1 : 2 for x in 1:12, _ in 1:2][:]
+    case = make_case(rng, lat, σ, 2, 4; counts = false)
+    rel = relation(Moore(1), Lattice((12, 12); boundary = Periodic()))
+    x = (; count = zeros(Int32, 4), relation = rel, mask = MASKS[1])
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, (; case..., trk = (; case.trk..., contacts = (x,)))
+    )
+    @test occursin("alias", err.value.msg)
     return nothing
 end
 
@@ -972,6 +1284,24 @@ end
         )
         @test isempty(filter(ours, check_allocs(fn, types)))
     end
+    # the same with the extra trackers, and a site hook, with and without targets
+    for targets in (false, true)
+        case = adjacent_case(; ops = targets ? () : (DIVIDE, DIVIDE))
+        targets && with_target!(case, 3, 1)
+        case = with_extra(case)
+        s = setup_round(CorePotts.CPU(), copy, case; targets, site = frozen_site)
+        W, H, A = typeof(s.w), typeof(s.hooks), typeof(s.args)
+        rule = typeof.((event_data, new_owner, s.args))
+        for (fn, types) in (
+                (site_walk!, (W, rule..., H)), (CorePotts._walk_regions_launch!, (W, H, A)),
+                (CorePotts._walk_pass1_launch!, (W, rule...)),
+                (CorePotts._walk_pass2_launch!, (W, rule..., H)),
+                (CorePotts._walk_fold_launch!, (W, H, A)),
+                (CorePotts._walk_join_launch!, (W, H, A)),
+            )
+            @test isempty(filter(ours, check_allocs(fn, types)))
+        end
+    end
     # negative control: the constructor allocates the buffers, and the rule sees it
     types = typeof.((s.scan, s.w.params.lat, s.σ, s.args.kind, s.trk, 1))
     control = check_allocs(SiteWalk, types)
@@ -1017,6 +1347,16 @@ end
     )
 end
 
+@testitem "site walk: weighted counts, Euler and minima on the CPU" setup = [
+    CP_site_walk,
+] tags = [:corepotts, :site_walk] begin
+    cpu = CorePotts.CPU()
+    extra_suite(cpu, copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64))
+    euler_controls(cpu, copy)
+    frozen_suite(cpu, copy)
+    extra_refusals(cpu, copy)
+end
+
 @testitem "site walk: serial references on the device" setup = [CP_site_walk] tags = [
     :corepotts, :site_walk, :gpu, :device, :gpu_only,
 ] begin
@@ -1056,6 +1396,28 @@ end
             b = run_round(backend, todev, case; targets = true)
             @test (a.σ, a.volume, a.anchor, a.m1, a.m2, a.counts, a.jlog) ==
                 (b.σ, b.volume, b.anchor, b.m1, b.m2, b.counts, b.jlog)
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
+@testitem "site walk: weighted counts, Euler and minima on the device" setup = [
+    CP_site_walk,
+] tags = [:corepotts, :site_walk, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        todev = PottsDevices.device_array
+        extra_suite(backend, todev; lanes = (nothing, 1, 64), groups = (nothing, 1, 7))
+        euler_controls(backend, todev)
+        frozen_suite(backend, todev)
+        # the counts (the float ones from exact unit sums), the Euler columns and the
+        # minima repeat exactly
+        for case in map(with_extra, target_cases(Xoshiro(5)))
+            a = run_round(backend, todev, case; targets = true)
+            b = run_round(backend, todev, case; targets = true)
+            @test (a.σ, a.counts, a.euler, a.euler_full, a.mins) ==
+                (b.σ, b.counts, b.euler, b.euler_full, b.mins)
         end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
