@@ -1159,7 +1159,7 @@ end
 #    `STATUS_FOLD_SIZE` and read 0; so does an `argmax` over nothing. A site fold then reads
 #    the gather's anchor (site 1 over `sites`), an index that stays in bounds.
 #  - `var`: Welford's update of the mean (`acc`) and the sum of squared deviations (`m2`);
-#    `NaN` below two values (one with `corrected = false`), as `Statistics.var`.
+#    `NaN` for fewer than two values, or none with `corrected = false`, as `Statistics.var`.
 function _fold_steps(ni, n, body, T, nsym, acc, cnt, v, site0)
     op = ni.options.op
     none = (nothing, nothing, nothing, ())
@@ -1177,11 +1177,12 @@ function _fold_steps(ni, n, body, T, nsym, acc, cnt, v, site0)
     end
     elem = _element_kind(ni, n, body)
     # bounds: a site fold's failure value is a site in range (the anchor, or 1)
-    failed = elem === :site ? (site0 === nothing ? :(Int32(1)) : :(Int32($site0))) :
+    failed = elem === :site ? (site0 === nothing ? :(Int32(1)) : :($site0 % Int32)) :
         elem === :cell ? :(Int32(0)) : :(zero($T))
     raise = :(CorePotts.fold_failed!(st.model.$(CorePotts.MODEL_STATUS)))
-    value = elem === nothing ? :($T($v)) : elem === :site ? :(Int32($nsym)) :
-        _is_cell_index(body) && op === :only ? :(Int32($v)) : :(Int32($nsym))
+    # site and cell indices fit in `Int32` (the lattice and cell-capacity limits)
+    value = elem === nothing ? :($T($v)) : elem === :site ? :($nsym % Int32) :
+        _is_cell_index(body) && op === :only ? :($v % Int32) : :($nsym % Int32)
     if op === :argmax
         # branch-free: on ROCm (LLVM AMDGPU) the form `if cnt == 0 || isless(…)` inside the
         # filter's branch kept the first element
@@ -1324,6 +1325,8 @@ function _lower_gather(args, env)
     )
     op = ni.options.op
     init, step, fin, extra = _fold_steps(ni, n, body, T, nsym, acc, cnt, v, anchor_site)
+    # the anchor is bound by name only for the folds that read it on failure
+    picks = init !== nothing
     init === nothing && (
         (init, step, fin) = if op === :sum
             :(zero($T)), :($acc += $v), acc
@@ -1374,9 +1377,10 @@ function _lower_gather(args, env)
             $acc += Int32(!$dup)
         end
     end
+    site0 = picks ? anchor_site : lower(anchor, env)
     return quote
-        let $anchor_site = $(lower(anchor, env)),
-                $x0 = CorePotts.coordinates(ctx.lattice, $anchor_site), $acc = $init,
+        let $((picks ? (:($anchor_site = $(lower(anchor, env))),) : ())...),
+                $x0 = CorePotts.coordinates(ctx.lattice, $site0), $acc = $init,
                 $cnt = 0, $flag = false, $(extra...)
 
             for $k in 1:($len)
