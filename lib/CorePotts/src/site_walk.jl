@@ -35,28 +35,29 @@
 #            thousands of events join costs one lane that long
 #
 # The new owner. The caller gives two pure functions: `f(args, c, k, d)`, the event data of
-# event cell `c` at list position `k` with daughter `d` (0 without one), and
-# `g(e, i, x)`, the new owner and its kind `(n, κ)` of site `i` at coordinates `x` owned
-# by `c`, from that event data `e`. Pass 1 calls them at each site of an event cell and at
-# each neighbor owned by an event cell (found in O(1) from the scan's proceed bits and
-# `event_of`); pass 2 calls them again at each site. So `f` and `g` must give the same
-# result at every call of a round. During the passes the walk writes only the ownership
-# (pass 2) and the contact counts of third cells (pass 1; a cell whose event waits is a
-# third cell); `f` and `g` must not read these. The volume, the moments, the anchors, the
-# site sums and the listed cells' contact counts are written only by the fold, after both
-# passes, so the rule may read them (the walk never writes the kinds). An event moves sites
-# only to its target: by default its daughter, or the medium (0) for an event without one.
-# A division, a removal, a transition (no site moves; the kind may change) and a conversion
-# into a new cell all have this form. A target hook (`WalkHooks`) may give an event
-# without a daughter another target: an empty slot whose trackers the fold sets, or a live
-# cell that keeps its sites and whose trackers the join adds to. Any number of events may
-# add to one target in a round (many into one); the join adds them in list order, so
-# float sums do not depend on the schedule. Each event's deltas stay in its own partials:
-# pass 1 makes no write across events but the third cells' integer contact counts. A moved
-# site that breaks the target rule sets the status. A new owner 0 (the medium) has kind 0,
-# whatever kind `g` gives. The producer of the targets has two duties the walk cannot
-# take over (see "Targets" in `WalkHooks`): no walked event may change an add target in
-# the same round, and a set target must not be a slot that a waiting event needs.
+# event cell `c` at list position `k` with daughter `d` (0 without one), and `g(e, i, x)`,
+# the new owner and its kind `(n, κ)` of site `i` at coordinates `x` owned by `c`, from that
+# event data `e`. Pass 1 calls them at each site of an event cell and at each neighbor owned
+# by an event cell (found in O(1) from the scan's proceed bits and `event_of`); pass 2 calls
+# them again at each site. So `f` and `g` must give the same result at every call of a
+# round. During the passes the walk writes only the ownership (pass 2) and the integer
+# contact counts of third cells (pass 1; a cell whose event waits is a third cell); `f` and
+# `g` must not read these. The volume, the moments, the anchors, the site sums and minima,
+# the Euler columns, the float contact counts and the listed cells' integer contact counts
+# are written only by the fold (and the join), after both passes, so the rule may read them
+# (the walk never writes the kinds). An event moves sites only to its target: by default its
+# daughter, or the medium (0) for an event without one. A division, a removal, a transition
+# (no site moves; the kind may change) and a conversion into a new cell all have this form.
+# A target hook (`WalkHooks`) may give an event without a daughter another target: an empty
+# slot whose trackers the fold sets, or a live cell that keeps its sites and whose trackers
+# the join adds to. Any number of events may add to one target in a round (many into one);
+# the join adds them in list order, so float sums do not depend on the schedule. Each
+# event's deltas stay in its own partials: pass 1 makes no write across events but the third
+# cells' integer contact counts and weight units (below). A moved site that breaks the
+# target rule sets the status. A new owner 0 (the medium) has kind 0, whatever kind `g`
+# gives. The producer of the targets has two duties the walk cannot take over (see "Targets"
+# in `WalkHooks`): no walked event may change an add target in the same round, and a set
+# target must not be a slot that a waiting event needs.
 #
 # Half edges. A tracker that counts pairs (contact counts, surfaces) counts ordered pairs
 # `(s, s′)` for the owner of `s`. A site is touched when its owner's event is walked. Pass
@@ -64,7 +65,26 @@
 # its daughter), and of every pair `(s′, s)` whose `s′` is untouched (to the owner of
 # `s′`, a third cell, by an atomic add). A pair of two touched sites is then counted once,
 # by its first site, and a pair of two untouched sites does not change. The relation must
-# be symmetric.
+# be symmetric, and no two of its offsets may wrap onto one site: a relation that wraps
+# around a short periodic axis (reach 1 on length 1 or 2) is refused.
+#
+# Float contact counts (a weighted surface or any count in a float column) add integer
+# weight units (`_weight_units`, or one unit per pair when unweighted) in pass 1, as the
+# integer counts add pairs; the fold converts each cell's unit sum once (`_wvalue`), so the
+# sums are exact up to that one rounding, in any order. A third cell's units go to an
+# `Int64` accumulator per cell (`w3`) with a list of the cells it holds, which the fold of
+# a valid round converts and every fold clears.
+#
+# Euler characteristics (`euler`, the 2·N-face adjacency, and `euler_full`, the full
+# adjacency) change only for the event cell and its target. Pass 1 adds local element
+# deltas, each element credited once per cell at its first site (see "Euler: local
+# element deltas" below); the sums are exact integers in any order.
+#
+# Site minima (`mins`, `(; min, stale, values)`). Pass 2 visits every site of an event
+# cell, so it takes the exact minimum of the cell's remaining sites and of the sites moved
+# to its target (as order-preserving integer keys, by atomic min); the fold sets them and
+# clears `stale`, and an add target takes the smaller of its own and the moved sites' and
+# keeps its `stale` flag.
 #
 # Accumulation. A lane adds the deltas of a run (its consecutive items of one event) in
 # registers and adds them, once per run, to the partial slot of the event and its
@@ -125,12 +145,17 @@ about its anchor, in one pass over the lattice (a round without events walks no 
 - `lattice::Lattice`: the lattice (fewer than `typemax(Int32)` sites).
 - `ownership`: the owner of every site (`Int32`, on the backend).
 - `kind`: the kind of every cell slot (the medium has kind 0).
-- `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = ())`: the volume and the
-  moment columns (`geometry.jl`; integer moment sums), contact counts
-  `(; count, relation, mask)` (a resolved symmetric relation and a kind mask, as in
-  [`ContactCount`](@ref), or `mask = nothing` to count every other owner, as a surface
-  does, whatever its kind; integer counts) and site sums `(; sum, values)`
-  (`sum[c] = Σ values[s]` over the sites of `c`, any number type).
+- `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = (), mins = (), euler,
+  euler_full)` (the last three optional): the volume and the moment columns
+  (`geometry.jl`; integer moment sums), contact counts `(; count, relation, mask)` (a
+  resolved symmetric relation and a kind mask, as in [`ContactCount`](@ref), or
+  `mask = nothing` to count every other owner, as a surface does, whatever its kind; an
+  integer column needs an unweighted relation, a float column takes any), site sums
+  `(; sum, values)` (`sum[c] = Σ values[s]` over the sites of `c`, any number type), site
+  minima `(; min, stale, values)` (`min[c]` the least `values[s]` over the sites of `c`,
+  `typemax` for none; `Int32`, `Int64`, `Float32` or `Float64`, no NaN; `stale::Bool`
+  flags as in [`recompute_site_min!`](@ref)) and the `Int32` Euler columns `euler` and
+  `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and `Val(:full)`).
 
 # Keywords
 - `rule = (f, g, args)`: the new-owner functions and arguments of the rounds, used to
@@ -327,31 +352,78 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
     foreach(_walk_contacts(t)) do x
         length(x.count) == cap ||
             throw(DimensionMismatch("a contact count must hold the capacity"))
-        eltype(x.count) <: Integer ||
-            throw(ArgumentError("a contact count must hold integers"))
+        T = eltype(x.count)
+        T <: Integer || T <: AbstractFloat ||
+            throw(ArgumentError("a contact count must hold integers or floats, got $T"))
         x.relation isa Relation{N} ||
             throw(ArgumentError("a contact count needs a resolved relation"))
         is_symmetric(x.relation) ||
             throw(ArgumentError("a contact count needs a symmetric relation"))
-        x.relation.weights === nothing ||
-            throw(ArgumentError("a contact count needs an unweighted relation"))
+        # a periodic axis of length 1 or 2 wraps two offsets onto one site (or one onto
+        # the site itself), which the pair deltas would count twice: refused
+        _check_aliasing(x.relation.offsets, lat)
+        T <: Integer && x.relation.weights !== nothing && throw(
+            ArgumentError(
+                "a weighted relation needs a float contact count (or surface) column, " *
+                    "got $T"
+            )
+        )
     end
     foreach(_walk_sums(t)) do x
         length(x.sum) == cap && length(x.values) == nsites(lat) ||
             throw(DimensionMismatch("a site sum must hold the capacity and the sites"))
     end
+    foreach(_walk_mins(t)) do x
+        length(x.min) == cap && length(x.stale) == cap &&
+            length(x.values) == nsites(lat) || throw(
+            DimensionMismatch("a site minimum must hold the capacity and the sites")
+        )
+        T = eltype(x.min)
+        T in (Int32, Int64, Float32, Float64) && eltype(x.values) === T || throw(
+            ArgumentError(
+                "a site minimum and its values must both hold Int32, Int64, Float32 " *
+                    "or Float64, got $T and $(eltype(x.values))"
+            )
+        )
+        eltype(x.stale) === Bool ||
+            throw(ArgumentError("the stale flags of a site minimum must hold Bool"))
+    end
+    eu = _walk_euler_cols(t)
+    foreach(eu) do x
+        length(x.col) == cap ||
+            throw(DimensionMismatch("an Euler column must hold the capacity"))
+        eltype(x.col) === Int32 ||
+            throw(ArgumentError("an Euler column must hold Int32"))
+    end
+    isempty(eu) || check_shell_lattice(lat, "euler")
     return nothing
 end
 
 _walk_contacts(t) = haskey(t, :contacts) ? t.contacts : ()
 _walk_sums(t) = haskey(t, :sums) ? t.sums : ()
+_walk_mins(t) = haskey(t, :mins) ? t.mins : ()
+
+# the contact counts in integer columns (atomic adds) and in float columns (weight units)
+_walk_int_contacts(t) = filter(x -> eltype(x.count) <: Integer, _walk_contacts(t))
+_walk_float_contacts(t) = filter(x -> eltype(x.count) <: AbstractFloat, _walk_contacts(t))
+
+"""The Euler columns of the trackers: `(; col, adj)` for `euler` (`adj = Val(:face)`)
+and `euler_full` (`Val(:full)`), those present."""
+function _walk_euler_cols(t)
+    face = haskey(t, :euler) ? ((; col = t.euler, adj = Val(:face)),) : ()
+    full = haskey(t, :euler_full) ? ((; col = t.euler_full, adj = Val(:full)),) : ()
+    return (face..., full...)
+end
 
 """
 The contact counts grouped by relation: `(; relation, counts, masks, row)` per relation,
 with the counts that use it, their kind masks and the partial row before the group's
-first (the counts of a group share one visit of each neighbor).
+first (the counts of a group share one visit of each neighbor). With `n` (the counts in
+float columns, sums over at most `n` sites), each group also holds the relation's integer
+weight units `q` and their scale `e` (`_weight_units`; `_unit_weights` for an unweighted
+relation).
 """
-function _walk_groups(contacts)
+function _walk_groups(contacts, n = nothing)
     rels, members = [], Vector{Any}[]
     for x in contacts
         i = findfirst(==(x.relation), rels)
@@ -359,12 +431,17 @@ function _walk_groups(contacts)
             push!(members[i], x)
     end
     rows = cumsum([0; length.(members)])
-    return Tuple(
-        (;
-            relation = rels[i], counts = Tuple(x.count for x in members[i]),
-            masks = Tuple(_walk_mask(x.mask) for x in members[i]), row = Int32(rows[i]),
-        ) for i in eachindex(rels)
+    return Tuple(_walk_group(rels[i], members[i], rows[i], n) for i in eachindex(rels))
+end
+function _walk_group(rel, xs, row, ::Nothing)
+    return (;
+        relation = rel, counts = Tuple(x.count for x in xs),
+        masks = Tuple(_walk_mask(x.mask) for x in xs), row = Int32(row),
     )
+end
+function _walk_group(rel, xs, row, n::Integer)
+    u = something(_weight_units(rel, n), _unit_weights(rel, n))
+    return (; _walk_group(rel, xs, row, nothing)..., u.q, u.e)
 end
 
 # a kind mask, or `nothing`: every owner counts (`_kind_bit`)
@@ -382,7 +459,9 @@ function _walk_params(
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     cap = scan.capacity
     slots = cap + G
-    nc = length(_walk_contacts(trackers))
+    nc = length(_walk_int_contacts(trackers))
+    nw = length(_walk_float_contacts(trackers))
+    ne = length(_walk_euler_cols(trackers))
     own = (;
         # the exact boxes of the round's event cells about their anchors, empty between
         # rounds (the box pass sets them, the fold empties them)
@@ -396,11 +475,42 @@ function _walk_params(
         pmom = z(eltype(trackers.m1), N + npairs(N), slots),
         psum = map(x -> z(eltype(x.sum), slots), _walk_sums(trackers)), gsz = z(Int32, 1),
         tg = targets ? _walk_tbufs(b, eltype(trackers.m1), N, cap, slots) : nothing,
+        # the counts in float columns: their partials in weight units (rows: event cell,
+        # then target), and the third cells' units by cell (`_walk_w3`)
+        pw = nw > 0 ? z(Int64, 2 * nw, slots) : nothing,
+        w3 = nw > 0 ? _walk_w3(b, nw, cap) : nothing,
+        # the Euler partials (rows: event cell, then target)
+        peu = ne > 0 ? z(Int32, 2 * ne, slots) : nothing,
+        ectl = Val(_WALK_EULER_CONTROL[]),
+        # the site minima's partial keys (rows: the event cell, the target)
+        pmin = map(_walk_mins(trackers)) do x
+            _walk_fill(b, _walk_min_key(typemax(eltype(x.min))), 2, slots)
+        end,
         L = Int(L), steps = _scan_steps(L), G = Int(G), W = Int(L),
         items = Int32(items),
     )
     return _walk_bind(scan, lat, σ, kind, trackers, own)
 end
+
+"""
+The third cells' weight units of the counts in float columns (`nw` counts, `cap` cells):
+`acc[r, q]`, the units pass 1 adds to count `r` of third cell `q` (atomic); `mark[q]`, 1
+once `q` is listed; `list[1:n[1]]`, the cells listed this round, each once. The fold adds
+each listed cell's units to its columns, converted once, and clears them; the regions of
+the next round empty the list.
+"""
+function _walk_w3(b, nw, cap)
+    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    return (;
+        acc = z(Int64, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
+        n = z(Int32, 1),
+    )
+end
+
+# Negative controls of the Euler deltas (tests only): 0 the exact rule, 1 a wrong element
+# rule (the elements of extent 2 on every axis are left out), 2 no first-site rule (every
+# touched site of an element counts it). Read when a walk is built.
+const _WALK_EULER_CONTROL = Ref(0)
 
 """
 The buffers of record targets, for `cap` cell slots and `slots` partial slots:
@@ -425,6 +535,11 @@ end
 own buffers and sizes `own` (`_walk_params`, or the arguments of a walk)."""
 function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
     sums = map(x -> (; x.sum, x.values), _walk_sums(trackers))
+    mins = map(
+        (x, pm) -> (; x.min, x.stale, x.values, pmin = pm), _walk_mins(trackers), own.pmin
+    )
+    euler = map(x -> (; x..., ctl = own.ectl), _walk_euler_cols(trackers))
+    ints = _walk_int_contacts(trackers)
     return (;
         # the scan's results
         list = scan.list, first = scan.first, free = scan.free,
@@ -432,10 +547,12 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         # the state
         lat, σ, kind, boxes = (; ref = trackers.anchor, own.boxes.lo, own.boxes.hi),
         volume = trackers.volume, anchor = trackers.anchor, m1 = trackers.m1,
-        m2 = trackers.m2, contacts = _walk_groups(_walk_contacts(trackers)), sums,
+        m2 = trackers.m2, contacts = _walk_groups(ints), sums,
+        wcontacts = _walk_groups(_walk_float_contacts(trackers), nsites(lat)), euler,
+        mins,
         # the walk's buffers
-        own.event_of, own.off, own.wtot, own.pint, nc = length(_walk_contacts(trackers)),
-        own.pmom, own.psum, own.gsz, own.tg,
+        own.event_of, own.off, own.wtot, own.pint, nc = length(ints),
+        own.pmom, own.psum, own.gsz, own.tg, own.pw, own.w3, own.peu,
         # sizes
         own.L, own.steps, own.G, own.W, own.items,
     )
@@ -445,11 +562,18 @@ end
 `lat`, the ownership `σ`, `kind` and `trackers`, and converted in the current task (see
 `_launch_holds`); `w`'s own buffers are kept."""
 function _reconvert(w::SiteWalk, scan::AllocationScan, lat::Lattice, σ, kind, trackers)
-    p = _walk_bind(scan, lat, σ, kind, trackers, w.buffers)
+    p = _walk_bind(scan, lat, σ, kind, trackers, _walk_own(w.buffers))
     return SiteWalk(
         w.backend, w.capacity, w.lanes, w.chunks, w.bound, p, _launch_args(w.regions!, p),
         w.boxes!, w.regions!, w.pass1!, w.pass2!, w.fold!, w.join!
     )
+end
+
+# The walk's own buffers from its bound arguments `p` (`_walk_params`' form): the minima's
+# partial keys and the Euler control are bound into the trackers.
+function _walk_own(p)
+    ectl = isempty(p.euler) ? Val(_WALK_EULER_CONTROL[]) : first(p.euler).ctl
+    return merge(p, (; pmin = map(x -> x.pmin, p.mins), ectl))
 end
 
 function _walk_fill(b, v, dims...)
@@ -844,9 +968,14 @@ Exactly one lane writes it. Lane 1 also writes the status and `off[1] = 0`."""
         @inbounds p.wtot[_WALK_STATUS] =
             Int32(@inbounds(p.stotals[_ALLOC_STATUS]) != Int32(0))
         @inbounds p.off[1] = Int32(0)
+        _walk_w3_reset!(p.w3)
     end
     return nothing
 end
+
+# the third cells' list emptied before pass 1 (the fold of the last round has read it)
+@inline _walk_w3_reset!(::Nothing) = nothing
+@inline _walk_w3_reset!(w3) = (@inbounds w3.n[1] = Int32(0); nothing)   # n has 1 entry
 
 """
 The regions, one workgroup of `L` lanes, each with `⌈m / L⌉` consecutive list entries:
@@ -1063,7 +1192,8 @@ calls `_walk_event!` on each event's run of them.
     return nothing
 end
 
-"""Items `r0` to `r1 - 1` of event `k`'s region (pass 2: the writes and the site hook)."""
+"""Items `r0` to `r1 - 1` of event `k`'s region (pass 2: the writes, the site hook and
+the site minima, added once to the event's slot of workgroup `wg`)."""
 @inline function _walk_event!(
         ::_Pass2, p, f::F, g::G, args, h::H, k, wg, r0, r1
     ) where {F, G, H}
@@ -1072,6 +1202,7 @@ end
     e = f(args, c, k, _walk_daughter(p, k))
     reg = _walk_region(p.boxes, c, p.lat)
     o = _walk_decode(reg, r0)
+    mn = map(_MinEmpty(), p.mins)
     for _ in r0:(r1 - 1)
         x = _walk_coords(o, reg)
         i = linear_index(p.lat, x)
@@ -1080,14 +1211,64 @@ end
             n, kn = _walk_new(@inline g(e, i, x))
             n != c && (@inbounds p.σ[i] = n)
             h.site(args, i, x, c, n, kn)
+            # pass 2 runs only in a valid round: a moved site goes to the target
+            mn = map(_MinSite(i, n == c, (n != c) & (n != Int32(0))), p.mins, mn)
         end
         o = _walk_next(o, reg)
     end
+    map(_MinFlush(k + wg - 1), p.mins, mn)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Site minima: order-preserving integer keys, so the minima are exact atomic mins in any
+# order. An integer is its own key; a float's bits, with the magnitude bits of a negative
+# value flipped, order as the floats do (-0.0 before 0.0; the values must not be NaN).
+# Flipping twice gives the bits back.
+
+@inline _walk_min_key(v::Union{Int32, Int64}) = v
+@inline _walk_min_key(v::Float32) = _walk_min_flip(reinterpret(Int32, v))
+@inline _walk_min_key(v::Float64) = _walk_min_flip(reinterpret(Int64, v))
+@inline _walk_min_flip(b::Signed) = b ⊻ ((b >> (8 * sizeof(b) - 1)) & typemax(b))
+@inline _walk_min_value(::Type{T}, k::T) where {T <: Union{Int32, Int64}} = k
+@inline _walk_min_value(::Type{Float32}, k::Int32) = reinterpret(Float32, _walk_min_flip(k))
+@inline _walk_min_value(::Type{Float64}, k::Int64) = reinterpret(Float64, _walk_min_flip(k))
+# the key of an empty minimum: the key of `typemax` (`recompute_site_min!`'s empty cell)
+@inline _walk_min_empty(x) = _walk_min_key(typemax(eltype(x.min)))
+
+struct _MinEmpty end
+@inline (::_MinEmpty)(x) = (_walk_min_empty(x), _walk_min_empty(x))
+
+"""A run's minimum keys `(staying, moved)` of one tracker with site `i`: `stay`, it stays
+with the event cell; `move`, it moves to the target."""
+struct _MinSite
+    i::Int
+    stay::Bool
+    move::Bool
+end
+@inline function (s::_MinSite)(x, m)
+    # bounds: i ≤ the sites, the length of the values
+    v = _walk_min_key(@inbounds x.values[s.i])
+    return ifelse(s.stay, min(m[1], v), m[1]), ifelse(s.move, min(m[2], v), m[2])
+end
+
+"""A run's minimum keys into slot `j` (atomic min; an empty key is not written)."""
+struct _MinFlush
+    j::Int
+end
+@inline function (f::_MinFlush)(x, m)
+    z = _walk_min_empty(x)
+    # bounds: 2 rows; j ≤ capacity + G, the columns of pmin
+    m[1] != z && Atomix.@atomic x.pmin[1, f.j] min m[1]
+    m[2] != z && Atomix.@atomic x.pmin[2, f.j] min m[2]
     return nothing
 end
 
 """The zero deltas of a run (`m1t`, `m2t`: the moments about an add target's anchor,
-empty in a walk without record targets)."""
+empty in a walk without record targets; `wc`, `wt`: the weight units of the counts in
+float columns; `ec`, `et`: the Euler deltas; `mins`: the empty minimum keys, which pass 1
+carries unchanged and the fold reads). A tracker the walk does not keep has an empty
+tuple."""
 @inline function _walk_zero(p, ::Lattice{N}) where {N}
     TM = eltype(p.pmom)
     dc = map(_ZeroCounts(), p.contacts)
@@ -1095,12 +1276,22 @@ empty in a walk without record targets)."""
     m2 = ntuple(_ -> zero(TM), Val(npairs(N)))
     m1t, m2t = p.tg === nothing ? ((), ()) : (m1, m2)
     sums = map(_ZeroOf(), p.psum)
-    return (; moved = Int32(0), m1, m2, m1t, m2t, dc, dt = dc, sums)
+    wc = map(_ZeroUnits(), p.wcontacts)
+    ec = map(_ -> Int32(0), p.euler)
+    mins = map(_MinEmpty(), p.mins)
+    return (;
+        moved = Int32(0), m1, m2, m1t, m2t, dc, dt = dc, sums, wc, wt = wc, ec, et = ec,
+        mins,
+    )
 end
 struct _ZeroOf end
 @inline (::_ZeroOf)(a) = zero(eltype(a))
 struct _ZeroCounts end
 @inline (::_ZeroCounts)(grp) = map(_ -> Int32(0), grp.masks)
+struct _ZeroUnits end
+@inline (::_ZeroUnits)(grp) = map(_ -> Int64(0), grp.masks)
+struct _AddUnitSums end
+@inline (::_AddUnitSums)(a, b) = map(+, a, b)
 struct _AddFirst end
 @inline (::_AddFirst)(a, r) = map(+, a, r[1])
 struct _AddSecond end
@@ -1153,10 +1344,14 @@ end
     end
     nb = _WalkNeighbors(p, f, g, args, e, ev.c, n, ev.kc, kn, x, i)
     cs = map(nb, p.contacts)
+    ws = map(_WalkWeighted(nb), p.wcontacts)
     sums = map(_SiteValue(i, mv), p.sums, acc.sums)
+    ec, et = _walk_euler_site(p.euler, nb, ev, acc.ec, acc.et)
     return (;
         moved = acc.moved + Int32(mv), m1, m2, m1t, m2t,
         dc = map(_AddFirst(), acc.dc, cs), dt = map(_AddSecond(), acc.dt, cs), sums,
+        wc = map(_AddFirst(), acc.wc, ws), wt = map(_AddSecond(), acc.wt, ws), ec, et,
+        acc.mins,
     )
 end
 
@@ -1290,6 +1485,281 @@ list position is in the walked prefix."""
     return Int(@inbounds p.event_of[q]) <= _walk_walked(p)
 end
 
+"""
+The neighbors of a touched site for the counts in float columns of one relation: as
+`_WalkNeighbors`, with each pair's change in the relation's integer weight units (the
+kind bit times the offset's units, in `Int64`, so the sums are exact in any order). The
+change of a reverse pair `(y, x)`, `y` untouched, goes to the units of `y`'s owner, a
+third cell, which the fold converts once (`_walk_w3`).
+"""
+struct _WalkWeighted{W}
+    w::W
+end
+@inline function (v::_WalkWeighted)(grp)
+    w = v.w
+    z = map(_ -> Int64(0), grp.masks)
+    return fold_neighbors(_WalkWPair(w, grp), (z, z), w.p.lat, w.x, w.i, grp.relation)
+end
+
+struct _WalkWPair{W, R}
+    w::W
+    grp::R
+end
+@inline function (v::_WalkWPair)(acc, k, y, s)
+    w, grp = v.w, v.grp
+    dc, dt = acc
+    # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
+    q = @inbounds w.p.σ[s]
+    qn, kqo, kqn, touched = _walk_label(w, q, s, y)
+    h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
+    # bounds: k ≤ length(relation), the length of the units (fold_neighbors unrolls k)
+    u = @inbounds grp.q[k]
+    r = map(h, grp.masks)
+    dc = map(_AddUnits(u, 1), dc, r)
+    dt = map(_AddUnits(u, 2), dt, r)
+    if !touched & (q != Int32(0))
+        rows = ntuple(j -> Int(grp.row) + j, Val(length(grp.masks)))
+        map(_WalkWReverse(h, u, w.p.w3), grp.masks, rows)
+        _walk_w3_list!(w.p.w3, q)
+    end
+    return (dc, dt)
+end
+
+struct _AddUnits
+    u::Int64
+    side::Int
+end
+@inline (a::_AddUnits)(v, r) = v + Int64(ifelse(a.side == 1, r[1], r[2])) * a.u
+
+"""The change of the reverse edge `(y, x)`, `y` untouched, in units `u`, added to the
+third-cell units of its owner (count row `row`)."""
+struct _WalkWReverse{A}
+    h::_WalkEdge
+    u::Int64
+    w3::A
+end
+@inline function (r::_WalkWReverse)(mask, row)
+    h = r.h
+    δ = ifelse(h.q != h.n, _kind_bit(mask, h.kn), Int32(0)) - _kind_bit(mask, h.kc)
+    # bounds: row ≤ nw, the rows of acc; q is an owner, ≤ the capacity, its columns
+    δ != Int32(0) && Atomix.@atomic r.w3.acc[row, h.q] += Int64(δ) * r.u
+    return nothing
+end
+
+"""List third cell `q` once per round (an atomic exchange of its mark; read first, as
+most pairs meet a cell already listed)."""
+@inline function _walk_w3_list!(w3, q)
+    # bounds: q ≤ the capacity, the length of mark and list; n has 1 entry, and each
+    # cell is listed once, so n ≤ the capacity
+    @inbounds(w3.mark[q]) != Int32(0) && return nothing
+    prev = Atomix.@atomicswap w3.mark[q] = Int32(1)
+    if prev == Int32(0)
+        j = Atomix.@atomic w3.n[1] += Int32(1)
+        @inbounds w3.list[j] = q
+    end
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Euler: local element deltas. χ of a cell is a signed count of the complex cells its
+# sites span (`euler.jl`). Each complex cell is an element: a box of sites, of extent 1 or
+# 2 on each axis, with a sign; under `:face` (and on the hexagonal lattice: sites, edges
+# and triangles) it belongs to a cell that owns all its sites, under `:full` (the closed
+# unit voxels) to every cell that owns one of them. A site lies in the 3^N elements of its
+# 3^N box that hold it (13 on the hexagonal lattice). Positions of the box are bits
+# `Σ_d (o_d + 1)·3^(d-1)` of a mask; a position off a closed face or outside the domain
+# sets no bit.
+#
+# Attribution: only the event cell `c` and its target `t` change χ (third cells keep
+# their sites). Pass 1 at a site `x` of `c` adds, for each element `E` holding `x`, the
+# change of `c`'s membership when no site of `E` before `x` (linear index) is owned by
+# `c`, and the change of `t`'s membership when `x` moves to `t` and no site of `E` before
+# `x` moves to `t`. Every element that holds a site of `c` is thus counted once for `c`,
+# at its first site of `c` (`c` gains no site), and every element that holds a site
+# moving to `t` once for `t`, at the first of them, whichever event moves it. The deltas
+# go to the event's partials; their sums are exact integers in any order. On a periodic
+# axis of length 2 the sites before and after `x` coincide but an element holds distinct
+# sites; length 1 is refused (`check_shell_lattice`).
+
+const _WALK_POW3 = (1, 3, 9, 27)
+
+"""The elements of the 3^N box that hold its center, as `(mask, sign, top)`: per axis
+the center alone, or with the site before or after it; `top`, extent 2 on every axis.
+`full`: the signs of the closed-voxel complex, `(-1)^(N - k)` for `k` axes of extent 2
+(else `(-1)^k`)."""
+function _walk_box_elements(N, full::Bool)
+    els = Tuple{UInt32, Int32, Bool}[]
+    for a in Iterators.product(ntuple(_ -> 0:2, N)...)
+        m = UInt32(0)
+        span = map(v -> (v == 0 ? (0,) : v == 1 ? (-1, 0) : (0, 1)), a)
+        for o in Iterators.product(span...)
+            m |= UInt32(1) << sum((o[d] + 1) * _WALK_POW3[d] for d in 1:N)
+        end
+        k = count(!=(0), a)
+        push!(els, (m, Int32(isodd(full ? N - k : k) ? -1 : 1), k == N))
+    end
+    return Tuple(els)
+end
+"""The hexagonal elements that hold a site: the site, its 6 edges and the 6 triangles of
+neighboring edge pairs (`top`)."""
+function _walk_hex_elements()
+    bit(o) = UInt32(1) << ((o[1] + 1) + 3 * (o[2] + 1))
+    v = bit((0, 0))
+    edges = map(o -> (v | bit(o), Int32(-1), false), _HEX_SHELL)
+    tris = ntuple(6) do j
+        (v | bit(_HEX_SHELL[j]) | bit(_HEX_SHELL[mod1(j + 1, 6)]), Int32(1), true)
+    end
+    return ((v, Int32(1), false), edges..., tris...)
+end
+const _WALK_EULER_SQUARE = (_walk_box_elements(2, false), _walk_box_elements(2, true))
+const _WALK_EULER_CUBE = (_walk_box_elements(3, false), _walk_box_elements(3, true))
+const _WALK_EULER_HEX = _walk_hex_elements()
+
+"""The elements of `adjacency` on the lattice and whether one site makes a member
+(`Val(true)`, `:full`) or all of them (`Val(false)`)."""
+@inline _walk_euler_elements(::Lattice{2, M, Hexagonal}, ::Val{:face}) where {M} =
+    (_WALK_EULER_HEX, Val(false))
+@inline _walk_euler_elements(::Lattice{2, M, Hexagonal}, ::Val{:full}) where {M} =
+    (_WALK_EULER_HEX, Val(false))
+@inline _walk_euler_elements(::Lattice{2}, ::Val{:face}) =
+    (_WALK_EULER_SQUARE[1], Val(false))
+@inline _walk_euler_elements(::Lattice{2}, ::Val{:full}) =
+    (_WALK_EULER_SQUARE[2], Val(true))
+@inline _walk_euler_elements(::Lattice{3}, ::Val{:face}) = (_WALK_EULER_CUBE[1], Val(false))
+@inline _walk_euler_elements(::Lattice{3}, ::Val{:full}) = (_WALK_EULER_CUBE[2], Val(true))
+# the box positions some element holds (the hexagonal box leaves out (1, 1), (-1, -1))
+@inline _walk_euler_used(::Lattice{2, M, Hexagonal}) where {M} = UInt32(0x00fe)
+@inline _walk_euler_used(::Lattice{2}) = UInt32(0x01ff)
+@inline _walk_euler_used(::Lattice{3}) = UInt32(0x07ffffff)
+
+@inline _walk_member(E, m, ::Val{true}) = Int32((E & m) != UInt32(0))
+@inline _walk_member(E, m, ::Val{false}) = Int32((E & ~m) == UInt32(0))
+@inline _walk_pick3(k, t) = ifelse(k == 0, t[1], ifelse(k == 1, t[2], t[3]))
+@inline _walk_ctl(::Val{C}) where {C} = C
+# the base-3 digits of box position `pos`, one per axis (a function of its own, so that the
+# loop's counter is not captured by the closure)
+@inline function _walk_digits(pos, ::Val{N}) where {N}
+    return ntuple(d -> rem(div(pos, _WALK_POW3[d]), 3), Val(N))
+end
+
+"""The coordinates of axis `d` of the 3^N box around `x`: `x[d] - 1`, `x[d]`, `x[d] + 1`,
+wrapped or clamped as `_box_axis`."""
+@inline function _walk_axis_coords(lat::Lattice, x, d)
+    n = lat.dims[d]
+    p = lat.periodic[d]
+    v = x[d]
+    return ifelse(v > 1, v - 1, ifelse(p, n, 1)), v, ifelse(v < n, v + 1, ifelse(p, 1, n))
+end
+
+"""The Euler deltas of site `w.x` of event cell `w.c` (new owner `w.n`), added to the
+event cell's `ec` and the target's `et`, one per Euler column."""
+@inline _walk_euler_site(::Tuple{}, w, ev, ec, et) = (ec, et)
+@inline function _walk_euler_site(eu::Tuple, w, ev, ec, et)
+    m = _walk_euler_masks(w, ev)
+    lat = w.p.lat
+    ec = map(_EulerDelta(lat, m.oc, m.nc, m.oc & m.lt), eu, ec)
+    # a site that moves to the target: the target's deltas, at the first moving site
+    if (ev.t != Int32(0)) & (w.n == ev.t)
+        et = map(_EulerDelta(lat, m.ot, m.nt, (m.nt & ~m.ot) & m.lt), eu, et)
+    end
+    return ec, et
+end
+
+"""
+The masks of the 3^N box around site `w.x` (linear index `w.i`): `oc`, `nc`, the
+positions the event cell owns before and after the round; `ot`, `nt`, the same for the
+target `ev.t` (none for the medium); `lt`, the positions before `w.i`. The new owners
+come from the rule: `g` at the event cell's sites and, when the target is added to, `f`
+and `g` at the sites of the other walked events (which may move sites to it). One loop
+over the positions (not unrolled: each iteration may call the rule).
+"""
+@inline function _walk_euler_masks(w::_WalkNeighbors, ev)
+    p = w.p
+    lat = p.lat
+    N = ndims(lat)
+    P = _WALK_POW3[N + 1]
+    C = (P - 1) >> 1
+    x, i, c, t, n = w.x, w.i, w.c, ev.t, w.n
+    ax = ntuple(d -> _box_axis(lat, x, d), Val(N))
+    cx = ntuple(d -> _walk_axis_coords(lat, x, d), Val(N))
+    used = _walk_euler_used(lat)
+    live = t != Int32(0)
+    z = UInt32(0)
+    b0 = UInt32(1) << C
+    oc, nc = b0, ifelse(n == c, b0, z)
+    ot, nt, lt = z, ifelse(live & (n == t), b0, z), z
+    pos = 0
+    while pos < P
+        b = UInt32(1) << pos
+        if ((used & b) != z) & (pos != C)
+            dg = _walk_digits(pos, Val(N))
+            # s is in 1:nsites (each axis term is clamped onto the lattice), so the load
+            # is safe even off a closed face, where `inside` discards it
+            s = 1 + sum(ntuple(d -> _walk_pick3(dg[d], ax[d][1]), Val(N)))
+            inside = all(ntuple(d -> _walk_pick3(dg[d], ax[d][2]), Val(N)))
+            if inside && _mask_at(lat.mask, s)
+                y = ntuple(d -> _walk_pick3(dg[d], cx[d]), Val(N))
+                # bounds: s ≤ the sites, the length of σ
+                q = @inbounds p.σ[s]
+                nq = _walk_euler_new(w, ev, q, s, y)
+                oc |= ifelse(q == c, b, z)
+                nc |= ifelse(nq == c, b, z)
+                ot |= ifelse(live & (q == t), b, z)
+                nt |= ifelse(live & (nq == t), b, z)
+                lt |= ifelse(s < i, b, z)
+            end
+        end
+        pos += 1
+    end
+    return (; oc, nc, ot, nt, lt)
+end
+
+"""The new owner of site `s` (coordinates `y`, owner `q`) as the Euler masks need it:
+from `g` at the event cell's sites; from the other walked events only when the target
+is added to (a set target takes sites from its own event alone); else the owner."""
+@inline function _walk_euler_new(w::_WalkNeighbors, ev, q, s, y)
+    p = w.p
+    if q == w.c
+        return _walk_new(@inline w.g(w.e, s, y))[1]
+    elseif ev.add & (q != Int32(0)) && _walk_touched(p, q)
+        # bounds: q's event is walked, so it is listed and event_of[q] ≤ m
+        k = Int(@inbounds p.event_of[q])
+        return _walk_new(w.g(w.f(w.args, q, k, _walk_daughter(p, k)), s, y))[1]
+    end
+    return q
+end
+
+"""One Euler column's delta at a site, added to `a`: the signed membership changes
+(`mo` before, `mn` after) of the elements that hold no position of `earlier`. The
+element loop is unrolled (constant masks)."""
+struct _EulerDelta{L}
+    lat::L
+    mo::UInt32
+    mn::UInt32
+    earlier::UInt32
+end
+@inline function (d::_EulerDelta)(x, a)
+    els, any = _walk_euler_elements(d.lat, x.adj)
+    ctl = _walk_ctl(x.ctl)
+    # `reduce(+)`, not `sum`: `sum` widens `Int32` to `Int`, which would change the type
+    # of the run's accumulator
+    return a + reduce(+, map(_EulerElement(d.mo, d.mn, d.earlier, any, ctl), els))
+end
+struct _EulerElement{A}
+    mo::UInt32
+    mn::UInt32
+    earlier::UInt32
+    any::A
+    ctl::Int
+end
+@inline function (e::_EulerElement)(el)
+    E, sgn, top = el
+    first = ((E & e.earlier) == UInt32(0)) | (e.ctl == 2)
+    keep = !(top & (e.ctl == 1))
+    δ = _walk_member(E, e.mn, e.any) - _walk_member(E, e.mo, e.any)
+    return ifelse(first & keep, sgn * δ, Int32(0))
+end
+
 """Add a run's deltas to slot `j` (atomic: several lanes of a device workgroup share it)."""
 @inline function _walk_flush!(p, acc, j)
     N = ndims(p.lat)
@@ -1301,6 +1771,23 @@ end
     _walk_atomic_rows!(pmom, acc.m2, N, j)
     _walk_moments_flush!(p.tg, acc.m1t, acc.m2t, j)
     map(_FlushSum(j), p.psum, acc.sums)
+    _walk_units_flush!(p.pw, p.wcontacts, acc.wc, acc.wt, j)
+    # bounds: rows 2·length(euler) of peu (an empty tuple writes nothing)
+    _walk_atomic_rows!(p.peu, acc.ec, 0, j)
+    _walk_atomic_rows!(p.peu, acc.et, length(p.euler), j)
+    return nothing
+end
+
+"""Add the weight units of the counts in float columns to slot `j`: count `q` of a group
+has rows `row + q` (its event cell) and `nw + row + q` (its target)."""
+@inline _walk_units_flush!(::Nothing, grps, wc, wt, j) = nothing
+@inline function _walk_units_flush!(pw, grps, wc, wt, j)
+    nw = size(pw, 1) >> 1
+    map(grps, wc, wt) do grp, a, b
+        # rows row + q and nw + row + q ≤ 2nw, the rows of pw
+        _walk_atomic_rows!(pw, a, Int(grp.row), j)
+        _walk_atomic_rows!(pw, b, nw + Int(grp.row), j)
+    end
     return nothing
 end
 
@@ -1397,6 +1884,9 @@ end
     end
     _walk_tslot_merge!(p.tg, N, j, i)
     map(_SlotMerge(j, i), p.psum)
+    _walk_rows_merge!(p.pw, j, i)
+    _walk_rows_merge!(p.peu, j, i)
+    map(_MinMerge(j, i), p.mins)
     _walk_slot_clear!(p, i)
     return nothing
 end
@@ -1413,6 +1903,50 @@ end
     end
     _walk_tslot_clear!(p.tg, N, j)
     map(_SlotClear(j), p.psum)
+    _walk_rows_clear!(p.pw, j)
+    _walk_rows_clear!(p.peu, j)
+    map(_MinClear(j), p.mins)
+    return nothing
+end
+
+# the rows of slot `i` of a partial array (the weight units, the Euler deltas) added into
+# slot `j`; the rows of slot `j` cleared. No array, no code.
+@inline _walk_rows_merge!(::Nothing, j, i) = nothing
+@inline function _walk_rows_merge!(a, j, i)
+    for q in 1:size(a, 1)
+        # bounds: q ≤ the rows; i, j ≤ m + G - 1 < the columns (as `_walk_slot_merge!`)
+        @inbounds a[q, j] += a[q, i]
+    end
+    return nothing
+end
+@inline _walk_rows_clear!(::Nothing, j) = nothing
+@inline function _walk_rows_clear!(a, j)
+    for q in 1:size(a, 1)
+        @inbounds a[q, j] = zero(eltype(a))     # bounds: as `_walk_rows_merge!`
+    end
+    return nothing
+end
+
+# the minimum keys of slot `i` into slot `j` (min); slot `j` set empty
+struct _MinMerge
+    j::Int
+    i::Int
+end
+@inline function (s::_MinMerge)(x)
+    for r in 1:2
+        # bounds: 2 rows; i, j ≤ capacity + G, the columns of pmin
+        @inbounds x.pmin[r, s.j] = min(x.pmin[r, s.j], x.pmin[r, s.i])
+    end
+    return nothing
+end
+struct _MinClear
+    j::Int
+end
+@inline function (s::_MinClear)(x)
+    z = _walk_min_empty(x)
+    # bounds: as `_MinMerge`
+    @inbounds x.pmin[1, s.j] = z
+    @inbounds x.pmin[2, s.j] = z
     return nothing
 end
 
@@ -1448,8 +1982,34 @@ end
         dc = map(_SlotCounts(p.pint, j, 1), p.contacts, acc.dc),
         dt = map(_SlotCounts(p.pint, j, 1 + p.nc), p.contacts, acc.dt),
         sums = map(_SlotAdd(j), p.psum, acc.sums),
+        wc = _walk_units_slot(p.pw, p.wcontacts, acc.wc, j, 0),
+        wt = _walk_units_slot(p.pw, p.wcontacts, acc.wt, j, 1),
+        ec = _walk_col_add(p.peu, acc.ec, j, 0),
+        et = _walk_col_add(p.peu, acc.et, j, length(p.euler)),
+        mins = map(_SlotMin(j), p.mins, acc.mins),
     )
 end
+
+"""The weight units `a` of the groups plus their partials in slot `j` (rows `row + q`;
+`side` 1: the target's, after the event cell's `nw`)."""
+@inline _walk_units_slot(::Nothing, grps, a, j, side) = a
+@inline function _walk_units_slot(pw, grps, a, j, side)
+    base = side * (size(pw, 1) >> 1)
+    return map((grp, v) -> _walk_col_add(pw, v, j, base + Int(grp.row)), grps, a)
+end
+
+"""`v` plus rows `base + q` of column `j` of `a` (unrolled; an empty `v` reads nothing)."""
+@inline function _walk_col_add(a, v::NTuple{K}, j, base) where {K}
+    # bounds: base + q ≤ the rows of a (the caller's); j ≤ its columns
+    return ntuple(q -> v[q] + @inbounds(a[base + q, j]), Val(K))
+end
+
+struct _SlotMin
+    j::Int
+end
+# bounds: 2 rows; j ≤ capacity + G, the columns of pmin
+@inline (s::_SlotMin)(x, m) =
+    (min(m[1], @inbounds(x.pmin[1, s.j])), min(m[2], @inbounds(x.pmin[2, s.j])))
 
 """Moments `a` about an add target plus their partials in slot `j` (rows `base + q`)."""
 @inline _walk_tslot(::Nothing, a, j, base) = a
@@ -1508,6 +2068,9 @@ then both are recentered. An add target's deltas wait for the join."""
     _walk_rows!(-, p.m2, acc.m2, c)
     map(_CountAdd(c), p.contacts, acc.dc)
     map(_SumSub(c), p.sums, acc.sums)
+    map(_UnitsAdd(c), p.wcontacts, acc.wc)
+    map(_EulerAdd(c), p.euler, acc.ec)
+    map(_MinFold(c, 1), p.mins, acc.mins)
     if d > 0
         @inbounds p.volume[d] = acc.moved % V
         for q in 1:N
@@ -1517,6 +2080,9 @@ then both are recentered. An add target's deltas wait for the join."""
         _walk_rows!(_walk_set, p.m2, acc.m2, d)
         map(_CountSet(d), p.contacts, acc.dt)
         map(_SumSet(d), p.sums, acc.sums)
+        map(_UnitsSet(d), p.wcontacts, acc.wt)
+        map(_EulerSet(d), p.euler, acc.et)
+        map(_MinFold(d, 2), p.mins, acc.mins)
     end
     cell = (; p.anchor, p.m1, p.m2)
     _recenter!(cell, p.lat, c, Vc)
@@ -1547,6 +2113,60 @@ struct _SumAdd
     c::Int32
 end
 @inline (f::_SumAdd)(s, v) = (@inbounds s.sum[f.c] += v; nothing)
+# a group's units `v` into the float columns of cell c: added, or set, each converted once
+struct _UnitsAdd
+    c::Int32
+end
+@inline (f::_UnitsAdd)(grp, v) = (map(_ColUnits(f.c, grp.e, false), grp.counts, v); nothing)
+struct _UnitsSet
+    c::Int32
+end
+@inline (f::_UnitsSet)(grp, v) = (map(_ColUnits(f.c, grp.e, true), grp.counts, v); nothing)
+struct _ColUnits
+    c::Int32
+    e::Int
+    set::Bool
+end
+@inline function (f::_ColUnits)(col, a::Int64)
+    x = _wvalue(eltype(col), a, f.e)
+    # bounds: c ≤ the capacity, the length of col
+    if f.set
+        @inbounds col[f.c] = x
+    elseif a != 0
+        @inbounds col[f.c] += x
+    end
+    return nothing
+end
+struct _EulerAdd
+    c::Int32
+end
+# bounds of the two below: c ≤ the capacity, the length of the column
+@inline (f::_EulerAdd)(x, v) = (@inbounds x.col[f.c] += v; nothing)
+struct _EulerSet
+    c::Int32
+end
+@inline (f::_EulerSet)(x, v) = (@inbounds x.col[f.c] = v; nothing)
+# the exact minimum (row `r` of the keys) set, and its stale flag cleared
+struct _MinFold
+    c::Int32
+    r::Int
+end
+@inline function (f::_MinFold)(x, m)
+    # bounds: c ≤ the capacity, the length of min and stale
+    @inbounds x.min[f.c] = _walk_min_value(eltype(x.min), m[f.r])
+    @inbounds x.stale[f.c] = false
+    return nothing
+end
+# an add target's minimum lowered by the moved sites' (its stale flag kept)
+struct _MinJoin
+    c::Int32
+end
+@inline function (f::_MinJoin)(x, m)
+    # bounds: c ≤ the capacity, the length of min
+    k = min(_walk_min_key(@inbounds x.min[f.c]), m[2])
+    @inbounds x.min[f.c] = _walk_min_value(eltype(x.min), k)
+    return nothing
+end
 
 """
 Event `k`'s partials reduced into its first slot by a fixed pairwise tree, then folded
@@ -1616,6 +2236,38 @@ box of every listed event cell, valid round or not."""
         # bounds: k ≤ m ≤ the capacity, the length of list
         _walk_box_clear!(p.boxes, @inbounds p.list[k])
         k += n
+    end
+    _walk_third_fold!(p.w3, p, ok, (wg - 1) * p.W + t, n)
+    return nothing
+end
+
+"""The listed third cells `k, k + n, …`: in a valid round each adds its weight units to
+its float columns, converted once; in any round its units and mark are cleared."""
+@inline _walk_third_fold!(::Nothing, p, ok, k, n) = nothing
+@inline function _walk_third_fold!(w3, p, ok, k, n)
+    # bounds: n[1] ≤ the capacity, the length of list (`_walk_w3_list!`)
+    while k <= Int(@inbounds w3.n[1])
+        q = @inbounds w3.list[k]
+        map(_ThirdUnits(w3, q, ok), p.wcontacts)
+        # bounds: q ≤ the capacity, the length of mark
+        @inbounds w3.mark[q] = Int32(0)
+        k += n
+    end
+    return nothing
+end
+struct _ThirdUnits{A}
+    w3::A
+    q::Int32
+    ok::Bool
+end
+@inline function (f::_ThirdUnits)(grp)
+    rows = ntuple(j -> Int(grp.row) + j, Val(length(grp.counts)))
+    map(grp.counts, rows) do col, r
+        # bounds: r ≤ nw, the rows of acc; q ≤ the capacity, its columns and the length
+        # of col
+        a = @inbounds f.w3.acc[r, f.q]
+        (f.ok & (a != 0)) && (@inbounds col[f.q] += _wvalue(eltype(col), a, grp.e))
+        @inbounds f.w3.acc[r, f.q] = Int64(0)
     end
     return nothing
 end
@@ -1692,6 +2344,8 @@ anchor, the target's contact deltas and the site sums) added into the trackers o
     _walk_rows!(+, p.m2, acc.m2t, u)
     map(_CountAdd(u), p.contacts, acc.dt)
     map(_SumAdd(u), p.sums, acc.sums)
+    map(_EulerAdd(u), p.euler, acc.et)
+    map(_MinJoin(u), p.mins, acc.mins)
     return nothing
 end
 
@@ -1704,15 +2358,20 @@ once; then the join hook runs for each event in the same order.
     # bounds: u ≤ the capacity, the length of top
     q0 = _walk_sort_list!(tg.next, @inbounds tg.top[u])
     q = q0
+    # the weight units of all its events, converted once
+    wt = map(_ZeroUnits(), p.wcontacts)
     while q != 0
         j0, n = _walk_event_slots(p, q, Q)
         if n > 0
-            _walk_add_target!(p, u, _walk_slot_add(p, _walk_zero(p, p.lat), j0))
+            acc = _walk_slot_add(p, _walk_zero(p, p.lat), j0)
+            _walk_add_target!(p, u, acc)
+            wt = map(_AddUnitSums(), wt, acc.wt)
             _walk_slot_clear!(p, j0)
         end
         # bounds: q is a walked list position, ≤ the capacity, the length of next
         q = @inbounds tg.next[q]
     end
+    map(_UnitsAdd(u), p.wcontacts, wt)
     # bounds: u ≤ the capacity, the length of the volume
     _recenter!((; p.anchor, p.m1, p.m2), p.lat, u, @inbounds p.volume[u])
     q = q0
