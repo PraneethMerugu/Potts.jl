@@ -50,9 +50,11 @@ function event_data(args, c, k, d)
 end
 
 """The record target of cell `c`: its `target`, added to when `add`, or by default the
-daughter (set) or the medium."""
+daughter (set) or the medium. A negative `target` asks to add to the medium, which breaks
+the target rules."""
 function target_of(args, c, k, d)
     t = args.target[c]
+    t < 0 && return (Int32(0), true)
     return t == 0 ? (d, false) : (t, args.add[c] != 0)
 end
 
@@ -392,11 +394,13 @@ function ordered_sums(case, r, σn; rev = false)
 end
 
 """The join hook's log and volumes by a serial pass over the round's add events in list
-order (`rev`: in reverse order)."""
+order (`rev`: in reverse order); none when the round's events hold no site (the join, as
+the fold, runs only for a round with items)."""
 function expected_join(case, r; rev = false)
     a, cap = host_args(case), length(case.kind)
     volume = expected(case, r).volume
     jlog, jvol = zeros(Int64, cap), zeros(Int32, cap)
+    any(c -> case.trk.volume[c] > 0, r.list) || return jlog, jvol
     for k in (rev ? reverse(eachindex(r.list)) : eachindex(r.list))
         c = r.list[k]
         t, add = target_of(a, c, k, daughter(r, k))
@@ -748,6 +752,40 @@ function order_case()
 end
 
 """
+Many into one at scale: Voronoi cells on `dims` (boundary `b`) in which every cell but the
+largest joins it or gives it its odd sites, so `ncell - 1` events (thousands) add to one
+target.
+"""
+function stress_case(rng, dims, b, ncell)
+    lat = Lattice(dims; boundary = b)
+    σ = voronoi(rng, lat, ncell)
+    case = make_case(rng, lat, σ, ncell, ncell + 2; ops = zeros(Int32, ncell + 2))
+    t = argmax(case.trk.volume)
+    for c in 1:ncell
+        c == t || with_target!(case, c, t; op = rand(rng, (JOIN, JOIN, PART)))
+    end
+    return case, t
+end
+
+"""The stress cases on `backend` against the serial recount, with each workgroup width
+in `lanes`."""
+function target_stress(backend, todev; lanes = (nothing,), ordered = false)
+    rng = Xoshiro(404)
+    for (dims, b, ncell) in (
+            ((128, 128), Periodic(), 3000),
+            ((32, 32, 24), (Closed(), Periodic(), Closed()), 2500),
+        )
+        case, t = stress_case(rng, dims, b, ncell)
+        @test count(==(t), case.ev.target) == ncell - 1
+        for L in lanes
+            r = run_round(backend, todev, case; lanes = L, targets = true)
+            @test round_ok(case, r; ordered = ordered && L === nothing) == ALL_OK
+        end
+    end
+    return nothing
+end
+
+"""
 Record targets on `backend`: the random cases (also with most divisions waiting) against
 the serial expectation with each workgroup width and count, the order of the join, a
 target whose own division waits, one beyond the walked prefix, a join into an empty slot
@@ -797,6 +835,14 @@ function target_suite(
         r = run_round(backend, todev, case; targets = true)
         @test round_ok(case, r) == ALL_OK
     end
+    # an empty cell (slot 5, not free) joins cell 1: the round has no items, so neither
+    # the fold nor the join (nor its hook) runs
+    case = (;
+        with_target!(adjacent_case(; ops = ()), 5, 1)...,
+        free = [false; false; false; false; false; true; true; true],
+    )
+    r = run_round(backend, todev, case; targets = true)
+    @test r.wtot == [0, 0, 1] && iszero(r.jlog) && round_ok(case, r) == ALL_OK
     return nothing
 end
 
@@ -804,8 +850,9 @@ end
 Negative controls of record targets: a corrupted target partial fails the recount, and
 each of these sets the status: two events that set one target, an add target that a
 walked event changes, an add target with no sites, a set target other than the daughter
-that holds sites, a target beyond the capacity and a division whose target is not its
-daughter (the regions find these: the round writes nothing); a walk without targets on
+that holds sites, a target beyond the capacity, the medium as an add target and a
+division whose target is not its daughter (the regions find these: the round writes
+nothing); a walk without targets on
 a join, and a join whose sites take another kind than the target's (pass 1 finds these:
 no owner or fold tracker changes).
 """
@@ -831,6 +878,7 @@ function target_controls(backend, todev)
             (with_target!(base(), 3, 5), true, true),
             (with_target!(base(), 3, 2; add = false), true, true),
             (with_target!(base(), 3, 9), true, true), (divide3, true, true),
+            (with_target!(base(), 3, -1; op = TRANSITION), true, true),
             (with_target!(base(), 3, 1), false, false),
             (with_target!(base(), 3, 1; op = WRONG_KIND), true, false),
         )
@@ -940,6 +988,7 @@ end
     )
     target_controls(cpu, copy)
     target_rounds(cpu, copy)
+    target_stress(cpu, copy; lanes = (nothing, 32), ordered = true)
     walk_bound(cpu, copy; targets = true, cases = target_cases(Xoshiro(31)))
     walk_bound(cpu, copy; lanes = 4, targets = true, cases = target_cases(Xoshiro(31)))
     # the join's sort of a target's list: any order of any length comes out in
@@ -999,6 +1048,7 @@ end
         target_suite(backend, todev; lanes = (nothing, 1, 64), groups = (nothing, 1, 7))
         target_controls(backend, todev)
         target_rounds(backend, todev)
+        target_stress(backend, todev; lanes = (nothing, 1, 64))
         walk_bound(backend, todev; targets = true, cases = target_cases(Xoshiro(31)))
         # the ownership and the integer trackers repeat exactly
         for case in target_cases(Xoshiro(5))
