@@ -5895,6 +5895,7 @@ Amended by D-343 (2026-11-27): one read path on the CPU, no cost threshold; `:ex
 Amended by D-344 and D-345 (2026-11-27): P1 gains a moment pre-stage for a retire into a dividing `ref`, and `@create` takes sites from any owner not in an event, in its own round.
 Amended by D-351 and D-352 (2026-11-27): the one planner is the staged lifecycle pipeline, with no host hooks in the lifecycle.
 Amended by D-346 (2026-11-27): Q4 is closed; item 11's contact fractions are count trackers read before the sweep, with no neighbor loop at copy time.
+Amended by D-354 (2026-11-27): "Read sets": a cluster root joins W (the write set) only if a copy-time term reads it or the commit adds non-integer floats to it, and only for the roots of the copy zone's cells; R comes from the copy-zone cells, not every box cell. "Reads": the device form of `:exact` is rounds only. "Hastings ratio" and Q5: Hastings-corrected proposals with `skip_interior` are allowed on every algorithm, `CheckerboardCPM` included; Q5 is closed.
 
 - **Design record.** `docs/design/research/parallel-mechanisms.md`.
 - **One model path.** Every model has one generated code path, and it runs under every algorithm: `SequentialCPM` (CPU only) and `CheckerboardCPM` on the CPU and a device. Nothing is refused per algorithm. This replaces D-051 item 5's exception list and reverses the earlier 2026-11-22 rulings that allowed sequential-only forms for the Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's refusal of non-sequential algorithms for angle terms is lifted when the read layer lands.
@@ -5967,8 +5968,10 @@ Amended by D-346 (2026-11-27): Q4 is closed; item 11's contact fractions are cou
 
 ## D-343 The read layer is one path on the CPU; `:exact` is the default; `:snapshot` and `:live` are deferred (2026-11-27; user ruling 2 on the roadmap review; amends D-332 "Reads" and "Exactness", under the one-path ruling of 2026-11-23)
 
-- **One path on the CPU.** `CheckerboardCPM` on the CPU has no cost threshold. D-332's "On the CPU the scheduler may run any phase inline in key order instead, by cost" (`research/parallel-mechanisms.md:286-290`) is withdrawn under the one-path ruling of 2026-11-23. `inline_max_blocks` (`lib/CorePotts/src/checkerboard.jl:482`) is removed; that is the approved item "One path: checkerboard inline cutoff".
-- **Default.** `reads = :exact` is the default for every model. It changes CPU results for every model (`research/parallel-mechanisms.md:293-294`), and the user accepts this. A fresh A/B against today's path checks it before it becomes the default.
+Amended by D-354 (2026-11-27): the device form of `:exact` is rounds only; until RL2 the device keeps the lockless path and refuses no term.
+
+- **One path on the CPU.** `CheckerboardCPM` on the CPU has no cost threshold. D-332's "On the CPU the scheduler may run any phase inline in key order instead, by cost" (`research/parallel-mechanisms.md` at 4acc25f8, lines 286-290) is withdrawn under the one-path ruling of 2026-11-23. `inline_max_blocks` (`lib/CorePotts/src/checkerboard.jl:482`) is removed; that is the approved item "One path: checkerboard inline cutoff".
+- **Default.** `reads = :exact` is the default for every model. It changes CPU results for every model (`research/parallel-mechanisms.md` at 4acc25f8, lines 293-294), and the user accepts this. A fresh A/B against today's path checks it before it becomes the default.
 - **Deferred.** `:snapshot` and `:live` are not built until a measurement needs them. This amends D-332's "built generically in codegen and CorePotts for every model with extra read sets" and the tier 2 runs per deferred policy.
 - **Device.** D-332 Q3 (the device default, by measurement) stays open. It is decided when the device form of `:exact` is measured.
 
@@ -6051,3 +6054,33 @@ Amended by D-353: the runs now wait for every planned feature, not only the life
 - **16, quiet cost.** Every stage's launch arguments are converted once. All stages are enqueued and gated on the device, with no sync. The target is a quiet overhead of at most 5% of a small-model MCS. Sizes, scan and offsets fold into one launch after the box pass: nine launches per round. No static ndrange in the lifecycle.
 - **17, last-workgroup fusion.** Not adopted (gain within noise). The quiet-overhead miss is accepted for now: about 7.5-10% of a small ROCm MCS against 5%, to be re-measured.
 - **18, CPU count grain.** One count kernel. The backend probe of the CPU task count is deferred (amended the same day). The about 4 µs quiet gap per MCS at 4 CPU threads is a known miss, re-measured after the move to KernelAbstractions 0.10.
+
+## D-354 The read layer's design rulings (2026-11-27; user rulings; amends D-332)
+
+Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
+
+- **No `reads` keyword (RL-Q1).** `CheckerboardCPM` has one exact path; the accessor has
+  no policy type parameter (§5.8).
+- **Cluster roots, the narrow rule (RL-Q2; amends D-332 "Read sets").** A cluster root
+  joins W only if a copy-time term reads it or the commit adds non-integer floats to it,
+  and only for the roots of the copy zone's cells. Fortuna gets no extra conflicts (§5.2).
+- **R from the copy zone (RL-Q3).** Built so in RL1; W stays the box (§5.2).
+- **Key-mix law (RL-Q4).** For n ≤ 4, enumerate the mixer's round-function space (4^r
+  choices), test that seeds map uniformly to round keys, and report which of the n! orders
+  it reaches; it fits every gate; no 2^32 seed enumeration (§5.11).
+- **Rounds only (RL-Q5).** The device rebuilds W and R every round and reads the count
+  after every round. A round budget is at most a later optimization that needs its own
+  measurements and the user's approval (§5.6).
+- **Tier 2 scope (RL-Q6).** The conflict-phase statistic, against RL1's parent (the commit
+  after the checkerboard one-path change); cluster-term models count as models with extra
+  read sets (§5.14).
+- **The device until RL2 (RL-Q7).** "keep lockless and just use the best one path solution
+  to accept angle terms, even if they dont read perfect" (user). The device keeps the
+  lockless path and refuses no term: angle terms, link energies, D-330 drive reads and
+  cluster terms run close-to-exact, with the read error stated in the docstring (§5.6).
+- **Hastings with `skip_interior` everywhere (RL-Q8; amends D-332 "Hastings ratio", closes
+  Q5).** Allowed on `CheckerboardCPM` too; the uniform target within a sub-region keeps the
+  D-332 ratio valid (§5.10).
+- **From the review, not a user ruling.** The serial pass sorts deferred copies by (key,
+  attempt), and the reference of a phase is its items in key order, then its deferred
+  copies in key order (§5.3, §5.5).
