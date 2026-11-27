@@ -203,10 +203,12 @@ trip on a device.
   counted in [`CONVERT_FLAGS`](@ref).
 - `wcols::Tuple = ()`: the destination column of each compound write, in order. Each entry
   is wrapped in a `Part`.
+- `name::Symbol = :convert`: the pass's name, unique among the passes of a model (its
+  run-context entry).
 
 See also [`cv_write!`](@ref), [`convert_scratch`](@ref).
 """
-struct ConvertPass{EN, DE, IN, TR, WR, OC, RL, LK <: Tuple, WC <: Tuple}
+struct ConvertPass{K, EN, DE, IN, TR, WR, OC, RL, LK <: Tuple, WC <: Tuple}
     entity::EN
     decide::DE
     init!::IN
@@ -224,12 +226,13 @@ function ConvertPass(
         owner_changed = nothing, release = nothing,
         fresh::Integer = 0, links::Tuple = (),
         limit::Integer = something(_SCRATCH_LIMIT[], typemax(Int32)),
-        wcols::Tuple = ()
+        wcols::Tuple = (), name::Symbol = :convert
     )
-    return ConvertPass(
-        entity, decide, init!, transfer!, writes!,
-        owner_changed, release, Int32(fresh), map(n -> Part((:cell, n)), links),
-        Int64(limit), map(Part, wcols)
+    f = (entity, decide, init!, transfer!, writes!, owner_changed, release)
+    lk = map(n -> Part((:cell, n)), links)
+    wc = map(Part, wcols)
+    return ConvertPass{name, map(typeof, f)..., typeof(lk), typeof(wc)}(
+        f..., Int32(fresh), lk, Int64(limit), wc
     )
 end
 
@@ -803,7 +806,14 @@ _quiet(backend, flag, j) = false
 # bounds: j is one of the _FLAG_* entries of the flag column
 _quiet(::KernelAbstractions.CPU, flag, j) = @inbounds(flag[j]) == 0
 
-function (ph::ConvertPass)(st, p, ctx, key, mcs, backend)
+function (ph::ConvertPass{K})(st, p, ctx, key, mcs, backend) where {K}
+    D = _cv_pipeline(ctx, Val(K))
+    if D !== nothing
+        # the stages read the context without the pipelines
+        c = _cv_strip(ctx)
+        sync_launch!(D, ph, (; st, ctx = c, key))
+        return _run_convert!(D, ph, st, p, mcs, backend)
+    end
     sc = _cv(st)
     cap = length(st.cell.kind)
     n = length(st.ownership)

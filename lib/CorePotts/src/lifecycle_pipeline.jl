@@ -60,17 +60,16 @@ const _PIPELINE_ON = Ref(true)
 Whether the lifecycle `lc` of a model with state `st`, run context `ctx` and system `sys`
 runs through the pipeline on `backend`: a backend with 64-bit atomics (the walk adds
 `Int64` moment partials; Metal keeps the planner), no clusters, no `pieces` columns, no
-Euler columns, no conversion pass, no `rebuild!`, no custom frozen rule, the moment
-trackers present, an `Int32` ownership, and every surface and contact count an integer
-count over an unweighted symmetric relation. Every other model keeps the planner. Removed
+Euler columns, no `rebuild!`, no custom frozen rule, the moment trackers present, an
+`Int32` ownership, and every surface and contact count an integer count over an
+unweighted symmetric relation. Every other model keeps the planner. Removed
 before merge.
 """
 function _pipeline_slice(lc::Lifecycle, st, ctx, sys, backend)   # removed before merge
     cell = st.cell
     return _PIPELINE_ON[] && _atomic64(backend) && !_has_clusters(st) && !_has_pieces(st) &&
-        _euler_columns(cell) === nothing &&
-        !haskey(cell, _CV_FROM) && lc.rebuild! === no_rebuild && !_custom_frozen(sys) &&
-        haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
+        _euler_columns(cell) === nothing && lc.rebuild! === no_rebuild &&
+        !_custom_frozen(sys) && haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
         nsites(ctx.lattice) < typemax(Int32) && _pipeline_surface(cell, ctx) &&
         _pipeline_counts(_contact_counts(ctx), st)
 end

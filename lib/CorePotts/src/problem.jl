@@ -1212,6 +1212,8 @@ Base.@nospecializeinfer function _init(
     kf = device_functions(prob.f)
     law = _device_law(_law(alg, prob.f), backend)
     key = RNGKey(prob.seed, prob.replica, prob.repeat)
+    # the conversion passes' pipelines (removed before merge: only the passes in the slice)
+    ctx = merge(ctx, convert_contexts(prob.f.phases, state, p, ctx, key, backend))
     cache = alg isa CheckerboardCPM ?
         CheckerboardCache(
             backend, lat, prob.f, relation(_proposal(alg, prob), lat);

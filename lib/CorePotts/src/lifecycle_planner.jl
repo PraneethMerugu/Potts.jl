@@ -1498,6 +1498,7 @@ cluster state. Every count, the errors included, is reported once (`acc_seen`).
 dropped.
 """
 function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
+    _fold_converts!(integ; report)
     lc = integ.lcache
     lc === nothing && return nothing
     D = lc.device
