@@ -80,7 +80,9 @@ function cv_device_summary(u)
     act = Array(u.site.act)
     return (;
         alive = findall(>(0), v), kind2 = Array(u.cell.kind)[2],
-        birth2 = Array(u.cell.birth)[2],
+        # a fresh serial: past the initial ones (an entity without a live `to` takes a
+        # speculative slot every pass, and an unused slot leaves a serial gap)
+        birth2 = Array(u.cell.birth)[2] > 2,
         cluster2 = Array(u.cell.cluster)[2], keep1 = Array(u.cell.keep)[1],
         births = Array(u.model.births)[1],
         nconv = Array(u.model.nconv)[1], vt = Array(u.cell.V_target)[1:2],
@@ -90,7 +92,7 @@ function cv_device_summary(u)
 end
 
 const CV_EXPECTED = (;
-    alive = [1, 2], kind2 = 2, birth2 = 3, cluster2 = 1, keep1 = 0, births = 1.0f0,
+    alive = [1, 2], kind2 = 2, birth2 = true, cluster2 = 1, keep1 = 0, births = 1.0f0,
     nconv = 4.0f0,
     vt = Float32[32, 4], unlinked = true, cleared = true, kept = true,
 )
@@ -304,9 +306,11 @@ end
     @testset "@convert: several entities allocate lowest-first; the rest are deferred and \
         reported" begin
         prob = cv_many_problem()
+        # every slot request that does not fit is counted, whether or not the entity would
+        # convert (its decide runs only once it has a slot)
         sol = @test_logs (
             :warn,
-            r"1 allocation\(s\) deferred",
+            r"allocation\(s\) deferred",
         ) match_mode = :any solve(prob, SequentialCPM())
         u = sol.u[end]
         # entity 1 → slot 4, entity 2 → slot 5
@@ -355,10 +359,13 @@ end
 ] begin
     @testset "@convert: cells too large for the Int32 moment scratch are skipped and \
         reported" begin
-        old = CorePotts._SCRATCH_LIMIT[]
+        # the bound is the planner's pass's (the pipeline keeps no Int32 moment scratch):
+        # the pipeline is off here
+        old, on = CorePotts._SCRATCH_LIMIT[], CorePotts._PIPELINE_ON[]
         try
             # cell 1 (4×4): m2 = 20 per axis > 8 ÷ 4
             CorePotts._SCRATCH_LIMIT[] = 8
+            CorePotts._PIPELINE_ON[] = false
             prob = cv_many_problem(CVLarge)
             sol = @test_logs (:warn, r"entity pass\(es\) skipped") match_mode = :any solve(
                 prob, SequentialCPM()
@@ -366,6 +373,7 @@ end
             @test sol.u[end].ownership == prob.u0.ownership
         finally
             CorePotts._SCRATCH_LIMIT[] = old
+            CorePotts._PIPELINE_ON[] = on
         end
         prob = cv_many_problem(CVLarge; capacity = 6)      # control: the default bound
         @test solve(prob, SequentialCPM()).u[end].ownership[3, 3] == 4

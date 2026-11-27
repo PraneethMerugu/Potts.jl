@@ -1,0 +1,200 @@
+# A serial host reference of one site conversion pass (`ConvertPass`). It applies the pass's
+# rules cell by cell in id order and site by site in site order:
+#
+#   1. the held slots (the cluster of each live cell); each live cell's entity, in id
+#      order: a live `from` other than its `to` is bid for, and the highest entity wins
+#   2. the event of each `from`: an add event with a live `to`, a slot event without one
+#      (only with a `fresh` kind); none while its `to` is itself the `from` of an entity
+#      with an event candidate (it waits)
+#   3. the free slots (dead and not held, ascending); the j-th slot event in id order takes
+#      the j-th free slot, and the rest are deferred
+#   4. `decide` at every site of an event's `from` (with `to = 0` for a slot), on the state
+#      at the start of the pass
+#   5. `release` at every slot when some site asks for a fresh slot
+#   6. per event with conversions, in list order (add events, then slot events, each in id
+#      order): a slot becomes a cell of the `fresh` kind (generation, serial, the entity's
+#      cluster, unlinked, `init!`), then `transfer!`
+#   7. `writes!` at each converted site, in site order; `created` at the lowest converted
+#      site of a slot event
+#   8. the new owners, `owner_changed` at each converted site
+#   9. the trackers recounted from σ: a slot takes the anchor of its event's `from`; the
+#      volume, the moments then recentered, the surface and the contact counts
+#  10. after a pass that converted, the clusters re-rooted (a cell whose root is dead or
+#      names another cluster joins the lowest live member of its root's kind, else the
+#      lowest member) and the cluster volumes recounted
+#  11. the flags: the conversions, the conversions that asked for a slot, and the deferred
+#      slot requests (cumulative)
+#
+# The serial counter advances past every slot taken; a slot that receives no site stays
+# free (no kind, generation, defaults or serial). `st` is a host copy of the state
+# (`ownership`, `cell`, `site` and `model`), changed in place. The negative controls:
+# `decide_mcs` (a decide of another MCS) and `unused` (a slot that receives no site still
+# becomes a cell).
+
+function cv_reference_round!(
+        st, ph, p, ctx, key, mcs; decide_mcs = mcs, unused = false
+    )
+    lat = ctx.lattice
+    N = ndims(lat)
+    cell = st.cell
+    cap = length(cell.kind)
+    flags = getfield(st.model, CONVERT_FLAGS)
+    flags[1] = flags[2] = 0
+    vol0 = copy(cell.volume)
+    σ0 = copy(st.ownership)
+    anchor0 = copy(cell.anchor)
+    live(c) = 0 < c <= cap && vol0[c] > 0
+    clusters = haskey(cell, :cluster)
+    # 1: held slots, the entities' bids
+    held = falses(cap)
+    clusters && foreach(c -> live(c) && (held[cell.cluster[c]] = true), 1:cap)
+    src = zeros(Int32, cap)
+    eto = zeros(Int32, cap)
+    for c in 1:cap
+        live(c) || continue
+        ok, f, t = ph.entity(st, p, ctx, key, mcs, Int32(c))
+        (ok && live(f)) || continue
+        t = live(t) ? Int32(t) : Int32(0)
+        t == f && continue
+        eto[c] = t
+        src[f] = max(src[f], Int32(c))
+    end
+    # 2: the events
+    candidate(f) = src[f] > 0 && (eto[src[f]] > 0 || ph.fresh > 0)
+    ev = zeros(Int32, cap)
+    for f in 1:cap
+        (live(f) && candidate(f)) || continue
+        t = eto[src[f]]
+        t > 0 && candidate(t) && continue
+        ev[f] = t > 0 ? 1 : 2
+    end
+    # 3: slots
+    free = [c for c in 1:cap if vol0[c] == 0 && !held[c]]
+    slot = zeros(Int32, cap)
+    rank = zeros(Int, cap)
+    j = 0
+    deferred = 0
+    for f in 1:cap
+        ev[f] == 2 || continue
+        j += 1
+        if j <= length(free)
+            slot[f] = free[j]
+            rank[f] = j - 1
+        else
+            ev[f] = 0
+            deferred += 1
+        end
+    end
+    taken = count(>(0), slot)
+    to = [ev[f] == 1 ? eto[src[f]] : slot[f] for f in 1:cap]
+    list = [filter(f -> ev[f] == 1, 1:cap); filter(f -> ev[f] == 2, 1:cap)]
+    # 4: decide
+    mark = falses(length(σ0))
+    cnt = zeros(Int32, cap)
+    low = fill(typemax(Int), cap)
+    for i in eachindex(σ0)
+        f = σ0[i]
+        (f > 0 && ev[f] > 0) || continue
+        tg = ev[f] == 1 ? to[f] : Int32(0)
+        m = in_domain(lat, i) && ph.decide(st, p, ctx, key, decide_mcs, i, Int32(f), tg)
+        m || continue
+        mark[i] = true
+        cnt[f] += 1
+        low[f] = min(low[f], i)
+        flags[1] += 1
+        tg == 0 && (flags[2] += 1)
+    end
+    # 5: release
+    (ph.release !== nothing && flags[2] > 0) &&
+        foreach(c -> ph.release(st, Int32(c)), 1:cap)
+    # 6: slots become cells, then transfer
+    births = CorePotts._births(st)
+    next = births === nothing ? 0 : births.next[1]
+    for f in list
+        (cnt[f] > 0 || (unused && slot[f] > 0)) || continue
+        r = src[f]
+        d = slot[f]
+        if d > 0
+            cell.kind[d] = ph.fresh
+            cell.generation[d] += 1
+            births === nothing || (births.col[d] = next + rank[f])
+            clusters && (cell.cluster[d] = cell.cluster[r])
+            for k in keys(cell)
+                CorePotts._is_adjacency(k) && ref_unlink!(getfield(cell, k), d)
+            end
+            ph.init!(st, p, ctx, key, mcs, d, ph.fresh)
+        end
+        cnt[f] > 0 && ph.transfer! !== nothing &&
+            ph.transfer!(st, p, ctx, key, mcs, r, Int32(f), to[f], cnt[f])
+    end
+    births === nothing || (births.next[1] += taken)
+    # 7: writes, in site order
+    if ph.writes! !== nothing
+        for i in eachindex(σ0)
+            mark[i] || continue
+            f = σ0[i]
+            created = ev[f] == 2 && low[f] == i
+            ph.writes!(st, p, ctx, key, mcs, i, f, to[f], created, CorePotts._WriteSeq())
+        end
+    end
+    # 8: owners
+    σ = st.ownership
+    for i in eachindex(σ0)
+        mark[i] || continue
+        σ[i] = to[σ0[i]]
+        ph.owner_changed === nothing || ph.owner_changed(st, i)
+    end
+    # 9: trackers
+    foreach(f -> slot[f] > 0 && (cell.anchor[:, slot[f]] .= anchor0[:, f]), list)
+    cell.volume .= 0
+    cell.m1 .= 0
+    cell.m2 .= 0
+    for i in eachindex(σ)
+        c = σ[i]
+        c == 0 && continue
+        cell.volume[c] += 1
+        a = ntuple(q -> Int(cell.anchor[q, c]), N)
+        δ = min_image(lat, coordinates(lat, i), a)
+        CorePotts._accumulate!(cell.m1, cell.m2, c, δ, 1)
+    end
+    foreach(c -> CorePotts._recenter!(cell, lat, c, Int(cell.volume[c])), 1:cap)
+    if haskey(cell, :surface)
+        S = recompute_surface(σ, lat, ctx.surface, cap; T = eltype(cell.surface))
+        cell.surface .= S
+    end
+    cc = CorePotts._contact_counts(ctx)
+    if cc !== nothing
+        for (x, col) in zip(cc.counts, CorePotts._count_columns(st, cc))
+            col .= recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap)
+        end
+    end
+    # 10: clusters
+    any(>(0), cnt) && clusters && cv_reroot!(cell)
+    # 11: flags
+    flags[3] += deferred
+    used = count(f -> slot[f] > 0 && cnt[f] > 0, 1:cap)
+    return (; converted = Int(flags[1]), deferred, used)
+end
+
+"""Re-root the clusters of `cell` serially and recount the cluster volumes."""
+function cv_reroot!(cell)
+    cap = length(cell.kind)
+    V = cell.volume
+    k0 = copy(cell.cluster)
+    ok(c) = V[k0[c]] > 0 && k0[k0[c]] == k0[c]
+    for c in 1:cap
+        if V[c] == 0
+            cell.cluster[c] = c
+        elseif !ok(c)
+            k = k0[c]
+            members = [b for b in 1:cap if V[b] > 0 && k0[b] == k]
+            same = filter(b -> cell.kind[b] == cell.kind[k], members)
+            cell.cluster[c] = minimum(isempty(same) ? members : same)
+        end
+    end
+    if haskey(cell, :cluster_volume)
+        cell.cluster_volume .= 0
+        foreach(c -> V[c] > 0 && (cell.cluster_volume[cell.cluster[c]] += V[c]), 1:cap)
+    end
+    return nothing
+end
