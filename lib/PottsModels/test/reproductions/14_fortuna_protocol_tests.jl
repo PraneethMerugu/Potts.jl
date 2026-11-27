@@ -140,21 +140,28 @@ end
     FortunaProtocolSetup,
 ] tags = [:pottsmodels, :reproductions] begin
     runs = [s[1:2] for s in P.SETS for _ in 1:P.replicates(s)]
-    sites(R, φ) = prod(P.dims(R, φ))
     alone = Dict("10" => 30.0, "15" => 36.0, "20" => 42.0)
-    load = Dict("R" => 15, "threads" => 24, "median" => 144.0, "max" => 180.0)
-    @test all(P.load_factors(alone, load) .≈ (4.0, 5.0))
-    core = sum(sites(R, φ) * alone[string(R)] for (R, φ) in runs) * 1.0e-9 * P.TMAX
-    @test all(P.wall_estimate(runs, P.TMAX, alone, load) .≈ core .* (4.0, 5.0) ./ 24)
+    run_s(R, φ) = 1.0e-9 * P.TMAX * prod(P.dims(R, φ)) * alone[string(R)]
+    core = sum(run_s(R, φ) for (R, φ) in runs)
+    longest = maximum(run_s(R, φ) for (R, φ) in runs)
+    # the factor is the harmonic mean under load over the time alone: 2/(1/96 + 1/288) = 144
+    load = Dict("R" => 15, "threads" => 24, "ns" => repeat([96.0, 288.0], 12))
+    @test P.load_factor(alone, load) ≈ 4
+    expected, upper = P.wall_estimate(runs, P.TMAX, alone, load)
+    @test expected ≈ 4core / 24 && upper ≈ expected + 4longest
+    # twice the threads at the same cost per thread: half the expected time
+    load48 = Dict("R" => 15, "threads" => 48, "ns" => repeat([96.0, 288.0], 24))
+    @test first(P.wall_estimate(runs, P.TMAX, alone, load48)) ≈ expected / 2
     # one run alone: the factor is 1 and the estimate is the unrecorded core time
-    solo = Dict("R" => 15, "threads" => 1, "median" => 36.0, "max" => 36.0)
-    @test all(P.wall_estimate(runs, P.TMAX, alone, solo) .≈ core)
-    # the 2026-11-27 measurements on the PC: qtier timing on 3 threads and a recorded run on
-    # each of 24 threads (R = 15, φ_l = 0.1); 14a then took 3.2-4.2 days there
+    solo = Dict("R" => 15, "threads" => 1, "ns" => [36.0])
+    @test P.wall_estimate(runs, P.TMAX, alone, solo)[1] ≈ core
+    # the 2026-11-27 measurements on the PC: the qtier timing, and the median of a recorded
+    # run on each of 24 threads (145 ns, R = 15, φ_l = 0.1) for every thread; 14a then took
+    # 3.2-4.2 days there
     qns = Dict("10" => 32.79, "15" => 36.23, "20" => 40.48)
-    pc = Dict("R" => 15, "threads" => 24, "median" => 145.0, "max" => 187.6)
+    pc = Dict("R" => 15, "threads" => 24, "ns" => fill(145.0, 24))
     days = P.wall_estimate(runs, P.TMAX, qns, pc) ./ 86400
-    @test 3.1 < days[1] < days[2] < 4.3
+    @test 3.2 < days[1] < days[2] < 4.2
 end
 
 @testitem "Fortuna protocol: the regime rule and the bands on hand rows" setup = [

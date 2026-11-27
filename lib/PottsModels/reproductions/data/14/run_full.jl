@@ -55,7 +55,7 @@
 # `trial = true` and checks that the record parses.
 using Potts, PottsModels, Test, TOML, Dates, Serialization, SHA
 using CodecZlib: GzipCompressorStream
-using Statistics: mean, median, std
+using Statistics: mean, std
 # ------------------------------------------------------------------------------------------
 # Arguments
 const USAGE = "usage: --out <dir> [--stage qtier|full] [--threads N] [--dry-run] " *
@@ -188,8 +188,8 @@ let rows = P.oracle()
 end
 # The cost under load: one run per thread, every thread busy, each recorded every MCS with
 # the diagnostics (the costliest recording of the FULL sets), at R = 15, φ_l = 0.05, λ_F =
-# 150, after a 20-MCS warm-up run on every thread. ns per copy attempt: the median and the
-# slowest thread. With `qtier_timing` this gives the FULL cost estimate (P.load_factors).
+# 150, after a 20-MCS warm-up run on every thread. The ns per copy attempt of each thread,
+# with `qtier_timing`, gives the FULL cost estimate (P.load_factor, P.wall_estimate).
 function qtier_load(c; R = 15, φ = 0.05, T = 1000)
     sys = P.system(R, φ)
     lay = fortuna_layout(R, sys)
@@ -207,9 +207,7 @@ function qtier_load(c; R = 15, φ = 0.05, T = 1000)
         wall[k] = @elapsed go(k, T)
     end
     ns = 1.0e9 .* wall ./ (prod(P.dims(R, φ)) * T)
-    return Dict(
-        "R" => R, "phi" => φ, "threads" => nt, "median" => median(ns), "max" => maximum(ns),
-    )
+    return Dict("R" => R, "phi" => φ, "T" => T, "threads" => nt, "ns" => ns)
 end
 # ------------------------------------------------------------------------------------------
 # Stage qtier: the checks and numbers to <out>/qtier.toml
@@ -335,15 +333,15 @@ if QREC === nothing
 elseif isempty(get(QREC, "load", Dict()))
     error("run_full.jl: $QTIER_FILE has no load measurement; rerun `--stage qtier`")
 else
-    let load = QREC["load"], nt = load["threads"], f = P.load_factors(QNS, load),
+    let load = QREC["load"], nt = load["threads"], f = P.load_factor(QNS, load),
             runs = [P.SETS[i][1:2] for (i, _) in RUNS],
             days = P.wall_estimate(runs, TMAX, QNS, load) ./ 86400
         logmsg(
             length(RUNS), " runs of ", TMAX, " MCS in ", length(SET_IDS), " sets ≈ ",
-            round(days[1]; digits = 1), "–", round(days[2]; digits = 1), " days on ", nt,
-            " threads (the qtier ns per copy attempt × ", round(f[1]; digits = 2), "–",
-            round(f[2]; digits = 2), ": a recorded run with ", nt,
-            " threads busy, median to slowest thread)"
+            round(days[1]; digits = 1), " days on ", nt, " threads, at most ",
+            round(days[2]; digits = 1), " (the qtier ns per copy attempt × ",
+            round(f; digits = 2), ", the measured cost of a recorded run with ", nt,
+            " threads busy)"
         )
         nt == Threads.nthreads() || logmsg(
             "this launch has ", Threads.nthreads(), " threads, the load had ", nt,

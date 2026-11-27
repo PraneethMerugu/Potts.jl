@@ -16,7 +16,7 @@
 # | `no_drive_control` | λ_F = 0 at the first set moves < 1/3 of its mean displacement (mechanism control) | mean of 3 |
 # | `volume_window` | volumes in the first set: time mean of |V − V_target|/V_target over MCS 5000–20000 ≤ 2 % per compartment | mean of 3 |
 # | `timing` | ns per copy attempt at R = 10, 15, 20 over 1000 MCS | info |
-# | `load` | ns per copy attempt, recorded, a run on every thread (`load_factors`) | info |
+# | `load` | ns per copy attempt, recorded, a run on every thread (`load_factor`) | info |
 # | `c_calibration` | c = 0.1; if `volume_window` fails, the first set again at c = 0.3, then 1.0; the first passing c is the calibrated c | first pass in order |
 #
 # The paper does not state c. The c calibration uses the volume check only, never Figs 5–6
@@ -448,30 +448,32 @@ function qtier_timing(c)
 end
 
 """
-    load_factors(ns_attempt, load) -> (median, slowest)
+    load_factor(ns_attempt, load) -> Float64
 
-The cost of a FULL run against the `timing` of its R: the ns per copy attempt of a recorded
-run while each of `load["threads"]` threads runs one (`load["median"]` and `load["max"]`
-over the threads, at R = `load["R"]`; run_full.jl's `qtier_load`), divided by the ns per
-copy attempt of one unrecorded run alone at the same R (`ns_attempt`, from `qtier_timing`).
-The factor holds the recorder's cost and the memory-bandwidth contention.
+The cost of a FULL run against the `timing` of its R. `load["ns"]` holds the ns per copy
+attempt of a recorded run on each thread while every thread runs one, at R = `load["R"]`
+(run_full.jl's `qtier_load`). Their harmonic mean is the pool's throughput, since a slow
+thread takes fewer runs. The factor is that mean over the ns per copy attempt of one
+unrecorded run alone at the same R (`ns_attempt`, from `qtier_timing`): it holds the
+recorder's cost and the memory-bandwidth contention.
 """
-function load_factors(ns_attempt, load)
-    alone = Float64(ns_attempt[string(load["R"])])
-    return (Float64(load["median"]) / alone, Float64(load["max"]) / alone)
+function load_factor(ns_attempt, load)
+    return inv(mean(inv, load["ns"])) / Float64(ns_attempt[string(load["R"])])
 end
 
 """
-    wall_estimate(runs, tmax, ns_attempt, load) -> (median, slowest) wall seconds
+    wall_estimate(runs, tmax, ns_attempt, load) -> (expected, upper) wall seconds
 
-The wall time of `runs` (a vector of (R, φ_l), one per run) of `tmax` MCS, one run per
-thread on `load["threads"]` threads: Σ sites × `tmax` × `ns_attempt[R]` × the factor of
-`load_factors`, divided by the thread count. The two values use the median and the slowest
-thread of the load measurement.
+The wall time of `runs` (a vector of (R, φ_l), one per run) of `tmax` MCS each, taken one
+at a time by each of the `length(load["ns"])` threads. A run costs sites × `tmax` ×
+`ns_attempt[R]` × `load_factor`. `expected` is the sum over the thread count; `upper` adds
+the longest run, since the last run can start just before the others finish.
 """
 function wall_estimate(runs, tmax, ns_attempt, load)
-    alone = sum(prod(dims(R, φ)) * Float64(ns_attempt[string(R)]) for (R, φ) in runs) * tmax
-    return 1.0e-9 * alone .* load_factors(ns_attempt, load) ./ load["threads"]
+    scale = 1.0e-9 * tmax * load_factor(ns_attempt, load)
+    run_s = [scale * prod(dims(R, φ)) * ns_attempt[string(R)] for (R, φ) in runs]
+    expected = sum(run_s) / length(load["ns"])
+    return (expected, expected + maximum(run_s))
 end
 
 # ------------------------------------------------------------------------------------------
