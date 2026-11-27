@@ -181,13 +181,12 @@ function with_extra(case; rng = Xoshiro(11))
 end
 
 """A recount of contact count `x` from the ownership `σ` and the kinds: a surface
-(`mask = nothing`; weighted, its exact sum in weight units converted once) or a masked
-count."""
+(`mask = nothing`; the float weights summed in `Float64`, independent of the walk's weight
+units) or a masked count."""
 function recount(x, σ, kind, lat, cap)
     T, rel = eltype(x.count), x.relation
     if x.mask === nothing
-        u = CorePotts._weight_units(rel, nsites(lat))
-        return CorePotts._recompute_surface(T, σ, lat, rel, cap, u)
+        return T.(CorePotts._recompute_surface(Float64, σ, lat, rel, cap))
     end
     return CorePotts._recompute_contact_count(
         T, σ, kind, lat, x.relation, UInt64(x.mask), cap
@@ -1037,7 +1036,6 @@ function target_rounds(backend, todev; extra = false)
     return nothing
 end
 
-
 # ---------------------------------------------------------------------------------------
 # Weighted and float counts, Euler characteristics, site minima
 
@@ -1132,6 +1130,41 @@ function euler_controls(backend, todev; keep = Returns(true))
         finally
             CorePotts._WALK_EULER_CONTROL[] = 0
         end
+    end
+    return nothing
+end
+
+"""
+The walk `w` with the weight units of its float counts changed by `units(q, e)` (a
+negative control: the kernels are the same, only the bound units differ).
+"""
+function with_units(w, units)
+    p = w.buffers
+    wc = map(g -> (; g..., units(g.q, g.e)...), p.wcontacts)
+    b = merge(p, (; wcontacts = wc))
+    return CorePotts.SiteWalk(
+        w.backend, w.capacity, w.lanes, w.chunks, w.bound, b,
+        CorePotts._launch_args(w.regions!, b), w.boxes!, w.regions!, w.pass1!, w.pass2!,
+        w.fold!, w.join!
+    )
+end
+
+"""
+Negative controls of the float counts: a scale off by a factor of 2 and weights off by
+2^-10 of their value each fail the recount (the float weights summed apart from the
+walk's units) of every random case, while the other trackers still match.
+"""
+function weighted_controls(backend, todev; keep = Returns(true))
+    controls = (
+        (q, e) -> (; q, e = e + 1),
+        (q, e) -> (; q = map(v -> v + (v >> 10), q), e),
+    )
+    for units in controls, case in filter(keep, map(with_extra, random_cases(Xoshiro(7))))
+        s = setup_round(backend, todev, case)
+        w = with_units(s.w, units)
+        site_walk!(w, event_data, new_owner, s.args, s.hooks)
+        ok = round_ok(case, results((; s..., w)))
+        @test !ok.contacts && (; ok..., contacts = true) == ALL_OK
     end
     return nothing
 end
@@ -1360,6 +1393,7 @@ end
     cpu = CorePotts.CPU()
     extra_suite(cpu, copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64))
     euler_controls(cpu, copy)
+    weighted_controls(cpu, copy)
     frozen_suite(cpu, copy)
     extra_refusals(cpu, copy)
 end
@@ -1424,9 +1458,14 @@ end
         tcases = map(with_extra, target_cases(rng))
         walk_suite(backend, todev; groups, targets = true, cases = tcases)
         target_rounds(backend, todev; extra = true)
+        # the hexagonal Euler elements, and a periodic axis of length 2
+        short = short_cases(rng)
+        walk_suite(backend, todev; groups, cases = short[[4, 1]])
         flat(case) = ndims(case.lat) == 2
         euler_controls(backend, todev; keep = flat)
+        weighted_controls(backend, todev)
         frozen_suite(backend, todev; keep = flat)
+        extra_refusals(backend, todev)
         # the counts (the float ones from exact unit sums), the Euler columns and the
         # minima repeat exactly
         for case in map(with_extra, target_cases(Xoshiro(5)))
