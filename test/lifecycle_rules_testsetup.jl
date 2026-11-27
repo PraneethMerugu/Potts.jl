@@ -90,6 +90,45 @@ end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
+# a transition value that draws: one uniform number per cell
+@potts_model LRDraw begin
+    @kinds medium A B
+    @variables x(cell) = -1.0
+    @lattice Lattice((24, 24))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @transition cells(A) => B when = mcs == 1, x => rand()
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+# a removal on a cadence: cell 1 meets its condition from MCS 1, and the rule runs at the
+# MCS that are multiples of 3; the rule of cadence 1 makes the lifecycle run every MCS
+@potts_model LRCadence begin
+    @kinds medium A B
+    @lattice Lattice((24, 24))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @retire cells(A) Every(3) when = (mcs >= 1) && (id == 1)
+    @retire cells(B) when = mcs == 1
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+# the target as a kind name, resolved when the model compiles
+@potts_model LRNamed begin
+    @kinds medium A B C
+    @lattice Lattice((24, 24))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @transition cells(A) => :C when = mcs == 1
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
 """The solution of `prob` by `alg`, saved at every MCS."""
 lr_solve(prob, alg) = solve(prob, alg; saveat = 1)
 
@@ -125,22 +164,7 @@ function lr_each_form(f)
     return nothing
 end
 
-"""The error that `f()` throws, or `nothing`."""
-function lr_error(f)
-    try
-        f()
-    catch e
-        return e
-    end
-    return nothing
-end
-"""Whether `f()` throws a `T` whose message holds `token`."""
-function lr_throws(f, T, token)
-    e = lr_error(f)
-    return e isa T && occursin(token, sprint(showerror, e))
-end
-
-export lr_blocks, lr_solve, lr_counts, lr_each_form, lr_error, lr_throws
-export LRSwitch, LRRetire, LRBoth, LRDormant
+export lr_blocks, lr_solve, lr_counts, lr_each_form
+export LRSwitch, LRRetire, LRBoth, LRDormant, LRDraw, LRCadence, LRNamed
 
 end

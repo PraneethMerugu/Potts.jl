@@ -1760,14 +1760,27 @@ function _check_event_rules(sys::PottsSystem)
         end
     end
     isempty(_p(sys, :transitions)) && return nothing
+    # the columns that a transition or a division writes: another cell's transition or
+    # division may write them in the same MCS
+    written = Set{Symbol}(
+        info(x).name for r in (_p(sys, :transitions)..., _p(sys, :divisions)...)
+            for (x, _) in r.rules if info(x) !== nothing
+    )
     for r in _p(sys, :transitions)
         _located(sys, r) do
             _check_names(
                 r.when, _CELL_BUILTINS, "a transition condition"; between_copies = true
             )
-            1 <= r.to <= nk || throw(
+            to = _transition_target(sys, r)
+            to == 0 && throw(
                 PottsCompileError(
-                    "@transition: the target kind $(r.to) is not a kind of the model " *
+                    "@transition: the target is the medium; a cell leaves the lattice " *
+                        "with `@retire cells(…) when = …`"
+                )
+            )
+            1 <= to <= nk || throw(
+                PottsCompileError(
+                    "@transition: the target kind $to is not a kind of the model " *
                         "(kinds 1 to $nk)"
                 )
             )
@@ -1793,6 +1806,7 @@ function _check_event_rules(sys::PottsSystem)
                 )
                 push!(seen, i.name)
                 _is_ref_var(x) && _check_ref_value(i.name, v)
+                _check_transition_reads(i.name, v, written)
             end
         end
     end
@@ -1804,6 +1818,59 @@ function _check_event_rules(sys::PottsSystem)
                 "rule in one model are not available"
         )
     )
+    return nothing
+end
+
+"""
+The kind number of the target of transition rule `r`: its number, or its kind name
+resolved against the model's `@kinds`.
+"""
+function _transition_target(sys::PottsSystem, r::TransitionRule)
+    r.to isa Integer && return Int(r.to)
+    j = findfirst(==(r.to), _p(sys, :kinds))
+    j === nothing || return j - 1
+    any(g -> g.name === r.to, _p(sys, :kind_classes)) && throw(
+        PottsCompileError(
+            "@transition: the target `$(r.to)` is a kind class; a transition takes one kind"
+        )
+    )
+    throw(
+        PottsCompileError(
+            "@transition: the target `$(r.to)` is not a kind of the model; the kinds are " *
+                join(("`$k`" for k in _p(sys, :kinds)[2:end]), ", ")
+        )
+    )
+end
+
+# A transition value reads its own cell's state. A read at another cell (`y[partner]`) is
+# refused when another cell's lifecycle can write it in the same MCS: a column that a
+# transition or a division sets, a reference column (a removal clears it), a tracker or the
+# kind. Its value would depend on the order in which the cells are processed.
+function _check_transition_reads(name, v, written)
+    _walk(v) do y
+        (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return
+        a, at = _unwrap.(arguments(y))
+        a isa SymbolicUtils.BasicSymbolic && iscall(a) &&
+            operation(a) isa ModelingToolkitBase.Pre && (a = _unwrap(arguments(a)[1]))
+        ia = info(a)
+        ia === nothing && return
+        cell = ia.role in (:cell, :contact_count) ||
+            (ia.role === :builtin && ia.name in _CELL_BUILTINS)
+        cell || return
+        io = info(at)
+        io !== nothing && io.role === :builtin && io.name === :id && return
+        (ia.role === :cell && !_is_ref_var(a) && !(ia.name in written)) && return
+        throw(
+            PottsCompileError(
+                "@transition: the value of `$name` reads `$y` at another cell, which " *
+                    "that cell's transition, removal or division may change in the same " *
+                    "MCS. A transition value reads its own cell's state, and the " *
+                    "variables of other cells that no transition or division sets; to " *
+                    "use another cell's value, copy it into a variable of this cell with " *
+                    "an update, such as `@after_mcs y_seen ~ y[partner]`"
+            )
+        )
+    end
     return nothing
 end
 
@@ -2239,7 +2306,8 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     for r in _p(sys, :transitions)
         _located(sys, r) do
             lower(r.when, cellenv)
-            env = _cell_env(T, :c, rn; kind = :(Int32($(r.to))), mcs = :mcs, key = :key)
+            to = _transition_target(sys, r)
+            env = _cell_env(T, :c, rn; kind = :(Int32($to)), mcs = :mcs, key = :key)
             foreach(((_, v),) -> lower(v, env), r.rules)
         end
     end

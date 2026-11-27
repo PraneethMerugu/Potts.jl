@@ -104,8 +104,8 @@ sol = solve(PottsProblem(maturation, op, (0, 60); seed = 1), SequentialCPM(); sa
 
 The list gives the number of `mature` cells, of 4, at times 0, 20, 40 and 60.
 
-The rules run at the end of the MCS, with the division rules. Each condition and value
-reads the state before any rule of that MCS. The rules apply in this order:
+The rules run at the end of the MCS, with the division rules. Each condition reads the
+state before any rule of that MCS applies. The rules apply in this order:
 
 1. A cell that meets a `@retire` condition is removed, and no other rule applies to it.
 2. The first `@transition` whose kinds and condition hold changes the cell's kind. A cell
@@ -118,6 +118,18 @@ x => 5.0` reads the old `x`. In a value, `kind` is the new kind. The target must
 kind of the model, not the medium (use `@retire`) and not a kind class. `Split()` is a
 division rule and is refused in a transition. `sol.stats.lifecycle.transitions` counts the
 transitions of a run.
+
+A value reads the variables of its own cell, and the variables of other cells that no
+transition or division sets. Other cells apply their own rules in the same MCS, in no
+fixed order. Thus a value that reads one of the following at another cell, such as
+`y[partner]`, is refused when the model compiles:
+
+- a variable that a transition or a division sets;
+- a cell reference, such as `partner[partner]`;
+- a tracker, such as `volume[partner]`, or the kind.
+
+To use such a value, copy it into a variable of the cell with an update, such as
+`@after_mcs y_seen ~ y[partner]`, and read that variable in the transition.
 
 A component scoped to kinds (`@components cells(k) c = …`) runs only while the cell is of
 one of those kinds. While the cell is of another kind, the component's variables keep

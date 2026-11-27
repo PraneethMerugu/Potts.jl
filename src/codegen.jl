@@ -2788,7 +2788,8 @@ function _trigger_expr(c::CompiledPottsSystem, T)
         _gated(
             _cadence_gate(r.every, g),
             :(
-                tj == 0 && Potts._cellkind(st, c) != $(r.to) && $(kindtest(r.domain)) &&
+                tj == 0 && Potts._cellkind(st, c) != $(_transition_target(s, r)) &&
+                    $(kindtest(r.domain)) &&
                     $(lower(r.when, env)) && (tj = Int32($j))
             )
         )
@@ -2798,7 +2799,7 @@ function _trigger_expr(c::CompiledPottsSystem, T)
         M == 0 && return :(CorePotts.ruled_event($e, $i))
         return :(
             CorePotts.ruled_event(
-                tj > 0 ? CorePotts.transitioning($e) : $e, $i + Int32($M) * tj
+                tj > 0 ? CorePotts.transitioning($e) : $e, Int32($i) + Int32($M) * tj
             )
         )
     end
@@ -2872,7 +2873,8 @@ _transition_kind(c::CompiledPottsSystem) = _transition_fn(r -> nothing, c, :kind
 function _transition_rules(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
     return _transition_fn(c, :rules) do r
-        env = _cell_env(T, :c, rn; kind = :(Int32($(r.to))), mcs = :mcs, key = :key)
+        to = _transition_target(getfield(c, :sys), r)
+        env = _cell_env(T, :c, rn; kind = :(Int32($to)), mcs = :mcs, key = :key)
         isempty(r.rules) && return nothing
         vals = Any[]
         writes = Any[]
@@ -2894,7 +2896,8 @@ function _transition_fn(body, c::CompiledPottsSystem, what)
     branches = Any[]
     for (j, r) in enumerate(_p(getfield(c, :sys), :transitions))
         if what === :kind
-            push!(branches, :(j == $j && return Int32($(r.to))))
+            to = _transition_target(getfield(c, :sys), r)
+            push!(branches, :(j == $j && return Int32($to)))
         else
             b = body(r)
             b === nothing || push!(branches, :(j == $j && $b))

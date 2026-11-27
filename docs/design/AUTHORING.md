@@ -595,14 +595,21 @@ when = cond, x => value, …` changes a cell's kind; the cell keeps its number, 
 state. `@retire cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
 medium and zeroes its trackers (`sites => medium` states the default; `sites =>
 neighbors` is planned). Both lower onto the core events (`EVENT_TRANSITION`,
-`EVENT_REMOVE`) and are reachable programmatically as `Potts.transition(cells(k) => t;
-when, every)` and `Potts.retire(cells(k); when, every)`.
+`EVENT_REMOVE`). For models built without the macro, the public functions
+`Potts.transition(cells(k) => t; when, every)`, `Potts.retire(cells(k); when, every)` and
+`Potts.divide(cells(k); when, along, every)` make the rules; the target `t` is a kind
+number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
+an `ArgumentError`.
 - Order per cell: a matching `@retire` wins; then the first matching `@transition` (none
   when the cell already has the target kind); then the `@divide` rules, matched on the
   kind before the transition. A dividing cell transitions first, so both daughters get the
   new kind and the transition's values.
-- Conditions and values read the state before any rule of the MCS. A transition computes
-  every value before it writes; `kind` in a value is the new kind.
+- Conditions read the state before any rule of the MCS. A transition computes every value
+  before it writes; `kind` in a value is the new kind. A value reads its own cell's
+  variables, and other cells' variables that no transition or division sets. Other cells
+  apply their rules in the same MCS, in no fixed order, so a value that reads one of these
+  at another cell is a `PottsCompileError`: a variable that a transition or division sets,
+  a cell reference, a tracker, or the kind.
 - The target is one kind: the medium (use `@retire`) and kind classes are refused, as are
   `Split()`, `kind => …` and non-cell targets in the values. Transitions cannot be
   combined with `@divide clusters(…)` rules (cluster members take their root's rule).

@@ -104,15 +104,76 @@ end
     r = 0.25
     # the clock gains r in every MCS that the cell starts as A
     a(t, from, to) = r * count(s -> !(from <= s < to), 0:(t - 1))
-    for alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
-        u = lr_solve(prob, alg).u
-        m(c) = [v.cell.ck₊lr_m[c] for v in u]
-        @test [v.cell.kind[1] for v in u] == [1, 1, 1, 2, 2, 2, 1, 1, 1, 1]
-        @test m(1) ≈ [a(t, 3, 6) for t in 0:9]
-        @test m(2) ≈ [t < 6 ? a(t, 3, 6) : r * (t - 6) for t in 0:9]
-        @test m(3) ≈ r .* (0:9)
-        # the component never runs in a cell that is never of its kinds
-        @test all(iszero, m(4))
+    lr_each_form() do label, go
+        @testset "$label, $(nameof(typeof(alg)))" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            )
+            u = go(prob, alg).u
+            m(c) = [v.cell.ck₊lr_m[c] for v in u]
+            @test [v.cell.kind[1] for v in u] == [1, 1, 1, 2, 2, 2, 1, 1, 1, 1]
+            @test m(1) ≈ [a(t, 3, 6) for t in 0:9]
+            @test m(2) ≈ [t < 6 ? a(t, 3, 6) : r * (t - 6) for t in 0:9]
+            @test m(3) ≈ r .* (0:9)
+            # the component never runs in a cell that is never of its kinds
+            @test all(iszero, m(4))
+        end
+    end
+end
+
+@testitem "@transition: a value that draws, and a kind name as the target" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    prob = PottsProblem(
+        LRDraw(; name = :dr), [ownership => lr_blocks(6), kind => fill(:A, 6)], (0, 3);
+        seed = 7
+    )
+    named = PottsProblem(
+        LRNamed(; name = :nm), [ownership => lr_blocks(2), kind => fill(:A, 2)], (0, 3)
+    )
+    draws = Dict{String, Vector{Float64}}()
+    lr_each_form() do label, go
+        @testset "$label, $(nameof(typeof(alg)))" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            )
+            sol = go(prob, alg)
+            x = sol.u[end].cell.x[1:6]
+            @test sol.u[2].cell.x[1:6] == fill(-1.0, 6)
+            # one uniform draw per cell, each its own
+            @test all(v -> 0 <= v < 1, x) && allunique(x)
+            draws["$label, $(nameof(typeof(alg)))"] = x
+            # `:C` is kind 3
+            @test go(named, alg).u[end].cell.kind[1:2] == [3, 3]
+        end
+    end
+    # the draws are a function of the seed, the MCS and the cell: every form and
+    # algorithm draws the same numbers
+    @test allequal(values(draws))
+    @test lr_solve(remake(prob; seed = 8), SequentialCPM()).u[end].cell.x[1:6] !=
+        draws["default, SequentialCPM"]
+end
+
+@testitem "@retire with a cadence: the rule runs at multiples of `n`" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    sys = LRCadence(; name = :cd)
+    @test occursin("retire  cells(A) Every(3) when", sprint(show, MIME"text/plain"(), sys))
+    prob = PottsProblem(sys, [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6))
+    @test prob.f.lifecycle.every == 1
+    lr_each_form() do label, go
+        @testset "$label, $(nameof(typeof(alg)))" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            )
+            sol = go(prob, alg)
+            vol(c) = [v.cell.volume[c] for v in sol.u]
+            # cell 1 meets its condition from MCS 1 and goes at MCS 3; cell 2's rule of
+            # cadence 1 takes it at MCS 1; cell 3 stays
+            @test vol(1) == [25, 25, 25, 25, 0, 0, 0]
+            @test vol(2) == [25, 25, 0, 0, 0, 0, 0]
+            @test vol(3) == fill(25, 7)
+            @test lr_counts(sol) == (0, 2, 0)
+        end
     end
 end
 
@@ -157,14 +218,16 @@ end
         @transition cells(A) => medium when = volume < 2
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(() -> LRToMedium(; name = :e), ArgumentError, "@retire")
+    @test_throws ArgumentError LRToMedium(; name = :e)
+    @test_throws "@retire" LRToMedium(; name = :e)
     @potts_model LRToClass begin
         @kinds medium A B both = (A, B)
         @lattice Lattice((8, 8))
         @transition cells(A) => both when = volume < 2
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(() -> LRToClass(; name = :e), ArgumentError, "kind class")
+    @test_throws ArgumentError LRToClass(; name = :e)
+    @test_throws "kind class" LRToClass(; name = :e)
     @potts_model LRSplitRule begin
         @kinds medium A B
         @variables x(cell) = 1.0
@@ -172,21 +235,24 @@ end
         @transition cells(A) => B when = volume < 2, x => Split()
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(() -> LRSplitRule(; name = :e), ArgumentError, "Split()")
+    @test_throws ArgumentError LRSplitRule(; name = :e)
+    @test_throws "Split()" LRSplitRule(; name = :e)
     @potts_model LRRetireTo begin
         @kinds medium A B
         @lattice Lattice((8, 8))
         @retire cells(A) when = volume < 2, sites => B
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(() -> LRRetireTo(; name = :e), ArgumentError, "sites => medium")
+    @test_throws ArgumentError LRRetireTo(; name = :e)
+    @test_throws "sites => medium" LRRetireTo(; name = :e)
     @potts_model LRClusters begin
         @kinds medium A B
         @lattice Lattice((8, 8))
         @transition clusters(A) => B when = volume < 2
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(() -> LRClusters(; name = :e), ArgumentError, "cells(kinds…)")
+    @test_throws ArgumentError LRClusters(; name = :e)
+    @test_throws "cells(kinds…)" LRClusters(; name = :e)
     # compilation: the target kind, the state rules' targets
     @potts_model LRNoKind begin
         @kinds medium A
@@ -194,29 +260,40 @@ end
         @transition cells(A) => 3 when = volume < 2
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(
-        () -> mtkcompile(LRNoKind(; name = :e)), Potts.PottsCompileError, "not a kind"
-    )
+    @test_throws Potts.PottsCompileError mtkcompile(LRNoKind(; name = :e))
+    @test_throws "not a kind" mtkcompile(LRNoKind(; name = :e))
+    @potts_model LRNoName begin
+        @kinds medium A B
+        @lattice Lattice((8, 8))
+        @transition cells(A) => :D when = volume < 2
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    @test_throws Potts.PottsCompileError mtkcompile(LRNoName(; name = :e))
+    @test_throws "`D` is not a kind" mtkcompile(LRNoName(; name = :e))
+    @potts_model LRClassName begin
+        @kinds medium A B both = (A, B)
+        @lattice Lattice((8, 8))
+        @transition cells(B) => :both when = volume < 2
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    @test_throws Potts.PottsCompileError mtkcompile(LRClassName(; name = :e))
+    @test_throws "kind class" mtkcompile(LRClassName(; name = :e))
     @potts_model LRKindRule begin
         @kinds medium A B
         @lattice Lattice((8, 8))
         @transition cells(A) => B when = volume < 2, kind => 1
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(
-        () -> mtkcompile(LRKindRule(; name = :e)), Potts.PottsCompileError,
-        "the rule's target"
-    )
+    @test_throws Potts.PottsCompileError mtkcompile(LRKindRule(; name = :e))
+    @test_throws "the rule's target" mtkcompile(LRKindRule(; name = :e))
     @potts_model LRVolumeRule begin
         @kinds medium A B
         @lattice Lattice((8, 8))
         @transition cells(A) => B when = volume < 2, volume => 1.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(
-        () -> mtkcompile(LRVolumeRule(; name = :e)), Potts.PottsCompileError,
-        "sets a cell variable"
-    )
+    @test_throws Potts.PottsCompileError mtkcompile(LRVolumeRule(; name = :e))
+    @test_throws "sets a cell variable" mtkcompile(LRVolumeRule(; name = :e))
     @potts_model LRTwice begin
         @kinds medium A B
         @variables x(cell) = 1.0
@@ -224,9 +301,8 @@ end
         @transition cells(A) => B when = volume < 2, x => 1.0, x => 2.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(
-        () -> mtkcompile(LRTwice(; name = :e)), Potts.PottsCompileError, "set twice"
-    )
+    @test_throws Potts.PottsCompileError mtkcompile(LRTwice(; name = :e))
+    @test_throws "set twice" mtkcompile(LRTwice(; name = :e))
     @potts_model LRClusterDivide begin
         @kinds medium A B
         @lattice Lattice((8, 8))
@@ -235,10 +311,8 @@ end
         @divide clusters(A) when = cluster_volume > 40
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_throws(
-        () -> mtkcompile(LRClusterDivide(; name = :e)), Potts.PottsCompileError,
-        "@divide clusters"
-    )
+    @test_throws Potts.PottsCompileError mtkcompile(LRClusterDivide(; name = :e))
+    @test_throws "@divide clusters" mtkcompile(LRClusterDivide(; name = :e))
     # an unknown name in a condition
     @potts_model LRUnknown begin
         @kinds medium A B
@@ -246,7 +320,108 @@ end
         @retire cells(A) when = neighbor_kind == 1
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test lr_error(() -> mtkcompile(LRUnknown(; name = :e))) isa Potts.PottsCompileError
+    @test_throws Potts.PottsCompileError mtkcompile(LRUnknown(; name = :e))
+end
+
+@testitem "@transition: a value reads another cell only where no rule writes" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # another cell's rules may change these in the same MCS, in no fixed order
+    @potts_model LRCrossBase begin
+        @kinds medium A B
+        @variables begin
+            partner(cell)::CellRef
+            y(cell) = 0.0
+            q(cell) = 2.0
+            w(cell) = 0.0
+        end
+        @lattice Lattice((8, 8))
+        @divide cells(B) when = volume > 40, w => 1.0
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    # a cell variable that a transition writes
+    @potts_model LRCrossY begin
+        @extend partner, y = base = LRCrossBase()
+        @kinds medium A B
+        @transition cells(A) => B when = volume < 2, y => y[partner] + 1.0
+    end
+    @test_throws Potts.PottsCompileError mtkcompile(LRCrossY(; name = :e))
+    @test_throws "at another cell" mtkcompile(LRCrossY(; name = :e))
+    # a variable that a division writes
+    @potts_model LRCrossW begin
+        @extend partner, y, w = base = LRCrossBase()
+        @kinds medium A B
+        @transition cells(A) => B when = volume < 2, y => w[partner]
+    end
+    @test_throws "at another cell" mtkcompile(LRCrossW(; name = :e))
+    # a reference read through a reference
+    @potts_model LRCrossRef begin
+        @extend partner = base = LRCrossBase()
+        @kinds medium A B
+        @transition cells(A) => B when = volume < 2, partner => partner[partner]
+    end
+    @test_throws "at another cell" mtkcompile(LRCrossRef(; name = :e))
+    # a tracker and the kind
+    @potts_model LRCrossVolume begin
+        @extend partner, y = base = LRCrossBase()
+        @kinds medium A B
+        @transition cells(A) => B when = volume < 2, y => volume[partner] + kind[partner]
+    end
+    @test_throws "at another cell" mtkcompile(LRCrossVolume(; name = :e))
+    # positive controls: the cell's own variables and trackers, another cell's variable
+    # that no rule writes, and another cell's value through an update
+    @potts_model LRCrossOwn begin
+        @extend partner, y, q = base = LRCrossBase()
+        @kinds medium A B
+        @variables y_seen(cell) = 0.0
+        @after_mcs y_seen ~ y[partner]
+        @transition cells(A) => B when = y[partner] > 1,
+            y => y + volume + q[partner] + y_seen
+    end
+    @test mtkcompile(LRCrossOwn(; name = :ok)) isa Potts.CompiledPottsSystem
+end
+
+@testitem "@transition, @retire and @divide: the rule functions" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # public, for models built without the macro
+    @test all(n -> Base.ispublic(Potts, n), (:transition, :retire, :divide))
+    @test Potts.transition(Potts.cells(1) => :B; when = true).to === :B
+    @test Potts.transition(Potts.cells(1) => 2; when = true).to === 2
+    # a rule without its condition
+    for f in (
+            () -> Potts.transition(Potts.cells(1) => 2), () -> Potts.retire(Potts.cells(1)),
+            () -> Potts.divide(Potts.cells(1)),
+        )
+        @test_throws ArgumentError f()
+        @test_throws "needs its condition" f()
+    end
+    @potts_model LRNoWhenT begin
+        @kinds medium A B
+        @lattice Lattice((8, 8))
+        @transition cells(A) => B
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    @potts_model LRNoWhenR begin
+        @kinds medium A
+        @lattice Lattice((8, 8))
+        @retire cells(A)
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    @potts_model LRNoWhenD begin
+        @kinds medium A
+        @lattice Lattice((8, 8))
+        @divide cells(A)
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    for (m, tok) in (
+            (LRNoWhenT, "@transition"), (LRNoWhenR, "@retire"), (LRNoWhenD, "@divide"),
+        )
+        @test_throws ArgumentError m(; name = :e)
+        @test_throws ["needs its condition", tok] m(; name = :e)
+    end
 end
 
 @testitem "@transition and @retire on the device (Float32)" setup = [

@@ -2288,9 +2288,11 @@ function _domain_string(d::ClusterDomain, kinds = nothing)
     return isempty(d.kinds) ? "clusters" : "clusters(" * _kind_list(d.kinds, kinds) * ")"
 end
 _domain_string(d, ::Any) = _domain_string(d)
+_kind_name(k::Symbol, names) = k
+_kind_name(k, names) = names !== nothing && 0 <= k < length(names) ? names[k + 1] : k
 function _kind_list(ks, names)
     return join(
-        (names !== nothing && 0 <= k < length(names) ? names[k + 1] : k for k in ks), ", "
+        (_kind_name(k, names) for k in ks), ", "
     )
 end
 function _domain_string(d::ContactDomain)

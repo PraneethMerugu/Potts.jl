@@ -363,6 +363,10 @@ end
 
 no_rebuild(st, p, ctx, backend) = nothing
 
+# bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+@inline keep_kind(st, p, ctx, key, mcs, c) = @inbounds st.cell.kind[c]
+# bounds: as above
+@inline keep_kind(st, p, ctx, key, mcs, c, rule) = @inbounds st.cell.kind[c]
 """
     keep_kind(st, p, ctx, key, mcs, c) -> kind
     keep_kind(st, p, ctx, key, mcs, c, rule) -> kind
@@ -377,9 +381,7 @@ The default `kind` hook of a [`Lifecycle`](@ref): a transitioning cell `c` keeps
 # Returns
 - The kind of `c` in `st`.
 """
-@inline keep_kind(st, p, ctx, key, mcs, c) = @inbounds st.cell.kind[c]
-@inline keep_kind(st, p, ctx, key, mcs, c, rule) = @inbounds st.cell.kind[c]
-# (bounds, both methods: c is a live cell id ≤ capacity; the lifecycle calls them per cell)
+keep_kind
 """
     parent_kind(st, p, ctx, key, mcs, c, k) -> Int32
     parent_kind(st, p, ctx, key, mcs, c, k, rule) -> Int32
