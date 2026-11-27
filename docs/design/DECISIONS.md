@@ -5999,10 +5999,24 @@ Amended by D-346 (2026-11-27): Q4 is closed; item 11's contact fractions are cou
 
 ## D-347 The Fortuna 14a and 14b FULL runs wait until the lifecycle pipeline is finished (2026-11-27; user ruling 6 on the roadmap review, revised the same day: "lets skip it in favor of getting lifecycle and features done first")
 
+Amended by D-353: the runs now wait for every planned feature, not only the lifecycle pipeline; the cost figures below are a projection, not a measured run.
+
 - **Rule.** The 14a and 14b FULL runs come only after the lifecycle pipeline is completely finished, `@convert` moved into it included. They then run at that commit, recording the commit and the Manifest with the data. The runner records the commit, a dirty flag and the Manifest's sha256 per job, and refuses a dirty tree. It uses `SequentialCPM` (`lib/PottsModels/reproductions/data/14/run_full.jl:629`; protocol at `protocol.jl:328`, `:440-443`; record at `record.jl:223`).
 - **Stage 1, informational (2026-11-27 at e25bdf59).** The tier check passed with c = 0.1, all 13 checks; the mean displacement was 20.56 against a bound of 20, a thin margin. A 14b trial ran end to end. Both are redone at the later commit.
 - **Cost.** The runner's own estimate (19.4 h for 14a) is 4-5 times too low, because the runs are memory-bandwidth bound. Measured under contention on 24 threads (CPUs 0-11, 16-27): 14a takes 3.2-4.2 days and 14b 1.8-2.3 days. SMT adds nothing. Peak memory is about 18 GiB with no saveat. Evidence and wrappers: `~/lpwork/full-14/` on the PC, outside the repo.
 - **Machine time.** A separate pueue group `full14`. No full gates during the run (OOM risk next to the 55G gate slice). The run pauses around each A/B. Both stages are resumable.
+
+## D-353 The Fortuna FULL runs wait until every planned feature lands (2026-11-27; user ruling; amends D-347)
+
+- **Rule.** The 14a and 14b FULL runs and their reproduction page start only after every
+  feature item of the live plan has merged: Wave 0 (W0.1-W0.5), the lifecycle pipeline and
+  G1a (Wave 1), Wave 2 (W2.1-W2.3), Wave 3 (W3.1, W3.2), and Waves 4 and 5 (RL0-RL3, W5.3).
+  Model builds of other paper models and the items off the critical path (G1d, ergonomics,
+  the one-path rows) do not hold them. The runs then use that commit, as D-347 says.
+- **Correction to D-347's cost.** 14a has never run. The 3.2-4.2 days for 14a and 1.8-2.3
+  days for 14b are projections from a per-copy-attempt time measured with 24 runs at once
+  (`~/lpwork/full-14/contention.jl` on the PC), not observed wall times.
+- **Roadmap.** The runs move from Wave 1 (W1.11) to their own step after Wave 5 (W6.1).
 
 ## D-348 Kind-scoped component state stays dormant across `@transition` (2026-11-27; user ruling 7 on the roadmap review; part of gap G1a)
 

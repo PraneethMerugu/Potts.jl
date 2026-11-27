@@ -61,8 +61,8 @@ sorting, 10 Akeeb and 15 OpenVT (reproduction pages in `lib/PottsModels/reproduc
 
 | Model | Spec | State (verified 2026-11-27, read) | Needs | Wave |
 |---|---|---|---|---|
-| Fortuna 2020 (14a) | 14 | Model, protocol and FULL runner merged with C11 (6dfca14a, D-327, D-328). The model page `docs/models/fortuna.jl` exists and includes the polarization study. No FULL record in `reproductions/data/14/` (runner scripts only) and no reproduction page. | W1.11, after the whole pipeline (D-347) | after 1 |
-| Thomas 2022 (14b) | 14 | Merged as options of the 14a model (635c525a, D-331). No FULL record. | W1.11, after the whole pipeline (D-347) | after 1 |
+| Fortuna 2020 (14a) | 14 | Model, protocol and FULL runner merged with C11 (6dfca14a, D-327, D-328). The model page `docs/models/fortuna.jl` exists and includes the polarization study. No FULL record in `reproductions/data/14/` (runner scripts only) and no reproduction page. | W6.1, after every planned feature (D-353) | after 5 |
+| Thomas 2022 (14b) | 14 | Merged as options of the 14a model (635c525a, D-331). No FULL record. | W6.1, after every planned feature (D-353) | after 5 |
 | Dal-Castel 2025 (14c) | 14 | Not started (P6.7b). | G7 (W0.3); `var` from G11a (W0.5), or two sums; `@terminate` from G1d, or a callback | 0 |
 | Bauer 2009 | 05 | Not started (P6.9). `Global`, `pieces` and `largest_piece` done (P6.9a). Fibers and skeleton analysis done (f3b22176). | the pipeline (W1); G1a; G1c (`@create`, D-345); G1b (a site retired into a collective); G2 only if the §8b screen picks per-cell uptake | 2 |
 | Jiang 2005 | 06 | Not started (P6.11). Fields, coarse grids, implicit steps, fractional sweeps and Boolean components exist. | the pipeline (W1); G1a (`@transition`); G1b (`@retire … sites => ref`) | 2 |
@@ -108,7 +108,7 @@ The gaps and the items that carry them. State lives in the items below.
   include the recorder and memory-bandwidth contention. It gives 19.4 h for 14a, 4-5 times
   too low (D-347).
 - State: ruled 2026-11-27 (D-347). Not started.
-- Unlocks: honest machine-time plans for W1.11 and later FULL runs. Done when: the estimate
+- Unlocks: honest machine-time plans for W6.1 and later FULL runs. Done when: the estimate
   is within the measured range on the PC (`~/lpwork/full-14/`, outside the repo).
 - Size: under 1 build cycle, no A/B. Risk: low.
 
@@ -184,12 +184,11 @@ non-integer surface and contact, and asymmetric relations.
 | W1.2 | Walk trackers: site sums and minima as declared trackers, weighted surface, Euler, site minimum (D-352 ruling 14). | 1 build cycle. Risk: pass-1 cost bar (D-351 ruling 13). |
 | W1.3 | Clusters: the gated re-rooting pass and the cluster surface (D-352 ruling 14). | 1 build cycle. Risk: the no-O(C) exception's cost. |
 | W1.4 | Pieces with declared trackers. | 1 build cycle. |
-| W1.5 | `@convert` as a per-site rule with speculative slots (D-351 ruling 2, D-352 ruling 14). | 1 build cycle. Risk: Fortuna's results; its FULL runs follow the whole pipeline (W1.11). |
+| W1.5 | `@convert` as a per-site rule with speculative slots (D-351 ruling 2, D-352 ruling 14). | 1 build cycle. Risk: Fortuna's results; its FULL runs come after every planned feature (W6.1). |
 | W1.6 | The Metal paired 32-bit form for every stage (D-342). Unverified on Metal; tested here with `_FORCE_PAIRED[]`. | 1 build cycle. Risk: no Mac. |
 | W1.7 | Lift the remaining exclusions listed above. | 1 build cycle. |
 | W1.8 | One A/B against the `monorepo` lifecycle, then remove the old planner and merge. Open misses carried (D-352): quiet overhead about 7.5-10% of a small ROCm MCS against 5%; about 4 µs per quiet MCS at 4 CPU threads, both re-measured after KernelAbstractions 0.10. | 1 build cycle, 1 A/B. Risk: the CPU law for every lifecycle model. |
 | W1.9 | P6.13 division log (D-350) on the pipeline. `lineage(records)` in `PottsModels.Analysis` (f3b22176) reads host records, not this log. | 1 build cycle, 1 A/B. |
-| W1.11 | Fortuna 14a and 14b: FULL runs and reproduction page, only after the pipeline is completely finished, `@convert` (W1.5) included, at that commit, with commit and Manifest recorded (D-347). Stage 1 on 2026-11-27 at e25bdf59, informational and redone then: the tier check passed with c = 0.1, all 13 checks (mean displacement 20.56 against bound 20, a thin margin); a 14b trial ran end to end. Cost measured under contention on 24 threads (CPUs 0-11, 16-27): 14a 3.2-4.2 days, 14b 1.8-2.3 days; SMT adds nothing; peak memory about 18 GiB with no saveat. Evidence and wrappers: `~/lpwork/full-14/` on the PC, outside the repo. Done when: the FULL record with commit and Manifest in `reproductions/data/14/`, videos in a release, `reproductions/14_fortuna.jl` and its tests pass. | 1 build cycle for the page, plus about 5-6.5 days of machine time. Risk: machine time against A/B windows and gates. |
 | W1.10 | Share the converted-once launch arguments (`_LaunchArgs`, `lib/CorePotts/src/launch_args.jl`) and their identity check through `LatticeFields.Exec`, so the sweep, field and lifecycle launches use one form. Proposed 2026-11-26. | 1 build cycle, 1 A/B. |
 
 Unlocks: G1a-G1c, P6.13, every lifecycle model. Done when: W1.8 merged, the D-332 host-planner
@@ -248,13 +247,22 @@ The MCS times quoted earlier for this estimate (WortelAct 603 µs, OpenVT 737 µ
 minimum-image merges and are stale (2026-11-27). The host floor of an empty launch is about
 1.8 µs on ROCm.
 
+### Wave 6: the Fortuna FULL runs
+
+After every feature item of Waves 0-5 has merged (D-353). Model builds of other paper models
+and the items off the critical path do not hold it.
+
+| Item | What | Size, risk |
+|---|---|---|
+| W6.1 | Fortuna 14a and 14b: FULL runs and reproduction page, only after every feature item of Waves 0-5 has merged, at that commit, with commit and Manifest recorded (D-347, D-353). Stage 1 on 2026-11-27 at e25bdf59, informational and redone then: the tier check passed with c = 0.1, all 13 checks (mean displacement 20.56 against bound 20, a thin margin); a 14b trial ran end to end. Cost projected from a per-attempt time measured with 24 runs at once (CPUs 0-11, 16-27), not an observed run: 14a 3.2-4.2 days, 14b 1.8-2.3 days; SMT adds nothing; peak memory about 18 GiB with no saveat. Evidence and wrappers: `~/lpwork/full-14/` on the PC, outside the repo. Done when: the FULL record with commit and Manifest in `reproductions/data/14/`, videos in a release, `reproductions/14_fortuna.jl` and its tests pass. | 1 build cycle for the page, plus about 5-6.5 days of machine time. Risk: machine time against A/B windows and gates. |
+
 ### Off the critical path
 
 | Item | State | Notes |
 |---|---|---|
 | G1d `@discrete_events`, `@terminate`, E4 (P6.4c, D-162) | designed | Kept in the plan (D-349); models use callbacks meanwhile (`CallbackSet(edge_guard, stop_at_cells)`). D-332 Q1 (device `@terminate` cadence) open. |
 | `:snapshot` and `:live` read policies | deferred (D-343) | Built only when a measurement needs them. |
-| KernelAbstractions 0.10 | review OK (second review, 32494667); building `lp/ka010`@0d6981e4 (2026-11-27) | KA 0.10.9, KernelInterface 0.4.7, AMDGPU 2.13.0 (no ROCmDeviceLibs_jll), Metal 1.12.1; JumpProcesses from a pinned commit. `Exec.launch_argument_bytes` (D-335) is redone on `KernelInterface.argconvert`. Host time per sweep launch on ROCm 1.8-2.6 µs, against 5.5-6.3 µs on `monorepo`. Two PoCL bugs are marked broken in tests (KernelAbstractions.jl#996, pocl#2418, fix in pocl#2419; SPIR-V `OpPtrEqual`, llvm-project#246540, KernelAbstractions.jl#997). ROCm full GPU gate green; ROCm A/B run after the one-CPU harness fix (0d6981e4; D-341 on `lp/ka010`). Merge held only for a JumpProcesses release that allows KA 0.10 (temporary `[sources]` pin to JumpProcesses PR #684). Open regressions: wortel +16% (GPUCompiler 2.24 early `LoopFullUnrollPass`, being researched) and graner +7% (cause unknown). Upstream: JuliaGPU/GPUToolbox.jl#47, JuliaLang/julia#65310, a comment on JuliaGPU/CUDA.jl#3060. Its merge closes the device libraries 7.0 item (D-256 item 4; KA 0.10 rulings 2026-11-24, D-338). |
+| KernelAbstractions 0.10 | review OK (second review, 32494667); building `lp/ka010`@0d6981e4 (2026-11-27) | KA 0.10.9, KernelInterface 0.4.7, AMDGPU 2.13.0 (no ROCmDeviceLibs_jll), Metal 1.12.1; JumpProcesses from a pinned commit. `Exec.launch_argument_bytes` (D-335) is redone on `KernelInterface.argconvert`. Host time per sweep launch on ROCm 1.8-2.6 µs, against 5.5-6.3 µs on `monorepo`. Two PoCL bugs are marked broken in tests (KernelAbstractions.jl#996, pocl#2418, fix in pocl#2419; SPIR-V `OpPtrEqual`, llvm-project#246540, KernelAbstractions.jl#997). ROCm full GPU gate green; ROCm A/B run after the one-CPU harness fix (0d6981e4; D-341 on `lp/ka010`). Merge held only for a JumpProcesses release that allows KA 0.10 (temporary `[sources]` pin to JumpProcesses PR #684). Regressions accepted (user ruling 2026-11-27, recorded in DECISIONS at the merge): wortel +13 ns/site (the early `LoopFullUnrollPass` of GPUCompiler 2.23+ unrolls a generated gather loop; `@unroll 1` on it, `lp/ka010-unroll`@3c47676f, was dropped) and graner +5-6 ns/site (cause unknown). Upstream: JuliaGPU/GPUToolbox.jl#47, JuliaLang/julia#65310, a comment on JuliaGPU/CUDA.jl#3060. Its merge closes the device libraries 7.0 item (D-256 item 4; KA 0.10 rulings 2026-11-24, D-338). |
 | One path: KernelAbstractions on the CPU everywhere | ruled 2026-11-23, not started | One CPU executor: delete the host twins (the serial pass and recenter in `checkerboard.jl`, the `::CPU` methods of `_device_copy!`, `_device_fill!` and `_quiet`), one cell-reduce run length (`_CR_RUN_HOST`, `_CR_RUN_DEVICE`, `lib/CorePotts/src/spatial.jl:352-353`), replace the LatticeFields host executor (`HOST_GRAIN`, `lib/LatticeFields/src/exec.jl:30`). After KA 0.10 (user ruling 2026-11-24 on the KA 0.10 migration audit), whose CPU backend runs on PoCL (D-338). A/B. |
 | One path: two-word site pick | ruled 2026-11-23, not started | Delete `PICK_ONE_WORD_MAX` (`lib/CorePotts/src/rng.jl:231`). A/B. |
 | One path: integer minimum image in the compiler | found 2026-11-26, not started | `_minimum_image_axis` (`src/lower.jl:560`, called at `:251`) keeps the sign on ties, unlike `min_image`'s `+n/2`. Use one form; check the generated code on ties. |
@@ -272,7 +280,7 @@ A/Bs run one at a time in the `ab` lane on a quiet machine. Expected A/B windows
 of need: KA 0.10 (its regressions are open), W0.2 the inline cutoff, W1.8 the pipeline, RL1
 CPU `:exact`, RL2 device `:exact`.
 
-The Fortuna FULL runs (W1.11) come after the pipeline (D-347). They run in their own pueue
+The Fortuna FULL runs (W6.1) come after every planned feature (D-353). They run in their own pueue
 group `full14` on cores 0-11 and 16-27, for about 5-6.5 days in total. No full gates run
 during them (OOM risk next to the 55G gate slice). They pause around each A/B, and both
 stages resume.
