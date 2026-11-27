@@ -16,6 +16,7 @@
 # | `no_drive_control` | λ_F = 0 at the first set moves < 1/3 of its mean displacement (mechanism control) | mean of 3 |
 # | `volume_window` | volumes in the first set: time mean of |V − V_target|/V_target over MCS 5000–20000 ≤ 2 % per compartment | mean of 3 |
 # | `timing` | ns per copy attempt at R = 10, 15, 20 over 1000 MCS | info |
+# | `load` | ns per copy attempt, recorded, a run on every thread (`load_factor`) | info |
 # | `c_calibration` | c = 0.1; if `volume_window` fails, the first set again at c = 0.3, then 1.0; the first passing c is the calibrated c | first pass in order |
 #
 # The paper does not state c. The c calibration uses the volume check only, never Figs 5–6
@@ -444,6 +445,50 @@ function qtier_timing(c)
         out[string(R)] = 1.0e9 * t / (1000 * prod(dims(R, 0.05)))
     end
     return out
+end
+
+"""
+    load_factor(ns_attempt, load) -> Float64
+
+The cost of a FULL run against the `timing` of its R. `load["ns"]` holds the ns per copy
+attempt of a recorded run on each thread while every thread runs one, at R = `load["R"]`
+(run_full.jl's `qtier_load`). Their harmonic mean is the pool's throughput, since a slow
+thread takes fewer runs. The factor is that mean over the ns per copy attempt of one
+unrecorded run alone at the same R (`ns_attempt`, from `qtier_timing`): it holds the
+recorder's cost and the memory-bandwidth contention.
+
+One factor, measured at R = 15, φ_l = 0.05 over the first 1000 MCS with a sample every MCS,
+is applied to every run. The approximations and the direction of their bias:
+- Recording cadence: the sets recorded every 10 MCS (about 45 % of the 14a work) pay the
+  recorder's cost of every MCS here. The estimate is too high for them.
+- R: the per-R `timing` carries the lattice size of a run alone, not how contention grows
+  with it. The larger R = 20 lattices are likely more bandwidth bound under load, so the
+  estimate is likely low at R = 20 and high at R = 10. Not measured.
+- φ_l: the factor of φ_l = 0.05 is used for 0.1, 0.2 and 0.3 as well. Direction unknown;
+  not measured.
+- Run length: the window is the first 1000 MCS of a run, before the lamellipodium reaches
+  its steady size, and it holds neither the long run's garbage collection nor its growing
+  track arrays. Direction unknown for the first part; the second makes the estimate low.
+"""
+function load_factor(ns_attempt, load)
+    return inv(mean(inv, load["ns"])) / Float64(ns_attempt[string(load["R"])])
+end
+
+"""
+    wall_estimate(runs, tmax, ns_attempt, load) -> (expected, upper) wall seconds
+
+The wall time of `runs` (a vector of (R, φ_l), one per run) of `tmax` MCS each, taken one
+at a time by each of the `length(load["ns"])` threads. A run costs sites × `tmax` ×
+`ns_attempt[R]` × `load_factor`. `expected` is the sum over the thread count. `upper` adds
+the longest run on the slowest thread (its ns over the `timing` of `load["R"]`), since the
+last run can start just before the others finish and land on that thread. Both carry the
+approximations listed under `load_factor`.
+"""
+function wall_estimate(runs, tmax, ns_attempt, load)
+    alone = [1.0e-9 * tmax * prod(dims(R, φ)) * ns_attempt[string(R)] for (R, φ) in runs]
+    slowest = maximum(load["ns"]) / Float64(ns_attempt[string(load["R"])])
+    expected = sum(alone) * load_factor(ns_attempt, load) / length(load["ns"])
+    return (expected, expected + maximum(alone) * slowest)
 end
 
 # ------------------------------------------------------------------------------------------
