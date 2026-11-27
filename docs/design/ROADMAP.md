@@ -107,7 +107,10 @@ The gaps and the items that carry them. State lives in the items below.
 - What: fix the cost estimate of `lib/PottsModels/reproductions/data/14/run_full.jl` to
   include the recorder and memory-bandwidth contention. It gives 19.4 h for 14a, 4-5 times
   too low (D-347).
-- State: ruled 2026-11-27 (D-347). Not started.
+- State: merged 38d9468e (2026-11-27). The qtier stage measures a load factor (a recorded
+  run on every thread, all busy) and the FULL stage prints the expected time and a
+  list-scheduling upper bound; launch the qtier stage with the FULL stage's `--threads`. A
+  24-thread probe on 2026-11-27 gave 14a 3.8 days (at most 4.5) and 14b 2.1 (at most 2.7).
 - Unlocks: honest machine-time plans for W6.1 and later FULL runs. Done when: the estimate
   is within the measured range on the PC (`~/lpwork/full-14/`, outside the repo).
 - Size: under 1 build cycle, no A/B. Risk: low.
