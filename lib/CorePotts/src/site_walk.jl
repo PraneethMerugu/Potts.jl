@@ -28,6 +28,8 @@
 #   fold     (one launch) one lane per event reduces its partials by a fixed pairwise
 #            tree, updates the trackers of its cell and of its daughter and empties the
 #            cell's box
+#   join     (one launch, only with record targets) one lane per add target sorts the
+#            events that add to it into list order and adds their partials in that order
 #
 # The new owner. The caller gives two pure functions: `f(args, c, k, d)`, the event data of
 # event cell `c` at list position `k` with daughter `d` (0 without one), and
@@ -39,11 +41,17 @@
 # (pass 2) and the contact counts of third cells (pass 1; a cell whose event waits is a
 # third cell); `f` and `g` must not read these. The volume, the moments, the anchors, the
 # site sums and the listed cells' contact counts are written only by the fold, after both
-# passes, so the rule may read them (the walk never writes the kinds). An event that has a
-# daughter may move sites only to it, and an event without one only to the medium (0): a
-# division, a removal, a transition (no site moves; the kind may change) and a conversion
-# into a new cell all have this form. A moved site that breaks it sets the status. A new
-# owner 0 (the medium) has kind 0, whatever kind `g` gives.
+# passes, so the rule may read them (the walk never writes the kinds). An event moves sites
+# only to its target: by default its daughter, or the medium (0) for an event without one.
+# A division, a removal, a transition (no site moves; the kind may change) and a conversion
+# into a new cell all have this form. A target hook (`WalkHooks`) may give an event
+# without a daughter another target: an empty slot whose trackers the fold sets, or a live
+# cell that keeps its sites and whose trackers the join adds to. Any number of events may
+# add to one target in a round (many into one); the join adds them in list order, so
+# float sums do not depend on the schedule. Each event's deltas stay in its own partials:
+# pass 1 makes no write across events but the third cells' integer contact counts. A moved
+# site that breaks the target rule sets the status. A new owner 0 (the medium) has kind 0,
+# whatever kind `g` gives.
 #
 # Half edges. A tracker that counts pairs (contact counts, surfaces) counts ordered pairs
 # `(s, s′)` for the owner of `s`. A site is touched when its owner's event is walked. Pass
@@ -138,7 +146,7 @@ launch the same `groups` workgroups whatever the round's size, the regions one. 
 buffer is sized by the capacity and `groups`; a round allocates nothing but what the
 backend's launches allocate.
 """
-struct SiteWalk{B, H, P, K0, K1, K2, K3, K4, M}
+struct SiteWalk{B, H, P, K0, K1, K2, K3, K4, K5, M}
     backend::B
     capacity::Int
     lanes::Int          # work items per workgroup (every launch)
@@ -151,6 +159,7 @@ struct SiteWalk{B, H, P, K0, K1, K2, K3, K4, M}
     pass1!::K2
     pass2!::K3
     fold!::K4
+    join!::K5           # launched only by a walk with record targets
 end
 
 function Base.show(io::IO, w::SiteWalk)
@@ -161,31 +170,62 @@ function Base.show(io::IO, w::SiteWalk)
 end
 
 """
-    WalkHooks(; event, site, fold)
+    WalkHooks(; event, site, fold, target, join)
 
 Device functions the walk calls at fixed points of a round, all with the round's `args`
 (no-ops by default):
 - `event(args, c, k, d)`: once per listed event cell `c` (list position `k`, daughter `d`
   or 0), in the regions, before both passes: it may write per-event data that `f` reads
   in the passes (the trackers still hold the old round);
+- `target(args, c, k, d)`: once per listed event, in the regions after `event`: the
+  event's record target `(t, add)`, the one cell its moved sites may go to (see
+  "Targets" below). By default the daughter, set, or the medium;
 - `site(args, i, x, c, n, κ)`: in pass 2 of a valid round, at each site `i` (coordinates
   `x`) of event cell `c`, after its new owner `n` of kind `κ` is written;
 - `fold(args, c, k, d)`: in the fold of a valid round, once per event, before the event's
   trackers are folded (the daughter's trackers are then set, so a copy of `c`'s columns
-  into `d` must leave the trackers to the fold).
+  into `d` must leave the trackers to the fold);
+- `join(args, c, k, t)`: in the join of a valid round, once per event that adds to a
+  target `t`, after the trackers of `t` have taken every event that adds to it; the
+  events of one target in list order (increasing cell id).
+
+# Targets
+
+An event's moved sites go to one cell, its target: the daughter (set), the medium, or a
+cell given by `target`. A set target's trackers are set from the event's deltas, as a
+daughter's (with the event cell's anchor). An add target's trackers are added to: it is a
+live cell (volume above 0) that no walked event changes, it keeps its sites and its
+anchor, and any number of events may add to it in one round. The walk folds them into it
+in list order, then recenters it once, so a float or generic site sum repeats bitwise on
+the CPU. `target` returns `(t, add::Bool)`: an event with a daughter `d` must return
+`(d, false)`; one without may return `(0, false)` (the medium) or `(t, add)` for a cell
+`t` in `1:capacity`. A target that breaks these rules, two events that set one target,
+an event that sets a target another adds to, and a moved site whose kind differs from
+its add target's kind set the status. A walk whose hooks have no `target` keeps the
+default (no target buffers, no join launch).
 """
-struct WalkHooks{E, S, F}
+struct WalkHooks{E, S, F, T, J}
     event::E
     site::S
     fold::F
+    target::T
+    join::J
 end
 function WalkHooks(;
-        event = _walk_no_event, site = _walk_no_site, fold = _walk_no_event
+        event = _walk_no_event, site = _walk_no_site, fold = _walk_no_event,
+        target = _walk_no_target, join = _walk_no_join
     )
-    return WalkHooks(event, site, fold)
+    return WalkHooks(event, site, fold, target, join)
 end
 @inline _walk_no_event(args, c, k, d) = nothing
 @inline _walk_no_site(args, i, x, c, n, κ) = nothing
+@inline _walk_no_target(args, c, k, d) = (d, false)
+@inline _walk_no_join(args, c, k, t) = nothing
+
+"""Whether the hooks give record targets (the walk then keeps target buffers and
+launches the join)."""
+_walk_targets(h::WalkHooks) = !(h.target isa typeof(_walk_no_target))
+_walk_targets(::Nothing) = false
 
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers; rule = nothing,
@@ -195,7 +235,7 @@ function SiteWalk(
     _walk_check(scan, lat, σ, kind, trackers)
     M = _scan_lanes(b, _probe_groupsize(b, nsites(lat)))
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
-    p = _walk_params(scan, lat, σ, kind, trackers, 1, 1)
+    p = _walk_params(scan, lat, σ, kind, trackers, 1, 1; targets = _walk_targets(hooks))
     L = min(M, _walk_groupsize(b, Val(M), p, f, g, args, hooks))
     return SiteWalk(scan, lat, σ, kind, trackers, L, M; rule, hooks, groups, items)
 end
@@ -223,26 +263,30 @@ function SiteWalk(
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
     1 <= items <= typemax(Int32) ||
         throw(ArgumentError("items must be in 1:$(typemax(Int32)), got $items"))
+    hooks.join isa typeof(_walk_no_join) || _walk_targets(hooks) ||
+        throw(ArgumentError("a join hook needs a target hook"))
     b = scan.backend
+    targets = _walk_targets(hooks)
     k0, k1 = _walk_boxes!(b, L), _walk_regions!(b, L)
     k2, k3, k4 = _walk_pass1!(b, L), _walk_pass2!(b, L), _walk_fold!(b, L)
     G = if isnothing(groups)
-        _walk_concurrent(b, k2, L, scan, lat, σ, kind, trackers, rule)
+        _walk_concurrent(b, k2, L, scan, lat, σ, kind, trackers, rule, targets)
     else
         Int(groups)
     end
     G >= 1 || throw(ArgumentError("groups must be at least 1, got $G"))
-    p = _walk_params(scan, lat, σ, kind, trackers, L, G, items)
+    p = _walk_params(scan, lat, σ, kind, trackers, L, G, items; targets)
     return SiteWalk(
-        b, scan.capacity, L, Int(p.G), Val(M), p, _launch_args(k1, p), k0, k1, k2, k3, k4
+        b, scan.capacity, L, Int(p.G), Val(M), p, _launch_args(k1, p), k0, k1, k2, k3, k4,
+        _walk_join!(b, L)
     )
 end
 
 """The concurrent workgroups for pass 1 compiled with the walk's argument types and the
 rule (the keep rule without one)."""
-function _walk_concurrent(b, k, L, scan, lat, σ, kind, trackers, rule)
+function _walk_concurrent(b, k, L, scan, lat, σ, kind, trackers, rule, targets)
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
-    p = _walk_params(scan, lat, σ, kind, trackers, L, 1)
+    p = _walk_params(scan, lat, σ, kind, trackers, L, 1; targets)
     return _concurrent_groups(b, k, L, _launch_args(k, p), f, g, args)
 end
 
@@ -308,9 +352,10 @@ _walk_mask(::Nothing) = nothing
 
 """The kernels' arguments with `L` lanes per workgroup, `G` workgroups and the bound
 `items` on a round's items: the scan's results, the state, the trackers and the walk's
-buffers, each built once."""
+buffers, each built once; with `targets`, the buffers of record targets (`_walk_tbufs`)."""
 function _walk_params(
-        scan, lat::Lattice{N}, σ, kind, trackers, L, G, items = typemax(Int32)
+        scan, lat::Lattice{N}, σ, kind, trackers, L, G, items = typemax(Int32);
+        targets::Bool = false
     ) where {N}
     b = scan.backend
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
@@ -329,10 +374,30 @@ function _walk_params(
         pint = z(Int32, 1 + 2 * nc, slots),
         pmom = z(eltype(trackers.m1), N + npairs(N), slots),
         psum = map(x -> z(eltype(x.sum), slots), _walk_sums(trackers)), gsz = z(Int32, 1),
+        tg = targets ? _walk_tbufs(b, eltype(trackers.m1), N, cap, slots) : nothing,
         L = Int(L), steps = _scan_steps(L), G = Int(G), W = Int(L),
         items = Int32(items),
     )
     return _walk_bind(scan, lat, σ, kind, trackers, own)
+end
+
+"""
+The buffers of record targets, for `cap` cell slots and `slots` partial slots:
+- `code`, by list position: the event's target, `t > 0` set, `-t` added to, 0 the
+  medium, `typemin(Int32)` a target that breaks the rules (`_walk_target`);
+- `top`, by cell: the last event pushed onto the cell's list this round (0 between
+  rounds); `next`, by list position: the event pushed before it (0 for the first);
+  `lead`, by list position: whether the event was pushed first, so its lane runs the
+  target's join;
+- `pmom`: the moment partials of add targets, about the target's anchor (the event's own
+  moment partials are about the event cell's anchor).
+"""
+function _walk_tbufs(b, TM, N, cap, slots)
+    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    return (;
+        code = z(Int32, cap), top = z(Int32, cap), next = z(Int32, cap),
+        lead = z(Bool, cap), pmom = z(TM, N + npairs(N), slots),
+    )
 end
 
 """The kernels' arguments from the scan's results, the state, the trackers and the walk's
@@ -349,7 +414,7 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         m2 = trackers.m2, contacts = _walk_groups(_walk_contacts(trackers)), sums,
         # the walk's buffers
         own.event_of, own.off, own.wtot, own.pint, nc = length(_walk_contacts(trackers)),
-        own.pmom, own.psum, own.gsz,
+        own.pmom, own.psum, own.gsz, own.tg,
         # sizes
         own.L, own.steps, own.G, own.W, own.items,
     )
@@ -362,7 +427,7 @@ function _reconvert(w::SiteWalk, scan::AllocationScan, lat::Lattice, σ, kind, t
     p = _walk_bind(scan, lat, σ, kind, trackers, w.buffers)
     return SiteWalk(
         w.backend, w.capacity, w.lanes, w.chunks, w.bound, p, _launch_args(w.regions!, p),
-        w.boxes!, w.regions!, w.pass1!, w.pass2!, w.fold!
+        w.boxes!, w.regions!, w.pass1!, w.pass2!, w.fold!, w.join!
     )
 end
 
@@ -375,11 +440,11 @@ end
 """
     _walk_groupsize(backend, Val(M), params, f, g, args, hooks) -> Int
 
-The fewest work items per workgroup that the backend picks for the five kernels of the
-walk (the box pass, the regions, the passes and the fold), launched over `M` items with
-the workgroup left open, the passes with the rule's `f`, `g` and `args` and the hooks
-inlined (`_kernel_groupsize` of the scan, for the walk). The launches see no event and no
-tile, so they read and store nothing but the workgroup size.
+The fewest work items per workgroup that the backend picks for the kernels of the walk
+(the box pass, the regions, the passes, the fold and, with record targets, the join),
+launched over `M` items with the workgroup left open, the passes with the rule's `f`, `g`
+and `args` and the hooks inlined (`_kernel_groupsize` of the scan, for the walk). The
+launches see no event and no tile, so they read and store nothing but the workgroup size.
 """
 function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G, H}
     q = merge(
@@ -396,6 +461,7 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G
         probe(() -> _walk_pass1!(b)(a, f, g, args; ndrange = M)),
         probe(() -> _walk_pass2!(b)(a, f, g, args, h; ndrange = M)),
         probe(() -> _walk_fold!(b)(a, h, args; ndrange = M)),
+        q.tg === nothing ? M : probe(() -> _walk_join!(b)(a, h, args; ndrange = M)),
     )
 end
 
@@ -415,7 +481,8 @@ walk_args(w::SiteWalk, args) = _launch_args(w.pass1!, args)
     site_walk!(w::SiteWalk, f, g, args, hooks = WalkHooks())
 
 Enqueue the site walk of the round that `w`'s scan has just allocated (no wait): the
-exact boxes, the regions, pass 1, pass 2 and the fold. `f(args, c, k, d)` gives the event
+exact boxes, the regions, pass 1, pass 2, the fold and, in a walk with record targets,
+the join. `f(args, c, k, d)` gives the event
 data `e` of event cell `c` at list position `k` with daughter `d` (the free slot it takes,
 0 without daughters); `g(e, i, x)` gives the new owner and kind `(n, κ)` of site `i`
 (coordinates `x`) owned by `c` (the medium, `n = 0`, takes kind 0 whatever `κ`). Both are
@@ -423,8 +490,9 @@ device code, pure within the round: they must not read the ownership or the cont
 of third cells (including cells whose event waits), which the passes write. The volume,
 moments, anchors, site sums and the listed cells' contact counts change only in the fold,
 after both passes, so `f` may read them (for example the centroid of a division plane).
-An event with a daughter may move sites only to it, one without only to the medium.
-`hooks` ([`WalkHooks`](@ref)) run at fixed points of the round.
+An event moves sites only to its target: its daughter, the medium for one without, or the
+target that `hooks.target` gives. `hooks` ([`WalkHooks`](@ref)) run at fixed points of the
+round; they must be the hooks the walk was built with, as far as targets go.
 
 After a valid round (`w.buffers.wtot[2] == 0`):
 - every site of a walked event cell holds `g`'s new owner;
@@ -435,7 +503,9 @@ After a valid round (`w.buffers.wtot[2] == 0`):
   are set, not added, so a free slot's stale values do not matter. A daughter that
   receives no site ends with volume 0 and zero moments, contact counts and site sums: the
   next round's producer, which recomputes the free slots from the volume, sees its slot
-  free;
+  free. A set target other than the daughter is treated as a daughter. An add target
+  keeps its anchor; its trackers take the deltas of every event that adds to it, in list
+  order, and it is recentered once;
 - the integer results do not depend on the backend's scheduling. On the CPU the float site
   sums repeat bitwise for the same settings (a fixed reduction order for a given `groups`,
   by default the thread count); they may differ in the last bits between thread counts.
@@ -446,18 +516,25 @@ region never reaches); `w.buffers.wtot[3]` holds their number. The rest of the l
 walked: those cells, their daughters and their trackers stay as they were, and the cells
 are third cells of the round. A caller treats them as events that wait.
 
-The round is invalid (status 1) when the scan's status is set (the walk then visits
-nothing and writes nothing), or when a moved site breaks the daughter rule. In the last
-case pass 1 has already added the contact deltas of third cells; pass 2 writes nothing,
-the fold only clears the walk's partial slots (so the next round on `w` starts clean), and
-the state must be rebuilt. Both arise only from a caller's error: a producer that is not
-pure within the round, or a rule `g` that moves a site to an undeclared cell.
+The round is invalid (status 1) when the scan's status is set, or when a walked event's
+record target breaks the rules of [`WalkHooks`](@ref): the walk then visits nothing and
+writes nothing. It is also invalid when a moved site breaks the target rule (or the kind
+of an add target). In that case pass 1 may have added some contact deltas of third cells;
+pass 2 writes nothing, the fold and the join only clear the walk's partial slots and
+target lists (so the next round on `w` starts clean), and the state must be rebuilt. All
+of these arise only from a caller's error: a producer that is not pure within the round,
+a target hook that breaks the rules, or a rule `g` that moves a site to an undeclared
+cell.
 """
 function site_walk!(w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()) where {F, G, H}
+    _walk_targets(h) == (w.buffers.tg !== nothing) || throw(
+        ArgumentError("the hooks' targets must match the walk's (`SiteWalk(...; hooks)`)")
+    )
     _walk_regions_launch!(w, h, args)
     _walk_pass1_launch!(w, f, g, args)
     _walk_pass2_launch!(w, f, g, args, h)
     _walk_fold_launch!(w, h, args)
+    _walk_join_launch!(w, h, args)
     return nothing
 end
 
@@ -490,6 +567,13 @@ function _walk_fold_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) whe
     return nothing
 end
 
+"""The join of the add targets, only in a walk with record targets."""
+function _walk_join_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
+    w.buffers.tg === nothing && return nothing
+    w.join!(w.params, h, args; ndrange = w.chunks * w.lanes)
+    return nothing
+end
+
 # ---------------------------------------------------------------------------------------
 # Leaf primitives
 
@@ -514,6 +598,18 @@ daughters: in the list's first run, only a fallback event whose daughter fits ha
     j = @inbounds p.first[k]
     r = ifelse(k > z, j + Int32(1), -j)
     return r > Int32(0) ? @inbounds(p.free[r]) : Int32(0)
+end
+
+"""The record target `(t, add)` of list entry `k` with daughter `d`: in a walk without
+record targets, the daughter (set) or the medium; else the code the regions stored (a
+target that breaks the rules reads as the medium; the regions set the status)."""
+@inline _walk_target(p, k, d) = _walk_decode_target(p.tg, k, d)
+@inline _walk_decode_target(::Nothing, k, d) = (d % Int32, false)
+@inline function _walk_decode_target(tg, k, d)
+    # bounds: k ≤ m ≤ the capacity, the length of code
+    t = @inbounds tg.code[k]
+    bad = t == typemin(Int32)
+    return ifelse(bad, Int32(0), abs(t)), (t < Int32(0)) & !bad
 end
 
 """The new owner and kind `(n, κ)` that `g` gives, as `Int32`: the medium (`n = 0`) has
@@ -626,13 +722,71 @@ event hook and stores its region size in `off[k + 1]`; returns the lane's sum
         # bounds: k ≤ m ≤ the capacity, the length of list; c ≤ the capacity
         c = @inbounds p.list[k]
         @inbounds p.event_of[c] = k % Int32
-        h.event(args, c, k, _walk_daughter(p, k))
+        d = _walk_daughter(p, k)
+        h.event(args, c, k, d)
+        _walk_code!(p.tg, h, args, length(p.event_of), c, k, d)
         # a region holds at most the lattice's sites, fewer than typemax(Int32)
         z = _walk_region_size(_walk_region(p.boxes, c, p.lat)) % Int32
         @inbounds p.off[k + 1] = z
         s = _sat(s, z)
     end
     return s
+end
+
+"""Entry `k` (cell `c`, daughter `d`) stores its record target's code (`_walk_tbufs`): an
+event with a daughter must set it, and one without may target the medium or a cell in
+`1:cap`, set or added to; any other target stores `typemin(Int32)`."""
+@inline _walk_code!(::Nothing, h::H, args, cap, c, k, d) where {H} = nothing
+@inline function _walk_code!(tg, h::H, args, cap, c, k, d) where {H}
+    t, add = h.target(args, c, k, d)
+    u = Int(t)
+    ok = ifelse(d > 0, (u == d) & !add, (u >= 0) & (u <= cap))
+    # u ≤ cap < typemax(Int32) when ok
+    code = ifelse(ok, ifelse(add, -(u % Int32), u % Int32), typemin(Int32))
+    # bounds: k ≤ m ≤ the capacity, the length of code
+    @inbounds tg.code[k] = code
+    return nothing
+end
+
+"""
+Lane `t`, after the walked prefix is known: each walked entry `k` of its entries with a
+target pushes itself onto its target's list (an atomic exchange of the target's `top`;
+the entry pushed first leads the target's join). It sets the status for a target that
+breaks the rules, for two events on one target unless both add, for an add target that
+is not live or that a walked event changes (its trackers would race with the fold), and
+for a set target other than the event's daughter that is not empty or that a walked
+event changes.
+"""
+@inline _walk_lane_push!(::Nothing, p, t) = nothing
+@inline function _walk_lane_push!(tg, p, t)
+    m = _walk_walked(p)
+    bad = false
+    for k in _walk_lane_events(p, t)
+        k > m && break
+        # bounds: k ≤ m ≤ the capacity, the length of code, next and lead
+        code = @inbounds tg.code[k]
+        code == Int32(0) && continue
+        if code == typemin(Int32)
+            bad = true
+            continue
+        end
+        u = abs(code)
+        # u in 1:capacity (`_walk_code!`), the length of top
+        prev = Atomix.@atomicswap tg.top[u] = k % Int32
+        @inbounds tg.next[k] = prev
+        @inbounds tg.lead[k] = prev == Int32(0)
+        # bounds: an entry pushed before is a walked entry, ≤ m
+        bad |= (prev != Int32(0)) & ((code > Int32(0)) | (@inbounds(tg.code[prev]) > 0))
+        # bounds: u ≤ the capacity, the length of the volume
+        V = @inbounds p.volume[u]
+        bad |= (code < Int32(0)) && (V <= 0 || _walk_touched(p, u))
+        # a set target other than the daughter is an empty slot that no walked event has
+        set = (code > Int32(0)) && _walk_daughter(p, k) == Int32(0)
+        bad |= set && (V != 0 || _walk_touched(p, u))
+    end
+    # bounds: wtot has 3 entries
+    bad && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
+    return nothing
 end
 
 """The walked prefix of the regions: its items `S` and its events `m′` (both 0 when the
@@ -673,9 +827,10 @@ end
 
 """
 The regions, one workgroup of `L` lanes, each with `⌈m / L⌉` consecutive list entries:
-the event hook, the region sizes, their inclusive scan (the first item of every event,
-`off[k]`, with `off[1] = 0`) and the totals: the walked prefix (its items `S` and its
-events) and the status (the scan's status).
+the event hook, the record targets, the region sizes, their inclusive scan (the first item
+of every event, `off[k]`, with `off[1] = 0`) and the totals: the walked prefix (its items
+`S` and its events) and the status (the scan's status); then the walked events' pushes
+onto their targets' lists.
 """
 @kernel function _walk_regions!(p, ::Val{M}, h::H, args) where {M, H}
     lds = @localmem Int32 (M, 1, 2)
@@ -689,6 +844,8 @@ events) and the status (the scan's status).
         @synchronize
     end
     _walk_lane_offsets!(p, lds, @index(Local, Linear))
+    @synchronize
+    _walk_lane_push!(p.tg, p, @index(Local, Linear))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -862,7 +1019,9 @@ calls `_walk_event!` on each event's run of them.
 @inline function _walk_chunk!(op::O, p, f::F, g::G, args, h::H, wg, t) where {O, F, G, H}
     S = Int(@inbounds p.wtot[_WALK_ITEMS])
     S > 0 || return nothing
-    (O === _Pass2) && !_walk_valid(p) && return nothing
+    # a round the regions found invalid writes nothing; one that pass 1 makes invalid
+    # (some lanes may still add their third cells' deltas) writes no owner
+    _walk_valid(p) || return nothing
     Q = cld(S, p.G)
     V = cld(Q, p.W)
     lo = (wg - 1) * Q + (t - 1) * V
@@ -904,15 +1063,16 @@ end
     return nothing
 end
 
-"""The zero deltas of a run."""
+"""The zero deltas of a run (`m1t`, `m2t`: the moments about an add target's anchor,
+empty in a walk without record targets)."""
 @inline function _walk_zero(p, ::Lattice{N}) where {N}
     TM = eltype(p.pmom)
     dc = map(_ZeroCounts(), p.contacts)
-    return (;
-        moved = Int32(0), m1 = ntuple(_ -> zero(TM), Val(N)),
-        m2 = ntuple(_ -> zero(TM), Val(npairs(N))), dc, dt = dc,
-        sums = map(_ZeroOf(), p.psum),
-    )
+    m1 = ntuple(_ -> zero(TM), Val(N))
+    m2 = ntuple(_ -> zero(TM), Val(npairs(N)))
+    m1t, m2t = p.tg === nothing ? ((), ()) : (m1, m2)
+    sums = map(_ZeroOf(), p.psum)
+    return (; moved = Int32(0), m1, m2, m1t, m2t, dc, dt = dc, sums)
 end
 struct _ZeroOf end
 @inline (::_ZeroOf)(a) = zero(eltype(a))
@@ -932,8 +1092,11 @@ event's slot of workgroup `wg`."""
     c = @inbounds p.list[k]
     d = _walk_daughter(p, k)
     e = f(args, c, k, d)
+    t, add = _walk_target(p, k, d)
     a = anchor((; p.anchor), c, Val(N))
-    ev = (; c, d, kc = _owner_kind(p.kind, c), a)
+    # an add target keeps its anchor; its kind is the moved sites' kind (t ≥ 1 when add)
+    at = add ? anchor((; p.anchor), t, Val(N)) : a
+    ev = (; c, t, add, kc = _owner_kind(p.kind, c), kt = _owner_kind(p.kind, t), a, at)
     reg = _walk_region(p.boxes, c, p.lat)
     o = _walk_decode(reg, r0)
     acc = _walk_zero(p, p.lat)
@@ -954,22 +1117,36 @@ end
     N = ndims(p.lat)
     n, kn = _walk_new(@inline g(e, i, x))
     mv = n != ev.c
+    # a moved site goes to the event's target, into an add target with its kind
+    bad = mv & ((n != ev.t) | (ev.add & (kn != ev.kt)))
     # bounds: wtot has 2 entries
-    (mv & (n != ev.d)) && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
-    δ = min_image(p.lat, x, ev.a)
+    bad && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
     TM = eltype(p.pmom)
-    m1 = ntuple(q -> acc.m1[q] + ifelse(mv, δ[q] % TM, zero(TM)), Val(N))
-    m2 = ntuple(Val(npairs(N))) do q
-        u, v = _pair_axes(Val(N), q)
-        acc.m2[q] + ifelse(mv, (δ[u] * δ[v]) % TM, zero(TM))
+    m1, m2 = _walk_moments(acc.m1, acc.m2, min_image(p.lat, x, ev.a), mv, TM)
+    m1t, m2t = if ev.add
+        _walk_moments(acc.m1t, acc.m2t, min_image(p.lat, x, ev.at), mv, TM)
+    else
+        acc.m1t, acc.m2t
     end
     nb = _WalkNeighbors(p, f, g, args, e, ev.c, n, ev.kc, kn, x, i)
     cs = map(nb, p.contacts)
     sums = map(_SiteValue(i, mv), p.sums, acc.sums)
     return (;
-        moved = acc.moved + Int32(mv), m1, m2,
+        moved = acc.moved + Int32(mv), m1, m2, m1t, m2t,
         dc = map(_AddFirst(), acc.dc, cs), dt = map(_AddSecond(), acc.dt, cs), sums,
     )
+end
+
+"""The moment sums `(m1, m2)` plus the offset `δ` of a moved site (`mv`), in `TM`; empty
+sums stay empty."""
+@inline _walk_moments(m1::Tuple{}, m2::Tuple{}, δ, mv, TM) = (m1, m2)
+@inline function _walk_moments(m1::NTuple{N}, m2, δ, mv, TM) where {N}
+    a = ntuple(q -> m1[q] + ifelse(mv, δ[q] % TM, zero(TM)), Val(N))
+    b = ntuple(Val(npairs(N))) do q
+        u, v = _pair_axes(Val(N), q)
+        m2[q] + ifelse(mv, (δ[u] * δ[v]) % TM, zero(TM))
+    end
+    return a, b
 end
 
 struct _SiteValue
@@ -1105,7 +1282,24 @@ end
         v = acc.m2[q]
         v != 0 && Atomix.@atomic pmom[N + q, j] += v
     end
+    _walk_moments_flush!(p.tg, acc.m1t, acc.m2t, j)
     map(_FlushSum(j), p.psum, acc.sums)
+    return nothing
+end
+
+"""Add a run's moments about its add target to slot `j` of the target partials."""
+@inline _walk_moments_flush!(::Nothing, m1t, m2t, j) = nothing
+@inline function _walk_moments_flush!(tg::NamedTuple, m1t::NTuple{N}, m2t, j) where {N}
+    pmom = tg.pmom
+    # bounds: j ≤ capacity + G columns; N + npairs(N) rows
+    for q in 1:N
+        v = m1t[q]
+        v != 0 && Atomix.@atomic pmom[q, j] += v
+    end
+    for q in 1:npairs(N)
+        v = m2t[q]
+        v != 0 && Atomix.@atomic pmom[N + q, j] += v
+    end
     return nothing
 end
 
@@ -1170,6 +1364,7 @@ end
     for q in 1:(N + npairs(N))
         @inbounds p.pmom[q, j] += p.pmom[q, i]
     end
+    _walk_tslot_merge!(p.tg, N, j, i)
     map(_SlotMerge(j, i), p.psum)
     _walk_slot_clear!(p, i)
     return nothing
@@ -1185,7 +1380,26 @@ end
     for q in 1:(N + npairs(N))
         @inbounds p.pmom[q, j] = zero(eltype(p.pmom))
     end
+    _walk_tslot_clear!(p.tg, N, j)
     map(_SlotClear(j), p.psum)
+    return nothing
+end
+
+# the add targets' moment partials of slot `i` merged into slot `j`, and cleared
+@inline _walk_tslot_merge!(::Nothing, N, j, i) = nothing
+@inline function _walk_tslot_merge!(tg, N, j, i)
+    # bounds: as in `_walk_slot_merge!`
+    for q in 1:(N + npairs(N))
+        @inbounds tg.pmom[q, j] += tg.pmom[q, i]
+    end
+    return nothing
+end
+@inline _walk_tslot_clear!(::Nothing, N, j) = nothing
+@inline function _walk_tslot_clear!(tg, N, j)
+    # bounds: as in `_walk_slot_merge!`
+    for q in 1:(N + npairs(N))
+        @inbounds tg.pmom[q, j] = zero(eltype(tg.pmom))
+    end
     return nothing
 end
 
@@ -1198,10 +1412,19 @@ end
         moved = acc.moved + @inbounds(p.pint[1, j]),
         m1 = ntuple(q -> acc.m1[q] + @inbounds(p.pmom[q, j]), Val(N)),
         m2 = ntuple(q -> acc.m2[q] + @inbounds(p.pmom[N + q, j]), Val(npairs(N))),
+        m1t = _walk_tslot(p.tg, acc.m1t, j, 0),
+        m2t = _walk_tslot(p.tg, acc.m2t, j, N),
         dc = map(_SlotCounts(p.pint, j, 1), p.contacts, acc.dc),
         dt = map(_SlotCounts(p.pint, j, 1 + p.nc), p.contacts, acc.dt),
         sums = map(_SlotAdd(j), p.psum, acc.sums),
     )
+end
+
+"""Moments `a` about an add target plus their partials in slot `j` (rows `base + q`)."""
+@inline _walk_tslot(::Nothing, a, j, base) = a
+@inline function _walk_tslot(tg::NamedTuple, a::NTuple{K}, j, base) where {K}
+    # bounds: base + q ≤ N + npairs(N) rows of the target partials; j ≤ their columns
+    return ntuple(q -> a[q] + @inbounds(tg.pmom[base + q, j]), Val(K))
 end
 
 """A group's counts plus their partials in slot `j` (rows `base + row + q`)."""
@@ -1238,12 +1461,14 @@ end
     return nothing
 end
 
-"""Event `k`'s deltas `acc` into the trackers of its cell `c` and its daughter `d`: `c`'s
-are added, `d`'s set (with `c`'s anchor), then both are recentered."""
+"""Event `k`'s deltas `acc` into the trackers of its cell `c` and of a set target `d` (its
+daughter, or a target the record sets): `c`'s are added, `d`'s set (with `c`'s anchor),
+then both are recentered. An add target's deltas wait for the join."""
 @inline function _walk_fold_event!(p, k, acc)
     N = ndims(p.lat)
     c = @inbounds p.list[k]
-    d = _walk_daughter(p, k)
+    t, add = _walk_target(p, k, _walk_daughter(p, k))
+    d = ifelse(add, Int32(0), t)
     V = eltype(p.volume)
     # bounds: c, d ≤ the capacity, the columns of every tracker; rows ≤ N, npairs(N)
     Vc = @inbounds(p.volume[c]) - acc.moved % V
@@ -1293,6 +1518,10 @@ struct _SumSet
     c::Int32
 end
 @inline (f::_SumSet)(s, v) = (@inbounds s.sum[f.c] = v; nothing)
+struct _SumAdd
+    c::Int32
+end
+@inline (f::_SumAdd)(s, v) = (@inbounds s.sum[f.c] += v; nothing)
 
 """
 Event `k`'s partials reduced into its first slot by a fixed pairwise tree, then folded
@@ -1312,12 +1541,14 @@ slot `j0 + a + h` for every `a` that is a multiple of `2h`.
         h *= 2
     end
     acc = _walk_zero(p, p.lat)
+    d = _walk_daughter(p, k)
     if n > 0
         acc = _walk_slot_add(p, acc, j0)
-        _walk_slot_clear!(p, j0)
+        # an add target's join reads the slot again, then clears it
+        _walk_target(p, k, d)[2] || _walk_slot_clear!(p, j0)
     end
     # bounds: k ≤ m ≤ the capacity, the length of list
-    hooks.fold(args, @inbounds(p.list[k]), k, _walk_daughter(p, k))
+    hooks.fold(args, @inbounds(p.list[k]), k, d)
     _walk_fold_event!(p, k, acc)
     return nothing
 end
@@ -1383,4 +1614,129 @@ event's partials by a fixed tree into its cell's and its daughter's trackers.
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
     _walk_fold_lane!(p, h, args, wg, t)
+end
+
+# ---------------------------------------------------------------------------------------
+# Join: the add targets, each by one lane, its events in list order
+
+"""
+The list from `head` (linked by `next`, 0 ends it) sorted by entry in increasing order,
+in place, by a bottom-up merge sort of the links (O(b log b) steps for `b` entries and
+no extra memory); returns the new head.
+"""
+@inline function _walk_sort_list!(next, head)
+    z = zero(head)
+    run, merges = 1, 2
+    while merges > 1
+        a, head, tail, merges = head, z, z, 0
+        while a != z
+            merges += 1
+            # bounds of the `next` reads below: every entry is a walked list position,
+            # ≤ the capacity, the length of `next`
+            b, na = a, 0
+            while na < run
+                na += 1
+                b = @inbounds next[b]
+                b == z && break
+            end
+            nb = run
+            while (na > 0) | ((nb > 0) & (b != z))
+                if (na > 0) & ((nb == 0) | (b == z) || a <= b)
+                    e, a, na = a, @inbounds(next[a]), na - 1
+                else
+                    e, b, nb = b, @inbounds(next[b]), nb - 1
+                end
+                tail == z ? (head = e) : (@inbounds next[tail] = e)
+                tail = e
+            end
+            a = b
+        end
+        tail == z || (@inbounds next[tail] = z)
+        run *= 2
+    end
+    return head
+end
+
+"""Event `q`'s add-target deltas `acc` (its moved sites, their moments about the target's
+anchor, the target's contact deltas and the site sums) added into the trackers of `u`."""
+@inline function _walk_add_target!(p, u, acc)
+    N = ndims(p.lat)
+    V = eltype(p.volume)
+    # bounds: u ≤ the capacity, the columns of every tracker; rows ≤ N, npairs(N)
+    @inbounds p.volume[u] += acc.moved % V
+    for q in 1:N
+        @inbounds p.m1[q, u] += acc.m1t[q]
+    end
+    for q in 1:npairs(N)
+        @inbounds p.m2[q, u] += acc.m2t[q]
+    end
+    map(_CountAdd(u), p.contacts, acc.dt)
+    map(_SumAdd(u), p.sums, acc.sums)
+    return nothing
+end
+
+"""
+The add target `u` of a valid round: its events, sorted into list order, each add their
+partials (`Q` items per chunk) to its trackers in that order; the target is recentered
+once; then the join hook runs for each event in the same order.
+"""
+@inline function _walk_join_target!(p, tg, h::H, args, u, Q) where {H}
+    # bounds: u ≤ the capacity, the length of top
+    q0 = _walk_sort_list!(tg.next, @inbounds tg.top[u])
+    q = q0
+    while q != 0
+        j0, n = _walk_event_slots(p, q, Q)
+        if n > 0
+            _walk_add_target!(p, u, _walk_slot_add(p, _walk_zero(p, p.lat), j0))
+            _walk_slot_clear!(p, j0)
+        end
+        # bounds: q is a walked list position, ≤ the capacity, the length of next
+        q = @inbounds tg.next[q]
+    end
+    # bounds: u ≤ the capacity, the length of the volume
+    _recenter!((; p.anchor, p.m1, p.m2), p.lat, u, @inbounds p.volume[u])
+    q = q0
+    while q != 0
+        # bounds: as above; list holds the capacity
+        h.join(args, @inbounds(p.list[q]), q, u)
+        q = @inbounds tg.next[q]
+    end
+    return nothing
+end
+
+"""Lane `t` of workgroup `wg` takes the walked events `lane, lane + G·W, …`: the event
+that leads a target's list joins it when the round is valid and the target is added to,
+and empties the target's list in any round."""
+@inline _walk_join_lane!(p, ::Nothing, h::H, args, wg, t) where {H} = nothing
+@inline function _walk_join_lane!(p, tg, h::H, args, wg, t) where {H}
+    S = Int(@inbounds p.wtot[_WALK_ITEMS])    # bounds: wtot has 3 entries
+    Q = ifelse(S > 0, cld(S, max(p.G, 1)), 1)
+    ok = _walk_valid(p)
+    m = _walk_walked(p)
+    n = p.G * p.W
+    k = (wg - 1) * p.W + t
+    while k <= m
+        # bounds: k ≤ m ≤ the capacity, the length of code and lead
+        code = @inbounds tg.code[k]
+        if (code != Int32(0)) & (code != typemin(Int32)) && @inbounds(tg.lead[k])
+            u = abs(code)
+            (ok & (code < Int32(0))) && _walk_join_target!(p, tg, h, args, u, Q)
+            # bounds: u ≤ the capacity (`_walk_code!`), the length of top
+            @inbounds tg.top[u] = Int32(0)
+        end
+        k += n
+    end
+    return nothing
+end
+
+"""
+The join, `G` workgroups of `W` lanes over the walked events, launched only in a walk
+with record targets: each add target's events, in list order, into its trackers, then
+the join hook (see [`WalkHooks`](@ref)).
+"""
+@kernel function _walk_join!(p, h::H, args) where {H}
+    wg = @index(Group, Linear)
+    t = @index(Local, Linear)
+    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
+    _walk_join_lane!(p, p.tg, h, args, wg, t)
 end
