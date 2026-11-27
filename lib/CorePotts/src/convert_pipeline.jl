@@ -114,7 +114,8 @@ _cv_name(::ConvertPass{K}) where {K} = K
 end
 _cv_pipeline(ctx, ::Val) = nothing
 # the run context without the pipelines (what the stages and the model's functions read)
-@inline _cv_strip(ctx::NamedTuple) = Base.structdiff(ctx, NamedTuple{(_CV_CTX,)})
+@inline _cv_strip(ctx::NamedTuple{N}) where {N} = NamedTuple{_cv_names(Val(N))}(ctx)
+_cv_names(::Val{N}) where {N} = filter(!=(_CV_CTX), N)
 
 """
 The pipeline of one conversion pass: the allocation scan and the site walk over the
