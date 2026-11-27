@@ -1705,7 +1705,7 @@ function _initial_state(
     end
     # contact folds (D-150)
     append!(cell, _contact_count_columns(c, σ, kinds, lat, ncell))
-    _has_bounded_draw(sys) && push!(model, CorePotts.MODEL_STATUS => zeros(UInt32, 1))
+    _has_status_word(sys) && push!(model, CorePotts.MODEL_STATUS => zeros(UInt32, 1))
     getfield(c, :needs_moments) &&
         append!(cell, pairs(CorePotts.init_moments(σ, lat, ncell)))
     ckey = _unwrap(B.cluster)
@@ -1782,13 +1782,13 @@ function _initial_state(
             )
         end
     end
-    for (n, _) in Iterators.flatten(
+    for (n, x) in Iterators.flatten(
             (
                 getfield(c, :update_pops), getfield(c, :energy_snapshots),
                 getfield(c, :cell_ode_pops), getfield(c, :discrete_pops),
             )
         )
-        push!(model, n => zeros(T, 1))
+        push!(model, n => zeros(_slot_type(T, x), 1))
     end
     # cell serials (R6, D-066 item 3): a model that divides numbers its cells 1, 2, … and
     # its daughters from the counter on; without divisions a cell's serial is its slot. A

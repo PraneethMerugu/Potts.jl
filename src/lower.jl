@@ -963,6 +963,12 @@ function _sort(x)
         a = info(arguments(x)[1])
         a !== nothing && a.role === :builtin && a.name === :owner && return :cell
     end
+    # a fold that picks a site (`argmax(c[n] for n in R(s))`, `only(s for s in sites if …)`)
+    if x isa SymbolicUtils.BasicSymbolic && iscall(x) &&
+            operation(x) in (gather, population)
+        a = arguments(x)
+        _element_kind(info(a[1]), a[1], a[end - 1]) === :site && return :site
+    end
     return :unknown
 end
 
@@ -1130,6 +1136,66 @@ function _lower_at(args, env)
     throw(PottsCompileError("cannot index `$(i.name)`"))
 end
 
+"""
+What the fold of `body` over the bound variable `n` (Entity `ni`) yields when it picks an
+element: `:cell` (a cell id, read as a reference), `:site` (a site index), or `nothing` (a
+value). `argmax` yields the element of its domain; `only` the bound element itself or a
+cell index (`only(owner[n] for n in …)`), else its body's value.
+"""
+function _element_kind(ni, n, body)
+    op = get(ni.options, :op, nothing)
+    elem = op === :argmax || (op === :only && isequal(_unwrap(body), _unwrap(n)))
+    elem && return ni.role === :bound_cell ? :cell : :site
+    op === :only && _is_cell_index(body) && return :cell
+    return nothing
+end
+
+# The loop of the folds `argmax`, `only` and `var` (`init`, `step`, `fin` and the extra
+# `let` bindings), or `nothing`s for the other folds. `site0`: the gather's anchor site,
+# `nothing` over a population.
+#  - `argmax`: the first element whose value is largest under `isless` (Julia's `argmax`:
+#    ties go to the lowest cell id, site index or relation offset; NaN is largest).
+#  - `only`: the value of the one element. No element or several set the status bit
+#    `STATUS_FOLD_SIZE` and read 0; so does an `argmax` over nothing. A site fold then reads
+#    the gather's anchor (site 1 over `sites`), an index that stays in bounds.
+#  - `var`: Welford's update of the mean (`acc`) and the sum of squared deviations (`m2`);
+#    `NaN` below two values (one with `corrected = false`), as `Statistics.var`.
+function _fold_steps(ni, n, body, T, nsym, acc, cnt, v, site0)
+    op = ni.options.op
+    none = (nothing, nothing, nothing, ())
+    op in (:argmax, :only, :var) || return none
+    best, m2, d = map(p -> Symbol(p, :_, nsym), (:best, :m2, :d))
+    if op === :var
+        corr = Int(ni.options.corrected)
+        step = quote
+            $d = $T($v) - $acc
+            $acc += $d / $T($cnt + 1)
+            $m2 += $d * ($T($v) - $acc)
+        end
+        fin = :($cnt <= $corr ? $T(NaN) : $m2 / $T($cnt - $corr))
+        return :(zero($T)), step, fin, (:($m2 = zero($T)),)
+    end
+    elem = _element_kind(ni, n, body)
+    # bounds: a site fold's failure value is a site in range (the anchor, or 1)
+    failed = elem === :site ? (site0 === nothing ? :(Int32(1)) : :(Int32($site0))) :
+        elem === :cell ? :(Int32(0)) : :(zero($T))
+    raise = :(CorePotts.fold_failed!(st.model.$(CorePotts.MODEL_STATUS)))
+    value = elem === nothing ? :($T($v)) : elem === :site ? :(Int32($nsym)) :
+        _is_cell_index(body) && op === :only ? :(Int32($v)) : :(Int32($nsym))
+    if op === :argmax
+        step = quote
+            if $cnt == 0 || isless($acc, $T($v))
+                $acc = $T($v)
+                $best = $value
+            end
+        end
+        fin = :($cnt == 0 ? ($raise; $failed) : $best)
+        return :(zero($T)), step, fin, (:($best = $failed),)
+    end
+    # `only`
+    return failed, :($acc = $value), :($cnt == 1 ? $acc : ($raise; $failed)), ()
+end
+
 # Fold over live cells (optionally of some kinds) or over all sites; the body sees the bound
 # cell/site as the implicit index (`volume`, `x`, `kind` refer to it).
 function _lower_population(args, env)
@@ -1197,23 +1263,26 @@ function _lower_population(args, env)
     bind[:__outer] = env
     inner = LowerEnv(T, env.mode, bind, env.relname, env.keys)
     op = ni.options.op
-    init, step, fin = if op === :sum
-        :(zero($T)), :($acc += $v), acc
-    elseif op === :mean
-        :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
-    elseif op === :minimum
-        :(typemax($T)), :($acc = min($acc, $T($v))), acc
-    elseif op === :maximum
-        :(typemin($T)), :($acc = max($acc, $T($v))), acc
-    elseif op === :count
-        :(Int32(0)), :($acc += Int32($v)), acc
-    elseif op === :any
-        false, :($acc |= $v), acc
-    elseif op === :all
-        true, :($acc &= $v), acc
-    end
+    init, step, fin, extra = _fold_steps(ni, n, body, T, nsym, acc, cnt, v, nothing)
+    init === nothing && (
+        (init, step, fin) = if op === :sum
+            :(zero($T)), :($acc += $v), acc
+        elseif op === :mean
+            :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
+        elseif op === :minimum
+            :(typemax($T)), :($acc = min($acc, $T($v))), acc
+        elseif op === :maximum
+            :(typemin($T)), :($acc = max($acc, $T($v))), acc
+        elseif op === :count
+            :(Int32(0)), :($acc += Int32($v)), acc
+        elseif op === :any
+            false, :($acc |= $v), acc
+        elseif op === :all
+            true, :($acc &= $v), acc
+        end
+    )
     return quote
-        let $acc = $init, $cnt = 0
+        let $acc = $init, $cnt = 0, $(extra...)
             for $nsym in $range
                 if $skip && $(lower(cond, inner))
                     $v = $(lower(body, inner))
@@ -1246,41 +1315,44 @@ function _lower_gather(args, env)
     nsym = Symbol(nameof(_unwrap(n)))
     # names derived from the (unique) bound variable: deterministic, so rebuilding a problem
     # yields the same generated function and never recompiles
-    acc, cnt, flag, x0, y, k, v, ins = map(
+    acc, cnt, flag, x0, y, k, v, ins, anchor_site = map(
         p -> Symbol(p, :_, nsym), (
-            :acc, :cnt, :zero, :x0, :y, :k, :v, :in,
+            :acc, :cnt, :zero, :x0, :y, :k, :v, :in, :anchor,
         )
     )
     op = ni.options.op
-    init, step, fin = if op === :sum
-        :(zero($T)), :($acc += $v), acc
-    elseif op === :prod
-        :(one($T)), :($acc *= $v), acc
-    elseif op === :mean
-        :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
-    elseif op === :geomean
-        :(zero($T)), :(($v > 0 ? ($acc += log($T($v))) : ($flag = true))),
-            :(($cnt == 0 || $flag) ? zero($T) : exp($acc / $T($cnt)))
-    elseif op === :log1p_geomean
-        :(zero($T)), :($acc += log1p(max(zero($T), $T($v)))),
-            :($cnt == 0 ? zero($T) : expm1($acc / $T($cnt)))
-    elseif op === :minimum
-        :(typemax($T)), :($acc = min($acc, $T($v))), acc
-    elseif op === :maximum
-        :(typemin($T)), :($acc = max($acc, $T($v))), acc
-    elseif op === :count
-        :(Int32(0)), :($acc += Int32($v)), acc
-    elseif op === :any
-        false, :($acc |= $v), acc
-    elseif op === :all
-        true, :($acc &= $v), acc
-    elseif op === :pieces             # a mask of the shell positions, then their pieces
-        :(UInt32(0)), :($acc |= UInt32(1) << ($k - 1)),
-            :(CorePotts.shell_pieces(ctx.lattice, $acc, $(ni.options.full)))
-        # counted at its first occurrence: no earlier site gives it
-    elseif op === :distinct
-        nothing, nothing, acc
-    end
+    init, step, fin, extra = _fold_steps(ni, n, body, T, nsym, acc, cnt, v, anchor_site)
+    init === nothing && (
+        (init, step, fin) = if op === :sum
+            :(zero($T)), :($acc += $v), acc
+        elseif op === :prod
+            :(one($T)), :($acc *= $v), acc
+        elseif op === :mean
+            :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
+        elseif op === :geomean
+            :(zero($T)), :(($v > 0 ? ($acc += log($T($v))) : ($flag = true))),
+                :(($cnt == 0 || $flag) ? zero($T) : exp($acc / $T($cnt)))
+        elseif op === :log1p_geomean
+            :(zero($T)), :($acc += log1p(max(zero($T), $T($v)))),
+                :($cnt == 0 ? zero($T) : expm1($acc / $T($cnt)))
+        elseif op === :minimum
+            :(typemax($T)), :($acc = min($acc, $T($v))), acc
+        elseif op === :maximum
+            :(typemin($T)), :($acc = max($acc, $T($v))), acc
+        elseif op === :count
+            :(Int32(0)), :($acc += Int32($v)), acc
+        elseif op === :any
+            false, :($acc |= $v), acc
+        elseif op === :all
+            true, :($acc &= $v), acc
+        elseif op === :pieces             # a mask of the shell positions, then their pieces
+            :(UInt32(0)), :($acc |= UInt32(1) << ($k - 1)),
+                :(CorePotts.shell_pieces(ctx.lattice, $acc, $(ni.options.full)))
+            # counted at its first occurrence: no earlier site gives it
+        elseif op === :distinct
+            nothing, nothing, acc
+        end
+    )
     condc = lower(cond, env)
     bodyc = lower(body, env)
     if op === :distinct
@@ -1301,8 +1373,9 @@ function _lower_gather(args, env)
         end
     end
     return quote
-        let $x0 = CorePotts.coordinates(ctx.lattice, $(lower(anchor, env))), $acc = $init,
-                $cnt = 0, $flag = false
+        let $anchor_site = $(lower(anchor, env)),
+                $x0 = CorePotts.coordinates(ctx.lattice, $anchor_site), $acc = $init,
+                $cnt = 0, $flag = false, $(extra...)
 
             for $k in 1:($len)
                 $ins, $y = CorePotts.shift(ctx.lattice, $x0, @inbounds $offs[$k])

@@ -1212,16 +1212,17 @@ function _fold_or_gather(fold, body, R, s, cond; kws...)
     R isa ShellRelation && return _shell_fold(fold, body, Around(R, s), cond; kws...)
     R isa Union{CorePotts.AbstractRelationSpec, RelationRef} &&
         return _gather(fold, body, Around(R, s), cond; kws...)
-    isempty(kws) || return if cond === nothing
+    (isempty(kws) || (_symbolic_kws(fold) && (R === cells || R === members))) ||
+        return if cond === nothing
         fold((body(n) for n in R(s)); kws...)
     else
         fold((body(n) for n in R(s) if cond(n)); kws...)
     end
     # `contacts(rel)` (D-150)
     R isa ContactDomain && return _contact_fold(fold, body, R(s), cond)
-    R === cells && return _population(fold, body, cells(s), cond)
+    R === cells && return _population(fold, body, cells(s), cond; kws...)
     # a cluster's members (R6)
-    R === members && return _population(fold, body, members(s), cond)
+    R === members && return _population(fold, body, members(s), cond; kws...)
     return if cond === nothing
         fold(body(n) for n in R(s))
     else
@@ -1234,14 +1235,14 @@ end
 plain Julia.
 """
 function _fold_iter(fold, body, itr, cond; kws...)
-    isempty(kws) || return if cond === nothing
+    itr === cells && (itr = CellDomain(Int[]))
+    pop = itr isa _Population
+    (isempty(kws) || (pop && _symbolic_kws(fold))) || return if cond === nothing
         fold((body(n) for n in itr); kws...)
     else
         fold((body(n) for n in itr if cond(n)); kws...)
     end
-    itr === cells && (itr = CellDomain(Int[]))
-    itr isa Union{CellDomain, SiteDomain, MembersDomain} &&
-        return _population(fold, body, itr, cond)
+    pop && return _population(fold, body, itr, cond; kws...)
     # a cell's contacts (D-150)
     itr isa ContactDomain && return _contact_fold(fold, body, itr, cond)
     return if cond === nothing
@@ -1251,9 +1252,30 @@ function _fold_iter(fold, body, itr, cond; kws...)
     end
 end
 
-const _POPULATION_FOLDS = (:sum, :mean, :minimum, :maximum, :count, :any, :all)
+const _POPULATION_FOLDS = (
+    :sum, :mean, :var, :minimum, :maximum, :argmax, :only, :count, :any, :all,
+)
 
-function _population(fold, body, d, cond)
+# Keywords on a population fold stay symbolic: `_fold_options` accepts `var`'s `corrected`
+# and names any other keyword in its error, instead of a host fold over no cells
+_symbolic_kws(fold) = nameof(fold) in _POPULATION_FOLDS
+
+# The options of the fold `op` with keywords `kws` (`var`'s `corrected`, default `true`)
+function _fold_options(op, kws)
+    for (k, v) in pairs(kws)
+        (op === :var && k === :corrected && v isa Bool) || throw(
+            ArgumentError(
+                "`$op(…; $k = $(repr(v)))`: " * (
+                    op === :var ? "`var` takes only `corrected = true | false`" :
+                        "`$op` over a relation or a population takes no keywords"
+                )
+            )
+        )
+    end
+    return op === :var ? (; corrected = get(kws, :corrected, true)) : (;)
+end
+
+function _population(fold, body, d, cond; kws...)
     op = nameof(fold)
     op in _POPULATION_FOLDS ||
         throw(ArgumentError("`$op` over a population is not supported; use one \
@@ -1261,25 +1283,27 @@ function _population(fold, body, d, cond)
     k = _next_number!()
     role = d isa SiteDomain ? :bound_site : :bound_cell
     kinds = d isa SiteDomain ? Int[] : d.kinds
-    n = _tag(
-        _sym(Symbol(role === :bound_cell ? :c_ : :s_, k)), Entity(
-            role, :n, nothing, (;
-                op, kinds,
-            )
-        )
-    )
+    opts = _fold_options(op, kws)
+    op in (:argmax, :only) && Threads.atomic_add!(_CHECKED_BUILT, 1)
+    name = Symbol(role === :bound_cell ? :c_ : :s_, k)
+    n = _tag(_sym(name), Entity(role, :n, nothing, (; op, kinds, opts...)))
+    b = body(n)
     c = cond === nothing ? true : cond(n)
     # the alive cells of the enclosing cell's cluster `d.cluster`
     if d isa MembersDomain
         same = _index(B.cluster, n) == Symbolics.wrap(outer_value(_symarg(d.cluster)))
         c = c === true ? same : same & c
     end
-    return population(n, body(n), c)
+    return _picked(population(n, b, c), n, b)
 end
 
+# A fold that picks a cell (`argmax(… for c in cells(k))`, `only(owner[n] for n in …)`) is a
+# reference: it reads 0 (the medium) when it found none
+_picked(f, n, b) = _element_kind(info(n), n, b) === :cell ? Symbolics.wrap(as_ref(f)) : f
+
 const FOLDS = (
-    :sum, :prod, :mean, :geomean, :log1p_geomean, :minimum, :maximum, :count,
-    :any, :all, :distinct, :pieces,
+    :sum, :prod, :mean, :var, :geomean, :log1p_geomean, :minimum, :maximum, :argmax,
+    :only, :count, :any, :all, :distinct, :pieces,
 )
 
 # A fold over `shell(s)`. Two folds lower to the same code as a ring builtin (D-193):
@@ -1296,6 +1320,7 @@ function _shell_fold(fold, body, a::Around, cond; kws...)
     _shell_anchor(a.anchor)
     count0 = _build().count
     g = _gather(fold, body, a, cond; kws...)
+    (iscall(_unwrap(g)) && operation(_unwrap(g)) === gather) || return g
     n, anchor, b, c = arguments(_unwrap(g))
     if isequal(_unwrap(anchor), _unwrap(B.target))
         own = _unwrap(_index(B.owner, n))
@@ -1323,13 +1348,30 @@ log1p_geomean(itr) = expm1(sum(v -> log1p(max(zero(v), v)), itr) / length(itr))
 geomean(itr) = any(iszero, itr) ? zero(first(itr)) : exp(sum(log, itr) / length(itr))
 """`mean(itr)`: arithmetic mean (a fold over relations inside models)."""
 mean(itr) = sum(itr) / length(itr)
+"""
+`var(itr; corrected = true)`: the variance of `itr` (a fold over relations and populations
+inside models), as `Statistics.var`: the sample variance with `corrected = true` (divided
+by `n - 1`), the population variance with `corrected = false` (by `n`). Fewer than two
+values (one with `corrected = false`) give `NaN`. Welford's one-pass update, stable in
+`Float32`.
+"""
+function var(itr; corrected::Bool = true)
+    n, m, s = 0, false, false
+    for x in itr
+        n += 1
+        d = x - m
+        m += d / n
+        s += d * (x - m)
+    end
+    return n <= corrected ? oftype(float(s), NaN) : s / (n - corrected)
+end
 
 """
     _gather(fold, body, around, cond)
 
 `fold(body(n) for n in around if cond(n))` with a fresh bound site variable `n`.
 """
-function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing)
+function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing, kws...)
     op = nameof(fold)
     op in FOLDS ||
         throw(ArgumentError("`$op` is not a recognized fold over a relation; use one \
@@ -1344,12 +1386,13 @@ function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing)
             full = _check_adjacency("pieces", something(adjacency, :face)) === :full,
         )
     else
-        (; relation = a.relation, op)
+        (; relation = a.relation, op, _fold_options(op, kws)...)
     end
+    op in (:argmax, :only) && Threads.atomic_add!(_CHECKED_BUILT, 1)
     n = _tag(_sym(Symbol(:n_, _next_number!())), Entity(:bound, :n, nothing, opts))
     b = body(n)
     c = cond === nothing ? true : cond(n)
-    return gather(n, a.anchor, b, c)
+    return _picked(gather(n, a.anchor, b, c), n, b)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -2976,6 +3019,13 @@ struct MembersDomain
 end
 members(cl, kinds::_KindArg...) = MembersDomain(cl, _flat_kinds(kinds))
 
+# `argmax(f, cells(k))`, `only(cells(k))`: Julia's forms over a population, the element
+const _Population = Union{CellDomain, SiteDomain, MembersDomain}
+Base.argmax(f, d::_Population) = _population(argmax, f, d, nothing)
+Base.argmax(f, ::typeof(cells)) = argmax(f, CellDomain(Int[]))
+Base.only(d::_Population) = _population(only, identity, d, nothing)
+Base.only(::typeof(cells)) = only(CellDomain(Int[]))
+
 # ---------------------------------------------------------------------------------------
 # Site conversion (R8 `@convert`, D-233, D-075)
 
@@ -3159,7 +3209,7 @@ const DSL = (;
     RandomPlane = _random_plane, Split, ExplicitEuler, RK4, Adaptive, Every,
     rand = _rand, randn = _randn, count = _Count(),
     centroid = _centroid, displacement = _displacement, integral = _integral,
-    dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean,
+    dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,
     CellRef, alive, sibling, root, members, Fresh, created = CONVERT_CREATED, transfer,
     minimum_image = _minimum_image, separation = _separation, ismember,
     neighbor = _primed, angles = _angles, prev = _rel_prev, next = _rel_next,
