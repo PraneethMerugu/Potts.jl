@@ -71,17 +71,15 @@ weak (λ_act = 100), and about 1 % faster at λ_act = 300.
 - **Fewer parts, faster, less close.** Fewer parts per axis put more copies in flight
   at once. Copies of one cell in flight together each read the cell's totals from before
   the other's commit, so the kinetics drift further from `SequentialCPM`'s.
-- **Not reproducible in parallel.** On a device, or on the CPU when phases run threaded,
-  the outcome depends on the timing of the work items, so the same seed does not give the
-  same run. Inline phases (`threads = false`, one Julia thread, or at most 512 blocks) run
-  the work items one after another and a run is reproducible; `integ.cache.inline` says
-  which.
-- **Threads on the CPU.** With several Julia threads, each phase of a large lattice is
-  split across them: 4 threads ran 3.3–3.7× faster than one on 576² and larger (PC, AMD
-  Ryzen AI Max+ 395). Each phase waits for its slowest thread, so start Julia with fewer
-  threads than free CPUs; with one thread per busy core, the speed-up fell below one. In
-  a threaded ensemble the trajectories already hold the threads, so `threads = :auto`
-  runs each trajectory's phases inline there.
+- **Reproducible on the CPU, not on a device.** On the CPU, a run is the same from its
+  seed at any thread count and with any `threads` setting. On a device, the outcome
+  depends on the timing of the work items, so the same seed does not give the same run.
+- **Threads on the CPU.** With several Julia threads, each phase is split across them:
+  4 threads ran 3.3–3.7× faster than one on 576² and larger (PC, AMD Ryzen AI Max+ 395).
+  Each phase waits for its slowest thread, so start Julia with fewer threads than free
+  CPUs; with one thread per busy core, the speed-up fell below one. In a threaded
+  ensemble the trajectories already hold the threads, so `threads = :auto` runs each
+  trajectory's phases on one task there. `threads = false` always uses one task.
 
 ## Skipping the interior: `skip_interior = true`
 
