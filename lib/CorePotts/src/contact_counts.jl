@@ -99,12 +99,11 @@ radius(c::ContactCounts) = maximum(x -> radius(x.relation), c.counts; init = 0)
 
 """Whether partner kind `k` (0 = medium) is in the kind set `mask`, as 0 or 1."""
 @inline function _kind_bit(mask::UInt64, k)
-    return Int32(
-        ifelse(
-            UInt32(k) < UInt32(64), (mask >> (UInt32(k) & 0x3f)) & UInt64(1), UInt64(0)
-        )
-    )
-end   # kind ≥ 64: never
+    # unchecked: a kind is ≥ 0 and below 2^31; a kind ≥ 64 is never in the mask
+    u = k % UInt32
+    # the bit is 0 or 1, so it fits
+    return ifelse(u < UInt32(64), (mask >> (u & 0x3f)) & UInt64(1), UInt64(0)) % Int32
+end
 # no mask (a surface): every owner counts, whatever its kind
 @inline _kind_bit(::Nothing, k) = Int32(1)
 # bounds: q is an owner from σ, so q ≤ capacity = length(kind)
