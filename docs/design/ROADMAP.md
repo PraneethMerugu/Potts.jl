@@ -183,7 +183,7 @@ non-integer surface and contact, and asymmetric relations.
 
 | Item | What | Size, risk |
 |---|---|---|
-| W1.1 | Record targets with an add-or-set fold, and a deterministic many-into-one fold (many events into one target in a round, as in Jiang). Integer targets may use atomics (`parallel-mechanisms.md:100`); float or generic targets need an ordered per-target reduction. This conflicts with the Euler note "two conversions sharing a `to` set the status" (`assembly-plan.md` §2.4); resolve it here. Merged into `lp/lc-pipeline` at ee7dde6d (2026-11-27, review OK): the Euler note is withdrawn; an add target changed by a walked event in the same round makes the round invalid, so the producer must prevent it (`assembly-plan.md` §2.1). Follow-up: the 3D pass-1 kernel spills heavily on ROCm (192 VGPRs, about 1600 VGPR spills, with or without targets); a lighter pass 1 is open. | 1 build cycle. Risk: the ordered reduction's cost. |
+| W1.1 | Record targets with an add-or-set fold, and a deterministic many-into-one fold (many events into one target in a round, as in Jiang). Integer targets may use atomics (`parallel-mechanisms.md:104-105`); float or generic targets need an ordered per-target reduction. This conflicts with the Euler note "two conversions sharing a `to` set the status" (`assembly-plan.md` §2.4); resolve it here. Merged into `lp/lc-pipeline` at ee7dde6d (2026-11-27, review OK): the Euler note is withdrawn; an add target changed by a walked event in the same round makes the round invalid, so the producer must prevent it (`assembly-plan.md` §2.1). Follow-up: the 3D pass-1 kernel spills heavily on ROCm (192 VGPRs, about 1600 VGPR spills, with or without targets); a lighter pass 1 is open. | 1 build cycle. Risk: the ordered reduction's cost. |
 | W1.2 | Walk trackers: site sums and minima as declared trackers, weighted surface, Euler, site minimum (D-352 ruling 14). Building `lp/lc-trackers` (2026-11-27). | 1 build cycle. Risk: pass-1 cost bar (D-351 ruling 13). |
 | W1.3 | Clusters: the gated re-rooting pass and the cluster surface (D-352 ruling 14). Also: a rule index with separate division and transition fields, which lifts the refusal of `@transition` with `@divide clusters(…)`; and the set-target hazard for cluster members (the target hook runs before the walked prefix is known, `assembly-plan.md` §2.1). | 1 build cycle. Risk: the no-O(C) exception's cost. |
 | W1.4 | Pieces with declared trackers. | 1 build cycle. |
@@ -229,7 +229,7 @@ substeps. Findings: `~/lpwork/item11-re/README.md` on the PC; summary at the top
 | Item | What | Needs | Size, risk |
 |---|---|---|---|
 | W3.1 G2 | Per-cell operators in the `operators` phase (empty today, `docs/src/manual/sweep.md:59`; no per-cell operator or `uptake` in `src/` or CorePotts); `uptake`, `secrete`; the FBA operator as a COBREXA/JuMP extension; random-order FBA with write-back in priority rounds (D-332). FBA solves stay on the host; D-332 Q2 (host FBA for device runs) is open. | none | 2 build cycles, 1 A/B. Risk: Q2. |
-| W3.2 G8 | Copy-time writes into neighbor sites, sequential and checkerboard forms in one item. The parallel form widens `region` by the write radius (`parallel-mechanisms.md:400`); it does not need the read layer. | W3.1 for the full 08b loop | 1-2 build cycles, 1 A/B. |
+| W3.2 G8 | Copy-time writes into neighbor sites, sequential and checkerboard forms in one item. The parallel form widens `region` by the write radius (`parallel-mechanisms.md:726`); it does not need the read layer. | W3.1 for the full 08b loop | 1-2 build cycles, 1 A/B. |
 | Model | FBCA 08a, then 08b | G1a, W3.1, W3.2, W0.4, W2.3 | 2-3 build cycles. |
 
 ### Waves 4 and 5: the read layer, Starruß and Zajac
@@ -242,7 +242,7 @@ unprotected today; the read layer protects them.
 |---|---|---|---|---|
 | RL0 | Restate the read-layer design under D-343 in `research/parallel-mechanisms.md`. Docs only. | none | RL1 | under 1 cycle. |
 | RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2 | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
-| RL2 | Device `:exact`; decide D-332 Q3 by measurement (about 400 launches and at least 64 syncs per MCS at 64 phases × 3 rounds; D-332 also offers a fixed round budget with one read-back per MCS) | RL1 | Starruß on the device | 2 build cycles, 1 A/B. Risk: host launch cost. |
+| RL2 | Device `:exact`, rounds only (D-354); decide D-332 Q3, the device default, by measurement (about 400 launches and 192 syncs per MCS at 64 phases × 3 rounds) | RL1 | Starruß on the device | 2 build cycles, 1 A/B. Risk: host launch cost. |
 | RL3 | The per-pair contact store | RL1 | G4, G6 | 1-2 build cycles, 1 A/B. |
 | W5.3 G4 + G6 | Moment-tensor terms (CorePotts computes the descriptors, `lib/CorePotts/src/geometry.jl:478`, but only `major_length` reaches the symbolic layer, `src/observed.jl:60`); interface energies; `neighbors(c)` and `contact(c, n)` (neither exists in `src/`) | RL3; exact pair trackers (R11b) | Zajac | 2 build cycles, 1 A/B. |
 | Models | Starruß 2007 (13) after RL1 and RL2; Zajac (12) after W5.3 | as listed | shipped models | 2-3 build cycles each. |
@@ -302,7 +302,7 @@ Both are parked by user ruling 2026-11-24 (D-351): not merged and not held for a
 ### Decision queue
 
 - D-332 Q1 (device `@terminate` cadence), Q2 (host FBA for device FBCA), Q3 (device read
-  default, at RL2), Q5 (Hastings with `skip_interior`, at W0.4).
+  default, at RL2; the device form is rounds only, D-354). Q5 is closed by D-354.
 - Rebalancing uneven walk item ranges (design §7 ruling 11, open).
 
 ## Phase 1 — Skeleton
