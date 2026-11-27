@@ -211,6 +211,7 @@ function _compile_odes(sys::PottsSystem)
     return _replace(
             sys; variables, equations, observed, energies = m.energies, drives = m.drives,
             constraints = m.constraints, updates = m.updates, divisions = m.divisions,
+            transitions = m.transitions, retirements = m.retirements,
             converts = m.converts, link_rules = m.link_rules, discrete = m.discrete,
             sweep = m.sweep,
             sources = merge(srcs, m.sources, src)
@@ -471,6 +472,13 @@ function _check_algebraic(sys::PottsSystem, deqs, aeqs)
         i !== nothing && haskey(byname, i.name) &&
             _located(() -> throw(PottsCompileError(message(i.name, "a division \
                 rule"))), sys, d)
+    end
+    for r in _p(sys, :transitions), (k, _) in r.rules
+        i = info(target(k))
+        i !== nothing && haskey(byname, i.name) &&
+            _located(
+            () -> throw(PottsCompileError(message(i.name, "a transition rule"))), sys, r
+        )
     end
     # every read is bare: an indexed read `y[j]` or a lag `Pre(y)` has no stored value to
     # read

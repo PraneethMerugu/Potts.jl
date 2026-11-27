@@ -9,7 +9,8 @@ const SECTIONS = (
     Symbol("@structural_parameters"), Symbol("@kinds"), Symbol("@parameters"),
     Symbol("@variables"), Symbol("@lattice"), Symbol("@relations"), Symbol("@energy"),
     Symbol("@drive"), Symbol("@constraint"), Symbol("@on_copy"), Symbol("@after_mcs"),
-    Symbol("@before_mcs"), Symbol("@equations"), Symbol("@divide"), Symbol("@sweep"),
+    Symbol("@before_mcs"), Symbol("@equations"), Symbol("@divide"), Symbol("@transition"),
+    Symbol("@retire"), Symbol("@sweep"),
     Symbol("@relationship"), Symbol("@link"), Symbol("@unlink"), Symbol("@observed"),
     Symbol("@extend"), Symbol("@components"), Symbol("@schedule"),
     Symbol("@initialization_equations"), Symbol("@convert"), Symbol("@fields"),
@@ -433,6 +434,9 @@ function _potts_model(name::Symbol, body::Expr, mod)
     inits = _has_section(body, Symbol("@initialization_equations"))
     # likewise `@convert` (R8, D-233)
     convs = _has_section(body, Symbol("@convert"))
+    # likewise `@transition` and `@retire`
+    trans = _has_section(body, Symbol("@transition"))
+    retires = _has_section(body, Symbol("@retire"))
     # likewise `@fields` (a plain PDESystem's fields; its conditions are stored, printed and
     # classified by the field compiler)
     coupled = _has_section(body, Symbol("@fields"))
@@ -483,6 +487,8 @@ function _potts_model(name::Symbol, body::Expr, mod)
         $(sched ? :(__schedule = Any[]) : nothing)
         $(inits ? :(__init_eqs = $P.Equation[]) : nothing)
         $(convs ? :(__converts = $P.ConvertSpec[]) : nothing)
+        $(trans ? :(__transitions = $P.TransitionRule[]) : nothing)
+        $(retires ? :(__retirements = $P.RetireRule[]) : nothing)
         $(described ? :(__description = nothing; __metadata = Pair{Any, Any}[]) : nothing)
         $(
             coupled ? :(
@@ -523,6 +529,8 @@ function _potts_model(name::Symbol, body::Expr, mod)
             sweep = __sweep, $((sched ? (Expr(:kw, :schedule, :__schedule),) : ())...),
             $((inits ? (Expr(:kw, :initialization_eqs, :__init_eqs),) : ())...),
             $((convs ? (Expr(:kw, :converts, :__converts),) : ())...),
+            $((trans ? (Expr(:kw, :transitions, :__transitions),) : ())...),
+            $((retires ? (Expr(:kw, :retirements, :__retirements),) : ())...),
             $((coupled ? (Expr(:kw, :bcs, :__bcs),) : ())...),
             structural = $structural, metadata = $(
                 coupled ?
@@ -1451,6 +1459,25 @@ function _section!(parts, sec, args, ln = nothing)
                 :__divisions,
                 :($P.divide($domain, $(map(rewrite, rules)...); $(kw...))), ln
             )
+        )
+    elseif sec === Symbol("@transition") || sec === Symbol("@retire")
+        isempty(args) && throw(
+            ArgumentError(
+                "$sec takes a domain and `when = condition`, such as " *
+                    (
+                    sec === Symbol("@retire") ? "`@retire cells(a) when = volume < 2`" :
+                        "`@transition cells(a) => b when = volume > 50`"
+                )
+            )
+        )
+        domain = args[1]
+        opts, rules = _options(args[2:end])
+        kw = [Expr(:kw, k, rewrite(v)) for (k, v) in opts]
+        list, f = sec === Symbol("@retire") ? (:__retirements, :retire) :
+            (:__transitions, :transition)
+        push!(
+            code,
+            _located_push(list, :($P.$f($domain, $(map(rewrite, rules)...); $(kw...))), ln)
         )
     elseif sec === Symbol("@schedule")
         # `@schedule fields, sweep`: the phases of one MCS in order (D-145), checked here

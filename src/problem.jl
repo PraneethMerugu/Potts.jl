@@ -629,7 +629,9 @@ function _problem_function(
                 )
                 i1 = length(glog)
                 phases = _phases_parts(c, T, values, spec)
-                lifecycle = _with_ref_term(() -> _lifecycle(c, T), "@divide")
+                lifecycle = _with_ref_term(
+                    () -> _lifecycle(c, T), _lifecycle_label(getfield(c, :sys))
+                )
                 total = _rgf(_total_energy_expr(c, T))
                 # `energy_change` (host, on the caller's state) is never tracked: it must
                 # not bump the state's `#ref_counts` (built in place, so the fingerprint's

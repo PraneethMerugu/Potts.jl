@@ -2321,17 +2321,41 @@ function _rule_cadence(what, args, every)
         Any[a for a in args if !(a isa Every)]
 end
 
+"""
+    Potts.divide(domain, [Every(n)], x => rule, …; when, along = principal_axis(),
+        every = nothing)
+
+The division rule of `@divide`, for models built without the macro.
+
+# Arguments
+- `domain`: `cells(kinds…)` or `clusters(kinds…)`.
+- `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
+- `x => rule`: the daughter state rules (`Split()`, a value, or `kind => k`).
+- `when`: the condition, a cell-scope expression. It is required.
+- `along`: the division plane.
+
+# Returns
+- A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
+
+See also [`Potts.transition`](@ref), [`Potts.retire`](@ref).
+"""
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
-        when, along = AlongMinor(), every = nothing
+        when = nothing, along = AlongMinor(), every = nothing
     )
+    when === nothing && throw(_missing_when("@divide", "cells(a)"))
     n, rest = _rule_cadence("@divide", args, every)
+    return DivideRule(d, when, along, _state_rules("@divide", rest), n)
+end
+
+# the state rules `x => value` of a lifecycle rule; vector quantities component-wise (a
+# scalar value or `Split()` applies to every component)
+function _state_rules(what, rest)
     rules = Pair{Any, Any}[]
     for a in rest
         a isa Pair ||
-            throw(ArgumentError("@divide: `$a` is neither a cadence `Every(n)` nor a \
+            throw(ArgumentError("$what: `$a` is neither a cadence `Every(n)` nor a \
                 state rule `x => rule`"))
-        # vector quantities: component-wise (a scalar or `Split()` applies to all)
         x, r = a
         if x isa AbstractVector
             append!(
@@ -2344,8 +2368,184 @@ function divide(
             push!(rules, x => r)
         end
     end
-    return DivideRule(d, when, along, rules, n)
+    return rules
 end
+
+"""
+    @transition cells(kinds) => kind [Every(n)] when = cond, x => value, …
+
+A transition rule: a live cell of `kinds` (not already of `kind`) for which `when` holds
+takes the kind `kind`. It keeps its cell number, its sites, its volume and every other
+quantity, except the state rules `x => value`, which set cell or component variables. Each
+value is an expression of the cell's state before the transition, with `kind` the new
+kind; a value that draws (`rand()`, `randn()`) is drawn for the cell. All values are
+computed before any is written.
+
+At another cell (`y[partner]`), a value reads the state before the MCS's rules: the kind,
+and the variables that no transition sets, such as those that only a division sets. Three
+reads at another cell are refused when the model is compiled, because their value would
+depend on the order in which the cells are processed: a variable that a transition sets
+(that cell's transition may set it at the same time), a reference (references to removed
+cells are reset at the same time), and a tracker, a contact count or another built-in
+quantity (the round's removals and divisions update them at the same time).
+
+`kind` is one kind, not the medium (a cell leaves the lattice with `@retire`). `when` is a
+cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or `every = n`) checks
+the rule only at MCS where `mcs % n == 0`; the default is every MCS.
+
+Several rules are tried in order and the first that fires for a cell wins. A cell that
+both transitions and divides in one MCS transitions first: both halves take the new kind
+and the state rules' values (an `@divide` rule `kind => k` still sets the daughter's
+kind). Variables of a component scoped to kinds the cell leaves keep their values; they
+are not integrated until the cell returns to one of those kinds.
+"""
+struct TransitionRule
+    domain::CellDomain
+    # a kind number, or a kind name resolved against `@kinds` when the model is compiled
+    to::Union{Int, Symbol}
+    when::Any
+    rules::Vector{Pair{Any, Any}}
+    every::Int
+end
+
+"""
+    @retire cells(kinds) [Every(n)] when = cond [, sites => medium]
+
+A retirement rule: a live cell of `kinds` for which `when` holds leaves the lattice. Its
+sites go to the medium, its volume and other trackers drop to zero and its number becomes
+free. `when` is a cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or
+`every = n`) checks the rule only at MCS where `mcs % n == 0`; the default is every MCS.
+
+Retirement comes before transitions and divisions: a cell that retires does neither.
+"""
+struct RetireRule
+    domain::CellDomain
+    when::Any
+    every::Int
+end
+
+"""
+    Potts.transition(cells(kinds…) => kind, [Every(n)], x => value, …; when,
+        every = nothing)
+
+The transition rule of `@transition`, for models built without the macro.
+
+# Arguments
+- `cells(kinds…) => kind`: the kinds that change, and the target: a kind number or a
+  kind name (`:b`), resolved against the model's `@kinds` when the model is compiled.
+- `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
+- `x => value`: the values set at the transition.
+- `when`: the condition, a cell-scope expression. It is required.
+
+# Returns
+- A `TransitionRule`, for the `transitions` of a [`PottsSystem`](@ref).
+
+See also [`Potts.retire`](@ref), [`Potts.divide`](@ref).
+"""
+function transition(p::Pair, args...; when = nothing, every = nothing)
+    when === nothing && throw(_missing_when("@transition", "cells(a) => b"))
+    d, to = p
+    d isa typeof(cells) && (d = _domain(d))
+    d isa CellDomain || throw(
+        ArgumentError(
+            "@transition: the domain is `cells(kinds…)`; got `$(_domain_text(d))`"
+        )
+    )
+    to isa KindClass && throw(
+        ArgumentError(
+            "@transition: the target `$(to.name)` is a kind class; a transition takes \
+                one kind"
+        )
+    )
+    to isa Union{Integer, Symbol} || throw(
+        ArgumentError(
+            "@transition: the target is one kind, such as `cells(a) => b`, or a kind \
+                name (`:b`); got `$to`"
+        )
+    )
+    to isa Integer && to == 0 && throw(
+        ArgumentError(
+            "@transition: the target is the medium; a cell leaves the lattice with \
+                `@retire cells(…) when = …`"
+        )
+    )
+    n, rest = _rule_cadence("@transition", args, every)
+    rules = _state_rules("@transition", rest)
+    for (x, r) in rules
+        r isa Split && throw(
+            ArgumentError(
+                "@transition: `$x => Split()` splits between daughters; a transition \
+                    sets a value, such as `$x => 0.0`"
+            )
+        )
+    end
+    return TransitionRule(d, to isa Symbol ? to : Int(to), when, rules, n)
+end
+function transition(d, args...; kw...)
+    throw(
+        ArgumentError(
+            "@transition takes `cells(kinds…) => kind`; got `$(_domain_text(d))`"
+        )
+    )
+end
+
+"""
+    Potts.retire(cells(kinds…), [Every(n)], [sites => 0]; when, every = nothing)
+
+The removal rule of `@retire`, for models built without the macro. The sites of a removed
+cell go to the medium.
+
+# Arguments
+- `cells(kinds…)`: the kinds whose cells the rule removes.
+- `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
+- `sites => 0`: the destination of the sites, the medium (the default).
+- `when`: the condition, a cell-scope expression. It is required.
+
+# Returns
+- A `RetireRule`, for the `retirements` of a [`PottsSystem`](@ref).
+
+See also [`Potts.transition`](@ref), [`Potts.divide`](@ref).
+"""
+function retire(d, args...; when = nothing, every = nothing)
+    when === nothing && throw(_missing_when("@retire", "cells(a)"))
+    d isa typeof(cells) && (d = _domain(d))
+    d isa CellDomain || throw(
+        ArgumentError(
+            "@retire: the domain is `cells(kinds…)`; got `$(_domain_text(d))`"
+        )
+    )
+    n, rest = _rule_cadence("@retire", args, every)
+    for a in rest
+        a isa Pair && a.first isa SiteDomain && a.second isa Integer && a.second == 0 &&
+            continue
+        a isa Pair && a.first isa SiteDomain && throw(
+            ArgumentError(
+                "@retire: the sites of a retiring cell go to the medium " *
+                    "(`sites => medium`); handing them to other cells is not available; " *
+                    "got `sites => $(a.second)`"
+            )
+        )
+        throw(
+            ArgumentError(
+                "@retire: `$a` is neither a cadence `Every(n)` nor `sites => medium`; " *
+                    "a retiring cell has no state rules"
+            )
+        )
+    end
+    return RetireRule(d, when, n)
+end
+
+# a lifecycle rule without its condition
+function _missing_when(what, domain)
+    return ArgumentError(
+        "$what: a rule needs its condition `when = …`, such as \
+            `$what $domain when = volume > 50`"
+    )
+end
+
+_domain_text(d::Pair) = "$(_domain_text(d.first)) => $(d.second)"
+_domain_text(d::ClusterDomain) = "clusters(…)"
+_domain_text(d) = string(d)
 
 # ---------------------------------------------------------------------------------------
 # Lattice and sweep specifications

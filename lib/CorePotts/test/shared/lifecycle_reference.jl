@@ -130,7 +130,13 @@ function reference_round!(
     for c in 1:cap
         ev[c] == 0 && continue
         tr, _ = ref_event(ev[c])
-        tr && (kn[c] = Int32(lc.kind(st, p, ctx, key, mcs, Int32(c))))
+        tr && (
+            kn[c] = Int32(
+                CorePotts._kind_of(
+                    lc.rules, lc.kind, st, p, ctx, key, mcs, Int32(c), raw[c]
+                )
+            )
+        )
         d = daughter[c]
         d > 0 || continue
         kd[c] = Int32(

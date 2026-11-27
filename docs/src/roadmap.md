@@ -7,13 +7,14 @@
 
 ## Lifecycle rules
 
-Today a cell dies by losing its sites, and kinds change only through callbacks. Planned:
+Today `@retire` gives a removed cell's sites to the medium, and `@transition` changes a
+cell's kind (see [Lifecycle](@ref manual-lifecycle)). Planned:
 
 ```julia
 # NOT YET AVAILABLE
-@retire cells(tumor) when = volume < 2               # remove a cell, its sites to the medium or neighbors
+@retire cells(tumor) when = volume < 2, sites => neighbors   # sites to the neighbors
+@transition cells(follower) => leader when = rand(Bernoulli(p))  # a Bernoulli draw
 @create medium when = rand() < p, kind = tumor        # seed new cells
-@transition cells(follower) => leader when = …        # change kind by a rule
 @terminate when = count(true for c in cells(tumor)) == 0
 ```
 

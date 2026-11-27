@@ -831,6 +831,7 @@ function _compile_bound(
             end
         end
     end
+    _check_event_rules(sys)
     # each rule divides by its own domain; a kind is divided by one domain only
     cluster_division = any(d -> d.domain isa ClusterDomain, _p(sys, :divisions))
     function domain_kinds(D)
@@ -901,7 +902,8 @@ function _compile_bound(
             _uses_builtin(x, :major_length) ||
             _has_op(x, ref_centroid) || _has_op(x, ref_separation)
     end
-    needs_moments = !isempty(_p(sys, :divisions)) || !isempty(relationships) ||
+    # the lifecycle reads the moments
+    needs_moments = _has_lifecycle_rules(sys) || !isempty(relationships) ||
         !isempty(converts) || any(
         geometric, Any[
             (e.expr for e in _p(sys, :energies))..., (
@@ -920,7 +922,7 @@ function _compile_bound(
             (
                 r for d in _p(sys, :divisions)
                     for (_, r) in d.rules if !(r isa Split)
-            )..., tick_exprs...,
+            )..., _event_rule_exprs(sys)..., tick_exprs...,
             _bcs_exprs(sys)...,
         ]
     )
@@ -970,6 +972,7 @@ function _compile_bound(
     scanned = Any[
         all_exprs..., (d.when for d in _p(sys, :divisions))...,
         (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., last.(edge_terms)...,
         (u.eq.lhs for u in _p(sys, :updates) if u.phase === :on_copy)..., (
             o.rhs
@@ -1745,6 +1748,145 @@ end
 
 # A `CellRef` is written with a cell id: a reference, `id`, `old`/`new`, `cluster`, an
 # integer (0: none), or a choice between them
+# `@transition` and `@retire`: cell-scope conditions; a transition's target is a kind of
+# the model and its state rules set distinct cell variables
+function _check_event_rules(sys::PottsSystem)
+    nk = length(_p(sys, :kinds)) - 1
+    for r in _p(sys, :retirements)
+        _located(sys, r) do
+            _check_names(
+                r.when, _CELL_BUILTINS, "a retirement condition"; between_copies = true
+            )
+        end
+    end
+    isempty(_p(sys, :transitions)) && return nothing
+    # the columns that a transition writes: another cell's transition may write them while
+    # this one runs (a division's rules and the new kinds are written in a later launch)
+    written = Set{Symbol}(
+        info(x).name for r in _p(sys, :transitions) for (x, _) in r.rules
+            if info(x) !== nothing
+    )
+    for r in _p(sys, :transitions)
+        _located(sys, r) do
+            _check_names(
+                r.when, _CELL_BUILTINS, "a transition condition"; between_copies = true
+            )
+            to = _transition_target(sys, r)
+            to == 0 && throw(
+                PottsCompileError(
+                    "@transition: the target is the medium; a cell leaves the lattice " *
+                        "with `@retire cells(…) when = …`"
+                )
+            )
+            1 <= to <= nk || throw(
+                PottsCompileError(
+                    "@transition: the target kind $to is not a kind of the model " *
+                        "(kinds 1 to $nk)"
+                )
+            )
+            seen = Set{Symbol}()
+            for (x, v) in r.rules
+                _is_kind_target(x) && throw(
+                    PottsCompileError(
+                        "@transition: `kind => …`; the new kind is the rule's target, " *
+                            "`cells(a) => b`"
+                    )
+                )
+                i = info(x)
+                (i !== nothing && i.role === :cell) || throw(
+                    PottsCompileError(
+                        "@transition: a state rule sets a cell variable; `$x` is " *
+                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                    )
+                )
+                i.name in seen && throw(
+                    PottsCompileError(
+                        "@transition: `$(i.name)` is set twice in one rule"
+                    )
+                )
+                push!(seen, i.name)
+                _is_ref_var(x) && _check_ref_value(i.name, v)
+                _check_transition_reads(i.name, v, written)
+            end
+        end
+    end
+    # a cluster division hands its root's rule to every member, which would drop a member's
+    # own transition
+    any(d -> d.domain isa ClusterDomain, _p(sys, :divisions)) && throw(
+        PottsCompileError(
+            "@transition with @divide clusters(…): a cluster division and a transition " *
+                "rule in one model are not available"
+        )
+    )
+    return nothing
+end
+
+"""
+The kind number of the target of transition rule `r`: its number, or its kind name
+resolved against the model's `@kinds`.
+"""
+function _transition_target(sys::PottsSystem, r::TransitionRule)
+    r.to isa Integer && return Int(r.to)
+    j = findfirst(==(r.to), _p(sys, :kinds))
+    j === nothing || return j - 1
+    any(g -> g.name === r.to, _p(sys, :kind_classes)) && throw(
+        PottsCompileError(
+            "@transition: the target `$(r.to)` is a kind class; a transition takes one kind"
+        )
+    )
+    throw(
+        PottsCompileError(
+            "@transition: the target `$(r.to)` is not a kind of the model; the kinds are " *
+                join(("`$k`" for k in _p(sys, :kinds)[2:end]), ", ")
+        )
+    )
+end
+
+# A transition value reads its own cell's state. At another cell (`y[partner]`), it may
+# read what no rule changes while the transitions run: the kind, and the variables that no
+# transition sets (the new kinds and the division rules are written in a later launch). It
+# may not read there a variable that a transition sets (another cell's transition may
+# write it in the same launch), a reference (the planner resets references to removed
+# cells in the same launch), or a tracker or other built-in quantity (the walk updates
+# them as it applies the removals and divisions). Each would depend on the order in which
+# the cells are processed.
+function _check_transition_reads(name, v, written)
+    _walk(v) do y
+        (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return
+        a, at = _unwrap.(arguments(y))
+        a isa SymbolicUtils.BasicSymbolic && iscall(a) &&
+            operation(a) isa ModelingToolkitBase.Pre && (a = _unwrap(arguments(a)[1]))
+        ia = info(a)
+        ia === nothing && return
+        io = info(at)
+        io !== nothing && io.role === :builtin && io.name === :id && return
+        if ia.role === :cell && _is_ref_var(a)
+            why = "the lifecycle resets that cell's references to removed cells while " *
+                "the transitions run"
+        elseif ia.role === :cell
+            ia.name in written || return
+            why = "another cell's transition may set it while this one runs"
+        elseif ia.role === :contact_count ||
+                (ia.role === :builtin && ia.name in _CELL_BUILTINS && ia.name !== :kind)
+            why = "the removals and divisions of the MCS update it while the " *
+                "transitions run"
+        else
+            return
+        end
+        throw(
+            PottsCompileError(
+                "@transition: the value of `$name` reads `$y` at another cell; $why, so " *
+                    "the value would depend on the order of the cells. A transition " *
+                    "value reads its own cell's state, and at another cell the kind and " *
+                    "the variables, not references, that no transition sets. To use " *
+                    "another cell's value, copy it into a variable of this cell with an " *
+                    "update, such as `@after_mcs y_seen ~ y[partner]`"
+            )
+        )
+    end
+    return nothing
+end
+
 function _check_ref_value(name, x)
     _ref_valued(x) || throw(
         PottsCompileError(
@@ -2050,6 +2192,14 @@ function _describe_text(d::DivideRule, kinds = nothing)
     return "@divide $(_domain_string(d.domain, kinds))$(_cadence_string(d.every)) when \
         = $(d.when)"
 end
+function _describe_text(r::TransitionRule, kinds = nothing)
+    return "@transition $(_domain_string(r.domain, kinds)) => \
+        $(_kind_list((r.to,), kinds))$(_cadence_string(r.every)) when = $(r.when)"
+end
+function _describe_text(r::RetireRule, kinds = nothing)
+    return "@retire $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
+        = $(r.when)"
+end
 _cadence_string(n) = n == 1 ? "" : " Every($n)"
 _describe_text(x, ::Any) = _describe_text(x)
 function _describe_text(r::LinkRule)
@@ -2166,6 +2316,17 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             )
         end
     end
+    for r in _p(sys, :transitions)
+        _located(sys, r) do
+            lower(r.when, cellenv)
+            to = _transition_target(sys, r)
+            env = _cell_env(T, :c, rn; kind = :(Int32($to)), mcs = :mcs, key = :key)
+            foreach(((_, v),) -> lower(v, env), r.rules)
+        end
+    end
+    for r in _p(sys, :retirements)
+        _located(() -> lower(r.when, cellenv), sys, r)
+    end
     for r in _p(sys, :link_rules)
         _located(
             () -> lower(r.when, _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs)), sys,
@@ -2200,6 +2361,8 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 d -> [d.when; [r for (_, r) in d.rules if !(r isa Split)]],
                 _p(sys, :divisions),
             ),
+            (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
+            (r -> r.when, _p(sys, :retirements)),
             (_convert_exprs, _p(sys, :converts)), (r -> r.when, _p(sys, :link_rules)),
         )
         foreach(
@@ -2225,6 +2388,8 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 d -> [d.when; [r for (_, r) in d.rules if !(r isa Split)]],
                 _p(sys, :divisions),
             ),
+            (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
+            (r -> r.when, _p(sys, :retirements)),
             (r -> r.when, _p(sys, :link_rules)), (b -> b.next, _p(sys, :discrete)), (
                 o -> o.rhs, _p(sys, :observed),
             ),
