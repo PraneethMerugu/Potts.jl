@@ -73,7 +73,8 @@
 # integer counts add pairs; the fold converts each cell's unit sum once (`_wvalue`), so the
 # sums are exact up to that one rounding, in any order. A third cell's units go to an
 # `Int64` accumulator per cell (`w3`) with a list of the cells it holds, which the fold of
-# a valid round converts and every fold clears.
+# a valid round converts and every fold clears; an add target's units stay for the join,
+# which adds them to its events' units and converts the sum once.
 #
 # Euler characteristics (`euler`, the 2·N-face adjacency, and `euler_full`, the full
 # adjacency) change only for the event cell and its target. Pass 1 adds local element
@@ -1290,6 +1291,20 @@ struct _ZeroCounts end
 @inline (::_ZeroCounts)(grp) = map(_ -> Int32(0), grp.masks)
 struct _ZeroUnits end
 @inline (::_ZeroUnits)(grp) = map(_ -> Int64(0), grp.masks)
+"""The third-cell units of cell `u` per count of a relation group, taken (cleared)."""
+struct _TakeUnits{A}
+    w3::A
+    u::Int32
+end
+@inline function (f::_TakeUnits)(grp)
+    rows = ntuple(j -> Int(grp.row) + j, Val(length(grp.masks)))
+    return map(rows) do r
+        # bounds: r ≤ nw, the rows of acc; u ≤ the capacity, its columns
+        a = @inbounds f.w3.acc[r, f.u]
+        @inbounds f.w3.acc[r, f.u] = Int64(0)
+        a
+    end
+end
 struct _AddUnitSums end
 @inline (::_AddUnitSums)(a, b) = map(+, a, b)
 struct _AddFirst end
@@ -2242,18 +2257,28 @@ box of every listed event cell, valid round or not."""
 end
 
 """The listed third cells `k, k + n, …`: in a valid round each adds its weight units to
-its float columns, converted once; in any round its units and mark are cleared."""
+its float columns, converted once, except an add target, whose units the join adds to
+its events' before it converts them; in any other round its units are cleared. Every
+listed cell's mark is cleared."""
 @inline _walk_third_fold!(::Nothing, p, ok, k, n) = nothing
 @inline function _walk_third_fold!(w3, p, ok, k, n)
     # bounds: n[1] ≤ the capacity, the length of list (`_walk_w3_list!`)
     while k <= Int(@inbounds w3.n[1])
         q = @inbounds w3.list[k]
-        map(_ThirdUnits(w3, q, ok), p.wcontacts)
+        (ok && _walk_joined(p.tg, q)) || map(_ThirdUnits(w3, q, ok), p.wcontacts)
         # bounds: q ≤ the capacity, the length of mark
         @inbounds w3.mark[q] = Int32(0)
         k += n
     end
     return nothing
+end
+# whether cell `q` is an add target this round (the join then takes its units): its list
+# holds walked entries (`_walk_lane_push!`), and their codes are negative
+@inline _walk_joined(::Nothing, q) = false
+@inline function _walk_joined(tg, q)
+    # bounds: q ≤ the capacity, the length of top; a pushed entry is ≤ m, within code
+    k = @inbounds tg.top[q]
+    return (k != Int32(0)) && @inbounds(tg.code[k]) < Int32(0)
 end
 struct _ThirdUnits{A}
     w3::A
@@ -2358,8 +2383,8 @@ once; then the join hook runs for each event in the same order.
     # bounds: u ≤ the capacity, the length of top
     q0 = _walk_sort_list!(tg.next, @inbounds tg.top[u])
     q = q0
-    # the weight units of all its events, converted once
-    wt = map(_ZeroUnits(), p.wcontacts)
+    # the weight units of all its events and its own as a third cell, converted once
+    wt = map(_TakeUnits(p.w3, u), p.wcontacts)
     while q != 0
         j0, n = _walk_event_slots(p, q, Q)
         if n > 0
