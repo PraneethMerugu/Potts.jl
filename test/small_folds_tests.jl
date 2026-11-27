@@ -148,8 +148,9 @@ function sf_check_sites(u, nb, tol)
     return o
 end
 
-# A model whose one model update is `r ~ ex`, over kinds A, B and an absent C
-function sf_fail_system(ex)
+# A model whose one model update is `r ~ ex`, over kinds A, B and an absent C; `section`
+# replaces the update
+function sf_fail_system(ex; section = :(@after_mcs r ~ $ex))
     m = Module()
     Core.eval(m, :(using Potts))
     return mtkcompile(
@@ -163,7 +164,7 @@ function sf_fail_system(ex)
                     end
                     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
                     @energy cells(A, B) => 50.0 * (volume - 9)^2
-                    @after_mcs r ~ $ex
+                    $section
                     @sweep Metropolis(; temperature = 0.1)
                 end
                 SFFail(; name = :f)
@@ -262,6 +263,16 @@ end
         # a model without such folds has no status word
         u0 = PottsProblem(sf_fail_system(:(sum(w for c in cells(A)))), op, (0, 1)).u0
         @test !haskey(u0.model, CorePotts.MODEL_STATUS)
+        # in a drive, inside the sweep: the source has several neighbors
+        for (ex, ok) in ((:(only(n for n in Moore(1)(source))), false), (:source, true))
+            section = :(@drive copy => 0.1 * w[owner[$ex]])
+            prob = PottsProblem(sf_fail_system(nothing; section), op, (0, 1))
+            for alg in (SequentialCPM(), CheckerboardCPM())
+                sol = ok ? solve(prob, alg) :
+                    (@test_logs (:warn,) match_mode = :any solve(prob, alg))
+                @test (Symbol(sol.retcode) === :Success) == ok
+            end
+        end
     end
 end
 
