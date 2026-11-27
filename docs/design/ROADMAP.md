@@ -157,6 +157,23 @@ The gaps and the items that carry them. State lives in the items below.
 - Unlocks: Bauer 2007 (the tip), 14c (`var`). Done when: each fold checked against a host
   fold. Size: under 1 build cycle, no A/B. Risk: low.
 
+**W0.6 Cluster roots in the CPU checkerboard's conflict scan.**
+- What: D-354's narrow cluster-root rule, built into today's conflict scan ahead of the
+  read layer. A compile-time flag is set when a copy-time term reads cluster aggregates
+  (`clusters(k)` energies, cell-scope reads of `cluster_volume`/`cluster_surface`) or
+  when the commit adds non-integer floats to them. With the flag on, `_phase_conflict!`
+  also claims the cluster root of each cell a block's copies can change (a second stamp
+  array). The serial list is sorted by (key, attempt) before the serial pass.
+- Why: with the inline cutoff removed (W0.2), a CPU run of a cluster model differs between
+  thread counts, because two blocks can read and add to one cluster's totals in one phase
+  (W0.2 review, 2026-11-27). User approved building it 2026-11-27.
+- Needs: W0.2 merged. RL1 later folds the same claim into its read and write sets.
+- Done when: a compartment model gives the same result at `threads = false` and at 4
+  threads; a negative control with the flag off differs; models without the flag keep
+  their generated code. The device stays lockless (D-354).
+- Size: 1 build cycle, 1 A/B on cluster models only. Risk: more deferred copies for large
+  clusters.
+
 ### Wave 1: the lifecycle pipeline
 
 Branch `lp/lc-pipeline`, building @8eca3ddc (2026-11-26), 80 commits ahead of `monorepo`
