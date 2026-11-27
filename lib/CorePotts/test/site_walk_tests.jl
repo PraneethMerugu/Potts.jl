@@ -9,15 +9,22 @@
 # that an invalid round leaves nothing behind, an event that waits for a slot, a scan with
 # its status set, and a daughter that receives no site. A bound on a round's items walks
 # only the longest prefix of the list below it.
+#
+# Record targets (target and join hooks): random cases where several events join or give
+# sites to one live target (many into one), against the same serial expectation; the
+# target's float sum bit for bit in list order, and a crafted case where list order gives
+# 1, reverse order 0 and a recount 1.5; the join hook in list order. Controls: a corrupted
+# target partial fails the recount, and each broken target rule sets the status.
 
 @testsetup module CP_site_walk
 using Test, CorePotts, Random
-using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, coordinates,
-    linear_index, min_image, relation, shift, _recenter!, _accumulate!, _walk_region,
-    _alloc_proceeds, _kind_bit
+using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, WalkHooks,
+    coordinates, linear_index, min_image, relation, shift, _recenter!, _accumulate!,
+    _walk_region, _alloc_proceeds, _kind_bit
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
 const DIVIDE, REMOVE, TRANSITION, CONVERT, STRAY, NO_SITES = Int32.(1:6)
+const JOIN, PART, WRONG_KIND = Int32.(7:9)
 
 # three contact counts: kinds 1-3 by Moore(1), the medium and kind 2 by VonNeumann(1), and
 # the medium and kind 3 by Moore(1) (two counts share a relation, so the walk groups them)
@@ -25,16 +32,36 @@ const SPECS = (Moore(1), VonNeumann(1), Moore(1))
 const MASKS = (UInt64(0b1110), UInt64(0b0101), UInt64(0b1001))
 
 """The event data of cell `c` (list position `k`, daughter `d`): the operation, the kinds,
-the division plane (an integer normal through the centroid) and the lattice. It reads the
-volume, `m1` and anchor of the walk's own trackers: only the fold writes them."""
+the division plane (an integer normal through the centroid), the target `t` with the kind
+of the sites that move to it (the target's kind when added to, else the new kind) and the
+lattice. It reads the volume, `m1` and anchor of the walk's own trackers: only the fold
+and the join write them."""
 function event_data(args, c, k, d)
     N = ndims(args.lat)
+    t = args.target[c]
+    kt = 1 <= t <= length(args.kind) ? args.kind[t] : Int32(0)
     return (;
         c = Int32(c), d = Int32(d), op = args.op[c], kc = args.kind[c],
         kn = args.knew[c], n = ntuple(q -> Int64(args.normal[q, c]), Val(N)),
         V = Int64(args.volume[c]), m1 = ntuple(q -> args.m1[q, c], Val(N)),
         a = ntuple(q -> Int(args.anchor[q, c]), Val(N)), lat = args.lat,
+        t, kt = args.add[c] != 0 ? kt : args.knew[c],
     )
+end
+
+"""The record target of cell `c`: its `target`, added to when `add`, or by default the
+daughter (set) or the medium."""
+function target_of(args, c, k, d)
+    t = args.target[c]
+    return t == 0 ? (d, false) : (t, args.add[c] != 0)
+end
+
+"""The join hook: an order-sensitive log of the cells that add to each target, and the
+target's volume as each of them sees it."""
+function join_log(args, c, k, t)
+    args.jlog[t] = args.jlog[t] * 1000003 + c
+    args.jvol[c] = args.volume[t]
+    return nothing
 end
 
 """The new owner and kind of site `i` (coordinates `x`) of the event cell: a division
@@ -42,7 +69,9 @@ gives the daughter the sites on the positive side of the plane, `Σ (V δ - m1)�
 (exact in integers); a removal gives every site to the medium, with a nonzero kind that the
 walk must ignore (the medium's kind is 0); a transition changes the kind; a conversion gives
 every site to the daughter; a stray event moves every site to cell 1 or 2 (it breaks the
-daughter rule); a division with no sites keeps every site (its daughter stays empty)."""
+daughter rule); a division with no sites keeps every site (its daughter stays empty). A
+join gives every site to the target, a part its odd sites; a wrong-kind join gives them
+a kind other than the target's."""
 function new_owner(e, i, x)
     N = ndims(e.lat)
     if e.op == DIVIDE
@@ -57,12 +86,19 @@ function new_owner(e, i, x)
         return (e.d, e.kn)
     elseif e.op == STRAY
         return (ifelse(e.c == Int32(1), Int32(2), Int32(1)), e.kc)
+    elseif e.op == JOIN
+        return (e.t, e.kt)
+    elseif e.op == PART
+        return isodd(i) ? (e.t, e.kt) : (e.c, e.kc)
+    elseif e.op == WRONG_KIND
+        return (e.t, e.kt % Int32(3) + Int32(1))
     end
     return (e.c, e.kc)
 end
 
 """A case: the lattice, the ownership and kinds of `ncell` cells in `capacity` slots (the
-rest free, kind 7, in no mask), the trackers, the site values and the events."""
+rest free, kind 7, in no mask), the trackers, the site values and the events (no
+targets)."""
 function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, ops = nothing)
     N = ndims(lat)
     kind = fill(Int32(7), capacity)
@@ -85,7 +121,8 @@ function make_case(rng, lat, σ, ncell, capacity; kinds = nothing, ops = nothing
         end
     end
     knew = rand(rng, Int32(1):Int32(3), capacity)
-    return (; lat, σ, kind, ncell, trk, values, ev = (; op, normal, knew))
+    target, add = zeros(Int32, capacity), zeros(Int32, capacity)
+    return (; lat, σ, kind, ncell, trk, values, ev = (; op, normal, knew, target, add))
 end
 
 """Each cell divides, is removed, changes kind, converts into a new cell or does nothing."""
@@ -151,26 +188,31 @@ function scan!(scan, todev, case)
 end
 
 """The scan and walk of a case on `backend`, ready to run: the state is copied. `items`
-bounds the items of a round (the walk's keyword)."""
+bounds the items of a round (the walk's keyword); with `targets`, the walk has the target
+and join hooks."""
 function setup_round(
-        backend, todev, case; lanes = nothing, groups = nothing, items = typemax(Int32)
+        backend, todev, case; lanes = nothing, groups = nothing, items = typemax(Int32),
+        targets = false
     )
     (; lat, σ, kind, trk, ev) = case
-    scan = AllocationScan(backend, length(kind))
+    cap = length(kind)
+    scan = AllocationScan(backend, cap)
     scan!(scan, todev, case)
     dσ, dkind = todev(σ), todev(kind)
     dtrk = dev_trackers(todev, trk)
     args = (;
         op = todev(ev.op), normal = todev(ev.normal), knew = todev(ev.knew), kind = dkind,
-        dtrk.volume, dtrk.m1, dtrk.anchor, lat,
+        target = todev(ev.target), add = todev(ev.add), dtrk.volume, dtrk.m1, dtrk.anchor,
+        lat, jlog = todev(zeros(Int64, cap)), jvol = todev(zeros(Int32, cap)),
     )
+    hooks = targets ? WalkHooks(; target = target_of, join = join_log) : WalkHooks()
     w = if lanes === nothing
         rule = (event_data, new_owner, args)
-        SiteWalk(scan, lat, dσ, dkind, dtrk; rule, groups, items)
+        SiteWalk(scan, lat, dσ, dkind, dtrk; rule, hooks, groups, items)
     else
-        SiteWalk(scan, lat, dσ, dkind, dtrk, lanes; groups, items)
+        SiteWalk(scan, lat, dσ, dkind, dtrk, lanes; hooks, groups, items)
     end
-    return (; scan, w, σ = dσ, trk = dtrk, args)
+    return (; scan, w, σ = dσ, trk = dtrk, args, hooks)
 end
 
 """Another round on the scan and walk of `s`: loads `case` (a case of the same lattice and
@@ -184,17 +226,22 @@ function rerun!(s, todev, case)
     end
     foreach((a, b) -> copyto!(a.count, b.count), s.trk.contacts, trk.contacts)
     foreach((a, b) -> copyto!(a.sum, b.sum), s.trk.sums, trk.sums)
-    foreach(copyto!, (s.args.op, s.args.normal, s.args.knew), Tuple(ev))
+    a = s.args
+    foreach(copyto!, (a.op, a.normal, a.knew, a.target, a.add), Tuple(ev))
+    fill!(a.jlog, 0)
+    fill!(a.jvol, 0)
     scan!(s.scan, todev, case)
-    site_walk!(s.w, event_data, new_owner, s.args)
+    site_walk!(s.w, event_data, new_owner, s.args, s.hooks)
     return results(s)
 end
 
-"""`case` with the operations `ops` for its first slots and none for the rest."""
+"""`case` with the operations `ops` for its first slots and none for the rest, and no
+targets."""
 function with_ops(case, ops)
     op = zeros(Int32, length(case.kind))
     op[1:length(ops)] .= ops
-    return (; case..., ev = (; case.ev..., op))
+    target, add = zero(op), zero(op)
+    return (; case..., ev = (; case.ev..., op, target, add))
 end
 
 """The case after round `r` (valid): the new ownership, kinds and trackers, and free slots
@@ -219,38 +266,42 @@ function results(s)
         anchor = Array(s.trk.anchor), m1 = Array(s.trk.m1), m2 = Array(s.trk.m2),
         counts = map(x -> Array(x.count), s.trk.contacts),
         sums = map(x -> Array(x.sum), s.trk.sums), groups = s.w.chunks,
+        jlog = Array(s.args.jlog), jvol = Array(s.args.jvol),
     )
 end
 
 """One round of a case on `backend`; `corrupt!(walk)` runs between pass 1 and pass 2."""
 function run_round(
         backend, todev, case; lanes = nothing, groups = nothing, corrupt! = nothing,
-        items = typemax(Int32)
+        items = typemax(Int32), targets = false
     )
-    s = setup_round(backend, todev, case; lanes, groups, items)
+    s = setup_round(backend, todev, case; lanes, groups, items, targets)
+    (; w, args, hooks) = s
     if corrupt! === nothing
-        site_walk!(s.w, event_data, new_owner, s.args)
+        site_walk!(w, event_data, new_owner, args, hooks)
     else
-        CorePotts._walk_regions_launch!(s.w)
-        CorePotts._walk_pass1_launch!(s.w, event_data, new_owner, s.args)
-        corrupt!(s.w)
-        CorePotts._walk_pass2_launch!(s.w, event_data, new_owner, s.args)
-        CorePotts._walk_fold_launch!(s.w)
+        CorePotts._walk_regions_launch!(w, hooks, args)
+        CorePotts._walk_pass1_launch!(w, event_data, new_owner, args)
+        corrupt!(w)
+        CorePotts._walk_pass2_launch!(w, event_data, new_owner, args, hooks)
+        CorePotts._walk_fold_launch!(w, hooks, args)
+        CorePotts._walk_join_launch!(w, hooks, args)
     end
     return results(s)
 end
 
 """The host form of the rule's arguments."""
 host_args(case) = (;
-    case.ev.op, case.ev.normal, case.ev.knew, case.kind, case.trk.volume, case.trk.m1,
-    case.trk.anchor, case.lat,
+    case.ev.op, case.ev.normal, case.ev.knew, case.kind, case.ev.target, case.ev.add,
+    case.trk.volume, case.trk.m1, case.trk.anchor, case.lat,
 )
 
 """Daughter of list entry `k` of the scan's results."""
 daughter(r, k) = k > r.totals[7] ? r.free[r.first[k] + 1] : Int32(0)
 
 """The serial expectation of a round: the new ownership and kinds by the rule applied to
-the old ownership, and every tracker recounted from them."""
+the old ownership, and every tracker recounted from them. A set target (a daughter) takes
+its event cell's anchor; an add target keeps its own."""
 function expected(case, r)
     (; lat, σ, kind, trk) = case
     N, cap, a = ndims(lat), length(kind), host_args(case)
@@ -269,14 +320,15 @@ function expected(case, r)
     foreach(c -> c > 0 && (volume[c] += 1), σn)
     counts = map((s, m) -> recompute_contact_count(σn, kn, lat, s, m, cap), SPECS, MASKS)
     sums = (recompute_site_sum(σn, case.values, cap),)
-    # moments: each touched cell and daughter about its old (the parent's) anchor, then
-    # recentered; every other cell keeps its moments
+    # moments: each touched cell and target about its old (a set target: the event
+    # cell's) anchor, then recentered; every other cell keeps its moments
     anchor, m1, m2 = copy(trk.anchor), copy(trk.m1), copy(trk.m2)
     touched = falses(cap)
     for k in eachindex(r.list)
-        c, d = r.list[k], daughter(r, k)
+        c = r.list[k]
+        t, add = target_of(a, c, k, daughter(r, k))
         touched[c] = true
-        d > 0 && (touched[d] = true; anchor[:, d] .= trk.anchor[:, c])
+        t > 0 && (touched[t] = true; add || (anchor[:, t] .= trk.anchor[:, c]))
     end
     m1[:, touched] .= 0
     m2[:, touched] .= 0
@@ -304,17 +356,21 @@ end
 
 """The site sums in the walk's order on the CPU (one lane per workgroup): per event, the
 values of its moved sites added in item order within each workgroup's items, then the
-workgroups' partials (`r.groups` workgroups) by the fold's tree."""
-function ordered_sums(case, r, σn)
+workgroups' partials (`r.groups` workgroups) by the fold's tree; a set target takes the
+event's total, an add target adds the totals of its events in list order (`rev`: in
+reverse order, a wrong join)."""
+function ordered_sums(case, r, σn; rev = false)
     (; lat, σ, values) = case
-    N = ndims(lat)
+    N, a = ndims(lat), host_args(case)
     boxes = exact_boxes(lat, σ, case.trk.anchor, length(case.kind))
     regs = map(c -> _walk_region(boxes, c, lat), r.list)
     off = [0; cumsum([prod(t[2] for t in g) for g in regs])]
     Q = max(cld(off[end], r.groups), 1)
     s = copy(case.trk.sums[1].sum)
+    joins = Tuple{Int, Float32}[]
     for k in eachindex(r.list)
         c, d, g = r.list[k], daughter(r, k), regs[k]
+        t, add = target_of(a, c, k, d)
         w0, w1 = off[k] ÷ Q, (off[k + 1] - 1) ÷ Q
         parts = zeros(Float32, max(w1 - w0 + 1, 0))
         for (j, I) in enumerate(CartesianIndices(ntuple(q -> g[q][2], N)))
@@ -329,9 +385,26 @@ function ordered_sums(case, r, σn)
         end
         total = 0.0f0 + tree_sum(parts)
         s[c] -= total
-        d > 0 && (s[d] = total)
+        add ? push!(joins, (t, total)) : t > 0 && (s[t] = total)
     end
+    foreach(((t, v),) -> s[t] += v, rev ? reverse(joins) : joins)
     return s
+end
+
+"""The join hook's log and volumes by a serial pass over the round's add events in list
+order (`rev`: in reverse order)."""
+function expected_join(case, r; rev = false)
+    a, cap = host_args(case), length(case.kind)
+    volume = expected(case, r).volume
+    jlog, jvol = zeros(Int64, cap), zeros(Int32, cap)
+    for k in (rev ? reverse(eachindex(r.list)) : eachindex(r.list))
+        c = r.list[k]
+        t, add = target_of(a, c, k, daughter(r, k))
+        add || continue
+        jlog[t] = jlog[t] * 1000003 + c
+        jvol[c] = volume[t]
+    end
+    return jlog, jvol
 end
 
 """Which parts of a round agree with the serial expectation (`ordered`: the float sums
@@ -344,12 +417,13 @@ function round_ok(case, r; ordered = false)
         valid = r.wtot[2] == 0, σ = r.σ == x.σ, volume = r.volume == x.volume,
         moments = (r.anchor, r.m1, r.m2) == (x.anchor, x.m1, x.m2),
         contacts = r.counts == x.counts, sums,
+        join = (r.jlog, r.jvol) == expected_join(case, r),
     )
 end
 
 const ALL_OK = (;
     valid = true, σ = true, volume = true, moments = true, contacts = true,
-    sums = true,
+    sums = true, join = true,
 )
 
 """A one-pass walk that reads the live lattice: every event's sites take their new owners
@@ -465,14 +539,17 @@ function shape_cases(rng)
     return cases
 end
 
-"""Every case on `backend`, with each workgroup width in `lanes` and each count of
-workgroups in `groups` (`nothing`: probed)."""
+"""Every case on `backend` (by default the random and special shapes), with each workgroup
+width in `lanes` and each count of workgroups in `groups` (`nothing`: probed); `targets`
+as in `setup_round`."""
 function walk_suite(
-        backend, todev; lanes = (nothing,), groups = (nothing,), ordered = false
+        backend, todev; lanes = (nothing,), groups = (nothing,), ordered = false,
+        targets = false, cases = nothing
     )
     rng = Xoshiro(2024)
-    for case in [random_cases(rng); shape_cases(rng)], L in lanes, G in groups
-        r = run_round(backend, todev, case; lanes = L, groups = G)
+    for case in something(cases, [random_cases(rng); shape_cases(rng)]),
+            L in lanes, G in groups
+        r = run_round(backend, todev, case; lanes = L, groups = G, targets)
         @test round_ok(case, r; ordered = ordered && L === nothing) == ALL_OK
     end
     return nothing
@@ -571,9 +648,12 @@ items than the bound, and the walked prefix must equal the serial expectation; t
 events are third cells and keep their sites, kinds and trackers. The default bound walks
 every event.
 """
-function walk_bound(backend, todev; lanes = nothing)
-    for case in random_cases(Xoshiro(31))
-        r = run_round(backend, todev, case; lanes)
+function walk_bound(
+        backend, todev; lanes = nothing, targets = false,
+        cases = random_cases(Xoshiro(31))
+    )
+    for case in cases
+        r = run_round(backend, todev, case; lanes, targets)
         m = length(r.list)
         boxes = exact_boxes(case.lat, case.σ, case.trk.anchor, length(case.kind))
         sizes = [prod(t[2] for t in _walk_region(boxes, c, case.lat)) for c in r.list]
@@ -581,12 +661,208 @@ function walk_bound(backend, todev; lanes = nothing)
         @test m >= 4 && r.wtot[3] == m && r.wtot[1] == off[end]
         j = m ÷ 2
         for B in (off[j], off[j] + 1, off[1])
-            r = run_round(backend, todev, case; lanes, items = B)
+            r = run_round(backend, todev, case; lanes, items = B, targets)
             n = count(<(B), off)
             @test r.wtot[3] == n && r.wtot[1] == (n == 0 ? 0 : off[n])
             @test round_ok(case, walked(r)) == ALL_OK
         end
     end
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Record targets
+
+"""`case` with cell `c` joining (or `op`) into target `t`, added to unless `add = false`."""
+function with_target!(case, c, t; op = JOIN, add = true)
+    case.ev.op[c] = op
+    case.ev.target[c] = t
+    case.ev.add[c] = add
+    return case
+end
+
+"""
+Random cases with record targets: Voronoi cells, each of which may divide, be removed,
+change kind, convert, join a target or give it its odd sites. The targets are the first
+three cells (no event of their own), and cells 4 and 5 both add to cell 1. The first
+case has one more event cell with no sites (an empty region) that joins a target; with
+`tight`, every case has two free slots, so most divisions wait.
+"""
+function target_cases(rng; tight = false)
+    cases = []
+    for (i, (dims, b, ncell)) in enumerate(
+            (
+                ((24, 20), Closed(), 14), ((24, 20), Periodic(), 14),
+                ((12, 10, 8), Periodic(), 12),
+                ((12, 10, 8), (Closed(), Periodic(), Closed()), 10),
+            )
+        )
+        lat = Lattice(dims; boundary = b)
+        σ = voronoi(rng, lat, ncell)
+        n = ncell + (i == 1)
+        cap = tight ? n + 2 : 3n
+        op = zeros(Int32, cap)
+        op[4:n] .= rand(
+            rng, [DIVIDE, DIVIDE, REMOVE, TRANSITION, CONVERT, 0, JOIN, JOIN, PART],
+            n - 3
+        )
+        op[4:5] .= (JOIN, PART)
+        i == 1 && (op[n] = JOIN)
+        case = make_case(rng, lat, σ, n, cap; ops = op)
+        for c in 4:n
+            t = c <= 5 ? 1 : rand(rng, 1:3)
+            op[c] in (JOIN, PART) && with_target!(case, c, t; op = op[c])
+        end
+        push!(cases, case)
+    end
+    return cases
+end
+
+"""Whether some target of `case` has two or more events that add to it."""
+function many_into_one(case)
+    t = case.ev.target[case.ev.add .!= 0]
+    return any(u -> count(==(u), t) >= 2, unique(t))
+end
+
+"""
+Three cells of one site each, with the values `1f8`, `-1f8` and `1f0`, join cell 4 (one
+site, value `0.5f0`) on a closed 8 × 4 lattice. In list order the target's sum is
+`((0.5 + 1f8) - 1f8) + 1 = 1` in `Float32`, in reverse order `((0.5 + 1) - 1f8) + 1f8 =
+0`, and a recount in site order gives 1.5: only the join's order gives the sum.
+"""
+function order_case()
+    lat = Lattice((8, 4); boundary = Closed())
+    σ = zeros(Int32, nsites(lat))
+    vals = fill(0.25f0, nsites(lat))
+    for (c, x, v) in ((1, 1, 1.0f8), (2, 3, -1.0f8), (3, 5, 1.0f0), (4, 7, 0.5f0))
+        i = linear_index(lat, (x, 1))
+        σ[i], vals[i] = c, v
+    end
+    case = make_case(
+        Xoshiro(3), lat, σ, 4, 6; kinds = Int32[1, 1, 1, 1], ops = zeros(Int32, 6)
+    )
+    sums = ((; sum = recompute_site_sum(σ, vals, 6), values = vals),)
+    case = (; case..., values = vals, trk = (; case.trk..., sums))
+    foreach(c -> with_target!(case, c, 4), 1:3)
+    return case
+end
+
+"""
+Record targets on `backend`: the random cases (also with most divisions waiting) against
+the serial expectation with each workgroup width and count, the order of the join, a
+target whose own division waits, one beyond the walked prefix, a join into an empty slot
+that sets it, an empty round and a round of one event; and the same walk with targets on
+the cases without them.
+"""
+function target_suite(
+        backend, todev; lanes = (nothing,), groups = (nothing,), ordered = false
+    )
+    rng = Xoshiro(77)
+    cases = [target_cases(rng); target_cases(rng; tight = true)]
+    @test count(many_into_one, cases) == length(cases)
+    walk_suite(backend, todev; lanes, groups, ordered, targets = true, cases)
+    walk_suite(backend, todev; targets = true)
+    # the join's order: the sums of the list order, bitwise, and the hook in list order
+    case = order_case()
+    r = run_round(backend, todev, case; targets = true)
+    x = expected(case, r)
+    @test (; round_ok(case, r)..., sums = true) == ALL_OK
+    @test r.sums[1][4] == 1.0f0 == ordered_sums(case, r, x.σ)[4]
+    @test ordered_sums(case, r, x.σ; rev = true)[4] == 0.0f0
+    @test r.jlog[4] == ((0 * 1000003 + 1) * 1000003 + 2) * 1000003 + 3
+    @test (r.jlog, r.jvol) != expected_join(case, r; rev = true)
+    # cell 3 joins cell 2, whose division waits for the one free slot
+    case = with_target!(adjacent_case(; capacity = 4, ops = (DIVIDE, DIVIDE)), 3, 2)
+    r = run_round(backend, todev, case; targets = true)
+    @test round_ok(case, r) == ALL_OK
+    @test !_alloc_proceeds(r.proceed, 2) && sort(r.list) == [1, 3]
+    # cell 3 joins cell 2, whose division is listed after the walked prefix
+    case = with_target!(adjacent_case(; capacity = 6, ops = (DIVIDE, DIVIDE)), 3, 2)
+    r = run_round(backend, todev, case; targets = true)
+    @test r.wtot[2] == 1
+    boxes = exact_boxes(case.lat, case.σ, case.trk.anchor, length(case.kind))
+    off = cumsum([prod(t[2] for t in _walk_region(boxes, c, case.lat)) for c in r.list])
+    k2 = findfirst(==(2), r.list)
+    r = run_round(backend, todev, case; targets = true, items = off[k2 - 1] + 1)
+    @test r.wtot[3] == k2 - 1 && round_ok(case, walked(r)) == ALL_OK
+    # cell 3 joins slot 5, empty and not free, which the record sets (the new kind)
+    case = (;
+        with_target!(adjacent_case(; ops = ()), 3, 5; add = false)...,
+        free = [false; false; false; false; false; true; true; true],
+    )
+    r = run_round(backend, todev, case; targets = true)
+    @test round_ok(case, r) == ALL_OK && r.volume[5] == case.trk.volume[3]
+    # no event; one event
+    for case in (adjacent_case(; ops = ()), with_target!(adjacent_case(; ops = ()), 3, 1))
+        r = run_round(backend, todev, case; targets = true)
+        @test round_ok(case, r) == ALL_OK
+    end
+    return nothing
+end
+
+"""
+Negative controls of record targets: a corrupted target partial fails the recount, and
+each of these sets the status: two events that set one target, an add target that a
+walked event changes, an add target with no sites, a set target other than the daughter
+that holds sites, a target beyond the capacity and a division whose target is not its
+daughter (the regions find these: the round writes nothing); a walk without targets on
+a join, and a join whose sites take another kind than the target's (pass 1 finds these:
+no owner or fold tracker changes).
+"""
+function target_controls(backend, todev)
+    base() = adjacent_case(; ops = ())
+    free58 = [false; false; false; false; false; true; true; true]
+    function bump!(w)
+        v = Array(w.buffers.tg.pmom)
+        v[1, :] .+= 1
+        return copyto!(w.buffers.tg.pmom, todev(v))
+    end
+    case = with_target!(base(), 3, 1)
+    r = run_round(backend, todev, case; targets = true, corrupt! = bump!)
+    @test r.wtot[2] == 0 && !round_ok(case, r).moments
+    two_set = (;
+        with_target!(with_target!(base(), 1, 5; add = false), 3, 5; add = false)...,
+        free = free58,
+    )
+    walked_target = with_target!(with_ops(base(), (DIVIDE,)), 3, 1)
+    divide3 = with_target!(with_ops(base(), (DIVIDE,)), 1, 3; op = DIVIDE, add = false)
+    for (case, targets, regions) in (
+            (two_set, true, true), (walked_target, true, true),
+            (with_target!(base(), 3, 5), true, true),
+            (with_target!(base(), 3, 2; add = false), true, true),
+            (with_target!(base(), 3, 9), true, true), (divide3, true, true),
+            (with_target!(base(), 3, 1), false, false),
+            (with_target!(base(), 3, 1; op = WRONG_KIND), true, false),
+        )
+        r = run_round(backend, todev, case; targets)
+        t = case.trk
+        @test r.wtot[2] == 1
+        @test (r.σ, r.volume, r.m1, r.m2) == (case.σ, t.volume, t.m1, t.m2)
+        @test r.sums == map(x -> x.sum, t.sums) && iszero(r.jlog)
+        regions && @test r.counts == map(x -> x.count, t.contacts)
+    end
+    return nothing
+end
+
+"""
+Three rounds of record targets on one walk: two events that set one target (the status
+is set; nothing of the round may reach the next), then from the same state cells 1 and 2
+give their odd sites to cell 3, then from that round's state cell 1 joins cell 3 again
+next to the division of cell 2 (the target's list is empty again after a valid round).
+"""
+function target_rounds(backend, todev)
+    base = adjacent_case(; capacity = 6, ops = ())
+    bad = with_target!(with_target!(deepcopy(base), 1, 3; add = false), 2, 3; add = false)
+    s = setup_round(backend, todev, bad; targets = true)
+    site_walk!(s.w, event_data, new_owner, s.args, s.hooks)
+    @test results(s).wtot[2] == 1
+    c2 = deepcopy(base)
+    foreach(c -> with_target!(c2, c, 3; op = PART), 1:2)
+    r = rerun!(s, todev, c2)
+    @test round_ok(c2, r) == ALL_OK
+    c3 = with_target!(with_ops(advance(c2, r), (0, DIVIDE)), 1, 3)
+    r = rerun!(s, todev, c3)
+    @test round_ok(c3, r) == ALL_OK
     return nothing
 end
 
@@ -634,10 +910,62 @@ end
         )
         @test isempty(filter(ours, check_allocs(fn, types)))
     end
+    # the same with record targets, and the join
+    case = with_target!(adjacent_case(; ops = ()), 3, 1)
+    s = setup_round(CorePotts.CPU(), copy, case; targets = true)
+    W, H, A = typeof(s.w), typeof(s.hooks), typeof(s.args)
+    rule = typeof.((event_data, new_owner, s.args))
+    for (fn, types) in (
+            (site_walk!, (W, rule..., H)), (CorePotts._walk_regions_launch!, (W, H, A)),
+            (CorePotts._walk_pass1_launch!, (W, rule...)),
+            (CorePotts._walk_pass2_launch!, (W, rule..., H)),
+            (CorePotts._walk_fold_launch!, (W, H, A)),
+            (CorePotts._walk_join_launch!, (W, H, A)),
+        )
+        @test isempty(filter(ours, check_allocs(fn, types)))
+    end
     # negative control: the constructor allocates the buffers, and the rule sees it
     types = typeof.((s.scan, s.w.params.lat, s.σ, s.args.kind, s.trk, 1))
     control = check_allocs(SiteWalk, types)
     @test !isempty(filter(ours, control))
+end
+
+@testitem "site walk: record targets on the CPU" setup = [CP_site_walk] tags = [
+    :corepotts, :site_walk,
+] begin
+    cpu = CorePotts.CPU()
+    target_suite(
+        cpu, copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64),
+        ordered = true,
+    )
+    target_controls(cpu, copy)
+    target_rounds(cpu, copy)
+    walk_bound(cpu, copy; targets = true, cases = target_cases(Xoshiro(31)))
+    walk_bound(cpu, copy; lanes = 4, targets = true, cases = target_cases(Xoshiro(31)))
+    # the join's sort of a target's list: any order of any length comes out in
+    # increasing order, every entry once
+    rng = Xoshiro(9)
+    for n in [0:9; 31; 32; 33; 64], _ in 1:5
+        ks = Int32.(sort(randperm(rng, 80)[1:n]))
+        order = shuffle(rng, ks)
+        next = zeros(Int32, 80)
+        foreach(j -> next[order[j]] = order[j + 1], 1:(n - 1))
+        h = CorePotts._walk_sort_list!(next, n == 0 ? Int32(0) : order[1])
+        out = Int32[]
+        while h != 0
+            push!(out, h)
+            h = next[h]
+        end
+        @test out == ks
+    end
+    # a join needs a target hook, and the hooks of a round must match the walk's
+    case = with_target!(adjacent_case(; ops = ()), 3, 1)
+    s = setup_round(cpu, copy, case)
+    hooks = WalkHooks(; target = target_of)
+    @test_throws ArgumentError site_walk!(s.w, event_data, new_owner, s.args, hooks)
+    @test_throws ArgumentError SiteWalk(
+        s.scan, case.lat, s.σ, s.args.kind, s.trk; hooks = WalkHooks(; join = join_log)
+    )
 end
 
 @testitem "site walk: serial references on the device" setup = [CP_site_walk] tags = [
@@ -656,6 +984,28 @@ end
             a, b = run_round(backend, todev, case), run_round(backend, todev, case)
             @test (a.σ, a.volume, a.anchor, a.m1, a.m2, a.counts) ==
                 (b.σ, b.volume, b.anchor, b.m1, b.m2, b.counts)
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
+@testitem "site walk: record targets on the device" setup = [CP_site_walk] tags = [
+    :corepotts, :site_walk, :gpu, :device, :gpu_only,
+] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        todev = PottsDevices.device_array
+        target_suite(backend, todev; lanes = (nothing, 1, 64), groups = (nothing, 1, 7))
+        target_controls(backend, todev)
+        target_rounds(backend, todev)
+        walk_bound(backend, todev; targets = true, cases = target_cases(Xoshiro(31)))
+        # the ownership and the integer trackers repeat exactly
+        for case in target_cases(Xoshiro(5))
+            a = run_round(backend, todev, case; targets = true)
+            b = run_round(backend, todev, case; targets = true)
+            @test (a.σ, a.volume, a.anchor, a.m1, a.m2, a.counts, a.jlog) ==
+                (b.σ, b.volume, b.anchor, b.m1, b.m2, b.counts, b.jlog)
         end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
