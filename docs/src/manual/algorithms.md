@@ -41,7 +41,7 @@ after its phase by one work item, with no other copy in flight.
 | `parts` | 8 in 2D, 4 in 3D (about 64 phases per MCS) | sub-regions per block along each axis; more parts put fewer copies in flight at once |
 | `region` | the smallest the model allows | the side of a sub-region, in sites |
 | `switches` | 1 | phases per sub-region per MCS; each makes 1/`switches` of the sub-region's attempts |
-| `threads` | `:auto` | CPU only: `false` runs every phase inline (reproducible), `true` always threaded, `:auto` threaded above 512 blocks with more than one Julia thread |
+| `threads` | `:auto` | CPU only: how many tasks run a coloring phase. `true`: every Julia thread; `false`: one task; `:auto`: one task inside a threaded ensemble, every thread otherwise |
 
 `stats.accepted` and `stats.committed` count the copies (they are equal: a copy commits
 when it is accepted).
@@ -72,8 +72,12 @@ weak (λ_act = 100), and about 1 % faster at λ_act = 300.
   at once. Copies of one cell in flight together each read the cell's totals from before
   the other's commit, so the kinetics drift further from `SequentialCPM`'s.
 - **Reproducible on the CPU, not on a device.** On the CPU, a run is the same from its
-  seed at any thread count and with any `threads` setting. On a device, the outcome
-  depends on the timing of the work items, so the same seed does not give the same run.
+  seed at any thread count and with any `threads` setting. One exception remains for
+  now: if a copy step reads a cluster total or adds non-integer values to one (the
+  cluster volume and surface of compartments), or reads another cell's state through an
+  index, two copies of one cluster can run at once. Such a model is reproducible only
+  with `threads = false`. On a device, the outcome depends on the timing of the work
+  items, so the same seed does not give the same run.
 - **Threads on the CPU.** With several Julia threads, each phase is split across them:
   4 threads ran 3.3–3.7× faster than one on 576² and larger (PC, AMD Ryzen AI Max+ 395).
   Each phase waits for its slowest thread, so start Julia with fewer threads than free

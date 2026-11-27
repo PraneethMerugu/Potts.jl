@@ -35,7 +35,7 @@
 # stops summing to the trajectory's energy change. Every phase is therefore checked before
 # it runs (`_phase_conflict!`): a phase whose items share a cell runs inline, one work item
 # after another in block order, on the live state, which is exact; a phase whose items share
-# no cell is a colouring and runs threaded. Nothing is snapshotted: a colouring phase's
+# no cell is a coloring and runs as one launch. Nothing is snapshotted: a coloring phase's
 # items share no cell and write only their own sites, so the live columns they read cannot
 # be changed under them.
 #
@@ -45,6 +45,9 @@
 # ensemble. Its work items share no cell, so they reach the same decisions and leave the
 # same state in any order and on any number of tasks, and a shared-cell phase runs inline
 # at every thread count, so a CPU run is reproducible from its seed at any thread count.
+# Not yet for a copy step that reads or adds non-integer values to a cluster total, or reads
+# another cell's state through an index: the claim below covers a copy's own cells only, so
+# two items of one cluster race there at more than one thread.
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
@@ -358,7 +361,7 @@ function _relaunch!(c::CheckerboardCache, launch)
     return nothing
 end
 
-# Whether a phase is a proper colouring: whether two of its work items touch one cell. The
+# Whether a phase is a proper coloring: whether two of its work items touch one cell. The
 # block spacing keeps two active sites (k - 1)·region + 1 apart, which does not keep them
 # out of one cell when the cell is wider than that, and a cell is not a lattice distance the
 # spacing could cover. In such a phase one work item's decision can be invalidated by
@@ -369,11 +372,12 @@ end
 # order and on any number of tasks they reach the same decisions. A cell column is read for
 # the cells a copy's target and source belong to (`kind` of a neighbor is read at the
 # neighbor's cell, and no kind changes inside a sweep), so sharing a cell is the only way
-# two items of one phase can invalidate each other.
+# two items of one phase can invalidate each other, except through state reached from a
+# cell: a cluster total, or another cell's columns through an index (not claimed yet).
 #
 # The claim covers every cell a work item can touch, not only its target's: a proposal's
 # source lies within `radius(proposal)` of the target, and the commit hooks write the
-# target's neighbours' cells (`commit_surface!` maintains their surface,
+# target's neighbors' cells (`commit_surface!` maintains their surface,
 # `commit_contact_count!` every third cell next to the target). The claim radius is the
 # layout's own `need`, the lattice distance the spacing guarantees: it is `reach(footprint,
 # proposal)` widened by the contact relation and by every relation a copy-step function
@@ -388,7 +392,7 @@ _claim_columns(backend, cell) = nothing
 function _phase_conflict!(st, cache::CheckerboardCache, lat, layout, off)
     return _phase_conflict!(st, cache.claim, cache.reach, lat, layout, off)
 end
-# a device: no colouring guarantee
+# a device: no coloring guarantee
 _phase_conflict!(st, ::Nothing, reach, lat, layout, off) = false
 function _phase_conflict!(
         st, claim::NamedTuple, reach::Int, lat::Lattice{N},

@@ -192,9 +192,12 @@ a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after an
 every thread count. Every other phase is a coloring: its items share no cell that a
 decision or commit touches. It runs as one launch, and its whole-cell searches run after
 it, so it reaches the same decisions in any order and on any number of threads. A CPU run
-is therefore reproducible from its seed at any thread count and with any `threads`. A
-device run depends on the timing of the work items and is not reproducible. Because
-shared-cell phases run inline, cells wider than the spacing gain
+is therefore reproducible from its seed at any thread count and with any `threads`, with
+one exception for now: the check claims a copy's own cells only, so a model whose copy
+step reads a cluster total or adds non-integer values to one (compartments: the cluster
+volume and surface), or reads another cell's state through an index, is reproducible only
+with `threads = false`. A device run depends on the timing of the work items and is not
+reproducible. Because shared-cell phases run inline, cells wider than the spacing gain
 nothing from threads. How many phases run inline depends on the layout and the state: with
 the default 2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every
 phase inline and 5 × 5 cells ran none inline.
@@ -221,7 +224,7 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
 - `threads = :auto`: CPU only. How many tasks run a coloring phase: `true` runs it on
   every Julia thread, `false` on one task, and `:auto` on one task inside a threaded
   ensemble (its trajectories already hold the threads) and on every thread otherwise. The
-  results do not depend on it.
+  results do not depend on it, except for the cluster and cross-cell models above.
 - `fused_lifecycle_max_sites = 65536`, `fused_lifecycle_max_cells = 8192`: devices only.
   Up to this many sites and cell slots, the device lifecycle runs as one launch. A larger
   problem launches one kernel per stage, and `0` always does.
