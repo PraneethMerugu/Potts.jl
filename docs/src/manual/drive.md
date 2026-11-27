@@ -89,8 +89,9 @@ sol = solve(PottsProblem(drives, [op; :c => c0], (0, 200); seed = 1), Sequential
 
 Expressions can fold over the sites around a site with a generator over a relation:
 `sum`, `prod`, `mean`, `var`, `geomean`, `log1p_geomean`, `minimum`, `maximum`, `argmax`,
-`only`, `count`, `any`, `all`, with an optional `if` filter. `argmax` and `only` give a
-site; [Updates](@ref manual-updates) gives the tie rule and the empty case. The Act model
+`only`, `count`, `any`, `all`, with an optional `if` filter. `argmax(x[n] for n in …)`
+and `only(n for n in …)` give a site, and `only(x[n] for n in …)` gives the value;
+[Updates](@ref manual-updates) gives the tie rule and the empty case. The Act model
 of Niculescu et al. (2015), shipped as `WortelAct`, uses the geometric mean of the `act`
 values of the cell's own sites around the source and the target:
 
