@@ -208,8 +208,12 @@ function qtier_load(c; R = 15, φ = 0.05, T = 1000, filler = 100)
     wall = zeros(nt)
     done = Threads.Atomic{Int}(0)
     Threads.@threads :static for k in 1:nt
-        wall[k] = @elapsed go(k, T)
-        Threads.atomic_add!(done, 1)
+        # counted in `finally`: a timed run that throws must not leave the others in fillers
+        try
+            wall[k] = @elapsed go(k, T)
+        finally
+            Threads.atomic_add!(done, 1)
+        end
         while done[] < nt
             go(k, filler)
         end
