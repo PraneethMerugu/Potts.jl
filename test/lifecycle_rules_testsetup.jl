@@ -129,6 +129,43 @@ end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
+# reads at another cell of the state that only later launches change: the partner's kind
+# (which its transition changes) and a variable that only its division sets
+@potts_model LRPartner begin
+    @kinds medium A B
+    @variables begin
+        partner(cell)::CellRef
+        w(cell) = 0.0
+        k_seen(cell) = 0.0
+        w_seen(cell) = 0.0
+    end
+    @lattice Lattice((24, 24))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @transition cells(A) => B when = (mcs == 2) && (id <= 2),
+        k_seen => kind[partner], w_seen => w[partner]
+    @divide cells(A) when = (mcs == 2) && (id <= 2), along = (1.0, 0.0), w => 3.0
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+# a value that reads the cell's own contact count while its neighbor retires in the same
+# MCS (no `surface`, so the default form runs the pipeline)
+@potts_model LROwnContacts begin
+    @kinds medium A B
+    @variables z(cell) = -1.0
+    @lattice Lattice((24, 24))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @retire cells(A) when = (mcs == 2) && (id == 2)
+    @transition cells(A) => B when = (mcs == 2) && (id == 1),
+        z => count(neighbor_kind == medium for _ in contacts)
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
 """The solution of `prob` by `alg`, saved at every MCS."""
 lr_solve(prob, alg) = solve(prob, alg; saveat = 1)
 
@@ -165,6 +202,7 @@ function lr_each_form(f)
 end
 
 export lr_blocks, lr_solve, lr_counts, lr_each_form
-export LRSwitch, LRRetire, LRBoth, LRDormant, LRDraw, LRCadence, LRNamed
+export LRSwitch, LRRetire, LRBoth, LRDormant, LRDraw, LRCadence, LRNamed, LRPartner
+export LROwnContacts
 
 end

@@ -605,11 +605,14 @@ an `ArgumentError`.
   kind before the transition. A dividing cell transitions first, so both daughters get the
   new kind and the transition's values.
 - Conditions read the state before any rule of the MCS. A transition computes every value
-  before it writes; `kind` in a value is the new kind. A value reads its own cell's
-  variables, and other cells' variables that no transition or division sets. Other cells
-  apply their rules in the same MCS, in no fixed order, so a value that reads one of these
-  at another cell is a `PottsCompileError`: a variable that a transition or division sets,
-  a cell reference, a tracker, or the kind.
+  before it writes; `kind` in a value is the new kind. At another cell, a value reads the
+  pre-round state: the kind, and the variables that no transition sets (also those that
+  only a division sets; the new kinds and the division rules are written in a later
+  launch). These reads at another cell are a `PottsCompileError`, because other cells
+  apply their rules at the same time, in no fixed order: a variable that a transition
+  sets, a cell reference (the planner resets references to removed cells in the same
+  launch), and a tracker, contact count or other built-in quantity (the walk updates them
+  as it applies the removals and divisions).
 - The target is one kind: the medium (use `@retire`) and kind classes are refused, as are
   `Split()`, `kind => …` and non-cell targets in the values. Transitions cannot be
   combined with `@divide clusters(…)` rules (cluster members take their root's rule).

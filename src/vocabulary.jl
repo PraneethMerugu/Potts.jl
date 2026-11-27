@@ -2381,6 +2381,14 @@ value is an expression of the cell's state before the transition, with `kind` th
 kind; a value that draws (`rand()`, `randn()`) is drawn for the cell. All values are
 computed before any is written.
 
+At another cell (`y[partner]`), a value reads the state before the MCS's rules: the kind,
+and the variables that no transition sets, such as those that only a division sets. Three
+reads at another cell are refused when the model is compiled, because their value would
+depend on the order in which the cells are processed: a variable that a transition sets
+(that cell's transition may set it at the same time), a reference (references to removed
+cells are reset at the same time), and a tracker, a contact count or another built-in
+quantity (the round's removals and divisions update them at the same time).
+
 `kind` is one kind, not the medium (a cell leaves the lattice with `@retire`). `when` is a
 cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or `every = n`) checks
 the rule only at MCS where `mcs % n == 0`; the default is every MCS.

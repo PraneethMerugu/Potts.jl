@@ -119,14 +119,18 @@ kind of the model, not the medium (use `@retire`) and not a kind class. `Split()
 division rule and is refused in a transition. `sol.stats.lifecycle.transitions` counts the
 transitions of a run.
 
-A value reads the variables of its own cell, and the variables of other cells that no
-transition or division sets. Other cells apply their own rules in the same MCS, in no
-fixed order. Thus a value that reads one of the following at another cell, such as
-`y[partner]`, is refused when the model compiles:
+A value reads the state of its own cell. At another cell, such as `w[partner]`, it reads
+the state before the rules of that MCS: the kind, and the variables that no transition
+sets, such as those that only a division sets. Other cells apply their own rules at the
+same time, in no fixed order. Thus these reads at another cell are refused when the model
+compiles:
 
-- a variable that a transition or a division sets;
-- a cell reference, such as `partner[partner]`;
-- a tracker, such as `volume[partner]`, or the kind.
+- a variable that a transition sets, because that cell's transition may set it at the
+  same time;
+- a cell reference, such as `partner[partner]`, because references to removed cells are
+  reset at the same time;
+- a tracker, such as `volume[partner]`, a contact count or another built-in quantity,
+  because the removals and divisions of the MCS update them at the same time.
 
 To use such a value, copy it into a variable of the cell with an update, such as
 `@after_mcs y_seen ~ y[partner]`, and read that variable in the transition.

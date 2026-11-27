@@ -1760,11 +1760,11 @@ function _check_event_rules(sys::PottsSystem)
         end
     end
     isempty(_p(sys, :transitions)) && return nothing
-    # the columns that a transition or a division writes: another cell's transition or
-    # division may write them in the same MCS
+    # the columns that a transition writes: another cell's transition may write them while
+    # this one runs (a division's rules and the new kinds are written in a later launch)
     written = Set{Symbol}(
-        info(x).name for r in (_p(sys, :transitions)..., _p(sys, :divisions)...)
-            for (x, _) in r.rules if info(x) !== nothing
+        info(x).name for r in _p(sys, :transitions) for (x, _) in r.rules
+            if info(x) !== nothing
     )
     for r in _p(sys, :transitions)
         _located(sys, r) do
@@ -1842,10 +1842,14 @@ function _transition_target(sys::PottsSystem, r::TransitionRule)
     )
 end
 
-# A transition value reads its own cell's state. A read at another cell (`y[partner]`) is
-# refused when another cell's lifecycle can write it in the same MCS: a column that a
-# transition or a division sets, a reference column (a removal clears it), a tracker or the
-# kind. Its value would depend on the order in which the cells are processed.
+# A transition value reads its own cell's state. At another cell (`y[partner]`), it may
+# read what no rule changes while the transitions run: the kind, and the variables that no
+# transition sets (the new kinds and the division rules are written in a later launch). It
+# may not read there a variable that a transition sets (another cell's transition may
+# write it in the same launch), a reference (the planner resets references to removed
+# cells in the same launch), or a tracker or other built-in quantity (the walk updates
+# them as it applies the removals and divisions). Each would depend on the order in which
+# the cells are processed.
 function _check_transition_reads(name, v, written)
     _walk(v) do y
         (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return
@@ -1854,20 +1858,29 @@ function _check_transition_reads(name, v, written)
             operation(a) isa ModelingToolkitBase.Pre && (a = _unwrap(arguments(a)[1]))
         ia = info(a)
         ia === nothing && return
-        cell = ia.role in (:cell, :contact_count) ||
-            (ia.role === :builtin && ia.name in _CELL_BUILTINS)
-        cell || return
         io = info(at)
         io !== nothing && io.role === :builtin && io.name === :id && return
-        (ia.role === :cell && !_is_ref_var(a) && !(ia.name in written)) && return
+        if ia.role === :cell && _is_ref_var(a)
+            why = "the lifecycle resets that cell's references to removed cells while " *
+                "the transitions run"
+        elseif ia.role === :cell
+            ia.name in written || return
+            why = "another cell's transition may set it while this one runs"
+        elseif ia.role === :contact_count ||
+                (ia.role === :builtin && ia.name in _CELL_BUILTINS && ia.name !== :kind)
+            why = "the removals and divisions of the MCS update it while the " *
+                "transitions run"
+        else
+            return
+        end
         throw(
             PottsCompileError(
-                "@transition: the value of `$name` reads `$y` at another cell, which " *
-                    "that cell's transition, removal or division may change in the same " *
-                    "MCS. A transition value reads its own cell's state, and the " *
-                    "variables of other cells that no transition or division sets; to " *
-                    "use another cell's value, copy it into a variable of this cell with " *
-                    "an update, such as `@after_mcs y_seen ~ y[partner]`"
+                "@transition: the value of `$name` reads `$y` at another cell; $why, so " *
+                    "the value would depend on the order of the cells. A transition " *
+                    "value reads its own cell's state, and at another cell the kind and " *
+                    "the variables, not references, that no transition sets. To use " *
+                    "another cell's value, copy it into a variable of this cell with an " *
+                    "update, such as `@after_mcs y_seen ~ y[partner]`"
             )
         )
     end

@@ -327,7 +327,6 @@ end
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
-    # another cell's rules may change these in the same MCS, in no fixed order
     @potts_model LRCrossBase begin
         @kinds medium A B
         @variables begin
@@ -340,46 +339,109 @@ end
         @divide cells(B) when = volume > 40, w => 1.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    # a cell variable that a transition writes
+    # refused: a variable that a transition sets
     @potts_model LRCrossY begin
         @extend partner, y = base = LRCrossBase()
         @kinds medium A B
         @transition cells(A) => B when = volume < 2, y => y[partner] + 1.0
     end
     @test_throws Potts.PottsCompileError mtkcompile(LRCrossY(; name = :e))
-    @test_throws "at another cell" mtkcompile(LRCrossY(; name = :e))
-    # a variable that a division writes
-    @potts_model LRCrossW begin
-        @extend partner, y, w = base = LRCrossBase()
-        @kinds medium A B
-        @transition cells(A) => B when = volume < 2, y => w[partner]
-    end
-    @test_throws "at another cell" mtkcompile(LRCrossW(; name = :e))
-    # a reference read through a reference
+    @test_throws "may set it while this one runs" mtkcompile(LRCrossY(; name = :e))
+    # refused: a reference read through a reference
     @potts_model LRCrossRef begin
-        @extend partner = base = LRCrossBase()
+        @extend partner, y, q = base = LRCrossBase()
         @kinds medium A B
-        @transition cells(A) => B when = volume < 2, partner => partner[partner]
+        @transition cells(A) => B when = volume < 2, y => q[partner[partner]]
     end
-    @test_throws "at another cell" mtkcompile(LRCrossRef(; name = :e))
-    # a tracker and the kind
+    @test_throws Potts.PottsCompileError mtkcompile(LRCrossRef(; name = :e))
+    @test_throws "resets that cell's references" mtkcompile(LRCrossRef(; name = :e))
+    # refused: a tracker and a contact count
     @potts_model LRCrossVolume begin
         @extend partner, y = base = LRCrossBase()
         @kinds medium A B
-        @transition cells(A) => B when = volume < 2, y => volume[partner] + kind[partner]
+        @transition cells(A) => B when = volume < 2, y => volume[partner]
     end
-    @test_throws "at another cell" mtkcompile(LRCrossVolume(; name = :e))
-    # positive controls: the cell's own variables and trackers, another cell's variable
-    # that no rule writes, and another cell's value through an update
+    @test_throws Potts.PottsCompileError mtkcompile(LRCrossVolume(; name = :e))
+    @test_throws "update it while the transitions" mtkcompile(LRCrossVolume(; name = :e))
+    # allowed: the cell's own variables and trackers, another cell's kind, its variables
+    # that no transition sets (also one that a division sets), and another cell's value
+    # through an update
     @potts_model LRCrossOwn begin
-        @extend partner, y, q = base = LRCrossBase()
+        @extend partner, y, q, w = base = LRCrossBase()
         @kinds medium A B
         @variables y_seen(cell) = 0.0
         @after_mcs y_seen ~ y[partner]
         @transition cells(A) => B when = y[partner] > 1,
-            y => y + volume + q[partner] + y_seen
+            y => y + volume + q[partner] + w[partner] + kind[partner] + y_seen
     end
     @test mtkcompile(LRCrossOwn(; name = :ok)) isa Potts.CompiledPottsSystem
+end
+
+@testitem "@transition: another cell's kind and division values are pre-round" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # cells 1 and 2, partners of each other, transition to B and divide (setting `w`) in
+    # MCS 2; their values read the partner's kind and `w` before that MCS's rules
+    prob = PottsProblem(
+        LRPartner(; name = :pt),
+        [ownership => lr_blocks(3), kind => fill(:A, 3), :partner => [2, 1, 0]], (0, 3);
+        capacity = 8
+    )
+    seen = Dict{String, Any}()
+    lr_each_form() do label, go
+        @testset "$label, $(nameof(typeof(alg)))" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            )
+            u = go(prob, alg).u[4]
+            @test u.cell.kind[1:3] == [2, 2, 1] && u.cell.w[1:3] == [3.0, 3.0, 0.0]
+            @test u.cell.k_seen[1:2] == [1.0, 1.0] && u.cell.w_seen[1:2] == [0.0, 0.0]
+            seen["$label, $(nameof(typeof(alg)))"] = (
+                u.cell.k_seen[1:2], u.cell.w_seen[1:2],
+            )
+        end
+    end
+    @test length(seen) == 6 && allequal(values(seen))
+end
+
+@testitem "@transition: the cell's own contact count is pre-round" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # two touching blocks; in MCS 2, cell 2 retires while cell 1 transitions and counts
+    # its contacts with the medium
+    σ = zeros(Int32, 24, 24)
+    σ[3:7, 3:7] .= 1
+    σ[8:12, 3:7] .= 2
+    prob = PottsProblem(
+        LROwnContacts(; name = :oc), [ownership => σ, kind => [:A, :A]], (0, 4)
+    )
+    # the contacts with the medium of cell 1 in `s`, over the lattice's Moore(1)
+    # neighborhood
+    function medium_contacts(s)
+        return sum(
+            s[i + di, j + dj] == 0 for i in axes(s, 1), j in axes(s, 2)
+                for di in -1:1, dj in -1:1 if s[i, j] == 1 && (di, dj) != (0, 0)
+        )
+    end
+    before, after = medium_contacts(σ), medium_contacts(ifelse.(σ .== 2, Int32(0), σ))
+    @test before < after
+    # the default form of this model is the pipeline
+    integ = init(prob, SequentialCPM(); saveat = 1)
+    @test integ.lcache.device isa CorePotts.LifecyclePipeline
+    seen = Dict{String, Float64}()
+    lr_each_form() do label, go
+        @testset "$label, $(nameof(typeof(alg)))" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            )
+            u = go(prob, alg).u
+            @test u[3].ownership == σ && u[4].cell.volume[1:2] == [25, 0]
+            @test u[4].cell.kind[1] == 2 && u[4].cell.z[1] == before
+            seen["$label, $(nameof(typeof(alg)))"] = u[4].cell.z[1]
+        end
+    end
+    @test length(seen) == 6 && allequal(values(seen))
 end
 
 @testitem "@transition, @retire and @divide: the rule functions" setup = [
