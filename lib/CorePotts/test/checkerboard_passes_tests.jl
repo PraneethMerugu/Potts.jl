@@ -21,8 +21,8 @@ include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 # A Graner–Glazier run on the checkerboard with a `Global` veto, exact (no window) or in a
 # window of 2, or no veto, at L = 190 with sub-regions of side 2, so that a work item makes
 # several attempts per phase and an exact search is deferred past later ones; and a
-# compartment run, whose copy step reads and adds to cluster totals. Run here and in a
-# 4-thread process (the thread-count test below).
+# compartment run, whose copy step reads and adds to the totals of clusters spread over
+# the lattice. Run here and in a 4-thread process (the thread-count test below).
 const THREAD_COUNT_RUN = "using StaticArrays\n" *
     join(
     "Base.include(@__MODULE__, $(repr(joinpath(@__DIR__, "shared", file))))\n"
@@ -57,15 +57,21 @@ const THREAD_COUNT_RUN = "using StaticArrays\n" *
         u = sol.u[end]
         return hash((u.ownership, u.cell.volume))
     end
+    # Small compartments (no phase shares a cell, so every phase launches) whose nucleus
+    # joins the cluster of a cytoplasm half the lattice away, on a lattice large enough
+    # that the threads of a phase overlap in time.
     function compartment_run(; threads = :auto)
-        σ, kinds, cluster = compartment_cells((48, 48), 8, 4)
-        lat = Lattice((48, 48))
-        f, p = compartment_model(; λs = 0.05)
+        σ, kinds, cluster = compartment_cells((1024, 1024), 4, 2)
+        n = length(kinds) ÷ 2
+        cluster[(n + 1):end] .= Int32[mod(c - 1 + n ÷ 2, n) + 1 for c in 1:n]
+        lat = Lattice((1024, 1024))
+        f, p = compartment_model(; λs = 0.05, Vc = 16.0, Sc = 16.0)
         st = initial_state(
             σ, kinds; cell = init_clusters(σ, cluster, lat; relation = Moore(1))
         )
         prob = PottsProblem(
-            f, st, lat, (0, 150), p; relations = (; surface = Moore(1)), seed = 3
+            f, st, lat, (0, 6), merge(p, (; V0 = (12.0, 4.0)));
+            relations = (; surface = Moore(1)), seed = 3
         )
         u = solve(prob, CheckerboardCPM(; threads); save_start = false).u[end]
         return hash((u.ownership, u.cell.volume))
@@ -482,8 +488,8 @@ end
         # in this process too, with its own thread count
         @test trial(:exact; threads = true) == single[:exact]
         # Not yet: a copy step that reads or adds to cluster totals (the compartment
-        # model's cluster volume and surface) touches cells the coloring check does not
-        # claim, so two work items of one cluster race on those totals.
+        # model's cluster volume and surface) reaches cells the coloring check does not
+        # claim, so two work items on far-apart cells of one cluster race on those totals.
         cluster = Base.invokelatest(mod.compartment_run; threads = false)
         @test_broken four[:cluster] == cluster
     end
