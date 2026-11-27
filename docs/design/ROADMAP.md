@@ -183,14 +183,14 @@ non-integer surface and contact, and asymmetric relations.
 
 | Item | What | Size, risk |
 |---|---|---|
-| W1.1 | Record targets with an add-or-set fold, and a deterministic many-into-one fold (many events into one target in a round, as in Jiang). Integer targets may use atomics (`parallel-mechanisms.md:100`); float or generic targets need an ordered per-target reduction. This conflicts with the Euler note "two conversions sharing a `to` set the status" (`assembly-plan.md` §2.4); resolve it here. | 1 build cycle. Risk: the ordered reduction's cost. |
-| W1.2 | Walk trackers: site sums and minima as declared trackers, weighted surface, Euler, site minimum (D-352 ruling 14). | 1 build cycle. Risk: pass-1 cost bar (D-351 ruling 13). |
-| W1.3 | Clusters: the gated re-rooting pass and the cluster surface (D-352 ruling 14). | 1 build cycle. Risk: the no-O(C) exception's cost. |
+| W1.1 | Record targets with an add-or-set fold, and a deterministic many-into-one fold (many events into one target in a round, as in Jiang). Integer targets may use atomics (`parallel-mechanisms.md:100`); float or generic targets need an ordered per-target reduction. This conflicts with the Euler note "two conversions sharing a `to` set the status" (`assembly-plan.md` §2.4); resolve it here. Merged into `lp/lc-pipeline` at ee7dde6d (2026-11-27, review OK): the Euler note is withdrawn; an add target changed by a walked event in the same round makes the round invalid, so the producer must prevent it (`assembly-plan.md` §2.1). Follow-up: the 3D pass-1 kernel spills heavily on ROCm (192 VGPRs, about 1600 VGPR spills, with or without targets); a lighter pass 1 is open. | 1 build cycle. Risk: the ordered reduction's cost. |
+| W1.2 | Walk trackers: site sums and minima as declared trackers, weighted surface, Euler, site minimum (D-352 ruling 14). Building `lp/lc-trackers` (2026-11-27). | 1 build cycle. Risk: pass-1 cost bar (D-351 ruling 13). |
+| W1.3 | Clusters: the gated re-rooting pass and the cluster surface (D-352 ruling 14). Also: a rule index with separate division and transition fields, which lifts the refusal of `@transition` with `@divide clusters(…)`; and the set-target hazard for cluster members (the target hook runs before the walked prefix is known, `assembly-plan.md` §2.1). | 1 build cycle. Risk: the no-O(C) exception's cost. |
 | W1.4 | Pieces with declared trackers. | 1 build cycle. |
-| W1.5 | `@convert` as a per-site rule with speculative slots (D-351 ruling 2, D-352 ruling 14). | 1 build cycle. Risk: Fortuna's results; its FULL runs come after every planned feature (W6.1). |
+| W1.5 | `@convert` as a per-site rule with speculative slots (D-351 ruling 2, D-352 ruling 14). Building `lp/lc-convert` (2026-11-27). | 1 build cycle. Risk: Fortuna's results; its FULL runs come after every planned feature (W6.1). |
 | W1.6 | The Metal paired 32-bit form for every stage (D-342). Unverified on Metal; tested here with `_FORCE_PAIRED[]`. | 1 build cycle. Risk: no Mac. |
-| W1.7 | Lift the remaining exclusions listed above. | 1 build cycle. |
-| W1.8 | One A/B against the `monorepo` lifecycle, then remove the old planner and merge. Open misses carried (D-352): quiet overhead about 7.5-10% of a small ROCm MCS against 5%; about 4 µs per quiet MCS at 4 CPU threads, both re-measured after KernelAbstractions 0.10. | 1 build cycle, 1 A/B. Risk: the CPU law for every lifecycle model. |
+| W1.7 | Lift the remaining exclusions listed above. Also check `id`, `generation` and `birth` read at another cell in a transition value: refused, probably race-free (written only for the daughter's slot), not verified. | 1 build cycle. |
+| W1.8 | One A/B against the `monorepo` lifecycle, then remove the old planner and merge. Open misses carried (D-352): quiet overhead about 7.5-10% of a small ROCm MCS against 5%; about 4 µs per quiet MCS at 4 CPU threads, both re-measured after KernelAbstractions 0.10. Also measure the sweep cost of the moment trackers that transition-only models now build. | 1 build cycle, 1 A/B. Risk: the CPU law for every lifecycle model. |
 | W1.9 | P6.13 division log (D-350) on the pipeline. `lineage(records)` in `PottsModels.Analysis` (f3b22176) reads host records, not this log. | 1 build cycle, 1 A/B. |
 | W1.10 | Share the converted-once launch arguments (`_LaunchArgs`, `lib/CorePotts/src/launch_args.jl`) and their identity check through `LatticeFields.Exec`, so the sweep, field and lifecycle launches use one form. Proposed 2026-11-26. | 1 build cycle, 1 A/B. |
 
@@ -199,9 +199,11 @@ bar met (transfer counters, D-029 statistics, CPU A/B of quiet and event MCS), t
 removed.
 
 **W1' G1a front end: `@transition` and `@retire` to the medium.**
-- State: ruled (D-332 P1, D-348). Not started. Verified 2026-11-27, read: no `@transition` or
-  `@retire` in `src/` (only a comment at `src/codegen.jl:2729`); `lib/CorePotts/src/lifecycle.jl`
-  has only EVENT_NONE, DIVIDE, REMOVE, TRANSITION and DIVIDE_CLUSTER.
+- State: merged into `lp/lc-pipeline` at 6c1cd981 (2026-11-27, review OK; branch `lp/g1a-front`).
+  `@transition`, `@retire` and their public functions; kind names as targets; a transition
+  value may not read at another cell a column another transition sets, a reference through a
+  reference, or a tracker. Refused: transitions with `@divide clusters(…)` (lifted in W1.3);
+  `rand(Bernoulli(p))` (use `rand() < p`).
 - Needs: a branch off `lp/lc-pipeline`; merges after W1.8. Unlocks: Jiang (with G1b), Bauer
   2009 and 2007, FBCA, item 11.
 - Done when: both rules in the DSL with oracle tests on CPU and ROCm; component state across a
@@ -301,7 +303,6 @@ Both are parked by user ruling 2026-11-24 (D-351): not merged and not held for a
 
 - D-332 Q1 (device `@terminate` cadence), Q2 (host FBA for device FBCA), Q3 (device read
   default, at RL2), Q5 (Hastings with `skip_interior`, at W0.4).
-- The many-into-one fold against the Euler `to` note (W1.1).
 - Rebalancing uneven walk item ranges (design §7 ruling 11, open).
 
 ## Phase 1 — Skeleton
