@@ -32,7 +32,9 @@
             end
             @sweep Metropolis(; temperature = 1.0)
         end
-        for case in 1:3
+        # a cell variable has a history; the tracker volume and @observed have none
+        @test mtkcompile(_BadLag(; name = :b, case = 1)) isa Potts.CompiledPottsSystem
+        for case in 2:3
             @test_throws Potts.PottsCompileError mtkcompile(_BadLag(; name = :b, case))
         end
     end
