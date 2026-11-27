@@ -154,9 +154,11 @@ about its anchor, in one pass over the lattice (a round without events walks no 
   integer column needs an unweighted relation, a float column takes any), site sums
   `(; sum, values)` (`sum[c] = Σ values[s]` over the sites of `c`, any number type), site
   minima `(; min, stale, values)` (`min[c]` the least `values[s]` over the sites of `c`,
-  `typemax` for none; `Int32`, `Int64`, `Float32` or `Float64`, no NaN; `stale::Bool`
-  flags as in [`recompute_site_min!`](@ref)) and the `Int32` Euler columns `euler` and
-  `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and `Val(:full)`).
+  `typemax` for none; `Int32`, `Int64`, `Float32` or `Float64`; `stale::Bool` flags as in
+  [`recompute_site_min!`](@ref); no NaN in the values: checked when the walk is built,
+  and the caller's to keep for values written later) and the `Int32` Euler columns
+  `euler` and `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and
+  `Val(:full)`).
 
 # Keywords
 - `rule = (f, g, args)`: the new-owner functions and arguments of the rounds, used to
@@ -388,6 +390,9 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
         )
         eltype(x.stale) === Bool ||
             throw(ArgumentError("the stale flags of a site minimum must hold Bool"))
+        # NaN has no place in the order of the keys (the kernels do not check it)
+        T <: AbstractFloat && any(isnan, x.values) &&
+            throw(ArgumentError("the values of a site minimum must not hold NaN"))
     end
     eu = _walk_euler_cols(t)
     foreach(eu) do x

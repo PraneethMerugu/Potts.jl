@@ -1197,6 +1197,13 @@ function extra_refusals(backend, todev)
         bad(; mins = ((; m..., min = Float16.(m.min), values = Float16.(m.values)),))
     )
     @test occursin("site minimum", err.value.msg)
+    # float values that hold a NaN
+    nan = copy(m.values)
+    nan[3] = NaN32
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, bad(; mins = ((; m..., values = nan),))
+    )
+    @test occursin("NaN", err.value.msg)
     # an Euler column of another type
     err = @test_throws ArgumentError setup_round(
         backend, todev, bad(; euler = Int64.(t.euler))
