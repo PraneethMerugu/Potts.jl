@@ -171,7 +171,8 @@ if QTIER && OPT["dry"]
         "checks (R = 10, φ_l = 0.05, λ_F = 150; c in the order 0.1, 0.3, 1.0 until volume_window ",
         "passes; 3 runs of 2 × 10⁴ MCS per c), confined_set (R = 15, φ_l = 0.30, λ_F = 125), ",
         "no_drive_control (λ_F = 0), timing (R = 10, 15, 20) and the load measurement (a ",
-        "recorded run on each thread) on ", Threads.nthreads(), " threads, then write ", QTIER_FILE,
+        "recorded run on each thread) on ", Threads.nthreads(), " threads, then write ",
+        QTIER_FILE,
         DIRTY ? ". This checkout is dirty: the real launch would refuse to start." : "."
     )
     exit(0)
@@ -186,11 +187,13 @@ let rows = P.oracle()
     all(m -> P.method_passes(rows, m), P.METHODS) ||
         error("run_full.jl: the S-resolution oracle fails; not running")
 end
-# The cost under load: one run per thread, every thread busy, each recorded every MCS with
-# the diagnostics (the costliest recording of the FULL sets), at R = 15, φ_l = 0.05, λ_F =
-# 150, after a 20-MCS warm-up run on every thread. The ns per copy attempt of each thread,
-# with `qtier_timing`, gives the FULL cost estimate (P.load_factor, P.wall_estimate).
-function qtier_load(c; R = 15, φ = 0.05, T = 1000)
+# The cost under load: one timed run of T MCS per thread, each recorded every MCS with the
+# diagnostics (the costliest recording of the FULL sets), at R = 15, φ_l = 0.05, λ_F = 150,
+# after a 20-MCS warm-up run on every thread. A thread that finishes its timed run keeps
+# running short untimed runs until every thread has finished, so each thread's ns per copy
+# attempt is taken with every thread busy. With `qtier_timing` they give the FULL cost
+# estimate (P.load_factor, P.wall_estimate, whose docstrings list the approximations).
+function qtier_load(c; R = 15, φ = 0.05, T = 1000, filler = 100)
     sys = P.system(R, φ)
     lay = fortuna_layout(R, sys)
     L, _, Lz = P.dims(R, φ)
@@ -203,8 +206,13 @@ function qtier_load(c; R = 15, φ = 0.05, T = 1000)
         go(k, 20)
     end
     wall = zeros(nt)
+    done = Threads.Atomic{Int}(0)
     Threads.@threads :static for k in 1:nt
         wall[k] = @elapsed go(k, T)
+        Threads.atomic_add!(done, 1)
+        while done[] < nt
+            go(k, filler)
+        end
     end
     ns = 1.0e9 .* wall ./ (prod(P.dims(R, φ)) * T)
     return Dict("R" => R, "phi" => φ, "T" => T, "threads" => nt, "ns" => ns)
@@ -331,7 +339,12 @@ cost(i) = (s = P.SETS[i]; prod(P.dims(s[1], s[2])) * get(QNS, string(s[1]), 1.0)
 if QREC === nothing
     logmsg(length(RUNS), " runs of ", TMAX, " MCS; a trial has no cost estimate")
 elseif isempty(get(QREC, "load", Dict()))
-    error("run_full.jl: $QTIER_FILE has no load measurement; rerun `--stage qtier`")
+    OPT["dry"] ||
+        error("run_full.jl: $QTIER_FILE has no load measurement; rerun `--stage qtier`")
+    logmsg(
+        length(RUNS), " runs of ", TMAX, " MCS; no cost estimate: ", QTIER_FILE,
+        " has no load measurement (a qtier stage of this runner writes one)"
+    )
 else
     let load = QREC["load"], nt = load["threads"], f = P.load_factor(QNS, load),
             runs = [P.SETS[i][1:2] for (i, _) in RUNS],

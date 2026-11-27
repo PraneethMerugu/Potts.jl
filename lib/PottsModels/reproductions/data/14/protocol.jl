@@ -456,6 +456,19 @@ attempt of a recorded run on each thread while every thread runs one, at R = `lo
 thread takes fewer runs. The factor is that mean over the ns per copy attempt of one
 unrecorded run alone at the same R (`ns_attempt`, from `qtier_timing`): it holds the
 recorder's cost and the memory-bandwidth contention.
+
+One factor, measured at R = 15, φ_l = 0.05 over the first 1000 MCS with a sample every MCS,
+is applied to every run. The approximations and the direction of their bias:
+- Recording cadence: the sets recorded every 10 MCS (about 45 % of the 14a work) pay the
+  recorder's cost of every MCS here. The estimate is too high for them.
+- R: the per-R `timing` carries the lattice size of a run alone, not how contention grows
+  with it. The larger R = 20 lattices are likely more bandwidth bound under load, so the
+  estimate is likely low at R = 20 and high at R = 10. Not measured.
+- φ_l: the factor of φ_l = 0.05 is used for 0.1, 0.2 and 0.3 as well. Direction unknown;
+  not measured.
+- Run length: the window is the first 1000 MCS of a run, before the lamellipodium reaches
+  its steady size, and it holds neither the long run's garbage collection nor its growing
+  track arrays. Direction unknown for the first part; the second makes the estimate low.
 """
 function load_factor(ns_attempt, load)
     return inv(mean(inv, load["ns"])) / Float64(ns_attempt[string(load["R"])])
@@ -466,14 +479,16 @@ end
 
 The wall time of `runs` (a vector of (R, φ_l), one per run) of `tmax` MCS each, taken one
 at a time by each of the `length(load["ns"])` threads. A run costs sites × `tmax` ×
-`ns_attempt[R]` × `load_factor`. `expected` is the sum over the thread count; `upper` adds
-the longest run, since the last run can start just before the others finish.
+`ns_attempt[R]` × `load_factor`. `expected` is the sum over the thread count. `upper` adds
+the longest run on the slowest thread (its ns over the `timing` of `load["R"]`), since the
+last run can start just before the others finish and land on that thread. Both carry the
+approximations listed under `load_factor`.
 """
 function wall_estimate(runs, tmax, ns_attempt, load)
-    scale = 1.0e-9 * tmax * load_factor(ns_attempt, load)
-    run_s = [scale * prod(dims(R, φ)) * ns_attempt[string(R)] for (R, φ) in runs]
-    expected = sum(run_s) / length(load["ns"])
-    return (expected, expected + maximum(run_s))
+    alone = [1.0e-9 * tmax * prod(dims(R, φ)) * ns_attempt[string(R)] for (R, φ) in runs]
+    slowest = maximum(load["ns"]) / Float64(ns_attempt[string(load["R"])])
+    expected = sum(alone) * load_factor(ns_attempt, load) / length(load["ns"])
+    return (expected, expected + maximum(alone) * slowest)
 end
 
 # ------------------------------------------------------------------------------------------

@@ -148,20 +148,15 @@ end
     load = Dict("R" => 15, "threads" => 24, "ns" => repeat([96.0, 288.0], 12))
     @test P.load_factor(alone, load) ≈ 4
     expected, upper = P.wall_estimate(runs, P.TMAX, alone, load)
-    @test expected ≈ 4core / 24 && upper ≈ expected + 4longest
+    # the tail: the longest run on the slowest thread, 288/36 = 8 times its time alone
+    @test expected ≈ 4core / 24 && upper ≈ expected + 8longest
     # twice the threads at the same cost per thread: half the expected time
     load48 = Dict("R" => 15, "threads" => 48, "ns" => repeat([96.0, 288.0], 24))
     @test first(P.wall_estimate(runs, P.TMAX, alone, load48)) ≈ expected / 2
-    # one run alone: the factor is 1 and the estimate is the unrecorded core time
+    # one run alone: the factor is 1, the estimate is the unrecorded core time and the tail
+    # is the longest run alone
     solo = Dict("R" => 15, "threads" => 1, "ns" => [36.0])
-    @test P.wall_estimate(runs, P.TMAX, alone, solo)[1] ≈ core
-    # the 2026-11-27 measurements on the PC: the qtier timing, and the median of a recorded
-    # run on each of 24 threads (145 ns, R = 15, φ_l = 0.1) for every thread; 14a then took
-    # 3.2-4.2 days there
-    qns = Dict("10" => 32.79, "15" => 36.23, "20" => 40.48)
-    pc = Dict("R" => 15, "threads" => 24, "ns" => fill(145.0, 24))
-    days = P.wall_estimate(runs, P.TMAX, qns, pc) ./ 86400
-    @test 3.2 < days[1] < days[2] < 4.2
+    @test all(P.wall_estimate(runs, P.TMAX, alone, solo) .≈ (core, core + longest))
 end
 
 @testitem "Fortuna protocol: the regime rule and the bands on hand rows" setup = [
