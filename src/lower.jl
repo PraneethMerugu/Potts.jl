@@ -1183,11 +1183,13 @@ function _fold_steps(ni, n, body, T, nsym, acc, cnt, v, site0)
     value = elem === nothing ? :($T($v)) : elem === :site ? :(Int32($nsym)) :
         _is_cell_index(body) && op === :only ? :(Int32($v)) : :(Int32($nsym))
     if op === :argmax
+        # branch-free: on ROCm (LLVM AMDGPU) the form `if cnt == 0 || isless(…)` inside the
+        # filter's branch kept the first element
+        take = Symbol(:take_, nsym)
         step = quote
-            if $cnt == 0 || isless($acc, $T($v))
-                $acc = $T($v)
-                $best = $value
-            end
+            $take = ($cnt == 0) | isless($acc, $T($v))
+            $acc = ifelse($take, $T($v), $acc)
+            $best = ifelse($take, $value, $best)
         end
         fin = :($cnt == 0 ? ($raise; $failed) : $best)
         return :(zero($T)), step, fin, (:($best = $failed),)
