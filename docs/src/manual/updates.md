@@ -86,7 +86,7 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
     `sites`) instead of 0.
 - **Variance.** `var(x for …)` is the sample variance, as `Statistics.var`.
   `var(x for …; corrected = false)` divides by ``n`` instead of ``n - 1``. With fewer than
-  two values (one with `corrected = false`) it is NaN.
+  two values (one with `corrected = false`) it is NaN. Folds take no other keyword.
 
   ```@example updates
   @potts_model Leader begin

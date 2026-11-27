@@ -408,7 +408,7 @@ end
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])
   ```
   `sum`, `prod`, `mean`, `var`, `geomean`, `minimum`, `maximum`, `argmax`, `only`,
-  `count`, `any`, `all` are recognised and lowered to unrolled loops with the right fold;
+  `count`, `any`, `all` are recognized and lowered to unrolled loops with the right fold;
   `if` filters become masks. Inline comprehensions work everywhere an expression does,
   including division conditions and rules, `@link`/`@unlink` conditions, `edges(name) =>`
   energies, the index of an `@on_copy` update and `@observed` quantities (D-132).
@@ -428,7 +428,8 @@ end
     throw.
   - `var(x for …)` is `Statistics.var`: the sample variance, or the population variance
     with `corrected = false`. Below two values (one with `corrected = false`) it is NaN.
-    It uses Welford's one-pass update, which is stable in `Float32`.
+    It uses Welford's one-pass update, which is stable in `Float32`. Any other keyword on
+    a fold over a relation or a population is an `ArgumentError` when the model is built.
 - `rand(dist)` inside any expression is an addressed draw: reproducible, backend
   independent, keyed to the site/cell/MCS it belongs to.
 - **After-MCS order (D-130; INTERNALS §1.6).** After the copy sweep, every MCS runs, in
