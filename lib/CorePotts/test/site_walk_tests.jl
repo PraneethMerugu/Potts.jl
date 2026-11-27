@@ -1117,11 +1117,11 @@ end
 """
 Negative controls of the Euler deltas: a rule that drops the elements of extent 2 on
 every axis (a wrong element rule) and one that credits an element at every site of the
-cell (no first-site rule) each fail the recount of every random case, while the other
-trackers still match.
+cell (no first-site rule) each fail the recount of every random case that `keep` accepts,
+while the other trackers still match.
 """
-function euler_controls(backend, todev)
-    cases = map(with_extra, random_cases(Xoshiro(2024)))
+function euler_controls(backend, todev; keep = Returns(true))
+    cases = filter(keep, map(with_extra, random_cases(Xoshiro(2024))))
     for ctl in (1, 2)
         CorePotts._WALK_EULER_CONTROL[] = ctl
         try
@@ -1156,15 +1156,15 @@ function expected_frozen(case, r)
     end
 end
 
-"""The frozen rule in pass 2 on the random and record target cases, with the extra
-trackers."""
-function frozen_suite(backend, todev)
+"""The frozen rule in pass 2 on the random and record target cases that `keep` accepts,
+with the extra trackers."""
+function frozen_suite(backend, todev; keep = Returns(true))
     rng = Xoshiro(606)
-    for case in map(with_extra, random_cases(rng))
+    for case in filter(keep, map(with_extra, random_cases(rng)))
         r = run_round(backend, todev, case; site = frozen_site)
         @test round_ok(case, r) == ALL_OK && r.frozen == expected_frozen(case, r)
     end
-    for case in map(with_extra, target_cases(rng))
+    for case in filter(keep, map(with_extra, target_cases(rng)))
         r = run_round(backend, todev, case; targets = true, site = frozen_site)
         @test round_ok(case, r) == ALL_OK && r.frozen == expected_frozen(case, r)
     end
@@ -1408,9 +1408,18 @@ end
     if PottsDevices.on_device()
         backend = PottsDevices.device_backend()
         todev = PottsDevices.device_array
-        extra_suite(backend, todev; lanes = (nothing, 1, 64), groups = (nothing, 1, 7))
-        euler_controls(backend, todev)
-        frozen_suite(backend, todev)
+        # Each kernel shape compiles once: the CPU item runs the full grid of widths and
+        # cases, this one the 2D and 3D walks (periodic and mixed boundaries, with and
+        # without record targets) at the probed width
+        rng = Xoshiro(2025)
+        groups = (nothing, 7)
+        walk_suite(backend, todev; groups, cases = map(with_extra, random_cases(rng)))
+        tcases = map(with_extra, target_cases(rng))
+        walk_suite(backend, todev; groups, targets = true, cases = tcases)
+        target_rounds(backend, todev; extra = true)
+        flat(case) = ndims(case.lat) == 2
+        euler_controls(backend, todev; keep = flat)
+        frozen_suite(backend, todev; keep = flat)
         # the counts (the float ones from exact unit sums), the Euler columns and the
         # minima repeat exactly
         for case in map(with_extra, target_cases(Xoshiro(5)))
