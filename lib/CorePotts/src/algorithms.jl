@@ -166,8 +166,7 @@ end
 """
     CheckerboardCPM(; acceptance = nothing, proposal = nothing, parts = nothing,
                     region = nothing, switches = 1, threads = :auto,
-                    inline_max_blocks = 512, fused_lifecycle_max_sites = 65536,
-                    fused_lifecycle_max_cells = 8192)
+                    fused_lifecycle_max_sites = 65536, fused_lifecycle_max_cells = 8192)
 
 Lockless parallel block dynamics on the CPU or a GPU (KernelAbstractions), after Sultan et
 al.
@@ -189,11 +188,13 @@ off their local fast path) is decided after its phase by one work item, with no 
 flight.
 
 Every phase is checked before it runs. A phase whose work items share a cell (possible when
-a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another. Every
-other phase is a coloring: its items share no cell that a decision or commit touches, so it
-reaches the same decisions inline or threaded. A CPU run is therefore reproducible from its
-seed at any thread count. A device run depends on the timing of the work items and is not
-reproducible. Because shared-cell phases run inline, cells wider than the spacing gain
+a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another, at
+every thread count. Every other phase is a coloring: its items share no cell that a
+decision or commit touches. It runs as one launch, and its whole-cell searches run after
+it, so it reaches the same decisions in any order and on any number of threads. A CPU run
+is therefore reproducible from its seed at any thread count and with any `threads`. A
+device run depends on the timing of the work items and is not reproducible. Because
+shared-cell phases run inline, cells wider than the spacing gain
 nothing from threads. How many phases run inline depends on the layout and the state: with
 the default 2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every
 phase inline and 5 × 5 cells ran none inline.
@@ -217,11 +218,10 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
   `ArgumentError`.
 - `switches = 1`: phases per sub-region per MCS, at least 1. Each phase makes
   `1/switches` of the sub-region's attempts.
-- `threads = :auto`: CPU only. `:auto` runs a phase inline with one Julia thread, with at
-  most `inline_max_blocks` blocks, or inside a threaded ensemble, and threaded otherwise.
-  `false` always runs inline and `true` always threaded. `integ.cache.inline` tells which.
-- `inline_max_blocks = 512`: CPU only. With `threads = :auto`, a phase with at most this
-  many blocks runs inline; `0` threads every phase.
+- `threads = :auto`: CPU only. How many tasks run a coloring phase: `true` runs it on
+  every Julia thread, `false` on one task, and `:auto` on one task inside a threaded
+  ensemble (its trajectories already hold the threads) and on every thread otherwise. The
+  results do not depend on it.
 - `fused_lifecycle_max_sites = 65536`, `fused_lifecycle_max_cells = 8192`: devices only.
   Up to this many sites and cell slots, the device lifecycle runs as one launch. A larger
   problem launches one kernel per stage, and `0` always does.
@@ -247,23 +247,20 @@ Base.@kwdef struct CheckerboardCPM{A, R} <: AbstractCPMAlgorithm
     parts::Union{Nothing, Int} = nothing
     switches::Int = 1
     threads::Union{Symbol, Bool} = :auto
-    inline_max_blocks::Int = _INLINE_MAX_BLOCKS
     fused_lifecycle_max_sites::Int = _FUSED_LIFECYCLE_MAX_SITES
     fused_lifecycle_max_cells::Int = _FUSED_LIFECYCLE_MAX_CELLS
     function CheckerboardCPM{A, R}(
-            acceptance, proposal, region, parts, switches, threads, inline_max_blocks,
+            acceptance, proposal, region, parts, switches, threads,
             fused_lifecycle_max_sites, fused_lifecycle_max_cells
         ) where {A, R}
         for (k, v) in (
-                (:inline_max_blocks, inline_max_blocks), (
-                    :fused_lifecycle_max_sites, fused_lifecycle_max_sites,
-                ),
+                (:fused_lifecycle_max_sites, fused_lifecycle_max_sites),
                 (:fused_lifecycle_max_cells, fused_lifecycle_max_cells),
             )
             v >= 0 || throw(ArgumentError("CheckerboardCPM(; $k = $v): use at least 0"))
         end
         return new{A, R}(
-            acceptance, proposal, region, parts, switches, threads, inline_max_blocks,
+            acceptance, proposal, region, parts, switches, threads,
             fused_lifecycle_max_sites, fused_lifecycle_max_cells
         )
     end
@@ -278,7 +275,7 @@ function Base.show(io::IO, a::CheckerboardCPM)
     for (k, d) in (
             (:acceptance, nothing), (:proposal, nothing), (:region, nothing),
             (:parts, nothing),
-            (:switches, 1), (:threads, :auto), (:inline_max_blocks, _INLINE_MAX_BLOCKS),
+            (:switches, 1), (:threads, :auto),
             (:fused_lifecycle_max_sites, _FUSED_LIFECYCLE_MAX_SITES), (
                 :fused_lifecycle_max_cells, _FUSED_LIFECYCLE_MAX_CELLS,
             ),

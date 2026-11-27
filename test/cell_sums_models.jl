@@ -207,8 +207,7 @@ function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs =
     f0 = CorePotts._FORCE_FUSED_LIFECYCLE[]
     CorePotts._FORCE_FUSED_LIFECYCLE[] = true
     try
-        # Pin `threads = false` so the 1-thread vs 4-thread comparison stays deterministic
-        # regardless of `inline_max_blocks`.
+        # `threads = false`: the checkerboard phases on one task
         function run(m, op, t; kw...)
             return solve(
                 PottsProblem(m, op, (0, t); T = Float32, seed = 7, capacity = 2000),
@@ -275,7 +274,6 @@ function cs_threaded_cb_invariants()
     alg = CheckerboardCPM(; threads = true)
     integ = init(prob, alg; save_start = false)
     lay = integ.cache.layout
-    nblocks_pass = prod(cld.(lay.nblocks, lay.k))
     sol = solve!(integ)
     u = sol.u[end]
     σ_arr = Array(u.ownership)
@@ -288,7 +286,7 @@ function cs_threaded_cb_invariants()
     attempts_ok = sol.stats.attempts == 2 * length(σ_arr)
     committed_ok = sol.stats.accepted >= sol.stats.committed > 0
     return (
-        id > 0 && nblocks_pass > alg.inline_max_blocks,
+        id > 0 && integ.cache.groupsize != lay.nblocks,
         vol_ok, surf_ok, attempts_ok, committed_ok,
     )
 end
@@ -339,7 +337,7 @@ function cs_threaded_cb_global_veto_check(M; threads::Bool = true)
     one_piece_ok = !isempty(live) && all(==(1), pieces[live])
     return (;
         nonzero_cells = id > 0, committed = sol.stats.committed, nblocks_pass,
-        over_grain = nblocks_pass > alg.inline_max_blocks,
+        split = integ.cache.groupsize != lay.nblocks,
         vol_ok, one_piece_ok, deferred = sol.stats.connectivity_deferred,
         max_pieces = isempty(live) ? 0 : maximum(pieces[live]),
     )

@@ -1216,7 +1216,7 @@ Base.@nospecializeinfer function _init(
         CheckerboardCache(
             backend, lat, prob.f, relation(_proposal(alg, prob), lat);
             alg.region, alg.parts, alg.switches,
-            alg.threads, alg.inline_max_blocks, min_read = _copy_step_reach(prob, ctx),
+            alg.threads, min_read = _copy_step_reach(prob, ctx),
             cell = state.cell, launch = (; st = state, f = kf, ctx, law, key)
         ) :
         _skips_interior(alg) ?

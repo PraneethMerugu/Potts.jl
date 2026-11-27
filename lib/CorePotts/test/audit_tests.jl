@@ -10,8 +10,8 @@ using CorePotts: Proposal
 include("shared/gg_model.jl")
 
 # The host executor (LatticeFields.Exec): a site phase of more than `HOST_GRAIN`
-# sites runs in threaded chunks when Julia has threads. The checkerboard runs its phases
-# inline (`threads = false`): a threaded lockless phase is not reproducible (D-271). The
+# sites runs in threaded chunks when Julia has threads. The checkerboard runs its phases on
+# one task (`threads = false`), so only the chunks differ between the two processes. The
 # trajectory must not depend on the chunks: a 4-thread process (chunks) reproduces this
 # process's single-threaded run (plain loops), and a different seed does not (negative
 # control).
@@ -348,9 +348,13 @@ end
         L = Lattice((48, 48))
         σ, kinds = blocks((48, 48), 6)
         prob = PottsProblem(GG, initial_state(σ, kinds), L, (0, 20), gg_params())
-        # a small checkerboard phase runs inline on the CPU: a warm step allocates nothing
-        a = init(prob, CheckerboardCPM(; proposal = Moore(1)); save_everystep = false)
-        @test a.cache.inline
+        # a checkerboard phase on one task (one workgroup): a warm step allocates nothing
+        # (the task spawns of a threaded launch are KernelAbstractions', checked in QA)
+        a = init(
+            prob, CheckerboardCPM(; proposal = Moore(1), threads = false);
+            save_everystep = false
+        )
+        @test a.cache.groupsize == a.cache.layout.nblocks
         @test minimum(_ -> (step!(a); @allocated step!(a)), 1:3) == 0
     end
 end

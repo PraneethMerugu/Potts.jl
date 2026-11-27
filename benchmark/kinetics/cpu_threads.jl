@@ -1,8 +1,7 @@
 #     julia --project=benchmark -t <threads> benchmark/kinetics/cpu_threads.jl [<nmcs>]
-# CheckerboardCPM on the CPU: MCS per second of SequentialCPM, the checkerboard with its
-# phases inline (one after another) and with each phase one threaded KA launch, on
-# Graner–Glazier tiles in 2D and cubes in 3D. Measures `inline_max_blocks` of
-# `CheckerboardCPM` (the phase size below which `threads = :auto` runs a phase inline).
+# CheckerboardCPM on the CPU: MCS per second of SequentialCPM, the checkerboard with each
+# phase on one task (`threads = false`) and on every thread (`threads = true`), on
+# Graner–Glazier tiles in 2D and cubes in 3D: the gain from threads by lattice size.
 using CorePotts, Printf
 include(joinpath(@__DIR__, "..", "models.jl"))
 const NMCS = parse(Int, get(ARGS, 1, "20"))
@@ -36,7 +35,7 @@ end
 println("threads = $(Threads.nthreads())")
 @printf(
     "%-14s %9s %8s %10s %10s %10s %8s\n",
-    "case", "sites", "blocks", "seq", "cb inline", "cb thread", "speedup"
+    "case", "sites", "blocks", "seq", "cb 1 task", "cb thread", "speedup"
 )
 for (label, prob) in [
         ("2D 144²", graner_problem(; scale = 2)), ("2D 288²", graner_problem(; scale = 4)),

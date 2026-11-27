@@ -39,21 +39,19 @@
 # items share no cell and write only their own sites, so the live columns they read cannot
 # be changed under them.
 #
-# The CPU. A phase with few work items (at most `inline_max_blocks`), or a process with one
-# thread, runs them inline, one after another, so each attempt sees every earlier one, as in
-# `SequentialCPM`, and the run is reproducible. A larger phase is one KA launch with one
-# workgroup per thread (KA's CPU backend spawns one task per thread and launch, so more
-# workgroups only add loop overhead). A colouring phase reaches the same decisions and
-# leaves the same state whether its work items run inline or threaded, and a shared-cell
-# phase runs inline either way, so a CPU run is reproducible from its seed at any thread
-# count.
+# The CPU. Every coloring phase is one KA launch, whatever its size: one workgroup per
+# thread (KA's CPU backend spawns one task per thread and launch, so more workgroups only
+# add loop overhead), or one workgroup with `threads = false` or inside a threaded
+# ensemble. Its work items share no cell, so they reach the same decisions and leave the
+# same state in any order and on any number of tasks, and a shared-cell phase runs inline
+# at every thread count, so a CPU run is reproducible from its seed at any thread count.
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
 # phase: its work item appends it to the serial list, and one work item runs the list after
-# the phase (`serial_kernel!`), against the state the phase left, with nothing in flight.
-# The CPU decides such copies in place when it runs a phase inline, else on the host after
-# the phase.
+# the phase (`serial_kernel!`, on the CPU the host), against the state the phase left, with
+# nothing in flight. Only a shared-cell phase, which runs inline, decides such copies in
+# place.
 
 struct BlockLayout{N}
     k::Int                            # sub-regions per block along each axis
@@ -144,8 +142,9 @@ end
     return nothing
 end
 
-# One attempt. `SERIAL = false` in a phase (copies that need the floods are listed); `true`
-# in the serial pass and on the CPU (the floods run, a veto decides at once).
+# One attempt. `SERIAL = false` in a launched phase (copies that need the floods are
+# listed); `true` in the serial pass and in a shared-cell phase, which runs inline (the
+# floods run, a veto decides at once).
 @inline function block_attempt!(
         blk, st, f, p, ctx, law, key, mcs, lo, side, lid, tk, cnt, status, sl,
         ::Val{SERIAL}
@@ -227,7 +226,7 @@ end
 # The arguments of a work item's stay (`block_stay!` after the block coordinates) from the
 # sweep's launch arguments `a` (a `_LaunchArgs`: the cache's run-constant `args` with the
 # round's `p`, `mcs`, `off` and `q`). The copy functions see the number of completed MCS as
-# `ctx.mcs` (`sweep_ctx`). The kernel unpacks them in its body and the inline CPU path once
+# `ctx.mcs` (`sweep_ctx`). The kernel unpacks them in its body and a shared-cell phase once
 # per phase, so a work item's loop reads no field of `a`: a call per work item that unpacks
 # them costs about 10% of a CPU sweep.
 function _stay_args(a)
@@ -302,7 +301,6 @@ mutable struct CheckerboardCache{N, B, TK, CN, SL, CK, K1, K2, K3, GS, L, A}
     const recenter!::K3
     # the phase launch's workgroup size (`nothing`: the backend's choice)
     const groupsize::GS
-    const inline::Bool                # CPU: the work items of a phase run one after another
     const host::Bool                  # the CPU backend
     # The run-constant launch arguments: `launch`, the host objects (the state, the device
     # functions, the context, the law, the key, the layout and the arrays above), and
@@ -367,10 +365,10 @@ end
 # another's commit, so the sum of the accepted ΔH stops being the energy change of the
 # trajectory (`stats.accepted_energy_change`); the phase runs inline instead, one work item
 # after another in block order, which is exact and independent of any scheduling. Every
-# other phase is a colouring: its items share no cell and only their own sites, so whether
-# they run inline or threaded they reach the same decisions. A cell column is read for the
-# cells a copy's target and source belong to (`kind` of a neighbour is read at the
-# neighbour's cell, and no kind changes inside a sweep), so sharing a cell is the only way
+# other phase is a coloring: its items share no cell and only their own sites, so in any
+# order and on any number of tasks they reach the same decisions. A cell column is read for
+# the cells a copy's target and source belong to (`kind` of a neighbor is read at the
+# neighbor's cell, and no kind changes inside a sweep), so sharing a cell is the only way
 # two items of one phase can invalidate each other.
 #
 # The claim covers every cell a work item can touch, not only its target's: a proposal's
@@ -435,36 +433,22 @@ function _phase_conflict!(
     return false
 end
 
-# The default `inline_max_blocks` of `CheckerboardCPM`: a CPU phase of at most this many
-# work items runs inline. Measured on the PC (`benchmark/kinetics/cpu_threads.jl`,
-# 2026-11-05): threads gain under 1.3× at 324 blocks and 1.5–2× from 1000 blocks; 4 threads
-# reach 3.3–3.7× at 5000 blocks and above. That 3.3–3.7× is a 5000-block measurement: at
-# 2500 blocks over 1600 cells of 10 × 10 the four-thread gain is about 1.4× (2.76 ms to 1.96
-# ms per MCS, best of two runs), and that is the gain a wide-cell geometry loses to
-# `_phase_conflict!`. Each phase ends at a barrier, so
-# a thread per busy core stalls on any other process: leave the OS a spare CPU.
-const _INLINE_MAX_BLOCKS = 512
 # true while the trajectories of a parallel ensemble run (set by the ensemble `solve`; the
 # trajectory tasks inherit it): threaded phases would wait at each barrier on threads that
 # other trajectories hold
 const IN_THREADED_ENSEMBLE = ScopedValue(false)
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256
-# `threads`: `:auto` (inline with one thread, at most `max_blocks` work items, or inside a
-# threaded ensemble, whose trajectories already hold the threads), `false` (always inline:
-# reproducible), `true` (always the threaded launch)
-_block_inline(backend, n, threads, max_blocks) = false
-function _block_inline(::KernelAbstractions.CPU, n, threads, max_blocks)
-    return if threads === :auto
-        Threads.nthreads() == 1 || n <= max_blocks || IN_THREADED_ENSEMBLE[]
-    else
-        !threads
-    end
-end
-# CPU: one workgroup per thread, the grid of blocks split along its last axis
-_block_groupsize(backend, nb) = nothing
-function _block_groupsize(::KernelAbstractions.CPU, nb::NTuple{N, Int}) where {N}
-    return ntuple(d -> d < N ? nb[d] : cld(nb[N], Threads.nthreads()), Val(N))
+# The workgroups of a phase launch. A device: the backend's choice. The CPU: one workgroup
+# per thread, the grid of blocks split along its last axis; one workgroup (one task) with
+# `threads = false`, or with `:auto` inside a threaded ensemble, whose trajectories already
+# hold the threads. Each phase ends at a barrier, so a thread per busy core stalls on any
+# other process: leave the OS a spare CPU.
+_block_groupsize(backend, nb, threads) = nothing
+function _block_groupsize(::KernelAbstractions.CPU, nb::NTuple{N, Int}, threads) where {N}
+    single = threads === false || (threads === :auto && IN_THREADED_ENSEMBLE[])
+    w = single ? 1 : Threads.nthreads()
+    return ntuple(d -> d < N ? nb[d] : cld(nb[N], w), Val(N))
 end
 
 """
@@ -479,8 +463,7 @@ default_parts(N::Int) = max(2, round(Int, 64^(1 / N)))
 function CheckerboardCache(
         backend, lat::Lattice{N}, f::CPMFunction, proposal; region = nothing,
         parts = nothing,
-        switches = 1, threads = :auto, inline_max_blocks = _INLINE_MAX_BLOCKS,
-        min_read = 0, cell, launch
+        switches = 1, threads = :auto, min_read = 0, cell, launch
     ) where {N}
     r, w = reach(f.footprint, proposal)
     r = max(r, min_read, _window(f.connectivity))
@@ -501,9 +484,6 @@ function CheckerboardCache(
     threads in (:auto, true, false) ||
         throw(ArgumentError("CheckerboardCPM(; threads = $(repr(threads))): use :auto, \
             true or false"))
-    inline_max_blocks >= 0 ||
-        throw(ArgumentError("CheckerboardCPM(; inline_max_blocks = $inline_max_blocks): \
-            use at least 0"))
     P = k^N * switches
     (nbox < 2^16 && P < 2^16) || throw(
         ArgumentError(
@@ -542,16 +522,14 @@ function CheckerboardCache(
         layout, switches, zeros(Int, P), status, tk,
         cnt, sl, need, claims, kernel,
         serial_kernel!(backend), recenter_kernel!(backend),
-        _block_groupsize(backend, layout.nblocks),
-        _block_inline(backend, n, threads, inline_max_blocks),
+        _block_groupsize(backend, layout.nblocks, threads),
         backend isa KernelAbstractions.CPU, full, _launch_args(kernel, full),
         current_task()
     )
-    # eighteen positional fields are easy to permute (two defects of that shape on this
+    # seventeen positional fields are easy to permute (two defects of that shape on this
     # branch): read back the ones a swap would corrupt, once per `init`
     @assert c.layout === layout && c.switches == switches && c.reach == need &&
-        c.serial === sl &&
-        c.inline == _block_inline(backend, n, threads, inline_max_blocks)
+        c.serial === sl && c.host == (backend isa KernelAbstractions.CPU)
     return c
 end
 
@@ -567,8 +545,8 @@ _serial_pass(sl, f) = has_defer(f) || (has_post(f) && sl.exact)
 # The sweep of MCS `mcs + 1` with parameters `p`. `part = (j, n)`: pass `j` of `n` of a
 # sub-MCS `Repeat`, the phases `(j-1)·P÷n+1 : j·P÷n` of the MCS's `P` (the whole MCS is
 # `(1, 1)`); each pass ends with the moments re-centered. Every launch passes the cache's
-# converted `args` with the round values `p`, `mcs`, `off` and `q`, and so does the inline
-# CPU path.
+# converted `args` with the round values `p`, `mcs`, `off` and `q`, and so does a
+# shared-cell phase, which runs inline.
 function checkerboard_mcs!(
         cache::CheckerboardCache{N}, p, mcs::Integer, part::NTuple{2, Int} = (1, 1)
     ) where {N}
@@ -589,10 +567,10 @@ function checkerboard_mcs!(
         a = _with_round(a0, (; p, mcs = Int(mcs), off, q))
         # an inline phase counts as one, like a one-workgroup launch
         launches += 1
-        if cache.inline || _phase_conflict!(a0.st, cache, a0.ctx.lattice, l, off)
-            # one work item after another, so each decision sees what the item before it
-            # left: exact (the ΔH sum reconciles with the trajectory) and independent of the
-            # thread count
+        if _phase_conflict!(a0.st, cache, a0.ctx.lattice, l, off)
+            # a shared-cell phase: one work item after another, so each decision sees
+            # what the item before it left: exact (the ΔH sum reconciles with the
+            # trajectory) and independent of the thread count
             sa = _stay_args(a)
             for I in CartesianIndices(l.nblocks)
                 block_stay!(Tuple(I) .- 1, sa..., Val(true))

@@ -16,6 +16,44 @@ using CorePotts: global_keeps
 include("shared/gg_model.jl")
 # PottsDevices: the device of the GPU group (test/shared/devices.jl)
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
+
+# A Graner–Glazier run on the checkerboard with a `Global` veto, exact (no window) or in a
+# window of 2, or no veto, at L = 190 with sub-regions of side 2, so that a work item makes
+# several attempts per phase and an exact search is deferred past later ones. Run here and
+# in a 4-thread process (the thread-count test below).
+const THREAD_COUNT_RUN = "Base.include(@__MODULE__, \
+    $(repr(joinpath(@__DIR__, "shared", "gg_model.jl"))))\n" *
+    raw"""
+    function post_global(st, p, prop, ctx, stage, w)
+        CorePotts.global_gains(st.ownership, ctx, prop, Val(false)) || return Int32(2)
+        return CorePotts.global_keeps(
+            st.ownership, ctx, prop, Val(false), w, Val(25), stage
+        )
+    end
+    function thread_count_run(veto; threads = :auto)
+        hooks = if veto === :exact
+            CorePotts.ConnectivityHooks(;
+                post = (a...) -> post_global(a..., Val(nothing)), uses_global = true,
+                exact_veto = true
+            )
+        elseif veto === :window
+            CorePotts.ConnectivityHooks(;
+                post = (a...) -> post_global(a..., Val(2)), uses_global = true, window = 2
+            )
+        else
+            nothing
+        end
+        f = CPMFunction(gg_delta_H; temperature = gg_temperature, connectivity = hooks)
+        σ, kinds = blocks((190, 190), 5)
+        prob = PottsProblem(
+            f, initial_state(σ, kinds), Lattice((190, 190)), (0, 20),
+            merge(gg_params(), (; T = 30.0)); seed = 3
+        )
+        sol = solve(prob, CheckerboardCPM(; region = 2, threads); save_start = false)
+        u = sol.u[end]
+        return hash((u.ownership, u.cell.volume))
+    end
+    """
 include("shared/export_all.jl")
 end
 
@@ -278,20 +316,20 @@ end
         end
 
         @testset "threaded CPU phases" begin
-            # `threads = true`: each phase one KA launch (any thread count, any phase size);
-            # trackers stay exact, a Global veto without window goes through the host serial
-            # pass
-            # 900 sites: inline
-            @test init(prob, CheckerboardCPM()).cache.inline
-            @test init(prob, CheckerboardCPM(; threads = false)).cache.inline
+            # each coloring phase is one KA launch at any size: one workgroup per thread
+            # (`true`, `:auto`) or one workgroup (`false`); trackers stay exact, a Global
+            # veto without window goes through the host serial pass
+            nb = init(prob, CheckerboardCPM()).cache.layout.nblocks
+            per_thread = (nb[1], cld(nb[2], Threads.nthreads()))
+            @test init(prob, CheckerboardCPM()).cache.groupsize == per_thread
+            @test init(prob, CheckerboardCPM(; threads = false)).cache.groupsize == nb
             @test_throws ArgumentError init(prob, CheckerboardCPM(; threads = :many))
             integ = init(
                 prob, CheckerboardCPM(; proposal = Moore(1), threads = true);
                 save_start = false
             )
             nb = integ.cache.layout.nblocks
-            @test !integ.cache.inline &&
-                integ.cache.groupsize == (nb[1], cld(nb[2], Threads.nthreads()))
+            @test integ.cache.groupsize == (nb[1], cld(nb[2], Threads.nthreads()))
             u0 = current_state(integ)
             for _ in 1:15
                 step!(integ)
@@ -327,26 +365,24 @@ end
                     pieces0
             )
             @test uc.cell.volume == recount(uc) && all(iszero, ci.cache.serial.count)
-            # `:auto` in a threaded ensemble runs inline (its trajectories hold the
-            # threads); in a serial ensemble or a plain run the size rule decides (here:
-            # threaded, `inline_max_blocks = 0`)
-            threaded = CheckerboardCPM(; inline_max_blocks = 0)
-            seen = Channel{Bool}(Inf)
+            # `:auto` in a threaded ensemble runs a phase on one task (its trajectories
+            # hold the threads); in a serial ensemble or a plain run, on every thread
+            nb = init(prob, CheckerboardCPM()).cache.layout.nblocks
+            seen = Channel{Any}(Inf)
             cb = DiscreteCallback(
-                (u, t, i) -> t == 1, i -> put!(seen, i.cache.inline);
+                (u, t, i) -> t == 1, i -> put!(seen, i.cache.groupsize);
                 save_positions = (false, false)
             )
-            function inline_in(e)
+            function groups_in(e)
                 solve(
-                    EnsembleProblem(remake(prob; tspan = (0, 2))), threaded, e;
+                    EnsembleProblem(remake(prob; tspan = (0, 2))), CheckerboardCPM(), e;
                     trajectories = 3,
                     callback = cb
                 )
                 return [take!(seen) for _ in 1:3]
             end
-            @test all(inline_in(EnsembleThreads()))
-            @test inline_in(EnsembleSerial()) == fill(Threads.nthreads() == 1, 3)
-            @test init(prob, threaded).cache.inline == (Threads.nthreads() == 1)
+            @test groups_in(EnsembleThreads()) == fill(nb, 3)
+            @test groups_in(EnsembleSerial()) == fill(per_thread, 3)
         end
 
         @testset "on-copy cell writes" begin
@@ -380,30 +416,53 @@ end
         σ, kinds = blocks((30, 30), 5)
         prob = PottsProblem(GG, initial_state(σ, kinds), lat, (0, 2), gg_params())
         alg = CheckerboardCPM()
-        @test alg.inline_max_blocks > 0 && alg.fused_lifecycle_max_sites > 0 &&
-            alg.fused_lifecycle_max_cells > 0
+        @test alg.fused_lifecycle_max_sites > 0 && alg.fused_lifecycle_max_cells > 0
         # printed as the keyword call that rebuilds it, defaults left out
         @test repr(alg) == "CheckerboardCPM()"
-        tuned = CheckerboardCPM(; inline_max_blocks = 7, fused_lifecycle_max_cells = 3)
+        tuned = CheckerboardCPM(; threads = false, fused_lifecycle_max_cells = 3)
         @test eval(Meta.parse(repr(tuned))) == tuned
         # a negative limit is refused when the algorithm is built, naming the keyword
-        for k in (
-                :inline_max_blocks, :fused_lifecycle_max_sites,
-                :fused_lifecycle_max_cells,
-            )
+        for k in (:fused_lifecycle_max_sites, :fused_lifecycle_max_cells)
             @test_throws ArgumentError CheckerboardCPM(; (k => -1,)...)
         end
-        # a phase with at most `inline_max_blocks` work items runs inline; 0 sends every
-        # phase to the threads (one thread runs everything inline)
-        @test init(prob, CheckerboardCPM(; inline_max_blocks = 10^6)).cache.inline
-        @test init(prob, CheckerboardCPM(; inline_max_blocks = 0)).cache.inline ==
-            (Threads.nthreads() == 1)
-        for kw in (
-                (; inline_max_blocks = -1), (; fused_lifecycle_max_sites = -1),
-                (; fused_lifecycle_max_cells = -1),
-            )
-            @test_throws ArgumentError init(prob, CheckerboardCPM(; kw...))
-        end
+    end
+end
+
+@testitem "checkerboard: a CPU run is the same at 1 and 4 threads" setup = [
+    CP_checkerboard_passes,
+] tags = [:corepotts, :checkerboard_passes] begin
+    @testset "checkerboard: a CPU run is the same at 1 and 4 threads" begin
+        mod = Module()
+        Base.include_string(mod, "using CorePotts\n" * THREAD_COUNT_RUN)
+        trial(veto; kw...) = Base.invokelatest(mod.thread_count_run, veto; kw...)
+        vetoes = (:exact, :window, :none)
+        # one task, as a 1-thread process runs it; the 4-thread process below splits each
+        # phase over its threads (`threads = true`)
+        single = Dict(v => trial(v; threads = false) for v in vetoes)
+        # each veto acts: it changes the run
+        @test single[:exact] != single[:none] && single[:window] != single[:none]
+        code = "using CorePotts\n" * THREAD_COUNT_RUN * raw"""
+            print(Threads.nthreads())
+            for v in (:exact, :window, :none)
+                print(" ", v, " ", thread_count_run(v; threads = true))
+            end
+            """
+        out = read(
+            `$(Base.julia_cmd()) --startup-file=no -t 4 \
+                --project=$(Base.active_project()) -e $code`,
+            String
+        )
+        w = split(strip(out))
+        @test parse(Int, w[1]) == 4
+        four = Dict(Symbol(w[i]) => parse(UInt, w[i + 1]) for i in 2:2:length(w))
+        # an exact search deferred past a work item's later attempts: decided the same
+        # way at both thread counts
+        @test four[:exact] == single[:exact]
+        # controls: a windowed veto and no veto decide every copy in the phase
+        @test four[:window] == single[:window]
+        @test four[:none] == single[:none]
+        # in this process too, with its own thread count
+        @test trial(:exact; threads = true) == single[:exact]
     end
 end
 
