@@ -82,7 +82,7 @@
 #      keeps its slot and its `birth`. `birth` is not copied to daughters. With slot reuse
 #      (lowest-first, D-066 item 3) a daughter in a dead cell's slot gets a new serial,
 #      never the dead cell's nor its slot number. In a model with a lifecycle the serial is
-#      the column `u.cell.birth::Vector{Int32}`; in a model without births `birth ≡ slot`
+#      the column `u.cell.birth::Vector{Int64}`; in a model without births `birth ≡ slot`
 #      (D-066 item 3). `observe(prob, :bth, u)` with `@observed bth(cell) ~ birth` reads it
 #      per slot.
 #    - Not pinned here (D-066 item 3's output mapping): SII `id`, `cluster` as
@@ -543,7 +543,7 @@ function post_event_checks(prob, u)
     @test bth[1] == 1 && bth[2] == 2
     # new serials, never 3 (the dead cell's, and slot 3's)
     @test Set(bth[[3, 4]]) == Set([4, 5])
-    @test eltype(u.cell.birth) == Int32
+    @test eltype(u.cell.birth) == Int64
     pr = col(u, :partner)
     @test eltype(pr) <: Integer
     # reset at the event, before slot 3 was reallocated

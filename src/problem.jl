@@ -1796,8 +1796,8 @@ function _initial_state(
     # its daughters from the counter on; without divisions a cell's serial is its slot. A
     # dividing model that never reads `birth` has no column, so no serial pass
     if _tracks_births(c)
-        push!(cell, :birth => Int32.(1:ncell))
-        push!(model, CorePotts.NEXT_BIRTH => Int32[ncell + 1])
+        push!(cell, :birth => Int64.(1:ncell))
+        push!(model, CorePotts.NEXT_BIRTH => Int64[ncell + 1])
     end
     sitent, modelnt = NamedTuple(site), NamedTuple(model)
     history = (;

@@ -140,7 +140,7 @@ function cv_problem(
             n_a = recompute_contact_count(σ, kinds, lat, Moore(1), masks[1], m),
             n_b = recompute_contact_count(σ, kinds, lat, VonNeumann(1), masks[2], m),
             target = T.(rand(rng, 20:60, m)), wsum = zeros(T, m), tag = zeros(Int32, m),
-            partner = rand(rng, Int32(0):Int32(m), m), birth = Int32.(1:m),
+            partner = rand(rng, Int32(0):Int32(m), m), birth = Int64.(1:m),
         ),
         empty_links(3, m),
     )
@@ -162,7 +162,7 @@ function cv_problem(
     st = with_capacity(
         initial_state(
             σ, kinds; cell, site = (; moved = zeros(Int32, lat.dims)),
-            model = (; NEXT_BIRTH => Int32[m + 1], created = zeros(T, 1))
+            model = (; NEXT_BIRTH => Int64[m + 1], created = zeros(T, 1))
         ), cap
     )
     # the scratch at the full capacity (its root scratch starts at typemax)

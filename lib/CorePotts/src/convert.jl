@@ -503,7 +503,7 @@ end
     @inbounds cell.generation[d] += one(eltype(cell.generation))
     if births !== nothing
         @inbounds births.col[d] = births.next[1]
-        @inbounds births.next[1] += Int32(1)
+        @inbounds births.next[1] += one(eltype(births.next))
     end
     CL && (@inbounds cell.cluster[d] = cell.cluster[r])
     for q in 1:N

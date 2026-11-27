@@ -910,23 +910,23 @@ end
 """`birth` of cell `c`: its serial with a lifecycle (`cell.birth`), else its slot."""
 # (`c` is a cell slot in 1:capacity: the env's cell, `_birth_at` with c ≠ 0, or a referent
 # `_alive_slot` checked; every column has the capacity's length)
-@inline _birth(cell, c) = haskey(cell, :birth) ? @inbounds(cell.birth[c]) : Int32(c)
-@inline _birth_at(cell, c) = c == 0 ? Int32(0) : _birth(cell, c)
-@inline _deref_birth(cell, r) = _alive_slot(cell.volume, r) ? _birth(cell, r) : Int32(0)
+@inline _birth(cell, c) = haskey(cell, :birth) ? @inbounds(cell.birth[c]) : Int64(c)
+@inline _birth_at(cell, c) = c == 0 ? Int64(0) : _birth(cell, c)
+@inline _deref_birth(cell, r) = _alive_slot(cell.volume, r) ? _birth(cell, r) : Int64(0)
 """
 The alive member of kind `k` of cluster `cl`, or 0. With several, the one with the lowest
 `birth` (the oldest; E5); `_sibling_scan` also says whether there were several.
 """
 @inline _sibling(cell, cl, k) = first(_sibling_scan(cell, cl, k))
 @inline function _sibling_scan(cell, cl, k)
-    best, bb, dup = Int32(0), typemax(Int32), false
+    best, bb, dup = Int32(0), typemax(Int64), false
     cl == 0 && return best, dup
     for m in 1:length(cell.kind)          # m ∈ 1:capacity: every column has that length
         # bounds: m ∈ 1:capacity, the length of every cell column
         if @inbounds(cell.volume[m]) > 0 && @inbounds(cell.cluster[m]) == cl &&
                 @inbounds(cell.kind[m]) == k
             dup |= best != 0
-            b = Int32(_birth(cell, m))
+            b = _birth(cell, m) % Int64
             b < bb && ((best, bb) = (Int32(m), b))
         end
     end

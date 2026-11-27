@@ -414,7 +414,7 @@ end
 @inline _birth!(::Nothing, d, k) = nothing
 @inline function _birth!(b, d, k)
     # `next` has one entry; d is a free slot
-    @inbounds b.col[d] = b.next[1] + k % Int32
+    @inbounds b.col[d] = b.next[1] + k % eltype(b.next)
     return nothing
 end
 @inline _advance_births!(::Nothing, dv) = nothing
