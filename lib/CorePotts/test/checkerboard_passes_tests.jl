@@ -1,7 +1,8 @@
 # CheckerboardCPM, the lockless block scheme: the
 # layout, the stays, the copy counts, the serial pass and the lockless trackers. On the CPU
-# the work items run one after another, so ΔH and every tracker are exact there; the device
-# tests (gpu.jl) check the trackers after concurrent runs. The closeness to SequentialCPM is
+# the work items of a phase share no cell or run one after another, so ΔH and every tracker
+# are exact there (cluster totals aside, below); the device tests (gpu.jl) check the
+# trackers after concurrent runs. The closeness to SequentialCPM is
 # measured by `benchmark/kinetics.jl` and `benchmark/kinetics/`, not here; these tests pin
 # correctness.
 
@@ -19,11 +20,14 @@ include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
 # A Graner–Glazier run on the checkerboard with a `Global` veto, exact (no window) or in a
 # window of 2, or no veto, at L = 190 with sub-regions of side 2, so that a work item makes
-# several attempts per phase and an exact search is deferred past later ones. Run here and
-# in a 4-thread process (the thread-count test below).
-const THREAD_COUNT_RUN = "Base.include(@__MODULE__, \
-    $(repr(joinpath(@__DIR__, "shared", "gg_model.jl"))))\n" *
-    raw"""
+# several attempts per phase and an exact search is deferred past later ones; and a
+# compartment run, whose copy step reads and adds to cluster totals. Run here and in a
+# 4-thread process (the thread-count test below).
+const THREAD_COUNT_RUN = "using StaticArrays\n" *
+    join(
+    "Base.include(@__MODULE__, $(repr(joinpath(@__DIR__, "shared", file))))\n"
+        for file in ("gg_model.jl", "compartments.jl")
+) * raw"""
     function post_global(st, p, prop, ctx, stage, w)
         CorePotts.global_gains(st.ownership, ctx, prop, Val(false)) || return Int32(2)
         return CorePotts.global_keeps(
@@ -51,6 +55,19 @@ const THREAD_COUNT_RUN = "Base.include(@__MODULE__, \
         )
         sol = solve(prob, CheckerboardCPM(; region = 2, threads); save_start = false)
         u = sol.u[end]
+        return hash((u.ownership, u.cell.volume))
+    end
+    function compartment_run(; threads = :auto)
+        σ, kinds, cluster = compartment_cells((48, 48), 8, 4)
+        lat = Lattice((48, 48))
+        f, p = compartment_model(; λs = 0.05)
+        st = initial_state(
+            σ, kinds; cell = init_clusters(σ, cluster, lat; relation = Moore(1))
+        )
+        prob = PottsProblem(
+            f, st, lat, (0, 150), p; relations = (; surface = Moore(1)), seed = 3
+        )
+        u = solve(prob, CheckerboardCPM(; threads); save_start = false).u[end]
         return hash((u.ownership, u.cell.volume))
     end
     """
@@ -446,6 +463,7 @@ end
             for v in (:exact, :window, :none)
                 print(" ", v, " ", thread_count_run(v; threads = true))
             end
+            print(" cluster ", compartment_run(; threads = true))
             """
         out = read(
             `$(Base.julia_cmd()) --startup-file=no -t 4 \
@@ -463,6 +481,11 @@ end
         @test four[:none] == single[:none]
         # in this process too, with its own thread count
         @test trial(:exact; threads = true) == single[:exact]
+        # Not yet: a copy step that reads or adds to cluster totals (the compartment
+        # model's cluster volume and surface) touches cells the coloring check does not
+        # claim, so two work items of one cluster race on those totals.
+        cluster = Base.invokelatest(mod.compartment_run; threads = false)
+        @test_broken four[:cluster] == cluster
     end
 end
 

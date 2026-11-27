@@ -1042,9 +1042,20 @@ end
         @test down_A > 0                                      # the runs move A
         # control: the unconstrained B splits
         @test up_B > 0
-        # a window covering the lattice decides every copy exactly (none refused for want
-        # of window) and keeps A whole. Its trajectory is not the one without window: that
-        # rule decides its copies after each phase, the window in place.
+        # a window covering the lattice is the exact rule: on SequentialCPM, where both
+        # decide in place, the same trajectory as no window
+        exact_seq, _ = global_run(
+            global_problem(model("GlobalConnectivityVeto", geom, periodic), σ0),
+            SequentialCPM(), 8
+        )
+        big_seq, _ = global_run(
+            global_problem(model("GlobalConnectivityVetoWBig", geom, periodic), σ0),
+            SequentialCPM(), 8
+        )
+        @test exact_seq == big_seq
+        # on the checkerboard it decides every copy (none refused for want of window) and
+        # keeps A whole while A moves. Its trajectory is not the one without window there:
+        # that rule decides its copies after each phase, the window in place.
         big, ib = global_run(
             global_problem(model("GlobalConnectivityVetoWBig", geom, periodic), σ0),
             CheckerboardCPM(), 8
@@ -1057,7 +1068,11 @@ end
             prev = now
         end
         @test up_A == 0
-        @test big[end] != σ0                                  # the run moves
+        is_A(c) = c != 0 && KINDS[c] === :A
+        moved_A = sum(zip(vcat([σ0], big[1:(end - 1)]), big)) do (before, after)
+            count(((x, y),) -> x != y && (is_A(x) || is_A(y)), zip(before, after))
+        end
+        @test moved_A > 0                                     # A gains or loses sites
         @test ib.stats.connectivity_deferred == 0
     end
 end
