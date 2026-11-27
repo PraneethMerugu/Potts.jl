@@ -758,8 +758,8 @@ end
 
 @inline function _dcopies_body!(
         c, dv, par, events, daughter, removed, cols, links, st, ruled,
-        ::Val{CL}, release::RL, births::BT
-    ) where {CL, RL, BT}
+        ::Val{CL}, release::RL, births::BT, transition!::TX, p, ctx, key, mcs
+    ) where {CL, RL, BT, TX}
     _on(dv, par) || return nothing
     # the serial counter passes the entries the planner took (the first stage writing state)
     c == 1 && _advance_births!(births, dv)
@@ -767,7 +767,12 @@ end
     # this stage, so a slot reused this round still reads as dead), and the daughter copies
     # the reset value; only a live cell's own columns are written (`Lifecycle.release`)
     _release!(release, st, c)
+    # a transition's state rule runs before the copy, so a daughter carries its values
     # bounds: c, d, k ≤ cap (file header)
+    raw = @inbounds events[c]
+    _transitions(_event(ruled, raw)) && _transition_rule!(
+        ruled, transition!, st, p, ctx, key, mcs, c % Int32, raw
+    )
     d = @inbounds daughter[c]
     if d > 0
         map(_CopyColumn(c, d), cols)
@@ -1028,7 +1033,7 @@ function run_lifecycle!(lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, ref
     fns = (;
         lc.before, lc.trigger, normal = _plane(lc.normal, T),
         cnormal = _plane(lc.cluster_normal, T), lc.kind, lc.daughter_kind, lc.divide!,
-        lc.cluster_divide!, lc.release, lc.owner_changed,
+        lc.cluster_divide!, lc.release, lc.owner_changed, lc.transition!,
     )
     surface = haskey(st.cell, :surface) && haskey(ctx, :surface)
     csurface = _has_clusters(st) && haskey(st.cell, :cluster_surface) &&
@@ -1222,7 +1227,7 @@ function _run_staged!(
         cap,
         (
             dv, par, buf.events, buf.daughter, buf.removed, D.cols, D.links, st,
-            ruled, CL, fns.release, opt.births,
+            ruled, CL, fns.release, opt.births, fns.transition!, p, ctx, key, mcs,
         )
     )
     _stage!(
@@ -1407,7 +1412,8 @@ end
         length(buf.events),
         (
             dv, par, buf.events, buf.daughter, buf.removed, cols, links,
-            st, ruled, clusters, fns.release, opt.births,
+            st, ruled, clusters, fns.release, opt.births, fns.transition!, p, ctx, key,
+            mcs,
         )
     )
     @synchronize

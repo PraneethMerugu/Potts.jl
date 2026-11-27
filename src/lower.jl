@@ -451,7 +451,7 @@ function _integrals_folds(sys::PottsSystem; observed = false)
             r for d in _p(sys, :divisions)
                 for (_, r) in d.rules if !(r isa Split)
         )...,
-        (r.when for r in _p(sys, :link_rules))...,
+        _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))...,
     ]
     tail = Any[
         _p(sys, :sweep).temperature, (
@@ -498,7 +498,7 @@ function _history_depths(sys::PottsSystem)
                 r for d in _p(sys, :divisions)
                     for (_, r) in d.rules if !(r isa Split)
             )...,
-            (r.when for r in _p(sys, :link_rules))..., (
+            _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))..., (
                 x for b in _p(sys, :discrete)
                     for x in b.next
             )...,

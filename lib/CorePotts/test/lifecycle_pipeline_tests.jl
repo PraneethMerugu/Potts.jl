@@ -49,6 +49,8 @@ function pl_trigger(rates)
     end
 end
 pl_kind(st, p, ctx, key, mcs, c) = Int32(st.cell.kind[c] % 3 + 1)
+# with rule-carrying events the kind hook also gets the rule index
+pl_kind(st, p, ctx, key, mcs, c, rule) = pl_kind(st, p, ctx, key, mcs, c)
 function pl_daughter_kind(st, p, ctx, key, mcs, c, k)
     return cell_draw(st, key, mcs, c, PL_DAUGHTER) < 0.5f0 ? k : Int32(k % 3 + 1)
 end

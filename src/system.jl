@@ -67,9 +67,9 @@ classifies them), the `@schedule`, the sweep and the field bindings
 - `sweep`: the sweep protocol (acceptance law, temperature, MCS duration).
 - The other fields are optional and default to empty: `frozen_kinds`, `kind_classes`,
   `parameters`, `variables`, `relations`, `energies`, `drives`, `constraints`, `updates`,
-  `equations`, `initialization_eqs`, `divisions`, `converts`, `relationships`,
-  `link_rules`, `observed`, `components`, `discrete`, `bcs`, `schedule`, `structural`,
-  `sources`, `metadata` and `bindings`.
+  `equations`, `initialization_eqs`, `divisions`, `transitions`, `retirements`,
+  `converts`, `relationships`, `link_rules`, `observed`, `components`, `discrete`, `bcs`,
+  `schedule`, `structural`, `sources`, `metadata` and `bindings`.
 
 See also [`PottsSystem`](@ref), [`Potts.part`](@ref).
 """
@@ -92,6 +92,9 @@ Base.@kwdef struct PottsPart
     # systems (initialization.jl)
     initialization_eqs::Vector{Equation} = Equation[]
     divisions::Vector{DivideRule} = DivideRule[]
+    # `@transition` and `@retire` rules, in declaration order
+    transitions::Vector{TransitionRule} = TransitionRule[]
+    retirements::Vector{RetireRule} = RetireRule[]
     # `@convert` passes (R8, D-233), in declaration order
     converts::Vector{ConvertSpec} = ConvertSpec[]
     relationships::Vector{RelationshipSpec} = RelationshipSpec[]
@@ -211,6 +214,21 @@ end
 
 """`getfield(getfield(sys, :part), f)`: a Potts payload field of `sys`."""
 _p(sys::PottsSystem, f::Symbol) = getfield(getfield(sys, :part), f)
+
+# The expressions of the `@transition` and `@retire` rules: their conditions and the values
+# of their state rules (read wherever the division expressions are read)
+function _event_rule_exprs(sys)
+    return Any[
+        (r.when for r in _p(sys, :transitions))...,
+        (v for r in _p(sys, :transitions) for (_, v) in r.rules)...,
+        (r.when for r in _p(sys, :retirements))...,
+    ]
+end
+# whether the model has a lifecycle rule (`@divide`, `@transition`, `@retire`)
+function _has_lifecycle_rules(sys)
+    return !isempty(_p(sys, :divisions)) || !isempty(_p(sys, :transitions)) ||
+        !isempty(_p(sys, :retirements))
+end
 
 """
     Potts.inner(sys::PottsSystem)
@@ -1485,9 +1503,8 @@ function _merge_fields(name, p, cs)
 end
 
 const _STATEMENT_FIELDS = (
-    :energies, :drives, :constraints, :updates, :divisions, :converts, :relationships,
-    :link_rules,
-    :discrete,
+    :energies, :drives, :constraints, :updates, :divisions, :transitions, :retirements,
+    :converts, :relationships, :link_rules, :discrete,
 )
 
 # What a composed component (a `compose` component, or a subsystem built from a Potts
@@ -2200,6 +2217,18 @@ function Base.show(io::IO, ::MIME"text/plain", sys::PottsSystem)
         println(
             io, "  divide  ", _domain_string(d.domain),
             _cadence_string(d.every), " when ", d.when
+        )
+    end
+    for r in _p(sys, :transitions)
+        println(
+            io, "  transition ", _domain_string(r.domain, _p(sys, :kinds)), " => ",
+            _kind_list((r.to,), _p(sys, :kinds)), _cadence_string(r.every), " when ", r.when
+        )
+    end
+    for r in _p(sys, :retirements)
+        println(
+            io, "  retire  ", _domain_string(r.domain, _p(sys, :kinds)),
+            _cadence_string(r.every), " when ", r.when
         )
     end
     for v in _p(sys, :converts)

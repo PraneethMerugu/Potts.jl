@@ -186,7 +186,8 @@ function _lc_host(o, events, rec, dv)
         st, o.ctx, o.key, lat = o.ctx.lattice, events, rec, dv,
         before = lc.before, release = lc.release, trigger = lc.trigger, kind = lc.kind,
         daughter_kind = lc.daughter_kind, normal = _plane(lc.normal, eltype(rec.normal)),
-        divide! = lc.divide!, owner_changed = lc.owner_changed, ruled = lc.rules, cols,
+        divide! = lc.divide!, transition! = lc.transition!,
+        owner_changed = lc.owner_changed, ruled = lc.rules, cols,
         links, births = _births(st), o.refresh,
     )
 end
@@ -363,7 +364,7 @@ removed and, with a daughter, the daughter's kind, the plane normal and the cent
     raw = @inbounds a.events[c]
     e = _event(a.ruled, raw)
     kn = if _transitions(e)
-        a.kind(st, a.p, a.ctx, a.key, a.mcs, c % Int32) % Int32
+        _kind_of(a.ruled, a.kind, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw) % Int32
     else
         @inbounds(st.cell.kind[c]) % Int32
     end
@@ -435,11 +436,16 @@ end
     return nothing
 end
 
-"""The fold hook, before event `k`'s trackers: the daughter `d` copies the cell's columns,
-takes the next generation and its serial; a removed cell and the daughter lose their
-links (their partners drop them)."""
+"""The fold hook, before event `k`'s trackers: a transitioning cell runs its state rule
+(`transition!`), then the daughter `d` copies the cell's columns, takes the next
+generation and its serial; a removed cell and the daughter lose their links (their
+partners drop them)."""
 @inline function _lc_fold!(a, c, k, d)
     st = a.st
+    raw = @inbounds a.events[c]
+    _transitions(_event(a.ruled, raw)) && _transition_rule!(
+        a.ruled, a.transition!, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw
+    )
     if d > 0
         map(_CopyColumn(c, d), a.cols)
         @inbounds st.cell.generation[d] += one(eltype(st.cell.generation))

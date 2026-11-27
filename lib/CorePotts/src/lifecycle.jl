@@ -162,6 +162,16 @@ end
     ) where {F}
     return f(st, p, ctx, key, mcs, parent, daughter, _rule(raw))
 end
+# the kind and the state rule of a transition: with rule-carrying events they also get the
+# index of the rule
+@inline _kind_of(::Val{false}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    f(st, p, ctx, key, mcs, c)
+@inline _kind_of(::Val{true}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    f(st, p, ctx, key, mcs, c, _rule(raw))
+@inline _transition_rule!(::Val{false}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    (f(st, p, ctx, key, mcs, c); nothing)
+@inline _transition_rule!(::Val{true}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    (f(st, p, ctx, key, mcs, c, _rule(raw)); nothing)
 
 """
     Lifecycle(trigger; normal = AlongMinorAxis(), kind, divide! = no_divide_rule,
@@ -227,7 +237,15 @@ also uses the copy order.
   [`AlongMajorAxis()`](@ref AlongMajorAxis), [`RandomPlane()`](@ref RandomPlane), or any
   function that returns a vector.
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
-  The default keeps the cell's kind.
+  The default keeps the cell's kind. With `rules = true` it takes the rule index as a
+  seventh argument.
+- `transition! = no_transition_rule`: `transition!(st, p, ctx, key, mcs, c)`, the state
+  rule of a transitioning cell `c`. It writes only cell `c`'s own columns (not the
+  trackers) and runs before a division of the same cell copies them, so both halves carry
+  its values. It must not read a column that the state rule of another cell writes. In
+  the split order it runs in the fold of the event round, before the kind changes; in the
+  copy order, in the copy stage after `release`. [`no_transition_rule`](@ref) does
+  nothing. With `rules = true` it takes the rule index as a seventh argument.
 - `divide! = no_divide_rule`: `divide!(st, p, ctx, key, mcs, parent, daughter)`, the
   daughter state rule, run after the default copy of every non-tracker cell quantity (for
   example, to halve extensive quantities). [`no_divide_rule`](@ref) does nothing. It
@@ -253,7 +271,8 @@ also uses the copy order.
   [`ruled_event(event, i)`](@ref ruled_event), naming the rule `i ≥ 1` that fired, and
   `divide!` and `cluster_divide!` take that index as an eighth argument (a cluster member
   gets its root's), so only the firing rule's daughter state rule runs. It is needed only
-  when two rules can fire for one cell.
+  when two rules can fire for one cell. `kind` and `transition!` then also take the
+  index.
 - `before = nothing`: `before(st, p, ctx, key, mcs, c)`, a cell update run for every cell
   `c` in `1:ncells(st)` at the start of the lifecycle of every MCS (also the MCS that the
   lifecycle does not check), as a `CellPhase` that runs right before the lifecycle. It
@@ -287,7 +306,7 @@ lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
 
 See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 """
-struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC, DK}
+struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC, DK, TX}
     trigger::TR
     normal::NO
     cluster_normal::CN
@@ -302,18 +321,19 @@ struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC, DK}
     # the site hook at every site whose owner changes, or `nothing`
     owner_changed::OC
     daughter_kind::DK           # the kind of a division's daughter
+    transition!::TX             # the state rule of a transitioning cell
 end
 function Lifecycle(
         trigger; normal = AlongMinorAxis(), kind = keep_kind, divide! = no_divide_rule,
         rebuild! = no_rebuild, every::Integer = 1, cluster_normal = normal,
         cluster_divide! = divide!,
         rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
-        daughter_kind = parent_kind
+        daughter_kind = parent_kind, transition! = no_transition_rule
     )
     return Lifecycle(
         trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
         rebuild!, Int(every), Val(rules), before,
-        release, owner_changed, daughter_kind
+        release, owner_changed, daughter_kind, transition!
     )
 end
 
@@ -343,8 +363,23 @@ end
 
 no_rebuild(st, p, ctx, backend) = nothing
 
-# bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+"""
+    keep_kind(st, p, ctx, key, mcs, c) -> kind
+    keep_kind(st, p, ctx, key, mcs, c, rule) -> kind
+
+The default `kind` hook of a [`Lifecycle`](@ref): a transitioning cell `c` keeps its kind.
+
+# Arguments
+- `st`, `p`, `ctx`, `key`, `mcs`: the state, parameters, context, RNG key and MCS.
+- `c`: the transitioning cell.
+- `rule`: the index of the firing rule, with rule-carrying events.
+
+# Returns
+- The kind of `c` in `st`.
+"""
 @inline keep_kind(st, p, ctx, key, mcs, c) = @inbounds st.cell.kind[c]
+@inline keep_kind(st, p, ctx, key, mcs, c, rule) = @inbounds st.cell.kind[c]
+# (bounds, both methods: c is a live cell id ≤ capacity; the lifecycle calls them per cell)
 """
     parent_kind(st, p, ctx, key, mcs, c, k) -> Int32
     parent_kind(st, p, ctx, key, mcs, c, k, rule) -> Int32
@@ -381,6 +416,21 @@ keeps the default copy of its parent's values.
 """
 @inline no_divide_rule(st, p, ctx, key, mcs, parent, daughter) = nothing
 @inline no_divide_rule(st, p, ctx, key, mcs, parent, daughter, rule) = nothing
+
+"""
+    no_transition_rule(st, p, ctx, key, mcs, c) -> nothing
+    no_transition_rule(st, p, ctx, key, mcs, c, rule) -> nothing
+
+The default transition state rule of a [`Lifecycle`](@ref): it does nothing, so a
+transitioning cell keeps every column value.
+
+# Arguments
+- `st`, `p`, `ctx`, `key`, `mcs`: the state, parameters, context, RNG key and MCS.
+- `c`: the transitioning cell.
+- `rule`: the index of the firing rule, with rule-carrying events.
+"""
+@inline no_transition_rule(st, p, ctx, key, mcs, c) = nothing
+@inline no_transition_rule(st, p, ctx, key, mcs, c, rule) = nothing
 
 const STREAM_DIVISION_PLANE = stream_id("CorePotts.division_plane")
 
@@ -561,7 +611,7 @@ end
     d = @inbounds daughter[c]
     divides = d > 0 && (b == EVENT_DIVIDE || b == EVENT_DIVIDE_CLUSTER)
     if _transitions(e)
-        k = kindf(st, p, ctx, key, mcs, Int32(c))
+        k = _kind_of(ruled, kindf, st, p, ctx, key, mcs, Int32(c), raw)
         @inbounds st.cell.kind[c] = k
     end
     if divides
