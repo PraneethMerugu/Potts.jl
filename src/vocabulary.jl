@@ -1214,15 +1214,16 @@ function _fold_or_gather(fold, body, R, s, cond; kws...)
         return _gather(fold, body, Around(R, s), cond; kws...)
     (isempty(kws) || (_symbolic_kws(fold) && (R === cells || R === members))) ||
         return if cond === nothing
-        fold((body(n) for n in R(s)); kws...)
+        _plain_fold(fold)((body(n) for n in R(s)); kws...)
     else
-        fold((body(n) for n in R(s) if cond(n)); kws...)
+        _plain_fold(fold)((body(n) for n in R(s) if cond(n)); kws...)
     end
     # `contacts(rel)` (D-150)
     R isa ContactDomain && return _contact_fold(fold, body, R(s), cond)
     R === cells && return _population(fold, body, cells(s), cond; kws...)
     # a cluster's members (R6)
     R === members && return _population(fold, body, members(s), cond; kws...)
+    _plain_fold(fold)
     return if cond === nothing
         fold(body(n) for n in R(s))
     else
@@ -1238,18 +1239,38 @@ function _fold_iter(fold, body, itr, cond; kws...)
     itr === cells && (itr = CellDomain(Int[]))
     pop = itr isa _Population
     (isempty(kws) || (pop && _symbolic_kws(fold))) || return if cond === nothing
-        fold((body(n) for n in itr); kws...)
+        _plain_fold(fold)((body(n) for n in itr); kws...)
     else
-        fold((body(n) for n in itr if cond(n)); kws...)
+        _plain_fold(fold)((body(n) for n in itr if cond(n)); kws...)
     end
     pop && return _population(fold, body, itr, cond; kws...)
     # a cell's contacts (D-150)
     itr isa ContactDomain && return _contact_fold(fold, body, itr, cond)
+    _plain_fold(fold)
     return if cond === nothing
         fold(body(n) for n in itr)
     else
         fold(body(n) for n in itr if cond(n))
     end
+end
+
+"""
+    _plain_fold(fold) -> fold
+
+`fold` for a generator over a plain Julia iterator inside a model. `argmax` and `only` are
+refused: over a relation or a population they give the element, while Julia's generator
+form gives a position, so the same spelling would mean two things.
+"""
+function _plain_fold(fold::F) where {F}
+    (fold === argmax || fold === only) && throw(
+        ArgumentError(
+            "`$fold(x for … in itr)` over a plain Julia iterator inside a \
+                model: inside models this spelling folds over a relation, `cells`, \
+                `members` or `sites` and gives the element; write `argmax(f, itr)` or \
+                `only(itr)` for a plain collection"
+        )
+    )
+    return fold
 end
 
 const _POPULATION_FOLDS = (
@@ -1351,19 +1372,27 @@ mean(itr) = sum(itr) / length(itr)
 """
 `var(itr; corrected = true)`: the variance of `itr` (a fold over relations and populations
 inside models), as `Statistics.var`: the sample variance with `corrected = true` (divided
-by `n - 1`), the population variance with `corrected = false` (by `n`). Fewer than two
-values (one with `corrected = false`) give `NaN`. Welford's one-pass update, stable in
-`Float32`.
+by `n - 1`), the population variance with `corrected = false` (by `n`). `NaN` for fewer
+than two values, or for no value with `corrected = false`; an empty input of a float type
+gives that type's `NaN`. Welford's one-pass update, stable in `Float32`.
 """
 function var(itr; corrected::Bool = true)
-    n, m, s = 0, false, false
-    for x in itr
+    y = iterate(itr)
+    if y === nothing
+        F = Base.promote_op(float, eltype(itr))
+        return F <: AbstractFloat ? F(NaN) : NaN
+    end
+    x, state = y
+    n, m = 1, float(x)
+    s = zero(m)
+    while (y = iterate(itr, state)) !== nothing
+        x, state = y
         n += 1
         d = x - m
         m += d / n
         s += d * (x - m)
     end
-    return n <= corrected ? oftype(float(s), NaN) : s / (n - corrected)
+    return n <= corrected ? oftype(s, NaN) : s / (n - corrected)
 end
 
 """

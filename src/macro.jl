@@ -2030,7 +2030,10 @@ function _rewrite_gather(fold, gen, params = nothing)
     P = :(Potts)
     body = gen.args[1]
     kws = params === nothing ? () : (Expr(:parameters, map(rewrite, params.args)...),)
-    plain = Expr(:call, fold, kws..., Expr(:generator, map(rewrite, gen.args)...))
+    plain = Expr(
+        :call, :($P._plain_fold($fold)), kws...,
+        Expr(:generator, map(rewrite, gen.args)...),
+    )
     # several iterators (`for i in 1:2, j in 1:3`): ordinary Julia (A-40)
     length(gen.args) > 2 && return plain
     spec = gen.args[2]
