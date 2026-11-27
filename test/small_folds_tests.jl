@@ -1,7 +1,7 @@
 # The picking folds `argmax` and `only` and the variance `var`, over cells and over a
-# relation around a site: each checked against Julia's own fold on random states, on the CPU (Float64
-# and Float32) and on the device (Float32), with negative controls for the tie rule and the
-# status word.
+# relation around a site: each checked against Julia's own fold on random states, on the
+# CPU (Float64 and Float32) and on the device (Float32), with negative controls for the tie
+# rule and the status word.
 
 @testsetup module SmallFoldsSetup
 using Potts, Test, StableRNGs, Statistics
