@@ -303,6 +303,7 @@ function _statement_exprs(sys::PottsSystem)
         (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
         _p(sys, :sweep).temperature,
         (x for b in _p(sys, :discrete) for x in b.next)...,
+        (x for v in _p(sys, :converts) for x in _convert_exprs(v))..., _bcs_exprs(sys)...,
     ]
 end
 
