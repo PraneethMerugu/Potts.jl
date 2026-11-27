@@ -26,6 +26,7 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # Atomix's documented atomics (GPU-portable); not declared public
     Symbol("@atomic"),
     Symbol("@atomicreplace"),
+    Symbol("@atomicswap"),
     # KernelAbstractions.zeros(backend, T, dims): KA's documented device allocator; KA
     # declares no public API
     :zeros,

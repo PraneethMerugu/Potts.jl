@@ -1274,14 +1274,8 @@ end
     # bounds: j ≤ capacity + G columns; rows 1 + 2nc of pint and N + npairs(N) of pmom
     acc.moved != 0 && Atomix.@atomic pint[1, j] += acc.moved
     map(_FlushCounts(pint, j, p.nc), p.contacts, acc.dc, acc.dt)
-    for q in 1:N
-        v = acc.m1[q]
-        v != 0 && Atomix.@atomic pmom[q, j] += v
-    end
-    for q in 1:npairs(N)
-        v = acc.m2[q]
-        v != 0 && Atomix.@atomic pmom[N + q, j] += v
-    end
+    _walk_atomic_rows!(pmom, acc.m1, 0, j)
+    _walk_atomic_rows!(pmom, acc.m2, N, j)
     _walk_moments_flush!(p.tg, acc.m1t, acc.m2t, j)
     map(_FlushSum(j), p.psum, acc.sums)
     return nothing
@@ -1290,15 +1284,20 @@ end
 """Add a run's moments about its add target to slot `j` of the target partials."""
 @inline _walk_moments_flush!(::Nothing, m1t, m2t, j) = nothing
 @inline function _walk_moments_flush!(tg::NamedTuple, m1t::NTuple{N}, m2t, j) where {N}
-    pmom = tg.pmom
-    # bounds: j ≤ capacity + G columns; N + npairs(N) rows
-    for q in 1:N
-        v = m1t[q]
-        v != 0 && Atomix.@atomic pmom[q, j] += v
-    end
-    for q in 1:npairs(N)
-        v = m2t[q]
-        v != 0 && Atomix.@atomic pmom[N + q, j] += v
+    _walk_atomic_rows!(tg.pmom, m1t, 0, j)
+    _walk_atomic_rows!(tg.pmom, m2t, N, j)
+    return nothing
+end
+
+"""Atomically add each nonzero entry `v[q]` to `a[base + q, j]`. The loop is unrolled
+(`ntuple`): a tuple read at a loop index goes through device scratch memory, which gave
+wrong partials on ROCm in a large pass-1 kernel."""
+@inline function _walk_atomic_rows!(a, v::NTuple{K}, base, j) where {K}
+    ntuple(Val(K)) do q
+        x = v[q]
+        # bounds: base + q ≤ the rows of a (N + npairs(N) moments); j ≤ its columns
+        x != 0 && Atomix.@atomic a[base + q, j] += x
+        nothing
     end
     return nothing
 end
