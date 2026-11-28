@@ -1,8 +1,8 @@
 # CheckerboardCPM, the lockless block scheme: the
 # layout, the stays, the copy counts, the serial pass and the lockless trackers. On the CPU
-# the work items of a phase share no cell or run one after another, so ΔH and every tracker
-# are exact there (cluster totals aside, below); the device tests (gpu.jl) check the
-# trackers after concurrent runs. The closeness to SequentialCPM is
+# the work items of a phase share no cell, nor a cluster whose totals they read, or they run
+# one after another, so ΔH and every tracker are exact there; the device tests (gpu.jl)
+# check the trackers after concurrent runs. The closeness to SequentialCPM is
 # measured by `benchmark/kinetics.jl` and `benchmark/kinetics/`, not here; these tests pin
 # correctness.
 
@@ -21,12 +21,14 @@ include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 # A Graner–Glazier run on the checkerboard with a `Global` veto, exact (no window) or in a
 # window of 2, or no veto, at L = 800 with sub-regions of side 2, so that a work item makes
 # several attempts per phase, an exact search is deferred past later ones, and a phase
-# (2500 blocks) is ten workgroups. Run in a 1-thread and a 4-thread process and here (the
-# thread-count test below).
+# (2500 blocks) is ten workgroups. And a compartment run whose copy step reads the cluster
+# totals, at L = 1024 (16384 blocks, 64 workgroups), each nucleus in the cluster of a
+# cytoplasm half the cell list away, so two work items of a phase can change one cluster's
+# totals. Run in a 1-thread and a 4-thread process and here (the thread-count test below).
 const THREAD_COUNT_RUN = "using StaticArrays\n" *
     join(
     "Base.include(@__MODULE__, $(repr(joinpath(@__DIR__, "shared", file))))\n"
-        for file in ("gg_model.jl",)
+        for file in ("gg_model.jl", "compartments.jl")
 ) * raw"""
     function post_global(st, p, prop, ctx, stage, w)
         CorePotts.global_gains(st.ownership, ctx, prop, Val(false)) || return Int32(2)
@@ -56,6 +58,24 @@ const THREAD_COUNT_RUN = "using StaticArrays\n" *
         sol = solve(prob, CheckerboardCPM(; region = 2); save_start = false)
         u = sol.u[end]
         return hash((u.ownership, u.cell.volume))
+    end
+    function cluster_run()
+        L = 1024
+        σ, kinds, cluster = compartment_cells((L, L), 4, 2)
+        n = length(kinds) ÷ 2
+        cluster[(n + 1):end] .= Int32[mod(c - 1 + n ÷ 2, n) + 1 for c in 1:n]
+        lat = Lattice((L, L))
+        f, p = compartment_model(; λs = 0.05, Vc = 16.0, Sc = 16.0)
+        p = merge(p, (; V0 = (12.0, 4.0)))
+        cell = init_clusters(σ, cluster, lat; relation = Moore(1))
+        prob = PottsProblem(
+            f, initial_state(σ, kinds; cell), lat, (0, 6), p;
+            relations = (; surface = Moore(1)), seed = 3
+        )
+        u = solve(prob, CheckerboardCPM(); save_start = false).u[end]
+        return hash(
+            (u.ownership, u.cell.volume, u.cell.cluster_volume, u.cell.cluster_surface)
+        )
     end
     """
 include("shared/export_all.jl")
@@ -444,6 +464,7 @@ end
             for v in (:exact, :window, :none)
                 print(" ", v, " ", thread_count_run(v))
             end
+            print(" cluster ", cluster_run())
             """
         function runs(t)
             out = read(
@@ -466,13 +487,9 @@ end
         @test four[:none] == single[:none]
         # in this process too, with its own thread count
         @test Base.invokelatest(mod.thread_count_run, :exact) == single[:exact]
-        # Not yet: a copy step that reads or adds to cluster totals (the compartment
-        # model's cluster volume and surface) reaches cells the coloring check does not
-        # claim, so two work items on far-apart cells of one cluster race on those totals.
-        # Small compartments whose nucleus joins a cytoplasm half of a 1024² lattice away
-        # diverged at 4 threads; whether a race shows depends on the machine's load, so it
-        # is recorded, not asserted.
-        @test_skip cluster_run(; threads = 4) == cluster_run(; threads = 1)
+        # a copy step that reads the cluster totals: the phase check claims the cluster
+        # roots of the copies' cells, so items of one cluster do not run together
+        @test four[:cluster] == single[:cluster]
     end
 end
 

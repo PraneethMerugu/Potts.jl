@@ -71,12 +71,13 @@ weak (λ_act = 100), and about 1 % faster at λ_act = 300.
   at once. Copies of one cell in flight together each read the cell's totals from before
   the other's commit, so the kinetics drift further from `SequentialCPM`'s.
 - **Reproducible on the CPU, not on a device.** On the CPU, a run is the same from its
-  seed at any thread count. One exception remains for now: if a copy step reads a
-  cluster total or adds non-integer values to one (the cluster volume and surface of
-  compartments), or reads another cell's state through an index, two copies of one
-  cluster can run at once. Such a model is reproducible only on one Julia thread. On a
-  device, the outcome depends on the timing of the work items, so the same seed does not
-  give the same run.
+  seed at any thread count. This includes compartments: if a copy step reads a cluster
+  total or adds non-integer values to one (the cluster volume and surface), a phase
+  whose copies can change the totals of one cluster from two blocks runs one block after
+  another. Clusters that span more than one block spacing therefore gain nothing from
+  threads. One exception remains for now: a copy step that reads another cell's state
+  through an index is reproducible only on one Julia thread. On a device, the outcome
+  depends on the timing of the work items, so the same seed does not give the same run.
 - **Threads on the CPU.** Each phase runs in workgroups of 256 blocks, spread over the
   Julia threads; a phase of at most 256 blocks runs on the calling task. In a threaded
   ensemble, the workgroups of each trajectory share the threads with the other

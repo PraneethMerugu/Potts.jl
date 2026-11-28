@@ -15,7 +15,13 @@ function compartment_cells(dims, side, core)
     return σ, vcat(fill(Int32(1), ncl), fill(Int32(2), ncl)), cluster
 end
 
-function compartment_model(; λc = 1.0, Vc = 64.0, λs = 0.0, Sc = 32.0, Jint = 2.0)
+"""The nucleus/cytoplasm model: cell volumes, cluster volume and surface energies, and an
+internal contact energy within a cluster. Its copy step reads the cluster totals, so its
+footprint claims cluster roots; `cluster_roots = false` turns the claim off (a negative
+control, not a valid model for threaded runs)."""
+function compartment_model(;
+        λc = 1.0, Vc = 64.0, λs = 0.0, Sc = 32.0, Jint = 2.0, cluster_roots = true
+    )
     function dH(st, p, prop, ctx)
         function J(a, b)
             return if same_cluster(st.cell, a, b)
@@ -48,7 +54,10 @@ function compartment_model(; λc = 1.0, Vc = 64.0, λs = 0.0, Sc = 32.0, Jint = 
         V0 = (48.0, 16.0), λc, Vc, λs, Sc, T = 10.0,
     )
     alive(st, p, prop, ctx) = forbid_extinction(st.cell.volume, prop)
-    f = CPMFunction(dH; commit!, temperature = gg_temperature, constraint = alive)
+    f = CPMFunction(
+        dH; commit!, temperature = gg_temperature, constraint = alive,
+        footprint = Footprint(; cluster_roots)
+    )
     return f, p
 end
 
