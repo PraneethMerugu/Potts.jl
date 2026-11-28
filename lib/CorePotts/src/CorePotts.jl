@@ -58,7 +58,8 @@ export cluster_of, same_cluster, init_clusters, recompute_cluster_volume,
     recompute_cluster_surface, commit_cluster_volume!, cluster_volume_delta,
     cluster_surface_change, cluster_surface_delta, commit_cluster_surface!
 export FieldPhase, owner_kind
-export Metropolis, Barker, SequentialCPM, CheckerboardCPM
+export Metropolis, Barker, MetropolisHastings, UnlikeNeighbor
+export SequentialCPM, CheckerboardCPM
 export PottsProblem, PottsIntegrator, PottsSolution, current_state, refresh_frozen!,
     frozen_sites, StateIndex, getu, setu, getp, setp
 export init, solve, solve!, step!, remake, CPU
@@ -123,6 +124,7 @@ include("lifecycle_planner.jl")
 include("convert.jl")
 include("trackers.jl")
 include("algorithms.jl")
+include("proposal_laws.jl")
 include("sequential.jl")
 include("boundary_site.jl")
 include("checkerboard.jl")

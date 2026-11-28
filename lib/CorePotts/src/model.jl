@@ -287,8 +287,8 @@ end
 """
     CPMFunction(delta_H; commit! = commit_volume!, constraint = always, temperature,
                 bias = no_bias, phases = Phases(), lifecycle = nothing,
-                acceptance = nothing, footprint = Footprint(), fingerprint = 0,
-                sys = nothing, track = nothing, connectivity = nothing)
+                acceptance = nothing, attempts = 1, footprint = Footprint(),
+                fingerprint = 0, sys = nothing, track = nothing, connectivity = nothing)
 
 The model, as plain Julia functions: the numerical analogue of `ODEFunction`.
 
@@ -316,6 +316,9 @@ may narrow it to the relations that its generated copy-step functions read
 - `lifecycle = nothing`: division, removal and transition rules ([`Lifecycle`](@ref)).
 - `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref) or
   [`Barker`](@ref)), used unless the algorithm sets one. `nothing` means `Metropolis()`.
+- `attempts = 1`: copy attempts per mobile site in one MCS, an integer of at least 1.
+  `attempts = k` makes `k · N` attempts per MCS, `N` the number of mobile sites
+  (`stats.attempts` counts them); for a fraction of an MCS, use a [`Repeat`](@ref).
 - `footprint = Footprint()`: the read and write distances ([`Footprint`](@ref)).
 - `fingerprint = 0`: an identity of the model's code, stored as `UInt64`.
 - `sys = nothing`: the symbolic system the functions came from, or `nothing`.
@@ -348,6 +351,7 @@ struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO}
     phases::PH
     lifecycle::LC
     acceptance::AC
+    attempts::Int
     footprint::Footprint
     fingerprint::UInt64
     sys::SYS
@@ -358,12 +362,16 @@ end
 function CPMFunction(
         delta_H; commit! = commit_volume!, constraint = always,
         temperature, bias = no_bias, phases = NO_PHASES,
-        lifecycle = nothing, acceptance = nothing, footprint = Footprint(), fingerprint = 0,
-        sys = nothing, track = nothing, connectivity = nothing
+        lifecycle = nothing, acceptance = nothing, attempts::Integer = 1,
+        footprint = Footprint(), fingerprint = 0, sys = nothing, track = nothing,
+        connectivity = nothing
+    )
+    attempts >= 1 || throw(
+        ArgumentError("CPMFunction(…; attempts = $attempts): use an integer of at least 1")
     )
     return CPMFunction(
-        delta_H, commit!, constraint, temperature, bias, phases,
-        lifecycle, acceptance, footprint, UInt64(fingerprint), sys, track, connectivity
+        delta_H, commit!, constraint, temperature, bias, phases, lifecycle, acceptance,
+        Int(attempts), footprint, UInt64(fingerprint), sys, track, connectivity
     )
 end
 

@@ -73,6 +73,59 @@ function _device_law(law::Barker{Float64}, backend)
     return Exec.default_float(backend) <: Float64 ? law : Barker(Float32(law.offset))
 end
 
+"""
+    MetropolisHastings(; offset = 0)
+
+The Metropolis-Hastings rule: accept a copy attempt with probability
+`min(1, R · exp(-(ΔH - offset)/T))`, where `R` is the proposal ratio of the copy.
+
+`R` is the probability of the reverse copy over the probability of the copy, both under the
+proposal law ([`UnlikeNeighbor`](@ref) or a plain relation). With `R`, the chain satisfies
+detailed balance with respect to the Boltzmann distribution `exp(-H/T)` on the states that
+the moves connect: plain [`Metropolis`](@ref) does not, because the neighbor-copy proposal
+is not symmetric. The models of the literature run the uncorrected chain, and their
+kinetics depend on it. Use this rule when the stationary distribution matters, not the
+kinetics. It is an algorithm choice (`SequentialCPM(; acceptance = MetropolisHastings())`),
+not a model law.
+
+Let the target site `t` hold cell `a` and the source hold cell `b`. Of the on-lattice,
+mobile proposal neighbors of `t` (the site itself excluded), `m` are counted, `n_a` belong
+to `a` and `n_b` to `b`. Then:
+
+- a plain relation (one neighbor drawn uniformly): `R = n_a / n_b`;
+- `UnlikeNeighbor`: `R = (n_a / (m - n_b)) / (n_b / (m - n_a))`.
+
+With `n_a = 0`, `R = 0`: the reverse copy is impossible, so the copy is refused. Under this
+rule a cell never loses its last site.
+
+At `T ≤ 0` the rule takes the limit `T → 0`: a copy with `ΔH < offset` is accepted if
+`R > 0`, a tie (`ΔH == offset`) with probability `R/2` (½ for `R = 1`, as `Metropolis`),
+and any other copy is refused. When the backend's default float type is not `Float64` (on a
+device), a `Float64` offset is stored as `Float32`.
+
+# Keywords
+- `offset = 0`: the shift of the energy change.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> MetropolisHastings(; offset = 2.0).offset
+2.0
+```
+
+See also [`UnlikeNeighbor`](@ref), [`Metropolis`](@ref), [`SequentialCPM`](@ref).
+"""
+struct MetropolisHastings{T} <: AbstractAcceptanceLaw
+    offset::T
+end
+MetropolisHastings(; offset = 0) = MetropolisHastings(offset)
+
+function _device_law(law::MetropolisHastings{Float64}, backend)
+    return Exec.default_float(backend) <: Float64 ? law :
+        MetropolisHastings(Float32(law.offset))
+end
+
 @inline function accept(law::Metropolis, dH::T, temperature::T, u::T) where {T}
     x = dH - T(law.offset)
     if temperature <= zero(T)
@@ -85,6 +138,17 @@ end
     x = dH - T(law.offset)
     temperature <= zero(T) && return x < zero(T) || (x == zero(T) && u < T(0.5))
     return u < inv(one(T) + exp(x / temperature))
+end
+
+# `ratio`: the proposal ratio R ≥ 0 of the copy (`proposal_ratio`)
+@inline function accept(
+        law::MetropolisHastings, dH::T, temperature::T, u::T, ratio::T
+    ) where {T}
+    x = dH - T(law.offset)
+    if temperature <= zero(T)
+        return (x < zero(T) && ratio > zero(T)) || (x == zero(T) && u < ratio / 2)
+    end
+    return u < ratio * exp(-x / temperature)
 end
 
 abstract type AbstractCPMAlgorithm <: SciMLBase.AbstractSciMLAlgorithm end

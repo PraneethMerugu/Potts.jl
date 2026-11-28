@@ -218,22 +218,25 @@ function _boundary_sites(integ)
 end
 
 # Returns `(accepted, status, tracked)`, as `sequential_mcs!`. RNG: draw `j` of the MCS (the
-# j-th boundary pick) gives the skip, the site in B, the direction and the acceptance.
+# j-th boundary pick) gives the skip, the site in B, the direction and the acceptance. The
+# MCS makes `attempts · N` attempts (the model's `attempts`). The skipped picks are counted
+# exactly, so each attempt has the law of a `sequential_mcs!` attempt: a proposal law and
+# its Hastings ratio need no correction for the boundary set (D-356).
 function boundary_site_mcs!(
         st, f::F, p, ctx, law::L, key::RNGKey, mcs::Integer, B::BoundaryCache,
-        track::TK = nothing
+        track::TK = nothing, attempts::Int = 1
     ) where {F, L, TK}
     σ = st.ownership
     lat = ctx.lattice
     mob = ctx.mobility
     offsets = ctx.proposal.offsets
     nsite = nmobile(mob, lat)
-    K = length(ctx.proposal)
+    M = nsite * attempts
     _sync_boundary!(B, σ, mob, lat, offsets)
     accepted = 0
     tracked = track === nothing ? nothing : 0.0
     # attempts of this MCS used so far (null skips included)
-    attempts = 0
+    used = 0
     j = 0
     while true
         n = B.n
@@ -243,17 +246,19 @@ function boundary_site_mcs!(
         if n < nsite
             # the null attempts before this one
             g = log(uniform(Float64, rg)) / _skip_lq!(B, n, nsite)
-            g < nsite - attempts || break
-            attempts += unsafe_trunc(Int, g) + 1             # 0 ≤ g < nsite - attempts
+            g < M - used || break
+            used += unsafe_trunc(Int, g) + 1                 # 0 ≤ g < M - used
         else
-            attempts < nsite || break
-            attempts += 1
+            used < M || break
+            used += 1
         end
         # the pick ∈ 0:n-1. In the two-word regime (the context's type, set by the caller
         # above 2^24 mobile sites) the second word is draw j's local index 1 (D-247)
         t = Int(@inbounds B.list[_boundary_pick(_pick_regime(ctx), rt, key, mcs, j, n) + 1])
         x = coordinates(lat, t)
-        dir = bounded(rd, K) + 1
+        dir = _source_dir(rd, σ, ctx, t, x)
+        dir == 0 && continue
+        # bounds: dir ∈ 1:K, K = length(offsets)
         inside, y = shift(lat, x, @inbounds offsets[dir])
         inside || continue
         s = linear_index(lat, y)
@@ -268,7 +273,7 @@ function boundary_site_mcs!(
         T = typeof(temperature)
         dH = _effective_dH(f, dH0, temperature, st, p, prop, ctx)
         isfinite(dH) || return accepted, STATUS_NONFINITE, tracked
-        if accept(law, T(dH), temperature, uniform(T, ra))
+        if _accept(law, σ, ctx, prop, T(dH), temperature, uniform(T, ra))
             # the whole-cell veto (`Global`) after the draw: the same trajectory as
             # before ΔH, at a fraction of the cost (no code without it)
             has_post(f) && _post(f)(st, p, prop, ctx, GlobalSearch()) != GLOBAL_PASS &&
