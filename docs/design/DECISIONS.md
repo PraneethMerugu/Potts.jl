@@ -6157,7 +6157,8 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   `MetropolisHastings` below 1e-10 for both.
 - **Tests (`lib/CorePotts/test/proposal_laws_tests.jl`).** Exact finite-time kinetics with
   `UnlikeNeighbor` under Metropolis and Hastings on `SequentialCPM`, `skip_interior` and
-  `CheckerboardCPM` (oracle_core.jl gains the law); Boltzmann reached by the Hastings
+  `CheckerboardCPM`, on Closed 3 × 2, Periodic 3 × 3 and Closed 3 × 3 with a frozen site
+  (oracle_core.jl gains the law and frozen sites); Boltzmann reached by the Hastings
   chains on the complete graph (both laws, both algorithms) and on the torus
   (`skip_interior`, sequential, checkerboard); the negative control (plain Metropolis
   misses Boltzmann, and matches its own exact stationary law); `attempts`: counts on every
