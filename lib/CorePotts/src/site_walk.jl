@@ -164,9 +164,9 @@ about its anchor, in one pass over the lattice (a round without events walks no 
   minima `(; min, stale, values)` (`min[c]` the least `values[s]` over the sites of `c`,
   `typemax` for none; `Int32`, `Int64`, `Float32` or `Float64`; `stale::Bool` flags as in
   [`recompute_site_min!`](@ref); no NaN in the values: checked when the walk is built,
-  and the caller's to keep for values written later) and the `Int32` Euler columns
-  `euler` and `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and
-  `Val(:full)`). `clusters = (; label, volume, surface, relation)` keeps two trackers by
+  and the caller's to keep for values written later) and the Euler columns `euler` and
+  `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and `Val(:full)`; integers
+  or floats). `clusters = (; label, volume, surface, relation)` keeps two trackers by
   label: `label[c]` (`Int32`) the label of cell `c` (a compartment cluster), `volume` the
   sites of each label (integers or floats; `nothing` for none) and `surface` the weighted
   pairs of the resolved, symmetric `relation` from the sites of each label to sites of
@@ -428,8 +428,11 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
     foreach(eu) do x
         length(x.col) == cap ||
             throw(DimensionMismatch("an Euler column must hold the capacity"))
-        eltype(x.col) === Int32 ||
-            throw(ArgumentError("an Euler column must hold Int32"))
+        _walk_number_type(eltype(x.col)) || throw(
+            ArgumentError(
+                "an Euler column must hold integers or floats, got $(eltype(x.col))"
+            )
+        )
     end
     isempty(eu) || check_shell_lattice(lat, "euler")
     return nothing
@@ -2402,11 +2405,17 @@ struct _EulerAdd
     c::Int32
 end
 # bounds of the two below: c ≤ the capacity, the length of the column
-@inline (f::_EulerAdd)(x, v) = (@inbounds x.col[f.c] += v; nothing)
+@inline function (f::_EulerAdd)(x, v)
+    @inbounds x.col[f.c] += _walk_number(eltype(x.col), v)
+    return nothing
+end
 struct _EulerSet
     c::Int32
 end
-@inline (f::_EulerSet)(x, v) = (@inbounds x.col[f.c] = v; nothing)
+@inline function (f::_EulerSet)(x, v)
+    @inbounds x.col[f.c] = _walk_number(eltype(x.col), v)
+    return nothing
+end
 # the exact minimum (row `r` of the keys) set, and its stale flag cleared
 struct _MinFold
     c::Int32

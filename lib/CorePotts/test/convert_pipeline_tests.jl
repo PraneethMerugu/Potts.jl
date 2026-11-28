@@ -134,12 +134,12 @@ end
 kind `fresh` for its slots, clusters when `clusters`, floats of type `T`, frozen dynamics
 unless `live` (`pass = nothing`: no pass; a tuple: several passes). `own`: a given
 ownership with cells `1:maximum(own)` instead. `weighted`: a float surface over a
-weighted relation (dyadic weights: exact sums in any order). The cluster volume has
-type `V` (`nothing`: none)."""
+weighted relation (dyadic weights: exact sums in any order). `euler` adds both Euler
+columns, of type `E`; the cluster volume has type `V` (`nothing`: none)."""
 function cv_problem(
         rng, lat; n = 0, spare, fresh = CV_FRESH, clusters = false, T = Float64,
         live = false, pass = cv_pass(fresh), own = nothing, weighted = false,
-        euler = false, O = Int32, V = Int32
+        euler = false, O = Int32, E = Int32, V = Int32
     )
     σ, m = own === nothing ? cv_ownership(rng, lat, n, 0.15) : (own, Int(maximum(own)))
     kinds = rand(rng, Int32(1):Int32(3), m)
@@ -161,8 +161,8 @@ function cv_problem(
     euler && (
         cell = merge(
             cell, (;
-                euler = recompute_euler(σ, lat, Val(:face), m),
-                euler_full = recompute_euler(σ, lat, Val(:full), m),
+                euler = E.(recompute_euler(σ, lat, Val(:face), m)),
+                euler_full = E.(recompute_euler(σ, lat, Val(:full), m)),
             )
         )
     )
@@ -413,6 +413,15 @@ end
     for (lat, n, spare) in cases, V in (Float64, nothing)
         prob = cv_problem(rng, lat; n, spare, clusters = true, V)
         @test haskey(prob.u0.cell, :cluster_volume) == (V !== nothing)
+        res = cv_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+    end
+    # Euler columns of other number types
+    for (lat, n, spare) in cases, E in (Int64, Float32)
+        prob = cv_problem(rng, lat; n, spare, clusters = true, euler = true, E)
+        @test eltype(prob.u0.cell.euler) === E
         res = cv_compare(prob, 12)
         @test res.same
         @test res.recount

@@ -137,11 +137,11 @@ end
 two contact counts, a birth counter, `frozen` sites of kind 3 when `frozen`, floats of type
 `T`. `rich`: the rich lifecycle, with random references and links. The surface has type
 `S` over relation `srel`, the first contact count is over `crel` and the second has type
-`C`; `euler` adds both Euler columns; the ownership has type `O`."""
+`C`; `euler` adds both Euler columns, of type `E`; the ownership has type `O`."""
 function pl_problem(
         rng, lat; n, spare, r, frozen = false, normal = AlongMinorAxis(), T = Float64,
         rich = false, S = Int32, srel = Moore(1), crel = Moore(1), C = Int32, euler = false,
-        O = Int32
+        O = Int32, E = Int32
     )
     σ = pl_ownership(rng, lat, n, 0.15)
     used = sort!(unique(filter(>(0), vec(σ))))
@@ -166,8 +166,8 @@ function pl_problem(
     euler && (
         cell = merge(
             cell, (;
-                euler = recompute_euler(σ, lat, Val(:face), m),
-                euler_full = recompute_euler(σ, lat, Val(:full), m),
+                euler = E.(recompute_euler(σ, lat, Val(:face), m)),
+                euler_full = E.(recompute_euler(σ, lat, Val(:full), m)),
             )
         )
     )
@@ -453,6 +453,16 @@ end
         @test res.recount
         @test res.counts == res.rcounts
         @test res.counts.divisions > 0 && res.counts.removals > 0
+    end
+    # Euler columns of other number types
+    for (lat, n, spare, r) in cases, E in (Int64, Float32)
+        prob = pl_problem(rng, lat; n, spare, r, euler = true, E, variants[3]...)
+        @test eltype(prob.u0.cell.euler_full) === E
+        res = pl_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0 && res.stats.removals > 0
     end
 end
 
