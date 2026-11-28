@@ -171,7 +171,8 @@ about its anchor, in one pass over the lattice (a round without events walks no 
   unweighted `relation` from the sites of each label to sites of another label or the
   medium (integers or floats; `nothing` for none). Pass 1 adds their changes by atomic
   adds; the labels must not change during the round, and those of the round's set
-  targets must be written before pass 1 (by the target hook).
+  targets must be written before pass 1 (by the target hook). A round that pass 1 makes
+  invalid may leave these two columns changed, as it may the third cells' contact counts.
 
 # Keywords
 - `rule = (f, g, args)`: the new-owner functions and arguments of the rounds, used to
@@ -710,9 +711,9 @@ The round is invalid (status 1) when the scan's status is set, or when a walked 
 record target breaks the rules of [`WalkHooks`](@ref): the walk then visits nothing and
 writes nothing. It is also invalid when pass 1 finds a moved site that breaks the target
 rule (or the kind of an add target). Such a round is not recoverable: the contact counts
-of third cells are undefined (pass 1 may have added some of their deltas), pass 2 writes
-nothing, and the fold and the join only clear the walk's partial slots and target lists
-(so the next round on `w` starts clean). The lifecycle pipeline counts the round and the
+of third cells and the cluster trackers are undefined (pass 1 may have added some of their
+deltas), pass 2 writes nothing, and the fold and the join only clear the walk's partial
+slots and target lists (so the next round on `w` starts clean). The lifecycle pipeline counts the round and the
 host throws at its next read point. All of these arise only from a caller's error: a
 producer that is not pure within the round, a target hook that breaks the rules, or a
 rule `g` that moves a site to an undeclared cell.

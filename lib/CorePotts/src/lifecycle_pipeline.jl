@@ -54,9 +54,10 @@
 # the root takes the first, which names the new cluster, and the other non-removed members
 # take the next in increasing id order. A member's target hook runs once the walked prefix
 # is known, and the cluster divides only when the root and every non-removed member are
-# walked; otherwise no member moves a site (the root's division waits). Each member's
-# event hook sums the cluster's moments over its live members (the removed ones too) and
-# evaluates `cluster_normal` on them; the member's sites on the positive side of the plane
+# walked; otherwise no member divides (the root's division waits; a removed member still
+# gives its sites to the medium, and a transition still runs). Each member's event hook
+# sums the cluster's moments over its live members (the removed ones too) and evaluates
+# `cluster_normal` on them; the member's sites on the positive side of the plane
 # through the cluster centroid go to its daughter. The daughter kind and `cluster_divide!`
 # take the root's event (its rule); the member's transition takes its own. The walk keeps
 # the cluster volume and surface by label in pass 1.
@@ -74,7 +75,10 @@
 # listed events ≤ the capacity, the columns of the event records; a site `i` is ≤ the
 # sites, the length of the frozen mask; `acc` has `_PIPE_NACC` entries, `mcnt` 3, `mask`
 # 4, the scan's totals 7 and the walk's `wtot` 3; `next` (the serial counter) and the
-# re-root `flag` have 1; a cluster label is a cell id.
+# re-root `flag` have 1; a cluster label is a cell id. The cluster scratch
+# (`_lc_cluster_bufs`): `nlive`, `nmem`, `head`, `nxt`, `root_a`, `root_b` and `ok` have
+# the capacity (by cell or label), `bias`, `tgt` and `ser` the capacity too (by list
+# position), and `flag` 1.
 
 # the planner's accumulators, the rounds whose scan or walk status was set, and the events
 # that wait because their regions do not fit (also in the deferred count)
@@ -684,10 +688,13 @@ surface.
     end
     r = @inbounds st.cell.cluster[c]
     go, rank, j = _lc_cluster_share(a, b, r, c)
+    # bounds (when go): j < nmem[r], the root's daughters, so rank + j + 1 ≤ rank + nmem
+    # ≤ the daughters taken ≤ the free slots listed ≤ the capacity, the length of free
     t = go ? @inbounds(a.free[rank + j + Int32(1)]) : Int32(0)
     @inbounds b.tgt[k] = t
     @inbounds b.ser[k] = rank + j
-    # the root's daughter names the new cluster
+    # the root's daughter names the new cluster; bounds: t > 0 only when go, and
+    # rank + 1 ≤ rank + j + 1 (above)
     t > 0 && _lc_label!(cl, st.cell, t, @inbounds(a.free[rank + Int32(1)]))
     return (t, false)
 end
