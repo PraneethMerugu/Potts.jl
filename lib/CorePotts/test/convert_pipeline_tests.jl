@@ -7,9 +7,8 @@
 # the models have shared `from` cells, shared and dead `to` cells, chains and cycles, slot
 # events beyond the free slots and slot events that convert nothing; with and without a
 # `fresh` kind and clusters; on the CPU and on a device. The pass also equals the
-# planner's where their slot orders agree. Negative controls: a reference with another
-# MCS's `decide`, a reference that gives a slot event that converts nothing a slot, and a
-# corrupted tracker.
+# planner's. Negative controls: a reference with another MCS's `decide`, a reference that
+# gives a slot event that converts nothing a slot, and a corrupted tracker.
 
 @testsetup module CP_convert_pipeline
 using Test, CorePotts, Random
@@ -248,7 +247,7 @@ function cv_compare(prob, rounds; alg = SequentialCPM(), backend = CorePotts.CPU
     ph = only(integ.f.phases.after_mcs)
     haskey(integ.ctx, Symbol("#convert")) || error("the pass is outside the pipeline")
     ctx = integ.ctx
-    counts = (; converted = 0, deferred = 0, used = 0, chained = 0)
+    counts = (; converted = 0, deferred = 0, used = 0, chained = 0, waited = 0)
     same, recount = true, true
     for _ in 1:rounds
         ref = deepcopy(host(integ.state))
@@ -260,6 +259,38 @@ function cv_compare(prob, rounds; alg = SequentialCPM(), backend = CorePotts.CPU
         recount &= recount_ok(u, ctx.lattice, ctx)
     end
     return (; same, recount, counts, integ)
+end
+"""Run the pass of `prob` alone for `rounds` MCS through a pipeline whose walk takes fewer
+than `items` items per round, comparing every MCS with the reference under the same bound.
+Returns `(; same, recount, kept, counts, acc)`: all MCS equal, all recounts exact, every
+waiting candidate's `from` kept all its sites, the reference's summed counts and the
+pipeline's counts (`waited`, `deferred`, `invalid`)."""
+function cv_bounded(prob, rounds, items)
+    integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
+    ph = only(integ.f.phases.after_mcs)
+    ctx, p, key, st = integ.ctx, integ.p, integ.key, integ.state
+    D = CorePotts.ConvertPipeline(CorePotts.CPU(), st, ph, p, ctx, key; items)
+    counts = (; converted = 0, deferred = 0, used = 0, chained = 0, waited = 0)
+    same, recount, kept = true, true, true
+    for mcs in 1:rounds
+        ref = deepcopy(host(st))
+        σ0 = copy(ref.ownership)
+        waits = Int32[]
+        k = cv_reference_round!(ref, ph, p, ctx, key, mcs; items, waits)
+        counts = map(+, counts, k)
+        CorePotts._run_convert!(D, ph, st, p, mcs, CorePotts.CPU())
+        u = host(st)
+        same &= visible(u) == visible(ref)
+        recount &= recount_ok(u, ctx.lattice, ctx)
+        kept &= all(i -> !(σ0[i] in waits) || u.ownership[i] == σ0[i], eachindex(σ0))
+    end
+    I = CorePotts
+    a = Array(D.bufs.acc)           # the device counts (`D.acc` is their read-point copy)
+    acc = (;
+        waited = Int(a[I._CVA_REGIONS]), deferred = Int(a[I._CVA_DEFERRED]),
+        invalid = Int(a[I._CVA_INVALID]),
+    )
+    return (; same, recount, kept, counts, acc)
 end
 """The host state after `rounds` MCS of `prob` with the planner's pass (pipeline off)."""
 function cv_planner(prob, rounds)
@@ -303,7 +334,7 @@ end
     )
     # (a closed 3D lattice: a periodic box of 10 sites would make cells wider than half
     # an axis, where moments are not defined)
-    total = (; converted = 0, deferred = 0, used = 0, chained = 0)
+    total = (; converted = 0, deferred = 0, used = 0, chained = 0, waited = 0)
     for (lat, n, spare) in cases, clusters in (false, true)
         res = cv_compare(cv_problem(rng, lat; n, spare, clusters), 12)
         @test res.same
@@ -311,7 +342,7 @@ end
         c = res.counts
         total = map(+, total, c)
         @test c.converted > 0 && c.used > 0
-        # a read point moves the deferred slot events from the flags to the statistics
+        # a read point moves the pipeline's deferred slot events to the statistics
         CorePotts.current_state(res.integ)
         u = host(res.integ.state)
         @test res.integ.stats.lifecycle.conversions_deferred == c.deferred
@@ -347,16 +378,27 @@ end
             (Lattice((36, 36)), 24, 6),
             (Lattice((12, 12, 10); boundary = Closed()), 16, 3),
         )
+        chained = 0
         for (lat, n, spare) in cases, clusters in (false, true)
             prob = cv_problem(rng, lat; n, spare, clusters, T = Float32)
             res = cv_compare(prob, 12; alg = CheckerboardCPM(), backend)
             @test res.same
             @test res.recount
             @test res.counts.converted > 0 && res.counts.used > 0
+            chained += res.counts.chained
             # repeatable: ids, serials, σ and every tracker
             again = cv_compare(prob, 12; alg = CheckerboardCPM(), backend)
             @test host(again.integ.state) == host(res.integ.state)
         end
+        # the cases have add events into cells that convert
+        @test chained > 0
+        # a chain and a cycle in one round: a target's region holds the sites moved into it,
+        # which it must keep
+        lat = Lattice((12, 12); boundary = Closed())
+        pass = cv_pass(CV_FRESH; entity = cv_chain_entity, decide = cv_odd_decide)
+        prob = cv_problem(Xoshiro(5), lat; spare = 2, own = CV_BANDS, pass, T = Float32)
+        res = cv_compare(prob, 3; alg = CheckerboardCPM(), backend)
+        @test res.same && res.recount && res.counts.chained >= 4
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end
@@ -422,37 +464,50 @@ end
     @test !cv_compare(prob, 1; unused = true).same
 end
 
-@testitem "convert pipeline: the planner's pass where their slot orders agree" setup = [
+@testitem "convert pipeline: candidates wait when their regions do not fit" setup = [
     CP_convert_pipeline,
 ] tags = [:corepotts, :convert] begin
-    # Both decide every candidate and give a slot only to the slot events that convert.
-    # They differ in the order of the slots: the pipeline gives them in the order of the
-    # `from` cells, the planner in that of the entities. With each entity its own `from`
-    # the orders agree and the states are equal; with other entities they are equal up to
-    # the ids of the new cells. (The planner also skips cells too large for its moment
-    # scratch; these cells are far below that bound.)
+    # a walk bound of a few cells' regions: each round decides the longest prefix of its
+    # candidates that fits, and the rest wait (they convert nothing; counted, not an error)
+    rng = Xoshiro(23)
+    cases = (
+        (Lattice((36, 36)), 24, (120, 240)),
+        (Lattice((12, 12, 10); boundary = Closed()), 16, (400, 800)),
+    )
+    for (lat, n, bounds) in cases
+        waited = 0
+        for items in bounds
+            prob = cv_problem(rng, lat; n, spare = 3)
+            res = cv_bounded(prob, 8, items)
+            @test res.same && res.recount && res.kept
+            @test res.acc.waited == res.counts.waited
+            @test res.acc.deferred == res.counts.deferred && res.acc.invalid == 0
+            @test res.counts.converted > 0
+            waited += res.counts.waited
+        end
+        @test waited > 0
+    end
+end
+
+@testitem "convert pipeline: equals the planner's pass" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    # Both decide every candidate and give a slot only to the slot events that convert, in
+    # the order of the entities' `from` cells, so the states are equal: with each entity
+    # its own `from` and with random `from` cells (shared ones, chains and cycles). (The
+    # planner also skips cells too large for its moment scratch; these cells are far below
+    # that bound.)
     rng = Xoshiro(2028)
     cases = ((Lattice((36, 36)), 24), (Lattice((12, 12, 10); boundary = Closed()), 16))
     chained = 0
-    for (lat, n) in cases, clusters in (false, true)
-        pass = cv_pass(CV_FRESH; entity = cv_self_entity)
+    for (lat, n) in cases, clusters in (false, true), entity in (cv_self_entity, cv_entity)
+        pass = cv_pass(CV_FRESH; entity)
         prob = cv_problem(rng, lat; n, spare = 4n, clusters, pass)
         res = cv_compare(prob, 4)
         @test res.same && res.recount
         @test res.counts.used > 0 && res.counts.deferred == 0
         chained += res.counts.chained
         @test visible(host(res.integ.state)) == visible(cv_planner(prob, 4))
-        # random `from` cells: one round, equal up to the ids of the new cells
-        prob = cv_problem(rng, lat; n, spare = 4n, clusters)
-        m = count(>(0), prob.u0.cell.volume)
-        a = host(cv_compare(prob, 1).integ.state)
-        b = cv_planner(prob, 1)
-        σa, σb = a.ownership, b.ownership
-        @test (σa .> m) == (σb .> m)
-        @test all(i -> σa[i] > m || σa[i] == σb[i], eachindex(σa))
-        pairs = unique(zip(σa[σa .> m], σb[σb .> m]))
-        @test allunique(first.(pairs)) && allunique(last.(pairs))
-        @test all(((x, y),) -> a.cell.kind[x] == b.cell.kind[y], pairs)
     end
     @test chained > 0
 end

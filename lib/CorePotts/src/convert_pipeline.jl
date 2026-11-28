@@ -3,7 +3,7 @@
 # target is the entity's live `to` (added to), or a free slot (set) when it has none and
 # the pass has a `fresh` kind. Every candidate decides first, with no slot; then only the
 # events that convert a site are listed again, and only those slot events take a slot and
-# a serial (as the planner's, but in the order of the `from` ids). An add target may itself
+# a serial (in the order of the `from` ids, as the planner's). An add target may itself
 # be an event cell of the round: chains and cycles convert at once, from the state at the
 # start of the pass. Every pass enqueues a fixed sequence of launches with no host
 # decision on a device:
@@ -50,13 +50,14 @@
 # Index bounds of the `@inbounds` below: a cell id (`c`, `f`, `t`, `r`, `d`, a cluster id)
 # is ≤ the capacity, the length of every cell column and every per-cell buffer; a list
 # position `k` is ≤ the listed events ≤ the capacity; a site `i` is ≤ the sites, the length
-# of the marks; `gate`, `wn` and `next` have 1 entry, `acc` 2, the flags 4, the scan's
+# of the marks; `gate`, `wn` and `next` have 1 entry, `acc` 3, the flags 4, the scan's
 # totals 7 and the walk's `wtot` 3.
 
 const _CV_CTX = Symbol("#convert")
 const _CVA_INVALID = 1      # acc: the rounds whose scan or walk status was set
 const _CVA_REGIONS = 2      # acc: the events that waited because their regions did not fit
-const _CVA_N = 2
+const _CVA_DEFERRED = 3     # acc: the slot events that converted and found no free slot
+const _CVA_N = 3
 
 """The run-context entry of the conversion pipelines, by pass name (adapted to `nothing`:
 no kernel reads it)."""
@@ -151,7 +152,9 @@ state, its per-cell buffers, its kernels and its device statistics (`dv.acc`, re
 `_fold_converts!`). The stages' arguments are converted once and follow the integrator
 as the lifecycle pipeline's (`sync_launch!`): `launch` holds the objects they were
 converted from, `(; st, ctx, key)` (the context without the pipelines), and `task` the
-task that converted them. `stamp` numbers the rounds (the prepare stage's marks).
+task that converted them. `stamp` numbers the rounds (the prepare stage's marks). The
+counts are Int64, so they do not wrap between read points. `items` bounds the items of a
+round's walk (`SiteWalk`; tests pass smaller bounds to make candidates wait).
 """
 mutable struct ConvertPipeline{S, W, H, A, K, B, L}
     scan::S
@@ -164,11 +167,13 @@ mutable struct ConvertPipeline{S, W, H, A, K, B, L}
     launch::L
     task::Task
     stamp::Int32
-    const acc::Vector{Int32}
-    const acc_seen::Vector{Int32}
+    const acc::Vector{Int64}
+    const acc_seen::Vector{Int64}
 end
 
-function ConvertPipeline(backend, st, ph::ConvertPass, p, ctx, key)
+function ConvertPipeline(
+        backend, st, ph::ConvertPass, p, ctx, key; items::Integer = typemax(Int32)
+    )
     cap = length(st.cell.kind)
     z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
     I = eltype(getfield(st.cell, _CV_FIRST))
@@ -178,7 +183,7 @@ function ConvertPipeline(backend, st, ph::ConvertPass, p, ctx, key)
         to = z(Int32, cap), kt = z(Int32, cap), cnt = z(Int32, cap),
         low = _walk_fill(backend, typemax(I), cap), gate = z(Int32, 1),
         seen = z(Int32, cap), list = z(Int32, cap), wn = z(Int32, 1),
-        acc = z(Int32, _CVA_N),
+        acc = z(Int64, _CVA_N),
     )
     o = (; st, ctx = _cv_strip(ctx), key)
     host = _cv_host(o, ph, bufs, backend)
@@ -216,7 +221,7 @@ function ConvertPipeline(backend, st, ph::ConvertPass, p, ctx, key)
     )
     walk = SiteWalk(
         scan, lat, st.ownership, st.cell.kind, tr, L, M;
-        rule = (_cv_record, _cv_owner, a0), hooks = hooks.walk
+        rule = (_cv_record, _cv_owner, a0), hooks = hooks.walk, items
     )
     wa = _cv_walk_args(scan, walk.buffers.boxes)
     args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk), wa))
@@ -229,7 +234,7 @@ function ConvertPipeline(backend, st, ph::ConvertPass, p, ctx, key)
     )
     return ConvertPipeline(
         scan, walk, hooks, args, kernels, walk.chunks * walk.lanes, bufs, o,
-        current_task(), Int32(0), zeros(Int32, _CVA_N), zeros(Int32, _CVA_N)
+        current_task(), Int32(0), zeros(Int64, _CVA_N), zeros(Int64, _CVA_N)
     )
 end
 
@@ -454,9 +459,17 @@ end
     )
 end
 
-"""The new owner and kind of site `i` of event cell `e.c` (the walk's `g`): the target
-at a site that `e.c` decided to convert, else the cell. A site that the round moved into
-`e.c` (a walked add target) carries another cell's mark: pass 2 keeps it."""
+"""
+The new owner and kind of site `i` of event cell `e.c` (the walk's `g`): the target at a
+site that `e.c` decided to convert, else the cell. A site that the round moved into `e.c`
+(a walked add target) carries another cell's mark: pass 2 keeps it.
+
+The marks are not reset between rounds. They need not be: every site that the walk reads
+here was decided in this round. The second list is a sub-list of the decided prefix, and
+its regions use the boxes of the decide stage, so each site in a region is a site of a
+decided cell (the decide stage wrote its mark, `c` or 0) or a site moved into it by
+another decided cell this round (marked with that cell's id).
+"""
 @inline function _cv_owner(e, i, x)
     @inbounds(e.mark[i]) == e.c && return (e.t, e.kt)
     return (e.c, e.kc)
@@ -486,10 +499,11 @@ end
     return nothing
 end
 
-# The write stages' site hooks: `writes!` at each marked site, with the event's target;
-# `created` at the lowest converted site of an event whose target is its slot
+# The write stages' site hooks: `writes!` at each site that event cell `c` decided to
+# convert (its mark is `c`), with the event's target; `created` at the lowest converted
+# site of an event whose target is its slot
 @inline function _cv_write_site!(a, i, c, acc::A) where {A}
-    @inbounds(a.mark[i]) != 0 || return nothing
+    @inbounds(a.mark[i]) == c || return nothing
     cv = a.cv
     created = (@inbounds(cv.tgt[c]) == 0) & (@inbounds(cv.low[c]) == i % eltype(cv.low))
     a.writes!(a.st, a.p, a.ctx, a.key, a.mcs, i, c, @inbounds(cv.to[c]), created, acc)
@@ -541,12 +555,12 @@ end
 @inline function _cv_decided!(a)
     acc = a.cv.acc
     if !_cv_valid(a)
-        Atomix.@atomic acc[_CVA_INVALID] += Int32(1)
+        Atomix.@atomic acc[_CVA_INVALID] += Int64(1)
         return nothing
     end
     listed = @inbounds a.stotals[_ALLOC_LISTED]
     m = @inbounds a.wtot[_WALK_EVENTS]
-    listed > m && Atomix.@atomic acc[_CVA_REGIONS] += (listed - m) % Int32
+    listed > m && Atomix.@atomic acc[_CVA_REGIONS] += Int64(listed - m)
     return nothing
 end
 @inline _cv_release!(::Nothing, a, c) = nothing
@@ -649,13 +663,13 @@ end
 @inline function _cv_round!(a, ok, E)
     acc = a.cv.acc
     if !ok
-        Atomix.@atomic acc[_CVA_INVALID] += Int32(1)
+        Atomix.@atomic acc[_CVA_INVALID] += Int64(1)
         return nothing
     end
     listed = @inbounds a.stotals[_ALLOC_LISTED]
     m = @inbounds a.wtot[_WALK_EVENTS]
-    E > listed && Atomix.@atomic a.flag[_FLAG_DEFERRED] += (E - listed) % eltype(a.flag)
-    listed > m && Atomix.@atomic acc[_CVA_REGIONS] += (listed - m) % Int32
+    E > listed && Atomix.@atomic acc[_CVA_DEFERRED] += Int64(E - listed)
+    listed > m && Atomix.@atomic acc[_CVA_REGIONS] += Int64(listed - m)
     _lc_advance!(a.births, @inbounds a.stotals[_ALLOC_TAKEN])
     return nothing
 end
@@ -690,8 +704,8 @@ end
 
 """Fold the conversion counts of integrator `integ` into `stats.lifecycle` (read points,
 as `_fold_lifecycle!`): the deferred and skipped entries of every pass's flags (then
-zeroed, so the flags never wrap) and the pipelines' region waits; throws on a round whose
-scan or walk status was set. `report = false` throws nothing."""
+zeroed) and the pipelines' Int64 counts of deferred slot events and region waits; throws
+on a round whose scan or walk status was set. `report = false` throws nothing."""
 function _fold_converts!(integ; report::Bool = true)
     stats = _stats(integ)
     _fold_convert_flags!(stats, integ.state.model)
@@ -716,9 +730,10 @@ function _fold_convert_flags!(stats, model)
 end
 function _fold_convert!(stats, D::ConvertPipeline, report)
     counted_copy!(stats, D.acc, D.bufs.acc)
-    δ(i) = Int(D.acc[i] - D.acc_seen[i])             # Int32 differences (wrap-safe)
+    δ(i) = Int(D.acc[i] - D.acc_seen[i])
     invalid = δ(_CVA_INVALID)
     stats.lifecycle.conversions_waited += δ(_CVA_REGIONS)
+    stats.lifecycle.conversions_deferred += δ(_CVA_DEFERRED)
     D.acc_seen .= D.acc
     (report && invalid > 0) && throw(
         AssertionError(

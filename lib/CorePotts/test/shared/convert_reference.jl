@@ -4,7 +4,10 @@
 #   1. the held slots (the cluster of each live cell); each live cell's entity, in id
 #      order: a live `from` other than its `to` is bid for, and the highest entity wins
 #   2. the candidate of each `from`: an add event with a live `to` (which may itself be a
-#      candidate: chains and cycles), a slot event without one (only with a `fresh` kind)
+#      candidate: chains and cycles), a slot event without one (only with a `fresh` kind).
+#      The longest prefix of the candidates in id order whose regions (each `from`'s box
+#      about its anchor) add up to fewer sites than `items` proceeds; the rest wait (they
+#      decide nothing and convert nothing; counted as `waited`)
 #   3. `decide` at every site of every candidate's `from` (with `to = 0` for a slot event),
 #      on the state at the start of the pass; the flags count every site that decides to
 #      convert
@@ -23,16 +26,18 @@
 #  10. after a pass that converted, the clusters re-rooted (a cell whose root is dead or
 #      names another cluster joins the lowest live member of its root's kind, else the
 #      lowest member) and the cluster volumes recounted
-#  11. the flags: the sites that decide to convert, those that ask for a slot, and the
-#      deferred slot events (added to the count since the last read point)
+#  11. the flags: the sites that decide to convert and those that ask for a slot (the
+#      deferred slot events are counted by the pipeline, not in the flags)
 #
 # The serial counter advances past every slot taken, and only an event that converts takes
 # one. `st` is a host copy of the state (`ownership`, `cell`, `site` and `model`), changed
 # in place. The negative controls: `decide_mcs` (a decide of another MCS) and `unused` (a
-# slot event that converts nothing still takes a slot).
+# slot event that converts nothing still takes a slot). `waits`, when given, receives the
+# candidates that waited.
 
 function cv_reference_round!(
-        st, ph, p, ctx, key, mcs; decide_mcs = mcs, unused = false
+        st, ph, p, ctx, key, mcs; decide_mcs = mcs, unused = false,
+        items = typemax(Int32), waits = nothing
     )
     lat = ctx.lattice
     N = ndims(lat)
@@ -67,6 +72,12 @@ function cv_reference_round!(
         (t > 0 || ph.fresh > 0) || continue
         ev[f] = t > 0 ? 1 : 2
     end
+    cands = filter(f -> ev[f] > 0, 1:cap)
+    reach = cumsum(ref_regions(σ0, lat, anchor0, cap)[cands])
+    walked = count(<(items), reach)
+    waited = length(cands) - walked
+    foreach(f -> ev[f] = 0, cands[(walked + 1):end])
+    waits === nothing || append!(waits, cands[(walked + 1):end])
     # 3: decide
     mark = falses(length(σ0))
     cnt = zeros(Int32, cap)
@@ -171,12 +182,10 @@ function cv_reference_round!(
     end
     # 10: clusters
     any(>(0), cnt) && clusters && cv_reroot!(cell)
-    # 11: flags
-    flags[3] += deferred
     used = count(f -> slot[f] > 0 && cnt[f] > 0, 1:cap)
     # the add events whose target is itself a converting `from` (chains and cycles)
     chained = count(f -> ev[f] == 1 && cnt[f] > 0 && cnt[to[f]] > 0, 1:cap)
-    return (; converted = Int(flags[1]), deferred, used, chained)
+    return (; converted = Int(flags[1]), deferred, used, chained, waited)
 end
 
 """Re-root the clusters of `cell` serially and recount the cluster volumes."""
