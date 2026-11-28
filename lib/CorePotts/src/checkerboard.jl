@@ -83,14 +83,12 @@ end
     return 1 +
         foldl((a, d) -> a * l.nblocks[d] + bc[d], ntuple(d -> N + 1 - d, Val(N)); init = 0)
 end
-function block_coords(l::BlockLayout{N}, blk::Int) where {N}
-    return ntuple(
-        d -> rem(
-            div(blk - 1, prod(ntuple(e -> e < d ? l.nblocks[e] : 1, Val(N)))),
-            l.nblocks[d]
-        ),
-        Val(N)
-    )
+block_coords(l::BlockLayout, blk::Int) = _coords(blk - 1, l.nblocks)
+# one `divrem` per axis but the last
+@inline _coords(r::Int, ::Tuple{Int}) = (r,)
+@inline function _coords(r::Int, nb::Tuple{Int, Int, Vararg{Int}})
+    q, c = divrem(r, first(nb))
+    return (c, _coords(q, Base.tail(nb))...)
 end
 
 # the active sub-region of the block at `bc` in a phase with offset `off`: its start
@@ -444,13 +442,14 @@ const IN_THREADED_ENSEMBLE = ScopedValue(false)
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256
 # The workgroup size of a phase launch, in blocks, the same on every backend. KA's CPU
-# backend runs each workgroup whole on one task, with at most one task per thread: 64 gives
-# the small 2D lattices (60 to 150 blocks per phase) one to three workgroups, so a phase
-# spawns only as many tasks as it has work for, while a large lattice still fills every
-# thread. On a GPU, 64 work items are one AMD wavefront or two NVIDIA warps. Each phase
-# ends at a barrier, so a thread per busy core stalls on any other process: leave the OS a
-# spare CPU.
-const BLOCK_GROUP = 64
+# backend runs each workgroup whole on one task, with at most one task per thread, and a
+# launch of one workgroup on the calling task. With 256, the small 2D lattices (60 to 150
+# blocks per phase, about one attempt per block) run each phase on the calling task: tasks
+# spawned for them cost more than they saved (measured with 64 and with one workgroup per
+# thread). A large lattice still fills every thread, and 256 work items are a common GPU
+# workgroup. Each phase ends at a barrier, so a thread per busy core stalls on any other
+# process: leave the OS a spare CPU.
+const BLOCK_GROUP = 256
 # The CPU runs the whole phase as one workgroup (one task) with `threads = false`, or with
 # `:auto` inside a threaded ensemble, whose trajectories already hold the threads.
 _block_groupsize(backend, nb, threads) = BLOCK_GROUP

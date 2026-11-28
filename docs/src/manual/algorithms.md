@@ -41,7 +41,7 @@ after its phase by one work item, with no other copy in flight.
 | `parts` | 8 in 2D, 4 in 3D (about 64 phases per MCS) | sub-regions per block along each axis; more parts put fewer copies in flight at once |
 | `region` | the smallest the model allows | the side of a sub-region, in sites |
 | `switches` | 1 | phases per sub-region per MCS; each makes 1/`switches` of the sub-region's attempts |
-| `threads` | `:auto` | CPU only: how many tasks run a coloring phase. `true`: workgroups of 64 blocks, spread over the Julia threads; `false`: one task; `:auto`: one task inside a threaded ensemble, as `true` otherwise |
+| `threads` | `:auto` | CPU only: how many tasks run a coloring phase. `true`: workgroups of 256 blocks, spread over the Julia threads; `false`: one task; `:auto`: one task inside a threaded ensemble, as `true` otherwise |
 
 `stats.accepted` and `stats.committed` count the copies (they are equal: a copy commits
 when it is accepted).
@@ -79,12 +79,13 @@ weak (λ_act = 100), and about 1 % faster at λ_act = 300.
   with `threads = false`. On a device, the outcome depends on the timing of the work
   items, so the same seed does not give the same run.
 - **Threads on the CPU.** With several Julia threads, each phase is split into
-  workgroups of 64 blocks, spread across the threads, so a small lattice fills only some
-  of them. 4 threads ran 3.3–3.7× faster than one on 576² and larger (PC, AMD Ryzen AI
-  Max+ 395). Each phase waits for its slowest thread, so start Julia with fewer threads
-  than free CPUs; with one thread per busy core, the speed-up fell below one. In a
-  threaded ensemble the trajectories already hold the threads, so `threads = :auto` runs
-  each trajectory's phases on one task there. `threads = false` always uses one task.
+  workgroups of 256 blocks, spread across the threads; a phase of at most 256 blocks
+  runs on one task. 4 threads ran 3.3–3.7× faster than one on 576² and larger (PC, AMD
+  Ryzen AI Max+ 395). Each phase waits for its slowest thread, so start Julia with fewer
+  threads than free CPUs; with one thread per busy core, the speed-up fell below one. In
+  a threaded ensemble the trajectories already hold the threads, so `threads = :auto`
+  runs each trajectory's phases on one task there. `threads = false` always uses one
+  task.
 
 ## Skipping the interior: `skip_interior = true`
 

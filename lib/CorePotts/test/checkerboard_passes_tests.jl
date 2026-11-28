@@ -19,8 +19,9 @@ include("shared/gg_model.jl")
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
 # A Graner–Glazier run on the checkerboard with a `Global` veto, exact (no window) or in a
-# window of 2, or no veto, at L = 190 with sub-regions of side 2, so that a work item makes
-# several attempts per phase and an exact search is deferred past later ones; and a
+# window of 2, or no veto, at L = 400 with sub-regions of side 2, so that a work item makes
+# several attempts per phase, an exact search is deferred past later ones, and a phase
+# (625 blocks) is several workgroups; and a
 # compartment run, whose copy step reads and adds to the totals of clusters spread over
 # the lattice. Run here and in a 4-thread process (the thread-count test below).
 const THREAD_COUNT_RUN = "using StaticArrays\n" *
@@ -48,9 +49,9 @@ const THREAD_COUNT_RUN = "using StaticArrays\n" *
             nothing
         end
         f = CPMFunction(gg_delta_H; temperature = gg_temperature, connectivity = hooks)
-        σ, kinds = blocks((190, 190), 5)
+        σ, kinds = blocks((400, 400), 5)
         prob = PottsProblem(
-            f, initial_state(σ, kinds), Lattice((190, 190)), (0, 20),
+            f, initial_state(σ, kinds), Lattice((400, 400)), (0, 20),
             merge(gg_params(), (; T = 30.0)); seed = 3
         )
         sol = solve(prob, CheckerboardCPM(; region = 2, threads); save_start = false)
