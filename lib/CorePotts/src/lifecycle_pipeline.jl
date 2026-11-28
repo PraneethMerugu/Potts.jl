@@ -376,6 +376,9 @@ function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mc
     n += 2
     if !_pipeline_quiet(backend, D)
         _alloc_compact_launch!(D.scan, _lc_listed, a)
+        # the walk's launches as `site_walk!` makes them, with the rules between pass 2 and
+        # the fold; its check that the hooks' targets match the walk's holds by
+        # construction (the constructor builds `walk` with `hooks`)
         w, h = D.walk, D.hooks
         _walk_regions_launch!(w, h, a)
         _walk_pass1_launch!(w, _lc_record, _lc_owner, a)
@@ -972,13 +975,18 @@ cell among the walked events `j, j + n, …`, before the fold and the cells writ
 column, so every rule reads the state before the round's writes."""
 @inline function _lc_rules_item!(a, j, n)
     s = a.stotals
+    # bounds: the scan's totals have 7 entries and the walk's wtot 3
     ok = (@inbounds(s[_ALLOC_STATUS]) == 0) & (@inbounds(a.wtot[_WALK_STATUS]) == 0)
     ok || return nothing
+    # bounds: wtot has 3 entries
     m = Int(@inbounds a.wtot[_WALK_EVENTS])
     st = a.st
     k = j
     while k <= m
+        # bounds: k ≤ m, the walked events ≤ the listed events ≤ the capacity, the length
+        # of list
         c = @inbounds a.list[k]
+        # bounds: c is a cell id ≤ the capacity, the length of events
         raw = @inbounds a.events[c]
         _transitions(_event(a.ruled, raw)) && _transition_rule!(
             a.ruled, a.transition!, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw
