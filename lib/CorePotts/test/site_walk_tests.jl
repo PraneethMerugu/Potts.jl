@@ -1319,11 +1319,12 @@ function extra_refusals(backend, todev)
         backend, todev, bad(; mins = ((; m..., values = nan),))
     )
     @test occursin("NaN", err.value.msg)
-    # an Euler column of another type
-    err = @test_throws ArgumentError setup_round(
-        backend, todev, bad(; euler = Int64.(t.euler))
-    )
-    @test occursin("Euler", err.value.msg)
+    # an Euler column of a type that holds no count, or of unsigned integers (a negative
+    # change would wrap)
+    for euler in (ComplexF32.(t.euler), UInt32.(abs.(t.euler)))
+        err = @test_throws ArgumentError setup_round(backend, todev, bad(; euler))
+        @test occursin("Euler", err.value.msg)
+    end
     # a periodic axis of length 1: the Euler shell wraps onto the site itself
     lat = Lattice((12, 1); boundary = Periodic())
     σ = Int32[x <= 6 ? 1 : 2 for x in 1:12]

@@ -1835,13 +1835,22 @@ function _transition_target(sys::PottsSystem, r::TransitionRule)
 end
 
 # A transition value reads its own cell's state. At another cell (`y[partner]`), it may
-# read what no rule changes while the transitions run: the kind, and the variables that no
-# transition sets (the new kinds and the division rules are written in a later launch). It
-# may not read there a variable that a transition sets (another cell's transition may
-# write it in the same launch), a reference (the planner resets references to removed
-# cells in the same launch), or a tracker or other built-in quantity (the walk updates
-# them as it applies the removals and divisions). Each would depend on the order in which
-# the cells are processed.
+# read what no rule changes while the transitions run: the kind, the generation, `birth`,
+# and the variables that no transition sets. The new kinds and the division rules are
+# written in a later launch. The lifecycle pipeline runs the transitions in a launch of
+# their own, before the fold writes any generation, serial or volume (`_lc_rules!`). The
+# planner writes a generation and a serial in the same launch, but only at a daughter's
+# slot, which no reference names: `release` resets the references to dead cells after
+# every removal and before a removed cell's slot can be taken again. The lifecycle runs
+# once per MCS (`Phases`); the pipeline's count runs `release` at every slot before
+# compaction gives the slots (`_lc_count`, `_LcTrigger`), the planner's copy stage before
+# the new volumes are written (`_dcopies_body!`), and a conversion pass before it takes
+# a fresh slot (`_cv_middle_item!`, `_cv_allocate_body!`). It may not read there a
+# variable that a transition sets (another cell's transition may write it in the same
+# launch), a reference (the planner resets references to removed cells in the same
+# launch), or a tracker or other built-in quantity (the walk updates them as it applies
+# the removals and divisions). Each would depend on the order in which the cells are
+# processed.
 function _check_transition_reads(name, v, written)
     _walk(v) do y
         (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return
@@ -1859,7 +1868,10 @@ function _check_transition_reads(name, v, written)
             ia.name in written || return
             why = "another cell's transition may set it while this one runs"
         elseif ia.role === :contact_count ||
-                (ia.role === :builtin && ia.name in _CELL_BUILTINS && ia.name !== :kind)
+                (
+                ia.role === :builtin && ia.name in _CELL_BUILTINS &&
+                    !(ia.name in (:kind, :generation, :birth))
+            )
             why = "the removals and divisions of the MCS update it while the " *
                 "transitions run"
         else
@@ -1869,8 +1881,9 @@ function _check_transition_reads(name, v, written)
             PottsCompileError(
                 "@transition: the value of `$name` reads `$y` at another cell; $why, so " *
                     "the value would depend on the order of the cells. A transition " *
-                    "value reads its own cell's state, and at another cell the kind and " *
-                    "the variables, not references, that no transition sets. To use " *
+                    "value reads its own cell's state, and at another cell the kind, " *
+                    "the generation, `birth` and the variables, not references, that no " *
+                    "transition sets. To use " *
                     "another cell's value, copy it into a variable of this cell with an " *
                     "update, such as `@after_mcs y_seen ~ y[partner]`"
             )

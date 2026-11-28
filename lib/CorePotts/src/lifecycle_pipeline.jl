@@ -18,9 +18,13 @@
 #   pass 1    the tracker deltas of the new owners, from the unmodified lattice
 #   pass 2    the new owners; `owner_changed` at every moved site; the frozen mask at
 #             every visited site (the standard rule)
+#   rules     (only with a transition rule) per walked event of a valid round: the
+#             transition's state rule (`transition!`), on the cell columns before the
+#             round's writes
 #   label     (four launches, only with `pieces` columns) the pieces and the largest
 #             piece of every walked cell and its daughter, by connected-component
-#             labeling of their sites (`site_walk.jl`)
+#             labeling of their sites (`site_walk.jl`); after the rules, which read the
+#             pieces columns before the round, as on the planner
 #   fold      per event: column copies, generation, serial and link cleanup of the cell
 #             and its daughter, then the trackers
 #   cells     per walked event: the kinds, `divide!` (after the fold: it reads the split's
@@ -31,7 +35,13 @@
 # of a cell whose event proceeds, so its size is known only after compaction has set the
 # proceed bits and every workgroup of the box pass has added to the box, and the end of a
 # launch is the only barrier across workgroups. So the box pass and the regions are two
-# launches after compaction, nine in all.
+# launches after compaction, nine in all (ten with the rules).
+#
+# The rules have their own launch so that every rule reads the state before the round's
+# writes: a rule may read another cell's kind, generation and `birth` (`y[partner]`), and
+# in the fold a lane writes a removed cell's volume and a daughter's generation and serial
+# while another lane runs its rule. The end of the launch orders every rule before the
+# first write. A daughter copies its cell's columns in the fold, after the rule.
 #
 # Compartment clusters (`st.cell.cluster`, `compartments.jl`) add launches over the slots:
 #
@@ -94,39 +104,17 @@ const _PIPE_NACC = _NACC + 2
 const _PIPELINE_ON = Ref(true)
 
 """
-    _pipeline_slice(lc, st, ctx, sys, backend) -> Bool
+    _pipeline_slice(lc, st, ctx, backend) -> Bool
 
-Whether the lifecycle `lc` of a model with state `st`, run context `ctx` and system `sys`
-runs through the pipeline on `backend`: a backend with 64-bit atomics (the walk adds
-`Int64` moment partials; Metal keeps the planner), no Euler columns, the moment trackers
-present, an `Int32` ownership, every surface and contact count an integer count over an
-unweighted symmetric relation, and a cluster surface (if any) over an unweighted symmetric
-relation. Every other model keeps the planner. Removed before merge.
+Whether the lifecycle `lc` of a model with state `st` and run context `ctx` runs through
+the pipeline on `backend`: a backend with 64-bit atomics (the walk adds `Int64` moment
+partials; Metal keeps the planner), fewer than `typemax(Int32)` sites, and not the
+negative control of the float atomics (`_FLOAT_ATOMICS`, which only the planner's sums
+read; as `_convert_slice`). Every other model keeps the planner. Removed before merge.
 """
-function _pipeline_slice(lc::Lifecycle, st, ctx, sys, backend)   # removed before merge
-    cell = st.cell
-    return _PIPELINE_ON[] && _atomic64(backend) && _euler_columns(cell) === nothing &&
-        haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
-        nsites(ctx.lattice) < typemax(Int32) && _pipeline_surface(cell, ctx) &&
-        _pipeline_counts(_contact_counts(ctx), st) && _pipeline_clusters(cell, ctx)
-end
-function _pipeline_clusters(cell, ctx)    # removed before merge
-    haskey(cell, :cluster) || return true
-    haskey(cell, :cluster_volume) && eltype(cell.cluster_volume) === Int32 || return false
-    haskey(cell, :cluster_surface) || return true
-    return haskey(ctx, :surface) && _pipeline_relation(ctx.surface)
-end
-function _pipeline_surface(cell, ctx)    # removed before merge
-    (haskey(cell, :surface) && haskey(ctx, :surface)) || return true
-    return eltype(cell.surface) <: Integer && _pipeline_relation(ctx.surface)
-end
-_pipeline_counts(::Nothing, st) = true    # removed before merge
-function _pipeline_counts(cc::ContactCounts, st)    # removed before merge
-    return all(x -> _pipeline_relation(x.relation), cc.counts) &&
-        all(c -> eltype(c) <: Integer, _count_columns(st, cc))
-end
-function _pipeline_relation(r)    # removed before merge
-    return r isa Relation && is_symmetric(r) && r.weights === nothing
+function _pipeline_slice(lc::Lifecycle, st, ctx, backend)   # removed before merge
+    return _PIPELINE_ON[] && _atomic64(backend) && !_FLOAT_ATOMICS[] &&
+        nsites(ctx.lattice) < typemax(Int32)
 end
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
@@ -150,12 +138,13 @@ lc, refresh)` and `dv`, and `task` the task that converted them. A reconversion 
 the scan, the walk and `args` again to the integrator's objects and the pipeline's own
 buffers (`scan`, `walk`, `events`, `rec`, `dv`).
 """
-mutable struct LifecyclePipeline{S, W, H, A, K, Q, DV, E, R, L}
+mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, L}
     scan::S
     walk::W
     const hooks::H
     args::A             # every argument but `p` and `mcs`, converted once
     const cells!::K
+    const rules!::X     # the transition rules (`nothing` without a rule)
     const slots!::Q     # the launches over the slots of a model with clusters
     const items::Int    # work items of the cells kernel (the walk's grid)
     const dv::DV
@@ -207,7 +196,9 @@ function LifecyclePipeline(
     args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk)))
     cells! = _lc_cells!(backend, walk.lanes)
     return LifecyclePipeline(
-        scan, walk, hooks, args, cells!, _lc_slots!(backend, walk.lanes),
+        scan, walk, hooks, args, cells!,
+        _lc_rules_kernel(backend, walk.lanes, lc.transition!),
+        _lc_slots!(backend, walk.lanes),
         walk.chunks * walk.lanes, dv, events, rec,
         merge(o, (; dv)), current_task(), zeros(Int32, _PIPE_NACC),
         zeros(Int32, _PIPE_NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
@@ -259,16 +250,32 @@ function _lc_host(o, events, rec, dv)
         daughter_kind = lc.daughter_kind, normal = _plane(lc.normal, eltype(rec.normal)),
         divide! = lc.divide!, transition! = lc.transition!,
         owner_changed = lc.owner_changed, ruled = lc.rules, cols,
-        links, births = _births(st), o.refresh, cl = _lc_cluster_args(rec.cl, lc, rec),
+        links, births = _births(st), o.refresh,
+        cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
     )
 end
 
-"""The cluster arguments: the scratch, `cluster_normal` and `cluster_divide!`."""
-_lc_cluster_args(::Nothing, lc, rec) = nothing
-function _lc_cluster_args(b, lc, rec)
+"""The cluster arguments: the scratch, `cluster_normal`, `cluster_divide!` and the
+cluster columns the lifecycle keeps (`_lc_cluster_columns`)."""
+_lc_cluster_args(::Nothing, lc, rec, st, ctx) = nothing
+function _lc_cluster_args(b, lc, rec, st, ctx)
+    cols = _lc_cluster_columns(st, ctx)
     return (;
         b, cnormal = _plane(lc.cluster_normal, eltype(rec.normal)),
-        divide! = lc.cluster_divide!,
+        divide! = lc.cluster_divide!, vol = cols.volume, surf = cols.surface,
+    )
+end
+
+"""The cluster columns the lifecycle keeps, as the planner: `volume`, the cluster volume
+when the state has one; `surface` and `relation`, the cluster surface and `ctx.surface`
+when both exist; each `nothing` otherwise."""
+function _lc_cluster_columns(st, ctx)
+    cell = st.cell
+    volume = haskey(cell, :cluster_volume) ? cell.cluster_volume : nothing
+    s = haskey(cell, :cluster_surface) && haskey(ctx, :surface)
+    return (;
+        volume, surface = s ? cell.cluster_surface : nothing,
+        relation = s ? ctx.surface : nothing,
     )
 end
 
@@ -278,13 +285,10 @@ function _lc_trackers(st, ctx, lc = nothing)
     t = (;
         st.cell.volume, st.cell.anchor, st.cell.m1, st.cell.m2,
         contacts = _lc_contacts(st, ctx), sums = _lc_sums(lc, st),
-        mins = _lc_mins(lc, st), pieces = _lc_pieces(st.cell),
+        mins = _lc_mins(lc, st), pieces = _lc_pieces(st.cell), _lc_euler(st.cell)...,
     )
     _has_clusters(st) || return t
-    cell = st.cell
-    surface = haskey(cell, :cluster_surface) ? cell.cluster_surface : nothing
-    relation = haskey(ctx, :surface) ? ctx.surface : nothing
-    clusters = (; label = cell.cluster, volume = cell.cluster_volume, surface, relation)
+    clusters = merge((; label = st.cell.cluster), _lc_cluster_columns(st, ctx))
     return merge(t, (; clusters))
 end
 
@@ -292,6 +296,13 @@ _lc_sums(::Nothing, st) = ()
 _lc_sums(lc::Lifecycle, st) = _declared_sums(lc, st)
 _lc_mins(::Nothing, st) = ()
 _lc_mins(lc::Lifecycle, st) = _declared_mins(lc, st)
+
+# the Euler columns present (`euler`, `euler_full`)
+function _lc_euler(cell)
+    face = haskey(cell, :euler) ? (; cell.euler) : (;)
+    full = haskey(cell, :euler_full) ? (; cell.euler_full) : (;)
+    return merge(face, full)
+end
 
 # The identity check of the stages' arguments (`_launch_holds`), before each MCS. `o` is
 # the integrator's `(; st, ctx, key, lc, refresh)`. In a run in one task the objects stay
@@ -351,7 +362,7 @@ end
 
 """The contact counts the walk keeps: the surface over `ctx.surface` (no kind mask: every
 other owner counts, as in the sweep) and the counts of `ctx.contact_counts` (kinds 0 to
-63, as in the sweep)."""
+63, as in the sweep; each pair counts once, so over the relation without its weights)."""
 function _lc_contacts(st, ctx)
     surface = if haskey(st.cell, :surface) && haskey(ctx, :surface)
         ((; count = st.cell.surface, relation = ctx.surface, mask = nothing),)
@@ -363,7 +374,7 @@ function _lc_contacts(st, ctx)
         ()
     else
         map(
-            (x, col) -> (; count = col, x.relation, x.mask), cc.counts,
+            (x, col) -> (; count = col, relation = _pairs(x.relation), x.mask), cc.counts,
             _count_columns(st, cc)
         )
     end
@@ -391,11 +402,35 @@ function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mc
     n += 2
     if !_pipeline_quiet(backend, D)
         _alloc_compact_launch!(D.scan, _lc_listed, a)
-        site_walk!(D.walk, _lc_record, _lc_owner, a, D.hooks)
+        # the walk's launches as `site_walk!` makes them, with the rules between pass 2 and
+        # the labeling; its check that the hooks' targets match the walk's holds by
+        # construction (the constructor builds `walk` with `hooks`). The rules run before
+        # the labeling: the labeling writes the pieces columns of the walked cells and
+        # their daughters, and a rule reads every cell column, the pieces too, as it was
+        # before the round (as on the planner, which recounts the pieces after its round).
+        # The labeling reads only the ownership pass 2 wrote, which no rule writes.
+        w, h = D.walk, D.hooks
+        _walk_regions_launch!(w, h, a)
+        _walk_pass1_launch!(w, _lc_record, _lc_owner, a)
+        _walk_pass2_launch!(w, _lc_record, _lc_owner, a, h)
+        n += _lc_rules_launch!(D.rules!, a, D.items)
+        _walk_label_launch!(w)
+        _walk_fold_launch!(w, h, a)
+        _walk_join_launch!(w, h, a)
         D.cells!(a, D.items; ndrange = D.items)
-        n += 7 + _walk_targets(D.hooks) + _walk_label_launches(D.walk)
+        n += 7 + _walk_targets(h) + _walk_label_launches(w)
     end
     return n + _lc_reroot!(D, a, a.cl, backend)
+end
+
+# The rules launch (`_lc_rules!`): only for a lifecycle with a transition rule, chosen by
+# the rule's type
+_lc_rules_kernel(backend, lanes, ::typeof(no_transition_rule)) = nothing
+_lc_rules_kernel(backend, lanes, f) = _lc_rules!(backend, lanes)
+_lc_rules_launch!(::Nothing, a, items) = 0
+function _lc_rules_launch!(k, a, items)
+    k(a, items; ndrange = items)
+    return 1
 end
 
 # The cluster launches before the count (`trigger`, `prepare`) and after the cells (`mark`,
@@ -724,20 +759,19 @@ surface.
     return (t, false)
 end
 
-"""Daughter `t` joins cluster `r`; a root starts with no cluster volume and surface."""
+"""Daughter `t` joins cluster `r`; a root starts with no cluster volume and surface (the
+columns the lifecycle keeps)."""
 @inline function _lc_label!(cl, cell, t, r)
     @inbounds cell.cluster[t] = r
     if t == r
-        @inbounds cell.cluster_volume[t] = zero(eltype(cell.cluster_volume))
-        _lc_zero_surface!(cell, t)
+        _lc_zero!(cl.vol, t)
+        _lc_zero!(cl.surf, t)
     end
     return nothing
 end
-@inline function _lc_zero_surface!(cell, t)
-    haskey(cell, :cluster_surface) || return nothing
-    @inbounds cell.cluster_surface[t] = zero(eltype(cell.cluster_surface))
-    return nothing
-end
+@inline _lc_zero!(::Nothing, t) = nothing
+# bounds: t is a cell id ≤ the capacity, the length of the column
+@inline _lc_zero!(col, t) = (@inbounds col[t] = zero(eltype(col)); nothing)
 
 """
 Whether cluster `r` divides this round, the free rank of its root's first daughter, and
@@ -787,16 +821,12 @@ end
     return nothing
 end
 
-"""The fold hook, before event `k`'s trackers: a transitioning cell runs its state rule
-(`transition!`), then the daughter `d` (with clusters: the record target) copies the
-cell's columns, takes the next generation and its serial; a removed cell and the daughter
+"""The fold hook, before event `k`'s trackers: the daughter `d` (with clusters: the record
+target) copies the cell's columns (after the rules launch: a transitioning cell's state
+rule has run), takes the next generation and its serial; a removed cell and the daughter
 lose their links (their partners drop them)."""
 @inline function _lc_fold!(a, c, k, d0)
     st = a.st
-    raw = @inbounds a.events[c]
-    _transitions(_event(a.ruled, raw)) && _transition_rule!(
-        a.ruled, a.transition!, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw
-    )
     d = _lc_tgt(a.cl, k, d0)
     if d > 0
         map(_CopyColumn(c, d), a.cols)
@@ -971,6 +1001,37 @@ end
     _lc_cells_item!(a, j, n)
 end
 
+"""Item `j` of `n`: in a valid round, the state rule (`transition!`) of each transitioning
+cell among the walked events `j, j + n, …`, before the fold and the cells write any cell
+column, so every rule reads the state before the round's writes."""
+@inline function _lc_rules_item!(a, j, n)
+    s = a.stotals
+    # bounds: the scan's totals have 7 entries and the walk's wtot 3
+    ok = (@inbounds(s[_ALLOC_STATUS]) == 0) & (@inbounds(a.wtot[_WALK_STATUS]) == 0)
+    ok || return nothing
+    # bounds: wtot has 3 entries
+    m = Int(@inbounds a.wtot[_WALK_EVENTS])
+    st = a.st
+    k = j
+    while k <= m
+        # bounds: k ≤ m, the walked events ≤ the listed events ≤ the capacity, the length
+        # of list
+        c = @inbounds a.list[k]
+        # bounds: c is a cell id ≤ the capacity, the length of events
+        raw = @inbounds a.events[c]
+        _transitions(_event(a.ruled, raw)) && _transition_rule!(
+            a.ruled, a.transition!, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw
+        )
+        k += n
+    end
+    return nothing
+end
+
+@kernel function _lc_rules!(a, n)
+    j = @index(Global, Linear)
+    _lc_rules_item!(a, j, n)
+end
+
 # ---------------------------------------------------------------------------------------
 # Clusters: the launches over the slots (`_lc_prepare!`, `_lc_reroot!`). Each workgroup
 # takes one contiguous block of the slots and its lanes stride through it, so a lane's
@@ -1081,15 +1142,15 @@ root, which takes the dead root's cluster volume and surface."""
     @inbounds cell.cluster[c] = n
     if n == c
         # c was a member, so its own entries are 0
-        @inbounds cell.cluster_volume[c] = cell.cluster_volume[r]
-        @inbounds cell.cluster_volume[r] = zero(eltype(cell.cluster_volume))
-        _lc_move_surface!(cell, c, r)
+        _lc_move!(a.cl.vol, c, r)
+        _lc_move!(a.cl.surf, c, r)
     end
     return nothing
 end
-@inline function _lc_move_surface!(cell, c, r)
-    haskey(cell, :cluster_surface) || return nothing
-    @inbounds cell.cluster_surface[c] = cell.cluster_surface[r]
-    @inbounds cell.cluster_surface[r] = zero(eltype(cell.cluster_surface))
+@inline _lc_move!(::Nothing, c, r) = nothing
+@inline function _lc_move!(col, c, r)
+    # bounds: c and r are cell ids ≤ the capacity, the length of the column
+    @inbounds col[c] = col[r]
+    @inbounds col[r] = zero(eltype(col))
     return nothing
 end

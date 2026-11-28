@@ -130,7 +130,8 @@ end
 end
 
 # reads at another cell of the state that only later launches change: the partner's kind
-# (which its transition changes) and a variable that only its division sets
+# (which its transition changes), a variable that only its division sets, and its
+# generation and serial (its division gives the daughter the next ones)
 @potts_model LRPartner begin
     @kinds medium A B
     @variables begin
@@ -138,6 +139,8 @@ end
         w(cell) = 0.0
         k_seen(cell) = 0.0
         w_seen(cell) = 0.0
+        g_seen(cell) = 0.0
+        b_seen(cell) = 0.0
     end
     @lattice Lattice((24, 24))
     @energy begin
@@ -145,7 +148,8 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
     end
     @transition cells(A) => B when = (mcs == 2) && (id <= 2),
-        k_seen => kind[partner], w_seen => w[partner]
+        k_seen => kind[partner], w_seen => w[partner], g_seen => generation[partner],
+        b_seen => birth[partner]
     @divide cells(A) when = (mcs == 2) && (id <= 2), along = (1.0, 0.0), w => 3.0
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -164,6 +168,106 @@ end
     @transition cells(A) => B when = (mcs == 2) && (id == 1),
         z => count(neighbor_kind == medium for _ in contacts)
     @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+# pairs of a partner that retires or divides and a transitioning cell in the same MCS: the
+# transitioning cell reads its partner's kind, generation and `birth`
+@potts_model LRRacePairs begin
+    @kinds medium A B
+    @variables begin
+        partner(cell)::CellRef
+        r(cell) = 0.0
+        k_seen(cell) = -1.0
+        g_seen(cell) = -1.0
+        b_seen(cell) = -1.0
+    end
+    @lattice Lattice((120, 120))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+    end
+    @retire cells(A) when = (mcs == 2) && (r > 0.5) && (r < 1.5)
+    @divide cells(A) when = (mcs == 2) && (r > 1.5), along = (1.0, 0.0)
+    @transition cells(A) => B when = (mcs == 2) && (r < 0.5),
+        k_seen => kind[partner], g_seen => generation[partner], b_seen => birth[partner]
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+# 144 cells of 5 × 5 sites on a 120 × 120 lattice, 5 sites apart (no contacts)
+function lr_race_blocks()
+    σ = zeros(Int32, 120, 120)
+    n = 0
+    for bx in 0:11, by in 0:11
+        n += 1
+        σ[(bx * 10 + 3):(bx * 10 + 7), (by * 10 + 3):(by * 10 + 7)] .= n
+    end
+    return σ, n
+end
+
+"""
+The problem of `LRRacePairs` with 144 cells in 72 pairs `(2j - 1, 2j)`, partners of each
+other, and floats of type `T`. In odd pairs the partner that acts is the lower id, in even
+pairs the higher; it retires in pairs `j` with `cld(j, 2)` odd and divides in the others.
+Returns `(prob, tr)`, `tr` the transitioning cells.
+"""
+function lr_race_problem(; T = Float64)
+    σ, n = lr_race_blocks()
+    partner = [isodd(c) ? c + 1 : c - 1 for c in 1:n]
+    acts = [isodd(cld(c, 2)) == isodd(c) for c in 1:n]
+    r = [acts[c] ? (isodd(cld(cld(c, 2), 2)) ? 1.0 : 2.0) : 0.0 for c in 1:n]
+    prob = PottsProblem(
+        LRRacePairs(; name = :rp),
+        [ownership => σ, kind => fill(:A, n), :partner => partner, :r => r], (0, 3);
+        T, capacity = 2n
+    )
+    return prob, findall(!, acts)
+end
+
+# clusters of a transitioning cell, a retiree and a divider in the same MCS: the
+# transitioning cell reads its own cluster's volume and surface
+@potts_model LRRaceClusters begin
+    @kinds medium A B
+    @variables begin
+        r(cell) = 0.0
+        v_seen(cell) = -1.0
+        s_seen(cell) = -1.0
+    end
+    @lattice Lattice((120, 120))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+        clusters(A) => 1.0e-3 * (cluster_volume - 75.0)^2
+    end
+    @retire cells(A) when = (mcs == 2) && (r > 0.5) && (r < 1.5)
+    @divide cells(A) when = (mcs == 2) && (r > 1.5), along = (1.0, 0.0)
+    @transition cells(A) => B when = (mcs == 2) && (r < 0.5),
+        v_seen => cluster_volume, s_seen => cluster_surface
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+"""
+The problem of `LRRaceClusters` with 144 cells in 48 clusters `(3j - 2, 3j - 1, 3j)`,
+floats of type `T` and a cluster surface of type `S` (`nothing`: the default float). The
+members of cluster `j` take the roles reader, retiree and divider in turn from position
+`j mod 3`, so the reader comes first, second or third in the event list. Returns
+`(prob, tr)`, `tr` the transitioning cells.
+"""
+function lr_race_cluster_problem(; T = Float64, S = nothing)
+    σ, n = lr_race_blocks()
+    role = [mod((c - 1) % 3 + cld(c, 3), 3) for c in 1:n]
+    groups = [3 * cld(c, 3) - 2 for c in 1:n]
+    prob = PottsProblem(
+        LRRaceClusters(; name = :rc),
+        [
+            ownership => σ, kind => fill(:A, n), cluster => groups,
+            :r => Float64.(role),
+        ], (0, 3); T, capacity = 2n
+    )
+    if S !== nothing
+        st = prob.u0
+        cell = merge(st.cell, (; cluster_surface = S.(st.cell.cluster_surface)))
+        u0 = CorePotts.CPMState(st.ownership, cell, st.site, st.model, st.history)
+        prob = remake(prob; u0)
+    end
+    return prob, findall(==(0), role)
 end
 
 """The solution of `prob` by `alg`, saved at every MCS."""
@@ -203,6 +307,7 @@ end
 
 export lr_blocks, lr_solve, lr_counts, lr_each_form
 export LRSwitch, LRRetire, LRBoth, LRDormant, LRDraw, LRCadence, LRNamed, LRPartner
-export LROwnContacts
+export LROwnContacts, LRRacePairs, lr_race_problem, LRRaceClusters
+export lr_race_cluster_problem
 
 end

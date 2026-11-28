@@ -48,7 +48,8 @@ function cl_divide!(st, p, ctx, key, mcs, parent, daughter, rule)
     return nothing
 end
 function cl_cluster_divide!(st, p, ctx, key, mcs, parent, daughter, rule)
-    st.cell.target[daughter] = st.cell.volume[daughter] + st.cell.cluster_volume[daughter]
+    cv = haskey(st.cell, :cluster_volume) ? st.cell.cluster_volume[daughter] : 0
+    st.cell.target[daughter] = st.cell.volume[daughter] + cv
     st.cell.tag[daughter] = st.cell.tag[parent] + Int32(10) * rule
     return nothing
 end
@@ -73,15 +74,18 @@ function cl_ownership(rng, lat, n, ncl)
 end
 
 """A random model on `lat`: `n` cells in `ncl` clusters, `spare` free slots, the rates
-`r`, a cluster surface of type `S` (or none). `dead_root`: the root of the first cluster
-with three members or more loses its sites before the run (its members still name it).
-A directed model passes `own = (σ, groups, kinds)` and its own `trigger`. `pieces`: the
+`r`, a cluster surface of type `S` (or none), both surfaces over relation `rel` (the
+cell surface in `Int32`, or in `T` when `rel` is weighted). `dead_root`: the root of the
+first cluster with three members or more loses its sites before the run (its members
+still name it). The cluster volume has type `V` (`nothing`: no cluster volume);
+`surface = false` gives the problem no surface relation, so neither surface is kept. A
+directed model passes `own = (σ, groups, kinds)` and its own `trigger`. `pieces`: the
 pieces columns of `:face` and `:full` adjacency."""
 function cl_problem(
         rng, lat; n = 0, ncl = 0, spare, r = (0, 0, 0, 0, 0, 0), S = Float64,
         dead_root = false, T = Float64, normal = AlongMinorAxis(),
         cluster_normal = AlongMinorAxis(), own = nothing, trigger = cl_trigger(r),
-        pieces = ()
+        rel = Moore(1), V = Int32, surface = true, pieces = ()
     )
     σ, groups, kinds = if own === nothing
         σr, gr = cl_ownership(rng, lat, n, ncl)
@@ -96,17 +100,23 @@ function cl_problem(
         k = findfirst(c -> cl[c] == c && count(==(c), cl) >= 3, 1:m)
         σ[σ .== k] .= 0
     end
-    clusters = (; cluster = cl, cluster_volume = recompute_cluster_volume(σ, cl))
+    clusters = (; cluster = cl)
+    if V !== nothing
+        cv = V.(recompute_cluster_volume(σ, cl))
+        clusters = merge(clusters, (; cluster_volume = cv))
+    end
     S === nothing || (
         clusters = merge(
             clusters,
-            (; cluster_surface = recompute_cluster_surface(σ, cl, lat, Moore(1); T = S)),
+            (; cluster_surface = recompute_cluster_surface(σ, cl, lat, rel; T = S)),
         )
     )
     cell = merge(
         init_moments(σ, lat, m), clusters,
         (;
-            surface = recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
+            surface = recompute_surface(
+                σ, lat, relation(rel, lat), m; T = rel isa Weighted ? T : Int32
+            ),
             target = Int32.(1:m), tag = zeros(Int32, m), birth = Int64.(1:m),
         ),
         pieces_columns(σ, lat, m, pieces)
@@ -124,8 +134,8 @@ function cl_problem(
         constraint = frozen_dynamics, lifecycle = lc
     )
     return PottsProblem(
-        f, st, lat, (0, 1000), gg_params(T); relations = (; surface = Moore(1)),
-        seed = rand(rng, 1:(10^6))
+        f, st, lat, (0, 1000), gg_params(T);
+        relations = surface ? (; surface = rel) : (;), seed = rand(rng, 1:(10^6))
     )
 end
 
@@ -143,7 +153,10 @@ function cl_recount_ok(u, lat, ctx)
     vol = zeros(Int32, cap)
     foreach(c -> c > 0 && (vol[c] += 1), σ)
     vol == cell.volume || return false
-    cell.surface == recompute_surface(σ, lat, ctx.surface, cap; T = Int32) || return false
+    if haskey(ctx, :surface)
+        S = recompute_surface(σ, lat, ctx.surface, cap; T = eltype(cell.surface))
+        cell.surface == S || return false
+    end
     N = ndims(lat)
     m1 = zeros(Int64, size(cell.m1))
     m2 = zeros(Int64, size(cell.m2))
@@ -157,8 +170,9 @@ function cl_recount_ok(u, lat, ctx)
     cl = cell.cluster
     live = vol .> 0
     all(c -> !live[c] || (live[cl[c]] && cl[cl[c]] == cl[c]), 1:cap) || return false
-    cell.cluster_volume == recompute_cluster_volume(σ, cl) || return false
-    haskey(cell, :cluster_surface) || return true
+    haskey(cell, :cluster_volume) &&
+        (cell.cluster_volume == recompute_cluster_volume(σ, cl) || return false)
+    (haskey(cell, :cluster_surface) && haskey(ctx, :surface)) || return true
     T = eltype(cell.cluster_surface)
     return cell.cluster_surface == recompute_cluster_surface(σ, cl, lat, ctx.surface; T)
 end

@@ -1104,7 +1104,7 @@ Base.@nospecializeinfer function _init(
     fused_limits = _fused_lifecycle_limits(alg)
     lc = prob.f.lifecycle
     # removed before merge: the pipeline for the models in its slice
-    pipeline = if lc !== nothing && _pipeline_slice(lc, state, ctx, prob.f.sys, backend)
+    pipeline = if lc !== nothing && _pipeline_slice(lc, state, ctx, backend)
         (; lc, p, ctx, key, refresh = _lc_refresh(prob.f.sys, ctx.mobility))
     else
         nothing
@@ -1270,6 +1270,20 @@ function _preflight(prob::PottsProblem, alg::AbstractCPMAlgorithm, ctx)
                 "the $name relation is not symmetric (each offset needs its negation " *
                     "with the same weight); an asymmetric relation gives a ΔH that is not \
                         an energy difference"
+            )
+        )
+    end
+    _check_count_relations(_contact_counts(ctx))
+    return nothing
+end
+# a contact count updates both ends of a changed pair, so each offset needs its negation
+_check_count_relations(::Nothing) = nothing
+function _check_count_relations(cc::ContactCounts)
+    for x in cc.counts
+        is_symmetric(_pairs(x.relation)) || throw(
+            ArgumentError(
+                "the relation of contact count `$(_partname(x.column))` is not " *
+                    "symmetric (each offset needs its negation)"
             )
         )
     end

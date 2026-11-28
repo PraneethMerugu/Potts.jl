@@ -486,6 +486,8 @@ struct Relation{N, K, W <: Union{Nothing, NTuple{K, Float32}}}
 end
 Relation{N, K}(offsets) where {N, K} = Relation{N, K, Nothing}(offsets, nothing)
 Base.length(::Relation{N, K}) where {N, K} = K
+# a relation's offsets without its weights: the pairs a contact count counts
+_pairs(r::Relation{N, K}) where {N, K} = Relation{N, K}(r.offsets)
 
 """
     weight(relation, k)

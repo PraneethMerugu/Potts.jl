@@ -177,6 +177,9 @@ end
                     "fused", CheckerboardCPM().fused_lifecycle_max_sites,
                 ), ("staged", 0),
             )
+            # the planner alone (the pipeline also keeps the Euler columns)
+            on = CorePotts._PIPELINE_ON[]
+            CorePotts._PIPELINE_ON[] = false
             CorePotts._FORCE_FUSED_LIFECYCLE[] = true
             try
                 prob = eu_problem()
@@ -191,6 +194,7 @@ end
                 @test sum(u -> eu_bad(u.cell, u.ownership, prob.lattice), sol.u) == 0
             finally
                 CorePotts._FORCE_FUSED_LIFECYCLE[] = false
+                CorePotts._PIPELINE_ON[] = on
             end
         end
     end

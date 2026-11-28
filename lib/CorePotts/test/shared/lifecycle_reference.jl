@@ -22,8 +22,8 @@
 #      (each partner drops them)
 #   8. the trackers recounted from the new ownership: the volume, the moments about the
 #      anchor (a daughter takes its parent's) then recentered, the surface (every other
-#      owner counts, whatever its kind), the contact counts and the pieces columns (face
-#      and full adjacency); then `divide!` per division
+#      owner counts, whatever its kind), the contact counts, the Euler columns and the
+#      pieces columns (face and full adjacency); then `divide!` per division
 #   9. the frozen mask by the standard rule, recomputed over every site
 #
 # It returns the counts of the round. `st` is a host copy of the state (`ownership`, `cell`
@@ -250,6 +250,9 @@ function reference_round!(
             col .= recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap)
         end
     end
+    haskey(cell, :euler) && (cell.euler .= recompute_euler(σ, lat, Val(:face), cap))
+    haskey(cell, :euler_full) &&
+        (cell.euler_full .= recompute_euler(σ, lat, Val(:full), cap))
     ref_pieces!(cell, σ, lat; swap)
     # then `divide!`, which reads the recounted trackers
     divide_first || foreach(c -> daughter[c] > 0 && divide!(c), 1:cap)

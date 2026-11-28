@@ -6,9 +6,11 @@
 # are also recounted from σ. The entities pick random `from` and nearby `to` cells, so
 # the models have shared `from` cells, shared and dead `to` cells, chains and cycles, slot
 # events beyond the free slots and slot events that convert nothing; with and without a
-# `fresh` kind and clusters; on the CPU and on a device. The pass also equals the
-# planner's. Negative controls: a reference with another MCS's `decide`, a reference that
-# gives a slot event that converts nothing a slot, and a corrupted tracker.
+# `fresh` kind and clusters; with Euler columns and an `Int16` or `Int64` ownership (in
+# the pipeline alone: the sweeps take an `Int32` ownership); on the CPU and on a device.
+# The pass also equals the planner's. Negative controls: a reference with another MCS's
+# `decide`, a reference that gives a slot event that converts nothing a slot, and a
+# corrupted tracker.
 
 @testsetup module CP_convert_pipeline
 using Test, CorePotts, Random
@@ -132,10 +134,12 @@ end
 kind `fresh` for its slots, clusters when `clusters`, floats of type `T`, frozen dynamics
 unless `live` (`pass = nothing`: no pass; a tuple: several passes). `own`: a given
 ownership with cells `1:maximum(own)` instead. `weighted`: a float surface over a
-weighted relation (dyadic weights: exact sums in any order)."""
+weighted relation (dyadic weights: exact sums in any order). `euler` adds both Euler
+columns, of type `E`; the cluster volume has type `V` (`nothing`: none)."""
 function cv_problem(
         rng, lat; n = 0, spare, fresh = CV_FRESH, clusters = false, T = Float64,
-        live = false, pass = cv_pass(fresh), own = nothing, weighted = false
+        live = false, pass = cv_pass(fresh), own = nothing, weighted = false,
+        euler = false, O = Int32, E = Int32, V = Int32
     )
     σ, m = own === nothing ? cv_ownership(rng, lat, n, 0.15) : (own, Int(maximum(own)))
     kinds = rand(rng, Int32(1):Int32(3), m)
@@ -154,6 +158,14 @@ function cv_problem(
         ),
         empty_links(3, m),
     )
+    euler && (
+        cell = merge(
+            cell, (;
+                euler = E.(recompute_euler(σ, lat, Val(:face), m)),
+                euler_full = E.(recompute_euler(σ, lat, Val(:full), m)),
+            )
+        )
+    )
     if clusters
         # each cell its own root, or the member of an earlier root
         cl = collect(Int32, 1:m)
@@ -163,7 +175,8 @@ function cv_problem(
         vol = [count(==(c), σ) for c in 1:m]
         cv = zeros(Int32, m)
         foreach(c -> cv[cl[c]] += vol[c], 1:m)
-        cell = merge(cell, (; cluster = cl, cluster_volume = cv))
+        cell = merge(cell, (; cluster = cl))
+        V === nothing || (cell = merge(cell, (; cluster_volume = V.(cv))))
     end
     for _ in 1:m
         a, b = rand(rng, 1:m), rand(rng, 1:m)
@@ -178,7 +191,7 @@ function cv_problem(
     # the scratch at the full capacity (its root scratch starts at typemax)
     s = convert_scratch(lat.dims, cap, ndims(lat); writes = 3)
     st = CPMState(
-        st.ownership, merge(st.cell, (; s.cell...)), merge(st.site, (; s.site...)),
+        O.(st.ownership), merge(st.cell, (; s.cell...)), merge(st.site, (; s.site...)),
         merge(st.model, (; s.model...)), st.history
     )
     f = CPMFunction(
@@ -223,6 +236,10 @@ function recount_ok(u, lat, ctx)
     for (x, col) in zip(cc.counts, CorePotts._count_columns(u, cc))
         col == recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap) ||
             return false
+    end
+    for (k, adj) in ((:euler, Val(:face)), (:euler_full, Val(:full)))
+        haskey(cell, k) || continue
+        getfield(cell, k) == recompute_euler(σ, lat, adj, cap) || return false
     end
     m1 = zeros(Int64, size(cell.m1))
     m2 = zeros(Int64, size(cell.m2))
@@ -366,6 +383,50 @@ end
     @test res.same && res.recount
     @test res.counts.converted > 0 && res.counts.used == 0
     @test host(res.integ.state).model[NEXT_BIRTH][1] == prob.u0.model[NEXT_BIRTH][1]
+end
+
+@testitem "convert pipeline: Euler columns and other ownership types" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    rng = Xoshiro(2031)
+    cases = (
+        (Lattice((36, 36)), 24, 6),
+        (Lattice((12, 12, 10); boundary = Closed()), 16, 3),
+    )
+    for (lat, n, spare) in cases, clusters in (false, true)
+        prob = cv_problem(rng, lat; n, spare, clusters, euler = true)
+        res = cv_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+    end
+    # another ownership type, in the pipeline alone (the sweeps take Int32)
+    for (lat, n, spare) in cases, O in (Int16, Int64), clusters in (false, true)
+        prob = cv_problem(rng, lat; n, spare, clusters, euler = true, O)
+        @test eltype(prob.u0.ownership) === O
+        res = cv_bounded(prob, 12, typemax(Int32))
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+    end
+    # a cluster volume of another number type, or none
+    for (lat, n, spare) in cases, V in (Float64, nothing)
+        prob = cv_problem(rng, lat; n, spare, clusters = true, V)
+        @test haskey(prob.u0.cell, :cluster_volume) == (V !== nothing)
+        res = cv_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+    end
+    # Euler columns of other number types
+    for (lat, n, spare) in cases, E in (Int64, Float32)
+        prob = cv_problem(rng, lat; n, spare, clusters = true, euler = true, E)
+        @test eltype(prob.u0.cell.euler) === E
+        res = cv_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+    end
 end
 
 @testitem "convert pipeline: the serial reference on the device" setup = [

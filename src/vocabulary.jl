@@ -2382,7 +2382,8 @@ kind; a value that draws (`rand()`, `randn()`) is drawn for the cell. All values
 computed before any is written.
 
 At another cell (`y[partner]`), a value reads the state before the MCS's rules: the kind,
-and the variables that no transition sets, such as those that only a division sets. Three
+the generation, `birth`, and the variables that no transition sets, such as those that only
+a division sets. Three
 reads at another cell are refused when the model is compiled, because their value would
 depend on the order in which the cells are processed: a variable that a transition sets
 (that cell's transition may set it at the same time), a reference (references to removed

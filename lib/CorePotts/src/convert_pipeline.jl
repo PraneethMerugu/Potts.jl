@@ -71,8 +71,8 @@ Adapt.adapt_structure(to, ::ConvertHandle) = nothing
 
 Whether pass `ph` on state `st` with run context `ctx` runs through the pipeline on
 `backend`: a backend with 64-bit atomics, the pass scratch present, the moment trackers,
-an `Int32` ownership, every surface and contact count over a symmetric relation (in a
-float column, or in an integer column for an unweighted relation), no Euler columns, no
+fewer than `typemax(Int32)` sites, every surface and contact count over a symmetric
+relation (in a float column, or in an integer column for an unweighted relation), no
 `pieces` and no cluster surface, and every compound write into a float or integer column.
 Every other pass keeps the planner's. Removed with the planner's pass.
 """
@@ -80,9 +80,8 @@ function _convert_slice(ph::ConvertPass, st, ctx, backend)
     cell = st.cell
     _PIPELINE_ON[] && _atomic64(backend) && !_FLOAT_ATOMICS[] || return false
     (haskey(cell, _CV_FROM) && haskey(cell, :m1)) || return false
-    (eltype(st.ownership) === Int32 && nsites(ctx.lattice) < typemax(Int32)) ||
-        return false
-    (_has_pieces(st) || _euler_columns(cell) !== nothing) && return false
+    nsites(ctx.lattice) < typemax(Int32) || return false
+    _has_pieces(st) && return false
     haskey(cell, :cluster_surface) && return false
     (_cv_surface(cell, ctx) && _cv_counts(_contact_counts(ctx), st)) || return false
     dsts = map(P -> P(st), ph.wcols)
@@ -98,7 +97,7 @@ end
 _cv_counts(::Nothing, st) = true
 function _cv_counts(cc::ContactCounts, st)
     cols = _count_columns(st, cc)
-    return all(map((x, c) -> _cv_count_ok(eltype(c), x.relation), cc.counts, cols))
+    return all(map((x, c) -> _cv_count_ok(eltype(c), _pairs(x.relation)), cc.counts, cols))
 end
 function _cv_count_ok(::Type{T}, r) where {T}
     r isa Relation && is_symmetric(r) || return false

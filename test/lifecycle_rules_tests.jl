@@ -353,16 +353,17 @@ end
     end
     @test_throws Potts.PottsCompileError mtkcompile(LRCrossVolume(; name = :e))
     @test_throws "update it while the transitions" mtkcompile(LRCrossVolume(; name = :e))
-    # allowed: the cell's own variables and trackers, another cell's kind, its variables
-    # that no transition sets (also one that a division sets), and another cell's value
-    # through an update
+    # allowed: the cell's own variables and trackers, another cell's kind, generation and
+    # serial, its variables that no transition sets (also one that a division sets), and
+    # another cell's value through an update
     @potts_model LRCrossOwn begin
         @extend partner, y, q, w = base = LRCrossBase()
         @kinds medium A B
         @variables y_seen(cell) = 0.0
         @after_mcs y_seen ~ y[partner]
         @transition cells(A) => B when = y[partner] > 1,
-            y => y + volume + q[partner] + w[partner] + kind[partner] + y_seen
+            y => y + volume + q[partner] + w[partner] + kind[partner] + y_seen +
+            generation[partner] + birth[partner]
     end
     @test mtkcompile(LRCrossOwn(; name = :ok)) isa Potts.CompiledPottsSystem
 end
@@ -386,12 +387,85 @@ end
             u = go(prob, alg).u[4]
             @test u.cell.kind[1:3] == [2, 2, 1] && u.cell.w[1:3] == [3.0, 3.0, 0.0]
             @test u.cell.k_seen[1:2] == [1.0, 1.0] && u.cell.w_seen[1:2] == [0.0, 0.0]
+            # the partner's generation and serial before its division (a daughter takes
+            # the next ones)
+            @test u.cell.g_seen[1:2] == [1.0, 1.0] && u.cell.b_seen[1:2] == [2.0, 1.0]
             seen["$label, $(nameof(typeof(alg)))"] = (
-                u.cell.k_seen[1:2], u.cell.w_seen[1:2],
+                u.cell.k_seen[1:2], u.cell.w_seen[1:2], u.cell.g_seen[1:2],
+                u.cell.b_seen[1:2],
             )
         end
     end
     @test length(seen) == 6 && allequal(values(seen))
+end
+
+@testitem "@transition: a retiring or dividing partner reads as before the MCS" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # 72 pairs of a partner that retires (36) or divides (36) and a transitioning cell that
+    # reads its partner in the MCS of the event; in half of each the partner comes first
+    # in the event list (the lower id). Every read is the partner's value before the MCS,
+    # as the planner's, on any number of threads (a read after a removal gives 0).
+    prob, tr = lr_race_problem()
+    p0 = prob.u0.cell.partner
+    r0 = prob.u0.cell.r
+    gone, split = filter(c -> r0[p0[c]] < 1.5, tr), filter(c -> r0[p0[c]] > 1.5, tr)
+    # without a birth column a cell's birth is its id
+    b0 = Float64.(p0[tr])
+    @test length(tr) == 72 && count(c -> p0[c] < c, tr) == 36
+    @test length(gone) == length(split) == 36
+    @test count(c -> p0[c] < c, gone) == count(c -> p0[c] < c, split) == 18
+    @testset "$(nameof(typeof(alg))), run $j" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            ), j in 1:3
+        integ = init(prob, alg; saveat = 1)
+        @test integ.lcache.device isa CorePotts.LifecyclePipeline
+        sol = solve!(integ)
+        u = sol.u[4]
+        @test lr_counts(sol) == (36, 36, 72)
+        @test all(==(0), u.cell.volume[p0[gone]])
+        @test all(>(0), u.cell.volume[p0[split]])
+        @test all(==(2), u.cell.kind[tr])
+        @test all(==(1.0), u.cell.k_seen[tr])
+        @test all(==(1.0), u.cell.g_seen[tr])
+        @test u.cell.b_seen[tr] == b0
+    end
+end
+
+@testitem "@transition: a cluster member reads its pre-round cluster totals" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # 48 clusters of a transitioning cell, a retiree and a divider in the same MCS; the
+    # transitioning cell reads its own cluster's volume and surface, float or integer. The
+    # reads are the totals before the MCS (75 sites; a read after the round gives 50).
+    @testset "surface $(something(S, Float64))" for S in (nothing, Int32)
+        prob, tr = lr_race_cluster_problem(; S)
+        c0 = prob.u0.cell
+        lab = c0.cluster[tr]
+        @test length(tr) == 48 && allequal(c0.cluster_volume[lab])
+        @test c0.cluster_volume[lab[1]] == 75
+        @test eltype(c0.cluster_surface) == something(S, Float64)
+        s0 = Float64.(c0.cluster_surface[lab])
+        @test all(>(0), s0)
+        @testset "$(nameof(typeof(alg))), run $j" for alg in (
+                    SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+                ), j in 1:3
+            integ = init(prob, alg; saveat = 1)
+            @test integ.lcache.device isa CorePotts.LifecyclePipeline
+            sol = solve!(integ)
+            u = sol.u[4]
+            @test lr_counts(sol) == (48, 48, 48)
+            @test all(==(2), u.cell.kind[tr])
+            @test all(==(75.0), u.cell.v_seen[tr])
+            @test u.cell.s_seen[tr] == s0
+            # a retired label cell hands its cluster to a remaining member
+            @test all(==(50), u.cell.cluster_volume[u.cell.cluster[tr]])
+        end
+    end
 end
 
 @testitem "@transition: the cell's own contact count is pre-round" setup = [
@@ -511,4 +585,57 @@ end
     d = findfirst(c -> c > 3 && vol[c] > 0, eachindex(vol))
     @test d !== nothing && vol[1] + vol[d] == 25
     @test k[[1, d]] == [2, 2] && x[[1, d]] == Float32[7, 7]
+end
+
+@testitem "@transition on the device: a partner retiring or dividing in the MCS" setup = [
+    GpuSetup, LifecycleRulesSetup,
+] tags = [:potts, :gpu, :device] begin
+    using Potts
+    using Potts: CorePotts
+    # the pairs of the CPU item: every read is the partner's value before the MCS
+    backend = PottsDevices.device_backend()
+    prob, tr = lr_race_problem(; T = Float32)
+    p0 = prob.u0.cell.partner
+    r0 = prob.u0.cell.r
+    gone, split = filter(c -> r0[p0[c]] < 1.5, tr), filter(c -> r0[p0[c]] > 1.5, tr)
+    b0 = Float32.(p0[tr])
+    for j in 1:3
+        integ = init(prob, CheckerboardCPM(; proposal = Moore(1)); backend, saveat = 1)
+        @test integ.lcache.device isa CorePotts.LifecyclePipeline
+        sol = solve!(integ)
+        u = sol.u[4]
+        @test lr_counts(sol) == (36, 36, 72)
+        vol = Array(u.cell.volume)
+        @test all(==(0), vol[p0[gone]]) && all(>(0), vol[p0[split]])
+        @test all(==(2), Array(u.cell.kind)[tr])
+        @test all(==(1.0f0), Array(u.cell.k_seen)[tr])
+        @test all(==(1.0f0), Array(u.cell.g_seen)[tr])
+        @test Array(u.cell.b_seen)[tr] == b0
+    end
+end
+
+@testitem "@transition on the device: a cluster member reads its cluster's totals" setup = [
+    GpuSetup, LifecycleRulesSetup,
+] tags = [:potts, :gpu, :device] begin
+    using Potts
+    using Potts: CorePotts
+    # the clusters of the CPU item with an integer surface: every read is the total
+    # before the MCS
+    backend = PottsDevices.device_backend()
+    prob, tr = lr_race_cluster_problem(; T = Float32, S = Int32)
+    c0 = prob.u0.cell
+    lab = c0.cluster[tr]
+    s0 = Float32.(c0.cluster_surface[lab])
+    @test eltype(c0.cluster_surface) == Int32 && all(>(0), s0)
+    for j in 1:3
+        integ = init(prob, CheckerboardCPM(; proposal = Moore(1)); backend, saveat = 1)
+        @test integ.lcache.device isa CorePotts.LifecyclePipeline
+        sol = solve!(integ)
+        u = sol.u[4]
+        @test lr_counts(sol) == (48, 48, 48)
+        @test all(==(2), Array(u.cell.kind)[tr])
+        @test all(==(75.0f0), Array(u.cell.v_seen)[tr])
+        @test Array(u.cell.s_seen)[tr] == s0
+        @test all(==(50), Array(u.cell.cluster_volume)[Array(u.cell.cluster)[tr]])
+    end
 end
