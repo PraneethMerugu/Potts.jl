@@ -19,16 +19,20 @@
 #   1e6/10%
 #   small     a 64² lattice with 10 cells (columns of about 6 × 64), one dividing
 # Trackers: `min` is the volume and the moments; `trk` adds a surface (Moore(1), every
-# other owner), a contact count by kind (Moore(1), kinds 1 and 2) and a Float32 site sum.
+# other owner), a contact count by kind (Moore(1), kinds 1 and 2) and a Float32 site sum;
+# `pcs` adds the pieces columns of both adjacencies (face and full), which the labeling
+# keeps.
 # Columns:
 #   events     listed events; box_sites = S, the items of the walk; owned_sites = the
 #              sites of the event cells; moved = the sites that change owner
-#   regions_us, pass1_us, pass2_us, fold_us   the stages (three, one, one, one launches;
-#              the regions start with the exact box pass over the lattice)
-#   total_us   the four stages
+#   regions_us, pass1_us, pass2_us, label_us, fold_us   the stages (three, one, one,
+#              four (`pcs` only) and one launches; the regions start with the exact box
+#              pass over the lattice)
+#   total_us   the five stages
 #   ns_owned, ns_box   total per owned site and per box site
 #   ns_owned_thr       ns_owned times the threads (the CPU target is ≤ 3)
-#   host_us    ROCm only: host time to enqueue the whole walk (six launches), behind a
+#   host_us    ROCm only: host time to enqueue the whole walk (six launches, ten with
+#              `pcs`), behind a
 #              spinner kernel (the host never waits)
 #   sum_hash   a hash of the float site sums after one round (compares thread counts)
 # Each sample restores the ownership and the trackers (untimed), then times one round
@@ -39,7 +43,7 @@
 using Printf, Statistics, Random
 using CorePotts
 using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, relation,
-    init_moments, recompute_contact_count, recompute_site_sum, min_image
+    init_moments, recompute_contact_count, recompute_site_sum, min_image, recompute_pieces
 const KA = CorePotts.KernelAbstractions
 
 const BACKEND_NAME = replace(get(ARGS, 1, "cpu"), "--backend=" => "")
@@ -49,7 +53,7 @@ if ROCM
 end
 const SAMPLES = 11
 const ROW = Printf.Format(
-    "%-9s %-4s %7d %9d %9d %9d %10.1f %9.1f %9.1f %8.1f %9.1f %8.2f %7.3f %8.2f " *
+    "%-9s %-4s %7d %9d %9d %9d %10.1f %9.1f %9.1f %8.1f %8.1f %9.1f %8.2f %7.3f %8.2f " *
         "%8s %s %s %d\n"
 )
 
@@ -130,10 +134,12 @@ function run_case(b, spin, name, dims, frac, rng)
     surface = recompute_contact_count(σ, kind, lat, Moore(1), 0b1111, cap)
     bykind = recompute_contact_count(σ, kind, lat, Moore(1), 0b0110, cap)
     sum0 = recompute_site_sum(σ, values, cap)
+    adjs = (Val(false), Val(true))
+    pcs0 = map(a -> recompute_pieces(reshape(σ, dims), lat, a, cap), adjs)
     dkind = todev(kind)
     scan = AllocationScan(b, cap)
     allocation_scan!(scan, todev(events), todev(fill(Int32(1), cap)), todev(free))
-    for trk in ("min", "trk")
+    for trk in ("min", "trk", "pcs")
         dσ = todev(σ)
         base = (;
             volume = todev(volume), anchor = todev(mom.anchor), m1 = todev(mom.m1),
@@ -146,6 +152,10 @@ function run_case(b, spin, name, dims, frac, rng)
                     (; count = todev(bykind), relation = rel, mask = 0b0110),
                 ),
                 sums = ((; sum = todev(sum0), values = todev(values)),),
+                pieces = trk == "pcs" ? map(
+                    (x, a) -> (; count = todev(x[1]), largest = todev(x[2]), adj = a),
+                    pcs0, (Val(false), Val(true))
+                ) : (),
             )
         t = merge(base, extra)
         # the rule reads the trackers that only the fold writes (the walk's contract)
@@ -164,12 +174,17 @@ function run_case(b, spin, name, dims, frac, rng)
                 copyto!(t.contacts[2].count, bykind)
                 copyto!(t.sums[1].sum, sum0)
             end
+            for (x, y) in zip(get(t, :pieces, ()), pcs0)
+                copyto!(x.count, y[1])
+                copyto!(x.largest, y[2])
+            end
             return sync(b)
         end
         stages = (
             () -> CorePotts._walk_regions_launch!(w),
             () -> CorePotts._walk_pass1_launch!(w, rule...),
             () -> CorePotts._walk_pass2_launch!(w, rule...),
+            () -> CorePotts._walk_label_launch!(w),
             () -> CorePotts._walk_fold_launch!(w),
         )
         samples = map(1:(SAMPLES + 2)) do _
@@ -178,15 +193,15 @@ function run_case(b, spin, name, dims, frac, rng)
                 spin()
                 ev = [
                     AMDGPU.HIP.HIPEvent(AMDGPU.stream(); do_record = false, timing = true)
-                        for _ in 1:5
+                        for _ in 1:6
                 ]
                 AMDGPU.HIP.record(ev[1])
-                for j in 1:4
+                for j in 1:5
                     stages[j]()
                     AMDGPU.HIP.record(ev[j + 1])
                 end
-                AMDGPU.HIP.synchronize(ev[5])
-                d = ntuple(j -> AMDGPU.HIP.elapsed(ev[j], ev[j + 1]) * 1.0e6, 4)  # s → µs
+                AMDGPU.HIP.synchronize(ev[6])
+                d = ntuple(j -> AMDGPU.HIP.elapsed(ev[j], ev[j + 1]) * 1.0e6, 5)  # s → µs
                 # the host's enqueue of a whole round, behind a spinner
                 restore!()
                 spin()
@@ -196,7 +211,7 @@ function run_case(b, spin, name, dims, frac, rng)
                 sync(b)
                 (d..., h)
             else
-                ts = ntuple(4) do j
+                ts = ntuple(5) do j
                     t0 = time_ns()
                     stages[j]()
                     sync(b)
@@ -212,16 +227,22 @@ function run_case(b, spin, name, dims, frac, rng)
         sync(b)
         wt = Array(w.buffers.wtot)
         S, ok = Int(wt[1]), wt[2] == 0
-        moved = count(Array(dσ) .!= σ)
-        h = trk == "trk" ? string(hash(Array(t.sums[1].sum)); base = 16) : "-"
-        total = sum(m[1:4])
+        σ1 = Array(dσ)
+        moved = count(σ1 .!= σ)
+        # the pieces columns against a recount of the new ownership
+        for (x, a) in zip(get(t, :pieces, ()), (Val(false), Val(true)))
+            P, L = recompute_pieces(reshape(σ1, dims), lat, a, cap)
+            ok &= Array(x.count) == P && Array(x.largest) == L
+        end
+        h = trk != "min" ? string(hash(Array(t.sums[1].sum)); base = 16) : "-"
+        total = sum(m[1:5])
         lab = name in ("1e4", "1e6") ? @sprintf("%s/%g%%", name, 100frac) : name
         Printf.format(
             stdout, ROW, lab, trk, Int(Array(scan.totals)[4]), S, owned, moved,
-            m[1], m[2], m[3], m[4],
+            m[1], m[2], m[3], m[4], m[5],
             total, 1.0e3 * total / owned, 1.0e3 * total / S,
             1.0e3 * total * Threads.nthreads() / owned,
-            ROCM ? @sprintf("%.1f", m[5]) : "-", ok ? "ok" : "INVALID", h, w.chunks
+            ROCM ? @sprintf("%.1f", m[6]) : "-", ok ? "ok" : "INVALID", h, w.chunks
         )
     end
     return nothing
@@ -236,10 +257,10 @@ function main()
         " julia=", VERSION, " KA=", pkgversion(KA)
     )
     @printf(
-        "%-9s %-4s %7s %9s %9s %9s %10s %9s %9s %8s %9s %8s %7s %8s %8s %s %s %s\n", "case",
-        "trk", "events", "box_sites", "owned", "moved", "regions_us", "pass1_us",
-        "pass2_us", "fold_us", "total_us", "ns_owned", "ns_box", "ns_o_thr", "host_us",
-        "status", "sum_hash", "groups"
+        "%-9s %-4s %7s %9s %9s %9s %10s %9s %9s %8s %8s %9s %8s %7s %8s %8s %s %s %s\n",
+        "case", "trk", "events", "box_sites", "owned", "moved", "regions_us", "pass1_us",
+        "pass2_us", "label_us", "fold_us", "total_us", "ns_owned", "ns_box", "ns_o_thr",
+        "host_us", "status", "sum_hash", "groups"
     )
     rng = Xoshiro(1)
     # a second argument selects the cases by name (a smoke run)

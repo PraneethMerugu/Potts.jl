@@ -25,6 +25,11 @@
 # walked event cells themselves (chains and cycles, a target that divides), with every
 # tracker against the recount. Controls: a corrupted target partial fails the recount, and
 # each broken target rule sets the status.
+#
+# Pieces (connected-component labeling): the walked cells' and their daughters' columns,
+# of face and full adjacency, against `recompute_pieces` of the new ownership, on the same
+# cases and on cells in many pieces (square and hexagonal, short periodic axes), with
+# every workgroup width and count; a set target is labeled, an add target is refused.
 
 @testsetup module CP_site_walk
 using Test, CorePotts, Random
@@ -237,12 +242,14 @@ function dev_trackers(todev, t)
     eu = (; (k => todev(t[k]) for k in (:euler, :euler_full) if haskey(t, k))...)
     dmin(x) = (; min = todev(x.min), stale = todev(x.stale), values = todev(x.values))
     mins = haskey(t, :mins) ? (; mins = map(dmin, t.mins)) : (;)
+    dpieces(x) = (; count = todev(x.count), largest = todev(x.largest), x.adj)
+    pieces = haskey(t, :pieces) ? (; pieces = map(dpieces, t.pieces)) : (;)
     return (;
         volume = todev(t.volume), anchor = todev(t.anchor), m1 = todev(t.m1),
         m2 = todev(t.m2),
         contacts = map(x -> (; count = todev(x.count), x.relation, x.mask), t.contacts),
         sums = map(x -> (; sum = todev(x.sum), values = todev(x.values)), t.sums),
-        eu..., mins...,
+        eu..., mins..., pieces...,
     )
 end
 
@@ -358,6 +365,7 @@ function results(s)
         euler_full = haskey(s.trk, :euler_full) ? Array(s.trk.euler_full) : nothing,
         mins = map(x -> (Array(x.min), Array(x.stale)), get(s.trk, :mins, ())),
         frozen = haskey(s.args, :frozen) ? Array(s.args.frozen) : nothing,
+        pieces = map(x -> (Array(x.count), Array(x.largest)), get(s.trk, :pieces, ())),
     )
 end
 
@@ -1219,7 +1227,7 @@ function with_units(w, units)
     return CorePotts.SiteWalk(
         w.backend, w.capacity, w.lanes, w.chunks, w.bound, b,
         CorePotts._launch_args(w.regions!, b), w.boxes!, w.regions!, w.pass1!, w.pass2!,
-        w.fold!, w.join!
+        w.fold!, w.join!, w.label!
     )
 end
 
@@ -1340,6 +1348,98 @@ function extra_refusals(backend, todev)
     return nothing
 end
 
+# ---------------------------------------------------------------------------------------
+# Pieces
+
+"""`case` with the pieces columns of both adjacencies, a recount of its ownership."""
+function with_pieces(case)
+    (; lat, σ, kind, trk) = case
+    cap = length(kind)
+    column(full) = NamedTuple{(:count, :largest)}(recompute_pieces(σ, lat, full, cap))
+    pieces = map(a -> (; column(a)..., adj = a), (Val(false), Val(true)))
+    return (; case..., trk = (; trk..., pieces))
+end
+
+"""The pieces of a round's cells (both adjacencies) against a recount of its ownership."""
+function pieces_ok(case, r)
+    cap = length(case.kind)
+    want = map(full -> recompute_pieces(r.σ, case.lat, full, cap), (Val(false), Val(true)))
+    return r.pieces == want
+end
+
+"""Cells in many pieces: Voronoi cells whose sites each go to a random cell with
+probability `scatter`, square and hexagonal, closed and periodic, in 2D and 3D, and short
+periodic axes."""
+function scattered_cases(rng; scatter = 0.08)
+    cases = []
+    for (dims, b, geometry, ncell) in (
+            ((24, 20), Closed(), Square(), 12), ((24, 20), Periodic(), Square(), 12),
+            ((16, 14), Periodic(), Hexagonal(), 8), ((15, 13), Closed(), Hexagonal(), 7),
+            ((12, 10, 8), Periodic(), Square(), 10),
+            ((12, 10, 8), (Closed(), Periodic(), Closed()), Square(), 9),
+            ((12, 2), Periodic(), Square(), 4), ((2, 2, 8), Periodic(), Square(), 3),
+        )
+        lat = Lattice(dims; boundary = b, geometry)
+        σ = voronoi(rng, lat, ncell)
+        foreach(i -> rand(rng) < scatter && (σ[i] = rand(rng, 1:ncell)), eachindex(σ))
+        counts = geometry isa Square && !any(==(2), dims)
+        push!(cases, make_case(rng, lat, σ, ncell, 3ncell; counts))
+    end
+    return cases
+end
+
+"""
+The pieces columns of every case (the random cases, the special shapes and cells in many
+pieces), with each workgroup width in `lanes` and each count of workgroups in `groups`:
+the walked cells' and their daughters' columns equal a recount of the new ownership, and
+the round's other trackers are exact. A set target is labeled; an add target sets the
+status and the round writes nothing. Control: some round changes the columns, so stale
+columns would fail.
+"""
+function pieces_suite(backend, todev; lanes = (nothing,), groups = (nothing,))
+    rng = Xoshiro(2028)
+    cases = map(with_pieces, [random_cases(rng); shape_cases(rng); scattered_cases(rng)])
+    changed = false
+    for case in cases, L in lanes, G in groups
+        r = run_round(backend, todev, case; lanes = L, groups = G)
+        @test round_ok(case, r) == ALL_OK
+        @test pieces_ok(case, r)
+        changed |= r.pieces != map(x -> (x.count, x.largest), case.trk.pieces)
+    end
+    @test changed
+    # a set target (cell 3 into the empty slot 5) is labeled
+    base() = adjacent_case(; ops = ())
+    free58 = [false; false; false; false; false; true; true; true]
+    set = with_pieces((; with_target!(base(), 3, 5; add = false)..., free = free58))
+    r = run_round(backend, todev, set; targets = true)
+    @test r.wtot[2] == 0 && pieces_ok(set, r) && r.pieces[1][1][5] == 1
+    # an add target: the labeling sees only the regions, so the round is refused
+    add = with_pieces(with_target!(base(), 3, 1))
+    r = run_round(backend, todev, add; targets = true)
+    @test r.wtot[2] == 1
+    @test (r.σ, r.pieces) == (add.σ, map(x -> (x.count, x.largest), add.trk.pieces))
+    return nothing
+end
+
+"""Pieces columns of another type or length, and another adjacency, are refused."""
+function pieces_refusals(backend, todev)
+    case = with_pieces(random_cases(Xoshiro(8))[1])
+    x = case.trk.pieces[1]
+    bad(y) = (; case..., trk = (; case.trk..., pieces = (y,)))
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, bad((; x..., count = Int64.(x.count)))
+    )
+    @test occursin("Int32", err.value.msg)
+    @test_throws DimensionMismatch setup_round(
+        backend, todev, bad((; x..., largest = x.largest[1:(end - 1)]))
+    )
+    err = @test_throws ArgumentError setup_round(
+        backend, todev, bad((; x..., adj = Val(:face)))
+    )
+    @test occursin("adjacency", err.value.msg)
+    return nothing
+end
+
 include("shared/export_all.jl")
 end
 
@@ -1403,6 +1503,7 @@ end
         case = adjacent_case(; ops = targets ? () : (DIVIDE, DIVIDE))
         targets && with_target!(case, 3, 1)
         case = with_extra(case)
+        targets || (case = with_pieces(case))
         s = setup_round(CorePotts.CPU(), copy, case; targets, site = frozen_site)
         W, H, A = typeof(s.w), typeof(s.hooks), typeof(s.args)
         rule = typeof.((event_data, new_owner, s.args))
@@ -1412,6 +1513,7 @@ end
                 (CorePotts._walk_pass2_launch!, (W, rule..., H)),
                 (CorePotts._walk_fold_launch!, (W, H, A)),
                 (CorePotts._walk_join_launch!, (W, H, A)),
+                (CorePotts._walk_label_launch!, (W,)),
             )
             @test isempty(filter(ours, check_allocs(fn, types)))
         end
@@ -1420,6 +1522,14 @@ end
     types = typeof.((s.scan, s.w.params.lat, s.σ, s.args.kind, s.trk, 1))
     control = check_allocs(SiteWalk, types)
     @test !isempty(filter(ours, control))
+end
+
+@testitem "site walk: pieces on the CPU" setup = [CP_site_walk] tags = [
+    :corepotts, :site_walk, :pieces,
+] begin
+    cpu = CorePotts.CPU()
+    pieces_suite(cpu, copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64))
+    pieces_refusals(cpu, copy)
 end
 
 @testitem "site walk: record targets on the CPU" setup = [CP_site_walk] tags = [
@@ -1518,6 +1628,19 @@ end
             @test (a.σ, a.volume, a.anchor, a.m1, a.m2, a.counts, a.jlog) ==
                 (b.σ, b.volume, b.anchor, b.m1, b.m2, b.counts, b.jlog)
         end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
+@testitem "site walk: pieces on the device" setup = [CP_site_walk] tags = [
+    :corepotts, :site_walk, :pieces, :gpu, :device, :gpu_only,
+] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        pieces_suite(
+            backend, PottsDevices.device_array; lanes = (nothing, 64), groups = (nothing, 7)
+        )
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end
