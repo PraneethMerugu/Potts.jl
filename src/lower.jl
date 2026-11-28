@@ -260,10 +260,13 @@ function lower(x, env::LowerEnv)
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
         x, mcs = lower(args[1], env), env.bind[:mcs]
         op === history_lag && return _retarget_history(x, mcs, k, names)
-        # the sum of the lags 1:k, in the operand's own number type (a Dual stays a Dual)
+        # `window_mean(x, 1)`: no lags (the operand and context checks above still run)
+        k == 0 && return :(zero($x))
+        # the sum of the lags 1:k, in the operand's own number type promoted by `+` (a Dual
+        # stays a Dual; a `Bool` sums in `Int`)
         acc, j = gensym(:window), gensym(:lag)
         return quote
-            $acc = $(_retarget_history(x, mcs, 1, names))
+            $acc = Potts._window_start($(_retarget_history(x, mcs, 1, names)))
             for $j in 2:$k
                 $acc += $(_retarget_history(x, mcs, j, names))
             end
@@ -437,16 +440,19 @@ function _retarget_history(ex, mcs, k, names)
 end
 
 # A lag keeps the history of variables only. Its operand may read site, field, cell and
-# model variables (each gets a ring), parameters and constants, through arithmetic and
-# Base functions. Any other read has no ring and is refused: built-ins (`volume`, `mcs`,
-# `centroid(…)`, …), edge variables, contact counts, references, `integral(…)`, folds over
-# cells and random draws. Returns the names lagged.
+# model variables (each gets a ring), parameters, constants and the index of an enclosing
+# fold, through arithmetic and Base functions. Any other read has no ring and is refused:
+# built-ins (`volume`, `mcs`, `centroid(…)`, …), edge variables, contact counts,
+# references, `integral(…)`, folds over cells and random draws. Returns the names lagged.
 const _HISTORY_ROLES = (:site, :field, :model, :cell)
-const _CONSTANT_ROLES = (:param, :kindtable)
-# the operations defined here that only compute with their arguments (`x[i]` reads; its
-# index is checked as a leaf: a reference or a built-in is refused there)
-_pure_history_op(op) = op === _nonzero || op === _intdiv || op === value_at ||
-    op isa ModelingToolkitBase.Pre
+const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)
+# the operations defined here that only compute with their arguments and the lattice (`x[i]`
+# reads; its index is checked as a leaf: a reference or a built-in is refused there)
+function _pure_history_op(op)
+    return op === _nonzero || op === _intdiv || op === value_at ||
+        op === axis_minimum_image || op === ismember || op === LatticePDE.masked ||
+        op isa ModelingToolkitBase.Pre
+end
 # how a refused operation is written in a model
 function _history_op_text(op)
     op === cell_centroid && return "`centroid(…)`"
@@ -524,6 +530,9 @@ Base.@propagate_inbounds function Base.getindex(v::_CellLagView, i::Integer)
     return v.stamp[i] == v.gen[i] ? v.ring[i + v.offset] : v.now[i]
 end
 Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
+
+# the first lag of a window sum, promoted as the sum's `+` promotes it
+@inline _window_start(x) = x + zero(x)
 
 """Distinct site expressions `x` of `integral(x)` in the model's statements, as stored
 (`_integral_operand`): those read by a statement other than `@observed`, and with
@@ -616,6 +625,7 @@ function _history_depths(xs::Vector{Any})
         _walk(x) do y
             (iscall(y) && _is_history_op(operation(y))) || return
             k = Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[2])))
+            k >= 1 || return                     # `window_mean(x, 1)` reads no ring
             _walk(arguments(y)[1]) do z
                 i = info(z)
                 i !== nothing && i.role in (:site, :field, :model, :cell) &&
