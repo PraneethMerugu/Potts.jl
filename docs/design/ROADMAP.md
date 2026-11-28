@@ -206,7 +206,11 @@ The gaps and the items that carry them. State lives in the items below.
   and 8 threads (pueue 1871, D-343), so the per-phase work outside the launch dominates.
   Candidates: the host `_phase_conflict!` scan and the cost of each launch (task spawns and
   the barrier).
-- State: found 2026-11-27 (W0.2 review). Not started.
+- State: found 2026-11-27 (W0.2 review). Cause found 2026-11-28 (profile in
+  `~/lpwork/rl1/NOTES.md`): in 2D Graner–Glazier 288² to 1152² every phase has a cell
+  shared by two work items, so `_phase_conflict!` runs every phase inline on one thread.
+  The scan (0.3 µs per phase) and the launch are not the cost. The fix is RL1's rounds,
+  which are on hold (RL1 row).
 - Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
   larger runs faster at 4 threads than at 1, measured in the ab lane.
 - Size: 1 measurement, then 1 build cycle and 1 A/B. Risk: low; re-measure after
@@ -296,7 +300,7 @@ unprotected today; the read layer protects them.
 | Item | What | Needs | Unlocks | Size, risk |
 |---|---|---|---|---|
 | RL0 | Restate the read-layer design under D-343 in `research/parallel-mechanisms.md`. Docs only. Merged into `monorepo` at f5597dea (2026-11-28, local); Q6 and Q7 settled by D-359. | none | RL1 | under 1 cycle. |
-| RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2 | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
+| RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2. **On hold (user, 2026-11-28)** over a kinetics concern: first measure today's inline phase in raster block order against a random per-phase order and `SequentialCPM` in the kinetics harness; the user decides on the numbers. | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
 | RL2 | Device `:exact`, rounds only (D-354); decide D-332 Q3, the device default, by measurement (about 400 launches and 192 syncs per MCS at 64 phases × 3 rounds) | RL1 | Starruß on the device | 2 build cycles, 1 A/B. Risk: host launch cost. |
 | RL3 | The per-pair contact store | RL1 | G4, G6 | 1-2 build cycles, 1 A/B. |
 | W5.3 G4 + G6 | Moment-tensor terms (CorePotts computes the descriptors, `lib/CorePotts/src/geometry.jl:478`, but only `major_length` reaches the symbolic layer, `src/observed.jl:60`); interface energies; `neighbors(c)` and `contact(c, n)` (neither exists in `src/`) | RL3; exact pair trackers (R11b) | Zajac | 2 build cycles, 1 A/B. |
