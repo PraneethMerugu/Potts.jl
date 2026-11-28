@@ -809,17 +809,17 @@ function _walk_pass2_launch!(
     return nothing
 end
 
-"""The four launches of the labeling, only in a walk with `pieces`; returns their
-number."""
+"""The four launches of the labeling, only in a walk with `pieces`
+(`_walk_label_launches` counts them)."""
 function _walk_label_launch!(w::SiteWalk)
     p = w.params
-    isempty(p.pieces) && return 0
+    isempty(p.pieces) && return nothing
     n = w.chunks * w.lanes
     w.label!(p, _LabelInit(); ndrange = n)
     w.label!(p, _LabelHook(); ndrange = n)
     w.label!(p, _LabelCount(); ndrange = n)
     w.label!(p, _LabelRoots(); ndrange = n)
-    return 4
+    return nothing
 end
 
 """The launches of the labeling in a round of `w`: 4 with `pieces`, else 0."""

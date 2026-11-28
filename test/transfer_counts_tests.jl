@@ -76,7 +76,8 @@ function transfer_hook_problem(; T = Float32)
     σ[3:6, 2:3] .= 1
     v = ones(T, 16, 8)
     cell = merge(
-        CorePotts.init_moments(σ, lat, 1), (; vsum = CorePotts.recompute_site_sum(σ, v, 1))
+        CorePotts.init_moments(σ, lat, 1),
+        (; vsum = CorePotts.recompute_site_sum(σ, v, 1)),
     )
     st = CorePotts.with_capacity(
         CorePotts.initial_state(σ, Int32[1]; cell, site = (; v)), 4

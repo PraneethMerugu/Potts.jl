@@ -261,8 +261,10 @@ weighted, asymmetric or not an integer count, an ownership other than `Int32`, o
   sum that is not declared goes stale at the first event that moves sites.
 - `mins = ()`: the site minima that the model keeps with [`commit_site_min!`](@ref), as a
   tuple of [`SiteMin`](@ref). After an event round, the minimum of every cell that an
-  event touched (its sites moved, or it received sites) is exact and not stale. Other
-  cells keep their values and stale flags.
+  event touched (its sites moved, or it received sites) is exact and not stale. The
+  lifecycle pipeline leaves the other cells' values and stale flags as they are; the
+  planner recounts every cell from σ (`recompute_site_min!` with `all = true`), so after
+  its event rounds every minimum is exact and no flag is set.
 - `every::Integer = 1`: check the triggers every `every` MCS.
 - `cluster_normal = normal`, `cluster_divide! = divide!`: `normal` and `divide!` for
   cluster divisions.
