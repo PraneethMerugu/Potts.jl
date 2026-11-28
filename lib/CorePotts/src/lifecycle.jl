@@ -272,7 +272,8 @@ also uses the copy order.
   `divide!` and `cluster_divide!` take that index as an eighth argument (a cluster member
   gets its root's), so only the firing rule's daughter state rule runs. It is needed only
   when two rules can fire for one cell. `kind` and `transition!` then also take the
-  index.
+  index (a cluster member's own: it transitions by its own rule while it divides by its
+  root's).
 - `before = nothing`: `before(st, p, ctx, key, mcs, c)`, a cell update run for every cell
   `c` in `1:ncells(st)` at the start of the lifecycle of every MCS (also the MCS that the
   lifecycle does not check), as a `CellPhase` that runs right before the lifecycle. It
@@ -616,20 +617,24 @@ end
         k = _kind_of(ruled, kindf, st, p, ctx, key, mcs, Int32(c), raw)
         @inbounds st.cell.kind[c] = k
     end
+    # a cluster member divides by its root's rule (its own transition rule stays)
+    rd = b == EVENT_DIVIDE_CLUSTER ? @inbounds(events[_root_of(st.cell, c)]) : raw
     if divides
         k = @inbounds st.cell.kind[c]
         @inbounds st.cell.kind[d] = _daughter_kind(
-            ruled, dkind, st, p, ctx, key, mcs, Int32(c), k, raw
+            ruled, dkind, st, p, ctx, key, mcs, Int32(c), k, rd
         )
     end
     return if divides
         if b == EVENT_DIVIDE
             _divide_rule!(ruled, divide!, st, p, ctx, key, mcs, Int32(c), d, raw)
         else
-            _divide_rule!(ruled, cluster_divide!, st, p, ctx, key, mcs, Int32(c), d, raw)
+            _divide_rule!(ruled, cluster_divide!, st, p, ctx, key, mcs, Int32(c), d, rd)
         end
     end
 end
+# the root of cell `c`'s cluster (`c` without clusters); bounds: c ≤ capacity
+@inline _root_of(cell, c) = haskey(cell, :cluster) ? @inbounds(cell.cluster[c]) : c
 
 # ---------------------------------------------------------------------------------------
 # Scratch

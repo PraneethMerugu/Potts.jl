@@ -35,6 +35,8 @@ include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
 const DIVIDE, REMOVE, TRANSITION, CONVERT, STRAY, NO_SITES = Int32.(1:6)
 const JOIN, PART, WRONG_KIND = Int32.(7:9)
+# the target of a division that declines its daughter
+const DECLINE = Int32(-2)
 
 # three contact counts: kinds 1-3 by Moore(1), the medium and kind 2 by VonNeumann(1), and
 # the medium and kind 3 by Moore(1) (two counts share a relation, so the walk groups them)
@@ -50,8 +52,10 @@ function event_data(args, c, k, d)
     N = ndims(args.lat)
     t = args.target[c]
     kt = 1 <= t <= length(args.kind) ? args.kind[t] : Int32(0)
+    # a division that declines its daughter keeps its sites
+    op = t == DECLINE ? Int32(0) : args.op[c]
     return (;
-        c = Int32(c), d = Int32(d), op = args.op[c], kc = args.kind[c],
+        c = Int32(c), d = Int32(d), op, kc = args.kind[c],
         kn = args.knew[c], n = ntuple(q -> Int64(args.normal[q, c]), Val(N)),
         V = Int64(args.volume[c]), m1 = ntuple(q -> args.m1[q, c], Val(N)),
         a = ntuple(q -> Int(args.anchor[q, c]), Val(N)), lat = args.lat,
@@ -60,10 +64,11 @@ function event_data(args, c, k, d)
 end
 
 """The record target of cell `c`: its `target`, added to when `add`, or by default the
-daughter (set) or the medium. A negative `target` asks to add to the medium, which breaks
-the target rules."""
+daughter (set) or the medium. `DECLINE` declines the daughter (the medium, set); any other
+negative `target` asks to add to the medium, which breaks the target rules."""
 function target_of(args, c, k, d)
     t = args.target[c]
+    t == DECLINE && return (Int32(0), false)
     t < 0 && return (Int32(0), true)
     return t == 0 ? (d, false) : (t, args.add[c] != 0)
 end
@@ -980,6 +985,14 @@ function target_suite(
     case = with_target!(with_ops(adjacent_case(; ops = ()), (DIVIDE,)), 3, 1)
     r = run_round(backend, todev, case; targets = true)
     @test round_ok(case, r) == ALL_OK && daughter(r, findfirst(==(1), r.list)) > 0
+    # cell 1 declines its daughter: no site moves to it and the walk leaves its slot as
+    # it was; cell 2 divides
+    case = adjacent_case()
+    case.ev.target[1] = DECLINE
+    r = run_round(backend, todev, case; targets = true)
+    d1, d2 = map(c -> daughter(r, findfirst(==(c), r.list)), (1, 2))
+    @test round_ok(case, r) == ALL_OK && d1 > 0 && d2 > 0
+    @test r.volume[d1] == 0 && r.volume[1] == case.trk.volume[1] && r.volume[d2] > 0
     # the join's order: the sums of the list order, bitwise, and the hook in list order
     case = order_case()
     r = run_round(backend, todev, case; targets = true)

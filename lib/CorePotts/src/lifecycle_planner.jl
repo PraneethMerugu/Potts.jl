@@ -516,7 +516,6 @@ end
     N = ndims(lat)
     T = eltype(normals)
     cap = length(events)
-    raw_r = @inbounds events[r]
     # a member too large for the moment scratch defers the whole cluster's division
     ok = true
     for m in 1:cap
@@ -555,8 +554,9 @@ end
         j += Int32(1)
         # A-17: it transitions first
         ev = _transitions(em) ? _EVENT_DIVIDE_CLUSTER_TRANSITION : EVENT_DIVIDE_CLUSTER
-        # members follow the root's rule
-        @inbounds events[m] = _with_rule(ruled, ev, raw_r)
+        # a member keeps its own rule: it divides by the root's (`_cell_rule!`) and
+        # transitions by its own
+        @inbounds events[m] = _with_rule(ruled, ev, @inbounds events[m])
     end
     cellK = merge(
         cell,

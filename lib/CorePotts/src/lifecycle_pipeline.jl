@@ -30,6 +30,37 @@
 # launch is the only barrier across workgroups. So the box pass and the regions are two
 # launches after compaction, nine in all.
 #
+# Compartment clusters (`st.cell.cluster`, `compartments.jl`) add launches over the slots:
+#
+#   trigger   before the count: `before`, `release` and the trigger of every slot, the
+#             normalized event codes (a cluster division at a non-root is dropped), and
+#             the cluster scratch reset
+#   prepare   before the count: the live members of each cluster (`nlive`, so a dead root
+#             that still names its cluster is not free), the members of each dividing
+#             cluster as a linked list (`head`, `nxt`) and its non-removed members
+#             (`nmem`); a live member whose root is dead sets the re-root flag. The
+#             count then lists each dividing root with `nmem` daughters and each of its
+#             other non-removed members as an event without a daughter (its own division
+#             yields to the cluster's; its transition stays)
+#   join      the walk's join: the events have record targets (`_lc_target`), as a member
+#             takes one of its root's daughters
+#   mark      after the cells, only when the flag is set (the CPU skips the launch): each
+#   rewrite   live member of a cluster whose root died takes the lowest live member of
+#             the dead root's kind, else the lowest live member, as its root; the cluster
+#             volume and surface move to the new root's entries; a dead slot is its own
+#             cluster
+#
+# A dividing cluster divides as a unit: the root's daughters are consecutive free slots;
+# the root takes the first, which names the new cluster, and the other non-removed members
+# take the next in increasing id order. A member's target hook runs once the walked prefix
+# is known, and the cluster divides only when the root and every non-removed member are
+# walked; otherwise no member moves a site (the root's division waits). Each member's
+# event hook sums the cluster's moments over its live members (the removed ones too) and
+# evaluates `cluster_normal` on them; the member's sites on the positive side of the plane
+# through the cluster centroid go to its daughter. The daughter kind and `cluster_divide!`
+# take the root's event (its rule); the member's transition takes its own. The walk keeps
+# the cluster volume and surface by label in pass 1.
+#
 # A quiet device MCS runs the same launches; their work items return at once. The
 # statistics accumulate on the device (`dv.acc`, as the planner's) and are folded at the
 # host read points (`_fold_lifecycle!`). A round whose scan or walk status is set changes
@@ -42,7 +73,8 @@
 # capacity, the length of every cell column and of `events`; a list position `k` is ≤ the
 # listed events ≤ the capacity, the columns of the event records; a site `i` is ≤ the
 # sites, the length of the frozen mask; `acc` has `_PIPE_NACC` entries, `mcnt` 3, `mask`
-# 4, the scan's totals 7 and the walk's `wtot` 3; `next` (the serial counter) has 1.
+# 4, the scan's totals 7 and the walk's `wtot` 3; `next` (the serial counter) and the
+# re-root `flag` have 1; a cluster label is a cell id.
 
 # the planner's accumulators, the rounds whose scan or walk status was set, and the events
 # that wait because their regions do not fit (also in the deferred count)
@@ -59,19 +91,25 @@ const _PIPELINE_ON = Ref(true)
 
 Whether the lifecycle `lc` of a model with state `st`, run context `ctx` and system `sys`
 runs through the pipeline on `backend`: a backend with 64-bit atomics (the walk adds
-`Int64` moment partials; Metal keeps the planner), no clusters, no `pieces` columns, no
+`Int64` moment partials; Metal keeps the planner), no `pieces` columns, no
 Euler columns, no `rebuild!`, no custom frozen rule, the moment trackers present, an
-`Int32` ownership, and every surface and contact count an integer count over an
-unweighted symmetric relation. Every other model keeps the planner. Removed
-before merge.
+`Int32` ownership, every surface and contact count an integer count over an unweighted
+symmetric relation, and a cluster surface (if any) over an unweighted symmetric relation.
+Every other model keeps the planner. Removed before merge.
 """
 function _pipeline_slice(lc::Lifecycle, st, ctx, sys, backend)   # removed before merge
     cell = st.cell
-    return _PIPELINE_ON[] && _atomic64(backend) && !_has_clusters(st) && !_has_pieces(st) &&
+    return _PIPELINE_ON[] && _atomic64(backend) && !_has_pieces(st) &&
         _euler_columns(cell) === nothing && lc.rebuild! === no_rebuild &&
         !_custom_frozen(sys) && haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
         nsites(ctx.lattice) < typemax(Int32) && _pipeline_surface(cell, ctx) &&
-        _pipeline_counts(_contact_counts(ctx), st)
+        _pipeline_counts(_contact_counts(ctx), st) && _pipeline_clusters(cell, ctx)
+end
+function _pipeline_clusters(cell, ctx)    # removed before merge
+    haskey(cell, :cluster) || return true
+    haskey(cell, :cluster_volume) && eltype(cell.cluster_volume) === Int32 || return false
+    haskey(cell, :cluster_surface) || return true
+    return haskey(ctx, :surface) && _pipeline_relation(ctx.surface)
 end
 function _pipeline_surface(cell, ctx)    # removed before merge
     (haskey(cell, :surface) && haskey(ctx, :surface)) || return true
@@ -107,12 +145,13 @@ lc, refresh)` and `dv`, and `task` the task that converted them. A reconversion 
 the scan, the walk and `args` again to the integrator's objects and the pipeline's own
 buffers (`scan`, `walk`, `events`, `rec`, `dv`).
 """
-mutable struct LifecyclePipeline{S, W, H, A, K, DV, E, R, L}
+mutable struct LifecyclePipeline{S, W, H, A, K, Q, DV, E, R, L}
     scan::S
     walk::W
     const hooks::H
     args::A             # every argument but `p` and `mcs`, converted once
     const cells!::K
+    const slots!::Q     # the launches over the slots of a model with clusters
     const items::Int    # work items of the cells kernel (the walk's grid)
     const dv::DV
     const events::E     # the normalized event code per cell
@@ -140,7 +179,7 @@ function LifecyclePipeline(
     )
     rec = (;
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),
-        normal = z(T, N, cap), center = z(T, N, cap),
+        normal = z(T, N, cap), center = z(T, N, cap), cl = _lc_cluster_bufs(z, st, T, cap),
     )
     events = z(Int32, cap)
     o = (; st, ctx, key, lc, refresh)
@@ -151,7 +190,7 @@ function LifecyclePipeline(
     scan = AllocationScan(
         backend, cap; producer = (_lc_count, _with_round(_launch_args(k, host), round))
     )
-    hooks = WalkHooks(; event = _lc_event!, site = _lc_site!, fold = _lc_fold!)
+    hooks = _lc_hooks(rec.cl)
     rule = (
         _lc_record, _lc_owner,
         _with_round(_launch_args(k, merge(host, _lc_scan_args(scan, nothing))), round),
@@ -163,9 +202,37 @@ function LifecyclePipeline(
     args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk)))
     cells! = _lc_cells!(backend, walk.lanes)
     return LifecyclePipeline(
-        scan, walk, hooks, args, cells!, walk.chunks * walk.lanes, dv, events, rec,
+        scan, walk, hooks, args, cells!, _lc_slots!(backend, walk.lanes),
+        walk.chunks * walk.lanes, dv, events, rec,
         merge(o, (; dv)), current_task(), zeros(Int32, _PIPE_NACC),
         zeros(Int32, _PIPE_NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
+    )
+end
+
+"""The walk's hooks: with clusters also the record targets (`_lc_target`)."""
+_lc_hooks(::Nothing) = WalkHooks(; event = _lc_event!, site = _lc_site!, fold = _lc_fold!)
+function _lc_hooks(cl)
+    return WalkHooks(;
+        event = _lc_event!, site = _lc_site!, fold = _lc_fold!, target = _lc_target
+    )
+end
+
+"""
+The cluster scratch of a model with clusters (else `nothing`), by cell: `nlive`, the live
+members of each cluster; `nmem`, the non-removed members of each dividing cluster; `head`
+and `nxt`, the members of each dividing cluster as a linked list (0 ends it); `root_a`
+and `root_b`, a re-rooted cluster's lowest live member of the dead root's kind and of any
+kind; `ok`, whether a live cell's root is live. By list position: `bias`, the offset of
+the member's centroid along the cluster plane; `tgt`, the event's target (0 for none);
+`ser`, its daughter's serial offset. `flag[1]`: a root died this round (the re-root runs).
+"""
+function _lc_cluster_bufs(z, st, T, cap)
+    _has_clusters(st) || return nothing
+    return (;
+        nlive = z(Int32, cap), nmem = z(Int32, cap), head = z(Int32, cap),
+        nxt = z(Int32, cap), root_a = z(Int32, cap), root_b = z(Int32, cap),
+        ok = z(Bool, cap), bias = z(T, cap), tgt = z(Int32, cap), ser = z(Int32, cap),
+        flag = z(Int32, 1),
     )
 end
 
@@ -187,16 +254,31 @@ function _lc_host(o, events, rec, dv)
         daughter_kind = lc.daughter_kind, normal = _plane(lc.normal, eltype(rec.normal)),
         divide! = lc.divide!, transition! = lc.transition!,
         owner_changed = lc.owner_changed, ruled = lc.rules, cols,
-        links, births = _births(st), o.refresh,
+        links, births = _births(st), o.refresh, cl = _lc_cluster_args(rec.cl, lc, rec),
+    )
+end
+
+"""The cluster arguments: the scratch, `cluster_normal` and `cluster_divide!`."""
+_lc_cluster_args(::Nothing, lc, rec) = nothing
+function _lc_cluster_args(b, lc, rec)
+    return (;
+        b, cnormal = _plane(lc.cluster_normal, eltype(rec.normal)),
+        divide! = lc.cluster_divide!,
     )
 end
 
 """The trackers the walk keeps (`SiteWalk`)."""
 function _lc_trackers(st, ctx)
-    return (;
+    t = (;
         st.cell.volume, st.cell.anchor, st.cell.m1, st.cell.m2,
         contacts = _lc_contacts(st, ctx), sums = (),
     )
+    _has_clusters(st) || return t
+    cell = st.cell
+    surface = haskey(cell, :cluster_surface) ? cell.cluster_surface : nothing
+    relation = haskey(ctx, :surface) ? ctx.surface : nothing
+    clusters = (; label = cell.cluster, volume = cell.cluster_volume, surface, relation)
+    return merge(t, (; clusters))
 end
 
 # The identity check of the stages' arguments (`_launch_holds`), before each MCS. `o` is
@@ -232,7 +314,9 @@ while the walk is built)."""
 function _lc_scan_args(scan, walk)
     return (;
         list = scan.list, first = scan.first, free = scan.free, stotals = scan.totals,
+        proceed = scan.proceed_words,
         wtot = walk === nothing ? scan.totals : walk.buffers.wtot,
+        event_of = walk === nothing ? scan.list : walk.buffers.event_of,
     )
 end
 
@@ -267,19 +351,42 @@ end
 """
 Enqueue the pipeline of MCS `mcs` (an MCS the lifecycle does not check runs `before`
 alone). Returns the number of launches: on the CPU a round without events ends after the
-spine (two launches).
+spine (two launches), and a round in which no cluster root died skips the re-root.
 """
 function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mcs, backend)
     mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
     a = _with_round(D.args, (; p, mcs = Int(mcs)))
+    n = _lc_prepare!(D, a, a.cl)
     allocation_count!(D.scan, _lc_count, a)
     _alloc_spine_launch!(D.scan)
-    _pipeline_quiet(backend, D) && return 2
-    _alloc_compact_launch!(D.scan, _lc_listed, a)
-    site_walk!(D.walk, _lc_record, _lc_owner, a, D.hooks)
-    D.cells!(a, D.items; ndrange = D.items)
-    return 9
+    n += 2
+    if !_pipeline_quiet(backend, D)
+        _alloc_compact_launch!(D.scan, _lc_listed, a)
+        site_walk!(D.walk, _lc_record, _lc_owner, a, D.hooks)
+        D.cells!(a, D.items; ndrange = D.items)
+        n += 7 + _walk_targets(D.hooks)
+    end
+    return n + _lc_reroot!(D, a, a.cl, backend)
 end
+
+# The cluster launches before the count (`trigger`, `prepare`) and after the cells (`mark`,
+# `rewrite`, only when a root died: the CPU reads the flag, host memory after the cells)
+_lc_prepare!(D, a, ::Nothing) = 0
+function _lc_prepare!(D, a, cl)
+    D.slots!(a, _LcTrigger(), D.items; ndrange = D.items)
+    D.slots!(a, _LcPrepare(), D.items; ndrange = D.items)
+    return 2
+end
+_lc_reroot!(D, a, ::Nothing, backend) = 0
+function _lc_reroot!(D, a, cl, backend)
+    _lc_rerooting(backend, cl.b.flag) || return 0
+    D.slots!(a, _LcMark(), D.items; ndrange = D.items)
+    D.slots!(a, _LcRewrite(), D.items; ndrange = D.items)
+    return 2
+end
+_lc_rerooting(backend, flag) = true
+# bounds: the flag has 1 entry
+_lc_rerooting(::CPU, flag) = @inbounds(flag[1]) != 0
 
 # A round without events on the CPU: the scan's totals are host memory, and the
 # launches before have completed
@@ -307,8 +414,13 @@ _region_waits(D::LifecyclePipeline) = Int(D.acc[_ACC_REGIONS] - D.acc_seen[_ACC_
 # Count and compaction: the producers of the scan
 
 """The count's producer at slot `i`: `before`, `release`, then the trigger of a live
-cell; stores the normalized event code. Returns `(event, daughters, free, fallback)`."""
-@inline function _lc_count(a, i)
+cell; stores the normalized event code. Returns `(event, daughters, free, fallback)`.
+With clusters the trigger has run (`_LcTrigger`): the producer reads the stored code, and
+a non-removed member of a dividing cluster other than its root stores the cluster's
+event (its own division yields; its transition and its rule stay). A dead slot is free
+when no live cell names it as its cluster."""
+@inline _lc_count(a, i) = _lc_count(a.cl, a, i)
+@inline function _lc_count(::Nothing, a, i)
     st = a.st
     c = i % Int32
     _before!(a.before, c, st, a.p, a.ctx, a.key, a.mcs)
@@ -316,15 +428,43 @@ cell; stores the normalized event code. Returns `(event, daughters, free, fallba
     v = @inbounds st.cell.volume[c]
     e = EVENT_NONE
     if v > 0
-        e = _lc_normalize(a, a.trigger(st, a.p, a.ctx, a.key, a.mcs, c) % Int32)
+        e = _lc_normalize(a, c, a.trigger(st, a.p, a.ctx, a.key, a.mcs, c) % Int32)
     end
     @inbounds a.events[c] = e
     return _lc_wants(a.ruled, e, v == 0)
 end
+@inline function _lc_count(cl, a, i)
+    cell = a.st.cell
+    ruled = a.ruled
+    if @inbounds(cell.volume[i]) == 0
+        return (EVENT_NONE, Int32(0), @inbounds(cl.b.nlive[i]) == Int32(0), false)
+    end
+    raw = @inbounds a.events[i]
+    e = _event(ruled, raw)
+    k = @inbounds cell.cluster[i]
+    member = k != i && e != EVENT_REMOVE
+    if member && _divides_with_cluster(_event(ruled, @inbounds a.events[k]))
+        code = _transitions(e) ? _EVENT_DIVIDE_CLUSTER_TRANSITION : EVENT_DIVIDE_CLUSTER
+        raw = _with_rule(ruled, code, raw)
+        @inbounds a.events[i] = raw
+    end
+    return _lc_listed(cl, a, i)
+end
 
 """Compaction's producer at event slot `i`: the stored event (the trigger runs only in the
-count)."""
-@inline _lc_listed(a, i) = _lc_wants(a.ruled, @inbounds(a.events[i]), false)
+count). A dividing cluster's root wants one daughter per non-removed member, and a
+transitioning one proceeds without them when they do not fit; its other members want
+none."""
+@inline _lc_listed(a, i) = _lc_listed(a.cl, a, i)
+@inline _lc_listed(::Nothing, a, i) = _lc_wants(a.ruled, @inbounds(a.events[i]), false)
+@inline function _lc_listed(cl, a, i)
+    raw = @inbounds a.events[i]
+    e = _event(a.ruled, raw)
+    _divides_with_cluster(e) || return _lc_wants(a.ruled, raw, false)
+    root = @inbounds(a.st.cell.cluster[i]) == i
+    n = root ? @inbounds(cl.b.nmem[i]) : Int32(0)
+    return (raw, n, false, root & _transitions(e))
+end
 
 """`(event, daughters, free, fallback)` of event code `e`: a division wants one daughter,
 and a transitioning division proceeds without it when it does not fit."""
@@ -335,9 +475,11 @@ and a transitioning division proceeds without it when it does not fit."""
     return (e, Int32(divides), dead & (e == EVENT_NONE), fallback)
 end
 
-"""The trigger's value with the transition bit dropped from a non-division and a cluster
-division made a plain event (each counted, thrown on the host)."""
-@inline function _lc_normalize(a, raw)
+"""Cell `c`'s trigger value with the transition bit dropped from a non-division (counted,
+thrown on the host) and a cluster division made a plain event unless `c` is a cluster's
+root (without clusters counted, thrown on the host; at a member dropped, as the
+planner)."""
+@inline function _lc_normalize(a, c, raw)
     ruled = a.ruled
     e = _event(ruled, raw)
     if _bad_transition(e)
@@ -345,19 +487,26 @@ division made a plain event (each counted, thrown on the host)."""
         e = _base_event(e)
         raw = _with_rule(ruled, e, raw)
     end
-    if _base_event(e) == EVENT_DIVIDE_CLUSTER
-        Atomix.@atomic a.dv.acc[_ACC_NOCLUSTER] += Int32(1)
+    if _base_event(e) == EVENT_DIVIDE_CLUSTER && !_lc_root(a.cl, a.st, c)
+        _lc_nocluster!(a.cl, a.dv)
         raw = _with_rule(ruled, _undivided(e), raw)
     end
     return raw
 end
+@inline _lc_root(::Nothing, st, c) = false
+@inline _lc_root(cl, st, c) = @inbounds(st.cell.cluster[c]) == c
+@inline function _lc_nocluster!(::Nothing, dv)
+    Atomix.@atomic dv.acc[_ACC_NOCLUSTER] += Int32(1)
+    return nothing
+end
+@inline _lc_nocluster!(cl, dv) = nothing
 
 # ---------------------------------------------------------------------------------------
 # The walk's rule and hooks
 
 """The event hook (regions): the record of listed event `k` (cell `c`, daughter `d`):
 the new kind (the `kind` hook of a transition, else the cell's kind), whether it is
-removed and, with a daughter, the daughter's kind, the plane normal and the centroid."""
+removed and, for a division, the daughter's kind, the plane normal and the centroid."""
 @inline function _lc_event!(a, c, k, d)
     st = a.st
     raw = @inbounds a.events[c]
@@ -370,37 +519,131 @@ removed and, with a daughter, the daughter's kind, the plane normal and the cent
     rec = a.rec
     @inbounds rec.kn[k] = kn
     @inbounds rec.removed[k] = e == EVENT_REMOVE
-    if d > 0
-        @inbounds rec.kd[k] = _daughter_kind(
-            a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c % Int32, kn, raw
-        ) % Int32
-        n = a.normal(st, a.p, a.ctx, a.key, a.mcs, c % Int32)
-        T = eltype(rec.normal)
-        V = T(@inbounds st.cell.volume[c])
-        for q in 1:length(n)
-            @inbounds rec.normal[q, k] = n[q]
-            @inbounds rec.center[q, k] = T(st.cell.m1[q, c]) / V
-        end
+    _lc_split!(a.cl, a, c % Int32, k, d, raw, kn)
+    return nothing
+end
+
+"""The split of listed event `k` (cell `c`, daughter `d`, new kind `kn`): a division's
+daughter kind, plane normal and centroid. With clusters, a member of a dividing cluster
+splits on the cluster plane (`_lc_cluster_plane`), with the daughter kind of the root's
+rule, and its centroid's offset along the plane; any other event's offset is 0."""
+@inline function _lc_split!(::Nothing, a, c, k, d, raw, kn)
+    d > 0 || return nothing
+    st = a.st
+    rec = a.rec
+    @inbounds rec.kd[k] = _daughter_kind(
+        a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, raw
+    ) % Int32
+    _lc_plane!(rec, st.cell, k, c, a.normal(st, a.p, a.ctx, a.key, a.mcs, c))
+    return nothing
+end
+@inline function _lc_split!(cl, a, c, k, d, raw, kn)
+    T = eltype(a.rec.normal)
+    if !_divides_with_cluster(_event(a.ruled, raw))
+        @inbounds cl.b.bias[k] = zero(T)
+        return _lc_split!(nothing, a, c, k, d, raw, kn)
+    end
+    st = a.st
+    r = @inbounds st.cell.cluster[c]
+    rr = @inbounds a.events[r]
+    @inbounds a.rec.kd[k] = _daughter_kind(
+        a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, rr
+    ) % Int32
+    n, s = _lc_cluster_plane(cl, a, r, c)
+    _lc_plane!(a.rec, st.cell, k, c, n)
+    @inbounds cl.b.bias[k] = s
+    return nothing
+end
+@inline function _lc_plane!(rec, cell, k, c, n)
+    T = eltype(rec.normal)
+    V = T(@inbounds cell.volume[c])
+    for q in 1:length(n)
+        @inbounds rec.normal[q, k] = T(n[q])
+        @inbounds rec.center[q, k] = T(cell.m1[q, c]) / V
     end
     return nothing
 end
 
-"""The event data of listed event `k` from its record (the walk's `f`)."""
+"""
+The plane of cluster `r`'s division at its member `c`: `cluster_normal` evaluated on the
+cluster's moments, summed exactly in `Int64` about the root's anchor over its live
+members (the removed ones too, as the planner), and the offset of `c`'s centroid from the
+cluster centroid along the normal. Returns `(normal, offset)`.
+"""
+@inline function _lc_cluster_plane(cl, a, r, c)
+    st = a.st
+    cell = st.cell
+    lat = a.lat
+    N = ndims(lat)
+    T = eltype(a.rec.normal)
+    b = cl.b
+    ar = anchor(cell, r, Val(N))
+    VK = zero(eltype(cell.volume))
+    m1K = ntuple(_ -> Int64(0), Val(N))
+    m2K = ntuple(_ -> Int64(0), Val(npairs(N)))
+    m = @inbounds b.head[r]
+    while m != Int32(0)
+        Vm, inc1, inc2 = _lc_member_moments(cell, lat, ar, m, Val(N))
+        VK += Vm
+        m1K = map(+, m1K, inc1)
+        m2K = map(+, m2K, inc2)
+        m = @inbounds b.nxt[m]
+    end
+    cellK = merge(
+        cell,
+        (;
+            volume = _OneValue(VK), anchor = _OneColumn(ar),
+            m1 = _OneColumn(m1K), m2 = _OneColumn(m2K),
+        )
+    )
+    n = cl.cnormal((; ownership = st.ownership, cell = cellK), a.p, a.ctx, a.key, a.mcs, r)
+    cK = centroid(T, cellK, lat, r)
+    cm = centroid(T, cell, lat, c)
+    δ = _min_image(T, lat, ntuple(q -> cm[q] - cK[q], Val(N)))
+    s = zero(T)
+    for q in 1:N
+        s += T(δ[q]) * T(n[q])
+    end
+    return n, s
+end
+
+"""Member `m`'s volume and moment sums about the cluster root's anchor `ar`."""
+@inline function _lc_member_moments(cell, lat, ar, m, ::Val{N}) where {N}
+    Vm = @inbounds cell.volume[m]
+    δa = min_image(lat, anchor(cell, m, Val(N)), ar)
+    m1m = ntuple(q -> Int64(@inbounds cell.m1[q, m]), Val(N))
+    inc2 = ntuple(Val(npairs(N))) do q
+        d, e = _unpair(N, q)
+        Int64(@inbounds cell.m2[q, m]) + δa[d] * m1m[e] + δa[e] * m1m[d] +
+            Int64(Vm) * δa[d] * δa[e]
+    end
+    inc1 = ntuple(q -> m1m[q] + Int64(Vm) * δa[q], Val(N))
+    return Vm, inc1, inc2
+end
+
+"""The event data of listed event `k` from its record (the walk's `f`); with clusters the
+daughter is the record target (`_lc_target`)."""
 @inline function _lc_record(a, c, k, d)
     N = ndims(a.lat)
     rec = a.rec
+    T = eltype(rec.normal)
     return (;
-        c = c % Int32, d = d % Int32, kn = @inbounds(rec.kn[k]), kd = @inbounds(rec.kd[k]),
-        removed = @inbounds(rec.removed[k]), lat = a.lat,
+        c = c % Int32, d = _lc_tgt(a.cl, k, d) % Int32, kn = @inbounds(rec.kn[k]),
+        kd = @inbounds(rec.kd[k]), removed = @inbounds(rec.removed[k]), lat = a.lat,
         normal = ntuple(q -> @inbounds(rec.normal[q, k]), Val(N)),
         center = ntuple(q -> @inbounds(rec.center[q, k]), Val(N)),
-        anchor = anchor(a.st.cell, c, Val(N)),
+        anchor = anchor(a.st.cell, c, Val(N)), bias = _lc_bias(a.cl, k, T),
     )
 end
+@inline _lc_tgt(::Nothing, k, d) = d
+@inline _lc_tgt(cl, k, d) = @inbounds cl.b.tgt[k]
+@inline _lc_bias(::Nothing, k, ::Type{T}) where {T} = zero(T)
+@inline _lc_bias(cl, k, ::Type{T}) where {T} = @inbounds cl.b.bias[k]
 
 """The new owner and kind of site `x` of event cell `e.c` (the walk's `g`): the medium for
 a removal; for a division the daughter on the positive side of the plane through the
-centroid, as the planner's partition; else the cell with its new kind."""
+centroid (a cluster member's: the cluster centroid), as the planner's partition; else the
+cell with its new kind."""
 @inline function _lc_owner(e, i, x)
     e.removed && return (Int32(0), Int32(0))
     if e.d > 0
@@ -408,13 +651,90 @@ centroid, as the planner's partition; else the cell with its new kind."""
         T = eltype(e.normal)
         δ = min_image(e.lat, x, e.anchor)
         offset = embed(e.lat, ntuple(q -> T(δ[q]) - e.center[q], Val(N)))
-        side = zero(T)
+        side = e.bias
         for q in 1:N
             side += T(offset[q]) * e.normal[q]
         end
         side > 0 && return (e.d, e.kd)
     end
     return (e.c, e.kn)
+end
+
+"""
+The target hook (regions, after the walked prefix is known): the record target of walked
+event `k` (cell `c`, daughter `d`) and its daughter's serial offset. A division targets
+its daughter, which joins the cell's cluster (a lone cell's daughter is lone). A member
+of a dividing cluster `r` targets its share of `r`'s daughters (`_lc_cluster_share`) when
+the cluster divides, else nothing (a root declines its daughter, which the walk leaves
+as it was). A daughter that roots a cluster starts with an empty cluster volume and
+surface.
+"""
+@inline function _lc_target(a, c, k, d)
+    cl = a.cl
+    b = cl.b
+    st = a.st
+    if !_divides_with_cluster(_event(a.ruled, @inbounds a.events[c]))
+        @inbounds b.tgt[k] = d
+        @inbounds b.ser[k] = _lc_rank(a, k)
+        if d > 0
+            r = @inbounds st.cell.cluster[c]
+            _lc_label!(cl, st.cell, d, @inbounds(b.nlive[r]) == Int32(1) ? d : r)
+        end
+        return (d, false)
+    end
+    r = @inbounds st.cell.cluster[c]
+    go, rank, j = _lc_cluster_share(a, b, r, c)
+    t = go ? @inbounds(a.free[rank + j + Int32(1)]) : Int32(0)
+    @inbounds b.tgt[k] = t
+    @inbounds b.ser[k] = rank + j
+    # the root's daughter names the new cluster
+    t > 0 && _lc_label!(cl, st.cell, t, @inbounds(a.free[rank + Int32(1)]))
+    return (t, false)
+end
+
+"""Daughter `t` joins cluster `r`; a root starts with no cluster volume and surface."""
+@inline function _lc_label!(cl, cell, t, r)
+    @inbounds cell.cluster[t] = r
+    if t == r
+        @inbounds cell.cluster_volume[t] = zero(eltype(cell.cluster_volume))
+        _lc_zero_surface!(cell, t)
+    end
+    return nothing
+end
+@inline function _lc_zero_surface!(cell, t)
+    haskey(cell, :cluster_surface) || return nothing
+    @inbounds cell.cluster_surface[t] = zero(eltype(cell.cluster_surface))
+    return nothing
+end
+
+"""
+Whether cluster `r` divides this round, the free rank of its root's first daughter, and
+member `c`'s place `j` among its daughters: the root first (0), then the other
+non-removed members in increasing id order. The cluster divides when its root is walked
+with its daughters and so is every non-removed member.
+"""
+@inline function _lc_cluster_share(a, b, r, c)
+    go = _lc_walked(a, r)
+    kr = go ? Int(@inbounds a.event_of[r]) : 1
+    go &= _lc_daughter(a, kr) > Int32(0)
+    rank = _lc_rank(a, kr)
+    j = Int32(c != r)
+    m = @inbounds b.head[r]
+    while m != Int32(0)
+        if m != r && _event(a.ruled, @inbounds a.events[m]) != EVENT_REMOVE
+            go &= _lc_walked(a, m)
+            j += Int32(m < c)
+        end
+        m = @inbounds b.nxt[m]
+    end
+    return go, rank, ifelse(c == r, Int32(0), j)
+end
+
+"""Whether cell `q`'s event is walked this round (`_walk_touched`)."""
+@inline function _lc_walked(a, q)
+    _alloc_proceeds(a.proceed, q) || return false
+    # bounds: q's event proceeds, so it is listed and event_of[q] was set this round
+    return @inbounds(a.event_of[q]) <= @inbounds(a.wtot[_WALK_EVENTS])
 end
 
 """The site hook (pass 2): the ownership hook at a moved site, and the frozen mask by the
@@ -436,24 +756,28 @@ end
 end
 
 """The fold hook, before event `k`'s trackers: a transitioning cell runs its state rule
-(`transition!`), then the daughter `d` copies the cell's columns, takes the next
-generation and its serial; a removed cell and the daughter lose their links (their
-partners drop them)."""
-@inline function _lc_fold!(a, c, k, d)
+(`transition!`), then the daughter `d` (with clusters: the record target) copies the
+cell's columns, takes the next generation and its serial; a removed cell and the daughter
+lose their links (their partners drop them)."""
+@inline function _lc_fold!(a, c, k, d0)
     st = a.st
     raw = @inbounds a.events[c]
     _transitions(_event(a.ruled, raw)) && _transition_rule!(
         a.ruled, a.transition!, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw
     )
+    d = _lc_tgt(a.cl, k, d0)
     if d > 0
         map(_CopyColumn(c, d), a.cols)
         @inbounds st.cell.generation[d] += one(eltype(st.cell.generation))
-        _birth!(a.births, d, _lc_rank(a, k))
+        _birth!(a.births, d, _lc_ser(a.cl, a, k))
     end
     @inbounds(a.rec.removed[k]) && map(_Unlink(c % Int32), a.links)
     d > 0 && map(_Unlink(d % Int32), a.links)
     return nothing
 end
+
+@inline _lc_ser(::Nothing, a, k) = _lc_rank(a, k)
+@inline _lc_ser(cl, a, k) = @inbounds cl.b.ser[k]
 
 """The 0-based free rank of listed event `k`'s daughter (its serial offset), as the walk
 finds the daughter (`_walk_daughter`)."""
@@ -544,12 +868,14 @@ end
     return nothing
 end
 
-"""Walked event `k`: the new kinds of the cell and its daughter, then `divide!`, which
-reads the split's trackers; its counts."""
+"""Walked event `k`: the new kinds of the cell and its daughter, then `divide!` (a
+cluster member's: `cluster_divide!` with its root's event), which reads the split's
+trackers; its counts. A division without its daughter waits (a cluster's: counted once,
+at its root)."""
 @inline function _lc_cell!(a, k)
     st = a.st
     c = @inbounds a.list[k]
-    d = _lc_daughter(a, k)
+    d = _lc_tgt(a.cl, k, _lc_daughter(a, k))
     raw = @inbounds a.events[c]
     e = _event(a.ruled, raw)
     acc = a.dv.acc
@@ -562,11 +888,43 @@ reads the split's trackers; its counts."""
         @inbounds st.cell.kind[d] = a.rec.kd[k]
         Atomix.@atomic acc[_ACC_DIVISIONS] += Int32(1)
         @inbounds(st.cell.volume[d]) == 0 && Atomix.@atomic acc[_ACC_EMPTY] += Int32(1)
-        _divide_rule!(a.ruled, a.divide!, st, a.p, a.ctx, a.key, a.mcs, c, d, raw)
-    elseif _base_event(e) == EVENT_DIVIDE
-        # a transitioning division listed without its daughter: it waits
+        _lc_divide!(a.cl, a, c, d, raw)
+    elseif _lc_waits(a.cl, st, c, e)
+        # a division listed without its daughter (transitioning, or its cluster's): it waits
         Atomix.@atomic acc[_ACC_DEFERRED] += Int32(1)
     end
+    _lc_root_died!(a.cl, st.cell, c, d, e)
+    return nothing
+end
+@inline function _lc_divide!(::Nothing, a, c, d, raw)
+    return _divide_rule!(a.ruled, a.divide!, a.st, a.p, a.ctx, a.key, a.mcs, c, d, raw)
+end
+@inline function _lc_divide!(cl, a, c, d, raw)
+    _divides_with_cluster(_event(a.ruled, raw)) || return _lc_divide!(nothing, a, c, d, raw)
+    r = @inbounds a.st.cell.cluster[c]
+    return _divide_rule!(
+        a.ruled, cl.divide!, a.st, a.p, a.ctx, a.key, a.mcs, c, d, @inbounds(a.events[r])
+    )
+end
+@inline _lc_waits(::Nothing, st, c, e) = _base_event(e) == EVENT_DIVIDE
+@inline function _lc_waits(cl, st, c, e)
+    return _base_event(e) == EVENT_DIVIDE ||
+        (_divides_with_cluster(e) && @inbounds(st.cell.cluster[c]) == c)
+end
+
+"""Sets the re-root flag when walked cell `c` or its target `d` is a root left empty
+while its cluster has other members (removed, or all its sites went to its daughter)."""
+@inline _lc_root_died!(::Nothing, cell, c, d, e) = nothing
+@inline function _lc_root_died!(cl, cell, c, d, e)
+    b = cl.b
+    died = @inbounds(cell.volume[c]) == 0 && @inbounds(cell.cluster[c]) == c &&
+        @inbounds(b.nlive[c]) > Int32(1)
+    if d > 0 && _divides_with_cluster(e) && @inbounds(cell.volume[d]) == 0 &&
+            @inbounds(cell.cluster[d]) == d
+        r = @inbounds cell.cluster[c]
+        died |= @inbounds(b.nmem[r]) > Int32(1)
+    end
+    died && (@inbounds b.flag[1] = Int32(1))
     return nothing
 end
 
@@ -579,4 +937,127 @@ end
 @kernel function _lc_cells!(a, n)
     j = @index(Global, Linear)
     _lc_cells_item!(a, j, n)
+end
+
+# ---------------------------------------------------------------------------------------
+# Clusters: the launches over the slots (`_lc_prepare!`, `_lc_reroot!`). Each workgroup
+# takes one contiguous block of the slots and its lanes stride through it, so a lane's
+# neighbors write the next slots (a device) and a CPU thread writes one block (no slot
+# of another thread's shares its cache line, but at the block's ends).
+
+struct _LcTrigger end
+struct _LcPrepare end
+struct _LcMark end
+struct _LcRewrite end
+
+@kernel function _lc_slots!(a, op, n)
+    g = @index(Group, Linear)
+    l = @index(Local, Linear)
+    _lc_slots_item!(op, a, g, l, prod(@groupsize()), n)
+end
+
+"""Lane `l` of workgroup `g` (`L` lanes, `n` items in all): the slots `lo + l, lo + l + L,
+…` of the workgroup's block `lo + 1:hi`, a multiple of `L` slots long."""
+function _lc_slots_item!(op, a, g, l, L, n)
+    cap = length(a.events)
+    per = cld(cld(cap, max(n ÷ L, 1)), L) * L
+    lo = (g - 1) * per
+    hi = min(lo + per, cap)
+    c = lo + l
+    while c <= hi
+        _lc_slot!(op, a, c % Int32)
+        c += L
+    end
+    return nothing
+end
+
+"""Trigger: `before`, `release` and the trigger of slot `c`, its normalized event code
+(a cluster division at a member is dropped), and the reset of its cluster scratch."""
+@inline function _lc_slot!(::_LcTrigger, a, c)
+    st = a.st
+    b = a.cl.b
+    _before!(a.before, c, st, a.p, a.ctx, a.key, a.mcs)
+    _release!(a.release, st, c)
+    e = EVENT_NONE
+    if @inbounds(st.cell.volume[c]) > 0
+        e = _lc_normalize(a, c, a.trigger(st, a.p, a.ctx, a.key, a.mcs, c) % Int32)
+    end
+    @inbounds a.events[c] = e
+    @inbounds b.nlive[c] = Int32(0)
+    @inbounds b.nmem[c] = Int32(0)
+    @inbounds b.head[c] = Int32(0)
+    @inbounds b.root_a[c] = typemax(Int32)
+    @inbounds b.root_b[c] = typemax(Int32)
+    c == 1 && (@inbounds b.flag[1] = Int32(0))
+    return nothing
+end
+
+"""Prepare: a dead slot is its own cluster; a live cell counts in its cluster's `nlive`,
+sets the re-root flag when its root is dead, and joins its cluster's member list (and
+`nmem`, unless removed) when the cluster divides."""
+@inline function _lc_slot!(::_LcPrepare, a, c)
+    cell = a.st.cell
+    b = a.cl.b
+    if @inbounds(cell.volume[c]) == 0
+        @inbounds cell.cluster[c] = c
+        return nothing
+    end
+    r = @inbounds cell.cluster[c]
+    Atomix.@atomic b.nlive[r] += Int32(1)
+    @inbounds(cell.volume[r]) == 0 && (@inbounds b.flag[1] = Int32(1))
+    if _divides_with_cluster(_event(a.ruled, @inbounds a.events[r]))
+        prev = Atomix.@atomicswap b.head[r] = c
+        @inbounds b.nxt[c] = prev
+        _event(a.ruled, @inbounds a.events[c]) != EVENT_REMOVE &&
+            Atomix.@atomic b.nmem[r] += Int32(1)
+    end
+    return nothing
+end
+
+"""Mark (the planner's): a live cell whose root is dead offers itself as the cluster's
+new root (the lowest of the dead root's kind, and the lowest of any kind)."""
+@inline function _lc_slot!(::_LcMark, a, c)
+    cell = a.st.cell
+    b = a.cl.b
+    @inbounds(b.flag[1]) == 0 && return nothing
+    @inbounds(cell.volume[c]) > 0 || return nothing
+    r = @inbounds cell.cluster[c]
+    ok = @inbounds(cell.volume[r]) > 0 && @inbounds(cell.cluster[r]) == r
+    @inbounds b.ok[c] = ok
+    if !ok
+        @inbounds(cell.kind[c]) == @inbounds(cell.kind[r]) &&
+            Atomix.@atomic b.root_a[r] min c
+        Atomix.@atomic b.root_b[r] min c
+    end
+    return nothing
+end
+
+"""Rewrite: a dead slot is its own cluster; a live cell whose root is dead takes the new
+root, which takes the dead root's cluster volume and surface."""
+@inline function _lc_slot!(::_LcRewrite, a, c)
+    cell = a.st.cell
+    b = a.cl.b
+    @inbounds(b.flag[1]) == 0 && return nothing
+    if @inbounds(cell.volume[c]) == 0
+        @inbounds cell.cluster[c] = c
+        return nothing
+    end
+    @inbounds(b.ok[c]) && return nothing
+    r = @inbounds cell.cluster[c]
+    ra = @inbounds b.root_a[r]
+    n = ra != typemax(Int32) ? ra : @inbounds(b.root_b[r])
+    @inbounds cell.cluster[c] = n
+    if n == c
+        # c was a member, so its own entries are 0
+        @inbounds cell.cluster_volume[c] = cell.cluster_volume[r]
+        @inbounds cell.cluster_volume[r] = zero(eltype(cell.cluster_volume))
+        _lc_move_surface!(cell, c, r)
+    end
+    return nothing
+end
+@inline function _lc_move_surface!(cell, c, r)
+    haskey(cell, :cluster_surface) || return nothing
+    @inbounds cell.cluster_surface[c] = cell.cluster_surface[r]
+    @inbounds cell.cluster_surface[r] = zero(eltype(cell.cluster_surface))
+    return nothing
 end

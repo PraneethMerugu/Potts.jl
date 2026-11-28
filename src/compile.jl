@@ -1810,14 +1810,6 @@ function _check_event_rules(sys::PottsSystem)
             end
         end
     end
-    # a cluster division hands its root's rule to every member, which would drop a member's
-    # own transition
-    any(d -> d.domain isa ClusterDomain, _p(sys, :divisions)) && throw(
-        PottsCompileError(
-            "@transition with @divide clusters(…): a cluster division and a transition " *
-                "rule in one model are not available"
-        )
-    )
     return nothing
 end
 
