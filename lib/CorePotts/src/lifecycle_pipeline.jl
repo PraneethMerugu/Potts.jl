@@ -18,6 +18,9 @@
 #   pass 1    the tracker deltas of the new owners, from the unmodified lattice
 #   pass 2    the new owners; `owner_changed` at every moved site; the frozen mask at
 #             every visited site (the standard rule)
+#   label     (four launches, only with `pieces` columns) the pieces and the largest
+#             piece of every walked cell and its daughter, by connected-component
+#             labeling of their sites (`site_walk.jl`)
 #   fold      per event: column copies, generation, serial and link cleanup of the cell
 #             and its daughter, then the trackers
 #   cells     per walked event: the kinds, `divide!` (after the fold: it reads the split's
@@ -95,17 +98,15 @@ const _PIPELINE_ON = Ref(true)
 
 Whether the lifecycle `lc` of a model with state `st`, run context `ctx` and system `sys`
 runs through the pipeline on `backend`: a backend with 64-bit atomics (the walk adds
-`Int64` moment partials; Metal keeps the planner), no `pieces` columns, no
-Euler columns, no `rebuild!`, no custom frozen rule, the moment trackers present, an
-`Int32` ownership, every surface and contact count an integer count over an unweighted
-symmetric relation, and a cluster surface (if any) over an unweighted symmetric relation.
-Every other model keeps the planner. Removed before merge.
+`Int64` moment partials; Metal keeps the planner), no Euler columns, the moment trackers
+present, an `Int32` ownership, every surface and contact count an integer count over an
+unweighted symmetric relation, and a cluster surface (if any) over an unweighted symmetric
+relation. Every other model keeps the planner. Removed before merge.
 """
 function _pipeline_slice(lc::Lifecycle, st, ctx, sys, backend)   # removed before merge
     cell = st.cell
-    return _PIPELINE_ON[] && _atomic64(backend) && !_has_pieces(st) &&
-        _euler_columns(cell) === nothing && lc.rebuild! === no_rebuild &&
-        !_custom_frozen(sys) && haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
+    return _PIPELINE_ON[] && _atomic64(backend) && _euler_columns(cell) === nothing &&
+        haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
         nsites(ctx.lattice) < typemax(Int32) && _pipeline_surface(cell, ctx) &&
         _pipeline_counts(_contact_counts(ctx), st) && _pipeline_clusters(cell, ctx)
 end
@@ -131,9 +132,9 @@ end
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
 the state by frozen kinds; else `nothing`."""
 function _lc_refresh(sys, m)
-    (m isa MaskMobility && frozen_varies(sys) && frozen_kinds(sys) !== nothing) ||
-        return nothing
-    return (; m.frozen, kinds = frozen_kinds(sys))
+    kinds = frozen_kinds(sys)
+    (m isa MaskMobility && kinds !== nothing) || return nothing
+    return (; m.frozen, kinds)
 end
 
 """
@@ -200,8 +201,8 @@ function LifecyclePipeline(
         _with_round(_launch_args(k, merge(host, _lc_scan_args(scan, nothing))), round),
     )
     walk = SiteWalk(
-        scan, ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, ctx); rule, hooks,
-        items
+        scan, ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, ctx, lc); rule,
+        hooks, items
     )
     args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk)))
     cells! = _lc_cells!(backend, walk.lanes)
@@ -271,11 +272,13 @@ function _lc_cluster_args(b, lc, rec)
     )
 end
 
-"""The trackers the walk keeps (`SiteWalk`)."""
-function _lc_trackers(st, ctx)
+"""The trackers the walk keeps (`SiteWalk`); `lc`: the lifecycle whose declared site sums
+and minima it keeps (`nothing`: none)."""
+function _lc_trackers(st, ctx, lc = nothing)
     t = (;
         st.cell.volume, st.cell.anchor, st.cell.m1, st.cell.m2,
-        contacts = _lc_contacts(st, ctx), sums = (),
+        contacts = _lc_contacts(st, ctx), sums = _lc_sums(lc, st),
+        mins = _lc_mins(lc, st), pieces = _lc_pieces(st.cell),
     )
     _has_clusters(st) || return t
     cell = st.cell
@@ -284,6 +287,11 @@ function _lc_trackers(st, ctx)
     clusters = (; label = cell.cluster, volume = cell.cluster_volume, surface, relation)
     return merge(t, (; clusters))
 end
+
+_lc_sums(::Nothing, st) = ()
+_lc_sums(lc::Lifecycle, st) = _declared_sums(lc, st)
+_lc_mins(::Nothing, st) = ()
+_lc_mins(lc::Lifecycle, st) = _declared_mins(lc, st)
 
 # The identity check of the stages' arguments (`_launch_holds`), before each MCS. `o` is
 # the integrator's `(; st, ctx, key, lc, refresh)`. In a run in one task the objects stay
@@ -298,7 +306,8 @@ function _relaunch!(D::LifecyclePipeline, o)
     scan = _reconvert(D.scan)
     st = o.st
     walk = _reconvert(
-        D.walk, scan, o.ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, o.ctx)
+        D.walk, scan, o.ctx.lattice, st.ownership, st.cell.kind,
+        _lc_trackers(st, o.ctx, o.lc)
     )
     full = merge(host, _lc_scan_args(scan, walk))
     # three launches, each argument no larger than one a round launches
@@ -322,6 +331,22 @@ function _lc_scan_args(scan, walk)
         wtot = walk === nothing ? scan.totals : walk.buffers.wtot,
         event_of = walk === nothing ? scan.list : walk.buffers.event_of,
     )
+end
+
+"""The pieces columns the walk keeps by labeling: `pieces` and `largest_piece` (face
+adjacency), `pieces_full` and `largest_piece_full` (full adjacency), those present."""
+function _lc_pieces(cell)
+    face = if haskey(cell, :pieces)
+        ((; count = cell.pieces, largest = cell.largest_piece, adj = Val(false)),)
+    else
+        ()
+    end
+    full = if haskey(cell, :pieces_full)
+        ((; count = cell.pieces_full, largest = cell.largest_piece_full, adj = Val(true)),)
+    else
+        ()
+    end
+    return (face..., full...)
 end
 
 """The contact counts the walk keeps: the surface over `ctx.surface` (no kind mask: every
@@ -368,7 +393,7 @@ function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mc
         _alloc_compact_launch!(D.scan, _lc_listed, a)
         site_walk!(D.walk, _lc_record, _lc_owner, a, D.hooks)
         D.cells!(a, D.items; ndrange = D.items)
-        n += 7 + _walk_targets(D.hooks)
+        n += 7 + _walk_targets(D.hooks) + _walk_label_launches(D.walk)
     end
     return n + _lc_reroot!(D, a, a.cl, backend)
 end

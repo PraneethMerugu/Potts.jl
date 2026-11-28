@@ -107,7 +107,7 @@ function unfuse(prob; extra = ())
     @assert lc.before !== nothing
     lc0 = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
-        lc.rebuild!, lc.every, lc.rules, nothing, nothing, nothing, lc.daughter_kind,
+        lc.trackers, lc.every, lc.rules, nothing, nothing, nothing, lc.daughter_kind,
         lc.transition!
     )
     ph = f.phases

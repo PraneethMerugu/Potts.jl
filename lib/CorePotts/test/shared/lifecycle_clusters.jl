@@ -75,11 +75,13 @@ end
 """A random model on `lat`: `n` cells in `ncl` clusters, `spare` free slots, the rates
 `r`, a cluster surface of type `S` (or none). `dead_root`: the root of the first cluster
 with three members or more loses its sites before the run (its members still name it).
-A directed model passes `own = (σ, groups, kinds)` and its own `trigger`."""
+A directed model passes `own = (σ, groups, kinds)` and its own `trigger`. `pieces`: the
+pieces columns of `:face` and `:full` adjacency."""
 function cl_problem(
         rng, lat; n = 0, ncl = 0, spare, r = (0, 0, 0, 0, 0, 0), S = Float64,
         dead_root = false, T = Float64, normal = AlongMinorAxis(),
-        cluster_normal = AlongMinorAxis(), own = nothing, trigger = cl_trigger(r)
+        cluster_normal = AlongMinorAxis(), own = nothing, trigger = cl_trigger(r),
+        pieces = ()
     )
     σ, groups, kinds = if own === nothing
         σr, gr = cl_ownership(rng, lat, n, ncl)
@@ -106,7 +108,8 @@ function cl_problem(
         (;
             surface = recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
             target = Int32.(1:m), tag = zeros(Int32, m), birth = Int64.(1:m),
-        )
+        ),
+        pieces_columns(σ, lat, m, pieces)
     )
     st = with_capacity(
         initial_state(σ, kinds; cell, model = (; NEXT_BIRTH => Int64[m + 1])), m + spare
@@ -132,9 +135,10 @@ host(u) = (;
 
 """The trackers of `u` against a recount from its σ: the volume, the surface, the moments
 about each cell's anchor, the cluster volume and surface by label; and every live cell
-names a live root (a cell that is its own cluster)."""
+names a live root (a cell that is its own cluster); and the pieces columns."""
 function cl_recount_ok(u, lat, ctx)
     σ, cell = u.ownership, u.cell
+    pieces_recount_ok(cell, σ, lat) || return false
     cap = length(cell.kind)
     vol = zeros(Int32, cap)
     foreach(c -> c > 0 && (vol[c] += 1), σ)

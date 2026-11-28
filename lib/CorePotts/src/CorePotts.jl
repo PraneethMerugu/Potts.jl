@@ -49,7 +49,8 @@ export is_extension, is_retraction, chemotaxis_delta, saturating, saturating_lin
     forbid_extinction
 export is_boundary_site, count_neighbors, CellReduce, ContactGraph, contact_graph,
     contact_neighbors, empty_contacts, ContactPhase, contact_slot, contact_measure
-export Lifecycle, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER, EVENT_REMOVE,
+export Lifecycle, SiteSum, SiteMin, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER,
+    EVENT_REMOVE,
     EVENT_TRANSITION, AlongMinorAxis,
     AlongMajorAxis, RandomPlane,
     principal_axis, rebuild_trackers!, with_capacity
@@ -73,12 +74,12 @@ export read_piff, write_piff
 export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameWriteError,
     open_frames!, write_frame!, frame_times, read_frame
 # Public but not exported: generic lattice and randomness primitives for hand-written models
-# and generated code, and the frozen-mask hooks a model system extends (ExplicitImports
+# and generated code, and the frozen-kinds hook a model system extends (ExplicitImports
 # checks qualified accesses against this list).
 public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_neighbors,
     linear_index, draw, cell_entity, uniform, normal, bounded_normal, radius, weight,
     RNGKey,
-    frozen_varies, frozen_kinds, frozen_reads, DeviceTimeoutError, isfatal,
+    frozen_kinds, DeviceTimeoutError, isfatal,
     TrackEnergyChange, track_eltype, phase_contexts, field_clamp, shell_offsets,
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
@@ -96,7 +97,7 @@ const MODEL_COMPILER_INTERFACE = (
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :bump!, :atomic_add!, :cv_write!, :to_host, :report_run, :no_bias,
-    :no_divide_rule, :no_transition_rule, :keep_kind, :remake_frozen, :remake_function,
+    :no_divide_rule, :no_transition_rule, :keep_kind, :remake_function,
     :remake_parameters, :remake_state,
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,

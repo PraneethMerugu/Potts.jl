@@ -1158,23 +1158,6 @@ function _mobile_sites!(sites::Union{Vector{Int32}, Vector{Int64}}, frozen)
     return sites
 end
 
-# Overwrite a mask mobility from a host mask (the custom-rule fallback of
-# `refresh_frozen!`). `stats` counts the host→device copy (D-085), or `nothing`.
-function _set_mobility!(stats, m::MaskMobility, frozen::AbstractArray{Bool})
-    counted_copy!(stats, m.frozen, frozen isa Array{Bool} ? frozen : Array{Bool}(frozen))
-    m.sites === nothing || _mobile_sites!(m.sites, frozen)
-    return nothing
-end
-function _set_mobility!(stats, m, frozen)
-    throw(
-        ArgumentError(
-            "the frozen mask changed \
-                from $(frozen === nothing ? "a mask to none" : "none to a mask"); use \
-                    `remake` and `init`"
-        )
-    )
-end
-
 # The standard rule, one work item per site: a site is frozen when it lies outside the
 # lattice domain or its owner's kind is one of `kinds`. Counts, in `counter`, the change of
 # the mobile count (entry 2) and the number of sites that changed (entry 3); entry 1 is the

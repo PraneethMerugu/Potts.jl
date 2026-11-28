@@ -25,6 +25,8 @@
 #            unmodified lattice and adds the exact deltas of the round's changes
 #            (below).
 #   pass 2   (one launch) the same walk writes the new owners
+#   label    (four launches, only with `pieces`) the connected components of the event
+#            cells and their targets over the same items, from the new owners
 #   fold     (one launch) one lane per event reduces its partials by a fixed pairwise
 #            tree, updates the trackers of its cell and of its daughter and empties the
 #            cell's box
@@ -87,6 +89,18 @@
 # adjacency) change only for the event cell and its target. Pass 1 adds local element
 # deltas, each element credited once per cell at its first site (see "Euler: local
 # element deltas" below); the sums are exact integers in any order.
+#
+# Pieces (`pieces`, `(; count, largest, adj)`). After pass 2 the walk labels the connected
+# components of the sites of every walked event cell and of its set target, by the
+# adjacency `adj` (`Val(false)` face, `Val(true)` full), over the walk's items: every site
+# of an event cell and of its target lies in the cell's region (a set target holds no site
+# before the round). Four launches: init (each such site its own label; the first item of
+# each event zeroes the cell's and the target's columns), hook (each pair of adjacent sites
+# of one owner joins their trees, the larger root under the smaller by an atomic min), count
+# (each site adds 1 to its root's size) and roots (each root adds a piece to its owner and
+# offers its size as the largest by an atomic max). A tree's root is its lowest site index,
+# so the labels and the results do not depend on the schedule. An add target keeps sites
+# outside the regions, so a walk with `pieces` sets the status for one.
 #
 # Site minima (`mins`, `(; min, stale, values)`). Pass 2 visits every site of an event
 # cell, so it takes the exact minimum of the cell's remaining sites and of the sites moved
@@ -153,21 +167,26 @@ about its anchor, in one pass over the lattice (a round without events walks no 
 - `lattice::Lattice`: the lattice (fewer than `typemax(Int32)` sites).
 - `ownership`: the owner of every site (`Int32`, on the backend).
 - `kind`: the kind of every cell slot (the medium has kind 0).
-- `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = (), mins = (), euler,
-  euler_full, clusters)` (the last four optional): the volume and the moment columns
-  (`geometry.jl`; integer moment sums), contact counts `(; count, relation, mask)` (a
-  resolved symmetric relation and a kind mask, as in [`ContactCount`](@ref), or
-  `mask = nothing` to count every other owner, as a surface does, whatever its kind; an
-  integer column needs an unweighted relation, a float column takes any), site sums
+- `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = (), mins = (),
+  pieces = (), euler, euler_full, clusters)` (the last three optional): the volume and
+  the moment columns (`geometry.jl`; integer moment sums), contact counts
+  `(; count, relation, mask)` (a resolved symmetric relation and a kind mask, as in
+  [`ContactCount`](@ref), or `mask = nothing` to count every other owner, as a surface
+  does, whatever its kind; an integer column needs an unweighted relation, a float column
+  takes any), site sums
   `(; sum, values)` (`sum[c] = Σ values[s]` over the sites of `c`, any number type), site
   minima `(; min, stale, values)` (`min[c]` the least `values[s]` over the sites of `c`,
   `typemax` for none; `Int32`, `Int64`, `Float32` or `Float64`; `stale::Bool` flags as in
   [`recompute_site_min!`](@ref); no NaN in the values: checked when the walk is built,
   and the caller's to keep for values written later) and the `Int32` Euler columns
   `euler` and `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and
-  `Val(:full)`). `clusters = (; label, volume, surface, relation)` keeps two trackers by
-  label: `label[c]` (`Int32`) the label of cell `c` (a compartment cluster), `volume` the
-  sites of each label (`Int32`) and `surface` the pairs of the resolved, symmetric,
+  `Val(:full)`). `pieces` holds `(; count, largest, adj)` per adjacency: `Int32` columns of
+  the connected components of each cell's sites and the size of its largest, by the face
+  (`adj = Val(false)`) or full (`Val(true)`) adjacency of [`recompute_pieces`](@ref); a
+  walk with `pieces` takes only set targets (an add target sets the status).
+  `clusters = (; label, volume, surface, relation)` keeps two trackers by label:
+  `label[c]` (`Int32`) the label of cell `c` (a compartment cluster), `volume` the sites
+  of each label (`Int32`) and `surface` the pairs of the resolved, symmetric,
   unweighted `relation` from the sites of each label to sites of another label or the
   medium (integers or floats; `nothing` for none). Pass 1 adds their changes by atomic
   adds; the labels must not change during the round, and those of the round's set
@@ -193,7 +212,7 @@ launch the same `groups` workgroups whatever the round's size, the regions one. 
 buffer is sized by the capacity and `groups`; a round allocates nothing but what the
 backend's launches allocate.
 """
-struct SiteWalk{B, H, P, K0, K1, K2, K3, K4, K5, M}
+struct SiteWalk{B, H, P, K0, K1, K2, K3, K4, K5, K6, M}
     backend::B
     capacity::Int
     lanes::Int          # work items per workgroup (every launch)
@@ -207,6 +226,7 @@ struct SiteWalk{B, H, P, K0, K1, K2, K3, K4, K5, M}
     pass2!::K3
     fold!::K4
     join!::K5           # launched only by a walk with record targets
+    label!::K6          # launched only by a walk with `pieces`
 end
 
 function Base.show(io::IO, w::SiteWalk)
@@ -346,7 +366,7 @@ function SiteWalk(
     p = _walk_params(scan, lat, σ, kind, trackers, L, G, items; targets)
     return SiteWalk(
         b, scan.capacity, L, Int(p.G), Val(M), p, _launch_args(k1, p), k0, k1, k2, k3, k4,
-        _walk_join!(b, L)
+        _walk_join!(b, L), _walk_label!(b, L)
     )
 end
 
@@ -422,6 +442,15 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
             throw(ArgumentError("an Euler column must hold Int32"))
     end
     isempty(eu) || check_shell_lattice(lat, "euler")
+    foreach(_walk_pieces(t)) do x
+        length(x.count) == cap && length(x.largest) == cap ||
+            throw(DimensionMismatch("a pieces column must hold the capacity"))
+        eltype(x.count) === Int32 && eltype(x.largest) === Int32 ||
+            throw(ArgumentError("the pieces columns must hold Int32"))
+        x.adj isa Val{false} || x.adj isa Val{true} ||
+            throw(ArgumentError("the adjacency of pieces must be Val(false) or Val(true)"))
+        N in (2, 3) || throw(ArgumentError("pieces need a 2D or 3D lattice"))
+    end
     return nothing
 end
 
@@ -448,6 +477,7 @@ function _walk_check_clusters(x, lat, cap)
 end
 _walk_sums(t) = haskey(t, :sums) ? t.sums : ()
 _walk_mins(t) = haskey(t, :mins) ? t.mins : ()
+_walk_pieces(t) = haskey(t, :pieces) ? t.pieces : ()
 
 # the contact counts in integer columns (atomic adds) and in float columns (weight units)
 _walk_int_contacts(t) = filter(x -> eltype(x.count) <: Integer, _walk_contacts(t))
@@ -532,6 +562,11 @@ function _walk_params(
         pmin = map(_walk_mins(trackers)) do x
             _walk_fill(b, _walk_min_key(typemax(eltype(x.min))), 2, slots)
         end,
+        # the labels and the component sizes by site, per adjacency of `pieces`
+        plab = map(
+            _ -> (; lab = z(Int32, nsites(lat)), cnt = z(Int32, nsites(lat))),
+            _walk_pieces(trackers)
+        ),
         L = Int(L), steps = _scan_steps(L), G = Int(G), W = Int(L),
         items = Int32(items),
     )
@@ -585,6 +620,10 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         (x, pm) -> (; x.min, x.stale, x.values, pmin = pm), _walk_mins(trackers), own.pmin
     )
     euler = map(x -> (; x..., ctl = own.ectl), _walk_euler_cols(trackers))
+    pieces = map(
+        (x, s) -> (; x.count, x.largest, x.adj, s.lab, s.cnt), _walk_pieces(trackers),
+        own.plab
+    )
     ints = _walk_int_contacts(trackers)
     return (;
         # the scan's results
@@ -595,7 +634,7 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         volume = trackers.volume, anchor = trackers.anchor, m1 = trackers.m1,
         m2 = trackers.m2, contacts = _walk_groups(ints), sums,
         wcontacts = _walk_groups(_walk_float_contacts(trackers), nsites(lat)), euler,
-        mins, clusters = _walk_clusters(trackers),
+        mins, pieces, clusters = _walk_clusters(trackers),
         # the walk's buffers
         own.event_of, own.off, own.wtot, own.pint, nc = length(ints),
         own.pmom, own.psum, own.gsz, own.tg, own.pw, own.w3, own.peu,
@@ -611,7 +650,7 @@ function _reconvert(w::SiteWalk, scan::AllocationScan, lat::Lattice, σ, kind, t
     p = _walk_bind(scan, lat, σ, kind, trackers, _walk_own(w.buffers))
     return SiteWalk(
         w.backend, w.capacity, w.lanes, w.chunks, w.bound, p, _launch_args(w.regions!, p),
-        w.boxes!, w.regions!, w.pass1!, w.pass2!, w.fold!, w.join!
+        w.boxes!, w.regions!, w.pass1!, w.pass2!, w.fold!, w.join!, w.label!
     )
 end
 
@@ -619,7 +658,8 @@ end
 # partial keys and the Euler control are bound into the trackers.
 function _walk_own(p)
     ectl = isempty(p.euler) ? Val(_WALK_EULER_CONTROL[]) : first(p.euler).ctl
-    return merge(p, (; pmin = map(x -> x.pmin, p.mins), ectl))
+    plab = map(x -> (; x.lab, x.cnt), p.pieces)
+    return merge(p, (; pmin = map(x -> x.pmin, p.mins), ectl, plab))
 end
 
 function _walk_fill(b, v, dims...)
@@ -653,6 +693,8 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G
         probe(() -> _walk_pass2!(b)(a, f, g, args, h; ndrange = M)),
         probe(() -> _walk_fold!(b)(a, h, args; ndrange = M)),
         q.tg === nothing ? M : probe(() -> _walk_join!(b)(a, h, args; ndrange = M)),
+        isempty(q.pieces) ? M :
+            probe(() -> _walk_label!(b)(a, _LabelHook(); ndrange = M)),
     )
 end
 
@@ -672,8 +714,8 @@ walk_args(w::SiteWalk, args) = _launch_args(w.pass1!, args)
     site_walk!(w::SiteWalk, f, g, args, hooks = WalkHooks())
 
 Enqueue the site walk of the round that `w`'s scan has just allocated (no wait): the
-exact boxes, the regions, pass 1, pass 2, the fold and, in a walk with record targets,
-the join. `f(args, c, k, d)` gives the event
+exact boxes, the regions, pass 1, pass 2, in a walk with `pieces` the labeling, the fold
+and, in a walk with record targets, the join. `f(args, c, k, d)` gives the event
 data `e` of event cell `c` at list position `k` with daughter `d` (the free slot it takes,
 0 without daughters); `g(e, i, x)` gives the new owner and kind `(n, κ)` of site `i`
 (coordinates `x`) owned by `c` (the medium, `n = 0`, takes kind 0 whatever `κ`). Both are
@@ -697,6 +739,8 @@ After a valid round (`w.buffers.wtot[2] == 0`):
   free. A set target other than the daughter is treated as a daughter. An add target
   keeps its anchor; its trackers take the deltas of every event that adds to it, in list
   order, and it is recentered once;
+- with `pieces`, the piece count and the largest piece of every walked event cell and of
+  its target equal [`recompute_pieces`](@ref) of the new ownership;
 - the integer results do not depend on the backend's scheduling. On the CPU the float site
   sums repeat bitwise for the same settings (a fixed reduction order for a given `groups`,
   by default the thread count); they may differ in the last bits between thread counts.
@@ -725,6 +769,7 @@ function site_walk!(w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()) where {F,
     _walk_regions_launch!(w, h, args)
     _walk_pass1_launch!(w, f, g, args)
     _walk_pass2_launch!(w, f, g, args, h)
+    _walk_label_launch!(w)
     _walk_fold_launch!(w, h, args)
     _walk_join_launch!(w, h, args)
     return nothing
@@ -763,6 +808,22 @@ function _walk_pass2_launch!(
     w.pass2!(w.params, f, g, args, h; ndrange = w.chunks * w.lanes)
     return nothing
 end
+
+"""The four launches of the labeling, only in a walk with `pieces`
+(`_walk_label_launches` counts them)."""
+function _walk_label_launch!(w::SiteWalk)
+    p = w.params
+    isempty(p.pieces) && return nothing
+    n = w.chunks * w.lanes
+    w.label!(p, _LabelInit(); ndrange = n)
+    w.label!(p, _LabelHook(); ndrange = n)
+    w.label!(p, _LabelCount(); ndrange = n)
+    w.label!(p, _LabelRoots(); ndrange = n)
+    return nothing
+end
+
+"""The launches of the labeling in a round of `w`: 4 with `pieces`, else 0."""
+_walk_label_launches(w::SiteWalk) = isempty(w.params.pieces) ? 0 : 4
 
 """The fold alone (the benchmark times it)."""
 function _walk_fold_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
@@ -1000,6 +1061,8 @@ takes its own deltas, the join then adds its events' (see `_walk_fold_event!`).
         # a set target other than the daughter is an empty slot that no walked event has
         set = (code > Int32(0)) && _walk_daughter(p, k) == Int32(0)
         bad |= set && (V != 0 || _walk_touched(p, u))
+        # the labeling sees only the regions, and an add target keeps sites outside them
+        bad |= (code < Int32(0)) & !isempty(p.pieces)
     end
     # bounds: wtot has 3 entries
     bad && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
@@ -2612,3 +2675,164 @@ the join hook (see [`WalkHooks`](@ref)).
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
     _walk_join_lane!(p, p.tg, h, args, wg, t)
 end
+
+# ---------------------------------------------------------------------------------------
+# Pieces: connected-component labeling of the event cells and their targets (`pieces`)
+#
+# A site is labeled when its owner after pass 2 is its event cell or the event's set
+# target; every such site lies in the cell's region, once. `lab[i]` points to a site of
+# the same tree with a lower or equal index (a root points to itself); only the hook
+# lowers it, by an atomic min, and never below a site of the same component, so a tree's
+# root is its component's lowest site whatever the order of the joins. `cnt[r]` counts
+# the sites of root `r`.
+
+struct _LabelInit end
+struct _LabelHook end
+struct _LabelCount end
+struct _LabelRoots end
+
+"""
+Labeling launch `op` over the walk's items (`_walk_chunk!`, a valid round only): init,
+hook, count or roots (see the section's comment).
+"""
+@kernel function _walk_label!(p, op::O) where {O}
+    wg = @index(Group, Linear)
+    t = @index(Local, Linear)
+    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
+    _walk_chunk!(op, p, nothing, nothing, nothing, nothing, wg, t)
+end
+
+"""Items `r0` to `r1 - 1` of event `k`'s region in labeling launch `op`: every site whose
+owner is the event cell or its set target, for every adjacency of `pieces`."""
+@inline function _walk_event!(
+        op::Union{_LabelInit, _LabelHook, _LabelCount, _LabelRoots}, p, f::F, g::G,
+        args, h::H, k, wg, r0, r1
+    ) where {F, G, H}
+    # bounds: k ≤ m ≤ the capacity, the length of list
+    c = @inbounds p.list[k]
+    t, _ = _walk_target(p, k, _walk_daughter(p, k))
+    r0 == 0 && _walk_label_zero!(op, p.pieces, c, t)
+    reg = _walk_region(p.boxes, c, p.lat)
+    o = _walk_decode(reg, r0)
+    for _ in r0:(r1 - 1)
+        x = _walk_coords(o, reg)
+        i = linear_index(p.lat, x)
+        # bounds: i is a site of the lattice, ≤ the length of the ownership
+        q = @inbounds p.σ[i]
+        if q != Int32(0) && (q == c || q == t)
+            map(_LabelSite(op, p.σ, p.lat, i % Int32, x, q), p.pieces)
+        end
+        o = _walk_next(o, reg)
+    end
+    return nothing
+end
+
+"""The init's first item of an event: the pieces columns of cell `c` and target `t` (if
+any) set to 0, for the roots to add to."""
+@inline _walk_label_zero!(op, pieces, c, t) = nothing
+@inline function _walk_label_zero!(::_LabelInit, pieces, c, t)
+    map(_LabelZero(c), pieces)
+    t > Int32(0) && map(_LabelZero(t), pieces)
+    return nothing
+end
+struct _LabelZero
+    c::Int32
+end
+@inline function (z::_LabelZero)(x)
+    # bounds: a cell id ≤ the capacity, the length of the columns
+    @inbounds x.count[z.c] = Int32(0)
+    @inbounds x.largest[z.c] = Int32(0)
+    return nothing
+end
+
+"""Site `i` (coordinates `x`, owner `q`) in labeling launch `op`, for one adjacency."""
+struct _LabelSite{O, S, L, X}
+    op::O
+    σ::S
+    lat::L
+    i::Int32
+    x::X
+    q::Int32
+end
+@inline (s::_LabelSite)(a) = _walk_label_site!(s.op, s, a)
+
+# bounds (this function and the three below): i and every root are sites, ≤ the length
+# of lab and cnt; q is a cell id ≤ the capacity, the length of the columns
+@inline function _walk_label_site!(::_LabelInit, s, a)
+    @inbounds a.lab[s.i] = s.i
+    @inbounds a.cnt[s.i] = Int32(0)
+    return nothing
+end
+@inline function _walk_label_site!(::_LabelHook, s, a)
+    for o in _walk_half_offsets(s.lat, a.adj)
+        inside, y = shift(s.lat, s.x, o)
+        inside || continue
+        j = linear_index(s.lat, y) % Int32
+        # bounds: j is a site of the lattice, ≤ the length of the ownership
+        @inbounds(s.σ[j]) == s.q && _walk_label_join!(a.lab, s.i, j)
+    end
+    return nothing
+end
+@inline function _walk_label_site!(::_LabelCount, s, a)
+    r = _walk_label_root(a.lab, s.i)
+    @inbounds a.lab[s.i] = r
+    Atomix.@atomic a.cnt[r] += Int32(1)
+    return nothing
+end
+@inline function _walk_label_site!(::_LabelRoots, s, a)
+    @inbounds(a.lab[s.i]) == s.i || return nothing
+    Atomix.@atomic a.count[s.q] += Int32(1)
+    Atomix.@atomic a.largest[s.q] max @inbounds(a.cnt[s.i])
+    return nothing
+end
+
+"""The root of site `i`'s tree (each step goes to a lower index)."""
+@inline function _walk_label_root(lab, i::Int32)
+    r = i
+    while true
+        # bounds: r is a site, ≤ the length of lab (lab holds sites)
+        u = @inbounds lab[r]
+        u == r && return r
+        r = u
+    end
+    return
+end
+
+"""
+Joins the trees of sites `i` and `j`: the larger root takes the smaller as its parent by
+an atomic min. When the larger is no root any more (another join got there first), the
+min keeps the lower of the two parents and the loop joins the smaller root with the
+other parent, so no join is lost. Each turn lowers the larger root, so the loop ends.
+"""
+@inline function _walk_label_join!(lab, i::Int32, j::Int32)
+    a = _walk_label_root(lab, i)
+    b = _walk_label_root(lab, j)
+    while a != b
+        lo, hi = min(a, b), max(a, b)
+        # bounds: hi is a site, ≤ the length of lab
+        old = (Atomix.@atomic lab[hi] min lo).first
+        old == hi && return nothing
+        a = _walk_label_root(lab, lo)
+        b = _walk_label_root(lab, old)
+    end
+    return nothing
+end
+
+# The adjacency offsets (`_adjacency_offsets`) whose first nonzero coordinate is positive:
+# one of each pair `±o` (every adjacency holds both), so the hook visits each pair of
+# sites once
+function _walk_half(offs)
+    return Tuple(o for o in offs if o[something(findfirst(!iszero, o), 1)] > 0)
+end
+const _WALK_HALF_FACE2 = _walk_half(_FACE2)
+const _WALK_HALF_SQUARE = _walk_half(_SQUARE_SHELL)
+const _WALK_HALF_HEX = _walk_half(_HEX_SHELL)
+const _WALK_HALF_FACE3 = _walk_half(_FACE3)
+const _WALK_HALF_CUBE = _walk_half(_CUBE_SHELL)
+@inline _walk_half_offsets(::Lattice{2, M, Hexagonal}, ::Val) where {M} = _WALK_HALF_HEX
+@inline _walk_half_offsets(::Lattice{2, M, Square}, ::Val{false}) where {M} =
+    _WALK_HALF_FACE2
+@inline _walk_half_offsets(::Lattice{2, M, Square}, ::Val{true}) where {M} =
+    _WALK_HALF_SQUARE
+@inline _walk_half_offsets(::Lattice{3}, ::Val{false}) = _WALK_HALF_FACE3
+@inline _walk_half_offsets(::Lattice{3}, ::Val{true}) = _WALK_HALF_CUBE

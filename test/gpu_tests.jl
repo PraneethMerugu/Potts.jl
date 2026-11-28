@@ -753,8 +753,7 @@ end
             return remake(prob; f = g)
         end
         prob = device_problem(M.CELL => M.WALL, M.WALL => M.CELL)
-        @test Potts.CorePotts.frozen_varies(prob.f.sys) &&
-            Potts.CorePotts.frozen_kinds(prob.f.sys) == (M.WALL,)
+        @test Potts.CorePotts.frozen_kinds(prob.f.sys) == (M.WALL,)
         sol = solve(prob, CheckerboardCPM(); backend, saveat = 1)
         @test Symbol(sol.retcode) === :Success && sol.stats.lifecycle.transitions == 2
         @test sol.stats.refreshes == 1

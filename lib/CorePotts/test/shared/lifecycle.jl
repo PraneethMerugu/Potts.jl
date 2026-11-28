@@ -25,22 +25,15 @@ divide_at(t) = (st, p, ctx, key, mcs, c) -> mcs == t ? EVENT_DIVIDE : EVENT_NONE
 # D-081: a frozen mask that derives from the state (as Potts' `[frozen]` kinds) is
 # recomputed after every MCS with a lifecycle event, by `refresh_frozen!` and by `reinit!`.
 # `FrozenKind(k)`: the standard rule (built on the device), the sites of cells of kind `k`
-# are frozen. `HostFrozen(k)`: the same rule given as a custom `remake_frozen` (the host
-# fallback). `nothing`: a static mask.
+# are frozen. `nothing`: a static mask. `fk_mask` is the oracle: the rule written out on a
+# host state.
 struct FrozenKind
     k::Int32
 end
-CorePotts.frozen_kinds(s::FrozenKind) = (s.k,)              # `frozen_varies` follows
-struct HostFrozen
-    k::Int32
-end
-CorePotts.frozen_varies(::HostFrozen) = true                # required with a custom rule
-struct OnlyRemake end                                       # … which this one forgets
+CorePotts.frozen_kinds(s::FrozenKind) = (s.k,)
 function fk_mask(u, k)
     (kinds = Array(u.cell.kind); map(c -> c != 0 && kinds[c] == k, Array(u.ownership)))
 end
-CorePotts.remake_frozen(s::HostFrozen, prob, u) = fk_mask(u, s.k)
-CorePotts.remake_frozen(::OnlyRemake, prob, u) = fk_mask(u, 2)
 
 # 30×30 periodic, cell 1 (kind 1) and cell 2 (kind 2), both 6×6 and growing toward V0 = 40
 function fk_problem(
@@ -94,26 +87,10 @@ function fk_domain_problem(; T = Float64)
     return PottsProblem(f, st, lat, (0, 8), gg_params(T))
 end
 
-# D-128: a custom rule declares the leaves it reads (`frozen_reads`). On the CPU
-# the declared path is the live state (no copy), so only the validation and the masks are
-# exercised here; the byte behaviour is covered on Metal by the acceptance file
-# `frozen_kind_refresh_bytes_tests.jl`. A bad declaration fails at `init`, before any step.
-struct DeclaredFrozen
-    k::Int32
-    reads::Any
-end
-CorePotts.frozen_varies(::DeclaredFrozen) = true
-CorePotts.frozen_reads(s::DeclaredFrozen) = s.reads
-CorePotts.remake_frozen(s::DeclaredFrozen, prob, u) = fk_mask(u, s.k)
-# the standard rule, a bad declaration
-struct KindsBadReads end
-CorePotts.frozen_kinds(::KindsBadReads) = (Int32(2),)
-CorePotts.frozen_reads(::KindsBadReads) = (:nonexistent,)
-
-# Cell-scope `pieces` columns under the lifecycle (the host stage rebuilds them on every
-# event round). Frozen dynamics, so only the lifecycle changes σ: a U-shaped cell 1 and two
-# blocks divide at MCS 1, 2 and 3, and cell 2 is removed at MCS 5. The columns start as a
-# recount.
+# Cell-scope `pieces` columns under the lifecycle (the planner's host stage rebuilds them
+# on every event round, the pipeline labels them on the device). Frozen dynamics, so only
+# the lifecycle changes σ: a U-shaped cell 1 and two blocks divide at MCS 1, 2 and 3, and
+# cell 2 is removed at MCS 5. The columns start as a recount.
 function pieces_lifecycle_problem(; T = Float64)
     lat = Lattice((30, 30))
     σ = zeros(Int32, 30, 30)
@@ -149,4 +126,37 @@ function pieces_match_recount(sol, lat)
         P, L = recompute_pieces(Array(u.ownership), lat, Val(false), length(u.cell.kind))
         Array(u.cell.pieces) == P && Array(u.cell.largest_piece) == L
     end
+end
+
+"""The pieces columns of `which` (`:face`, `:full`) for the cells `1:m` of `σ`, as a
+recount: `pieces` and `largest_piece` for `:face`, `pieces_full` and `largest_piece_full`
+for `:full`."""
+function pieces_columns(σ, lat, m, which)
+    face = if :face in which
+        P, L = recompute_pieces(σ, lat, Val(false), m)
+        (; pieces = P, largest_piece = L)
+    else
+        (;)
+    end
+    full = if :full in which
+        P, L = recompute_pieces(σ, lat, Val(true), m)
+        (; pieces_full = P, largest_piece_full = L)
+    else
+        (;)
+    end
+    return merge(face, full)
+end
+
+"""The pieces columns of `cell` (those present) equal a recount from `σ`."""
+function pieces_recount_ok(cell, σ, lat)
+    cap = length(cell.kind)
+    if haskey(cell, :pieces)
+        P, L = recompute_pieces(σ, lat, Val(false), cap)
+        (cell.pieces == P && cell.largest_piece == L) || return false
+    end
+    if haskey(cell, :pieces_full)
+        P, L = recompute_pieces(σ, lat, Val(true), cap)
+        (cell.pieces_full == P && cell.largest_piece_full == L) || return false
+    end
+    return true
 end

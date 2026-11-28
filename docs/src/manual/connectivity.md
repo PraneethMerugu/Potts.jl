@@ -183,8 +183,11 @@ cannot decide reads `false`. A rule without a window is exact there too.
   decided after its phase by one work item, one copy at a time, over the same scratch, with
   no other copy in flight. This adds one launch per phase. Other copies change the trackers
   by atomic adds.
-- **Lifecycles.** Divisions and removals rebuild the trackers on the host. A device
-  lifecycle does not maintain them, so that combination is an `ArgumentError`.
+- **Lifecycles.** Divisions and removals keep the trackers exact. On a backend with
+  64-bit atomics (the CPU, ROCm), the lifecycle labels the sites of the dividing and
+  removed cells and of their daughters on the backend, in four extra launches per event
+  round; only a model with these trackers pays for them. On Metal, the host recounts them
+  after every event round. A model with `@convert` cannot read them.
 
 ## Ring builtins
 

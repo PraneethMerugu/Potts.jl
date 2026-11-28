@@ -239,10 +239,9 @@ const POTTS_NONPUBLIC_EXPLICIT = (
 # counted helpers in `lib/CorePotts/src/transfers.jl`. A raw call anywhere else must be in
 # this allowlist, with the reason it is not in the step path (or not a transfer).
 const RAW_TRANSFER_ALLOW = Dict(
-    # Lattice `==` and `hash` (host utilities, 79-80); `Array{Bool}` of host masks: the
-    # domain (66, construction), `mobility` (366, construction), `_set_mobility!` (392,
-    # converts the host mask; its device copy is the counted `counted_copy!`)
-    "lib/CorePotts/src/lattice.jl" => 6,
+    # Lattice `==` and `hash` (host utilities); `Array{Bool}` of host masks: the domain
+    # and `mobility` (both at construction)
+    "lib/CorePotts/src/lattice.jl" => 5,
     # `initial_state` builds host arrays (53 `Vector{Int32}`, 66 `Array{Int32}`; setup)
     "lib/CorePotts/src/model.jl" => 2,
     # `_standard_frozen` on a host state (problem construction, remake, reinit!,

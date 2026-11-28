@@ -228,9 +228,11 @@ Event-driven and validate-then-commit:
    `commit!` does not maintain a tracker it holds divides through stale values.
    `Lifecycle.release` runs in the copy stage, after the plan, so a `normal` that reads
    cell references sees them before the reset.
-4. Host stage, on event rounds only: the cell-scope `pieces` rebuild, `Lifecycle.rebuild!`
-   and a custom `remake_frozen` rule. On a device only a model with such a hook reads the
-   event flag (one sync, 4 bytes per checked MCS).
+4. Host stage, on event rounds only: the cell-scope `pieces` recount and the declared
+   site sums and minima (`Lifecycle(; sums, mins)`). On a device only a model with such a
+   recount reads the event flag (one sync, 4 bytes per checked MCS). The lifecycle pipeline needs no host stage for pieces or declared
+   trackers: it labels the event cells' sites after the copy pass and updates the sums
+   and minima in the same site walk.
 
 All lifecycle vocabulary from the survival matrix maps onto (trigger, plan, apply) plus
 a small set of CorePotts primitives (partition by plane, place at stencil, retire id).
@@ -254,18 +256,16 @@ applied at the boundary.
   the host only, the mobile sites as `Int32` (Sequential draws targets from them; on a
   device `sites === nothing`). The integrator keeps the mobile count on the host
   (`integ.nmobile`, the attempts of an MCS, read before the sweep).
-  - Hooks on `f.sys`: `frozen_kinds(sys)` (a tuple of `Int32` kinds: the standard rule;
-    default `nothing`) and `frozen_varies(sys)` (default `frozen_kinds(sys) !== nothing`;
-    `false`: a static mask, never recomputed). The default `remake_frozen` applies the
-    standard rule when kinds are named, else returns `prob.frozen`; `PottsProblem` builds
-    the mask from the rule when kinds are named and rejects a different `frozen` (a user
-    mask cannot be combined with frozen kinds). **A custom rule overrides `remake_frozen`
-    and must also define `frozen_varies(sys) = true`**; otherwise the mask is static
-    (`init` warns once). Potts defines only `frozen_kinds` (`nothing` without `[frozen]`).
+  - One hook on `f.sys`: `frozen_kinds(sys)` (a tuple of `Int32` kinds: the standard rule;
+    default `nothing`). The mask has two forms (D-360): static (none, the domain, a user
+    `frozen`; never recomputed) when `frozen_kinds` is `nothing`, else it follows the
+    standard rule. `PottsProblem`, `remake` and checkpoint resume build the mask from the
+    rule when kinds are named, and `PottsProblem` rejects a different `frozen` (a user
+    mask cannot be combined with frozen kinds). Potts defines `frozen_kinds` (`nothing`
+    without `[frozen]`).
   - The standard-rule refresh kernel is enqueued with the lifecycle (D-089,
     `lifecycle_planner.jl`) and returns at once on quiet rounds; the CPU folds its counts
     (mobile count, attempts, the `SequentialCPM` mobile-site list) after each event round.
-    A custom rule refreshes in the host stage.
     `reinit!`, `set_state!` on `kind` and `derivative_discontinuity!(integ, true)` refresh too
     (immediately, reading the counts).
   - Standard rule: one `_frozen_body!` launch over the sites (frozen when outside the

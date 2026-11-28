@@ -264,19 +264,18 @@ end
     @testset "the frozen mask follows a lifecycle transition on the device" begin
         # fixture in lifecycle.jl: cell 1 → frozen kind 2, cell 2 → free kind 1 at MCS 10
         S = 10
-        for sys in (FrozenKind(2), HostFrozen(2))       # device rule, host fallback
-            sol = solve(
-                fk_problem(fk_flip(S); kind = fk_swap, sys, T = Float32),
-                CheckerboardCPM(); backend, saveat = 1
-            )
-            @test sol.retcode == ReturnCode.Success && sol.stats.lifecycle.transitions == 2
-            @test sol.stats.refreshes == 1
-            @test fk_moved(sol, 1, 2:(S + 2)) >= (S + 1) ÷ 2
-            @test fk_moved(sol, 2, 2:(S + 2)) == 0
-            # frozen from the next sweep on
-            @test fk_moved(sol, 1, (S + 3):31) == 0
-            @test fk_moved(sol, 2, (S + 3):31) >= 9              # released
-        end
+        sol = solve(
+            fk_problem(fk_flip(S); kind = fk_swap, T = Float32),
+            CheckerboardCPM(); backend, saveat = 1
+        )
+        @test sol.retcode == ReturnCode.Success && sol.stats.lifecycle.transitions == 2
+        @test sol.stats.refreshes == 1
+        @test fk_moved(sol, 1, 2:(S + 2)) >= (S + 1) ÷ 2
+        @test fk_moved(sol, 2, 2:(S + 2)) == 0
+        # frozen from the next sweep on
+        @test fk_moved(sol, 1, (S + 3):31) == 0
+        @test fk_moved(sol, 2, (S + 3):31) >= 9              # released
+        @test frozen_sites(sol.prob, sol.u[end]) == fk_mask(sol.u[end], 2)
         # on the device the context holds the mask only; the count lives on the host
         integ = init(
             fk_problem(fk_flip(S); kind = fk_swap, T = Float32), CheckerboardCPM();

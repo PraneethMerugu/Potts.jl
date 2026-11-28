@@ -2344,7 +2344,7 @@ function CorePotts.set_parameters(info::PottsModelInfo, p::PottsParameters, vals
 end
 
 # `[frozen]` kinds: the mask follows the kinds, by CorePotts' standard rule (built on the
-# device after lifecycle events, D-081; `frozen_varies` follows from it)
+# device after lifecycle events, D-081)
 function CorePotts.frozen_kinds(info::PottsModelInfo)
     return if isempty(_p(getfield(info.csys, :sys), :frozen_kinds))
         nothing

@@ -251,7 +251,8 @@ A system that returns kinds uses the standard rule: a site is frozen when its ow
 is listed or it lies outside the lattice domain. The rule builds the problem's mask
 (`PottsProblem`, `remake`, checkpoint resume) and is recomputed on the integrator's
 backend after lifecycle events. A problem with frozen kinds takes no other `frozen` mask.
-The default is `nothing`.
+The default is `nothing`: the mask is then static (none, the domain, a user `frozen`) and
+never recomputed. These are the only two forms of the mask.
 
 # Arguments
 - `sys`: the model description.
@@ -264,133 +265,9 @@ The default is `nothing`.
 CorePotts.frozen_kinds(::MySystem) = (Int32(3),)    # kind 3 is a frozen kind
 ```
 
-See also [`frozen_varies`](@ref), [`remake_frozen`](@ref), [`frozen_sites`](@ref).
+See also [`frozen_sites`](@ref), [`refresh_frozen!`](@ref).
 """
 frozen_kinds(sys) = nothing
-
-"""
-    frozen_varies(sys) -> Bool
-
-Return whether the frozen mask follows the state during a run.
-
-`false` means a static mask (none, a domain, a user `frozen`), never recomputed. The
-default is `frozen_kinds(sys) !== nothing`. A system with a custom
-[`remake_frozen`](@ref) defines it: `true` to follow the state, `false` for a deliberately
-static mask.
-
-# Arguments
-- `sys`: the model description.
-
-# Returns
-- `Bool`.
-
-See also [`frozen_kinds`](@ref), [`refresh_frozen!`](@ref).
-"""
-frozen_varies(sys) = frozen_kinds(sys) !== nothing
-
-"""
-    remake_frozen(sys, prob, u0)
-
-Return the frozen mask of a remade or reinitialized state `u0`.
-
-The default is the standard rule when `frozen_kinds(sys)` names kinds, else `prob.frozen`
-(a static mask).
-
-A custom rule overrides this method and must also define `frozen_varies(sys) = true`.
-Without it the integrator treats the mask as static and never recomputes it, and `init`
-warns. Defining `frozen_varies(sys) = false` (a deliberately static mask) silences the
-warning. A custom rule runs on a host copy of the state at every refresh;
-[`frozen_reads`](@ref) limits that copy to the leaves the rule reads.
-
-# Arguments
-- `sys`: the model description.
-- `prob::PottsProblem`: the problem.
-- `u0`: the state, on the host.
-
-# Returns
-- A `Bool` array of the lattice size, or `nothing`.
-
-# Examples
-```julia
-CorePotts.remake_frozen(::MySystem, prob, u) = map(s -> s == 1, u.ownership)
-CorePotts.frozen_varies(::MySystem) = true
-CorePotts.frozen_reads(::MySystem) = (:ownership,)
-```
-
-See also [`frozen_varies`](@ref), [`frozen_sites`](@ref).
-"""
-function remake_frozen(sys, prob, u0)
-    return (k = frozen_kinds(sys)) === nothing ? prob.frozen : _standard_frozen(k, u0)
-end
-
-"""
-    frozen_reads(sys)
-
-Return the state leaves that a custom [`remake_frozen`](@ref) rule reads at a refresh, or
-`nothing`.
-
-The leaves are `:ownership` (the cell numbers) or cell column names, each at most once. On a
-device, a refresh then copies only these leaves to the host before it runs the rule. Every
-other leaf is the live device array: do not read it on the host (scalar indexing errors;
-`Array(...)` works but is an uncounted transfer). `nothing` (the default) copies the whole
-state. A rule that reads model, site or history quantities keeps the default. The standard
-rule ([`frozen_kinds`](@ref)) runs on the integrator's backend and ignores this hook.
-
-A name that is neither `:ownership` nor a cell column of the state, or that is repeated,
-is an `ArgumentError` at `init` (and at every refresh), on every backend.
-
-# Arguments
-- `sys`: the model description.
-
-# Returns
-- `Tuple` of `Symbol`s, or `nothing`.
-"""
-frozen_reads(sys) = nothing
-
-# A custom `remake_frozen` without `frozen_varies(sys) = true` gives a static mask: say so.
-function _check_frozen_hooks(@nospecialize(sys))         # (host, once per `init`)
-    frozen_varies(sys) && return nothing
-    which(remake_frozen, Tuple{typeof(sys), Any, Any}).module === CorePotts &&
-        return nothing
-    # a `frozen_varies` defined outside CorePotts (even `false`, also on a supertype) is a
-    # choice (D-133)
-    which(frozen_varies, Tuple{typeof(sys)}).module === CorePotts || return nothing
-    @warn "`remake_frozen` is overridden for $(typeof(sys)) but `frozen_varies(sys)` is " *
-        "false: the frozen mask stays static during a run. Define \
-            `CorePotts.frozen_varies(::$(typeof(sys))) = true`." maxlog = 1
-    return nothing
-end
-
-# The declared reads of a custom rule (D-128): `nothing`, or a tuple of distinct
-# `:ownership` and cell column names of `st`; checked at `init` and at every custom-rule
-# refresh.
-function _frozen_reads(@nospecialize(sys), @nospecialize(st))
-    reads = frozen_reads(sys)
-    reads === nothing && return nothing
-    (reads isa Tuple && all(n -> n isa Symbol, reads)) || throw(
-        ArgumentError(
-            "`frozen_reads` must be `nothing` or a tuple of Symbols (`:ownership` or cell \
-                column names); got $(repr(reads))"
-        )
-    )
-    for n in reads
-        n === :ownership || haskey(st.cell, n) || throw(
-            ArgumentError(
-                "`frozen_reads` declares `$n`, which is neither `:ownership` nor a cell " *
-                    "column of the state (cell columns: $(join(keys(st.cell), ", ")))"
-            )
-        )
-    end
-    allunique(reads) || throw(
-        ArgumentError(
-            "`frozen_reads` declares \
-                `$(reads[findfirst(n -> count(==(n), reads) > 1, reads)])` more than \
-                    once; got $(repr(reads))"
-        )
-    )
-    return reads
-end
-_custom_frozen(@nospecialize(sys)) = frozen_varies(sys) && frozen_kinds(sys) === nothing
 
 # the standard rule on a host state (without the domain, which `PottsProblem` adds)
 function _standard_frozen(kinds, u)
@@ -499,7 +376,8 @@ Base.@nospecializeinfer function _remake(
     frozen = prob.frozen
     if u0 !== prob.u0
         u0 = remake_state(f.sys, prob, u0, solvekw)
-        frozen = remake_frozen(f.sys, prob, u0)
+        # frozen kinds: the standard rule on the new state; else the static mask stays
+        (k = frozen_kinds(f.sys)) === nothing || (frozen = _standard_frozen(k, u0))
         # (the initial fields' derivative parts were the old state's)
         tangent = without_initial(tangent)
     else
@@ -1196,8 +1074,6 @@ Base.@nospecializeinfer function _init(
     # the lockless checkerboard: commit hooks add their changes atomically (`_lockless`)
     alg isa CheckerboardCPM && (ctx = merge(ctx, (; lockless = true)))
     _preflight(prob, alg, ctx)
-    _check_frozen_hooks(prob.f.sys)
-    _custom_frozen(prob.f.sys) && _frozen_reads(prob.f.sys, prob.u0)
     state = _to_backend(backend, deepcopy(prob.u0))
     p = _to_backend(backend, prob.p)
     # the trajectory's launch state of its phases (field steps bind to the state's arrays)
@@ -1782,38 +1658,38 @@ The host stage after the lifecycle planner, on event rounds only. On the CPU the
 is host memory: an event round folds the planner's counts at once (statistics, the mobile
 count and the `SequentialCPM` mobile-site list, so every CPU read of `stats.lifecycle` is
 current), then runs the host hooks. On a device only a model with host hooks reads the flag
-(one synchronization and a 4-byte transfer per checked MCS). The host hooks, in this order:
-the cell-scope `pieces` columns rebuilt from σ, `Lifecycle.rebuild!`, and a custom
-`remake_frozen` rule.
+(one synchronization and a 4-byte transfer per checked MCS). The host hooks: the
+cell-scope `pieces` columns rebuilt from σ and the declared site sums and minima recounted
+(the planner only: the pipeline keeps them on the device).
 """
 function _host_stage!(integ, D, backend::CPU)
     _events_on(_stats(integ), backend, D) || return nothing
     _fold_lifecycle!(integ; now = integ.t + 1)
-    _host_hooks!(integ)
+    _host_hooks!(integ, D)
     return nothing
 end
 function _host_stage!(integ, D, backend)
-    _has_host_hooks(integ.f, integ.state) || return nothing
+    _host_recounts(integ.f.lifecycle, integ.state, D) || return nothing
     _events_on(_stats(integ), backend, D) || return nothing
-    _host_hooks!(integ)
+    _host_hooks!(integ, D)
     return nothing
 end
 
 _has_pieces(st) = haskey(st.cell, :pieces) || haskey(st.cell, :pieces_full)
-function _has_host_hooks(f::CPMFunction, st)
-    return _has_pieces(st) || f.lifecycle.rebuild! !== no_rebuild || _custom_frozen(f.sys)
-end
+# the pieces columns and the declared trackers recounted on the host: the planner's (the
+# pipeline keeps them on the device)
+_host_recounts(lc, st, D) = _has_pieces(st) || _has_declared(lc)
+_host_recounts(lc, st, ::LifecyclePipeline) = false
 
-function _host_hooks!(integ)
-    st, stats = integ.state, _stats(integ)
-    if _has_pieces(st)
+function _host_hooks!(integ, D)
+    st, stats, lc = integ.state, _stats(integ), integ.f.lifecycle
+    if _host_recounts(lc, st, D)
         sync!(stats, integ.backend)
         σ = to_host(stats, st.ownership)
         lat = host_lattice(stats, integ.ctx.lattice)
         _rebuild_pieces!(stats, st, σ, lat, length(st.cell.kind))
+        _recount_declared!(stats, lc, st, σ)
     end
-    integ.f.lifecycle.rebuild!(st, integ.p, integ.ctx, integ.backend)
-    _custom_frozen(integ.f.sys) && _refresh_frozen!(integ)
     return nothing
 end
 
@@ -1835,7 +1711,7 @@ end
 # counters for the standard-rule refresh: only when the mask can change by the standard rule
 _mobility_scratch(backend, prob, ::AllMobile) = nothing
 function _mobility_scratch(backend, prob, ::MaskMobility)
-    (frozen_varies(prob.f.sys) && frozen_kinds(prob.f.sys) !== nothing) || return nothing
+    frozen_kinds(prob.f.sys) === nothing && return nothing
     I = site_index_type(nsites(prob.lattice))
     I <: Int64 && !_atomic64(backend) && throw(
         ArgumentError(
@@ -1908,12 +1784,10 @@ division, removal), and `reinit!` does it for the new state. A `DiscreteCallback
 writes `kind` (or `σ` around frozen cells) directly in `integrator.u` must call it, or
 `derivative_discontinuity!(integrator, true)`. `set_state!` (`setu`) on `kind` calls it.
 
-Only models whose mask follows the state ([`frozen_varies`](@ref); Potts: a `[frozen]`
-kind) do any work; for a static mask (none, the domain, a user `frozen`) it returns at
-once. The standard rule ([`frozen_kinds`](@ref)) runs as one kernel on the integrator's
-backend; called directly, it then reads back its counts (one small transfer). A custom
-rule ([`remake_frozen`](@ref)) runs on a host copy of the state (of the leaves that
-[`frozen_reads`](@ref) names, if it names them).
+Only models whose mask follows the state by frozen kinds ([`frozen_kinds`](@ref); Potts:
+a `[frozen]` kind) do any work; for a static mask (none, the domain, a user `frozen`) it
+returns at once. The rule runs as one kernel on the integrator's backend; called directly,
+it then reads back its counts (one small transfer).
 
 On a device, the integrator's own refreshes after lifecycle events run on the device.
 `integrator.nmobile`, `integrator.stats.attempts` and `stats.refreshes` are brought up to
@@ -1932,10 +1806,10 @@ See also [`frozen_sites`](@ref).
 refresh_frozen!(integ::PottsIntegrator) = (_refresh_frozen!(integ); integ)
 
 function _refresh_frozen!(integ::PottsIntegrator)
-    m = integ.ctx.mobility
-    (m isa AllMobile || !frozen_varies(integ.f.sys)) && return nothing
+    m, kinds = integ.ctx.mobility, frozen_kinds(integ.f.sys)
+    (m isa AllMobile || kinds === nothing) && return nothing
     _stats(integ).refreshes += 1
-    _refresh_frozen!(integ, m, frozen_kinds(integ.f.sys))
+    _refresh_frozen!(integ, m, kinds)
     return nothing
 end
 
@@ -1958,35 +1832,14 @@ function _refresh_frozen!(integ, m::MaskMobility, kinds::Tuple)
     sc.host[3] > 0 && m.sites !== nothing && _mobile_sites!(m.sites, m.frozen)
     return nothing
 end
-# a custom rule: `remake_frozen` on a host copy of the state; with `frozen_reads`, a copy
-# of the declared leaves only (D-128; the other leaves stay device arrays)
-function _refresh_frozen!(integ, m::MaskMobility, ::Nothing)
-    reads = _frozen_reads(integ.f.sys, integ.state)
-    sync!(_stats(integ), integ.backend)
-    u = if integ.backend isa CPU
-        integ.state
-    elseif reads === nothing
-        snapshot(_stats(integ), integ.backend, integ.state)
-    else
-        host_leaves(
-            _stats(integ), integ.state; ownership = :ownership in reads,
-            cell = filter(n -> n !== :ownership, reads)
-        )
-    end
-    fz = frozen_sites(integ.prob, u)
-    _set_mobility!(_stats(integ), m, fz)
-    integ.nmobile = count(!, fz)
-    return nothing
-end
-
 """
     frozen_sites(prob::PottsProblem, u)
 
 Return the frozen-site mask of state `u` for problem `prob`.
 
 It applies the rule that the integrator applies at a refresh ([`refresh_frozen!`](@ref)),
-with the sites outside the lattice domain. For a model whose mask does not vary it is
-`prob.frozen`. Use it to draw a saved state's obstacles.
+with the sites outside the lattice domain. For a model without frozen kinds (a static
+mask) it is `prob.frozen`. Use it to draw a saved state's obstacles.
 
 # Arguments
 - `prob::PottsProblem`: the problem.
@@ -2001,13 +1854,11 @@ mask = frozen_sites(prob, sol[end])
 ```
 """
 function frozen_sites(prob::PottsProblem, u)
-    sys = prob.f.sys
-    frozen_varies(sys) || return prob.frozen
-    kinds = frozen_kinds(sys)
-    fz = kinds === nothing ? remake_frozen(sys, prob, u) : _standard_frozen(kinds, u)
+    kinds = frozen_kinds(prob.f.sys)
+    kinds === nothing && return prob.frozen
+    fz = _standard_frozen(kinds, u)
     m = prob.lattice.mask
-    m === nothing && return fz
-    return fz === nothing ? .!m : fz .| .!m
+    return m === nothing ? fz : fz .| .!m
 end
 
 function CommonSolve.solve!(integ::PottsIntegrator)
