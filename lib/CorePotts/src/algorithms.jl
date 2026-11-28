@@ -221,9 +221,10 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
   `ArgumentError`.
 - `switches = 1`: phases per sub-region per MCS, at least 1. Each phase makes
   `1/switches` of the sub-region's attempts.
-- `threads = :auto`: CPU only. How many tasks run a coloring phase: `true` runs it on
-  every Julia thread, `false` on one task, and `:auto` on one task inside a threaded
-  ensemble (its trajectories already hold the threads) and on every thread otherwise. The
+- `threads = :auto`: CPU only. How many tasks run a coloring phase: `true` splits it into
+  workgroups of 64 blocks, spread over the Julia threads (a small lattice fills only some
+  of them), `false` runs it on one task, and `:auto` on one task inside a threaded
+  ensemble (its trajectories already hold the threads) and as `true` otherwise. The
   results do not depend on it, except for the cluster and cross-cell models above.
 - `fused_lifecycle_max_sites = 65536`, `fused_lifecycle_max_cells = 8192`: devices only.
   Up to this many sites and cell slots, the device lifecycle runs as one launch. A larger

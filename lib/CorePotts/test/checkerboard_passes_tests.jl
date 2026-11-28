@@ -339,20 +339,20 @@ end
         end
 
         @testset "threaded CPU phases" begin
-            # each coloring phase is one KA launch at any size: one workgroup per thread
-            # (`true`, `:auto`) or one workgroup (`false`); trackers stay exact, a Global
-            # veto without window goes through the host serial pass
-            nb = init(prob, CheckerboardCPM()).cache.layout.nblocks
-            per_thread = (nb[1], cld(nb[2], Threads.nthreads()))
-            @test init(prob, CheckerboardCPM()).cache.groupsize == per_thread
+            # each coloring phase is one KA launch at any size: workgroups of a fixed
+            # number of blocks at any thread count (`true`, `:auto`), or one workgroup
+            # (`false`); trackers stay exact, a Global veto without window goes through
+            # the host serial pass
+            nb = prod(init(prob, CheckerboardCPM()).cache.layout.nblocks)
+            fixed = CorePotts.BLOCK_GROUP
+            @test init(prob, CheckerboardCPM()).cache.groupsize == fixed
             @test init(prob, CheckerboardCPM(; threads = false)).cache.groupsize == nb
             @test_throws ArgumentError init(prob, CheckerboardCPM(; threads = :many))
             integ = init(
                 prob, CheckerboardCPM(; proposal = Moore(1), threads = true);
                 save_start = false
             )
-            nb = integ.cache.layout.nblocks
-            @test integ.cache.groupsize == (nb[1], cld(nb[2], Threads.nthreads()))
+            @test integ.cache.groupsize == fixed
             u0 = current_state(integ)
             for _ in 1:15
                 step!(integ)
@@ -389,8 +389,7 @@ end
             )
             @test uc.cell.volume == recount(uc) && all(iszero, ci.cache.serial.count)
             # `:auto` in a threaded ensemble runs a phase on one task (its trajectories
-            # hold the threads); in a serial ensemble or a plain run, on every thread
-            nb = init(prob, CheckerboardCPM()).cache.layout.nblocks
+            # hold the threads); in a serial ensemble or a plain run, in fixed workgroups
             seen = Channel{Any}(Inf)
             cb = DiscreteCallback(
                 (u, t, i) -> t == 1, i -> put!(seen, i.cache.groupsize);
@@ -405,7 +404,7 @@ end
                 return [take!(seen) for _ in 1:3]
             end
             @test groups_in(EnsembleThreads()) == fill(nb, 3)
-            @test groups_in(EnsembleSerial()) == fill(per_thread, 3)
+            @test groups_in(EnsembleSerial()) == fill(fixed, 3)
         end
 
         @testset "on-copy cell writes" begin

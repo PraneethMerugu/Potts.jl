@@ -39,9 +39,9 @@
 # items share no cell and write only their own sites, so the live columns they read cannot
 # be changed under them.
 #
-# The CPU. Every coloring phase is one KA launch, whatever its size: one workgroup per
-# thread (KA's CPU backend spawns one task per thread and launch, so more workgroups only
-# add loop overhead), or one workgroup with `threads = false` or inside a threaded
+# The CPU. Every coloring phase is one KA launch, whatever its size, in workgroups of a
+# fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one
+# task per thread), or as one workgroup with `threads = false` or inside a threaded
 # ensemble. Its work items share no cell, so they reach the same decisions and leave the
 # same state in any order and on any number of tasks, and a shared-cell phase runs inline
 # at every thread count, so a CPU run is reproducible from its seed at any thread count.
@@ -239,10 +239,10 @@ function _stay_args(a)
     )
 end
 
-# one work item per block over the N-d grid of blocks (no index division per work item)
+# one work item per block, the blocks in linear order (first axis fastest)
 @kernel function block_kernel!(a)
-    I = @index(Global, NTuple)
-    block_stay!(map(i -> i - 1, I), _stay_args(a)..., Val(false))
+    i = @index(Global, Linear)
+    block_stay!(block_coords(a.layout, i), _stay_args(a)..., Val(false))
 end
 
 # the phase's listed copies in list order, then the list is emptied (one work item, or the
@@ -302,7 +302,7 @@ mutable struct CheckerboardCache{N, B, TK, CN, SL, CK, K1, K2, K3, GS, L, A}
     const kernel::K1
     const serial!::K2
     const recenter!::K3
-    # the phase launch's workgroup size (`nothing`: the backend's choice)
+    # the phase launch's workgroup size, in blocks
     const groupsize::GS
     const host::Bool                  # the CPU backend
     # The run-constant launch arguments: `launch`, the host objects (the state, the device
@@ -443,16 +443,20 @@ end
 const IN_THREADED_ENSEMBLE = ScopedValue(false)
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256
-# The workgroups of a phase launch. A device: the backend's choice. The CPU: one workgroup
-# per thread, the grid of blocks split along its last axis; one workgroup (one task) with
-# `threads = false`, or with `:auto` inside a threaded ensemble, whose trajectories already
-# hold the threads. Each phase ends at a barrier, so a thread per busy core stalls on any
-# other process: leave the OS a spare CPU.
-_block_groupsize(backend, nb, threads) = nothing
-function _block_groupsize(::KernelAbstractions.CPU, nb::NTuple{N, Int}, threads) where {N}
+# The workgroup size of a phase launch, in blocks, the same on every backend. KA's CPU
+# backend runs each workgroup whole on one task, with at most one task per thread: 64 gives
+# the small 2D lattices (60 to 150 blocks per phase) one to three workgroups, so a phase
+# spawns only as many tasks as it has work for, while a large lattice still fills every
+# thread. On a GPU, 64 work items are one AMD wavefront or two NVIDIA warps. Each phase
+# ends at a barrier, so a thread per busy core stalls on any other process: leave the OS a
+# spare CPU.
+const BLOCK_GROUP = 64
+# The CPU runs the whole phase as one workgroup (one task) with `threads = false`, or with
+# `:auto` inside a threaded ensemble, whose trajectories already hold the threads.
+_block_groupsize(backend, nb, threads) = BLOCK_GROUP
+function _block_groupsize(::KernelAbstractions.CPU, nb, threads)
     single = threads === false || (threads === :auto && IN_THREADED_ENSEMBLE[])
-    w = single ? 1 : Threads.nthreads()
-    return ntuple(d -> d < N ? nb[d] : cld(nb[N], w), Val(N))
+    return single ? prod(nb) : BLOCK_GROUP
 end
 
 """
@@ -581,7 +585,7 @@ function checkerboard_mcs!(
             end
             continue
         end
-        cache.kernel(a; ndrange = l.nblocks, workgroupsize = cache.groupsize)
+        cache.kernel(a; ndrange = prod(l.nblocks), workgroupsize = cache.groupsize)
         serial || continue
         if cache.host
             _serial_pass!(a)

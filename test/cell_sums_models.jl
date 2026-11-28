@@ -286,7 +286,7 @@ function cs_threaded_cb_invariants()
     attempts_ok = sol.stats.attempts == 2 * length(σ_arr)
     committed_ok = sol.stats.accepted >= sol.stats.committed > 0
     return (
-        id > 0 && integ.cache.groupsize != lay.nblocks,
+        id > 0 && integ.cache.groupsize < prod(lay.nblocks),
         vol_ok, surf_ok, attempts_ok, committed_ok,
     )
 end
@@ -337,7 +337,7 @@ function cs_threaded_cb_global_veto_check(M; threads::Bool = true)
     one_piece_ok = !isempty(live) && all(==(1), pieces[live])
     return (;
         nonzero_cells = id > 0, committed = sol.stats.committed, nblocks_pass,
-        split = integ.cache.groupsize != lay.nblocks,
+        split = integ.cache.groupsize < prod(lay.nblocks),
         vol_ok, one_piece_ok, deferred = sol.stats.connectivity_deferred,
         max_pieces = isempty(live) ? 0 : maximum(pieces[live]),
     )

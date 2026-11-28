@@ -354,7 +354,7 @@ end
             prob, CheckerboardCPM(; proposal = Moore(1), threads = false);
             save_everystep = false
         )
-        @test a.cache.groupsize == a.cache.layout.nblocks
+        @test a.cache.groupsize == prod(a.cache.layout.nblocks)
         @test minimum(_ -> (step!(a); @allocated step!(a)), 1:3) == 0
     end
 end
