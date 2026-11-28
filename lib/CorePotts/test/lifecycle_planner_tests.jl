@@ -312,20 +312,25 @@ end
                 integ.stats.lifecycle.removals == 1
             @test integ.nmobile == 900                         # cell 1 (now frozen) removed
 
-            # `Lifecycle.rebuild!` runs after the planner on every event round, with the
-            # trackers already updated, and on no quiet round
-            calls = Int[]
-            rebuild!(st, p, ctx, backend) =
-                (push!(calls, count(>(0), st.cell.volume)); nothing)
+            # a declared site sum is recounted after the planner's event round
+            σ0 = Array(base.st.ownership)
+            v = Float64.(reshape(1:length(σ0), size(σ0)))
+            cap = length(base.st.cell.kind)
+            st = CPMState(
+                base.st.ownership,
+                merge(base.st.cell, (; vsum = recompute_site_sum(σ0, v, cap))),
+                (; v), base.st.model, base.st.history
+            )
             fr = CPMFunction(
                 gg_delta_H; commit! = gg_commit!,
                 temperature = gg_temperature, constraint = frozen_dynamics,
-                lifecycle = Lifecycle(base.once; rebuild!)
+                lifecycle = Lifecycle(base.once; sums = (SiteSum(:vsum, :v),))
             )
             for alg in (SequentialCPM(), CheckerboardCPM())
-                empty!(calls)
-                sol = solve(PottsProblem(fr, base.st, base.lat, (0, 4), gg_params()), alg)
-                @test sol.stats.lifecycle.divisions == 1 && calls == [2]
+                sol = solve(PottsProblem(fr, st, base.lat, (0, 4), gg_params()), alg)
+                u = sol.u[end]
+                @test sol.stats.lifecycle.divisions == 1
+                @test u.cell.vsum ≈ recompute_site_sum(u.ownership, v, cap)
             end
         end
     end

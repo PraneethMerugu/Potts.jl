@@ -1783,36 +1783,41 @@ is host memory: an event round folds the planner's counts at once (statistics, t
 count and the `SequentialCPM` mobile-site list, so every CPU read of `stats.lifecycle` is
 current), then runs the host hooks. On a device only a model with host hooks reads the flag
 (one synchronization and a 4-byte transfer per checked MCS). The host hooks, in this order:
-the cell-scope `pieces` columns rebuilt from σ, `Lifecycle.rebuild!`, and a custom
+the cell-scope `pieces` columns rebuilt from σ and the declared site sums and minima
+recounted (the planner only: the pipeline keeps them on the device), and a custom
 `remake_frozen` rule.
 """
 function _host_stage!(integ, D, backend::CPU)
     _events_on(_stats(integ), backend, D) || return nothing
     _fold_lifecycle!(integ; now = integ.t + 1)
-    _host_hooks!(integ)
+    _host_hooks!(integ, D)
     return nothing
 end
 function _host_stage!(integ, D, backend)
-    _has_host_hooks(integ.f, integ.state) || return nothing
+    _has_host_hooks(integ.f, integ.state, D) || return nothing
     _events_on(_stats(integ), backend, D) || return nothing
-    _host_hooks!(integ)
+    _host_hooks!(integ, D)
     return nothing
 end
 
 _has_pieces(st) = haskey(st.cell, :pieces) || haskey(st.cell, :pieces_full)
-function _has_host_hooks(f::CPMFunction, st)
-    return _has_pieces(st) || f.lifecycle.rebuild! !== no_rebuild || _custom_frozen(f.sys)
+function _has_host_hooks(f::CPMFunction, st, D)
+    return _host_recounts(f.lifecycle, st, D) || _custom_frozen(f.sys)
 end
+# the pieces columns and the declared trackers recounted on the host: the planner's (the
+# pipeline keeps them on the device)
+_host_recounts(lc, st, D) = _has_pieces(st) || _has_declared(lc)
+_host_recounts(lc, st, ::LifecyclePipeline) = false
 
-function _host_hooks!(integ)
-    st, stats = integ.state, _stats(integ)
-    if _has_pieces(st)
+function _host_hooks!(integ, D)
+    st, stats, lc = integ.state, _stats(integ), integ.f.lifecycle
+    if _host_recounts(lc, st, D)
         sync!(stats, integ.backend)
         σ = to_host(stats, st.ownership)
         lat = host_lattice(stats, integ.ctx.lattice)
         _rebuild_pieces!(stats, st, σ, lat, length(st.cell.kind))
+        _recount_declared!(stats, lc, st, σ)
     end
-    integ.f.lifecycle.rebuild!(st, integ.p, integ.ctx, integ.backend)
     _custom_frozen(integ.f.sys) && _refresh_frozen!(integ)
     return nothing
 end

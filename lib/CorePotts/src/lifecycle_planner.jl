@@ -3,9 +3,9 @@
 # with no host decision and no read-back on a device. A quiet device MCS costs the trigger
 # kernel and launches whose work items return at once (they read the round's event flag on
 # the device). On the CPU the flag is host memory: a quiet MCS ends after the trigger
-# kernel. Host hooks (`Lifecycle.rebuild!`, a custom `remake_frozen`, cell-scope `pieces`)
-# run as a host stage after the planner, on event rounds only (`_host_stage!` in
-# `problem.jl`).
+# kernel. Host recounts (cell-scope `pieces`, declared site sums and minima) and a custom
+# `remake_frozen` run as a host stage after the planner, on event rounds only
+# (`_host_stage!` in `problem.jl`).
 #
 #   trigger    (cells)   events; the round's event flag; cluster ids that hold a dead root
 #   plan       (one workgroup of up to PLAN_WG items) the id plan: daughter

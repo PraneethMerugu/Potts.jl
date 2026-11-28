@@ -89,43 +89,53 @@ end
     end
 end
 
-@testitem "A-12 lifecycle rebuild! hook refreshes model trackers" setup = [
+@testitem "A-12 declared site sums and minima follow lifecycle events" setup = [
     CP_audit,
 ] tags = [
     :corepotts, :audit,
 ] begin
-    @testset "A-12 lifecycle rebuild! hook refreshes model trackers" begin
+    @testset "A-12 declared site sums and minima follow lifecycle events" begin
         lat = Lattice((30, 30))
         σ = zeros(Int32, 30, 30)
         σ[8:22, 10:20] .= 1
         v = Float64[x[1] for x in CartesianIndices(σ)]
-        st = initial_state(
-            σ, [1];
-            cell = merge((; vsum = recompute_site_sum(σ, v, 1)), init_moments(σ, lat, 1))
+        w = Int32[x[2] for x in CartesianIndices(σ)]
+        vmin = recompute_site_min!(zeros(Int32, 1), falses(1), σ, w; all = true)
+        cell = merge(
+            (; vsum = recompute_site_sum(σ, v, 1), wmin = vmin, stale = [false]),
+            init_moments(σ, lat, 1)
         )
-        st = with_capacity(st, 4)
-        function rebuild!(st, p, ctx, backend)
-            return copyto!(
-                st.cell.vsum,
-                recompute_site_sum(Array(st.ownership), v, length(st.cell.kind))
-            )
-        end
-        lc = Lifecycle(
-            (st, p, ctx, key, mcs, c) -> if mcs == 0 && c == 1
-                EVENT_DIVIDE
-            else
-                EVENT_NONE
-            end; rebuild!
-        )
+        st = with_capacity(initial_state(σ, [1]; cell, site = (; v, w)), 4)
         function commit!(st, p, prop, ctx)
             commit_volume!(st, p, prop, ctx)
             commit_moments!(st.cell, ctx, prop)
-            return commit_site_sum!(st.cell.vsum, prop, @inbounds v[prop.target])
+            x = st.site
+            commit_site_min!(st.cell.wmin, st.cell.stale, prop, @inbounds x.w[prop.target])
+            return commit_site_sum!(st.cell.vsum, prop, @inbounds x.v[prop.target])
         end
-        f = CPMFunction(gg_delta_H; commit!, temperature = (a...) -> 0.0, lifecycle = lc)
-        u = solve(PottsProblem(f, st, lat, (0, 1), gg_params()), SequentialCPM()).u[end]
+        trigger(st, p, ctx, key, mcs, c) = mcs == 0 && c == 1 ? EVENT_DIVIDE : EVENT_NONE
+        run(lc) = solve(
+            PottsProblem(
+                CPMFunction(
+                    gg_delta_H; commit!, temperature = (a...) -> 0.0, lifecycle = lc
+                ),
+                st, lat, (0, 1), gg_params()
+            ), SequentialCPM()
+        ).u[end]
+        sums, mins = (SiteSum(:vsum, :v),), (SiteMin(:wmin, :stale, :w),)
+        u = run(Lifecycle(trigger; sums, mins))
         @test u.cell.volume[2] > 0
         @test u.cell.vsum ≈ recompute_site_sum(u.ownership, v, 4)
+        m = recompute_site_min!(zeros(Int32, 4), falses(4), u.ownership, w; all = true)
+        @test u.cell.wmin[1:2] == m[1:2] && !any(u.cell.stale[1:2])
+        # control: undeclared, the daughter's sum stays at its parent's copy
+        u0 = run(Lifecycle(trigger))
+        @test !(u0.cell.vsum ≈ recompute_site_sum(u0.ownership, v, 4))
+        # a declaration that names no column or site field
+        @test_throws ArgumentError run(Lifecycle(trigger; sums = (SiteSum(:nosum, :v),)))
+        nosite = (SiteSum(:vsum, :nosite),)
+        @test_throws ArgumentError run(Lifecycle(trigger; sums = nosite))
+        @test_throws ArgumentError Lifecycle(trigger; sums = (:vsum,))
     end
 end
 

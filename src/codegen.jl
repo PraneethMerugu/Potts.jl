@@ -1669,7 +1669,7 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     _reads_own_only(_trigger_expr(c, T).args[2], cand.writes) || return phases, lc
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
-        lc.rebuild!, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
+        lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
         lc.daughter_kind, lc.transition!
     )
     after = phases.after_mcs

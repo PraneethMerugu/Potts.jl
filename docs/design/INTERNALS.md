@@ -228,9 +228,12 @@ Event-driven and validate-then-commit:
    `commit!` does not maintain a tracker it holds divides through stale values.
    `Lifecycle.release` runs in the copy stage, after the plan, so a `normal` that reads
    cell references sees them before the reset.
-4. Host stage, on event rounds only: the cell-scope `pieces` rebuild, `Lifecycle.rebuild!`
-   and a custom `remake_frozen` rule. On a device only a model with such a hook reads the
-   event flag (one sync, 4 bytes per checked MCS).
+4. Host stage, on event rounds only: the cell-scope `pieces` recount, the declared site
+   sums and minima (`Lifecycle(; sums, mins)`) and a custom `remake_frozen` rule. On a
+   device only a model with such a hook reads the event flag (one sync, 4 bytes per
+   checked MCS). The lifecycle pipeline needs no host stage for pieces or declared
+   trackers: it labels the event cells' sites after the copy pass and updates the sums
+   and minima in the same site walk.
 
 All lifecycle vocabulary from the survival matrix maps onto (trigger, plan, apply) plus
 a small set of CorePotts primitives (partition by plane, place at stencil, retire id).

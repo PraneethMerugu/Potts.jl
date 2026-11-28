@@ -5,10 +5,12 @@
 # (`shared/lifecycle_reference.jl`): ids, serials, generations, σ, kinds, columns, links
 # and every tracker, and the statistics. The trackers are also recounted from σ after
 # every MCS. The models cover rule-carrying events, `before`, `release`, links, `every`, a
-# daughter kind of 64 (outside the contact counts' kinds, inside the surface), and a walk
-# bound small enough that events wait for their regions; on the CPU and on a device.
-# Negative controls: a corrupted tracker fails the recount, and a reference whose
-# `divide!` runs before the trackers are folded differs from the pipeline.
+# daughter kind of 64 (outside the contact counts' kinds, inside the surface), a walk
+# bound small enough that events wait for their regions, and pieces columns (face and
+# full adjacency) of cells in many pieces; on the CPU and on a device. Negative controls:
+# a corrupted tracker fails the recount, a reference whose `divide!` runs before the
+# trackers are folded differs from the pipeline, and so does one that counts the pieces
+# by the other adjacency.
 
 @testsetup module CP_lifecycle_pipeline
 using Test, CorePotts, Random
@@ -54,11 +56,14 @@ pl_kind(st, p, ctx, key, mcs, c, rule) = pl_kind(st, p, ctx, key, mcs, c)
 function pl_daughter_kind(st, p, ctx, key, mcs, c, k)
     return cell_draw(st, key, mcs, c, PL_DAUGHTER) < 0.5f0 ? k : Int32(k % 3 + 1)
 end
-# `divide!` reads the split's trackers: the daughter's volume and the parent's surface
+# `divide!` reads the split's trackers: the daughter's volume and, with pieces columns,
+# the daughter's pieces
 function pl_divide!(st, p, ctx, key, mcs, parent, daughter)
     st.cell.target[parent] = st.cell.volume[parent]
     st.cell.target[daughter] = st.cell.volume[daughter]
-    st.cell.tag[daughter] = st.cell.tag[parent] + 1
+    k = haskey(st.cell, :pieces_full) ? Int32(16) * st.cell.pieces_full[daughter] : Int32(0)
+    haskey(st.cell, :pieces) && (k += st.cell.pieces[daughter])
+    st.cell.tag[daughter] = st.cell.tag[parent] + Int32(1) + k
     return nothing
 end
 
@@ -117,25 +122,29 @@ function pl_link!(L, a, b)
 end
 
 # a random ownership: Voronoi cells of `n` seeds, with medium at a fraction of the sites
-function pl_ownership(rng, lat, n, medium)
+# and a fraction `scatter` of the sites given to a random cell (cells in many pieces)
+function pl_ownership(rng, lat, n, medium; scatter = 0.0)
     seeds = [Tuple(rand(rng, 1:lat.dims[q]) for q in 1:ndims(lat)) for _ in 1:n]
     σ = zeros(Int32, lat.dims)
     for i in eachindex(σ)
         rand(rng) < medium && continue
         x = coordinates(lat, i)
         σ[i] = argmin(c -> sum(abs2, min_image(lat, x, seeds[c])), 1:n)
+        rand(rng) < scatter && (σ[i] = rand(rng, 1:n))
     end
     return σ
 end
 
 """A random model on `lat`: `n` cells, `spare` free slots, the rates `r`, a surface and
 two contact counts, a birth counter, `frozen` sites of kind 3 when `frozen`, floats of type
-`T`. `rich`: the rich lifecycle, with random references and links."""
+`T`. `rich`: the rich lifecycle, with random references and links. `pieces`: the pieces
+columns of `:face` and `:full` adjacency; `scatter`: the fraction of sites given to a
+random cell."""
 function pl_problem(
         rng, lat; n, spare, r, frozen = false, normal = AlongMinorAxis(), T = Float64,
-        rich = false
+        rich = false, pieces = (), scatter = 0.0
     )
-    σ = pl_ownership(rng, lat, n, 0.15)
+    σ = pl_ownership(rng, lat, n, 0.15; scatter)
     used = sort!(unique(filter(>(0), vec(σ))))
     remap = zeros(Int32, n)
     remap[used] .= 1:length(used)
@@ -151,7 +160,8 @@ function pl_problem(
             n_a = recompute_contact_count(σ, kinds, lat, Moore(1), masks[1], m),
             n_b = recompute_contact_count(σ, kinds, lat, VonNeumann(1), masks[2], m),
             target = T.(1:m), tag = zeros(Int32, m), birth = Int64.(1:m),
-        )
+        ),
+        pieces_columns(σ, lat, m, pieces)
     )
     if rich
         links = empty_links(3, m)
@@ -202,9 +212,10 @@ host(u) = (;
 
 """The trackers of state `u` against a recount from its σ: the volume, the surface (every
 other owner, whatever its kind), the contact counts (kinds 0 to 63) and the moments about
-each cell's own anchor (centered)."""
+each cell's own anchor (centered), and the pieces columns."""
 function recount_ok(u, lat, ctx)
     σ, cell = u.ownership, u.cell
+    pieces_recount_ok(cell, σ, lat) || return false
     cap = length(cell.kind)
     vol = zeros(Int32, cap)
     foreach(c -> c > 0 && (vol[c] += 1), σ)
@@ -229,11 +240,13 @@ function recount_ok(u, lat, ctx)
 end
 
 """Step `prob` for `rounds` MCS, comparing every MCS with the reference (`divide_first`:
-the reference's `divide!` runs before its trackers are recounted, a negative control).
+the reference's `divide!` runs before its trackers are recounted; `swap`: the reference
+counts the pieces by the other adjacency; both negative controls).
 Returns `(; same, recount, stats, rstats)`: all MCS equal, all recounts exact, the
 integrator's statistics and the reference's."""
 function pl_compare(
-        prob, rounds; alg = SequentialCPM(), divide_first = false, backend = CorePotts.CPU()
+        prob, rounds; alg = SequentialCPM(), divide_first = false, swap = false,
+        backend = CorePotts.CPU()
     )
     integ = init(prob, alg; save_start = false, save_everystep = false, backend)
     D = integ.lcache.device
@@ -249,7 +262,8 @@ function pl_compare(
         mcs = Int(integ.t)
         k = reference_round!(
             ref, lc, integ.p, ctx, integ.key, mcs, T;
-            frozen = fz, fkinds = refresh === nothing ? () : refresh.kinds, divide_first
+            frozen = fz, fkinds = refresh === nothing ? () : refresh.kinds, divide_first,
+            swap
         )
         rs = map(+, rs, k)
         step!(integ)
@@ -405,6 +419,102 @@ end
     end
 end
 
+@testitem "lifecycle pipeline: pieces columns equal the serial reference" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    # cells in many pieces (scattered sites): the pipeline labels the event cells and
+    # their daughters, and `divide!` reads the daughter's labeled pieces
+    rng = Xoshiro(41)
+    r = (0.04, 0.25, 0.05, 0.05)
+    cases = (
+        (Lattice((36, 36)), 24, 6),
+        (Lattice((40, 28); boundary = Periodic()), 30, 4),
+        (Lattice((30, 30); geometry = Hexagonal()), 24, 6),
+        (Lattice((12, 12, 10)), 16, 3),
+        (Lattice((10, 12, 10); boundary = Periodic()), 16, 3),
+    )
+    for (lat, n, spare) in cases, pieces in ((:face,), (:full,), (:face, :full))
+        prob = pl_problem(rng, lat; n, spare, r, pieces, scatter = 0.05)
+        res = pl_compare(prob, 16)
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0 && res.stats.removals > 0
+        # the cells are in pieces: a recount that ignored them would differ
+        u = host(res.integ.state)
+        col = haskey(u.cell, :pieces) ? u.cell.pieces : u.cell.pieces_full
+        @test any(>(1), col)
+    end
+    # with the rich lifecycle and a frozen mask
+    prob = pl_problem(
+        rng, Lattice((36, 36)); n = 24, spare = 6, r, rich = true, frozen = true,
+        pieces = (:face, :full), scatter = 0.05
+    )
+    res = pl_compare(prob, 16)
+    @test res.same && res.recount && res.stats == res.rstats
+    # the labeling is four launches, only with pieces columns
+    lat = Lattice((36, 36))
+    busy = pl_problem(
+        Xoshiro(3), lat; n = 24, spare = 6, r = (0.0, 1.0, 0.0, 0.0), pieces = (:face,)
+    )
+    b = init(busy, SequentialCPM(); save_start = false)
+    @test CorePotts._run_pipeline!(
+        b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU()
+    ) == 13
+end
+
+@testitem "lifecycle pipeline: pieces negative controls" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    rng = Xoshiro(43)
+    r = (0.04, 0.25, 0.05, 0.05)
+    prob = pl_problem(
+        rng, Lattice((36, 36)); n = 24, spare = 6, r, pieces = (:face, :full),
+        scatter = 0.05
+    )
+    # a reference that counts each column by the other adjacency differs
+    @test !pl_compare(prob, 6; swap = true).same
+    # a corrupted pieces column fails the recount
+    res = pl_compare(prob, 4)
+    @test res.same && res.recount
+    integ = res.integ
+    u = host(integ.state)
+    c = findfirst(>(0), u.cell.volume)
+    for name in (:pieces, :largest_piece, :pieces_full, :largest_piece_full)
+        v = deepcopy(u)
+        getfield(v.cell, name)[c] += 1
+        @test !recount_ok(v, integ.ctx.lattice, integ.ctx)
+    end
+end
+
+@testitem "lifecycle pipeline: pieces on the device equal the reference" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        rng = Xoshiro(2027)
+        r = (0.04, 0.25, 0.05, 0.05)
+        cases = (
+            (Lattice((36, 36)), 24, 6),
+            (Lattice((30, 30); geometry = Hexagonal()), 24, 6),
+            (Lattice((12, 12, 10); boundary = Periodic()), 16, 3),
+        )
+        for (lat, n, spare) in cases
+            prob = pl_problem(
+                rng, lat; n, spare, r, pieces = (:face, :full), scatter = 0.05,
+                T = Float32
+            )
+            res = pl_compare(prob, 12; alg = CheckerboardCPM(), backend)
+            @test res.same
+            @test res.recount
+            @test res.stats == res.rstats
+            @test res.stats.divisions > 0
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
 @testitem "lifecycle pipeline: repeatable, quiet rounds, no allocation of ours" setup = [
     CP_lifecycle_pipeline,
 ] tags = [:corepotts, :lifecycle] begin
@@ -451,6 +561,15 @@ end
     sync_bytes(D, o)
     @test sync_bytes(D, o) == 0
     types = typeof.((D, a.f.lifecycle, a.state, a.p, a.ctx, a.key, 1, CorePotts.CPU()))
+    @test isempty(filter(ours, check_allocs(CorePotts._run_pipeline!, types)))
+    # and with pieces columns (the labeling launches)
+    pp = pl_problem(
+        Xoshiro(3), lat; n = 24, spare = 6, r = (0.03, 0.2, 0.05, 0.05),
+        pieces = (:face, :full)
+    )
+    e = init(pp, SequentialCPM(); save_start = false)
+    De = e.lcache.device
+    types = typeof.((De, e.f.lifecycle, e.state, e.p, e.ctx, e.key, 1, CorePotts.CPU()))
     @test isempty(filter(ours, check_allocs(CorePotts._run_pipeline!, types)))
     args = CorePotts._with_round(D.args, (; p = a.p, mcs = 1))
     @test isempty(

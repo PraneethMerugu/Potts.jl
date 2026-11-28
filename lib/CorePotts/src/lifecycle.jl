@@ -175,7 +175,7 @@ end
 
 """
     Lifecycle(trigger; normal = AlongMinorAxis(), kind, divide! = no_divide_rule,
-              rebuild!, every = 1,
+              sums = (), mins = (), every = 1,
               cluster_normal = normal, cluster_divide! = divide!, rules = false,
               before = nothing, release = nothing, owner_changed = nothing,
               daughter_kind = parent_kind)
@@ -220,11 +220,10 @@ its generation, so cell-addressed random draws never repeat.
 The order of the hooks depends on the model. Most models use the split order: `release`
 and the trigger per cell, then the split with its trackers, then `divide!`. Models with
 any of the following use the copy order, in which `release` runs in the copy stage of an
-event round and `divide!` runs before the trackers are set: compartment clusters,
-`pieces` columns, Euler columns, a conversion pass, `rebuild!`, a custom frozen rule, a
-surface or contact count that is weighted, asymmetric or not an integer count, an
-ownership other than `Int32`, or `typemax(Int32)` sites or more. Every model on Metal
-also uses the copy order.
+event round and `divide!` runs before the trackers are set: compartment clusters, Euler
+columns, a conversion pass, a custom frozen rule, a surface or contact count that is
+weighted, asymmetric or not an integer count, an ownership other than `Int32`, or
+`typemax(Int32)` sites or more. Every model on Metal also uses the copy order.
 
 # Arguments
 - `trigger`: `trigger(st, p, ctx, key, mcs, c) -> Int32`, the event for live cell `c`:
@@ -256,14 +255,14 @@ also uses the copy order.
   it also transitions). It reads the parent's state before the division. The default,
   [`parent_kind`](@ref), returns `k`. With `rules = true` it takes the rule index as an
   eighth argument.
-- `rebuild!`: `rebuild!(st, p, ctx, backend)`, a host hook run after the planner on
-  every MCS with an event, once the built-in trackers are updated. Model trackers that the
-  lifecycle cannot know, such as the arrays of `commit_site_sum!` and `commit_site_min!`,
-  must be recomputed here (`recompute_site_sum`, `recompute_site_min!(…; all = true)`), or
-  they go stale. On a device, a lifecycle with `rebuild!` (or a model with a custom
-  `remake_frozen` rule or cell-scope `pieces`) reads the event flag once per checked MCS:
-  one synchronization and a 4-byte transfer. Every other lifecycle runs entirely on the
-  device. The default does nothing.
+- `sums = ()`: the site sums that the model keeps with [`commit_site_sum!`](@ref), as a
+  tuple of [`SiteSum`](@ref). The lifecycle updates them through its events, so after an
+  event round every cell's sum equals [`recompute_site_sum`](@ref) of its sites. A site
+  sum that is not declared goes stale at the first event that moves sites.
+- `mins = ()`: the site minima that the model keeps with [`commit_site_min!`](@ref), as a
+  tuple of [`SiteMin`](@ref). After an event round, the minimum of every cell that an
+  event touched (its sites moved, or it received sites) is exact and not stale. Other
+  cells keep their values and stale flags.
 - `every::Integer = 1`: check the triggers every `every` MCS.
 - `cluster_normal = normal`, `cluster_divide! = divide!`: `normal` and `divide!` for
   cluster divisions.
@@ -307,14 +306,14 @@ lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
 
 See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 """
-struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC, DK, TX}
+struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX}
     trigger::TR
     normal::NO
     cluster_normal::CN
     kind::KI
     divide!::DV
     cluster_divide!::CD
-    rebuild!::RB
+    trackers::TK                # the declared trackers, `(; sums, mins)`
     every::Int
     rules::RU                   # Val(true): rule-carrying events
     before::BE                  # a cell update fused with the trigger, or `nothing`
@@ -326,16 +325,103 @@ struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE, RL, OC, DK, TX}
 end
 function Lifecycle(
         trigger; normal = AlongMinorAxis(), kind = keep_kind, divide! = no_divide_rule,
-        rebuild! = no_rebuild, every::Integer = 1, cluster_normal = normal,
+        sums::Tuple = (), mins::Tuple = (), every::Integer = 1, cluster_normal = normal,
         cluster_divide! = divide!,
         rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
         daughter_kind = parent_kind, transition! = no_transition_rule
     )
+    all(x -> x isa SiteSum, sums) ||
+        throw(ArgumentError("`sums` must be a tuple of `SiteSum`"))
+    all(x -> x isa SiteMin, mins) ||
+        throw(ArgumentError("`mins` must be a tuple of `SiteMin`"))
     return Lifecycle(
         trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
-        rebuild!, Int(every), Val(rules), before,
+        (; sums, mins), Int(every), Val(rules), before,
         release, owner_changed, daughter_kind, transition!
     )
+end
+
+"""
+    SiteSum(sum::Symbol, values::Symbol)
+
+Declare a site sum to the [`Lifecycle`](@ref): the cell column `sum` holds, for every
+cell, the sum of the site field `values` over its sites, kept by
+[`commit_site_sum!`](@ref) in the model's `commit!`. The lifecycle then updates it
+through its events.
+
+# Arguments
+- `sum::Symbol`: the name of the cell column (`st.cell`).
+- `values::Symbol`: the name of the site field (`st.site`), shaped like the ownership.
+
+# Examples
+```julia
+st = initial_state(σ, kinds; cell = (; vsum = recompute_site_sum(σ, v, n)), site = (; v))
+lc = Lifecycle(trigger; sums = (SiteSum(:vsum, :v),))
+```
+
+See also [`SiteMin`](@ref), [`recompute_site_sum`](@ref).
+"""
+struct SiteSum{S, V} end
+SiteSum(sum::Symbol, values::Symbol) = SiteSum{sum, values}()
+
+"""
+    SiteMin(min::Symbol, stale::Symbol, values::Symbol)
+
+Declare a site minimum to the [`Lifecycle`](@ref): the cell column `min` holds, for
+every cell, the minimum of the site field `values` over its sites, and the `Bool` cell
+column `stale` its stale flags, both kept by [`commit_site_min!`](@ref) in the model's
+`commit!`. The lifecycle then makes the minimum of every cell that an event touches
+exact.
+
+# Arguments
+- `min::Symbol`: the name of the cell column of the minima (`st.cell`).
+- `stale::Symbol`: the name of the cell column of the stale flags.
+- `values::Symbol`: the name of the site field (`st.site`), shaped like the ownership.
+
+See also [`SiteSum`](@ref), [`recompute_site_min!`](@ref).
+"""
+struct SiteMin{M, S, V} end
+SiteMin(min::Symbol, stale::Symbol, values::Symbol) = SiteMin{min, stale, values}()
+
+# the arrays of a declared tracker in state `st` (`SiteWalk`'s `sums` and `mins`)
+_declared(::SiteSum{S, V}, st) where {S, V} =
+    (; sum = _declared_column(st, S), values = _declared_site(st, V))
+function _declared(::SiteMin{M, S, V}, st) where {M, S, V}
+    return (;
+        min = _declared_column(st, M), stale = _declared_column(st, S),
+        values = _declared_site(st, V),
+    )
+end
+function _declared_column(st, k::Symbol)
+    haskey(st.cell, k) ||
+        throw(ArgumentError("a declared tracker names the cell column `$k`, which the \
+        state does not hold"))
+    return getfield(st.cell, k)
+end
+function _declared_site(st, k::Symbol)
+    haskey(st.site, k) ||
+        throw(ArgumentError("a declared tracker names the site field `$k`, which the \
+        state does not hold"))
+    return getfield(st.site, k)
+end
+_declared_sums(lc::Lifecycle, st) = map(x -> _declared(x, st), lc.trackers.sums)
+_declared_mins(lc::Lifecycle, st) = map(x -> _declared(x, st), lc.trackers.mins)
+_has_declared(lc::Lifecycle) = !isempty(lc.trackers.sums) || !isempty(lc.trackers.mins)
+
+# the declared trackers recounted from σ on the host (the planner's host stage)
+function _recount_declared!(stats, lc::Lifecycle, st, σ)
+    cap = length(st.cell.kind)
+    foreach(_declared_sums(lc, st)) do x
+        v = to_host(stats, x.values)
+        counted_copy!(stats, x.sum, recompute_site_sum(σ, v, cap; T = eltype(x.sum)))
+    end
+    foreach(_declared_mins(lc, st)) do x
+        m, s = to_host(stats, x.min), to_host(stats, x.stale)
+        recompute_site_min!(m, s, σ, to_host(stats, x.values); all = true)
+        counted_copy!(stats, x.min, m)
+        counted_copy!(stats, x.stale, s)
+    end
+    return nothing
 end
 
 # the ownership hook at site `i` (`Lifecycle.owner_changed`)
@@ -361,8 +447,6 @@ _run_before(::Nothing, st, p, ctx, key, mcs, backend) = 0
 function _run_before(f::F, st, p, ctx, key, mcs, backend) where {F}
     return CellPhase(f)(st, p, ctx, key, mcs, backend)
 end
-
-no_rebuild(st, p, ctx, backend) = nothing
 
 # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
 @inline keep_kind(st, p, ctx, key, mcs, c) = @inbounds st.cell.kind[c]

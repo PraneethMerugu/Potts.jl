@@ -27,7 +27,8 @@
 #   - a cell's daughter joins the cell's cluster (a lone cell's daughter is lone)
 #   - after the round, every cluster whose root is dead takes its lowest live member of
 #     the dead root's kind (else its lowest live member) as root. The cluster volume and
-#     surface are recounted from the labels before `divide!` and after the re-rooting
+#     surface are recounted from the labels before `divide!` and after the re-rooting;
+#     the pieces columns before `divide!`
 #
 # The pipeline keeps a dead slot's label until a round re-roots or the next round
 # starts, so callers compare the labels of live cells only. It returns the counts of the
@@ -273,6 +274,7 @@ function reference_cluster_round!(
             col .= recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap)
         end
     end
+    ref_pieces!(cell, σ, lat)
     # the cluster trackers by label (a label may still name a dead root)
     ref_cluster_trackers!(cell, σ, lat, ctx)
     # `divide!` and `cluster_divide!` read the new trackers

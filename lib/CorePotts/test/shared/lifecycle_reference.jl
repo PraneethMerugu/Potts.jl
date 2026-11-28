@@ -22,8 +22,8 @@
 #      (each partner drops them)
 #   8. the trackers recounted from the new ownership: the volume, the moments about the
 #      anchor (a daughter takes its parent's) then recentered, the surface (every other
-#      owner counts, whatever its kind) and the contact counts; then `divide!` per
-#      division
+#      owner counts, whatever its kind), the contact counts and the pieces columns (face
+#      and full adjacency); then `divide!` per division
 #   9. the frozen mask by the standard rule, recomputed over every site
 #
 # It returns the counts of the round. `st` is a host copy of the state (`ownership`, `cell`
@@ -53,6 +53,23 @@ function ref_regions(σ, lat, anchor, cap)
     return [lo[1, c] > hi[1, c] ? 0 : span(c) for c in 1:cap]
 end
 
+"""The pieces columns of `cell` (those present) recounted from `σ` by
+`recompute_pieces`. `swap`: each column by the other adjacency (a negative control)."""
+function ref_pieces!(cell, σ, lat; swap = false)
+    cap = length(cell.kind)
+    if haskey(cell, :pieces)
+        P, L = recompute_pieces(σ, lat, Val(swap), cap)
+        cell.pieces .= P
+        cell.largest_piece .= L
+    end
+    if haskey(cell, :pieces_full)
+        P, L = recompute_pieces(σ, lat, Val(!swap), cap)
+        cell.pieces_full .= P
+        cell.largest_piece_full .= L
+    end
+    return nothing
+end
+
 """Cell `c` loses its links in adjacency `L`: each partner drops `c`, and `c`'s row is
 cleared."""
 function ref_unlink!(L, c)
@@ -67,7 +84,7 @@ end
 
 function reference_round!(
         st, lc, p, ctx, key, mcs, T; frozen = nothing, fkinds = (), divide_first = false,
-        items = typemax(Int32)
+        items = typemax(Int32), swap = false
     )
     lat = ctx.lattice
     N = ndims(lat)
@@ -233,6 +250,7 @@ function reference_round!(
             col .= recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap)
         end
     end
+    ref_pieces!(cell, σ, lat; swap)
     # then `divide!`, which reads the recounted trackers
     divide_first || foreach(c -> daughter[c] > 0 && divide!(c), 1:cap)
     # 9: the frozen mask

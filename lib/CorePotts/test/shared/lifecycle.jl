@@ -110,10 +110,10 @@ struct KindsBadReads end
 CorePotts.frozen_kinds(::KindsBadReads) = (Int32(2),)
 CorePotts.frozen_reads(::KindsBadReads) = (:nonexistent,)
 
-# Cell-scope `pieces` columns under the lifecycle (the host stage rebuilds them on every
-# event round). Frozen dynamics, so only the lifecycle changes σ: a U-shaped cell 1 and two
-# blocks divide at MCS 1, 2 and 3, and cell 2 is removed at MCS 5. The columns start as a
-# recount.
+# Cell-scope `pieces` columns under the lifecycle (the planner's host stage rebuilds them
+# on every event round, the pipeline labels them on the device). Frozen dynamics, so only
+# the lifecycle changes σ: a U-shaped cell 1 and two blocks divide at MCS 1, 2 and 3, and
+# cell 2 is removed at MCS 5. The columns start as a recount.
 function pieces_lifecycle_problem(; T = Float64)
     lat = Lattice((30, 30))
     σ = zeros(Int32, 30, 30)
@@ -149,4 +149,37 @@ function pieces_match_recount(sol, lat)
         P, L = recompute_pieces(Array(u.ownership), lat, Val(false), length(u.cell.kind))
         Array(u.cell.pieces) == P && Array(u.cell.largest_piece) == L
     end
+end
+
+"""The pieces columns of `which` (`:face`, `:full`) for the cells `1:m` of `σ`, as a
+recount: `pieces` and `largest_piece` for `:face`, `pieces_full` and `largest_piece_full`
+for `:full`."""
+function pieces_columns(σ, lat, m, which)
+    face = if :face in which
+        P, L = recompute_pieces(σ, lat, Val(false), m)
+        (; pieces = P, largest_piece = L)
+    else
+        (;)
+    end
+    full = if :full in which
+        P, L = recompute_pieces(σ, lat, Val(true), m)
+        (; pieces_full = P, largest_piece_full = L)
+    else
+        (;)
+    end
+    return merge(face, full)
+end
+
+"""The pieces columns of `cell` (those present) equal a recount from `σ`."""
+function pieces_recount_ok(cell, σ, lat)
+    cap = length(cell.kind)
+    if haskey(cell, :pieces)
+        P, L = recompute_pieces(σ, lat, Val(false), cap)
+        (cell.pieces == P && cell.largest_piece == L) || return false
+    end
+    if haskey(cell, :pieces_full)
+        P, L = recompute_pieces(σ, lat, Val(true), cap)
+        (cell.pieces_full == P && cell.largest_piece_full == L) || return false
+    end
+    return true
 end
