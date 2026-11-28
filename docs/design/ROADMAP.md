@@ -131,8 +131,10 @@ The gaps and the items that carry them. State lives in the items below.
 - Size: 1 build cycle, 1 A/B. Risk: CPU results change for deferred-copy models.
 
 **W0.3 G7: `Pre(x, k)` on cell variables and windowed means.**
-- State: designed. Not started. Verified 2026-11-27, read: cell-variable lags are refused
-  (`docs/src/manual/updates.md:58-59`).
+- State: built on `lp/lags` (2026-11-27), in review. Cell lags read their ring, or the
+  current value for a cell made since the last push (a birth stamp per ring); a daughter
+  starts fresh history and the mother keeps hers (D-355). `window_mean(x, n)` includes the
+  current MCS.
 - Unlocks: 14c (with `var` and a `@terminate` callback). Needs: nothing; lags and windowed
   means run between sweeps, so they do not need the read layer.
 - Done when: lags and windowed means tested against a host oracle; the refusal removed.

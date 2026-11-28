@@ -209,7 +209,7 @@ function (ph::CopyPhase)(st, p, ctx, key, mcs, backend)
 end
 
 """
-    HistoryPush(:name => (part, array))
+    HistoryPush(:name => (part, array); births = nothing)
 
 A phase that pushes the current value of a state array into the ring buffer
 `st.history.name`.
@@ -219,9 +219,23 @@ The ring has the source's shape plus one trailing axis of length `depth`
 [`history_slot`](@ref)`(depth, mcs, lag)` addresses the value `lag` pushes earlier. A ring
 whose shape does not match its source throws a `DimensionMismatch`.
 
+A ring of a cell quantity (the source's last axis is the cell slot) names a birth stamp with
+`births`: an `Int32` vector `st.history.births`, one entry per cell slot, that holds each
+slot's generation at the previous push (start it as a copy of `st.cell.generation`). A slot
+whose generation changed since then holds a new cell, whether made by a division or another
+allocation: the push writes its current value into every slot of its ring, so after the
+push, lags that reach back past it read the value the cell had there. The push then copies
+the generations into the stamp. Before that push the ring still holds the slot's old
+values; a reader compares the stamp with the generation to tell a new cell from an old
+one.
+
 # Arguments
 - `:name => (part, array)`: the ring's name in `st.history`, and the source, for example
   `:u_hist => (:site, :u)`.
+
+# Keywords
+- `births = nothing`: the name in `st.history` of the birth stamp of a cell quantity's
+  ring.
 
 # Examples
 ```julia
@@ -231,15 +245,34 @@ phases = Phases(; end_mcs = (HistoryPush(:u_hist => (:site, :u)),))
 
 See also [`history_buffer`](@ref), [`history_slot`](@ref).
 """
-struct HistoryPush{D <: Part, S <: Part}
+struct HistoryPush{D <: Part, S <: Part, B <: Union{Nothing, Part}}
     ring::D
     src::S
+    births::B
 end
-HistoryPush(pair::Pair) = HistoryPush(Part((:history, pair.first)), Part(pair.second))
+function HistoryPush(pair::Pair; births::Union{Nothing, Symbol} = nothing)
+    b = births === nothing ? nothing : Part((:history, births))
+    return HistoryPush(Part((:history, pair.first)), Part(pair.second), b)
+end
 
 # bounds: i ≤ n = length(src); slot ≤ the ring's depth, so the index ≤ length(ring)
 @inline function _history_body!(i, ring, src, slot, n)
     @inbounds ring[i + (slot - 1) * n] = src[i]
+    return nothing
+end
+
+# bounds: i ≤ n = m * length(gen), so c ≤ length(gen) = length(stamp) (checked on the
+# host); every slot ≤ depth, so each index ≤ length(ring)
+@inline function _history_births_body!(i, ring, src, stamp, gen, slot, depth, n, m)
+    c = (i - 1) ÷ m + 1
+    @inbounds v = src[i]
+    if @inbounds(stamp[c] != gen[c])
+        for s in 1:depth
+            @inbounds ring[i + (s - 1) * n] = v
+        end
+    else
+        @inbounds ring[i + (slot - 1) * n] = v
+    end
     return nothing
 end
 
@@ -250,13 +283,35 @@ function (ph::HistoryPush)(st, p, ctx, key, mcs, backend)
     size(ring)[1:(end - 1)] == size(s) || throw(
         DimensionMismatch(
             "history ring $(size(ring)) does not match its source $(size(s)) plus a " *
-                "depth axis (grow rings with the state, e.g. `with_capacity`)"
+                "depth axis: rings are not resized, so build the ring from the source " *
+                "at its final size (after `with_capacity`)"
         )
     )
     depth = size(ring, ndims(ring))
     n = length(s)
-    Exec.launch!(backend, _history_body!, n, (ring, s, mod1(mcs + 1, depth), n))
+    _history_push!(backend, ph.births, st, ring, s, mod1(mcs + 1, depth), depth, n)
     return 1
+end
+
+function _history_push!(backend, ::Nothing, st, ring, s, slot, depth, n)
+    Exec.launch!(backend, _history_body!, n, (ring, s, slot, n))
+    return nothing
+end
+function _history_push!(backend, births::Part, st, ring, s, slot, depth, n)
+    stamp, gen = births(st), st.cell.generation
+    (size(s, ndims(s)) == length(gen) == length(stamp)) || throw(
+        DimensionMismatch(
+            "the birth stamp ($(length(stamp))) and the cell quantity's last axis " *
+                "($(size(s, ndims(s)))) need one entry per cell slot ($(length(gen)))"
+        )
+    )
+    n == 0 && return nothing
+    m = n ÷ length(gen)
+    Exec.launch!(
+        backend, _history_births_body!, n, (ring, s, stamp, gen, slot, depth, n, m)
+    )
+    _device_copy!(backend, stamp, gen)
+    return nothing
 end
 
 """

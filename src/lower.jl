@@ -251,20 +251,24 @@ function lower(x, env::LowerEnv)
             Potts._minimum_image_axis($(env.T), ctx.lattice, $(lower(args[1], env)), $k)
         )
     end
-    if op === history_lag
+    if _is_history_op(op)
         (haskey(env.bind, :mcs) && env.mode !== :proposal) ||
-            throw(PottsCompileError("`Pre(x, k)` needs the MCS clock: use it in updates, \
-                equations, division conditions or link rules (not \
+            throw(PottsCompileError("`Pre(x, k)` and `window_mean` need the MCS clock: use \
+                them in updates, equations, division conditions or link rules (not \
                     in $(_MODE_NAMES[env.mode]))"))
-        _walk(args[1]) do y
-            i = info(y)
-            i !== nothing && i.role === :cell &&
-                throw(PottsCompileError("`Pre($(i.name), k)`: lags of cell variables are \
-                    not tracked; chain lag variables instead (`$(i.name)_1 ~ \
-                        Pre($(i.name))`, `$(i.name)_2 ~ Pre($(i.name)_1)`, …)"))
-        end
+        names = _history_operand(args[1])
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
-        return _retarget_history(lower(args[1], env), env.bind[:mcs], k)
+        x, mcs = lower(args[1], env), env.bind[:mcs]
+        op === history_lag && return _retarget_history(x, mcs, k, names)
+        # the sum of the lags 1:k, in the operand's own number type (a Dual stays a Dual)
+        acc, j = gensym(:window), gensym(:lag)
+        return quote
+            $acc = $(_retarget_history(x, mcs, 1, names))
+            for $j in 2:$k
+                $acc += $(_retarget_history(x, mcs, j, names))
+            end
+            $acc
+        end
     end
     if op === random_uniform
         haskey(env.bind, :__draw) ||
@@ -408,14 +412,79 @@ function _lower_named(x, i::Entity, env::LowerEnv)
     throw(PottsCompileError("cannot lower `$x` (role $r)"))
 end
 
-"""Site and model variable reads in `ex` → reads of their history ring `k` MCS back."""
-function _retarget_history(ex, mcs, k)
+"""
+The reads in `ex` of the site, cell and model variables `names` → reads of their history
+ring `k` MCS back (`k` a literal or the name of a loop variable). A cell variable's read
+also carries its birth stamp and the generations (`_CellLagView`).
+"""
+function _retarget_history(ex, mcs, k, names)
     ex isa Expr || return ex
-    if ex.head === :. && (ex.args[1] == :(st.site) || ex.args[1] == :(st.model))
+    if ex.head === :. && ex.args[2] isa QuoteNode && ex.args[2].value in names
         name = ex.args[2].value
-        return :(Potts._LagView(st.history.$name, $mcs, $k))
+        ring = :(st.history.$name)
+        if ex.args[1] == :(st.cell)
+            born = Expr(:., :(st.history), QuoteNode(_history_births(name)))
+            return :(
+                Potts._CellLagView(
+                    $ring, $born, st.cell.generation, st.cell.$name, $mcs, $k
+                )
+            )
+        elseif ex.args[1] == :(st.site) || ex.args[1] == :(st.model)
+            return :(Potts._LagView($ring, $mcs, $k))
+        end
     end
-    return Expr(ex.head, (_retarget_history(a, mcs, k) for a in ex.args)...)
+    return Expr(ex.head, (_retarget_history(a, mcs, k, names) for a in ex.args)...)
+end
+
+# A lag keeps the history of variables only. Its operand may read site, field, cell and
+# model variables (each gets a ring), parameters and constants, through arithmetic and
+# Base functions. Any other read has no ring and is refused: built-ins (`volume`, `mcs`,
+# `centroid(…)`, …), edge variables, contact counts, references, `integral(…)`, folds over
+# cells and random draws. Returns the names lagged.
+const _HISTORY_ROLES = (:site, :field, :model, :cell)
+const _CONSTANT_ROLES = (:param, :kindtable)
+# the operations defined here that only compute with their arguments (`x[i]` reads; its
+# index is checked as a leaf: a reference or a built-in is refused there)
+_pure_history_op(op) = op === _nonzero || op === _intdiv || op === value_at ||
+    op isa ModelingToolkitBase.Pre
+# how a refused operation is written in a model
+function _history_op_text(op)
+    op === cell_centroid && return "`centroid(…)`"
+    (op === gather || op === population) && return "a fold over cells"
+    (op === random_uniform || op === random_normal || op === random_normal_above) &&
+        return "a random draw"
+    return "`$(nameof(op))`"
+end
+function _history_refusal(what)
+    return PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of site, \
+        field, cell and model variables; $what has none: store it in a variable updated \
+            @after_mcs and lag that")
+end
+function _history_operand(x)
+    names = Set{Symbol}()
+    _walk(x) do y
+        i = info(y)
+        if i !== nothing
+            if i.role === :cell && get(i.options, :reference, false) === true
+                throw(_history_refusal("the reference `$(i.name)`"))
+            elseif i.role in _HISTORY_ROLES
+                push!(names, i.name)
+            elseif !(i.role in _CONSTANT_ROLES)
+                throw(_history_refusal("`$(i.name)`"))
+            end
+        elseif iscall(y)
+            op = operation(y)
+            if op === cell_integral || op === cluster_integral_sum
+                throw(_history_refusal("`integral(…)`"))
+            elseif !_pure_history_op(op) && op isa Function &&
+                    parentmodule(op) in (@__MODULE__, LatticePDE, CorePotts)
+                throw(_history_refusal(_history_op_text(op)))
+            end
+        else
+            SymbolicUtils.isconst(y) || throw(_history_refusal("`$y`"))
+        end
+    end
+    return names
 end
 
 """
@@ -433,6 +502,28 @@ end
     )
 end
 Base.@propagate_inbounds Base.getindex(v::_LagView, i::Integer) = v.ring[i + v.offset]
+Base.eltype(::Type{_LagView{R}}) where {R} = eltype(R)
+
+"""
+The lag of a cell variable: its ring slot, except for a cell made since the last push (its
+generation differs from the ring's birth stamp), whose lags read its current value.
+"""
+struct _CellLagView{R, S, G, C}
+    ring::R
+    stamp::S
+    gen::G
+    now::C
+    offset::Int
+end
+@inline function _CellLagView(ring, stamp, gen, now, mcs, k)
+    return _CellLagView(ring, stamp, gen, now, _LagView(ring, mcs, k).offset)
+end
+# a Potts cell column has one entry per cell slot, so `i` is the slot: the caller's bounds
+# on `now` cover `stamp` and `gen` (same length, checked by `HistoryPush`) and the ring slot
+Base.@propagate_inbounds function Base.getindex(v::_CellLagView, i::Integer)
+    return v.stamp[i] == v.gen[i] ? v.ring[i + v.offset] : v.now[i]
+end
+Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
 
 """Distinct site expressions `x` of `integral(x)` in the model's statements, as stored
 (`_integral_operand`): those read by a statement other than `@observed`, and with
@@ -488,7 +579,10 @@ function _integrals_folds(sys::PottsSystem; observed = false)
     return out[order], folds[order]
 end
 
-"""Largest lag `k` of `Pre(x, k)` per site/model variable name in the model's statements."""
+"""
+Largest lag `k` of `Pre(x, k)` (and `n - 1` of `window_mean(x, n)`) per site, cell or model
+variable name in the model's statements.
+"""
 function _history_depths(sys::PottsSystem)
     return _history_depths(
         Any[
@@ -505,15 +599,26 @@ function _history_depths(sys::PottsSystem)
         ]
     )
 end
+# the state part of the lagged variable `n` (`:site` for fields)
+function _history_scope(sys::PottsSystem, n::Symbol)
+    for x in _p(sys, :variables)
+        i = info(x)
+        i.name === n && i.role in (:model, :cell) && return i.role
+    end
+    return :site
+end
+# the birth stamp of a cell variable's ring (`CorePotts.HistoryPush`)
+_history_births(n::Symbol) = Symbol("#born_", n)
+
 function _history_depths(xs::Vector{Any})
     depths = Dict{Symbol, Int}()
     for x in xs
         _walk(x) do y
-            (iscall(y) && operation(y) === history_lag) || return
+            (iscall(y) && _is_history_op(operation(y))) || return
             k = Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[2])))
             _walk(arguments(y)[1]) do z
                 i = info(z)
-                i !== nothing && i.role in (:site, :field, :model) &&
+                i !== nothing && i.role in (:site, :field, :model, :cell) &&
                     (depths[i.name] = max(get(depths, i.name, 0), k))
             end
         end

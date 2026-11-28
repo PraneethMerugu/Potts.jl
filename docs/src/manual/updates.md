@@ -23,6 +23,7 @@ using Potts.Layouts
         hits(site) = 0.0
         ticks(model) = 0.0
         lagged(model) = 0.0
+        smooth(cell) = 0.0
         noise(cell) = 0.0
         mean_hits(cell) = 0.0
     end
@@ -36,6 +37,7 @@ using Potts.Layouts
         age ~ Pre(age) + 1
         lagged ~ Pre(ticks, 3)                         # ticks, three MCS ago
         noise ~ rand()                                  # a fresh uniform number per cell
+        smooth ~ window_mean(noise, 10)                 # its mean over the last 10 MCS
         mean_hits ~ integral(hits) / volume             # mean over the cell's sites
     end
     @after_mcs Every(5) ticks += 1                      # every 5 MCS
@@ -45,7 +47,10 @@ end
 @named clocks = Clocks()
 op = layout(Tiling((5, 5); region = (6:25, 6:25), spacing = 1, kinds = [:cell]), clocks)
 sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat = 1)
-(ticks = sol[:ticks], lagged = sol[:lagged], age = sol[:age][end][1])
+(
+    ticks = sol[:ticks], lagged = sol[:lagged], age = sol[:age][end][1],
+    smooth = sol[:smooth][end][1],
+)
 ```
 
 ## Rules
@@ -55,9 +60,22 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   that suggests `+=`. In an extension, an update of a variable replaces the base's.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
-- **Lags.** `Pre(x, k)` is the value of a site, field or model variable at the end of the
-  MCS `k` before the current one (`k` ≥ 1). Lags of cell variables are not supported (chain
-  `Pre` through an extra variable instead).
+- **Lags.** `Pre(x, k)` is the value of a site, field, cell or model variable at the end of
+  the MCS `k` before the current one (`k` ≥ 1). Before the run started, a lag is the initial
+  value. A cell made during the run (by a division or `@convert`, also in a slot a dead cell
+  left) starts its own history: until its first MCS boundary, its lags read its current
+  value (as stored when the lag is read); after it, a lag that reaches back past that
+  boundary reads the value the cell had there. A division daughter does not inherit the
+  mother's history; the mother keeps hers.
+  The operand of a lag reads variables, parameters and constants only. Built-ins
+  (`volume`, `mcs`, `centroid(…)`, …), edge variables, `integral(…)`, folds over cells,
+  random draws and references have no history; store them in a variable and lag that.
+- **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
+  current value included: `(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`. The window counts
+  MCS, whatever the cadence of the update that writes `x`. Early in the run, and early in a
+  new cell's life, the lags read the values above, so the mean is always over `n` values;
+  gate on `mcs` (or on an age variable) to use another value until the window is full, for
+  example `ifelse(mcs < 100, x0, window_mean(x, 100))`.
 - **Randomness.** `rand()` is a uniform number in (0, 1), drawn fresh for every cell or site
   and every MCS from the problem's seed; runs are reproducible, on any backend. `randn()`
   is a standard normal number with the same contract, `randn(μ, σ)` is `μ + σ * randn()`,

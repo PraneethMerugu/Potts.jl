@@ -1082,12 +1082,25 @@ history_lag(x, k) = throw(ArgumentError("`history_lag` is symbolic-only"))
 Symbolics.@register_symbolic history_lag(x, k)
 
 """
+`history_window(x, n)`: the sum of `x` at the ends of the `n` MCS before the current one
+(`history_lag(x, 1) + … + history_lag(x, n)`), read from the history ring in one loop.
+"""
+history_window(x, n) = throw(ArgumentError("`history_window` is symbolic-only"))
+Symbolics.@register_symbolic history_window(x, n)
+
+# the operations that read a history ring rather than the variable
+_is_history_op(op) = op === history_lag || op === history_window
+
+"""
 `Pre(x)`: the value of `x` before the update being written (MTK). `Pre(x, k)`: the value of
-the site, field or model quantity `x` at the end of the MCS `k` before the current one (the
-MCS boundary, after the lifecycle), read from a ring buffer of depth `k`. `Pre(x, 1)` is
-`Pre(x)` unless `x` changed earlier in the same MCS. Before the run started, the lag is the
-initial value. Lags are available where the MCS clock is: updates, equations,
-division conditions and rules, link rules.
+the site, field, cell or model quantity `x` at the end of the MCS `k` before the current one
+(the MCS boundary, after the lifecycle), read from a ring buffer of depth `k`. `Pre(x, 1)`
+is `Pre(x)` unless `x` changed earlier in the same MCS. Before the run started, the lag is
+the initial value. A cell made during the run (a division or `@convert`) starts its own
+history: until its first MCS boundary, its lags read its current value; after it, a lag
+that reaches back past that boundary reads the value there. A division daughter does not
+inherit the mother's history. Lags are available where the MCS clock is: updates,
+equations, division conditions and rules, link rules.
 """
 _pre(x) = _builtin_now(ModelingToolkitBase.Pre(x))
 # MTK's `Pre` distributes over a call's arguments, and a built-in is a function of `t`, so
@@ -1112,6 +1125,22 @@ _pre(v::AbstractVector, k::Integer) = [_pre(x, k) for x in v]
 function _pre(x, k::Integer)
     (k >= 1 || throw(ArgumentError("Pre(x, k) needs k ≥ 1")); history_lag(x, Num(k)))
 end
+
+"""
+`window_mean(x, n)`: the mean of `x` over the last `n` MCS, the current value included:
+`(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`, with `Pre(x, k)` the lag of `x` (so the window
+counts MCS, whatever the cadence of the update that writes `x`). `x` is a site, field, cell
+or model quantity, or an expression of them; `n` is a literal integer ≥ 1. Early in the
+run, and early in a new cell's life, the lags read the values `Pre(x, k)` gives there, so
+the mean is always over `n` values. Available where `Pre(x, k)` is.
+"""
+function _window_mean(x, n::Integer)
+    n >= 1 || throw(ArgumentError("window_mean(x, n) needs n ≥ 1"))
+    n == 1 && return x
+    return (x + history_window(x, Num(n - 1))) / n
+end
+_window_mean(v::AbstractVector, n::Integer) = [_window_mean(x, n) for x in v]
+_window_mean(x, n) = throw(ArgumentError("window_mean(x, n): `n` is a literal integer"))
 
 """
 `_nonzero(x)`: a Boolean node of a discrete component read from its slot (stored in the
@@ -3239,6 +3268,7 @@ const DSL = (;
     rand = _rand, randn = _randn, count = _Count(),
     centroid = _centroid, displacement = _displacement, integral = _integral,
     dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,
+    window_mean = _window_mean,
     CellRef, alive, sibling, root, members, Fresh, created = CONVERT_CREATED, transfer,
     minimum_image = _minimum_image, separation = _separation, ismember,
     neighbor = _primed, angles = _angles, prev = _rel_prev, next = _rel_next,

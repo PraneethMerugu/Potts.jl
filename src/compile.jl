@@ -2232,9 +2232,9 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     for o in _p(sys, :observed)
         _located(sys, o) do
             _check_geometry(o.rhs, N; hex)
-            _has_op(o.rhs, history_lag) &&
-                throw(PottsCompileError("`Pre(x, k)` is not available in @observed; keep \
-                    the lag in a variable updated @after_mcs"))
+            (_has_op(o.rhs, history_lag) || _has_op(o.rhs, history_window)) &&
+                throw(PottsCompileError("`Pre(x, k)` and `window_mean` are not available \
+                    in @observed; keep the lag in a variable updated @after_mcs"))
             _has_op(o.rhs, random_uniform) &&
                 throw(PottsCompileError("`rand()` is not available in @observed (observed \
                     quantities are pure functions of the state)"))

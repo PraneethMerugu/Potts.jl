@@ -6084,3 +6084,19 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 - **From the review, not a user ruling.** The serial pass sorts deferred copies by (key,
   attempt), and the reference of a phase is its items in key order, then its deferred
   copies in key order (§5.3, §5.5).
+
+## D-355 Lags of a new cell start fresh; daughters do not inherit (2026-11-27; user ruling; W0.3)
+
+- **Ruling.** A cell made during the run (a division daughter, a `@convert` cell, a reused
+  slot) starts its own history. The mother keeps hers. This settles R12's "ring buffers
+  follow division" as fresh history, not inheritance.
+- **Semantics.** Until a new cell's first MCS boundary, its lags read its current value
+  (the read compares the ring's birth stamp with the slot's generation, so it holds under
+  any `@schedule`). At that boundary the push fills the cell's ring with its value, so
+  later lags that reach back past it read that value.
+- **Windowed means.** `window_mean(x, n)` is `(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`
+  over MCS (whatever the writer's cadence), always over `n` values; a partial window is
+  gated by the model (14c: `ifelse(mcs < 100, φ_F, window_mean(f, 100))`).
+- **Operands.** A lag's operand reads site, field, cell and model variables, parameters
+  and constants only; every other read (built-ins, edge variables, references,
+  `integral(…)`, folds, random draws) is refused with a typed error.

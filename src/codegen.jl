@@ -1541,15 +1541,9 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     finish = groups[:end_mcs]
     append!(finish, boundary)
     for (n, _) in sort!(collect(_history_depths(getfield(c, :sys))); by = first)
-        scope = if any(
-                x -> info(x).name === n && info(x).role === :model,
-                _p(getfield(c, :sys), :variables)
-            )
-            :model
-        else
-            :site
-        end
-        push!(finish, CorePotts.HistoryPush(n => (scope, n)))
+        scope = _history_scope(getfield(c, :sys), n)
+        births = scope === :cell ? _history_births(n) : nothing
+        push!(finish, CorePotts.HistoryPush(n => (scope, n); births))
     end
     # the `@convert` passes (R8, D-233), compiled last (a model without them compiles as
     # before)

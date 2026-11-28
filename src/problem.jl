@@ -1798,10 +1798,12 @@ function _initial_state(
         push!(model, CorePotts.NEXT_BIRTH => Int32[ncell + 1])
     end
     sitent, modelnt = NamedTuple(site), NamedTuple(model)
+    depths = sort!(collect(_history_depths(sys)); by = first)
+    cellnt = NamedTuple(cell)
     history = (;
         (
             n => CorePotts.history_buffer(haskey(sitent, n) ? sitent[n] : modelnt[n], d)
-                for (n, d) in sort!(collect(_history_depths(sys)); by = first)
+                for (n, d) in depths if !haskey(cellnt, n)
         )...,
     )
     st = CorePotts.initial_state(
@@ -1814,7 +1816,26 @@ function _initial_state(
         capacity
     end
     st = cap > ncell ? CorePotts.with_capacity(st, cap) : st
+    st = _cell_history(st, [(n, d) for (n, d) in depths if haskey(cellnt, n)])
     return _reduce_layout(_convert_layout(st, c), c)
+end
+
+# The rings of lagged cell variables, built at full capacity (free slots hold zeros), with
+# one birth stamp each: every slot's generation now (`CorePotts.HistoryPush`)
+function _cell_history(st::CorePotts.CPMState, depths)
+    isempty(depths) && return st
+    rings = (;
+        (
+            p for (n, d) in depths
+                for p in (
+                    n => CorePotts.history_buffer(getfield(st.cell, n), d),
+                    _history_births(n) => copy(st.cell.generation),
+                )
+        )...,
+    )
+    return CorePotts.CPMState(
+        st.ownership, st.cell, st.site, st.model, merge(st.history, rings)
+    )
 end
 
 # Cell serials and spare slots: a model that divides or allocates by `@convert`
