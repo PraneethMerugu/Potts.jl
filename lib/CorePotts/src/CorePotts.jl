@@ -17,7 +17,6 @@ using LatticeFields: LatticeFields, Exec, Problems, isfatal
 using SciMLBase: SciMLBase, remake, reinit!, derivative_discontinuity!, EnsembleProblem,
     EnsembleSerial, EnsembleThreads,
     DiscreteCallback, CallbackSet, terminate!
-using Base.ScopedValues: ScopedValue, @with
 using Serialization: Serialization
 using StaticArrays: MVector, SMatrix
 using SymbolicIndexingInterface: SymbolicIndexingInterface, getu, setu, getp, setp

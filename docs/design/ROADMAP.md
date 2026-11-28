@@ -123,10 +123,16 @@ The gaps and the items that carry them. State lives in the items below.
   decide differently, so results depend on the lattice size and the thread count. The
   docstrings (`checkerboard.jl:46`, `algorithms.jl:192`) and DECISIONS disagree on
   reproducibility. The divergence was found by reading the code, not by a run.
-- State: ruled 2026-11-23 (`~/lpwork/one-path-audit/README.md`) and D-343. Not started.
-  Verified 2026-11-27, read.
+- State: ruled 2026-11-23 (`~/lpwork/one-path-audit/README.md`) and D-343. Done on branch
+  `lp/cb-one-path` (2026-11-27): the cutoff is removed, and a run confirmed the divergence
+  before the fix. The regression test and both docstrings are in; the CPU A/B is pueue task
+  1866. Phases launch in fixed workgroups of 256 blocks (D-343 amendment; multi-thread
+  timing pueue 1871). The `threads` keyword is removed (user ruling 2026-11-27). ROCm A/B
+  pueue 1873: cost accepted by the user. Merged into `monorepo` 2026-11-27 (local).
+  Exception: cluster-total and cross-cell models stay reproducible only on one
+  Julia thread until the read layer (D-354).
 - Unlocks: new models with deferred copies do not inherit the divergence; RL1.
-- Done when: a regression test (L = 190, `Global()` without a window, threads 1 against 4,
+- Done when: a regression test (L = 400, `Global()` without a window, 1 against 4 threads,
   `window = 2` as the control), both docstrings fixed, an A/B.
 - Size: 1 build cycle, 1 A/B. Risk: CPU results change for deferred-copy models.
 
@@ -173,11 +179,22 @@ The gaps and the items that carry them. State lives in the items below.
   thread counts, because two blocks can read and add to one cluster's totals in one phase
   (W0.2 review, 2026-11-27). User approved building it 2026-11-27.
 - Needs: W0.2 merged. RL1 later folds the same claim into its read and write sets.
-- Done when: a compartment model gives the same result at `threads = false` and at 4
-  threads; a negative control with the flag off differs; models without the flag keep
+- Done when: a compartment model gives the same result at 1 and 4 Julia threads; a negative control with the flag off differs; models without the flag keep
   their generated code. The device stays lockless (D-354).
 - Size: 1 build cycle, 1 A/B on cluster models only. Risk: more deferred copies for large
   clusters.
+
+**W0.7 CPU checkerboard: no gain from threads.**
+- What: find what is serial per phase on the CPU checkerboard, then fix it. 2D
+  Graner–Glazier 576² (5184 blocks per phase, 21 workgroups) runs at 34-35 ns/site at 1, 4
+  and 8 threads (pueue 1871, D-343), so the per-phase work outside the launch dominates.
+  Candidates: the host `_phase_conflict!` scan and the cost of each launch (task spawns and
+  the barrier).
+- State: found 2026-11-27 (W0.2 review). Not started.
+- Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
+  larger runs faster at 4 threads than at 1, measured in the ab lane.
+- Size: 1 measurement, then 1 build cycle and 1 A/B. Risk: low; re-measure after
+  KernelAbstractions 0.10, whose CPU backend changes the launch cost.
 
 ### Wave 1: the lifecycle pipeline
 
