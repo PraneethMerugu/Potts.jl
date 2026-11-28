@@ -111,7 +111,9 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
         )
     end
     fs = _p(sys, :sweep)
-    sweep = SweepSpec(fs.law, f(fs.temperature), fs.combine, fs.offset, fs.mcs_duration)
+    sweep = SweepSpec(
+        fs.law, f(fs.temperature), fs.combine, fs.offset, fs.mcs_duration, fs.attempts
+    )
     return (;
         energies = map(fe, _p(sys, :energies)), drives = map(fd, _p(sys, :drives)),
         constraints = map(fc, _p(sys, :constraints)), updates = map(fu, _p(sys, :updates)),

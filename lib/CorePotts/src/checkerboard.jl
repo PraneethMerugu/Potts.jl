@@ -153,7 +153,9 @@ end
     rd, ra, rs, _ = draw(key, mcs, blk, STREAM_BLOCK, lid)
     x = block_site(lo, side, rs)
     t = linear_index(lat, x)
-    dir = bounded(rd, length(ctx.proposal)) + 1
+    dir = _source_dir(rd, st.ownership, ctx, t, x)
+    dir == 0 && return nothing
+    # bounds: dir ∈ 1:K, K = length(ctx.proposal)
     inside, y = shift(lat, x, @inbounds ctx.proposal.offsets[dir])
     (inside && is_mobile(ctx.mobility, t)) || return nothing
     s = linear_index(lat, y)
@@ -175,7 +177,8 @@ end
         @inbounds Atomix.@atomic status[1] |= STATUS_NONFINITE     # status has 1 entry
         return nothing
     end
-    accept(law, T(dH), temperature, uniform(T, ra)) || return nothing
+    _accept(law, st.ownership, ctx, prop, T(dH), temperature, uniform(T, ra)) ||
+        return nothing
     # the whole-cell veto after the draw, as `SequentialCPM`
     if has_post(f)
         code = _post(f)(st, p, prop, ctx, SERIAL ? GlobalSearch() : GlobalLocal())
@@ -474,11 +477,14 @@ function CheckerboardCache(
     nbox = boxsize(layout)
     switches >= 1 ||
         throw(ArgumentError("CheckerboardCPM(; switches = $switches): use at least 1"))
-    P = k^N * switches
+    # `attempts = a` runs the phases of `a` MCS: each phase a fresh draw of its sub-region,
+    # and its attempts draws of their own (the phase number q is in their address)
+    P = k^N * switches * f.attempts
     (nbox < 2^16 && P < 2^16) || throw(
         ArgumentError(
-            "CheckerboardCPM(; region = $b, parts = $k, switches = $switches): at most \
-                2^16 - 1 sites per sub-region and phases per MCS"
+            "CheckerboardCPM(; region = $b, parts = $k, switches = $switches) with \
+                attempts = $(f.attempts): at most 2^16 - 1 sites per sub-region and \
+                phases per MCS"
         )
     )
     z(T, n) = KernelAbstractions.zeros(backend, T, n)

@@ -2593,23 +2593,39 @@ Base.@kwdef struct RK4
     substeps::Int = 1
 end
 
-"""The sweep protocol: acceptance law, temperature expression and MCS duration. The solvers
-are `PottsProblem` keywords, not part of the model."""
+"""The sweep protocol: acceptance law, temperature expression, MCS duration and attempts per
+site. The solvers are `PottsProblem` keywords, not part of the model."""
 struct SweepSpec{O <: AbstractFloat, M <: AbstractFloat}
     law::Symbol
     temperature::Any          # copy scope, or cell scope (`T[kind]`, a cell variable)
     combine::Any              # combines the source and target cells' temperatures
     offset::O                 # `float` of the given value
     mcs_duration::M           # `float` of the given value
-    # D-126: the `offset`, `combine` and `mcs_duration` checks live here, in that order, so
-    # a hand-built `SweepSpec` passed to `PottsSystem(; sweep)` is checked as `@sweep`
-    # checks it
-    function SweepSpec(law::Symbol, temperature, combine, offset, mcs_duration)
+    attempts::Int             # copy attempts per mobile site per MCS
+    # D-126: the `offset`, `combine`, `mcs_duration` and `attempts` checks live here, in
+    # that order, so a hand-built `SweepSpec` passed to `PottsSystem(; sweep)` is checked as
+    # `@sweep` checks it
+    function SweepSpec(
+            law::Symbol, temperature, combine, offset, mcs_duration, attempts = 1
+        )
         o = _sweep_offset(offset)
         _sweep_combine(combine)
         md = _sweep_mcs_duration(mcs_duration)
-        return new{typeof(o), typeof(md)}(law, temperature, combine, o, md)
+        k = _sweep_attempts(attempts)
+        return new{typeof(o), typeof(md)}(law, temperature, combine, o, md, k)
     end
+end
+# an integer of at least 1; a fraction of an MCS is a `repeat` of `@schedule`
+function _sweep_attempts(attempts)
+    (attempts isa Integer && !(attempts isa Bool) && attempts >= 1) || throw(
+        ArgumentError(
+            "`@sweep`: `attempts` must be an integer of at least 1 (copy attempts per \
+                mobile site per MCS), got $(repr(attempts))::$(typeof(attempts)); to split \
+                one MCS's attempts into n passes, use `@schedule repeat(n, sweep(fraction \
+                = 1//n), …)`"
+        )
+    )
+    return Int(attempts)
 end
 # D-123: a finite real, also after `float` and in `Float64` (the state converts it to its
 # float type)
@@ -2675,10 +2691,18 @@ function _sweep_combine(combine)
     )
 end
 """
-    sweep_spec(law; temperature, combine = min, offset = 0.0, mcs_duration = 1.0)
+    sweep_spec(law; temperature, combine = min, offset = 0.0, mcs_duration = 1.0,
+               attempts = 1)
 
 The `SweepSpec` built by `@sweep Metropolis(; …)` (`law = :metropolis`) or
-`@sweep Barker(; …)` (`law = :barker`).
+`@sweep Barker(; …)` (`law = :barker`). `@sweep MetropolisHastings(…)`
+(`law = :metropolis_hastings`) is an `ArgumentError`: the Hastings correction is an
+algorithm choice, `SequentialCPM(; acceptance = MetropolisHastings())`, not a model law.
+
+- `attempts`, the copy attempts per mobile site in the sweep of one MCS, must be an
+  integer of at least 1; anything else is an `ArgumentError`. The other phases still run
+  once per MCS. To split one MCS's attempts into passes with other phases between them,
+  use `@schedule repeat(n, sweep(fraction = 1//n), …)`.
 
 - `offset` must be finite; NaN and ±Inf are an `ArgumentError`.
 - `mcs_duration`, the time one MCS stands for, must be a positive, finite real number; NaN,
@@ -2695,21 +2719,30 @@ The `SweepSpec` built by `@sweep Metropolis(; …)` (`law = :metropolis`) or
   a callable struct
   (`struct Mix; w::Float64; end; (m::Mix)(a, b) = m.w * a + (1 - m.w) * b`).
 
-A hand-built `SweepSpec(law, temperature, combine, offset, mcs_duration)` checks `offset`,
-`combine` and `mcs_duration` the same way.
+A hand-built `SweepSpec(law, temperature, combine, offset, mcs_duration, attempts = 1)`
+checks `offset`, `combine`, `mcs_duration` and `attempts` the same way.
 """
 function sweep_spec(
         law::Symbol; temperature, combine = min,
-        offset = 0.0, mcs_duration = 1.0, kwargs...
+        offset = 0.0, mcs_duration = 1.0, attempts = 1, kwargs...
+    )
+    law === :metropolis_hastings && throw(
+        ArgumentError(
+            "`@sweep MetropolisHastings(…)`: the Hastings correction is an algorithm \
+                choice, not a model law; write `@sweep Metropolis(…)` and solve with \
+                `SequentialCPM(; acceptance = MetropolisHastings())` or \
+                `CheckerboardCPM(; acceptance = MetropolisHastings())`"
+        )
     )
     isempty(kwargs) || throw(
         ArgumentError(
             "`@sweep`: unknown keyword(s) $(join(("`$k`" for k in keys(kwargs)), ", ")); " *
-                "it takes `temperature`, `combine`, `offset` and `mcs_duration`"
+                "it takes `temperature`, `combine`, `offset`, `mcs_duration` and `attempts`"
         )
     )
-    # `offset`, `combine` and `mcs_duration` are checked by the constructor, in that order
-    return SweepSpec(law, temperature, combine, offset, mcs_duration)
+    # `offset`, `combine`, `mcs_duration` and `attempts` are checked by the constructor, in
+    # that order
+    return SweepSpec(law, temperature, combine, offset, mcs_duration, attempts)
 end
 
 # ---------------------------------------------------------------------------------------

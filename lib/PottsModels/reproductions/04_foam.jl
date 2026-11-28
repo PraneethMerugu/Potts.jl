@@ -450,7 +450,7 @@ Markdown.parse( #hide
                 "every shear time is in paper MCS | a wall site picked at random, " * #hide
                 "a copy only to an unlike neighbor, every pick counted as a trial " * #hide
                 "(p.5822) | the paper's unlike-neighbor proposal " * #hide
-                "(`UnlikeNeighbor`) is not in the engine yet. τ corrects the mean " * #hide
+                "(`UnlikeNeighbor`) is not used here yet. τ corrects the mean " * #hide
                 "rate, not the per-site spread | $(NA("A-4, A-5")) |", #hide
             "| DV2 T = 0 | T = 10⁻⁶ (the T → 0⁺ limit: ties accepted, uphill " * #hide
                 "rejected) | T = 0 in Eq. 3, the ΔH = 0 case typeset ambiguously " * #hide

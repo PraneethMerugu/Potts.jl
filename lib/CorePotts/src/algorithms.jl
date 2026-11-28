@@ -73,6 +73,59 @@ function _device_law(law::Barker{Float64}, backend)
     return Exec.default_float(backend) <: Float64 ? law : Barker(Float32(law.offset))
 end
 
+"""
+    MetropolisHastings(; offset = 0)
+
+The Metropolis-Hastings rule: accept a copy attempt with probability
+`min(1, R · exp(-(ΔH - offset)/T))`, where `R` is the proposal ratio of the copy.
+
+`R` is the probability of the reverse copy over the probability of the copy, both under the
+proposal law ([`UnlikeNeighbor`](@ref) or a plain relation). With `R`, the chain satisfies
+detailed balance with respect to the Boltzmann distribution `exp(-H/T)` on the states that
+the moves connect: plain [`Metropolis`](@ref) does not, because the neighbor-copy proposal
+is not symmetric. The models of the literature run the uncorrected chain, and their
+kinetics depend on it. Use this rule when the stationary distribution matters, not the
+kinetics. It is an algorithm choice (`SequentialCPM(; acceptance = MetropolisHastings())`),
+not a model law.
+
+Let the target site `t` hold cell `a` and the source hold cell `b`. Of the on-lattice,
+mobile proposal neighbors of `t` (the site itself excluded), `m` are counted, `n_a` belong
+to `a` and `n_b` to `b`. Then:
+
+- a plain relation (one neighbor drawn uniformly): `R = n_a / n_b`;
+- `UnlikeNeighbor`: `R = (n_a / (m - n_b)) / (n_b / (m - n_a))`.
+
+With `n_a = 0`, `R = 0`: the reverse copy is impossible, so the copy is refused. Under this
+rule a cell never loses its last site.
+
+At `T ≤ 0` the rule takes the limit `T → 0`: a copy with `ΔH < offset` is accepted if
+`R > 0`, a tie (`ΔH == offset`) with probability `min(R, 1)/2` (½ for `R ≥ 1`, as
+`Metropolis`), and any other copy is refused. When the backend's default float type is
+not `Float64` (on a device), a `Float64` offset is stored as `Float32`.
+
+# Keywords
+- `offset = 0`: the shift of the energy change.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> MetropolisHastings(; offset = 2.0).offset
+2.0
+```
+
+See also [`UnlikeNeighbor`](@ref), [`Metropolis`](@ref), [`SequentialCPM`](@ref).
+"""
+struct MetropolisHastings{T} <: AbstractAcceptanceLaw
+    offset::T
+end
+MetropolisHastings(; offset = 0) = MetropolisHastings(offset)
+
+function _device_law(law::MetropolisHastings{Float64}, backend)
+    return Exec.default_float(backend) <: Float64 ? law :
+        MetropolisHastings(Float32(law.offset))
+end
+
 @inline function accept(law::Metropolis, dH::T, temperature::T, u::T) where {T}
     x = dH - T(law.offset)
     if temperature <= zero(T)
@@ -87,6 +140,18 @@ end
     return u < inv(one(T) + exp(x / temperature))
 end
 
+# `ratio`: the proposal ratio R ≥ 0 of the copy (`proposal_ratio`)
+@inline function accept(
+        law::MetropolisHastings, dH::T, temperature::T, u::T, ratio::T
+    ) where {T}
+    x = dH - T(law.offset)
+    if temperature <= zero(T)
+        tie = x == zero(T) && u < min(ratio, one(T)) / 2
+        return (x < zero(T) && ratio > zero(T)) || tie
+    end
+    return u < ratio * exp(-x / temperature)
+end
+
 abstract type AbstractCPMAlgorithm <: SciMLBase.AbstractSciMLAlgorithm end
 
 # Potts dynamics advance in whole MCS: a discrete-time algorithm (D-075 Q2). Keep this
@@ -99,15 +164,16 @@ SciMLBase.isdiscrete(::AbstractCPMAlgorithm) = true
 
 Random-site sequential dynamics on the host: the reference algorithm for kinetics.
 
-One MCS is `N` copy attempts at mobile sites drawn with replacement. `N` is the number of
-mobile (not frozen) sites, which can change during a run when the frozen mask follows the
-state. Each attempt draws a source among the target's proposal neighbors and commits an
-accepted copy at once.
+One MCS is `k · N` copy attempts at mobile sites drawn with replacement, `k` the model's
+`attempts` (`CPMFunction(…; attempts)`, default 1). `N` is the number of mobile (not
+frozen) sites, which can change during a run when the frozen mask follows the state. Each
+attempt draws a source among the target's proposal neighbors (uniformly, or by the
+[`UnlikeNeighbor`](@ref) law) and commits an accepted copy at once.
 
 With `skip_interior = true`, only boundary sites are drawn: mobile sites with a mobile
 proposal neighbor in another cell. Every other pick would propose a copy of its own cell
 number (a null attempt), so the run of such picks between two boundary picks is drawn at
-once, from a geometric law in the boundary fraction. One MCS is still `N` attempts
+once, from a geometric law in the boundary fraction. One MCS is still `k · N` attempts
 (`stats.attempts`), and a skip run ends at the MCS end. So the law of the state after every
 MCS is the same as with `skip_interior = false`, but the random stream differs: the results
 are equal in distribution, not bitwise. It is fastest on lattices that are mostly medium.
@@ -115,10 +181,12 @@ Each MCS also pays one pass over all sites that compares the state with the boun
 copy.
 
 # Keywords
-- `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref) or [`Barker`](@ref)).
-  `nothing` uses the model's (`CPMFunction(…; acceptance)`), else `Metropolis()`.
-- `proposal = nothing`: the proposal relation. `nothing` uses the problem's
-  (`PottsProblem(…; proposal)`, default `VonNeumann(1)`).
+- `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref), [`Barker`](@ref) or
+  [`MetropolisHastings`](@ref)). `nothing` uses the model's (`CPMFunction(…;
+  acceptance)`), else `Metropolis()`.
+- `proposal = nothing`: the proposal relation, or a proposal law such as
+  `UnlikeNeighbor(VonNeumann(1))`. `nothing` uses the problem's (`PottsProblem(…;
+  proposal)`, default `VonNeumann(1)`).
 - `skip_interior = false`: draw only boundary sites, as above. It accepts no
   [`Repeat`](@ref) with `n > 1`.
 
@@ -175,8 +243,9 @@ The lattice is cut into blocks, and each block into `parts` sub-regions along ea
 each `region` sites wide. A phase activates the same sub-region in every block. One work
 item per block makes its attempts there one after another, each against the current state,
 and commits an accepted copy at once. Nothing is locked: per-cell totals change by atomic
-adds and are read as they are. Each MCS draws `parts^d · switches` phases at random, so
-every site is attempted once per MCS on average, as with [`SequentialCPM`](@ref).
+adds and are read as they are. Each MCS draws `parts^d · switches · k` phases at random
+(`k` the model's `attempts`), so every site is attempted `k` times per MCS on average, as
+with [`SequentialCPM`](@ref).
 
 Cell trackers stay exact: moments add atomically and re-center once per MCS, pieces
 trackers add their changes, and an `@on_copy` write that reads its own cell value adds the
@@ -215,7 +284,9 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
 # Keywords
 - `acceptance = nothing`: the acceptance rule; `nothing` uses the model's, as for
   `SequentialCPM`.
-- `proposal = nothing`: the proposal relation; `nothing` uses the problem's.
+- `proposal = nothing`: the proposal relation or law; `nothing` uses the problem's. With
+  [`UnlikeNeighbor`](@ref), a target with no neighbor in another cell is a null attempt
+  that still counts, as with `SequentialCPM`.
 - `parts = nothing`: sub-regions per block along each axis, at least 2. The default gives
   about 64 phases per MCS: 8 in 2D and 4 in 3D. More parts mean fewer copies in flight at
   once.

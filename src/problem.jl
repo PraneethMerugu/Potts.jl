@@ -691,14 +691,20 @@ function _problem_function(
     _p(sys, :sweep).law === :metropolis || push!(cad, "law=$(_p(sys, :sweep).law)")
     _p(sys, :sweep).offset == 0 ||
         push!(cad, "offset=$(repr(Float64(_p(sys, :sweep).offset)))")
+    # the attempts per mobile site per MCS (`@sweep Metropolis(; attempts = k)`); only a
+    # non-default count, so `attempts = 1` keeps the fingerprint
+    _p(sys, :sweep).attempts == 1 || push!(cad, "attempts=$(_p(sys, :sweep).attempts)")
     # the proposal and contact neighbourhoods, run data outside the generated code (D-122):
     # each resolved on the lattice and hashed with its role when it differs from its default
     # (proposal `VonNeumann(1)`, contact the lattice's `neighborhood`). A default that does
     # not resolve on this lattice (it aliases on a thin periodic axis) is unused here, so it
     # is resolved leniently and any resolvable relation differs from it.
     lat = hctx.lattice
+    proposal = getfield(c, :proposal_spec)
+    # the proposal law, when not the uniform draw (`UnlikeNeighbor`)
+    proposal isa CorePotts.UnlikeNeighbor && push!(cad, "proposal_law=unlike")
     for (role, nb, default) in (
-            ("proposal", getfield(c, :proposal_spec), CorePotts.VonNeumann(1)),
+            ("proposal", CorePotts._proposal_relation(proposal), CorePotts.VonNeumann(1)),
             ("contact", getfield(c, :contact_spec), _p(sys, :lattice).neighborhood),
         )
         r = CorePotts.relation(nb, lat)
@@ -751,6 +757,7 @@ function _problem_function(
     return CorePotts.CPMFunction(
         fns.delta_H; fns.commit!, fns.constraint, fns.temperature,
         phases, lifecycle, acceptance = _acceptance(_p(sys, :sweep), T),
+        attempts = _p(sys, :sweep).attempts,
         footprint = getfield(c, :footprint), fingerprint = _code_hash(generated, h),
         sys = PottsModelInfo(
             c, T, fns.total, fns.delta_E, hctx, cache, spec, copy_relations, copy_fns

@@ -147,7 +147,8 @@ Base.@nospecializeinfer function _problem(
                 medium (0)"))
         frozen = frozen === nothing ? .!lattice.mask : (frozen .| .!lattice.mask)
     end
-    relation(proposal, lattice)                     # validate now; resolved again at `init`
+    # validate now; resolved again at `init`
+    relation(_proposal_relation(proposal), lattice)
     return PottsProblem(
         f, u0, lattice, relation(contact, lattice), proposal, rs, h, frozen, (t0, t1), p,
         UInt64(seed), UInt32(replica), UInt32(repeat), tangent, kwargs
@@ -1178,11 +1179,15 @@ Base.@nospecializeinfer function _init(
     lat = prob.lattice
     _device_float_notice(prob, backend)
     _check_convert_atomics(backend, prob.u0)
+    # the proposal relation as `ctx.proposal`; a law other than the uniform draw is a key of
+    # the context's type (`_law_ctx`)
+    proposal = _proposal(alg, prob)
     ctx = (;
-        lattice = _to_backend(backend, lat), proposal = relation(_proposal(alg, prob), lat),
+        lattice = _to_backend(backend, lat),
+        proposal = relation(_proposal_relation(proposal), lat),
         contact = prob.contact,
         mobility = _backend_mobility(backend, mobility(prob.frozen, lat)),
-        prob.relations...,
+        prob.relations..., _law_ctx(proposal)...,
     )
     prob.spacing === nothing || (ctx = merge(ctx, (; spacing = prob.spacing)))
     # whole-cell connectivity: the flood scratch and the evaluation mode; nothing otherwise
@@ -1214,7 +1219,7 @@ Base.@nospecializeinfer function _init(
     key = RNGKey(prob.seed, prob.replica, prob.repeat)
     cache = alg isa CheckerboardCPM ?
         CheckerboardCache(
-            backend, lat, prob.f, relation(_proposal(alg, prob), lat);
+            backend, lat, prob.f, ctx.proposal;
             alg.region, alg.parts, alg.switches, min_read = _copy_step_reach(prob, ctx),
             cell = state.cell, launch = (; st = state, f = kf, ctx, law, key)
         ) :
@@ -1593,7 +1598,7 @@ function CommonSolve.step!(integ::PottsIntegrator)
         throw(ArgumentError("integrator finished with retcode $(integ.retcode); call \
             `reinit!(integ)` to reset it before stepping again"))
     # this sweep's count (a refresh may change it)
-    attempts = integ.nmobile
+    attempts = integ.nmobile * integ.f.attempts
     # one fold over the static MCS order (api-synthesis §2.12): phase tuples, the sweep and
     # the lifecycle in the model's order: `Base.afoldl` over the tuple (unrolled by Base, no
     # recursion here; zero allocations, where `sum` and `foldl` with a closure allocated on
@@ -1659,12 +1664,12 @@ function _sequential_sweep!(integ::PottsIntegrator, ctx, part::NTuple{2, Int})
     if _skips_interior(integ.alg)
         acc, status, tracked = boundary_site_mcs!(
             integ.state, integ.kf, integ.p, ctx,
-            integ.law, integ.key, integ.t, integ.cache, integ.f.track
+            integ.law, integ.key, integ.t, integ.cache, integ.f.track, integ.f.attempts
         )
     else
         acc, status, tracked = sequential_mcs!(
             integ.state, integ.kf, integ.p, ctx,
-            integ.law, integ.key, integ.t, integ.f.track, part
+            integ.law, integ.key, integ.t, integ.f.track, part, integ.f.attempts
         )
     end
     _stats(integ).accepted = max(_stats(integ).accepted, 0) + acc

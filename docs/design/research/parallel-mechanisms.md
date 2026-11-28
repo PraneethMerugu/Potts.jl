@@ -687,7 +687,10 @@ algorithm, the checkerboard included (D-354, amends D-332).
 
 - **`SequentialCPM`.** Targets are uniform over B. The forward probability has the factor
   1/n and the reverse 1/n′, so the ratio gains n/n′. n′ − n follows from the sites whose
-  `unlike` count the copy changes, which lie in the footprint.
+  `unlike` count the copy changes, which lie in the footprint. **Corrected by D-358: no
+  n/n′ factor.** The skipped picks are counted, so per MCS the chain is the all-site chain,
+  and the D-332 ratio is exact; with n/n′ the exact stationary law misses Boltzmann (total
+  variation 0.06 on a 4 × 4 torus).
 - **`CheckerboardCPM`.** The target stays uniform over the sites of the item's sub-region,
   and `skip_interior` rejects a target with no unlike neighbor at once, without a ΔH. A
   copy and its reverse have the same target site, so the target's probability, one over
@@ -882,8 +885,8 @@ give t to b, u(t) and u′(t) be the unlike-neighbor counts before and after, an
 n_b(t) the numbers of neighbors of t that a and b own. The forward probability is
 ∝ n_b(t)/u(t), the reverse ∝ n_a(t)/u′(t), and the ratio is (n_a/u′)/(n_b/u). Everything
 lies within the footprint. A target with u(t) = 0 is rejected. With `skip_interior`,
-`SequentialCPM` draws targets uniform over the boundary sites and the ratio gains n/n′; on
-the checkerboard the ratio is unchanged (5.10, D-354).
+the ratio is unchanged on every algorithm (5.10, D-354; D-358 drops the n/n′ factor once
+planned for `SequentialCPM`).
 
 **Random-order operators.** The paper solves each cell's FBA in a random order and writes
 the result back to the field before the next solve. Cells i and j conflict if the write site

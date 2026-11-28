@@ -1516,6 +1516,9 @@ function _section!(parts, sec, args, ln = nothing)
         ex = only(args)
         ex = _replace_call(ex, :Metropolis, :($P.sweep_spec), QuoteNode(:metropolis))
         ex = _replace_call(ex, :Barker, :($P.sweep_spec), QuoteNode(:barker))
+        ex = _replace_call(
+            ex, :MetropolisHastings, :($P.sweep_spec), QuoteNode(:metropolis_hastings)
+        )
         push!(code, :(__sweep = $(rewrite(ex))))
     end
     return parts

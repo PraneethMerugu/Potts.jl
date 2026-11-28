@@ -653,6 +653,8 @@ up.
 
 ## D-052 Acceptance for non-symmetric proposal laws (2026-09-30, maintainer-approved)
 
+Amended by D-358 (2026-11-28): built. `UnlikeNeighbor` and `MetropolisHastings` exist; the measured deviation of plain `Metropolis()` is in D-358.
+
 Answers `research/feature-roadmap-review.md` §7 question 3. The maintainer approved it in
 the models-and-publications session, which relayed it here.
 
@@ -5899,6 +5901,7 @@ Amended by D-344 and D-345 (2026-11-27): P1 gains a moment pre-stage for a retir
 Amended by D-351 and D-352 (2026-11-27): the one planner is the staged lifecycle pipeline, with no host hooks in the lifecycle.
 Amended by D-346 (2026-11-27): Q4 is closed; item 11's contact fractions are count trackers read before the sweep, with no neighbor loop at copy time.
 Amended by D-354 (2026-11-27): "Read sets": a cluster root joins W (the write set) only if a copy-time term reads it or the commit adds non-integer floats to it, and only for the roots of the copy zone's cells; R comes from the copy-zone cells, not every box cell. "Reads": the device form of `:exact` is rounds only. "Hastings ratio" and Q5: Hastings-corrected proposals with `skip_interior` are allowed on every algorithm, `CheckerboardCPM` included; Q5 is closed.
+Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ factor; its skipped picks are counted, so the D-332 ratio is exact on every algorithm (exact-kernel evidence in D-358).
 
 - **Design record.** `docs/design/research/parallel-mechanisms.md`.
 - **One model path.** Every model has one generated code path, and it runs under every algorithm: `SequentialCPM` (CPU only) and `CheckerboardCPM` on the CPU and a device. Nothing is refused per algorithm. This replaces D-051 item 5's exception list and reverses the earlier 2026-11-22 rulings that allowed sequential-only forms for the Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's refusal of non-sequential algorithms for angle terms is lifted when the read layer lands.
@@ -6108,6 +6111,65 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 - **Operands.** A lag's operand reads site, field, cell and model variables, parameters
   and constants only; every other read (built-ins, edge variables, references,
   `integral(…)`, folds, random draws) is refused with a typed error.
+
+## D-358 Proposal laws: `UnlikeNeighbor`, `MetropolisHastings` and `attempts` (2026-11-28; implementer, under D-052, D-332 and D-354; amends D-332 "Hastings ratio" and the n/n′ factor of `parallel-mechanisms.md` §5.10)
+
+- **API.** `UnlikeNeighbor(rel)` is a proposal law: the source is uniform among the
+  mobile, on-lattice neighbors of the target in `rel` that another cell owns; with none,
+  the attempt is null and still counts. It goes wherever a proposal relation goes:
+  `PottsProblem(…; proposal)`, `SequentialCPM(; proposal)`, `CheckerboardCPM(; proposal)`
+  and `@relations proposal = UnlikeNeighbor(Moore(1))`. `MetropolisHastings(; offset = 0)`
+  is an acceptance law, an algorithm choice only (D-052):
+  `SequentialCPM(; acceptance = MetropolisHastings())`; `@sweep MetropolisHastings(…)` is
+  an `ArgumentError`. `CPMFunction(…; attempts = k)` and `@sweep Metropolis(; attempts = k)`
+  make `k` copy attempts per mobile site in the sweep of each MCS: `k · N` attempts in one
+  sweep phase (`stats.attempts` counts them), `k` an integer of at least 1. Time advances
+  one MCS and the other phases (fields, updates, components, lifecycle, saving) run once,
+  so this differs from `k` steps, which run them `k` times and advance `k` MCS. The sweep
+  alone has the law of `k` plain sweeps. `@schedule repeat(n, sweep(fraction = 1//n))` is
+  the reverse: it splits the `N` attempts of one MCS into `n` passes with other phases
+  between them, and keeps the count.
+  The default is unchanged: uniform proposal, plain Metropolis, `attempts = 1`.
+- **One path.** The law is a type-level key of the sweep context (`#law`), absent for the
+  uniform draw, so the default context type and code are unchanged. `_source_dir` draws the
+  source and `_accept` passes the ratio to `MetropolisHastings`; `SequentialCPM`,
+  `skip_interior` and the checkerboard kernel (CPU and device) all call them. The
+  checkerboard's phase count is `parts^d · switches · k`.
+- **Ratio.** R = q(reverse)/q(forward) at the target: n_a/n_b for the uniform law and
+  n_a(m − n_a)/(n_b(m − n_b)) for `UnlikeNeighbor` (m the mobile on-lattice neighbors,
+  n_a and n_b those of the old and new owner). This is D-332's (n_a/u′)/(n_b/u). R = 0
+  when n_a = 0. At T ≤ 0 the acceptance is (ΔH < offset and R > 0) or (ΔH = offset with
+  probability min(R, 1)/2), which is Metropolis's limit when R = 1.
+- **Correction to §5.10 (amends D-332 "Hastings ratio").** `skip_interior` needs no n/n′
+  factor. It counts the skipped picks exactly, so its law per MCS is that of the all-site
+  chain, whose targets are uniform over all mobile sites; the D-332 ratio is then exact.
+  Exact kernel of the 4 × 4 periodic VonNeumann(1) torus (2 cells, J = 1, λ = 0.5,
+  V0 = (12, 4), T = 2, 50 MCS from one start, all 2^16 states), joint law of
+  (V1, |B|) against Boltzmann in total variation: `UnlikeNeighbor` with the D-332 ratio
+  7.0e-12, the uniform law with n_a/n_b 9.0e-9, the D-332 ratio times n/n′ 0.060 (E|B|
+  12.20 against 12.49), plain Metropolis 0.22. On the checkerboard the target is uniform
+  in the sub-region, which cancels (D-354); there is no `skip_interior` keyword there
+  (D-271), and `UnlikeNeighbor`'s null attempt plays its part.
+- **D-052's measured deviation of plain Metropolis.** On the complete graph (3 × 3
+  periodic Moore(1): each site neighbors the other 8; 3 cells of kinds 1, 2, 1, no medium,
+  J = [0 1 1; 1 1 2; 1 2 1], λ = 1, V0 = 3, T = 4, no cell may vanish), the volume vector
+  is a 28-state lumpable chain. Its exact stationary law against Boltzmann, in total
+  variation: plain Metropolis 0.327 (uniform law) and 0.198 (`UnlikeNeighbor`);
+  `MetropolisHastings` below 1e-10 for both.
+- **Tests (`lib/CorePotts/test/proposal_laws_tests.jl`).** Exact finite-time kinetics with
+  `UnlikeNeighbor` under Metropolis and Hastings on `SequentialCPM`, `skip_interior` and
+  `CheckerboardCPM`, on Closed 3 × 2, Periodic 3 × 3 and Closed 3 × 3 with a frozen site
+  (oracle_core.jl gains the law and frozen sites); Boltzmann reached by the Hastings
+  chains on the complete graph (both laws, both algorithms) and on the torus
+  (`skip_interior`, sequential, checkerboard); the negative control (plain Metropolis
+  misses Boltzmann, and matches its own exact stationary law); `attempts`: counts on every
+  sweep, one MCS of `attempts = 2` equal in law to two MCS (sequential, lumped chain;
+  checkerboard, transition oracle) with power against one MCS; a ROCm item on the
+  complete graph. All use 40 000 separately seeded runs and χ² z < 4.5 (z > 4.5 for the
+  controls).
+- **Open.** A `source` predicate on the law (only other cells, or only some kinds) is not
+  built. The foam reproduction (DV1) still uses the uniform law; switching it is a model
+  change with a re-run.
 
 ## D-359 Determinism by design, not by test; one cluster-root flag per model (2026-11-28; user rulings; amends D-343, D-354)
 

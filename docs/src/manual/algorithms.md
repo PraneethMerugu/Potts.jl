@@ -14,9 +14,10 @@ and in what that order does to the kinetics.
 
 Both take `acceptance` and `proposal` keywords, which default to the model's
 acceptance law and the problem's proposal neighborhood (see [Problems, solvers and
-solutions](@ref manual-problems)). In both algorithms the source of a copy is a uniformly
-drawn neighbor of the target in the proposal neighborhood; they differ in how targets are
-chosen.
+solutions](@ref manual-problems)). In both algorithms the source of a copy is drawn by the
+proposal law, by default a uniformly drawn neighbor of the target in the proposal
+neighborhood ([Proposal laws](@ref manual-algorithms-proposal-laws)); they differ in how
+targets are chosen.
 
 ## How `CheckerboardCPM` works
 
@@ -144,7 +145,9 @@ foam reproduction run this way.
   [Kinetics](@ref manual-algorithms-checkerboard-time)). `skip_interior = true` is
   equivalent to `SequentialCPM()` by construction. `CheckerboardCPM` has no such option:
   an attempt at an interior site already ends after two reads there.
-- **General proposal laws** with a Hastings correction are not supported yet.
+- **Proposal laws.** It works with [`UnlikeNeighbor`](@ref manual-algorithms-proposal-laws)
+  and `MetropolisHastings()` as they are: the skipped picks are counted exactly, so the
+  Hastings ratio needs no further factor.
 
 ### Example
 
@@ -204,3 +207,67 @@ Speed-ups over `SequentialCPM()`:
 | OpenVT case (a), 1400², one cell to 10⁴ cells | 2.83× (178 s against 504 s) | PC (AMD Ryzen AI Max+ 395), CPU, one run each |
 
 The docstring: [`SequentialCPM`](@ref).
+
+## [Proposal laws and the Hastings correction](@id manual-algorithms-proposal-laws)
+
+The proposal law draws the source of a copy at a target site `t`:
+
+| Law | The source of a copy at `t` |
+|---|---|
+| a relation, such as `VonNeumann(1)` (the default) | a uniformly drawn neighbor of `t` in the relation; a neighbor in the cell of `t`, a frozen one or one off the lattice ends the attempt |
+| `UnlikeNeighbor(VonNeumann(1))` | a uniformly drawn neighbor of `t` in another cell, mobile and on the lattice; with none, the attempt ends |
+
+Set the law in the model, `@relations proposal = UnlikeNeighbor(Moore(1))`, or for one
+solve, `SequentialCPM(; proposal = UnlikeNeighbor(Moore(1)))`. An attempt that ends still
+counts, so one MCS is `attempts · N` attempts under both laws. Under `UnlikeNeighbor`, fewer
+attempts end, so more copies are proposed per MCS and the kinetics per MCS are faster.
+
+Neither law is symmetric: the probability to propose a copy differs from the probability
+to propose its reverse. So `Metropolis` and `Barker` do not sample the Boltzmann law
+exactly. `MetropolisHastings()` corrects this. It accepts a copy with probability
+``\min(1, R\, e^{-(\Delta H - \varepsilon)/T})``, where ``R`` is the probability to propose
+the reverse copy divided by the probability to propose the copy. At the target, let ``m``
+be its mobile proposal neighbors on the lattice, ``n_a`` those in its old cell and ``n_b``
+those in the new one:
+
+- the uniform law: ``R = n_a / n_b``;
+- `UnlikeNeighbor`: ``R = n_a (m - n_a) / (n_b (m - n_b))``.
+
+When ``n_a = 0``, the reverse copy cannot be proposed, so ``R = 0`` and the copy is refused.
+A cell therefore never loses a site that has no proposal neighbor in the same cell, such
+as its last site.
+
+The correction is an algorithm choice: `SequentialCPM(; acceptance = MetropolisHastings())`
+or `CheckerboardCPM(; acceptance = MetropolisHastings())`, on every backend and with
+`skip_interior = true`. Each phase of `CheckerboardCPM` keeps the Boltzmann law, so the
+checkerboard samples it too. Use the correction when equilibrium statistics matter. For a
+reproduction, keep the law of the paper: published CPM models use uncorrected Metropolis,
+and their kinetics are defined by it.
+
+The size of the bias depends on the model. In the package's oracle test (three cells on a
+3 × 3 lattice where each site is a neighbor of every other), the stationary law of plain
+Metropolis is 0.33 (uniform law) and 0.20 (`UnlikeNeighbor`) from the Boltzmann law in
+total variation, and the corrected chains match it.
+
+```@example laws
+using Potts
+using Potts.Layouts
+
+@potts_model Unlike begin
+    @kinds medium cell
+    @lattice Lattice((40, 40); neighborhood = Moore(1))
+    @relations proposal = UnlikeNeighbor(Moore(1))
+    @energy begin
+        Volume(cell; target = 25.0, strength = 1.0)
+        contacts => 6.0 * (kind != neighbor_kind)
+    end
+    @sweep Metropolis(; temperature = 8.0, attempts = 2)
+end
+@named unlike = Unlike()
+prob = PottsProblem(
+    unlike, layout(Tiling((5, 5); region = (11:30, 11:30), kinds = [:cell]), unlike),
+    (0, 20)
+)
+sol = solve(prob, SequentialCPM(; acceptance = MetropolisHastings()); save_everystep = false)
+sol.stats.attempts == 20 * 2 * 40^2     # 2 attempts per site in each of 20 MCS
+```
