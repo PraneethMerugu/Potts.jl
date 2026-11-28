@@ -80,9 +80,7 @@ function cv_device_summary(u)
     act = Array(u.site.act)
     return (;
         alive = findall(>(0), v), kind2 = Array(u.cell.kind)[2],
-        # a fresh serial: past the initial ones (an entity without a live `to` takes a
-        # speculative slot every pass, and an unused slot leaves a serial gap)
-        birth2 = Array(u.cell.birth)[2] > 2,
+        birth2 = Array(u.cell.birth)[2],
         cluster2 = Array(u.cell.cluster)[2], keep1 = Array(u.cell.keep)[1],
         births = Array(u.model.births)[1],
         nconv = Array(u.model.nconv)[1], vt = Array(u.cell.V_target)[1:2],
@@ -92,7 +90,7 @@ function cv_device_summary(u)
 end
 
 const CV_EXPECTED = (;
-    alive = [1, 2], kind2 = 2, birth2 = true, cluster2 = 1, keep1 = 0, births = 1.0f0,
+    alive = [1, 2], kind2 = 2, birth2 = 3, cluster2 = 1, keep1 = 0, births = 1.0f0,
     nconv = 4.0f0,
     vt = Float32[32, 4], unlinked = true, cleared = true, kept = true,
 )
@@ -152,6 +150,22 @@ end
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 1, 1.0, 0.0)
+    end
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+# A NaN `p` at MCS 1 at the three `sub` sites: counted under `track = (:references,)`
+@potts_model CVNaN begin
+    @kinds medium cytoplasm lamellipodium
+    @parameters mobile = 0.0
+    @variables sub(site) = 0.0
+    @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
+    @energy cells => (volume - 16.0)^2
+    @constraint mobile > 0.5
+    @convert protrusion clusters(cytoplasm) begin
+        to = sibling(lamellipodium)
+        at = sub > 0.5
+        p = ifelse(mcs == 1, NaN, 0.0)
     end
     @sweep Metropolis(; temperature = 1.0)
 end
@@ -306,11 +320,9 @@ end
     @testset "@convert: several entities allocate lowest-first; the rest are deferred and \
         reported" begin
         prob = cv_many_problem()
-        # every slot request that does not fit is counted, whether or not the entity would
-        # convert (its decide runs only once it has a slot)
         sol = @test_logs (
             :warn,
-            r"allocation\(s\) deferred",
+            r"1 allocation\(s\) deferred",
         ) match_mode = :any solve(prob, SequentialCPM())
         u = sol.u[end]
         # entity 1 → slot 4, entity 2 → slot 5
@@ -377,6 +389,26 @@ end
         end
         prob = cv_many_problem(CVLarge; capacity = 6)      # control: the default bound
         @test solve(prob, SequentialCPM()).u[end].ownership[3, 3] == 4
+    end
+end
+
+@testitem "@convert: a NaN p is counted once per candidate on either path" setup = [
+    ConvertSetup,
+] tags = [:potts, :convert] begin
+    @testset "@convert: a NaN p is counted once per candidate on either path" begin
+        prob = remake(cv_many_problem(CVNaN); track = (:references,))
+        nan = r"p was NaN \(it converts nothing\): 3 time\(s\)"
+        @test haskey(init(prob, SequentialCPM()).ctx, Symbol("#convert"))
+        sol = @test_logs (:warn, nan) match_mode = :any solve(prob, SequentialCPM())
+        @test sol.u[end].ownership == prob.u0.ownership
+        on = CorePotts._PIPELINE_ON[]
+        CorePotts._PIPELINE_ON[] = false
+        try
+            @test !haskey(init(prob, SequentialCPM()).ctx, Symbol("#convert"))
+            @test_logs (:warn, nan) match_mode = :any solve(prob, SequentialCPM())
+        finally
+            CorePotts._PIPELINE_ON[] = on
+        end
     end
 end
 
