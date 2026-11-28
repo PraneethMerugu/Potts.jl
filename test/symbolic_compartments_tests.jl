@@ -142,6 +142,18 @@ end
             @sweep Metropolis(; temperature = 10.0)
         end
         @test roots(ClusterVolumeTerm(; name = :cv))
+        # no cluster term: the copy temperature reads the cluster volume (cell scope)
+        @potts_model ClusterTemperature begin
+            @kinds medium cytoplasm nucleus
+            @parameters J[kind, kind] = [0 16 16; 16 14 30; 16 30 14]
+            @lattice Lattice((30, 30); neighborhood = Moore(1))
+            @energy begin
+                cells => (volume - 30.0)^2
+                contacts => J[kind, neighbor_kind]
+            end
+            @sweep Metropolis(; temperature = 10.0 * cluster_volume / 64)
+        end
+        @test roots(ClusterTemperature(; name = :ct))
         # cluster membership read at copy time, cluster volumes kept by integer adds only
         @potts_model ClusterContacts begin
             @kinds medium cytoplasm nucleus

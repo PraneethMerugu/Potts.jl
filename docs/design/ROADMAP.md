@@ -170,9 +170,10 @@ The gaps and the items that carry them. State lives in the items below.
 
 **W0.6 Cluster roots in the CPU checkerboard's conflict scan.**
 - What: D-354's narrow cluster-root rule, built into today's conflict scan ahead of the
-  read layer. A compile-time flag is set when a copy-time term reads cluster aggregates
-  (`clusters(k)` energies; other copy-time scopes refuse `cluster_volume` and
-  `cluster_surface`) or when the commit adds non-integer floats to them. With the flag on,
+  read layer. A compile-time flag is set when a copy-time expression reads cluster
+  aggregates (`clusters(k)` energies, or any copy-time expression that names
+  `cluster_volume` or `cluster_surface`, such as a cell-scope `@sweep` temperature) or
+  when the commit adds non-integer floats to them. With the flag on,
   `_phase_conflict!` also claims the cluster root of each cell a block's copies can change
   (a second stamp array). The serial list keeps one segment per block, so the serial pass
   runs in (block, draw) order without a sort.
