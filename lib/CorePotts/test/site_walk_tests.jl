@@ -977,9 +977,6 @@ function target_suite(
     chains = chain_cases(rng)
     @test count(walked_target, chains) == length(chains)
     walk_suite(backend, todev; lanes, groups, ordered, targets = true, cases = chains)
-    # control: a rule that reads the ownership as pass 2 writes it moves a site twice
-    live(c) = round_ok(c, run_round(backend, todev, c; targets = true, live = true))
-    @test any(c -> live(c) != ALL_OK, chains)
     case = with_target!(with_ops(adjacent_case(; ops = ()), (DIVIDE,)), 3, 1)
     r = run_round(backend, todev, case; targets = true)
     @test round_ok(case, r) == ALL_OK && daughter(r, findfirst(==(1), r.list)) > 0
@@ -1421,6 +1418,12 @@ end
         ordered = true,
     )
     target_controls(cpu, copy)
+    # control: a rule that reads the ownership as pass 2 writes it moves a site twice. On
+    # the CPU one workgroup runs its lanes one after another, so a lane can read a site
+    # that an earlier lane moved (a device may read before it writes, and miss it).
+    chains = chain_cases(Xoshiro(77))
+    live(c) = round_ok(c, run_round(cpu, copy, c; groups = 1, targets = true, live = true))
+    @test any(c -> live(c) != ALL_OK, chains)
     target_rounds(cpu, copy)
     target_stress(cpu, copy; lanes = (nothing, 32), ordered = true)
     walk_bound(cpu, copy; targets = true, cases = target_cases(Xoshiro(31)))
