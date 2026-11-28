@@ -223,9 +223,11 @@ A ring of a cell quantity (the source's last axis is the cell slot) names a birt
 `births`: an `Int32` vector `st.history.births`, one entry per cell slot, that holds each
 slot's generation at the previous push (start it as a copy of `st.cell.generation`). A slot
 whose generation changed since then holds a new cell, whether made by a division or another
-allocation: the push writes its current value into every slot of its ring, so its lags
-before its first push read the value it had at that push. The push then copies the
-generations into the stamp.
+allocation: the push writes its current value into every slot of its ring, so after the
+push, lags that reach back past it read the value the cell had there. The push then copies
+the generations into the stamp. Before that push the ring still holds the slot's old
+values; a reader compares the stamp with the generation to tell a new cell from an old
+one.
 
 # Arguments
 - `:name => (part, array)`: the ring's name in `st.history`, and the source, for example
@@ -281,7 +283,8 @@ function (ph::HistoryPush)(st, p, ctx, key, mcs, backend)
     size(ring)[1:(end - 1)] == size(s) || throw(
         DimensionMismatch(
             "history ring $(size(ring)) does not match its source $(size(s)) plus a " *
-                "depth axis (grow rings with the state, e.g. `with_capacity`)"
+                "depth axis: rings are not resized, so build the ring from the source " *
+                "at its final size (after `with_capacity`)"
         )
     )
     depth = size(ring, ndims(ring))

@@ -260,12 +260,12 @@ function lower(x, env::LowerEnv)
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
         x, mcs = lower(args[1], env), env.bind[:mcs]
         op === history_lag && return _retarget_history(x, mcs, k, names)
-        # the sum of the lags 1:k, in the model's scalar type
+        # the sum of the lags 1:k, in the operand's own number type (a Dual stays a Dual)
         acc, j = gensym(:window), gensym(:lag)
         return quote
-            $acc = zero($(env.T))
-            for $j in 1:$k
-                $acc += $(env.T)($(_retarget_history(x, mcs, j, names)))
+            $acc = $(_retarget_history(x, mcs, 1, names))
+            for $j in 2:$k
+                $acc += $(_retarget_history(x, mcs, j, names))
             end
             $acc
         end
@@ -414,55 +414,74 @@ end
 
 """
 The reads in `ex` of the site, cell and model variables `names` → reads of their history
-ring `k` MCS back (`k` a literal or the name of a loop variable).
+ring `k` MCS back (`k` a literal or the name of a loop variable). A cell variable's read
+also carries its birth stamp and the generations (`_CellLagView`).
 """
 function _retarget_history(ex, mcs, k, names)
     ex isa Expr || return ex
-    if ex.head === :. && (
-            ex.args[1] == :(st.site) || ex.args[1] == :(st.model) ||
-                ex.args[1] == :(st.cell)
-        ) && ex.args[2].value in names
+    if ex.head === :. && ex.args[2] isa QuoteNode && ex.args[2].value in names
         name = ex.args[2].value
-        return :(Potts._LagView(st.history.$name, $mcs, $k))
+        ring = :(st.history.$name)
+        if ex.args[1] == :(st.cell)
+            born = Expr(:., :(st.history), QuoteNode(_history_births(name)))
+            return :(
+                Potts._CellLagView(
+                    $ring, $born, st.cell.generation, st.cell.$name, $mcs, $k
+                )
+            )
+        elseif ex.args[1] == :(st.site) || ex.args[1] == :(st.model)
+            return :(Potts._LagView($ring, $mcs, $k))
+        end
     end
     return Expr(ex.head, (_retarget_history(a, mcs, k, names) for a in ex.args)...)
 end
 
-# A lag reads the rings of the site, field, cell and model variables in its operand (a
-# referent's variable through `x[ref]` included: the current referent's history). Cell
-# trackers (`volume`, `kind`, …, `integral(…)`, contact counts) and references have no ring:
-# a lag of them would read the current state, so it is refused. Returns the names lagged.
-const _UNTRACKED_HISTORY = (
-    :volume, :surface, :kind, :generation, :birth, :cluster, :cluster_volume,
-    :cluster_surface, :euler, :largest_piece, :major_length,
-)
+# A lag keeps the history of variables only. Its operand may read site, field, cell and
+# model variables (each gets a ring), parameters and constants, through arithmetic and
+# Base functions. Any other read has no ring and is refused: built-ins (`volume`, `mcs`,
+# `centroid(…)`, …), edge variables, contact counts, references, `integral(…)`, folds over
+# cells and random draws. Returns the names lagged.
+const _HISTORY_ROLES = (:site, :field, :model, :cell)
+const _CONSTANT_ROLES = (:param, :kindtable)
+# the operations defined here that only compute with their arguments (`x[i]` reads; its
+# index is checked as a leaf: a reference or a built-in is refused there)
+_pure_history_op(op) = op === _nonzero || op === _intdiv || op === value_at ||
+    op isa ModelingToolkitBase.Pre
+# how a refused operation is written in a model
+function _history_op_text(op)
+    op === cell_centroid && return "`centroid(…)`"
+    (op === gather || op === population) && return "a fold over cells"
+    (op === random_uniform || op === random_normal || op === random_normal_above) &&
+        return "a random draw"
+    return "`$(nameof(op))`"
+end
+function _history_refusal(what)
+    return PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of site, \
+        field, cell and model variables; $what has none: store it in a variable updated \
+            @after_mcs and lag that")
+end
 function _history_operand(x)
     names = Set{Symbol}()
     _walk(x) do y
-        if iscall(y) && operation(y) === cell_integral
-            throw(
-                PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of \
-                    variables, not of `integral(…)`: store the integral in a cell \
-                        variable and lag that")
-            )
-        end
         i = info(y)
-        i === nothing && return
-        if i.role in (:site, :field, :model)
-            push!(names, i.name)
-        elseif i.role === :cell
-            get(i.options, :reference, false) === true && throw(
-                PottsCompileError("`Pre(x, k)` and `window_mean` of the reference \
-                    `$(i.name)` are not tracked; lag a variable read through it instead")
-            )
-            push!(names, i.name)
-        elseif i.role === :contact_count ||
-                (i.role === :builtin && i.name in _UNTRACKED_HISTORY)
-            throw(
-                PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of \
-                    variables; `$(i.name)` has none: store it in a variable updated \
-                        @after_mcs and lag that")
-            )
+        if i !== nothing
+            if i.role === :cell && get(i.options, :reference, false) === true
+                throw(_history_refusal("the reference `$(i.name)`"))
+            elseif i.role in _HISTORY_ROLES
+                push!(names, i.name)
+            elseif !(i.role in _CONSTANT_ROLES)
+                throw(_history_refusal("`$(i.name)`"))
+            end
+        elseif iscall(y)
+            op = operation(y)
+            if op === cell_integral || op === cluster_integral_sum
+                throw(_history_refusal("`integral(…)`"))
+            elseif !_pure_history_op(op) && op isa Function &&
+                    parentmodule(op) in (@__MODULE__, LatticePDE, CorePotts)
+                throw(_history_refusal(_history_op_text(op)))
+            end
+        else
+            SymbolicUtils.isconst(y) || throw(_history_refusal("`$y`"))
         end
     end
     return names
@@ -484,6 +503,27 @@ end
 end
 Base.@propagate_inbounds Base.getindex(v::_LagView, i::Integer) = v.ring[i + v.offset]
 Base.eltype(::Type{_LagView{R}}) where {R} = eltype(R)
+
+"""
+The lag of a cell variable: its ring slot, except for a cell made since the last push (its
+generation differs from the ring's birth stamp), whose lags read its current value.
+"""
+struct _CellLagView{R, S, G, C}
+    ring::R
+    stamp::S
+    gen::G
+    now::C
+    offset::Int
+end
+@inline function _CellLagView(ring, stamp, gen, now, mcs, k)
+    return _CellLagView(ring, stamp, gen, now, _LagView(ring, mcs, k).offset)
+end
+# a Potts cell column has one entry per cell slot, so `i` is the slot: the caller's bounds
+# on `now` cover `stamp` and `gen` (same length, checked by `HistoryPush`) and the ring slot
+Base.@propagate_inbounds function Base.getindex(v::_CellLagView, i::Integer)
+    return v.stamp[i] == v.gen[i] ? v.ring[i + v.offset] : v.now[i]
+end
+Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
 
 """Distinct site expressions `x` of `integral(x)` in the model's statements, as stored
 (`_integral_operand`): those read by a statement other than `@observed`, and with
