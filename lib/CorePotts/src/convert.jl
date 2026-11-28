@@ -6,10 +6,10 @@
 # the thread count nor on the order of the work items; only an entity that converts a site
 # takes a slot, and chains and cycles of entities convert at once. A pass in the pipeline's
 # slice (`_convert_slice`) runs through the allocation scan and the site walk
-# (`convert_pipeline.jl`); it gives the slots in the order of the `from` ids, not of the
-# entities. Every other pass runs the planner's stages below, on the CPU (the kernels as
-# plain loops, `_launch`) and on a device (KernelAbstractions kernels, enqueued without a
-# host round trip):
+# (`convert_pipeline.jl`). Both give the slots in the order of the entities' `from` ids.
+# Every other pass runs the planner's stages below, on the CPU (the kernels as plain loops,
+# `_launch`) and on a device (KernelAbstractions kernels, enqueued without a host round
+# trip):
 #
 #   reset      (cells)  the pass scratch and its flags
 #   entities   (cells)  each entity's `from` and `to` (alive referents, else 0); `from`'s
@@ -19,7 +19,8 @@
 #                       the lowest converted site by atomics
 #   allocate   (one item, only when an entity with conversions has no `to`): every reference
 #                       to a dead cell reset first (`release`), then each such entity, in
-#                       slot order, takes the lowest free slot (as division daughters do):
+#                       the order of its `from` id, takes the lowest free slot (as
+#                       division daughters do):
 #                       kind, generation + 1, the next `birth` serial, the entity's
 #                       cluster, unlinked, its cell variables at their defaults
 #   transfer   (cells)  once per entity with its conversion count (`transfer`)
@@ -86,9 +87,10 @@ The value is a vector `I[4]`, with `I = site_index_type` of the lattice. Its ent
 
  1. the sites converting in this pass;
  2. the sites asking for a slot in this pass;
- 3. the allocations deferred because no slot was free, since the last read point;
- 4. the entities skipped because their cells are too large for the Int32 moment scratch,
-    since the last read point.
+ 3. the planner's pass: the allocations deferred because no slot was free, since the
+    last read point (the pipeline's pass counts them in its own Int64 counters);
+ 4. the planner's pass: the entities skipped because their cells are too large for the
+    Int32 moment scratch, since the last read point.
 
 Every host read point adds entries 3 and 4 to `stats.lifecycle` (`conversions_deferred`
 and `conversions_skipped`) and sets them to zero. Potts reports the totals once per solve.
@@ -453,18 +455,22 @@ end
     return nothing
 end
 
-# one item: the reference reset, then the slots, lowest first, in entity (slot) order
+# one item: the reference reset, then the slots, lowest first, in the order of the entities'
+# `from` cells (as the pipeline's pass gives them)
 @inline function _cv_allocate_body!(
         _, ph::P, st, p, ctx, key, mcs, sc, links::LI,
         surf, births, ::Val{CL}
     ) where {P, LI, CL}
-    # bounds: the flag entry exists; r, cursor ≤ cap = length(cell.kind) (loop guards)
+    # bounds: the flag entry exists; f, cursor ≤ cap = length(cell.kind) (loop guards); r
+    # is an entity id (a cell id) or 0, checked
     @inbounds(sc.flag[_FLAG_ALLOCATE]) == 0 && return nothing
     cell = st.cell
     cap = length(cell.kind)
     _release_all!(ph.release, st, cap)
     cursor = 1
-    for r in 1:cap
+    for f in 1:cap
+        r = @inbounds sc.src[f]
+        r > 0 || continue
         (@inbounds(sc.n[r]) > 0 && @inbounds(sc.to[r]) == 0) || continue
         while cursor <= cap &&
                 (@inbounds(cell.volume[cursor]) > 0 || @inbounds(sc.held[cursor]) != 0)

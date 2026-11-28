@@ -96,10 +96,10 @@ const CV_EXPECTED = (;
 )
 
 # Several entities allocating in one pass: three cytoplasm clusters (cells 1, 2, 3), the
-# sweep frozen, every `sub` site converting at MCS 1. Entities allocate in slot order, each
-# the lowest free slot: with capacity 5 (free slots 4, 5) cells 1 and 2 get 4 and 5, cell
-# 3's allocation is deferred and counted (it converts nothing that MCS; later passes convert
-# nothing, p = 0).
+# sweep frozen, every `sub` site converting at MCS 1. Entities allocate in the order of
+# their `from` cells, each the lowest free slot: with capacity 5 (free slots 4, 5) cells 1
+# and 2 get 4 and 5, cell 3's allocation is deferred and counted (it converts nothing that
+# MCS; later passes convert nothing, p = 0).
 @potts_model CVMany begin
     @kinds medium cytoplasm lamellipodium
     @parameters mobile = 0.0
