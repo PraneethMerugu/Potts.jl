@@ -42,16 +42,17 @@
 # The CPU. Every coloring phase is one KA launch, whatever its size, in workgroups of a
 # fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one task
 # per thread). Its work items share no cell, so they reach the same decisions and leave the
-# same state in any order and on any number of tasks, and a shared-cell phase runs inline at
-# every thread count, so a CPU run is reproducible from its seed at any thread count.
-# Not yet for a copy step that reads or adds non-integer values to a cluster total, or reads
-# another cell's state through an index: the claim below covers a copy's own cells only, so
-# two items of one cluster race there at more than one thread.
+# same state in any order, and a shared-cell phase runs inline. A copy step that reads a
+# cluster total or adds non-integer values to one claims the cluster roots too
+# (`Footprint(; cluster_roots)`, below). Not yet for a copy step that reads another cell's
+# state through an index: two items can race there at more than one thread. Otherwise a
+# CPU run is reproducible from its seed on the same machine and thread count.
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
-# phase: its work item appends it to the serial list, and one work item runs the list after
-# the phase (`serial_kernel!`, on the CPU the host), against the state the phase left, with
+# phase: its work item lists it in its block's segment of the serial list, and one work
+# item runs the list after the phase (`serial_kernel!`, on the CPU the host), block after
+# block and each block's copies in draw order, against the state the phase left, with
 # nothing in flight. Only a shared-cell phase, which runs inline, decides such copies in
 # place.
 
@@ -130,15 +131,17 @@ end
 @inline _count!(cnt, blk) = (@inbounds cnt[blk] += Int32(1); nothing)
 
 # The serial list (`nothing` without whole-cell connectivity): the deferred copies of a
-# phase as (block, draw index) pairs, their count, the refusals for want of window (read
-# into `stats.connectivity_deferred`), and whether a veto without window defers its
-# undecided copies (`exact`). A copy is listed at most once per phase, so count ≤
-# length(blk).
+# phase, each block's draw indices in its own segment of `lid` (`cap` slots, in draw order)
+# with the block's count in `filled`, the phase's total in `count`, the refusals for want of
+# window (read into `stats.connectivity_deferred`), and whether a veto without window
+# defers its undecided copies (`exact`). A stay makes at most `cap` attempts and lists each
+# copy at most once, so filled[blk] ≤ cap.
 @inline function _push_serial!(sl, blk, lid)
-    i = Atomix.@atomic sl.count[1] += UInt32(1)          # count has one entry
-    # bounds: a copy is listed at most once per phase, so i ≤ length(blk) = length(lid)
-    @inbounds sl.blk[i] = Int32(blk)
-    @inbounds sl.lid[i] = lid
+    # bounds: blk ≤ nblocks = length(filled); one work item per block in a phase writes it
+    i = @inbounds sl.filled[blk] += UInt32(1)
+    # bounds: i ≤ cap, so (blk - 1) * cap + i ≤ nblocks * cap = length(lid)
+    @inbounds sl.lid[(blk - 1) * sl.cap + i] = lid
+    Atomix.@atomic sl.count[1] += UInt32(1)              # count has one entry
     return nothing
 end
 
@@ -245,19 +248,28 @@ end
     block_stay!(block_coords(a.layout, i), _stay_args(a)..., Val(false))
 end
 
-# the phase's listed copies in list order, then the list is emptied (one work item, or the
-# host)
+# the phase's listed copies, block after block in linear order and each block's in draw
+# order, then the list is emptied (one work item, or the host); the walk stops after the
+# last listed copy, so a phase with none reads one word
 function serial_pass!(st, f, p, ctx, law, key, mcs, layout, off, tk, cnt, status, sl)
-    # bounds: count[1] ≤ length(sl.blk) = length(sl.lid) (see `_push_serial!`)
-    for i in 1:Int(@inbounds sl.count[1])
-        blk = Int(@inbounds sl.blk[i])
+    left = Int(@inbounds sl.count[1])                    # count has one entry
+    for blk in 1:length(sl.filled)
+        left <= 0 && break
+        m = Int(@inbounds sl.filled[blk])                # bounds: blk ≤ length(filled)
+        m == 0 && continue
         lo, side = block_region(layout, block_coords(layout, blk), off)
-        block_attempt!(
-            blk, st, f, p, ctx, law, key, mcs, lo, side,
-            @inbounds(sl.lid[i]), tk, cnt, status, sl, Val(true)
-        )
+        for i in 1:m
+            # bounds: i ≤ filled[blk] ≤ cap (see `_push_serial!`)
+            lid = @inbounds sl.lid[(blk - 1) * sl.cap + i]
+            block_attempt!(
+                blk, st, f, p, ctx, law, key, mcs, lo, side, lid, tk, cnt, status, sl,
+                Val(true)
+            )
+        end
+        @inbounds sl.filled[blk] = UInt32(0)             # bounds: blk ≤ length(filled)
+        left -= m
     end
-    @inbounds sl.count[1] = UInt32(0)
+    @inbounds sl.count[1] = UInt32(0)                    # count has one entry
     return nothing
 end
 # the serial pass with the sweep's launch arguments `a` (as `_stay_args`)
@@ -371,7 +383,8 @@ end
 # the cells a copy's target and source belong to (`kind` of a neighbor is read at the
 # neighbor's cell, and no kind changes inside a sweep), so sharing a cell is the only way
 # two items of one phase can invalidate each other, except through state reached from a
-# cell: a cluster total, or another cell's columns through an index (not claimed yet).
+# cell: a cluster total (claimed below when the model asks), or another cell's columns
+# through an index (not claimed yet).
 #
 # The claim covers every cell a work item can touch, not only its target's: a proposal's
 # source lies within `radius(proposal)` of the target, and the commit hooks write the
@@ -382,10 +395,28 @@ end
 # reads, so it holds whatever a commit hook writes. One 8-byte stamp per cell holds the
 # phase's token and the block that first claimed it, so a scan costs one read and one write
 # per (site, offset) and allocates nothing.
-function _claim_columns(::KernelAbstractions.CPU, cell)
-    return (; stamp = zeros(UInt64, length(cell.volume)), token = Ref(UInt32(0)))
+#
+# Cluster roots. A cluster's totals live at its root, which can lie anywhere. A copy
+# changes only the totals of its own two cells' clusters, and its cells own a site of the
+# copy zone: the sub-region and the sites within `radius(proposal)` of it. When the model's
+# footprint sets `cluster_roots` (a copy-step function reads the totals, or the commit adds
+# non-integer values to them), the scan also claims the root of every copy-zone cell, in a
+# second stamp array indexed by root, so two items that can change one cluster's totals
+# make the phase run inline. Integer adds alone commute and need no claim. Without the flag
+# `root` is `nothing` and the scan compiles without the root claim.
+function _claim_columns(::KernelAbstractions.CPU, cell, roots::Bool, zone::Int)
+    n = length(cell.volume)
+    roots && !haskey(cell, :cluster) && throw(
+        ArgumentError(
+            "Footprint(; cluster_roots = true): the state has no `cluster` cell column"
+        )
+    )
+    return (;
+        stamp = zeros(UInt64, n), root = roots ? zeros(UInt64, n) : nothing, zone,
+        token = Ref(UInt32(0)),
+    )
 end
-_claim_columns(backend, cell) = nothing
+_claim_columns(backend, cell, roots, zone) = nothing
 
 function _phase_conflict!(st, cache::CheckerboardCache, lat, layout, off)
     return _phase_conflict!(st, cache.claim, cache.reach, lat, layout, off)
@@ -400,12 +431,12 @@ function _phase_conflict!(
     # 4 billion phases: the stamps restart with the token
     if tok == UInt64(typemax(UInt32))
         fill!(claim.stamp, UInt64(0))
+        claim.root === nothing || fill!(claim.root, UInt64(0))
         tok = UInt64(0)
     end
     tok += 1
     claim.token[] = UInt32(tok)
-    hi = tok << 32
-    stamp, σ = claim.stamp, st.ownership
+    stamp, root, σ = claim.stamp, claim.root, st.ownership
     box = CartesianIndices(ntuple(_ -> (-reach):reach, Val(N)))
     for I in CartesianIndices(layout.nblocks)
         bc = map(i -> i - 1, Tuple(I))
@@ -422,17 +453,30 @@ function _phase_conflict!(
                 c = @inbounds σ[linear_index(lat, z)]
                 # the medium holds no cell columns
                 c == 0 && continue
-                v = @inbounds stamp[c]
-                if v >>> 32 == tok
-                    # a second work item, one cell
-                    (v & 0xffffffff) == blk || return true
-                else
-                    @inbounds stamp[c] = hi | blk
-                end
+                # a second work item, one cell
+                _claim!(stamp, c, tok, blk) && return true
+                _claim_root!(root, st.cell, c, δ, claim.zone, tok, blk) && return true
             end
         end
     end
     return false
+end
+
+# Stamp `stamp[i]` for block `blk` in the phase with token `tok`; whether another block
+# holds it already. i ≤ length(stamp): a cell id, or a cluster root (also a cell id).
+@inline function _claim!(stamp, i, tok::UInt64, blk::UInt64)
+    v = @inbounds stamp[i]                               # bounds: see above
+    v >>> 32 == tok && return (v & 0xffffffff) != blk
+    @inbounds stamp[i] = tok << 32 | blk                 # bounds: see above
+    return false
+end
+
+# the root claim of cell `c`, seen at offset `δ` from a sub-region site: only a copy-zone
+# cell's root (`zone` = the proposal radius)
+_claim_root!(::Nothing, cell, c, δ, zone, tok, blk) = false
+function _claim_root!(root::AbstractVector, cell, c, δ, zone, tok, blk)
+    maximum(abs, Tuple(δ)) <= zone || return false
+    return _claim!(root, cluster_of(cell, c), tok, blk)
 end
 
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
@@ -498,9 +542,8 @@ function CheckerboardCache(
         nothing
     else
         (;
-            blk = z(Int32, nblocks(layout) * cld(nbox, switches)), lid = z(
-                UInt32, nblocks(layout) * cld(nbox, switches)
-            ),
+            lid = z(UInt32, nblocks(layout) * cld(nbox, switches)),
+            filled = z(UInt32, nblocks(layout)), cap = cld(nbox, switches),
             count = z(UInt32, 1), deferred = z(UInt32, 1),
             exact = f.connectivity.exact_veto,
         )
@@ -510,7 +553,7 @@ function CheckerboardCache(
         @warn "CheckerboardCPM on a device: $n work items per phase \
             (blocks $(layout.nblocks)) leave the GPU mostly idle; a lattice this small \
                 runs as fast or faster on the CPU" maxlog = 1
-    claims = _claim_columns(backend, cell)
+    claims = _claim_columns(backend, cell, f.footprint.cluster_roots, radius(proposal))
     status = z(UInt32, 1)
     kernel = block_kernel!(backend)
     full = _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
@@ -564,7 +607,7 @@ function checkerboard_mcs!(
         if _phase_conflict!(a0.st, cache, a0.ctx.lattice, l, off)
             # a shared-cell phase: one work item after another, so each decision sees
             # what the item before it left: exact (the ΔH sum reconciles with the
-            # trajectory) and independent of the thread count
+            # trajectory)
             sa = _stay_args(a)
             for I in CartesianIndices(l.nblocks)
                 block_stay!(Tuple(I) .- 1, sa..., Val(true))

@@ -249,27 +249,30 @@ with [`SequentialCPM`](@ref).
 
 Cell trackers stay exact: moments add atomically and re-center once per MCS, pieces
 trackers add their changes, and an `@on_copy` write that reads its own cell value adds the
-difference. A float-valued column summed by concurrent commits can differ in its last bits
-with the thread count; an integer column is exact. `stats.accepted` and `stats.committed`
-count the copies (they are equal) and are brought up to date at the host read points. A
-copy whose decision needs a whole-cell search (a `Global` veto without a window, or pieces
-off their local fast path) is decided after its phase by one work item, with no copy in
-flight.
+difference. On a device, a float-valued column summed by concurrent commits can differ in
+its last bits from run to run; an integer column is exact. `stats.accepted` and
+`stats.committed` count the copies (they are equal) and are brought up to date at the host
+read points. A copy whose decision needs a whole-cell search (a `Global` veto without a
+window, or pieces off their local fast path) is decided after its phase by one work item,
+with no copy in flight.
 
 Every phase is checked before it runs. A phase whose work items share a cell (possible when
-a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another, at
-every thread count. Every other phase is a coloring: its items share no cell that a
-decision or commit touches. It runs as one launch, and its whole-cell searches run after
-it, so it reaches the same decisions in any order and on any number of threads. A CPU run
-is therefore reproducible from its seed at any thread count, with one exception for now: the
-check claims a copy's own cells only, so a model whose copy step reads a cluster total or
-adds non-integer values to one (compartments: the cluster volume and surface), or reads
-another cell's state through an index, is reproducible only on one Julia thread. A device
-run depends on the timing of the work items and is not reproducible. Because shared-cell
-phases run inline, cells wider than the spacing gain nothing from threads. How many phases
-run inline depends on the layout and the state: with the default 2D layout (spacing 8
-sites), in the measured tilings, 10 × 10 cells ran every phase inline and 5 × 5 cells ran
-none inline.
+a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another. Every
+other phase is a coloring: its items share no cell that a decision or commit touches. It
+runs as one launch, and its whole-cell searches run after it, so its decisions do not
+depend on the order of its items. When a copy step reads a cluster total or adds
+non-integer values to one (compartments: the cluster volume and surface;
+[`Footprint`](@ref)`(; cluster_roots = true)`), the check also claims the cluster of every
+cell that an item's copies can change, so two items that can change one cluster's totals
+make the phase run inline, and every read of a cluster total is exact. The check does not
+cover a copy step that reads another cell's state through an index: at more than one Julia
+thread, two items can race there. Otherwise a CPU run is reproducible from its seed on the
+same machine and thread count. A device run depends on the timing of the work items and is
+not reproducible.
+Because shared-cell phases run inline, cells wider than the spacing gain nothing from
+threads. How many phases run inline depends on the layout and the state: with the default
+2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every phase inline
+and 5 × 5 cells ran none inline.
 
 On the CPU, a coloring phase runs in workgroups of 256 blocks, spread over the Julia
 threads; a phase of at most 256 blocks runs on the calling task. In a threaded ensemble,

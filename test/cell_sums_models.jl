@@ -1,5 +1,4 @@
-# The models of test/cell_sums.jl, also loaded by its `-t 4` / `-t 8` processes and by
-# the device tests (test/gpu.jl).
+# The models of test/cell_sums.jl, also loaded by the device tests (test/gpu.jl).
 isdefined(@__MODULE__, :JiangLike) || include(joinpath(@__DIR__, "fields_jiang_model.jl"))
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 module CsPDE

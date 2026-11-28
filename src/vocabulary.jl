@@ -3199,8 +3199,8 @@ none. In the writes, `created` is true for the conversion that allocated `to` an
 otherwise.
 
 A compound write (`x[to] += e`, `m += e`) adds `e` once per converted site. The adds of one
-pass are an exact fixed-point sum per target, so the result is the same for every
-thread count and on every backend. Every `e` reads the state from before the writes: an `e`
+pass are an exact fixed-point sum per target, so the result does not depend on the order
+of the adds. Every `e` reads the state from before the writes: an `e`
 may not read a variable the pass writes (refused at build). The writes are evaluated twice
 (an exponent pass and a sum pass); `rand()` is a counter draw, the same in both.
 """

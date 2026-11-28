@@ -120,6 +120,65 @@ end
     end
 end
 
+@testitem "a copy step that reads cluster totals claims cluster roots" setup = [
+    SymbolicSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "a copy step that reads cluster totals claims cluster roots" begin
+        σ, kinds, groups = compartment_state()
+        u0 = [ownership => σ, kind => kinds, cluster => groups]
+        roots(sys) = PottsProblem(sys, u0, (0, 1)).f.footprint.cluster_roots
+        # cluster terms in ΔH, and the commit's float adds to `cluster_surface`
+        @test roots(Compartments(; name = :comp))
+        # a cluster term on the cluster volume alone, whose commit adds are integers
+        @potts_model ClusterVolumeTerm begin
+            @kinds medium cytoplasm nucleus
+            @parameters J[kind, kind] = [0 16 16; 16 14 30; 16 30 14]
+            @lattice Lattice((30, 30); neighborhood = Moore(1))
+            @energy begin
+                cells => (volume - 30.0)^2
+                contacts => J[kind, neighbor_kind]
+                clusters(cytoplasm) => (cluster_volume - 64.0)^2
+            end
+            @sweep Metropolis(; temperature = 10.0)
+        end
+        @test roots(ClusterVolumeTerm(; name = :cv))
+        # no cluster term: the copy temperature reads the cluster volume (cell scope)
+        @potts_model ClusterTemperature begin
+            @kinds medium cytoplasm nucleus
+            @parameters J[kind, kind] = [0 16 16; 16 14 30; 16 30 14]
+            @lattice Lattice((30, 30); neighborhood = Moore(1))
+            @energy begin
+                cells => (volume - 30.0)^2
+                contacts => J[kind, neighbor_kind]
+            end
+            @sweep Metropolis(; temperature = 10.0 * cluster_volume / 64)
+        end
+        @test roots(ClusterTemperature(; name = :ct))
+        # cluster membership read at copy time, cluster volumes kept by integer adds only
+        @potts_model ClusterContacts begin
+            @kinds medium cytoplasm nucleus
+            @parameters J[kind, kind] = [0 16 16; 16 14 30; 16 30 14]
+            @lattice Lattice((30, 30); neighborhood = Moore(1))
+            @energy begin
+                cells => (volume - 30.0)^2
+                contacts => ifelse(
+                    cluster[owner] == cluster[neighbor_owner], 2.0, J[kind, neighbor_kind]
+                )
+            end
+            @sweep Metropolis(; temperature = 10.0)
+        end
+        prob = PottsProblem(ClusterContacts(; name = :cc), u0, (0, 1))
+        @test haskey(prob.u0.cell, :cluster_volume)
+        @test !prob.f.footprint.cluster_roots
+        # no compartments
+        σc, kc = two_kind_blocks()
+        census = PottsProblem(
+            Census(; name = :census), [ownership => σc, kind => kc], (0, 1)
+        )
+        @test !census.f.footprint.cluster_roots
+    end
+end
+
 @testitem "compartment validation" setup = [SymbolicSetup] tags = [:potts, :symbolic] begin
     @testset "compartment validation" begin
         @test_throws Potts.PottsCompileError mtkcompile(

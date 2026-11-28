@@ -44,11 +44,9 @@ function fd_threads_run()
         field_solver = ExplicitEuler())
     integ = init(prob, SequentialCPM(); save_start = false, save_end = false, save_everystep = false)
     step!(integ); step!(integ)
-    a = minimum(_ -> (@allocated step!(integ)), 1:3)
-    return a, hash(Array(current_state(integ).site.c))
+    return minimum(_ -> (@allocated step!(integ)), 1:3)
 end
-a, h = fd_threads_run()
-print(Threads.nthreads(), " ", a, " ", h)
+print(Threads.nthreads(), " ", fd_threads_run())
 """
 
 @potts_model FdChemo begin

@@ -239,15 +239,24 @@ struct Proposal{N}
 end
 
 """
-    Footprint(; read = 1, write = 0, source_read = -1, source_write = -1)
+    Footprint(; read = 1, write = 0, source_read = -1, source_write = -1,
+              cluster_roots = false)
 
 The lattice distances that a model's copy-step functions read and write, which set the
-spacing of [`CheckerboardCPM`](@ref)'s blocks.
+spacing of [`CheckerboardCPM`](@ref)'s blocks, and whether they reach cluster totals.
 
 The distances are Chebyshev distances in sites. Reads and writes anchored at the source
 reach [`radius`](@ref)`(proposal)` further from the target. The effective read distance is
 the largest of `read`, the proposal radius and the source read reach; the effective write
 distance is the larger of `write` and the source write reach.
+
+A cluster total lives at the cluster's root, which can be far from the copy. With
+`cluster_roots = true`, `CheckerboardCPM` on the CPU also checks that no two work items of
+a phase can change the totals of one cluster, and otherwise runs the phase one item after
+another. Set it when a copy-step function reads `cluster_volume` or `cluster_surface`, or
+when the commit adds non-integer values to them (a float `cluster_surface`). Integer adds
+alone, as [`commit_cluster_volume!`](@ref) makes, give the same totals in any order and do
+not need it. Symbolic models (`Potts.PottsProblem`) set it from their generated code.
 
 # Keywords
 - `read = 1`: the largest distance from the target that the functions read.
@@ -256,6 +265,8 @@ distance is the larger of `write` and the source write reach.
 - `source_read = -1`: the largest distance from the source that they read, `-1` for none.
 - `source_write = -1`: the largest distance from the source that they write, `-1` for
   none.
+- `cluster_roots = false`: whether the functions read the cluster totals of a copy's cells
+  or add non-integer values to them. The state then needs a `cluster` cell column.
 
 # Examples
 ```jldoctest
@@ -272,6 +283,7 @@ Base.@kwdef struct Footprint
     write::Int = 0
     source_read::Int = -1
     source_write::Int = -1
+    cluster_roots::Bool = false
 end
 
 """

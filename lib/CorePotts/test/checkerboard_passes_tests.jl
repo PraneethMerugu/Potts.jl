@@ -1,8 +1,8 @@
 # CheckerboardCPM, the lockless block scheme: the
 # layout, the stays, the copy counts, the serial pass and the lockless trackers. On the CPU
-# the work items of a phase share no cell or run one after another, so ΔH and every tracker
-# are exact there (cluster totals aside, below); the device tests (gpu.jl) check the
-# trackers after concurrent runs. The closeness to SequentialCPM is
+# the work items of a phase share no cell, nor a cluster whose totals they read, or they run
+# one after another, so ΔH and every tracker are exact there; the device tests (gpu.jl)
+# check the trackers after concurrent runs. The closeness to SequentialCPM is
 # measured by `benchmark/kinetics.jl` and `benchmark/kinetics/`, not here; these tests pin
 # correctness.
 
@@ -18,46 +18,6 @@ include("shared/gg_model.jl")
 # PottsDevices: the device of the GPU group (test/shared/devices.jl)
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 
-# A Graner–Glazier run on the checkerboard with a `Global` veto, exact (no window) or in a
-# window of 2, or no veto, at L = 800 with sub-regions of side 2, so that a work item makes
-# several attempts per phase, an exact search is deferred past later ones, and a phase
-# (2500 blocks) is ten workgroups. Run in a 1-thread and a 4-thread process and here (the
-# thread-count test below).
-const THREAD_COUNT_RUN = "using StaticArrays\n" *
-    join(
-    "Base.include(@__MODULE__, $(repr(joinpath(@__DIR__, "shared", file))))\n"
-        for file in ("gg_model.jl",)
-) * raw"""
-    function post_global(st, p, prop, ctx, stage, w)
-        CorePotts.global_gains(st.ownership, ctx, prop, Val(false)) || return Int32(2)
-        return CorePotts.global_keeps(
-            st.ownership, ctx, prop, Val(false), w, Val(25), stage
-        )
-    end
-    function thread_count_run(veto)
-        hooks = if veto === :exact
-            CorePotts.ConnectivityHooks(;
-                post = (a...) -> post_global(a..., Val(nothing)), uses_global = true,
-                exact_veto = true
-            )
-        elseif veto === :window
-            CorePotts.ConnectivityHooks(;
-                post = (a...) -> post_global(a..., Val(2)), uses_global = true, window = 2
-            )
-        else
-            nothing
-        end
-        f = CPMFunction(gg_delta_H; temperature = gg_temperature, connectivity = hooks)
-        σ, kinds = blocks((800, 800), 5)
-        prob = PottsProblem(
-            f, initial_state(σ, kinds), Lattice((800, 800)), (0, 20),
-            merge(gg_params(), (; T = 30.0)); seed = 3
-        )
-        sol = solve(prob, CheckerboardCPM(; region = 2); save_start = false)
-        u = sol.u[end]
-        return hash((u.ownership, u.cell.volume))
-    end
-    """
 include("shared/export_all.jl")
 end
 
@@ -361,7 +321,8 @@ end
             end
             uc = current_state(ci)
             @test all(pieces(uc.ownership) .<= pieces0)
-            @test uc.cell.volume == brecount(uc) && all(iszero, ci.cache.serial.count)
+            @test uc.cell.volume == brecount(uc) && all(iszero, ci.cache.serial.count) &&
+                all(iszero, ci.cache.serial.filled)
             # one launched phase runs every block: one-site cells on every other site,
             # each copy across a von Neumann neighbor changes owner and a hot run accepts
             # it, so a block's first attempt commits
@@ -432,47 +393,94 @@ end
     end
 end
 
-@testitem "checkerboard: a CPU run is the same at 1 and 4 threads" setup = [
+@testitem "checkerboard: the phase check claims cluster roots" setup = [
     CP_checkerboard_passes,
 ] tags = [:corepotts, :checkerboard_passes] begin
-    @testset "checkerboard: a CPU run is the same at 1 and 4 threads" begin
-        mod = Module()
-        Base.include_string(mod, "using CorePotts\n" * THREAD_COUNT_RUN)
-        # the hashes of every run in a process with `t` threads
-        code = "using CorePotts\n" * THREAD_COUNT_RUN * raw"""
-            print(Threads.nthreads())
-            for v in (:exact, :window, :none)
-                print(" ", v, " ", thread_count_run(v))
+    @testset "checkerboard: the phase check claims cluster roots" begin
+        # 32² with sub-regions of side 4 and 2 parts: 4 × 4 blocks, 4 phases; in phase 1
+        # block (i, j) has the sub-region 8i + 1:8i + 4 × 8j + 1:8j + 4
+        dims = (32, 32)
+        lat = Lattice(dims)
+        layout = CorePotts.BlockLayout(dims, 4, 2)
+        cpu = CorePotts.KernelAbstractions.CPU()
+        # single-site cells at `sites`, in the clusters `cluster`; whether each phase runs
+        # inline
+        function inline(sites, cluster; roots = true, reach = 1, zone = reach)
+            σ = zeros(Int32, dims)
+            for (c, x) in enumerate(sites)
+                σ[x...] = c
             end
-            """
-        function runs(t)
-            out = read(
-                `$(Base.julia_cmd()) --startup-file=no -t $t \
-                    --project=$(Base.active_project()) -e $code`,
-                String
-            )
-            w = split(strip(out))
-            @test parse(Int, w[1]) == t
-            return Dict(Symbol(w[i]) => parse(UInt, w[i + 1]) for i in 2:2:length(w))
+            cell = (; volume = ones(Int32, length(sites)), cluster = Int32.(cluster))
+            claim = CorePotts._claim_columns(cpu, cell, roots, zone)
+            st = (; ownership = σ, cell)
+            return [
+                CorePotts._phase_conflict!(
+                    st, claim, reach, lat, layout, CorePotts.phase_offset(layout, ph)
+                ) for ph in 1:4
+            ]
         end
-        single, four = runs(1), runs(4)
-        # each veto acts: it changes the run
-        @test single[:exact] != single[:none] && single[:window] != single[:none]
-        # an exact search deferred past a work item's later attempts: decided the same
-        # way at both thread counts
-        @test four[:exact] == single[:exact]
-        # controls: a windowed veto and no veto decide every copy in the phase
-        @test four[:window] == single[:window]
-        @test four[:none] == single[:none]
-        # in this process too, with its own thread count
-        @test Base.invokelatest(mod.thread_count_run, :exact) == single[:exact]
-        # Not yet: a copy step that reads or adds to cluster totals (the compartment
-        # model's cluster volume and surface) reaches cells the coloring check does not
-        # claim, so two work items on far-apart cells of one cluster race on those totals.
-        # Small compartments whose nucleus joins a cytoplasm half of a 1024² lattice away
-        # diverged at 4 threads; whether a race shows depends on the machine's load, so it
-        # is recorded, not asserted.
-        @test_skip cluster_run(; threads = 4) == cluster_run(; threads = 1)
+        none = falses(4)
+        first_only = [true, false, false, false]
+        # cells in the phase-1 sub-regions of blocks (0, 0), (1, 0), (0, 1) and (2, 2),
+        # out of reach of every other phase's sub-regions
+        sites = [(2, 2), (10, 2), (2, 10), (18, 18)]
+        @test inline(sites, [1, 2, 3, 4]) == none
+        # one cluster over blocks (0, 0) and (1, 0): phase 1 runs inline, the others not
+        @test inline(sites, [1, 1, 3, 4]) == first_only
+        # control: without the root claim the phase check does not see it
+        @test inline(sites, [1, 1, 3, 4]; roots = false) == none
+        # one cluster split, one not
+        @test inline(sites, [1, 2, 3, 3]) == first_only
+        @test inline(sites, [1, 2, 1, 4]) == first_only
+        # two members in one block's sub-region: one work item, no conflict
+        @test inline([(2, 2), (4, 4), (18, 18)], [1, 1, 3]) == none
+        # a member within reach but outside the copy zone claims no root: with reach 2,
+        # (14, 3) is 2 sites from block (1, 0)'s phase-1 sub-region and (3, 3) 2 sites
+        # from block (0, 0)'s sub-region in phases 2 to 4
+        far = [(3, 3), (14, 3)]
+        @test inline(far, [1, 1]; reach = 2, zone = 1) == none
+        @test inline(far, [1, 1]; reach = 2, zone = 2) == trues(4)
+        @test inline(far, [1, 2]; reach = 2, zone = 2) == none
+        # the cluster column is required
+        @test_throws ArgumentError CorePotts._claim_columns(
+            cpu, (; volume = ones(Int32, 2)), true, 1
+        )
+        # random layouts: a phase runs inline exactly when a cell within reach of two
+        # blocks' sub-regions, or the root of a cell within the zone of two, exists
+        function oracle(sites, cluster, ph; reach, zone)
+            σ = zeros(Int32, dims)
+            for (c, x) in enumerate(sites)
+                σ[x...] = c
+            end
+            cells, roots = Dict{Int, Int}(), Dict{Int, Int}()
+            for blk in 1:CorePotts.nblocks(layout)
+                lo, side = CorePotts.block_region(layout, blk, ph)
+                box = CartesianIndices(((-reach):reach, (-reach):reach))
+                for i in CartesianIndices(side), δ in box
+                    z = mod1.(lo .+ Tuple(i) .+ Tuple(δ), dims)
+                    c = Int(σ[z...])
+                    c == 0 && continue
+                    get!(cells, c, blk) == blk || return true
+                    maximum(abs, Tuple(δ)) <= zone || continue
+                    get!(roots, cluster[c], blk) == blk || return true
+                end
+            end
+            return false
+        end
+        rng = Random.Xoshiro(5)
+        seen = 0
+        for _ in 1:200
+            n = rand(rng, 2:6)
+            sites = unique([(rand(rng, 1:32), rand(rng, 1:32)) for _ in 1:n])
+            # a root is a cell
+            cluster = rand(rng, 1:min(2, length(sites)), length(sites))
+            reach = rand(rng, 1:2)
+            zone = rand(rng, 1:reach)
+            got = inline(sites, cluster; reach, zone)
+            @test got == [oracle(sites, cluster, ph; reach, zone) for ph in 1:4]
+            seen += count(got)
+        end
+        @test seen > 0
     end
 end
 

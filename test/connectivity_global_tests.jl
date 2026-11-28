@@ -142,9 +142,10 @@ end
         # an old run's refusals, still on the counter (not yet read)
         integ.cache.serial.deferred .= UInt32(7)
         integ.cache.serial.count .= UInt32(3)
+        integ.cache.serial.filled .= UInt32(1)
         reinit!(integ)
         @test all(iszero, integ.cache.serial.deferred) &&
-            all(iszero, integ.cache.serial.count)
+            all(iszero, integ.cache.serial.count) && all(iszero, integ.cache.serial.filled)
         Potts.CorePotts.current_state(integ)
         @test integ.stats.connectivity_deferred == 0
         # and the new run counts from 0: the same as a fresh integrator with the same seed
