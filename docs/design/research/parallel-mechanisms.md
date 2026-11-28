@@ -256,8 +256,7 @@ adds are Int32, so it gets no extra conflicts.
 The rule is applied per model, through the `cluster_roots` flag of 5.1. With the flag on,
 the root of every copy-zone cell joins W. A cell outside any cluster is its own root
 (`cluster_of`, `compartments.jl:35`), so its root adds no cell to W. With the flag off, no
-root joins W. Whether the flag should be narrowed to the kinds whose terms read the root is
-open (10, Q6).
+root joins W. The flag stays per model, not per kind (D-359, 10).
 
 A cell's state needs protection when both conditions hold:
 
@@ -336,9 +335,10 @@ device from RL2.
 2. **A sequential order.** A phase gives the same state as running its work items one at a
    time in a pseudo-random order: the key order of 5.4. Each item makes all the attempts of
    its stay before the next item starts.
-3. **Independent of thread count.** The result does not depend on the thread count, the
-   workgroup size or the timing of the items. On the CPU it is equal bit for bit, float
-   columns included.
+3. **Independent of thread count, by design.** The result does not depend on the thread
+   count, the workgroup size or the timing of the items. On the CPU it is equal bit for
+   bit, float columns included. This follows from the design and is not tested; the docs
+   promise the same result only on the same machine, thread count and device (D-359).
 4. **Reproducible from the seed.** The key order and every draw come from the counter RNG.
 
 The third guarantee is stronger than the docstring's today. It says a float column summed by
@@ -482,7 +482,8 @@ unless another file is named.
    its low bits the attempt (`_block_lid`, line 127). The host sorts on the CPU. A device
    sorts inside `serial_kernel!` from RL2.
 6. **New.** The key mixer and its RNG stream (5.4). Two statistics: the rounds per phase
-   and the number of phases with at least one conflict (RL-Q6).
+   and the number of phases with at least one conflict, as diagnostics for the region
+   sweep.
 7. **The model function.** `CPMFunction` gains `reads` (5.2).
 8. **The angle-term refusal.** RL1 deletes `check_algorithm` for angle terms
    (`src/problem.jl:41-53`) on every backend (5.6).
@@ -758,7 +759,8 @@ cluster term. The margins are those of `checkerboard-kinetics.md` §4 (5 % kinet
 static). Also, |parallel − sequential| must be at most 20 % of the term's own effect,
 measured as `SequentialCPM` with and without the term. A negative control with a known bias
 (the term read many phases stale) must fail. The scheduler change for models without extra
-read sets also needs tier 2 (5.14, RL-Q6).
+read sets gets no trajectory comparison with RL1's parent (D-359); the ordinary tests and
+tier 2 cover it.
 
 Each model with extra read sets gets its `region` from a measured sweep of round count ×
 launch cost against kinetics. Tier 2 runs at that region, and the model's docs record it.
@@ -844,7 +846,8 @@ at 9ba2ff7f.
   one-path change (W0.2). A case without such phases and without extra read sets gives the
   same trajectories as that parent, as 5.12 qualifies it for deferred copies. One equality
   run confirms it, as a one-time check, not a pin (D-275). Cluster-term models go in the
-  group with extra read sets.
+  group with extra read sets. *Amended by D-359 (2026-11-28): no equality run. Determinism
+  holds by design and is not tested.*
 - **RL-Q7. The device until RL2.** The device keeps the lockless path and refuses no term.
   Angle terms, link energies, D-330 drive reads and cluster terms run there close-to-exact,
   with their read error stated (5.6). Nothing is refused per backend.
@@ -984,17 +987,12 @@ The list that RL1 must pass is in 5.11.
 - **Q3.** The device default. The device form of `:exact` is settled: rounds only (D-354,
   5.6). Whether it replaces the lockless path as the device default is decided by the RL2
   measurement (D-343).
-- **Q6. The scope of the cluster-root flag (RL0, 2026-11-28).** D-354 puts a root in W
-  "only if a copy-time term reads it" or the commit adds floats to it. The branch's flag is
-  per model: one cluster term of one kind puts the root of every copy-zone cell in W (5.2).
-  That is sound and adds conflicts only. The narrower form would visit a root only for the
-  kinds whose cluster terms or cell-scope reads apply. RL1 builds the per-model flag unless
-  the user rules for the narrower form.
-- **Q7. Deferred copies in the RL-Q6 equality run (RL0, 2026-11-28).** RL1 sorts deferred
-  copies by key instead of the parent's order. So a harness case with two or more deferred
-  copies in a phase changes trajectory even without conflict phases or extra read sets
-  (5.12). Do such cases join the rerun group of RL-Q6? Proposed: yes. This widens tier 2
-  and does not change the ruling.
+
+Settled by the user on 2026-11-28 (D-359):
+- **Q6. The scope of the cluster-root flag.** One flag per model: one cluster term of one
+  kind puts the root of every copy-zone cell in W (5.2). It is sound and adds conflicts
+  only. The narrower per-kind form is not built.
+- **Q7. Deferred copies in the RL-Q6 equality run.** Dropped with the equality run.
 
 Settled by the user on 2026-11-22 (section 3):
 - **P1.** The event precedence table, with bounded resolution of retirement chains and

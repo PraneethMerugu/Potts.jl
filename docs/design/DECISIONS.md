@@ -6081,6 +6081,7 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 - **Tier 2 scope (RL-Q6).** The conflict-phase statistic, against RL1's parent (the commit
   after the checkerboard one-path change); cluster-term models count as models with extra
   read sets (§5.14).
+  *Amended by D-359 (2026-11-28): no equality run against RL1's parent.*
 - **The device until RL2 (RL-Q7).** "keep lockless and just use the best one path solution
   to accept angle terms, even if they dont read perfect" (user). The device keeps the
   lockless path and refuses no term: angle terms, link energies, D-330 drive reads and
@@ -6107,3 +6108,22 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 - **Operands.** A lag's operand reads site, field, cell and model variables, parameters
   and constants only; every other read (built-ins, edge variables, references,
   `integral(…)`, folds, random draws) is refused with a typed error.
+
+## D-359 Determinism by design, not by test; one cluster-root flag per model (2026-11-28; user rulings; amends D-343, D-354)
+
+- **Determinism.** A run is promised to repeat bit for bit from its seed only on the same
+  machine, thread count and device. Stronger equality across thread counts or machines
+  costs too much speed to promise. User: "even that should be by design and not be tested,
+  since extensive bit by bit reproducibility testing typically eats up CI time".
+- **Tests.** No test compares runs bit for bit across thread counts or commits. D-343's
+  1- vs 4-thread test and W0.6's 1024² cluster test are removed. Correctness tests stay:
+  oracles, statistical kinetics checks (tier 2), and unit tests of the conflict logic.
+- **Docs.** "Reproducible from its seed at any thread count" becomes "on the same machine,
+  thread count and device". The fixed block grid of D-343 stays, so the CPU still gives the
+  same result at any thread count, but that is a design property, not a promise.
+- **RL-Q6 equality run dropped (amends D-354).** RL1 gets no trajectory comparison with its
+  parent commit. RL0 Q7 (deferred copies in that run) is dropped with it.
+- **Cluster-root flag scope (RL0 Q6).** One flag per model: one cluster term of one kind
+  puts the root of every copy-zone cell in W. The narrower per-kind form is not built.
+- **Precedent.** No surveyed framework (CompuCell3D, Morpheus, Artistoo and Sultan's
+  GPU CPM) tests parallel against serial runs bit for bit; they compare statistics.
