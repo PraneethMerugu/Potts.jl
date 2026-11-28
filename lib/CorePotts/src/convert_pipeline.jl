@@ -1,39 +1,51 @@
 # A site conversion pass (`ConvertPass`) through the allocation scan (`allocation_scan.jl`)
 # and the site walk (`site_walk.jl`). An event is the `from` cell of an entity; its record
-# target is the entity's live `to` (added to), or a speculative free slot (set) when it
-# has none and the pass has a `fresh` kind. Every pass enqueues a fixed sequence of
-# launches with no host decision on a device:
+# target is the entity's live `to` (added to), or a free slot (set) when it has none and
+# the pass has a `fresh` kind. Every candidate decides first, with no slot; then only the
+# events that convert a site are listed again, and only those slot events take a slot and
+# a serial (as the planner's, but in the order of the `from` ids). An add target may itself
+# be an event cell of the round: chains and cycles convert at once, from the state at the
+# start of the pass. Every pass enqueues a fixed sequence of launches with no host
+# decision on a device:
 #
 #   prepare   (slots) the round's entities: each live cell's cluster slot is held; an
 #             entity with a live `from` stores its `to` and bids for `from` (the highest
-#             entity wins, as the planner's)
-#   count     (the scan's tiles) the event of every `from`: none when its `to` is itself
-#             an event cell this round (it waits: an add target must not change)
-#   spine     the scan's totals (on the CPU a round without events ends here)
-#   compact   the event list: the events with a live `to` first, then those that want a
-#             slot; the `k`-th takes the `k`-th free slot; the longest prefix that fits
-#             proceeds, the rest wait (deferred)
+#             entity wins, as the planner's); the decide counts cleared
+#   count     (the scan's tiles) the candidate of every `from`: an add event with a live
+#             `to`, else a slot event (only with a `fresh` kind); no slots
+#   spine     the scan's totals (on the CPU a round without candidates ends here)
+#   compact   the candidate list
 #   boxes     the exact boxes of the listed cells
-#   regions   the event records (target, its kind) and the region offsets
-#   decide    (pass-2 shape, nothing moves) `decide` once at each site of a walked event;
-#             the marks, the per-event counts and the lowest converted site
-#   release   (slots, only after a decide that wants a fresh slot) the reference reset
-#   pre       per walked event with conversions: the slot's kind, generation, serial,
-#             cluster, links and defaults (`init!`), then `transfer!`
+#   regions   the region offsets (the regions past the walk's bound wait)
+#   decide    (pass-2 shape, nothing moves) `decide` once at each site of a walked
+#             candidate, with `to = 0` for a slot event; the marks, the per-event counts
+#             and the lowest converted site
+#   middle    (slots) the decide round's counts; the reference reset after a decide that
+#             wants a fresh slot; the boxes of the candidates that convert nothing emptied
+#   count     the events that convert a site: the add events, then the slot events, each
+#             in id order; the `k`-th slot event takes the `k`-th free slot, and the rest
+#             are deferred
+#   spine     (on the CPU a round that converts nothing ends here)
+#   compact   the event list (a sub-list of the walked candidates, so its regions fit)
+#   regions   on the decide stage's boxes: the event records (target, its kind)
+#   pre       per walked event: the slot's kind, generation, serial, cluster, links and
+#             defaults (`init!`), then `transfer!`
 #   writes    (two pass-2 shapes, only with `writes!`) the exact sums of the compound
 #             writes, as the planner's
-#   pass 1    the tracker deltas of the new owners (a marked site goes to the target)
-#   pass 2    the new owners; `owner_changed` at every moved site
+#   pass 1    the tracker deltas of the new owners (a site its cell marked goes to the
+#             target)
+#   pass 2    the new owners; `owner_changed` at every moved site (a site moved into a
+#             walked add target carries another cell's mark: it stays)
 #   fold      the event cells' and the slots' trackers; join: the live targets' trackers
 #   cells     the round's counts and the serial counter; the write sums of the touched
-#             slots, added once
+#             slots, added once; the boxes of the deferred events emptied
 #   clusters  (slots, three launches, only after a round that converted) re-rooting and
 #             the cluster volume, as the planner's
 #
-# A slot that receives no site stays free: it gets no generation and no defaults, and its
-# serial is skipped. The pipeline lives in the run context (`_CV_CTX`), one per pass, so it
-# follows the integrator; a pass called without it (outside the slice, `_convert_slice`)
-# runs the planner's pass.
+# A slot event takes a slot only when it converts a site, so no slot or serial is spent on
+# an event that converts nothing. The pipeline lives in the run context (`_CV_CTX`), one
+# per pass, so it follows the integrator; a pass called without it (outside the slice,
+# `_convert_slice`) runs the planner's pass.
 #
 # Index bounds of the `@inbounds` below: a cell id (`c`, `f`, `t`, `r`, `d`, a cluster id)
 # is ≤ the capacity, the length of every cell column and every per-cell buffer; a list
@@ -58,10 +70,10 @@ Adapt.adapt_structure(to, ::ConvertHandle) = nothing
 
 Whether pass `ph` on state `st` with run context `ctx` runs through the pipeline on
 `backend`: a backend with 64-bit atomics, the pass scratch present, the moment trackers,
-an `Int32` ownership, every surface and contact count an integer count over an
-unweighted symmetric relation, no Euler columns, no `pieces` and no cluster surface, and
-every compound write into a float or integer column. Every other pass keeps the planner's.
-Removed with the planner's pass.
+an `Int32` ownership, every surface and contact count over a symmetric relation (in a
+float column, or in an integer column for an unweighted relation), no Euler columns, no
+`pieces` and no cluster surface, and every compound write into a float or integer column.
+Every other pass keeps the planner's. Removed with the planner's pass.
 """
 function _convert_slice(ph::ConvertPass, st, ctx, backend)
     cell = st.cell
@@ -71,11 +83,25 @@ function _convert_slice(ph::ConvertPass, st, ctx, backend)
         return false
     (_has_pieces(st) || _euler_columns(cell) !== nothing) && return false
     haskey(cell, :cluster_surface) && return false
-    (_pipeline_surface(cell, ctx) && _pipeline_counts(_contact_counts(ctx), st)) ||
-        return false
+    (_cv_surface(cell, ctx) && _cv_counts(_contact_counts(ctx), st)) || return false
     dsts = map(P -> P(st), ph.wcols)
     all(d -> _wfloat(eltype(d)) || eltype(d) <: Integer, dsts) || return false
     return size(getfield(cell, _CV_WEXP), 1) >= length(dsts)
+end
+
+# the surface and the contact counts that the walk keeps (removed with the planner's pass)
+function _cv_surface(cell, ctx)
+    (haskey(cell, :surface) && haskey(ctx, :surface)) || return true
+    return _cv_count_ok(eltype(cell.surface), ctx.surface)
+end
+_cv_counts(::Nothing, st) = true
+function _cv_counts(cc::ContactCounts, st)
+    cols = _count_columns(st, cc)
+    return all(map((x, c) -> _cv_count_ok(eltype(c), x.relation), cc.counts, cols))
+end
+function _cv_count_ok(::Type{T}, r) where {T}
+    r isa Relation && is_symmetric(r) || return false
+    return T <: AbstractFloat || (T <: Integer && r.weights === nothing)
 end
 
 """
@@ -86,15 +112,17 @@ the slice), built once per integrator after the rest of `ctx`.
 """
 function convert_contexts(phases::Phases, st, p, ctx, key, backend)
     pipes = (;)
+    names = ()
     for e in phases.mcs
         for t in (e isa Repeat ? e.entries : (e,))
             t isa Tuple || continue
             for ph in t
                 ph isa ConvertPass || continue
                 K = _cv_name(ph)
-                haskey(pipes, K) && throw(
+                K in names && throw(
                     ArgumentError("two conversion passes are named `$K`; name each one")
                 )
+                names = (names..., K)
                 _convert_slice(ph, st, ctx, backend) || continue
                 D = ConvertPipeline(backend, st, ph, p, ctx, key)
                 pipes = merge(pipes, NamedTuple{(K,)}((D,)))
@@ -130,7 +158,7 @@ mutable struct ConvertPipeline{S, W, H, A, K, B, L}
     walk::W
     const hooks::H      # (; walk, decide, wexp, wsum)
     args::A
-    const kernels::K    # (; prepare!, release!, pre!, cells!, mark!, root!, tail!)
+    const kernels::K    # (; prepare!, middle!, pre!, cells!, mark!, root!, tail!)
     const items::Int
     const bufs::B
     launch::L
@@ -156,16 +184,29 @@ function ConvertPipeline(backend, st, ph::ConvertPass, p, ctx, key)
     host = _cv_host(o, ph, bufs, backend)
     k = _groupsize_probe!(backend)
     round = (; p, mcs = 0, stamp = Int32(0))
+    pa = _with_round(_launch_args(k, host), round)
+    Ms = _scan_lanes(backend, _probe_groupsize(backend, cld(cap, _ALLOC_BITS)))
+    gp(f::F) where {F} = _kernel_groupsize(backend, Val(Ms), f, pa)
     scan = AllocationScan(
-        backend, cap; producer = (_cv_count, _with_round(_launch_args(k, host), round))
+        backend, cap, min(Ms, gp(_cv_count), gp(_cv_listed), gp(_cv_slot_count)), Ms
     )
     hooks = (;
         walk = WalkHooks(; event = _cv_event!, target = _cv_target, site = _cv_site!),
         decide = WalkHooks(; site = _cv_decide!),
         wexp = WalkHooks(; site = _cv_wexp!), wsum = WalkHooks(; site = _cv_wsum!),
     )
-    a0 = _with_round(_launch_args(k, merge(host, _lc_scan_args(scan, nothing))), round)
     lat, tr = o.ctx.lattice, _lc_trackers(st, o.ctx)
+    N = ndims(lat)
+    # stand-in boxes for the probe (the walk's are not built yet)
+    stand = (;
+        lo = _walk_fill(backend, typemax(Int32), N, 1),
+        hi = _walk_fill(backend, typemin(Int32), N, 1),
+    )
+    a0 = _with_round(
+        _launch_args(
+            k, merge(host, _lc_scan_args(scan, nothing), _cv_walk_args(scan, stand))
+        ), round
+    )
     M = _scan_lanes(backend, _probe_groupsize(backend, nsites(lat)))
     pp = _walk_params(scan, lat, st.ownership, st.cell.kind, tr, 1, 1; targets = true)
     gs(g, h) = _walk_groupsize(backend, Val(M), pp, _cv_record, g, a0, h)
@@ -177,10 +218,11 @@ function ConvertPipeline(backend, st, ph::ConvertPass, p, ctx, key)
         scan, lat, st.ownership, st.cell.kind, tr, L, M;
         rule = (_cv_record, _cv_owner, a0), hooks = hooks.walk
     )
-    args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk)))
+    wa = _cv_walk_args(scan, walk.buffers.boxes)
+    args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk), wa))
     l = walk.lanes
     kernels = (;
-        prepare! = _cv_prepare!(backend, l), release! = _cv_release!(backend, l),
+        prepare! = _cv_prepare!(backend, l), middle! = _cv_middle!(backend, l),
         pre! = _cv_pre!(backend, l), cells! = _cv_cells!(backend, l),
         mark! = _cv_mark!(backend, l), root! = _cv_root!(backend, l),
         tail! = _cv_tail!(backend, l),
@@ -228,7 +270,7 @@ function _relaunch!(D::ConvertPipeline, ph::ConvertPass, o)
     walk = _reconvert(
         D.walk, scan, o.ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, o.ctx)
     )
-    full = merge(host, _lc_scan_args(scan, walk))
+    full = merge(host, _lc_scan_args(scan, walk), _cv_walk_args(scan, walk.buffers.boxes))
     _handoff!(backend, full)
     _handoff!(backend, _alloc_host(scan))
     _handoff!(backend, walk.buffers)
@@ -239,6 +281,10 @@ function _relaunch!(D::ConvertPipeline, ph::ConvertPass, o)
     return nothing
 end
 
+# the walk's boxes (`boxes`, the stand-in before the walk is built) and the scan's proceed
+# bits, which the middle and cells stages read
+_cv_walk_args(scan, boxes) = (; boxes, proceed = scan.proceed_words)
+
 function Base.show(io::IO, D::ConvertPipeline)
     return print(io, "ConvertPipeline(", D.scan, ", ", D.walk, ")")
 end
@@ -248,28 +294,30 @@ end
 
 """
 Enqueue pass `ph` of MCS `mcs` through its pipeline `D`, whose stage arguments hold state
-`st` (`sync_launch!`). Returns the number of launches: on the CPU a round without events
-ends after the spine (three launches), and the release and the cluster launches run only
-when their gates are set.
+`st` (`sync_launch!`). Returns the number of launches: on the CPU a round without
+candidates ends after the first spine (three launches), a round that converts nothing
+after the second (ten), and the cluster launches run only when their gate is set.
 """
 function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
     D.stamp = D.stamp == typemax(Int32) ? Int32(1) : D.stamp + Int32(1)
     a = _with_round(D.args, (; p, mcs = Int(mcs), stamp = D.stamp))
-    kn, cap, items = D.kernels, D.scan.capacity, D.items
+    kn, cap, items, scan = D.kernels, D.scan.capacity, D.items, D.scan
     kn.prepare!(a; ndrange = cap)
-    allocation_count!(D.scan, _cv_count, a)
-    _alloc_spine_launch!(D.scan)
+    allocation_count!(scan, _cv_count, a)
+    _alloc_spine_launch!(scan)
     _pipeline_quiet(backend, D) && return 3
-    _alloc_compact_launch!(D.scan, _cv_listed, a)
+    _alloc_compact_launch!(scan, _cv_listed, a)
     w, h = D.walk, D.hooks
-    _walk_regions_launch!(w, h.walk, a)
+    _walk_regions_launch!(w, h.decide, a)
     _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.decide)
-    n = 7
-    if ph.release !== nothing && _cv_on(backend, _cv(st).flag, _FLAG_ALLOCATE)
-        kn.release!(a; ndrange = cap)
-        n += 1
-    end
+    kn.middle!(a; ndrange = cap)
+    allocation_count!(scan, _cv_slot_count, a)
+    _alloc_spine_launch!(scan)
+    _pipeline_quiet(backend, D) && return 10
+    _alloc_compact_launch!(scan, _cv_slot_count, a)
+    _walk_relist_launch!(w, h.walk, a)
     kn.pre!(a, items; ndrange = items)
+    n = 13
     if ph.writes! !== nothing
         _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wexp)
         _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wsum)
@@ -280,7 +328,7 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
     _walk_fold_launch!(w, h.walk, a)
     _walk_join_launch!(w, h.walk, a)
     kn.cells!(a, items; ndrange = items)
-    n += 6
+    n += 5
     if _has_clusters(st) && _cv_on(backend, D.bufs.gate, 1)
         kn.mark!(a; ndrange = cap)
         kn.root!(a; ndrange = cap)
@@ -299,8 +347,9 @@ _cv_on(::CPU, v, j) = @inbounds(v[j]) != 0
 # ---------------------------------------------------------------------------------------
 # Prepare, count and compaction
 
-"""Slot `c`: item 1 clears the round's flags and gates; a live cell holds its cluster's
-slot; an entity with a live `from` stores its `to` (live, else 0) and bids for `from`."""
+"""Slot `c`: item 1 clears the round's flags and gates; the decide count and lowest site
+of `c` cleared; a live cell holds its cluster's slot; an entity with a live `from` stores
+its `to` (live, else 0) and bids for `from`."""
 @inline function _cv_prepare_item!(a, c)
     cv = a.cv
     if c == 1
@@ -309,6 +358,8 @@ slot; an entity with a live `from` stores its `to` (live, else 0) and bids for `
         @inbounds cv.gate[1] = Int32(0)
         @inbounds cv.wn[1] = Int32(0)
     end
+    @inbounds cv.cnt[c] = Int32(0)
+    @inbounds cv.low[c] = typemax(eltype(cv.low))
     st = a.st
     vol = st.cell.volume
     @inbounds(vol[c]) > 0 || return nothing
@@ -316,7 +367,7 @@ slot; an entity with a live `from` stores its `to` (live, else 0) and bids for `
     ok, f, t = a.entity(st, a.p, a.ctx, a.key, a.mcs, c % Int32)
     ok || return nothing
     _live_slot(vol, f) || return nothing
-    t = _live_slot(vol, t) ? Int32(t) : Int32(0)
+    t = _live_slot(vol, t) ? t % Int32 : Int32(0)
     t == f && return nothing
     @inbounds cv.eto[c] = t
     Atomix.@atomic cv.src[f] max ((Int64(a.stamp) << 32) | Int64(c))
@@ -335,30 +386,38 @@ end
     return r, t, (t > Int32(0)) | (a.fresh > Int32(0))
 end
 
-"""The count's producer at slot `i`: the event of `from` cell `i` (1 with a live `to`, 2
-for a slot; none while its `to` is an event cell itself); stores it with its entity and
-`to`. Returns `(event, daughters, free)`: a free slot is dead and holds no cluster."""
+"""The candidates' count producer at slot `i`: the candidate of `from` cell `i` (1 with a
+live `to`, 2 for a slot event); stores it with its entity and `to`. Returns `(event,
+daughters, free)`: the decide stage takes no slot."""
 @inline function _cv_count(a, i)
     cv = a.cv
     v = @inbounds a.st.cell.volume[i]
     e = Int32(0)
     if v > 0
         r, t, on = _cv_winner(a, i)
-        if on && !((t > Int32(0)) && _cv_winner(a, t)[3])
+        if on
             e = ifelse(t > Int32(0), Int32(1), Int32(2))
             @inbounds cv.ent[i] = r
             @inbounds cv.tgt[i] = t
         end
     end
     @inbounds cv.events[i] = e
-    free = (v == 0) & (@inbounds(cv.held[i]) != a.stamp)
-    return (e, Int32(e == Int32(2)), free)
+    return (e, Int32(0), false)
 end
 
-"""Compaction's producer at event slot `i`: the stored event."""
-@inline function _cv_listed(a, i)
-    e = @inbounds a.cv.events[i]
-    return (e, Int32(e == Int32(2)), false)
+"""The candidates' compaction producer at slot `i`: the stored candidate."""
+# bounds: a scan slot `i` is a cell id, ≤ the capacity
+@inline _cv_listed(a, i) = (@inbounds(a.cv.events[i]), Int32(0), false)
+
+"""The events' producer at slot `i` (count and compaction): the candidate of `from` cell
+`i` when it converts a site, a slot event with one slot. Returns `(event, daughters,
+free)`: a free slot is dead and holds no cluster."""
+@inline function _cv_slot_count(a, i)
+    cv = a.cv
+    # bounds: a scan slot `i` is a cell id, ≤ the capacity
+    e = ifelse(@inbounds(cv.cnt[i]) > Int32(0), @inbounds(cv.events[i]), Int32(0))
+    free = (@inbounds(a.st.cell.volume[i]) == 0) & (@inbounds(cv.held[i]) != a.stamp)
+    return (e, Int32(e == Int32(2)), free)
 end
 
 @kernel function _cv_prepare!(a)
@@ -369,15 +428,13 @@ end
 # ---------------------------------------------------------------------------------------
 # The walk's rule and hooks
 
-"""The event hook (regions): event cell `c`'s target (its slot `d`, else its live `to`)
-and the target's kind; the counts of the decide stage cleared."""
+"""The event hook (the event list's regions): event cell `c`'s target (its slot `d`, else
+its live `to`) and the target's kind."""
 @inline function _cv_event!(a, c, k, d)
     cv = a.cv
     t = @inbounds cv.tgt[c]
     @inbounds cv.to[c] = ifelse(d > 0, d % Int32, t)
     @inbounds cv.kt[c] = d > 0 ? a.fresh : @inbounds(a.st.cell.kind[t]) % Int32
-    @inbounds cv.cnt[c] = Int32(0)
-    @inbounds cv.low[c] = typemax(eltype(cv.low))
     return nothing
 end
 
@@ -398,22 +455,23 @@ end
 end
 
 """The new owner and kind of site `i` of event cell `e.c` (the walk's `g`): the target
-at a site the decide stage marked, else the cell."""
+at a site that `e.c` decided to convert, else the cell. A site that the round moved into
+`e.c` (a walked add target) carries another cell's mark: pass 2 keeps it."""
 @inline function _cv_owner(e, i, x)
-    @inbounds(e.mark[i]) != 0 && return (e.t, e.kt)
+    @inbounds(e.mark[i]) == e.c && return (e.t, e.kt)
     return (e.c, e.kc)
 end
 """No site moves (the decide and write stages)."""
 @inline _cv_keep(e, i, x) = (e.c, e.kc)
 
 """The decide stage's site hook at site `i` of event cell `c`: `decide` once, with the
-entity's `to` (0 for a slot, as the planner's); the mark, the count, the lowest site and
-the flags."""
+entity's `to` (0 for a slot, as the planner's); the mark (the cell that converts the
+site, else 0), the count, the lowest site and the flags."""
 @inline function _cv_decide!(a, i, x, c, n, κ)
     cv = a.cv
     t = @inbounds cv.tgt[c]
     m = in_domain(a.lat, i) && a.decide(a.st, a.p, a.ctx, a.key, a.mcs, i, c, t)
-    @inbounds a.mark[i] = Int32(m)
+    @inbounds a.mark[i] = ifelse(m, c % Int32, Int32(0))
     m || return nothing
     Atomix.@atomic cv.cnt[c] += Int32(1)
     Atomix.@atomic cv.low[c] min (i % eltype(cv.low))
@@ -466,16 +524,40 @@ end
 # ---------------------------------------------------------------------------------------
 # Release, pre, cells
 
-"""The reference reset at slot `c`, after a decide that wants a fresh slot (as the
-planner's: before any slot takes a cell)."""
-@inline function _cv_release_item!(a, c)
-    @inbounds(a.flag[_FLAG_ALLOCATE]) == 0 && return nothing
-    a.release(a.st, c % Int32)
+"""Slot `c` after the decide stage: item 1 counts the decide round; the reference reset
+after a decide that wants a fresh slot (as the planner's: before any slot takes a cell);
+a candidate that converts nothing empties its box (the event list does not walk it)."""
+@inline function _cv_middle_item!(a, c)
+    c == 1 && _cv_decided!(a)
+    _cv_release!(a.release, a, c)
+    cv = a.cv
+    # bounds: c ≤ the capacity, the length of events and cnt
+    off = (@inbounds(cv.events[c]) > Int32(0)) & (@inbounds(cv.cnt[c]) == Int32(0))
+    off && _walk_box_clear!(a.boxes, c)
     return nothing
 end
-@kernel function _cv_release!(a)
+"""The decide round's counts: an invalid round; the candidates whose regions did not fit
+(they wait, as the events of the lifecycle)."""
+@inline function _cv_decided!(a)
+    acc = a.cv.acc
+    if !_cv_valid(a)
+        Atomix.@atomic acc[_CVA_INVALID] += Int32(1)
+        return nothing
+    end
+    listed = @inbounds a.stotals[_ALLOC_LISTED]
+    m = @inbounds a.wtot[_WALK_EVENTS]
+    listed > m && Atomix.@atomic acc[_CVA_REGIONS] += (listed - m) % Int32
+    return nothing
+end
+@inline _cv_release!(::Nothing, a, c) = nothing
+@inline function _cv_release!(f::F, a, c) where {F}
+    @inbounds(a.flag[_FLAG_ALLOCATE]) == 0 && return nothing
+    f(a.st, c % Int32)
+    return nothing
+end
+@kernel function _cv_middle!(a)
     c = @index(Global, Linear)
-    _cv_release_item!(a, c)
+    _cv_middle_item!(a, c)
 end
 
 """Whether the round's scan and walk are valid."""
@@ -530,9 +612,10 @@ end
     _cv_pre_item!(a, j, n)
 end
 
-"""Item `j` of `n`: item 1 counts the round (an invalid round; the events whose slot or
-regions do not fit; the serial counter advances past every slot taken); each item adds
-the write sums of its listed slots `j, j + n, …` once and clears them."""
+"""Item `j` of `n`: item 1 counts the round (an invalid round; the slot events with no
+free slot; the serial counter advances past every slot taken); each item adds the write
+sums of its listed slots `j, j + n, …` once and clears them, and empties the boxes of its
+deferred events among the slots `j, j + n, …`."""
 @inline function _cv_cells_item!(a, j, n)
     s = a.stotals
     E = @inbounds s[_ALLOC_EVENTS]
@@ -547,6 +630,20 @@ the write sums of its listed slots `j, j + n, …` once and clears them."""
         @inbounds cv.seen[c] = Int32(0)
         q += n
     end
+    c = j
+    while c <= length(cv.cnt)
+        _cv_unlisted!(a, c)
+        c += n
+    end
+    return nothing
+end
+# an event that converts a site but was not listed (no free slot) keeps the box of the
+# decide stage: emptied here (the fold empties the listed ones)
+@inline function _cv_unlisted!(a, c)
+    cv = a.cv
+    # bounds: c ≤ the capacity, the length of events and cnt
+    on = (@inbounds(cv.events[c]) > Int32(0)) & (@inbounds(cv.cnt[c]) > Int32(0))
+    (on && !_alloc_proceeds(a.proceed, c)) && _walk_box_clear!(a.boxes, c)
     return nothing
 end
 @inline function _cv_round!(a, ok, E)
@@ -591,19 +688,37 @@ end
 # ---------------------------------------------------------------------------------------
 # Host read points
 
-"""Fold the conversion pipelines' device counts of integrator `integ` (read points, as
-`_fold_lifecycle!`): throws on a round whose scan or walk status was set; `report =
-false` drops the counts."""
+"""Fold the conversion counts of integrator `integ` into `stats.lifecycle` (read points,
+as `_fold_lifecycle!`): the deferred and skipped entries of every pass's flags (then
+zeroed, so the flags never wrap) and the pipelines' region waits; throws on a round whose
+scan or walk status was set. `report = false` throws nothing."""
 function _fold_converts!(integ; report::Bool = true)
+    stats = _stats(integ)
+    _fold_convert_flags!(stats, integ.state.model)
     ctx = integ.ctx
     ctx isa NamedTuple && haskey(ctx, _CV_CTX) || return nothing
-    stats = _stats(integ)
     foreach(D -> _fold_convert!(stats, D, report), values(getfield(ctx, _CV_CTX).pipes))
+    return nothing
+end
+function _fold_convert_flags!(stats, model)
+    haskey(model, CONVERT_FLAGS) || return nothing
+    dev = getfield(model, CONVERT_FLAGS)
+    f = _ondevice(dev) ? to_host(stats, dev) : dev
+    # bounds: the flags have the _FLAG_* entries
+    d, l = @inbounds(f[_FLAG_DEFERRED]), @inbounds(f[_FLAG_LARGE])
+    (iszero(d) && iszero(l)) && return nothing
+    s = stats.lifecycle
+    # the counts since the last read point (each below the flag type's range)
+    s.conversions_deferred += Int(unsigned(d))
+    s.conversions_skipped += Int(unsigned(l))
+    fill!(view(dev, _FLAG_DEFERRED:_FLAG_LARGE), zero(eltype(dev)))
     return nothing
 end
 function _fold_convert!(stats, D::ConvertPipeline, report)
     counted_copy!(stats, D.acc, D.bufs.acc)
-    invalid = Int(D.acc[_CVA_INVALID] - D.acc_seen[_CVA_INVALID])
+    δ(i) = Int(D.acc[i] - D.acc_seen[i])             # Int32 differences (wrap-safe)
+    invalid = δ(_CVA_INVALID)
+    stats.lifecycle.conversions_waited += δ(_CVA_REGIONS)
     D.acc_seen .= D.acc
     (report && invalid > 0) && throw(
         AssertionError(

@@ -1,11 +1,15 @@
-# Site conversion passes (R8, `@convert`; D-233) and the shared ownership-delta routine.
+# Site conversion passes (`@convert`) and the shared ownership-delta routine.
 #
 # A conversion pass moves sites from one cell of an entity (`from`) to another (`to`) at the
 # MCS boundary, outside the copy sweep. Every candidate decides independently on the state
 # at the start of the pass, with a counter-addressed draw, so the result depends neither on
-# the thread count nor on the order of the work items. One implementation runs on the CPU
-# (the kernels as plain loops, `_launch`) and on a device (KernelAbstractions kernels,
-# enqueued without a host round trip):
+# the thread count nor on the order of the work items; only an entity that converts a site
+# takes a slot, and chains and cycles of entities convert at once. A pass in the pipeline's
+# slice (`_convert_slice`) runs through the allocation scan and the site walk
+# (`convert_pipeline.jl`); it gives the slots in the order of the `from` ids, not of the
+# entities. Every other pass runs the planner's stages below, on the CPU (the kernels as
+# plain loops, `_launch`) and on a device (KernelAbstractions kernels, enqueued without a
+# host round trip):
 #
 #   reset      (cells)  the pass scratch and its flags
 #   entities   (cells)  each entity's `from` and `to` (alive referents, else 0); `from`'s
@@ -14,16 +18,16 @@
 #                       (the condition `at` and `u < clamp(p, 0, 1)`); per-entity counts and
 #                       the lowest converted site by atomics
 #   allocate   (one item, only when an entity with conversions has no `to`): every reference
-#                       to a dead cell reset first (D-066 item 5 (b), `release`), then each
-#                       such entity, in slot order, takes the lowest free slot (as division
-#                       daughters do, D-089): kind, generation + 1, the next `birth` serial,
-#                       the entity's cluster, unlinked, its cell variables at their defaults
+#                       to a dead cell reset first (`release`), then each such entity, in
+#                       slot order, takes the lowest free slot (as division daughters do):
+#                       kind, generation + 1, the next `birth` serial, the entity's
+#                       cluster, unlinked, its cell variables at their defaults
 #   transfer   (cells)  once per entity with its conversion count (`transfer`)
 #   writes     (sites)  the per-conversion compound writes (atomic adds)
 #   paint      (sites)  the ownership-delta routine at every converted site (volume and
 #                       moment deltas in integer scratch, surface bond deltas, the ownership
 #                       hook), on the owners before the pass; then σ is written
-#   finalize   (cells)  volumes and moments from the scratch, re-centred
+#   finalize   (cells)  volumes and moments from the scratch, recentered
 #   recounts   contact counts, Euler columns and the cluster trackers (re-rooting), from σ,
 #              as the device lifecycle rebuilds them; only after a pass that converted
 #
@@ -81,12 +85,13 @@ The `st.model` key of the conversion flags of a [`ConvertPass`](@ref).
 The value is a vector `I[4]`, with `I = site_index_type` of the lattice. Its entries are:
 
  1. the sites converting in this pass;
- 2. the entities asking for a slot in this pass;
- 3. the allocations deferred because no slot was free (cumulative);
- 4. the entities skipped because their cells are too large for the Int32 moment scratch
-    (cumulative).
+ 2. the sites asking for a slot in this pass;
+ 3. the allocations deferred because no slot was free, since the last read point;
+ 4. the entities skipped because their cells are too large for the Int32 moment scratch,
+    since the last read point.
 
-Potts reads the cumulative counts once per solve.
+Every host read point adds entries 3 and 4 to `stats.lifecycle` (`conversions_deferred`
+and `conversions_skipped`) and sets them to zero. Potts reports the totals once per solve.
 """
 const CONVERT_FLAGS = Symbol("#cv_flag")
 const _FLAG_CONVERTED = 1

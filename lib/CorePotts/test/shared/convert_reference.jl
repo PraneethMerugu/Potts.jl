@@ -3,15 +3,16 @@
 #
 #   1. the held slots (the cluster of each live cell); each live cell's entity, in id
 #      order: a live `from` other than its `to` is bid for, and the highest entity wins
-#   2. the event of each `from`: an add event with a live `to`, a slot event without one
-#      (only with a `fresh` kind); none while its `to` is itself the `from` of an entity
-#      with an event candidate (it waits)
-#   3. the free slots (dead and not held, ascending); the j-th slot event in id order takes
-#      the j-th free slot, and the rest are deferred
-#   4. `decide` at every site of an event's `from` (with `to = 0` for a slot), on the state
-#      at the start of the pass
+#   2. the candidate of each `from`: an add event with a live `to` (which may itself be a
+#      candidate: chains and cycles), a slot event without one (only with a `fresh` kind)
+#   3. `decide` at every site of every candidate's `from` (with `to = 0` for a slot event),
+#      on the state at the start of the pass; the flags count every site that decides to
+#      convert
+#   4. the free slots (dead and not held, ascending); the j-th slot event in `from` id
+#      order among those that convert a site takes the j-th free slot; the rest are
+#      deferred and convert nothing
 #   5. `release` at every slot when some site asks for a fresh slot
-#   6. per event with conversions, in list order (add events, then slot events, each in id
+#   6. per event that converts, in list order (add events, then slot events, each in id
 #      order): a slot becomes a cell of the `fresh` kind (generation, serial, the entity's
 #      cluster, unlinked, `init!`), then `transfer!`
 #   7. `writes!` at each converted site, in site order; `created` at the lowest converted
@@ -22,14 +23,13 @@
 #  10. after a pass that converted, the clusters re-rooted (a cell whose root is dead or
 #      names another cluster joins the lowest live member of its root's kind, else the
 #      lowest member) and the cluster volumes recounted
-#  11. the flags: the conversions, the conversions that asked for a slot, and the deferred
-#      slot requests (cumulative)
+#  11. the flags: the sites that decide to convert, those that ask for a slot, and the
+#      deferred slot events (added to the count since the last read point)
 #
-# The serial counter advances past every slot taken; a slot that receives no site stays
-# free (no kind, generation, defaults or serial). `st` is a host copy of the state
-# (`ownership`, `cell`, `site` and `model`), changed in place. The negative controls:
-# `decide_mcs` (a decide of another MCS) and `unused` (a slot that receives no site still
-# becomes a cell).
+# The serial counter advances past every slot taken, and only an event that converts takes
+# one. `st` is a host copy of the state (`ownership`, `cell`, `site` and `model`), changed
+# in place. The negative controls: `decide_mcs` (a decide of another MCS) and `unused` (a
+# slot event that converts nothing still takes a slot).
 
 function cv_reference_round!(
         st, ph, p, ctx, key, mcs; decide_mcs = mcs, unused = false
@@ -59,43 +59,22 @@ function cv_reference_round!(
         eto[c] = t
         src[f] = max(src[f], Int32(c))
     end
-    # 2: the events
-    candidate(f) = src[f] > 0 && (eto[src[f]] > 0 || ph.fresh > 0)
+    # 2: the candidates
     ev = zeros(Int32, cap)
     for f in 1:cap
-        (live(f) && candidate(f)) || continue
+        (live(f) && src[f] > 0) || continue
         t = eto[src[f]]
-        t > 0 && candidate(t) && continue
+        (t > 0 || ph.fresh > 0) || continue
         ev[f] = t > 0 ? 1 : 2
     end
-    # 3: slots
-    free = [c for c in 1:cap if vol0[c] == 0 && !held[c]]
-    slot = zeros(Int32, cap)
-    rank = zeros(Int, cap)
-    j = 0
-    deferred = 0
-    for f in 1:cap
-        ev[f] == 2 || continue
-        j += 1
-        if j <= length(free)
-            slot[f] = free[j]
-            rank[f] = j - 1
-        else
-            ev[f] = 0
-            deferred += 1
-        end
-    end
-    taken = count(>(0), slot)
-    to = [ev[f] == 1 ? eto[src[f]] : slot[f] for f in 1:cap]
-    list = [filter(f -> ev[f] == 1, 1:cap); filter(f -> ev[f] == 2, 1:cap)]
-    # 4: decide
+    # 3: decide
     mark = falses(length(σ0))
     cnt = zeros(Int32, cap)
     low = fill(typemax(Int), cap)
     for i in eachindex(σ0)
         f = σ0[i]
         (f > 0 && ev[f] > 0) || continue
-        tg = ev[f] == 1 ? to[f] : Int32(0)
+        tg = ev[f] == 1 ? eto[src[f]] : Int32(0)
         m = in_domain(lat, i) && ph.decide(st, p, ctx, key, decide_mcs, i, Int32(f), tg)
         m || continue
         mark[i] = true
@@ -104,6 +83,28 @@ function cv_reference_round!(
         flags[1] += 1
         tg == 0 && (flags[2] += 1)
     end
+    # 4: slots, only for the slot events that convert
+    free = [c for c in 1:cap if vol0[c] == 0 && !held[c]]
+    slot = zeros(Int32, cap)
+    rank = zeros(Int, cap)
+    j = 0
+    deferred = 0
+    for f in 1:cap
+        (ev[f] == 2 && (cnt[f] > 0 || unused)) || continue
+        j += 1
+        if j <= length(free)
+            slot[f] = free[j]
+            rank[f] = j - 1
+        else
+            deferred += cnt[f] > 0
+            cnt[f] = 0
+        end
+    end
+    taken = count(>(0), slot)
+    # a deferred event's sites stay
+    foreach(i -> mark[i] && cnt[σ0[i]] == 0 && (mark[i] = false), eachindex(σ0))
+    to = [ev[f] == 1 ? eto[src[f]] : slot[f] for f in 1:cap]
+    list = [filter(f -> ev[f] == 1, 1:cap); filter(f -> ev[f] == 2, 1:cap)]
     # 5: release
     (ph.release !== nothing && flags[2] > 0) &&
         foreach(c -> ph.release(st, Int32(c)), 1:cap)
@@ -111,7 +112,7 @@ function cv_reference_round!(
     births = CorePotts._births(st)
     next = births === nothing ? 0 : births.next[1]
     for f in list
-        (cnt[f] > 0 || (unused && slot[f] > 0)) || continue
+        (cnt[f] > 0 || slot[f] > 0) || continue
         r = src[f]
         d = slot[f]
         if d > 0
@@ -173,7 +174,9 @@ function cv_reference_round!(
     # 11: flags
     flags[3] += deferred
     used = count(f -> slot[f] > 0 && cnt[f] > 0, 1:cap)
-    return (; converted = Int(flags[1]), deferred, used)
+    # the add events whose target is itself a converting `from` (chains and cycles)
+    chained = count(f -> ev[f] == 1 && cnt[f] > 0 && cnt[to[f]] > 0, 1:cap)
+    return (; converted = Int(flags[1]), deferred, used, chained)
 end
 
 """Re-root the clusters of `cell` serially and recount the cluster volumes."""

@@ -4,10 +4,12 @@
 # of the same pass (`shared/convert_reference.jl`): ids, serials, generations, σ, kinds,
 # every column, links, the site hook's counts, the flags and every tracker. The trackers
 # are also recounted from σ. The entities pick random `from` and nearby `to` cells, so
-# the models have shared `from` cells, shared and dead `to` cells, chains, slot requests
-# beyond the free slots and slots that receive no site; with and without a `fresh` kind
-# and clusters; on the CPU and on a device. Negative controls: a reference with another
-# MCS's `decide`, a reference that gives an unused slot a cell, and a corrupted tracker.
+# the models have shared `from` cells, shared and dead `to` cells, chains and cycles, slot
+# events beyond the free slots and slot events that convert nothing; with and without a
+# `fresh` kind and clusters; on the CPU and on a device. The pass also equals the
+# planner's where their slot orders agree. Negative controls: a reference with another
+# MCS's `decide`, a reference that gives a slot event that converts nothing a slot, and a
+# corrupted tracker.
 
 @testsetup module CP_convert_pipeline
 using Test, CorePotts, Random
@@ -28,6 +30,8 @@ const CV_GATE = stream_id("cv.gate")
 const CV_DECIDE = stream_id("cv.decide")
 const CV_WRITE = stream_id("cv.write")
 const CV_FRESH = Int32(2)
+# the face neighbors weigh 1, the others 1/2
+const CV_WEIGHTED = Weighted(Moore(1), o -> sum(abs, o) == 1 ? 1.0 : 0.5)
 
 cv_delta_H(st, p, prop, ctx) = volume_delta(
     st.cell.volume, prop, (v, c) -> p.λ * (v - p.V0)^2
@@ -35,16 +39,19 @@ cv_delta_H(st, p, prop, ctx) = volume_delta(
 
 # Every live cell of kind 1 is an entity: its own `from` (else a random slot), and as `to`
 # none, a random dead slot (read as none), or the owner of a site near `from`'s anchor (a
-# neighbor, often itself a `from`: chains and shared targets; a near `to` keeps every cell
-# within half the periodic lattice, where moments are defined). Drawn by id and generation
-# (Float32: device code holds no Float64).
-function cv_entity(st, p, ctx, key, mcs, c)
+# neighbor, often itself a `from`: chains, cycles and shared targets; a near `to` keeps
+# every cell within half the periodic lattice, where moments are defined). Drawn by id and
+# generation (Float32: device code holds no Float64). `cv_self_entity`: always its own
+# `from`, so the order of the entities is that of their `from` cells.
+cv_entity(st, p, ctx, key, mcs, c) = cv_entity_body(st, ctx, key, mcs, c, false)
+cv_self_entity(st, p, ctx, key, mcs, c) = cv_entity_body(st, ctx, key, mcs, c, true)
+function cv_entity_body(st, ctx, key, mcs, c, own)
     cell = st.cell
     cell.kind[c] == 1 || return (false, Int32(0), Int32(0))
     e = cell_entity(c, cell.generation[c])
     w = draw(key, mcs, e, CV_ENTITY)
     n = length(cell.kind)
-    f = uniform(Float32, w[1]) < 0.7f0 ? Int32(c) : Int32(bounded(w[2], n) + 1)
+    f = own || uniform(Float32, w[1]) < 0.7f0 ? Int32(c) : Int32(bounded(w[2], n) + 1)
     cell.volume[f] > 0 || return (true, f, Int32(0))
     x = uniform(Float32, w[3])
     x < 0.25f0 && return (true, f, Int32(0))
@@ -98,9 +105,9 @@ function cv_release(st, c)
     return nothing
 end
 
-function cv_pass(fresh; name = :cvpass)
+function cv_pass(fresh; name = :cvpass, entity = cv_entity, decide = cv_decide)
     return ConvertPass(
-        cv_entity, cv_decide; init! = cv_init!, transfer! = cv_transfer!,
+        entity, decide; init! = cv_init!, transfer! = cv_transfer!,
         writes! = cv_writes!, owner_changed = cv_owner_changed, release = cv_release,
         fresh, links = (:links,), name,
         wcols = ((:cell, :wsum), (:model, :created), (:cell, :tag))
@@ -124,19 +131,23 @@ end
 
 """A random model on `lat`: `n` cells (kinds 1 to 3), `spare` free slots, the pass with
 kind `fresh` for its slots, clusters when `clusters`, floats of type `T`, frozen dynamics
-unless `live` (`pass = nothing`: no pass)."""
+unless `live` (`pass = nothing`: no pass; a tuple: several passes). `own`: a given
+ownership with cells `1:maximum(own)` instead. `weighted`: a float surface over a
+weighted relation (dyadic weights: exact sums in any order)."""
 function cv_problem(
-        rng, lat; n, spare, fresh = CV_FRESH, clusters = false, T = Float64, live = false,
-        pass = cv_pass(fresh)
+        rng, lat; n = 0, spare, fresh = CV_FRESH, clusters = false, T = Float64,
+        live = false, pass = cv_pass(fresh), own = nothing, weighted = false
     )
-    σ, m = cv_ownership(rng, lat, n, 0.15)
+    σ, m = own === nothing ? cv_ownership(rng, lat, n, 0.15) : (own, Int(maximum(own)))
     kinds = rand(rng, Int32(1):Int32(3), m)
     cap = m + spare
     masks = (UInt64(0b0011), UInt64(0b1100))
+    surf = weighted ? CV_WEIGHTED : Moore(1)
     cell = merge(
         init_moments(σ, lat, m),
         (;
-            surface = recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
+            surface = weighted ? recompute_surface(σ, lat, relation(surf, lat), m; T) :
+                recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
             n_a = recompute_contact_count(σ, kinds, lat, Moore(1), masks[1], m),
             n_b = recompute_contact_count(σ, kinds, lat, VonNeumann(1), masks[2], m),
             target = T.(rand(rng, 20:60, m)), wsum = zeros(T, m), tag = zeros(Int32, m),
@@ -174,7 +185,8 @@ function cv_problem(
     f = CPMFunction(
         cv_delta_H; commit! = gg_commit!, temperature = gg_temperature,
         constraint = live ? CorePotts.always : frozen_dynamics,
-        phases = pass === nothing ? Phases() : Phases(; after_mcs = (pass,))
+        phases = pass === nothing ? Phases() :
+            Phases(; after_mcs = pass isa Tuple ? pass : (pass,))
     )
     cc = ContactCounts(
         (
@@ -184,7 +196,7 @@ function cv_problem(
     )
     return PottsProblem(
         f, st, lat, (0, 1000), gg_params(T);
-        relations = (; surface = Moore(1), contact_counts = cc), seed = rand(rng, 1:(10^6))
+        relations = (; surface = surf, contact_counts = cc), seed = rand(rng, 1:(10^6))
     )
 end
 
@@ -206,7 +218,8 @@ function recount_ok(u, lat, ctx)
     vol = zeros(Int32, cap)
     foreach(c -> c > 0 && (vol[c] += 1), σ)
     vol == cell.volume || return false
-    cell.surface == recompute_surface(σ, lat, ctx.surface, cap; T = Int32) || return false
+    S = recompute_surface(σ, lat, ctx.surface, cap; T = eltype(cell.surface))
+    cell.surface == S || return false
     cc = CorePotts._contact_counts(ctx)
     for (x, col) in zip(cc.counts, CorePotts._count_columns(u, cc))
         col == recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap) ||
@@ -235,7 +248,7 @@ function cv_compare(prob, rounds; alg = SequentialCPM(), backend = CorePotts.CPU
     ph = only(integ.f.phases.after_mcs)
     haskey(integ.ctx, Symbol("#convert")) || error("the pass is outside the pipeline")
     ctx = integ.ctx
-    counts = (; converted = 0, deferred = 0, used = 0)
+    counts = (; converted = 0, deferred = 0, used = 0, chained = 0)
     same, recount = true, true
     for _ in 1:rounds
         ref = deepcopy(host(integ.state))
@@ -248,6 +261,34 @@ function cv_compare(prob, rounds; alg = SequentialCPM(), backend = CorePotts.CPU
     end
     return (; same, recount, counts, integ)
 end
+"""The host state after `rounds` MCS of `prob` with the planner's pass (pipeline off)."""
+function cv_planner(prob, rounds)
+    on = CorePotts._PIPELINE_ON[]
+    CorePotts._PIPELINE_ON[] = false
+    try
+        integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
+        haskey(integ.ctx, Symbol("#convert")) && error("the pass is in the pipeline")
+        foreach(_ -> step!(integ), 1:rounds)
+        return host(integ.state)
+    finally
+        CorePotts._PIPELINE_ON[] = on
+    end
+end
+
+# Six cells in bands of two rows on a closed 12×12 lattice, cell `c` in rows `2c - 1` and
+# `2c`. Entities 1 to 5 (each its own `from`) form a chain 1 → 2 → 3 → slot and a cycle
+# 4 ↔ 5; the odd sites (the first row of each band) convert.
+const CV_BANDS = [Int32(cld(x, 2)) for x in 1:12, _ in 1:12]
+const CV_CHAIN_TO = (Int32(2), Int32(3), Int32(0), Int32(5), Int32(4))
+function cv_chain_entity(st, p, ctx, key, mcs, c)
+    (c <= 5 && st.cell.volume[c] > 0) || return (false, Int32(0), Int32(0))
+    return (true, Int32(c), CV_CHAIN_TO[c])
+end
+cv_odd_decide(st, p, ctx, key, mcs, i, from, to) = isodd(i)
+# every live cell asks for a slot; only the odd sites of the last cell (6) convert
+cv_slot_entity(st, p, ctx, key, mcs, c) =
+    st.cell.volume[c] > 0 ? (true, Int32(c), Int32(0)) : (false, Int32(0), Int32(0))
+cv_last_decide(st, p, ctx, key, mcs, i, from, to) = from == 6 && isodd(i)
 include("shared/export_all.jl")
 end
 
@@ -262,21 +303,32 @@ end
     )
     # (a closed 3D lattice: a periodic box of 10 sites would make cells wider than half
     # an axis, where moments are not defined)
+    total = (; converted = 0, deferred = 0, used = 0, chained = 0)
     for (lat, n, spare) in cases, clusters in (false, true)
         res = cv_compare(cv_problem(rng, lat; n, spare, clusters), 12)
         @test res.same
         @test res.recount
         c = res.counts
-        @test c.converted > 0 && c.used > 0 && c.deferred > 0
+        total = map(+, total, c)
+        @test c.converted > 0 && c.used > 0
+        # a read point moves the deferred slot events from the flags to the statistics
+        CorePotts.current_state(res.integ)
         u = host(res.integ.state)
-        # flags: the deferred requests (cumulative)
-        @test u.model[CONVERT_FLAGS][3] == c.deferred
+        @test res.integ.stats.lifecycle.conversions_deferred == c.deferred
+        @test u.model[CONVERT_FLAGS][3] == 0
         # slots became cells of the fresh kind, with fresh serials past the initial ones
         alive = findall(>(0), u.cell.volume)
         @test any(c -> u.cell.kind[c] == CV_FRESH, alive)
         @test allunique(u.cell.birth[alive])
         @test u.model[NEXT_BIRTH][1] > maximum(u.cell.birth[alive])
     end
+    # the cases have deferred slot events and add events into cells that convert
+    @test total.deferred > 0 && total.chained > 0
+    # a float surface over a weighted relation
+    prob = cv_problem(rng, Lattice((36, 36)); n = 24, spare = 6, weighted = true)
+    res = cv_compare(prob, 8)
+    @test res.same && res.recount && res.counts.converted > 0
+    @test eltype(host(res.integ.state).cell.surface) == Float64
     # without a fresh kind: no slot is taken, and only add events convert
     prob = cv_problem(rng, Lattice((36, 36)); n = 24, spare = 6, fresh = 0)
     res = cv_compare(prob, 8)
@@ -332,6 +384,101 @@ end
     end
 end
 
+@testitem "convert pipeline: a chain and a cycle convert in one round" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    lat = Lattice((12, 12); boundary = Closed())
+    pass = cv_pass(CV_FRESH; entity = cv_chain_entity, decide = cv_odd_decide)
+    prob = cv_problem(Xoshiro(5), lat; spare = 2, own = CV_BANDS, pass)
+    res = cv_compare(prob, 1)
+    @test res.same && res.recount
+    # the add events 1 → 2, 2 → 3, 4 → 5 and 5 → 4 all convert into cells that convert
+    @test res.counts.chained == 4 && res.counts.deferred == 0
+    σ0, σ = CV_BANDS, host(res.integ.state).ownership
+    new = σ[findfirst(i -> isodd(i) && σ0[i] == 3, eachindex(σ0))]
+    @test new > 6 && host(res.integ.state).cell.kind[new] == CV_FRESH
+    to(c) = c > 5 ? c : CV_CHAIN_TO[c] == 0 ? new : CV_CHAIN_TO[c]
+    @test all(i -> σ[i] == (isodd(i) ? to(σ0[i]) : σ0[i]), eachindex(σ))
+    # the planner's pass does the same (each entity its own `from`)
+    @test visible(host(res.integ.state)) == visible(cv_planner(prob, 1))
+    # a second round: the chain's cells convert again
+    @test cv_compare(prob, 3).same
+end
+
+@testitem "convert pipeline: at capacity, only slot events that convert take a slot" setup =
+    [CP_convert_pipeline] tags = [:corepotts, :convert] begin
+    lat = Lattice((12, 12); boundary = Closed())
+    pass = cv_pass(CV_FRESH; entity = cv_slot_entity, decide = cv_last_decide)
+    # one free slot (7) and six slot events: the five of lower id convert nothing
+    prob = cv_problem(Xoshiro(6), lat; spare = 1, own = CV_BANDS, pass)
+    res = cv_compare(prob, 1)
+    @test res.same && res.recount
+    @test res.counts.deferred == 0 && res.counts.used == 1
+    u = host(res.integ.state)
+    @test u.cell.volume[7] == 12 && u.cell.kind[7] == CV_FRESH
+    @test u.model[NEXT_BIRTH][1] == prob.u0.model[NEXT_BIRTH][1] + 1
+    @test visible(u) == visible(cv_planner(prob, 1))
+    # control: a reference that gives the slot events that convert nothing a slot differs
+    @test !cv_compare(prob, 1; unused = true).same
+end
+
+@testitem "convert pipeline: the planner's pass where their slot orders agree" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    # Both decide every candidate and give a slot only to the slot events that convert.
+    # They differ in the order of the slots: the pipeline gives them in the order of the
+    # `from` cells, the planner in that of the entities. With each entity its own `from`
+    # the orders agree and the states are equal; with other entities they are equal up to
+    # the ids of the new cells. (The planner also skips cells too large for its moment
+    # scratch; these cells are far below that bound.)
+    rng = Xoshiro(2028)
+    cases = ((Lattice((36, 36)), 24), (Lattice((12, 12, 10); boundary = Closed()), 16))
+    chained = 0
+    for (lat, n) in cases, clusters in (false, true)
+        pass = cv_pass(CV_FRESH; entity = cv_self_entity)
+        prob = cv_problem(rng, lat; n, spare = 4n, clusters, pass)
+        res = cv_compare(prob, 4)
+        @test res.same && res.recount
+        @test res.counts.used > 0 && res.counts.deferred == 0
+        chained += res.counts.chained
+        @test visible(host(res.integ.state)) == visible(cv_planner(prob, 4))
+        # random `from` cells: one round, equal up to the ids of the new cells
+        prob = cv_problem(rng, lat; n, spare = 4n, clusters)
+        m = count(>(0), prob.u0.cell.volume)
+        a = host(cv_compare(prob, 1).integ.state)
+        b = cv_planner(prob, 1)
+        σa, σb = a.ownership, b.ownership
+        @test (σa .> m) == (σb .> m)
+        @test all(i -> σa[i] > m || σa[i] == σb[i], eachindex(σa))
+        pairs = unique(zip(σa[σa .> m], σb[σb .> m]))
+        @test allunique(first.(pairs)) && allunique(last.(pairs))
+        @test all(((x, y),) -> a.cell.kind[x] == b.cell.kind[y], pairs)
+    end
+    @test chained > 0
+end
+
+@testitem "convert pipeline: two passes of one name are refused on every backend" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    prob = cv_problem(
+        Xoshiro(7), Lattice((36, 36)); n = 24, spare = 6,
+        pass = (cv_pass(CV_FRESH), cv_pass(CV_FRESH))
+    )
+    @test_throws "named `cvpass`" init(prob, SequentialCPM())
+    on = CorePotts._PIPELINE_ON[]
+    CorePotts._PIPELINE_ON[] = false
+    try
+        @test_throws ArgumentError init(prob, SequentialCPM())
+    finally
+        CorePotts._PIPELINE_ON[] = on
+    end
+    two = (cv_pass(CV_FRESH), cv_pass(CV_FRESH; name = :other))
+    @test init(
+        cv_problem(Xoshiro(7), Lattice((36, 36)); n = 24, spare = 6, pass = two),
+        SequentialCPM()
+    ) isa CorePotts.PottsIntegrator
+end
+
 @testitem "convert pipeline: repeatable, quiet rounds, no allocation of ours" setup = [
     CP_convert_pipeline,
 ] tags = [:corepotts, :convert] begin
@@ -380,4 +527,14 @@ end
     @test sync_bytes(D, ph, o) == 0
     types = typeof.((D, ph, st, integ.p, 1, cpu))
     @test isempty(filter(ours, check_allocs(CorePotts._run_convert!, types)))
+    # the pass as the integrator calls it, with the run context's pipelines stripped; but
+    # for the re-conversion that `sync_launch!` calls only when the state's arrays change
+    # (a dynamic call, measured at run time above)
+    callpass(ph, st, p, ctx, key, mcs, b) = ph(st, p, ctx, key, mcs, b)
+    types = typeof.((ph, st, integ.p, integ.ctx, integ.key, 1, cpu))
+    cold(alloc) = any(sf -> sf.func === :sync_launch!, alloc.backtrace)
+    @test isempty(filter(x -> ours(x) && !cold(x), check_allocs(callpass, types)))
+    strip_bytes(ctx) = @allocated CorePotts._cv_strip(ctx)
+    strip_bytes(integ.ctx)
+    @test strip_bytes(integ.ctx) == 0
 end
