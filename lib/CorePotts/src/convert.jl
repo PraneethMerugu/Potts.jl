@@ -2,8 +2,8 @@
 #
 # A conversion pass moves sites from one cell of an entity (`from`) to another (`to`) at the
 # MCS boundary, outside the copy sweep. Every candidate decides independently on the state
-# at the start of the pass, with a counter-addressed draw, so the result depends neither on
-# the thread count nor on the order of the work items. One implementation runs on the CPU
+# at the start of the pass, with a counter-addressed draw, so the result does not depend on
+# the order of the work items. One implementation runs on the CPU
 # (the kernels as plain loops, `_launch`) and on a device (KernelAbstractions kernels,
 # enqueued without a host round trip):
 #

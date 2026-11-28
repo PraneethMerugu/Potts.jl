@@ -188,17 +188,18 @@ window, or pieces off their local fast path) is decided after its phase by one w
 with no copy in flight.
 
 Every phase is checked before it runs. A phase whose work items share a cell (possible when
-a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another, at
-every thread count. Every other phase is a coloring: its items share no cell that a
-decision or commit touches. It runs as one launch, and its whole-cell searches run after
-it, so it reaches the same decisions in any order and on any number of threads. A CPU run
-is therefore reproducible from its seed at any thread count. When a copy step reads a
-cluster total or adds non-integer values to one (compartments: the cluster volume and
-surface; [`Footprint`](@ref)`(; cluster_roots = true)`), the check also claims the cluster
-of every cell that an item's copies can change, so two items that can change one
-cluster's totals make the phase run inline. One exception remains for now: a model whose
-copy step reads another cell's state through an index is reproducible only on one Julia
-thread. A device run depends on the timing of the work items and is not reproducible.
+a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another. Every
+other phase is a coloring: its items share no cell that a decision or commit touches. It
+runs as one launch, and its whole-cell searches run after it, so its decisions do not
+depend on the order of its items. When a copy step reads a cluster total or adds
+non-integer values to one (compartments: the cluster volume and surface;
+[`Footprint`](@ref)`(; cluster_roots = true)`), the check also claims the cluster of every
+cell that an item's copies can change, so two items that can change one cluster's totals
+make the phase run inline, and every read of a cluster total is exact. The check does not
+cover a copy step that reads another cell's state through an index: at more than one Julia
+thread, two items can race there. A CPU run is reproducible from its seed on the same
+machine and thread count. A device run depends on the timing of the work items and is not
+reproducible.
 Because shared-cell phases run inline, cells wider than the spacing gain nothing from
 threads. How many phases run inline depends on the layout and the state: with the default
 2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every phase inline

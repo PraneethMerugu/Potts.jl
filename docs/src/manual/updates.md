@@ -78,15 +78,15 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   gate on `mcs` (or on an age variable) to use another value until the window is full, for
   example `ifelse(mcs < 100, x0, window_mean(x, 100))`.
 - **Randomness.** `rand()` is a uniform number in (0, 1), drawn fresh for every cell or site
-  and every MCS from the problem's seed; runs are reproducible, on any backend. `randn()`
+  and every MCS from the problem's seed; the draws are the same on any backend. `randn()`
   is a standard normal number with the same contract, `randn(μ, σ)` is `μ + σ * randn()`,
   and `randn(μ, σ; lower_bound)` is redrawn while it is `≤ lower_bound` (a truncated normal; after 64
   draws all `≤ lower_bound` the value is NaN and the run fails with `ReturnCode.Failure`, which
   for a bound below `μ + 2σ` does not happen in practice). Each draw depends only on the
-  seed, the MCS, the cell or site and the draw's place in the model, so it is the same on
-  every algorithm and thread count. Other random functions (`rand(1:6)`, `randn(3)`,
-  `randexp()`, `shuffle(v)`, `Base.rand(…)` with arguments) are an error when the model is
-  built: they would run once, at build time, and become constants.
+  seed, the MCS, the cell or site and the draw's place in the model. Other random functions
+  (`rand(1:6)`, `randn(3)`, `randexp()`, `shuffle(v)`, `Base.rand(…)` with arguments)
+  are an error when the model is built: they would run once, at build time, and become
+  constants.
 - **Folds.** Updates can fold over the cells (`count(true for c in cells(k))`,
   `sum(volume for c in cells)`, `mean`, `var`, `minimum`, `maximum`, `argmax`, `only`,
   `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a relation around a
@@ -185,9 +185,9 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   once per recomputation of the integral, not at every site: it costs what
   `integral(w) * mean(volume[c] for c in cells)` costs. Folds that draw `rand()`, and
   folds nested inside a fold that reads the site, stay per site.
-  The sum is exact fixed point: the same seed gives the same `integral(x)` and the same
-  cell averages at every thread count and on every backend, so a rule that thresholds an
-  average (`when = avg > θ`) runs the same way each time. Each term is rounded to about
+  The sum is exact fixed point, so `integral(x)` and the cell averages do not depend on
+  the order of the sites, and a rule that thresholds an average (`when = avg > θ`) does
+  not flip with that order. Each term is rounded to about
   `m * N * 2^-62`, with `m` the largest `abs(x)` in the cell and `N` the lattice sites
   (1.5e-11 m at 300³), so a cell average is within about that of the exact average. When a
   cell's sum sits in values far below `m`, the sum's relative error can reach

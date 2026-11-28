@@ -42,11 +42,11 @@
 # The CPU. Every coloring phase is one KA launch, whatever its size, in workgroups of a
 # fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one task
 # per thread). Its work items share no cell, so they reach the same decisions and leave the
-# same state in any order and on any number of tasks, and a shared-cell phase runs inline at
-# every thread count, so a CPU run is reproducible from its seed at any thread count. A
-# copy step that reads a cluster total or adds non-integer values to one claims the cluster
-# roots too (`Footprint(; cluster_roots)`, below). Not yet for a copy step that reads
-# another cell's state through an index: two items can race there at more than one thread.
+# same state in any order, and a shared-cell phase runs inline. A copy step that reads a
+# cluster total or adds non-integer values to one claims the cluster roots too
+# (`Footprint(; cluster_roots)`, below). Not yet for a copy step that reads another cell's
+# state through an index: two items can race there at more than one thread. A CPU run is
+# reproducible from its seed on the same machine and thread count.
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
@@ -604,7 +604,7 @@ function checkerboard_mcs!(
         if _phase_conflict!(a0.st, cache, a0.ctx.lattice, l, off)
             # a shared-cell phase: one work item after another, so each decision sees
             # what the item before it left: exact (the ΔH sum reconciles with the
-            # trajectory) and independent of the thread count
+            # trajectory)
             sa = _stay_args(a)
             for I in CartesianIndices(l.nblocks)
                 block_stay!(Tuple(I) .- 1, sa..., Val(true))

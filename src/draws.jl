@@ -21,9 +21,8 @@ Symbolics.@register_symbolic random_normal_above(n, μ, σ, lower_bound)
 """
 `randn()` inside a model: a standard normal draw with `rand()`'s contract, fresh per MCS and
 per cell (or site), from its own counter-based stream (a pure function of the seed, the MCS,
-the cell or site and the draw's occurrence in the model, so it is the same on every
-algorithm, backend and thread count). Available in updates, equations, division conditions
-and rules; not in energies, drives or constraints.
+the cell or site and the draw's occurrence in the model). Available in updates, equations,
+division conditions and rules; not in energies, drives or constraints.
 
 `randn(μ, σ)` is `μ + σ * randn()`. `randn(μ, σ; lower_bound)` redraws while the value is
 `≤ lower_bound` (a truncated normal, e.g. `randn(2.0, 0.4; lower_bound = 0.0)` for a
