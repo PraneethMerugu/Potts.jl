@@ -713,10 +713,10 @@ writes nothing. It is also invalid when pass 1 finds a moved site that breaks th
 rule (or the kind of an add target). Such a round is not recoverable: the contact counts
 of third cells and the cluster trackers are undefined (pass 1 may have added some of their
 deltas), pass 2 writes nothing, and the fold and the join only clear the walk's partial
-slots and target lists (so the next round on `w` starts clean). The lifecycle pipeline counts the round and the
-host throws at its next read point. All of these arise only from a caller's error: a
-producer that is not pure within the round, a target hook that breaks the rules, or a
-rule `g` that moves a site to an undeclared cell.
+slots and target lists (so the next round on `w` starts clean). The lifecycle pipeline
+counts the round and the host throws at its next read point. All of these arise only
+from a caller's error: a producer that is not pure within the round, a target hook that
+breaks the rules, or a rule `g` that moves a site to an undeclared cell.
 """
 function site_walk!(w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()) where {F, G, H}
     _walk_targets(h) == (w.buffers.tg !== nothing) || throw(
