@@ -171,24 +171,30 @@ The gaps and the items that carry them. State lives in the items below.
 **W0.6 Cluster roots in the CPU checkerboard's conflict scan.**
 - What: D-354's narrow cluster-root rule, built into today's conflict scan ahead of the
   read layer. A compile-time flag is set when a copy-time term reads cluster aggregates
-  (`clusters(k)` energies, cell-scope reads of `cluster_volume`/`cluster_surface`) or
-  when the commit adds non-integer floats to them. With the flag on, `_phase_conflict!`
-  also claims the cluster root of each cell a block's copies can change (a second stamp
-  array). The serial list is sorted by (key, attempt) before the serial pass.
-- Why: with the inline cutoff removed (W0.2), a CPU run of a cluster model differs between
-  thread counts, because two blocks can read and add to one cluster's totals in one phase
-  (W0.2 review, 2026-11-27). User approved building it 2026-11-27.
+  (`clusters(k)` energies; other copy-time scopes refuse `cluster_volume` and
+  `cluster_surface`) or when the commit adds non-integer floats to them. With the flag on,
+  `_phase_conflict!` also claims the cluster root of each cell a block's copies can change
+  (a second stamp array). The serial list keeps one segment per block, so the serial pass
+  runs in (block, draw) order without a sort.
+- Why: with the inline cutoff removed (W0.2), two blocks of one phase can read and add to
+  one cluster's totals at once, so a copy can read a cluster total that another block is
+  changing (W0.2 review, 2026-11-27). The claim makes every read of a cluster total exact.
+  User approved building it 2026-11-27.
 - Needs: W0.2 merged. RL1 later folds the same claim into its read and write sets.
-- Done when: a compartment model gives the same result at 1 and 4 Julia threads; a negative control with the flag off differs; models without the flag keep
-  their generated code. The device stays lockless (D-354).
-- Size: 1 build cycle, 1 A/B on cluster models only. Risk: more deferred copies for large
-  clusters.
-- State: built on branch `lp/cb-cluster-roots` (ecc81a0c, 2026-11-28), not merged. The
-  flag is `Footprint(; cluster_roots)`, set by the compiler; the root stamps are CPU only,
-  and the host sorts the serial list by (block, draw). A 1024² compartment run is the same
-  at 1 and 4 threads (10 of 10 runs); with the flag off, 10 of 10 differ. Generated code of
-  unflagged models is unchanged. CPU A/B pueue 1877: pass (compartments checkerboard
-  1.0019, Fortuna checkerboard 1.0006). Details in the D-343 amendment of 2026-11-28.
+- Done when: the `_phase_conflict!` unit test defers the expected items with the flag on
+  (their phases run inline); a negative control with the flag off differs; models without
+  the flag keep their A/B numbers; no cross-thread-count test (D-359). The device stays
+  lockless (D-354).
+- Size: 1 build cycle, 1 A/B on cluster models only, 1 A/B for the per-block segments.
+  Risk: more deferred copies for large clusters.
+- State: built on branch `lp/cb-cluster-roots` (2026-11-28), not merged. The flag is
+  `Footprint(; cluster_roots)`, set from the compiler's cluster facts; the root stamps are
+  CPU only. The unit test checks hand-built and 200 random layouts; with the flag off, a
+  split cluster runs no phase inline. Recorded evidence, not a test: a 1024² compartment
+  run at 4 threads matched the 1-thread state in 10 of 10 runs with the flag on and in 0
+  of 10 with it off. Generated code of unflagged models is unchanged. CPU A/B of the claim,
+  pueue 1877: pass (compartments checkerboard 1.0019, Fortuna checkerboard 1.0006). The
+  per-block segments await their A/B. Details in the D-343 amendment of 2026-11-28.
 
 **W0.7 CPU checkerboard: no gain from threads.**
 - What: find what is serial per phase on the CPU checkerboard, then fix it. 2D
