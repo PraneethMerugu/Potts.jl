@@ -1796,8 +1796,8 @@ function _initial_state(
     # its daughters from the counter on; without divisions a cell's serial is its slot. A
     # dividing model that never reads `birth` has no column, so no serial pass
     if _tracks_births(c)
-        push!(cell, :birth => Int32.(1:ncell))
-        push!(model, CorePotts.NEXT_BIRTH => Int32[ncell + 1])
+        push!(cell, :birth => Int64.(1:ncell))
+        push!(model, CorePotts.NEXT_BIRTH => Int64[ncell + 1])
     end
     sitent, modelnt = NamedTuple(site), NamedTuple(model)
     history = (;
@@ -2370,23 +2370,27 @@ function CorePotts.remake_state(
     )
 end
 
-# `@convert` (D-233): the allocations deferred for want of a free slot and the entities
-# skipped for the Int32 moment scratch, read once per solve (as the lifecycle's deferrals)
+# `@convert`: the allocations deferred for want of a free slot, the candidates that waited
+# for the site walk's bound and the entities skipped for the Int32 moment scratch, as
+# `stats.lifecycle` counts them over the run (reported once per solve, as the lifecycle's
+# deferrals)
 function _report_converts(info::PottsModelInfo, integ)
-    dev = getfield(integ.state.model, CorePotts.CONVERT_FLAGS)
-    flags = CorePotts.to_host(getfield(integ, :stats), dev)
-    deferred, large = Int(flags[3]), Int(flags[4])
+    s = getfield(integ, :stats).lifecycle
+    deferred, waited = s.conversions_deferred, s.conversions_waited
+    large = s.conversions_skipped
+    name = nameof(info.csys)
     deferred > 0 &&
-        @warn "@convert in $(nameof(info.csys)): $deferred allocation(s) deferred: all " *
-        "$(length(integ.state.cell.kind)) cell slots are in use (the lowest-slot " *
-        "entities allocate first; the others convert nothing that MCS). Pass a larger \
-            `capacity`."
+        @warn "@convert in $name: $deferred allocation(s) deferred: all " *
+        "$(length(integ.state.cell.kind)) cell slots are in use (only entities that " *
+        "convert a site take a slot, in the order of their cell ids; the others convert \
+            nothing that MCS). Pass a larger `capacity`."
+    waited > 0 &&
+        @warn "@convert in $name: $waited candidate(s) waited: the round's cells span \
+            more sites than the site walk takes in one round; they convert nothing that MCS"
     large > 0 &&
-        @warn "@convert in $(nameof(info.csys)): $large entity pass(es) skipped: the " *
+        @warn "@convert in $name: $large entity pass(es) skipped: the " *
         "cells' second moments exceed the pass's Int32 scratch (a cell far larger than \
             any in use)"
-    # flags 1–2 are per pass; 3–4 counted again
-    (deferred > 0 || large > 0) && fill!(dev, 0)
     return nothing
 end
 

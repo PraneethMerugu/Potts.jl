@@ -3117,7 +3117,7 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
     links = Tuple(CorePotts.adjacency_name(r.name) for r in getfield(c, :relationships))
     return CorePotts.ConvertPass(
         entity, decide; init!, transfer!, writes!, owner_changed = _ownership_hook(c, T),
-        release = _release(c), fresh = v.fresh, links, wcols
+        release = _release(c), fresh = v.fresh, links, wcols, name = v.name
     )
 end
 

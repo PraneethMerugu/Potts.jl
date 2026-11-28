@@ -1,11 +1,15 @@
-# Site conversion passes (R8, `@convert`; D-233) and the shared ownership-delta routine.
+# Site conversion passes (`@convert`) and the shared ownership-delta routine.
 #
 # A conversion pass moves sites from one cell of an entity (`from`) to another (`to`) at the
 # MCS boundary, outside the copy sweep. Every candidate decides independently on the state
 # at the start of the pass, with a counter-addressed draw, so the result depends neither on
-# the thread count nor on the order of the work items. One implementation runs on the CPU
-# (the kernels as plain loops, `_launch`) and on a device (KernelAbstractions kernels,
-# enqueued without a host round trip):
+# the thread count nor on the order of the work items; only an entity that converts a site
+# takes a slot, and chains and cycles of entities convert at once. A pass in the pipeline's
+# slice (`_convert_slice`) runs through the allocation scan and the site walk
+# (`convert_pipeline.jl`). Both give the slots in the order of the entities' `from` ids.
+# Every other pass runs the planner's stages below, on the CPU (the kernels as plain loops,
+# `_launch`) and on a device (KernelAbstractions kernels, enqueued without a host round
+# trip):
 #
 #   reset      (cells)  the pass scratch and its flags
 #   entities   (cells)  each entity's `from` and `to` (alive referents, else 0); `from`'s
@@ -14,16 +18,17 @@
 #                       (the condition `at` and `u < clamp(p, 0, 1)`); per-entity counts and
 #                       the lowest converted site by atomics
 #   allocate   (one item, only when an entity with conversions has no `to`): every reference
-#                       to a dead cell reset first (D-066 item 5 (b), `release`), then each
-#                       such entity, in slot order, takes the lowest free slot (as division
-#                       daughters do, D-089): kind, generation + 1, the next `birth` serial,
-#                       the entity's cluster, unlinked, its cell variables at their defaults
+#                       to a dead cell reset first (`release`), then each such entity, in
+#                       the order of its `from` id, takes the lowest free slot (as
+#                       division daughters do):
+#                       kind, generation + 1, the next `birth` serial, the entity's
+#                       cluster, unlinked, its cell variables at their defaults
 #   transfer   (cells)  once per entity with its conversion count (`transfer`)
 #   writes     (sites)  the per-conversion compound writes (atomic adds)
 #   paint      (sites)  the ownership-delta routine at every converted site (volume and
 #                       moment deltas in integer scratch, surface bond deltas, the ownership
 #                       hook), on the owners before the pass; then σ is written
-#   finalize   (cells)  volumes and moments from the scratch, re-centred
+#   finalize   (cells)  volumes and moments from the scratch, recentered
 #   recounts   contact counts, Euler columns and the cluster trackers (re-rooting), from σ,
 #              as the device lifecycle rebuilds them; only after a pass that converted
 #
@@ -81,12 +86,14 @@ The `st.model` key of the conversion flags of a [`ConvertPass`](@ref).
 The value is a vector `I[4]`, with `I = site_index_type` of the lattice. Its entries are:
 
  1. the sites converting in this pass;
- 2. the entities asking for a slot in this pass;
- 3. the allocations deferred because no slot was free (cumulative);
- 4. the entities skipped because their cells are too large for the Int32 moment scratch
-    (cumulative).
+ 2. the sites asking for a slot in this pass;
+ 3. the planner's pass: the allocations deferred because no slot was free, since the
+    last read point (the pipeline's pass counts them in its own Int64 counters);
+ 4. the planner's pass: the entities skipped because their cells are too large for the
+    Int32 moment scratch, since the last read point.
 
-Potts reads the cumulative counts once per solve.
+Every host read point adds entries 3 and 4 to `stats.lifecycle` (`conversions_deferred`
+and `conversions_skipped`) and sets them to zero. Potts reports the totals once per solve.
 """
 const CONVERT_FLAGS = Symbol("#cv_flag")
 const _FLAG_CONVERTED = 1
@@ -203,10 +210,12 @@ trip on a device.
   counted in [`CONVERT_FLAGS`](@ref).
 - `wcols::Tuple = ()`: the destination column of each compound write, in order. Each entry
   is wrapped in a `Part`.
+- `name::Symbol = :convert`: the pass's name, unique among the passes of a model (its
+  run-context entry).
 
 See also [`cv_write!`](@ref), [`convert_scratch`](@ref).
 """
-struct ConvertPass{EN, DE, IN, TR, WR, OC, RL, LK <: Tuple, WC <: Tuple}
+struct ConvertPass{K, EN, DE, IN, TR, WR, OC, RL, LK <: Tuple, WC <: Tuple}
     entity::EN
     decide::DE
     init!::IN
@@ -224,12 +233,13 @@ function ConvertPass(
         owner_changed = nothing, release = nothing,
         fresh::Integer = 0, links::Tuple = (),
         limit::Integer = something(_SCRATCH_LIMIT[], typemax(Int32)),
-        wcols::Tuple = ()
+        wcols::Tuple = (), name::Symbol = :convert
     )
-    return ConvertPass(
-        entity, decide, init!, transfer!, writes!,
-        owner_changed, release, Int32(fresh), map(n -> Part((:cell, n)), links),
-        Int64(limit), map(Part, wcols)
+    f = (entity, decide, init!, transfer!, writes!, owner_changed, release)
+    lk = map(n -> Part((:cell, n)), links)
+    wc = map(Part, wcols)
+    return ConvertPass{name, map(typeof, f)..., typeof(lk), typeof(wc)}(
+        f..., Int32(fresh), lk, Int64(limit), wc
     )
 end
 
@@ -445,18 +455,22 @@ end
     return nothing
 end
 
-# one item: the reference reset, then the slots, lowest first, in entity (slot) order
+# one item: the reference reset, then the slots, lowest first, in the order of the entities'
+# `from` cells (as the pipeline's pass gives them)
 @inline function _cv_allocate_body!(
         _, ph::P, st, p, ctx, key, mcs, sc, links::LI,
         surf, births, ::Val{CL}
     ) where {P, LI, CL}
-    # bounds: the flag entry exists; r, cursor ≤ cap = length(cell.kind) (loop guards)
+    # bounds: the flag entry exists; f, cursor ≤ cap = length(cell.kind) (loop guards); r
+    # is an entity id (a cell id) or 0, checked
     @inbounds(sc.flag[_FLAG_ALLOCATE]) == 0 && return nothing
     cell = st.cell
     cap = length(cell.kind)
     _release_all!(ph.release, st, cap)
     cursor = 1
-    for r in 1:cap
+    for f in 1:cap
+        r = @inbounds sc.src[f]
+        r > 0 || continue
         (@inbounds(sc.n[r]) > 0 && @inbounds(sc.to[r]) == 0) || continue
         while cursor <= cap &&
                 (@inbounds(cell.volume[cursor]) > 0 || @inbounds(sc.held[cursor]) != 0)
@@ -500,7 +514,7 @@ end
     @inbounds cell.generation[d] += one(eltype(cell.generation))
     if births !== nothing
         @inbounds births.col[d] = births.next[1]
-        @inbounds births.next[1] += Int32(1)
+        @inbounds births.next[1] += one(eltype(births.next))
     end
     CL && (@inbounds cell.cluster[d] = cell.cluster[r])
     for q in 1:N
@@ -803,7 +817,14 @@ _quiet(backend, flag, j) = false
 # bounds: j is one of the _FLAG_* entries of the flag column
 _quiet(::KernelAbstractions.CPU, flag, j) = @inbounds(flag[j]) == 0
 
-function (ph::ConvertPass)(st, p, ctx, key, mcs, backend)
+function (ph::ConvertPass{K})(st, p, ctx, key, mcs, backend) where {K}
+    D = _cv_pipeline(ctx, Val(K))
+    if D !== nothing
+        # the stages read the context without the pipelines
+        c = _cv_strip(ctx)
+        sync_launch!(D, ph, (; st, ctx = c, key))
+        return _run_convert!(D, ph, st, p, mcs, backend)
+    end
     sc = _cv(st)
     cap = length(st.cell.kind)
     n = length(st.ownership)

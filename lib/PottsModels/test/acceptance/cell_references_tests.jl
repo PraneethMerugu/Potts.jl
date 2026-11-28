@@ -82,7 +82,7 @@
 #      keeps its slot and its `birth`. `birth` is not copied to daughters. With slot reuse
 #      (lowest-first, D-066 item 3) a daughter in a dead cell's slot gets a new serial,
 #      never the dead cell's nor its slot number. In a model with a lifecycle the serial is
-#      the column `u.cell.birth::Vector{Int32}`; in a model without births `birth ≡ slot`
+#      the column `u.cell.birth::Vector{Int64}`; in a model without births `birth ≡ slot`
 #      (D-066 item 3). `observe(prob, :bth, u)` with `@observed bth(cell) ~ birth` reads it
 #      per slot.
 #    - Not pinned here (D-066 item 3's output mapping): SII `id`, `cluster` as
@@ -129,8 +129,8 @@
 #  - FULL tier (POTTS_FULL_REPRODUCTION=true or REPRO=full): seeds 1001:1200, `tspan =
 #    (0, 1000)`, S over t = 100…1000; equivalence with a stated margin, because a powerful
 #    difference test would reject the checkerboard's own −2.4 %: pass iff the two-sided
-#    99.9 % interval (z = 3.29) of the relative difference (x̄_cb − x̄_seq)/x̄_seq lies inside
-#    ±0.06 (calibrated on the claiming checkerboard: [−4.1 %, −0.8 %]). About 15 s.
+#    99.9 % interval (z = 3.29) of the relative difference (x̄_cb − x̄_seq)/x̄_seq lies
+#    inside ±0.06 (calibrated on the claiming checkerboard: [−4.1 %, −0.8 %]). About 15 s.
 #  - Device (POTTS_GPU set): CheckerboardCPM on the device (Float32) with seeds 1:32 against
 #    the CPU SequentialCPM sample, |t| ≤ 3.89.
 #
@@ -543,7 +543,7 @@ function post_event_checks(prob, u)
     @test bth[1] == 1 && bth[2] == 2
     # new serials, never 3 (the dead cell's, and slot 3's)
     @test Set(bth[[3, 4]]) == Set([4, 5])
-    @test eltype(u.cell.birth) == Int32
+    @test eltype(u.cell.birth) == Int64
     pr = col(u, :partner)
     @test eltype(pr) <: Integer
     # reset at the event, before slot 3 was reallocated

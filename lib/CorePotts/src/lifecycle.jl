@@ -209,7 +209,7 @@ Both kinds of division can happen in one MCS:
   compartment's daughter (the parent shares its cluster with another live cell) stays in
   the parent's cluster; a lone cell's daughter is a lone cell.
 
-Cell serials: when `st.cell` has a `birth` column (`Int32`, never copied to a daughter)
+Cell serials: when `st.cell` has a `birth` column (`Int64`, never copied to a daughter)
 and `st.model` has the counter [`NEXT_BIRTH`](@ref), every daughter takes the next serial,
 in increasing daughter-slot order (the allocation order), and the counter advances. A
 serial is never reused, and a checkpoint keeps the counter.
@@ -344,7 +344,7 @@ end
 """
     NEXT_BIRTH
 
-The `st.model` key of the cell-serial counter, a 1-element `Int32` array that holds the
+The `st.model` key of the cell-serial counter, a 1-element `Int64` array that holds the
 serial the next daughter takes.
 
 A model state that has it and a `birth` cell column gets serials at every division (see
@@ -674,6 +674,12 @@ Base.@kwdef mutable struct LifecycleStats
     transitions::Int = 0
     deferred::Int = 0
     empty_daughters::Int = 0
+    # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, the
+    # candidates that waited because the round's regions passed the site walk's bound, and
+    # the entities skipped for the planner's Int32 moment scratch
+    conversions_deferred::Int = 0
+    conversions_waited::Int = 0
+    conversions_skipped::Int = 0
 end
 
 """

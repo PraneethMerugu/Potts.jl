@@ -414,7 +414,7 @@ end
 @inline _birth!(::Nothing, d, k) = nothing
 @inline function _birth!(b, d, k)
     # `next` has one entry; d is a free slot
-    @inbounds b.col[d] = b.next[1] + k % Int32
+    @inbounds b.col[d] = b.next[1] + k % eltype(b.next)
     return nothing
 end
 @inline _advance_births!(::Nothing, dv) = nothing
@@ -1498,6 +1498,7 @@ cluster state. Every count, the errors included, is reported once (`acc_seen`).
 dropped.
 """
 function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
+    _fold_converts!(integ; report)
     lc = integ.lcache
     lc === nothing && return nothing
     D = lc.device

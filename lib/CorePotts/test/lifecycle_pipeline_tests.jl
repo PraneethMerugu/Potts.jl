@@ -150,7 +150,7 @@ function pl_problem(
             surface = recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
             n_a = recompute_contact_count(σ, kinds, lat, Moore(1), masks[1], m),
             n_b = recompute_contact_count(σ, kinds, lat, VonNeumann(1), masks[2], m),
-            target = T.(1:m), tag = zeros(Int32, m), birth = Int32.(1:m),
+            target = T.(1:m), tag = zeros(Int32, m), birth = Int64.(1:m),
         )
     )
     if rich
@@ -162,7 +162,7 @@ function pl_problem(
         cell = merge(cell, links, refs)
     end
     st = with_capacity(
-        initial_state(σ, kinds; cell, model = (; NEXT_BIRTH => Int32[m + 1])), cap
+        initial_state(σ, kinds; cell, model = (; NEXT_BIRTH => Int64[m + 1])), cap
     )
     lc = if rich
         Lifecycle(

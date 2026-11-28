@@ -203,7 +203,7 @@ end
     @testset "QA: error and message rules" begin
         qa_error_rules(
             pkgdir(CorePotts); reviewed_invariants = [
-                "src/fields.jl", "src/lifecycle_planner.jl",
+                "src/convert_pipeline.jl", "src/fields.jl", "src/lifecycle_planner.jl",
             ]
         )
     end
