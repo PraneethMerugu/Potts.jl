@@ -19,8 +19,9 @@
   rejected, as are values that are not numbers and a symbolic parameter: the duration
   belongs to the sweep, not to the model's parameters, so it cannot be changed with
   `remake`. Build a new system to change it.
-- `attempts` must be an integer of at least 1. For a fraction of an MCS, use
-  `@schedule repeat(n, sweep(fraction = 1//n), …)` (below).
+- `attempts` must be an integer of at least 1. To split the attempts of one MCS into
+  passes with other phases between them, use `@schedule repeat(n, sweep(fraction = 1//n),
+  …)` (below); it keeps `N` attempts per MCS.
 - `combine` must be a named function or an instance of a callable struct. An anonymous
   function (`(a, b) -> (a + b) / 2`), a closure, or a function defined inside another
   function is rejected: its compiler-generated name changes between Julia sessions, so a
@@ -44,11 +45,14 @@ or inside a module are identified by that module path too, so a Pluto workspace 
 checkpoint does not reload in another notebook session, and the same function defined in a
 script and in a module fingerprints differently.
 
-One MCS is `attempts` times as many copy attempts as there are mobile lattice sites
-(`sol.stats.attempts` counts them). A paper that counts `n` attempts per site as one step
-can use `attempts = n`: one MCS is then one paper step, and drives, equations and
-`@after_mcs` updates run once per paper step. At `T ≤ 0` ties are accepted with
-probability ½, as in CompuCell3D.
+`attempts = k` makes `k` copy attempts per mobile lattice site in the sweep of each MCS, so
+one MCS is `k · N` copy attempts (`sol.stats.attempts` counts them). The other phases still
+run once per MCS, and time advances one MCS (`mcs_duration`). This is not the same as `k`
+MCS of `attempts = 1`, which also run the fields, updates, lifecycle and saving `k` times.
+A paper that counts `n` attempts per site as one step can use `attempts = n`: one MCS is
+then one paper step, and drives, equations and `@after_mcs` updates run once per paper
+step. At `T ≤ 0` ties are accepted with probability ½, as in CompuCell3D, and with
+probability `min(R, 1)/2` under `MetropolisHastings` (`R` its proposal ratio).
 
 ## The order of one MCS: `@schedule`
 

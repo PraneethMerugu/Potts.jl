@@ -1018,7 +1018,7 @@ API changes here follow D-254: no back-compatibility shims before the paper, so 
   - Write `J[dark, light] = 11`, symmetric unless declared otherwise, alongside the positional matrix.
   - Results can be read as kind symbols or as a categorical (`sol[:kind]` today returns integers in `@kinds` order, with the medium first).
   - Build errors for a table of the wrong size and for a forgotten medium.
-- [ ] (built on `lp/proposal-laws`, D-358, not merged: integer `attempts = k`; a fraction stays `repeat(n, sweep(fraction = 1//n))`; getting_started not yet simplified) **P6.E2** `attempts = k` (D-051 item 2), pulled forward from P6.4b: run in the paper's MCS (Graner–Glazier `attempts = 16`), then simplify getting_started's "3200 of our MCS are 200 of the paper's".
+- [ ] (built on `lp/proposal-laws`, D-358, not merged: integer `attempts = k`, k attempts per site in one sweep with the other phases once per MCS; splitting an MCS into passes stays `repeat(n, sweep(fraction = 1//n))`; getting_started not yet simplified) **P6.E2** `attempts = k` (D-051 item 2), pulled forward from P6.4b: run in the paper's MCS (Graner–Glazier `attempts = 16`), then simplify getting_started's "3200 of our MCS are 200 of the paper's".
 - [ ] (open 2026-11-24: the default is twice the initial cells plus 64, `docs/src/manual/lifecycle.md:20`; the overflow warning says "Pass a larger `capacity`" without an N, `lib/CorePotts/src/lifecycle_planner.jl:1500`, line checked 2026-11-27) **P6.E3** `capacity`.
   - Size it automatically, or let it grow, for growing populations (the OpenVT minimal run needs `capacity = 256` today).
   - At minimum, on overflow, say "raise capacity to ≥ N" with N.

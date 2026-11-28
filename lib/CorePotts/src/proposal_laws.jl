@@ -77,7 +77,7 @@ end
 
 # The owners of the proposal neighbors of target `t` (at `x`): the cell of each offset's
 # site, or -1 for a site off the lattice, frozen, or `t` itself (the zero offset).
-@inline function _proposal_owners(σ, mob, lat, offsets::NTuple{K}, t, x) where {K}
+function _proposal_owners(σ, mob, lat, offsets::NTuple{K}, t, x) where {K}
     return ntuple(Val(K)) do k
         # bounds: k ≤ K = length(offsets)
         inside, y = shift(lat, x, @inbounds offsets[k])
@@ -92,14 +92,14 @@ end
 # The direction (1:K) of the source of a copy at target `t` (at `x`) from the draw `rd`,
 # under the context's proposal law; 0 for a null attempt. The uniform law draws any offset,
 # and the attempt's own checks null it.
-@inline function _source_dir(rd::UInt32, σ, ctx, t, x)
+function _source_dir(rd::UInt32, σ, ctx, t, x)
     return _source_dir(_proposal_law(ctx), rd, σ, ctx, t, x)
 end
-@inline function _source_dir(::Nothing, rd::UInt32, σ, ctx, t, x)
+function _source_dir(::Nothing, rd::UInt32, σ, ctx, t, x)
     K = length(ctx.proposal)
     return Int((UInt64(rd) * UInt64(K)) >> 32) + 1     # `bounded(rd, K) + 1`, inlined
 end
-@inline function _source_dir(::UnlikeSource, rd::UInt32, σ, ctx, t, x)
+function _source_dir(::UnlikeSource, rd::UInt32, σ, ctx, t, x)
     own = _proposal_owners(σ, ctx.mobility, ctx.lattice, ctx.proposal.offsets, t, x)
     a = @inbounds(σ[t]) % Int32                         # bounds: t is a site
     u = 0
@@ -128,7 +128,7 @@ uniform law, `UnlikeSource()`). `owners` are the target's neighbor owners
 (`_proposal_owners`). `R = 0` when `a` has no other neighbor of the target: the reverse copy
 cannot be drawn.
 """
-@inline function proposal_ratio(law, owners::NTuple{K, Int32}, a, b, ::Type{T}) where {K, T}
+function proposal_ratio(law, owners::NTuple{K, Int32}, a, b, ::Type{T}) where {K, T}
     m = 0
     na = 0
     nb = 0

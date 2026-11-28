@@ -316,9 +316,11 @@ may narrow it to the relations that its generated copy-step functions read
 - `lifecycle = nothing`: division, removal and transition rules ([`Lifecycle`](@ref)).
 - `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref) or
   [`Barker`](@ref)), used unless the algorithm sets one. `nothing` means `Metropolis()`.
-- `attempts = 1`: copy attempts per mobile site in one MCS, an integer of at least 1.
-  `attempts = k` makes `k · N` attempts per MCS, `N` the number of mobile sites
-  (`stats.attempts` counts them); for a fraction of an MCS, use a [`Repeat`](@ref).
+- `attempts = 1`: copy attempts per mobile site in the sweep of one MCS, an integer of at
+  least 1. `attempts = k` makes `k · N` attempts in one sweep, `N` the number of mobile
+  sites (`stats.attempts` counts them); the other phases run once and time advances one
+  MCS, unlike `k` steps. To split one MCS's attempts into passes, use a
+  [`Repeat`](@ref).
 - `footprint = Footprint()`: the read and write distances ([`Footprint`](@ref)).
 - `fingerprint = 0`: an identity of the model's code, stored as `UInt64`.
 - `sys = nothing`: the symbolic system the functions came from, or `nothing`.

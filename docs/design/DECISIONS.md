@@ -6121,8 +6121,13 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   is an acceptance law, an algorithm choice only (D-052):
   `SequentialCPM(; acceptance = MetropolisHastings())`; `@sweep MetropolisHastings(…)` is
   an `ArgumentError`. `CPMFunction(…; attempts = k)` and `@sweep Metropolis(; attempts = k)`
-  make one MCS `k · N` attempts (`stats.attempts` counts them); `k` is an integer of at
-  least 1, and a fraction of an MCS stays `@schedule repeat(n, sweep(fraction = 1//n))`.
+  make `k` copy attempts per mobile site in the sweep of each MCS: `k · N` attempts in one
+  sweep phase (`stats.attempts` counts them), `k` an integer of at least 1. Time advances
+  one MCS and the other phases (fields, updates, components, lifecycle, saving) run once,
+  so this differs from `k` steps, which run them `k` times and advance `k` MCS. The sweep
+  alone has the law of `k` plain sweeps. `@schedule repeat(n, sweep(fraction = 1//n))` is
+  the reverse: it splits the `N` attempts of one MCS into `n` passes with other phases
+  between them, and keeps the count.
   The default is unchanged: uniform proposal, plain Metropolis, `attempts = 1`.
 - **One path.** The law is a type-level key of the sweep context (`#law`), absent for the
   uniform draw, so the default context type and code are unchanged. `_source_dir` draws the
@@ -6133,7 +6138,7 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   n_a(m − n_a)/(n_b(m − n_b)) for `UnlikeNeighbor` (m the mobile on-lattice neighbors,
   n_a and n_b those of the old and new owner). This is D-332's (n_a/u′)/(n_b/u). R = 0
   when n_a = 0. At T ≤ 0 the acceptance is (ΔH < offset and R > 0) or (ΔH = offset with
-  probability R/2), which is Metropolis's limit when R = 1.
+  probability min(R, 1)/2), which is Metropolis's limit when R = 1.
 - **Correction to §5.10 (amends D-332 "Hastings ratio").** `skip_interior` needs no n/n′
   factor. It counts the skipped picks exactly, so its law per MCS is that of the all-site
   chain, whose targets are uniform over all mobile sites; the D-332 ratio is then exact.

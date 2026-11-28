@@ -23,14 +23,22 @@ struct Tiny
     drive_x::Float64
     law::Symbol                 # the proposal law: `:uniform` or `:unlike`
     hastings::Bool              # Metropolis-Hastings acceptance (else Metropolis)
+    frozen::Vector{Int}         # frozen sites: never a target or a source
 end
 function Tiny(dims, proposal, contact, kinds, J, λ, V0, T, periodic = false, drive_x = 0.0)
     return Tiny(
         dims, proposal, contact, kinds, J, λ, V0, T, periodic, drive_x, :uniform, false
     )
 end
+function Tiny(dims, proposal, contact, kinds, J, λ, V0, T, periodic, drive_x, law, hastings)
+    return Tiny(
+        dims, proposal, contact, kinds, J, λ, V0, T, periodic, drive_x, law, hastings, Int[]
+    )
+end
 
 nsite(m::Tiny) = prod(m.dims)
+mobile(m::Tiny, i) = !(i in m.frozen)
+mobile_sites(m::Tiny) = filter(i -> mobile(m, i), 1:nsite(m))
 lin(m::Tiny, x, y) = x + (y - 1) * m.dims[1]
 coords(m::Tiny, i) = (mod1(i, m.dims[1]), cld(i, m.dims[1]))
 function nbr(m::Tiny, i, o)                     # closed: nothing outside; periodic: wrap
@@ -57,8 +65,11 @@ end
 pacc(m::Tiny, dH) = dH <= 0 ? 1.0 : exp(-dH / m.T)
 pacc(m::Tiny, dH, R) = m.hastings ? min(1.0, R * exp(-dH / m.T)) : pacc(m, dH)
 
-# the proposal neighbors of t (sites, on the lattice and not t itself)
-neighbors(m::Tiny, t) = [s for s in (nbr(m, t, o) for o in m.proposal) if s != 0 && s != t]
+# the proposal neighbors of t (mobile sites on the lattice, not t itself)
+function neighbors(m::Tiny, t)
+    sites = (nbr(m, t, o) for o in m.proposal)
+    return [s for s in sites if s != 0 && s != t && mobile(m, s)]
+end
 
 """
 The Hastings ratio of copying σ[s] onto t (D-332): the reverse proposal probability over
@@ -88,7 +99,8 @@ end
 """
 One random-site attempt over `sites`: target uniform over `sites`, source uniform over the
 relation (`law = :uniform`) or over the target's neighbors of another owner (`:unlike`;
-none: a null attempt).
+none: a null attempt). A frozen target, or a frozen or off-lattice source, is a null
+attempt.
 """
 function attempt_sites(m::Tiny, dist, sites)
     out = Dict{State, Float64}()
@@ -97,6 +109,7 @@ function attempt_sites(m::Tiny, dist, sites)
     for (σ, w) in dist
         h = H(m, σ)
         for t in sites
+            mobile(m, t) || (add!(out, σ, w / M); continue)
             if m.law === :uniform
                 srcs = [(nbr(m, t, o), w / (M * K)) for o in m.proposal]
             else
@@ -105,7 +118,7 @@ function attempt_sites(m::Tiny, dist, sites)
                 srcs = [(s, w / (M * length(U))) for s in U]
             end
             for (s, q) in srcs
-                if s == 0 || σ[s] == σ[t]
+                if s == 0 || !mobile(m, s) || σ[s] == σ[t]
                     add!(out, σ, q)
                     continue
                 end
@@ -122,10 +135,15 @@ function attempt_sites(m::Tiny, dist, sites)
 end
 
 """
-One random-site attempt: target uniform over all sites, direction uniform over the relation.
+One random-site attempt: target uniform over all sites (a frozen target is a null attempt),
+direction uniform over the relation.
 """
 attempt(m::Tiny, dist) = attempt_sites(m, dist, 1:nsite(m))
-sequential_mcs(m, dist) = foldl((d, _) -> attempt(m, d), 1:nsite(m); init = dist)
+"""One `SequentialCPM` MCS: N attempts at uniform mobile sites, N the mobile sites."""
+function sequential_mcs(m, dist)
+    sites = mobile_sites(m)
+    return foldl((d, _) -> attempt_sites(m, d, sites), eachindex(sites); init = dist)
+end
 
 """
 One `CheckerboardCPM` MCS for general `BlockLayout` (`parts = k`, `region = b`,

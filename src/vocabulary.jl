@@ -2620,9 +2620,9 @@ function _sweep_attempts(attempts)
     (attempts isa Integer && !(attempts isa Bool) && attempts >= 1) || throw(
         ArgumentError(
             "`@sweep`: `attempts` must be an integer of at least 1 (copy attempts per \
-                mobile site per MCS), got $(repr(attempts))::$(typeof(attempts)); for a \
-                fraction 1/n of an MCS per step, use `@schedule repeat(n, sweep(fraction = \
-                1//n), …)`"
+                mobile site per MCS), got $(repr(attempts))::$(typeof(attempts)); to split \
+                one MCS's attempts into n passes, use `@schedule repeat(n, sweep(fraction \
+                = 1//n), …)`"
         )
     )
     return Int(attempts)
@@ -2699,9 +2699,10 @@ The `SweepSpec` built by `@sweep Metropolis(; …)` (`law = :metropolis`) or
 (`law = :metropolis_hastings`) is an `ArgumentError`: the Hastings correction is an
 algorithm choice, `SequentialCPM(; acceptance = MetropolisHastings())`, not a model law.
 
-- `attempts`, the copy attempts per mobile site in one MCS, must be an integer of at least
-  1; anything else is an `ArgumentError`. For a fraction of an MCS per step, use
-  `@schedule repeat(n, sweep(fraction = 1//n), …)`.
+- `attempts`, the copy attempts per mobile site in the sweep of one MCS, must be an
+  integer of at least 1; anything else is an `ArgumentError`. The other phases still run
+  once per MCS. To split one MCS's attempts into passes with other phases between them,
+  use `@schedule repeat(n, sweep(fraction = 1//n), …)`.
 
 - `offset` must be finite; NaN and ±Inf are an `ArgumentError`.
 - `mcs_duration`, the time one MCS stands for, must be a positive, finite real number; NaN,

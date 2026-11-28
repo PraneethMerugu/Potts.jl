@@ -99,9 +99,9 @@ With `n_a = 0`, `R = 0`: the reverse copy is impossible, so the copy is refused.
 rule a cell never loses its last site.
 
 At `T ≤ 0` the rule takes the limit `T → 0`: a copy with `ΔH < offset` is accepted if
-`R > 0`, a tie (`ΔH == offset`) with probability `R/2` (½ for `R = 1`, as `Metropolis`),
-and any other copy is refused. When the backend's default float type is not `Float64` (on a
-device), a `Float64` offset is stored as `Float32`.
+`R > 0`, a tie (`ΔH == offset`) with probability `min(R, 1)/2` (½ for `R ≥ 1`, as
+`Metropolis`), and any other copy is refused. When the backend's default float type is
+not `Float64` (on a device), a `Float64` offset is stored as `Float32`.
 
 # Keywords
 - `offset = 0`: the shift of the energy change.
@@ -146,7 +146,8 @@ end
     ) where {T}
     x = dH - T(law.offset)
     if temperature <= zero(T)
-        return (x < zero(T) && ratio > zero(T)) || (x == zero(T) && u < ratio / 2)
+        tie = x == zero(T) && u < min(ratio, one(T)) / 2
+        return (x < zero(T) && ratio > zero(T)) || tie
     end
     return u < ratio * exp(-x / temperature)
 end

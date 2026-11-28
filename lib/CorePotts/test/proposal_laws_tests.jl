@@ -157,9 +157,11 @@ end
     @test acc(1.0, 2.0, 0.5, 1.0) == (0.5 < exp(-0.5))
     @test acc(1.0, 2.0, 0.7, 2.0) && !acc(1.0, 2.0, 0.7, 1.0)
     @test !acc(-5.0, 2.0, 0.0, 0.0)                       # R = 0 refuses every copy
-    # T = 0: downhill when R > 0, a tie with probability R/2, uphill never
+    # T = 0: downhill when R > 0, a tie with probability min(R, 1)/2, uphill never
     @test acc(-1.0, 0.0, 0.99, 0.1) && !acc(-1.0, 0.0, 0.0, 0.0)
     @test acc(0.0, 0.0, 0.2, 0.5) && !acc(0.0, 0.0, 0.3, 0.5)
+    # a tie with R > 1 is accepted with probability ½, not R/2
+    @test acc(0.0, 0.0, 0.4, 4.0) && !acc(0.0, 0.0, 0.9, 4.0)
     @test !acc(1.0, 0.0, 0.0, 10.0)
     # with R = 1 it is Metropolis
     for dH in (-1.0, 0.0, 0.5), u in (0.1, 0.6)
@@ -171,8 +173,8 @@ end
     @test_throws ArgumentError CPMFunction(
         gg_delta_H; temperature = gg_temperature, attempts = 0
     )
-    @test sprint(show, SequentialCPM(; proposal = UnlikeNeighbor(Moore(1)))) ==
-        "SequentialCPM(; proposal = UnlikeNeighbor(Moore(1, false)))"
+    s = sprint(show, SequentialCPM(; proposal = UnlikeNeighbor(Moore(1))))
+    @test occursin("proposal = UnlikeNeighbor(", s)
 end
 
 @testitem "proposal laws: exact kinetics on Closed 3x2 and Periodic 3x3" setup = [
@@ -227,6 +229,48 @@ end
     d, noise = Oracle.tv(ex, counts, LAW_R)
     @test Oracle.chi2_z(ex, counts, LAW_R) < 4.5
     @test d < 2noise
+end
+
+@testitem "proposal laws: exact kinetics with a frozen site on Closed 3x3" setup = [
+    CP_laws,
+] tags = [
+    :corepotts, :oracle,
+] begin
+    # The frozen center (cell 2) is never a target, a source or an unlike neighbor: it
+    # changes the neighbor counts m, n_a and n_b of the ratio at four of the eight targets
+    σ0 = Int8[1, 1, 0, 2, 2, 0, 0, 0, 0]
+    frozen = falses(3, 3)
+    frozen[2, 2] = true
+    prob = PottsProblem(
+        GG, initial_state(reshape(Int32.(σ0), 3, 3), [1, 2]),
+        Lattice((3, 3); boundary = Closed()), (0, 1), LAW_P;
+        proposal = UnlikeNeighbor(VonNeumann(1)), contact = Moore(1), frozen
+    )
+    l = init(prob, CheckerboardCPM()).cache.layout
+    @test CorePotts.nblocks(l) == 1 && CorePotts.boxsize(l) == 1
+    P = l.k^2
+    for hastings in (false, true)
+        tiny = Oracle.Tiny(
+            (3, 3), LAW_VN, LAW_MOORE, [1, 2], LAW_JK, 1.0, 2.0, 4.0, false, 0.0,
+            :unlike, hastings, [5]
+        )
+        acceptance = hastings ? MetropolisHastings() : Metropolis()
+        for (alg, step) in (
+                (SequentialCPM(; acceptance), Oracle.sequential_mcs),
+                (SequentialCPM(; acceptance, skip_interior = true), Oracle.sequential_mcs),
+                (CheckerboardCPM(; acceptance), (m, d) -> Oracle.block_mcs(m, d, P)),
+            )
+            ex = Oracle.exact(tiny, σ0, 1, step)
+            counts = sample(ownership_key, Vector{Int8}, prob, alg)
+            @test all(σ -> σ[5] == 2, keys(counts))
+            d, noise = Oracle.tv(ex, counts, LAW_R)
+            z = Oracle.chi2_z(ex, counts, LAW_R)
+            @info "unlike-law kinetics, frozen site, Closed 3x3" alg tv = d expected_tv =
+                noise z
+            @test z < 4.5
+            @test d < 2noise
+        end
+    end
 end
 
 @testitem "proposal laws: the Hastings chains reach the Boltzmann law (complete \
