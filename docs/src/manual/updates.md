@@ -69,9 +69,55 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   `randexp()`, `shuffle(v)`, `Base.rand(…)` with arguments) are an error when the model is
   built: they would run once, at build time, and become constants.
 - **Folds.** Updates can fold over the cells (`count(true for c in cells(k))`,
-  `sum(volume for c in cells)`, `mean`, `minimum`, `maximum`, `any`, `all`), over the sites
-  (`sum(x[s] for s in sites)`) and over a relation around a site (`sum(c[n] for n in
-  Moore(1)(site))`).
+  `sum(volume for c in cells)`, `mean`, `var`, `minimum`, `maximum`, `argmax`, `only`,
+  `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a relation around a
+  site (`sum(c[n] for n in Moore(1)(site))`).
+- **Picking folds.** `argmax` and `only` can give an element, not a value:
+  - `argmax(cx for c in cells(k))`, or Julia's form `argmax(c -> cx[c], cells(k))`, is the
+    cell with the largest `cx`. Over a relation or `sites` it is a site.
+  - This differs from Julia: there, `argmax(x for x in v)` is a position, not an element.
+    Inside a model the generator form must fold over a relation, `cells`, `members` or
+    `sites`; over a plain Julia collection it is an error when the model is built. Write
+    `argmax(f, v)` or `only(v)` for a plain collection.
+  - A tie goes to the lowest cell id, the lowest site index, or the first offset of the
+    relation. The comparison is Julia's `isless`, so NaN counts as the largest value.
+  - `only(cells(k))` and `only(c for c in cells(k) if …)` are the one cell that passes.
+    `only(n for n in R(site) if …)` is the one site. `only(x[n] for n in … if …)` is the
+    value at that element, not the element.
+  - A picked cell is a reference: `cx[argmax(…)]` reads the cell's value, and a reference
+    to no cell (0) reads the medium's value.
+  - If `only` finds no element or several, or `argmax` finds none, the fold reads 0 and the
+    run ends with `ReturnCode.Failure`. A site fold reads its anchor site (site 1 over
+    `sites`) instead of 0.
+- **Variance.** `var(x for …)` is the sample variance, as `Statistics.var`.
+  `var(x for …; corrected = false)` divides by ``n`` instead of ``n - 1``. It is NaN for
+  fewer than two values, or for no value with `corrected = false`. Folds take no other
+  keyword.
+
+  ```@example updates
+  @potts_model Leader begin
+      @kinds medium A B[frozen]
+      @variables begin
+          cx(cell) = 0.0
+          tip(cell) = 0.0
+          spread(model) = 0.0
+          anchor_x(model) = 0.0
+      end
+      @lattice Lattice((30, 30); boundary = Closed(), neighborhood = Moore(1))
+      @energy cells(A) => 5.0 * (volume - 16)^2
+      @after_mcs begin
+          cx ~ centroid(1)
+          tip ~ id == argmax(cx for c in cells(A))
+          spread ~ var(cx for c in cells(A))
+          anchor_x ~ cx[only(cells(B))]
+      end
+      @sweep Metropolis(; temperature = 2.0)
+  end
+  @named leader = Leader()
+  op = layout(Tiling((4, 4); region = (5:24, 13:16), kinds = [:A, :A, :A, :A, :B]), leader)
+  sol = solve(PottsProblem(leader, op, (0, 5); seed = 1), SequentialCPM())
+  (sol.retcode, sol[:tip][end], sol[:spread][end], sol[:anchor_x][end])
+  ```
 - **Contact counts.** In cell scope (cell updates and equations, division conditions and
   rules, cell observed quantities), `count(pred for _ in contacts)` is the number of the
   cell's contact pairs (s, s′), s in the cell and s′ a neighbor of s (inside the lattice)

@@ -333,6 +333,11 @@ const STATUS_DRAW_EXHAUSTED = UInt32(2)
 """Status bit: a bounded draw was given a negative SD `σ`."""
 const STATUS_DRAW_NEGATIVE_SD = UInt32(4)
 """
+Status bit: an `only` fold found no element or several, or an `argmax` fold found none. The
+fold reads as 0 (no cell) instead of throwing.
+"""
+const STATUS_FOLD_SIZE = UInt32(8)
+"""
 Name of a model's optional status word in `st.model`, the `Symbol` `Symbol("#status")`.
 
 The status word is a 1-element `UInt32` array. A model's generated code sets bits in it,
@@ -400,6 +405,21 @@ end
 @inline _set_status!(::Nothing, bit) = nothing
 # status has 1 entry
 @inline _set_status!(status, bit) = (Atomix.@atomic status[1] |= bit; nothing)
+"""
+    fold_failed!(status) -> nothing
+
+Set [`STATUS_FOLD_SIZE`](@ref CorePotts.STATUS_FOLD_SIZE) in the model status word `status`
+(a 1-element `UInt32` array, [`MODEL_STATUS`](@ref CorePotts.MODEL_STATUS)), atomically, on
+the host or a device. Generated code calls it when an `only` fold finds no element or
+several, or an `argmax` fold finds none.
+
+# Arguments
+- `status`: the status word.
+
+# Returns
+- `nothing`.
+"""
+@inline fold_failed!(status) = _set_status!(status, STATUS_FOLD_SIZE)
 """
     bump!(cnt, j) -> nothing
 

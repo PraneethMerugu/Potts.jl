@@ -1733,12 +1733,27 @@ function _reads_own_only(ex, writes)
 end
 
 """
+The element type of the model slot of the hoisted fold `x`: `Int32` for a fold that picks
+a cell or a site (`argmax`, `only(cells(k))`), else the scalar type `T`.
+"""
+function _slot_type(T, x)
+    x = _unwrap(x)
+    (x isa SymbolicUtils.BasicSymbolic && iscall(x)) || return T
+    operation(x) in (gather, population) || return T
+    a = arguments(x)
+    return _element_kind(info(a[1]), a[1], a[end - 1]) === nothing ? T : Int32
+end
+
+"""
 One model phase computing the population folds `slots` (`name => fold`) into `st.model`.
 """
 function _slots_phase(T, slots, rn)
     env = _model_env(T, rn; key = :key)
     # bounds: every model column has one entry
-    body = [:(@inbounds st.model.$(n)[1] = $T($(lower(x, env)))) for (n, x) in slots]
+    body = [
+        :(@inbounds st.model.$(n)[1] = $(_slot_type(T, x))($(lower(x, env))))
+            for (n, x) in slots
+    ]
     return CorePotts.ModelPhase(
         _rgf(:((st, p, ctx, key, mcs) -> $(Expr(:block, body..., :(return nothing)))))
     )

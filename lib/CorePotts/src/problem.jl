@@ -1565,6 +1565,8 @@ const _STATUS_REASONS = (
     STATUS_DRAW_EXHAUSTED => "a bounded randn(μ, σ; lower_bound) draw exhausted \
         its $MAX_DRAW_ATTEMPTS attempts",
     STATUS_DRAW_NEGATIVE_SD => "a bounded randn(μ, σ; lower_bound) draw was given σ < 0",
+    STATUS_FOLD_SIZE => "an `only` fold found no element or several, or an `argmax` \
+        fold found none",
 )
 function _status_failure!(integ, st::UInt32)
     st == 0 && return nothing
@@ -1578,7 +1580,7 @@ function _status_failure!(integ, st::UInt32)
     return nothing
 end
 # the return code of a nonzero status word: a non-finite energy change is SciML's `Unstable`
-# (the state left the finite numbers); a failed draw is a `Failure`
+# (the state left the finite numbers); a failed draw or fold is a `Failure`
 function _status_code(st::UInt32)
     return if st & STATUS_NONFINITE != 0
         SciMLBase.ReturnCode.Unstable

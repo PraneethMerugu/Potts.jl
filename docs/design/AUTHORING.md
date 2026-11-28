@@ -407,11 +407,33 @@ end
   ```julia
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])
   ```
-  `sum`, `prod`, `mean`, `geomean`, `minimum`, `maximum`, `count`, `any`, `all` are
-  recognised and lowered to unrolled loops with the right fold; `if` filters become
-  masks. Inline comprehensions work everywhere an expression does, including division
-  conditions and rules, `@link`/`@unlink` conditions, `edges(name) =>` energies, the
-  index of an `@on_copy` update and `@observed` quantities (D-132).
+  `sum`, `prod`, `mean`, `var`, `geomean`, `minimum`, `maximum`, `argmax`, `only`,
+  `count`, `any`, `all` are recognized and lowered to unrolled loops with the right fold;
+  `if` filters become masks. Inline comprehensions work everywhere an expression does,
+  including division conditions and rules, `@link`/`@unlink` conditions, `edges(name) =>`
+  energies, the index of an `@on_copy` update and `@observed` quantities (D-132).
+- **Picking folds and the variance (implemented).** `argmax`, `only` and `var` fold over a
+  relation, over `cells(k…)`, `members(cluster)` and `sites`, as the other folds do:
+  - `argmax(x for c in cells(k))` and Julia's `argmax(c -> x[c], cells(k))` give the
+    element with the largest value: a cell (a reference, so `cx[argmax(…)]` reads 0 for
+    none), or a site over a relation or `sites`. This differs from Julia's generator form,
+    which gives a position. So `argmax`/`only` over a plain Julia generator in a model is
+    an `ArgumentError`; `argmax(f, v)` and `only(v)` on a collection stay Julia's. Ties go
+    to the first element: the lowest cell id or site index, or the first offset of the
+    relation. The order is `isless`, as in Julia, so NaN is the largest value.
+  - `only(cells(k))` is the one cell of kind `k`, and `only(n for n in R(s) if …)` the one
+    site. `only(x[n] for … if …)` is the body's value at the one element. A body that is a
+    cell (`only(owner[n] for n in …)`) gives a reference.
+  - With no element or several (`only`), or no element (`argmax`), the fold reads 0 (a
+    site fold reads its anchor site, or site 1 over `sites`, so that indexing stays in
+    bounds). It sets the bit `CorePotts.STATUS_FOLD_SIZE` of the model's status word, and
+    the run ends with `ReturnCode.Failure` at the next host read point. Kernels never
+    throw.
+  - `var(x for …)` is `Statistics.var`: the sample variance, or the population variance
+    with `corrected = false`. It is NaN for fewer than two values, or for no value with
+    `corrected = false`.
+    It uses Welford's one-pass update, which is stable in `Float32`. Any other keyword on
+    a fold over a relation or a population is an `ArgumentError` when the model is built.
 - `rand(dist)` inside any expression is an addressed draw: reproducible, backend
   independent, keyed to the site/cell/MCS it belongs to.
 - **After-MCS order (D-130; INTERNALS §1.6).** After the copy sweep, every MCS runs, in
