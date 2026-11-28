@@ -1379,8 +1379,8 @@ gives that type's `NaN`. Welford's one-pass update, stable in `Float32`.
 function var(itr; corrected::Bool = true)
     y = iterate(itr)
     if y === nothing
-        F = Base.promote_op(float, eltype(itr))
-        return F <: AbstractFloat ? F(NaN) : NaN
+        E = eltype(itr)
+        return E <: Number && isconcretetype(E) ? oftype(float(zero(E)), NaN) : NaN
     end
     x, state = y
     n, m = 1, float(x)
