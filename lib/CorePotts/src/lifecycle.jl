@@ -221,9 +221,9 @@ The order of the hooks depends on the model. Most models use the split order: `r
 and the trigger per cell, then the split with its trackers, then `divide!`. Models with
 any of the following use the copy order, in which `release` runs in the copy stage of an
 event round and `divide!` runs before the trackers are set: compartment clusters, Euler
-columns, a conversion pass, a custom frozen rule, a surface or contact count that is
-weighted, asymmetric or not an integer count, an ownership other than `Int32`, or
-`typemax(Int32)` sites or more. Every model on Metal also uses the copy order.
+columns, a conversion pass, a surface or contact count that is weighted, asymmetric or
+not an integer count, an ownership other than `Int32`, or `typemax(Int32)` sites or
+more. Every model on Metal also uses the copy order.
 
 # Arguments
 - `trigger`: `trigger(st, p, ctx, key, mcs, c) -> Int32`, the event for live cell `c`:

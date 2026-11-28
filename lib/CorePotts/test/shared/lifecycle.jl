@@ -25,22 +25,15 @@ divide_at(t) = (st, p, ctx, key, mcs, c) -> mcs == t ? EVENT_DIVIDE : EVENT_NONE
 # D-081: a frozen mask that derives from the state (as Potts' `[frozen]` kinds) is
 # recomputed after every MCS with a lifecycle event, by `refresh_frozen!` and by `reinit!`.
 # `FrozenKind(k)`: the standard rule (built on the device), the sites of cells of kind `k`
-# are frozen. `HostFrozen(k)`: the same rule given as a custom `remake_frozen` (the host
-# fallback). `nothing`: a static mask.
+# are frozen. `nothing`: a static mask. `fk_mask` is the oracle: the rule written out on a
+# host state.
 struct FrozenKind
     k::Int32
 end
-CorePotts.frozen_kinds(s::FrozenKind) = (s.k,)              # `frozen_varies` follows
-struct HostFrozen
-    k::Int32
-end
-CorePotts.frozen_varies(::HostFrozen) = true                # required with a custom rule
-struct OnlyRemake end                                       # … which this one forgets
+CorePotts.frozen_kinds(s::FrozenKind) = (s.k,)
 function fk_mask(u, k)
     (kinds = Array(u.cell.kind); map(c -> c != 0 && kinds[c] == k, Array(u.ownership)))
 end
-CorePotts.remake_frozen(s::HostFrozen, prob, u) = fk_mask(u, s.k)
-CorePotts.remake_frozen(::OnlyRemake, prob, u) = fk_mask(u, 2)
 
 # 30×30 periodic, cell 1 (kind 1) and cell 2 (kind 2), both 6×6 and growing toward V0 = 40
 function fk_problem(
@@ -93,22 +86,6 @@ function fk_domain_problem(; T = Float64)
     )
     return PottsProblem(f, st, lat, (0, 8), gg_params(T))
 end
-
-# D-128: a custom rule declares the leaves it reads (`frozen_reads`). On the CPU
-# the declared path is the live state (no copy), so only the validation and the masks are
-# exercised here; the byte behaviour is covered on Metal by the acceptance file
-# `frozen_kind_refresh_bytes_tests.jl`. A bad declaration fails at `init`, before any step.
-struct DeclaredFrozen
-    k::Int32
-    reads::Any
-end
-CorePotts.frozen_varies(::DeclaredFrozen) = true
-CorePotts.frozen_reads(s::DeclaredFrozen) = s.reads
-CorePotts.remake_frozen(s::DeclaredFrozen, prob, u) = fk_mask(u, s.k)
-# the standard rule, a bad declaration
-struct KindsBadReads end
-CorePotts.frozen_kinds(::KindsBadReads) = (Int32(2),)
-CorePotts.frozen_reads(::KindsBadReads) = (:nonexistent,)
 
 # Cell-scope `pieces` columns under the lifecycle (the planner's host stage rebuilds them
 # on every event round, the pipeline labels them on the device). Frozen dynamics, so only

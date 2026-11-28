@@ -107,9 +107,10 @@ api-synthesis §5.2, and no hidden rule changes a target.
 5f3b82b2). Item 4, the CPU A/B, is pending.
 
 1. **Five host behaviors.**
-   - Host hooks (a custom `remake_frozen`, cell-scope `pieces` with a lifecycle) run as an
-     explicit host stage after the planner, not as a second planner. `Lifecycle.rebuild!`
-     was one; declared `SiteSum` and `SiteMin` trackers replaced it.
+   - Host hooks (cell-scope `pieces` with a lifecycle) run as an explicit host stage after
+     the planner, not as a second planner. `Lifecycle.rebuild!` was one; declared `SiteSum`
+     and `SiteMin` trackers replaced it. A custom `remake_frozen` was another; D-360
+     removed it.
    - No silent handover. **User ruling, 2026-11-22:** a staged form that always
      launches, with `PLAN_WG` adapted to the backend's workgroup limit (more stages where
      needed), and no host fallback. Reason: it keeps one planner, as ruled, and the limits

@@ -98,16 +98,15 @@ const _PIPELINE_ON = Ref(true)
 
 Whether the lifecycle `lc` of a model with state `st`, run context `ctx` and system `sys`
 runs through the pipeline on `backend`: a backend with 64-bit atomics (the walk adds
-`Int64` moment partials; Metal keeps the planner), no Euler columns, no custom frozen
-rule, the moment trackers present, an
-`Int32` ownership, every surface and contact count an integer count over an unweighted
-symmetric relation, and a cluster surface (if any) over an unweighted symmetric relation.
-Every other model keeps the planner. Removed before merge.
+`Int64` moment partials; Metal keeps the planner), no Euler columns, the moment trackers
+present, an `Int32` ownership, every surface and contact count an integer count over an
+unweighted symmetric relation, and a cluster surface (if any) over an unweighted symmetric
+relation. Every other model keeps the planner. Removed before merge.
 """
 function _pipeline_slice(lc::Lifecycle, st, ctx, sys, backend)   # removed before merge
     cell = st.cell
     return _PIPELINE_ON[] && _atomic64(backend) && _euler_columns(cell) === nothing &&
-        !_custom_frozen(sys) && haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
+        haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
         nsites(ctx.lattice) < typemax(Int32) && _pipeline_surface(cell, ctx) &&
         _pipeline_counts(_contact_counts(ctx), st) && _pipeline_clusters(cell, ctx)
 end
@@ -133,9 +132,9 @@ end
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
 the state by frozen kinds; else `nothing`."""
 function _lc_refresh(sys, m)
-    (m isa MaskMobility && frozen_varies(sys) && frozen_kinds(sys) !== nothing) ||
-        return nothing
-    return (; m.frozen, kinds = frozen_kinds(sys))
+    kinds = frozen_kinds(sys)
+    (m isa MaskMobility && kinds !== nothing) || return nothing
+    return (; m.frozen, kinds)
 end
 
 """
