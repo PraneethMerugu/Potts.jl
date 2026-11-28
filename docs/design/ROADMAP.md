@@ -191,7 +191,7 @@ The gaps and the items that carry them. State lives in the items below.
   lockless (D-354).
 - Size: 1 build cycle, 1 A/B on cluster models only, 1 A/B for the per-block segments.
   Risk: more deferred copies for large clusters.
-- State: merged into `monorepo` at 925f38a7 (2026-11-28, local; CPU and ROCm A/B pass). The flag is
+- State: merged into `monorepo` at 925f38a7 (2026-11-28, local; CPU and ROCm A/B pass; CPU A/B rerun on the final commit, pueue 1907: pass, 0.980 to 1.002). The flag is
   `Footprint(; cluster_roots)`, set from the compiler's cluster facts; the root stamps are
   CPU only. The unit test checks hand-built and 200 random layouts; with the flag off, a
   split cluster runs no phase inline. Recorded evidence, not a test: a 1024² compartment
