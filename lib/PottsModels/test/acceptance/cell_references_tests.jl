@@ -129,8 +129,8 @@
 #  - FULL tier (POTTS_FULL_REPRODUCTION=true or REPRO=full): seeds 1001:1200, `tspan =
 #    (0, 1000)`, S over t = 100…1000; equivalence with a stated margin, because a powerful
 #    difference test would reject the checkerboard's own −2.4 %: pass iff the two-sided
-#    99.9 % interval (z = 3.29) of the relative difference (x̄_cb − x̄_seq)/x̄_seq lies inside
-#    ±0.06 (calibrated on the claiming checkerboard: [−4.1 %, −0.8 %]). About 15 s.
+#    99.9 % interval (z = 3.29) of the relative difference (x̄_cb − x̄_seq)/x̄_seq lies
+#    inside ±0.06 (calibrated on the claiming checkerboard: [−4.1 %, −0.8 %]). About 15 s.
 #  - Device (POTTS_GPU set): CheckerboardCPM on the device (Float32) with seeds 1:32 against
 #    the CPU SequentialCPM sample, |t| ≤ 3.89.
 #

@@ -322,8 +322,8 @@ end
 ] begin
     @testset "a model reading `birth` (sibling) keeps the pass (negative control)" begin
         prob = bs_blob(BSSibling(; name = :s))
-        @test prob.u0.cell.birth[1:3] == Int32[1, 2, 3] &&
-            prob.u0.model[CorePotts.NEXT_BIRTH] == Int32[4]
+        @test prob.u0.cell.birth[1:3] == Int64[1, 2, 3] &&
+            prob.u0.model[CorePotts.NEXT_BIRTH] == Int64[4]
         for alg in (SequentialCPM(), CheckerboardCPM())
             sol = solve(prob, alg; saveat = 1)
             @test bs_divisions(sol) > 0

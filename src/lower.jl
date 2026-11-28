@@ -915,7 +915,7 @@ end
 @inline _deref_birth(cell, r) = _alive_slot(cell.volume, r) ? _birth(cell, r) : Int64(0)
 """
 The alive member of kind `k` of cluster `cl`, or 0. With several, the one with the lowest
-`birth` (the oldest; E5); `_sibling_scan` also says whether there were several.
+`birth` (the oldest); `_sibling_scan` also says whether there were several.
 """
 @inline _sibling(cell, cl, k) = first(_sibling_scan(cell, cl, k))
 @inline function _sibling_scan(cell, cl, k)
@@ -932,7 +932,7 @@ The alive member of kind `k` of cluster `cl`, or 0. With several, the one with t
     end
     return best, dup
 end
-# tracked (E5): counts the scans that found several members
+# tracked: counts the scans that found several members
 @inline function _sibling_counted(cell, cl, k, cnt, j)
     s, dup = _sibling_scan(cell, cl, k)
     dup && CorePotts.bump!(cnt, j)
