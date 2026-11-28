@@ -40,24 +40,31 @@
 # event data `e`. Pass 1 calls them at each site of an event cell and at each neighbor owned
 # by an event cell (found in O(1) from the scan's proceed bits and `event_of`); pass 2 calls
 # them again at each site. So `f` and `g` must give the same result at every call of a
-# round. During the passes the walk writes only the ownership (pass 2) and the integer
-# contact counts of third cells (pass 1; a cell whose event waits is a third cell); `f` and
-# `g` must not read these. The volume, the moments, the anchors, the site sums and minima,
-# the Euler columns, the float contact counts and the listed cells' integer contact counts
-# are written only by the fold (and the join), after both passes, so the rule may read them
-# (the walk never writes the kinds). An event moves sites only to its target: by default its
-# daughter, or the medium (0) for an event without one. A division, a removal, a transition
-# (no site moves; the kind may change) and a conversion into a new cell all have this form.
+# round. Pass 2 finds an event's sites in the ownership as it writes it: when an add target
+# is itself a walked event cell, its region may already hold a site that the round moved
+# into it, in any order of the lanes, and `g` must keep such a site (return `c`). So `g`
+# must tell the cell's own sites from those moved in (the conversion pass marks each site
+# with the cell that decided it). During the passes the walk writes only the ownership
+# (pass 2) and the integer contact counts of third cells (pass 1; a cell whose event waits
+# is a third cell); `f` and `g` must not read these. The volume, the moments, the anchors,
+# the site sums and minima, the Euler columns, the float contact counts and the listed
+# cells' integer contact counts are written only by the fold (and the join), after both
+# passes, so the rule may read them (the walk never writes the kinds). An event moves sites
+# only to its target: by default its daughter, or the medium (0) for an event without one.
+# A division, a removal, a transition (no site moves; the kind may change) and a conversion
+# into a new cell all have this form.
 # A target hook (`WalkHooks`) may give an event without a daughter another target: an empty
-# slot whose trackers the fold sets, or a live cell that keeps its sites and whose trackers
-# the join adds to. Any number of events may add to one target in a round (many into one);
-# the join adds them in list order, so float sums do not depend on the schedule. Each
-# event's deltas stay in its own partials: pass 1 makes no write across events but the third
-# cells' integer contact counts and weight units (below). A moved site that breaks the
-# target rule sets the status. A new owner 0 (the medium) has kind 0, whatever kind `g`
-# gives. The producer of the targets has two duties the walk cannot take over (see "Targets"
-# in `WalkHooks`): no walked event may change an add target in the same round, and a set
-# target must not be a slot that a waiting event needs.
+# slot whose trackers the fold sets, or a live cell whose trackers the join adds to. Any
+# number of events may add to one target in a round (many into one); the join adds them in
+# list order, so float sums do not depend on the schedule. An add target may itself be a
+# walked event cell (chains and cycles of events, all from the state before the round): the
+# fold takes its own deltas, then the join adds its events'. Each event's deltas stay in its
+# own partials: pass 1 makes no write across events but the third cells' integer contact
+# counts and weight units (below). A moved site that breaks the target rule sets the status.
+# A new owner 0 (the medium) has kind 0, whatever kind `g` gives. The producer of the
+# targets has two duties the walk cannot take over (see "Targets" in `WalkHooks`): an add
+# target keeps its kind through the round, and a set target must not be a slot that a
+# waiting event needs.
 #
 # Half edges. A tracker that counts pairs (contact counts, surfaces) counts ordered pairs
 # `(s, s′)` for the owner of `s`. A site is touched when its owner's event is walked. Pass
@@ -227,10 +234,13 @@ Device functions the walk calls at fixed points of a round, all with the round's
 An event's moved sites go to one cell, its target: the daughter (set), the medium, or a
 cell given by `target`. A set target's trackers are set from the event's deltas, as a
 daughter's (with the event cell's anchor). An add target's trackers are added to: it is a
-live cell (volume above 0) that no walked event changes, it keeps its sites and its
-anchor, and any number of events may add to it in one round. The walk folds them into it
-in list order, then recenters it once, so a float or generic site sum repeats bitwise on
-the CPU. `target` returns `(t, add::Bool)`: an event with a daughter `d` must return
+live cell (volume above 0) that keeps its kind and its anchor through the round, and any
+number of events may add to it in one round. It may itself be a walked event cell that
+moves sites to its own target (a chain `a → b → c` or a cycle, every event from the state
+before the round): the fold takes its own deltas first, about its anchor, then the join
+adds its events'. The walk folds the events into it in list order, then recenters it once
+and converts its weight units once, so a float or generic site sum repeats bitwise on the
+CPU. `target` returns `(t, add::Bool)`: an event with a daughter `d` must return
 `(d, false)`; one without may return `(0, false)` (the medium; `(0, true)` breaks the
 rules, as the medium has no trackers to add to) or `(t, add)` for a cell `t` in
 `1:capacity`. A target that breaks these rules, two events that set one target, an event
@@ -240,11 +250,10 @@ target buffers, no join launch). The fold and the join run only in a round whose
 events hold sites (`S > 0`); in a round of empty regions neither hook runs.
 
 The producer of the targets must keep two rules that the walk checks only in part:
-- An add target must not itself be changed by a walked event of the same round (divided,
-  transitioned or retired). The walk sets the status (its trackers would race with the
-  fold) and the lifecycle pipeline throws, so the producer must prevent it: with a stage
-  before the walk that resolves the conflict, or by moving one of the events to a later
-  round.
+- An add target keeps its kind through the round: the walk checks the moved sites against
+  the kind before the round, so a walked event of the same round must not change the
+  target's kind (a transition), and a fold hook must not read the target's trackers as
+  final (the join adds to them after the fold).
 - `target` runs in the regions before the walked prefix is known, so a set target is
   checked only against the walked events. An event (for example a cluster member) may
   then fill a free slot that a listed event beyond the prefix, whose division waits, was
@@ -695,7 +704,18 @@ the region sizes and their offsets, in one workgroup); also timed alone by the b
 function _walk_regions_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     p = w.params
     w.boxes!(p, w.bound, Val(ndims(p.lat)); ndrange = w.chunks * w.lanes)
-    w.regions!(p, w.bound, h, args; ndrange = w.lanes)
+    _walk_relist_launch!(w, h, args)
+    return nothing
+end
+
+"""
+The regions alone, on the boxes as they stand: a second list of the same round whose
+cells proceeded in the list the boxes were made for (a sub-list of its walked prefix).
+Its regions then fit as that prefix did. A cell of the first list that the second does not
+list keeps its box: its owner empties it (`_walk_box_clear!`) before the next round.
+"""
+function _walk_relist_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
+    w.regions!(w.params, w.bound, h, args; ndrange = w.lanes)
     return nothing
 end
 
@@ -906,9 +926,9 @@ Lane `t`, after the walked prefix is known: each walked entry `k` of its entries
 target pushes itself onto its target's list (an atomic exchange of the target's `top`;
 the entry pushed first leads the target's join). It sets the status for a target that
 breaks the rules, for two events on one target unless both add, for an add target that
-is not live or that a walked event changes (its trackers would race with the fold), and
-for a set target other than the event's daughter that is not empty or that a walked
-event changes.
+is not live, and for a set target other than the event's daughter that is not empty or
+that a walked event changes. An add target may itself be a walked event cell: the fold
+takes its own deltas, the join then adds its events' (see `_walk_fold_event!`).
 """
 @inline _walk_lane_push!(::Nothing, p, t) = nothing
 @inline function _walk_lane_push!(tg, p, t)
@@ -932,7 +952,7 @@ event changes.
         bad |= (prev != Int32(0)) & ((code > Int32(0)) | (@inbounds(tg.code[prev]) > 0))
         # bounds: u ≤ the capacity, the length of the volume
         V = @inbounds p.volume[u]
-        bad |= (code < Int32(0)) && (V <= 0 || _walk_touched(p, u))
+        bad |= (code < Int32(0)) && V <= 0
         # a set target other than the daughter is an empty slot that no walked event has
         set = (code > Int32(0)) && _walk_daughter(p, k) == Int32(0)
         bad |= set && (V != 0 || _walk_touched(p, u))
@@ -1330,7 +1350,12 @@ event's slot of workgroup `wg`."""
     a = anchor((; p.anchor), c, Val(N))
     # an add target keeps its anchor; its kind is the moved sites' kind (t ≥ 1 when add)
     at = add ? anchor((; p.anchor), t, Val(N)) : a
-    ev = (; c, t, add, kc = _owner_kind(p.kind, c), kt = _owner_kind(p.kind, t), a, at)
+    # j: c is itself an add target (it gains sites); tt: the add target is a walked event
+    # cell (it loses sites); both only change the Euler attribution
+    j = _walk_joined(p.tg, c)
+    tt = add && _walk_touched(p, t)
+    kc, kt = _owner_kind(p.kind, c), _owner_kind(p.kind, t)
+    ev = (; c, t, add, j, tt, kc, kt, a, at)
     reg = _walk_region(p.boxes, c, p.lat)
     o = _walk_decode(reg, r0)
     acc = _walk_zero(p, p.lat)
@@ -1590,14 +1615,16 @@ end
 # `Σ_d (o_d + 1)·3^(d-1)` of a mask; a position off a closed face or outside the domain
 # sets no bit.
 #
-# Attribution: only the event cell `c` and its target `t` change χ (third cells keep
-# their sites). Pass 1 at a site `x` of `c` adds, for each element `E` holding `x`, the
-# change of `c`'s membership when no site of `E` before `x` (linear index) is owned by
-# `c`, and the change of `t`'s membership when `x` moves to `t` and no site of `E` before
-# `x` moves to `t`. Every element that holds a site of `c` is thus counted once for `c`,
-# at its first site of `c` (`c` gains no site), and every element that holds a site
-# moving to `t` once for `t`, at the first of them, whichever event moves it. The deltas
-# go to the event's partials; their sums are exact integers in any order. On a periodic
+# Attribution: only the event cells and their targets change χ (third cells keep their
+# sites). A cell `u` may lose sites (its event is walked) and gain sites (it is an add
+# target); an element `E` whose membership in `u` changes holds a site of `u` before or
+# after the round, and it is counted once for `u`, at the first such site (linear index).
+# Pass 1 at a site `x` of `c` adds, for each element `E` holding `x`, the change of `c`'s
+# membership when no site of `E` before `x` is owned by `c` before or after, and the
+# change of `t`'s membership when `x` moves to `t` and no site of `E` before `x` moves to
+# `t` (nor, when `t`'s own event is walked, is owned by `t` before: `t`'s event counts
+# those elements). The deltas go to the event's partials; their sums are exact integers
+# in any order. On a periodic
 # axis of length 2 the sites before and after `x` coincide but an element holds distinct
 # sites; length 1 is refused (`check_shell_lattice`).
 
@@ -1677,10 +1704,12 @@ event cell's `ec` and the target's `et`, one per Euler column."""
 @inline function _walk_euler_site(eu::Tuple, w, ev, ec, et)
     m = _walk_euler_masks(w, ev)
     lat = w.p.lat
-    ec = map(_EulerDelta(lat, m.oc, m.nc, m.oc & m.lt), eu, ec)
-    # a site that moves to the target: the target's deltas, at the first moving site
+    ec = map(_EulerDelta(lat, m.oc, m.nc, (m.oc | m.nc) & m.lt), eu, ec)
+    # a site that moves to the target: the target's deltas, at the first moving site, or at
+    # the first site of the target's own when its event is walked (it counts those)
     if (ev.t != Int32(0)) & (w.n == ev.t)
-        et = map(_EulerDelta(lat, m.ot, m.nt, (m.nt & ~m.ot) & m.lt), eu, et)
+        tl = ifelse(ev.tt, m.ot | m.nt, m.nt & ~m.ot) & m.lt
+        et = map(_EulerDelta(lat, m.ot, m.nt, tl), eu, et)
     end
     return ec, et
 end
@@ -1689,8 +1718,9 @@ end
 The masks of the 3^N box around site `w.x` (linear index `w.i`): `oc`, `nc`, the
 positions the event cell owns before and after the round; `ot`, `nt`, the same for the
 target `ev.t` (none for the medium); `lt`, the positions before `w.i`. The new owners
-come from the rule: `g` at the event cell's sites and, when the target is added to, `f`
-and `g` at the sites of the other walked events (which may move sites to it). One loop
+come from the rule: `g` at the event cell's sites and, when the target is added to or the
+event cell is itself an add target, `f` and `g` at the sites of the other walked events
+(which may move sites to either). One loop
 over the positions (not unrolled: each iteration may call the rule).
 """
 @inline function _walk_euler_masks(w::_WalkNeighbors, ev)
@@ -1736,12 +1766,13 @@ end
 
 """The new owner of site `s` (coordinates `y`, owner `q`) as the Euler masks need it:
 from `g` at the event cell's sites; from the other walked events only when the target
-is added to (a set target takes sites from its own event alone); else the owner."""
+is added to or the event cell is itself an add target (a set target takes sites from
+its own event alone); else the owner."""
 @inline function _walk_euler_new(w::_WalkNeighbors, ev, q, s, y)
     p = w.p
     if q == w.c
         return _walk_new(@inline w.g(w.e, s, y))[1]
-    elseif ev.add & (q != Int32(0)) && _walk_touched(p, q)
+    elseif (ev.add | ev.j) & (q != Int32(0)) && _walk_touched(p, q)
         # bounds: q's event is walked, so it is listed and event_of[q] ≤ m
         k = Int(@inbounds p.event_of[q])
         return _walk_new(w.g(w.f(w.args, q, k, _walk_daughter(p, k)), s, y))[1]
@@ -2074,7 +2105,10 @@ end
 
 """Event `k`'s deltas `acc` into the trackers of its cell `c` and of a set target `d` (its
 daughter, or a target the record sets): `c`'s are added, `d`'s set (with `c`'s anchor),
-then both are recentered. An add target's deltas wait for the join."""
+then both are recentered. An add target's deltas wait for the join. When `c` is itself an
+add target this round, the join takes it next: its moments stay about its anchor (the
+join's moments are about it) and its weight units wait in its third-cell units, so the
+join recenters it and converts its units once."""
 @inline function _walk_fold_event!(p, k, acc)
     N = ndims(p.lat)
     c = @inbounds p.list[k]
@@ -2086,9 +2120,11 @@ then both are recentered. An add target's deltas wait for the join."""
     @inbounds p.volume[c] = Vc
     _walk_rows!(-, p.m1, acc.m1, c)
     _walk_rows!(-, p.m2, acc.m2, c)
+    j = _walk_joined(p.tg, c)
     map(_CountAdd(c), p.contacts, acc.dc)
     map(_SumSub(c), p.sums, acc.sums)
-    map(_UnitsAdd(c), p.wcontacts, acc.wc)
+    j ? _walk_units_stash!(p.w3, p.wcontacts, acc.wc, c) :
+        map(_UnitsAdd(c), p.wcontacts, acc.wc)
     map(_EulerAdd(c), p.euler, acc.ec)
     map(_MinFold(c, 1), p.mins, acc.mins)
     if d > 0
@@ -2105,8 +2141,17 @@ then both are recentered. An add target's deltas wait for the join."""
         map(_MinFold(d, 2), p.mins, acc.mins)
     end
     cell = (; p.anchor, p.m1, p.m2)
-    _recenter!(cell, p.lat, c, Vc)
+    j || _recenter!(cell, p.lat, c, Vc)
     d > 0 && _recenter!(cell, p.lat, d, acc.moved % V)
+    return nothing
+end
+
+"""An add target's own weight units `a` (per group) into its third-cell units, which the
+join takes with its events' (a walked cell is never a third cell, so they hold 0)."""
+@inline _walk_units_stash!(::Nothing, grps, a, c) = nothing
+@inline function _walk_units_stash!(w3, grps, a, c)
+    # rows row + q ≤ nw, the rows of acc; c ≤ the capacity, its columns
+    map((grp, v) -> _walk_atomic_rows!(w3.acc, v, Int(grp.row), c), grps, a)
     return nothing
 end
 
