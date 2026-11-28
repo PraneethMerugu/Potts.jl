@@ -73,13 +73,16 @@ function cl_ownership(rng, lat, n, ncl)
 end
 
 """A random model on `lat`: `n` cells in `ncl` clusters, `spare` free slots, the rates
-`r`, a cluster surface of type `S` (or none). `dead_root`: the root of the first cluster
-with three members or more loses its sites before the run (its members still name it).
-A directed model passes `own = (σ, groups, kinds)` and its own `trigger`."""
+`r`, a cluster surface of type `S` (or none), both surfaces over relation `rel` (the
+cell surface in `Int32`, or in `T` when `rel` is weighted). `dead_root`: the root of the
+first cluster with three members or more loses its sites before the run (its members
+still name it). A directed model passes `own = (σ, groups, kinds)` and its own
+`trigger`."""
 function cl_problem(
         rng, lat; n = 0, ncl = 0, spare, r = (0, 0, 0, 0, 0, 0), S = Float64,
         dead_root = false, T = Float64, normal = AlongMinorAxis(),
-        cluster_normal = AlongMinorAxis(), own = nothing, trigger = cl_trigger(r)
+        cluster_normal = AlongMinorAxis(), own = nothing, trigger = cl_trigger(r),
+        rel = Moore(1)
     )
     σ, groups, kinds = if own === nothing
         σr, gr = cl_ownership(rng, lat, n, ncl)
@@ -98,13 +101,15 @@ function cl_problem(
     S === nothing || (
         clusters = merge(
             clusters,
-            (; cluster_surface = recompute_cluster_surface(σ, cl, lat, Moore(1); T = S)),
+            (; cluster_surface = recompute_cluster_surface(σ, cl, lat, rel; T = S)),
         )
     )
     cell = merge(
         init_moments(σ, lat, m), clusters,
         (;
-            surface = recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
+            surface = recompute_surface(
+                σ, lat, relation(rel, lat), m; T = rel isa Weighted ? T : Int32
+            ),
             target = Int32.(1:m), tag = zeros(Int32, m), birth = Int64.(1:m),
         )
     )
@@ -121,7 +126,7 @@ function cl_problem(
         constraint = frozen_dynamics, lifecycle = lc
     )
     return PottsProblem(
-        f, st, lat, (0, 1000), gg_params(T); relations = (; surface = Moore(1)),
+        f, st, lat, (0, 1000), gg_params(T); relations = (; surface = rel),
         seed = rand(rng, 1:(10^6))
     )
 end
@@ -139,7 +144,8 @@ function cl_recount_ok(u, lat, ctx)
     vol = zeros(Int32, cap)
     foreach(c -> c > 0 && (vol[c] += 1), σ)
     vol == cell.volume || return false
-    cell.surface == recompute_surface(σ, lat, ctx.surface, cap; T = Int32) || return false
+    S = recompute_surface(σ, lat, ctx.surface, cap; T = eltype(cell.surface))
+    cell.surface == S || return false
     N = ndims(lat)
     m1 = zeros(Int64, size(cell.m1))
     m2 = zeros(Int64, size(cell.m2))

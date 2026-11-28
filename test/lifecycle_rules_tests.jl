@@ -353,16 +353,17 @@ end
     end
     @test_throws Potts.PottsCompileError mtkcompile(LRCrossVolume(; name = :e))
     @test_throws "update it while the transitions" mtkcompile(LRCrossVolume(; name = :e))
-    # allowed: the cell's own variables and trackers, another cell's kind, its variables
-    # that no transition sets (also one that a division sets), and another cell's value
-    # through an update
+    # allowed: the cell's own variables and trackers, another cell's kind, generation and
+    # serial, its variables that no transition sets (also one that a division sets), and
+    # another cell's value through an update
     @potts_model LRCrossOwn begin
         @extend partner, y, q, w = base = LRCrossBase()
         @kinds medium A B
         @variables y_seen(cell) = 0.0
         @after_mcs y_seen ~ y[partner]
         @transition cells(A) => B when = y[partner] > 1,
-            y => y + volume + q[partner] + w[partner] + kind[partner] + y_seen
+            y => y + volume + q[partner] + w[partner] + kind[partner] + y_seen +
+            generation[partner] + birth[partner]
     end
     @test mtkcompile(LRCrossOwn(; name = :ok)) isa Potts.CompiledPottsSystem
 end
@@ -386,8 +387,12 @@ end
             u = go(prob, alg).u[4]
             @test u.cell.kind[1:3] == [2, 2, 1] && u.cell.w[1:3] == [3.0, 3.0, 0.0]
             @test u.cell.k_seen[1:2] == [1.0, 1.0] && u.cell.w_seen[1:2] == [0.0, 0.0]
+            # the partner's generation and serial before its division (a daughter takes
+            # the next ones)
+            @test u.cell.g_seen[1:2] == [1.0, 1.0] && u.cell.b_seen[1:2] == [2.0, 1.0]
             seen["$label, $(nameof(typeof(alg)))"] = (
-                u.cell.k_seen[1:2], u.cell.w_seen[1:2],
+                u.cell.k_seen[1:2], u.cell.w_seen[1:2], u.cell.g_seen[1:2],
+                u.cell.b_seen[1:2],
             )
         end
     end

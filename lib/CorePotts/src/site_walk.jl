@@ -151,7 +151,8 @@ about its anchor, in one pass over the lattice (a round without events walks no 
 - `scan`: the round's [`AllocationScan`](@ref) (its backend, list, daughters and proceed
   bits).
 - `lattice::Lattice`: the lattice (fewer than `typemax(Int32)` sites).
-- `ownership`: the owner of every site (`Int32`, on the backend).
+- `ownership`: the owner of every site (an integer type whose range covers the
+  capacity, on the backend).
 - `kind`: the kind of every cell slot (the medium has kind 0).
 - `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = (), mins = (), euler,
   euler_full, clusters)` (the last four optional): the volume and the moment columns
@@ -167,12 +168,15 @@ about its anchor, in one pass over the lattice (a round without events walks no 
   `euler` and `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and
   `Val(:full)`). `clusters = (; label, volume, surface, relation)` keeps two trackers by
   label: `label[c]` (`Int32`) the label of cell `c` (a compartment cluster), `volume` the
-  sites of each label (`Int32`) and `surface` the pairs of the resolved, symmetric,
-  unweighted `relation` from the sites of each label to sites of another label or the
-  medium (integers or floats; `nothing` for none). Pass 1 adds their changes by atomic
-  adds; the labels must not change during the round, and those of the round's set
-  targets must be written before pass 1 (by the target hook). A round that pass 1 makes
-  invalid may leave these two columns changed, as it may the third cells' contact counts.
+  sites of each label (`Int32`) and `surface` the weighted pairs of the resolved,
+  symmetric `relation` from the sites of each label to sites of another label or the
+  medium (`nothing` for none; an integer column needs an unweighted relation, a float
+  column takes any). Pass 1 adds their changes by atomic adds: the volume and an integer
+  surface directly, a float surface in integer weight units per label, which the fold
+  converts once (as the float contact counts). The labels must not change during the
+  round, and those of the round's set targets must be written before pass 1 (by the
+  target hook). A round that pass 1 makes invalid may leave the volume and an integer
+  surface changed, as it may the third cells' contact counts.
 
 # Keywords
 - `rule = (f, g, args)`: the new-owner functions and arguments of the rounds, used to
@@ -366,7 +370,13 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
     length(σ) == nsites(lat) ||
         throw(DimensionMismatch("the ownership must hold the lattice's sites"))
     length(kind) == cap || throw(DimensionMismatch("kind must hold the capacity"))
-    eltype(σ) === Int32 || throw(ArgumentError("the ownership must hold Int32"))
+    O = eltype(σ)
+    O <: Integer && O !== Bool && typemax(O) >= cap || throw(
+        ArgumentError(
+            "the ownership must hold an integer type whose range covers the capacity " *
+                "($cap), got $O"
+        )
+    )
     t = trackers
     length(t.volume) == cap && size(t.anchor) == (N, cap) && size(t.m1) == (N, cap) &&
         size(t.m2) == (npairs(N), cap) ||
@@ -437,16 +447,33 @@ function _walk_check_clusters(x, lat, cap)
     x.surface === nothing && return nothing
     length(x.surface) == cap ||
         throw(DimensionMismatch("the cluster surface must hold the capacity"))
-    x.relation isa Relation{ndims(lat)} && is_symmetric(x.relation) &&
-        x.relation.weights === nothing || throw(
-        ArgumentError(
-            "the cluster surface needs a resolved, symmetric, unweighted relation"
-        )
+    x.relation isa Relation{ndims(lat)} && is_symmetric(x.relation) ||
+        throw(ArgumentError("the cluster surface needs a resolved, symmetric relation"))
+    T = eltype(x.surface)
+    T <: Integer || T <: AbstractFloat || throw(
+        ArgumentError("the cluster surface must hold integers or floats, got $T")
+    )
+    T <: Integer && x.relation.weights !== nothing && throw(
+        ArgumentError("a weighted relation needs a float cluster surface column, got $T")
     )
     _check_aliasing(x.relation.offsets, lat)
     return nothing
 end
 _walk_sums(t) = haskey(t, :sums) ? t.sums : ()
+
+# whether the cluster trackers hold a float surface (kept in weight units)
+_walk_float_csurf(::Nothing) = false
+_walk_float_csurf(cl) = cl.surface !== nothing && eltype(cl.surface) <: AbstractFloat
+
+"""The cluster trackers as the kernels read them, with `units`: for a float surface the
+relation's integer weight units `q`, their scale `e` (sums over at most `n` sites) and the
+units by label `w` (`_walk_w3`); else `nothing`. Without clusters, `nothing`."""
+_walk_bind_clusters(::Nothing, cw, n) = nothing
+_walk_bind_clusters(cl::NamedTuple, ::Nothing, n) = merge(cl, (; units = nothing))
+function _walk_bind_clusters(cl::NamedTuple, cw::NamedTuple, n)
+    u = something(_weight_units(cl.relation, n), _unit_weights(cl.relation, n))
+    return merge(cl, (; units = (; u.q, u.e, w = cw)))
+end
 _walk_mins(t) = haskey(t, :mins) ? t.mins : ()
 
 # the contact counts in integer columns (atomic adds) and in float columns (weight units)
@@ -525,6 +552,8 @@ function _walk_params(
         # then target), and the third cells' units by cell (`_walk_w3`)
         pw = nw > 0 ? z(Int64, 2 * nw, slots) : nothing,
         w3 = nw > 0 ? _walk_w3(b, nw, cap) : nothing,
+        # a float cluster surface's units by label (`_walk_w3`, one row)
+        cw = _walk_float_csurf(_walk_clusters(trackers)) ? _walk_w3(b, 1, cap) : nothing,
         # the Euler partials (rows: event cell, then target)
         peu = ne > 0 ? z(Int32, 2 * ne, slots) : nothing,
         ectl = Val(_WALK_EULER_CONTROL[]),
@@ -595,10 +624,10 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         volume = trackers.volume, anchor = trackers.anchor, m1 = trackers.m1,
         m2 = trackers.m2, contacts = _walk_groups(ints), sums,
         wcontacts = _walk_groups(_walk_float_contacts(trackers), nsites(lat)), euler,
-        mins, clusters = _walk_clusters(trackers),
+        mins, clusters = _walk_bind_clusters(_walk_clusters(trackers), own.cw, nsites(lat)),
         # the walk's buffers
         own.event_of, own.off, own.wtot, own.pint, nc = length(ints),
-        own.pmom, own.psum, own.gsz, own.tg, own.pw, own.w3, own.peu,
+        own.pmom, own.psum, own.gsz, own.tg, own.pw, own.w3, own.cw, own.peu,
         # sizes
         own.L, own.steps, own.G, own.W, own.items,
     )
@@ -1039,6 +1068,7 @@ Exactly one lane writes it. Lane 1 also writes the status and `off[1] = 0`."""
             Int32(@inbounds(p.stotals[_ALLOC_STATUS]) != Int32(0))
         @inbounds p.off[1] = Int32(0)
         _walk_w3_reset!(p.w3)
+        _walk_w3_reset!(p.cw)
     end
     return nothing
 end
@@ -1101,7 +1131,7 @@ another event cell starts a new run. Returns the last run: `(cell, box)`, cell 0
         m = min(cld(n1 - o[1], W), cld(hi - i, W))     # the lane's sites in this row
         for j in 0:(m - 1)
             # bounds: 0 ≤ i + j W < hi ≤ the sites, the length of the ownership
-            q = @inbounds p.σ[i + j * W + 1]
+            q = _walk_owner(p.σ, i + j * W + 1)
             if (q != cc) & (q != Int32(0))
                 ok = q == lastq ? lastok : _alloc_proceeds(p.proceed, q)
                 lastq, lastok = q, ok
@@ -1279,9 +1309,9 @@ the site minima, added once to the event's slot of workgroup `wg`)."""
         x = _walk_coords(o, reg)
         i = linear_index(p.lat, x)
         # bounds: i is a site of the lattice, ≤ the length of the ownership
-        if @inbounds(p.σ[i]) == c
+        if _walk_owner(p.σ, i) == c
             n, kn = _walk_new(@inline g(e, i, x))
-            n != c && (@inbounds p.σ[i] = n)
+            n != c && _walk_own!(p.σ, i, n)
             h.site(args, i, x, c, n, kn)
             # pass 2 runs only in a valid round: a moved site goes to the target
             mn = map(_MinSite(i, n == c, (n != c) & (n != Int32(0))), p.mins, mn)
@@ -1408,7 +1438,7 @@ event's slot of workgroup `wg`."""
     for _ in r0:(r1 - 1)
         x = _walk_coords(o, reg)
         i = linear_index(p.lat, x)
-        if @inbounds(p.σ[i]) == c
+        if _walk_owner(p.σ, i) == c
             acc = _walk_site(p, f, g, args, e, ev, i, x, acc)
         end
         o = _walk_next(o, reg)
@@ -1427,6 +1457,12 @@ end
 
 # the label of owner `q` (the medium has none)
 @inline _walk_lab(lab, q) = q == Int32(0) ? Int32(0) : @inbounds(lab[q])
+
+# The owner of site `i` as a cell id, and its write: the ownership holds any integer type
+# whose range covers the capacity (checked when the walk is built), so both conversions
+# keep the value. Bounds: each caller passes a site `i` ≤ the sites, the length of σ.
+@inline _walk_owner(σ, i) = @inbounds(σ[i]) % Int32
+@inline _walk_own!(σ, i, n) = (@inbounds(σ[i] = n % eltype(σ)); nothing)
 
 """The `moved` sites of a run of event cell `c` into its target `t`, between their
 labels."""
@@ -1449,37 +1485,60 @@ end
 end
 @inline _walk_cluster_surface!(::Nothing, cl, w) = nothing
 @inline function _walk_cluster_surface!(surf, cl, w)
-    f = _WalkClusterPair(w, cl.label, surf)
+    f = _WalkClusterPair(w, cl.label, surf, cl.units)
     fold_neighbors(f, Int32(0), w.p.lat, w.x, w.i, cl.relation)
     return nothing
 end
 
 """The pair `(x, y)` of a touched site `x` and its neighbor `y` (linear index `s`): the
 change of the pair, `-1` at both labels when they differed before and `+1` when they
-differ after (the medium has no surface)."""
-struct _WalkClusterPair{W, L, S}
+differ after (the medium has no surface); for a float surface in the offset's weight
+units (`units`), added to the labels' units."""
+struct _WalkClusterPair{W, L, S, U}
     w::W
     lab::L
     surf::S
+    units::U
 end
 @inline function (v::_WalkClusterPair)(acc, k, y, s)
     w, lab = v.w, v.lab
     # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
-    q = @inbounds w.p.σ[s]
+    q = _walk_owner(w.p.σ, s)
     qn, _, _, touched = _walk_label(w, q, s, y)
     # a pair of two touched sites is counted at its first site
     (touched & (s < w.i)) && return acc
     a, b = _walk_lab(lab, w.c), _walk_lab(lab, q)
     an, bn = _walk_lab(lab, w.n), _walk_lab(lab, qn)
     ((a == an) & (b == bn)) && return acc
-    T = eltype(v.surf)
-    old = ifelse(a != b, one(T), zero(T))
-    new = ifelse(an != bn, one(T), zero(T))
-    _walk_label_add!(v.surf, a, -old)
-    _walk_label_add!(v.surf, b, -old)
-    _walk_label_add!(v.surf, an, new)
-    _walk_label_add!(v.surf, bn, new)
+    old, new = Int32(a != b), Int32(an != bn)
+    _walk_label_pair!(v.units, v.surf, k, (a, b, an, bn), old, new)
     return acc
+end
+# an integer surface: the change of the pair at its four labels
+@inline function _walk_label_pair!(::Nothing, surf, k, L, old, new)
+    T = eltype(surf)
+    _walk_label_add!(surf, L[1], -T(old))
+    _walk_label_add!(surf, L[2], -T(old))
+    _walk_label_add!(surf, L[3], T(new))
+    _walk_label_add!(surf, L[4], T(new))
+    return nothing
+end
+# a float surface: the change in the offset's weight units, to the labels' units
+@inline function _walk_label_pair!(u, surf, k, L, old, new)
+    # bounds: k ≤ length(relation) = length(u.q) (fold_neighbors unrolls k)
+    q = @inbounds u.q[k]
+    _walk_label_units!(u.w, L[1], -Int64(old) * q)
+    _walk_label_units!(u.w, L[2], -Int64(old) * q)
+    _walk_label_units!(u.w, L[3], Int64(new) * q)
+    _walk_label_units!(u.w, L[4], Int64(new) * q)
+    return nothing
+end
+@inline function _walk_label_units!(w, L, x)
+    ((L != Int32(0)) & (x != Int64(0))) || return nothing
+    # bounds: a label is a cell id ≤ the capacity, the columns of acc
+    Atomix.@atomic w.acc[1, L] += x
+    _walk_w3_list!(w, L)
+    return nothing
 end
 @inline function _walk_label_add!(surf, L, x)
     # bounds: a label is a cell id ≤ the capacity, the length of surf
@@ -1575,7 +1634,7 @@ end
     w, grp = v.w, v.grp
     dc, dt = acc
     # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
-    q = @inbounds w.p.σ[s]
+    q = _walk_owner(w.p.σ, s)
     qn, kqo, kqn, touched = _walk_label(w, q, s, y)
     h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
     r = map(h, grp.masks)
@@ -1671,7 +1730,7 @@ end
     w, grp = v.w, v.grp
     dc, dt = acc
     # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
-    q = @inbounds w.p.σ[s]
+    q = _walk_owner(w.p.σ, s)
     qn, kqo, kqn, touched = _walk_label(w, q, s, y)
     h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
     # bounds: k ≤ length(relation), the length of the units (fold_neighbors unrolls k)
@@ -1867,7 +1926,7 @@ over the positions (not unrolled: each iteration may call the rule).
             if inside && _mask_at(lat.mask, s)
                 y = ntuple(d -> _walk_pick3(dg[d], cx[d]), Val(N))
                 # bounds: s ≤ the sites, the length of σ
-                q = @inbounds p.σ[s]
+                q = _walk_owner(p.σ, s)
                 nq = _walk_euler_new(w, ev, q, s, y)
                 oc |= ifelse(q == c, b, z)
                 nc |= ifelse(nq == c, b, z)
@@ -2420,6 +2479,29 @@ box of every listed event cell, valid round or not."""
         k += n
     end
     _walk_third_fold!(p.w3, p, ok, (wg - 1) * p.W + t, n)
+    _walk_label_fold!(p.clusters, ok, (wg - 1) * p.W + t, n)
+    return nothing
+end
+
+"""The listed labels `k, k + n, …` of a float cluster surface: in a valid round each adds
+its weight units to its surface, converted once; in any other round they are cleared.
+Every listed label's mark is cleared."""
+@inline _walk_label_fold!(::Nothing, ok, k, n) = nothing
+@inline _walk_label_fold!(cl, ok, k, n) = _walk_label_fold!(cl.units, cl.surface, ok, k, n)
+@inline _walk_label_fold!(::Nothing, surf, ok, k, n) = nothing
+@inline function _walk_label_fold!(u, surf, ok, k, n)
+    w = u.w
+    # bounds: n[1] ≤ the capacity, the length of list (`_walk_w3_list!`)
+    while k <= Int(@inbounds w.n[1])
+        L = @inbounds w.list[k]
+        # bounds: a label is a cell id ≤ the capacity, the columns of acc, the lengths
+        # of mark and surf
+        a = @inbounds w.acc[1, L]
+        (ok & (a != 0)) && (@inbounds surf[L] += _wvalue(eltype(surf), a, u.e))
+        @inbounds w.acc[1, L] = Int64(0)
+        @inbounds w.mark[L] = Int32(0)
+        k += n
+    end
     return nothing
 end
 

@@ -6,7 +6,8 @@
 # surface too) must equal a recount from σ. The models cover rule-carrying events (a
 # member transitions by its own rule and divides by its root's), a root that is dead
 # before the round, roots removed during it, free slots too few for every dividing
-# cluster, a walk bound small enough that events wait for their regions, and a cluster
+# cluster, a walk bound small enough that events wait for their regions, a float cluster
+# surface over a weighted relation (dyadic weights, so its sums are exact), and a cluster
 # plane that leaves a root or its daughter empty; on the CPU and on a device (and on four
 # CPU threads in the Potts suite, `test/lifecycle_clusters_threads_tests.jl`). Negative
 # controls: a reference that transitions a member by its root's rule, or gives the
@@ -36,6 +37,48 @@ end
         @test res.stats == res.rstats
         @test res.stats.divisions > 0 && res.stats.deferred > 0
         @test res.cover.clusters > 0 && res.cover.reroots > 0
+    end
+end
+
+@testitem "lifecycle clusters: a float cluster surface over a weighted relation" setup = [
+    CP_lifecycle_clusters,
+] tags = [:corepotts, :lifecycle] begin
+    rng = Xoshiro(2028)
+    r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
+    rel = Weighted(Moore(1), o -> sum(abs, o) == 1 ? 1.0 : 0.5)
+    cases = (
+        (Lattice((40, 40)), 30, 8, 10, Float64),
+        (Lattice((14, 14, 12)), 18, 5, 6, Float32),
+    )
+    for (lat, n, ncl, spare, S) in cases, dead_root in (false, true)
+        prob = cl_problem(rng, lat; n, ncl, spare, r, S, dead_root, rel)
+        res = cl_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0 && res.cover.clusters > 0
+    end
+end
+
+@testitem "lifecycle clusters: a weighted cluster surface on the device" setup = [
+    CP_lifecycle_clusters,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        rng = Xoshiro(2029)
+        r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
+        rel = Weighted(Moore(1), o -> sum(abs, o) == 1 ? 1.0 : 0.5)
+        for lat in (Lattice((40, 40)), Lattice((14, 14, 12)))
+            prob = cl_problem(
+                rng, lat; n = 24, ncl = 6, spare = 6, r, S = Float32, rel, T = Float32
+            )
+            res = cl_compare(prob, 12; alg = CheckerboardCPM(), backend)
+            @test res.same
+            @test res.recount
+            @test res.stats == res.rstats
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
     end
 end
 

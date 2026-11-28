@@ -98,7 +98,7 @@ end
 _cv_counts(::Nothing, st) = true
 function _cv_counts(cc::ContactCounts, st)
     cols = _count_columns(st, cc)
-    return all(map((x, c) -> _cv_count_ok(eltype(c), x.relation), cc.counts, cols))
+    return all(map((x, c) -> _cv_count_ok(eltype(c), _pairs(x.relation)), cc.counts, cols))
 end
 function _cv_count_ok(::Type{T}, r) where {T}
     r isa Relation && is_symmetric(r) || return false

@@ -130,7 +130,8 @@ end
 end
 
 # reads at another cell of the state that only later launches change: the partner's kind
-# (which its transition changes) and a variable that only its division sets
+# (which its transition changes), a variable that only its division sets, and its
+# generation and serial (its division gives the daughter the next ones)
 @potts_model LRPartner begin
     @kinds medium A B
     @variables begin
@@ -138,6 +139,8 @@ end
         w(cell) = 0.0
         k_seen(cell) = 0.0
         w_seen(cell) = 0.0
+        g_seen(cell) = 0.0
+        b_seen(cell) = 0.0
     end
     @lattice Lattice((24, 24))
     @energy begin
@@ -145,7 +148,8 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
     end
     @transition cells(A) => B when = (mcs == 2) && (id <= 2),
-        k_seen => kind[partner], w_seen => w[partner]
+        k_seen => kind[partner], w_seen => w[partner], g_seen => generation[partner],
+        b_seen => birth[partner]
     @divide cells(A) when = (mcs == 2) && (id <= 2), along = (1.0, 0.0), w => 3.0
     @sweep Metropolis(; temperature = 1.0e-9)
 end

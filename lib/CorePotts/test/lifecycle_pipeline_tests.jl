@@ -6,15 +6,19 @@
 # and every tracker, and the statistics. The trackers are also recounted from σ after
 # every MCS. The models cover rule-carrying events, `before`, `release`, links, `every`, a
 # daughter kind of 64 (outside the contact counts' kinds, inside the surface), and a walk
-# bound small enough that events wait for their regions; on the CPU and on a device.
-# Negative controls: a corrupted tracker fails the recount, and a reference whose
-# `divide!` runs before the trackers are folded differs from the pipeline.
+# bound small enough that events wait for their regions; on the CPU and on a device. Other
+# models add Euler columns, a float surface over a weighted relation, contact counts over a
+# weighted relation (each pair counts once) in integer and float columns, and an `Int16`
+# or `Int64` ownership. Float trackers equal the reference to a tolerance: the walk rounds
+# each round's change once. Negative controls: a corrupted tracker fails the recount, a
+# reference whose `divide!` runs before the trackers are folded differs from the
+# pipeline, and a wrong Euler element rule in the walk fails the reference.
 
 @testsetup module CP_lifecycle_pipeline
 using Test, CorePotts, Random
 using CorePotts: RNGKey, draw, uniform, stream_id, cell_entity, coordinates, min_image,
     in_domain, recompute_contact_count, recompute_surface, LifecyclePipeline, NEXT_BIRTH,
-    ruled_event, transitioning
+    ruled_event, transitioning, recompute_euler
 using SciMLBase: init, step!
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")
@@ -130,10 +134,13 @@ end
 
 """A random model on `lat`: `n` cells, `spare` free slots, the rates `r`, a surface and
 two contact counts, a birth counter, `frozen` sites of kind 3 when `frozen`, floats of type
-`T`. `rich`: the rich lifecycle, with random references and links."""
+`T`. `rich`: the rich lifecycle, with random references and links. The surface has type
+`S` over relation `srel`, the first contact count is over `crel` and the second has type
+`C`; `euler` adds both Euler columns; the ownership has type `O`."""
 function pl_problem(
         rng, lat; n, spare, r, frozen = false, normal = AlongMinorAxis(), T = Float64,
-        rich = false
+        rich = false, S = Int32, srel = Moore(1), crel = Moore(1), C = Int32, euler = false,
+        O = Int32
     )
     σ = pl_ownership(rng, lat, n, 0.15)
     used = sort!(unique(filter(>(0), vec(σ))))
@@ -147,10 +154,20 @@ function pl_problem(
     cell = merge(
         init_moments(σ, lat, m),
         (;
-            surface = recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
-            n_a = recompute_contact_count(σ, kinds, lat, Moore(1), masks[1], m),
-            n_b = recompute_contact_count(σ, kinds, lat, VonNeumann(1), masks[2], m),
+            surface = recompute_surface(σ, lat, relation(srel, lat), m; T = S),
+            n_a = recompute_contact_count(σ, kinds, lat, crel, masks[1], m),
+            n_b = recompute_contact_count(
+                σ, kinds, lat, VonNeumann(1), masks[2], m; T = C
+            ),
             target = T.(1:m), tag = zeros(Int32, m), birth = Int64.(1:m),
+        )
+    )
+    euler && (
+        cell = merge(
+            cell, (;
+                euler = recompute_euler(σ, lat, Val(:face), m),
+                euler_full = recompute_euler(σ, lat, Val(:full), m),
+            )
         )
     )
     if rich
@@ -161,9 +178,10 @@ function pl_problem(
         refs = (; age = zeros(Int32, m), partner = rand(rng, Int32(0):Int32(m), m))
         cell = merge(cell, links, refs)
     end
-    st = with_capacity(
+    st0 = with_capacity(
         initial_state(σ, kinds; cell, model = (; NEXT_BIRTH => Int64[m + 1])), cap
     )
+    st = CPMState(O.(st0.ownership), st0.cell; st0.site, st0.model, st0.history)
     lc = if rich
         Lifecycle(
             pl_rich_trigger(r); kind = pl_kind, daughter_kind = pl_rich_daughter_kind,
@@ -183,14 +201,14 @@ function pl_problem(
     )
     cc = ContactCounts(
         (
-            ContactCount(:n_a, Moore(1), masks[1]),
+            ContactCount(:n_a, crel, masks[1]),
             ContactCount(:n_b, VonNeumann(1), masks[2]),
         )
     )
     kw = frozen ? (; frozen = fk_mask(st, 3)) : (;)
     return PottsProblem(
         f, st, lat, (0, 1000), gg_params(T); relations = (;
-            surface = Moore(1),
+            surface = srel,
             contact_counts = cc,
         ), seed = rand(rng, 1:(10^6)), kw...
     )
@@ -200,21 +218,41 @@ host(u) = (;
     ownership = Array(u.ownership), cell = map(Array, u.cell), model = map(Array, u.model),
 )
 
+# a tracker column against its recount: floats to a tolerance (the walk rounds each
+# round's change once), integers exactly
+tracker_eq(a, b) = eltype(a) <: AbstractFloat ? isapprox(a, b; rtol = 1.0e-5) : a == b
+const PL_TRACKED = (:surface, :n_a, :n_b)
+
+"""Whether state `u` equals the reference `ref`: the float trackers to a tolerance
+(`tracker_eq`), everything else exactly."""
+function pl_same(u, ref)
+    (u.ownership == ref.ownership && u.model == ref.model) || return false
+    keys(u.cell) == keys(ref.cell) || return false
+    return all(keys(u.cell)) do k
+        a, b = getfield(u.cell, k), getfield(ref.cell, k)
+        k in PL_TRACKED ? tracker_eq(a, b) : a == b
+    end
+end
+
 """The trackers of state `u` against a recount from its σ: the volume, the surface (every
-other owner, whatever its kind), the contact counts (kinds 0 to 63) and the moments about
-each cell's own anchor (centered)."""
+other owner, whatever its kind), the contact counts (kinds 0 to 63), the Euler columns
+and the moments about each cell's own anchor (centered)."""
 function recount_ok(u, lat, ctx)
     σ, cell = u.ownership, u.cell
     cap = length(cell.kind)
     vol = zeros(Int32, cap)
     foreach(c -> c > 0 && (vol[c] += 1), σ)
     vol == cell.volume || return false
-    S = recompute_surface(σ, lat, ctx.surface, cap; T = Int32)
-    cell.surface == S || return false
+    S = recompute_surface(σ, lat, ctx.surface, cap; T = eltype(cell.surface))
+    tracker_eq(cell.surface, S) || return false
     cc = CorePotts._contact_counts(ctx)
     for (x, col) in zip(cc.counts, CorePotts._count_columns(u, cc))
-        col == recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap) ||
-            return false
+        R = recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap)
+        tracker_eq(col, R) || return false
+    end
+    for (k, adj) in ((:euler, Val(:face)), (:euler_full, Val(:full)))
+        haskey(cell, k) || continue
+        getfield(cell, k) == recompute_euler(σ, lat, adj, cap) || return false
     end
     N = ndims(lat)
     m1 = zeros(Int64, size(cell.m1))
@@ -254,7 +292,7 @@ function pl_compare(
         rs = map(+, rs, k)
         step!(integ)
         u = host(integ.state)
-        same &= u.ownership == ref.ownership && u.cell == ref.cell && u.model == ref.model
+        same &= pl_same(u, ref)
         fz === nothing || (same &= Array(refresh.frozen) == fz)
         recount &= recount_ok(u, lat, ctx)
     end
@@ -282,7 +320,7 @@ function pl_bounded(prob, rounds, items)
         rs = map(+, rs, reference_round!(ref, lc, p, ctx, key, mcs, T; items))
         CorePotts._run_pipeline!(D, lc, st, p, ctx, key, mcs, CorePotts.CPU())
         u = host(st)
-        same &= u.ownership == ref.ownership && u.cell == ref.cell && u.model == ref.model
+        same &= pl_same(u, ref)
         recount &= recount_ok(u, ctx.lattice, ctx)
     end
     acc = Int.(D.dv.acc)
@@ -383,6 +421,59 @@ end
     end
 end
 
+@testitem "lifecycle pipeline: Euler, weighted trackers, other ownership types" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    rng = Xoshiro(31)
+    w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+    variants = (
+        (; O = Int16, S = Float64, srel = w, crel = w, C = Float32),
+        (; O = Int64, S = Float32, srel = w, crel = w, C = Int32),
+        (; O = Int32, S = Int32, srel = Moore(1), crel = w, C = Float64),
+    )
+    cases = (
+        (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05)),
+        (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05)),
+    )
+    for (lat, n, spare, r) in cases, v in variants
+        prob = pl_problem(rng, lat; n, spare, r, frozen = true, euler = true, v...)
+        res = pl_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0 && res.stats.removals > 0
+        @test eltype(res.integ.state.ownership) === v.O
+    end
+end
+
+@testitem "lifecycle pipeline: Euler and weighted trackers on the device" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        rng = Xoshiro(32)
+        w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+        variants = (
+            (; O = Int16, S = Float32, srel = w, crel = w, C = Float32),
+            (; O = Int64, S = Int32, srel = Moore(1), crel = w, C = Int32),
+        )
+        cases = (
+            (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05)),
+            (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05)),
+        )
+        for (lat, n, spare, r) in cases, v in variants
+            prob = pl_problem(rng, lat; n, spare, r, euler = true, T = Float32, v...)
+            res = pl_compare(prob, 12; alg = CheckerboardCPM(), backend)
+            @test res.same
+            @test res.recount
+            @test res.stats == res.rstats
+            @test res.stats.divisions > 0
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
 @testitem "lifecycle pipeline: negative controls" setup = [CP_lifecycle_pipeline] tags = [
     :corepotts, :lifecycle,
 ] begin
@@ -403,6 +494,33 @@ end
         col[c] += 1
         @test !recount_ok(v, integ.ctx.lattice, integ.ctx)
     end
+    # the same for the Euler columns and float trackers over a weighted relation (off by
+    # far less than one pair)
+    w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+    kw = (; euler = true, S = Float64, srel = w, crel = w, C = Float32)
+    prob = pl_problem(rng, Lattice((36, 36)); n = 24, spare = 6, r, kw...)
+    res = pl_compare(prob, 4)
+    @test res.same && res.recount
+    integ = res.integ
+    u = host(integ.state)
+    c = findfirst(>(0), u.cell.volume)
+    for (name, δ) in ((:euler, 1), (:euler_full, 1), (:surface, 0.01), (:n_b, 0.01f0))
+        v = deepcopy(u)
+        col = getfield(v.cell, name)
+        col[c] += δ
+        @test !recount_ok(v, integ.ctx.lattice, integ.ctx)
+    end
+    # a wrong Euler element rule in the walk differs from the reference
+    try
+        CorePotts._WALK_EULER_CONTROL[] = 1
+        @test !pl_compare(pl_problem(Xoshiro(8), Lattice((36, 36)); n = 24, spare = 6, r,
+            euler = true), 6).same
+    finally
+        CorePotts._WALK_EULER_CONTROL[] = 0
+    end
+    # a contact count over an asymmetric relation is refused
+    prob = pl_problem(rng, Lattice((20, 20)); n = 8, spare = 2, r, crel = Stencil([(1, 0)]))
+    @test_throws ArgumentError init(prob, SequentialCPM())
 end
 
 @testitem "lifecycle pipeline: repeatable, quiet rounds, no allocation of ours" setup = [

@@ -95,37 +95,15 @@ const _PIPELINE_ON = Ref(true)
 
 Whether the lifecycle `lc` of a model with state `st`, run context `ctx` and system `sys`
 runs through the pipeline on `backend`: a backend with 64-bit atomics (the walk adds
-`Int64` moment partials; Metal keeps the planner), no `pieces` columns, no
-Euler columns, no `rebuild!`, no custom frozen rule, the moment trackers present, an
-`Int32` ownership, every surface and contact count an integer count over an unweighted
-symmetric relation, and a cluster surface (if any) over an unweighted symmetric relation.
-Every other model keeps the planner. Removed before merge.
+`Int64` moment partials; Metal keeps the planner), no `pieces` columns, no `rebuild!`,
+no custom frozen rule and fewer than `typemax(Int32)` sites. Every other model keeps the
+planner. Removed before merge.
 """
 function _pipeline_slice(lc::Lifecycle, st, ctx, sys, backend)   # removed before merge
-    cell = st.cell
     return _PIPELINE_ON[] && _atomic64(backend) && !_has_pieces(st) &&
-        _euler_columns(cell) === nothing && lc.rebuild! === no_rebuild &&
-        !_custom_frozen(sys) && haskey(cell, :m1) && eltype(st.ownership) === Int32 &&
-        nsites(ctx.lattice) < typemax(Int32) && _pipeline_surface(cell, ctx) &&
-        _pipeline_counts(_contact_counts(ctx), st) && _pipeline_clusters(cell, ctx)
-end
-function _pipeline_clusters(cell, ctx)    # removed before merge
-    haskey(cell, :cluster) || return true
-    haskey(cell, :cluster_volume) && eltype(cell.cluster_volume) === Int32 || return false
-    haskey(cell, :cluster_surface) || return true
-    return haskey(ctx, :surface) && _pipeline_relation(ctx.surface)
-end
-function _pipeline_surface(cell, ctx)    # removed before merge
-    (haskey(cell, :surface) && haskey(ctx, :surface)) || return true
-    return eltype(cell.surface) <: Integer && _pipeline_relation(ctx.surface)
-end
-_pipeline_counts(::Nothing, st) = true    # removed before merge
-function _pipeline_counts(cc::ContactCounts, st)    # removed before merge
-    return all(x -> _pipeline_relation(x.relation), cc.counts) &&
-        all(c -> eltype(c) <: Integer, _count_columns(st, cc))
-end
-function _pipeline_relation(r)    # removed before merge
-    return r isa Relation && is_symmetric(r) && r.weights === nothing
+        lc.rebuild! === no_rebuild &&
+        !_custom_frozen(sys) &&
+        nsites(ctx.lattice) < typemax(Int32)
 end
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
@@ -275,7 +253,7 @@ end
 function _lc_trackers(st, ctx)
     t = (;
         st.cell.volume, st.cell.anchor, st.cell.m1, st.cell.m2,
-        contacts = _lc_contacts(st, ctx), sums = (),
+        contacts = _lc_contacts(st, ctx), sums = (), _lc_euler(st.cell)...,
     )
     _has_clusters(st) || return t
     cell = st.cell
@@ -283,6 +261,13 @@ function _lc_trackers(st, ctx)
     relation = haskey(ctx, :surface) ? ctx.surface : nothing
     clusters = (; label = cell.cluster, volume = cell.cluster_volume, surface, relation)
     return merge(t, (; clusters))
+end
+
+# the Euler columns present (`euler`, `euler_full`)
+function _lc_euler(cell)
+    face = haskey(cell, :euler) ? (; cell.euler) : (;)
+    full = haskey(cell, :euler_full) ? (; cell.euler_full) : (;)
+    return merge(face, full)
 end
 
 # The identity check of the stages' arguments (`_launch_holds`), before each MCS. `o` is
@@ -326,7 +311,7 @@ end
 
 """The contact counts the walk keeps: the surface over `ctx.surface` (no kind mask: every
 other owner counts, as in the sweep) and the counts of `ctx.contact_counts` (kinds 0 to
-63, as in the sweep)."""
+63, as in the sweep; each pair counts once, so over the relation without its weights)."""
 function _lc_contacts(st, ctx)
     surface = if haskey(st.cell, :surface) && haskey(ctx, :surface)
         ((; count = st.cell.surface, relation = ctx.surface, mask = nothing),)
@@ -338,7 +323,7 @@ function _lc_contacts(st, ctx)
         ()
     else
         map(
-            (x, col) -> (; count = col, x.relation, x.mask), cc.counts,
+            (x, col) -> (; count = col, relation = _pairs(x.relation), x.mask), cc.counts,
             _count_columns(st, cc)
         )
     end

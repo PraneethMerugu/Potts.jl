@@ -1397,6 +1397,20 @@ function _preflight(prob::PottsProblem, alg::AbstractCPMAlgorithm, ctx)
             )
         )
     end
+    _check_count_relations(_contact_counts(ctx))
+    return nothing
+end
+# a contact count updates both ends of a changed pair, so each offset needs its negation
+_check_count_relations(::Nothing) = nothing
+function _check_count_relations(cc::ContactCounts)
+    for x in cc.counts
+        is_symmetric(_pairs(x.relation)) || throw(
+            ArgumentError(
+                "the relation of contact count `$(_partname(x.column))` is not " *
+                    "symmetric (each offset needs its negation)"
+            )
+        )
+    end
     return nothing
 end
 
