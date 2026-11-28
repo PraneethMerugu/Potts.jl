@@ -50,10 +50,11 @@
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
-# phase: its work item appends it to the serial list, and one work item runs the list after
-# the phase (`serial_kernel!`, on the CPU the host, which first sorts the list by block and
-# draw), against the state the phase left, with nothing in flight. Only a shared-cell
-# phase, which runs inline, decides such copies in place.
+# phase: its work item lists it in its block's segment of the serial list, and one work
+# item runs the list after the phase (`serial_kernel!`, on the CPU the host), block after
+# block and each block's copies in draw order, against the state the phase left, with
+# nothing in flight. Only a shared-cell phase, which runs inline, decides such copies in
+# place.
 
 struct BlockLayout{N}
     k::Int                            # sub-regions per block along each axis
@@ -130,15 +131,17 @@ end
 @inline _count!(cnt, blk) = (@inbounds cnt[blk] += Int32(1); nothing)
 
 # The serial list (`nothing` without whole-cell connectivity): the deferred copies of a
-# phase as (block, draw index) pairs, their count, the refusals for want of window (read
-# into `stats.connectivity_deferred`), and whether a veto without window defers its
-# undecided copies (`exact`). A copy is listed at most once per phase, so count ≤
-# length(blk).
+# phase, each block's draw indices in its own segment of `lid` (`cap` slots, in draw order)
+# with the block's count in `filled`, the phase's total in `count`, the refusals for want of
+# window (read into `stats.connectivity_deferred`), and whether a veto without window
+# defers its undecided copies (`exact`). A stay makes at most `cap` attempts and lists each
+# copy at most once, so filled[blk] ≤ cap.
 @inline function _push_serial!(sl, blk, lid)
-    i = Atomix.@atomic sl.count[1] += UInt32(1)          # count has one entry
-    # bounds: a copy is listed at most once per phase, so i ≤ length(blk) = length(lid)
-    @inbounds sl.blk[i] = Int32(blk)
-    @inbounds sl.lid[i] = lid
+    # bounds: blk ≤ nblocks = length(filled); one work item per block in a phase writes it
+    i = @inbounds sl.filled[blk] += UInt32(1)
+    # bounds: i ≤ cap, so (blk - 1) * cap + i ≤ nblocks * cap = length(lid)
+    @inbounds sl.lid[(blk - 1) * sl.cap + i] = lid
+    Atomix.@atomic sl.count[1] += UInt32(1)              # count has one entry
     return nothing
 end
 
@@ -242,19 +245,31 @@ end
     block_stay!(block_coords(a.layout, i), _stay_args(a)..., Val(false))
 end
 
-# the phase's listed copies in list order, then the list is emptied (one work item, or the
-# host)
+# the phase's listed copies, block after block in linear order and each block's in draw
+# order, then the list is emptied (one work item, or the host); the walk stops after the
+# last listed copy, so a phase with none reads one word
 function serial_pass!(st, f, p, ctx, law, key, mcs, layout, off, tk, cnt, status, sl)
-    # bounds: count[1] ≤ length(sl.blk) = length(sl.lid) (see `_push_serial!`)
-    for i in 1:Int(@inbounds sl.count[1])
-        blk = Int(@inbounds sl.blk[i])
+    left = Int(@inbounds sl.count[1])                    # count has one entry
+    blk = 0
+    while left > 0
+        blk += 1
+        # bounds: the `left` copies still listed lie in blocks ≥ blk, so blk ≤ nblocks =
+        # length(filled)
+        m = Int(@inbounds sl.filled[blk])
+        m == 0 && continue
         lo, side = block_region(layout, block_coords(layout, blk), off)
-        block_attempt!(
-            blk, st, f, p, ctx, law, key, mcs, lo, side,
-            @inbounds(sl.lid[i]), tk, cnt, status, sl, Val(true)
-        )
+        for i in 1:m
+            # bounds: i ≤ filled[blk] ≤ cap (see `_push_serial!`)
+            lid = @inbounds sl.lid[(blk - 1) * sl.cap + i]
+            block_attempt!(
+                blk, st, f, p, ctx, law, key, mcs, lo, side, lid, tk, cnt, status, sl,
+                Val(true)
+            )
+        end
+        @inbounds sl.filled[blk] = UInt32(0)             # bounds: as above
+        left -= m
     end
-    @inbounds sl.count[1] = UInt32(0)
+    @inbounds sl.count[1] = UInt32(0)                    # count has one entry
     return nothing
 end
 # the serial pass with the sweep's launch arguments `a` (as `_stay_args`)
@@ -263,24 +278,6 @@ function _serial_pass!(a)
         a.st, a.f, a.p, sweep_ctx(a.ctx, a.mcs), a.law, a.key, a.mcs, a.layout, a.off,
         a.tk, a.cnt, a.status, a.sl
     )
-end
-
-# Sort the listed copies by (block, draw index), in place (host). Each work item lists its
-# copies in draw order and a workgroup runs its blocks in order, so the list is a few
-# sorted runs interleaved by the threads, and an insertion sort is about linear in it.
-function _sort_serial!(sl)
-    blk, lid = sl.blk, sl.lid
-    # bounds: count[1] ≤ length(blk) = length(lid) (see `_push_serial!`)
-    for i in 2:Int(@inbounds sl.count[1])
-        b, l = @inbounds blk[i], lid[i]
-        j = i - 1
-        while j >= 1 && (@inbounds(blk[j]), @inbounds(lid[j])) > (b, l)
-            @inbounds blk[j + 1], lid[j + 1] = blk[j], lid[j]
-            j -= 1
-        end
-        @inbounds blk[j + 1], lid[j + 1] = b, l
-    end
-    return nothing
 end
 
 @kernel function serial_kernel!(a)
@@ -542,9 +539,8 @@ function CheckerboardCache(
         nothing
     else
         (;
-            blk = z(Int32, nblocks(layout) * cld(nbox, switches)), lid = z(
-                UInt32, nblocks(layout) * cld(nbox, switches)
-            ),
+            lid = z(UInt32, nblocks(layout) * cld(nbox, switches)),
+            filled = z(UInt32, nblocks(layout)), cap = cld(nbox, switches),
             count = z(UInt32, 1), deferred = z(UInt32, 1),
             exact = f.connectivity.exact_veto,
         )
@@ -618,9 +614,6 @@ function checkerboard_mcs!(
         cache.kernel(a; ndrange = prod(l.nblocks), workgroupsize = BLOCK_GROUP)
         serial || continue
         if cache.host
-            # the list in (block, attempt) order: the order its copies are decided in does
-            # not depend on how the phase's workgroups were spread over the threads
-            _sort_serial!(cache.serial)
             _serial_pass!(a)
         else
             cache.serial!(a; ndrange = 1, workgroupsize = 1)
