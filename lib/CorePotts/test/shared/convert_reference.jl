@@ -180,6 +180,9 @@ function cv_reference_round!(
             col .= recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap)
         end
     end
+    haskey(cell, :euler) && (cell.euler .= recompute_euler(σ, lat, Val(:face), cap))
+    haskey(cell, :euler_full) &&
+        (cell.euler_full .= recompute_euler(σ, lat, Val(:full), cap))
     # 10: clusters
     any(>(0), cnt) && clusters && cv_reroot!(cell)
     used = count(f -> slot[f] > 0 && cnt[f] > 0, 1:cap)

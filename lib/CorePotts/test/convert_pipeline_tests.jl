@@ -6,7 +6,8 @@
 # are also recounted from σ. The entities pick random `from` and nearby `to` cells, so
 # the models have shared `from` cells, shared and dead `to` cells, chains and cycles, slot
 # events beyond the free slots and slot events that convert nothing; with and without a
-# `fresh` kind and clusters; on the CPU and on a device. The pass also equals the
+# `fresh` kind and clusters; with Euler columns and an `Int16` or `Int64` ownership; on
+# the CPU and on a device. The pass also equals the
 # planner's. Negative controls: a reference with another MCS's `decide`, a reference that
 # gives a slot event that converts nothing a slot, and a corrupted tracker.
 
@@ -135,7 +136,8 @@ ownership with cells `1:maximum(own)` instead. `weighted`: a float surface over 
 weighted relation (dyadic weights: exact sums in any order)."""
 function cv_problem(
         rng, lat; n = 0, spare, fresh = CV_FRESH, clusters = false, T = Float64,
-        live = false, pass = cv_pass(fresh), own = nothing, weighted = false
+        live = false, pass = cv_pass(fresh), own = nothing, weighted = false,
+        euler = false, O = Int32
     )
     σ, m = own === nothing ? cv_ownership(rng, lat, n, 0.15) : (own, Int(maximum(own)))
     kinds = rand(rng, Int32(1):Int32(3), m)
@@ -153,6 +155,14 @@ function cv_problem(
             partner = rand(rng, Int32(0):Int32(m), m), birth = Int64.(1:m),
         ),
         empty_links(3, m),
+    )
+    euler && (
+        cell = merge(
+            cell, (;
+                euler = recompute_euler(σ, lat, Val(:face), m),
+                euler_full = recompute_euler(σ, lat, Val(:full), m),
+            )
+        )
     )
     if clusters
         # each cell its own root, or the member of an earlier root
@@ -178,7 +188,7 @@ function cv_problem(
     # the scratch at the full capacity (its root scratch starts at typemax)
     s = convert_scratch(lat.dims, cap, ndims(lat); writes = 3)
     st = CPMState(
-        st.ownership, merge(st.cell, (; s.cell...)), merge(st.site, (; s.site...)),
+        O.(st.ownership), merge(st.cell, (; s.cell...)), merge(st.site, (; s.site...)),
         merge(st.model, (; s.model...)), st.history
     )
     f = CPMFunction(
@@ -223,6 +233,10 @@ function recount_ok(u, lat, ctx)
     for (x, col) in zip(cc.counts, CorePotts._count_columns(u, cc))
         col == recompute_contact_count(σ, cell.kind, lat, x.relation, x.mask, cap) ||
             return false
+    end
+    for (k, adj) in ((:euler, Val(:face)), (:euler_full, Val(:full)))
+        haskey(cell, k) || continue
+        getfield(cell, k) == recompute_euler(σ, lat, adj, cap) || return false
     end
     m1 = zeros(Int64, size(cell.m1))
     m2 = zeros(Int64, size(cell.m2))
@@ -366,6 +380,21 @@ end
     @test res.same && res.recount
     @test res.counts.converted > 0 && res.counts.used == 0
     @test host(res.integ.state).model[NEXT_BIRTH][1] == prob.u0.model[NEXT_BIRTH][1]
+end
+
+@testitem "convert pipeline: Euler columns and other ownership types" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    rng = Xoshiro(2031)
+    cases = ((Lattice((36, 36)), 24, 6), (Lattice((12, 12, 10); boundary = Closed()), 16, 3))
+    for (lat, n, spare) in cases, O in (Int16, Int64), clusters in (false, true)
+        prob = cv_problem(rng, lat; n, spare, clusters, euler = true, O)
+        res = cv_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+        @test eltype(res.integ.state.ownership) === O
+    end
 end
 
 @testitem "convert pipeline: the serial reference on the device" setup = [
