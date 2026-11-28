@@ -279,7 +279,7 @@ unprotected today; the read layer protects them.
 
 | Item | What | Needs | Unlocks | Size, risk |
 |---|---|---|---|---|
-| RL0 | Restate the read-layer design under D-343 in `research/parallel-mechanisms.md`. Docs only. Done on branch `lp/rl0` (15523d01), not merged. | none | RL1 | under 1 cycle. |
+| RL0 | Restate the read-layer design under D-343 in `research/parallel-mechanisms.md`. Docs only. Merged into `monorepo` at f5597dea (2026-11-28, local); Q6 and Q7 settled by D-359. | none | RL1 | under 1 cycle. |
 | RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2 | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
 | RL2 | Device `:exact`, rounds only (D-354); decide D-332 Q3, the device default, by measurement (about 400 launches and 192 syncs per MCS at 64 phases × 3 rounds) | RL1 | Starruß on the device | 2 build cycles, 1 A/B. Risk: host launch cost. |
 | RL3 | The per-pair contact store | RL1 | G4, G6 | 1-2 build cycles, 1 A/B. |
