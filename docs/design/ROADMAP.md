@@ -162,6 +162,18 @@ The gaps and the items that carry them. State lives in the items below.
 - Unlocks: Bauer 2007 (the tip), 14c (`var`). Done when: each fold checked against a host
   fold. Size: under 1 build cycle, no A/B. Risk: low.
 
+**W0.7 CPU checkerboard: no gain from threads.**
+- What: find what is serial per phase on the CPU checkerboard, then fix it. 2D
+  Graner–Glazier 576² (5184 blocks per phase, 21 workgroups) runs at 34-35 ns/site at 1, 4
+  and 8 threads (pueue 1871, D-343), so the per-phase work outside the launch dominates.
+  Candidates: the host `_phase_conflict!` scan and the cost of each launch (task spawns and
+  the barrier).
+- State: found 2026-11-27 (W0.2 review). Not started.
+- Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
+  larger runs faster at 4 threads than at 1, measured in the ab lane.
+- Size: 1 measurement, then 1 build cycle and 1 A/B. Risk: low; re-measure after
+  KernelAbstractions 0.10, whose CPU backend changes the launch cost.
+
 ### Wave 1: the lifecycle pipeline
 
 Branch `lp/lc-pipeline`, building @8eca3ddc (2026-11-26), 80 commits ahead of `monorepo`
