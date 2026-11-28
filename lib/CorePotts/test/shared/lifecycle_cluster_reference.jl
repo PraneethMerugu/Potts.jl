@@ -1,5 +1,5 @@
 # A serial host reference of one lifecycle MCS for models with compartment clusters
-# (`cluster`, `cluster_volume`, optionally `cluster_surface`). It needs
+# (`cluster`, optionally `cluster_volume` and `cluster_surface`). It needs
 # `lifecycle_reference.jl` (`ref_event`, `ref_regions`, `ref_unlink!`) and applies the
 # lifecycle's rules cell by cell in id order, as `reference_round!` does, with these
 # cluster rules:
@@ -67,8 +67,11 @@ end
 
 function ref_cluster_trackers!(cell, σ, lat, ctx)
     cl = cell.cluster
-    cell.cluster_volume .= recompute_cluster_volume(σ, cl)
-    haskey(cell, :cluster_surface) || return nothing
+    if haskey(cell, :cluster_volume)
+        cell.cluster_volume .= recompute_cluster_volume(σ, cl)
+    end
+    # as the planner: without a surface relation the cluster surface is not kept
+    (haskey(cell, :cluster_surface) && haskey(ctx, :surface)) || return nothing
     T = eltype(cell.cluster_surface)
     cell.cluster_surface .= recompute_cluster_surface(σ, cl, lat, ctx.surface; T)
     return nothing

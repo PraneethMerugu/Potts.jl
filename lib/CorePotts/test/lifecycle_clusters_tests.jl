@@ -60,6 +60,34 @@ end
     end
 end
 
+@testitem "lifecycle clusters: optional cluster columns of any number type" setup = [
+    CP_lifecycle_clusters,
+] tags = [:corepotts, :lifecycle] begin
+    # as the planner: no cluster volume, a cluster surface without a surface relation (not
+    # kept: it stays as it was) and a cluster volume of another type, on the pipeline
+    rng = Xoshiro(2030)
+    r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
+    cases = (
+        (; V = nothing), (; S = Float64, surface = false), (; V = Int64), (; V = Float64),
+    )
+    for lat in (Lattice((40, 40)), Lattice((14, 14, 12))), kw in cases
+        prob = cl_problem(rng, lat; n = 30, ncl = 8, spare = 10, r, dead_root = true, kw...)
+        res = cl_compare(prob, 12)
+        @test res.integ.lcache.device isa LifecyclePipeline
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0 && res.cover.clusters > 0 && res.cover.reroots > 0
+        u = host(res.integ.state)
+        @test haskey(u.cell, :cluster_volume) == (get(kw, :V, Int32) !== nothing)
+        if haskey(kw, :V) && kw.V !== nothing
+            @test eltype(u.cell.cluster_volume) === kw.V
+        end
+        haskey(kw, :surface) &&
+            @test u.cell.cluster_surface == host(prob.u0).cell.cluster_surface
+    end
+end
+
 @testitem "lifecycle clusters: a weighted cluster surface on the device" setup = [
     CP_lifecycle_clusters,
 ] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin

@@ -168,15 +168,15 @@ about its anchor, in one pass over the lattice (a round without events walks no 
   `euler` and `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and
   `Val(:full)`). `clusters = (; label, volume, surface, relation)` keeps two trackers by
   label: `label[c]` (`Int32`) the label of cell `c` (a compartment cluster), `volume` the
-  sites of each label (`Int32`) and `surface` the weighted pairs of the resolved,
-  symmetric `relation` from the sites of each label to sites of another label or the
-  medium (`nothing` for none; an integer column needs an unweighted relation, a float
-  column takes any). Pass 1 adds their changes by atomic adds: the volume and an integer
-  surface directly, a float surface in integer weight units per label, which the fold
-  converts once (as the float contact counts). The labels must not change during the
-  round, and those of the round's set targets must be written before pass 1 (by the
-  target hook). A round that pass 1 makes invalid may leave the volume and an integer
-  surface changed, as it may the third cells' contact counts.
+  sites of each label (integers or floats; `nothing` for none) and `surface` the weighted
+  pairs of the resolved, symmetric `relation` from the sites of each label to sites of
+  another label or the medium (`nothing` for none; an integer column needs an unweighted
+  relation, a float column takes any). Pass 1 adds their changes by atomic adds: the
+  volume and an integer surface directly, a float surface in integer weight units per
+  label, which the fold converts once (as the float contact counts). The labels must not
+  change during the round, and those of the round's set targets must be written before
+  pass 1 (by the target hook). A round that pass 1 makes invalid may leave the volume and
+  an integer surface changed, as it may the third cells' contact counts.
 
 # Keywords
 - `rule = (f, g, args)`: the new-owner functions and arguments of the rounds, used to
@@ -440,10 +440,19 @@ _walk_clusters(t) = haskey(t, :clusters) ? t.clusters : nothing
 
 _walk_check_clusters(::Nothing, lat, cap) = nothing
 function _walk_check_clusters(x, lat, cap)
-    length(x.label) == cap && length(x.volume) == cap ||
-        throw(DimensionMismatch("the cluster labels and volumes must hold the capacity"))
-    eltype(x.label) === Int32 && eltype(x.volume) === Int32 ||
-        throw(ArgumentError("the cluster labels and volumes must hold Int32"))
+    length(x.label) == cap ||
+        throw(DimensionMismatch("the cluster labels must hold the capacity"))
+    eltype(x.label) === Int32 || throw(ArgumentError("the cluster labels must hold Int32"))
+    V = x.volume
+    if V !== nothing
+        length(V) == cap ||
+            throw(DimensionMismatch("the cluster volume must hold the capacity"))
+        _walk_number_type(eltype(V)) || throw(
+            ArgumentError(
+                "the cluster volume must hold integers or floats, got $(eltype(V))"
+            )
+        )
+    end
     x.surface === nothing && return nothing
     length(x.surface) == cap ||
         throw(DimensionMismatch("the cluster surface must hold the capacity"))
@@ -460,6 +469,12 @@ function _walk_check_clusters(x, lat, cap)
     return nothing
 end
 _walk_sums(t) = haskey(t, :sums) ? t.sums : ()
+
+# the column types of a count the walk adds as an exact `Int32` delta (`_walk_number`)
+_walk_number_type(::Type{T}) where {T} = (T <: Integer && T !== Bool) || T <: AbstractFloat
+# an exact count `v` (an `Int32` delta) in a column of type `T`
+@inline _walk_number(::Type{T}, v) where {T <: Integer} = v % T
+@inline _walk_number(::Type{T}, v) where {T} = T(v)
 
 # whether the cluster trackers hold a float surface (kept in weight units)
 _walk_float_csurf(::Nothing) = false
@@ -1465,15 +1480,20 @@ end
 @inline _walk_own!(σ, i, n) = (@inbounds(σ[i] = n % eltype(σ)); nothing)
 
 """The `moved` sites of a run of event cell `c` into its target `t`, between their
-labels."""
+labels (no cluster volume: nothing)."""
 @inline _walk_cluster_volume!(::Nothing, c, t, moved) = nothing
 @inline function _walk_cluster_volume!(cl, c, t, moved)
+    return _walk_label_volume!(cl.volume, cl.label, c, t, moved)
+end
+@inline _walk_label_volume!(::Nothing, lab, c, t, moved) = nothing
+@inline function _walk_label_volume!(vol, lab, c, t, moved)
     moved == Int32(0) && return nothing
     # bounds: c and t are cell ids ≤ the capacity, the length of label and volume
-    a, b = _walk_lab(cl.label, c), _walk_lab(cl.label, t)
+    a, b = _walk_lab(lab, c), _walk_lab(lab, t)
     a == b && return nothing
-    Atomix.@atomic cl.volume[a] -= moved
-    b != Int32(0) && Atomix.@atomic cl.volume[b] += moved
+    v = _walk_number(eltype(vol), moved)
+    Atomix.@atomic vol[a] -= v
+    b != Int32(0) && Atomix.@atomic vol[b] += v
     return nothing
 end
 

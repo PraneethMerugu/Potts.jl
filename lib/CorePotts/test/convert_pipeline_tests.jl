@@ -134,11 +134,12 @@ end
 kind `fresh` for its slots, clusters when `clusters`, floats of type `T`, frozen dynamics
 unless `live` (`pass = nothing`: no pass; a tuple: several passes). `own`: a given
 ownership with cells `1:maximum(own)` instead. `weighted`: a float surface over a
-weighted relation (dyadic weights: exact sums in any order)."""
+weighted relation (dyadic weights: exact sums in any order). The cluster volume has
+type `V` (`nothing`: none)."""
 function cv_problem(
         rng, lat; n = 0, spare, fresh = CV_FRESH, clusters = false, T = Float64,
         live = false, pass = cv_pass(fresh), own = nothing, weighted = false,
-        euler = false, O = Int32
+        euler = false, O = Int32, V = Int32
     )
     σ, m = own === nothing ? cv_ownership(rng, lat, n, 0.15) : (own, Int(maximum(own)))
     kinds = rand(rng, Int32(1):Int32(3), m)
@@ -174,7 +175,8 @@ function cv_problem(
         vol = [count(==(c), σ) for c in 1:m]
         cv = zeros(Int32, m)
         foreach(c -> cv[cl[c]] += vol[c], 1:m)
-        cell = merge(cell, (; cluster = cl, cluster_volume = cv))
+        cell = merge(cell, (; cluster = cl))
+        V === nothing || (cell = merge(cell, (; cluster_volume = V.(cv))))
     end
     for _ in 1:m
         a, b = rand(rng, 1:m), rand(rng, 1:m)
@@ -403,6 +405,15 @@ end
         prob = cv_problem(rng, lat; n, spare, clusters, euler = true, O)
         @test eltype(prob.u0.ownership) === O
         res = cv_bounded(prob, 12, typemax(Int32))
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+    end
+    # a cluster volume of another number type, or none
+    for (lat, n, spare) in cases, V in (Float64, nothing)
+        prob = cv_problem(rng, lat; n, spare, clusters = true, V)
+        @test haskey(prob.u0.cell, :cluster_volume) == (V !== nothing)
+        res = cv_compare(prob, 12)
         @test res.same
         @test res.recount
         @test res.counts.converted > 0 && res.counts.used > 0

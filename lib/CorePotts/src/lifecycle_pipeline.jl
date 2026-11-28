@@ -236,16 +236,32 @@ function _lc_host(o, events, rec, dv)
         daughter_kind = lc.daughter_kind, normal = _plane(lc.normal, eltype(rec.normal)),
         divide! = lc.divide!, transition! = lc.transition!,
         owner_changed = lc.owner_changed, ruled = lc.rules, cols,
-        links, births = _births(st), o.refresh, cl = _lc_cluster_args(rec.cl, lc, rec),
+        links, births = _births(st), o.refresh,
+        cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
     )
 end
 
-"""The cluster arguments: the scratch, `cluster_normal` and `cluster_divide!`."""
-_lc_cluster_args(::Nothing, lc, rec) = nothing
-function _lc_cluster_args(b, lc, rec)
+"""The cluster arguments: the scratch, `cluster_normal`, `cluster_divide!` and the
+cluster columns the lifecycle keeps (`_lc_cluster_columns`)."""
+_lc_cluster_args(::Nothing, lc, rec, st, ctx) = nothing
+function _lc_cluster_args(b, lc, rec, st, ctx)
+    cols = _lc_cluster_columns(st, ctx)
     return (;
         b, cnormal = _plane(lc.cluster_normal, eltype(rec.normal)),
-        divide! = lc.cluster_divide!,
+        divide! = lc.cluster_divide!, vol = cols.volume, surf = cols.surface,
+    )
+end
+
+"""The cluster columns the lifecycle keeps, as the planner: `volume`, the cluster volume
+when the state has one; `surface` and `relation`, the cluster surface and `ctx.surface`
+when both exist; each `nothing` otherwise."""
+function _lc_cluster_columns(st, ctx)
+    cell = st.cell
+    volume = haskey(cell, :cluster_volume) ? cell.cluster_volume : nothing
+    s = haskey(cell, :cluster_surface) && haskey(ctx, :surface)
+    return (;
+        volume, surface = s ? cell.cluster_surface : nothing,
+        relation = s ? ctx.surface : nothing,
     )
 end
 
@@ -256,10 +272,7 @@ function _lc_trackers(st, ctx)
         contacts = _lc_contacts(st, ctx), sums = (), _lc_euler(st.cell)...,
     )
     _has_clusters(st) || return t
-    cell = st.cell
-    surface = haskey(cell, :cluster_surface) ? cell.cluster_surface : nothing
-    relation = haskey(ctx, :surface) ? ctx.surface : nothing
-    clusters = (; label = cell.cluster, volume = cell.cluster_volume, surface, relation)
+    clusters = merge((; label = st.cell.cluster), _lc_cluster_columns(st, ctx))
     return merge(t, (; clusters))
 end
 
@@ -684,20 +697,19 @@ surface.
     return (t, false)
 end
 
-"""Daughter `t` joins cluster `r`; a root starts with no cluster volume and surface."""
+"""Daughter `t` joins cluster `r`; a root starts with no cluster volume and surface (the
+columns the lifecycle keeps)."""
 @inline function _lc_label!(cl, cell, t, r)
     @inbounds cell.cluster[t] = r
     if t == r
-        @inbounds cell.cluster_volume[t] = zero(eltype(cell.cluster_volume))
-        _lc_zero_surface!(cell, t)
+        _lc_zero!(cl.vol, t)
+        _lc_zero!(cl.surf, t)
     end
     return nothing
 end
-@inline function _lc_zero_surface!(cell, t)
-    haskey(cell, :cluster_surface) || return nothing
-    @inbounds cell.cluster_surface[t] = zero(eltype(cell.cluster_surface))
-    return nothing
-end
+@inline _lc_zero!(::Nothing, t) = nothing
+# bounds: t is a cell id ≤ the capacity, the length of the column
+@inline _lc_zero!(col, t) = (@inbounds col[t] = zero(eltype(col)); nothing)
 
 """
 Whether cluster `r` divides this round, the free rank of its root's first daughter, and
@@ -1041,15 +1053,15 @@ root, which takes the dead root's cluster volume and surface."""
     @inbounds cell.cluster[c] = n
     if n == c
         # c was a member, so its own entries are 0
-        @inbounds cell.cluster_volume[c] = cell.cluster_volume[r]
-        @inbounds cell.cluster_volume[r] = zero(eltype(cell.cluster_volume))
-        _lc_move_surface!(cell, c, r)
+        _lc_move!(a.cl.vol, c, r)
+        _lc_move!(a.cl.surf, c, r)
     end
     return nothing
 end
-@inline function _lc_move_surface!(cell, c, r)
-    haskey(cell, :cluster_surface) || return nothing
-    @inbounds cell.cluster_surface[c] = cell.cluster_surface[r]
-    @inbounds cell.cluster_surface[r] = zero(eltype(cell.cluster_surface))
+@inline _lc_move!(::Nothing, c, r) = nothing
+@inline function _lc_move!(col, c, r)
+    # bounds: c and r are cell ids ≤ the capacity, the length of the column
+    @inbounds col[c] = col[r]
+    @inbounds col[r] = zero(eltype(col))
     return nothing
 end
