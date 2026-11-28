@@ -150,9 +150,12 @@ The gaps and the items that carry them. State lives in the items below.
 **W0.4 G3 with E2: proposal laws.**
 - What: `UnlikeNeighbor`, Hastings acceptance and `attempts = k` (E2). The checkerboard notes
   of P6.4b predate D-271; Hastings with `skip_interior` is D-332 Q5.
-- State: designed. Not started. Verified 2026-11-27, read: no `UnlikeNeighbor`,
-  `MetropolisHastings` or `attempts` keyword in the code; `repeat(n, sweep(fraction = 1//n))`
-  is the workaround.
+- State: built on `lp/proposal-laws` (2026-11-28, D-358), not merged: `UnlikeNeighbor`,
+  `MetropolisHastings` (algorithm-only) and `attempts = k`, on `SequentialCPM`,
+  `skip_interior` and `CheckerboardCPM` (CPU and ROCm). The Hastings ratio is checked
+  against the exact Boltzmann law, with plain Metropolis as the negative control.
+  `skip_interior` needs no n/n′ factor (D-358 corrects §5.10). Open: a `source`
+  predicate; the foam reproduction still uses the uniform law.
 - Unlocks: Bauer 2007 (the law), FBCA (`attempts = 4`), Graner-Glazier in the paper's MCS.
 - Done when: the D-332 Hastings ratio checked against a detailed-balance oracle; E2's
   acceptance lines.
@@ -989,7 +992,7 @@ Full runs are offline (D-146).
   - D-075: Akeeb `cue`/`clock` become expression defaults from `Potts.init.<var>`
     streams. They get their own `papers.jl` re-baseline.
 - [x] **P6.4b1** (D-177; user ruling 2026-10-08; priority: P6.15g waits on it) `BoundarySiteCPM`: a separate sweep algorithm that draws only boundary sites and accounts the skipped interior (null) picks exactly, so it is statistically identical to `SequentialCPM`. `SequentialCPM` is unchanged. CPU first; incremental boundary set under copies, divisions and deaths.
-- [ ] (open 2026-11-24: no `UnlikeNeighbor` or `MetropolisHastings` in the code; gap G3) **P6.4b** R10: `ProposalLaw` (`UniformNeighbor`, `UnlikeNeighbor`, ~~`BoundarySite`~~ dropped by D-198);
+- [ ] (built on `lp/proposal-laws`, D-358, not merged; no `UniformNeighbor` type: a plain relation is the uniform law) **P6.4b** R10: `ProposalLaw` (`UniformNeighbor`, `UnlikeNeighbor`, ~~`BoundarySite`~~ dropped by D-198);
   all-site attempt counting; fractional attempts per MCS at zero cost when unused (D-051
   item 2). Hastings acceptance (D-052).
   - Accept: the enumeration oracle for `MetropolisHastings()`.
@@ -1015,7 +1018,7 @@ API changes here follow D-254: no back-compatibility shims before the paper, so 
   - Write `J[dark, light] = 11`, symmetric unless declared otherwise, alongside the positional matrix.
   - Results can be read as kind symbols or as a categorical (`sol[:kind]` today returns integers in `@kinds` order, with the medium first).
   - Build errors for a table of the wrong size and for a forgotten medium.
-- [ ] (open 2026-11-24: no `attempts` keyword; `repeat(n, sweep(fraction = 1//n))` is the workaround; carried with G3) **P6.E2** `attempts = k` (D-051 item 2), pulled forward from P6.4b: run in the paper's MCS (Graner–Glazier `attempts = 16`), then simplify getting_started's "3200 of our MCS are 200 of the paper's".
+- [ ] (built on `lp/proposal-laws`, D-358, not merged: integer `attempts = k`; a fraction stays `repeat(n, sweep(fraction = 1//n))`; getting_started not yet simplified) **P6.E2** `attempts = k` (D-051 item 2), pulled forward from P6.4b: run in the paper's MCS (Graner–Glazier `attempts = 16`), then simplify getting_started's "3200 of our MCS are 200 of the paper's".
 - [ ] (open 2026-11-24: the default is twice the initial cells plus 64, `docs/src/manual/lifecycle.md:20`; the overflow warning says "Pass a larger `capacity`" without an N, `lib/CorePotts/src/lifecycle_planner.jl:1500`, line checked 2026-11-27) **P6.E3** `capacity`.
   - Size it automatically, or let it grow, for growing populations (the OpenVT minimal run needs `capacity = 256` today).
   - At minimum, on overflow, say "raise capacity to ≥ N" with N.

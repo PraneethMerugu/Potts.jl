@@ -163,15 +163,16 @@ SciMLBase.isdiscrete(::AbstractCPMAlgorithm) = true
 
 Random-site sequential dynamics on the host: the reference algorithm for kinetics.
 
-One MCS is `N` copy attempts at mobile sites drawn with replacement. `N` is the number of
-mobile (not frozen) sites, which can change during a run when the frozen mask follows the
-state. Each attempt draws a source among the target's proposal neighbors and commits an
-accepted copy at once.
+One MCS is `k · N` copy attempts at mobile sites drawn with replacement, `k` the model's
+`attempts` (`CPMFunction(…; attempts)`, default 1). `N` is the number of mobile (not
+frozen) sites, which can change during a run when the frozen mask follows the state. Each
+attempt draws a source among the target's proposal neighbors (uniformly, or by the
+[`UnlikeNeighbor`](@ref) law) and commits an accepted copy at once.
 
 With `skip_interior = true`, only boundary sites are drawn: mobile sites with a mobile
 proposal neighbor in another cell. Every other pick would propose a copy of its own cell
 number (a null attempt), so the run of such picks between two boundary picks is drawn at
-once, from a geometric law in the boundary fraction. One MCS is still `N` attempts
+once, from a geometric law in the boundary fraction. One MCS is still `k · N` attempts
 (`stats.attempts`), and a skip run ends at the MCS end. So the law of the state after every
 MCS is the same as with `skip_interior = false`, but the random stream differs: the results
 are equal in distribution, not bitwise. It is fastest on lattices that are mostly medium.
@@ -179,10 +180,12 @@ Each MCS also pays one pass over all sites that compares the state with the boun
 copy.
 
 # Keywords
-- `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref) or [`Barker`](@ref)).
-  `nothing` uses the model's (`CPMFunction(…; acceptance)`), else `Metropolis()`.
-- `proposal = nothing`: the proposal relation. `nothing` uses the problem's
-  (`PottsProblem(…; proposal)`, default `VonNeumann(1)`).
+- `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref), [`Barker`](@ref) or
+  [`MetropolisHastings`](@ref)). `nothing` uses the model's (`CPMFunction(…;
+  acceptance)`), else `Metropolis()`.
+- `proposal = nothing`: the proposal relation, or a proposal law such as
+  `UnlikeNeighbor(VonNeumann(1))`. `nothing` uses the problem's (`PottsProblem(…;
+  proposal)`, default `VonNeumann(1)`).
 - `skip_interior = false`: draw only boundary sites, as above. It accepts no
   [`Repeat`](@ref) with `n > 1`.
 
@@ -239,8 +242,9 @@ The lattice is cut into blocks, and each block into `parts` sub-regions along ea
 each `region` sites wide. A phase activates the same sub-region in every block. One work
 item per block makes its attempts there one after another, each against the current state,
 and commits an accepted copy at once. Nothing is locked: per-cell totals change by atomic
-adds and are read as they are. Each MCS draws `parts^d · switches` phases at random, so
-every site is attempted once per MCS on average, as with [`SequentialCPM`](@ref).
+adds and are read as they are. Each MCS draws `parts^d · switches · k` phases at random
+(`k` the model's `attempts`), so every site is attempted `k` times per MCS on average, as
+with [`SequentialCPM`](@ref).
 
 Cell trackers stay exact: moments add atomically and re-center once per MCS, pieces
 trackers add their changes, and an `@on_copy` write that reads its own cell value adds the
@@ -279,7 +283,9 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
 # Keywords
 - `acceptance = nothing`: the acceptance rule; `nothing` uses the model's, as for
   `SequentialCPM`.
-- `proposal = nothing`: the proposal relation; `nothing` uses the problem's.
+- `proposal = nothing`: the proposal relation or law; `nothing` uses the problem's. With
+  [`UnlikeNeighbor`](@ref), a target with no neighbor in another cell is a null attempt
+  that still counts, as with `SequentialCPM`.
 - `parts = nothing`: sub-regions per block along each axis, at least 2. The default gives
   about 64 phases per MCS: 8 in 2D and 4 in 3D. More parts mean fewer copies in flight at
   once.

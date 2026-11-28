@@ -10,14 +10,17 @@
 | `combine = min` | how the two temperatures combine (default `min`); a named function or a callable struct, not an anonymous function (below) |
 | `offset = ε` | shift ``\Delta H`` to ``\Delta H - \varepsilon`` in either law: Metropolis accepts if ``\Delta H \le \varepsilon``, else with probability ``e^{-(\Delta H - \varepsilon)/T}``; Barker with probability ``1/(1 + e^{(\Delta H - \varepsilon)/T})``. Morpheus's yield `Y` is `offset = -Y` |
 | `mcs_duration = 0.5` | the time one MCS represents, for equations (default 1) |
+| `attempts = 2` | copy attempts per mobile site in one MCS (default 1) |
 
-`@sweep` checks three of these when the model is built, and throws an `ArgumentError` otherwise:
+`@sweep` checks four of these when the model is built, and throws an `ArgumentError` otherwise:
 
 - `offset` must be finite. NaN and ±Inf are rejected.
 - `mcs_duration` must be a positive, finite number. NaN, ±Inf, 0 and negative values are
   rejected, as are values that are not numbers and a symbolic parameter: the duration
   belongs to the sweep, not to the model's parameters, so it cannot be changed with
   `remake`. Build a new system to change it.
+- `attempts` must be an integer of at least 1. For a fraction of an MCS, use
+  `@schedule repeat(n, sweep(fraction = 1//n), …)` (below).
 - `combine` must be a named function or an instance of a callable struct. An anonymous
   function (`(a, b) -> (a + b) / 2`), a closure, or a function defined inside another
   function is rejected: its compiler-generated name changes between Julia sessions, so a
@@ -41,9 +44,11 @@ or inside a module are identified by that module path too, so a Pluto workspace 
 checkpoint does not reload in another notebook session, and the same function defined in a
 script and in a module fingerprints differently.
 
-One MCS is as many copy attempts as there are mobile lattice sites. A paper that counts
-`n` attempts per site as one step uses `n` of our MCS per paper step. At `T ≤ 0` ties are
-accepted with probability ½, as in CompuCell3D.
+One MCS is `attempts` times as many copy attempts as there are mobile lattice sites
+(`sol.stats.attempts` counts them). A paper that counts `n` attempts per site as one step
+can use `attempts = n`: one MCS is then one paper step, and drives, equations and
+`@after_mcs` updates run once per paper step. At `T ≤ 0` ties are accepted with
+probability ½, as in CompuCell3D.
 
 ## The order of one MCS: `@schedule`
 
@@ -122,8 +127,12 @@ sol.retcode
 
 ## Choosing an acceptance law
 
-Without an offset, Metropolis and Barker both satisfy detailed balance, so they have the same equilibrium. Only
-the dynamics differ:
+Without an offset, Metropolis and Barker accept a copy and its reverse in the Boltzmann
+ratio ``e^{-\Delta H/T}``. The neighbor-copy proposal is not symmetric, so neither law
+samples the Boltzmann distribution exactly: the
+[Hastings correction](@ref manual-algorithms-proposal-laws) does. The correction is an
+algorithm choice, `SequentialCPM(; acceptance = MetropolisHastings())`, and
+`@sweep MetropolisHastings(…)` is an error. Metropolis and Barker differ in their dynamics:
 
 - Barker accepts a neutral copy (``\Delta H = 0``) with probability ½; Metropolis accepts
   all of them. For every ``\Delta H``, Barker accepts with at most the probability of

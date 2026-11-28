@@ -37,9 +37,9 @@
 #     same counts.
 #  5. CheckerboardCPM (D-271, replacing D-198 item 3): its `skip_interior` keyword is
 #     removed, so `CheckerboardCPM(; skip_interior = true)` is a `MethodError`.
-#  Not covered: D-198 item 4 for proposal laws. No `ProposalLaw` and no `UnlikeNeighbor`
-#  exists on the base, so "the skip composes with any proposal law" is covered only for the
-#  proposal neighbourhoods of item 3; the boundary-site law carries its own composition.
+#  D-198 item 4 for proposal laws: "the skip composes with any proposal law" is covered
+#  here for the proposal neighbourhoods of item 3, and for `UnlikeNeighbor` with the
+#  Hastings correction by lib/CorePotts/test/proposal_laws_tests.jl (D-358).
 #
 # Tiers and cost: always; ten short cases, ~1 min with the models' compilation on the Mac.
 #

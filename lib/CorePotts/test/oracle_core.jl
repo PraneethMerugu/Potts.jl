@@ -21,9 +21,13 @@ struct Tiny
     T::Float64
     periodic::Bool
     drive_x::Float64
+    law::Symbol                 # the proposal law: `:uniform` or `:unlike`
+    hastings::Bool              # Metropolis-Hastings acceptance (else Metropolis)
 end
-function Tiny(dims, proposal, contact, kinds, J, λ, V0, T, periodic = false)
-    return Tiny(dims, proposal, contact, kinds, J, λ, V0, T, periodic, 0.0)
+function Tiny(dims, proposal, contact, kinds, J, λ, V0, T, periodic = false, drive_x = 0.0)
+    return Tiny(
+        dims, proposal, contact, kinds, J, λ, V0, T, periodic, drive_x, :uniform, false
+    )
 end
 
 nsite(m::Tiny) = prod(m.dims)
@@ -51,6 +55,23 @@ function H(m::Tiny, σ::State)
     return h
 end
 pacc(m::Tiny, dH) = dH <= 0 ? 1.0 : exp(-dH / m.T)
+pacc(m::Tiny, dH, R) = m.hastings ? min(1.0, R * exp(-dH / m.T)) : pacc(m, dH)
+
+# the proposal neighbors of t (sites, on the lattice and not t itself)
+neighbors(m::Tiny, t) = [s for s in (nbr(m, t, o) for o in m.proposal) if s != 0 && s != t]
+
+"""
+The Hastings ratio of copying σ[s] onto t (D-332): the reverse proposal probability over
+the forward one. Uniform law: n_a/n_b; unlike law: (n_a/(m - n_b))/(n_b/(m - n_a)), with m
+the neighbors of t and n_c those of owner c; 0 when n_a = 0.
+"""
+function ratio(m::Tiny, σ, t, s)
+    nb_ = neighbors(m, t)
+    a, b = σ[t], σ[s]
+    na, nb, M = count(j -> σ[j] == a, nb_), count(j -> σ[j] == b, nb_), length(nb_)
+    m.law === :uniform && return na / nb
+    return na == 0 ? 0.0 : (na / (M - nb)) / (nb / (M - na))
+end
 
 add!(d, s, w) = (d[s] = get(d, s, 0.0) + w)
 
@@ -65,8 +86,9 @@ function dx(m::Tiny, t, s)
 end
 
 """
-One random-site attempt over `sites`: target uniform over `sites`, direction uniform over
-the relation.
+One random-site attempt over `sites`: target uniform over `sites`, source uniform over the
+relation (`law = :uniform`) or over the target's neighbors of another owner (`:unlike`;
+none: a null attempt).
 """
 function attempt_sites(m::Tiny, dist, sites)
     out = Dict{State, Float64}()
@@ -74,19 +96,26 @@ function attempt_sites(m::Tiny, dist, sites)
     M == 0 && return copy(dist)
     for (σ, w) in dist
         h = H(m, σ)
-        for t in sites, o in m.proposal
-            q = w / (M * K)
-            s = nbr(m, t, o)
-            if s == 0 || σ[s] == σ[t]
-                add!(out, σ, q)
-                continue
+        for t in sites
+            if m.law === :uniform
+                srcs = [(nbr(m, t, o), w / (M * K)) for o in m.proposal]
+            else
+                U = [s for s in neighbors(m, t) if σ[s] != σ[t]]
+                isempty(U) && (add!(out, σ, w / M); continue)
+                srcs = [(s, w / (M * length(U))) for s in U]
             end
-            σ′ = copy(σ)
-            σ′[t] = σ[s]
-            dH = (H(m, σ′) - h) + m.drive_x * dx(m, t, s)
-            a = pacc(m, dH)
-            add!(out, σ′, q * a)
-            add!(out, σ, q * (1 - a))
+            for (s, q) in srcs
+                if s == 0 || σ[s] == σ[t]
+                    add!(out, σ, q)
+                    continue
+                end
+                σ′ = copy(σ)
+                σ′[t] = σ[s]
+                dH = (H(m, σ′) - h) + m.drive_x * dx(m, t, s)
+                a = pacc(m, dH, m.hastings ? ratio(m, σ, t, s) : 1.0)
+                add!(out, σ′, q * a)
+                add!(out, σ, q * (1 - a))
+            end
         end
     end
     return out

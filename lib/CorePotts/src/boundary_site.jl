@@ -221,7 +221,7 @@ end
 # j-th boundary pick) gives the skip, the site in B, the direction and the acceptance. The
 # MCS makes `attempts · N` attempts (the model's `attempts`). The skipped picks are counted
 # exactly, so each attempt has the law of a `sequential_mcs!` attempt: a proposal law and
-# its Hastings ratio need no correction for the boundary set (D-356).
+# its Hastings ratio need no correction for the boundary set (D-358).
 function boundary_site_mcs!(
         st, f::F, p, ctx, law::L, key::RNGKey, mcs::Integer, B::BoundaryCache,
         track::TK = nothing, attempts::Int = 1
