@@ -95,12 +95,12 @@ G6 its per-pair contact store, so Zajac also waits for the read layer.
 ### Wave 1 follow-ups: `@convert` on the pipeline
 
 These rows belong under W1.5 in the Wave 1 table on `monorepo`; move them there at the merge.
-The pipeline's pass (D-355) covers the slice in `_convert_slice`; every other pass runs the
+The pipeline's pass (D-356) covers the slice in `_convert_slice`; every other pass runs the
 planner's pass until the planner is removed (W1.8).
 
 | Item | What it is | Status on 2026-11-27 |
 |---|---|---|
-| Float and weighted surfaces | A float surface or float contact counts over a weighted relation in the pipeline's slice. | Done on `lp/lc-convert` (D-355). |
+| Float and weighted surfaces | A float surface or float contact counts over a weighted relation in the pipeline's slice. | Done on `lp/lc-convert` (D-356). |
 | Metal | The pipeline's pass on Metal: the paired 32-bit form of its stages (W1.6). | Open. No Mac. |
 | Acceptance fixtures | Run the `@convert` acceptance fixtures (`lib/PottsModels/test/acceptance/convert_tests.jl`, `ownership_delta_tests.jl`) and Fortuna on the pipeline's pass, then drop the planner's pass with W1.8. | Partly done. On the CPU the `@convert` fixture and the Fortuna-shaped fixture now take the pipeline's pass (Float64 surface; checked 2026-11-27) and their items pass. The device items (Float32) and the `ownership_delta_tests.jl` fixtures were not checked for the path. Open: confirm the path for each fixture, then drop the planner's pass with W1.8. |
 
