@@ -183,6 +183,12 @@ The gaps and the items that carry them. State lives in the items below.
   their generated code. The device stays lockless (D-354).
 - Size: 1 build cycle, 1 A/B on cluster models only. Risk: more deferred copies for large
   clusters.
+- State: built on branch `lp/cb-cluster-roots` (ecc81a0c, 2026-11-28), not merged. The
+  flag is `Footprint(; cluster_roots)`, set by the compiler; the root stamps are CPU only,
+  and the host sorts the serial list by (block, draw). A 1024² compartment run is the same
+  at 1 and 4 threads (10 of 10 runs); with the flag off, 10 of 10 differ. Generated code of
+  unflagged models is unchanged. CPU A/B pueue 1877: pass (compartments checkerboard
+  1.0019, Fortuna checkerboard 1.0006). Details in the D-343 amendment of 2026-11-28.
 
 **W0.7 CPU checkerboard: no gain from threads.**
 - What: find what is serial per phase on the CPU checkerboard, then fix it. 2D
