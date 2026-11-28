@@ -450,8 +450,7 @@ const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)
 # reads; its index is checked as a leaf: a reference or a built-in is refused there)
 function _pure_history_op(op)
     return op === _nonzero || op === _intdiv || op === value_at ||
-        op === axis_minimum_image || op === ismember || op === LatticePDE.masked ||
-        op isa ModelingToolkitBase.Pre
+        op === axis_minimum_image || op === ismember || op isa ModelingToolkitBase.Pre
 end
 # how a refused operation is written in a model
 function _history_op_text(op)

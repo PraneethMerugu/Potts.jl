@@ -192,6 +192,8 @@ end
 
 # The pairs of the fold `f` (one per saved index: the cells the fold saw, the lag's oracle
 # `dk` off), of the window `bt` of `u > 0.5` and of the window `w1` of one MCS
+# (`bt` checks values only: a Bool window gave the same numbers before its sum started in
+# Int; only its type stability changed)
 function fold_pairs(sol; dk = 0, born = false)
     us = sol.u
     folds, bools, ones = Tuple{Float64, Float64}[], Tuple{Float64, Float64}[],
