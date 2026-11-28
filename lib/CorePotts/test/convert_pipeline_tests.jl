@@ -7,9 +7,10 @@
 # the models have shared `from` cells, shared and dead `to` cells, chains and cycles, slot
 # events beyond the free slots and slot events that convert nothing; with and without a
 # `fresh` kind and clusters; with Euler columns and an `Int16` or `Int64` ownership (in
-# the pipeline alone: the sweeps take an `Int32` ownership); on the CPU and on a device. The pass also equals the
-# planner's. Negative controls: a reference with another MCS's `decide`, a reference that
-# gives a slot event that converts nothing a slot, and a corrupted tracker.
+# the pipeline alone: the sweeps take an `Int32` ownership); on the CPU and on a device.
+# The pass also equals the planner's. Negative controls: a reference with another MCS's
+# `decide`, a reference that gives a slot event that converts nothing a slot, and a
+# corrupted tracker.
 
 @testsetup module CP_convert_pipeline
 using Test, CorePotts, Random
@@ -386,7 +387,10 @@ end
     CP_convert_pipeline,
 ] tags = [:corepotts, :convert] begin
     rng = Xoshiro(2031)
-    cases = ((Lattice((36, 36)), 24, 6), (Lattice((12, 12, 10); boundary = Closed()), 16, 3))
+    cases = (
+        (Lattice((36, 36)), 24, 6),
+        (Lattice((12, 12, 10); boundary = Closed()), 16, 3),
+    )
     for (lat, n, spare) in cases, clusters in (false, true)
         prob = cv_problem(rng, lat; n, spare, clusters, euler = true)
         res = cv_compare(prob, 12)

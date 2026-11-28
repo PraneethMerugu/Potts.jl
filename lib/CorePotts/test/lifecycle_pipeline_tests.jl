@@ -523,8 +523,8 @@ end
     # a wrong Euler element rule in the walk differs from the reference
     try
         CorePotts._WALK_EULER_CONTROL[] = 1
-        @test !pl_compare(pl_problem(Xoshiro(8), Lattice((36, 36)); n = 24, spare = 6, r,
-            euler = true), 6).same
+        prob = pl_problem(Xoshiro(8), Lattice((36, 36)); n = 24, spare = 6, r, euler = true)
+        @test !pl_compare(prob, 6).same
     finally
         CorePotts._WALK_EULER_CONTROL[] = 0
     end
