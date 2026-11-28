@@ -92,6 +92,18 @@ G6 its per-pair contact store, so Zajac also waits for the read layer.
 | Ergonomics E2–E10 | See the rows under "Ergonomics". E1 is done (4b91393a, D-334). | E2 is G3's `attempts`, and E4 is G1's `@terminate`. E3, E5, E6, E8, E9 and E10 are open; E7 is partial. | Docs-only rows (E6, E9, E10) need no A/B. |
 | KernelAbstractions 0.10 | The move from KernelAbstractions 0.9 (row under the field compiler). | Open. The PC's copy of the General registry (2026-11-23) has Metal.jl 1.12.1, which requires KernelAbstractions 0.10, so the stated Metal blocker looks gone. Whether the whole environment resolves is not verified. | The port must redo `Exec.launch_argument_bytes` (D-335), and, once D-333 merges, the PoCL CPU backend and the lifecycle allocation test. Order against "KernelAbstractions on the CPU everywhere" pending the KernelAbstractions 0.10 migration audit (2026-11-24). |
 
+### Wave 1 follow-ups: `@convert` on the pipeline
+
+These rows belong under W1.5 in the Wave 1 table on `monorepo`; move them there at the merge.
+The pipeline's pass (D-355) covers the slice in `_convert_slice`; every other pass runs the
+planner's pass until the planner is removed (W1.8).
+
+| Item | What it is | Status on 2026-11-27 |
+|---|---|---|
+| Float and weighted surfaces | A float surface or float contact counts over a weighted relation in the pipeline's slice. | Done on `lp/lc-convert` (D-355). |
+| Metal | The pipeline's pass on Metal: the paired 32-bit form of its stages (W1.6). | Open. No Mac. |
+| Acceptance fixtures | Run the `@convert` acceptance fixtures (`lib/PottsModels/test/acceptance/convert_tests.jl`, `ownership_delta_tests.jl`) and Fortuna on the pipeline's pass, then drop the planner's pass with W1.8. | Partly done. On the CPU the `@convert` fixture and the Fortuna-shaped fixture now take the pipeline's pass (Float64 surface; checked 2026-11-27) and their items pass. The device items (Float32) and the `ownership_delta_tests.jl` fixtures were not checked for the path. Open: confirm the path for each fixture, then drop the planner's pass with W1.8. |
+
 ### Build order
 
 This order was agreed in chat on 2026-11-24, then amended the same day to put the read

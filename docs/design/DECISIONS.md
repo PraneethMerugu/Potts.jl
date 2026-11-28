@@ -4371,6 +4371,9 @@ Amended by D-336 (item a): `test/shared/device_only.jl` and `POTTS_DEVICE_ONLY` 
   - No other failure in either order.
 
 ## D-233 `@convert` is a per-MCS independent-decision pass, device-capable (2026-10-13; maintainer-directed; spec 14 §2.5, §9 ruling; paper over code; amends the R8 sketch, P6.5b scope; under D-066, D-089, D-156)
+
+Amended by D-355: on the lifecycle pipeline, `@convert` decides every candidate before it allocates, gives a slot only to a slot event that converts (in `from`-id order), converts chains and cycles in one round, and keeps Int64 birth serials.
+
 - **Semantics.** Each candidate site decides independently from the start-of-pass state, with p evaluated once per MCS per cluster. The 14a code's sequential, re-evaluated form is a recorded variant.
 - **Implementation.** Generated KA kernels, one implementation for CPU and GPU, with no host round trip per MCS:
   - (a) a decide kernel with counter-addressed draws (key, mcs, site, a dedicated conversion stream), counting conversions per cluster with atomics;
@@ -5946,3 +5949,12 @@ Thomas et al. (2022, Physica A 587:126511) restate the Fortuna model. Each diffe
 - **Likely fix.** A residency hook in a Metal extension of CorePotts: at each launch, declare the converted-once buffers on the encoder. Not built.
 - **Check.** When a Mac is available, run the GPU group on Metal with `MTL_SHADER_VALIDATION=1`.
 - **Other backends.** On ROCm, the launches skip AMDGPU's per-stream ownership in the same way. A reconversion (a `deepcopy`, or a step from another task) launches an empty kernel with the plain arguments first, which hands the buffers to the current task's stream (`_relaunch!`, 2454ba00). The CPU needs neither.
+
+## D-355 `@convert` on the pipeline: decide then allocate, simultaneous chains, Int64 birth serials (2026-11-27; user rulings; amends D-233)
+
+- **Decide, then allocate.** The pipeline's pass decides every candidate site first, with no slot held. A second allocation scan then lists only the add events and the slot events that convert at least one site, and gives slots and serials only to those. The site walk reruns its regions over that list and keeps the boxes of the first list. This is D-233's semantics, except that slots go in the order of the `from` cells' ids, not in the order of the entities.
+- **Chains and cycles.** A cell walked as an event in the round can be an add target (`site_walk.jl`, `assembly-plan.md` §2.1). Chains (1 → 2 → 3 → a new cell) and cycles (4 ↔ 5) convert in one round; the pass no longer makes a chained entity wait. Pass 2 reads the ownership as it writes it, so a target's region can already hold sites moved into it; each decided site carries the id of the cell that decided it, and a cell moves only its own sites (without this a 2-cycle moved a site twice). The lifecycle pipeline has no target hook, so its walk is unchanged.
+- **Birth serials.** `birth` and its counter are Int64 (a 32-bit serial wraps on long runs with many births).
+- **Reports.** A slot event that finds no free slot is deferred; a candidate past the walk's per-round bound waits. Both convert nothing that MCS. Each read point adds them to `stats.lifecycle` (`conversions_deferred`, `conversions_waited`, `conversions_skipped`), and Potts reports the totals once per solve. A checkpoint written before these fields does not load.
+- **Remaining differences from the planner's pass.** The order of the slots (above); the planner's skip of cells too large for its Int32 moment scratch (the pipeline keeps no such scratch); the walk's per-round bound; float surfaces summed in another order (equal within rounding).
+- **Slice.** The pipeline now also takes a float surface or float contact counts over a weighted relation. Metal and the other passes stay on the planner's pass until the planner is removed.
