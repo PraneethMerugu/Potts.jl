@@ -154,7 +154,7 @@ about its anchor, in one pass over the lattice (a round without events walks no 
 - `ownership`: the owner of every site (`Int32`, on the backend).
 - `kind`: the kind of every cell slot (the medium has kind 0).
 - `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = (), mins = (), euler,
-  euler_full)` (the last three optional): the volume and the moment columns
+  euler_full, clusters)` (the last four optional): the volume and the moment columns
   (`geometry.jl`; integer moment sums), contact counts `(; count, relation, mask)` (a
   resolved symmetric relation and a kind mask, as in [`ContactCount`](@ref), or
   `mask = nothing` to count every other owner, as a surface does, whatever its kind; an
@@ -165,7 +165,14 @@ about its anchor, in one pass over the lattice (a round without events walks no 
   [`recompute_site_min!`](@ref); no NaN in the values: checked when the walk is built,
   and the caller's to keep for values written later) and the `Int32` Euler columns
   `euler` and `euler_full` (as [`recompute_euler`](@ref) with `Val(:face)` and
-  `Val(:full)`).
+  `Val(:full)`). `clusters = (; label, volume, surface, relation)` keeps two trackers by
+  label: `label[c]` (`Int32`) the label of cell `c` (a compartment cluster), `volume` the
+  sites of each label (`Int32`) and `surface` the pairs of the resolved, symmetric,
+  unweighted `relation` from the sites of each label to sites of another label or the
+  medium (integers or floats; `nothing` for none). Pass 1 adds their changes by atomic
+  adds; the labels must not change during the round, and those of the round's set
+  targets must be written before pass 1 (by the target hook). A round that pass 1 makes
+  invalid may leave these two columns changed, as it may the third cells' contact counts.
 
 # Keywords
 - `rule = (f, g, args)`: the new-owner functions and arguments of the rounds, used to
@@ -217,9 +224,10 @@ Device functions the walk calls at fixed points of a round, all with the round's
 - `event(args, c, k, d)`: once per listed event cell `c` (list position `k`, daughter `d`
   or 0), in the regions, before both passes: it may write per-event data that `f` reads
   in the passes (the trackers still hold the old round);
-- `target(args, c, k, d)`: once per listed event, in the regions after `event`: the
-  event's record target `(t, add)`, the one cell its moved sites may go to (see
-  "Targets" below). By default the daughter, set, or the medium;
+- `target(args, c, k, d)`: once per walked event, in the regions once the walked prefix
+  is known (after every `event`): the event's record target `(t, add)`, the one cell its
+  moved sites may go to (see "Targets" below). By default the daughter, set, or the
+  medium;
 - `site(args, i, x, c, n, κ)`: in pass 2 of a valid round, at each site `i` (coordinates
   `x`) of event cell `c`, after its new owner `n` of kind `κ` is written;
 - `fold(args, c, k, d)`: in the fold of a valid round, once per event, before the event's
@@ -241,9 +249,10 @@ before the round): the fold takes its own deltas first, about its anchor, then t
 adds its events'. The walk folds the events into it in list order, then recenters it once
 and converts its weight units once, so a float or generic site sum repeats bitwise on the
 CPU. `target` returns `(t, add::Bool)`: an event with a daughter `d` must return
-`(d, false)`; one without may return `(0, false)` (the medium; `(0, true)` breaks the
-rules, as the medium has no trackers to add to) or `(t, add)` for a cell `t` in
-`1:capacity`. A target that breaks these rules, two events that set one target, an event
+`(d, false)` or decline it with `(0, false)` (it then moves no site to it, and the walk
+leaves the slot as it was); one without may return `(0, false)` (the medium; `(0, true)`
+breaks the rules, as the medium has no trackers to add to) or `(t, add)` for a cell `t`
+in `1:capacity`. A target that breaks these rules, two events that set one target, an event
 that sets a target another adds to, and a moved site whose kind differs from its add
 target's kind set the status. A walk whose hooks have no `target` keeps the default (no
 target buffers, no join launch). The fold and the join run only in a round whose walked
@@ -254,10 +263,11 @@ The producer of the targets must keep two rules that the walk checks only in par
   the kind before the round, so a walked event of the same round must not change the
   target's kind (a transition), and a fold hook must not read the target's trackers as
   final (the join adds to them after the fold).
-- `target` runs in the regions before the walked prefix is known, so a set target is
-  checked only against the walked events. An event (for example a cluster member) may
-  then fill a free slot that a listed event beyond the prefix, whose division waits, was
-  given as its daughter. The walk cannot see this; the producer must avoid it.
+- `target` runs once the walked prefix is known, and a set target is checked only
+  against the walked events. An event that fills a free slot given to another event (for
+  example a cluster member that takes one of its root's daughters) must check that the
+  other event is walked: the hook may read the walked prefix (`wtot[3]`) and the list
+  positions (`event_of`), both final when it runs.
 
 A target's join is serial in one lane: about `2·m·log2(m)` dependent loads to sort its
 `m` events into list order, then `m` slot reads.
@@ -403,6 +413,7 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
         T <: AbstractFloat && any(isnan, x.values) &&
             throw(ArgumentError("the values of a site minimum must not hold NaN"))
     end
+    _walk_check_clusters(_walk_clusters(t), lat, cap)
     eu = _walk_euler_cols(t)
     foreach(eu) do x
         length(x.col) == cap ||
@@ -415,6 +426,26 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
 end
 
 _walk_contacts(t) = haskey(t, :contacts) ? t.contacts : ()
+_walk_clusters(t) = haskey(t, :clusters) ? t.clusters : nothing
+
+_walk_check_clusters(::Nothing, lat, cap) = nothing
+function _walk_check_clusters(x, lat, cap)
+    length(x.label) == cap && length(x.volume) == cap ||
+        throw(DimensionMismatch("the cluster labels and volumes must hold the capacity"))
+    eltype(x.label) === Int32 && eltype(x.volume) === Int32 ||
+        throw(ArgumentError("the cluster labels and volumes must hold Int32"))
+    x.surface === nothing && return nothing
+    length(x.surface) == cap ||
+        throw(DimensionMismatch("the cluster surface must hold the capacity"))
+    x.relation isa Relation{ndims(lat)} && is_symmetric(x.relation) &&
+        x.relation.weights === nothing || throw(
+        ArgumentError(
+            "the cluster surface needs a resolved, symmetric, unweighted relation"
+        )
+    )
+    _check_aliasing(x.relation.offsets, lat)
+    return nothing
+end
 _walk_sums(t) = haskey(t, :sums) ? t.sums : ()
 _walk_mins(t) = haskey(t, :mins) ? t.mins : ()
 
@@ -564,7 +595,7 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         volume = trackers.volume, anchor = trackers.anchor, m1 = trackers.m1,
         m2 = trackers.m2, contacts = _walk_groups(ints), sums,
         wcontacts = _walk_groups(_walk_float_contacts(trackers), nsites(lat)), euler,
-        mins,
+        mins, clusters = _walk_clusters(trackers),
         # the walk's buffers
         own.event_of, own.off, own.wtot, own.pint, nc = length(ints),
         own.pmom, own.psum, own.gsz, own.tg, own.pw, own.w3, own.peu,
@@ -680,12 +711,12 @@ The round is invalid (status 1) when the scan's status is set, or when a walked 
 record target breaks the rules of [`WalkHooks`](@ref): the walk then visits nothing and
 writes nothing. It is also invalid when pass 1 finds a moved site that breaks the target
 rule (or the kind of an add target). Such a round is not recoverable: the contact counts
-of third cells are undefined (pass 1 may have added some of their deltas), pass 2 writes
-nothing, and the fold and the join only clear the walk's partial slots and target lists
-(so the next round on `w` starts clean). The lifecycle pipeline counts the round and the
-host throws at its next read point. All of these arise only from a caller's error: a
-producer that is not pure within the round, a target hook that breaks the rules, or a
-rule `g` that moves a site to an undeclared cell.
+of third cells and the cluster trackers are undefined (pass 1 may have added some of their
+deltas), pass 2 writes nothing, and the fold and the join only clear the walk's partial
+slots and target lists (so the next round on `w` starts clean). The lifecycle pipeline
+counts the round and the host throws at its next read point. All of these arise only
+from a caller's error: a producer that is not pure within the round, a target hook that
+breaks the rules, or a rule `g` that moves a site to an undeclared cell.
 """
 function site_walk!(w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()) where {F, G, H}
     _walk_targets(h) == (w.buffers.tg !== nothing) || throw(
@@ -896,7 +927,6 @@ event hook and stores its region size in `off[k + 1]`; returns the lane's sum
         @inbounds p.event_of[c] = k % Int32
         d = _walk_daughter(p, k)
         h.event(args, c, k, d)
-        _walk_code!(p.tg, h, args, length(p.event_of), c, k, d)
         # a region holds at most the lattice's sites, fewer than typemax(Int32)
         z = _walk_region_size(_walk_region(p.boxes, c, p.lat)) % Int32
         @inbounds p.off[k + 1] = z
@@ -905,15 +935,29 @@ event hook and stores its region size in `off[k + 1]`; returns the lane's sum
     return s
 end
 
+"""Lane `t`, after the walked prefix is known: each walked entry `k` of its entries calls
+the target hook and stores its code (`_walk_code!`)."""
+@inline _walk_lane_codes!(::Nothing, p, h::H, args, t) where {H} = nothing
+@inline function _walk_lane_codes!(tg, p, h::H, args, t) where {H}
+    m = _walk_walked(p)
+    for k in _walk_lane_events(p, t)
+        k > m && break
+        # bounds: k ≤ m ≤ the capacity, the length of list
+        c = @inbounds p.list[k]
+        _walk_code!(tg, h, args, length(p.event_of), c, k, _walk_daughter(p, k))
+    end
+    return nothing
+end
+
 """Entry `k` (cell `c`, daughter `d`) stores its record target's code (`_walk_tbufs`): an
-event with a daughter must set it, and one without may target the medium or a cell in
-`1:cap`, set or added to (the medium only set: it has no trackers to add to); any other
-target stores `typemin(Int32)`."""
+event with a daughter must set it or decline it (the medium), and one without may target
+the medium or a cell in `1:cap`, set or added to (the medium only set: it has no trackers
+to add to); any other target stores `typemin(Int32)`."""
 @inline _walk_code!(::Nothing, h::H, args, cap, c, k, d) where {H} = nothing
 @inline function _walk_code!(tg, h::H, args, cap, c, k, d) where {H}
     t, add = h.target(args, c, k, d)
     u = Int(t)
-    ok = ifelse(d > 0, (u == d) & !add, (u >= ifelse(add, 1, 0)) & (u <= cap))
+    ok = ifelse(d > 0, ((u == d) | (u == 0)) & !add, (u >= ifelse(add, 1, 0)) & (u <= cap))
     # u ≤ cap < typemax(Int32) when ok
     code = ifelse(ok, ifelse(add, -(u % Int32), u % Int32), typemin(Int32))
     # bounds: k ≤ m ≤ the capacity, the length of code
@@ -1005,10 +1049,10 @@ end
 
 """
 The regions, one workgroup of `L` lanes, each with `⌈m / L⌉` consecutive list entries:
-the event hook, the record targets, the region sizes, their inclusive scan (the first item
-of every event, `off[k]`, with `off[1] = 0`) and the totals: the walked prefix (its items
-`S` and its events) and the status (the scan's status); then the walked events' pushes
-onto their targets' lists.
+the event hook, the region sizes, their inclusive scan (the first item of every event,
+`off[k]`, with `off[1] = 0`) and the totals: the walked prefix (its items `S` and its
+events) and the status (the scan's status); then the walked events' record targets, and
+after a barrier their pushes onto their targets' lists.
 """
 @kernel function _walk_regions!(p, ::Val{M}, h::H, args) where {M, H}
     lds = @localmem Int32 (M, 1, 2)
@@ -1022,6 +1066,8 @@ onto their targets' lists.
         @synchronize
     end
     _walk_lane_offsets!(p, lds, @index(Local, Linear))
+    @synchronize
+    _walk_lane_codes!(p.tg, p, h, args, @index(Local, Linear))
     @synchronize
     _walk_lane_push!(p.tg, p, @index(Local, Linear))
 end
@@ -1368,6 +1414,76 @@ event's slot of workgroup `wg`."""
         o = _walk_next(o, reg)
     end
     _walk_flush!(p, acc, k + wg - 1)
+    _walk_cluster_volume!(p.clusters, c, t, acc.moved)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Cluster trackers: the sites and the surface of each label (`clusters`). A moved site
+# changes the volume of its old and new owner's labels; the pairs of a touched site change
+# the surface of the labels at both ends, counted once per pair as the half edges: at the
+# touched site for an untouched neighbor, at the first site for two touched sites. Each
+# change is an atomic add to the label's column.
+
+# the label of owner `q` (the medium has none)
+@inline _walk_lab(lab, q) = q == Int32(0) ? Int32(0) : @inbounds(lab[q])
+
+"""The `moved` sites of a run of event cell `c` into its target `t`, between their
+labels."""
+@inline _walk_cluster_volume!(::Nothing, c, t, moved) = nothing
+@inline function _walk_cluster_volume!(cl, c, t, moved)
+    moved == Int32(0) && return nothing
+    # bounds: c and t are cell ids ≤ the capacity, the length of label and volume
+    a, b = _walk_lab(cl.label, c), _walk_lab(cl.label, t)
+    a == b && return nothing
+    Atomix.@atomic cl.volume[a] -= moved
+    b != Int32(0) && Atomix.@atomic cl.volume[b] += moved
+    return nothing
+end
+
+"""The surface changes of the pairs of touched site `w.x` (no surface: nothing)."""
+@inline _walk_cluster_site!(::Nothing, w) = nothing
+@inline function _walk_cluster_site!(cl, w)
+    _walk_cluster_surface!(cl.surface, cl, w)
+    return nothing
+end
+@inline _walk_cluster_surface!(::Nothing, cl, w) = nothing
+@inline function _walk_cluster_surface!(surf, cl, w)
+    f = _WalkClusterPair(w, cl.label, surf)
+    fold_neighbors(f, Int32(0), w.p.lat, w.x, w.i, cl.relation)
+    return nothing
+end
+
+"""The pair `(x, y)` of a touched site `x` and its neighbor `y` (linear index `s`): the
+change of the pair, `-1` at both labels when they differed before and `+1` when they
+differ after (the medium has no surface)."""
+struct _WalkClusterPair{W, L, S}
+    w::W
+    lab::L
+    surf::S
+end
+@inline function (v::_WalkClusterPair)(acc, k, y, s)
+    w, lab = v.w, v.lab
+    # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
+    q = @inbounds w.p.σ[s]
+    qn, _, _, touched = _walk_label(w, q, s, y)
+    # a pair of two touched sites is counted at its first site
+    (touched & (s < w.i)) && return acc
+    a, b = _walk_lab(lab, w.c), _walk_lab(lab, q)
+    an, bn = _walk_lab(lab, w.n), _walk_lab(lab, qn)
+    ((a == an) & (b == bn)) && return acc
+    T = eltype(v.surf)
+    old = ifelse(a != b, one(T), zero(T))
+    new = ifelse(an != bn, one(T), zero(T))
+    _walk_label_add!(v.surf, a, -old)
+    _walk_label_add!(v.surf, b, -old)
+    _walk_label_add!(v.surf, an, new)
+    _walk_label_add!(v.surf, bn, new)
+    return acc
+end
+@inline function _walk_label_add!(surf, L, x)
+    # bounds: a label is a cell id ≤ the capacity, the length of surf
+    ((L != Int32(0)) & (x != zero(x))) && Atomix.@atomic surf[L] += x
     return nothing
 end
 
@@ -1392,6 +1508,7 @@ end
     ws = map(_WalkWeighted(nb), p.wcontacts)
     sums = map(_SiteValue(i, mv), p.sums, acc.sums)
     ec, et = _walk_euler_site(p.euler, nb, ev, acc.ec, acc.et)
+    _walk_cluster_site!(p.clusters, nb)
     return (;
         moved = acc.moved + Int32(mv), m1, m2, m1t, m2t,
         dc = map(_AddFirst(), acc.dc, cs), dt = map(_AddSecond(), acc.dt, cs), sums,

@@ -303,16 +303,6 @@ end
     end
     @test_throws Potts.PottsCompileError mtkcompile(LRTwice(; name = :e))
     @test_throws "set twice" mtkcompile(LRTwice(; name = :e))
-    @potts_model LRClusterDivide begin
-        @kinds medium A B
-        @lattice Lattice((8, 8))
-        @energy clusters(A) => (cluster_volume - 20.0)^2
-        @transition cells(A) => B when = volume < 2
-        @divide clusters(A) when = cluster_volume > 40
-        @sweep Metropolis(; temperature = 1.0)
-    end
-    @test_throws Potts.PottsCompileError mtkcompile(LRClusterDivide(; name = :e))
-    @test_throws "@divide clusters" mtkcompile(LRClusterDivide(; name = :e))
     # an unknown name in a condition
     @potts_model LRUnknown begin
         @kinds medium A B

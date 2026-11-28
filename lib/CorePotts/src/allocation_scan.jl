@@ -73,8 +73,8 @@
 # the cell's kind: the kind changes even when the division waits). Such an event takes
 # part in the prefix like any event with daughters, but it is always listed, in the first
 # run: the tile counts of events with daughters leave it out, so the spine knows the first
-# run's length as before. Its `first` entry is `-(D + 1)` when its daughter fits (its
-# daughter takes `free[D + 1]`; a fallback event wants one daughter) and 0 when it waits.
+# run's length as before. Its `first` entry is `-(D + 1)` when its daughters fit (they
+# take `free[D + 1]` onward, one per daughter it wants) and 0 when they do not.
 #
 # A quiet round reads every tile count once and no word. In a visited tile the cost is its
 # words plus its events and free slots: the event walk covers the tile's events when it
@@ -963,7 +963,7 @@ lane walks the set bits of its event words: an event without daughters is listed
 first run, an event whose daughters fit in the second run with the daughters wanted
 before it, and the first event that does not fit (`D ≤ F < D + d`, exactly one) writes
 the totals of what proceeds before it. A fallback event is listed in the first run, with
-`first = -(D + 1)` when its daughter fits and 0 when it does not (a fallback event that
+`first = -(D + 1)` when its daughters fit and 0 when they do not (a fallback event that
 does not fit may be the first that does not fit). The lane stores the bits of the listed
 events as its words of `proceed_words`. A free slot is listed until `min(F, D)` are. The
 walk ends with the lane's daughters and events with daughters, which must match its
