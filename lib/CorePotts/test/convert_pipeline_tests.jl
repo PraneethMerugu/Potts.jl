@@ -6,8 +6,8 @@
 # are also recounted from σ. The entities pick random `from` and nearby `to` cells, so
 # the models have shared `from` cells, shared and dead `to` cells, chains and cycles, slot
 # events beyond the free slots and slot events that convert nothing; with and without a
-# `fresh` kind and clusters; with Euler columns and an `Int16` or `Int64` ownership; on
-# the CPU and on a device. The pass also equals the
+# `fresh` kind and clusters; with Euler columns and an `Int16` or `Int64` ownership (in
+# the pipeline alone: the sweeps take an `Int32` ownership); on the CPU and on a device. The pass also equals the
 # planner's. Negative controls: a reference with another MCS's `decide`, a reference that
 # gives a slot event that converts nothing a slot, and a corrupted tracker.
 
@@ -387,13 +387,21 @@ end
 ] tags = [:corepotts, :convert] begin
     rng = Xoshiro(2031)
     cases = ((Lattice((36, 36)), 24, 6), (Lattice((12, 12, 10); boundary = Closed()), 16, 3))
-    for (lat, n, spare) in cases, O in (Int16, Int64), clusters in (false, true)
-        prob = cv_problem(rng, lat; n, spare, clusters, euler = true, O)
+    for (lat, n, spare) in cases, clusters in (false, true)
+        prob = cv_problem(rng, lat; n, spare, clusters, euler = true)
         res = cv_compare(prob, 12)
         @test res.same
         @test res.recount
         @test res.counts.converted > 0 && res.counts.used > 0
-        @test eltype(res.integ.state.ownership) === O
+    end
+    # another ownership type, in the pipeline alone (the sweeps take Int32)
+    for (lat, n, spare) in cases, O in (Int16, Int64), clusters in (false, true)
+        prob = cv_problem(rng, lat; n, spare, clusters, euler = true, O)
+        @test eltype(prob.u0.ownership) === O
+        res = cv_bounded(prob, 12, typemax(Int32))
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
     end
 end
 

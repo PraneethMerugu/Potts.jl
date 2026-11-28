@@ -9,8 +9,9 @@
 # bound small enough that events wait for their regions; on the CPU and on a device. Other
 # models add Euler columns, a float surface over a weighted relation, contact counts over a
 # weighted relation (each pair counts once) in integer and float columns, and an `Int16`
-# or `Int64` ownership. Float trackers equal the reference to a tolerance: the walk rounds
-# each round's change once. Negative controls: a corrupted tracker fails the recount, a
+# or `Int64` ownership (in the pipeline alone: the sweeps take an `Int32` ownership).
+# Float trackers equal the reference to a tolerance: the walk rounds each round's change
+# once. Negative controls: a corrupted tracker fails the recount, a
 # reference whose `divide!` runs before the trackers are folded differs from the
 # pipeline, and a wrong Euler element rule in the walk fails the reference.
 
@@ -427,9 +428,9 @@ end
     rng = Xoshiro(31)
     w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
     variants = (
-        (; O = Int16, S = Float64, srel = w, crel = w, C = Float32),
-        (; O = Int64, S = Float32, srel = w, crel = w, C = Int32),
-        (; O = Int32, S = Int32, srel = Moore(1), crel = w, C = Float64),
+        (; S = Float64, srel = w, crel = w, C = Float32),
+        (; S = Float32, srel = w, crel = w, C = Int32),
+        (; S = Int32, srel = Moore(1), crel = w, C = Float64),
     )
     cases = (
         (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05)),
@@ -442,7 +443,16 @@ end
         @test res.recount
         @test res.stats == res.rstats
         @test res.stats.divisions > 0 && res.stats.removals > 0
-        @test eltype(res.integ.state.ownership) === v.O
+    end
+    # another ownership type, in the pipeline alone (the sweeps take Int32)
+    for (lat, n, spare, r) in cases, O in (Int16, Int64)
+        prob = pl_problem(rng, lat; n, spare, r, euler = true, O, variants[1]...)
+        @test eltype(prob.u0.ownership) === O
+        res = pl_bounded(prob, 12, typemax(Int32))
+        @test res.same
+        @test res.recount
+        @test res.counts == res.rcounts
+        @test res.counts.divisions > 0 && res.counts.removals > 0
     end
 end
 
@@ -454,8 +464,8 @@ end
         rng = Xoshiro(32)
         w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
         variants = (
-            (; O = Int16, S = Float32, srel = w, crel = w, C = Float32),
-            (; O = Int64, S = Int32, srel = Moore(1), crel = w, C = Int32),
+            (; S = Float32, srel = w, crel = w, C = Float32),
+            (; S = Int32, srel = Moore(1), crel = w, C = Int32),
         )
         cases = (
             (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05)),
