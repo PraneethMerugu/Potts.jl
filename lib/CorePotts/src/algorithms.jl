@@ -197,9 +197,9 @@ non-integer values to one (compartments: the cluster volume and surface;
 cell that an item's copies can change, so two items that can change one cluster's totals
 make the phase run inline, and every read of a cluster total is exact. The check does not
 cover a copy step that reads another cell's state through an index: at more than one Julia
-thread, two items can race there. A CPU run is reproducible from its seed on the same
-machine and thread count. A device run depends on the timing of the work items and is not
-reproducible.
+thread, two items can race there. Otherwise a CPU run is reproducible from its seed on the
+same machine and thread count. A device run depends on the timing of the work items and is
+not reproducible.
 Because shared-cell phases run inline, cells wider than the spacing gain nothing from
 threads. How many phases run inline depends on the layout and the state: with the default
 2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every phase inline

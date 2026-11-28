@@ -45,8 +45,8 @@
 # same state in any order, and a shared-cell phase runs inline. A copy step that reads a
 # cluster total or adds non-integer values to one claims the cluster roots too
 # (`Footprint(; cluster_roots)`, below). Not yet for a copy step that reads another cell's
-# state through an index: two items can race there at more than one thread. A CPU run is
-# reproducible from its seed on the same machine and thread count.
+# state through an index: two items can race there at more than one thread. Otherwise a
+# CPU run is reproducible from its seed on the same machine and thread count.
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
