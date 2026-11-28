@@ -1180,7 +1180,14 @@ function _compile_bound(
         uses_euler_full,
         euler_full_column, cluster_division,
         needs_moments, relations, contact_spec, proposal_spec, gather_names,
-        Footprint(; read = radius_read, source_read, source_write),
+        # cluster roots: a copy step reads a cluster total only in a cluster term (the
+        # other copy-time scopes refuse `cluster_volume` and `cluster_surface`), and the
+        # commit adds non-integer values only to a `cluster_surface` column; Int32 adds
+        # to `cluster_volume` commute
+        Footprint(;
+            read = radius_read, source_read, source_write,
+            cluster_roots = !isempty(cluster_terms) || uses_cluster_surface
+        ),
         scratch, schedule, pre_snapshots, update_pops, energy_snapshots,
         cell_ode_pops, discrete, discrete_pops,
         contact_trackers, authored, ode_systems, initialization, uses_pieces,

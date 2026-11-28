@@ -751,34 +751,13 @@ function _problem_function(
     return CorePotts.CPMFunction(
         fns.delta_H; fns.commit!, fns.constraint, fns.temperature,
         phases, lifecycle, acceptance = _acceptance(_p(sys, :sweep), T),
-        footprint = _copy_footprint(getfield(c, :footprint), fns.copy_step),
-        fingerprint = _code_hash(generated, h),
+        footprint = getfield(c, :footprint), fingerprint = _code_hash(generated, h),
         sys = PottsModelInfo(
             c, T, fns.total, fns.delta_E, hctx, cache, spec, copy_relations, copy_fns
         ),
         track = :energy_change in track ? CorePotts.TrackEnergyChange{T}() : nothing,
         fns.connectivity
     )
-end
-
-# The model's footprint, with `cluster_roots` set when the generated copy-step code reaches
-# a cluster total: a cluster term or a cell-scope read of `cluster_volume` or
-# `cluster_surface` in ΔH, a constraint, the temperature or an `@on_copy` write, or the
-# commit's adds to a `cluster_surface` column, whose values are
-# floats of the model's scalar type. The commit's Int32 adds to `cluster_volume`
-# (`commit_cluster_volume!(st.cell, prop)`, no column read in the code) commute, so a model
-# that only maintains cluster volumes keeps the flag off.
-function _copy_footprint(fp::Footprint, copy_step)
-    any(_reads_cluster_totals, copy_step) || return fp
-    return Footprint(;
-        fp.read, fp.write, fp.source_read, fp.source_write, cluster_roots = true
-    )
-end
-_reads_cluster_totals(x) = false
-function _reads_cluster_totals(ex::Expr)
-    ex.head === :. && length(ex.args) == 2 && ex.args[2] isa QuoteNode &&
-        ex.args[2].value in (:cluster_volume, :cluster_surface) && return true
-    return any(_reads_cluster_totals, ex.args)
 end
 
 # The relation fields `names` that expression `x` reads from the run context (`ctx.<name>`),
