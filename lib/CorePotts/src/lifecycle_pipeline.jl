@@ -18,6 +18,9 @@
 #   pass 1    the tracker deltas of the new owners, from the unmodified lattice
 #   pass 2    the new owners; `owner_changed` at every moved site; the frozen mask at
 #             every visited site (the standard rule)
+#   rules     (only with a transition rule) per walked event of a valid round: the
+#             transition's state rule (`transition!`), on the cell columns before the
+#             round's writes
 #   fold      per event: column copies, generation, serial and link cleanup of the cell
 #             and its daughter, then the trackers
 #   cells     per walked event: the kinds, `divide!` (after the fold: it reads the split's
@@ -28,7 +31,13 @@
 # of a cell whose event proceeds, so its size is known only after compaction has set the
 # proceed bits and every workgroup of the box pass has added to the box, and the end of a
 # launch is the only barrier across workgroups. So the box pass and the regions are two
-# launches after compaction, nine in all.
+# launches after compaction, nine in all (ten with the rules).
+#
+# The rules have their own launch so that every rule reads the state before the round's
+# writes: a rule may read another cell's kind, generation and `birth` (`y[partner]`), and
+# in the fold a lane writes a removed cell's volume and a daughter's generation and serial
+# while another lane runs its rule. The end of the launch orders every rule before the
+# first write. A daughter copies its cell's columns in the fold, after the rule.
 #
 # Compartment clusters (`st.cell.cluster`, `compartments.jl`) add launches over the slots:
 #
@@ -127,12 +136,13 @@ lc, refresh)` and `dv`, and `task` the task that converted them. A reconversion 
 the scan, the walk and `args` again to the integrator's objects and the pipeline's own
 buffers (`scan`, `walk`, `events`, `rec`, `dv`).
 """
-mutable struct LifecyclePipeline{S, W, H, A, K, Q, DV, E, R, L}
+mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, L}
     scan::S
     walk::W
     const hooks::H
     args::A             # every argument but `p` and `mcs`, converted once
     const cells!::K
+    const rules!::X     # the transition rules (`nothing` without a rule)
     const slots!::Q     # the launches over the slots of a model with clusters
     const items::Int    # work items of the cells kernel (the walk's grid)
     const dv::DV
@@ -184,7 +194,9 @@ function LifecyclePipeline(
     args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk)))
     cells! = _lc_cells!(backend, walk.lanes)
     return LifecyclePipeline(
-        scan, walk, hooks, args, cells!, _lc_slots!(backend, walk.lanes),
+        scan, walk, hooks, args, cells!,
+        _lc_rules_kernel(backend, walk.lanes, lc.transition!),
+        _lc_slots!(backend, walk.lanes),
         walk.chunks * walk.lanes, dv, events, rec,
         merge(o, (; dv)), current_task(), zeros(Int32, _PIPE_NACC),
         zeros(Int32, _PIPE_NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
@@ -364,11 +376,27 @@ function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mc
     n += 2
     if !_pipeline_quiet(backend, D)
         _alloc_compact_launch!(D.scan, _lc_listed, a)
-        site_walk!(D.walk, _lc_record, _lc_owner, a, D.hooks)
+        w, h = D.walk, D.hooks
+        _walk_regions_launch!(w, h, a)
+        _walk_pass1_launch!(w, _lc_record, _lc_owner, a)
+        _walk_pass2_launch!(w, _lc_record, _lc_owner, a, h)
+        n += _lc_rules_launch!(D.rules!, a, D.items)
+        _walk_fold_launch!(w, h, a)
+        _walk_join_launch!(w, h, a)
         D.cells!(a, D.items; ndrange = D.items)
-        n += 7 + _walk_targets(D.hooks)
+        n += 7 + _walk_targets(h)
     end
     return n + _lc_reroot!(D, a, a.cl, backend)
+end
+
+# The rules launch (`_lc_rules!`): only for a lifecycle with a transition rule, chosen by
+# the rule's type
+_lc_rules_kernel(backend, lanes, ::typeof(no_transition_rule)) = nothing
+_lc_rules_kernel(backend, lanes, f) = _lc_rules!(backend, lanes)
+_lc_rules_launch!(::Nothing, a, items) = 0
+function _lc_rules_launch!(k, a, items)
+    k(a, items; ndrange = items)
+    return 1
 end
 
 # The cluster launches before the count (`trigger`, `prepare`) and after the cells (`mark`,
@@ -759,16 +787,12 @@ end
     return nothing
 end
 
-"""The fold hook, before event `k`'s trackers: a transitioning cell runs its state rule
-(`transition!`), then the daughter `d` (with clusters: the record target) copies the
-cell's columns, takes the next generation and its serial; a removed cell and the daughter
+"""The fold hook, before event `k`'s trackers: the daughter `d` (with clusters: the record
+target) copies the cell's columns (after the rules launch: a transitioning cell's state
+rule has run), takes the next generation and its serial; a removed cell and the daughter
 lose their links (their partners drop them)."""
 @inline function _lc_fold!(a, c, k, d0)
     st = a.st
-    raw = @inbounds a.events[c]
-    _transitions(_event(a.ruled, raw)) && _transition_rule!(
-        a.ruled, a.transition!, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw
-    )
     d = _lc_tgt(a.cl, k, d0)
     if d > 0
         map(_CopyColumn(c, d), a.cols)
@@ -941,6 +965,32 @@ end
 @kernel function _lc_cells!(a, n)
     j = @index(Global, Linear)
     _lc_cells_item!(a, j, n)
+end
+
+"""Item `j` of `n`: in a valid round, the state rule (`transition!`) of each transitioning
+cell among the walked events `j, j + n, …`, before the fold and the cells write any cell
+column, so every rule reads the state before the round's writes."""
+@inline function _lc_rules_item!(a, j, n)
+    s = a.stotals
+    ok = (@inbounds(s[_ALLOC_STATUS]) == 0) & (@inbounds(a.wtot[_WALK_STATUS]) == 0)
+    ok || return nothing
+    m = Int(@inbounds a.wtot[_WALK_EVENTS])
+    st = a.st
+    k = j
+    while k <= m
+        c = @inbounds a.list[k]
+        raw = @inbounds a.events[c]
+        _transitions(_event(a.ruled, raw)) && _transition_rule!(
+            a.ruled, a.transition!, st, a.p, a.ctx, a.key, a.mcs, c % Int32, raw
+        )
+        k += n
+    end
+    return nothing
+end
+
+@kernel function _lc_rules!(a, n)
+    j = @index(Global, Linear)
+    _lc_rules_item!(a, j, n)
 end
 
 # ---------------------------------------------------------------------------------------

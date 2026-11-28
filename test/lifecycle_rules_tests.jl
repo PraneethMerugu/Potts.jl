@@ -399,6 +399,34 @@ end
     @test length(seen) == 6 && allequal(values(seen))
 end
 
+@testitem "@transition: a partner removed in the same MCS reads as before it" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # 72 pairs of a retiree and a transitioning cell that reads its partner in the MCS of
+    # the removal; in half of them the retiree comes first in the event list (the lower
+    # id). Every read is the partner's value before the MCS, as the planner's, on any
+    # number of threads (a read after the removal gives 0).
+    prob, tr = lr_race_problem()
+    p0 = prob.u0.cell.partner
+    # without a birth column a cell's birth is its id
+    b0 = Float64.(p0[tr])
+    @test length(tr) == 72 && count(c -> p0[c] < c, tr) == 36
+    @testset "$(nameof(typeof(alg))), run $j" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            ), j in 1:3
+        integ = init(prob, alg; saveat = 1)
+        @test integ.lcache.device isa CorePotts.LifecyclePipeline
+        u = solve!(integ).u[4]
+        @test count(==(0), u.cell.volume[p0[tr]]) == 72
+        @test all(==(2), u.cell.kind[tr])
+        @test all(==(1.0), u.cell.k_seen[tr])
+        @test all(==(1.0), u.cell.g_seen[tr])
+        @test u.cell.b_seen[tr] == b0
+    end
+end
+
 @testitem "@transition: the cell's own contact count is pre-round" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
@@ -516,4 +544,26 @@ end
     d = findfirst(c -> c > 3 && vol[c] > 0, eachindex(vol))
     @test d !== nothing && vol[1] + vol[d] == 25
     @test k[[1, d]] == [2, 2] && x[[1, d]] == Float32[7, 7]
+end
+
+@testitem "@transition on the device: a partner removed in the same MCS" setup = [
+    GpuSetup, LifecycleRulesSetup,
+] tags = [:potts, :gpu, :device] begin
+    using Potts
+    using Potts: CorePotts
+    # the pairs of the CPU item: every read is the partner's value before the MCS
+    backend = PottsDevices.device_backend()
+    prob, tr = lr_race_problem(; T = Float32)
+    p0 = prob.u0.cell.partner
+    b0 = Float32.(p0[tr])
+    for j in 1:3
+        integ = init(prob, CheckerboardCPM(; proposal = Moore(1)); backend, saveat = 1)
+        @test integ.lcache.device isa CorePotts.LifecyclePipeline
+        u = solve!(integ).u[4]
+        @test count(==(0), Array(u.cell.volume)[p0[tr]]) == 72
+        @test all(==(2), Array(u.cell.kind)[tr])
+        @test all(==(1.0f0), Array(u.cell.k_seen)[tr])
+        @test all(==(1.0f0), Array(u.cell.g_seen)[tr])
+        @test Array(u.cell.b_seen)[tr] == b0
+    end
 end

@@ -241,8 +241,10 @@ Every model on Metal also uses the copy order.
   rule of a transitioning cell `c`. It writes only cell `c`'s own columns (not the
   trackers) and runs before a division of the same cell copies them, so both halves carry
   its values. It must not read a column that the state rule of another cell writes. In
-  the split order it runs in the fold of the event round, before the kind changes; in the
-  copy order, in the copy stage after `release`. [`no_transition_rule`](@ref) does
+  the split order every rule runs in a launch of its own, after the new owners are
+  written and before any cell column changes, so a rule reads another cell's kind,
+  generation and `birth` as they were before the round; in the copy order, in the copy
+  stage after `release`. [`no_transition_rule`](@ref) does
   nothing. With `rules = true` it takes the rule index as a seventh argument.
 - `divide! = no_divide_rule`: `divide!(st, p, ctx, key, mcs, parent, daughter)`, the
   daughter state rule, run after the default copy of every non-tracker cell quantity (for

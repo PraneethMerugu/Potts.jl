@@ -170,6 +170,51 @@ end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
+# pairs of a retiree and a transitioning cell in the same MCS: the transitioning cell reads
+# its partner's kind, generation and `birth`
+@potts_model LRRacePairs begin
+    @kinds medium A B
+    @variables begin
+        partner(cell)::CellRef
+        r(cell) = 0.0
+        k_seen(cell) = -1.0
+        g_seen(cell) = -1.0
+        b_seen(cell) = -1.0
+    end
+    @lattice Lattice((120, 120))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+    end
+    @retire cells(A) when = (mcs == 2) && (r > 0.5)
+    @transition cells(A) => B when = (mcs == 2) && (r < 0.5),
+        k_seen => kind[partner], g_seen => generation[partner], b_seen => birth[partner]
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+"""
+The problem of `LRRacePairs` with 144 cells of 5 × 5 sites in 72 pairs `(2j - 1, 2j)`,
+partners of each other, and floats of type `T`. In odd pairs the retiree is the lower id,
+in even pairs the higher. Returns `(prob, tr)`, `tr` the transitioning cells.
+"""
+function lr_race_problem(; T = Float64)
+    σ = zeros(Int32, 120, 120)
+    n = 0
+    for bx in 0:11, by in 0:11
+        n += 1
+        σ[(bx * 10 + 3):(bx * 10 + 7), (by * 10 + 3):(by * 10 + 7)] .= n
+    end
+    partner = [isodd(c) ? c + 1 : c - 1 for c in 1:n]
+    retires = [isodd(cld(c, 2)) == isodd(c) for c in 1:n]
+    prob = PottsProblem(
+        LRRacePairs(; name = :rp),
+        [
+            ownership => σ, kind => fill(:A, n), :partner => partner,
+            :r => Float64.(retires),
+        ], (0, 3); T
+    )
+    return prob, findall(!, retires)
+end
+
 """The solution of `prob` by `alg`, saved at every MCS."""
 lr_solve(prob, alg) = solve(prob, alg; saveat = 1)
 
@@ -207,6 +252,6 @@ end
 
 export lr_blocks, lr_solve, lr_counts, lr_each_form
 export LRSwitch, LRRetire, LRBoth, LRDormant, LRDraw, LRCadence, LRNamed, LRPartner
-export LROwnContacts
+export LROwnContacts, LRRacePairs, lr_race_problem
 
 end
