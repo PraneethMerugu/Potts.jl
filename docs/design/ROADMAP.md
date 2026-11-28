@@ -152,8 +152,11 @@ The gaps and the items that carry them. State lives in the items below.
   `skip_interior`).
 
 **W0.5 G11a: small folds `argmax`, `only`, `var`.**
-- State: designed. Not started. Verified 2026-11-27, read: no symbolic `argmax`, `only` or
-  `var`.
+- State: merged into `monorepo` 2026-11-27 (7f841a0f, local). `only` and an empty `argmax`
+  set a status bit and end the run with Failure; existing generated code is unchanged. A
+  ROCm miscompile of a guarded keep-first loop (`cnt == 0 || isless(...)`) is avoided by a
+  branch-free step; minimal reproducer `~/lpwork/small-folds/rocm_min.jl` (not filed;
+  retest after the KA 0.10 / AMDGPU upgrade).
 - Unlocks: Bauer 2007 (the tip), 14c (`var`). Done when: each fold checked against a host
   fold. Size: under 1 build cycle, no A/B. Risk: low.
 
