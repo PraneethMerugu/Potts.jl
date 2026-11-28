@@ -250,12 +250,9 @@ end
 # last listed copy, so a phase with none reads one word
 function serial_pass!(st, f, p, ctx, law, key, mcs, layout, off, tk, cnt, status, sl)
     left = Int(@inbounds sl.count[1])                    # count has one entry
-    blk = 0
-    while left > 0
-        blk += 1
-        # bounds: the `left` copies still listed lie in blocks ≥ blk, so blk ≤ nblocks =
-        # length(filled)
-        m = Int(@inbounds sl.filled[blk])
+    for blk in 1:length(sl.filled)
+        left <= 0 && break
+        m = Int(@inbounds sl.filled[blk])                # bounds: blk ≤ length(filled)
         m == 0 && continue
         lo, side = block_region(layout, block_coords(layout, blk), off)
         for i in 1:m
@@ -266,7 +263,7 @@ function serial_pass!(st, f, p, ctx, law, key, mcs, layout, off, tk, cnt, status
                 Val(true)
             )
         end
-        @inbounds sl.filled[blk] = UInt32(0)             # bounds: as above
+        @inbounds sl.filled[blk] = UInt32(0)             # bounds: blk ≤ length(filled)
         left -= m
     end
     @inbounds sl.count[1] = UInt32(0)                    # count has one entry

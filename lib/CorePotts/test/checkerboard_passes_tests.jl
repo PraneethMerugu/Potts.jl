@@ -321,7 +321,8 @@ end
             end
             uc = current_state(ci)
             @test all(pieces(uc.ownership) .<= pieces0)
-            @test uc.cell.volume == brecount(uc) && all(iszero, ci.cache.serial.count)
+            @test uc.cell.volume == brecount(uc) && all(iszero, ci.cache.serial.count) &&
+                all(iszero, ci.cache.serial.filled)
             # one launched phase runs every block: one-site cells on every other site,
             # each copy across a von Neumann neighbor changes owner and a hot run accepts
             # it, so a block's first attempt commits
