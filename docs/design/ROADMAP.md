@@ -126,7 +126,8 @@ The gaps and the items that carry them. State lives in the items below.
 - State: ruled 2026-11-23 (`~/lpwork/one-path-audit/README.md`) and D-343. Done on branch
   `lp/cb-one-path` (2026-11-27): the cutoff is removed, and a run confirmed the divergence
   before the fix. The regression test and both docstrings are in; the CPU A/B is pueue task
-  1866. Not merged.
+  1866. Phases launch in fixed workgroups of 256 blocks (D-343 amendment; multi-thread
+  timing pueue 1871). Not merged.
   Exception: cluster-total and cross-cell models stay reproducible only with
   `threads = false` until the read layer (D-354).
 - Unlocks: new models with deferred copies do not inherit the divergence; RL1.
