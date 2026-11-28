@@ -1083,7 +1083,8 @@ Symbolics.@register_symbolic history_lag(x, k)
 
 """
 `history_window(x, n)`: the sum of `x` at the ends of the `n` MCS before the current one
-(`history_lag(x, 1) + … + history_lag(x, n)`), read from the history ring in one loop.
+(`history_lag(x, 1) + … + history_lag(x, n)`), read from the history ring in one loop; 0
+for `n = 0` (`window_mean(x, 1)`).
 """
 history_window(x, n) = throw(ArgumentError("`history_window` is symbolic-only"))
 Symbolics.@register_symbolic history_window(x, n)
@@ -1136,7 +1137,7 @@ the mean is always over `n` values. Available where `Pre(x, k)` is.
 """
 function _window_mean(x, n::Integer)
     n >= 1 || throw(ArgumentError("window_mean(x, n) needs n ≥ 1"))
-    n == 1 && return x
+    # also for n = 1 (a window of no lags): the operand and context checks are the same
     return (x + history_window(x, Num(n - 1))) / n
 end
 _window_mean(v::AbstractVector, n::Integer) = [_window_mean(x, n) for x in v]

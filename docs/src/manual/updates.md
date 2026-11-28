@@ -66,10 +66,11 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   left) starts its own history: until its first MCS boundary, its lags read its current
   value (as stored when the lag is read); after it, a lag that reaches back past that
   boundary reads the value the cell had there. A division daughter does not inherit the
-  mother's history; the mother keeps hers.
-  The operand of a lag reads variables, parameters and constants only. Built-ins
-  (`volume`, `mcs`, `centroid(…)`, …), edge variables, `integral(…)`, folds over cells,
-  random draws and references have no history; store them in a variable and lag that.
+  mother's history; the mother keeps hers. The operand of a lag reads variables,
+  parameters and constants only; a lag may sit in a fold, as in
+  `sum(Pre(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), edge
+  variables, `integral(…)`, folds over cells, random draws and references have no
+  history; store them in a variable and lag that.
 - **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
   current value included: `(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`. The window counts
   MCS, whatever the cadence of the update that writes `x`. Early in the run, and early in a

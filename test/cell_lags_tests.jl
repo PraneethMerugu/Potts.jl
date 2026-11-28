@@ -12,6 +12,7 @@ isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field
 # draw per cell and MCS, so every lag is a different value; `e` changes every third MCS.
 # With `late`, the updates run after the lifecycle, so a daughter reads its lags in the MCS
 # it is made. `u` is drawn before the sweep, so the value a lag reads then is the saved one.
+# `f` sums a lag over the cells, `bt` averages a truth value, `w1` is a window of one MCS.
 @potts_model LagDivide begin
     @structural_parameters begin
         K = 3
@@ -28,6 +29,9 @@ isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field
         e(cell) = 0.0
         le(cell) = -1.0
         we(cell) = -1.0
+        f(model) = -1.0
+        bt(cell) = -1.0
+        w1(cell) = -1.0
     end
     @lattice Lattice((32, 32); boundary = Closed(), neighborhood = Moore(1))
     @energy begin
@@ -47,6 +51,9 @@ isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field
         wm ~ window_mean(u, N)
         n ~ Pre(n) + 1
         nwm ~ window_mean(n, N)
+        f ~ sum(Pre(u, 2) for c in cells)
+        bt ~ window_mean(u > 0.5, 4)
+        w1 ~ window_mean(u, 1)
     end
     @divide cells(A) when = (volume >= 24) && (rand() < 0.1), along = RandomPlane()
     @sweep Metropolis(; temperature = 4.0)
@@ -183,6 +190,30 @@ function lag_pairs(sol, x, lagcol, meancol, k, n; dk = 0, born = false)
     return lags, means
 end
 
+# The pairs of the fold `f` (one per saved index: the cells the fold saw, the lag's oracle
+# `dk` off), of the window `bt` of `u > 0.5` and of the window `w1` of one MCS
+function fold_pairs(sol; dk = 0, born = false)
+    us = sol.u
+    folds, bools, ones = Tuple{Float64, Float64}[], Tuple{Float64, Float64}[],
+        Tuple{Float64, Float64}[]
+    for m in 1:(length(us) - 1)
+        seen = filter(findall(>(0), host(us[m + 1].cell.volume))) do c
+            born || birth_index(us, c, m) < m
+        end
+        push!(
+            folds,
+            (sum(oracle_lag(us, :u, c, m, 2 + dk) for c in seen), us[m + 1].model.f[1])
+        )
+        for c in seen
+            bs = (oracle_lag(us, :u, c, m, k) > 0.5 for k in 1:3)
+            now = host(us[m + 1].cell.u)[c]
+            push!(bools, ((sum(bs) + (now > 0.5)) / 4, host(us[m + 1].cell.bt)[c]))
+            push!(ones, (now, host(us[m + 1].cell.w1)[c]))
+        end
+    end
+    return folds, bools, ones
+end
+
 agree(pairs; rtol) = all(((e, g),) -> isapprox(e, g; rtol, atol = rtol), pairs)
 
 # How the cells were made: divisions, the cells whose slot held a dead cell before, the
@@ -203,8 +234,9 @@ function lag_coverage(sol, k)
     return (; divisions = sol.stats.lifecycle.divisions, reused, early, born, born_reused)
 end
 
-# A model that lags or averages something without a history (cases 1–3 and 6–9), averages
-# in @observed (4) or over a window of 0 (5), or lags variables and parameters (10)
+# A model that lags or averages something without a history (cases 1–3, 6–9 and 11, a
+# window of one MCS), averages in @observed (4 and 12) or over a window of 0 (5), or lags
+# variables and parameters (10) and a minimum image of them (13)
 @potts_model LagRefused begin
     @structural_parameters case = 1
     @kinds medium A
@@ -234,6 +266,12 @@ end
         @after_mcs q ~ Pre(u[r], 2)
     elseif case == 9
         @after_mcs q ~ Pre(id + u, 2)
+    elseif case == 11
+        @after_mcs q ~ window_mean(volume, 1)
+    elseif case == 12
+        @observed v(cell) ~ window_mean(u, 1)
+    elseif case == 13
+        @after_mcs q ~ Pre(minimum_image(u - 1.0, 1), 2)
     else
         @after_mcs q ~ Pre(k0 * u + n + 1, 2)
     end
@@ -298,6 +336,12 @@ end
         for (m, u) in enumerate(sol.u[2:end])
             @test u.model.nwm[1] ≈ sum(max(m - k, 0) for k in 0:4) / 5
         end
+        # a lag in a fold over cells, a window of a truth value and a window of one MCS
+        folds, bools, ones = fold_pairs(sol)
+        @test agree(folds; rtol = 1.0e-12) && agree(bools; rtol = 1.0e-12)
+        @test agree(ones; rtol = 1.0e-12)
+        @test !agree(first(fold_pairs(sol; dk = 1)); rtol = 1.0e-6)
+        @test any(((e, _),) -> 0 < e < 1, bools)
     end
 end
 
@@ -314,6 +358,9 @@ end
         @test agree(lags; rtol = 1.0e-12) && agree(means; rtol = 1.0e-12)
         l, _ = lag_pairs(sol, :u, :lag, :wm, 3, 5; dk = 1, born = true)
         @test !agree(l; rtol = 1.0e-6)
+        folds, bools, _ = fold_pairs(sol; born = true)
+        @test agree(folds; rtol = 1.0e-12) && agree(bools; rtol = 1.0e-12)
+        @test !agree(first(fold_pairs(sol; dk = 1, born = true)); rtol = 1.0e-6)
     end
     # updates after a conversion: the new cell reads its current value
     sol = solve(
@@ -370,14 +417,14 @@ end
     for (case, token) in (
             (1, "`volume` has none"), (2, "integral"), (3, "reference"), (4, "@observed"),
             (6, "`mcs` has none"), (7, "`centroid(…)` has none"), (8, "reference"),
-            (9, "`id` has none"),
+            (9, "`id` has none"), (11, "`volume` has none"), (12, "@observed"),
         )
         e = lag_refusal(case)
         @test e isa Potts.PottsCompileError && occursin(token, sprint(showerror, e))
     end
     @test lag_refusal(5) isa ArgumentError
     # variables, parameters and constants are fine
-    @test lag_refusal(10) === nothing
+    @test lag_refusal(10) === nothing && lag_refusal(13) === nothing
 end
 
 @testitem "cell lags and windowed means on the device (Float32)" setup = [
@@ -393,6 +440,9 @@ end
     @test agree(lags; rtol = 1.0e-6) && agree(means; rtol = 1.0e-5)
     l, w = lag_pairs(sol, :u, :lag, :wm, 3, 5; dk = 1)
     @test !agree(l; rtol = 1.0e-4) && !agree(w; rtol = 1.0e-4)
+    folds, bools, ones = fold_pairs(sol)
+    @test agree(folds; rtol = 1.0e-5) && agree(bools; rtol = 1.0e-6)
+    @test agree(ones; rtol = 1.0e-6) && eltype(sol.u[end].cell.bt) == Float32
     # updates after the lifecycle: reads in the MCS a cell is made
     sol = solve(
         lag_divide_problem(; T = Float32, late = true), CheckerboardCPM(); backend,
