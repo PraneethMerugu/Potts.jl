@@ -132,8 +132,8 @@ The gaps and the items that carry them. State lives in the items below.
   Exception: cluster-total and cross-cell models stay reproducible only on one
   Julia thread until the read layer (D-354).
 - Unlocks: new models with deferred copies do not inherit the divergence; RL1.
-- Done when: a regression test (L = 400, `Global()` without a window, 1 against 4 threads,
-  `window = 2` as the control), both docstrings fixed, an A/B.
+- Done when: a regression test (L = 800 with `region = 2`, `Global()` without a window, 1
+  against 4 threads, `window = 2` as the control), both docstrings fixed, an A/B.
 - Size: 1 build cycle, 1 A/B. Risk: CPU results change for deferred-copy models.
 
 **W0.3 G7: `Pre(x, k)` on cell variables and windowed means.**
