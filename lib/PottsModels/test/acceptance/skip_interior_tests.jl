@@ -318,11 +318,7 @@ end
     @testset "skip interior: CheckerboardCPM runs the cases and has no skip_interior" begin
         @test_throws MethodError CheckerboardCPM(; skip_interior = true)
         for (label, mk, kw) in CASES
-            @test interior_trajectory(
-                mk(),
-                CheckerboardCPM(; threads = false, kw...)
-            ).retcode ===
-                :Success
+            @test interior_trajectory(mk(), CheckerboardCPM(; kw...)).retcode === :Success
         end
     end
 end

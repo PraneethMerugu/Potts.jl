@@ -10,8 +10,8 @@ using CorePotts: Proposal
 include("shared/gg_model.jl")
 
 # The host executor (LatticeFields.Exec): a site phase of more than `HOST_GRAIN`
-# sites runs in threaded chunks when Julia has threads. The checkerboard runs its phases on
-# one task (`threads = false`), so only the chunks differ between the two processes. The
+# sites runs in threaded chunks when Julia has threads. The checkerboard phases of this
+# cell-local model are reproducible at any thread count, so only the chunks matter. The
 # trajectory must not depend on the chunks: a 4-thread process (chunks) reproduces this
 # process's single-threaded run (plain loops), and a different seed does not (negative
 # control).
@@ -36,8 +36,8 @@ function host_exec_run(seed)
     f = CPMFunction(gg_dH; temperature = (st, p, prop, ctx) -> p.T,
         phases = Phases(after_mcs = (SitePhase(jac!), CopyPhase((:site, :u) => (:site, :v)))))
     st = initial_state(σ, kinds; site = (; u, v = copy(u)))
-    sol = solve(PottsProblem(f, st, Lattice((L, L)), (0, 6), p; seed), CheckerboardCPM(; proposal = Moore(1), threads = false);
-        save_start = false)
+    sol = solve(PottsProblem(f, st, Lattice((L, L)), (0, 6), p; seed),
+        CheckerboardCPM(; proposal = Moore(1)); save_start = false)
     return hash((sol.u[end].ownership, sol.u[end].cell.volume, sol.u[end].site.u))
 end
 """
@@ -350,11 +350,8 @@ end
         prob = PottsProblem(GG, initial_state(σ, kinds), L, (0, 20), gg_params())
         # a checkerboard phase on one task (one workgroup): a warm step allocates nothing
         # (the task spawns of a threaded launch are KernelAbstractions', checked in QA)
-        a = init(
-            prob, CheckerboardCPM(; proposal = Moore(1), threads = false);
-            save_everystep = false
-        )
-        @test a.cache.groupsize == prod(a.cache.layout.nblocks)
+        a = init(prob, CheckerboardCPM(; proposal = Moore(1)); save_everystep = false)
+        @test CorePotts.nblocks(a.cache.layout) <= CorePotts.BLOCK_GROUP
         @test minimum(_ -> (step!(a); @allocated step!(a)), 1:3) == 0
     end
 end

@@ -40,11 +40,10 @@
 # be changed under them.
 #
 # The CPU. Every coloring phase is one KA launch, whatever its size, in workgroups of a
-# fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one
-# task per thread), or as one workgroup with `threads = false` or inside a threaded
-# ensemble. Its work items share no cell, so they reach the same decisions and leave the
-# same state in any order and on any number of tasks, and a shared-cell phase runs inline
-# at every thread count, so a CPU run is reproducible from its seed at any thread count.
+# fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one task
+# per thread). Its work items share no cell, so they reach the same decisions and leave the
+# same state in any order and on any number of tasks, and a shared-cell phase runs inline at
+# every thread count, so a CPU run is reproducible from its seed at any thread count.
 # Not yet for a copy step that reads or adds non-integer values to a cluster total, or reads
 # another cell's state through an index: the claim below covers a copy's own cells only, so
 # two items of one cluster race there at more than one thread.
@@ -284,7 +283,7 @@ end
     _ = @index(Global, Linear)
 end
 
-mutable struct CheckerboardCache{N, B, TK, CN, SL, CK, K1, K2, K3, GS, L, A}
+mutable struct CheckerboardCache{N, B, TK, CN, SL, CK, K1, K2, K3, L, A}
     const layout::BlockLayout{N}
     const switches::Int               # a stay makes n / switches attempts (n sites)
     const order::Vector{Int}          # the MCS's phase offsets (1:k^N), P of them
@@ -300,8 +299,6 @@ mutable struct CheckerboardCache{N, B, TK, CN, SL, CK, K1, K2, K3, GS, L, A}
     const kernel::K1
     const serial!::K2
     const recenter!::K3
-    # the phase launch's workgroup size, in blocks
-    const groupsize::GS
     const host::Bool                  # the CPU backend
     # The run-constant launch arguments: `launch`, the host objects (the state, the device
     # functions, the context, the law, the key, the layout and the arrays above), and
@@ -435,10 +432,6 @@ function _phase_conflict!(
     return false
 end
 
-# true while the trajectories of a parallel ensemble run (set by the ensemble `solve`; the
-# trajectory tasks inherit it): threaded phases would wait at each barrier on threads that
-# other trajectories hold
-const IN_THREADED_ENSEMBLE = ScopedValue(false)
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256
 # The workgroup size of a phase launch, in blocks, the same on every backend. KA's CPU
@@ -450,13 +443,6 @@ const DEVICE_MIN_BLOCKS = 256
 # workgroup. Each phase ends at a barrier, so a thread per busy core stalls on any other
 # process: leave the OS a spare CPU.
 const BLOCK_GROUP = 256
-# The CPU runs the whole phase as one workgroup (one task) with `threads = false`, or with
-# `:auto` inside a threaded ensemble, whose trajectories already hold the threads.
-_block_groupsize(backend, nb, threads) = BLOCK_GROUP
-function _block_groupsize(::KernelAbstractions.CPU, nb, threads)
-    single = threads === false || (threads === :auto && IN_THREADED_ENSEMBLE[])
-    return single ? prod(nb) : BLOCK_GROUP
-end
 
 """
 The default `parts` of a `d`-dimensional lattice: about 64 phases per MCS (8 in 2D, 4 in
@@ -470,7 +456,7 @@ default_parts(N::Int) = max(2, round(Int, 64^(1 / N)))
 function CheckerboardCache(
         backend, lat::Lattice{N}, f::CPMFunction, proposal; region = nothing,
         parts = nothing,
-        switches = 1, threads = :auto, min_read = 0, cell, launch
+        switches = 1, min_read = 0, cell, launch
     ) where {N}
     r, w = reach(f.footprint, proposal)
     r = max(r, min_read, _window(f.connectivity))
@@ -488,9 +474,6 @@ function CheckerboardCache(
     nbox = boxsize(layout)
     switches >= 1 ||
         throw(ArgumentError("CheckerboardCPM(; switches = $switches): use at least 1"))
-    threads in (:auto, true, false) ||
-        throw(ArgumentError("CheckerboardCPM(; threads = $(repr(threads))): use :auto, \
-            true or false"))
     P = k^N * switches
     (nbox < 2^16 && P < 2^16) || throw(
         ArgumentError(
@@ -529,11 +512,9 @@ function CheckerboardCache(
         layout, switches, zeros(Int, P), status, tk,
         cnt, sl, need, claims, kernel,
         serial_kernel!(backend), recenter_kernel!(backend),
-        _block_groupsize(backend, layout.nblocks, threads),
-        backend isa KernelAbstractions.CPU, full, _launch_args(kernel, full),
-        current_task()
+        backend isa KernelAbstractions.CPU, full, _launch_args(kernel, full), current_task()
     )
-    # seventeen positional fields are easy to permute (two defects of that shape on this
+    # sixteen positional fields are easy to permute (two defects of that shape on this
     # branch): read back the ones a swap would corrupt, once per `init`
     @assert c.layout === layout && c.switches == switches && c.reach == need &&
         c.serial === sl && c.host == (backend isa KernelAbstractions.CPU)
@@ -584,7 +565,7 @@ function checkerboard_mcs!(
             end
             continue
         end
-        cache.kernel(a; ndrange = prod(l.nblocks), workgroupsize = cache.groupsize)
+        cache.kernel(a; ndrange = prod(l.nblocks), workgroupsize = BLOCK_GROUP)
         serial || continue
         if cache.host
             _serial_pass!(a)

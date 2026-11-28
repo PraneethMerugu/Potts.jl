@@ -1215,8 +1215,7 @@ Base.@nospecializeinfer function _init(
     cache = alg isa CheckerboardCPM ?
         CheckerboardCache(
             backend, lat, prob.f, relation(_proposal(alg, prob), lat);
-            alg.region, alg.parts, alg.switches,
-            alg.threads, min_read = _copy_step_reach(prob, ctx),
+            alg.region, alg.parts, alg.switches, min_read = _copy_step_reach(prob, ctx),
             cell = state.cell, launch = (; st = state, f = kf, ctx, law, key)
         ) :
         _skips_interior(alg) ?
@@ -2433,8 +2432,7 @@ function SciMLBase.__solve(
     return SciMLBase.__solve(prob, alg, EnsembleThreads(); backend, kwargs...)
 end
 
-# a parallel ensemble's trajectories run with `IN_THREADED_ENSEMBLE` set (the tasks inherit
-# it). SciMLBase hands every trajectory an `rng`; it seeds the trajectories only when the
+# SciMLBase hands every trajectory an `rng`; it seeds the trajectories only when the
 # ensemble itself got a `seed` or an `rng`, else trajectory `i` keeps replica `i` of the
 # problem's seed.
 function SciMLBase.__solve(
@@ -2442,16 +2440,12 @@ function SciMLBase.__solve(
         ensemble::SciMLBase.BasicEnsembleAlgorithm; kwargs...
     )
     seeded = haskey(kwargs, :seed) || haskey(kwargs, :rng)
-    function generic()
-        return invoke(
-            SciMLBase.__solve, Tuple{
-                SciMLBase.AbstractEnsembleProblem, Any, SciMLBase.BasicEnsembleAlgorithm,
-            },
-            prob, alg, ensemble; kwargs..., _rng_seeds = seeded
-        )
-    end
-    ensemble isa EnsembleSerial && return generic()
-    return @with IN_THREADED_ENSEMBLE => true generic()
+    return invoke(
+        SciMLBase.__solve, Tuple{
+            SciMLBase.AbstractEnsembleProblem, Any, SciMLBase.BasicEnsembleAlgorithm,
+        },
+        prob, alg, ensemble; kwargs..., _rng_seeds = seeded
+    )
 end
 
 struct _ReplicaProbFunc{F}

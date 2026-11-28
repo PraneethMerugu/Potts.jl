@@ -35,7 +35,7 @@ const THREAD_COUNT_RUN = "using StaticArrays\n" *
             st.ownership, ctx, prop, Val(false), w, Val(25), stage
         )
     end
-    function thread_count_run(veto; threads = :auto)
+    function thread_count_run(veto)
         hooks = if veto === :exact
             CorePotts.ConnectivityHooks(;
                 post = (a...) -> post_global(a..., Val(nothing)), uses_global = true,
@@ -54,14 +54,14 @@ const THREAD_COUNT_RUN = "using StaticArrays\n" *
             f, initial_state(σ, kinds), Lattice((400, 400)), (0, 20),
             merge(gg_params(), (; T = 30.0)); seed = 3
         )
-        sol = solve(prob, CheckerboardCPM(; region = 2, threads); save_start = false)
+        sol = solve(prob, CheckerboardCPM(; region = 2); save_start = false)
         u = sol.u[end]
         return hash((u.ownership, u.cell.volume))
     end
     # Small compartments (no phase shares a cell, so every phase launches) whose nucleus
     # joins the cluster of a cytoplasm half the lattice away, on a lattice large enough
     # that the threads of a phase overlap in time.
-    function compartment_run(; threads = :auto)
+    function compartment_run()
         σ, kinds, cluster = compartment_cells((1024, 1024), 4, 2)
         n = length(kinds) ÷ 2
         cluster[(n + 1):end] .= Int32[mod(c - 1 + n ÷ 2, n) + 1 for c in 1:n]
@@ -74,7 +74,7 @@ const THREAD_COUNT_RUN = "using StaticArrays\n" *
             f, st, lat, (0, 6), merge(p, (; V0 = (12.0, 4.0)));
             relations = (; surface = Moore(1)), seed = 3
         )
-        u = solve(prob, CheckerboardCPM(; threads); save_start = false).u[end]
+        u = solve(prob, CheckerboardCPM(); save_start = false).u[end]
         return hash((u.ownership, u.cell.volume))
     end
     """
@@ -210,8 +210,8 @@ end
             # SequentialCPM's option only
             @test_throws MethodError CheckerboardCPM(; skip_interior = true)
             @test repr(CheckerboardCPM()) == "CheckerboardCPM()"
-            @test repr(CheckerboardCPM(; parts = 4, threads = false)) ==
-                "CheckerboardCPM(; parts = 4, threads = false)"
+            @test repr(CheckerboardCPM(; parts = 4, switches = 2)) ==
+                "CheckerboardCPM(; parts = 4, switches = 2)"
         end
 
         @testset "invalid settings" begin
@@ -340,20 +340,10 @@ end
         end
 
         @testset "threaded CPU phases" begin
-            # each coloring phase is one KA launch at any size: workgroups of a fixed
-            # number of blocks at any thread count (`true`, `:auto`), or one workgroup
-            # (`false`); trackers stay exact, a Global veto without window goes through
-            # the host serial pass
-            nb = prod(init(prob, CheckerboardCPM()).cache.layout.nblocks)
-            fixed = CorePotts.BLOCK_GROUP
-            @test init(prob, CheckerboardCPM()).cache.groupsize == fixed
-            @test init(prob, CheckerboardCPM(; threads = false)).cache.groupsize == nb
-            @test_throws ArgumentError init(prob, CheckerboardCPM(; threads = :many))
-            integ = init(
-                prob, CheckerboardCPM(; proposal = Moore(1), threads = true);
-                save_start = false
-            )
-            @test integ.cache.groupsize == fixed
+            # each coloring phase is one KA launch at any size, in workgroups of a fixed
+            # number of blocks spread over the threads; trackers stay exact, a Global
+            # veto without window goes through the host serial pass
+            integ = init(prob, CheckerboardCPM(; proposal = Moore(1)); save_start = false)
             u0 = current_state(integ)
             for _ in 1:15
                 step!(integ)
@@ -372,7 +362,7 @@ end
                 PottsProblem(
                     fc, initial_state(σ, kinds), lat, (0, 15), gg_params(); seed = 4
                 ),
-                CheckerboardCPM(; proposal = Moore(1), threads = true); save_start = false
+                CheckerboardCPM(; proposal = Moore(1)); save_start = false
             )
             pieces0 = first(CorePotts.recompute_pieces(σ, lat, Val(false), length(kinds)))
             for _ in 1:15
@@ -389,23 +379,18 @@ end
                     pieces0
             )
             @test uc.cell.volume == recount(uc) && all(iszero, ci.cache.serial.count)
-            # `:auto` in a threaded ensemble runs a phase on one task (its trajectories
-            # hold the threads); in a serial ensemble or a plain run, in fixed workgroups
-            seen = Channel{Any}(Inf)
-            cb = DiscreteCallback(
-                (u, t, i) -> t == 1, i -> put!(seen, i.cache.groupsize);
-                save_positions = (false, false)
-            )
-            function groups_in(e)
-                solve(
-                    EnsembleProblem(remake(prob; tspan = (0, 2))), CheckerboardCPM(), e;
-                    trajectories = 3,
-                    callback = cb
+            # a threaded ensemble nests each trajectory's phase workgroups in its task:
+            # the trajectories are those of a serial ensemble
+            eprob = EnsembleProblem(remake(prob; tspan = (0, 2), seed = 5))
+            function finals(e)
+                sol = solve(
+                    eprob, CheckerboardCPM(), e; trajectories = 3, save_start = false
                 )
-                return [take!(seen) for _ in 1:3]
+                return [r.u[end].ownership for r in sol.u]
             end
-            @test groups_in(EnsembleThreads()) == fill(nb, 3)
-            @test groups_in(EnsembleSerial()) == fill(fixed, 3)
+            serial = finals(EnsembleSerial())
+            @test finals(EnsembleThreads()) == serial
+            @test serial[1] != serial[2]                    # each trajectory its own seed
         end
 
         @testset "on-copy cell writes" begin
@@ -442,7 +427,7 @@ end
         @test alg.fused_lifecycle_max_sites > 0 && alg.fused_lifecycle_max_cells > 0
         # printed as the keyword call that rebuilds it, defaults left out
         @test repr(alg) == "CheckerboardCPM()"
-        tuned = CheckerboardCPM(; threads = false, fused_lifecycle_max_cells = 3)
+        tuned = CheckerboardCPM(; switches = 2, fused_lifecycle_max_cells = 3)
         @test eval(Meta.parse(repr(tuned))) == tuned
         # a negative limit is refused when the algorithm is built, naming the keyword
         for k in (:fused_lifecycle_max_sites, :fused_lifecycle_max_cells)
@@ -457,28 +442,27 @@ end
     @testset "checkerboard: a CPU run is the same at 1 and 4 threads" begin
         mod = Module()
         Base.include_string(mod, "using CorePotts\n" * THREAD_COUNT_RUN)
-        trial(veto; kw...) = Base.invokelatest(mod.thread_count_run, veto; kw...)
-        vetoes = (:exact, :window, :none)
-        # one task, as a 1-thread process runs it; the 4-thread process below splits each
-        # phase over its threads (`threads = true`)
-        single = Dict(v => trial(v; threads = false) for v in vetoes)
-        # each veto acts: it changes the run
-        @test single[:exact] != single[:none] && single[:window] != single[:none]
+        # the hashes of every run in a process with `t` threads
         code = "using CorePotts\n" * THREAD_COUNT_RUN * raw"""
             print(Threads.nthreads())
             for v in (:exact, :window, :none)
-                print(" ", v, " ", thread_count_run(v; threads = true))
+                print(" ", v, " ", thread_count_run(v))
             end
-            print(" cluster ", compartment_run(; threads = true))
+            print(" cluster ", compartment_run())
             """
-        out = read(
-            `$(Base.julia_cmd()) --startup-file=no -t 4 \
-                --project=$(Base.active_project()) -e $code`,
-            String
-        )
-        w = split(strip(out))
-        @test parse(Int, w[1]) == 4
-        four = Dict(Symbol(w[i]) => parse(UInt, w[i + 1]) for i in 2:2:length(w))
+        function runs(t)
+            out = read(
+                `$(Base.julia_cmd()) --startup-file=no -t $t \
+                    --project=$(Base.active_project()) -e $code`,
+                String
+            )
+            w = split(strip(out))
+            @test parse(Int, w[1]) == t
+            return Dict(Symbol(w[i]) => parse(UInt, w[i + 1]) for i in 2:2:length(w))
+        end
+        single, four = runs(1), runs(4)
+        # each veto acts: it changes the run
+        @test single[:exact] != single[:none] && single[:window] != single[:none]
         # an exact search deferred past a work item's later attempts: decided the same
         # way at both thread counts
         @test four[:exact] == single[:exact]
@@ -486,12 +470,11 @@ end
         @test four[:window] == single[:window]
         @test four[:none] == single[:none]
         # in this process too, with its own thread count
-        @test trial(:exact; threads = true) == single[:exact]
+        @test Base.invokelatest(mod.thread_count_run, :exact) == single[:exact]
         # Not yet: a copy step that reads or adds to cluster totals (the compartment
         # model's cluster volume and surface) reaches cells the coloring check does not
         # claim, so two work items on far-apart cells of one cluster race on those totals.
-        cluster = Base.invokelatest(mod.compartment_run; threads = false)
-        @test_broken four[:cluster] == cluster
+        @test_broken four[:cluster] == single[:cluster]
     end
 end
 
@@ -503,7 +486,7 @@ end
         σ, kinds = blocks((30, 30), 5)
         u0 = initial_state(σ, kinds)
         prob = PottsProblem(GG, u0, lat, (0, 6), gg_params(); seed = 2)
-        alg = CheckerboardCPM(; threads = false)            # reproducible
+        alg = CheckerboardCPM()
         run(integ, n) = (foreach(_ -> step!(integ), 1:n); copy(integ.state.ownership))
         # the converted arguments are the integrator's own state and context
         integ = init(prob, alg)
@@ -551,7 +534,7 @@ end
         lat = Lattice((30, 30))
         σ, kinds = blocks((30, 30), 5)
         prob = PottsProblem(GG, initial_state(σ, kinds), lat, (0, 6), gg_params(); seed = 2)
-        alg = CheckerboardCPM(; threads = false)            # reproducible
+        alg = CheckerboardCPM()
         # a state with arrays of its own (on the CPU a conversion keeps the arrays, so only
         # the identity check makes the sweep write these)
         function other_state()

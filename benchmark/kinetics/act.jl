@@ -18,7 +18,7 @@ const BURN, LAG, L = 100, 10, 200
 const LAMBDAS = (100.0, 200.0, 300.0)
 const ALGS = (
     ("seq", SequentialCPM(; proposal = Moore(1))),
-    ("cb", CheckerboardCPM(; proposal = Moore(1), threads = false)),
+    ("cb", CheckerboardCPM(; proposal = Moore(1))),
 )
 
 function problem(λ_act, seed)

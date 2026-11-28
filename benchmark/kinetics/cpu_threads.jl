@@ -1,7 +1,8 @@
 #     julia --project=benchmark -t <threads> benchmark/kinetics/cpu_threads.jl [<nmcs>]
-# CheckerboardCPM on the CPU: MCS per second of SequentialCPM, the checkerboard with each
-# phase on one task (`threads = false`) and on every thread (`threads = true`), on
-# Graner–Glazier tiles in 2D and cubes in 3D: the gain from threads by lattice size.
+# CheckerboardCPM on the CPU: MCS per second of SequentialCPM and of the checkerboard at
+# this process's thread count, on Graner–Glazier tiles in 2D and cubes in 3D. Run it with
+# `-t 1` and with more threads: the ratio of the checkerboard columns is the gain from
+# threads by lattice size.
 using CorePotts, Printf
 include(joinpath(@__DIR__, "..", "models.jl"))
 const NMCS = parse(Int, get(ARGS, 1, "20"))
@@ -34,8 +35,7 @@ end
 
 println("threads = $(Threads.nthreads())")
 @printf(
-    "%-14s %9s %8s %10s %10s %10s %8s\n",
-    "case", "sites", "blocks", "seq", "cb 1 task", "cb thread", "speedup"
+    "%-14s %9s %8s %10s %10s\n", "case", "sites", "blocks", "seq", "cb"
 )
 for (label, prob) in [
         ("2D 144²", graner_problem(; scale = 2)), ("2D 288²", graner_problem(; scale = 4)),
@@ -44,11 +44,9 @@ for (label, prob) in [
         ("3D 40³", problem3(40)), ("3D 80³", problem3(80)), ("3D 160³", problem3(160)),
     ]
     s, _ = rate(prob, SequentialCPM(; proposal = Moore(1)))
-    i, integ = rate(prob, CheckerboardCPM(; proposal = Moore(1), threads = false))
-    t, _ = rate(prob, CheckerboardCPM(; proposal = Moore(1), threads = true))
+    c, integ = rate(prob, CheckerboardCPM(; proposal = Moore(1)))
     nb = CorePotts.nblocks(integ.cache.layout)
     @printf(
-        "%-14s %9d %8d %10.1f %10.1f %10.1f %7.2fx\n",
-        label, length(prob.u0.ownership), nb, s, i, t, t / i
+        "%-14s %9d %8d %10.1f %10.1f\n", label, length(prob.u0.ownership), nb, s, c
     )
 end
