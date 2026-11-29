@@ -372,6 +372,7 @@ end
     drive = PottsProblem(RSWrittenDrive(; name = :d), [op; :other => others], (0, 4); kw...)
     @test all(c -> others[c] in read_set(drive, drive.u0, c), 1:6)
     @test all(c -> partners[c] in read_set(drive, drive.u0, c), 1:6)
+    @test all(c -> length(read_set(drive, drive.u0, c)) <= 2, 1:6)    # not every cell
     for prob in (written, drive)
         for alg in (SequentialCPM(), CheckerboardCPM())
             @test Symbol(solve(prob, alg).retcode) === :Success
@@ -380,6 +381,52 @@ end
         @test r.nmiss == 0
         @test r.nitems > 100
     end
+    # A written value that is read through the written reference again: one item's later
+    # attempts follow it from cell to cell (partner³(c) and further), so the read set is
+    # every cell. Written one level deep, it stays the narrow set. A one-level write read
+    # two references deep follows the written value one cell further: every cell.
+    @potts_model RSIterated begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ partner[partner[old]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSOneLevel begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ partner[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSTwoDeepWritten begin
+        @kinds medium seg
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * volume[partner[partner[new]]]
+        @on_copy partner[new] ~ other[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    ring = [2, 3, 4, 5, 6, 1]
+    zop = [ownership => zigzag((40, 24)), kind => fill(:seg, 6), :partner => ring]
+    iterated = PottsProblem(RSIterated(; name = :i), zop, (0, 2))
+    every = 1:length(iterated.u0.cell.volume)
+    @test all(c -> read_set(iterated, iterated.u0, c) == every, 1:6)
+    @test Symbol(solve(iterated, CheckerboardCPM()).retcode) === :Success
+    one = PottsProblem(RSOneLevel(; name = :o), zop, (0, 2))
+    @test all(c -> read_set(one, one.u0, c) == [ring[c]], 1:6)
+    deep = PottsProblem(
+        RSTwoDeepWritten(; name = :t), [zop; :other => [3, 4, 5, 6, 1, 2]], (0, 2)
+    )
+    @test all(c -> read_set(deep, deep.u0, c) == 1:length(deep.u0.cell.volume), 1:6)
     # the referent is not one cell's: the read set is every cell
     mixed = PottsProblem(RSMixed(; name = :m), op[1:3], (0, 4); capacity = n + 2, kw...)
     @test all(c -> read_set(mixed, mixed.u0, c) == 1:(n + 2), 1:n)
