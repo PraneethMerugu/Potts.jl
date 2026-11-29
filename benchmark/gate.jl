@@ -157,6 +157,33 @@ function compartments_state()
     ]
 end
 
+# Divisions: a full tiling of 10 × 10 cells of 10 × 10 sites that hold their size; a cell
+# of at least 20 sites divides, so every cell divides in each of the first three MCS
+# (100, 200, then 400 divisions; the timed MCS is the third: the lifecycle's event round).
+@potts_model GateDivisions begin
+    @kinds medium A
+    @parameters begin
+        J[kind, kind] = [0 12; 12 8]
+        λ = 1.0
+        V₀ = 100.0
+        T = 10.0
+    end
+    @lattice Lattice((100, 100); neighborhood = Moore(1))
+    @energy begin
+        cells => λ * (volume - V₀)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    @divide cells(A) when = volume >= 20
+    @sweep Metropolis(; temperature = T)
+end
+function divisions_state()
+    σ = zeros(Int32, 100, 100)
+    for i in 0:9, j in 0:9
+        σ[10i .+ (1:10), 10j .+ (1:10)] .= 10i + j + 1
+    end
+    return [ownership => σ, kind => fill(:A, 100)]
+end
+
 function cases(T)
     gg = graner_glazier_state()
     return [
@@ -223,6 +250,10 @@ function cases(T)
             Merks2008(; name = :m8),
             [Potts.layout(merks2008_sprout(), (202, 202)); :t_relax => 0.0], (0, 10^6); T,
             field_solver = ExplicitEuler(substeps = 15)
+        ),
+        "divisions_100" =>
+            () -> PottsProblem(
+            GateDivisions(; name = :gd), divisions_state(), (0, 10^6); T, capacity = 1024
         ),
         # cluster models: compartments read their cluster totals in the copy step;
         # Fortuna (R = 10, φ_l = 0.05, 80 × 80 × 21) keeps cluster volumes by integer adds
