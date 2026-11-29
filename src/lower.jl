@@ -167,7 +167,7 @@ function lower(x, env::LowerEnv)
         ctr === nothing && return :(Potts._sibling(st.cell, $cl, Int32($k)))
         return :(Potts._sibling_counted(st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])))
     end
-    op === as_ref && return :(Int32($(lower(args[1], env))))
+    op === as_ref && return :(Potts._as_slot($(lower(args[1], env))))
     op isa RelationshipQuery && return _lower_relationship_query(op, args, env)
     if op === outer_value
         haskey(env.bind, :__outer) ||
@@ -1023,13 +1023,30 @@ function _lower_deref(i::Entity, ref, env)
     throw(PottsCompileError("cannot index `$(i.name)` by a reference"))
 end
 
-# whether `x` is `cluster` or `cluster[c]`: the root cell of a cluster
-function _is_cluster_index(x)
+# `x[e]` for a quantity `x` (Entity `i`) read as stored at slot `ref = as_ref(e)`: the
+# referent is recorded for the read sets, and the value is the plain read's, alive or dead
+function _lower_slot(i::Entity, ref, env)
+    r = _copy_ref!(lower(ref, env))
+    rc, cell = _ref_ctx(), :($(_refst(env)).cell)
+    i.role === :cell && return :(Potts._slot_read($rc, $cell.$(i.name), $r))
+    n = i.name
+    n === :birth && return :(Potts._slot_birth($rc, $cell, $r))
+    col = n in _PIECES_NAMES ? _pieces_column(n) :
+        n in (:euler, :euler_full) ? _euler_column(n) : n
+    v = :(Potts._slot_read($rc, $cell.$col, $r))
+    return n in (:surface, :generation, :cluster) ? v : :($(env.T)($v))
+end
+
+# whether index `x` is read plainly: 0, a cell of the copy or of the bound sites (`old`,
+# `new`, `id`, `owner[s]`, a bound cell), or an `ifelse` whose branches are only those
+function _plain_index(x)
     x = _unwrap(x)
-    x isa SymbolicUtils.BasicSymbolic || return false
-    iscall(x) && operation(x) === value_at && (x = _unwrap(arguments(x)[1]))
-    i = info(x)
-    return i !== nothing && i.role === :builtin && i.name === :cluster
+    SymbolicUtils.isconst(x) && (x = SymbolicUtils.unwrap_const(x))
+    x isa Real && return !(x isa Bool) && iszero(x)
+    _sort(x) === :cell && return true
+    (x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === ifelse) ||
+        return false
+    return all(_plain_index, arguments(x)[2:3])
 end
 # whether `_lower_deref` reads quantity `i` of a referent
 _derefable(i::Entity) = i.role === :cell || i.role === :builtin && (
@@ -1072,6 +1089,29 @@ end
 """Column `a` of referent `r`, or `d` (the medium's value) when `r` is 0 or dead."""
 @inline function _deref(ctx, a, vol, r, d)
     return _alive_slot(ctx, vol, r) ? CorePotts.read_cell(ctx, a, r) : d
+end
+"""
+The cell slot that the number `x` names: `x` as an `Int32` when it is a whole number in
+`0:typemax(Int32)`, else 0 (the medium). Branch-free and without a throw, for kernels; the
+comparisons are in `x`'s own type.
+"""
+@inline function _as_slot(x::Real)
+    ok = isinteger(x) & (x >= zero(x)) & (x < -oftype(x, typemin(Int32)))
+    return ifelse(ok, unsafe_trunc(Int32, x), Int32(0))
+end
+@inline function _as_slot(x::Integer)
+    return ifelse((x >= zero(x)) & (x <= typemax(Int32)), x % Int32, Int32(0))
+end
+"""Column `a` of slot `r` as stored, alive or dead, or zero when `r` is 0 or outside the
+capacity: a plain read of a numbered cell, through `read_cell`."""
+@inline function _slot_read(ctx, a, r)
+    return (0 < r) & (r <= length(a)) ? CorePotts.read_cell(ctx, a, r) : zero(eltype(a))
+end
+"""The birth of slot `r` as stored (its slot number without a birth column), or 0 when `r`
+is 0 or outside the capacity."""
+@inline function _slot_birth(ctx, cell, r)
+    haskey(cell, :birth) && return _slot_read(ctx, cell.birth, r)
+    return (0 < r) & (r <= length(cell.volume)) ? Int32(r) : Int32(0)
 end
 @inline function _deref_volume(ctx, vol, r)
     return _alive_slot(ctx, vol, r) ? CorePotts.read_cell(ctx, vol, r) : zero(eltype(vol))
@@ -1166,7 +1206,7 @@ end
 # checks the relationship exists and, but for `linked`, is ordered
 function _lower_relationship_query(q::RelationshipQuery, args, env)
     store = :((; links = $(_refst(env)).cell.$(CorePotts.adjacency_name(q.relationship))))
-    c = map(a -> :(Int32($(lower(a, env)))), args)
+    c = map(a -> :(Potts._as_slot($(lower(a, env)))), args)
     q.what === :prev && return :(CorePotts.chain_prev($store, $(c[1])))
     q.what === :next && return :(CorePotts.chain_next($store, $(c[1])))
     q.what === :rank && return :(CorePotts.chain_rank($store, $(c[1])))
@@ -1236,11 +1276,11 @@ function _lower_at(args, env)
     i.role !== :kindtable && length(args) == 2 && _is_ref(args[2]) &&
         return _lower_deref(i, args[2], env)
     # `x[e]` with `e` no cell of the copy (a number, a numeric variable's value, a cluster):
-    # read as `x[root(e)]`, through the guarded dereference, so that the copy step's read
-    # sets hold the cell `e` names and a value outside the cells reads as the medium's
+    # read as stored at slot `root(e)`, so that the copy step's read sets hold the cell `e`
+    # names. The value is a plain read's: a dead cell's stored value, or 0 (the medium's)
+    # for a value that names no cell (outside the capacity, or no whole number: `_as_slot`)
     length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
-        (!_is_cell_index(args[2]) || _is_cluster_index(args[2])) &&
-        return _lower_deref(i, as_ref(args[2]), env)
+        !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
     if i.role === :kindtable
         # bounds: kinds are in 0:nk - 1; the problem checks nk entries per kind-table axis

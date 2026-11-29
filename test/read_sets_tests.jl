@@ -614,6 +614,37 @@ end
         @test r.nmiss == 0
         @test r.nitems > 100
     end
+    # a value that is no whole number in 0:typemax(Int32) names no cell: it reads as the
+    # medium (as 0 does), and neither the copy step nor the read set throws
+    prob = PottsProblem(
+        RSIdxDirect(; name = :h), [cop; [:q => collect(1.0:n)]], (0, 2); seed = 4
+    )
+    u, prop = first(filter(((u, pr),) -> pr.new != 0, random_copies(prob; n = 40)))
+    ctx = (; lattice = prob.lattice, contact = prob.contact, prob.relations...)
+    function at_index(v)
+        u.cell.idx .= v
+        return prob.f.delta_H(u, prob.p, prop, ctx), [read_set(prob, u, c) for c in 1:n]
+    end
+    medium = at_index(0.0)
+    @test at_index(2.0)[1] != medium[1]
+    @test all(v -> at_index(v) == medium, (2.5, -1.0, NaN, Inf, 3.0e9))
+    # a dead cell read through a number reads as stored, not as the medium, and the read
+    # is recorded: the read set holds the cell and `read_cell` logs it
+    k = 5
+    pick = ((u, pr),) -> pr.new ∉ (0, k) && pr.old != k
+    u, prop = first(filter(pick, random_copies(prob; n = 40)))
+    u = deepcopy(u)
+    medium = at_index(0.0)[1]
+    alive = at_index(k)[1]
+    u.ownership[u.ownership .== k] .= 0
+    u.cell.volume[k] = 0
+    dead = at_index(k)
+    @test alive != medium
+    @test dead[1] == alive
+    @test all(==([k]), dead[2])
+    logged, allowed = logged_reads(prob, u, prop)
+    @test k in logged
+    @test k in allowed
     # a cell variable read at a cluster's root is read through the root as a referent
     @potts_model RSClusterRoot begin
         @kinds medium seg
@@ -627,6 +658,32 @@ end
     groups = [1, 1, 3, 3, 5, 5, 7, 7]
     prob = PottsProblem(
         RSClusterRoot(; name = :r), [op8; [cluster => groups, :q => zeros(8)]], (0, 2)
+    )
+    @test all(c -> read_set(prob, prob.u0, c) == [groups[c]], 1:8)
+    @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
+    # an `ifelse` with a branch other than `old`, `new` or 0 is read through `root`: with
+    # the volume in its condition the read set is every cell; with an unwritten variable
+    # in it, the cluster root
+    @potts_model RSIfCluster begin
+        @kinds medium seg
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * volume[ifelse(volume[old] > 9, old, cluster[new])]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSIfClusterZero begin
+        @kinds medium seg
+        @variables q(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * volume[ifelse(q[new] > 0, 0, cluster[new])]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    prob = PottsProblem(RSIfCluster(; name = :i), [op8; [cluster => groups]], (0, 2))
+    cap = length(prob.u0.cell.volume)
+    @test all(c -> read_set(prob, prob.u0, c) == 1:cap, 1:8)
+    prob = PottsProblem(
+        RSIfClusterZero(; name = :z), [op8; [cluster => groups, :q => zeros(8)]], (0, 2)
     )
     @test all(c -> read_set(prob, prob.u0, c) == [groups[c]], 1:8)
     @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success

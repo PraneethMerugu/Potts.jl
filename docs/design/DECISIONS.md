@@ -6225,8 +6225,16 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   copy step (drives, constraints, energies and on-copy updates) and every variable, numeric
   or reference. The variables whose values reach a cell index are those a referent reads
   (through `root`, a dereference, a chain or relationship query, or `x[e]` with `e` a
-  number, a numeric value or a cluster, which now reads as `x[root(e)]`), together with
-  those their written values read. Every `@on_copy` value written to such a variable is
+  number, a numeric value or a cluster), together with those their written values read.
+  `x[e]` reads plainly only when `e` is `old`, `new`, 0, another cell-sorted index
+  (`owner[s]`, `neighbor_owner`, `a` and `b` of an edge, `pivot` of an angle, `id`, a
+  bound cell) or an `ifelse` whose branches are only those; any other index reads as
+  stored at slot `root(e)`. That read records the referent and keeps the plain read's
+  value: a dead cell's stored value, not the medium's (amended after review 2026-11-29;
+  the first version read a dead cell as 0). A number names a cell only when it is a whole
+  number in `0:typemax(Int32)`; any other value (2.5, -1, NaN, Inf, 3e9) names no cell
+  and reads as the medium, in `root`, in `x[e]` and in chain and relationship queries, so
+  the copy step never throws on it. Every `@on_copy` value written to such a variable is
   a referent too: for `partner[new] ~ other[old]`, the cell that `other[c]` names joins
   the read set of every cell c. A one-level value (`partner[old]`, `other[old]`,
   `idx[old]`, `next(chain, old)`) evaluated at a written cell gives a value that is again a
