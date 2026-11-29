@@ -102,6 +102,7 @@ const MODEL_COMPILER_INTERFACE = (
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,
     :parameter_setter, :name_setter, :symbol_setter, :stream_id, :praw, :table_values,
+    :proposal_relation,
 )
 eval(Expr(:public, MODEL_COMPILER_INTERFACE...))
 

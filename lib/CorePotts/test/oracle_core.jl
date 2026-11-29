@@ -72,7 +72,7 @@ function neighbors(m::Tiny, t)
 end
 
 """
-The Hastings ratio of copying σ[s] onto t (D-332): the reverse proposal probability over
+The Hastings ratio of copying σ[s] onto t: the reverse proposal probability over
 the forward one. Uniform law: n_a/n_b; unlike law: (n_a/(m - n_b))/(n_b/(m - n_a)), with m
 the neighbors of t and n_c those of owner c; 0 when n_a = 0.
 """

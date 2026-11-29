@@ -148,7 +148,7 @@ Base.@nospecializeinfer function _problem(
         frozen = frozen === nothing ? .!lattice.mask : (frozen .| .!lattice.mask)
     end
     # validate now; resolved again at `init`
-    relation(_proposal_relation(proposal), lattice)
+    relation(proposal_relation(proposal), lattice)
     return PottsProblem(
         f, u0, lattice, relation(contact, lattice), proposal, rs, h, frozen, (t0, t1), p,
         UInt64(seed), UInt32(replica), UInt32(repeat), tangent, kwargs
@@ -1062,7 +1062,7 @@ Base.@nospecializeinfer function _init(
     proposal = _proposal(alg, prob)
     ctx = (;
         lattice = _to_backend(backend, lat),
-        proposal = relation(_proposal_relation(proposal), lat),
+        proposal = relation(proposal_relation(proposal), lat),
         contact = prob.contact,
         mobility = _backend_mobility(backend, mobility(prob.frozen, lat)),
         prob.relations..., _law_ctx(proposal)...,

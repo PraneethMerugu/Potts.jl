@@ -706,7 +706,7 @@ function _problem_function(
     # the proposal law, when not the uniform draw (`UnlikeNeighbor`)
     proposal isa CorePotts.UnlikeNeighbor && push!(cad, "proposal_law=unlike")
     for (role, nb, default) in (
-            ("proposal", CorePotts._proposal_relation(proposal), CorePotts.VonNeumann(1)),
+            ("proposal", CorePotts.proposal_relation(proposal), CorePotts.VonNeumann(1)),
             ("contact", getfield(c, :contact_spec), _p(sys, :lattice).neighborhood),
         )
         r = CorePotts.relation(nb, lat)

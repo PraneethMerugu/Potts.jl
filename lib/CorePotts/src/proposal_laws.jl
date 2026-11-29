@@ -57,9 +57,14 @@ function Base.show(io::IO, law::UnlikeNeighbor)
     return nothing
 end
 
-# the relation of a proposal (a relation, or the relation of a law)
-_proposal_relation(proposal) = proposal
-_proposal_relation(law::UnlikeNeighbor) = law.relation
+"""
+    proposal_relation(proposal)
+
+The relation a proposal draws its targets from: `proposal` itself when it is a relation,
+and the law's relation for `UnlikeNeighbor`.
+"""
+proposal_relation(proposal) = proposal
+proposal_relation(law::UnlikeNeighbor) = law.relation
 
 # The law in the copy-step context: `UnlikeSource()` under the key `#law` (not an
 # identifier, so no model name can clash), or no key for the uniform draw.
