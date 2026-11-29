@@ -93,16 +93,20 @@
 # element deltas" below); the sums are exact integers in any order.
 #
 # Pieces (`pieces`, `(; count, largest, adj)`). After pass 2 the walk labels the connected
-# components of the sites of every walked event cell and of its set target, by the
-# adjacency `adj` (`Val(false)` face, `Val(true)` full), over the walk's items: every site
-# of an event cell and of its target lies in the cell's region (a set target holds no site
+# components of the sites of every walked event cell and of its target, by the adjacency
+# `adj` (`Val(false)` face, `Val(true)` full), over the walk's items: every site of an
+# event cell and of its set target lies in the cell's region (a set target holds no site
 # before the round). Four launches: init (each such site its own label; the first item of
 # each event zeroes the cell's and the target's columns), hook (each pair of adjacent sites
 # of one owner joins their trees, the larger root under the smaller by an atomic min), count
 # (each site adds 1 to its root's size) and roots (each root adds a piece to its owner and
 # offers its size as the largest by an atomic max). A tree's root is its lowest site index,
 # so the labels and the results do not depend on the schedule. An add target keeps sites
-# outside the regions, so a walk with `pieces` sets the status for one.
+# outside the event's region. It is labeled only when it is itself walked and the hooks
+# give an `origin`: each region then labels only the sites that were its event cell's
+# before the round, so every site of the target is labeled once, in its own region or in
+# the region of the event that moved it, and the hook joins the trees across regions.
+# Any other add target sets the status in a walk with `pieces`.
 #
 # Site minima (`mins`, `(; min, stale, values)`). Passes 1 and 2 visit every site of an
 # event cell, so they take the exact minimum of the cell's remaining sites and of the sites
@@ -280,7 +284,7 @@ function Base.show(io::IO, w::SiteWalk)
 end
 
 """
-    WalkHooks(; event, site, fold, target, join)
+    WalkHooks(; event, site, fold, target, join, origin)
 
 Device functions the walk calls at fixed points of a round, all with the round's `args`
 (no-ops by default):
@@ -298,7 +302,11 @@ Device functions the walk calls at fixed points of a round, all with the round's
   into `d` must leave the trackers to the fold);
 - `join(args, c, k, t)`: in the join of a valid round, once per event that adds to a
   target `t`, after the trackers of `t` have taken every event that adds to it; the
-  events of one target in list order (increasing cell id).
+  events of one target in list order (increasing cell id);
+- `origin(args, i, c, q) -> Bool`: in the labeling of a walk with `pieces`, at each site
+  `i` of event cell `c`'s region whose owner after pass 2 is `q`, `c` or `c`'s target:
+  whether `i` was `c`'s before the round. Only an `origin` lets an add target be labeled
+  (see "Pieces" in the file's header); the default, `true`, holds for set targets only.
 
 # Targets
 
@@ -335,28 +343,33 @@ The producer of the targets must keep two rules that the walk checks only in par
 A target's join is serial in one lane: about `2·m·log2(m)` dependent loads to sort its
 `m` events into list order, then `m` slot reads.
 """
-struct WalkHooks{E, S, F, T, J}
+struct WalkHooks{E, S, F, T, J, O}
     event::E
     site::S
     fold::F
     target::T
     join::J
+    origin::O
 end
 function WalkHooks(;
         event = _walk_no_event, site = _walk_no_site, fold = _walk_no_event,
-        target = _walk_no_target, join = _walk_no_join
+        target = _walk_no_target, join = _walk_no_join, origin = _walk_no_origin
     )
-    return WalkHooks(event, site, fold, target, join)
+    return WalkHooks(event, site, fold, target, join, origin)
 end
 @inline _walk_no_event(args, c, k, d) = nothing
 @inline _walk_no_site(args, i, x, c, n, κ) = nothing
 @inline _walk_no_target(args, c, k, d) = (d, false)
 @inline _walk_no_join(args, c, k, t) = nothing
+@inline _walk_no_origin(args, i, c, q) = true
 
 """Whether the hooks give record targets (the walk then keeps target buffers and
 launches the join)."""
 _walk_targets(h::WalkHooks) = !(h.target isa typeof(_walk_no_target))
 _walk_targets(::Nothing) = false
+"""Whether the hooks give each labeled site's origin (an add target may then be
+labeled)."""
+_walk_origins(h::WalkHooks) = !(h.origin isa typeof(_walk_no_origin))
 
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers; rule = nothing,
@@ -819,7 +832,7 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G
         probe(() -> _walk_fold!(b)(a, h, args; ndrange = M)),
         q.tg === nothing ? M : probe(() -> _walk_join!(b)(a, h, args; ndrange = M)),
         isempty(q.pieces) ? M :
-            probe(() -> _walk_label!(b)(a, _LabelHook(); ndrange = M)),
+            probe(() -> _walk_label!(b)(a, _LabelHook(), h, args; ndrange = M)),
     )
 end
 
@@ -896,7 +909,7 @@ function site_walk!(w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()) where {F,
     _walk_regions_launch!(w, h, args)
     _walk_pass1_launch!(w, f, g, args)
     _walk_pass2_launch!(w, f, g, args, h)
-    _walk_label_launch!(w)
+    _walk_label_launch!(w, h, args)
     _walk_fold_launch!(w, h, args)
     _walk_join_launch!(w, h, args)
     return nothing
@@ -937,15 +950,15 @@ function _walk_pass2_launch!(
 end
 
 """The four launches of the labeling, only in a walk with `pieces`
-(`_walk_label_launches` counts them)."""
-function _walk_label_launch!(w::SiteWalk)
+(`_walk_label_launches` counts them), with the hooks' `origin` and the round's `args`."""
+function _walk_label_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     p = w.params
     isempty(p.pieces) && return nothing
     n = w.chunks * w.lanes
-    w.label!(p, _LabelInit(); ndrange = n)
-    w.label!(p, _LabelHook(); ndrange = n)
-    w.label!(p, _LabelCount(); ndrange = n)
-    w.label!(p, _LabelRoots(); ndrange = n)
+    w.label!(p, _LabelInit(), h, args; ndrange = n)
+    w.label!(p, _LabelHook(), h, args; ndrange = n)
+    w.label!(p, _LabelCount(), h, args; ndrange = n)
+    w.label!(p, _LabelRoots(), h, args; ndrange = n)
     return nothing
 end
 
@@ -1159,12 +1172,14 @@ Lane `t`, after the walked prefix is known: each walked entry `k` of its entries
 target pushes itself onto its target's list (an atomic exchange of the target's `top`;
 the entry pushed first leads the target's join). It sets the status for a target that
 breaks the rules, for two events on one target unless both add, for an add target that
-is not live, and for a set target other than the event's daughter that is not empty or
-that a walked event changes. An add target may itself be a walked event cell: the fold
-takes its own deltas, the join then adds its events' (see `_walk_fold_event!`).
+is not live, for a set target other than the event's daughter that is not empty or that
+a walked event changes, and with `pieces` for an add target that the labeling cannot
+see whole (`org`: the hooks give an `origin`). An add target may itself be a walked
+event cell: the fold takes its own deltas, the join then adds its events' (see
+`_walk_fold_event!`).
 """
-@inline _walk_lane_push!(::Nothing, p, t) = nothing
-@inline function _walk_lane_push!(tg, p, t)
+@inline _walk_lane_push!(::Nothing, p, org, t) = nothing
+@inline function _walk_lane_push!(tg, p, org, t)
     m = _walk_walked(p)
     bad = false
     for k in _walk_lane_events(p, t)
@@ -1189,8 +1204,9 @@ takes its own deltas, the join then adds its events' (see `_walk_fold_event!`).
         # a set target other than the daughter is an empty slot that no walked event has
         set = (code > Int32(0)) && _walk_daughter(p, k) == Int32(0)
         bad |= set && (V != 0 || _walk_touched(p, u))
-        # the labeling sees only the regions, and an add target keeps sites outside them
-        bad |= (code < Int32(0)) & !isempty(p.pieces)
+        # the labeling sees only the regions: an add target keeps sites outside its
+        # event's region, which only its own region (walked) and an `origin` cover
+        bad |= (code < Int32(0)) && !isempty(p.pieces) && !(org && _walk_touched(p, u))
     end
     # bounds: wtot has 3 entries
     bad && (@inbounds p.wtot[_WALK_STATUS] = one(eltype(p.wtot)))
@@ -1262,7 +1278,7 @@ after a barrier their pushes onto their targets' lists.
     @synchronize
     _walk_lane_codes!(p.tg, p, h, args, @index(Local, Linear))
     @synchronize
-    _walk_lane_push!(p.tg, p, @index(Local, Linear))
+    _walk_lane_push!(p.tg, p, _walk_origins(h), @index(Local, Linear))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -3034,17 +3050,19 @@ struct _LabelRoots end
 
 """
 Labeling launch `op` over the walk's items (`_walk_chunk!`, a valid round only): init,
-hook, count or roots (see the section's comment).
+hook, count or roots (see the section's comment), with hooks `h` (their `origin`) and the
+round's `args`.
 """
-@kernel function _walk_label!(p, op::O) where {O}
+@kernel function _walk_label!(p, op::O, h::H, args) where {O, H}
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    _walk_chunk!(op, p, nothing, nothing, nothing, nothing, wg, t)
+    _walk_chunk!(op, p, nothing, nothing, args, h, wg, t)
 end
 
 """Items `r0` to `r1 - 1` of event `k`'s region in labeling launch `op`: every site whose
-owner is the event cell or its set target, for every adjacency of `pieces`."""
+owner is the event cell or its target and that was the event cell's before the round
+(`origin`), for every adjacency of `pieces`."""
 @inline function _walk_event!(
         op::Union{_LabelInit, _LabelHook, _LabelCount, _LabelRoots}, p, f::F, g::G,
         args, h::H, k, wg, r0, r1
@@ -3060,7 +3078,7 @@ owner is the event cell or its set target, for every adjacency of `pieces`."""
         i = linear_index(p.lat, x)
         # i is a site of the lattice, ≤ the length of the ownership (`_walk_owner`)
         q = _walk_owner(p.σ, i)
-        if q != Int32(0) && (q == c || q == t)
+        if q != Int32(0) && (q == c || q == t) && h.origin(args, i, c, q)
             map(_LabelSite(op, p.σ, p.lat, i % eltype(p.off), x, q), p.pieces)
         end
         o = _walk_next(o, reg)

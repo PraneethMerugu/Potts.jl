@@ -1503,7 +1503,7 @@ end
                 (CorePotts._walk_pass2_launch!, (W, rule..., H)),
                 (CorePotts._walk_fold_launch!, (W, H, A)),
                 (CorePotts._walk_join_launch!, (W, H, A)),
-                (CorePotts._walk_label_launch!, (W,)),
+                (CorePotts._walk_label_launch!, (W, H, A)),
             )
             @test isempty(filter(ours, check_allocs(fn, types)))
         end

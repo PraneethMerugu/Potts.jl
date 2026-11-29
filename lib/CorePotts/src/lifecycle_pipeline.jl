@@ -426,7 +426,7 @@ function _run_pipeline!(
     _walk_pass1_launch!(w, _lc_record, _lc_owner, a)
     _walk_pass2_launch!(w, _lc_record, _lc_owner, a, h)
     n += _lc_rules_launch!(D.rules!, a, D.items)
-    _walk_label_launch!(w)
+    _walk_label_launch!(w, h, a)
     _walk_fold_launch!(w, h, a)
     _walk_join_launch!(w, h, a)
     D.cells!(a, D.items; ndrange = D.items)
