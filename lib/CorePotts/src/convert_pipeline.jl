@@ -264,6 +264,8 @@ function _cv_host(o, ph::ConvertPass, bufs, backend)
         wsc = (; sc.wexp, sc.wflag, sc.wsum, sc.wslo, sc.wshi),
         wdst = dsts, wjs = ntuple(identity, Val(length(dsts))),
         wL = _reduce_bits(length(st.ownership)), paired = Val(true),
+        # the negative control of the write sums (tests only): float atomics
+        watomic = Val(_FLOAT_ATOMICS[]),
     )
 end
 
@@ -617,8 +619,12 @@ end
     return _cv_write_site!(a, i, c, _WriteExpList(_WriteExp(a.wsc), a.cv))
 end
 @inline function _cv_wsum!(a, i, x, c, n, κ)
-    return _cv_write_site!(a, i, c, _WriteSum(a.wsc, a.wL, a.paired))
+    return _cv_write_site!(a, i, c, _cv_wsum_acc(a.watomic, a))
 end
+# the sums pass's accumulator: the fixed-point terms, or the float atomics of the negative
+# control (`_FLOAT_ATOMICS`; the fold then adds the zero sums)
+@inline _cv_wsum_acc(::Val{false}, a) = _WriteSum(a.wsc, a.wL, a.paired)
+@inline _cv_wsum_acc(::Val{true}, a) = _WriteAtomic()
 
 """The exponent pass's accumulator: `_WriteExp`, and the first write into a float slot
 lists the slot (`seen`, `list`, `wn`), so the cells stage adds each sum once."""

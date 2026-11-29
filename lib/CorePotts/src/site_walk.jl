@@ -80,12 +80,14 @@
 # around a short periodic axis (reach 1 on length 1 or 2) is refused.
 #
 # Float contact counts (a weighted surface or any count in a float column) add integer
-# weight units (`_weight_units`, or one unit per pair when unweighted) in pass 1, as the
-# integer counts add pairs; the fold converts each cell's unit sum once (`_wvalue`), so the
-# sums are exact up to that one rounding, in any order. A third cell's units go to an
-# `Int64` accumulator per cell (`w3`) with a list of the cells it holds, which the fold of
-# a valid round converts and every fold clears; an add target's units stay for the join,
-# which adds them to its events' units and converts the sum once.
+# weight units (`_units_for`, as the sweep's, or one unit per pair when unweighted) in pass
+# 1, as the integer counts add pairs; the fold converts each cell's unit sum once
+# (`_wvalue`), so the sums are exact up to that one rounding, in any order. Under the
+# negative control `_FLOAT_ATOMICS` (tests only), `_units_for` gives no units and a weighted
+# float count adds its float weights in the column's type instead. A third cell's units go
+# to an `Int64` accumulator per cell (`w3`) with a list of the cells it holds, which the
+# fold of a valid round converts and every fold clears; an add target's units stay for the
+# join, which adds them to its events' units and converts the sum once.
 #
 # Euler characteristics (`euler`, the 2·N-face adjacency, and `euler_full`, the full
 # adjacency) change only for the event cell and its target. Pass 1 adds local element
@@ -573,6 +575,9 @@ _walk_number_type(::Type{T}) where {T} = (T <: Integer && T !== Bool) || T <: Ab
 _walk_signed_type(::Type{T}) where {T} = T <: Signed || T <: AbstractFloat
 # an exact integer delta `v` in a column of type `T`
 @inline _walk_number(::Type{T}, v) where {T <: Integer} = v % T
+# a float sum of integer counts (the cluster volume's changes under the negative control of
+# `_units_for`: exact integers in the float)
+@inline _walk_number(::Type{T}, v::AbstractFloat) where {T <: Integer} = unsafe_trunc(T, v)
 @inline _walk_number(::Type{T}, v) where {T} = T(v)
 
 # whether the cluster trackers hold a float surface (kept in weight units)
@@ -584,18 +589,45 @@ _walk_cluster_rows(::Nothing) = false
 _walk_cluster_rows(cl) = cl.volume !== nothing || cl.surface !== nothing
 
 """The cluster trackers as the kernels read them, with `w`, the changes by label
-(`_walk_w3`, `nothing` without a column), and `units`: for a float surface the relation's
-integer weight units `q` and their scale `e` (sums over at most `n` sites); else
-`nothing`. Without clusters, `nothing`."""
-_walk_bind_clusters(::Nothing, cw, n) = nothing
-function _walk_bind_clusters(cl::NamedTuple, cw, n)
-    return merge(cl, (; w = cw, units = _walk_csurf_units(cl, n)))
+(`_walk_w3`, `nothing` without a column), and `units` (`_walk_csurf_units`). Without
+clusters, `nothing`."""
+_walk_bind_clusters(::Nothing, cw, units) = nothing
+function _walk_bind_clusters(cl::NamedTuple, cw, units)
+    return merge(cl, (; w = cw, units))
 end
-function _walk_csurf_units(cl, n)
+"""The units of a float cluster surface (sums over at most `n` sites, `_walk_units`):
+`(; q, e)`, the relation's weights in the column's type with `e = nothing` where the sums
+take float atomics; `nothing` without a float surface."""
+_walk_csurf_units(::Nothing, n, backend) = nothing
+function _walk_csurf_units(cl, n, backend)
     _walk_float_csurf(cl) || return nothing
-    u = something(_weight_units(cl.relation, n), _unit_weights(cl.relation, n))
-    return (; u.q, u.e)
+    T = eltype(cl.surface)
+    u = _walk_units(T, cl.relation, n, backend)
+    return u === nothing ? (; q = _walk_fweights(T, cl.relation), e = nothing) : u
 end
+# the type the units add in: `Int64` (integer units, or pairs), or the float weights' type
+_walk_unit_type(::Nothing) = Int64
+_walk_unit_type(u::NamedTuple) = eltype(u.q)
+_walk_unit_type(us::Tuple) = isempty(us) ? Int64 : _walk_unit_type(first(us))
+
+"""
+    _walk_units(T, rel, n, backend) -> (; q, e) or nothing
+
+The integer weight units of a sum over at most `n` sites into a float column of type `T`
+over relation `rel`: those of the sweep (`_units_for`), and one unit per pair for an
+unweighted relation (whose float sums the sweep adds as exact integers). `nothing` for a
+weighted relation where `_units_for` gives float atomics (its negative control): the sums
+then add the weights in floats (`_walk_fweights`, `e = nothing`).
+"""
+function _walk_units(::Type{T}, rel, n, backend) where {T}
+    u = _units_for(T, rel, n, backend)
+    u === nothing || return (; u.q, u.e)
+    rel.weights === nothing || return nothing
+    v = _unit_weights(rel, n)
+    return (; v.q, v.e)
+end
+# the weights of `rel` in type `T`, one per offset
+_walk_fweights(::Type{T}, rel) where {T} = ntuple(k -> T(weight(rel, k)), Val(length(rel)))
 _walk_mins(t) = haskey(t, :mins) ? t.mins : ()
 _walk_pieces(t) = haskey(t, :pieces) ? t.pieces : ()
 
@@ -614,30 +646,49 @@ end
 """
 The contact counts grouped by relation: `(; relation, counts, masks, row)` per relation,
 with the counts that use it, their kind masks and the partial row before the group's
-first (the counts of a group share one visit of each neighbor). With `n` (the counts in
-float columns, sums over at most `n` sites), each group also holds the relation's integer
-weight units `q` and their scale `e` (`_weight_units`; `_unit_weights` for an unweighted
-relation).
+first (the counts of a group share one visit of each neighbor). With `units` (the counts
+in float columns, `_walk_wunits`), each group also holds its relation's units `q` and
+their scale `e`.
 """
-function _walk_groups(contacts, n = nothing)
+function _walk_groups(contacts, units = nothing)
+    rels, members = _walk_relations(contacts)
+    rows = cumsum([0; length.(members)])
+    return Tuple(
+        _walk_group(rels[i], members[i], rows[i], _walk_nth(units, i))
+            for i in eachindex(rels)
+    )
+end
+function _walk_relations(contacts)
     rels, members = [], Vector{Any}[]
     for x in contacts
         i = findfirst(==(x.relation), rels)
         i === nothing ? (push!(rels, x.relation); push!(members, Any[x])) :
             push!(members[i], x)
     end
-    rows = cumsum([0; length.(members)])
-    return Tuple(_walk_group(rels[i], members[i], rows[i], n) for i in eachindex(rels))
+    return rels, members
 end
+_walk_nth(::Nothing, i) = nothing
+_walk_nth(units::Tuple, i) = units[i]
 function _walk_group(rel, xs, row, ::Nothing)
     return (;
         relation = rel, counts = Tuple(x.count for x in xs),
         masks = Tuple(_walk_mask(x.mask) for x in xs), row = Int32(row),
     )
 end
-function _walk_group(rel, xs, row, n::Integer)
-    u = something(_weight_units(rel, n), _unit_weights(rel, n))
+function _walk_group(rel, xs, row, u::NamedTuple)
     return (; _walk_group(rel, xs, row, nothing)..., u.q, u.e)
+end
+"""The units of the counts in float columns (sums over at most `n` sites), one `(; q, e)`
+per relation group (`_walk_units`). One partial array holds every group's units, so when
+one group adds float weights (the negative control of `_units_for`) every group does, in
+the promoted type of the columns."""
+function _walk_wunits(contacts, n, backend)
+    isempty(contacts) && return ()
+    rels, _ = _walk_relations(contacts)
+    F = mapreduce(x -> eltype(x.count), promote_type, contacts)
+    us = map(r -> _walk_units(F, r, n, backend), Tuple(rels))
+    any(isnothing, us) || return us
+    return map(r -> (; q = _walk_fweights(F, r), e = nothing), Tuple(rels))
 end
 
 # a kind mask, or `nothing`: every owner counts (`_kind_bit`)
@@ -660,6 +711,10 @@ function _walk_params(
     nc = length(_walk_int_contacts(trackers))
     nw = length(_walk_float_contacts(trackers))
     ne = length(_walk_euler_cols(trackers))
+    wunits = _walk_wunits(_walk_float_contacts(trackers), nsites(lat), b)
+    U = _walk_unit_type(wunits)
+    cl = _walk_clusters(trackers)
+    cunits = _walk_csurf_units(cl, nsites(lat), b)
     own = (;
         # the exact boxes of the round's event cells, per axis in two frames (rows 1:N
         # and N + 1:2N), empty between rounds (the box pass sets them, the fold empties
@@ -673,12 +728,17 @@ function _walk_params(
         gsz = z(Int32, 1),
         tg = targets ? _walk_tbufs(b, _walk_moment_cols(trackers).m1, N, cap, slots) :
             nothing,
-        # the counts in float columns: their partials in weight units (rows: event cell,
-        # then target), and the third cells' units by cell (`_walk_w3`)
-        pw = nw > 0 ? _sum_zeros(b, Int64, 2 * nw, slots) : nothing,
-        w3 = nw > 0 ? _walk_w3(b, nw, cap) : nothing,
-        # the cluster trackers' changes by label (`_walk_w3`; rows: surface, volume)
-        cw = _walk_cluster_rows(_walk_clusters(trackers)) ? _walk_w3(b, 2, cap) : nothing,
+        # the counts in float columns: their units (`_walk_wunits`), their partials in
+        # those units (rows: event cell, then target), and the third cells' units by cell
+        # (`_walk_w3`)
+        wunits,
+        pw = nw > 0 ? _sum_zeros(b, U, 2 * nw, slots) : nothing,
+        w3 = nw > 0 ? _walk_w3(b, U, nw, cap) : nothing,
+        # the cluster surface's units (`_walk_csurf_units`) and the cluster trackers'
+        # changes by label (`_walk_w3`; rows: surface, volume)
+        cunits,
+        cw = _walk_cluster_rows(cl) ?
+            _walk_w3(b, _walk_unit_type(cunits), 2, cap) : nothing,
         # the Euler partials (rows: event cell, then target)
         peu = ne > 0 ? _sum_zeros(b, I, 2 * ne, slots) : nothing,
         ectl = Val(_WALK_EULER_CONTROL[]),
@@ -704,10 +764,10 @@ once `q` is listed; `list[1:n[1]]`, the cells listed this round, each once. The 
 each listed cell's units to its columns, converted once, and clears them; the regions of
 the next round empty the list.
 """
-function _walk_w3(b, nw, cap)
+function _walk_w3(b, ::Type{U}, nw, cap) where {U}
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     return (;
-        acc = _sum_zeros(b, Int64, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
+        acc = _sum_zeros(b, U, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
         n = z(Int32, 1),
     )
 end
@@ -770,9 +830,9 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         lat, σ, kind, boxes = (; own.boxes.lo, own.boxes.hi),
         volume = trackers.volume, _walk_moment_cols(trackers)...,
         contacts = _walk_groups(ints), sums,
-        wcontacts = _walk_groups(_walk_float_contacts(trackers), nsites(lat)), euler,
+        wcontacts = _walk_groups(_walk_float_contacts(trackers), own.wunits), euler,
         mins, pieces,
-        clusters = _walk_bind_clusters(_walk_clusters(trackers), own.cw, nsites(lat)),
+        clusters = _walk_bind_clusters(_walk_clusters(trackers), own.cw, own.cunits),
         # the walk's buffers
         own.event_of, own.off, own.wtot, own.pint, nc = length(ints),
         own.pmom, own.psum, own.gsz, own.tg, own.pw, own.w3, own.cw, own.peu,
@@ -797,7 +857,9 @@ end
 function _walk_own(p)
     ectl = isempty(p.euler) ? Val(_WALK_EULER_CONTROL[]) : first(p.euler).ctl
     plab = map(x -> (; x.lab, x.cnt), p.pieces)
-    return merge(p, (; pmin = map(x -> x.pmin, p.mins), ectl, plab))
+    wunits = map(g -> (; g.q, g.e), p.wcontacts)
+    cunits = p.clusters === nothing ? nothing : p.clusters.units
+    return merge(p, (; pmin = map(x -> x.pmin, p.mins), ectl, plab, wunits, cunits))
 end
 
 function _walk_fill(b, v, dims...)
@@ -1710,7 +1772,7 @@ end
 struct _ZeroCounts{T} end
 @inline (::_ZeroCounts{T})(grp) where {T} = map(_ -> zero(T), grp.masks)
 struct _ZeroUnits end
-@inline (::_ZeroUnits)(grp) = map(_ -> Int64(0), grp.masks)
+@inline (::_ZeroUnits)(grp) = map(_ -> zero(eltype(grp.q)), grp.masks)
 """The third-cell units of cell `u` per count of a relation group, taken (cleared)."""
 struct _TakeUnits{A}
     w3::A
@@ -1721,7 +1783,7 @@ end
     return map(rows) do r
         # bounds: r ≤ nw, the rows of acc; u ≤ the capacity, its columns
         a = @inbounds f.w3.acc[r, f.u]
-        @inbounds f.w3.acc[r, f.u] = Int64(0)
+        @inbounds f.w3.acc[r, f.u] = zero(eltype(f.w3.acc))
         a
     end
 end
@@ -1796,8 +1858,9 @@ end
     # bounds: c and t are cell ids ≤ the capacity, the length of label
     a, b = _walk_lab(lab, c), _walk_lab(lab, t)
     a == b && return nothing
-    _walk_label_units!(w, a, -Int64(moved), 2)
-    _walk_label_units!(w, b, Int64(moved), 2)
+    U = eltype(w.acc)
+    _walk_label_units!(w, a, -U(moved), 2)
+    _walk_label_units!(w, b, U(moved), 2)
     return nothing
 end
 
@@ -1835,21 +1898,23 @@ end
     a, b = _walk_lab(lab, w.c), _walk_lab(lab, q)
     an, bn = _walk_lab(lab, w.n), _walk_lab(lab, qn)
     ((a == an) & (b == bn)) && return acc
-    old, new = Int32(a != b), Int32(an != bn)
     q = _walk_pair_units(v.units, k)
-    _walk_label_units!(v.cw, a, -Int64(old) * q, 1)
-    _walk_label_units!(v.cw, b, -Int64(old) * q, 1)
-    _walk_label_units!(v.cw, an, Int64(new) * q, 1)
-    _walk_label_units!(v.cw, bn, Int64(new) * q, 1)
+    old, new = _walk_umul(Int32(a != b), q), _walk_umul(Int32(an != bn), q)
+    _walk_label_units!(v.cw, a, -old, 1)
+    _walk_label_units!(v.cw, b, -old, 1)
+    _walk_label_units!(v.cw, an, new, 1)
+    _walk_label_units!(v.cw, bn, new, 1)
     return acc
 end
 # the units of offset k: one per pair for an integer surface, else the relation's
 @inline _walk_pair_units(::Nothing, k) = Int64(1)
+# an integer count `δ` of pairs times the units `u` of their offset, in the units' type
+@inline _walk_umul(δ, u::U) where {U} = U(δ) * u
 # bounds: k ≤ length(relation) = length(u.q) (fold_neighbors unrolls k)
 @inline _walk_pair_units(u, k) = @inbounds u.q[k]
 """Add `x` to row `row` of label `L`'s changes and list the label (not the medium)."""
 @inline function _walk_label_units!(w, L, x, row)
-    ((L != Int32(0)) & (x != Int64(0))) || return nothing
+    ((L != Int32(0)) & !iszero(x)) || return nothing
     # bounds: a label is a cell id ≤ the capacity, the columns of acc; row ≤ 2, its rows
     _atomic_add!(w.acc, (row, L), x)
     _walk_w3_list!(w, L)
@@ -2021,16 +2086,17 @@ end
 """
 The neighbors of a touched site for the counts in float columns of one relation: as
 `_WalkNeighbors`, with each pair's change in the relation's integer weight units (the
-kind bit times the offset's units, in `Int64`, so the sums are exact in any order). The
-change of a reverse pair `(y, x)`, `y` untouched, goes to the units of `y`'s owner, a
-third cell, which the fold converts once (`_walk_w3`).
+kind bit times the offset's units, in `Int64`, so the sums are exact in any order; in
+floats under the negative control of `_units_for`). The change of a reverse pair `(y, x)`,
+`y` untouched, goes to the units of `y`'s owner, a third cell, which the fold converts
+once (`_walk_w3`).
 """
 struct _WalkWeighted{W}
     w::W
 end
 @inline function (v::_WalkWeighted)(grp)
     w = v.w
-    z = map(_ -> Int64(0), grp.masks)
+    z = map(_ -> zero(eltype(grp.q)), grp.masks)
     return fold_neighbors(_WalkWPair(w, grp), (z, z), w.p.lat, w.x, w.i, grp.relation)
 end
 
@@ -2058,24 +2124,24 @@ end
     return (dc, dt)
 end
 
-struct _AddUnits
-    u::Int64
+struct _AddUnits{U}
+    u::U
     side::Int
 end
-@inline (a::_AddUnits)(v, r) = v + Int64(ifelse(a.side == 1, r[1], r[2])) * a.u
+@inline (a::_AddUnits)(v, r) = v + _walk_umul(ifelse(a.side == 1, r[1], r[2]), a.u)
 
 """The change of the reverse edge `(y, x)`, `y` untouched, in units `u`, added to the
 third-cell units of its owner (count row `row`)."""
-struct _WalkWReverse{A}
+struct _WalkWReverse{A, U}
     h::_WalkEdge
-    u::Int64
+    u::U
     w3::A
 end
 @inline function (r::_WalkWReverse)(mask, row)
     h = r.h
     δ = ifelse(h.q != h.n, _kind_bit(mask, h.kn), Int32(0)) - _kind_bit(mask, h.kc)
     # bounds: row ≤ nw, the rows of acc; q is an owner, ≤ the capacity, its columns
-    δ != Int32(0) && _atomic_add!(r.w3.acc, (row, h.q), Int64(δ) * r.u)
+    δ != Int32(0) && _atomic_add!(r.w3.acc, (row, h.q), _walk_umul(δ, r.u))
     return nothing
 end
 
@@ -2669,12 +2735,12 @@ struct _UnitsSet
     c::Int32
 end
 @inline (f::_UnitsSet)(grp, v) = (map(_ColUnits(f.c, grp.e, true), grp.counts, v); nothing)
-struct _ColUnits
+struct _ColUnits{E}
     c::Int32
-    e::Int
+    e::E
     set::Bool
 end
-@inline function (f::_ColUnits)(col, a::Int64)
+@inline function (f::_ColUnits)(col, a)
     x = _wvalue(eltype(col), a, f.e)
     # bounds: c ≤ the capacity, the length of col
     if f.set
@@ -2813,8 +2879,8 @@ label is listed once, so one lane writes its entries."""
             _walk_label_surface!(cl.surface, cl.units, L, s)
             _walk_label_volume_add!(cl.volume, L, v)
         end
-        @inbounds w.acc[1, L] = Int64(0)
-        @inbounds w.acc[2, L] = Int64(0)
+        @inbounds w.acc[1, L] = zero(eltype(w.acc))
+        @inbounds w.acc[2, L] = zero(eltype(w.acc))
         @inbounds w.mark[L] = Int32(0)
         k += n
     end
@@ -2824,16 +2890,16 @@ end
 # of the three below: L is a cell id ≤ the capacity, the length of the column
 @inline _walk_label_surface!(::Nothing, ::Nothing, L, a) = nothing
 @inline function _walk_label_surface!(surf, ::Nothing, L, a)
-    a != Int64(0) && (@inbounds surf[L] += _walk_number(eltype(surf), a))
+    iszero(a) || (@inbounds surf[L] += _walk_number(eltype(surf), a))
     return nothing
 end
 @inline function _walk_label_surface!(surf, u, L, a)
-    a != Int64(0) && (@inbounds surf[L] += _wvalue(eltype(surf), a, u.e))
+    iszero(a) || (@inbounds surf[L] += _wvalue(eltype(surf), a, u.e))
     return nothing
 end
 @inline _walk_label_volume_add!(::Nothing, L, a) = nothing
 @inline function _walk_label_volume_add!(vol, L, a)
-    a != Int64(0) && (@inbounds vol[L] += _walk_number(eltype(vol), a))
+    iszero(a) || (@inbounds vol[L] += _walk_number(eltype(vol), a))
     return nothing
 end
 
@@ -2873,7 +2939,7 @@ end
         # of col
         a = @inbounds f.w3.acc[r, f.q]
         (f.ok & (a != 0)) && (@inbounds col[f.q] += _wvalue(eltype(col), a, grp.e))
-        @inbounds f.w3.acc[r, f.q] = Int64(0)
+        @inbounds f.w3.acc[r, f.q] = zero(eltype(f.w3.acc))
     end
     return nothing
 end

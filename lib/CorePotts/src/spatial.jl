@@ -282,8 +282,9 @@ end
 const _FORCE_PAIRED = Ref(false)
 _paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)
 # Negative controls only (tests): `true` restores the float atomics (order-dependent) of a
-# float cell sum, of the weight-unit sums (`_units_for`) and of the `@convert` compound
-# writes
+# float cell sum, of the weight-unit sums (`_units_for`: the sweep's, and the weighted float
+# surfaces, cluster surfaces and counts of the lifecycle and `@convert` walks) and of the
+# `@convert` compound writes
 const _FLOAT_ATOMICS = Ref(false)
 
 _has_reduce_scratch(st) = haskey(st.cell, _CR_ACC) && haskey(st.model, REDUCE_STATUS)
@@ -579,8 +580,9 @@ end
 @inline _wt(u::NamedTuple, rel, k, ::Type{T}) where {T} = @inbounds u.q[k]
 @inline _wzero(::Nothing, ::Type{T}) where {T} = zero(T)
 @inline _wzero(::NamedTuple, ::Type{T}) where {T} = Int64(0)
-# the value of `a` units in type T
+# the value of `a` units in type T (`e = nothing`: `a` is a float sum of the weights)
 @inline _wvalue(::Type{T}, a::Int64, e) where {T} = T(ldexp(_cr_work(T)(a), -e))
+@inline _wvalue(::Type{T}, a::AbstractFloat, ::Nothing) where {T} = T(a)
 
 """
 Warn when a cell sum exceeded its column's number type since the last read point
