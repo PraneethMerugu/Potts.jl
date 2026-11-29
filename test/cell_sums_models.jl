@@ -197,14 +197,11 @@ end
 
 cs_bits(x) = string(hash(reinterpret(UInt32, Float32.(vec(Array(x))))); base = 16)
 # [w σ, w surface, comp σ, comp cluster surface, conv σ, conv tot, conv V_target]
-# in Float32 with CheckerboardCPM on `backend` (the lifecycle as a device runs it: the
-# weighted surface model staged, the compartments fused, forced on the CPU); `ctl = true`
+# in Float32 with CheckerboardCPM on `backend` (the lifecycle pipeline); `ctl = true`
 # restores the float atomics (negative control). Also returns the division counts (checked >
 # 0).
 function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs = 80)
     CorePotts._FLOAT_ATOMICS[] = ctl
-    f0 = CorePotts._FORCE_FUSED_LIFECYCLE[]
-    CorePotts._FORCE_FUSED_LIFECYCLE[] = true
     try
         # each phase of these small lattices is one workgroup: it runs on the calling task
         function run(m, op, t; kw...)
@@ -213,9 +210,7 @@ function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs =
                 CheckerboardCPM(; kw...); backend, save_start = false
             )
         end
-        # the weighted surface in the staged device lifecycle (one kernel per stage), the
-        # compartments in the fused one (one workgroup: `fused_lifecycle_max_sites`)
-        sw = run(CsWSurf(; name = :w), cs_wsurf_op(), mcs; fused_lifecycle_max_sites = 0)
+        sw = run(CsWSurf(; name = :w), cs_wsurf_op(), mcs)
         sc = run(CsWComp(; name = :c), cs_wcomp_op(), 40)
         sv = run(CsConv(; name = :v), cs_conv_op(), 30)
         w, c, v = sw.u[end], sc.u[end], sv.u[end]
@@ -227,7 +222,6 @@ function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs =
         return d, (sw.stats.lifecycle.divisions, sc.stats.lifecycle.divisions)
     finally
         CorePotts._FLOAT_ATOMICS[] = false
-        CorePotts._FORCE_FUSED_LIFECYCLE[] = f0
     end
 end
 # [σ, tot, V_target] of the `@convert` model alone (the five-runs test on a device)

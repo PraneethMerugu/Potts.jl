@@ -166,36 +166,13 @@ end
             end
         end
 
-        @testset "lifecycle under SequentialCPM" begin
+        @testset "lifecycle under $(nameof(typeof(alg)))" for alg in (
+                SequentialCPM(), CheckerboardCPM(),
+            )
             prob = eu_problem()
-            sol = solve(prob, SequentialCPM(); saveat = 1)
+            sol = solve(prob, alg; saveat = 1)
             @test sol.stats.lifecycle.divisions >= 2
             @test sum(u -> eu_bad(u.cell, u.ownership, prob.lattice), sol.u) == 0
-        end
-        @testset "the lifecycle planner forms ($form)" for (form, sites) in (
-                (
-                    "fused", CheckerboardCPM().fused_lifecycle_max_sites,
-                ), ("staged", 0),
-            )
-            # the planner alone (the pipeline also keeps the Euler columns)
-            on = CorePotts._PIPELINE_ON[]
-            CorePotts._PIPELINE_ON[] = false
-            CorePotts._FORCE_FUSED_LIFECYCLE[] = true
-            try
-                prob = eu_problem()
-                integ = init(
-                    prob, CheckerboardCPM(; fused_lifecycle_max_sites = sites);
-                    saveat = 1
-                )
-                @test integ.lcache.device isa CorePotts.LifecyclePlanner
-                @test (integ.lcache.device.fused! === nothing) == (form == "staged")
-                sol = solve!(integ)
-                @test sol.stats.lifecycle.divisions >= 2
-                @test sum(u -> eu_bad(u.cell, u.ownership, prob.lattice), sol.u) == 0
-            finally
-                CorePotts._FORCE_FUSED_LIFECYCLE[] = false
-                CorePotts._PIPELINE_ON[] = on
-            end
         end
     end
 end

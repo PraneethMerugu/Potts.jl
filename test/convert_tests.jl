@@ -136,24 +136,6 @@ function cv_many_problem(model = CVMany; capacity = 5, σ3 = 3)
     )
 end
 
-# The Int32 moment scratch: an entity whose cells' second moments
-# exceed the bound converts nothing and is counted (the bound lowered here, as the device
-# lifecycle's tests lower it)
-@potts_model CVLarge begin
-    @kinds medium cytoplasm lamellipodium
-    @parameters mobile = 0.0
-    @variables sub(site) = 0.0
-    @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
-    @energy cells => (volume - 16.0)^2
-    @constraint mobile > 0.5
-    @convert protrusion clusters(cytoplasm) begin
-        to = sibling(lamellipodium)
-        at = sub > 0.5
-        p = ifelse(mcs == 1, 1.0, 0.0)
-    end
-    @sweep Metropolis(; temperature = 1.0)
-end
-
 # A NaN `p` at MCS 1 at the three `sub` sites: counted under `track = (:references,)`
 @potts_model CVNaN begin
     @kinds medium cytoplasm lamellipodium
@@ -365,50 +347,15 @@ end
     end
 end
 
-@testitem "@convert: cells too large for the Int32 moment scratch are skipped and \
-    reported" setup = [ConvertSetup] tags = [
-    :potts, :convert,
-] begin
-    @testset "@convert: cells too large for the Int32 moment scratch are skipped and \
-        reported" begin
-        # the bound is the planner's pass's (the pipeline keeps no Int32 moment scratch):
-        # the pipeline is off here
-        old, on = CorePotts._SCRATCH_LIMIT[], CorePotts._PIPELINE_ON[]
-        try
-            # cell 1 (4×4): m2 = 20 per axis > 8 ÷ 4
-            CorePotts._SCRATCH_LIMIT[] = 8
-            CorePotts._PIPELINE_ON[] = false
-            prob = cv_many_problem(CVLarge)
-            sol = @test_logs (:warn, r"entity pass\(es\) skipped") match_mode = :any solve(
-                prob, SequentialCPM()
-            )
-            @test sol.u[end].ownership == prob.u0.ownership
-        finally
-            CorePotts._SCRATCH_LIMIT[] = old
-            CorePotts._PIPELINE_ON[] = on
-        end
-        prob = cv_many_problem(CVLarge; capacity = 6)      # control: the default bound
-        @test solve(prob, SequentialCPM()).u[end].ownership[3, 3] == 4
-    end
-end
-
-@testitem "@convert: a NaN p is counted once per candidate on either path" setup = [
+@testitem "@convert: a NaN p is counted once per candidate" setup = [
     ConvertSetup,
 ] tags = [:potts, :convert] begin
-    @testset "@convert: a NaN p is counted once per candidate on either path" begin
+    @testset "@convert: a NaN p is counted once per candidate" begin
         prob = remake(cv_many_problem(CVNaN); track = (:references,))
         nan = r"p was NaN \(it converts nothing\): 3 time\(s\)"
         @test haskey(init(prob, SequentialCPM()).ctx, Symbol("#convert"))
         sol = @test_logs (:warn, nan) match_mode = :any solve(prob, SequentialCPM())
         @test sol.u[end].ownership == prob.u0.ownership
-        on = CorePotts._PIPELINE_ON[]
-        CorePotts._PIPELINE_ON[] = false
-        try
-            @test !haskey(init(prob, SequentialCPM()).ctx, Symbol("#convert"))
-            @test_logs (:warn, nan) match_mode = :any solve(prob, SequentialCPM())
-        finally
-            CorePotts._PIPELINE_ON[] = on
-        end
     end
 end
 

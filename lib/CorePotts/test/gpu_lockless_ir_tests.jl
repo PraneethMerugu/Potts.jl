@@ -409,30 +409,17 @@ end
     end
 end
 
-# The device lifecycle's staged form (one kernel per stage; what problems above
-# `fused_lifecycle_max_sites` use) with the optional stages: the surface tracker, contact
-# counts, cluster volume and surface, and the frozen-mask refresh. The fixtures above are
-# small, so they run fused; here they run staged, against the same oracles (and the full
-# no-`double` scan below then sees every stage kernel, D-157).
-@testitem "the staged device lifecycle on the device (surface, contact counts, clusters, \
-    frozen mask)" setup = [CP_gpu] tags = [
+# The device lifecycle with the optional trackers: the surface tracker, contact counts,
+# cluster volume and surface, the frozen-mask refresh and the Euler columns, against
+# oracles from σ (and the full no-`double` scan below then sees these kernels, D-157).
+@testitem "the device lifecycle with the optional trackers (surface, contact counts, \
+    clusters, frozen mask)" setup = [CP_gpu] tags = [
     :corepotts, :gpu, :device, :gpu_only,
 ] begin
-    @testset "the staged device lifecycle on the device (surface, contact counts, \
+    @testset "the device lifecycle with the optional trackers (surface, contact counts, \
         clusters, frozen mask)" begin
         backend = PottsDevices.device_backend()
-        staged = CheckerboardCPM(; fused_lifecycle_max_sites = 0)
-        # the planner's staged form: the routing to the lifecycle pipeline off (removed
-        # with the planner)
-        function pinit(args...; kw...)
-            on = CorePotts._PIPELINE_ON[]
-            CorePotts._PIPELINE_ON[] = false
-            try
-                return init(args...; kw...)
-            finally
-                CorePotts._PIPELINE_ON[] = on
-            end
-        end
+        alg = CheckerboardCPM()
         begin
             # a cluster divides as a unit; cell surface and cluster surface tracked
             # (Moore(1))
@@ -462,10 +449,7 @@ end
             prob = PottsProblem(
                 fd, std, latd, (0, 1), pd; relations = (; surface = Moore(1))
             )
-            integ = pinit(prob, staged; backend)
-            # control: staged
-            @test integ.lcache.device.fused! === nothing
-            u = solve!(integ).u[end]
+            u = solve(prob, alg; backend).u[end]
             σu, cl = Array(u.ownership), Array(u.cell.cluster)
             @test Array(u.cell.volume)[1:4] == Int32[68, 12, 68, 12]
             @test cl[1:4] == Int32[1, 1, 3, 3]
@@ -483,18 +467,14 @@ end
                     )
                 )
             )
-            integ = pinit(cp, staged; backend, saveat = 1)
-            @test integ.lcache.device.fused! === nothing
-            sol = solve!(integ)
+            sol = solve(cp, alg; backend, saveat = 1)
             @test sol.stats.lifecycle.divisions >= 3 && sol.stats.lifecycle.transitions >= 1
             @test cc_bad(sol, cp.lattice) == 0
-            # the frozen mask follows a removal (lifecycle.jl's fixture); counts as fused
+            # the frozen mask follows a removal (lifecycle.jl's fixture)
             S = 10
             rm2(st, p, ctx, key, mcs, c) = mcs == S && c == 2 ? EVENT_REMOVE : EVENT_NONE
             fp = fk_problem(rm2; T = Float32)
-            integ = pinit(fp, staged; backend)
-            @test integ.lcache.device.fused! === nothing
-            sol = solve!(integ)
+            sol = solve(fp, alg; backend)
             @test sol.stats.attempts == (S + 1) * (900 - 36) + (30 - S - 1) * 900
             @test sol.u[end].cell.volume[1:2] ==
                 [count(==(c), sol.u[end].ownership) for c in 1:2]
@@ -507,9 +487,7 @@ end
                     )
                 )
             )
-            integ = pinit(ep, staged; backend, saveat = 1)
-            @test integ.lcache.device.fused! === nothing
-            sol = solve!(integ)
+            sol = solve(ep, alg; backend, saveat = 1)
             @test sol.stats.lifecycle.divisions >= 2
             @test sum(
                 u -> eu_bad(map(Array, u.cell), Array(u.ownership), ep.lattice),

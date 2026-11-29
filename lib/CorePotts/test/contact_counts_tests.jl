@@ -59,33 +59,6 @@ end
             )
             @test cc_bad(solve(bare, alg; saveat = 1), lat) > 0
         end
-        @testset "the lifecycle planner forms ($form)" for (form, sites) in (
-                (
-                    "fused", CheckerboardCPM().fused_lifecycle_max_sites,
-                ), ("staged", 0),
-            )
-            # the planner (the routing to the lifecycle pipeline off; removed with the
-            # planner)
-            on = CorePotts._PIPELINE_ON[]
-            CorePotts._FORCE_FUSED_LIFECYCLE[] = true
-            CorePotts._PIPELINE_ON[] = false
-            try
-                integ = init(
-                    cc_problem(), CheckerboardCPM(;
-                        fused_lifecycle_max_sites = sites
-                    ); saveat = 1
-                )
-                @test integ.lcache.device isa CorePotts.LifecyclePlanner
-                @test (integ.lcache.device.fused! === nothing) == (form == "staged")
-                sol = solve!(integ)
-                @test sol.stats.lifecycle.divisions >= 3 &&
-                    sol.stats.lifecycle.transitions >= 1
-                @test cc_bad(sol, lat) == 0
-            finally
-                CorePotts._FORCE_FUSED_LIFECYCLE[] = false
-                CorePotts._PIPELINE_ON[] = on
-            end
-        end
         @testset "rebuild_trackers! after a host edit" begin
             prob = cc_problem(; lifecycle = false)
             st = deepcopy(prob.u0)

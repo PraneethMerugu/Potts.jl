@@ -4,11 +4,12 @@
 # MCS boundary, outside the copy sweep. Every candidate decides independently on the state
 # at the start of the pass, with a counter-addressed draw, so the result does not depend on
 # the order of the work items; only an entity that converts a site takes a slot, and chains
-# and cycles of entities convert at once. A pass in the pipeline's slice (`_convert_slice`)
-# runs through the allocation scan and the site walk (`convert_pipeline.jl`). Both give the
-# slots in the order of the entities' `from` ids. Every other pass runs the planner's
-# stages below, on the CPU (the kernels as plain loops, `_launch`) and on a device
-# (KernelAbstractions kernels, enqueued without a host round trip):
+# and cycles of entities convert at once. A pass with float or integer write types
+# (`_convert_slice`) runs through the allocation scan and the site walk
+# (`convert_pipeline.jl`). Both give the slots in the order of the entities' `from` ids. A
+# pass with an exact write type runs the planner's stages below, on the CPU (the kernels as
+# plain loops, `_launch`) and on a device (KernelAbstractions kernels, enqueued without a
+# host round trip):
 #
 #   reset      (cells)  the pass scratch and its flags
 #   entities   (cells)  each entity's `from` and `to` (alive referents, else 0); `from`'s

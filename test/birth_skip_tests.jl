@@ -268,27 +268,6 @@ end
                 # the pass ran on the oracle arm
                 @test bs_serial_rule(b)
             end
-            # both forms of the lifecycle planner on the CPU backend (fused forced; the
-            # routing to the lifecycle pipeline off, removed with the planner)
-            on = CorePotts._PIPELINE_ON[]
-            CorePotts._FORCE_FUSED_LIFECYCLE[] = true
-            CorePotts._PIPELINE_ON[] = false
-            try
-                for form in (CorePotts._FORM_FUSED, CorePotts._FORM_STAGED)
-                    function go(p)
-                        integ = init(p, CheckerboardCPM(); saveat = 1)
-                        integ.lcache.device.form[] = form
-                        return solve!(integ)
-                    end
-                    a, b = go(prob), go(with)
-                    @test bs_divisions(a) > 0 && bs_divisions(a) == bs_divisions(b)
-                    @test bs_same(a, b)
-                    @test bs_serial_rule(b)
-                end
-            finally
-                CorePotts._FORCE_FUSED_LIFECYCLE[] = false
-                CorePotts._PIPELINE_ON[] = on
-            end
         end
     end
 end
@@ -375,38 +354,24 @@ end
     end
 end
 
-@testitem "the skip on the device (PottsDevices; lifecycle planner forms)" setup = [
+@testitem "the skip on the device (PottsDevices)" setup = [
     BirthSkipSetup,
 ] tags = [
     :potts, :birth_skip, :device,
 ] begin
-    @testset "the skip on the device (PottsDevices; lifecycle planner forms)" begin
+    @testset "the skip on the device (PottsDevices)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
             alg = CheckerboardCPM()
             for mk in (bs_akeeb, bs_openvt)
                 prob = mk(; T = Float32)
                 with = bs_with_serials(prob)
-                for form in (CorePotts._FORM_FUSED, CorePotts._FORM_STAGED)
-                    function go(p)
-                        # the planner: the routing to the lifecycle pipeline off (removed
-                        # with the planner)
-                        on = CorePotts._PIPELINE_ON[]
-                        CorePotts._PIPELINE_ON[] = false
-                        integ = try
-                            init(p, alg; backend, saveat = 1)
-                        finally
-                            CorePotts._PIPELINE_ON[] = on
-                        end
-                        integ.lcache.device.form[] = form
-                        return solve!(integ)
-                    end
-                    a, b = go(prob), go(with)
-                    @test Symbol(a.retcode) === :Success && Symbol(b.retcode) === :Success
-                    @test bs_divisions(a) > 0 && bs_divisions(a) == bs_divisions(b)
-                    @test bs_same(a, b)
-                    @test bs_serial_rule(b)
-                end
+                a = solve(prob, alg; backend, saveat = 1)
+                b = solve(with, alg; backend, saveat = 1)
+                @test Symbol(a.retcode) === :Success && Symbol(b.retcode) === :Success
+                @test bs_divisions(a) > 0 && bs_divisions(a) == bs_divisions(b)
+                @test bs_same(a, b)
+                @test bs_serial_rule(b)
             end
             # the negative control on the device: serials kept, by the rule
             sol = solve(

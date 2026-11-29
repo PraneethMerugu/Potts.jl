@@ -1,4 +1,4 @@
-# `@transition` and `@retire`: oracles on every CPU lifecycle form, the dormancy of
+# `@transition` and `@retire`: oracles on the CPU algorithms, the dormancy of
 # kind-scoped components, and the errors of invalid rules
 
 @testitem "@transition: the kind changes, the cell and its state stay" setup = [
@@ -11,28 +11,26 @@
     )
     # without divisions, the cell state keeps no moment trackers
     @test !haskey(prob.u0.cell, :m1)
-    lr_each_form(; planner = false) do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            sol = go(prob, alg)
-            u = sol.u
-            # the cells never move: ids, sites and volumes are those of the start
-            @test all(v -> v.ownership == σ, u)
-            @test all(v -> v.cell.volume[1:3] == [25, 25, 25], u)
-            # MCS 2 ends with the transitions: the first rule that fires wins
-            @test u[3].cell.kind[1:3] == [1, 1, 1]
-            @test u[4].cell.kind[1:3] == [2, 3, 3]
-            # cell 1: `y => x + 1.0` read the old `x`
-            @test (u[4].cell.x[1], u[4].cell.y[1], u[4].cell.z[1]) == (5.0, 2.0, 0.0)
-            # cells 2 and 3: `kind` is the new kind; the other values stay
-            @test u[4].cell.z[2:3] == [3.0, 3.0] && u[4].cell.x[2:3] == [1.0, 1.0]
-            # back to A at the first even MCS ≥ 5 (MCS 6), with every value kept
-            @test u[7].cell.kind[1:3] == [2, 3, 3]
-            @test u[8].cell.kind[1:3] == [1, 1, 1]
-            @test u[8].cell.x[1:3] == [5.0, 1.0, 1.0] && u[8].cell.z[1:3] == [0.0, 3.0, 3.0]
-            @test lr_counts(sol) == (0, 0, 6)
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        sol = lr_solve(prob, alg)
+        u = sol.u
+        # the cells never move: ids, sites and volumes are those of the start
+        @test all(v -> v.ownership == σ, u)
+        @test all(v -> v.cell.volume[1:3] == [25, 25, 25], u)
+        # MCS 2 ends with the transitions: the first rule that fires wins
+        @test u[3].cell.kind[1:3] == [1, 1, 1]
+        @test u[4].cell.kind[1:3] == [2, 3, 3]
+        # cell 1: `y => x + 1.0` read the old `x`
+        @test (u[4].cell.x[1], u[4].cell.y[1], u[4].cell.z[1]) == (5.0, 2.0, 0.0)
+        # cells 2 and 3: `kind` is the new kind; the other values stay
+        @test u[4].cell.z[2:3] == [3.0, 3.0] && u[4].cell.x[2:3] == [1.0, 1.0]
+        # back to A at the first even MCS ≥ 5 (MCS 6), with every value kept
+        @test u[7].cell.kind[1:3] == [2, 3, 3]
+        @test u[8].cell.kind[1:3] == [1, 1, 1]
+        @test u[8].cell.x[1:3] == [5.0, 1.0, 1.0] && u[8].cell.z[1:3] == [0.0, 3.0, 3.0]
+        @test lr_counts(sol) == (0, 0, 6)
     end
 end
 
@@ -44,24 +42,22 @@ end
     prob = PottsProblem(
         LRRetire(; name = :rt), [ownership => σ, kind => [:A, :A, :A, :B]], (0, 6)
     )
-    lr_each_form() do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            sol = go(prob, alg)
-            u = sol.u
-            # cell 4 retires at MCS 1 (`sites => medium`), cell 2 at MCS 3
-            @test count(==(4), u[2].ownership) == 25 && count(==(4), u[3].ownership) == 0
-            @test count(==(2), u[4].ownership) == 25 && count(==(2), u[5].ownership) == 0
-            @test u[end].cell.volume[1:4] == [25, 0, 25, 0]
-            @test all(iszero, u[end].cell.m1[:, [2, 4]])
-            # the other sites keep their owners
-            @test u[end].ownership == ifelse.((σ .== 2) .| (σ .== 4), Int32(0), σ)
-            # the retirement wins: cell 2 neither transitions nor divides; cell 1
-            # transitions
-            @test u[end].cell.kind[1:3] == [2, 1, 1] && u[end].cell.x[1] == 4.0
-            @test lr_counts(sol) == (0, 2, 1)
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        sol = lr_solve(prob, alg)
+        u = sol.u
+        # cell 4 retires at MCS 1 (`sites => medium`), cell 2 at MCS 3
+        @test count(==(4), u[2].ownership) == 25 && count(==(4), u[3].ownership) == 0
+        @test count(==(2), u[4].ownership) == 25 && count(==(2), u[5].ownership) == 0
+        @test u[end].cell.volume[1:4] == [25, 0, 25, 0]
+        @test all(iszero, u[end].cell.m1[:, [2, 4]])
+        # the other sites keep their owners
+        @test u[end].ownership == ifelse.((σ .== 2) .| (σ .== 4), Int32(0), σ)
+        # the retirement wins: cell 2 neither transitions nor divides; cell 1
+        # transitions
+        @test u[end].cell.kind[1:3] == [2, 1, 1] && u[end].cell.x[1] == 4.0
+        @test lr_counts(sol) == (0, 2, 1)
     end
 end
 
@@ -73,23 +69,21 @@ end
     prob = PottsProblem(
         LRBoth(; name = :bo), [ownership => σ, kind => fill(:A, 3)], (0, 4); capacity = 8
     )
-    lr_each_form() do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            sol = go(prob, alg)
-            u = sol.u[4]
-            d = findfirst(c -> c > 3 && u.cell.volume[c] > 0, eachindex(u.cell.volume))
-            @test d !== nothing
-            @test u.cell.volume[1] + u.cell.volume[d] == 25
-            # both halves: the new kind, the transition's value and the division's
-            @test u.cell.kind[[1, d]] == [2, 2]
-            @test u.cell.x[[1, d]] == [7.0, 7.0] && u.cell.w[[1, d]] == [3.0, 3.0]
-            # the cells that only transition
-            @test u.cell.kind[2:3] == [2, 2] && u.cell.x[2:3] == [7.0, 7.0]
-            @test u.cell.w[2:3] == [0.0, 0.0]
-            @test lr_counts(sol) == (1, 0, 3)
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        sol = lr_solve(prob, alg)
+        u = sol.u[4]
+        d = findfirst(c -> c > 3 && u.cell.volume[c] > 0, eachindex(u.cell.volume))
+        @test d !== nothing
+        @test u.cell.volume[1] + u.cell.volume[d] == 25
+        # both halves: the new kind, the transition's value and the division's
+        @test u.cell.kind[[1, d]] == [2, 2]
+        @test u.cell.x[[1, d]] == [7.0, 7.0] && u.cell.w[[1, d]] == [3.0, 3.0]
+        # the cells that only transition
+        @test u.cell.kind[2:3] == [2, 2] && u.cell.x[2:3] == [7.0, 7.0]
+        @test u.cell.w[2:3] == [0.0, 0.0]
+        @test lr_counts(sol) == (1, 0, 3)
     end
 end
 
@@ -106,19 +100,17 @@ end
     r = 0.25
     # the clock gains r in every MCS that the cell starts as A
     a(t, from, to) = r * count(s -> !(from <= s < to), 0:(t - 1))
-    lr_each_form(; planner = false) do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            u = go(prob, alg).u
-            m(c) = [v.cell.ck₊lr_m[c] for v in u]
-            @test [v.cell.kind[1] for v in u] == [1, 1, 1, 2, 2, 2, 1, 1, 1, 1]
-            @test m(1) ≈ [a(t, 3, 6) for t in 0:9]
-            @test m(2) ≈ [t < 6 ? a(t, 3, 6) : r * (t - 6) for t in 0:9]
-            @test m(3) ≈ r .* (0:9)
-            # the component never runs in a cell that is never of its kinds
-            @test all(iszero, m(4))
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        u = lr_solve(prob, alg).u
+        m(c) = [v.cell.ck₊lr_m[c] for v in u]
+        @test [v.cell.kind[1] for v in u] == [1, 1, 1, 2, 2, 2, 1, 1, 1, 1]
+        @test m(1) ≈ [a(t, 3, 6) for t in 0:9]
+        @test m(2) ≈ [t < 6 ? a(t, 3, 6) : r * (t - 6) for t in 0:9]
+        @test m(3) ≈ r .* (0:9)
+        # the component never runs in a cell that is never of its kinds
+        @test all(iszero, m(4))
     end
 end
 
@@ -134,25 +126,23 @@ end
         LRNamed(; name = :nm), [ownership => lr_blocks(2), kind => fill(:A, 2)], (0, 3)
     )
     draws = Dict{String, Vector{Float64}}()
-    lr_each_form(; planner = false) do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            sol = go(prob, alg)
-            x = sol.u[end].cell.x[1:6]
-            @test sol.u[2].cell.x[1:6] == fill(-1.0, 6)
-            # one uniform draw per cell, each its own
-            @test all(v -> 0 <= v < 1, x) && allunique(x)
-            draws["$label, $(nameof(typeof(alg)))"] = x
-            # `:C` is kind 3
-            @test go(named, alg).u[end].cell.kind[1:2] == [3, 3]
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        sol = lr_solve(prob, alg)
+        x = sol.u[end].cell.x[1:6]
+        @test sol.u[2].cell.x[1:6] == fill(-1.0, 6)
+        # one uniform draw per cell, each its own
+        @test all(v -> 0 <= v < 1, x) && allunique(x)
+        draws["$(nameof(typeof(alg)))"] = x
+        # `:C` is kind 3
+        @test lr_solve(named, alg).u[end].cell.kind[1:2] == [3, 3]
     end
-    # the draws are a function of the seed, the MCS and the cell: every form and
-    # algorithm draws the same numbers
+    # the draws are a function of the seed, the MCS and the cell: every algorithm draws
+    # the same numbers
     @test allequal(values(draws))
     @test lr_solve(remake(prob; seed = 8), SequentialCPM()).u[end].cell.x[1:6] !=
-        draws["default, SequentialCPM"]
+        draws["SequentialCPM"]
 end
 
 @testitem "@retire with a cadence: the rule runs at multiples of `n`" setup = [
@@ -164,43 +154,30 @@ end
     prob = PottsProblem(sys, [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6))
     @test prob.f.lifecycle.every == 1
     @test !haskey(prob.u0.cell, :m1)
-    lr_each_form(; planner = false) do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            sol = go(prob, alg)
-            vol(c) = [v.cell.volume[c] for v in sol.u]
-            # cell 1 meets its condition from MCS 1 and goes at MCS 3; cell 2's rule of
-            # cadence 1 takes it at MCS 1; cell 3 stays
-            @test vol(1) == [25, 25, 25, 25, 0, 0, 0]
-            @test vol(2) == [25, 25, 0, 0, 0, 0, 0]
-            @test vol(3) == fill(25, 7)
-            @test lr_counts(sol) == (0, 2, 0)
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        sol = lr_solve(prob, alg)
+        vol(c) = [v.cell.volume[c] for v in sol.u]
+        # cell 1 meets its condition from MCS 1 and goes at MCS 3; cell 2's rule of
+        # cadence 1 takes it at MCS 1; cell 3 stays
+        @test vol(1) == [25, 25, 25, 25, 0, 0, 0]
+        @test vol(2) == [25, 25, 0, 0, 0, 0, 0]
+        @test vol(3) == fill(25, 7)
+        @test lr_counts(sol) == (0, 2, 0)
     end
 end
 
-@testitem "@transition and @retire: the planner needs the moment trackers" setup = [
+@testitem "@transition and @retire: moment trackers only with divisions" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
-    using Potts: CorePotts
-    # a model with removals and transitions alone keeps no moments: the pipeline runs it,
-    # and the planner (its other form) refuses it with a typed error
+    # a model with removals and transitions alone keeps no moments, and runs
     prob = PottsProblem(
         LRCadence(; name = :cd), [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6)
     )
     @test !haskey(prob.u0.cell, :m1)
-    integ = init(prob, SequentialCPM(); saveat = 1)
-    @test integ.lcache.device isa CorePotts.LifecyclePipeline
-    on = CorePotts._PIPELINE_ON[]
-    CorePotts._PIPELINE_ON[] = false
-    try
-        @test_throws ArgumentError init(prob, SequentialCPM(); saveat = 1)
-        @test_throws "moment trackers" init(prob, SequentialCPM(); saveat = 1)
-    finally
-        CorePotts._PIPELINE_ON[] = on
-    end
+    @test lr_solve(prob, SequentialCPM()).retcode == Potts.SciMLBase.ReturnCode.Success
     # a model with a division keeps them
     rt = PottsProblem(
         LRRetire(; name = :rt), [ownership => lr_blocks(4), kind => [:A, :A, :A, :B]],
@@ -412,23 +389,21 @@ end
         capacity = 8
     )
     seen = Dict{String, Any}()
-    lr_each_form() do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            u = go(prob, alg).u[4]
-            @test u.cell.kind[1:3] == [2, 2, 1] && u.cell.w[1:3] == [3.0, 3.0, 0.0]
-            @test u.cell.k_seen[1:2] == [1.0, 1.0] && u.cell.w_seen[1:2] == [0.0, 0.0]
-            # the partner's generation and serial before its division (a daughter takes
-            # the next ones)
-            @test u.cell.g_seen[1:2] == [1.0, 1.0] && u.cell.b_seen[1:2] == [2.0, 1.0]
-            seen["$label, $(nameof(typeof(alg)))"] = (
-                u.cell.k_seen[1:2], u.cell.w_seen[1:2], u.cell.g_seen[1:2],
-                u.cell.b_seen[1:2],
-            )
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        u = lr_solve(prob, alg).u[4]
+        @test u.cell.kind[1:3] == [2, 2, 1] && u.cell.w[1:3] == [3.0, 3.0, 0.0]
+        @test u.cell.k_seen[1:2] == [1.0, 1.0] && u.cell.w_seen[1:2] == [0.0, 0.0]
+        # the partner's generation and serial before its division (a daughter takes
+        # the next ones)
+        @test u.cell.g_seen[1:2] == [1.0, 1.0] && u.cell.b_seen[1:2] == [2.0, 1.0]
+        seen["$(nameof(typeof(alg)))"] = (
+            u.cell.k_seen[1:2], u.cell.w_seen[1:2], u.cell.g_seen[1:2],
+            u.cell.b_seen[1:2],
+        )
     end
-    @test length(seen) == 6 && allequal(values(seen))
+    @test length(seen) == 2 && allequal(values(seen))
 end
 
 @testitem "@transition: a retiring or dividing partner reads as before the MCS" setup = [
@@ -523,19 +498,14 @@ end
     end
     before, after = medium_contacts(σ), medium_contacts(ifelse.(σ .== 2, Int32(0), σ))
     @test before < after
-    # the default form of this model is the pipeline
-    integ = init(prob, SequentialCPM(); saveat = 1)
-    @test integ.lcache.device isa CorePotts.LifecyclePipeline
     seen = Dict{String, Float64}()
-    lr_each_form(; planner = false) do label, go
-        @testset "$label, $(nameof(typeof(alg)))" for alg in (
-                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
-            )
-            u = go(prob, alg).u
-            @test u[3].ownership == σ && u[4].cell.volume[1:2] == [25, 0]
-            @test u[4].cell.kind[1] == 2 && u[4].cell.z[1] == before
-            seen["$label, $(nameof(typeof(alg)))"] = u[4].cell.z[1]
-        end
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        u = lr_solve(prob, alg).u
+        @test u[3].ownership == σ && u[4].cell.volume[1:2] == [25, 0]
+        @test u[4].cell.kind[1] == 2 && u[4].cell.z[1] == before
+        seen["$(nameof(typeof(alg)))"] = u[4].cell.z[1]
     end
     @test length(seen) == 2 && allequal(values(seen))
 end

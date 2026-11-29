@@ -81,9 +81,6 @@
 # host read points (`_fold_lifecycle!`). A round whose scan or walk status is set changes
 # nothing after the failing stage and is counted; the host throws at the next read point.
 #
-# Temporary routing: models outside the slice (`_pipeline_slice`) keep the planner
-# (`lifecycle_planner.jl`). Removed before merge.
-#
 # Index bounds of the `@inbounds` below: a cell id (`c`, `d`, a link partner `b`) is ≤ the
 # capacity, the length of every cell column and of `events`; a list position `k` is ≤ the
 # listed events ≤ the capacity, the columns of the event records; a site `i` is ≤ the
@@ -101,24 +98,6 @@ const _ACC_REGIONS = _NACC + 2
 # divisions in a state without the moment trackers (an error, thrown on the host)
 const _ACC_NOMOMENTS = _NACC + 3
 const _PIPE_NACC = _NACC + 3
-
-# The switch of the routing: off, every model keeps the planner (the planner's own tests
-# turn it off). Removed before merge.
-const _PIPELINE_ON = Ref(true)
-
-"""
-    _pipeline_slice(lc, st, ctx, backend) -> Bool
-
-Whether the lifecycle `lc` of a model with state `st` and run context `ctx` runs through
-the pipeline on `backend`: every model but the negative control of the float atomics
-(`_FLOAT_ATOMICS`, which only the planner's sums read; as `_convert_slice`), which keeps
-the planner. The pipeline's `Int64` sums are paired 32-bit words (`_PairedArray`); with
-the `Int64` site index type (2³¹ − 1 sites or more) the walk's boxes and labels take
-64-bit atomic minima and maxima. Removed before merge.
-"""
-function _pipeline_slice(lc::Lifecycle, st, ctx, backend)   # removed before merge
-    return _PIPELINE_ON[] && !_FLOAT_ATOMICS[]
-end
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
 the state by frozen kinds; else `nothing`."""

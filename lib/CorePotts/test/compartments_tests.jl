@@ -406,29 +406,12 @@ end
             u = sol.u[end]
             # root 1 and lone cell 4
             @test sol.stats.lifecycle.deferred == 2
-            if CorePotts._PIPELINE_ON[]
-                # 2 free slots < 3 members: the cluster waits whole, and its nuclei's own
-                # divisions yield to it; lone cell 4 lies after root 1 in slot order, so
-                # it waits too (the deferrals are one cell-id prefix)
-                @test sol.stats.lifecycle.divisions == 0
-                @test u.cell.volume == Int32[208, 36, 36, 48, 0, 0]
-                @test u.cell.cluster[1:4] == Int32[1, 1, 1, 4]
-            else
-                # the planner (removed with it): only the root's event is deferred; nuclei
-                # 2 and 3 take the slots (2 → 5, 3 → 6) and stay in cluster 1; lone cell 4
-                # finds none and waits
-                @test sol.stats.lifecycle.divisions == 2
-                @test u.cell.volume == Int32[208, 18, 18, 48, 18, 18]
-                @test u.cell.cluster == Int32[1, 1, 1, 4, 1, 1]
-                function ys(c)
-                    return unique(
-                        coordinates(lat, i)[2]
-                            for i in 1:nsites(lat) if u.ownership[i] == c
-                    )
-                end
-                # their own (y) planes
-                @test maximum(ys(2)) < minimum(ys(5)) && maximum(ys(3)) < minimum(ys(6))
-            end
+            # 2 free slots < 3 members: the cluster waits whole, and its nuclei's own
+            # divisions yield to it; lone cell 4 lies after root 1 in slot order, so it
+            # waits too (the deferrals are one cell-id prefix)
+            @test sol.stats.lifecycle.divisions == 0
+            @test u.cell.volume == Int32[208, 36, 36, 48, 0, 0]
+            @test u.cell.cluster[1:4] == Int32[1, 1, 1, 4]
             @test u.cell.volume == brute(u, 6)
             @test u.cell.cluster_volume ==
                 recompute_cluster_volume(u.ownership, u.cell.cluster)

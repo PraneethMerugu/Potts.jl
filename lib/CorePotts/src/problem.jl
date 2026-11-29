@@ -1093,7 +1093,7 @@ Base.@nospecializeinfer function _init(
     kf = device_functions(prob.f)
     law = _device_law(_law(alg, prob.f), backend)
     key = RNGKey(prob.seed, prob.replica, prob.repeat)
-    # the conversion passes' pipelines (removed before merge: only the passes in the slice)
+    # the conversion passes' pipelines (a pass with an exact write type keeps the planner's)
     ctx = merge(ctx, convert_contexts(prob.f.phases, state, p, ctx, key, backend))
     cache = alg isa CheckerboardCPM ?
         CheckerboardCache(
@@ -1105,16 +1105,12 @@ Base.@nospecializeinfer function _init(
         BoundaryCache(state.ownership, ctx.mobility, ctx.lattice, ctx.proposal) :
         nothing
     _check_repeat(prob.f.phases, alg, cache)
-    fused_limits = _fused_lifecycle_limits(alg)
     lc = prob.f.lifecycle
-    # removed before merge: the pipeline for the models in its slice
-    pipeline = if lc !== nothing && _pipeline_slice(lc, state, ctx, backend)
-        (; lc, p, ctx, key, refresh = _lc_refresh(prob.f.sys, ctx.mobility))
-    else
-        nothing
-    end
     lcache = lc === nothing ? nothing :
-        LifecycleCache(backend, ndims(lat), ncells(prob.u0), state; fused_limits, pipeline)
+        LifecycleCache(
+            backend, ndims(lat), ncells(prob.u0), state,
+            (; lc, p, ctx, key, refresh = _lc_refresh(prob.f.sys, ctx.mobility))
+        )
     integ = PottsIntegrator(
         prob, alg, law, state, cache, lcache, prob.f, kf, p, ctx, backend, key,
         prob.tspan[1], prob.tspan[2], opts, Int[], Any[],

@@ -110,49 +110,41 @@ end
             )
         end
         E(c, g) = Potts.CorePotts.cell_entity(c, g)
-        # the lifecycle planner, staged on the CPU (both algorithms), then fused
-        for (label, alg, fused) in (
-                ("sequential", SequentialCPM(), false),
-                ("checkerboard", CheckerboardCPM(), false),
-                ("fused", CheckerboardCPM(), true),
+        for (label, alg) in (
+                ("sequential", SequentialCPM()), ("checkerboard", CheckerboardCPM()),
             )
-            Potts.CorePotts._FORCE_FUSED_LIFECYCLE[] = fused
-            try
-                st = solve(prob, alg; save_start = false).u[end].cell
-                gen, X, u = Array(st.generation), Array(st.X), Array(st.u)
-                live = findall(>(0), Array(st.volume))
-                parents = filter(c -> 3 <= c <= 6, live)
-                daughters = filter(c -> !(3 <= c <= 6) && X[c] != 0, live)
-                @test length(parents) == 4 && !isempty(daughters)
-                # some daughter took a reused slot
-                @test any(d -> gen[d] >= 2, daughters)
-                # the rule's stream, recovered from the parents alone (generation 1
-                # throughout)
-                ns = filter(n -> all(c -> X[c] == U(E(c, gen[c]), n, 8), parents), 0:63)
-                @test length(ns) == 1
-                n = only(ns)
-                for d in daughters
-                    # her generation after the increment
-                    @test X[d] == U(E(d, gen[d]), n, 8)
-                    # not the one before
-                    @test X[d] != U(E(d, gen[d] - 1), n, 8)
-                    @test X[d] != U(d, n, 8)                             # nor the raw id
-                end
-                # `@after_mcs u ~ rand()`: every live cell at its own (id, generation), one
-                # stream and MCS
-                hits = [
-                    (k, m)
-                        for k in 0:63, m in 0:10
-                        if all(c -> u[c] == U(E(c, gen[c]), k, m), live)
-                ]
-                @test length(hits) == 1
-                k, m = only(hits)
-                @test all(c -> u[c] != U(c, k, m), live)
-                @info "draw-address oracle ($label): $(length(daughters)) daughters, \
-                    generations $(gen[daughters])"
-            finally
-                Potts.CorePotts._FORCE_FUSED_LIFECYCLE[] = false
+            st = solve(prob, alg; save_start = false).u[end].cell
+            gen, X, u = Array(st.generation), Array(st.X), Array(st.u)
+            live = findall(>(0), Array(st.volume))
+            parents = filter(c -> 3 <= c <= 6, live)
+            daughters = filter(c -> !(3 <= c <= 6) && X[c] != 0, live)
+            @test length(parents) == 4 && !isempty(daughters)
+            # some daughter took a reused slot
+            @test any(d -> gen[d] >= 2, daughters)
+            # the rule's stream, recovered from the parents alone (generation 1
+            # throughout)
+            ns = filter(n -> all(c -> X[c] == U(E(c, gen[c]), n, 8), parents), 0:63)
+            @test length(ns) == 1
+            n = only(ns)
+            for d in daughters
+                # her generation after the increment
+                @test X[d] == U(E(d, gen[d]), n, 8)
+                # not the one before
+                @test X[d] != U(E(d, gen[d] - 1), n, 8)
+                @test X[d] != U(d, n, 8)                             # nor the raw id
             end
+            # `@after_mcs u ~ rand()`: every live cell at its own (id, generation), one
+            # stream and MCS
+            hits = [
+                (k, m)
+                    for k in 0:63, m in 0:10
+                    if all(c -> u[c] == U(E(c, gen[c]), k, m), live)
+            ]
+            @test length(hits) == 1
+            k, m = only(hits)
+            @test all(c -> u[c] != U(c, k, m), live)
+            @info "draw-address oracle ($label): $(length(daughters)) daughters, \
+                generations $(gen[daughters])"
         end
     end
 end

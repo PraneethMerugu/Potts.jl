@@ -53,8 +53,8 @@
 #
 # A slot event takes a slot only when it converts a site, so no slot or serial is spent on
 # an event that converts nothing. The pipeline lives in the run context (`_CV_CTX`), one
-# per pass, so it follows the integrator; a pass called without it (outside the slice,
-# `_convert_slice`) runs the planner's pass.
+# per pass, so it follows the integrator; a pass called without it (a pass with an exact
+# write type, `_convert_slice`) runs the planner's pass.
 #
 # Index bounds of the `@inbounds` below: a cell id (`c`, `f`, `t`, `r`, `d`, a cluster id)
 # is ≤ the capacity, the length of every cell column and every per-cell buffer; a list
@@ -79,12 +79,11 @@ Adapt.adapt_structure(to, ::ConvertHandle) = nothing
     _convert_slice(ph, st, ctx, backend) -> Bool
 
 Whether pass `ph` on state `st` with run context `ctx` runs through the pipeline on
-`backend`: the pipeline switched on, the pass scratch present, and every compound write
-into a float or integer column (the exact number types add in site order on the host,
-`_cv_writes!`). Every other pass keeps the planner's. Removed with the planner's pass.
+`backend`: the pass scratch present, and every compound write into a float or integer
+column. A pass with an exact write type (neither float nor integer, added in site order on
+the host, `_cv_writes!`) keeps the planner's.
 """
 function _convert_slice(ph::ConvertPass, st, ctx, backend)
-    _PIPELINE_ON[] && !_FLOAT_ATOMICS[] || return false
     haskey(st.cell, _CV_FROM) || return false
     dsts = map(P -> P(st), ph.wcols)
     return all(d -> _wfloat(eltype(d)) || eltype(d) <: Integer, dsts)

@@ -559,8 +559,6 @@ end
             dev = cr_release_summary(solve!(integ).u[end])
             @test Symbol(integ.retcode) === :Success
             @test dev == cpu
-            staged = CheckerboardCPM(; fused_lifecycle_max_sites = 0)
-            @test cr_release_summary(solve(prob, staged; backend).u[end]) == cpu
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
         end

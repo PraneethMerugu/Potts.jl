@@ -279,35 +279,7 @@ lr_counts(sol) = (
     sol.stats.lifecycle.transitions,
 )
 
-"""Every CPU lifecycle form: the pipeline (a model in its slice), the staged planner and
-the fused planner (with `planner`; the planner needs the moment trackers, which a model
-without divisions does not keep). Calls `f(label, solve)` with `solve(prob, alg)`."""
-function lr_each_form(f; planner::Bool = true)
-    f("default", lr_solve)
-    planner || return nothing
-    on = CorePotts._PIPELINE_ON[]
-    CorePotts._FORCE_FUSED_LIFECYCLE[] = true
-    CorePotts._PIPELINE_ON[] = false
-    try
-        for (label, form) in (
-                "fused" => CorePotts._FORM_FUSED, "staged" => CorePotts._FORM_STAGED,
-            )
-            f(
-                label, (prob, alg) -> begin
-                    integ = init(prob, alg; saveat = 1)
-                    integ.lcache.device.form[] = form
-                    solve!(integ)
-                end
-            )
-        end
-    finally
-        CorePotts._FORCE_FUSED_LIFECYCLE[] = false
-        CorePotts._PIPELINE_ON[] = on
-    end
-    return nothing
-end
-
-export lr_blocks, lr_solve, lr_counts, lr_each_form
+export lr_blocks, lr_solve, lr_counts
 export LRSwitch, LRRetire, LRBoth, LRDormant, LRDraw, LRCadence, LRNamed, LRPartner
 export LROwnContacts, LRRacePairs, lr_race_problem, LRRaceClusters
 export lr_race_cluster_problem

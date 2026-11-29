@@ -127,7 +127,7 @@ Return `event` as fired by rule `i`, for the trigger of a `Lifecycle(…; rules 
 
 The event is in the low byte and the rule index `i ≥ 1` above it, so only that rule's
 daughter state rule runs. When no rule fires, return [`EVENT_NONE`](@ref) itself, not
-`ruled_event(EVENT_NONE, i)`: a nonzero value counts as an event and runs the planner.
+`ruled_event(EVENT_NONE, i)`: a nonzero value counts as an event.
 
 # Arguments
 - `event`: the trigger code.
@@ -725,8 +725,8 @@ end
 # ---------------------------------------------------------------------------------------
 # Scratch
 
-"""Lifecycle scratch: buffers sized by capacity on the state's backend, and the planner's
-state (`LifecyclePlanner`)."""
+"""Lifecycle scratch: buffers sized by capacity on the state's backend, and the pipeline
+(`LifecyclePipeline`)."""
 struct LifecycleCache{E, D, R, NM, B, DL}
     events::E
     daughter::D
@@ -736,26 +736,10 @@ struct LifecycleCache{E, D, R, NM, B, DL}
     device::DL
 end
 
-# `pipeline`: `(; lc, p, ctx, key, refresh)` of a model in the pipeline's slice
-# (`_pipeline_slice`; removed before merge), else `nothing`
-function LifecycleCache(
-        backend, N::Int, capacity::Int, st = nothing; fused_limits = (;),
-        pipeline = nothing
-    )
+# `q`: `(; lc, p, ctx, key, refresh)` of the model
+function LifecycleCache(backend, N::Int, capacity::Int, st, q)
     T = Exec.default_float(backend)
-    device = if pipeline === nothing
-        # the pipeline needs the moments only for a division (counted, thrown on the host)
-        st === nothing || haskey(st.cell, :m1) || throw(
-            ArgumentError(
-                "the lifecycle planner needs the moment trackers: add \
-                `init_moments(σ, lattice, capacity)` to the cell state"
-            )
-        )
-        LifecyclePlanner(backend, N, capacity, st; fused_limits...)
-    else
-        q = pipeline
-        LifecyclePipeline(backend, st, q.lc, q.p, q.ctx, q.key, q.refresh)
-    end
+    device = LifecyclePipeline(backend, st, q.lc, q.p, q.ctx, q.key, q.refresh)
     return LifecycleCache(
         KernelAbstractions.zeros(backend, Int32, capacity),
         KernelAbstractions.zeros(backend, Int32, capacity),

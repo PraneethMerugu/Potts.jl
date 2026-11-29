@@ -289,34 +289,19 @@ end
         NucleusLate(; name = :nl), [ownership => σ, kind => kinds, cluster => groups],
         (0, 4)
     )
-    function run(pipeline)
-        on = CorePotts._PIPELINE_ON[]
-        CorePotts._PIPELINE_ON[] = pipeline
-        try
-            integ = init(prob, SequentialCPM(; proposal = Moore(1)); save_everystep = false)
-            @test (integ.lcache.device isa CorePotts.LifecyclePipeline) == pipeline
-            solve!(integ)
-            return integ.sol.u[end], integ.stats.lifecycle
-        finally
-            CorePotts._PIPELINE_ON[] = on
-        end
-    end
-    rows = map((true, false)) do pipeline
-        v, s = run(pipeline)
-        live = findall(>(0), Array(v.cell.volume))
-        kd, cl = Array(v.cell.kind), Array(v.cell.cluster)
-        roots = unique(cl[live])
-        # every cluster divided, each half a cytoplasm and a late nucleus
-        @test length(live) == 36 && length(roots) == 18
-        @test all(r -> sort(kd[filter(c -> cl[c] == r, live)]) == [1, 3], roots)
-        @test all(==(1), Array(v.cell.mass)[live])
-        @test s.divisions == 18 && s.transitions == 9
-        @test Array(v.cell.cluster_volume) ==
-            CorePotts.recompute_cluster_volume(Array(v.ownership), cl)
-        sort([(kd[c], Array(v.cell.tag)[c]) for c in live])
-    end
-    # the pipeline and the planner agree on the cells' kinds and values
-    @test rows[1] == rows[2]
+    integ = init(prob, SequentialCPM(; proposal = Moore(1)); save_everystep = false)
+    solve!(integ)
+    v, s = integ.sol.u[end], integ.stats.lifecycle
+    live = findall(>(0), Array(v.cell.volume))
+    kd, cl = Array(v.cell.kind), Array(v.cell.cluster)
+    roots = unique(cl[live])
+    # every cluster divided, each half a cytoplasm and a late nucleus
+    @test length(live) == 36 && length(roots) == 18
+    @test all(r -> sort(kd[filter(c -> cl[c] == r, live)]) == [1, 3], roots)
+    @test all(==(1), Array(v.cell.mass)[live])
+    @test s.divisions == 18 && s.transitions == 9
+    @test Array(v.cell.cluster_volume) ==
+        CorePotts.recompute_cluster_volume(Array(v.ownership), cl)
 end
 
 @testitem "cell and cluster divisions in one model on the device" setup = [

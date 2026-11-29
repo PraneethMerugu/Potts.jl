@@ -1010,91 +1010,17 @@ _plane(::RandomPlane, ::Type{T}) where {T} = RandomPlane{T}()
 _plane(normal, ::Type) = normal
 
 """
-Enqueue the lifecycle of MCS `mcs`. `refresh` is `nothing` or `(frozen, kinds)` of a
-standard-rule frozen mask; `stats` counts the pipeline probe's wait and read. Returns the
-number of kernel launches. The pipeline waits for its probe on every backend and ends a
-round without events there (`_run_pipeline!`). The planner synchronizes and transfers
-nothing on a device; on the CPU its quiet round ends after the trigger kernel.
-`cache.device.par[]` is the planner round's event-flag slot (`_events_on`).
+Enqueue the lifecycle of MCS `mcs` through its pipeline (`_run_pipeline!`). `refresh` is
+`nothing` or `(frozen, kinds)` of a standard-rule frozen mask; `stats` counts the pipeline
+probe's wait and read. Returns the number of kernel launches. The pipeline waits for its
+probe on every backend and ends a round without events there.
 """
 function run_lifecycle!(
         lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, refresh, stats = nothing
     )
     D = cache.device
-    # removed before merge: the pipeline (`_pipeline_slice`)
-    if D isa LifecyclePipeline
-        sync_launch!(D, (; st, ctx, key, lc, refresh))
-        return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend, stats)
-    end
-    mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
-    r = (D.round[] += 1)
-    par = Int32(isodd(r) ? 1 : 2)
-    D.par[] = par
-    round = Int32(r % typemax(Int32))
-    T = eltype(cache.normals)
-    buf = (; cache.events, cache.daughter, cache.removed, cache.normals, cache.bias)
-    fns = (;
-        lc.before, lc.trigger, normal = _plane(lc.normal, T),
-        cnormal = _plane(lc.cluster_normal, T), lc.kind, lc.daughter_kind, lc.divide!,
-        lc.cluster_divide!, lc.release, lc.owner_changed, lc.transition!,
-    )
-    surface = haskey(st.cell, :surface) && haskey(ctx, :surface)
-    csurface = _has_clusters(st) && haskey(st.cell, :cluster_surface) &&
-        haskey(ctx, :surface)
-    nsite = length(st.ownership)
-    opt = (;
-        surf = surface ? st.cell.surface : nothing,
-        cvol = if _has_clusters(st) && haskey(st.cell, :cluster_volume)
-            st.cell.cluster_volume
-        else
-            nothing
-        end,
-        csurf = csurface ? st.cell.cluster_surface : nothing,
-        rel = haskey(ctx, :surface) ? ctx.surface : nothing, refresh,
-        su = if surface
-            _units_for(eltype(st.cell.surface), ctx.surface, nsite, backend)
-        else
-            nothing
-        end,
-        cu = if csurface
-            _units_for(eltype(st.cell.cluster_surface), ctx.surface, nsite, backend)
-        else
-            nothing
-        end,
-        cc = _contact_counts(ctx), ccols = _count_columns(st, _contact_counts(ctx)),
-        eul = _euler_columns(st.cell),
-        births = _births(st),
-    )
-    CL = Val(_has_clusters(st))
-    if D.form[] == _FORM_FUSED
-        D.proven[] && return _run_fused!(
-            D, buf, fns, opt, par, round, lc.rules, CL, st, p, ctx, key, mcs
-        )
-        n = try
-            _LAUNCH_FAULT[] == _FORM_FUSED && throw(ArgumentError("launch refused (test)"))
-            _run_fused!(D, buf, fns, opt, par, round, lc.rules, CL, st, p, ctx, key, mcs)
-        catch e
-            _form_failed!(D, e)
-        end
-        n > 0 && (D.proven[] = true; return n)
-    end
-    if !D.proven[]
-        # The first launch of the staged form: every kernel is compiled (with this launch's
-        # argument types) before any is enqueued, and the planner's workgroup is fitted to
-        # its pipeline's limit (`_fit_plan_wg!`). Every other kernel's group is sized by the
-        # backend from its own limit (`Exec.launch!`), so the form always launches.
-        compile = _CompileOnly()
-        _run_staged!(
-            D, buf, fns, opt, par, round, lc.rules, CL,
-            st, p, ctx, key, mcs, backend, compile
-        )
-        _compile!(compile, backend)
-        D.proven[] = true
-    end
-    return _run_staged!(
-        D, buf, fns, opt, par, round, lc.rules, CL,
-        st, p, ctx, key, mcs, backend, _Enqueue()
-    )
+    sync_launch!(D, (; st, ctx, key, lc, refresh))
+    return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend, stats)
 end
 
 # The first launch of the fused form failed (e.g. its workgroup exceeds the kernel's

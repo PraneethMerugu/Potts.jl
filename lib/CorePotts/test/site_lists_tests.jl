@@ -22,17 +22,12 @@ end
         @test CorePotts.site_index_type(typemax(Int32) - Int32(1)) === Int32
         @test CorePotts.site_index_type(typemax(Int32)) === Int64
         @test CorePotts.site_index_type(Int64(typemax(Int32)) + 1) === Int64
-        function forced(f, wide::Bool; device = false)
-            on = CorePotts._PIPELINE_ON[]     # the planner: removed with it
+        function forced(f, wide::Bool)
             CorePotts._FORCE_WIDE_SITES[] = wide
-            CorePotts._FORCE_FUSED_LIFECYCLE[] = device
-            CorePotts._PIPELINE_ON[] = false
             try
                 return f()
             finally
-                CorePotts._PIPELINE_ON[] = on
                 CorePotts._FORCE_WIDE_SITES[] = false
-                CorePotts._FORCE_FUSED_LIFECYCLE[] = false
             end
         end
         S = 10
@@ -42,30 +37,26 @@ end
             CPMFunction(gg_delta_H; temperature = gg_temperature), initial_state(σ, kinds),
             Lattice((30, 30)), (0, 15), gg_params()
         )
-        # (problem, algorithm, fused lifecycle form): a mask that a transition and a removal
-        # change (the host refresh's counters, the mobile-site list, the planner's
-        # counters), a static mask, and a lattice without one
+        # (problem, algorithm): a mask that a transition and a removal change (the host
+        # refresh's counters, the mobile-site list, the lifecycle's counters), a static
+        # mask, and a lattice without one
         cases = [
-            (fk_problem(fk_flip(S); kind = fk_swap), SequentialCPM(), false),
-            (
-                fk_problem(fk_flip(S); kind = fk_swap),
-                SequentialCPM(; skip_interior = true), false,
-            ),
-            (fk_problem(rm2), SequentialCPM(), false),
-            (fk_problem(rm2), SequentialCPM(; skip_interior = true), false),
-            (fk_problem(fk_flip(S); kind = fk_swap), CheckerboardCPM(), false),
-            (fk_problem(fk_flip(S); kind = fk_swap), CheckerboardCPM(), true),
-            (fk_problem(rm2), CheckerboardCPM(), true),
+            (fk_problem(fk_flip(S); kind = fk_swap), SequentialCPM()),
+            (fk_problem(fk_flip(S); kind = fk_swap), SequentialCPM(; skip_interior = true)),
+            (fk_problem(rm2), SequentialCPM()),
+            (fk_problem(rm2), SequentialCPM(; skip_interior = true)),
+            (fk_problem(fk_flip(S); kind = fk_swap), CheckerboardCPM()),
+            (fk_problem(rm2), CheckerboardCPM()),
             (
                 fk_problem(fk_flip(S); kind = fk_swap, sys = nothing),
-                SequentialCPM(; skip_interior = true), false,
+                SequentialCPM(; skip_interior = true),
             ),
-            (plain, SequentialCPM(; skip_interior = true), false),
+            (plain, SequentialCPM(; skip_interior = true)),
         ]
-        for (prob, alg, device) in cases, seed in 1:2
+        for (prob, alg) in cases, seed in 1:2
             p = remake(prob; seed)
-            narrow = forced(() -> solve(p, alg; saveat = 1), false; device)
-            wide = forced(() -> solve(p, alg; saveat = 1), true; device)
+            narrow = forced(() -> solve(p, alg; saveat = 1), false)
+            wide = forced(() -> solve(p, alg; saveat = 1), true)
             @test narrow.retcode == ReturnCode.Success && wide.retcode == ReturnCode.Success
             @test all(
                 i -> wide.u[i].ownership == narrow.u[i].ownership &&
@@ -77,7 +68,7 @@ end
             @test wide.stats.refreshes == narrow.stats.refreshes
             # the widths reach every list and counter the run has; unforced, they stay Int32
             for (w, T) in ((true, Int64), (false, Int32))
-                integ = forced(() -> init(p, alg), w; device)
+                integ = forced(() -> init(p, alg), w)
                 mob = integ.ctx.mobility
                 mob isa CorePotts.MaskMobility && @test eltype(mob.sites) === T
                 integ.cache isa CorePotts.BoundaryCache &&
@@ -85,9 +76,6 @@ end
                 integ.mscratch === nothing || @test eltype(integ.mscratch.host) === T
                 dl = integ.lcache === nothing ? nothing : integ.lcache.device
                 dl === nothing || @test eltype(dl.dv.mcnt) === T
-                # every lifecycle runs the planner; the fused form only where forced
-                @test (dl !== nothing) == (integ.lcache !== nothing)
-                dl === nothing || @test device == (dl.fused! !== nothing)
             end
         end
     end

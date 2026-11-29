@@ -9,7 +9,7 @@
 # `fresh` kind and clusters; with Euler columns and an `Int16` or `Int64` ownership (in
 # the pipeline alone: the sweeps take an `Int32` ownership); with pieces columns, cluster
 # surfaces (integer, and float over a weighted relation) and a contact count over a
-# weighted relation; on the CPU and on a device. The pass also equals the planner's.
+# weighted relation; on the CPU and on a device.
 # Negative controls: a reference with another MCS's `decide`, a reference that gives a
 # slot event that converts nothing a slot, and a corrupted tracker.
 
@@ -329,20 +329,6 @@ function cv_bounded(prob, rounds, items)
     )
     return (; same, recount, kept, counts, acc)
 end
-"""The host state after `rounds` MCS of `prob` with the planner's pass (pipeline off)."""
-function cv_planner(prob, rounds)
-    on = CorePotts._PIPELINE_ON[]
-    CorePotts._PIPELINE_ON[] = false
-    try
-        integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
-        haskey(integ.ctx, Symbol("#convert")) && error("the pass is in the pipeline")
-        foreach(_ -> step!(integ), 1:rounds)
-        return host(integ.state)
-    finally
-        CorePotts._PIPELINE_ON[] = on
-    end
-end
-
 # Six cells in bands of two rows on a closed 12×12 lattice, cell `c` in rows `2c - 1` and
 # `2c`. Entities 1 to 5 (each its own `from`) form a chain 1 → 2 → 3 → slot and a cycle
 # 4 ↔ 5; the odd sites (the first row of each band) convert.
@@ -558,18 +544,10 @@ end
     @test_throws ArgumentError init(prob, SequentialCPM())
     @test_throws "needs a float contact count" init(prob, SequentialCPM())
     # a write scratch of fewer rows than the pass's compound writes: refused when the
-    # pipeline is built, and by the planner's pass when it writes
+    # pipeline is built
     prob = cv_problem(Xoshiro(9), lat; n = 24, spare = 6, writes = 2)
     @test_throws ArgumentError init(prob, SequentialCPM())
     @test_throws "writes = 3" init(prob, SequentialCPM())
-    on = CorePotts._PIPELINE_ON[]
-    CorePotts._PIPELINE_ON[] = false
-    try
-        integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
-        @test_throws "writes = 3" foreach(_ -> step!(integ), 1:4)
-    finally
-        CorePotts._PIPELINE_ON[] = on
-    end
     # no moment trackers
     prob = cv_problem(Xoshiro(9), lat; n = 24, spare = 6, moments = false)
     @test !haskey(prob.u0.cell, :m1)
@@ -687,8 +665,6 @@ end
     @test new > 6 && host(res.integ.state).cell.kind[new] == CV_FRESH
     to(c) = c > 5 ? c : CV_CHAIN_TO[c] == 0 ? new : CV_CHAIN_TO[c]
     @test all(i -> σ[i] == (isodd(i) ? to(σ0[i]) : σ0[i]), eachindex(σ))
-    # the planner's pass does the same (each entity its own `from`)
-    @test visible(host(res.integ.state)) == visible(cv_planner(prob, 1))
     # a second round: the chain's cells convert again
     @test cv_compare(prob, 3).same
 end
@@ -705,7 +681,6 @@ end
     u = host(res.integ.state)
     @test u.cell.volume[7] == 12 && u.cell.kind[7] == CV_FRESH
     @test u.model[NEXT_BIRTH][1] == prob.u0.model[NEXT_BIRTH][1] + 1
-    @test visible(u) == visible(cv_planner(prob, 1))
     # control: a reference that gives the slot events that convert nothing a slot differs
     @test !cv_compare(prob, 1; unused = true).same
 end
@@ -735,14 +710,12 @@ end
     end
 end
 
-@testitem "convert pipeline: equals the planner's pass" setup = [
+@testitem "convert pipeline: own and shared from cells, with and without clusters" setup = [
     CP_convert_pipeline,
 ] tags = [:corepotts, :convert] begin
-    # Both decide every candidate and give a slot only to the slot events that convert, in
-    # the order of the entities' `from` cells, so the states are equal: with each entity
-    # its own `from` and with random `from` cells (shared ones, chains and cycles). (The
-    # planner also skips cells too large for its moment scratch; these cells are far below
-    # that bound.)
+    # The pass decides every candidate and gives a slot only to the slot events that
+    # convert, in the order of the entities' `from` cells, as the reference: with each
+    # entity its own `from` and with random `from` cells (shared ones, chains and cycles).
     rng = Xoshiro(2028)
     cases = ((Lattice((36, 36)), 24), (Lattice((12, 12, 10); boundary = Closed()), 16))
     chained = 0
@@ -753,7 +726,6 @@ end
         @test res.same && res.recount
         @test res.counts.used > 0 && res.counts.deferred == 0
         chained += res.counts.chained
-        @test visible(host(res.integ.state)) == visible(cv_planner(prob, 4))
     end
     @test chained > 0
 end
@@ -765,14 +737,8 @@ end
         Xoshiro(7), Lattice((36, 36)); n = 24, spare = 6,
         pass = (cv_pass(CV_FRESH), cv_pass(CV_FRESH))
     )
+    @test_throws ArgumentError init(prob, SequentialCPM())
     @test_throws "named `cvpass`" init(prob, SequentialCPM())
-    on = CorePotts._PIPELINE_ON[]
-    CorePotts._PIPELINE_ON[] = false
-    try
-        @test_throws ArgumentError init(prob, SequentialCPM())
-    finally
-        CorePotts._PIPELINE_ON[] = on
-    end
     two = (cv_pass(CV_FRESH), cv_pass(CV_FRESH; name = :other))
     @test init(
         cv_problem(Xoshiro(7), Lattice((36, 36)); n = 24, spare = 6, pass = two),
