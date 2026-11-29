@@ -1,18 +1,22 @@
 # the lifecycle on the device.
-# Decisions: D-089 (no synchronize on a quiet MCS; the lifecycle is planned on the device),
+# Decisions: D-089 (the lifecycle is planned on the device), D-365 (a lifecycle round
+# waits for a probe and reads its 4-byte event count; amends D-089's quiet-MCS rule),
 # D-085 (the transfer counters), D-081 (`frozen_kind_mask_tests.jl` mask counts), D-035
 # (lifecycle semantics, as amended), D-048 (ordinary tests, no parity harness).
 #
 # What is pinned. On a GPU backend (Metal here), with the counters of D-085
 # (`stats.syncs`, `stats.transfers`, `stats.transfer_bytes`):
-#  (i)   A quiet lifecycle MCS (no event) costs exactly 0 syncs / 0 transfers / 0 B, for
-#        every published model that has a lifecycle and for the fixtures below (F1–F3).
+#  (i)   A quiet lifecycle MCS (no event) costs exactly the probe of D-365: 1 sync,
+#        1 transfer, 4 B, plus 1 transfer of 4 B (the re-root flag) for a model with
+#        clusters, for every published model that has a lifecycle and for the fixtures
+#        below (F1–F3).
 #  (ii)  An event MCS's host traffic is O(events): on a division fixture with the same two
 #        divisions, the counter deltas of the event MCS (syncs, transfers, bytes) are the
 #        same whether the lattice is 16×8 or 64×32, whether the cells carry 1 or 8 cell
 #        quantities besides `V_target`, and whether the capacity is 6 or 60 slots; and for
-#        these plain divisions it is exactly 0 syncs / 0 transfers / 0 B (D-089: the whole
-#        lifecycle on the device, no host decision). Compartment (F2) and link (F3) event
+#        these plain divisions it is exactly the probe, 1 sync / 1 transfer / 4 B (D-365:
+#        the whole lifecycle on the device; the host reads only the event count).
+#        Compartment (F2) and link (F3) event
 #        MCS: the same traffic on a 16×16 and a 64×64 lattice (the one lifecycle
 #        pipeline runs them as well; their traffic does not grow with the lattice).
 #  (iii) Events keep their exact MCS and the results are those of the CPU path, in law:
@@ -32,10 +36,11 @@
 #        and `current_state(integ)` (`current_state`). Between those points they may lag on
 #        a device (documented, not tested); `reinit!`, `set_state!` and `merge` are not
 #        pinned.
-#  (v)   No GPU wait at all in a quiet lifecycle MCS (OpenVT, Akeeb): Metal.jl's
-#        `wait_cmdbuf!` is never called across a quiet window, counted with the
-#        test-only wrapper of `test/transfer_counts.jl` (Metal.jl 1.10.0 bodies; another
-#        Metal version fails loudly). Control: a checkpoint on the same integrator waits.
+#  (v)   No hidden GPU wait in a quiet lifecycle MCS (OpenVT, Akeeb): Metal.jl's
+#        `wait_cmdbuf!` is called only for the probe's sync and read (a counted sync waits
+#        once and a counted transfer twice: 3 waits per MCS), counted with the test-only
+#        wrapper of `test/transfer_counts_tests.jl` (Metal.jl 1.10.0 bodies; another Metal
+#        version fails loudly). Control: a checkpoint on the same integrator waits.
 # The CPU parts (fixture checks, oracles, both algorithms, counters all zero) run in the
 # PottsModels suite; the Metal parts run where Metal is loaded (`POTTS_GPU=metal`).
 #
@@ -45,20 +50,15 @@
 # counts transfers and at least σ's bytes); the scaled fixtures really differ in σ bytes,
 # cell columns and capacity; the mask fixture's mobile count changes at the transition,
 # so a stale count fails; the kind-B cell and the control cluster never divide.
-#
-# Today (the D-035 path) the Metal parts fail for these reasons: (i) every quiet lifecycle
-# MCS costs 1 sync / 1 transfer / 4 B (the trigger read-back); (ii) the event MCS copies σ
-# down (bytes grow with the lattice), every non-tracker cell column down and up (bytes
-# grow with the quantities) and whole capacity-sized arrays (bytes grow with capacity).
-# (ii) also: the event MCS of F1 is not 0 / 0 / 0, and F2/F3 copy σ down. (v): every
-# quiet lifecycle MCS waits (the read-back's sync and blit). (iii) and (iv) hold today and
-# pin what the device lifecycle must keep.
 
 @testsetup module DeviceLifecycleSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
 using Statistics: mean, var
 const ON_DEVICE = PottsDevices.on_device()
+# the probe of a lifecycle round on a device (D-365): one wait and one 4-byte read of the
+# event count (syncs, transfers, bytes)
+const PROBE = (1, 1, sizeof(Int32))
 device_lifecycle_counts(s) = (s.syncs, s.transfers, s.transfer_bytes)
 function device_lifecycle_run(s)
     return NamedTuple{fieldnames(typeof(s.lifecycle))}(
@@ -654,7 +654,7 @@ function check_read_points(r, prob)
         r.ru3[2] == device_lifecycle_attempts(DEVICE_LIFECYCLE_S + 3)
 end
 # =======================================================================================
-# (v) no GPU wait in a quiet lifecycle MCS
+# (v) no hidden GPU wait in a quiet lifecycle MCS
 
 # Test-only instrumentation, as in `test/transfer_counts.jl`: `Metal.wait_cmdbuf!` gains a
 # counter; the queue-depth back-pressure of `wait_oldest_cleanup!` (the host running ahead
@@ -723,12 +723,12 @@ end
     end
 end
 
-@testitem "device lifecycle (i): a quiet lifecycle MCS costs 0 syncs / 0 transfers / 0 B \
-    on the device" setup = [DeviceLifecycleSetup] tags = [
+@testitem "device lifecycle (i): a quiet lifecycle MCS costs one 4-byte probe read on the \
+    device" setup = [DeviceLifecycleSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "device lifecycle (i): a quiet lifecycle MCS costs 0 syncs / 0 transfers / 0 \
-        B on the device" begin
+    @testset "device lifecycle (i): a quiet lifecycle MCS costs one 4-byte probe read on \
+        the device" begin
         if ON_DEVICE
             backend = PottsDevices.device_backend()
             builders = device_lifecycle_published(Float32)
@@ -742,8 +742,10 @@ end
                 @test l0 == l1
                 # control: the counters are live here
                 @test ckd[2] >= 1 && ckd[3] >= 4
-                @test all(==((0, 0, 0)), deltas)
-                all(==((0, 0, 0)), deltas) ||
+                # D-365: the probe's wait and its 4-byte read (no published model has
+                # clusters)
+                @test all(==(PROBE), deltas)
+                all(==(PROBE), deltas) ||
                     @info "device lifecycle quiet lifecycle MCS" n deltas
             end
             # the division fixture: the MCS before and after its event MCS are quiet too
@@ -755,15 +757,15 @@ end
                 c = device_lifecycle_counts(integ.stats)
                 step!(integ)
                 mcs == DEVICE_LIFECYCLE_S ||
-                    @test device_lifecycle_counts(integ.stats) .- c == (0, 0, 0)
+                    @test device_lifecycle_counts(integ.stats) .- c == PROBE
             end
             # control: the event did fire
             @test checkpoint(integ).stats.lifecycle.divisions == 2
-            # compartments (events at MCS 1) and links with a removal (events at MCS 1 and
-            # 3)
-            for (make, events, n) in (
-                    (() -> cluster_problem(; T = Float32), (1,), 3),
-                    (() -> link_problem(; T = Float32), (1, 3), 5),
+            # compartments (events at MCS 1; a quiet round also reads the 4-byte re-root
+            # flag) and links with a removal (events at MCS 1 and 3)
+            for (make, events, n, quiet) in (
+                    (() -> cluster_problem(; T = Float32), (1,), 3, PROBE .* (1, 2, 2)),
+                    (() -> link_problem(; T = Float32), (1, 3), 5, PROBE),
                 )
                 integ = init(
                     make(), CheckerboardCPM(); backend, save_start = false,
@@ -773,7 +775,7 @@ end
                     c = device_lifecycle_counts(integ.stats)
                     step!(integ)
                     mcs in events ||
-                        @test device_lifecycle_counts(integ.stats) .- c == (0, 0, 0)
+                        @test device_lifecycle_counts(integ.stats) .- c == quiet
                 end
                 @test lifecycle_total(checkpoint(integ).stats) > 0   # control: events fired
             end
@@ -841,9 +843,9 @@ end
             for label in (:lattice, :quantities, :capacity)
                 @test ev[label] == ev[:base]
             end
-            # plain divisions: no host traffic (D-089)
-            @test ev[:base] == (0, 0, 0)
-            all(l -> ev[l] == (0, 0, 0), keys(ev)) ||
+            # plain divisions: only the probe (D-365)
+            @test ev[:base] == PROBE
+            all(l -> ev[l] == PROBE, keys(ev)) ||
                 @info "device lifecycle event-MCS traffic (syncs, transfers, bytes)" ev
             # compartments (event MCS 1) and links with a removal (event MCS 1 and 3): the
             # same traffic on 16×16 and 64×64 (host-planned cluster or link work may remain,
@@ -1032,12 +1034,12 @@ end
     end
 end
 
-@testitem "device lifecycle (v): no GPU wait in a quiet lifecycle MCS on Metal (OpenVT, \
-    Akeeb)" setup = [DeviceLifecycleSetup] tags = [
+@testitem "device lifecycle (v): no hidden GPU wait in a quiet lifecycle MCS on Metal \
+    (OpenVT, Akeeb)" setup = [DeviceLifecycleSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
     # at top level: the testset must see the new methods
-    @testset "device lifecycle (v): no GPU wait in a quiet lifecycle MCS on Metal \
+    @testset "device lifecycle (v): no hidden GPU wait in a quiet lifecycle MCS on Metal \
         (OpenVT, Akeeb)" begin
         if ON_METAL
             @test METAL_VERSION == v"1.10.0"
@@ -1070,8 +1072,11 @@ end
                 @test l0 == l1
                 # control: the wrapper counts the checkpoint's waits
                 @test WAITS[] - w0 - waits >= 1
-                @test waits == 0
-                waits == 0 ||
+                # only the probe's waits (D-365): a counted sync waits once and a counted
+                # transfer twice
+                probe = 4 * (PROBE[1] + 2 * PROBE[2])
+                @test waits == probe
+                waits == probe ||
                     @info "device lifecycle GPU waits in 4 quiet lifecycle MCS" n waits
             end
         end

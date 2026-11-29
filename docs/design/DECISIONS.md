@@ -1682,6 +1682,7 @@ Amended by D-360: the custom `remake_frozen` hook, `frozen_varies` and `init`'s 
 
 - **User decision** (2026-10-01), asked by the coordinator after the P6.0v audit: "Remove it, device-side (Recommended)".
 - **Rule.** On a GPU backend, lifecycle events are planned and applied on the device every lifecycle MCS, with no host decision and no read-back of the event count. Events keep their exact MCS (no backend difference). A quiet MCS of every model costs 0 syncs / 0 transfers / 0 B. D-035's "one 4-byte readback per checked MCS" is withdrawn for GPU backends; the CPU path is unchanged.
+- **Amended by D-365** (2026-11-28): a checked lifecycle MCS on a device reads its 4-byte event count again (the pipeline's probe), so a quiet MCS costs 1 sync / 1 transfer / 4 B. Planning on the device stays.
 - **Consequences.**
   - P6.0v1 builds the device planner (daughter-id allocation, rule-carrying events, cluster handling, link updates and tracker updates on the device) and drops the trigger read-back.
   - Frozen target (b) of `p6_0v_transfer_counters.jl` (1 / 1 / 4 B per quiet lifecycle MCS) changes to 0 / 0 / 0 B: P6.0v1 re-freezes that file under this decision (D-060 style; only (b)'s numbers change).
@@ -6285,6 +6286,17 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   small gain. The user's condition (stop if the sync costs more than the launches it
   saves) holds. On the CPU at `-t 4,0` the quiet round is already the probe: +1.6-2.2 µs
   against the planner, the KernelAbstractions task spawn of the multi-block count launch.
+- **Amends D-089.** D-089's quiet MCS of 0 syncs / 0 transfers / 0 B on a device is
+  withdrawn. A checked lifecycle MCS on a device costs the probe, 1 sync / 1 transfer /
+  4 B, quiet or not when the events need no other host read (plain divisions). A model with
+  clusters reads one more 4-byte flag in a quiet round (the re-root flag), 1 / 2 / 8 B.
+  Models without a lifecycle still cost 0 / 0 / 0. Test edits under the standing OK for
+  frozen edits, measured on ROCm 2026-11-29 (no other change):
+  `transfer_counters_tests.jl` target (b) becomes 1 / 1 / 4 B; `device_lifecycle_tests.jl`
+  (i) and (ii) expect the probe (1 / 2 / 8 B for the compartment fixture's quiet MCS);
+  the Metal-only wait checks (`device_lifecycle_tests.jl` (v), `launch_fusion_tests.jl`
+  (1)) expect the probe's 3 waits per lifecycle MCS. The Metal checks are not run on this
+  machine.
 
 ## D-366 `@convert` on the pipeline: pieces, cluster surfaces, weighted counts and exact write types (2026-11-28; user ruling on the planner removal plan)
 
