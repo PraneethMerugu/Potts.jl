@@ -6218,11 +6218,28 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   acc) -> acc`: the link partners of edge energies, the chain neighbors two links deep of
   angle terms, and every referent that the copy step reads (D-330 drive reads, cell
   references), recorded while the copy-step code is generated. A model without such reads
-  gets `reads = nothing`, as all ten gate models do. Copy-time reads of other cells go
-  through `CorePotts.read_cell`, whose test log checks that the read sets cover them. In a
-  model with read sets, `@on_copy` may write to a reference only `old`, `new`, 0 or an
-  `ifelse` of these (a `PottsCompileError` otherwise), so a written referent is a cell of
-  the item's own box.
+  gets `reads = nothing`, as all ten gate models do.
+- **Written references (review 2026-11-28).** An `@on_copy` update that writes a reference
+  records the written value as a referent: for `partner[new] ~ partner[old]`, the cell
+  that `partner[c]` names joins the read set of every cell c. A later copy in the same
+  launch can read that cell through the new reference, and the written value is computed
+  from the state at the start of the phase, so the read set of the writer covers it. An
+  earlier version refused such writes in any model with read sets; the refusal is
+  deleted. Values `old`, `new` and 0 are cells of the item's own box and add nothing.
+- **Every cell as the fallback.** A referent whose cell the read set cannot name
+  evaluates to every cell, as a fold does: a referent that mixes `old` and `new`
+  (`ifelse(volume[old] > volume[new], partner[old], partner[new])`), one that uses a name
+  the read set cannot bind, and the sibling scan of `cluster_sibling`. No solver refuses
+  such a model (D-332).
+- **Logged reads and the generation check.** Every copy-time read of another cell's
+  volume, and every column read through a referent (`_deref` and the other dereference
+  helpers, `_alive_slot`, `_count_dead`), goes through `CorePotts.read_cell`. Moments are
+  read after the cell's volume. The test log of `read_cell` then names every other cell
+  the copy step reads, except in folds and sibling scans, whose read set is every cell.
+  When the copy step is generated, a check walks its code: each referent argument of a
+  dereference helper must be a recorded referent, a scan needs the read set of every
+  cell, and each `link_at` or `angle_at` call must read the store of a relationship with
+  an edge or angle energy. A miss is an internal error.
 - **The check.** After the claim scan has stamped every cell an item can change (the box,
   and the cluster roots of the copy-zone cells under `Footprint(; cluster_roots)`), a
   second scan folds the read set of every copy-zone cell, once per cell and block. A read
@@ -6249,9 +6266,19 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   lockless path, which does not run the check: a copy reads the centroids of neighbors
   that other blocks move at the same time, as for link energies and D-330 drive reads.
 - **Tests.** Unit tests of the phase check against a brute-force classification
-  (`checkerboard_passes_tests.jl`), the compiler's read sets and their coverage of every
-  logged read, an isolation check (every item of a phase run as one launch makes the same
-  copies with the same ΔH as it does alone on the phase's start state; the negative control
-  without read sets fails it), and a per-copy brute-force ΔH check of an angle-term model
-  under `CheckerboardCPM` (`test/read_sets_tests.jl`). No thread-count equality test
-  (D-359).
+  (`checkerboard_passes_tests.jl`). In `test/read_sets_tests.jl`: the compiler's read sets,
+  and their coverage of every logged read (edges, angles, a chain drive, a dereference
+  drive, a constraint, an on-copy reference and a two-deep reference). The evidence that
+  phases run as one launch are exact is the isolation check: every item of such a phase
+  makes the same copies with the same ΔH as it does alone on the phase's start state.
+  The evidence that the read sets are what makes them exact is its negative controls on
+  six linked 5² cells, whose links cross work items: an edge-and-angle chain, an
+  angle-only chain and a reference drive. Summed over 16 seeds of 10 MCS, they miss about
+  1100, 1200 and 70 times without read sets, and never with them. On compact 2² cells
+  (a chain with edge and angle terms, a reference drive, a fold, written references and a
+  mixed referent) the check passes with most phases run as one launch; there the chain
+  mostly lies within one item's zone, so this part shows that coloring phases still run,
+  not that the read sets are needed. The per-copy brute-force ΔH check of an angle-term
+  model under `CheckerboardCPM` checks the angle-term ΔH on that path only: its phases run
+  one item after another on the calling task, so it cannot detect a missing read set. No
+  thread-count equality test (D-359).

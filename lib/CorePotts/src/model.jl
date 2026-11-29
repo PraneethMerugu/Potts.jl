@@ -406,12 +406,17 @@ end
 Read the value of cell `c` in the cell column `column`, for a copy-time read of a cell
 other than the copy's `old` and `new`.
 
-Generated copy-step code reads the state of other cells (link partners, chain neighbors,
-referenced cells) through this function. It is a plain load. On the CPU,
-[`CheckerboardCPM`](@ref) runs a phase inline when a cell in the read sets of one work item
-(the `reads` of [`CPMFunction`](@ref)) can be changed by another, so the load is exact
-there. When `ctx` has a `read_log` vector, `c` is also pushed onto it, so a test can check
-that the read sets cover every cell read.
+Generated copy-step code reads the volume of every other cell it uses (a link partner, a
+chain neighbor, a referenced cell) through this function, and also each column it loads
+from a referenced cell. Moments of such a cell (centroids, separations) are loaded directly,
+after its volume. So the log names every other cell that the copy step reads. The
+exceptions are folds over the population and sibling scans: they load every cell directly,
+and their read set is every cell.
+
+It is a plain load. On the CPU, [`CheckerboardCPM`](@ref) runs a phase inline when a cell in
+the read sets of one work item (the `reads` of [`CPMFunction`](@ref)) can be changed by
+another, so the load is exact there. When `ctx` has a `read_log` vector, `c` is also pushed
+onto it, so a test can check that the read sets cover every cell read.
 
 # Arguments
 - `ctx`: the kernel context.
