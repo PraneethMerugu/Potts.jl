@@ -1197,13 +1197,33 @@ function _compile_bound(
         needs_moments, relations, contact_spec, proposal_spec, gather_names,
         Footprint(;
             read = radius_read, source_read, source_write,
-            cluster_roots = reads_cluster_totals || uses_cluster_surface
+            cluster_roots = reads_cluster_totals || uses_cluster_surface,
+            other_cells = _other_cell_writes(
+                contact_trackers, uses_euler, uses_euler_full, relationships,
+                edge_terms, angle_terms, _p(sys, :link_rules)
+            )
         ),
         scratch, schedule, pre_snapshots, update_pops, energy_snapshots,
         cell_ode_pops, discrete, discrete_pops,
         contact_trackers, authored, ode_systems, initialization, uses_pieces,
         uses_pieces_full, hex, uses_birth, field_specs
     )
+end
+
+# Whether a commit can write a cell other than the copy's two cells (and their cluster
+# roots): a contact-count tracker counts the target's neighbors' contacts, an Euler tracker
+# updates every owner of the windows around the target, and links and relationships tie a
+# cell's state to other cells. The other commit hooks (volume, surface, moments, cluster
+# totals, pieces) and `@on_copy` updates write only `old`, `new` and their roots. The
+# problem also sets `other_cells` when the generated copy step reads a column that copies
+# change at another cell (`_reads_other_cells`).
+function _other_cell_writes(
+        contact_trackers, uses_euler, uses_euler_full, relationships, edge_terms,
+        angle_terms, link_rules
+    )
+    return !isempty(contact_trackers) || uses_euler || uses_euler_full ||
+        !isempty(relationships) || !isempty(edge_terms) || !isempty(angle_terms) ||
+        !isempty(link_rules)
 end
 
 # ---------------------------------------------------------------------------------------

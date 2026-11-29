@@ -393,201 +393,214 @@ end
     end
 end
 
-@testitem "checkerboard: the phase check claims cluster roots" setup = [
+@testitem "checkerboard: the phase check" setup = [
     CP_checkerboard_passes,
 ] tags = [:corepotts, :checkerboard_passes] begin
-    @testset "checkerboard: the phase check claims cluster roots" begin
+    @testset "checkerboard: the phase check" begin
         # 32² with sub-regions of side 4 and 2 parts: 4 × 4 blocks, 4 phases; in phase 1
         # block (i, j) has the sub-region 8i + 1:8i + 4 × 8j + 1:8j + 4
         dims = (32, 32)
         lat = Lattice(dims)
         layout = CorePotts.BlockLayout(dims, 4, 2)
+        nb = CorePotts.nblocks(layout)
         cpu = CorePotts.KernelAbstractions.CPU()
-        # single-site cells at `sites`, in the clusters `cluster`; whether each phase runs
-        # inline
-        function inline(sites, cluster; roots = true, reach = 1, zone = reach)
-            σ = zeros(Int32, dims)
-            for (c, x) in enumerate(sites)
-                σ[x...] = c
-            end
-            cell = (; volume = ones(Int32, length(sites)), cluster = Int32.(cluster))
-            claim = CorePotts._claim_columns(cpu, cell, roots, zone, nothing)
-            st = (; ownership = σ, cell)
-            return [
-                CorePotts._phase_conflict!(
-                    st, claim, reach, lat, layout, CorePotts.phase_offset(layout, ph),
-                    nothing, nothing
-                ) for ph in 1:4
-            ]
-        end
-        none = falses(4)
-        first_only = [true, false, false, false]
-        # cells in the phase-1 sub-regions of blocks (0, 0), (1, 0), (0, 1) and (2, 2),
-        # out of reach of every other phase's sub-regions
-        sites = [(2, 2), (10, 2), (2, 10), (18, 18)]
-        @test inline(sites, [1, 2, 3, 4]) == none
-        # one cluster over blocks (0, 0) and (1, 0): phase 1 runs inline, the others not
-        @test inline(sites, [1, 1, 3, 4]) == first_only
-        # control: without the root claim the phase check does not see it
-        @test inline(sites, [1, 1, 3, 4]; roots = false) == none
-        # one cluster split, one not
-        @test inline(sites, [1, 2, 3, 3]) == first_only
-        @test inline(sites, [1, 2, 1, 4]) == first_only
-        # two members in one block's sub-region: one work item, no conflict
-        @test inline([(2, 2), (4, 4), (18, 18)], [1, 1, 3]) == none
-        # a member within reach but outside the copy zone claims no root: with reach 2,
-        # (14, 3) is 2 sites from block (1, 0)'s phase-1 sub-region and (3, 3) 2 sites
-        # from block (0, 0)'s sub-region in phases 2 to 4
-        far = [(3, 3), (14, 3)]
-        @test inline(far, [1, 1]; reach = 2, zone = 1) == none
-        @test inline(far, [1, 1]; reach = 2, zone = 2) == trues(4)
-        @test inline(far, [1, 2]; reach = 2, zone = 2) == none
-        # the cluster column is required
-        @test_throws ArgumentError CorePotts._claim_columns(
-            cpu, (; volume = ones(Int32, 2)), true, 1, nothing
-        )
-        # random layouts: a phase runs inline exactly when a cell within reach of two
-        # blocks' sub-regions, or the root of a cell within the zone of two, exists
-        function oracle(sites, cluster, ph; reach, zone)
-            σ = zeros(Int32, dims)
-            for (c, x) in enumerate(sites)
-                σ[x...] = c
-            end
-            cells, roots = Dict{Int, Int}(), Dict{Int, Int}()
-            for blk in 1:CorePotts.nblocks(layout)
-                lo, side = CorePotts.block_region(layout, blk, ph)
-                box = CartesianIndices(((-reach):reach, (-reach):reach))
-                for i in CartesianIndices(side), δ in box
-                    z = mod1.(lo .+ Tuple(i) .+ Tuple(δ), dims)
-                    c = Int(σ[z...])
-                    c == 0 && continue
-                    get!(cells, c, blk) == blk || return true
-                    maximum(abs, Tuple(δ)) <= zone || continue
-                    get!(roots, cluster[c], blk) == blk || return true
-                end
-            end
-            return false
-        end
-        rng = Random.Xoshiro(5)
-        seen = 0
-        for _ in 1:200
-            n = rand(rng, 2:6)
-            sites = unique([(rand(rng, 1:32), rand(rng, 1:32)) for _ in 1:n])
-            # a root is a cell
-            cluster = rand(rng, 1:min(2, length(sites)), length(sites))
-            reach = rand(rng, 1:2)
-            zone = rand(rng, 1:reach)
-            got = inline(sites, cluster; reach, zone)
-            @test got == [oracle(sites, cluster, ph; reach, zone) for ph in 1:4]
-            seen += count(got)
-        end
-        @test seen > 0
-    end
-end
-
-@testitem "checkerboard: the phase check covers read sets" setup = [
-    CP_checkerboard_passes,
-] tags = [:corepotts, :checkerboard_passes] begin
-    @testset "checkerboard: the phase check covers read sets" begin
-        # the layout of the cluster-root item: 32², 4 × 4 blocks, 4 phases; in phase 1
-        # block (i, j) has the sub-region 8i + 1:8i + 4 × 8j + 1:8j + 4
-        dims = (32, 32)
-        lat = Lattice(dims)
-        layout = CorePotts.BlockLayout(dims, 4, 2)
-        cpu = CorePotts.KernelAbstractions.CPU()
+        # the von Neumann proposal offsets
+        vn = (; offsets = map(o -> Int32.(o), ((1, 0), (-1, 0), (0, 1), (0, -1))))
         # a read-set fold from a table: `R[c]` the cells that a copy of cell c reads
         table_reads(R) = (st, p, c, ctx, visit, acc) -> foldl(visit, R[c]; init = acc)
-        # single-site cells at `sites`; whether each phase runs inline
-        function inline(sites, R; cluster = 1:length(sites), roots = false, reach = 1)
+        function state(sites)
             σ = zeros(Int32, dims)
-            for (c, x) in enumerate(sites)
-                σ[x...] = c
-            end
-            cell = (; volume = ones(Int32, length(sites)), cluster = Int32.(cluster))
+            foreach(((c, x),) -> (σ[x...] = c), enumerate(sites))
+            return σ
+        end
+        # the sweep context of the check: every site mobile, or the frozen mask `frozen`
+        mobility(frozen) = frozen === nothing ? CorePotts.AllMobile() :
+            CorePotts.MaskMobility(frozen, nothing)
+        function columns(
+                σ; cluster = nothing, roots = false, box = false, R = nothing,
+                need = 1
+            )
+            n = max(1, maximum(σ))
+            cell = cluster === nothing ? (; volume = ones(Int32, n)) :
+                (; volume = ones(Int32, n), cluster = Int32.(cluster))
             reads = R === nothing ? nothing : table_reads(R)
-            claim = CorePotts._claim_columns(cpu, cell, roots, 1, reads)
-            st = (; ownership = σ, cell)
-            return [
-                CorePotts._phase_conflict!(
-                    st, claim, reach, lat, layout, CorePotts.phase_offset(layout, ph),
-                    nothing, nothing
-                ) for ph in 1:4
-            ]
+            claim = CorePotts._claim_columns(
+                cpu, cell, lat, layout, vn, need; roots, box, reads
+            )
+            return claim, (; ownership = σ, cell)
         end
-        none = falses(4)
-        first_only = [true, false, false, false]
-        # cells 1 and 2 in the phase-1 sub-regions of blocks (0, 0) and (1, 0); cell 3 at
-        # (7, 7), in no block's reach in phase 1; cell 4 in block (0, 0) with cell 1
-        sites = [(2, 2), (10, 2), (7, 7), (3, 3)]
-        noreads = [Int[] for _ in 1:4]
-        @test inline(sites, nothing) == none
-        @test inline(sites, noreads) == none
-        # a copy of cell 1 reads cell 2, which block (1, 0) can change: phase 1 inline
-        @test inline(sites, [[2], Int[], Int[], Int[]]) == first_only
-        # and the other way round
-        @test inline(sites, [Int[], [1], Int[], Int[]]) == first_only
-        # a read of a cell that no other block can change, of the item's own cell, of
-        # 0 and of an id past the capacity: no conflict
-        @test inline(sites, [[3, 4, 1, 0, 99], Int[], Int[], Int[]]) == none
-        # a fold over the cells reads every cell
-        @test inline(sites, fill(collect(1:4), 4)) == first_only
-        # cell 3 is in cluster 2, whose root block (1, 0) can change: a read of cell 3
-        # meets it when the roots are claimed
-        R3 = [[3], Int[], Int[], Int[]]
-        @test inline(sites, R3; cluster = [1, 2, 2, 4], roots = true) == first_only
-        @test inline(sites, R3; cluster = [1, 2, 2, 4], roots = false) == none
-        # random layouts (one cell per cluster, roots not claimed) against a brute-force
-        # check: a phase runs inline exactly when a cell within reach of two blocks'
-        # sub-regions exists, or a cell within the zone (radius 1) of block b reads a
-        # cell that another block reaches
-        function oracle(sites, R, ph; reach)
-            σ = zeros(Int32, dims)
-            for (c, x) in enumerate(sites)
-                σ[x...] = c
-            end
-            owner = Dict{Int, Int}()
-            zone = Dict{Int, Set{Int}}()
-            for blk in 1:CorePotts.nblocks(layout)
-                lo, side = CorePotts.block_region(layout, blk, ph)
-                box = CartesianIndices(((-reach):reach, (-reach):reach))
-                zone[blk] = Set{Int}()
-                for i in CartesianIndices(side), δ in box
-                    z = mod1.(lo .+ Tuple(i) .+ Tuple(δ), dims)
-                    c = Int(σ[z...])
-                    c == 0 && continue
-                    get!(owner, c, blk) == blk || return true
-                    maximum(abs, Tuple(δ)) <= 1 && push!(zone[blk], c)
+        # whether phase `ph` runs inline, and which items are not null (when it does not)
+        function check(σ, ph; frozen = nothing, kw...)
+            claim, st = columns(σ; kw...)
+            off = CorePotts.phase_offset(layout, ph)
+            ctx = (; mobility = mobility(frozen))
+            got = CorePotts._phase_conflict!(st, claim, lat, layout, off, nothing, ctx)
+            return got, copy(claim.live)
+        end
+        inline(σ, ph; kw...) = check(σ, ph; kw...)[1]
+        # Brute force: block i is live when a mobile site of its sub-region and a mobile
+        # neighbor of it hold two owners; it writes W (the owners of those mobile sites,
+        # and with `box` the box of radius `need` around every mobile site) and reads R
+        # (the read sets of the copy-zone cells). The phase runs inline when W of one live
+        # block meets W or R of another, in cells or in cluster roots (the roots of W
+        # cells, and of read-set cells).
+        function oracle(
+                σ, ph; cluster = nothing, roots = false, box = false,
+                R = nothing, need = 1, frozen = nothing
+            )
+            W, Rd = [Set{Int}() for _ in 1:nb], [Set{Int}() for _ in 1:nb]
+            WR, RR = [Set{Int}() for _ in 1:nb], [Set{Int}() for _ in 1:nb]
+            live = falses(nb)
+            at(x) = Int(σ[mod1.(x, dims)...])
+            mobile(x) = frozen === nothing || !frozen[mod1.(x, dims)...]
+            for i in 1:nb
+                lo, side = CorePotts.block_region(layout, i, ph)
+                zone = Int[]
+                inbox = Int[]
+                for I in CartesianIndices(side)
+                    x = lo .+ Tuple(I)
+                    mobile(x) || continue
+                    for o in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+                        mobile(x .+ o) || continue
+                        c = at(x .+ o)
+                        c == at(x) || (live[i] = true)
+                        push!(zone, c)
+                    end
+                    for δ in CartesianIndices(((-need):need, (-need):need))
+                        push!(inbox, at(x .+ Tuple(δ)))
+                    end
                 end
+                live[i] || continue
+                union!(W[i], zone)
+                box && union!(W[i], inbox)
+                if R !== nothing
+                    for c in zone
+                        c == 0 && continue
+                        rs = filter(d -> 1 <= d <= length(R), R[c])
+                        union!(Rd[i], rs)
+                        roots && union!(RR[i], (cluster[d] for d in rs))
+                    end
+                end
+                roots && union!(WR[i], (cluster[c] for c in W[i] if c != 0))
             end
-            for (blk, cells) in zone, c in cells, d in R[c]
-                get(owner, d, blk) == blk || return true
+            foreach(x -> delete!(x, 0), W)
+            for i in 1:nb, j in 1:nb
+                i != j && live[i] && live[j] || continue
+                meet = !isempty(W[i] ∩ (W[j] ∪ Rd[j])) ||
+                    !isempty(WR[i] ∩ (WR[j] ∪ RR[j]))
+                meet && return true, live
             end
-            return false
+            return false, live
         end
-        rng = Random.Xoshiro(7)
-        seen = 0
-        for _ in 1:200
-            n = rand(rng, 2:6)
-            sites = unique([(rand(rng, 1:32), rand(rng, 1:32)) for _ in 1:n])
-            m = length(sites)
-            R = [unique(rand(rng, 0:(m + 1), rand(rng, 0:2))) for _ in 1:m]
-            reach = rand(rng, 1:2)
-            got = inline(sites, R; reach)
-            @test got == [oracle(sites, R, ph; reach) for ph in 1:4]
-            seen += count(got)
+
+        # cells in the phase-1 sub-regions of blocks (0, 0), (1, 0), (0, 1) and (2, 2)
+        sites = [(2, 2), (10, 2), (2, 10), (18, 18)]
+        σ = state(sites)
+        g, lv = check(σ, 1)
+        @test !g && count(lv) == 4
+        # one cell across blocks (0, 0) and (1, 0)
+        σ2 = copy(σ)
+        σ2[3:10, 2] .= 1
+        @test inline(σ2, 1)
+        # a cluster over two blocks makes the phase inline only when roots are claimed
+        @test inline(σ, 1; cluster = [1, 1, 3, 4], roots = true)
+        @test !inline(σ, 1; cluster = [1, 1, 3, 4], roots = false)
+        # a read of a cell another block writes, either way around
+        @test inline(σ, 1; R = [[2], Int[], Int[], Int[]])
+        @test inline(σ, 1; R = [Int[], [1], Int[], Int[]])
+        # reads of 0, of the item's own cell and of an id past the capacity
+        @test !inline(σ, 1; R = [[0, 1, 99], Int[], Int[], Int[]])
+        # a read of a cluster whose root another block writes
+        R3 = [[3], Int[], Int[], Int[]]
+        σ3 = state([(2, 2), (10, 2), (7, 7)])
+        @test inline(σ3, 1; R = R3[1:3], cluster = [1, 2, 2], roots = true)
+        @test !inline(σ3, 1; R = R3[1:3], cluster = [1, 2, 2], roots = false)
+        # null items: in phase 4 block (0, 0) has the sub-region 5:8 × 5:8, which with its
+        # neighbors lies in cell 1, so it claims nothing; block (1, 0) (13:16 × 5:8)
+        # reaches cell 1's edge at x = 12 and claims it alone
+        σn = zeros(Int32, dims)
+        σn[3:12, 3:10] .= 1
+        g, lv = check(σn, 4)
+        @test !g && !lv[1] && lv[2]
+        # control: a second owner in block (0, 0)'s sub-region makes it live, and the two
+        # blocks share cell 1
+        σn[6, 6] = 2
+        @test inline(σn, 4)
+        # the copy zone versus the box: cell 3 (x = 6:7) lies in the boxes of radius 2 of
+        # blocks (0, 0) and (1, 0) but in neither copy zone
+        σ4 = state([(2, 2), (10, 2)])
+        σ4[6:7, 2] .= 3
+        @test !inline(σ4, 1; need = 2, box = false)
+        @test inline(σ4, 1; need = 2, box = true)
+        # with the box, the roots of box cells are claimed too: cells 3 (x = 6) and 4
+        # (x = 7) lie each in one block's box and in neither copy zone, and share a cluster
+        σ7 = state([(2, 2), (10, 2)])
+        σ7[6, 2], σ7[7, 2] = 3, 4
+        cl7 = [1, 2, 3, 3]
+        @test inline(σ7, 1; need = 2, box = true, cluster = cl7, roots = true)
+        @test !inline(σ7, 1; need = 2, box = true, cluster = cl7, roots = false)
+        @test !inline(σ7, 1; need = 2, box = false, cluster = cl7, roots = true)
+        # a frozen frame: cell 3 on row 1 touches blocks (0, 0) and (1, 0), whose cells sit
+        # on row 2 next to it; frozen, it can be no copy's cell, but a copy step that reads
+        # or writes other cells (the box) still claims it
+        σ5 = state([(2, 2), (6, 2)])
+        σ5[:, 1] .= 3
+        σ5[3:5, 2] .= 1
+        σ5[7:10, 2] .= 2
+        fz = falses(dims)
+        fz[:, 1] .= true
+        @test inline(σ5, 1)
+        @test !inline(σ5, 1; frozen = fz)
+        @test inline(σ5, 1; frozen = fz, box = true)
+        # a block whose only other owner lies at frozen sites is null
+        σ6 = zeros(Int32, dims)
+        σ6[2:3, 1] .= 1
+        fz6 = falses(dims)
+        fz6[2:3, 1] .= true
+        @test check(σ6, 1)[2][1]
+        @test !check(σ6, 1; frozen = fz6)[2][1]
+
+        # random layouts against the brute force, in every phase
+        rng = Random.Xoshiro(11)
+        ninline = 0
+        for _ in 1:150
+            m = rand(rng, 2:7)
+            σr = zeros(Int32, dims)
+            for c in 1:m
+                x, y = rand(rng, 1:32), rand(rng, 1:32)
+                w, h = rand(rng, 1:9), rand(rng, 1:3)
+                σr[mod1.(x:(x + w), 32), mod1.(y:(y + h), 32)] .= c
+            end
+            n = max(1, maximum(σr))
+            kw = (;
+                cluster = rand(rng, 1:n, n), roots = rand(rng, Bool),
+                box = rand(rng, Bool), need = rand(rng, 1:3),
+                R = rand(rng, Bool) ?
+                    [unique(rand(rng, 0:(n + 1), rand(rng, 0:2))) for _ in 1:n] : nothing,
+                frozen = rand(rng, Bool) ? rand(rng, dims...) .< 0.3 : nothing,
+            )
+            for ph in 1:4
+                g, lv = check(σr, ph; kw...)
+                want, wlive = oracle(σr, ph; kw...)
+                @test g == want
+                g || @test lv == wlive
+                ninline += g
+            end
         end
-        @test seen > 0
+        @test 0 < ninline < 600
         # the check allocates nothing
-        σ = zeros(Int32, dims)
-        foreach(((c, x),) -> (σ[x...] = c), enumerate([(2, 2), (10, 2), (7, 7), (3, 3)]))
-        cell = (; volume = ones(Int32, 4))
-        claim = CorePotts._claim_columns(cpu, cell, false, 1, table_reads(fill([1, 2], 4)))
-        st = (; ownership = σ, cell)
-        conflict(st, claim) = CorePotts._phase_conflict!(
-            st, claim, 1, lat, layout, (0, 0), nothing, nothing
+        cl0, st0 = columns(state(sites); R = fill([1, 2], 4))
+        ctx0 = (; mobility = mobility(nothing))
+        function conflict(s, c, x)
+            return CorePotts._phase_conflict!(s, c, lat, layout, (0, 0), nothing, x)
+        end
+        conflict(st0, cl0, ctx0)
+        @test (@allocated conflict(st0, cl0, ctx0)) == 0
+        # the cluster column is required for root claims
+        @test_throws ArgumentError CorePotts._claim_columns(
+            cpu, (; volume = ones(Int32, 2)), lat, layout, vn, 1;
+            roots = true, box = false, reads = nothing
         )
-        conflict(st, claim)
-        @test (@allocated conflict(st, claim)) == 0
     end
 end
 

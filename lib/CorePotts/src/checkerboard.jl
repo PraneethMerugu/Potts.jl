@@ -38,7 +38,9 @@
 # one work item after another in block order, on the live state, which is exact; every
 # other phase is a coloring and runs as one launch. Nothing is snapshotted: a coloring
 # phase's items share no cell, read no cell another item can change and write only their
-# own sites, so the live columns they read cannot be changed under them.
+# own sites, so the live columns they read cannot be changed under them. A phase that runs
+# on one task anyway (one workgroup, or one thread: `_one_task`) skips the check and runs
+# inline.
 #
 # The CPU. Every coloring phase is one KA launch, whatever its size, in workgroups of a
 # fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one task
@@ -55,8 +57,8 @@
 # phase: its work item lists it in its block's segment of the serial list, and one work
 # item runs the list after the phase (`serial_kernel!`, on the CPU the host), block after
 # block and each block's copies in draw order, against the state the phase left, with
-# nothing in flight. Only a shared-cell phase, which runs inline, decides such copies in
-# place.
+# nothing in flight. Only a phase that runs inline (a shared-cell phase, or a phase on one
+# task) decides such copies in place.
 
 struct BlockLayout{N}
     k::Int                            # sub-regions per block along each axis
@@ -382,31 +384,51 @@ end
 # after another in block order, which is exact and independent of any scheduling. Every
 # other phase is a coloring: its items share no cell, read no cell another item can change
 # and write only their own sites, so in any order and on any number of tasks they reach the
-# same decisions. A cell column is read for
-# the cells a copy's target and source belong to (`kind` of a neighbor is read at the
-# neighbor's cell, and no kind changes inside a sweep), so sharing a cell is the only way
-# two items of one phase can invalidate each other, except through state reached from a
-# cell: a cluster total (claimed below when the model asks), or another cell's columns
-# through an index (the read sets, below).
+# same decisions.
 #
-# The claim covers every cell a work item can touch, not only its target's: a proposal's
-# source lies within `radius(proposal)` of the target, and the commit hooks write the
-# target's neighbors' cells (`commit_surface!` maintains their surface,
-# `commit_contact_count!` every third cell next to the target). The claim radius is the
-# layout's own `need`, the lattice distance the spacing guarantees: it is `reach(footprint,
-# proposal)` widened by the contact relation and by every relation a copy-step function
-# reads, so it holds whatever a commit hook writes. One 8-byte stamp per cell holds the
-# phase's token and the block that first claimed it, so a scan costs one read and one write
-# per (site, offset) and allocates nothing.
+# The scan claims, per work item, the cells it can write: the copy zone, the owners of the
+# active sub-region's sites and of their proposal neighbors (the copy's `old` and `new`).
+# A model whose copy step reads or writes other cells (`Footprint(; other_cells)`: the
+# writes of contact-count and Euler trackers, links and relationships, and reads such as a
+# drive's `volume[owner[n]]` of a column that copies change) claims every cell of the box
+# of radius `need` around each target instead, the layout's own reach, which holds
+# whatever a commit hook writes or a copy reads near the target. Without the flag the rest
+# of the box needs no claim: a copy reads its sites only as site values (owners, kinds,
+# site fields), which no other item writes in the phase (the spacing keeps every other
+# target out of the box); it reads other cells' columns that no copy changes (kinds,
+# clusters, cell variables that no `@on_copy` update writes), which change only between
+# sweeps; and every other read of another cell's columns comes from a read set (the
+# compiler refuses one without: `_check_read_sets`), or sets the flag
+# (`_reads_other_cells`). One 8-byte stamp per cell holds the phase's token and the block
+# that first claimed it, so a claim costs one read and one write, and the scan allocates
+# nothing.
+#
+# Frozen sites. A copy needs a mobile target and a mobile source (`block_attempt!` returns
+# before any read of a cell otherwise), so its two cells are owners of mobile sites: the
+# copy zone counts only a mobile site of the sub-region and its mobile proposal neighbors,
+# and the box of `other_cells` is taken around mobile targets only. A cell seen only at
+# frozen sites, such as a frozen frame, is no item's claim. The box keeps frozen cells
+# around a mobile target: a tracker writes cells next to the target whether frozen or not.
+# The mask changes only between sweeps (`refresh_frozen!`, events), so the scan and the
+# attempts read the same one.
+#
+# Null items. An item is null when every mobile site of its sub-region and every
+# in-lattice mobile proposal neighbor of each site hold the site's owner. Then every
+# attempt it makes is a null copy: `block_attempt!` returns at a frozen site or at
+# `a == b`, before any constraint, ΔH, track, count, serial list or write. No other item
+# writes a site the test reads (the spacing), so the test holds through the phase, and a
+# null item claims nothing. The scan reads the copy zone first, testing nullness as it
+# reads, so each zone site is read once.
 #
 # Cluster roots. A cluster's totals live at its root, which can lie anywhere. A copy
-# changes only the totals of its own two cells' clusters, and its cells own a site of the
-# copy zone: the sub-region and the sites within `radius(proposal)` of it. When the model's
-# footprint sets `cluster_roots` (a copy-step function reads the totals, or the commit adds
-# non-integer values to them), the scan also claims the root of every copy-zone cell, in a
-# second stamp array indexed by root, so two items that can change one cluster's totals
-# make the phase run inline. Integer adds alone commute and need no claim. Without the flag
-# `root` is `nothing` and the scan compiles without the root claim.
+# changes only the totals of its own two cells' clusters. When the model's footprint sets
+# `cluster_roots` (a copy-step function reads the totals, or the commit adds non-integer
+# values to them), the scan also claims the root of every cell it claims (of the copy zone,
+# or of the box with `other_cells`), in a second stamp array indexed by root, so two items
+# that can change one cluster's totals, or one that reads the totals of a box cell's
+# cluster that another can change, make the phase run inline. Integer adds alone commute
+# and need no claim. Without the flag `root` is `nothing` and the scan compiles without the
+# root claim.
 #
 # Read sets. Some copy-step functions read cells away from the copy: the link partners of
 # an edge energy, the chain neighbors two links deep of an angle term, the referents of a
@@ -414,37 +436,102 @@ end
 # cells in a drive, constraint or `@on_copy` update. The model lists them in
 # `CPMFunction.reads(st, p, c, ctx, visit, acc)` for each cell `c` that can be a copy's
 # `old` or `new`: a cell of the copy zone. After the claim scan has stamped every cell an
-# item can change, a second scan folds the read set of each copy-zone cell (once per cell
-# and block, `seen`), and a read cell held by another block, or a cell whose cluster root
-# another block holds, makes the phase run inline. The read sets stay valid through the
-# phase: links change only between sweeps, a copy writes a reference only `old`, `new` or 0
-# (cells of its own box), and the copy zone's cells can only leave it. A fold over the
-# cells reads every cell, so its phases run inline whenever two items touch a cell. Without
-# read sets (`reads === nothing`, as in every gate model) the second scan compiles to
-# `false`.
-function _claim_columns(::KernelAbstractions.CPU, cell, roots::Bool, zone::Int, reads)
+# item can change, a second scan folds the read set of each copy-zone cell of each item
+# that is not null (once per cell and block, `seen`), and a read cell held by another
+# block, or a cell whose cluster root another block holds, makes the phase run inline.
+# Without `other_cells` the read sets cover every read of a changing column at another
+# cell: box cells outside them are read only as site values or through columns that no
+# copy changes (above); with it the box claims cover the rest. The read sets stay valid
+# through the phase: links change only between sweeps, a copy writes a reference only
+# `old`, `new` or 0 (cells of its own box), and the copy zone's cells can only leave it.
+# A fold over the cells reads every cell, so its phases run inline whenever two items
+# touch a cell. Without read sets (`reads === nothing`, as in every gate model) the second
+# scan compiles to `false`.
+#
+# The claim columns: per cell `stamp` (and `root`, by cluster root; `seen`, one read-set
+# fold per cell and block), per block whether the item is not null (`live`), the block
+# where the next scan starts (`first`). `offs` lists the box offsets with the copy zone
+# first (the site, then its `np - 1` proposal offsets), `lin` the same as linear offsets
+# for a site at least `need` from every edge.
+function _claim_columns(
+        ::KernelAbstractions.CPU, cell, lat::Lattice{N}, layout::BlockLayout{N},
+        proposal, need::Int; roots::Bool, box::Bool, reads
+    ) where {N}
     n = length(cell.volume)
     roots && !haskey(cell, :cluster) && throw(
         ArgumentError(
             "Footprint(; cluster_roots = true): the state has no `cluster` cell column"
         )
     )
+    offs, np = _claim_offsets(proposal.offsets, need, Val(N))
+    stride = ntuple(d -> prod(lat.dims[1:(d - 1)]; init = 1), Val(N))
+    lin = [sum(ntuple(d -> Int(o[d]) * stride[d], Val(N))) for o in offs]
     return (;
-        stamp = zeros(UInt64, n), root = roots ? zeros(UInt64, n) : nothing, zone,
-        token = Ref(UInt32(0)), reads,
-        seen = reads === nothing ? nothing : zeros(UInt64, n),
+        stamp = zeros(UInt64, n), root = roots ? zeros(UInt64, n) : nothing,
+        seen = reads === nothing ? nothing : zeros(UInt64, n), reads,
+        token = Ref(UInt32(0)), first = Ref(1), live = zeros(Bool, nblocks(layout)),
+        offs, lin, np, need, box,
     )
 end
-_claim_columns(backend, cell, roots, zone, reads) = nothing
+_claim_columns(backend, cell, lat, layout, proposal, need; roots, box, reads) = nothing
+
+# The box offsets of radius `need`, the copy zone first: the zero offset, the distinct
+# nonzero proposal offsets (all within the box: `need` ≥ the proposal radius), then the
+# rest of the box; and the copy zone's length
+function _claim_offsets(poffs, need::Int, ::Val{N}) where {N}
+    z = ntuple(_ -> Int32(0), Val(N))
+    offs = [z]
+    for o in poffs
+        (o == z || o in offs) || push!(offs, o)
+    end
+    np = length(offs)
+    for δ in CartesianIndices(ntuple(_ -> (-need):need, Val(N)))
+        o = ntuple(d -> Int32(δ[d]), Val(N))
+        o in offs || push!(offs, o)
+    end
+    return offs, np
+end
+
+# whether the box of radius `need` around x lies inside the lattice without wrapping
+@inline function _interior(lat::Lattice{N}, x::NTuple{N, Int}, need::Int) where {N}
+    return all(ntuple(d -> (x[d] > need) & (x[d] + need <= lat.dims[d]), Val(N)))
+end
+
+# the owner at box offset j of the site x (linear index t); `false` outside the lattice
+@inline function _box_owner(σ, lat, x, t::Int, inner::Bool, offs, lin, j::Int)
+    if inner
+        # bounds: x is interior, so t + lin[j] is the site at offset offs[j], j ≤ length
+        return true, @inbounds σ[t + lin[j]]
+    end
+    # bounds: j ≤ length(offs)
+    inside, y = shift(lat, x, @inbounds offs[j])
+    # bounds: linear_index of an inside site is ≤ nsites = length(σ)
+    return inside, inside ? @inbounds(σ[linear_index(lat, y)]) : zero(eltype(σ))
+end
+
+# the owner at copy-zone offset j of the mobile site x, as `_box_owner`; `false` also at a
+# frozen site (no copy's source)
+@inline function _zone_owner(σ, mob, lat, x, t::Int, inner::Bool, offs, lin, j::Int)
+    if inner
+        # bounds: x is interior, so t + lin[j] is the site at offset offs[j], j ≤ length
+        s = t + @inbounds(lin[j])
+        return is_mobile(mob, s), @inbounds σ[s]
+    end
+    # bounds: j ≤ length(offs)
+    inside, y = shift(lat, x, @inbounds offs[j])
+    inside || return false, zero(eltype(σ))
+    s = linear_index(lat, y)
+    # bounds: linear_index of an inside site is ≤ nsites = length(σ)
+    return is_mobile(mob, s), @inbounds σ[s]
+end
 
 function _phase_conflict!(st, cache::CheckerboardCache, lat, layout, off, p, ctx)
-    return _phase_conflict!(st, cache.claim, cache.reach, lat, layout, off, p, ctx)
+    return _phase_conflict!(st, cache.claim, lat, layout, off, p, ctx)
 end
 # a device: no coloring guarantee
-_phase_conflict!(st, ::Nothing, reach, lat, layout, off, p, ctx) = false
+_phase_conflict!(st, ::Nothing, lat, layout, off, p, ctx) = false
 function _phase_conflict!(
-        st, claim::NamedTuple, reach::Int, lat::Lattice{N},
-        layout::BlockLayout{N}, off, p, ctx
+        st, claim::NamedTuple, lat::Lattice{N}, layout::BlockLayout{N}, off, p, ctx
     ) where {N}
     tok = UInt64(claim.token[])
     # 4 billion phases: the stamps restart with the token
@@ -456,30 +543,104 @@ function _phase_conflict!(
     end
     tok += 1
     claim.token[] = UInt32(tok)
-    stamp, root, σ = claim.stamp, claim.root, st.ownership
-    box = CartesianIndices(ntuple(_ -> (-reach):reach, Val(N)))
-    for I in CartesianIndices(layout.nblocks)
-        bc = map(i -> i - 1, Tuple(I))
-        blk = UInt64(block_index(layout, bc))
-        lo, side = block_region(layout, bc, off)
-        for idx in CartesianIndices(side)
-            # `lo` is 0-based, `idx` 1-based
-            x = ntuple(d -> lo[d] + idx[d], Val(N))
-            for δ in box
-                # wraps, or the medium
-                inside, z = shift(lat, x, ntuple(d -> Int32(δ[d]), Val(N)))
-                inside || continue
-                # bounds: linear_index of an inside site is ≤ nsites = length(σ)
-                c = @inbounds σ[linear_index(lat, z)]
-                # the medium holds no cell columns
-                c == 0 && continue
-                # a second work item, one cell
-                _claim!(stamp, c, tok, blk) && return true
-                _claim_root!(root, st.cell, c, δ, claim.zone, tok, blk) && return true
+    m = (;
+        claim.stamp, claim.root, claim.first, claim.live, claim.offs, claim.lin, claim.np,
+        claim.need, claim.box, σ = st.ownership, cell = st.cell, mob = ctx.mobility, lat,
+        layout, off, tok,
+    )
+    # Whether two items share a cell does not depend on the order of the scan, so the scan
+    # starts at the block that held the claim of the last shared cell found (`first`):
+    # cells that span blocks stay put from phase to phase, and the scan meets the next
+    # shared cell after a few items. A phase without a shared cell scans every item.
+    nb = nblocks(layout)
+    s = claim.first[]
+    for i in 0:(nb - 1)
+        _scan_item!(m, s + i > nb ? s + i - nb : s + i) && return true
+    end
+    return _read_conflict(claim.reads, st, p, ctx, claim, m)
+end
+
+# The claims of work item `blk` (block number); whether another block holds one of them.
+# The copy zone is read first, site by site; until a site's zone shows a second owner,
+# every site read so far held its own owner throughout, so a non-null item claims those
+# owners (one read each) and goes on claiming as it reads.
+function _scan_item!(m, blk::Int)
+    lat, layout, σ = m.lat, m.layout, m.σ
+    lo, side = block_region(layout, block_coords(layout, blk), m.off)
+    b = UInt64(blk)
+    live = false
+    k = 0
+    for idx in CartesianIndices(side)
+        k += 1
+        x = map((l, j) -> l + j, lo, Tuple(idx))         # `lo` is 0-based, `idx` 1-based
+        t = linear_index(lat, x)
+        is_mobile(m.mob, t) || continue                  # no copy's target
+        inner = _interior(lat, x, m.need)
+        a = @inbounds σ[t]                               # bounds: t is a site
+        live && _claim_cell!(m, a, b) && return true
+        for j in 2:(m.np)
+            inside, c = _zone_owner(σ, m.mob, lat, x, t, inner, m.offs, m.lin, j)
+            inside || continue
+            if live
+                _claim_cell!(m, c, b) && return true
+            elseif c != a
+                live = true
+                _claim_null_sites!(m, lo, side, k - 1, b) && return true
+                _claim_cell!(m, a, b) && return true
+                _claim_cell!(m, c, b) && return true
             end
         end
     end
-    return _read_conflict(claim.reads, st, p, ctx, claim, tok, lat, layout, off)
+    @inbounds m.live[blk] = live                         # bounds: blk ≤ nblocks
+    (live && m.box) || return false
+    # the box around each mobile target: a model whose copy step reads or writes other cells
+    for idx in CartesianIndices(side)
+        x = map((l, j) -> l + j, lo, Tuple(idx))
+        t = linear_index(lat, x)
+        is_mobile(m.mob, t) || continue
+        inner = _interior(lat, x, m.need)
+        for j in 1:length(m.offs)
+            inside, c = _box_owner(σ, lat, x, t, inner, m.offs, m.lin, j)
+            inside && _claim_cell!(m, c, b) && return true
+        end
+    end
+    return false
+end
+
+# the owners of the mobile sites among the first n sites of a sub-region, each of whose
+# copy zones held one owner; whether another block holds one of them
+function _claim_null_sites!(m, lo, side, n::Int, b::UInt64)
+    k = 0
+    for idx in CartesianIndices(side)
+        k += 1
+        k > n && return false
+        x = map((l, j) -> l + j, lo, Tuple(idx))
+        t = linear_index(m.lat, x)
+        # bounds: linear_index of a sub-region site is ≤ nsites = length(σ)
+        is_mobile(m.mob, t) && _claim_cell!(m, @inbounds(m.σ[t]), b) && return true
+    end
+    return false
+end
+
+# the claim of cell c of the copy zone or the box (not the medium, which holds no cell
+# columns) and of its cluster root; whether another block holds either
+@inline function _claim_cell!(m, c, b::UInt64)
+    c == 0 && return false
+    _claim_held!(m, m.stamp, c, b) && return true
+    return _claim_root!(m, m.root, c, b)
+end
+_claim_root!(m, ::Nothing, c, b) = false
+function _claim_root!(m, root::AbstractVector, c, b)
+    return _claim_held!(m, root, cluster_of(m.cell, c), b)
+end
+
+# `_claim!` in the scan's phase; when another block holds `stamp[i]`, that block becomes
+# the start of the next scan (`m.first`)
+@inline function _claim_held!(m, stamp, i, b::UInt64)
+    _claim!(stamp, i, m.tok, b) || return false
+    # bounds: i ≤ length(stamp), as in `_claim!`; the holder is a block of this phase
+    m.first[] = Int(@inbounds(stamp[i]) & 0xffffffff)
+    return true
 end
 
 # Stamp `stamp[i]` for block `blk` in the phase with token `tok`; whether another block
@@ -498,43 +659,29 @@ end
     return (v >>> 32 == tok) & ((v & 0xffffffff) != blk)
 end
 
-# the root claim of cell `c`, seen at offset `δ` from a sub-region site: only a copy-zone
-# cell's root (`zone` = the proposal radius)
-_claim_root!(::Nothing, cell, c, δ, zone, tok, blk) = false
-function _claim_root!(root::AbstractVector, cell, c, δ, zone, tok, blk)
-    maximum(abs, Tuple(δ)) <= zone || return false
-    return _claim!(root, cluster_of(cell, c), tok, blk)
-end
-
 # The read sets after the claim scan, which has stamped every cell an item can change. A
 # model without read sets (`reads === nothing`) compiles to `false`. Otherwise every cell of
-# an item's copy zone is visited once (`seen`), and its read set is folded with a check: a
-# cell, or the cluster root of a cell, that another block holds makes the phase run inline.
-function _read_conflict(
-        ::Nothing, st, p, ctx, claim, tok, ::Lattice{N}, ::BlockLayout{N}, off
-    ) where {N}
-    return false
-end
-function _read_conflict(
-        reads::F, st, p, ctx, claim, tok, lat::Lattice{N}, layout::BlockLayout{N}, off
-    ) where {F, N}
-    σ, seen = st.ownership, claim.seen
-    box = CartesianIndices(ntuple(_ -> (-claim.zone):(claim.zone), Val(N)))
-    for I in CartesianIndices(layout.nblocks)
-        bc = map(i -> i - 1, Tuple(I))
-        blk = UInt64(block_index(layout, bc))
-        lo, side = block_region(layout, bc, off)
-        check = _ReadCheck(claim.stamp, claim.root, st.cell, tok, blk)
+# the copy zone of an item that is not null is visited once (`seen`), and its read set is
+# folded with a check: a cell, or the cluster root of a cell, that another block holds
+# makes the phase run inline.
+_read_conflict(::Nothing, st, p, ctx, claim, m) = false
+function _read_conflict(reads::F, st, p, ctx, claim, m) where {F}
+    lat, layout, σ = m.lat, m.layout, m.σ
+    for blk in 1:nblocks(layout)
+        @inbounds(m.live[blk]) || continue               # bounds: blk ≤ nblocks
+        b = UInt64(blk)
+        lo, side = block_region(layout, block_coords(layout, blk), m.off)
+        check = _ReadCheck(m.stamp, m.root, m.cell, m.tok, b)
         for idx in CartesianIndices(side)
-            x = ntuple(d -> lo[d] + idx[d], Val(N))
-            for δ in box
-                inside, z = shift(lat, x, ntuple(d -> Int32(δ[d]), Val(N)))
-                inside || continue
-                # bounds: linear_index of an inside site is ≤ nsites = length(σ)
-                c = @inbounds σ[linear_index(lat, z)]
-                c == 0 && continue
+            x = map((l, j) -> l + j, lo, Tuple(idx))
+            t = linear_index(lat, x)
+            is_mobile(m.mob, t) || continue              # no copy's target
+            inner = _interior(lat, x, m.need)
+            for j in 1:(m.np)
+                inside, c = _zone_owner(σ, m.mob, lat, x, t, inner, m.offs, m.lin, j)
+                (inside && c != 0) || continue
                 # one fold per cell and block
-                _first_visit!(seen, c, tok, blk) || continue
+                _first_visit!(claim.seen, c, m.tok, b) || continue
                 reads(st, p, c, ctx, check, false) && return true
             end
         end
@@ -646,7 +793,9 @@ function CheckerboardCache(
             (blocks $(layout.nblocks)) leave the GPU mostly idle; a lattice this small \
                 runs as fast or faster on the CPU" maxlog = 1
     claims = _claim_columns(
-        backend, cell, f.footprint.cluster_roots, radius(proposal), f.reads
+        backend, cell, lat, layout, proposal, need;
+        roots = f.footprint.cluster_roots, box = f.footprint.other_cells,
+        reads = f.reads,
     )
     status = z(UInt32, 1)
     kernel = block_kernel!(backend)
@@ -667,6 +816,14 @@ end
 # the window of the model's windowed `Global` searches (0: none)
 _window(::Nothing) = 0
 _window(h::ConnectivityHooks) = h.window
+
+# Whether a CPU phase of `nb` blocks runs on one task: one workgroup (KA runs a launch of
+# one workgroup on the calling task), or one thread. Such a phase runs inline in block
+# order with no scan. That is the order of a one-task launch, and a coloring phase gives
+# the same decisions in any order, so the run is the one the scan would give, except that
+# whole-cell searches are decided in place (as in any inline phase) rather than after the
+# phase. The condition is structural, not a tuned size.
+_one_task(nb::Int) = Threads.nthreads() == 1 || nb <= BLOCK_GROUP
 
 # whether the serial pass runs after each phase (a type-level choice: a model with copies to
 # defer)
@@ -692,6 +849,8 @@ function checkerboard_mcs!(
     launches = 0
     j, np = part
     P = length(order)
+    # on the CPU, a phase that runs on one task runs inline with no scan (`_one_task`)
+    inline = cache.host && _one_task(nblocks(l))
     for q in ((j - 1) * P ÷ np + 1):(j * P ÷ np)
         ph = @inbounds order[q]                      # q ∈ 1:P (the range above)
         off = phase_offset(l, ph)
@@ -700,10 +859,10 @@ function checkerboard_mcs!(
         launches += 1
         # the copy step's context, for the read sets
         ctx = sweep_ctx(a0.ctx, mcs)
-        if _phase_conflict!(a0.st, cache, ctx.lattice, l, off, p, ctx)
-            # a shared-cell phase: one work item after another, so each decision sees
-            # what the item before it left: exact (the ΔH sum reconciles with the
-            # trajectory)
+        if inline || _phase_conflict!(a0.st, cache, ctx.lattice, l, off, p, ctx)
+            # a shared-cell phase, or a phase on one task: one work item after another,
+            # so each decision sees what the item before it left: exact (the ΔH sum
+            # reconciles with the trajectory)
             sa = _stay_args(a)
             for I in CartesianIndices(l.nblocks)
                 block_stay!(Tuple(I) .- 1, sa..., Val(true))

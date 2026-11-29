@@ -6316,3 +6316,107 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   model under `CheckerboardCPM` checks the angle-term ΔH on that path only: its phases run
   one item after another on the calling task, so it cannot detect a missing read set. No
   thread-count equality test (D-359).
+
+## D-368 CPU checkerboard: component schedule parked; side gains kept (2026-11-29; user ruling; implementer under D-332, D-359 and D-363; amends D-354 "R from the copy zone (RL-Q3)" and D-363 "R" and "The check")
+
+Design record: `research/cb-scaling/design-note.md`. The component schedule is kept on the
+branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1`.
+
+- **Ruling.** The component schedule is parked: running the components of a phase as
+  chains (union-find over the blocks, one launch of chains, a pool of search stacks,
+  atomic stamps and relaxed loads) made Merks 2008 and Fortuna slower with threads.
+  Thread scaling on the CPU will come from the separate lockless path after its kinetics
+  check. The exact gains found on the way are kept on today's scan: the phase still runs
+  inline when two items share a cell or one reads a cell another can change, and as one
+  launch otherwise.
+- **Why big-cell phases form one component.** A cell wider than the spacing reaches the
+  copy zones of several neighboring items, so it joins their blocks; neighboring big
+  cells join the next ones. In Merks 2008 one component holds about 70 % of the live
+  items of a phase, and in Fortuna all of them (five cells on 80²). A chain runs its items
+  one after another, so the component schedule cannot beat the inline run there, and its
+  mark costs more than base's scan.
+- **One-task path.** A phase that runs on one task anyway (one thread, or at most one
+  workgroup of 256 blocks) skips the check and the launch and runs its blocks inline in
+  block order. The condition is structural, not a tuned cutoff. Such a phase decides its
+  whole-cell searches in place, as an inline phase does.
+- **Copy zone (amends RL-Q3).** An item claims the owners of its mobile sites and of their
+  mobile proposal neighbors (the copy zone), not every cell of its box, unless the copy
+  step reads or writes cells beyond `old` and `new`. The compiler states that as a fact,
+  `Footprint(; other_cells)`, true by default. It is true for contact trackers, Euler
+  characteristics, relationships, edge and angle terms and link rules, which write other
+  cells. It is also true when a copy-step expression (an energy, drive, constraint,
+  `@on_copy` right-hand side or the copy-scope temperature) reads a column that copies
+  change (any column outside `_stable_columns`: volume, surface, moments, Euler numbers,
+  pieces, cluster totals, cell variables that `@on_copy` writes) at a cell other than
+  `old`, `new`, the owners of the target and the source and their cluster roots, such as
+  a drive's `volume[owner[n]]` (`_reads_other_cells`, on the generated copy step). It is
+  false otherwise. `@on_copy` writes only `x[new]`, `x[old]` or `x[target]`, so its
+  writes need no box. With the fact, the scan claims the box around each
+  mobile target (all offsets, frozen cells included), and with `cluster_roots` the
+  cluster roots of the box cells as well as of the copy-zone cells: a box cell's cluster
+  totals can be read (`cluster_volume[owner[n]]`) while another item changes them.
+- **Frozen sites.** A copy needs a mobile target and a mobile source, and the mobility mask
+  changes only between sweeps, so the copy zone, the null test and the read cover count
+  only mobile sites. A frozen cell, such as Merks 2008's frame, no longer makes a phase
+  run inline.
+- **Null items.** An item whose mobile sites and their mobile proposal neighbors all hold
+  the site's owner makes only null copies (`block_attempt!` returns at `a == b`), so it
+  claims nothing. The test is fused into the scan: the copy zone is read once, and the
+  claims start at the first site whose zone shows a second owner.
+- **Read cover: the read sets, or the box (amends D-363 "R").** The read pass folds only
+  the read sets of copy-zone cells of items that are not null. Without `other_cells`, a
+  copy reads box cells outside them only as site values, which no other item writes in
+  the phase, or through columns that no copy changes (kinds, clusters, cell variables
+  that no `@on_copy` update writes). A read set cannot hold a cell that a site names
+  (`volume[owner[n]]`), so such a read sets `other_cells`, and the box claims cover it.
+  (Review correction: the first version claimed the read sets alone covered every read,
+  which missed `volume[owner[n]]` in drives. No gate model reads that way, so none
+  changes; a 96² model with such a drive missed in 92 of 2515 items over 5 MCS with the
+  copy-zone claim, and in none with the box.)
+- **Scan start.** Whether two items share a cell does not depend on the order of the scan,
+  so each scan starts at the block that held the last shared cell found. Without this,
+  Merks 2008's scan, which no longer stops at the frame cell, walked further before its
+  first shared cell (4.7 against 1.9 µs per phase at 4 threads), and its step got 8-11 %
+  slower at 4 and 8 threads.
+- **Measured** (PC, AMD Ryzen AI Max+ 395, cores 12, 12–15 and 12–15 with 28–31, fresh
+  processes, no other load, 20 MCS after 5, median of three interleaved runs, ns per site
+  and MCS, base cf8f667c → this branch; sweep, then whole step):
+
+  | case | 1 thread | 4 threads | 8 threads |
+  |---|---|---|---|
+  | Graner–Glazier 576², step = sweep | 33.2 → 33.2 | 33.0 → 32.9 | 32.5 → 33.2 |
+  | Graner–Glazier 1152², step = sweep | 33.0 → 33.0 | 32.9 → 32.8 | 32.4 → 33.2 |
+  | Merks 2008 202², sweep | 24.4 → 21.2 | 24.3 → 22.0 | 28.9 → 25.6 |
+  | Merks 2008 202², step | 109.4 → 106.3 | 45.9 → 43.7 | 50.8 → 47.5 |
+  | Fortuna 80², sweep | 29.5 → 19.6 | 29.6 → 20.4 | 33.6 → 23.7 |
+  | Fortuna 80², step | 59.6 → 51.3 | 39.2 → 29.8 | 42.0 → 32.2 |
+  | Wortel Act 100², step ≈ sweep | 26.9 → 15.2 | 26.9 → 14.2 | 26.9 → 14.1 |
+
+  Every phase of these cases still runs inline; the gains are in the check. Per phase at
+  4 threads, the scan takes 0.3 µs on Merks 2008 (base 1.7) and 1.4 µs on Fortuna (base
+  19.9); Wortel Act (144 blocks) skips it. Graner–Glazier at 8 threads: over nine pairs,
+  base ran 32.1–34.3 and this branch 33.0–33.4, and the parent commit 03acfe6f ran
+  32.3–33.8, so the difference is within the run-to-run spread. The parked component
+  schedule had made Merks 2008's step at 4 threads 47.5 → 94.0 and Fortuna's 40.3 → 70.6,
+  while Graner–Glazier 1152² went 33.3 → 25.5 at 4 threads and 33.6 → 20.0 at 8.
+- **Equality (one-off, outside the repository, D-359).** 20 MCS at 4 threads against the
+  same run with every phase forced inline in block order gave equal ownership, volumes
+  and accepted counts for Wortel Act, Merks 2008, Fortuna, Graner–Glazier 576² and 1152²,
+  and Graner–Glazier 480² with 3 × 3 cells one medium site apart (the same tiling on 240²
+  ran 198 of 320 phases as one launch). Not in the repository.
+- **Parallel phases in the gate models.** The scan run on every phase of 5 MCS: no gate
+  model with more than 256 blocks gets a phase that runs as one launch (Merks 2008 202²,
+  Fortuna 80², Graner–Glazier 576² and 1152² run all 320 inline, as on base). The narrower
+  claims free phases only on models of at most 256 blocks (Wortel Act 100²: 47 of 320
+  against 0; OpenVT reference: 2 against 1), which run on one task anyway. OpenVT
+  monolayer and Akeeb run every phase as a coloring, as before.
+- **Tests.** A brute-force oracle of the phase check (150 random layouts, four phases each,
+  cluster roots, read sets, null items, frozen sites, copy zone against box) that compares
+  the conflict and the null flags, a frozen frame and a frozen cell next to the medium,
+  two box cells of one cluster in two items' boxes (inline only with the root claims),
+  zero allocations of the scan, the read-set isolation check of a model that reads box
+  cells only as site values (`test/read_sets_tests.jl`), the isolation check of a model
+  whose drive reads `volume[owner[n]]` (the box claim, no misses; with the copy-zone
+  claim, misses) against a control whose drive reads `kind[owner[n]]` (the copy-zone
+  claim), and the `other_cells` fact for contacts only, a contact fold and a linked
+  chain.
