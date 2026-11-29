@@ -1814,7 +1814,8 @@ end
 anchor `a`, in the sums' type; empty sums stay empty (no moments, or no record target),
 and then nothing reads `a`."""
 @inline _walk_moments(m1::Tuple{}, m2::Tuple{}, lat, x, a, mv) = (m1, m2)
-@inline function _walk_moments(m1::NTuple{N, TM}, m2, lat, x, a, mv) where {N, TM}
+@inline function _walk_moments(m1::NTuple{N}, m2, lat, x, a, mv) where {N}
+    TM = eltype(m1)
     δ = min_image(lat, x, a)
     a = ntuple(q -> m1[q] + ifelse(mv, δ[q] % TM, zero(TM)), Val(N))
     b = ntuple(Val(npairs(N))) do q
