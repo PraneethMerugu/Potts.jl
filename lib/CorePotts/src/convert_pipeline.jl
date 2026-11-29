@@ -3,15 +3,15 @@
 # target is the entity's live `to` (added to), or a free slot (set) when it has none and
 # the pass has a `fresh` kind. Every candidate decides first, with no slot; then only the
 # events that convert a site are listed again, and only those slot events take a slot and
-# a serial (in the order of the `from` ids, as the planner's). An add target may itself
-# be an event cell of the round: chains and cycles convert at once, from the state at the
-# start of the pass. Every pass enqueues a fixed sequence of launches with no host
+# a serial (in the order of the `from` ids, as the exact-write pass's). An add target may
+# itself be an event cell of the round: chains and cycles convert at once, from the state
+# at the start of the pass. Every pass enqueues a fixed sequence of launches with no host
 # decision on a device:
 #
 #   prepare   (slots) the round's entities: each live cell's cluster slot is held; an
 #             entity with a live `from` stores its `to` and bids for `from` (the highest
-#             entity wins, as the planner's); the decide counts cleared; with pieces,
-#             every live `to` aimed at
+#             entity wins, as the exact-write pass's); the decide counts cleared; with
+#             pieces, every live `to` aimed at
 #   count     (the scan's tiles) the candidate of every `from`: an add event with a live
 #             `to`, else a slot event (only with a `fresh` kind); with pieces, an aimed
 #             cell that is no candidate as a target-only entry; no slots
@@ -37,7 +37,7 @@
 #   pre       per walked event: the slot's kind, generation, serial, cluster, links and
 #             defaults (`init!`), then `transfer!`
 #   writes    (two pass-2 shapes, only with `writes!`) the exact sums of the compound
-#             writes, as the planner's
+#             writes, as the exact-write pass's
 #   pass 1    the tracker deltas of the new owners (a site its cell marked goes to the
 #             target)
 #   pass 2    the new owners; `owner_changed` at every moved site (a site moved into a
@@ -54,7 +54,7 @@
 # A slot event takes a slot only when it converts a site, so no slot or serial is spent on
 # an event that converts nothing. The pipeline lives in the run context (`_CV_CTX`), one
 # per pass, so it follows the integrator; a pass called without it (a pass with an exact
-# write type, `_convert_slice`) runs the planner's pass.
+# write type, `_convert_slice`) runs the exact-write pass, the stages in convert.jl.
 #
 # Index bounds of the `@inbounds` below: a cell id (`c`, `f`, `t`, `r`, `d`, a cluster id)
 # is ≤ the capacity, the length of every cell column and every per-cell buffer; a list
@@ -81,7 +81,7 @@ Adapt.adapt_structure(to, ::ConvertHandle) = nothing
 Whether pass `ph` on state `st` with run context `ctx` runs through the pipeline on
 `backend`: the pass scratch present, and every compound write into a float or integer
 column. A pass with an exact write type (neither float nor integer, added in site order on
-the host, `_cv_writes!`) keeps the planner's.
+the host, `_cv_writes!`) runs the exact-write pass (convert.jl).
 """
 function _convert_slice(ph::ConvertPass, st, ctx, backend)
     haskey(st.cell, _CV_FROM) || return false
@@ -558,9 +558,9 @@ end
 @inline _cv_keep(e, i, x) = (e.c, e.kc)
 
 """The decide stage's site hook at site `i` of event cell `c`: `decide` once, with the
-entity's `to` (0 for a slot, as the planner's), none at a target-only entry; the mark
-(the cell that converts the site, else 0), the count, the lowest site, the flags and the
-target's hit."""
+entity's `to` (0 for a slot, as the exact-write pass's), none at a target-only entry; the
+mark (the cell that converts the site, else 0), the count, the lowest site, the flags and
+the target's hit."""
 @inline function _cv_decide!(a, i, x, c, n, κ)
     cv = a.cv
     t = @inbounds cv.tgt[c]
@@ -649,8 +649,8 @@ end
 # Release, pre, cells
 
 """Slot `c` after the decide stage: item 1 counts an invalid round; the reference reset
-after a decide that wants a fresh slot (as the planner's: before any slot takes a cell);
-a candidate whose region did not fit in a valid round is counted (it waits, as the
+after a decide that wants a fresh slot (as the exact-write pass's: before any slot takes a
+cell); a candidate whose region did not fit in a valid round is counted (it waits, as the
 events of the lifecycle; `_cv_event_count` adds the count); an entry that converts
 nothing and is no hit target empties its box (the event list does not walk it)."""
 @inline function _cv_middle_item!(a, c)

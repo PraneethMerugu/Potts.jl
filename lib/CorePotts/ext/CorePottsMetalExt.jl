@@ -9,10 +9,6 @@ using Metal: Metal, MetalBackend
 
 CorePotts._atomic64(::MetalBackend) = false
 
-# A launch whose threadgroup exceeds the pipeline's limit (Metal.jl's launch check)
-CorePotts._workgroup_limit_error(e::ArgumentError) =
-    startswith(e.msg, "Number of threads in group")
-
 """
 The workgroups of `L` lanes that the GPU runs at once for the compiled kernel. Metal has
 no residency query, so the pipeline's `maxTotalThreadsPerThreadgroup` (the threads one

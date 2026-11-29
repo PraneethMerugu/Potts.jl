@@ -25,7 +25,7 @@
 #   label     (four launches, only with `pieces` columns) the pieces and the largest
 #             piece of every walked cell and its daughter, by connected-component
 #             labeling of their sites (`site_walk.jl`); after the rules, which read the
-#             pieces columns before the round, as on the planner
+#             pieces columns before the round
 #   fold      per event: column copies, generation, serial and link cleanup of the cell
 #             and its daughter, then the trackers
 #   cells     per walked event: the kinds, `divide!` (after the fold: it reads the split's
@@ -77,27 +77,113 @@
 # the cluster volume and surface by label in pass 1.
 #
 # A quiet device MCS runs the same launches; their work items return at once. The
-# statistics accumulate on the device (`dv.acc`, as the planner's) and are folded at the
-# host read points (`_fold_lifecycle!`). A round whose scan or walk status is set changes
+# statistics accumulate on the device (`dv.acc`) and are folded at the host read
+# points (`_fold_lifecycle!`). A round whose scan or walk status is set changes
 # nothing after the failing stage and is counted; the host throws at the next read point.
 #
 # Index bounds of the `@inbounds` below: a cell id (`c`, `d`, a link partner `b`) is ≤ the
 # capacity, the length of every cell column and of `events`; a list position `k` is ≤ the
 # listed events ≤ the capacity, the columns of the event records; a site `i` is ≤ the
-# sites, the length of the frozen mask; `acc` has `_PIPE_NACC` entries, `mcnt` 3, `mask`
+# sites, the length of the frozen mask; `acc` has `_NACC` entries, `mcnt` 3, `mask`
 # 4, the scan's totals 7 and the walk's `wtot` 3; `next` (the serial counter) and the
 # re-root `flag` have 1; a cluster label is a cell id. The cluster scratch
 # (`_lc_cluster_bufs`): `nlive`, `nmem`, `head`, `nxt`, `root_a`, `root_b` and `ok` have
 # the capacity (by cell or label), `bias`, `tgt` and `ser` the capacity too (by list
 # position), and `flag` 1.
 
-# the planner's accumulators, the rounds whose scan or walk status was set, and the events
-# that wait because their regions do not fit (also in the deferred count)
-const _ACC_INVALID = _NACC + 1
-const _ACC_REGIONS = _NACC + 2
+# device accumulators (`dv.acc`, cumulative Int32; the host folds the differences,
+# `_fold_lifecycle!`)
+const _ACC_DIVISIONS = 1
+const _ACC_REMOVALS = 2
+const _ACC_TRANSITIONS = 3
+const _ACC_DEFERRED = 4
+const _ACC_EMPTY = 5
+const _ACC_NOCLUSTER = 6            # EVENT_DIVIDE_CLUSTER without cluster state (an error)
+# `transitioning` on an event other than a division (an error)
+const _ACC_BADTRANS = 7
+# the rounds whose scan or walk status was set, and the events that wait because their
+# regions do not fit (also in the deferred count)
+const _ACC_INVALID = 8
+const _ACC_REGIONS = 9
 # divisions in a state without the moment trackers (an error, thrown on the host)
-const _ACC_NOMOMENTS = _NACC + 3
-const _PIPE_NACC = _NACC + 3
+const _ACC_NOMOMENTS = 10
+const _NACC = 10
+
+# Cell columns that the lifecycle maintains itself (never copied from parent to daughter)
+const _LIFECYCLE_OWNED = (
+    :volume, :surface, :anchor, :m1, :m2, :generation, :birth, :cluster,
+    :cluster_volume, :cluster_surface, :euler, :euler_full, :pieces,
+    :largest_piece, :pieces_full, :largest_piece_full,
+)
+
+# `before` (`Lifecycle.before`, or `nothing`) runs for cell `c` first, in the same work
+# item: the trigger of `c` reads only `c`'s own values of what it writes (its contract), so
+# no barrier is needed between them (D-101)
+@inline _before!(::Nothing, c, st, p, ctx, key, mcs) = nothing
+@inline function _before!(f::F, c, st, p, ctx, key, mcs) where {F}
+    c <= ncells(st) && f(st, p, ctx, key, mcs, c % Int32)
+    return nothing
+end
+
+# Cell serials (D-066 item 3; `Lifecycle`): the `k`-th daughter (0-based `k`, in the
+# allocation order) takes serial `next + k`. `births` is `nothing` without a `birth`
+# column.
+@inline _birth!(::Nothing, d, k) = nothing
+@inline function _birth!(b, d, k)
+    # `next` has one entry; d is a free slot
+    @inbounds b.col[d] = b.next[1] + k % eltype(b.next)
+    return nothing
+end
+function _births(st)
+    if haskey(st.cell, :birth) && haskey(st.model, NEXT_BIRTH)
+        return (; col = st.cell.birth, next = getfield(st.model, NEXT_BIRTH))
+    else
+        return nothing
+    end
+end
+
+# the event code `ev` with the rule bits of the raw trigger value `raw` (a ruled lifecycle)
+@inline _with_rule(::Val{false}, ev, raw) = ev
+@inline _with_rule(::Val{true}, ev, raw) = ev | ((raw >> _RULE_SHIFT) << _RULE_SHIFT)
+
+# Single-cell views of a cluster's moments for `cluster_normal` (index-free reads)
+struct _OneValue{T}
+    v::T
+end
+@inline Base.getindex(a::_OneValue, c) = a.v
+struct _OneColumn{V}
+    v::V
+end
+# bounds: a.v is one cell's column (anchor, m1 or m2); d runs over that column's rows
+@inline Base.getindex(a::_OneColumn, d, c) = @inbounds a.v[d]
+
+# `_copy_column!` mapped over the columns: a functor, not a per-call closure
+struct _CopyColumn{C, D}
+    c::C
+    d::D
+end
+@inline (f::_CopyColumn)(a) = _copy_column!(a, f.c, f.d)
+@inline function _copy_column!(a::AbstractVector, c, d)
+    # bounds: c, d ≤ cap = length(a)
+    @inbounds a[d] = a[c]
+    return nothing
+end
+@inline function _copy_column!(a::AbstractArray, c, d)
+    n = length(a) ÷ size(a, ndims(a))               # entries per cell
+    for k in 1:n
+        # bounds: n entries per cell and c, d ≤ cap cells: both ranges are in a
+        @inbounds a[(d - 1) * n + k] = a[(c - 1) * n + k]
+    end
+    return nothing
+end
+
+# The built-in planes compute in the state's float type, on the host and on a device (the
+# pipeline compiles every plane of the model, also those of rules that never fire: a
+# `Float64` default must not reach Metal)
+_plane(::AlongMinorAxis, ::Type{T}) where {T} = AlongMinorAxis{T}()
+_plane(::AlongMajorAxis, ::Type{T}) where {T} = AlongMajorAxis{T}()
+_plane(::RandomPlane, ::Type{T}) where {T} = RandomPlane{T}()
+_plane(normal, ::Type) = normal
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
 the state by frozen kinds; else `nothing`."""
@@ -110,8 +196,8 @@ end
 """
 The pipeline of a lifecycle: the allocation scan and the site walk over the state, the
 event records, the cells kernel, the device statistics and their host fold buffers (the
-fields `dv`, `acc`, `acc_seen`, `mask` and `mask_seen` are read by `_fold_lifecycle!` as
-the planner's). `items` bounds the items of a round's walk (`SiteWalk`; tests pass smaller
+fields `dv`, `acc`, `acc_seen`, `mask` and `mask_seen` are read by `_fold_lifecycle!`).
+`items` bounds the items of a round's walk (`SiteWalk`; tests pass smaller
 bounds).
 
 The stages' arguments are converted once and follow the integrator (`sync_launch!`):
@@ -150,7 +236,7 @@ function LifecyclePipeline(
     z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
     nsite = length(st.ownership)
     dv = (;
-        acc = z(Int32, _PIPE_NACC), mask = z(Int64, 4),
+        acc = z(Int32, _NACC), mask = z(Int64, 4),
         mcnt = _sum_zeros(backend, site_index_type(nsite), 3),
     )
     rec = (;
@@ -182,8 +268,8 @@ function LifecyclePipeline(
         _lc_rules_kernel(backend, walk.lanes, lc.transition!),
         _lc_slots!(backend, walk.lanes),
         walk.chunks * walk.lanes, dv, events, rec,
-        merge(o, (; dv)), current_task(), zeros(Int32, _PIPE_NACC),
-        zeros(Int32, _PIPE_NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
+        merge(o, (; dv)), current_task(), zeros(Int32, _NACC),
+        zeros(Int32, _NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
     )
 end
 
@@ -249,7 +335,7 @@ function _lc_cluster_args(b, lc, rec, st, ctx)
     )
 end
 
-"""The cluster columns the lifecycle keeps, as the planner: `volume`, the cluster volume
+"""The cluster columns the lifecycle keeps: `volume`, the cluster volume
 when the state has one; `surface` and `relation`, the cluster surface and `ctx.surface`
 when both exist; each `nothing` otherwise."""
 function _lc_cluster_columns(st, ctx)
@@ -398,7 +484,7 @@ function _run_pipeline!(
     # construction (the constructor builds `walk` with `hooks`). The rules run before
     # the labeling: the labeling writes the pieces columns of the walked cells and
     # their daughters, and a rule reads every cell column, the pieces too, as it was
-    # before the round (as on the planner, which recounts the pieces after its round).
+    # before the round.
     # The labeling reads only the ownership pass 2 wrote, which no rule writes.
     w, h = D.walk, D.hooks
     _walk_regions_launch!(w, h, a)
@@ -467,17 +553,88 @@ function _events_on(stats, backend, D::LifecyclePipeline)
     return _scan_events(stats, backend, D.scan, D.flagh)
 end
 
-# since the last fold: the rounds whose status was set, and the events that waited because
-# their regions did not fit (the planner has neither)
-_invalid_rounds(D) = 0
-_invalid_rounds(D::LifecyclePipeline) = Int(D.acc[_ACC_INVALID] - D.acc_seen[_ACC_INVALID])
-# the divisions dropped because the state has no moment trackers
-_nomoment_divisions(D) = 0
-function _nomoment_divisions(D::LifecyclePipeline)
-    return Int(D.acc[_ACC_NOMOMENTS] - D.acc_seen[_ACC_NOMOMENTS])
+"""
+Enqueue the lifecycle of MCS `mcs` through its pipeline (`_run_pipeline!`). `refresh` is
+`nothing` or `(frozen, kinds)` of a standard-rule frozen mask; `stats` counts the pipeline
+probe's wait and read. Returns the number of kernel launches. The pipeline waits for its
+probe on every backend and ends a round without events there.
+"""
+function run_lifecycle!(
+        lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, refresh, stats = nothing
+    )
+    D = cache.device
+    sync_launch!(D, (; st, ctx, key, lc, refresh))
+    return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend, stats)
 end
-_region_waits(D) = 0
-_region_waits(D::LifecyclePipeline) = Int(D.acc[_ACC_REGIONS] - D.acc_seen[_ACC_REGIONS])
+
+"""
+Fold the lifecycle pipeline's statistics and frozen-mask counts into `integ.stats` (and
+`integ.nmobile`, and the host mobile-site list): one transfer each on a device, at a host
+read point that synchronizes anyway; on the CPU also after every event round (`now`: the
+MCS the next sweep runs, `integ.t + 1` there). Warns on the first deferred division of the
+run; throws on a cluster event without cluster state, a bad transition, a division in a
+state without moment trackers and an invalid round. Every count, the errors included, is
+reported once (`acc_seen`). `report = false` (`reinit!`) folds without warning or
+throwing: the old run's counts are dropped.
+"""
+function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
+    _fold_converts!(integ; report)
+    lc = integ.lcache
+    lc === nothing && return nothing
+    D = lc.device
+    stats = _stats(integ)
+    counted_copy!(stats, D.acc, D.dv.acc)
+    δ(i) = Int(D.acc[i] - D.acc_seen[i])             # Int32 differences (wrap-safe)
+    s = stats.lifecycle
+    deferred = δ(_ACC_DEFERRED)
+    # of which because the round's regions did not fit (not a capacity limit)
+    regions = δ(_ACC_REGIONS)
+    deferred > regions && s.deferred == 0 && report &&
+        @warn "lifecycle: all $(length(D.events)) cell slots are in use; " *
+        "divisions are deferred until slots free up. Pass a larger `capacity`."
+    s.divisions += δ(_ACC_DIVISIONS)
+    s.removals += δ(_ACC_REMOVALS)
+    s.transitions += δ(_ACC_TRANSITIONS)
+    s.deferred += deferred
+    s.empty_daughters += δ(_ACC_EMPTY)
+    nocluster = δ(_ACC_NOCLUSTER)
+    badtrans = δ(_ACC_BADTRANS)
+    invalid = δ(_ACC_INVALID)
+    nomoments = δ(_ACC_NOMOMENTS)
+    D.acc_seen .= D.acc
+    if integ.mscratch !== nothing
+        counted_copy!(stats, D.mask, D.dv.mask)
+        dD = D.mask[1] - D.mask_seen[1]
+        dM = D.mask[2] - D.mask_seen[2]
+        # the MCS after a refresh at MCS m (m + 1 … now − 1) ran with the old mobile count
+        integ.nmobile += Int(dD)
+        stats.attempts += Int(dD * (now - 1) - dM) * integ.f.attempts
+        stats.refreshes += Int(D.mask[3] - D.mask_seen[3])
+        # a site changed: the host mobile-site list (`SequentialCPM`, CPU) follows the mask
+        m = integ.ctx.mobility
+        D.mask[4] != D.mask_seen[4] && m isa MaskMobility && m.sites !== nothing &&
+            _mobile_sites!(m.sites, m.frozen)
+        D.mask_seen .= D.mask
+    end
+    report || return nothing
+    nocluster > 0 &&
+        throw(ArgumentError("lifecycle: EVENT_DIVIDE_CLUSTER needs cluster state \
+            (`init_clusters`)"))
+    badtrans > 0 && throw(_bad_transition_error(badtrans))
+    nomoments > 0 && throw(
+        ArgumentError(
+            "lifecycle: a division needs the moment trackers: add \
+            `init_moments(σ, lattice, capacity)` to the cell state"
+        )
+    )
+    invalid > 0 && throw(
+        AssertionError(
+            "lifecycle: $invalid round(s) with an invalid allocation or site walk; " *
+                "the state is not consistent (internal error: please report it)"
+        )
+    )
+    return nothing
+end
 
 # ---------------------------------------------------------------------------------------
 # Count and compaction: the producers of the scan
@@ -546,8 +703,7 @@ end
 
 """Cell `c`'s trigger value with the transition bit dropped from a non-division (counted,
 thrown on the host) and a cluster division made a plain event unless `c` is a cluster's
-root (without clusters counted, thrown on the host; at a member dropped, as the
-planner)."""
+root (without clusters counted, thrown on the host; at a member dropped)."""
 @inline function _lc_normalize(a, c, raw)
     ruled = a.ruled
     e = _event(ruled, raw)
@@ -654,7 +810,7 @@ end
 """
 The plane of cluster `r`'s division at its member `c`: `cluster_normal` evaluated on the
 cluster's moments, summed exactly in `Int64` about the root's anchor over its live
-members (the removed ones too, as the planner), and the offset of `c`'s centroid from the
+members (the removed ones too), and the offset of `c`'s centroid from the
 cluster centroid along the normal. Returns `(normal, offset)`.
 """
 @inline function _lc_cluster_plane(cl, a, r, c)
@@ -732,8 +888,7 @@ end
 
 """The new owner and kind of site `x` of event cell `e.c` (the walk's `g`): the medium for
 a removal; for a division the daughter on the positive side of the plane through the
-centroid (a cluster member's: the cluster centroid), as the planner's partition; else the
-cell with its new kind."""
+centroid (a cluster member's: the cluster centroid); else the cell with its new kind."""
 @inline function _lc_owner(e, i, x)
     e.removed && return (Int32(0), Int32(0))
     (e.d > 0) && _lc_side(e.anchor, e, x) && return (e.d, e.kd)
@@ -1138,7 +1293,7 @@ sets the re-root flag when its root is dead, and joins its cluster's member list
     return nothing
 end
 
-"""Mark (the planner's): a live cell whose root is dead offers itself as the cluster's
+"""Mark: a live cell whose root is dead offers itself as the cluster's
 new root (the lowest of the dead root's kind, and the lowest of any kind)."""
 @inline function _lc_slot!(::_LcMark, a, c)
     cell = a.st.cell

@@ -844,39 +844,3 @@ end
         @test_skip "the device LLVM scan runs on ROCm"
     end
 end
-
-@testitem "compile-only launches compile what the launch runs, and write nothing \
-    (device)" setup = [CP_gpu] tags = [
-    :corepotts, :gpu, :device, :gpu_only,
-] begin
-    @testset "compile-only launches compile what the launch runs, and write nothing \
-        (device)" begin
-        backend = PottsDevices.device_backend()
-        ninst() = length(PottsDevices.device_kernels())
-        a = PottsDevices.device_array(ones(Float32, 300))
-        b = PottsDevices.device_array(ones(Int32, 40))
-        m = CorePotts._CompileOnly()
-        CorePotts._stage!(m, cp_compile_write!, backend, 300, (a, 2.0f0))
-        CorePotts._stage!(m, cp_compile_write!, backend, 40, (b, Int32(5)))
-        @test length(m.jobs) == 2
-        PottsDevices.device_sync()
-        n0 = ninst()
-        CorePotts._compile!(m, backend)
-        PottsDevices.device_sync()
-        @test ninst() == n0 + 2
-        @test Array(a) == ones(Float32, 300) && Array(b) == ones(Int32, 40)
-        CorePotts._stage!(CorePotts._Enqueue(), cp_compile_write!, backend, 300, (a, 2.0f0))
-        CorePotts._stage!(
-            CorePotts._Enqueue(), cp_compile_write!, backend, 40, (b, Int32(5))
-        )
-        PottsDevices.device_sync()
-        # reused: no compile at the launch
-        @test ninst() == n0 + 2
-        @test Array(a) == fill(2.0f0, 300) && Array(b) == fill(Int32(5), 40)
-        # negative control: a launch with new argument types compiles
-        c = PottsDevices.device_array(ones(Float32, 8))
-        CorePotts.Exec.launch!(backend, cp_compile_write!, 8, (c, Int32(7)))
-        PottsDevices.device_sync()
-        @test ninst() == n0 + 3
-    end
-end

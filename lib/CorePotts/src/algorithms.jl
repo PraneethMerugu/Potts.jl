@@ -233,8 +233,7 @@ end
 
 """
     CheckerboardCPM(; acceptance = nothing, proposal = nothing, parts = nothing,
-                    region = nothing, switches = 1,
-                    fused_lifecycle_max_sites = 65536, fused_lifecycle_max_cells = 8192)
+                    region = nothing, switches = 1)
 
 Lockless parallel block dynamics on the CPU or a GPU (KernelAbstractions), after Sultan et
 al.
@@ -299,9 +298,6 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
   `ArgumentError`.
 - `switches = 1`: phases per sub-region per MCS, at least 1. Each phase makes
   `1/switches` of the sub-region's attempts.
-- `fused_lifecycle_max_sites = 65536`, `fused_lifecycle_max_cells = 8192`: devices only.
-  Up to this many sites and cell slots, the device lifecycle runs as one launch. A larger
-  problem launches one kernel per stage, and `0` always does.
 
 # Examples
 ```jldoctest
@@ -323,23 +319,6 @@ Base.@kwdef struct CheckerboardCPM{A, R} <: AbstractCPMAlgorithm
     region::Union{Nothing, Int} = nothing
     parts::Union{Nothing, Int} = nothing
     switches::Int = 1
-    fused_lifecycle_max_sites::Int = _FUSED_LIFECYCLE_MAX_SITES
-    fused_lifecycle_max_cells::Int = _FUSED_LIFECYCLE_MAX_CELLS
-    function CheckerboardCPM{A, R}(
-            acceptance, proposal, region, parts, switches,
-            fused_lifecycle_max_sites, fused_lifecycle_max_cells
-        ) where {A, R}
-        for (k, v) in (
-                (:fused_lifecycle_max_sites, fused_lifecycle_max_sites),
-                (:fused_lifecycle_max_cells, fused_lifecycle_max_cells),
-            )
-            v >= 0 || throw(ArgumentError("CheckerboardCPM(; $k = $v): use at least 0"))
-        end
-        return new{A, R}(
-            acceptance, proposal, region, parts, switches,
-            fused_lifecycle_max_sites, fused_lifecycle_max_cells
-        )
-    end
 end
 function CheckerboardCPM(acceptance::A, proposal::R, args...) where {A, R}
     return CheckerboardCPM{A, R}(acceptance, proposal, args...)
@@ -352,9 +331,6 @@ function Base.show(io::IO, a::CheckerboardCPM)
             (:acceptance, nothing), (:proposal, nothing), (:region, nothing),
             (:parts, nothing),
             (:switches, 1),
-            (:fused_lifecycle_max_sites, _FUSED_LIFECYCLE_MAX_SITES), (
-                :fused_lifecycle_max_cells, _FUSED_LIFECYCLE_MAX_CELLS,
-            ),
         )
         v = getfield(a, k)
         v == d || push!(kw, "$k = " * repr(v; context = io))

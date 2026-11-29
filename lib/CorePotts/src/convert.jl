@@ -7,7 +7,7 @@
 # and cycles of entities convert at once. A pass with float or integer write types
 # (`_convert_slice`) runs through the allocation scan and the site walk
 # (`convert_pipeline.jl`). Both give the slots in the order of the entities' `from` ids. A
-# pass with an exact write type runs the planner's stages below, on the CPU (the kernels as
+# pass with an exact write type runs the stages below, on the CPU (the kernels as
 # plain loops, `_launch`) and on a device (KernelAbstractions kernels, enqueued without a
 # host round trip):
 #
@@ -87,10 +87,11 @@ The value is a vector `I[4]`, with `I = site_index_type` of the lattice. Its ent
 
  1. the sites converting in this pass;
  2. the sites asking for a slot in this pass;
- 3. the planner's pass: the allocations deferred because no slot was free, since the
-    last read point (the pipeline's pass counts them in its own Int64 counters);
- 4. the planner's pass: the entities skipped because their cells are too large for the
-    Int32 moment scratch, since the last read point.
+ 3. a pass with an exact write type (`Rational`, ...): the allocations deferred because
+    no slot was free, since the last read point (a pass with float or integer writes
+    counts them in its own Int64 counters);
+ 4. a pass with an exact write type: the entities skipped because their cells are too
+    large for the Int32 moment scratch, since the last read point.
 
 Every host read point adds entries 3 and 4 to `stats.lifecycle` (`conversions_deferred`
 and `conversions_skipped`) and sets them to zero. Potts reports the totals once per solve.
@@ -232,7 +233,7 @@ function ConvertPass(
         entity, decide; init!, transfer! = nothing, writes! = nothing,
         owner_changed = nothing, release = nothing,
         fresh::Integer = 0, links::Tuple = (),
-        limit::Integer = something(_SCRATCH_LIMIT[], typemax(Int32)),
+        limit::Integer = typemax(Int32),
         wcols::Tuple = (), name::Symbol = :convert
     )
     f = (entity, decide, init!, transfer!, writes!, owner_changed, release)
@@ -884,8 +885,7 @@ function run_phase(ph::ConvertPass{K}, st, p, ctx, key, mcs, backend, stats) whe
     Exec.launch!(backend, _cv_write_sigma_body!, n, (st.ownership, sc))
     Exec.launch!(backend, _cv_finalize_body!, cap, (st.cell, sc, lat, surf, su))
     launches += 3
-    # the trackers rebuilt from σ, as the device lifecycle rebuilds them
-    # (`lifecycle_planner.jl`)
+    # the trackers rebuilt from σ (the bodies at the end of this file)
     dv = (;
         flag = sc.flag, okc = sc.okc, rootA = sc.rootA,
         rootB = sc.rootB, sc.wacc, sc.wlo, sc.whi,
@@ -946,4 +946,106 @@ function run_phase(ph::ConvertPass{K}, st, p, ctx, key, mcs, backend, stats) whe
         end
     end
     return launches
+end
+
+# ---------------------------------------------------------------------------------------
+# The recounts after a converting pass, on the slots and sites, as the bodies of
+# contact_counts.jl and euler.jl: each work item returns at once unless the pass converted
+# (`dv.flag[par]`; `par = _FLAG_CONVERTED`). Bounds of the `@inbounds` below: a cell id
+# (`c`, a cluster id `k` or `K`, an owner `s > 0`) is ≤ the capacity, the length of every
+# cell column and of the scratch `dv`; a site `i` is ≤ length(σ).
+
+# bounds: par is one of the _FLAG_* entries of the flag column
+@inline _on(dv, par) = @inbounds(dv.flag[par]) != 0
+
+# A weighted surface in a float column adds integer weight units (`_units_for`) to
+# `dv.wacc` (an exact, order-free sum); `_wfold!` adds the sum to the column once per cell
+@inline _wadd!(::Nothing, dv, col, c, v) = (Atomix.@atomic col[c] += v; nothing)
+@inline _wadd!(u::NamedTuple, dv, col, c, v) = _cr_add!(_wsc(dv), c, v, u.paired)
+@inline _wsc(dv) = (; acc = dv.wacc, lo = dv.wlo, hi = dv.whi)
+@inline _wfold!(::Nothing, dv, col, c, ::Val) = nothing
+@inline function _wfold!(u::NamedTuple, dv, col, c, ::Val{ASSIGN}) where {ASSIGN}
+    sc = _wsc(dv)
+    a = _cr_acc(sc, c, u.paired)
+    v = _wvalue(eltype(col), a, u.e)
+    if ASSIGN
+        @inbounds col[c] = v                              # c ≤ capacity = length(col)
+    elseif a != 0
+        @inbounds col[c] += v
+    end
+    @inbounds begin                                       # c ≤ capacity = length(sc.acc)
+        sc.acc[c] = 0
+        sc.lo[c] = 0
+        sc.hi[c] = 0
+    end
+    return nothing
+end
+
+# Clusters: re-root clusters whose root died (the lowest live member of the old root's kind,
+# else the lowest live member; `_normalize_clusters!`), free slots are their own cluster;
+# then the cluster trackers from scratch
+
+@inline function _dcluster_mark_body!(c, dv, par, cell)
+    _on(dv, par) || return nothing
+    # bounds: c and its cluster id k ≤ cap
+    @inbounds(cell.volume[c]) > 0 || return nothing
+    k = @inbounds cell.cluster[c]
+    ok = @inbounds(cell.volume[k]) > 0 && @inbounds(cell.cluster[k]) == k
+    @inbounds dv.okc[c] = ok
+    if !ok
+        @inbounds(cell.kind[c]) == @inbounds(cell.kind[k]) &&
+            Atomix.@atomic dv.rootA[k] min (c % Int32)
+        Atomix.@atomic dv.rootB[k] min (c % Int32)
+    end
+    return nothing
+end
+
+@inline function _dcluster_root_body!(c, dv, par, cell, cvol, csurf)
+    _on(dv, par) || return nothing
+    # bounds: c and its cluster id k ≤ cap
+    if @inbounds(cell.volume[c]) == 0
+        @inbounds cell.cluster[c] = c % Int32
+    elseif !@inbounds(dv.okc[c])
+        k = @inbounds cell.cluster[c]
+        a = @inbounds dv.rootA[k]
+        @inbounds cell.cluster[c] = a != typemax(Int32) ? a : dv.rootB[k]
+    end
+    cvol === nothing || (@inbounds cvol[c] = zero(eltype(cvol)))
+    csurf === nothing || (@inbounds csurf[c] = zero(eltype(csurf)))
+    return nothing
+end
+
+@inline function _dcluster_volume_body!(c, dv, par, cell, cvol)
+    _on(dv, par) || return nothing
+    # bounds: c ≤ cap
+    V = @inbounds cell.volume[c]
+    V > 0 || return nothing
+    k = @inbounds cell.cluster[c]
+    Atomix.@atomic cvol[k] += eltype(cvol)(V)
+    return nothing
+end
+
+@inline function _dcluster_surface_body!(i, dv, par, σ, cell, csurf, rel, lat, u)
+    _on(dv, par) || return nothing
+    # bounds: i ≤ length(σ); owners s > 0 ≤ cap
+    s = @inbounds σ[i]
+    s > 0 || return nothing
+    K = @inbounds cell.cluster[s]
+    x = coordinates(lat, i)
+    T = eltype(csurf)
+    a = _wzero(u, T)
+    for k in 1:length(rel)
+        inside, y = shift(lat, x, @inbounds rel.offsets[k])
+        inside || continue
+        cluster_of(cell, @inbounds σ[linear_index(lat, y)]) != K && (a += _wt(u, rel, k, T))
+    end
+    a != zero(a) && _wadd!(u, dv, csurf, K, a)
+    return nothing
+end
+
+# the cluster surfaces from their units (weighted float columns only)
+@inline function _dcluster_surface_fold_body!(c, dv, par, csurf, u)
+    _on(dv, par) || return nothing
+    _wfold!(u, dv, csurf, c, Val(true))
+    return nothing
 end

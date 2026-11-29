@@ -276,7 +276,8 @@ function reduce_scratch(ncell::Integer)
 end
 
 # Without 64-bit atomics (`_atomic64`, Metal) a float cell sum (`_cell_reduce!`) and the
-# planner's `@convert` write sums take the paired 32-bit form (`_PairedArray`);
+# write sums of a `@convert` pass with an exact write type (convert.jl) take the paired
+# 32-bit form (`_PairedArray`);
 # `_FORCE_PAIRED` (tests) takes it on any backend. The lifecycle and `@convert` pipelines
 # always take it and read neither.
 const _FORCE_PAIRED = Ref(false)

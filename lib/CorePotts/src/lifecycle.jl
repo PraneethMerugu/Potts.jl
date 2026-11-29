@@ -1,12 +1,12 @@
 # Cell lifecycle: division, removal, kind transition, creation and id reuse
 # (INTERNALS §1.7 as amended by D-089 and D-332).
 #
-# One planner (`lifecycle_planner.jl`) on every backend and for every algorithm: per checked
-# MCS a trigger kernel writes an event code per cell, then kernels plan (daughter ids
-# lowest-first among free ids, deferral on exhausted capacity), partition sites by plane,
-# remove cells, set kinds, apply the daughter state rules and update the trackers, with no
-# host decision. On the CPU a quiet MCS ends after the trigger kernel; the statistics are
-# folded into `integ.stats` at host read points (on the CPU at once, on event rounds).
+# One pipeline (`lifecycle_pipeline.jl`) on every backend and for every algorithm: per
+# checked MCS the allocation scan reads an event code per cell and gives the daughters the
+# lowest free ids (deferral on exhausted capacity), then the site walk partitions sites by
+# plane, removes cells, sets kinds, applies the daughter state rules and updates the
+# trackers, with no host decision. A quiet MCS ends after the scan's probe; the statistics
+# are folded into `integ.stats` at host read points (on the CPU at once, on event rounds).
 #
 # Cell ids are `1:capacity`; an id is free when its volume is zero. Reusing an id increments
 # its generation, so cell-addressed randomness never replays.
@@ -75,7 +75,7 @@ deferred (no free slot) still transitions the cell. `stats.lifecycle.transitions
 the cell once.
 
 It composes with [`ruled_event`](@ref): `ruled_event(transitioning(e), i)`. It runs
-inside the trigger kernel, so it does not check `event`. The planner flags any other event
+inside the trigger kernel, so it does not check `event`. The lifecycle flags any other event
 and throws an `ArgumentError` at the MCS's read point.
 
 # Arguments
@@ -202,7 +202,7 @@ Both kinds of division can happen in one MCS:
   that plane through the cluster centroid; `cluster_divide!` runs for each member. A
   portable `cluster_normal` reads `st.cell.volume`, `anchor`, `m1` and `m2` only at the
   root's index, any other cell column only as `generation`, `kind` or `cluster`, and not
-  `st.ownership`. The planner passes a `σ` that holds cell numbers, the full cell columns,
+  `st.ownership`. The lifecycle passes a `σ` that holds cell numbers, the full cell columns,
   and the cluster's volume and moments at every index. The daughters form a
   new cluster. A dividing cluster takes precedence over its members' own `EVENT_DIVIDE`.
 - [`EVENT_DIVIDE`](@ref) divides the cell alone along `normal`; `divide!` runs. A
@@ -262,9 +262,7 @@ the copy order.
 - `mins = ()`: the site minima that the model keeps with [`commit_site_min!`](@ref), as a
   tuple of [`SiteMin`](@ref). After an event round, the minimum of every cell that an
   event touched (its sites moved, or it received sites) is exact and not stale. The
-  lifecycle pipeline leaves the other cells' values and stale flags as they are; the
-  planner recounts every cell from σ (`recompute_site_min!` with `all = true`), so after
-  its event rounds every minimum is exact and no flag is set.
+  lifecycle leaves the other cells' values and stale flags as they are.
 - `every::Integer = 1`: check the triggers every `every` MCS.
 - `cluster_normal = normal`, `cluster_divide! = divide!`: `normal` and `divide!` for
   cluster divisions.
@@ -408,23 +406,6 @@ function _declared_site(st, k::Symbol)
 end
 _declared_sums(lc::Lifecycle, st) = map(x -> _declared(x, st), lc.trackers.sums)
 _declared_mins(lc::Lifecycle, st) = map(x -> _declared(x, st), lc.trackers.mins)
-_has_declared(lc::Lifecycle) = !isempty(lc.trackers.sums) || !isempty(lc.trackers.mins)
-
-# the declared trackers recounted from σ on the host (the planner's host stage)
-function _recount_declared!(stats, lc::Lifecycle, st, σ)
-    cap = length(st.cell.kind)
-    foreach(_declared_sums(lc, st)) do x
-        v = to_host(stats, x.values)
-        counted_copy!(stats, x.sum, recompute_site_sum(σ, v, cap; T = eltype(x.sum)))
-    end
-    foreach(_declared_mins(lc, st)) do x
-        m, s = to_host(stats, x.min), to_host(stats, x.stale)
-        recompute_site_min!(m, s, σ, to_host(stats, x.values); all = true)
-        counted_copy!(stats, x.min, m)
-        counted_copy!(stats, x.stale, s)
-    end
-    return nothing
-end
 
 # the ownership hook at site `i` (`Lifecycle.owner_changed`)
 @inline _owner_changed!(::Nothing, st, i) = nothing
@@ -725,29 +706,16 @@ end
 # ---------------------------------------------------------------------------------------
 # Scratch
 
-"""Lifecycle scratch: buffers sized by capacity on the state's backend, and the pipeline
-(`LifecyclePipeline`)."""
-struct LifecycleCache{E, D, R, NM, B, DL}
-    events::E
-    daughter::D
-    removed::R
-    normals::NM
-    bias::B
+"""Lifecycle scratch: the pipeline (`LifecyclePipeline`), whose buffers are sized by the
+capacity on the state's backend."""
+struct LifecycleCache{DL}
     device::DL
 end
 
 # `q`: `(; lc, p, ctx, key, refresh)` of the model
-function LifecycleCache(backend, N::Int, capacity::Int, st, q)
-    T = Exec.default_float(backend)
-    device = LifecyclePipeline(backend, st, q.lc, q.p, q.ctx, q.key, q.refresh)
-    return LifecycleCache(
-        KernelAbstractions.zeros(backend, Int32, capacity),
-        KernelAbstractions.zeros(backend, Int32, capacity),
-        KernelAbstractions.zeros(backend, Bool, capacity),
-        KernelAbstractions.zeros(backend, T, N, capacity),
-        KernelAbstractions.zeros(backend, T, capacity),
-        device
-    )
+function LifecycleCache(backend, st, q)
+    D = LifecyclePipeline(backend, st, q.lc, q.p, q.ctx, q.key, q.refresh)
+    return LifecycleCache(D)
 end
 
 Base.@kwdef mutable struct LifecycleStats
@@ -758,7 +726,7 @@ Base.@kwdef mutable struct LifecycleStats
     empty_daughters::Int = 0
     # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, the
     # candidates that waited because the round's regions passed the site walk's bound, and
-    # the entities skipped for the planner's Int32 moment scratch
+    # the entities skipped for the Int32 moment scratch (a pass with an exact write type)
     conversions_deferred::Int = 0
     conversions_waited::Int = 0
     conversions_skipped::Int = 0

@@ -70,10 +70,6 @@ const DEVICE_IR_SCAN = joinpath(
     @__DIR__, "..", "..", "..", "test", "shared", "device_ir_scan.jl"
 )
 
-# Compile before enqueue: the staged lifecycle's compile set (`_CompileOnly`,
-# `Exec.compile!` with `n = 0`) compiles exactly the kernels the launches then run, on host
-# tasks, and writes nothing. Counted in the device's kernel listing.
-@inline cp_compile_write!(i, a, v) = (@inbounds a[i] = v; nothing)      # i ≤ length(a)
 include("shared/export_all.jl")
 end
 

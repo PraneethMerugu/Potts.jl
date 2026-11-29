@@ -73,8 +73,7 @@ end
 
 # Declared-tracker fixture (CorePotts level): a lifecycle with a declared site sum,
 # frozen dynamics, one division at MCS 2. The pipeline keeps the sum on the device, so an
-# MCS transfers only the probe's event count; the planner reads the 4-byte event flag on
-# every checked MCS (one sync, one transfer) and recounts the sum on the host at the event.
+# MCS transfers only the probe's event count.
 function transfer_hook_problem(; T = Float32)
     lat = CorePotts.Lattice((16, 8))
     σ = zeros(Int32, 16, 8)
@@ -323,7 +322,7 @@ end
             # a host read point; the pipeline also counts invalid rounds and the events
             # that waited for their regions
             @test integ.lcache.device isa CorePotts.LifecyclePipeline
-            nacc = CorePotts._PIPE_NACC
+            nacc = CorePotts._NACC
             u = current_state(integ)
             @test transfer_counts(integ.stats) .- c1 ==
                 transfer_read_counts(prob.u0, CorePotts.nblocks(integ.cache.layout), nacc)

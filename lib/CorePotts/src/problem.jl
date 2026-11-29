@@ -1093,7 +1093,7 @@ Base.@nospecializeinfer function _init(
     kf = device_functions(prob.f)
     law = _device_law(_law(alg, prob.f), backend)
     key = RNGKey(prob.seed, prob.replica, prob.repeat)
-    # the conversion passes' pipelines (a pass with an exact write type keeps the planner's)
+    # the conversion passes' pipelines (a pass with an exact write type runs convert.jl's)
     ctx = merge(ctx, convert_contexts(prob.f.phases, state, p, ctx, key, backend))
     cache = alg isa CheckerboardCPM ?
         CheckerboardCache(
@@ -1108,7 +1108,7 @@ Base.@nospecializeinfer function _init(
     lc = prob.f.lifecycle
     lcache = lc === nothing ? nothing :
         LifecycleCache(
-            backend, ndims(lat), ncells(prob.u0), state,
+            backend, state,
             (; lc, p, ctx, key, refresh = _lc_refresh(prob.f.sys, ctx.mobility))
         )
     integ = PottsIntegrator(
@@ -1652,8 +1652,8 @@ function _run_entry!(integ::PottsIntegrator, ::LifecyclePhase)
     return nothing
 end
 
-# The lifecycle planner (D-089, D-332): enqueued, with the standard-rule mask refresh; then
-# the host stage (`_host_stage!`) where the backend is the CPU or the model has host hooks
+# The lifecycle pipeline (D-089, D-332): enqueued, with the standard-rule mask refresh;
+# then, on the CPU, the fold of an event round (`_host_stage!`)
 function _step_lifecycle!(integ)
     refresh = integ.mscratch === nothing ? nothing :
         _lc_refresh(integ.f.sys, integ.ctx.mobility)
@@ -1667,59 +1667,19 @@ function _step_lifecycle!(integ)
 end
 
 """
-The host stage after the lifecycle planner, on event rounds only. On the CPU the event flag
-is host memory: an event round folds the planner's counts at once (statistics, the mobile
-count and the `SequentialCPM` mobile-site list, so every CPU read of `stats.lifecycle` is
-current), then runs the host hooks. On a device only a model with host hooks reads the flag
-(one synchronization and a 4-byte transfer per checked MCS). The host hooks: the
-cell-scope `pieces` columns rebuilt from σ and the declared site sums and minima recounted
-(the planner only: the pipeline keeps them on the device).
+The host stage after the lifecycle pipeline, on the CPU and on event rounds only: the
+event count is host memory, so an event round folds the pipeline's counts at once
+(statistics, the mobile count and the `SequentialCPM` mobile-site list, so every CPU read
+of `stats.lifecycle` is current). A device folds them at its host read points only.
 """
 function _host_stage!(integ, D, backend::CPU)
     _events_on(_stats(integ), backend, D) || return nothing
     _fold_lifecycle!(integ; now = integ.t + 1)
-    _host_hooks!(integ, D)
     return nothing
 end
-function _host_stage!(integ, D, backend)
-    _host_recounts(integ.f.lifecycle, integ.state, D) || return nothing
-    _events_on(_stats(integ), backend, D) || return nothing
-    _host_hooks!(integ, D)
-    return nothing
-end
+_host_stage!(integ, D, backend) = nothing
 
 _has_pieces(st) = haskey(st.cell, :pieces) || haskey(st.cell, :pieces_full)
-# the pieces columns and the declared trackers recounted on the host: the planner's (the
-# pipeline keeps them on the device)
-_host_recounts(lc, st, D) = _has_pieces(st) || _has_declared(lc)
-_host_recounts(lc, st, ::LifecyclePipeline) = false
-
-function _host_hooks!(integ, D)
-    st, stats, lc = integ.state, _stats(integ), integ.f.lifecycle
-    if _host_recounts(lc, st, D)
-        sync!(stats, integ.backend)
-        σ = to_host(stats, st.ownership)
-        lat = host_lattice(stats, integ.ctx.lattice)
-        _rebuild_pieces!(stats, st, σ, lat, length(st.cell.kind))
-        _recount_declared!(stats, lc, st, σ)
-    end
-    return nothing
-end
-
-# tests: the lifecycle runs staged whatever the `CheckerboardCPM` limits (for test files
-# that build their own algorithms); the fused form runs on the CPU too, within those limits
-const _FORCE_STAGED_LIFECYCLE = Ref(false)
-const _FORCE_FUSED_LIFECYCLE = Ref(false)
-# the sizes up to which the device lifecycle runs fused (`CheckerboardCPM` keywords;
-# validated here)
-_fused_lifecycle_limits(alg) = (;)
-# (both at least 0: the constructor checks them)
-function _fused_lifecycle_limits(alg::CheckerboardCPM)
-    return (;
-        max_sites = alg.fused_lifecycle_max_sites,
-        max_cells = alg.fused_lifecycle_max_cells,
-    )
-end
 
 # counters for the standard-rule refresh: only when the mask can change by the standard rule
 _mobility_scratch(backend, prob, ::AllMobile) = nothing
@@ -1738,8 +1698,8 @@ function _mobility_scratch(backend, prob, ::MaskMobility)
 end
 
 # A conversion pass on 2³¹ − 1 sites or more keeps its site indices in Int64 (D-253): the
-# site walk's boxes take 64-bit atomic minima and maxima (and the planner's pass Int64
-# atomics), which a backend without them cannot compile: refused
+# site walk's boxes take 64-bit atomic minima and maxima (and a pass with an exact write
+# type Int64 atomics), which a backend without them cannot compile: refused
 function _check_convert_atomics(backend, u0)
     haskey(u0.model, CONVERT_FLAGS) || return nothing
     (eltype(getfield(u0.model, CONVERT_FLAGS)) <: Int64 && !_atomic64(backend)) && throw(

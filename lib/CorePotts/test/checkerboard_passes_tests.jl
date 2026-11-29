@@ -373,23 +373,15 @@ end
     end
 end
 
-@testitem "checkerboard: the tuning keywords" setup = [CP_checkerboard_passes] tags = [
-    :corepotts, :checkerboard_passes,
-] begin
-    @testset "checkerboard: the tuning keywords" begin
-        lat = Lattice((30, 30))
-        σ, kinds = blocks((30, 30), 5)
-        prob = PottsProblem(GG, initial_state(σ, kinds), lat, (0, 2), gg_params())
-        alg = CheckerboardCPM()
-        @test alg.fused_lifecycle_max_sites > 0 && alg.fused_lifecycle_max_cells > 0
-        # printed as the keyword call that rebuilds it, defaults left out
-        @test repr(alg) == "CheckerboardCPM()"
-        tuned = CheckerboardCPM(; switches = 2, fused_lifecycle_max_cells = 3)
+@testitem "checkerboard: printed as the keyword call that rebuilds it" setup = [
+    CP_checkerboard_passes,
+] tags = [:corepotts, :checkerboard_passes] begin
+    @testset "checkerboard: printed as the keyword call that rebuilds it" begin
+        # defaults left out
+        @test repr(CheckerboardCPM()) == "CheckerboardCPM()"
+        tuned = CheckerboardCPM(; switches = 2, parts = 4, region = 3)
+        @test repr(tuned) == "CheckerboardCPM(; region = 3, parts = 4, switches = 2)"
         @test eval(Meta.parse(repr(tuned))) == tuned
-        # a negative limit is refused when the algorithm is built, naming the keyword
-        for k in (:fused_lifecycle_max_sites, :fused_lifecycle_max_cells)
-            @test_throws ArgumentError CheckerboardCPM(; (k => -1,)...)
-        end
     end
 end
 
