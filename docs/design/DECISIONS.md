@@ -5976,6 +5976,8 @@ Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ 
 
 ## D-342 Metal: every lifecycle stage uses the paired 32-bit form; unverified (2026-11-27; user ruling 1 on the roadmap review; clarifies D-253; amends D-157 and D-332's "Int64 moment scratch where `_atomic64`")
 
+Amended by D-364 (2026-11-28): the paired form is the one form of the pipelines' sums on every backend; `_paired(backend)` and `_FORCE_PAIRED` leave the pipelines.
+
 - **Rule.** On a backend without 64-bit atomic adds (Metal), every stage of the lifecycle pipeline uses the existing paired 32-bit form: `_paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)` (`lib/CorePotts/src/spatial.jl:282`) and Int32 planner counters (`M = _atomic64(backend) ? Int64 : Int32`, `lib/CorePotts/src/lifecycle_planner.jl:113`). Lifecycle models are not refused on Metal, and the old planner is not kept for Metal (one path).
 - **Clarifies D-253.** Int64 values work on Metal. What Metal lacks is 64-bit atomic adds, which is what `_atomic64` names.
 - **Status.** Unverified: no Mac compute since 2026-10-20. Today the pipeline refuses backends without 64-bit atomics (`_pipeline_slice`, 15523e40 on `lp/lc-pipeline`). The walk's Int64 partials need this form before the old planner is removed (`research/lifecycle/assembly-plan.md` §1, in the ecosystem tree).
@@ -6249,3 +6251,60 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 - **Pieces columns.** In a model with `pieces` columns the four launches of the labeling follow the rules launch: the labeling writes the pieces columns of the walked cells and their daughters, and a rule reads them as they were before the round, as on the planner, which recounts the pieces after its round. The labeling reads only the owners that pass 2 wrote, which no rule writes.
 - **Why after pass 2.** Pass 1 can set the walk's status, and an invalid round must change nothing after the failing stage, so the rules wait until the round is known to be valid.
 - **Cluster totals.** Pass 1 used to add the cluster volume and an integer cluster surface straight into their columns, so a rule that read its own cluster's `cluster_volume` or `cluster_surface` saw the round's moves. Pass 1 now adds both, as it already did a float cluster surface, into `Int64` accumulators by label, and the fold of a valid round applies them (`_walk_label_fold!`, `site_walk.jl`). Every rule reads the cluster totals before the round, as on the planner, and a round that pass 1 makes invalid leaves the cluster trackers as they were. Moving the rules before pass 1, a snapshot of the totals and a compile-time refusal were rejected. Pass 2 still writes the new owners, and pass 1 the integer contact counts of third cells, before the launch; the compiler refuses a read of a contact count or a tracker at another cell (`_check_transition_reads`).
+
+## D-364 The pipeline's sums use the paired 32-bit form on every backend (2026-11-28; user ruling on the planner removal plan; amends D-342)
+
+- **Ruling.** The paired 32-bit form (two Int32 words with carry, as `_cr_acc` does for cell
+  sums) is the one form of the lifecycle and `@convert` pipelines' atomic sums on every
+  backend, not only where `_atomic64` is false. Site and key minima become two 32-bit
+  passes: the high word first, then the low word among the lanes that hold the minimum
+  high word. `_paired(backend)` and `_FORCE_PAIRED` leave the pipelines. CPU and ROCm then
+  run the code Metal runs, so their tests cover it.
+- **Amends D-342.** D-342 applied the paired form only to backends without 64-bit atomic
+  adds. That is a backend check and a second form; it is withdrawn for the pipelines.
+- **Cost.** The extra atomics must pass the pipeline's A/B against the planner.
+- **Planner.** With one form on every backend, Metal needs no planner, and the planner is
+  removed with this work (the removal plan in `~/lpwork/w18/NOTES.md`).
+
+## D-365 A quiet lifecycle round reads one count, on every backend (2026-11-28; user ruling on the W1.8 measurements)
+
+- **Ruling.** A lifecycle round runs a cheap probe (the event count and its spine). The
+  host reads the count, and the other launches run only when an event happened. On a
+  device this needs one synchronizing read of 4 bytes per checked MCS; on the CPU the read
+  is host memory and the wait is a no-op, so the read is one form (`sync!` plus a counted
+  copy) with no backend check.
+- **Measured before the build (2026-11-28, ROCm, core 12, `~/lpwork/w18/probe.jl`, 21
+  rounds of 16 MCS).** Whole-MCS wall in µs, OpenVT monolayer 100² / OpenVT reference
+  100², 96 % of the checked MCS quiet: every launch enqueued 703.7 / 1362.3; probe 675.1 /
+  1354.4 (−28.6 / −7.9); the wait and read with every launch still enqueued 748.9 /
+  1414.5. The wait costs 45-52 µs per MCS and saves 60-74 µs of enqueue, so the probe is a
+  small gain. The user's condition (stop if the sync costs more than the launches it
+  saves) holds. On the CPU at `-t 4,0` the quiet round is already the probe: +1.6-2.2 µs
+  against the planner, the KernelAbstractions task spawn of the multi-block count launch.
+
+## D-366 `@convert` on the pipeline: pieces, cluster surfaces, weighted counts and exact write types (2026-11-28; user ruling on the planner removal plan)
+
+- **Exclusions lifted.** The `@convert` pipeline takes models with `pieces`, with a
+  `cluster_surface` column, and with integer counts over a weighted relation. The convert
+  walk reuses the lifecycle walk's code for each (its labeling launches, its
+  cluster-surface terms, its weighted counts), with no second form.
+- **Exact write types.** A `@convert` write into a column that is neither a float nor an
+  integer (`Rational` and other exact types) gets an ordered per-target fold on every
+  backend: each target's writes are added in a fixed order, so the result does not depend
+  on the thread schedule. It is not refused. This replaces the planner's host-only
+  site-order adds and its device refusal.
+
+## D-367 Coordinator decisions for the planner removal (2026-11-28; coordinator, under the user rulings D-364 to D-366)
+
+- **Moments.** A model builds the moment trackers only when something reads geometry:
+  divisions, relationships, `@convert`, or a geometric expression (the rule before the
+  pipeline). A model whose lifecycle has only transitions or retirements gets empty moment
+  trackers, which the site walk already supports (`_walk_moments(::Tuple{}, ...)`).
+  Measured: building them cost such a model 10 % (CPU) and 46 % (ROCm) of its sweep.
+- **Measurements on KernelAbstractions 0.9.48 stand** until the KernelAbstractions 0.10
+  upgrade.
+- **The pipeline's A/B gets one event-heavy case.**
+- **Test names.** The "E7 helpers" test items get plain names (no roadmap IDs).
+- **Device wait.** The device-wait test keeps its thresholds (6 slow reads or steps of 300
+  over 1 ms or 3 ms). These device steps are host-bound at 1.2-1.5 ms, so a busy host fails
+  it; that headroom is accepted.
