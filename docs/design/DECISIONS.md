@@ -6352,7 +6352,9 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   a drive's `volume[owner[n]]` (`_reads_other_cells`, on the generated copy step). It is
   false otherwise. `@on_copy` writes only `x[new]`, `x[old]` or `x[target]`, so its
   writes need no box. With the fact, the scan claims the box round each
-  mobile target (all offsets, frozen cells included).
+  mobile target (all offsets, frozen cells included), and with `cluster_roots` the
+  cluster roots of the box cells as well as of the copy-zone cells: a box cell's cluster
+  totals can be read (`cluster_volume[owner[n]]`) while another item changes them.
 - **Frozen sites.** A copy needs a mobile target and a mobile source, and the mobility mask
   changes only between sweeps, so the copy zone, the null test and the read cover count
   only mobile sites. A frozen cell, such as Merks 2008's frame, no longer makes a phase
@@ -6411,6 +6413,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
 - **Tests.** A brute-force oracle of the phase check (150 random layouts, four phases each,
   cluster roots, read sets, null items, frozen sites, copy zone against box) that compares
   the conflict and the null flags, a frozen frame and a frozen cell next to the medium,
+  two box cells of one cluster in two items' boxes (inline only with the root claims),
   zero allocations of the scan, the read-set isolation check of a model that reads box
   cells only as site values (`test/read_sets_tests.jl`), the isolation check of a model
   whose drive reads `volume[owner[n]]` (the box claim, no misses; with the copy-zone

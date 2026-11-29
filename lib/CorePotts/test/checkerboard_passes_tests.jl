@@ -443,7 +443,7 @@ end
         # and with `box` the box of radius `need` round every mobile site) and reads R
         # (the read sets of the copy-zone cells). The phase runs inline when W of one live
         # block meets W or R of another, in cells or in cluster roots (the roots of W
-        # copy-zone cells, and of read-set cells).
+        # cells, and of read-set cells).
         function oracle(
                 σ, ph; cluster = nothing, roots = false, box = false,
                 R = nothing, need = 1, frozen = nothing
@@ -481,7 +481,7 @@ end
                         roots && union!(RR[i], (cluster[d] for d in rs))
                     end
                 end
-                roots && union!(WR[i], (cluster[c] for c in zone if c != 0))
+                roots && union!(WR[i], (cluster[c] for c in W[i] if c != 0))
             end
             foreach(x -> delete!(x, 0), W)
             for i in 1:nb, j in 1:nb
@@ -532,6 +532,14 @@ end
         σ4[6:7, 2] .= 3
         @test !inline(σ4, 1; need = 2, box = false)
         @test inline(σ4, 1; need = 2, box = true)
+        # with the box, the roots of box cells are claimed too: cells 3 (x = 6) and 4
+        # (x = 7) lie each in one block's box and in neither copy zone, and share a cluster
+        σ7 = state([(2, 2), (10, 2)])
+        σ7[6, 2], σ7[7, 2] = 3, 4
+        cl7 = [1, 2, 3, 3]
+        @test inline(σ7, 1; need = 2, box = true, cluster = cl7, roots = true)
+        @test !inline(σ7, 1; need = 2, box = true, cluster = cl7, roots = false)
+        @test !inline(σ7, 1; need = 2, box = false, cluster = cl7, roots = true)
         # a frozen frame: cell 3 on row 1 touches blocks (0, 0) and (1, 0), whose cells sit
         # on row 2 next to it; frozen, it can be no copy's cell, but a copy step that reads
         # or writes other cells (the box) still claims it

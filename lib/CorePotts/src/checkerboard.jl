@@ -423,10 +423,12 @@ end
 # Cluster roots. A cluster's totals live at its root, which can lie anywhere. A copy
 # changes only the totals of its own two cells' clusters. When the model's footprint sets
 # `cluster_roots` (a copy-step function reads the totals, or the commit adds non-integer
-# values to them), the scan also claims the root of every copy-zone cell, in a second stamp
-# array indexed by root, so two items that can change one cluster's totals make the phase
-# run inline. Integer adds alone commute and need no claim. Without the flag `root` is
-# `nothing` and the scan compiles without the root claim.
+# values to them), the scan also claims the root of every cell it claims (of the copy zone,
+# or of the box with `other_cells`), in a second stamp array indexed by root, so two items
+# that can change one cluster's totals, or one that reads the totals of a box cell's
+# cluster that another can change, make the phase run inline. Integer adds alone commute
+# and need no claim. Without the flag `root` is `nothing` and the scan compiles without the
+# root claim.
 #
 # Read sets. Some copy-step functions read cells away from the copy: the link partners of
 # an edge energy, the chain neighbors two links deep of an angle term, the referents of a
@@ -575,17 +577,17 @@ function _scan_item!(m, blk::Int)
         is_mobile(m.mob, t) || continue                  # no copy's target
         inner = _interior(lat, x, m.need)
         a = @inbounds σ[t]                               # bounds: t is a site
-        live && _claim_zone!(m, a, b) && return true
+        live && _claim_cell!(m, a, b) && return true
         for j in 2:(m.np)
             inside, c = _zone_owner(σ, m.mob, lat, x, t, inner, m.offs, m.lin, j)
             inside || continue
             if live
-                _claim_zone!(m, c, b) && return true
+                _claim_cell!(m, c, b) && return true
             elseif c != a
                 live = true
                 _claim_null_sites!(m, lo, side, k - 1, b) && return true
-                _claim_zone!(m, a, b) && return true
-                _claim_zone!(m, c, b) && return true
+                _claim_cell!(m, a, b) && return true
+                _claim_cell!(m, c, b) && return true
             end
         end
     end
@@ -599,7 +601,7 @@ function _scan_item!(m, blk::Int)
         inner = _interior(lat, x, m.need)
         for j in 1:length(m.offs)
             inside, c = _box_owner(σ, lat, x, t, inner, m.offs, m.lin, j)
-            (inside && c != 0) && _claim_held!(m, m.stamp, c, b) && return true
+            inside && _claim_cell!(m, c, b) && return true
         end
     end
     return false
@@ -615,14 +617,14 @@ function _claim_null_sites!(m, lo, side, n::Int, b::UInt64)
         x = map((l, j) -> l + j, lo, Tuple(idx))
         t = linear_index(m.lat, x)
         # bounds: linear_index of a sub-region site is ≤ nsites = length(σ)
-        is_mobile(m.mob, t) && _claim_zone!(m, @inbounds(m.σ[t]), b) && return true
+        is_mobile(m.mob, t) && _claim_cell!(m, @inbounds(m.σ[t]), b) && return true
     end
     return false
 end
 
-# the claim of copy-zone cell c (not the medium, which holds no cell columns) and of its
-# cluster root; whether another block holds either
-@inline function _claim_zone!(m, c, b::UInt64)
+# the claim of cell c of the copy zone or the box (not the medium, which holds no cell
+# columns) and of its cluster root; whether another block holds either
+@inline function _claim_cell!(m, c, b::UInt64)
     c == 0 && return false
     _claim_held!(m, m.stamp, c, b) && return true
     return _claim_root!(m, m.root, c, b)
