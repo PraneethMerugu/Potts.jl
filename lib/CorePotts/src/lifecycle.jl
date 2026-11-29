@@ -219,9 +219,9 @@ its generation, so cell-addressed random draws never repeat.
 
 The order of the hooks depends on the model. Most models use the split order: `release`
 and the trigger per cell, then the split with its trackers, then `divide!`. Models with
-any of the following use the copy order, in which `release` runs in the copy stage of an
-event round and `divide!` runs before the trackers are set: a conversion pass, or
-`typemax(Int32)` sites or more. Every model on Metal also uses the copy order.
+a conversion pass use the copy order, in which `release` runs in the copy stage of an
+event round and `divide!` runs before the trackers are set. Every model on Metal also uses
+the copy order.
 
 # Arguments
 - `trigger`: `trigger(st, p, ctx, key, mcs, c) -> Int32`, the event for live cell `c`:

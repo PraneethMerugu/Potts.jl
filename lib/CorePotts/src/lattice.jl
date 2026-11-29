@@ -1072,17 +1072,19 @@ function _check_aliasing(offs, l::Lattice{N}) where {N}
 end
 
 # ---------------------------------------------------------------------------------------
-# Site lists and site counts (D-253): `Int32` up to 2³¹ − 1 sites, `Int64` above. The width
-# is part of the array types, chosen once from the site count, so a lattice that fits keeps
-# the Int32 arrays and their code exactly; there is no per-site branch.
+# Site lists and site counts (D-253): `Int32` below 2³¹ − 1 sites, `Int64` from there. Below
+# the bound every site index, every count of sites and one past either fit in `Int32`
+# (a site walk's exclusive end, a count plus one). The width is part of the array types,
+# chosen once from the site count, so a lattice that fits keeps the Int32 arrays; there is
+# no per-site branch.
 const _FORCE_WIDE_SITES = Ref(false)    # tests: the Int64 width on a small lattice
 function site_index_type(nsite::Integer)
-    return (_FORCE_WIDE_SITES[] || nsite > typemax(Int32)) ? Int64 : Int32
+    return (_FORCE_WIDE_SITES[] || nsite >= typemax(Int32)) ? Int64 : Int32
 end
 # Whether the backend's kernels have 64-bit atomics, which the Int64 mask counters and the
-# `@convert` scratch need. Metal's do not (its extension says so): there, a lattice above
-# 2³¹ − 1 sites whose mask follows the state, or with an `@convert` pass, is refused at
-# `init` (`_mobility_scratch`, `_check_convert_atomics`).
+# site walk's Int64 boxes and labels need. Metal's do not (its extension says so): there, a
+# lattice of 2³¹ − 1 sites or more whose mask follows the state, or with an `@convert`
+# pass, is refused at `init` (`_mobility_scratch`, `_check_convert_atomics`).
 _atomic64(backend) = true
 
 # ---------------------------------------------------------------------------------------
@@ -1106,7 +1108,7 @@ or a source of a copy.
 
 Frozen sites still count in contact energies. On the host, `sites` lists the mobile sites:
 [`SequentialCPM`](@ref) draws its targets from it, and the mobile count is
-`length(sites)`. Its element type is `Int32`, or `Int64` above 2³¹ − 1 sites. On a device
+`length(sites)`. Its element type is `Int32`, or `Int64` from 2³¹ − 1 sites. On a device
 `sites` is `nothing`: [`CheckerboardCPM`](@ref) reads only `frozen`, and the integrator
 keeps the mobile count on the host. A refresh ([`refresh_frozen!`](@ref), `reinit!`)
 rewrites both arrays in place, so the integrator's context stays valid.

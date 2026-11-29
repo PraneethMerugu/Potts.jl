@@ -70,17 +70,16 @@ Adapt.adapt_structure(to, ::ConvertHandle) = nothing
     _convert_slice(ph, st, ctx, backend) -> Bool
 
 Whether pass `ph` on state `st` with run context `ctx` runs through the pipeline on
-`backend`: the pass scratch present, the moment trackers,
-fewer than `typemax(Int32)` sites, every surface and contact count over a symmetric
-relation (in a float column, or in an integer column for an unweighted relation), no
-`pieces` and no cluster surface, and every compound write into a float or integer column.
+`backend`: the pass scratch present, the moment trackers, every surface and contact count
+over a symmetric relation (in a float column, or in an integer column for an unweighted
+relation), no `pieces` and no cluster surface, and every compound write into a float or
+integer column.
 Every other pass keeps the planner's. Removed with the planner's pass.
 """
 function _convert_slice(ph::ConvertPass, st, ctx, backend)
     cell = st.cell
     _PIPELINE_ON[] && !_FLOAT_ATOMICS[] || return false
     (haskey(cell, _CV_FROM) && haskey(cell, :m1)) || return false
-    nsites(ctx.lattice) < typemax(Int32) || return false
     _has_pieces(st) && return false
     haskey(cell, :cluster_surface) && return false
     (_cv_surface(cell, ctx) && _cv_counts(_contact_counts(ctx), st)) || return false
@@ -172,7 +171,7 @@ mutable struct ConvertPipeline{S, W, H, A, K, B, L}
 end
 
 function ConvertPipeline(
-        backend, st, ph::ConvertPass, p, ctx, key; items::Integer = typemax(Int32)
+        backend, st, ph::ConvertPass, p, ctx, key; items = nothing
     )
     cap = length(st.cell.kind)
     z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
@@ -180,7 +179,7 @@ function ConvertPipeline(
     bufs = (;
         src = z(Int32, cap), held = z(Int32, cap), eto = z(Int32, cap),
         events = z(Int32, cap), ent = z(Int32, cap), tgt = z(Int32, cap),
-        to = z(Int32, cap), kt = z(Int32, cap), cnt = z(Int32, cap),
+        to = z(Int32, cap), kt = z(Int32, cap), cnt = _sum_zeros(backend, I, cap),
         low = _key_fill(backend, typemax(I), cap), gate = z(Int32, 1),
         seen = z(Int32, cap), list = z(Int32, cap), wn = z(Int32, 1),
         acc = z(Int64, _CVA_N),
@@ -203,7 +202,7 @@ function ConvertPipeline(
     lat, tr = o.ctx.lattice, _lc_trackers(st, o.ctx)
     N = ndims(lat)
     # stand-in boxes for the probe (the walk's are not built yet)
-    stand = _walk_empty_boxes(backend, N, 1)
+    stand = _walk_empty_boxes(backend, N, 1, site_index_type(nsites(lat)))
     a0 = _with_round(
         _launch_args(
             k, merge(host, _lc_scan_args(scan, nothing), _cv_walk_args(scan, stand))
@@ -365,7 +364,7 @@ which the count stage reads and clears (`_cv_count`)."""
         @inbounds cv.gate[1] = Int32(0)
         @inbounds cv.wn[1] = Int32(0)
     end
-    @inbounds cv.cnt[c] = Int32(0)
+    @inbounds cv.cnt[c] = zero(eltype(cv.cnt))
     @inbounds cv.low[c] = typemax(eltype(cv.low))
     st = a.st
     vol = st.cell.volume
@@ -490,7 +489,7 @@ site, else 0), the count, the lowest site and the flags."""
     m = in_domain(a.lat, i) && a.decide(a.st, a.p, a.ctx, a.key, a.mcs, i, c, t)
     @inbounds a.mark[i] = ifelse(m, c % Int32, Int32(0))
     m || return nothing
-    Atomix.@atomic cv.cnt[c] += Int32(1)
+    _atomic_add!(cv.cnt, (c,), one(eltype(cv.cnt)))
     _cv_low_first!(cv.low, c, i % eltype(cv.low))
     Atomix.@atomic a.flag[_FLAG_CONVERTED] += one(eltype(a.flag))
     t == 0 && Atomix.@atomic a.flag[_FLAG_ALLOCATE] += one(eltype(a.flag))

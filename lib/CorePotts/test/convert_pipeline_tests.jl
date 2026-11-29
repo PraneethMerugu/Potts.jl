@@ -385,6 +385,37 @@ end
     @test host(res.integ.state).model[NEXT_BIRTH][1] == prob.u0.model[NEXT_BIRTH][1]
 end
 
+@testitem "convert pipeline: Int64 site indices equal the serial reference" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    # the width of a lattice of 2³¹ − 1 sites or more, on small lattices: the walk's site
+    # indices and counts, the lowest converted site (two passes of paired words) and the
+    # counts of converted sites in Int64
+    rng = Xoshiro(2036)
+    cases = (
+        (Lattice((36, 36)), 24, 6),
+        (Lattice((12, 12, 10); boundary = Closed()), 16, 3),
+    )
+    wide_sites() do
+        total = (; converted = 0, deferred = 0, used = 0, chained = 0, waited = 0)
+        for (lat, n, spare) in cases, clusters in (false, true)
+            res = cv_compare(cv_problem(rng, lat; n, spare, clusters, euler = true), 12)
+            D = res.integ.ctx[Symbol("#convert")]
+            @test wide_walk(D.walk)
+            @test D.bufs.low isa CorePotts._PairedArray
+            @test D.bufs.cnt isa CorePotts._PairedArray
+            @test res.same && res.recount
+            @test res.counts.converted > 0 && res.counts.used > 0
+            total = map(+, total, res.counts)
+        end
+        @test total.chained > 0
+        # candidates wait when their regions do not fit
+        res = cv_bounded(cv_problem(rng, Lattice((36, 36)); n = 24, spare = 6), 12, 200)
+        @test res.same && res.recount && res.kept
+        @test res.acc.waited > 0 && res.acc.invalid == 0
+    end
+end
+
 @testitem "convert pipeline: Euler columns and other ownership types" setup = [
     CP_convert_pipeline,
 ] tags = [:corepotts, :convert] begin
@@ -460,6 +491,30 @@ end
         prob = cv_problem(Xoshiro(5), lat; spare = 2, own = CV_BANDS, pass, T = Float32)
         res = cv_compare(prob, 3; alg = CheckerboardCPM(), backend)
         @test res.same && res.recount && res.counts.chained >= 4
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
+@testitem "convert pipeline: Int64 site indices on the device" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        rng = Xoshiro(2037)
+        cases = (
+            (Lattice((36, 36)), 24, 6),
+            (Lattice((12, 12, 10); boundary = Closed()), 16, 3),
+        )
+        wide_sites() do
+            for (lat, n, spare) in cases, clusters in (false, true)
+                prob = cv_problem(rng, lat; n, spare, clusters, T = Float32)
+                res = cv_compare(prob, 12; alg = CheckerboardCPM(), backend)
+                @test wide_walk(res.integ.ctx[Symbol("#convert")].walk)
+                @test res.same && res.recount
+                @test res.counts.converted > 0 && res.counts.used > 0
+            end
+        end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end

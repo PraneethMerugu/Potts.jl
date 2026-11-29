@@ -1,7 +1,8 @@
 # D-253: site lists (the boundary list, a frozen mask's mobile sites) and the counters of
-# the mask refreshes are Int32 up to 2³¹ − 1 sites and Int64 above. Lattices that large do
-# not fit a test machine, so `_FORCE_WIDE_SITES` takes the Int64 width on small ones: every
-# run must then be bit-identical to its Int32 run, since the width changes storage only.
+# the mask refreshes are Int32 below 2³¹ − 1 sites and Int64 from there. Lattices that large
+# do not fit a test machine, so `_FORCE_WIDE_SITES` takes the Int64 width on small ones:
+# every run must then be bit-identical to its Int32 run, since the width changes storage
+# only.
 
 @testsetup module CP_site_lists
 using Test, CorePotts, StaticArrays, Statistics, Random
@@ -18,7 +19,8 @@ end
     :corepotts, :site_lists,
 ] begin
     @testset "site lists widen above 2³¹ − 1 sites" begin
-        @test CorePotts.site_index_type(typemax(Int32)) === Int32
+        @test CorePotts.site_index_type(typemax(Int32) - Int32(1)) === Int32
+        @test CorePotts.site_index_type(typemax(Int32)) === Int64
         @test CorePotts.site_index_type(Int64(typemax(Int32)) + 1) === Int64
         function forced(f, wide::Bool; device = false)
             on = CorePotts._PIPELINE_ON[]     # the planner: removed with it

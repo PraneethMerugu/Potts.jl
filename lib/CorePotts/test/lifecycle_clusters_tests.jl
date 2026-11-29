@@ -40,6 +40,26 @@ end
     end
 end
 
+@testitem "lifecycle clusters: Int64 site indices equal the serial reference" setup = [
+    CP_lifecycle_clusters,
+] tags = [:corepotts, :lifecycle] begin
+    # the width of a lattice of 2³¹ − 1 sites or more, on small lattices
+    rng = Xoshiro(2034)
+    r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
+    cases = (
+        (Lattice((40, 40)), 30, 8, 10, Float64),
+        (Lattice((14, 14, 12)), 18, 5, 6, Int32),
+    )
+    wide_sites() do
+        for (lat, n, ncl, spare, S) in cases, dead_root in (false, true)
+            res = cl_compare(cl_problem(rng, lat; n, ncl, spare, r, S, dead_root), 12)
+            @test wide_walk(res.integ.lcache.device.walk)
+            @test res.same && res.recount && res.stats == res.rstats
+            @test res.stats.divisions > 0 && res.cover.clusters > 0
+        end
+    end
+end
+
 @testitem "lifecycle clusters: a float cluster surface over a weighted relation" setup = [
     CP_lifecycle_clusters,
 ] tags = [:corepotts, :lifecycle] begin
@@ -280,6 +300,33 @@ end
             @test res.recount
             @test res.stats == res.rstats
             @test res.cover.clusters > 0 && res.cover.reroots > 0
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
+@testitem "lifecycle clusters: Int64 site indices on the device" setup = [
+    CP_lifecycle_clusters,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        rng = Xoshiro(2035)
+        r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
+        cases = (
+            (Lattice((40, 40)), 30, 8, 10, Float32),
+            (Lattice((14, 14, 12)), 18, 5, 6, Int32),
+        )
+        wide_sites() do
+            for (lat, n, ncl, spare, S) in cases
+                prob = cl_problem(
+                    rng, lat; n, ncl, spare, r, S, dead_root = true, T = Float32
+                )
+                res = cl_compare(prob, 12; alg = CheckerboardCPM(), backend)
+                @test wide_walk(res.integ.lcache.device.walk)
+                @test res.same && res.recount && res.stats == res.rstats
+                @test res.cover.clusters > 0
+            end
         end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"

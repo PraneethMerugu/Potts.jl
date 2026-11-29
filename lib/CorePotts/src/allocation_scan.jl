@@ -452,7 +452,14 @@ end
 """`a + b` for `Int32` counters, clamped to the `Int32` range instead of wrapping."""
 @inline _sat(a, b) =
     clamp(Int64(a) + Int64(b), Int64(typemin(Int32)), Int64(typemax(Int32))) % Int32
-@inline _add(a, b) = map(_sat, a, b)
+"""`a + b` clamped to the range of `a`'s width: `_sat` for `Int32` counters, the `Int64`
+range for an `Int64` counter (the site walk's 64-bit region sizes)."""
+@inline _sat_add(a, b) = _sat(a, b)
+@inline function _sat_add(a::Int64, b::Integer)
+    s, o = Base.Checked.add_with_overflow(a, b % Int64)
+    return ifelse(o, ifelse(a < 0, typemin(Int64), typemax(Int64)), s)
+end
+@inline _add(a, b) = map(_sat_add, a, b)
 
 # The items of lane `t` of tile `g`: `L` lanes of `K` consecutive items per tile, at most
 # `n` (slots, words or tile counts)
@@ -538,7 +545,7 @@ end
 """Lane `t`'s exclusive prefix within its workgroup, after the lane scan."""
 @inline function _lane_prefix(lds, t, steps, ::Val{N}) where {N}
     return t > 1 ? _lds_get(lds, t - 1, _scan_buffer(steps), Val(N)) :
-        ntuple(_ -> Int32(0), Val(N))
+        ntuple(_ -> zero(eltype(lds)), Val(N))
 end
 
 """Lane `t`'s inclusive prefix within its workgroup, after the lane scan."""

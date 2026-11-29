@@ -137,7 +137,7 @@ See also [`ConvertPass`](@ref).
 function convert_scratch(dims, ncell::Integer, N::Integer; writes::Integer = 0)
     z(T, d...) = zeros(T, d...)
     big(n) = fill(typemax(Int32), n)
-    # site indices and site counts (D-253): `first` and the flags, Int64 above 2³¹ − 1 sites
+    # site indices and site counts (D-253): `first` and the flags, Int64 from 2³¹ − 1 sites
     I = site_index_type(prod(dims))
     cell = Pair{Symbol, Any}[
         _CV_FROM => z(Int32, ncell), _CV_TO => z(Int32, ncell), _CV_SRC => z(Int32, ncell),

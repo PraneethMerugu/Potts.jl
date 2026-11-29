@@ -22,6 +22,24 @@ end
 
 divide_at(t) = (st, p, ctx, key, mcs, c) -> mcs == t ? EVENT_DIVIDE : EVENT_NONE
 
+"""`f()` with the site index type of a lattice of 2³¹ − 1 sites or more (`Int64`) on any
+lattice: set before `f` builds its problem, reset after."""
+function wide_sites(f)
+    CorePotts._FORCE_WIDE_SITES[] = true
+    try
+        return f()
+    finally
+        CorePotts._FORCE_WIDE_SITES[] = false
+    end
+end
+"""Whether the site walk `w` holds the `Int64` site index type: its offsets and boxes in
+`Int64`, its integer partials in paired 32-bit words."""
+function wide_walk(w)
+    b = w.buffers
+    return eltype(b.off) === Int64 && eltype(b.boxes.lo) === Int64 &&
+        b.pint isa CorePotts._PairedArray
+end
+
 # D-081: a frozen mask that derives from the state (as Potts' `[frozen]` kinds) is
 # recomputed after every MCS with a lifecycle event, by `refresh_frozen!` and by `reinit!`.
 # `FrozenKind(k)`: the standard rule (built on the device), the sites of cells of kind `k`

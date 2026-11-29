@@ -408,6 +408,66 @@ end
     @test err.value isa ArgumentError && occursin("moment trackers", err.value.msg)
 end
 
+@testitem "lifecycle pipeline: Int64 site indices equal the serial reference" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    # the width of a lattice of 2³¹ − 1 sites or more, on small lattices: every site index
+    # and count of the walk in Int64, its atomic sums in paired 32-bit words
+    rng = Xoshiro(2032)
+    r = (0.04, 0.25, 0.05, 0.05)
+    cases = (
+        (Lattice((36, 36)), 24, 6),
+        (Lattice((12, 12, 10); boundary = Periodic()), 16, 3),
+    )
+    wide_sites() do
+        # divisions with moments, with and without a frozen mask (its counters)
+        for (lat, n, spare) in cases, frozen in (false, true)
+            res = pl_compare(pl_problem(rng, lat; n, spare, r, frozen), 12)
+            @test wide_walk(res.integ.lcache.device.walk)
+            @test eltype(res.integ.lcache.device.dv.mcnt) === Int64
+            @test res.same && res.recount && res.stats == res.rstats
+            @test res.stats.divisions > 0 && res.stats.deferred > 0
+        end
+        # removals and transitions without moment trackers
+        for (lat, n, spare) in cases
+            prob = pl_problem(
+                rng, lat; n, spare, r = (0.05, 0.0, 0.0, 0.2), rich = true, moments = false
+            )
+            res = pl_compare(prob, 10)
+            @test wide_walk(res.integ.lcache.device.walk)
+            @test res.same && res.recount && res.stats == res.rstats
+            @test res.stats.removals > 0 && res.stats.transitions > 0
+        end
+        # the labeling: pieces columns of cells in many pieces
+        hex = Lattice((30, 30); geometry = Hexagonal())
+        for (lat, n, spare) in ((hex, 24, 6), cases...)
+            prob = pl_problem(
+                rng, lat; n, spare, r, pieces = (:face, :full), scatter = 0.05
+            )
+            res = pl_compare(prob, 12)
+            @test eltype(res.integ.lcache.device.walk.buffers.pieces[1].lab) === Int64
+            @test res.same && res.recount && res.stats == res.rstats
+            @test any(>(1), host(res.integ.state).cell.pieces)
+        end
+        # Euler columns (Int64 partials) and contact counts over a weighted relation
+        w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+        for (lat, n, spare) in cases
+            prob = pl_problem(
+                rng, lat; n, spare, r, frozen = true, euler = true, srel = w, crel = w,
+                S = Float64, C = Float32
+            )
+            res = pl_compare(prob, 12)
+            @test res.integ.lcache.device.walk.buffers.peu isa CorePotts._PairedArray
+            @test res.same && res.recount && res.stats == res.rstats
+        end
+        # a walk bound of a few cells' regions: the longest prefix that fits is walked
+        prob = pl_problem(rng, Lattice((36, 36)); n = 24, spare = 12, r)
+        res = pl_bounded(prob, 12, 300)
+        @test res.same && res.recount && res.counts == res.rcounts
+        @test res.regions > 0 && res.invalid == 0
+    end
+end
+
 @testitem "lifecycle pipeline: rules, before, release, links, every, kind 64" setup = [
     CP_lifecycle_pipeline,
 ] tags = [:corepotts, :lifecycle] begin
@@ -683,6 +743,39 @@ end
             @test res.recount
             @test res.stats == res.rstats
             @test res.stats.divisions > 0
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
+@testitem "lifecycle pipeline: Int64 site indices on the device" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        rng = Xoshiro(2033)
+        r = (0.04, 0.25, 0.05, 0.05)
+        cases = (
+            (Lattice((36, 36)), 24, 6),
+            (Lattice((12, 12, 10); boundary = Periodic()), 16, 3),
+        )
+        variants = ((true, (;)), (false, (; pieces = (:face, :full), scatter = 0.05)))
+        wide_sites() do
+            for (lat, n, spare) in cases, (frozen, kw) in variants
+                prob = pl_problem(rng, lat; n, spare, r, frozen, T = Float32, kw...)
+                res = pl_compare(prob, 12; alg = CheckerboardCPM(), backend)
+                @test wide_walk(res.integ.lcache.device.walk)
+                @test res.same && res.recount && res.stats == res.rstats
+                @test res.stats.divisions > 0
+            end
+            prob = pl_problem(
+                rng, Lattice((36, 36)); n = 24, spare = 4, r = (0.05, 0.0, 0.0, 0.2),
+                rich = true, moments = false, T = Float32
+            )
+            res = pl_compare(prob, 10; alg = CheckerboardCPM(), backend)
+            @test res.same && res.recount && res.stats == res.rstats
+            @test res.stats.removals > 0 && res.stats.transitions > 0
         end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"

@@ -12,9 +12,10 @@
 #   boxes     the exact boxes of the listed cells (one pass over the lattice)
 #   regions   (one workgroup) the event records (new kind, daughter kind, plane normal and
 #             centroid) by list position; the region sizes and their offsets. The longest
-#             prefix of the list whose regions add up to fewer than `typemax(Int32)` sites
-#             is walked; the other events wait for the next checked round and are counted
-#             as deferred, as divisions whose daughters do not fit
+#             prefix of the list whose regions add up to fewer sites than the largest value
+#             of the site index type is walked; the other events wait for the next
+#             checked round and are counted as deferred, as divisions whose daughters do
+#             not fit
 #   pass 1    the tracker deltas of the new owners, from the unmodified lattice
 #   pass 2    the new owners; `owner_changed` at every moved site; the frozen mask at
 #             every visited site (the standard rule)
@@ -109,13 +110,14 @@ const _PIPELINE_ON = Ref(true)
     _pipeline_slice(lc, st, ctx, backend) -> Bool
 
 Whether the lifecycle `lc` of a model with state `st` and run context `ctx` runs through
-the pipeline on `backend`: fewer than `typemax(Int32)` sites, and not the negative control
-of the float atomics (`_FLOAT_ATOMICS`, which only the planner's sums read; as
-`_convert_slice`). Every other model keeps the planner. The pipeline needs no 64-bit
-atomics (its `Int64` sums are paired 32-bit words, `_PairedArray`). Removed before merge.
+the pipeline on `backend`: every model but the negative control of the float atomics
+(`_FLOAT_ATOMICS`, which only the planner's sums read; as `_convert_slice`), which keeps
+the planner. The pipeline's `Int64` sums are paired 32-bit words (`_PairedArray`); with
+the `Int64` site index type (2³¹ − 1 sites or more) the walk's boxes and labels take
+64-bit atomic minima and maxima. Removed before merge.
 """
 function _pipeline_slice(lc::Lifecycle, st, ctx, backend)   # removed before merge
-    return _PIPELINE_ON[] && !_FLOAT_ATOMICS[] && nsites(ctx.lattice) < typemax(Int32)
+    return _PIPELINE_ON[] && !_FLOAT_ATOMICS[]
 end
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
@@ -161,7 +163,7 @@ mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, L}
 end
 
 function LifecyclePipeline(
-        backend, st, lc::Lifecycle, p, ctx, key, refresh; items = typemax(Int32)
+        backend, st, lc::Lifecycle, p, ctx, key, refresh; items = nothing
     )
     N = ndims(ctx.lattice)
     cap = length(st.cell.kind)
@@ -170,7 +172,7 @@ function LifecyclePipeline(
     nsite = length(st.ownership)
     dv = (;
         acc = z(Int32, _PIPE_NACC), mask = z(Int64, 4),
-        mcnt = z(site_index_type(nsite), 3),
+        mcnt = _sum_zeros(backend, site_index_type(nsite), 3),
     )
     rec = (;
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),
@@ -865,8 +867,8 @@ end
     f = !in_domain(lat, i) || (n != 0 && _in_kinds(κ, r.kinds))
     if f != @inbounds(r.frozen[i])
         @inbounds r.frozen[i] = f
-        Atomix.@atomic mcnt[2] += f ? -one(eltype(mcnt)) : one(eltype(mcnt))
-        Atomix.@atomic mcnt[3] += one(eltype(mcnt))
+        _atomic_add!(mcnt, (2,), f ? -one(eltype(mcnt)) : one(eltype(mcnt)))
+        _atomic_add!(mcnt, (3,), one(eltype(mcnt)))
     end
     return nothing
 end

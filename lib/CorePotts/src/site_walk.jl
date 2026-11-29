@@ -10,9 +10,10 @@
 #            region of sites, and each event cell records its list position
 #            (`event_of`); an exclusive scan of the region sizes gives each event's first
 #            item `off[k]`. The events walked are the longest prefix of the list whose
-#            regions add up to fewer than `typemax(Int32)` items (`items`); the rest wait
-#            for the next round, as events whose daughters do not fit. A single region
-#            always fits (a lattice has fewer sites). `S = off[m′ + 1]` for the `m′`
+#            regions add up to fewer than `items` items (by default the largest value of
+#            the site index type, `site_index_type`); the rest wait for the next round, as
+#            events whose daughters do not fit. A single region always fits (a lattice has
+#            fewer sites). `S = off[m′ + 1]` for the `m′`
 #            events walked. The sizes cannot join the box pass: a box is final only when
 #            every workgroup of the box pass has added to it, and a launch ends the only
 #            barrier across workgroups
@@ -150,6 +151,11 @@
 # updates, the recentering and the join's adds) are empty tuples or no-op methods, so no
 # moment code is compiled.
 #
+# Site indices and counts of sites (the items, the region sizes and their offsets, the box
+# coordinates, the integer partials and the labels) hold the site index type
+# (`site_index_type`), chosen once from the site count; cell ids and list positions hold
+# `Int32`. An `Int64` count summed by atomic adds is held in paired 32-bit words.
+#
 # Index bounds of the `@inbounds` below: a list position `k` is ≤ `m` ≤ the capacity,
 # the length of `list`, `first` and `free`; `off` holds capacity + 1 entries; cell ids (`c`,
 # `d`, `q`) are ≤ the capacity, the columns of every tracker and of the boxes; a site `i`
@@ -179,8 +185,7 @@ end
 
 """
     SiteWalk(scan::AllocationScan, lattice, ownership, kind, trackers;
-             rule = nothing, hooks = WalkHooks(), groups = nothing,
-             items = typemax(Int32))
+             rule = nothing, hooks = WalkHooks(), groups = nothing, items = nothing)
 
 The site walk of an event round: preallocated buffers and kernels that visit the sites of
 the events that `scan` lists, give them their new owners and update the trackers by
@@ -192,7 +197,7 @@ it keeps each axis's bounds in two frames (see "Boxes" in the file header).
 # Arguments
 - `scan`: the round's [`AllocationScan`](@ref) (its backend, list, daughters and proceed
   bits).
-- `lattice::Lattice`: the lattice (fewer than `typemax(Int32)` sites).
+- `lattice::Lattice`: the lattice.
 - `ownership`: the owner of every site (an integer type whose range covers the
   capacity, on the backend).
 - `kind`: the kind of every cell slot (the medium has kind 0).
@@ -238,10 +243,11 @@ it keeps each axis's bounds in two frames (see "Boxes" in the file header).
 - `groups = nothing`: the workgroups of the walk; by default the workgroups the backend
   runs at once for the compiled pass 1 (`_concurrent_groups`: the thread count on the
   CPU). Tests pass others.
-- `items = typemax(Int32)`: the items of a round are fewer than `items`. The events of the
-  list whose regions add up to `items` or more wait: only the longest prefix of the list
-  below the bound is walked. The default is the `Int32` range, which one region never
-  reaches (the lattice has fewer sites). Tests pass smaller bounds.
+- `items = nothing`: the items of a round are fewer than `items`. The events of the list
+  whose regions add up to `items` or more wait: only the longest prefix of the list below
+  the bound is walked. The default is the largest value of the site index type
+  (`site_index_type`), which one region never reaches (the lattice has fewer sites).
+  Tests pass smaller bounds.
 
 The workgroup has the scan's lane rule (one lane on the CPU; on a device the fewest work
 items the backend picks for the compiled kernels). The box pass, the passes and the fold
@@ -354,7 +360,7 @@ _walk_targets(::Nothing) = false
 
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers; rule = nothing,
-        hooks = WalkHooks(), groups = nothing, items = typemax(Int32)
+        hooks = WalkHooks(), groups = nothing, items = nothing
     )
     b = scan.backend
     _walk_check(scan, lat, σ, kind, trackers)
@@ -373,7 +379,7 @@ The site walk with `lanes` work items per workgroup (tests run several on every 
 """
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers, L::Integer;
-        rule = nothing, hooks = WalkHooks(), groups = nothing, items = typemax(Int32)
+        rule = nothing, hooks = WalkHooks(), groups = nothing, items = nothing
     )
     return SiteWalk(
         scan, lat, σ, kind, trackers, Int(L), Int(L); rule, hooks, groups, items
@@ -382,12 +388,14 @@ end
 
 function SiteWalk(
         scan::AllocationScan, lat::Lattice, σ, kind, trackers, L::Int, M::Int;
-        rule = nothing, hooks = WalkHooks(), groups = nothing, items = typemax(Int32)
+        rule = nothing, hooks = WalkHooks(), groups = nothing, items = nothing
     )
     _walk_check(scan, lat, σ, kind, trackers)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
-    1 <= items <= typemax(Int32) ||
-        throw(ArgumentError("items must be in 1:$(typemax(Int32)), got $items"))
+    I = site_index_type(nsites(lat))
+    items = something(items, typemax(I))
+    1 <= items <= typemax(I) ||
+        throw(ArgumentError("items must be in 1:$(typemax(I)), got $items"))
     hooks.join isa typeof(_walk_no_join) || _walk_targets(hooks) ||
         throw(ArgumentError("a join hook needs a target hook"))
     b = scan.backend
@@ -417,9 +425,6 @@ end
 
 function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
     cap = scan.capacity
-    nsites(lat) < typemax(Int32) || throw(
-        ArgumentError("the site walk needs fewer than $(typemax(Int32)) sites")
-    )
     length(σ) == nsites(lat) ||
         throw(DimensionMismatch("the ownership must hold the lattice's sites"))
     length(kind) == cap || throw(DimensionMismatch("kind must hold the capacity"))
@@ -627,14 +632,16 @@ _walk_mask(m) = UInt64(m)
 _walk_mask(::Nothing) = nothing
 
 """The kernels' arguments with `L` lanes per workgroup, `G` workgroups and the bound
-`items` on a round's items: the scan's results, the state, the trackers and the walk's
-buffers, each built once; with `targets`, the buffers of record targets (`_walk_tbufs`)."""
+`items` on a round's items (`nothing`: the largest value of the site index type): the
+scan's results, the state, the trackers and the walk's buffers, each built once; with
+`targets`, the buffers of record targets (`_walk_tbufs`)."""
 function _walk_params(
-        scan, lat::Lattice{N}, σ, kind, trackers, L, G, items = typemax(Int32);
+        scan, lat::Lattice{N}, σ, kind, trackers, L, G, items = nothing;
         targets::Bool = false
     ) where {N}
     b = scan.backend
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    I = site_index_type(nsites(lat))
     cap = scan.capacity
     slots = cap + G
     nc = length(_walk_int_contacts(trackers))
@@ -644,10 +651,10 @@ function _walk_params(
         # the exact boxes of the round's event cells, per axis in two frames (rows 1:N
         # and N + 1:2N), empty between rounds (the box pass sets them, the fold empties
         # them)
-        boxes = _walk_empty_boxes(b, N, cap),
-        event_of = z(Int32, cap), off = z(Int32, cap + 1),
-        wtot = z(Int32, _WALK_TOTALS),
-        pint = z(Int32, 1 + 2 * nc, slots),
+        boxes = _walk_empty_boxes(b, N, cap, I),
+        event_of = z(Int32, cap), off = z(I, cap + 1),
+        wtot = z(I, _WALK_TOTALS),
+        pint = _sum_zeros(b, I, 1 + 2 * nc, slots),
         pmom = _walk_pmom(b, _walk_moment_cols(trackers).m1, N, slots),
         psum = map(x -> _sum_zeros(b, eltype(x.sum), slots), _walk_sums(trackers)),
         gsz = z(Int32, 1),
@@ -660,7 +667,7 @@ function _walk_params(
         # the cluster trackers' changes by label (`_walk_w3`; rows: surface, volume)
         cw = _walk_cluster_rows(_walk_clusters(trackers)) ? _walk_w3(b, 2, cap) : nothing,
         # the Euler partials (rows: event cell, then target)
-        peu = ne > 0 ? z(Int32, 2 * ne, slots) : nothing,
+        peu = ne > 0 ? _sum_zeros(b, I, 2 * ne, slots) : nothing,
         ectl = Val(_WALK_EULER_CONTROL[]),
         # the site minima's partial keys (rows: the event cell, the target)
         pmin = map(_walk_mins(trackers)) do x
@@ -668,11 +675,11 @@ function _walk_params(
         end,
         # the labels and the component sizes by site, per adjacency of `pieces`
         plab = map(
-            _ -> (; lab = z(Int32, nsites(lat)), cnt = z(Int32, nsites(lat))),
+            _ -> (; lab = z(I, nsites(lat)), cnt = _sum_zeros(b, I, nsites(lat))),
             _walk_pieces(trackers)
         ),
         L = Int(L), steps = _scan_steps(L), G = Int(G), W = Int(L),
-        items = Int32(items),
+        items = I(something(items, typemax(I))),
     )
     return _walk_bind(scan, lat, σ, kind, trackers, own)
 end
@@ -721,12 +728,11 @@ paired 32-bit form for `Int64`); `nothing` without moments."""
 _walk_pmom(b, ::Nothing, N, slots) = nothing
 _walk_pmom(b, m1, N, slots) = _sum_zeros(b, eltype(m1), N + npairs(N), slots)
 
-"""Empty boxes of `cap` cells on an `N`-axis lattice: `lo` and `hi`, `2N` rows (the two
-frames of each axis) by `cap`."""
-function _walk_empty_boxes(b, N, cap)
+"""Empty boxes of `cap` cells on an `N`-axis lattice, coordinates of type `I` (the site
+index type): `lo` and `hi`, `2N` rows (the two frames of each axis) by `cap`."""
+function _walk_empty_boxes(b, N, cap, I)
     return (;
-        lo = _walk_fill(b, typemax(Int32), 2N, cap),
-        hi = _walk_fill(b, typemin(Int32), 2N, cap),
+        lo = _walk_fill(b, typemax(I), 2N, cap), hi = _walk_fill(b, typemin(I), 2N, cap),
     )
 end
 
@@ -800,7 +806,7 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G
     q = merge(
         p, (;
             stotals = KernelAbstractions.zeros(b, Int32, _ALLOC_TOTALS),
-            wtot = KernelAbstractions.zeros(b, Int32, _WALK_TOTALS),
+            wtot = KernelAbstractions.zeros(b, eltype(p.wtot), _WALK_TOTALS),
         )
     )
     probe(r::R) where {R} = (fill!(q.gsz, Int32(0)); r(); Int(only(_host_copy(q.gsz))))
@@ -865,11 +871,11 @@ After a valid round (`w.buffers.wtot[2] == 0`):
   sums repeat bitwise for the same settings (a fixed reduction order for a given `groups`,
   by default the thread count); they may differ in the last bits between thread counts.
 
-The events walked are the longest prefix of the scan's list whose regions add up to
-fewer items than the walk's bound (`items`, by default `typemax(Int32)`, which a single
-region never reaches); `w.buffers.wtot[3]` holds their number. The rest of the list is not
-walked: those cells, their daughters and their trackers stay as they were, and the cells
-are third cells of the round. A caller treats them as events that wait.
+The events walked are the longest prefix of the scan's list whose regions add up to fewer
+items than the walk's bound (`items`, by default the largest value of the site index type,
+which a single region never reaches); `w.buffers.wtot[3]` holds their number. The rest of
+the list is not walked: those cells, their daughters and their trackers stay as they were,
+and the cells are third cells of the round. A caller treats them as events that wait.
 
 The round is invalid (status 1) when the scan's status is set, or when a walked event's
 record target breaks the rules of [`WalkHooks`](@ref): the walk then visits nothing and
@@ -1005,7 +1011,7 @@ kind 0 whatever `κ`, so a rule cannot change the medium's counts."""
 end
 
 """Whether the round is valid so far (pass 2 and the fold write only then)."""
-@inline _walk_valid(p) = @inbounds(p.wtot[_WALK_STATUS]) == Int32(0)
+@inline _walk_valid(p) = @inbounds(p.wtot[_WALK_STATUS]) == 0
 
 """
     _walk_region(boxes, c, lattice) -> NTuple{N, (first, length, axis length)}
@@ -1102,17 +1108,18 @@ end
 event hook and stores its region size in `off[k + 1]`; returns the lane's sum
 (saturating)."""
 @inline function _walk_lane_sizes!(p, h::H, args, t) where {H}
-    s = Int32(0)
+    I = eltype(p.off)
+    s = zero(I)
     for k in _walk_lane_events(p, t)
         # bounds: k ≤ m ≤ the capacity, the length of list; c ≤ the capacity
         c = @inbounds p.list[k]
         @inbounds p.event_of[c] = k % Int32
         d = _walk_daughter(p, k)
         h.event(args, c, k, d)
-        # a region holds at most the lattice's sites, fewer than typemax(Int32)
-        z = _walk_region_size(_walk_region(p.boxes, c, p.lat)) % Int32
+        # a region holds at most the lattice's sites, below typemax of the site index type
+        z = _walk_region_size(_walk_region(p.boxes, c, p.lat)) % I
         @inbounds p.off[k + 1] = z
-        s = _sat(s, z)
+        s = _sat_add(s, z)
     end
     return s
 end
@@ -1186,7 +1193,7 @@ takes its own deltas, the join then adds its events' (see `_walk_fold_event!`).
         bad |= (code < Int32(0)) & !isempty(p.pieces)
     end
     # bounds: wtot has 3 entries
-    bad && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
+    bad && (@inbounds p.wtot[_WALK_STATUS] = one(eltype(p.wtot)))
     return nothing
 end
 
@@ -1195,8 +1202,9 @@ scan's status is set)."""
 @inline function _walk_walked_set!(p, S, m)
     # bounds: the scan's totals have 7 entries, wtot 3
     ok = @inbounds(p.stotals[_ALLOC_STATUS]) == Int32(0)
-    @inbounds p.wtot[_WALK_ITEMS] = ifelse(ok, S, Int32(0))
-    @inbounds p.wtot[_WALK_EVENTS] = ifelse(ok, m % Int32, Int32(0))
+    I = eltype(p.wtot)
+    @inbounds p.wtot[_WALK_ITEMS] = ifelse(ok, S % I, zero(I))
+    @inbounds p.wtot[_WALK_EVENTS] = ifelse(ok, m % I, zero(I))
     return nothing
 end
 
@@ -1211,7 +1219,7 @@ Exactly one lane writes it. Lane 1 also writes the status and `off[1] = 0`."""
     for k in _walk_lane_events(p, t)
         # bounds: k ≤ m, and off holds capacity + 1 entries
         prev = run
-        run = _sat(run, @inbounds p.off[k + 1])
+        run = _sat_add(run, @inbounds p.off[k + 1])
         @inbounds p.off[k + 1] = run
         ((prev < B) & (run >= B)) && _walk_walked_set!(p, prev, k - 1)
     end
@@ -1220,8 +1228,8 @@ Exactly one lane writes it. Lane 1 also writes the status and `off[1] = 0`."""
         S < B && _walk_walked_set!(p, S, _walk_events(p))
         # bounds: wtot has 3 entries, off at least 1
         @inbounds p.wtot[_WALK_STATUS] =
-            Int32(@inbounds(p.stotals[_ALLOC_STATUS]) != Int32(0))
-        @inbounds p.off[1] = Int32(0)
+            (@inbounds(p.stotals[_ALLOC_STATUS]) != Int32(0)) % eltype(p.wtot)
+        @inbounds p.off[1] = zero(eltype(p.off))
         _walk_w3_reset!(p.w3)
         _walk_w3_reset!(p.cw)
     end
@@ -1240,7 +1248,7 @@ events) and the status (the scan's status); then the walked events' record targe
 after a barrier their pushes onto their targets' lists.
 """
 @kernel function _walk_regions!(p, ::Val{M}, h::H, args) where {M, H}
-    lds = @localmem Int32 (M, 1, 2)
+    lds = @localmem eltype(p.off) (M, 1, 2)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, @index(Group, Linear), t, prod(@groupsize()))
     _lds_set!(lds, t, 1, (_walk_lane_sizes!(p, h, args, t),))
@@ -1281,8 +1289,9 @@ first) when a site of another event cell starts a new run. Returns the last run:
     i = (wg - 1) * Q + (t - 1)                # the lane's next site, 0-based
     hi = ifelse(_walk_events(p) > 0, min(wg * Q, E), 0)
     o = _walk_decode(ntuple(k -> (1, lat.dims[k], lat.dims[k]), Val(N)), min(i, E - 1))
-    cc, b = Int32(0), _walk_box_empty(Val(N))
-    r = _walk_run_empty()           # the run's first-axis bounds in this row, both frames
+    I = eltype(p.boxes.lo)
+    cc, b = Int32(0), _walk_box_empty(Val(N), I)
+    r = _walk_run_empty(I)          # the run's first-axis bounds in this row, both frames
     lastq, lastok = Int32(0), false
     while i < hi
         m = min(cld(n1 - o[1], W), cld(hi - i, W))     # the lane's sites in this row
@@ -1295,21 +1304,21 @@ first) when a site of another event cell starts a new run. Returns the last run:
                 if ok
                     b = _walk_row_add(b, r, o, lat)
                     cc != Int32(0) && _walk_box_merge!(p.boxes, cc, b)
-                    cc, b = q, _walk_box_empty(Val(N))
-                    r = _walk_run_empty()
+                    cc, b = q, _walk_box_empty(Val(N), I)
+                    r = _walk_run_empty(I)
                 end
             end
             if (q == cc) & (cc != Int32(0))
                 x0 = o[1] + j * W                       # < n1: the row's sites
                 x1 = _walk_shift(x0, h1, n1)
                 r = (
-                    min(r[1], x0 % Int32), max(r[2], x0 % Int32),
-                    min(r[3], x1 % Int32), max(r[4], x1 % Int32),
+                    min(r[1], x0 % I), max(r[2], x0 % I),
+                    min(r[3], x1 % I), max(r[4], x1 % I),
                 )
             end
         end
         b = _walk_row_add(b, r, o, lat)
-        r = _walk_run_empty()
+        r = _walk_run_empty(I)
         i += m * W
         o = _walk_skip(o, m * W, lat.dims)
     end
@@ -1323,8 +1332,10 @@ one subtraction."""
     return ifelse(y >= E, y - E, y)
 end
 
-"""An empty run of a row: the first-axis `(lo0, hi0, lo1, hi1)` in frames 0 and 1."""
-@inline _walk_run_empty() = (typemax(Int32), typemin(Int32), typemax(Int32), typemin(Int32))
+"""An empty run of a row: the first-axis `(lo0, hi0, lo1, hi1)` in frames 0 and 1, of the
+coordinate type `I`."""
+@inline _walk_run_empty(::Type{I}) where {I} =
+    (typemax(I), typemin(I), typemax(I), typemin(I))
 
 """Offsets `o` (0-based, first axis fastest) moved on by `s` sites, carried by subtraction
 (no division: a lane's step from row to row spans few rows)."""
@@ -1352,95 +1363,138 @@ nothing when `r` is empty). The other axes hold `o[k]` and its frame-1 coordinat
 @inline function _walk_row_add(b, r, o::NTuple{N, Int}, lat) where {N}
     r[1] > r[2] && return b
     d = lat.dims
-    x1 = ntuple(k -> _walk_shift(o[k], d[k] >> 1, d[k]) % Int32, Val(N))
+    I = eltype(r)
+    x1 = ntuple(k -> _walk_shift(o[k], d[k] >> 1, d[k]) % I, Val(N))
     lo = (
-        ntuple(k -> k == 1 ? r[1] : o[k] % Int32, Val(N))...,
+        ntuple(k -> k == 1 ? r[1] : o[k] % I, Val(N))...,
         ntuple(k -> k == 1 ? r[3] : x1[k], Val(N))...,
     )
     hi = (
-        ntuple(k -> k == 1 ? r[2] : o[k] % Int32, Val(N))...,
+        ntuple(k -> k == 1 ? r[2] : o[k] % I, Val(N))...,
         ntuple(k -> k == 1 ? r[4] : x1[k], Val(N))...,
     )
     return (map(min, b[1], lo), map(max, b[2], hi))
 end
 
-"""An empty run box: `(lo, hi)`, each `2N` bounds (frame 0 of every axis, then frame 1)."""
-@inline _walk_box_empty(::Val{N}) where {N} =
-    (ntuple(_ -> typemax(Int32), Val(2N)), ntuple(_ -> typemin(Int32), Val(2N)))
+"""An empty run box: `(lo, hi)`, each `2N` bounds of type `I` (frame 0 of every axis, then
+frame 1)."""
+@inline _walk_box_empty(::Val{N}, ::Type{I}) where {N, I} =
+    (ntuple(_ -> typemax(I), Val(2N)), ntuple(_ -> typemin(I), Val(2N)))
 
 """Run box `b` added to the box of cell `c` (atomic min and max, each only when it
-widens the box: most runs of a cell repeat its bounds). Unrolled, as
-`_walk_atomic_rows!`."""
+widens the box: most runs of a cell repeat its bounds)."""
 @inline function _walk_box_merge!(bx, c, b::Tuple{NTuple{R}, NTuple{R}}) where {R}
+    _walk_box_bound!(bx.lo, c, b[1], min)
+    _walk_box_bound!(bx.hi, c, b[2], max)
+    return nothing
+end
+
+"""The `R` bounds `v` added to column `c` of one side of the boxes, `a` (`op`: `min` for
+`lo`, `max` for `hi`), each by an atomic only when it widens the bound. Unrolled, as
+`_walk_atomic_rows!`."""
+@inline function _walk_box_bound!(a, c, v::NTuple{R}, op::O) where {R, O}
     ntuple(Val(R)) do k
         # bounds: c ≤ the capacity, the columns of the boxes; k ≤ 2N, their rows
-        b[1][k] < @inbounds(bx.lo[k, c]) && Atomix.@atomic bx.lo[k, c] min b[1][k]
-        b[2][k] > @inbounds(bx.hi[k, c]) && Atomix.@atomic bx.hi[k, c] max b[2][k]
+        w = @inbounds a[k, c]
+        op(v[k], w) != w && _walk_atomic_bound!(a, k, c, v[k], op)
         nothing
     end
+    return nothing
+end
+# bounds (both): the caller's
+@inline function _walk_atomic_bound!(a, k, c, v, ::typeof(min))
+    Atomix.@atomic a[k, c] min v
+    return nothing
+end
+@inline function _walk_atomic_bound!(a, k, c, v, ::typeof(max))
+    Atomix.@atomic a[k, c] max v
     return nothing
 end
 
 """
 The box pass (the launch before the regions): each lane's last run goes through an
-in-place tree merge across the workgroup. At level `k` lane `t`, a multiple of `2^k`,
-takes lane `t - 2^(k - 1)`'s box when both hold the same cell, and that lane drops out.
-Every lane left adds its box to its cell's box. A cell over many consecutive lanes costs
-at most `⌊log₂ L⌋ + 1` atomics per bound per workgroup, not one per lane. The merge needs
-one buffer of `4N` bounds per lane; a scan needs two, which at 1024 lanes exceeds the
-64 KB of workgroup memory of an AMD GPU. In a round without events every lane walks no
-site and nothing is written.
+in-place tree merge across the workgroup, in two rounds: the `lo` bounds, then the `hi`
+bounds. At level `k` lane `t`, a multiple of `2^k`, takes lane `t - 2^(k - 1)`'s bounds
+when both hold the same cell, and that lane drops out. Every lane left adds its bounds to
+its cell's box. A cell over many consecutive lanes costs at most `⌊log₂ L⌋ + 1` atomics
+per bound per workgroup, not one per lane. A round needs one buffer of `2N` bounds per
+lane; a buffer of both sides of an `Int64` box at 1024 lanes exceeds the 64 KB of
+workgroup memory of an AMD GPU. Each lane keeps its cell and its `hi` bounds for the
+second round. A level's decision reads only cells that no earlier level cleared (its
+lanes are even multiples of every earlier level's step), so both rounds merge the same
+lanes. In a round without events every lane walks no site and nothing is written.
 """
 @kernel function _walk_boxes!(p, ::Val{M}, ::Val{N}) where {M, N}
     ids = @localmem Int32 (M,)
-    lds = @localmem Int32 (M, 4N, 1)
+    lds = @localmem eltype(p.boxes.lo) (M, 2N, 1)
+    cell = @private Int32 (1,)
+    high = @private eltype(p.boxes.hi) (2N,)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
     c0, b0 = _walk_lane_boxes(p, wg, t, Val(N))
-    # bounds: t ≤ the lanes ≤ M, the rows of ids and lds; their columns are 4N and 1
+    # bounds: one entry of cell, 2N of high
+    @inbounds cell[1] = c0
+    _walk_tuple_set!(high, b0[2])
+    # bounds: t ≤ the lanes ≤ M, the rows of ids and lds; their columns are 2N and 1
     @inbounds ids[t] = c0
-    _lds_set!(lds, t, 1, (b0[1]..., b0[2]...))
+    _lds_set!(lds, t, 1, b0[1])
     @synchronize
     for k in 1:p.steps
         tk = @index(Local, Linear)
-        _box_merge_step!(ids, lds, tk, k, Val(N))
+        _box_merge_step!(ids, lds, tk, k, Val(2N), min)
         @synchronize
     end
     tz = @index(Local, Linear)
-    _walk_box_tail!(p, ids, lds, tz, Val(N))
+    _walk_box_tail!(p.boxes.lo, ids, lds, tz, Val(2N), min)
+    @synchronize
+    th = @index(Local, Linear)
+    # bounds: as above
+    @inbounds ids[th] = cell[1]
+    _lds_set!(lds, th, 1, ntuple(j -> @inbounds(high[j]), Val(2N)))
+    @synchronize
+    for k in 1:p.steps
+        tk = @index(Local, Linear)
+        _box_merge_step!(ids, lds, tk, k, Val(2N), max)
+        @synchronize
+    end
+    te = @index(Local, Linear)
+    _walk_box_tail!(p.boxes.hi, ids, lds, te, Val(2N), max)
 end
 
-"""Level `k` of the tree merge of the lanes' last runs: lane `t`, a multiple of `2d`
-(`d = 2^(k - 1)`), takes lane `t - d`'s box when both hold the same cell and sets lane
-`t - d`'s cell to 0 (min and max are idempotent, so the merge is exact). In a level the
-lanes read and write disjoint rows, so the merge needs no second buffer."""
-function _box_merge_step!(ids, lds, t, k, ::Val{N}) where {N}
+"""The entries of tuple `v` stored into `a` (a lane's private bounds)."""
+@inline function _walk_tuple_set!(a, v::NTuple{R}) where {R}
+    ntuple(Val(R)) do j
+        @inbounds a[j] = v[j]           # bounds: j ≤ R, the length of a
+        nothing
+    end
+    return nothing
+end
+
+"""Level `k` of the tree merge of the lanes' `R` bounds of one side (`op`: `min` for `lo`,
+`max` for `hi`): lane `t`, a multiple of `2d` (`d = 2^(k - 1)`), takes lane `t - d`'s
+bounds when both hold the same cell and sets lane `t - d`'s cell to 0 (min and max are
+idempotent, so the merge is exact). In a level the lanes read and write disjoint rows, so
+the merge needs no second buffer."""
+function _box_merge_step!(ids, lds, t, k, ::Val{R}, op::O) where {R, O}
     d = 1 << (k - 1)
     t % (2d) == 0 || return nothing
     # bounds: t ≤ the lanes, and t - d ≥ d ≥ 1 since t is a positive multiple of 2d
     c = @inbounds ids[t]
     ((c != Int32(0)) & (@inbounds(ids[t - d]) == c)) || return nothing
-    v = _box_join(_lds_get(lds, t, 1, Val(4N)), _lds_get(lds, t - d, 1, Val(4N)), Val(2N))
+    v = map(op, _lds_get(lds, t, 1, Val(R)), _lds_get(lds, t - d, 1, Val(R)))
     _lds_set!(lds, t, 1, v)
     @inbounds ids[t - d] = Int32(0)
     return nothing
 end
 
-"""Two boxes as `(lo..., hi...)` tuples of `R` bounds each joined: the minima of the first
-`R`, the maxima of the rest."""
-@inline _box_join(v, u, ::Val{R}) where {R} =
-    ntuple(j -> j <= R ? min(v[j], u[j]) : max(v[j], u[j]), Val(2R))
-
-"""Each lane whose run no other lane took in the tree merge adds it to its cell's box."""
-function _walk_box_tail!(p, ids, lds, t, ::Val{N}) where {N}
+"""Each lane whose bounds no other lane took in the tree merge adds them to its cell's
+side `a` of the boxes."""
+function _walk_box_tail!(a, ids, lds, t, ::Val{R}, op::O) where {R, O}
     # bounds: t ≤ the lanes ≤ M, the rows of ids and lds
     c = @inbounds ids[t]
     c == Int32(0) && return nothing
-    v = _lds_get(lds, t, 1, Val(4N))
-    _walk_box_merge!(
-        p.boxes, c, (ntuple(j -> v[j], Val(2N)), ntuple(j -> v[2N + j], Val(2N)))
-    )
+    _walk_box_bound!(a, c, _lds_get(lds, t, 1, Val(R)), op)
     return nothing
 end
 
@@ -1607,20 +1661,24 @@ without record targets; `wc`, `wt`: the weight units of the counts in float colu
 64-bit keys' minima for their high words and which the fold reads). A tracker the walk
 does not keep has an empty tuple."""
 @inline function _walk_zero(p, ::Lattice{N}) where {N}
-    dc = map(_ZeroCounts(), p.contacts)
+    dc = map(_ZeroCounts{eltype(p.pint)}(), p.contacts)
     m1, m2 = _walk_zero_moments(p.pmom, Val(N))
     m1t, m2t = p.tg === nothing ? ((), ()) : (m1, m2)
     sums = map(_ZeroOf(), p.psum)
     wc = map(_ZeroUnits(), p.wcontacts)
-    ec = map(_ -> Int32(0), p.euler)
+    ec = map(_ -> _walk_zero_of(p.peu), p.euler)
     mins = map(_MinEmpty(), p.mins)
     return (;
-        moved = Int32(0), m1, m2, m1t, m2t, dc, dt = dc, sums, wc, wt = wc, ec, et = ec,
+        moved = zero(eltype(p.pint)), m1, m2, m1t, m2t, dc, dt = dc, sums, wc, wt = wc, ec,
+        et = ec,
         mins,
     )
 end
 struct _ZeroOf end
 @inline (::_ZeroOf)(a) = zero(eltype(a))
+# the zero of a partial array's entries (the Euler partials; never read without them)
+@inline _walk_zero_of(::Nothing) = Int32(0)
+@inline _walk_zero_of(a) = zero(eltype(a))
 
 """The zero moment sums `(m1, m2)` in the partials' type; empty without moments."""
 @inline _walk_zero_moments(::Nothing, ::Val) = ((), ())
@@ -1632,8 +1690,9 @@ end
 """The anchor of cell `c` (`anchor`), `nothing` without moments."""
 @inline _walk_anchor(::Nothing, c, ::Val) = nothing
 @inline _walk_anchor(a, c, V::Val) = anchor((; anchor = a), c, V)
-struct _ZeroCounts end
-@inline (::_ZeroCounts)(grp) = map(_ -> Int32(0), grp.masks)
+# a run's zero contact deltas, in the integer partials' type
+struct _ZeroCounts{T} end
+@inline (::_ZeroCounts{T})(grp) where {T} = map(_ -> zero(T), grp.masks)
 struct _ZeroUnits end
 @inline (::_ZeroUnits)(grp) = map(_ -> Int64(0), grp.masks)
 """The third-cell units of cell `u` per count of a relation group, taken (cleared)."""
@@ -1789,7 +1848,7 @@ end
     # a moved site goes to the event's target, into an add target with its kind
     bad = mv & ((n != ev.t) | (ev.add & (kn != ev.kt)))
     # bounds: wtot has 2 entries
-    bad && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
+    bad && (@inbounds p.wtot[_WALK_STATUS] = one(eltype(p.wtot)))
     m1, m2 = _walk_moments(acc.m1, acc.m2, p.lat, x, ev.a, mv)
     m1t, m2t = if ev.add
         _walk_moments(acc.m1t, acc.m2t, p.lat, x, ev.at, mv)
@@ -2229,7 +2288,7 @@ end
     N = ndims(p.lat)
     pint, pmom = p.pint, p.pmom
     # bounds: j ≤ capacity + G columns; rows 1 + 2nc of pint and N + npairs(N) of pmom
-    acc.moved != 0 && Atomix.@atomic pint[1, j] += acc.moved
+    acc.moved != 0 && _atomic_add!(pint, (1, j), acc.moved)
     map(_FlushCounts(pint, j, p.nc), p.contacts, acc.dc, acc.dt)
     _walk_atomic_rows!(pmom, acc.m1, 0, j)
     _walk_atomic_rows!(pmom, acc.m2, N, j)
@@ -2357,7 +2416,7 @@ end
 @inline function _walk_slot_clear!(p, j)
     # bounds: as in `_walk_slot_merge!`
     for q in 1:(1 + 2 * p.nc)
-        @inbounds p.pint[q, j] = Int32(0)
+        @inbounds p.pint[q, j] = zero(eltype(p.pint))
     end
     _walk_rows_clear!(p.pmom, j)
     _walk_tslot_clear!(p.tg, j)
@@ -2471,7 +2530,7 @@ struct _SlotCounts{A}
     j::Int
     base::Int
 end
-@inline function (s::_SlotCounts)(grp, a::NTuple{K, Int32}) where {K}
+@inline function (s::_SlotCounts)(grp, a::NTuple{K}) where {K}
     # bounds: base + row + q ≤ 1 + 2nc rows of pint; j ≤ its columns
     return ntuple(q -> a[q] + @inbounds(s.pint[s.base + Int(grp.row) + q, s.j]), Val(K))
 end
@@ -2807,8 +2866,8 @@ end
 @inline function _walk_box_clear!(bx, c)
     for k in 1:size(bx.lo, 1)
         # bounds: c ≤ the capacity, the columns of the boxes; k ≤ 2N, their rows
-        @inbounds bx.lo[k, c] = typemax(Int32)
-        @inbounds bx.hi[k, c] = typemin(Int32)
+        @inbounds bx.lo[k, c] = typemax(eltype(bx.lo))
+        @inbounds bx.hi[k, c] = typemin(eltype(bx.hi))
     end
     return nothing
 end
@@ -3002,7 +3061,7 @@ owner is the event cell or its set target, for every adjacency of `pieces`."""
         # i is a site of the lattice, ≤ the length of the ownership (`_walk_owner`)
         q = _walk_owner(p.σ, i)
         if q != Int32(0) && (q == c || q == t)
-            map(_LabelSite(op, p.σ, p.lat, i % Int32, x, q), p.pieces)
+            map(_LabelSite(op, p.σ, p.lat, i % eltype(p.off), x, q), p.pieces)
         end
         o = _walk_next(o, reg)
     end
@@ -3028,11 +3087,11 @@ end
 end
 
 """Site `i` (coordinates `x`, owner `q`) in labeling launch `op`, for one adjacency."""
-struct _LabelSite{O, S, L, X}
+struct _LabelSite{O, S, L, X, I}
     op::O
     σ::S
     lat::L
-    i::Int32
+    i::I                # the site, of the site index type
     x::X
     q::Int32
 end
@@ -3042,14 +3101,14 @@ end
 # of lab and cnt; q is a cell id ≤ the capacity, the length of the columns
 @inline function _walk_label_site!(::_LabelInit, s, a)
     @inbounds a.lab[s.i] = s.i
-    @inbounds a.cnt[s.i] = Int32(0)
+    @inbounds a.cnt[s.i] = zero(eltype(a.cnt))
     return nothing
 end
 @inline function _walk_label_site!(::_LabelHook, s, a)
     for o in _walk_half_offsets(s.lat, a.adj)
         inside, y = shift(s.lat, s.x, o)
         inside || continue
-        j = linear_index(s.lat, y) % Int32
+        j = linear_index(s.lat, y) % typeof(s.i)
         # j is a site of the lattice, ≤ the length of the ownership (`_walk_owner`)
         _walk_owner(s.σ, j) == s.q && _walk_label_join!(a.lab, s.i, j)
     end
@@ -3058,18 +3117,19 @@ end
 @inline function _walk_label_site!(::_LabelCount, s, a)
     r = _walk_label_root(a.lab, s.i)
     @inbounds a.lab[s.i] = r
-    Atomix.@atomic a.cnt[r] += Int32(1)
+    _atomic_add!(a.cnt, (r,), one(eltype(a.cnt)))
     return nothing
 end
 @inline function _walk_label_site!(::_LabelRoots, s, a)
     @inbounds(a.lab[s.i]) == s.i || return nothing
     Atomix.@atomic a.count[s.q] += Int32(1)
-    Atomix.@atomic a.largest[s.q] max @inbounds(a.cnt[s.i])
+    # the largest column holds Int32: a larger piece reads as typemax(Int32)
+    Atomix.@atomic a.largest[s.q] max _sat(Int32(0), @inbounds(a.cnt[s.i]))
     return nothing
 end
 
 """The root of site `i`'s tree (each step goes to a lower index)."""
-@inline function _walk_label_root(lab, i::Int32)
+@inline function _walk_label_root(lab, i::Integer)
     r = i
     while true
         # bounds: r is a site, ≤ the length of lab (lab holds sites)
@@ -3086,7 +3146,7 @@ an atomic min. When the larger is no root any more (another join got there first
 min keeps the lower of the two parents and the loop joins the smaller root with the
 other parent, so no join is lost. Each turn lowers the larger root, so the loop ends.
 """
-@inline function _walk_label_join!(lab, i::Int32, j::Int32)
+@inline function _walk_label_join!(lab, i::I, j::I) where {I <: Integer}
     a = _walk_label_root(lab, i)
     b = _walk_label_root(lab, j)
     while a != b

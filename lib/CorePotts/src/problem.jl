@@ -1741,8 +1741,9 @@ function _mobility_scratch(backend, prob, ::MaskMobility)
     return MobileCounters(KernelAbstractions.zeros(backend, I, 3), zeros(I, 3))
 end
 
-# A conversion pass above 2³¹ − 1 sites keeps its lowest site and its counts in Int64
-# atomics (`convert_scratch`, D-253), which a backend without them cannot compile: refused
+# A conversion pass on 2³¹ − 1 sites or more keeps its site indices in Int64 (D-253): the
+# site walk's boxes take 64-bit atomic minima and maxima (and the planner's pass Int64
+# atomics), which a backend without them cannot compile: refused
 function _check_convert_atomics(backend, u0)
     haskey(u0.model, CONVERT_FLAGS) || return nothing
     (eltype(getfield(u0.model, CONVERT_FLAGS)) <: Int64 && !_atomic64(backend)) && throw(

@@ -77,6 +77,69 @@ end
             @test pass([i1, i2, lo]) == (lo, [lo], 3)
         end
 
+        @testset "convert pipeline: the lowest converted site and `created`" begin
+            # the pipeline's site hooks: decide, the low word's pass, the writes
+            lat = Lattice((2^16, 2^17))                      # 2³³ sites, no mask
+            n = nsites(lat)
+            lo, i1, i2 = 10, 2^31 + 10, 2^32 + 10            # i2 ≡ lo (mod 2³²)
+            c = Int32(1)
+            # cell 1 converts into its own slot (`tgt` 0, so `created`), as kind 2
+            function pass(sites)
+                created = Int[]
+                function w!(st, p, ctx, key, mcs, i, c, t, new, acc)
+                    new && push!(created, i)
+                    return nothing
+                end
+                cv = (;
+                    tgt = Int32[0, 0], to = Int32[2, 0],
+                    cnt = CorePotts._sum_zeros(CorePotts.CPU(), Int64, 2),
+                    low = CorePotts._key_fill(CorePotts.CPU(), typemax(Int64), 2),
+                )
+                a = (;
+                    cv, lat, decide = (st, p, ctx, key, mcs, i, c, t) -> true,
+                    st = (; ownership = sparse_sites(Int32, n, (i => c for i in sites)...)),
+                    p = nothing, ctx = (; lattice = lat), key = nothing, mcs = 0,
+                    mark = sparse_sites(Int32, n), flag = zeros(Int64, 4), writes! = w!,
+                )
+                for i in sites
+                    CorePotts._cv_decide!(a, i, nothing, c, c, nothing)
+                end
+                for i in sites
+                    CorePotts._cv_low!(a, i, nothing, c, c, nothing)
+                end
+                for i in sites
+                    CorePotts._cv_write_site!(a, i, c, nothing)
+                end
+                return a.cv.low[1], created, a.flag[CorePotts._FLAG_CONVERTED],
+                    a.cv.cnt[1]
+            end
+            # the lowest is exact above 2³¹ − 1
+            @test pass([i2, i1]) == (i1, [i1], 2, 2)
+            # one `created`, not also at the wrapped i2
+            @test pass([i2, lo]) == (lo, [lo], 2, 2)
+            @test pass([i1, i2, lo]) == (lo, [lo], 3, 3)
+        end
+
+        @testset "the site index type at 2³¹ − 1 sites" begin
+            m = Int(typemax(Int32))
+            @test CorePotts.site_index_type(m - 1) === Int32
+            @test CorePotts.site_index_type(m) === Int64
+            @test CorePotts.site_index_type(m + 1) === Int64
+            # every site index and the count of every site fit, and so does one past the
+            # last site (an exclusive end)
+            for k in (m - 2, m - 1, m, m + 1, 2^33)
+                @test k + 1 <= typemax(CorePotts.site_index_type(k))
+            end
+            # the walk's sums saturate in their type and do not wrap
+            @test CorePotts._sat_add(typemax(Int64) - 1, Int32(5)) === typemax(Int64)
+            @test CorePotts._sat_add(typemin(Int64) + 1, Int32(-5)) === typemin(Int64)
+            @test CorePotts._sat_add(Int64(m), Int32(1)) === Int64(m) + 1
+            @test CorePotts._sat_add(typemax(Int32) - Int32(1), Int32(5)) ===
+                typemax(Int32)
+            @test CorePotts._add((Int64(m), Int64(2)), (Int32(1), Int32(3))) ===
+                (Int64(m) + 1, Int64(5))
+        end
+
         @testset "floods: the exact flood and the window's search" begin
             lat = Lattice((2^16, 2^16); boundary = Closed())  # 2³² sites
             n = nsites(lat)
