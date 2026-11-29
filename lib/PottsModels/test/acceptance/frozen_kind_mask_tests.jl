@@ -22,9 +22,8 @@
 # CorePotts' own lifecycle transition (`Lifecycle(trigger; kind)`, `EVENT_TRANSITION`, the
 # public hand-written lifecycle API) installed on the Potts-generated model with
 # `remake(prob; f = …)`. The model's `@divide` never fires; it is there so the state has
-# the moment trackers (the lifecycle planner, the form without 64-bit atomics, needs
-# them). The trigger is `mcs == S`, independent of the state, so it holds with any margin
-# (D-054).
+# the moment trackers (a division needs them). The trigger is `mcs == S`, independent of
+# the state, so it holds with any margin (D-054).
 #
 # Fixture. Closed 30×30 lattice, Moore(1). Cell 1 (kind `cell`, 6×6 at rows 5:10, cols
 # 5:10) and cell 2 (kind `wall`, frozen, 6×6 at rows 18:23, cols 18:23); V₀ = 36, λ = 1,

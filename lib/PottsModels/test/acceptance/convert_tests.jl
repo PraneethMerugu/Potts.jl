@@ -9,8 +9,8 @@
 # supersedes api-synthesis §2.9's `order = Shuffled()` and per-candidate re-evaluation),
 # D-075 (`@convert` block form, `Fresh`, `created`, named `@schedule` phase; D-035 as
 # amended), D-145 (`@schedule` placement rule), D-066 (liveness, X2 "born on its first
-# site", `birth`, references reset before allocation, item 5 (b)), D-089 (device lifecycle
-# planner, lowest-first allocation), D-231 (`cell_references_tests.jl` references), D-209,
+# site", `birth`, references reset before allocation, item 5 (b)), D-089 (device lifecycle,
+# lowest-first allocation), D-231 (`cell_references_tests.jl` references), D-209,
 # D-048 (oracles and negative controls), D-016 (fingerprint).
 #
 # Scope: "R8: the shared ownership-delta routine (priority remove > convert > transition >
@@ -112,7 +112,7 @@
 # E. Cost (D-035 as amended by D-075, made stricter by D-233). The pass is generated
 #    KernelAbstractions code, one implementation for CPU and device: a decide kernel
 #    (counter-addressed draws, per-entity conversion counts with atomics), the allocation
-#    through the device division planner (D-089), and a paint kernel through the shared
+#    as the device lifecycle's (D-089), and a paint kernel through the shared
 #    ownership-delta routine with atomic tracker updates. On a device a pass costs NO host
 #    round trip: 0 syncs, 0 transfers, 0 bytes per MCS (D-085 counters), including the MCS
 #    that allocates. Zero cost when off: our code allocates nothing in a quiet pass on the

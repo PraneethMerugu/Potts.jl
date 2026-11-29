@@ -105,8 +105,8 @@ function fk_domain_problem(; T = Float64)
     return PottsProblem(f, st, lat, (0, 8), gg_params(T))
 end
 
-# Cell-scope `pieces` columns under the lifecycle (the planner's host stage rebuilds them
-# on every event round, the pipeline labels them on the device). Frozen dynamics, so only
+# Cell-scope `pieces` columns under the lifecycle (the pipeline labels them on the
+# device). Frozen dynamics, so only
 # the lifecycle changes σ: a U-shaped cell 1 and two blocks divide at MCS 1, 2 and 3, and
 # cell 2 is removed at MCS 5. The columns start as a recount.
 function pieces_lifecycle_problem(; T = Float64)

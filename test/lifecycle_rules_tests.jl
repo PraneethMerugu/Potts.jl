@@ -414,7 +414,7 @@ end
     # 72 pairs of a partner that retires (36) or divides (36) and a transitioning cell that
     # reads its partner in the MCS of the event; in half of each the partner comes first
     # in the event list (the lower id). Every read is the partner's value before the MCS,
-    # as the planner's, on any number of threads (a read after a removal gives 0).
+    # on any number of threads (a read after a removal gives 0).
     prob, tr = lr_race_problem()
     p0 = prob.u0.cell.partner
     r0 = prob.u0.cell.r

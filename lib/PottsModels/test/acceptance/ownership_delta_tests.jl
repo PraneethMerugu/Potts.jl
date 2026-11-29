@@ -7,10 +7,10 @@
 # transition > divide > create; "ownership hooks apply `clear_on_ownership_change`;
 # `@on_copy` never fires from the lifecycle"), D-233 (the convert pass as kernels whose
 # paint goes through the same routine, in device form), D-145 (`@schedule`), D-036 (clusters
-# divide as a unit), D-066 (allocation, `birth`), D-089 (device planner), D-048. AUDIT A-17
-# (MED, lifecycle.jl): "A cluster member's transition is lost when its cluster divides in
-# the same MCS. Fix: apply transitions before the cluster split, or carry them over." Group
-# 3b (AUDIT fix log) carried a MEMBER's transition over
+# divide as a unit), D-066 (allocation, `birth`), D-089 (device lifecycle), D-048. AUDIT
+# A-17 (MED, lifecycle.jl): "A cluster member's transition is lost when its cluster
+# divides in the same MCS. Fix: apply transitions before the cluster split, or carry them
+# over." Group 3b (AUDIT fix log) carried a MEMBER's transition over
 # (`_EVENT_DIVIDE_CLUSTER_TRANSITION`), but applied it AFTER the split and after the
 # daughter state rules: the transition's `kind` hook then reads the post-split cell (a
 # `Split()` quantity already halved) and the daughter rules read the pre-transition kind;

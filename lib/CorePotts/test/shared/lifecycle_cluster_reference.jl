@@ -71,7 +71,7 @@ function ref_cluster_trackers!(cell, σ, lat, ctx)
     if haskey(cell, :cluster_volume)
         cell.cluster_volume .= recompute_cluster_volume(σ, cl)
     end
-    # as the planner: without a surface relation the cluster surface is not kept
+    # without a surface relation the cluster surface is not kept
     (haskey(cell, :cluster_surface) && haskey(ctx, :surface)) || return nothing
     T = eltype(cell.cluster_surface)
     cell.cluster_surface .= recompute_cluster_surface(σ, cl, lat, ctx.surface; T)

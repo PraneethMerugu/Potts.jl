@@ -107,8 +107,8 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     # cell serials (D-066 item 3): whether the model reads `birth`, directly
     # (`birth`, `birth[ref]`) or through `sibling` (its lowest-birth rule, E5) or a
     # `@convert` pass (whose `from`/`to` default to `sibling(k)`). A dividing model that
-    # reads none of them carries no `birth` column, so neither planner runs the serial pass
-    # (`_tracks_births`)
+    # reads none of them carries no `birth` column, so neither the lifecycle nor a
+    # `@convert` pass runs the serial pass (`_tracks_births`)
     uses_birth::Bool
     # the lowered field groups (`GroupSpec`s, fields.jl), by partition and state type: the
     # group of all fields in Float64 is lowered here, and problems reuse it; never read by
@@ -1855,16 +1855,14 @@ end
 # read what no rule changes while the transitions run: the kind, the generation, `birth`,
 # and the variables that no transition sets. The new kinds and the division rules are
 # written in a later launch. The lifecycle pipeline runs the transitions in a launch of
-# their own, before the fold writes any generation, serial or volume (`_lc_rules!`). The
-# planner writes a generation and a serial in the same launch, but only at a daughter's
-# slot, which no reference names: `release` resets the references to dead cells after
-# every removal and before a removed cell's slot can be taken again. The lifecycle runs
-# once per MCS (`Phases`); the pipeline's count runs `release` at every slot before
-# compaction gives the slots (`_lc_count`, `_LcTrigger`), the planner's copy stage before
-# the new volumes are written (`_dcopies_body!`), and a conversion pass before it takes
-# a fresh slot (`_cv_middle_item!`, `_cv_allocate_body!`). It may not read there a
+# their own, before the fold writes any generation, serial or volume (`_lc_rules!`).
+# `release` resets the references to dead cells after every removal and before a removed
+# cell's slot can be taken again. The lifecycle runs once per MCS (`Phases`); the
+# pipeline's count runs `release` at every slot before compaction gives the slots
+# (`_lc_count`, `_LcTrigger`), and a conversion pass before it takes a fresh slot
+# (`_cv_middle_item!`, `_cv_allocate_body!`). It may not read there a
 # variable that a transition sets (another cell's transition may write it in the same
-# launch), a reference (the planner resets references to removed cells in the same
+# launch), a reference (`release` resets references to removed cells in the same
 # launch), or a tracker or other built-in quantity (the walk updates them as it applies
 # the removals and divisions). Each would depend on the order in which the cells are
 # processed.

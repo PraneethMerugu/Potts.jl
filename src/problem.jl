@@ -1853,8 +1853,8 @@ function _numbers_cells(c::CompiledPottsSystem)
 end
 # Cell serials kept: a model that allocates cells and reads `birth` (`uses_birth`:
 # `birth`, `sibling`, `@convert`). Decided when the model is compiled; the state's `birth`
-# column and `NEXT_BIRTH` counter carry it to both lifecycle planners (`births = nothing`
-# without them, the serial pass skipped).
+# column and `NEXT_BIRTH` counter carry it to the lifecycle and the `@convert` passes
+# (`births = nothing` without them, the serial pass skipped).
 _tracks_births(c::CompiledPottsSystem) = _numbers_cells(c) && getfield(c, :uses_birth)
 
 # a cell-variable default that reads the built-in `kind` (E1)

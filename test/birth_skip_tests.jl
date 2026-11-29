@@ -1,8 +1,8 @@
 # A dividing model that never reads `birth` keeps no cell serials (D-066 item 3), so
-# neither lifecycle planner runs the serial pass. Decided when the model is compiled
-# (`CompiledPottsSystem.uses_birth`: `birth`, `birth[ref]`, `sibling`, `@convert`); the
-# state then has no `birth` column or `NEXT_BIRTH` counter and the planners take `births =
-# nothing`.
+# neither the lifecycle nor a `@convert` pass runs the serial pass. Decided when the model
+# is compiled (`CompiledPottsSystem.uses_birth`: `birth`, `birth[ref]`, `sibling`,
+# `@convert`); the state then has no `birth` column or `NEXT_BIRTH` counter and both take
+# `births = nothing`.
 #
 # Oracle (D-048): the same problem with the serial column and counter installed by hand
 # (built through CorePotts, since `remake_state` refuses a state of another layout) runs the

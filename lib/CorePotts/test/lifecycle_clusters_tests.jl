@@ -83,8 +83,8 @@ end
 @testitem "lifecycle clusters: optional cluster columns of any number type" setup = [
     CP_lifecycle_clusters,
 ] tags = [:corepotts, :lifecycle] begin
-    # as the planner: no cluster volume, a cluster surface without a surface relation (not
-    # kept: it stays as it was) and a cluster volume of another type, on the pipeline
+    # no cluster volume, a cluster surface without a surface relation (not kept: it stays
+    # as it was) and a cluster volume of another type, on the pipeline
     rng = Xoshiro(2030)
     r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
     cases = (
