@@ -6219,29 +6219,44 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   angle terms, and every referent that the copy step reads (D-330 drive reads, cell
   references), recorded while the copy-step code is generated. A model without such reads
   gets `reads = nothing`, as all ten gate models do.
-- **Written references (review 2026-11-28).** An `@on_copy` update that writes a reference
-  records the written value as a referent: for `partner[new] ~ other[old]`, the cell that
-  `other[c]` names joins the read set of every cell c. A later attempt of the same work
-  item can read that cell through the new reference. A one-level value (`partner[old]`,
-  `other[old]`, `next(chain, old)`) evaluated at a written cell gives the value written
-  there, which is again the value of a recorded referent at a copy-zone cell, so the read
-  sets cover every chain of such writes. This fails when a value follows a written
-  reference: a written `next(chain, partner[old])` walks one link per copy, a written
-  `partner[partner[old]]` reaches partner³(c) and further, and a read
-  `volume[partner[partner[new]]]` after `partner[new] ~ other[old]` reaches
-  `partner[other[c]]`. The rule is an allow-list: when a written reference's value passes
-  through anything other than an `ifelse` branch or an `Int32` conversion before it names
-  a cell (a further dereference, a chain query, an `ifelse` condition), the read set is
-  every cell. A read of a written reference at a cell that an unwritten one names
-  (`partner[other[old]]`) stays narrow. An
-  earlier version refused reference writes in any model with read sets; the refusal is
-  deleted. Values `old`, `new` and 0 are cells of the item's own box and add nothing.
+- **Values that reach a cell index (review 2026-11-28; whole-model rule).** A referent is
+  evaluated for each copy-zone cell before the phase, so it is exact only if every later
+  attempt of the phase names a cell that the read sets visit. The rule covers the whole
+  copy step (drives, constraints, energies and on-copy updates) and every variable, numeric
+  or reference. The variables whose values reach a cell index are those a referent reads
+  (through `root`, a dereference, a chain or relationship query, or `x[e]` with `e` a
+  number, a numeric value or a cluster, which now reads as `x[root(e)]`), together with
+  those their written values read. Every `@on_copy` value written to such a variable is
+  a referent too: for `partner[new] ~ other[old]`, the cell that `other[c]` names joins
+  the read set of every cell c. A one-level value (`partner[old]`, `other[old]`,
+  `idx[old]`, `next(chain, old)`) evaluated at a written cell gives a value that is again a
+  recorded referent's at a copy-zone cell, so the read sets cover every chain of such
+  writes. The read set is every
+  cell when a referent or such a written value reads:
+  - a written variable other than as its own value, through `ifelse` branches and an
+    `Int32` conversion: in an index, a condition, arithmetic or a query (`next(chain,
+    partner[old])` and `partner[partner[old]]` written, `volume[partner[partner[new]]]`
+    read after `partner[new] ~ other[old]`, `idx[new] ~ idx[old] + 1` read as
+    `root(idx[new])`, directly or through `partner[new] ~ root(idx[new])`);
+  - a column that the copies change (volume, surface, moments, Euler numbers, pieces,
+    cluster totals, contact counts), anywhere, a condition included, since a read set
+    visits only the branch taken before the phase (`root(volume[new])`,
+    `ifelse(volume[new] > 9, partner[new], other[new])`), or the ownership;
+  - a dereference whose referent can die in the phase, unless the dereference is the
+    referent's value and a dead referent reads as 0 (no cell).
+
+  Kinds, births, clusters, generations, link stores and unwritten cell variables do not
+  change in a copy, so they may appear anywhere: `partner[other[old]]` with `other`
+  unwritten, `root(cluster[new])` and `next(chain, old)` stay narrow, and so does a
+  numeric variable written on copy that never reaches a cell index. Values `old`, `new` and
+  0 are cells of the item's own box and add nothing. An earlier version refused reference
+  writes in any model with read sets; the refusal is deleted.
 - **Every cell as the fallback.** A referent whose cell the read set cannot name
   evaluates to every cell, as a fold does: a referent that mixes `old` and `new`
   (`ifelse(volume[old] > volume[new], partner[old], partner[new])`), one that uses a name
-  the read set cannot bind, the sibling scan of `cluster_sibling`, and the written
-  references above. No solver refuses such a model (D-332), but its phases on the CPU
-  checkerboard run almost all inline, so it gains nothing from threads.
+  the read set cannot bind, the sibling scan of `cluster_sibling`, and the values that
+  reach a cell index above. No solver refuses such a model (D-332), but its phases on the
+  CPU checkerboard run almost all inline, so it gains nothing from threads.
 - **Logged reads and the generation check.** Every copy-time read of another cell's
   volume, and every column read through a referent (`_deref` and the other dereference
   helpers, `_alive_slot`, `_count_dead`), goes through `CorePotts.read_cell`. Moments are
