@@ -109,14 +109,13 @@ const _PIPELINE_ON = Ref(true)
     _pipeline_slice(lc, st, ctx, backend) -> Bool
 
 Whether the lifecycle `lc` of a model with state `st` and run context `ctx` runs through
-the pipeline on `backend`: a backend with 64-bit atomics (the walk adds `Int64` moment
-partials; Metal keeps the planner), fewer than `typemax(Int32)` sites, and not the
-negative control of the float atomics (`_FLOAT_ATOMICS`, which only the planner's sums
-read; as `_convert_slice`). Every other model keeps the planner. Removed before merge.
+the pipeline on `backend`: fewer than `typemax(Int32)` sites, and not the negative control
+of the float atomics (`_FLOAT_ATOMICS`, which only the planner's sums read; as
+`_convert_slice`). Every other model keeps the planner. The pipeline needs no 64-bit
+atomics (its `Int64` sums are paired 32-bit words, `_PairedArray`). Removed before merge.
 """
 function _pipeline_slice(lc::Lifecycle, st, ctx, backend)   # removed before merge
-    return _PIPELINE_ON[] && _atomic64(backend) && !_FLOAT_ATOMICS[] &&
-        nsites(ctx.lattice) < typemax(Int32)
+    return _PIPELINE_ON[] && !_FLOAT_ATOMICS[] && nsites(ctx.lattice) < typemax(Int32)
 end
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
@@ -171,7 +170,7 @@ function LifecyclePipeline(
     nsite = length(st.ownership)
     dv = (;
         acc = z(Int32, _PIPE_NACC), mask = z(Int64, 4),
-        mcnt = z(_atomic64(backend) ? site_index_type(nsite) : Int32, 3),
+        mcnt = z(site_index_type(nsite), 3),
     )
     rec = (;
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),

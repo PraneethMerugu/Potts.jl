@@ -69,8 +69,8 @@ const _CV_WLO = Symbol("#cv_wlo")          # (the paired 32-bit form of `#cv_wac
 const _CV_WHI = Symbol("#cv_whi")
 # the compound writes' exact sums, rows j = 1:J (the pass's writes) of slot c (the
 # write's target cell; slot 1 for a model variable): the largest biased exponent, the
-# non-finite flags and the Int64 fixed-point sum (paired 32-bit words on Metal), as
-# `CellReduce`
+# non-finite flags and the Int64 fixed-point sum (paired 32-bit words in the pipeline and
+# on Metal), as `CellReduce`
 const _CV_WEXP = Symbol("#cv_wexp")
 const _CV_WFLAG = Symbol("#cv_wflag")
 const _CV_WSUM = Symbol("#cv_wsum")

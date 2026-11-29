@@ -103,16 +103,26 @@
 # so the labels and the results do not depend on the schedule. An add target keeps sites
 # outside the regions, so a walk with `pieces` sets the status for one.
 #
-# Site minima (`mins`, `(; min, stale, values)`). Pass 2 visits every site of an event
-# cell, so it takes the exact minimum of the cell's remaining sites and of the sites moved
-# to its target (as order-preserving integer keys, by atomic min); the fold sets them and
-# clears `stale`, and an add target takes the smaller of its own and the moved sites' and
-# keeps its `stale` flag.
+# Site minima (`mins`, `(; min, stale, values)`). Passes 1 and 2 visit every site of an
+# event cell, so they take the exact minimum of the cell's remaining sites and of the sites
+# moved to its target (as order-preserving integer keys, by atomic min); the fold sets them
+# and clears `stale`, and an add target takes the smaller of its own and the moved sites'
+# and keeps its `stale` flag. A 32-bit key (`Int32`, `Float32`) takes one atomic min in
+# pass 2. A 64-bit key (`Int64`, `Float64`) is held in paired 32-bit words (`_PairedArray`)
+# and takes two passes: pass 1 the least high word of each slot, pass 2 the least low word
+# among the keys with that high word. Both passes walk the same items into the same slots,
+# so pass 2 needs no extra launch. Pass 2 can also meet sites that another event of the
+# round has already moved into the cell (an add target); a key of such a site with a lower
+# high word is left out, which changes no result, since the join adds every moved site.
 #
 # Accumulation. A lane adds the deltas of a run (its consecutive items of one event) in
 # registers and adds them, once per run, to the partial slot of the event and its
 # workgroup: slot `k + w - 1` for event `k` and workgroup `w` (each event's items are
-# consecutive, so these slots are distinct and at most `m + G - 1`). The fold reduces the
+# consecutive, so these slots are distinct and at most `m + G - 1`). Every `Int64` partial
+# and accumulator (the moments, the weight units, integer site sums, the third cells' and
+# the labels' units) is held in paired 32-bit words (`_PairedArray`): an add is two 32-bit
+# atomic adds, the low word and then the high word with the carry, the same form on every
+# backend (Metal has no 64-bit atomic adds). The fold reduces the
 # `n` slots of event `k` by a fixed tree: at level `l` slot `a` takes slot `a + 2^(l-1)`
 # for every `a` that is a multiple of `2^l` (offsets within the event's slots), so the
 # order does not depend on the lanes. The volume, the moment sums and the contact deltas
@@ -211,10 +221,11 @@ it keeps each axis's bounds in two frames (see "Boxes" in the file header).
   resolved, symmetric `relation` from the sites of each label to sites of another label
   or the medium (`nothing` for none; an integer column needs an unweighted relation, a
   float column takes any). Pass 1 adds their changes by label into `Int64` accumulators
-  by atomic adds (sites, pairs, or a float surface's integer weight units); the fold of a
-  valid round adds them to the columns, a float surface's converted once (as the float
-  contact counts). So the columns keep their values before the round until the fold, and
-  a round that pass 1 makes invalid leaves them as they were. The labels must not change
+  (paired 32-bit words) by atomic adds (sites, pairs, or a float surface's integer weight
+  units); the fold of a valid round adds them to the columns, a float surface's converted
+  once (as the float contact counts). So the columns keep their values before the round
+  until the fold, and a round that pass 1 makes invalid leaves them as they were. The
+  labels must not change
   during the round, and those of the round's set targets must be written before pass 1
   (by the target hook). A round that pass 1 makes invalid may leave the third cells'
   integer contact counts changed.
@@ -638,12 +649,13 @@ function _walk_params(
         wtot = z(Int32, _WALK_TOTALS),
         pint = z(Int32, 1 + 2 * nc, slots),
         pmom = _walk_pmom(b, _walk_moment_cols(trackers).m1, N, slots),
-        psum = map(x -> z(eltype(x.sum), slots), _walk_sums(trackers)), gsz = z(Int32, 1),
+        psum = map(x -> _sum_zeros(b, eltype(x.sum), slots), _walk_sums(trackers)),
+        gsz = z(Int32, 1),
         tg = targets ? _walk_tbufs(b, _walk_moment_cols(trackers).m1, N, cap, slots) :
             nothing,
         # the counts in float columns: their partials in weight units (rows: event cell,
         # then target), and the third cells' units by cell (`_walk_w3`)
-        pw = nw > 0 ? z(Int64, 2 * nw, slots) : nothing,
+        pw = nw > 0 ? _sum_zeros(b, Int64, 2 * nw, slots) : nothing,
         w3 = nw > 0 ? _walk_w3(b, nw, cap) : nothing,
         # the cluster trackers' changes by label (`_walk_w3`; rows: surface, volume)
         cw = _walk_cluster_rows(_walk_clusters(trackers)) ? _walk_w3(b, 2, cap) : nothing,
@@ -652,7 +664,7 @@ function _walk_params(
         ectl = Val(_WALK_EULER_CONTROL[]),
         # the site minima's partial keys (rows: the event cell, the target)
         pmin = map(_walk_mins(trackers)) do x
-            _walk_fill(b, _walk_min_key(typemax(eltype(x.min))), 2, slots)
+            _key_fill(b, _walk_min_key(typemax(eltype(x.min))), 2, slots)
         end,
         # the labels and the component sizes by site, per adjacency of `pieces`
         plab = map(
@@ -675,7 +687,7 @@ the next round empty the list.
 function _walk_w3(b, nw, cap)
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     return (;
-        acc = z(Int64, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
+        acc = _sum_zeros(b, Int64, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
         n = z(Int32, 1),
     )
 end
@@ -704,10 +716,10 @@ function _walk_tbufs(b, m1, N, cap, slots)
     )
 end
 
-"""The moment partials, `N + npairs(N)` rows of `m1`'s type by `slots`; `nothing` without
-moments."""
+"""The moment partials, `N + npairs(N)` rows of `m1`'s type by `slots` (`_sum_zeros`: the
+paired 32-bit form for `Int64`); `nothing` without moments."""
 _walk_pmom(b, ::Nothing, N, slots) = nothing
-_walk_pmom(b, m1, N, slots) = KernelAbstractions.zeros(b, eltype(m1), N + npairs(N), slots)
+_walk_pmom(b, m1, N, slots) = _sum_zeros(b, eltype(m1), N + npairs(N), slots)
 
 """Empty boxes of `cap` cells on an `N`-axis lattice: `lo` and `hi`, `2N` rows (the two
 frames of each axis) by `cap`."""
@@ -1476,7 +1488,9 @@ the site minima, added once to the event's slot of workgroup `wg`)."""
     e = f(args, c, k, _walk_daughter(p, k))
     reg = _walk_region(p.boxes, c, p.lat)
     o = _walk_decode(reg, r0)
+    j = k + wg - 1
     mn = map(_MinEmpty(), p.mins)
+    hb = map(_MinBound(j), p.mins)
     for _ in r0:(r1 - 1)
         x = _walk_coords(o, reg)
         i = linear_index(p.lat, x)
@@ -1486,11 +1500,11 @@ the site minima, added once to the event's slot of workgroup `wg`)."""
             n != c && _walk_own!(p.σ, i, n)
             h.site(args, i, x, c, n, kn)
             # pass 2 runs only in a valid round: a moved site goes to the target
-            mn = map(_MinSite(i, n == c, (n != c) & (n != Int32(0))), p.mins, mn)
+            mn = map(_MinSite(i, n == c, (n != c) & (n != Int32(0))), p.mins, mn, hb)
         end
         o = _walk_next(o, reg)
     end
-    map(_MinFlush(k + wg - 1), p.mins, mn)
+    map(_MinFlush(j), p.mins, mn)
     return nothing
 end
 
@@ -1514,35 +1528,84 @@ struct _MinEmpty end
 @inline (::_MinEmpty)(x) = (_walk_min_empty(x), _walk_min_empty(x))
 
 """A run's minimum keys `(staying, moved)` of one tracker with site `i`: `stay`, it stays
-with the event cell; `move`, it moves to the target."""
+with the event cell; `move`, it moves to the target. `h`: the least high words of the
+slot's two rows (64-bit keys in pass 2: only a key with that high word counts), or
+`nothing` (every key counts)."""
 struct _MinSite
     i::Int
     stay::Bool
     move::Bool
 end
-@inline function (s::_MinSite)(x, m)
+@inline function (s::_MinSite)(x, m, h)
     # bounds: i ≤ the sites, the length of the values
     v = _walk_min_key(@inbounds x.values[s.i])
-    return ifelse(s.stay, min(m[1], v), m[1]), ifelse(s.move, min(m[2], v), m[2])
+    a = ifelse(s.stay & _min_admits(h, 1, v), min(m[1], v), m[1])
+    b = ifelse(s.move & _min_admits(h, 2, v), min(m[2], v), m[2])
+    return a, b
+end
+@inline _min_admits(::Nothing, r, v) = true
+@inline _min_admits(h::NTuple{2, Int32}, r, v) = _key_admits(h[r], v)
+
+"""The least high words of slot `j`'s two rows of 64-bit keys, which pass 1 took (pass 2
+reads them at the start of a run); `nothing` for 32-bit keys."""
+struct _MinBound
+    j::Int
+end
+@inline (b::_MinBound)(x) = _min_bound(x.pmin, b.j)
+_min_bound(::AbstractArray, j) = nothing
+# bounds: 2 rows; j ≤ capacity + G, the columns of pmin
+_min_bound(a::_PairedArray, j) = (@inbounds(a.hi[1, j]), @inbounds(a.hi[2, j]))
+
+"""Pass 1 at site `i`: the run's minimum keys of a tracker with 64-bit keys, for the high
+words (`_MinFlushHigh`); a tracker with 32-bit keys takes its minima in pass 2 only."""
+struct _MinHigh
+    i::Int
+    stay::Bool
+    move::Bool
+end
+@inline (s::_MinHigh)(x, m) = _min_high(x.pmin, _MinSite(s.i, s.stay, s.move), x, m)
+_min_high(::AbstractArray, s, x, m) = m
+_min_high(::_PairedArray, s, x, m) = s(x, m, nothing)
+
+"""Pass 1: a run's minimum keys into the high words of slot `j` (64-bit keys; an empty
+key is not written)."""
+struct _MinFlushHigh
+    j::Int
+end
+@inline (f::_MinFlushHigh)(x, m) = _min_flush_high!(x.pmin, _walk_min_empty(x), f.j, m)
+_min_flush_high!(::AbstractArray, z, j, m) = nothing
+function _min_flush_high!(a::_PairedArray, z, j, m)
+    # bounds: 2 rows; j ≤ capacity + G, the columns of pmin
+    m[1] != z && _key_min_high!(a, (1, j), m[1])
+    m[2] != z && _key_min_high!(a, (2, j), m[2])
+    return nothing
 end
 
-"""A run's minimum keys into slot `j` (atomic min; an empty key is not written)."""
+"""Pass 2: a run's minimum keys into slot `j`: one atomic minimum of a 32-bit key, the low
+word of a 64-bit key (its second pass; an empty key is not written)."""
 struct _MinFlush
     j::Int
 end
-@inline function (f::_MinFlush)(x, m)
-    z = _walk_min_empty(x)
+@inline (f::_MinFlush)(x, m) = _min_flush!(x.pmin, _walk_min_empty(x), f.j, m)
+function _min_flush!(a::AbstractArray, z, j, m)
     # bounds: 2 rows; j ≤ capacity + G, the columns of pmin
-    m[1] != z && Atomix.@atomic x.pmin[1, f.j] min m[1]
-    m[2] != z && Atomix.@atomic x.pmin[2, f.j] min m[2]
+    m[1] != z && _key_min!(a, (1, j), m[1])
+    m[2] != z && _key_min!(a, (2, j), m[2])
+    return nothing
+end
+function _min_flush!(a::_PairedArray, z, j, m)
+    # bounds: as above
+    m[1] != z && _key_min_low!(a, (1, j), m[1])
+    m[2] != z && _key_min_low!(a, (2, j), m[2])
     return nothing
 end
 
 """The zero deltas of a run (`m1`, `m2`: the moments about the event cell's anchor, empty
 without moments; `m1t`, `m2t`: the moments about an add target's anchor, empty in a walk
 without record targets; `wc`, `wt`: the weight units of the counts in float columns;
-`ec`, `et`: the Euler deltas; `mins`: the empty minimum keys, which pass 1 carries
-unchanged and the fold reads). A tracker the walk does not keep has an empty tuple."""
+`ec`, `et`: the Euler deltas; `mins`: the empty minimum keys, in which pass 1 takes the
+64-bit keys' minima for their high words and which the fold reads). A tracker the walk
+does not keep has an empty tuple."""
 @inline function _walk_zero(p, ::Lattice{N}) where {N}
     dc = map(_ZeroCounts(), p.contacts)
     m1, m2 = _walk_zero_moments(p.pmom, Val(N))
@@ -1713,7 +1776,7 @@ end
 @inline function _walk_label_units!(w, L, x, row)
     ((L != Int32(0)) & (x != Int64(0))) || return nothing
     # bounds: a label is a cell id ≤ the capacity, the columns of acc; row ≤ 2, its rows
-    Atomix.@atomic w.acc[row, L] += x
+    _atomic_add!(w.acc, (row, L), x)
     _walk_w3_list!(w, L)
     return nothing
 end
@@ -1743,7 +1806,7 @@ end
         moved = acc.moved + Int32(mv), m1, m2, m1t, m2t,
         dc = map(_AddFirst(), acc.dc, cs), dt = map(_AddSecond(), acc.dt, cs), sums,
         wc = map(_AddFirst(), acc.wc, ws), wt = map(_AddSecond(), acc.wt, ws), ec, et,
-        acc.mins,
+        mins = map(_MinHigh(i, !mv, mv & (n != Int32(0))), p.mins, acc.mins),
     )
 end
 
@@ -1936,7 +1999,7 @@ end
     h = r.h
     δ = ifelse(h.q != h.n, _kind_bit(mask, h.kn), Int32(0)) - _kind_bit(mask, h.kc)
     # bounds: row ≤ nw, the rows of acc; q is an owner, ≤ the capacity, its columns
-    δ != Int32(0) && Atomix.@atomic r.w3.acc[row, h.q] += Int64(δ) * r.u
+    δ != Int32(0) && _atomic_add!(r.w3.acc, (row, h.q), Int64(δ) * r.u)
     return nothing
 end
 
@@ -2175,6 +2238,7 @@ end
     # bounds: rows 2·length(euler) of peu (an empty tuple writes nothing)
     _walk_atomic_rows!(p.peu, acc.ec, 0, j)
     _walk_atomic_rows!(p.peu, acc.et, length(p.euler), j)
+    map(_MinFlushHigh(j), p.mins, acc.mins)
     return nothing
 end
 
@@ -2207,7 +2271,7 @@ kernel."""
     ntuple(Val(K)) do q
         x = v[q]
         # bounds: base + q ≤ the rows of a (the caller's); j ≤ its columns
-        x != 0 && Atomix.@atomic a[base + q, j] += x
+        x != 0 && _atomic_add!(a, (base + q, j), x)
         nothing
     end
     return nothing
@@ -2244,7 +2308,7 @@ struct _FlushSum
 end
 @inline function (f::_FlushSum)(a, v)
     # bounds: j ≤ capacity + G = length(a)
-    v != zero(v) && Atomix.@atomic a[f.j] += v
+    v != zero(v) && _atomic_add!(a, (f.j,), v)
     return nothing
 end
 

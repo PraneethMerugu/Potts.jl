@@ -70,7 +70,7 @@ Adapt.adapt_structure(to, ::ConvertHandle) = nothing
     _convert_slice(ph, st, ctx, backend) -> Bool
 
 Whether pass `ph` on state `st` with run context `ctx` runs through the pipeline on
-`backend`: a backend with 64-bit atomics, the pass scratch present, the moment trackers,
+`backend`: the pass scratch present, the moment trackers,
 fewer than `typemax(Int32)` sites, every surface and contact count over a symmetric
 relation (in a float column, or in an integer column for an unweighted relation), no
 `pieces` and no cluster surface, and every compound write into a float or integer column.
@@ -78,7 +78,7 @@ Every other pass keeps the planner's. Removed with the planner's pass.
 """
 function _convert_slice(ph::ConvertPass, st, ctx, backend)
     cell = st.cell
-    _PIPELINE_ON[] && _atomic64(backend) && !_FLOAT_ATOMICS[] || return false
+    _PIPELINE_ON[] && !_FLOAT_ATOMICS[] || return false
     (haskey(cell, _CV_FROM) && haskey(cell, :m1)) || return false
     nsites(ctx.lattice) < typemax(Int32) || return false
     _has_pieces(st) && return false
@@ -177,10 +177,10 @@ function ConvertPipeline(
     z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
     I = eltype(getfield(st.cell, _CV_FIRST))
     bufs = (;
-        src = z(Int64, cap), held = z(Int32, cap), eto = z(Int32, cap),
+        src = z(Int32, cap), held = z(Int32, cap), eto = z(Int32, cap),
         events = z(Int32, cap), ent = z(Int32, cap), tgt = z(Int32, cap),
         to = z(Int32, cap), kt = z(Int32, cap), cnt = z(Int32, cap),
-        low = _walk_fill(backend, typemax(I), cap), gate = z(Int32, 1),
+        low = _key_fill(backend, typemax(I), cap), gate = z(Int32, 1),
         seen = z(Int32, cap), list = z(Int32, cap), wn = z(Int32, 1),
         acc = z(Int64, _CVA_N),
     )
@@ -196,7 +196,7 @@ function ConvertPipeline(
     )
     hooks = (;
         walk = WalkHooks(; event = _cv_event!, target = _cv_target, site = _cv_site!),
-        decide = WalkHooks(; site = _cv_decide!),
+        decide = WalkHooks(; site = _cv_decide!), low = WalkHooks(; site = _cv_low!),
         wexp = WalkHooks(; site = _cv_wexp!), wsum = WalkHooks(; site = _cv_wsum!),
     )
     lat, tr = o.ctx.lattice, _lc_trackers(st, o.ctx)
@@ -211,7 +211,10 @@ function ConvertPipeline(
     M = _scan_lanes(backend, _probe_groupsize(backend, nsites(lat)))
     pp = _walk_params(scan, lat, st.ownership, st.cell.kind, tr, 1, 1; targets = true)
     gs(g, h) = _walk_groupsize(backend, Val(M), pp, _cv_record, g, a0, h)
-    L = min(M, gs(_cv_owner, hooks.walk), gs(_cv_keep, hooks.decide))
+    L = min(
+        M, gs(_cv_owner, hooks.walk), gs(_cv_keep, hooks.decide),
+        _cv_low_groups(bufs.low, gs, hooks)
+    )
     # the write rounds run (and compile) only for a pass with writes: without them the
     # hooks call `nothing`, which a device compiler refuses even where it never runs
     if ph.writes! !== nothing
@@ -255,7 +258,7 @@ function _cv_host(o, ph::ConvertPass, bufs, backend)
         cl = (; flag = bufs.gate, sc.okc, sc.rootA, sc.rootB),
         wsc = (; sc.wexp, sc.wflag, sc.wsum, sc.wslo, sc.wshi),
         wdst = dsts, wjs = ntuple(identity, Val(length(dsts))),
-        wL = _reduce_bits(length(st.ownership)), paired = Val(_paired(backend)),
+        wL = _reduce_bits(length(st.ownership)), paired = Val(true),
     )
 end
 
@@ -299,7 +302,8 @@ end
 Enqueue pass `ph` of MCS `mcs` through its pipeline `D`, whose stage arguments hold state
 `st` (`sync_launch!`). Returns the number of launches: on the CPU a round without
 candidates ends after the first spine (three launches), a round that converts nothing
-after the second (ten), and the cluster launches run only when their gate is set.
+after the second (ten), and the cluster launches run only when their gate is set. Site
+indices of 64 bits add one launch after the decide stage (`_cv_low_launch!`).
 """
 function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
     D.stamp = D.stamp == typemax(Int32) ? Int32(1) : D.stamp + Int32(1)
@@ -313,14 +317,15 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
     w, h = D.walk, D.hooks
     _walk_regions_launch!(w, h.decide, a)
     _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.decide)
+    nl = _cv_low_launch!(D.bufs.low, w, a, h)
     kn.middle!(a; ndrange = cap)
     allocation_count!(scan, _cv_slot_count, a)
     _alloc_spine_launch!(scan)
-    _pipeline_quiet(backend, D) && return 10
+    _pipeline_quiet(backend, D) && return 10 + nl
     _alloc_compact_launch!(scan, _cv_slot_count, a)
     _walk_relist_launch!(w, h.walk, a)
     kn.pre!(a, items; ndrange = items)
-    n = 13
+    n = 13 + nl
     if ph.writes! !== nothing
         _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wexp)
         _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wsum)
@@ -352,7 +357,8 @@ _cv_on(::CPU, v, j) = @inbounds(v[j]) != 0
 
 """Slot `c`: item 1 clears the round's flags and gates; the decide count and lowest site
 of `c` cleared; a live cell holds its cluster's slot; an entity with a live `from` stores
-its `to` (live, else 0) and bids for `from`."""
+its `to` (live, else 0) and bids for `from`: an atomic max of its slot into `src[from]`,
+which the count stage reads and clears (`_cv_count`)."""
 @inline function _cv_prepare_item!(a, c)
     cv = a.cv
     if c == 1
@@ -373,7 +379,7 @@ its `to` (live, else 0) and bids for `from`."""
     t = _live_slot(vol, t) ? t % Int32 : Int32(0)
     t == f && return nothing
     @inbounds cv.eto[c] = t
-    Atomix.@atomic cv.src[f] max ((Int64(a.stamp) << 32) | Int64(c))
+    Atomix.@atomic cv.src[f] max c % Int32
     return nothing
 end
 @inline _cv_hold!(::Nothing, held, c, stamp) = nothing
@@ -382,16 +388,16 @@ end
 """The entity that won `from` cell `f` this round, its `to`, and whether it has an event
 (a live `to`, or a `fresh` kind for a slot)."""
 @inline function _cv_winner(a, f)
-    s = @inbounds a.cv.src[f]
-    (s >> 32) % Int32 == a.stamp || return Int32(0), Int32(0), false
-    r = (s & Int64(typemax(UInt32))) % Int32
+    r = @inbounds a.cv.src[f]
+    r == Int32(0) && return Int32(0), Int32(0), false
     t = @inbounds a.cv.eto[r]
     return r, t, (t > Int32(0)) | (a.fresh > Int32(0))
 end
 
 """The candidates' count producer at slot `i`: the candidate of `from` cell `i` (1 with a
-live `to`, 2 for a slot event); stores it with its entity and `to`. Returns `(event,
-daughters, free)`: the decide stage takes no slot."""
+live `to`, 2 for a slot event); stores it with its entity and `to`, and clears the bids
+for `i` (the count calls this once at every slot, the last read of `src[i]` in the
+round). Returns `(event, daughters, free)`: the decide stage takes no slot."""
 @inline function _cv_count(a, i)
     cv = a.cv
     v = @inbounds a.st.cell.volume[i]
@@ -404,6 +410,8 @@ daughters, free)`: the decide stage takes no slot."""
             @inbounds cv.tgt[i] = t
         end
     end
+    # bounds: a scan slot `i` is a cell id, ≤ the capacity, the length of src and events
+    @inbounds cv.src[i] = Int32(0)
     @inbounds cv.events[i] = e
     return (e, Int32(0), false)
 end
@@ -485,11 +493,33 @@ site, else 0), the count, the lowest site and the flags."""
     @inbounds a.mark[i] = ifelse(m, c % Int32, Int32(0))
     m || return nothing
     Atomix.@atomic cv.cnt[c] += Int32(1)
-    Atomix.@atomic cv.low[c] min (i % eltype(cv.low))
+    _cv_low_first!(cv.low, c, i % eltype(cv.low))
     Atomix.@atomic a.flag[_FLAG_CONVERTED] += one(eltype(a.flag))
     t == 0 && Atomix.@atomic a.flag[_FLAG_ALLOCATE] += one(eltype(a.flag))
     return nothing
 end
+
+# The lowest decided site of event cell `c`: one atomic min of a 32-bit site index; the
+# high word of a 64-bit one, whose low word a second launch over the same sites takes
+# (`_cv_low!`, the two passes of `_PairedArray`)
+@inline _cv_low_first!(low::AbstractArray, c, i) = _key_min!(low, (c,), i)
+@inline _cv_low_first!(low::_PairedArray, c, i) = _key_min_high!(low, (c,), i)
+"""The second pass of the lowest decided site (64-bit site indices): at a site that `c`
+decided to convert (its mark is `c`), the low word."""
+@inline function _cv_low!(a, i, x, c, n, κ)
+    # bounds: i is a site of the lattice, ≤ the length of the marks
+    @inbounds(a.mark[i]) == c && _key_min_low!(a.cv.low, (c,), i % Int64)
+    return nothing
+end
+# the launch of the second pass, only for 64-bit site indices (the number of launches),
+# and its workgroup limit for the probe
+_cv_low_launch!(::AbstractArray, w, a, h) = 0
+function _cv_low_launch!(::_PairedArray, w, a, h)
+    _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.low)
+    return 1
+end
+_cv_low_groups(::AbstractArray, gs::F, h) where {F} = typemax(Int)
+_cv_low_groups(::_PairedArray, gs::F, h) where {F} = gs(_cv_keep, h.low)
 
 """Pass 2's site hook: the ownership hook at a moved site."""
 @inline function _cv_site!(a, i, x, c, n, κ)
@@ -551,14 +581,15 @@ end
 """The decide round's counts: an invalid round; the candidates whose regions did not fit
 (they wait, as the events of the lifecycle)."""
 @inline function _cv_decided!(a)
+    # item 1 of its launch is the only writer of acc (`_CVA_N` entries): plain adds
     acc = a.cv.acc
     if !_cv_valid(a)
-        Atomix.@atomic acc[_CVA_INVALID] += Int64(1)
+        @inbounds acc[_CVA_INVALID] += Int64(1)
         return nothing
     end
     listed = @inbounds a.stotals[_ALLOC_LISTED]
     m = @inbounds a.wtot[_WALK_EVENTS]
-    listed > m && Atomix.@atomic acc[_CVA_REGIONS] += Int64(listed - m)
+    listed > m && (@inbounds acc[_CVA_REGIONS] += Int64(listed - m))
     return nothing
 end
 @inline _cv_release!(::Nothing, a, c) = nothing
@@ -659,15 +690,16 @@ end
     return nothing
 end
 @inline function _cv_round!(a, ok, E)
+    # item 1 of its launch is the only writer of acc (`_CVA_N` entries): plain adds
     acc = a.cv.acc
     if !ok
-        Atomix.@atomic acc[_CVA_INVALID] += Int64(1)
+        @inbounds acc[_CVA_INVALID] += Int64(1)
         return nothing
     end
     listed = @inbounds a.stotals[_ALLOC_LISTED]
     m = @inbounds a.wtot[_WALK_EVENTS]
-    E > listed && Atomix.@atomic acc[_CVA_DEFERRED] += Int64(E - listed)
-    listed > m && Atomix.@atomic acc[_CVA_REGIONS] += Int64(listed - m)
+    E > listed && (@inbounds acc[_CVA_DEFERRED] += Int64(E - listed))
+    listed > m && (@inbounds acc[_CVA_REGIONS] += Int64(listed - m))
     _lc_advance!(a.births, @inbounds a.stotals[_ALLOC_TAKEN])
     return nothing
 end

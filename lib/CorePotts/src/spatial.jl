@@ -275,8 +275,10 @@ function reduce_scratch(ncell::Integer)
     )
 end
 
-# Without 64-bit atomics (`_atomic64`, Metal) the sum takes the paired 32-bit form;
-# `_FORCE_PAIRED` (tests) takes it on any backend
+# Without 64-bit atomics (`_atomic64`, Metal) a float cell sum (`_cell_reduce!`) and the
+# planner's `@convert` write sums take the paired 32-bit form (`_PairedArray`);
+# `_FORCE_PAIRED` (tests) takes it on any backend. The lifecycle and `@convert` pipelines
+# always take it and read neither.
 const _FORCE_PAIRED = Ref(false)
 _paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)
 # Negative controls only (tests): `true` restores the float atomics (order-dependent) of a
@@ -399,15 +401,8 @@ end
     q != 0 && Atomix.@atomic sc.acc[c] += q
     return nothing
 end
-@inline function _cr_add!(sc, c, q, ::Val{true})
-    q == 0 && return nothing
-    lo = q % UInt32
-    hi = (q >> 32) % Int32
-    new = Atomix.@atomic sc.lo[c] += lo
-    hi += (new < lo) % Int32                              # the low word's carry
-    hi != 0 && Atomix.@atomic sc.hi[c] += hi
-    return nothing
-end
+# the paired 32-bit form (`_PairedArray`) of the (lo, hi) columns
+@inline _cr_add!(sc, c, q, ::Val{true}) = _atomic_add!(_PairedArray(sc.lo, sc.hi), (c,), q)
 
 @inline function _cr_sum_body!(
         j, k, f::F, dst, L, sc, st, p, ctx, key, mcs, paired::Val
@@ -436,10 +431,7 @@ end
 # bounds: c ≤ length of the accumulator columns (a cell id, or a cell's pair row)
 @inline _cr_acc(sc, c, ::Val{false}) = @inbounds sc.acc[c]
 # bounds: as above, for the paired (hi, lo) accumulator columns
-@inline function _cr_acc(sc, c, ::Val{true})
-    return (Int64(@inbounds sc.hi[c]) << 32) +
-        Int64(@inbounds sc.lo[c])
-end
+@inline _cr_acc(sc, c, ::Val{true}) = @inbounds _PairedArray(sc.lo, sc.hi)[c]
 
 @inline function _cr_final_body!(c, dst, L, sc, paired::Val, col::UInt32)
     T = eltype(dst)
