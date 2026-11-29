@@ -1,6 +1,6 @@
 # Ordered relationships (chains) and energies over three consecutive members: the order
 # under linking and unlinking, the exact energy change of an angle term against a
-# brute-force oracle, the refusals, and the solver restriction.
+# brute-force oracle, and the refusals.
 
 @testsetup module OrderedSetup
 using Potts, Test
@@ -524,11 +524,12 @@ end
             Bent(; name = :b), [ownership => σ, :chain => links], (0, 1)
         )
     end
-    # the parallel solvers are refused with an error naming the sequential solver
+    # both solvers run an angle term
     op = [ownership => σ, :chain => [(1, 2), (2, 3)]]
     prob = PottsProblem(Bent(; name = :b), op, (0, 1))
-    @test_throws "SequentialCPM()" solve(prob, CheckerboardCPM())
-    @test solve(prob, SequentialCPM()).retcode == Potts.SciMLBase.ReturnCode.Success
+    for alg in (SequentialCPM(), CheckerboardCPM())
+        @test solve(prob, alg).retcode == Potts.SciMLBase.ReturnCode.Success
+    end
 end
 
 @testitem "propulsion along the chain: Starruß Eq 9 in a drive" setup = [
