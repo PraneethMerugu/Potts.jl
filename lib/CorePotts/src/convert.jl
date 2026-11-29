@@ -700,6 +700,22 @@ end
     return nothing
 end
 
+"""Throws an `ArgumentError` when the write scratch `wexp` holds fewer than the pass's `J`
+compound writes."""
+function _cv_wscratch_check(wexp, J)
+    size(wexp, 1) >= J && return nothing
+    throw(
+        ArgumentError(
+            string(
+                "the `@convert` pass has ", J,
+                " compound writes and the state's write scratch holds ", size(wexp, 1),
+                ": build the scratch with `convert_scratch(dims, ncell, N; writes \
+                    = ", J, ")`"
+            )
+        )
+    )
+end
+
 function _cv_writes!(ph::ConvertPass, st, p, ctx, key, mcs, sc, backend)
     dsts = map(P -> P(st), ph.wcols)
     n = length(st.ownership)
@@ -731,18 +747,7 @@ function _cv_writes!(ph::ConvertPass, st, p, ctx, key, mcs, sc, backend)
         return 1
     end
     J = length(dsts)
-    size(sc.wexp, 1) >= J || throw(
-        ArgumentError(
-            string(
-                "the `@convert` pass has ", J,
-                " compound writes and the state's write scratch holds ", size(
-                    sc.wexp, 1
-                ),
-                ": build the scratch with `convert_scratch(dims, ncell, N; writes \
-                    = ", J, ")`"
-            )
-        )
-    )
+    _cv_wscratch_check(sc.wexp, J)
     L = _reduce_bits(n)
     paired = Val(_paired(backend))
     Exec.launch!(backend, _cv_wzero_body!, cap, (sc,))
