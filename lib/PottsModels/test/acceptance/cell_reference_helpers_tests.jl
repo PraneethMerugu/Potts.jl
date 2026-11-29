@@ -10,7 +10,7 @@
 # (Π_CN−N, 14b Eq 10: r_CN − r_N = V_C (r_C − r_N) / (V_C + V_N), xy-projected; the
 # lamellipodium–nucleus distance, 14a Fig 12; 14c's base statistics over a cluster).
 #
-# Scope (D-231 follow-ups): E2 named pairs; E6 docs for cell references; E7 helpers
+# Scope (D-231 follow-ups): named pairs; docs for cell references; the geometry helpers
 # `centroid(c, k)`, `minimum_image`, `cluster_integral` (api-synthesis §6.4), with their own
 # tests.
 #
