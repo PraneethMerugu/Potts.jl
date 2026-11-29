@@ -154,8 +154,9 @@ function lower(x, env::LowerEnv)
         )
     )
     # cell references (R6, D-066 item 5): liveness, sources, the enclosing cell of a fold
-    op === cell_alive &&
-        return :(Potts._alive_slot($(_refst(env)).cell.volume, $(lower(args[1], env))))
+    op === cell_alive && return :(
+        Potts._alive_slot($(_refst(env)).cell.volume, _copy_ref!($(lower(args[1], env))))
+    )
     if op === cluster_sibling
         cl, k = lower(args[1], env), lower(args[2], env)
         ctr = _ref_counter(_SIBLING_LABEL)
@@ -234,13 +235,13 @@ function lower(x, env::LowerEnv)
         op === ref_centroid &&
             return :(
             Potts._ref_centroid_axis(
-                $(env.T), st.cell, ctx.lattice, $(lower(args[1], env)), $k
+                $(env.T), st.cell, ctx, $(_copy_ref!(lower(args[1], env))), $k
             )
         )
         return :(
             Potts._separation_axis(
-                $(env.T), st.cell, ctx.lattice,
-                $(lower(args[1], env)), $(lower(args[2], env)), $k
+                $(env.T), st.cell, ctx,
+                $(_copy_ref!(lower(args[1], env))), $(_copy_ref!(lower(args[2], env))), $k
             )
         )
     end
@@ -657,16 +658,20 @@ const _HEX_MINIMUM_IMAGE = "`minimum_image` wraps one lattice axis, which is not
 
 """Coordinate `k` of the centroid of referent `r` in `centroid(k)`'s convention (embedded,
 periodic axes wrapped); 0 when `r` is 0, out of range or dead."""
-@inline function _ref_centroid_axis(::Type{T}, cell, lat, r, k) where {T}
-    _alive_slot(cell.volume, r) || return zero(T)
-    return CorePotts.centroid_position(T, cell, lat, Int(r))[k]
+@inline function _ref_centroid_axis(::Type{T}, cell, ctx, r, k) where {T}
+    _alive_ref(ctx, cell.volume, r) || return zero(T)
+    return CorePotts.centroid_position(T, cell, ctx.lattice, Int(r))[k]
 end
 
 """Component `k` of the embedded minimum-image `centroid(a) − centroid(b)`; 0 unless both
 referents are alive."""
-@inline function _separation_axis(::Type{T}, cell, lat, a, b, k) where {T}
-    (_alive_slot(cell.volume, a) && _alive_slot(cell.volume, b)) || return zero(T)
-    return CorePotts.centroid_separation(T, cell, lat, Int(a), Int(b))[k]
+@inline function _separation_axis(::Type{T}, cell, ctx, a, b, k) where {T}
+    (_alive_ref(ctx, cell.volume, a) && _alive_ref(ctx, cell.volume, b)) || return zero(T)
+    return CorePotts.centroid_separation(T, cell, ctx.lattice, Int(a), Int(b))[k]
+end
+# `_alive_slot` for a copy-time read of another cell (through `CorePotts.read_cell`)
+@inline function _alive_ref(ctx, vol, r)
+    return (0 < r) & (r <= length(vol)) && CorePotts.read_cell(ctx, vol, r) > 0
 end
 
 """`d` on axis `k`: on a periodic axis of length L, `d − L round(d / L)` (the image nearest
@@ -923,9 +928,24 @@ const REF_COUNTS = Symbol("#ref_counts")
 const _SIBLING_LABEL =
     "sibling(k) found several alive members of kind k (the lowest birth is used)"
 const _REF_SLOTS = Base.ScopedValues.ScopedValue{Union{Nothing, Dict{String, Int}}}(nothing)
+
+# The referents that the copy-step code reads (the generated `reads` visits them): while the
+# copy-step functions are generated, every lowered referent expression is recorded with
+# the term being lowered.
+const _COPY_REFS = Base.ScopedValues.ScopedValue{Union{Nothing, Vector{Any}}}(nothing)
+function _copy_ref!(r)
+    log = _COPY_REFS[]
+    log === nothing || r isa Integer || push!(log, (r, _REF_TERM[]))
+    return r
+end
+# A fold over the cell population in copy-step code reads every cell's volume, which a copy
+# changes: it is recorded as the referent `_ALL_CELLS`
+const _ALL_CELLS = :ˍall_cells
+_copy_ref_all!() = (_copy_ref!(_ALL_CELLS); nothing)
 const _REF_TERM = Base.ScopedValues.ScopedValue{Union{Nothing, String}}(nothing)
 function _with_ref_term(f, label)
-    return _REF_SLOTS[] === nothing ? f() : Base.ScopedValues.with(f, _REF_TERM => label)
+    _REF_SLOTS[] === nothing && _COPY_REFS[] === nothing && return f()
+    return Base.ScopedValues.with(f, _REF_TERM => label)
 end
 # `(counter, slot)` for `label` (default: the term being lowered), or `nothing` (untracked)
 function _ref_counter(label = _REF_TERM[])
@@ -938,7 +958,7 @@ end
 
 # `x[ref]` for a quantity `x` (Entity `i`) of the referent `ref`
 function _lower_deref(i::Entity, ref, env)
-    r = lower(ref, env)
+    r = _copy_ref!(lower(ref, env))
     rs = _refst(env)
     ctr = _refst(env) === :st ? _ref_counter() : nothing
     # tracked: a dereference of a dead referent (nonzero, not alive) is counted for its term
@@ -1322,6 +1342,7 @@ function _lower_population(args, env)
     nsym = Symbol(nameof(_unwrap(n)))
     acc, cnt, flag, v = map(p -> Symbol(p, :_, nsym), (:acc, :cnt, :zero, :v))
     bind = copy(env.bind)
+    _copy_ref_all!()                # every cell's volume, or every site's owner
     if ni.role === :bound_cell
         # bounds: the bound cell is a cell id ≤ capacity
         merge!(

@@ -212,6 +212,9 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     :_p,                  # reads a PottsSystem's payload field (its `part`)
     # --- PottsDynamicQuantitiesExt -> MTK
     :get_unit,            # MTK's unit-inference function the extension extends; not public
+    # --- Potts -> CorePotts: the relation a proposal law draws from, which the problem
+    # fingerprint names (the law is public, its relation accessor is not)
+    :_proposal_relation,
     # --- Potts -> MTKBase: discrete components. The clock of a compiled discrete
     # system is only available as this variable metadata; no public accessor exists.
     :VariableTimeDomain,  # metadata key holding a discrete variable's clock
@@ -759,6 +762,8 @@ end
         root = joinpath(@__DIR__, "..")
         qa_error_rules(
             root;
+            # the two read-set checks of the copy step's code (`src/codegen.jl`)
+            reviewed_invariants = ["src/codegen.jl", "src/codegen.jl"],
             allowed_bcs_files = [
                 joinpath(root, "src", "macro.jl"),
                 joinpath(root, "test", "fields_couple_checks_tests.jl"),

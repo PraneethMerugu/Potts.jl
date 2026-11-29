@@ -416,11 +416,10 @@ See also [`link_frame`](@ref), [`link_at`](@ref).
     )
 end
 @inline function link_delta(::Type{T}, cell, store, ctx, prop::Proposal, E::F) where {T, F}
-    lat = ctx.lattice
-    fr = link_frame(T, cell, lat, prop)
+    fr = link_frame(T, cell, ctx.lattice, prop)
     dH = zero(T)
     for side in 1:2, k in 1:maxdegree(store)
-        c, n, m, before, after = link_at(T, fr, cell, lat, store, side, k)
+        c, n, m, before, after = link_at(T, fr, cell, ctx, store, side, k)
         m == 0 && continue
         e0 = E(c, n, k, before)
         dH += m == 1 ? -e0 : E(c, n, k, after) - e0
@@ -433,7 +432,7 @@ end
 # closure, which a downstream package cannot precompile):
 #   fr = link_frame(T, cell, lat, prop)
 #   for side in 1:2, k in 1:maxdegree(store)
-#       c, n, m, before, after = link_at(T, fr, cell, lat, store, side, k)
+#       c, n, m, before, after = link_at(T, fr, cell, ctx, store, side, k)
 #       m == 0: no link; m == 1: the link dies with `old`, ΔH −= E(before); m == 2: ΔH +=
 #       E(after) − E(before)
 
@@ -459,9 +458,9 @@ centroids.
 # Examples
 The loop that `link_delta` runs:
 ```julia
-fr = link_frame(T, cell, lat, prop)
+fr = link_frame(T, cell, ctx.lattice, prop)
 for side in 1:2, k in 1:maxdegree(store)
-    c, n, m, before, after = link_at(T, fr, cell, lat, store, side, k)
+    c, n, m, before, after = link_at(T, fr, cell, ctx, store, side, k)
     m == 0 && continue                         # no link to count
     dH += m == 1 ? -E(c, n, k, before) :       # the link dies with `old`
         E(c, n, k, after) - E(c, n, k, before)
@@ -486,7 +485,7 @@ end
 end
 
 """
-    link_at(T, fr, cell, lattice, store, side, k) -> (c, n, mode, before, after)
+    link_at(T, fr, cell, ctx, store, side, k) -> (c, n, mode, before, after)
 
 Read link slot `k` of one side of the frame `fr` from [`link_frame`](@ref).
 
@@ -496,7 +495,8 @@ The link between `old` and `new` counts once, from `old`. A dead partner is skip
 - `T::Type`: the float type of the distances.
 - `fr`: the frame.
 - `cell`: the cell state, with `volume` and the moment trackers.
-- `lattice::Lattice`: the lattice.
+- `ctx`: the kernel context; the function reads `ctx.lattice`. The partner's state is
+  read through [`read_cell`](@ref).
 - `store`: the link store.
 - `side::Int`: `1` for `old`, `2` for `new`.
 - `k::Int`: the slot.
@@ -509,8 +509,10 @@ The link between `old` and `new` counts once, from `old`. A dead partner is skip
 See also [`link_delta`](@ref).
 """
 @inline function link_at(
-        ::Type{T}, fr, cell, lat::Lattice{N}, store, side::Int, k::Int
-    ) where {T, N}
+        ::Type{T}, fr, cell, ctx, store, side::Int, k::Int
+    ) where {T}
+    lat = ctx.lattice
+    N = ndims(lat)
     c, sc, cc, other, so = if side == 1
         (fr.a, fr.sa, fr.ca, fr.b, fr.sb)
     else
@@ -522,7 +524,7 @@ See also [`link_delta`](@ref).
     n == 0 && return (c, n, 0, zero(T), zero(T))
     # the old–new link is counted once (from a)
     n == other && c == fr.b && return (c, n, 0, zero(T), zero(T))
-    Vn = @inbounds cell.volume[n]
+    Vn = read_cell(ctx, cell.volume, n)
     Vn == 0 && return (c, n, 0, zero(T), zero(T))     # dead partner: skipped (D-066 item 5)
     cn = _centroid(T, cell, lat, n, Vn)
     before = _periodic_norm(T, lat, ntuple(d -> cc[d] - cn[d], Val(N)))

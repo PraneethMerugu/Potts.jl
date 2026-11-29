@@ -252,11 +252,12 @@ distance is the larger of `write` and the source write reach.
 
 A cluster total lives at the cluster's root, which can be far from the copy. With
 `cluster_roots = true`, `CheckerboardCPM` on the CPU also checks that no two work items of
-a phase can change the totals of one cluster, and otherwise runs the phase one item after
-another. Set it when a copy-step function reads `cluster_volume` or `cluster_surface`, or
-when the commit adds non-integer values to them (a float `cluster_surface`). Integer adds
-alone, as [`commit_cluster_volume!`](@ref) makes, give the same totals in any order and do
-not need it. Symbolic models (`Potts.PottsProblem`) set it from their generated code.
+a phase can change the totals of one cluster, or read the totals of a cluster that another
+item can change, and otherwise runs the phase one item after another. Set it when a
+copy-step function reads `cluster_volume` or `cluster_surface`, or when the commit adds
+non-integer values to them (a float `cluster_surface`). Integer adds alone, as
+[`commit_cluster_volume!`](@ref) makes, give the same totals in any order and do not need
+it. Symbolic models (`Potts.PottsProblem`) set it from their generated code.
 
 # Keywords
 - `read = 1`: the largest distance from the target that the functions read.
@@ -300,7 +301,8 @@ end
     CPMFunction(delta_H; commit! = commit_volume!, constraint = always, temperature,
                 bias = no_bias, phases = Phases(), lifecycle = nothing,
                 acceptance = nothing, attempts = 1, footprint = Footprint(),
-                fingerprint = 0, sys = nothing, track = nothing, connectivity = nothing)
+                fingerprint = 0, sys = nothing, track = nothing, connectivity = nothing,
+                reads = nothing)
 
 The model, as plain Julia functions: the numerical analogue of `ODEFunction`.
 
@@ -344,6 +346,14 @@ may narrow it to the relations that its generated copy-step functions read
   `SequentialCPM` adds into a `Float64` and does not need it.
 - `connectivity = nothing`: the [`ConnectivityHooks`](@ref) of a model with whole-cell
   connectivity, or `nothing`.
+- `reads = nothing`: the extra read sets of the copy-step functions, or `nothing` when
+  they read the state of no cell besides the copy's two cells, the cells next to its sites
+  and cluster totals. Otherwise a callable `reads(st, p, c, ctx, visit, acc)` that folds
+  `acc = visit(acc, d)` over every cell `d` whose state a copy-step function reads when
+  `c` is the copy's `old` or `new` cell (a link partner, a chain neighbor, a referenced
+  cell), and returns `acc`. Ids outside `1:capacity` (0 for none) are skipped. On the
+  CPU, [`CheckerboardCPM`](@ref) runs a phase inline when a work item's read sets meet a
+  cell that another item can change. Without it such reads are not exact there.
 
 # Examples
 ```julia
@@ -356,7 +366,7 @@ f = CPMFunction(dH; temperature = (st, p, prop, ctx) -> 10.0)
 
 See also [`PottsProblem`](@ref), [`Footprint`](@ref), [`Phases`](@ref).
 """
-struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO}
+struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO, RS}
     delta_H::DH
     commit!::CM
     constraint::CN
@@ -371,6 +381,7 @@ struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO}
     sys::SYS
     track::TK
     connectivity::CO
+    reads::RS
 end
 
 function CPMFunction(
@@ -378,16 +389,57 @@ function CPMFunction(
         temperature, bias = no_bias, phases = NO_PHASES,
         lifecycle = nothing, acceptance = nothing, attempts::Integer = 1,
         footprint = Footprint(), fingerprint = 0, sys = nothing, track = nothing,
-        connectivity = nothing
+        connectivity = nothing, reads = nothing
     )
     attempts >= 1 || throw(
         ArgumentError("CPMFunction(…; attempts = $attempts): use an integer of at least 1")
     )
     return CPMFunction(
         delta_H, commit!, constraint, temperature, bias, phases, lifecycle, acceptance,
-        Int(attempts), footprint, UInt64(fingerprint), sys, track, connectivity
+        Int(attempts), footprint, UInt64(fingerprint), sys, track, connectivity, reads
     )
 end
+
+"""
+    read_cell(ctx, column, c)
+
+Read the value of cell `c` in the cell column `column`, for a copy-time read of a cell
+other than the copy's `old` and `new`.
+
+Generated copy-step code reads the state of other cells (link partners, chain neighbors,
+referenced cells) through this function. It is a plain load. On the CPU,
+[`CheckerboardCPM`](@ref) runs a phase inline when a cell in the read sets of one work item
+(the `reads` of [`CPMFunction`](@ref)) can be changed by another, so the load is exact
+there. When `ctx` has a `read_log` vector, `c` is also pushed onto it, so a test can check
+that the read sets cover every cell read.
+
+# Arguments
+- `ctx`: the kernel context.
+- `column`: a cell column, such as `st.cell.volume`.
+- `c`: a cell id, at least 1.
+
+# Returns
+- `column[c]`.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> log = Int[];
+
+julia> CorePotts.read_cell((; read_log = log), Int32[5, 7], 2), log
+(7, [2])
+```
+"""
+@inline function read_cell(ctx, column, c)
+    _note_read!(ctx, c)
+    return @inbounds column[c]               # bounds: c is a cell id ≤ length(column)
+end
+# the test log of `read_cell` (a no-op unless the context holds `read_log`)
+@inline function _note_read!(ctx, c)
+    return hasproperty(ctx, :read_log) ? _push_read!(ctx.read_log, c) : nothing
+end
+_push_read!(log, c) = (push!(log, Int(c)); nothing)
 
 """
     TrackEnergyChange{T}()

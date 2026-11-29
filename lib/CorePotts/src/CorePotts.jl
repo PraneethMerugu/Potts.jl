@@ -89,7 +89,7 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, linea
 # page lists it apart).
 const MODEL_COMPILER_INTERFACE = (
     :AbstractBoundary, :AbstractRelationSpec, :run_phases, :link_frame, :link_at,
-    :maxdegree, :angle_at, :check_algorithm,
+    :maxdegree, :angle_at, :read_cell, :check_algorithm,
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :fold_failed!, :bump!, :atomic_add!, :cv_write!,

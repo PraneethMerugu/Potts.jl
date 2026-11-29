@@ -268,6 +268,205 @@ function _edge_energies(c::CompiledPottsSystem)
 end
 
 # ---------------------------------------------------------------------------------------
+# The read sets of the copy step (`CPMFunction.reads`)
+
+# The names a referent expression may read besides functions and constants: the cell it is
+# evaluated for (bound as `old` and `new`, with their kinds), the state, the parameters and
+# the context
+const _REF_LOCALS = (:old, :new, :k_old, :k_new, :st, :p, :ctx)
+
+# the bare names in expression `ex` that are not field or keyword names
+_bare_names!(acc, x) = acc
+_bare_names!(acc, x::Symbol) = push!(acc, x)
+function _bare_names!(acc, ex::Expr)
+    if ex.head === :.
+        _bare_names!(acc, ex.args[1])
+    elseif ex.head === :kw                         # `f(a = x)`: `a` names a keyword
+        _bare_names!(acc, ex.args[2])
+    elseif ex.head in (:tuple, :parameters)        # `(; a = x)`: `a` names a field
+        for a in ex.args
+            a isa Expr && a.head in (:(=), :kw) ? _bare_names!(acc, a.args[2]) :
+                _bare_names!(acc, a)
+        end
+    elseif ex.head === :call
+        foreach(a -> _bare_names!(acc, a), ex.args[2:end])
+        ex.args[1] isa Expr && _bare_names!(acc, ex.args[1])
+    elseif ex.head !== :macrocall
+        foreach(a -> _bare_names!(acc, a), ex.args)
+    else
+        foreach(a -> _bare_names!(acc, a), ex.args[3:end])
+    end
+    return acc
+end
+
+# One visit per referent `(r, term)` of the copy step: `r` evaluated for cell `c`. A
+# referent names a cell from one of the copy's cells, so it is evaluated with that cell
+# bound to `c`.
+function _referent_visit(r, term)
+    names = _bare_names!(Set{Symbol}(), r)
+    where = term === nothing ? "the copy step" : term
+    bad = [x for x in names if x ∉ _REF_LOCALS && !isdefined(@__MODULE__, x)]
+    ((:old in names || :k_old in names) && (:new in names || :k_new in names)) &&
+        push!(bad, :old, :new)
+    isempty(bad) || throw(
+        AssertionError(
+            "the compiler cannot build the read set of a cell reference in $where: \
+                `$r` reads $(join(sort!(unique(bad)), ", ")) \
+                (internal error: please report it)"
+        )
+    )
+    return :(
+        acc = let old = c, new = c, k_old = Potts._cellkind(st, c), k_new = k_old
+            visit(acc, $r)
+        end
+    )
+end
+
+_one_side(r) = r === :new ? :old : r === :k_new ? :k_old :
+    r isa Expr ? Expr(r.head, map(_one_side, r.args)...) : r
+
+"""
+The `reads` function of a compiled model (`CorePotts.CPMFunction`), or `nothing` when the
+copy step reads the state of no cell besides the copy's cells, their neighbors and cluster
+totals. `refs` are the referents recorded while the copy step was generated
+(`_COPY_REFS`). For cell `c` it visits the link partners of every relationship with an
+edge energy, the chain neighbors two links deep of every relationship with an angle
+energy, and every referent evaluated for `c`.
+"""
+function _reads_function(c::CompiledPottsSystem, refs)
+    body = Any[]
+    for (r, _) in _edge_energies(c)
+        push!(
+            body, quote
+                let ˍstore = $(_link_store(c, r))
+                    for ˍk in 1:CorePotts.maxdegree(ˍstore)
+                        # bounds: ˍk ≤ maxdegree, the rows of links; c a cell id
+                        acc = visit(acc, @inbounds ˍstore.links[ˍk, c])
+                    end
+                end
+            end
+        )
+    end
+    for (r, _) in _angle_energies(c)
+        push!(
+            body, quote
+                let ˍstore = $(_link_store(c, r))
+                    ˍp = CorePotts.chain_prev(ˍstore, c)
+                    ˍn = CorePotts.chain_next(ˍstore, c)
+                    acc = visit(acc, ˍp)
+                    acc = visit(acc, ˍn)
+                    acc = visit(acc, ˍp == 0 ? ˍp : CorePotts.chain_prev(ˍstore, ˍp))
+                    acc = visit(acc, ˍn == 0 ? ˍn : CorePotts.chain_next(ˍstore, ˍn))
+                end
+            end
+        )
+    end
+    seen = Set{Any}()
+    all_cells = any(t -> first(t) === _ALL_CELLS, refs)
+    for (r, term) in refs
+        all_cells && break
+        # an on-copy reference value is `old`, `new` or 0 (`_check_reference_writes`)
+        r = _oncopy_as_old(r)
+        key = _one_side(r)           # old and new both stand for c: one visit per referent
+        key in seen && continue
+        push!(seen, key)
+        push!(body, _referent_visit(r, term))
+    end
+    # a fold over the population reads every cell: the read set of each cell is every cell
+    if all_cells
+        body = Any[
+            quote
+                for ˍd in 1:length(st.cell.volume)
+                    acc = visit(acc, ˍd)
+                end
+            end,
+        ]
+    end
+    isempty(body) && return nothing
+    _check_reference_writes(c)
+    return _rgf(:((st, p, c, ctx, visit, acc) -> $(Expr(:block, body..., :(return acc)))))
+end
+
+# The on-copy value of a reference (`v_oncopy_j`, `_oncopy_after`) is `old`, `new` or 0, a
+# copy-zone cell or none: in a referent it stands for the cell the read set is built for
+function _oncopy_as_old(r)
+    r isa Symbol && startswith(String(r), "v_oncopy_") && return :old
+    r isa Expr && return Expr(r.head, map(_oncopy_as_old, r.args)...)
+    return r
+end
+
+# In a model with read sets, a copy may write to a reference only `old`, `new` or 0 (or an
+# `ifelse` of these): the cells it then names are in the item's write set. Another value
+# could name a cell outside the read sets.
+function _check_reference_writes(c::CompiledPottsSystem)
+    for u in get(getfield(c, :updates), (:on_copy, :proposal), Update[])
+        x, _ = arguments(_unwrap(u.eq.lhs))
+        _is_ref_var(x) || continue
+        _copy_cell_value(u.eq.rhs) && continue
+        throw(
+            PottsCompileError(
+                "@on_copy may write to the reference `$(info(x).name)` only `old`, `new` \
+                    or 0 (or an `ifelse` of these) in a model whose copy step reads other \
+                    cells, not `$(u.eq.rhs)`: another value can name a cell that \
+                    CheckerboardCPM does not protect"
+            )
+        )
+    end
+    return nothing
+end
+function _copy_cell_value(x)
+    y = _unwrap(x)
+    y isa Number && return iszero(y)
+    y isa SymbolicUtils.BasicSymbolic || return false
+    SymbolicUtils.isconst(y) && return iszero(SymbolicUtils.unwrap_const(y))
+    i = info(y)
+    i !== nothing && return i.role === :builtin && i.name in (:old, :new)
+    return iscall(y) && operation(y) === ifelse &&
+        all(_copy_cell_value, arguments(y)[2:3])
+end
+
+# The copy-step calls that read another cell's state, and what in the read sets covers each
+const _OTHER_CELL_READS = (
+    link_at = "an edge energy", angle_at = "an angle energy",
+    _ref_centroid_axis = "a cell reference", _separation_axis = "a cell reference",
+    _deref = "a cell reference", _deref_volume = "a cell reference",
+)
+
+"""
+Check that every other-cell read in the copy-step code `exs` has a source in the read
+sets: an edge energy for `link_at`, an angle energy for `angle_at`, a recorded referent
+for the reference reads. A read without one is a compiler defect.
+"""
+function _check_read_sets(c::CompiledPottsSystem, exs, refs)
+    called = Set{Symbol}()
+    walk(x) = x isa Expr ? (_called!(called, x); foreach(walk, x.args)) : nothing
+    foreach(walk, exs)
+    has = (
+        link_at = !isempty(_edge_energies(c)), angle_at = !isempty(_angle_energies(c)),
+        _ref_centroid_axis = !isempty(refs), _separation_axis = !isempty(refs),
+        _deref = !isempty(refs), _deref_volume = !isempty(refs),
+    )
+    for f in keys(_OTHER_CELL_READS)
+        (f in called && !has[f]) || continue
+        throw(
+            AssertionError(
+                "the copy step calls `$f` without a read set from \
+                    $(_OTHER_CELL_READS[f]) (internal error: please report it)"
+            )
+        )
+    end
+    return nothing
+end
+# the function names `ex` calls as `CorePotts.f`, `Potts.f` or `f`
+function _called!(acc, ex::Expr)
+    ex.head === :call || return acc
+    f = ex.args[1]
+    f isa Symbol && push!(acc, f)
+    f isa Expr && f.head === :. && f.args[2] isa QuoteNode && push!(acc, f.args[2].value)
+    return acc
+end
+
+# ---------------------------------------------------------------------------------------
 # One shell read per generated function
 
 # CorePotts kernels that read the target's shell from their first argument, σ or a
@@ -594,7 +793,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
 
                     for ˍside in 1:2, ek in 1:CorePotts.maxdegree(ˍstore)
                         (ea, eb, ˍm, ˍd0, ˍd1) = CorePotts.link_at(
-                            $T, ˍfr, st.cell, ctx.lattice, ˍstore, ˍside, ek
+                            $T, ˍfr, st.cell, ctx, ˍstore, ˍside, ek
                         )
                         ˍm == 0 && continue
                         ˍe0 = let ed = ˍd0
@@ -624,7 +823,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
 
                     for ˍj in 1:6
                         (aq, ap, an, ˍm, ˍg0, ˍg1) = CorePotts.angle_at(
-                            $T, ˍfr, st.cell, ctx.lattice, ˍstore, ˍj
+                            $T, ˍfr, st.cell, ctx, ˍstore, ˍj
                         )
                         ˍm == 0 && continue
                         ˍe0 = let (aθ, aκ) = ˍg0
