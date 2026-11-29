@@ -6234,6 +6234,13 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   Such a phase runs inline whenever two items touch a cell; in practice almost every phase
   does. No snapshot and no live policy. A running total per fold remains the fix if a model
   needs the speed.
+- **Linked cells wider than a sub-region.** The copy zones of one phase cover the whole
+  lattice, so a link whose two cells lie in the zones of two items makes the phase inline.
+  Chains of cells larger than a sub-region therefore run almost every phase inline, as
+  folds do: six linked 5² cells on 40 × 24 ran 318 of 320 phases inline, while six linked
+  2² cells among unlinked ones on 48 × 32 ran about a fifth inline. An inline phase costs
+  about one thread's sweep, which on Graner–Glazier (32.5 ns per site) is still below RL1
+  at 8 threads (47 ns).
 - **Angle terms.** Their copy-time reads are covered: the triples a copy changes have
   members at most two links from `old` or `new`, the members' moments change only through
   copies of the box owners, and the cell variables an angle term reads are ones no
