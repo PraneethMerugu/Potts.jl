@@ -505,6 +505,133 @@ end
     @test isolation_check(mixed).nmiss == 0
 end
 
+@testitem "read sets: values that reach a cell index" setup = [
+    OrderedSetup, ReadSetsSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # A numeric cell variable read as a cell (`root`) and stepped on copy: one item's later
+    # attempts read cells 2, 3, …, 8, directly or through a reference it is written to
+    @potts_model RSIdxStep begin
+        @kinds medium seg
+        @variables idx(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(root(idx[new]), 1)
+        @on_copy idx[new] ~ ifelse(idx[old] < 8, idx[old] + 1, idx[old])
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSIdxThroughRef begin
+        @kinds medium seg
+        @variables begin
+            idx(cell)
+            partner(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy idx[new] ~ ifelse(idx[old] < 8, idx[old] + 1, idx[old])
+        @on_copy partner[new] ~ root(idx[new])
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # Nothing written, but the copies change the volume: as an index, or in the condition
+    # that picks the referent, it names other cells at later attempts
+    @potts_model RSVolumeIndex begin
+        @kinds medium seg
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(root(volume[new]), 1)
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSVolumeCondition begin
+        @kinds medium seg
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(ifelse(volume[new] > 9, partner[new], other[new]), 1)
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ8 = zeros(Int32, 40, 24)
+    for c in 1:8
+        σ8[(2 + 4 * (c - 1)):(4 + 4 * (c - 1)), 3:5] .= c
+    end
+    op8 = [ownership => σ8, kind => fill(:seg, 8)]
+    every = (
+        (RSIdxStep(; name = :s), [:idx => fill(1.0, 8)]),
+        (RSIdxThroughRef(; name = :r), [:idx => fill(1.0, 8), :partner => fill(1, 8)]),
+        (RSVolumeIndex(; name = :v), []),
+        (RSVolumeCondition(; name = :c), [:partner => fill(1, 8), :other => fill(2, 8)]),
+    )
+    for (sys, extra) in every
+        prob = PottsProblem(sys, [op8; extra], (0, 2))
+        cap = length(prob.u0.cell.volume)
+        @test all(c -> read_set(prob, prob.u0, c) == 1:cap, 1:8)
+    end
+    # A numeric variable written on copy but never a cell index, or written one level deep
+    # as references are, keeps the narrow set; so does a numeric index of an unwritten
+    # variable, read as the cell it names (`q[idx[new]]` is `q[root(idx[new])]`)
+    @potts_model RSIdxCounter begin
+        @kinds medium seg
+        @variables idx(cell) tally(cell)
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 4)^2
+        @drive copy => 4.0 * centroid(root(idx[new]), 1)
+        @on_copy tally[new] ~ tally[old] + 1
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSIdxOneLevel begin
+        @kinds medium seg
+        @variables idx(cell)
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 4)^2
+        @drive copy => 4.0 * centroid(root(idx[new]), 1)
+        @on_copy idx[new] ~ idx[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSIdxDirect begin
+        @kinds medium seg
+        @variables idx(cell) q(cell)
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 4)^2
+        @drive copy => 4.0 * q[idx[new]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ, n = compact_layout((48, 32))
+    named = vcat([4, 5, 6, 1, 2, 3], zeros(Int, n - 6))
+    cop = [ownership => σ, kind => fill(:seg, n), :idx => Float64.(named)]
+    narrow = (
+        (RSIdxCounter(; name = :n), [:tally => zeros(n)]),
+        (RSIdxOneLevel(; name = :o), []),
+        (RSIdxDirect(; name = :d), [:q => collect(1.0:n)]),
+    )
+    for (sys, extra) in narrow
+        prob = PottsProblem(sys, [cop; extra], (0, 4); seed = 4, track = (:energy_change,))
+        @test all(c -> read_set(prob, prob.u0, c) == [named[c]], 1:6)
+        @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
+        r = isolation_check(prob)
+        @test r.nmiss == 0
+        @test r.nitems > 100
+    end
+    # a cell variable read at a cluster's root is read through the root as a referent
+    @potts_model RSClusterRoot begin
+        @kinds medium seg
+        @variables q(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * q[cluster[new]]
+        @on_copy q[new] ~ q[old] + 1
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    groups = [1, 1, 3, 3, 5, 5, 7, 7]
+    prob = PottsProblem(
+        RSClusterRoot(; name = :r), [op8; [cluster => groups, :q => zeros(8)]], (0, 2)
+    )
+    @test all(c -> read_set(prob, prob.u0, c) == [groups[c]], 1:8)
+    @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
+end
+
 @testitem "read sets: CheckerboardCPM phases with read sets on the CPU" setup = [
     OrderedSetup, ReadSetsSetup,
 ] tags = [:potts, :symbolic] begin
