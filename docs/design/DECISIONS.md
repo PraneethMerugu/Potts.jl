@@ -6223,12 +6223,17 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   records the written value as a referent: for `partner[new] ~ other[old]`, the cell that
   `other[c]` names joins the read set of every cell c. A later attempt of the same work
   item can read that cell through the new reference. A one-level value (`partner[old]`,
-  `other[old]`) evaluated at a written cell gives the value written there, which is again
-  the value of a recorded referent at a copy-zone cell, so the read sets cover every
-  chain of such writes. This fails when a referent dereferences the value of a written
-  reference: a written `partner[partner[old]]` reaches partner³(c) and further over the
-  item's attempts, and a read `volume[partner[partner[new]]]` after `partner[new] ~
-  other[old]` reaches `partner[other[c]]`. Such a model's read set is every cell. An
+  `other[old]`, `next(chain, old)`) evaluated at a written cell gives the value written
+  there, which is again the value of a recorded referent at a copy-zone cell, so the read
+  sets cover every chain of such writes. This fails when a value follows a written
+  reference: a written `next(chain, partner[old])` walks one link per copy, a written
+  `partner[partner[old]]` reaches partner³(c) and further, and a read
+  `volume[partner[partner[new]]]` after `partner[new] ~ other[old]` reaches
+  `partner[other[c]]`. The rule is an allow-list: when a written reference's value passes
+  through anything other than an `ifelse` branch or an `Int32` conversion before it names
+  a cell (a further dereference, a chain query, an `ifelse` condition), the read set is
+  every cell. A read of a written reference at a cell that an unwritten one names
+  (`partner[other[old]]`) stays narrow. An
   earlier version refused reference writes in any model with read sets; the refusal is
   deleted. Values `old`, `new` and 0 are cells of the item's own box and add nothing.
 - **Every cell as the fallback.** A referent whose cell the read set cannot name
