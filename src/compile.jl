@@ -902,8 +902,7 @@ function _compile_bound(
             _uses_builtin(x, :major_length) ||
             _has_op(x, ref_centroid) || _has_op(x, ref_separation)
     end
-    # the lifecycle reads the moments
-    needs_moments = _has_lifecycle_rules(sys) || !isempty(relationships) ||
+    needs_moments = !isempty(_p(sys, :divisions)) || !isempty(relationships) ||
         !isempty(converts) || any(
         geometric, Any[
             (e.expr for e in _p(sys, :energies))..., (

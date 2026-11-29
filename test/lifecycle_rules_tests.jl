@@ -9,7 +9,9 @@
     prob = PottsProblem(
         LRSwitch(; name = :sw), [ownership => σ, kind => fill(:A, 3)], (0, 8)
     )
-    lr_each_form() do label, go
+    # without divisions, the cell state keeps no moment trackers
+    @test !haskey(prob.u0.cell, :m1)
+    lr_each_form(; planner = false) do label, go
         @testset "$label, $(nameof(typeof(alg)))" for alg in (
                 SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
             )
@@ -104,7 +106,7 @@ end
     r = 0.25
     # the clock gains r in every MCS that the cell starts as A
     a(t, from, to) = r * count(s -> !(from <= s < to), 0:(t - 1))
-    lr_each_form() do label, go
+    lr_each_form(; planner = false) do label, go
         @testset "$label, $(nameof(typeof(alg)))" for alg in (
                 SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
             )
@@ -132,7 +134,7 @@ end
         LRNamed(; name = :nm), [ownership => lr_blocks(2), kind => fill(:A, 2)], (0, 3)
     )
     draws = Dict{String, Vector{Float64}}()
-    lr_each_form() do label, go
+    lr_each_form(; planner = false) do label, go
         @testset "$label, $(nameof(typeof(alg)))" for alg in (
                 SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
             )
@@ -161,7 +163,8 @@ end
     @test occursin("retire  cells(A) Every(3) when", sprint(show, MIME"text/plain"(), sys))
     prob = PottsProblem(sys, [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6))
     @test prob.f.lifecycle.every == 1
-    lr_each_form() do label, go
+    @test !haskey(prob.u0.cell, :m1)
+    lr_each_form(; planner = false) do label, go
         @testset "$label, $(nameof(typeof(alg)))" for alg in (
                 SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
             )
@@ -175,6 +178,35 @@ end
             @test lr_counts(sol) == (0, 2, 0)
         end
     end
+end
+
+@testitem "@transition and @retire: the planner needs the moment trackers" setup = [
+    LifecycleRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # a model with removals and transitions alone keeps no moments: the pipeline runs it,
+    # and the planner (its other form) refuses it with a typed error
+    prob = PottsProblem(
+        LRCadence(; name = :cd), [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6)
+    )
+    @test !haskey(prob.u0.cell, :m1)
+    integ = init(prob, SequentialCPM(); saveat = 1)
+    @test integ.lcache.device isa CorePotts.LifecyclePipeline
+    on = CorePotts._PIPELINE_ON[]
+    CorePotts._PIPELINE_ON[] = false
+    try
+        @test_throws ArgumentError init(prob, SequentialCPM(); saveat = 1)
+        @test_throws "moment trackers" init(prob, SequentialCPM(); saveat = 1)
+    finally
+        CorePotts._PIPELINE_ON[] = on
+    end
+    # a model with a division keeps them
+    rt = PottsProblem(
+        LRRetire(; name = :rt), [ownership => lr_blocks(4), kind => [:A, :A, :A, :B]],
+        (0, 6)
+    )
+    @test haskey(rt.u0.cell, :m1)
 end
 
 @testitem "@transition and @retire: cadence, printing and composition" setup = [
@@ -495,7 +527,7 @@ end
     integ = init(prob, SequentialCPM(); saveat = 1)
     @test integ.lcache.device isa CorePotts.LifecyclePipeline
     seen = Dict{String, Float64}()
-    lr_each_form() do label, go
+    lr_each_form(; planner = false) do label, go
         @testset "$label, $(nameof(typeof(alg)))" for alg in (
                 SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
             )
@@ -505,7 +537,7 @@ end
             seen["$label, $(nameof(typeof(alg)))"] = u[4].cell.z[1]
         end
     end
-    @test length(seen) == 6 && allequal(values(seen))
+    @test length(seen) == 2 && allequal(values(seen))
 end
 
 @testitem "@transition, @retire and @divide: the rule functions" setup = [
@@ -561,8 +593,9 @@ end
             sys, [ownership => σ, kind => kinds], tspan; capacity = 8, T = Float32
         ), alg; backend, saveat = 1
     )
-    # the transition oracle of the CPU item
+    # the transition oracle of the CPU item, without moment trackers
     sol = go(LRSwitch(; name = :sw), lr_blocks(3), fill(:A, 3), (0, 8))
+    @test !haskey(sol.u[end].cell, :m1)
     u = [
         (; kind = Array(v.cell.kind), x = Array(v.cell.x), z = Array(v.cell.z))
             for v in sol.u
@@ -578,6 +611,12 @@ end
     @test Array(v.cell.volume)[1:4] == [25, 0, 25, 0]
     @test all(iszero, Array(v.cell.m1)[:, [2, 4]])
     @test lr_counts(sol) == (0, 2, 1)
+    # the cadence oracle: removals alone, without moment trackers
+    sol = go(LRCadence(; name = :cd), lr_blocks(3), [:A, :B, :A], (0, 6))
+    @test !haskey(sol.u[end].cell, :m1)
+    @test [Array(v.cell.volume)[1:3] for v in sol.u[[2, 3, 5, 7]]] ==
+        [[25, 25, 25], [25, 0, 25], [0, 0, 25], [0, 0, 25]]
+    @test lr_counts(sol) == (0, 2, 0)
     # a transition with a division: both halves carry the new kind and the values
     # (the state at time 3, before the halves grow)
     v = go(LRBoth(; name = :bo), lr_blocks(3), fill(:A, 3), (0, 4)).u[4]

@@ -280,9 +280,11 @@ lr_counts(sol) = (
 )
 
 """Every CPU lifecycle form: the pipeline (a model in its slice), the staged planner and
-the fused planner. Calls `f(label, solve)` with `solve(prob, alg)`."""
-function lr_each_form(f)
+the fused planner (with `planner`; the planner needs the moment trackers, which a model
+without divisions does not keep). Calls `f(label, solve)` with `solve(prob, alg)`."""
+function lr_each_form(f; planner::Bool = true)
     f("default", lr_solve)
+    planner || return nothing
     on = CorePotts._PIPELINE_ON[]
     CorePotts._FORCE_FUSED_LIFECYCLE[] = true
     CorePotts._PIPELINE_ON[] = false
