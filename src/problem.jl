@@ -1874,10 +1874,7 @@ _substitute_kind(v, k) = Symbolics.substitute(v, Dict(_unwrap(B.kind) => k))
 function _convert_layout(st::CorePotts.CPMState, c::CompiledPottsSystem)
     isempty(_p(getfield(c, :sys), :converts)) && return st
     J = maximum(v -> length(v.writes), _p(getfield(c, :sys), :converts))
-    sc = CorePotts.convert_scratch(
-        size(st.ownership), length(st.cell.kind),
-        ndims(st.ownership); writes = J
-    )
+    sc = CorePotts.convert_scratch(size(st.ownership), length(st.cell.kind); writes = J)
     # every scratch array is constant (zeros, or `typemax` for the minima): filled where the
     # state lives, so a device state gets device scratch with no host transfer
     function dev(a)
@@ -2398,14 +2395,12 @@ function CorePotts.remake_state(
     )
 end
 
-# `@convert`: the allocations deferred for want of a free slot, the candidates that waited
-# for the site walk's bound and the entities skipped for the Int32 moment scratch, as
-# `stats.lifecycle` counts them over the run (reported once per solve, as the lifecycle's
-# deferrals)
+# `@convert`: the allocations deferred for want of a free slot and the candidates that
+# waited for the site walk's bound, as `stats.lifecycle` counts them over the run
+# (reported once per solve, as the lifecycle's deferrals)
 function _report_converts(info::PottsModelInfo, integ)
     s = getfield(integ, :stats).lifecycle
     deferred, waited = s.conversions_deferred, s.conversions_waited
-    large = s.conversions_skipped
     name = nameof(info.csys)
     deferred > 0 &&
         @warn "@convert in $name: $deferred allocation(s) deferred: all " *
@@ -2415,10 +2410,6 @@ function _report_converts(info::PottsModelInfo, integ)
     waited > 0 &&
         @warn "@convert in $name: $waited candidate(s) waited: the round's cells span \
             more sites than the site walk takes in one round; they convert nothing that MCS"
-    large > 0 &&
-        @warn "@convert in $name: $large entity pass(es) skipped: the " *
-        "cells' second moments exceed the pass's Int32 scratch (a cell far larger than \
-            any in use)"
     return nothing
 end
 

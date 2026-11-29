@@ -243,44 +243,6 @@ function _rebuild_contact_counts!(stats, st, σ, lat, cc::ContactCounts)
 end
 _contact_counts(ctx) = haskey(ctx, :contact_counts) ? ctx.contact_counts : nothing
 
-# Device lifecycle: on an event round every count is zeroed (cells) and then summed from σ
-# (sites), after the partition and the rules (kinds of transitions are final)
+# the count columns of the state, in the order of `cc.counts`
 _count_columns(st, ::Nothing) = nothing
 _count_columns(st, cc::ContactCounts) = map(x -> x.column(st), cc.counts)
-
-# the per-column work of the two kernels below: functors, not per-call closures
-struct _ZeroAt{C}
-    c::C
-end
-@inline function (f::_ZeroAt)(a)
-    # c ≤ capacity = length(a)
-    @inbounds a[f.c] = zero(eltype(a))
-    return nothing
-end
-struct _AddContacts{S, K, L, I, C}
-    σ::S
-    kind::K
-    lat::L
-    i::I
-    s::C
-end
-@inline function (f::_AddContacts)(a, x)
-    v = _site_contacts(f.σ, f.kind, f.lat, x.relation, x.mask, Int(f.i), f.s)
-    v != 0 && Atomix.@atomic a[f.s] += eltype(a)(v)
-    return nothing
-end
-
-@inline function _dcount_zero_body!(c, dv, par, cols)
-    _on(dv, par) || return nothing
-    map(_ZeroAt(c), cols)
-    return nothing
-end
-
-@inline function _dcount_body!(i, dv, par, σ, kind, cc, cols, lat)
-    _on(dv, par) || return nothing
-    # bounds: i ≤ nsites = length(σ); owners s ≤ capacity
-    s = @inbounds σ[i]
-    s > 0 || return nothing
-    map(_AddContacts(σ, kind, lat, i, s), cols, cc.counts)
-    return nothing
-end

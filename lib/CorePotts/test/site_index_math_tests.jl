@@ -35,48 +35,6 @@ end
     :corepotts, :site_index_math,
 ] begin
     @testset "site index math above 2³¹ − 1 and 2³² sites" begin
-        @testset "@convert: the lowest converted site and `created`" begin
-            lat = Lattice((2^16, 2^17))                      # 2³³ sites, no mask
-            n = nsites(lat)
-            # i2 ≡ lo (mod 2³²): an Int32 index wraps onto it
-            lo, i1, i2 = 10, 2^31 + 10, 2^32 + 10
-            # cell 1 is entity 1, converting into slot 2, allocated this pass (`new`)
-            function pass(sites)
-                st = (;
-                    ownership = sparse_sites(Int32, n, (i => Int32(1) for i in sites)...),
-                )
-                sc = (;
-                    src = Int32[1, 0], to = Int32[2, 0], from = Int32[1, 0],
-                    new = Int32[1, 0], n = Int32[0, 0],
-                    first = fill(typemax(Int64), 2), flag = zeros(Int64, 4),
-                    site = sparse_sites(Int32, n),
-                )
-                ctx = (; lattice = lat)
-                for i in sites
-                    CorePotts._cv_decide_body!(
-                        i, (st, p, ctx, key, mcs, i, c, t) -> true,
-                        st, nothing, ctx, nothing, 0, sc, Int32(0)
-                    )
-                end
-                created = Int[]
-                function w!(st, p, ctx, key, mcs, i, f, t, c, acc)
-                    c && push!(created, i)
-                    return nothing
-                end
-                for i in sites
-                    CorePotts._cv_writes_body!(
-                        i, w!, st, nothing, ctx, nothing, 0, sc, nothing
-                    )
-                end
-                return sc.first[1], created, sc.flag[CorePotts._FLAG_CONVERTED]
-            end
-            # the lowest is exact above 2³¹ − 1
-            @test pass([i2, i1]) == (i1, [i1], 2)
-            # one `created`, not also at the wrapped i2
-            @test pass([i2, lo]) == (lo, [lo], 2)
-            @test pass([i1, i2, lo]) == (lo, [lo], 3)
-        end
-
         @testset "convert pipeline: the lowest converted site and `created`" begin
             # the pipeline's site hooks: decide, the low word's pass, the writes
             lat = Lattice((2^16, 2^17))                      # 2³³ sites, no mask
@@ -99,7 +57,7 @@ end
                     cv, lat, decide = (st, p, ctx, key, mcs, i, c, t) -> true,
                     st = (; ownership = sparse_sites(Int32, n, (i => c for i in sites)...)),
                     p = nothing, ctx = (; lattice = lat), key = nothing, mcs = 0,
-                    mark = sparse_sites(Int32, n), flag = zeros(Int64, 4), writes! = w!,
+                    mark = sparse_sites(Int32, n), flag = zeros(Int64, 2), writes! = w!,
                 )
                 for i in sites
                     CorePotts._cv_decide!(a, i, nothing, c, c, nothing)

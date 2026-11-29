@@ -20,6 +20,7 @@ using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordin
     linear_index, recompute_pieces, recompute_cluster_surface,
     CONVERT_FLAGS, ConvertPass, convert_scratch, atomic_add!, cv_write!, CPMState
 using SciMLBase: init, step!
+using ForwardDiff: ForwardDiff
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")
 include("shared/lifecycle_reference.jl")
@@ -116,6 +117,33 @@ function cv_pass(fresh; name = :cvpass, entity = cv_entity, decide = cv_decide)
     )
 end
 
+# the dyadic weight of `cv_writes!` into a float column and into a Dual of it with two
+# partials (twice and minus the weight): each part sums as the float column
+function cv_dual_writes!(st, p, ctx, key, mcs, i, from, to, created, acc)
+    T = eltype(st.cell.wsum)
+    w = T(bounded(draw(key, mcs, i, CV_WRITE)[1], 8) + 1) / T(8)
+    cv_write!(acc, Val(1), st.cell.wsum, to, w)
+    D = eltype(st.cell.dsum)
+    cv_write!(acc, Val(2), st.cell.dsum, to, D(w, ForwardDiff.Partials((2w, -w))))
+    return nothing
+end
+# a write into a Rational column (refused when the pipeline is built)
+function cv_rational_writes!(st, p, ctx, key, mcs, i, from, to, created, acc)
+    cv_write!(acc, Val(1), st.cell.rsum, to, 1 // 8)
+    return nothing
+end
+function cv_write_pass(fresh, writes!, wcols)
+    return ConvertPass(
+        cv_entity, cv_decide; init! = cv_init!, transfer! = cv_transfer!, writes!,
+        owner_changed = cv_owner_changed, release = cv_release, fresh,
+        links = (:links,), name = :cvpass, wcols
+    )
+end
+function cv_dual_pass(fresh)
+    return cv_write_pass(fresh, cv_dual_writes!, ((:cell, :wsum), (:cell, :dsum)))
+end
+cv_rational_pass(fresh) = cv_write_pass(fresh, cv_rational_writes!, ((:cell, :rsum),))
+
 # a random ownership: Voronoi cells of `n` seeds, with medium at a fraction of the sites
 function cv_ownership(rng, lat, n, medium)
     seeds = [Tuple(rand(rng, 1:lat.dims[q]) for q in 1:ndims(lat)) for _ in 1:n]
@@ -140,12 +168,12 @@ weighted relation (dyadic weights: exact sums in any order; an integer `S` is re
 none) and the cluster surface type `C` (`nothing`: none). `pieces`: the pieces columns
 of `:face` and `:full` adjacency; `cweighted`: the count `n_a` over the weighted relation
 (an integer column: a count of pairs). `writes`: the rows of the write scratch;
-`moments = false` leaves out the moment trackers."""
+`moments = false` leaves out the moment trackers; `extra(m)` gives more cell columns."""
 function cv_problem(
         rng, lat; n = 0, spare, fresh = CV_FRESH, clusters = false, T = Float64,
         live = false, pass = cv_pass(fresh), own = nothing, weighted = false, S = T,
         euler = false, O = Int32, E = Int32, V = Int32, C = nothing, pieces = (),
-        cweighted = false, writes = 3, moments = true
+        cweighted = false, writes = 3, moments = true, extra = m -> (;)
     )
     σ, m = own === nothing ? cv_ownership(rng, lat, n, 0.15) : (own, Int(maximum(own)))
     kinds = rand(rng, Int32(1):Int32(3), m)
@@ -165,7 +193,7 @@ function cv_problem(
             target = T.(rand(rng, 20:60, m)), wsum = zeros(T, m), tag = zeros(Int32, m),
             partner = rand(rng, Int32(0):Int32(m), m), birth = Int64.(1:m),
         ),
-        empty_links(3, m), pieces_columns(σ, lat, m, pieces),
+        empty_links(3, m), pieces_columns(σ, lat, m, pieces), extra(m),
     )
     euler && (
         cell = merge(
@@ -202,7 +230,7 @@ function cv_problem(
         ), cap
     )
     # the scratch at the full capacity (its root scratch starts at typemax)
-    s = convert_scratch(lat.dims, cap, ndims(lat); writes)
+    s = convert_scratch(lat.dims, cap; writes)
     st = CPMState(
         O.(st.ownership), merge(st.cell, (; s.cell...)), merge(st.site, (; s.site...)),
         merge(st.model, (; s.model...)), st.history
@@ -369,7 +397,7 @@ end
         CorePotts.current_state(res.integ)
         u = host(res.integ.state)
         @test res.integ.stats.lifecycle.conversions_deferred == c.deferred
-        @test u.model[CONVERT_FLAGS][3] == 0
+        @test length(u.model[CONVERT_FLAGS]) == 2
         # slots became cells of the fresh kind, with fresh serials past the initial ones
         alive = findall(>(0), u.cell.volume)
         @test any(c -> u.cell.kind[c] == CV_FRESH, alive)
@@ -553,6 +581,37 @@ end
     @test !haskey(prob.u0.cell, :m1)
     @test_throws ArgumentError init(prob, SequentialCPM())
     @test_throws "`m1`" init(prob, SequentialCPM())
+    # a write into a Rational column: its addition can overflow, and a kernel cannot
+    # throw, so it is refused on every backend when the pipeline is built
+    prob = cv_problem(
+        Xoshiro(9), lat; n = 24, spare = 6, pass = cv_rational_pass(CV_FRESH),
+        extra = m -> (; rsum = zeros(Rational{Int64}, m))
+    )
+    @test_throws ArgumentError init(prob, SequentialCPM())
+    @test_throws "Rational" init(prob, SequentialCPM())
+end
+
+@testitem "convert pipeline: writes into a Dual column are summed by parts" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    D2 = ForwardDiff.Dual{Nothing, Float64, 2}
+    for lat in (Lattice((36, 36)), Lattice((12, 12, 10); boundary = Closed()))
+        prob = cv_problem(
+            Xoshiro(13), lat; n = 20, spare = 6, pass = cv_dual_pass(CV_FRESH),
+            extra = m -> (; dsum = zeros(D2, m))
+        )
+        res = cv_compare(prob, 6)
+        @test res.same && res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+        # three parts: the value and the two partials
+        D = CorePotts._cv_pipeline(res.integ.ctx, Val(:cvpass))
+        @test D.hooks.wparts === Val(3)
+        u = host(res.integ.state)
+        @test any(!iszero, u.cell.wsum)
+        @test ForwardDiff.value.(u.cell.dsum) ≈ u.cell.wsum
+        @test [ForwardDiff.partials(d, 1) for d in u.cell.dsum] ≈ 2 .* u.cell.wsum
+        @test [ForwardDiff.partials(d, 2) for d in u.cell.dsum] ≈ -u.cell.wsum
+    end
 end
 
 @testitem "convert pipeline: the serial reference on the device" setup = [
@@ -599,6 +658,22 @@ end
         prob = cv_problem(Xoshiro(5), lat; spare = 2, own = CV_BANDS, pass, T = Float32)
         res = cv_compare(prob, 3; alg = CheckerboardCPM(), backend)
         @test res.same && res.recount && res.counts.chained >= 4
+        # writes into a Dual column, summed by parts; a Rational column refused
+        D2 = ForwardDiff.Dual{Nothing, Float32, 2}
+        prob = cv_problem(
+            Xoshiro(13), Lattice((36, 36)); n = 20, spare = 6, T = Float32,
+            pass = cv_dual_pass(CV_FRESH), extra = m -> (; dsum = zeros(D2, m))
+        )
+        res = cv_compare(prob, 6; alg = CheckerboardCPM(), backend)
+        @test res.same && res.recount && res.counts.converted > 0
+        u = host(res.integ.state)
+        @test [ForwardDiff.partials(d, 1) for d in u.cell.dsum] ≈ 2 .* u.cell.wsum
+        prob = cv_problem(
+            Xoshiro(9), Lattice((36, 36)); n = 24, spare = 6,
+            pass = cv_rational_pass(CV_FRESH),
+            extra = m -> (; rsum = zeros(Rational{Int64}, m))
+        )
+        @test_throws "Rational" init(prob, CheckerboardCPM(); backend)
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end

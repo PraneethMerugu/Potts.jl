@@ -3,14 +3,13 @@
 # target is the entity's live `to` (added to), or a free slot (set) when it has none and
 # the pass has a `fresh` kind. Every candidate decides first, with no slot; then only the
 # events that convert a site are listed again, and only those slot events take a slot and
-# a serial (in the order of the `from` ids, as the exact-write pass's). An add target may
-# itself be an event cell of the round: chains and cycles convert at once, from the state
-# at the start of the pass. Every pass enqueues a fixed sequence of launches with no host
-# decision on a device:
+# a serial (in the order of the `from` ids). An add target may itself be an event cell of
+# the round: chains and cycles convert at once, from the state at the start of the pass.
+# Every pass enqueues a fixed sequence of launches with no host decision on a device:
 #
 #   prepare   (slots) the round's entities: each live cell's cluster slot is held; an
 #             entity with a live `from` stores its `to` and bids for `from` (the highest
-#             entity wins, as the exact-write pass's); the decide counts cleared; with
+#             entity wins); the decide counts cleared; with
 #             pieces, every live `to` aimed at
 #   count     (the scan's tiles) the candidate of every `from`: an add event with a live
 #             `to`, else a slot event (only with a `fresh` kind); with pieces, an aimed
@@ -36,8 +35,9 @@
 #             pieces, an add event whose target is not walked waits (it keeps its sites)
 #   pre       per walked event: the slot's kind, generation, serial, cluster, links and
 #             defaults (`init!`), then `transfer!`
-#   writes    (two pass-2 shapes, only with `writes!`) the exact sums of the compound
-#             writes, as the exact-write pass's
+#   writes    (only with `writes!`, per float part of the written columns) the exact
+#             sums of the compound writes: two pass-2 shapes, then the fold of a part
+#             before the last (the cells stage adds the last)
 #   pass 1    the tracker deltas of the new owners (a site its cell marked goes to the
 #             target)
 #   pass 2    the new owners; `owner_changed` at every moved site (a site moved into a
@@ -53,13 +53,12 @@
 #
 # A slot event takes a slot only when it converts a site, so no slot or serial is spent on
 # an event that converts nothing. The pipeline lives in the run context (`_CV_CTX`), one
-# per pass, so it follows the integrator; a pass called without it (a pass with an exact
-# write type, `_convert_slice`) runs the exact-write pass, the stages in convert.jl.
+# per pass, so it follows the integrator; every pass runs through it.
 #
 # Index bounds of the `@inbounds` below: a cell id (`c`, `f`, `t`, `r`, `d`, a cluster id)
 # is ≤ the capacity, the length of every cell column and every per-cell buffer; a list
 # position `k` is ≤ the listed events ≤ the capacity; a site `i` is ≤ the sites, the length
-# of the marks; `gate`, `wn` and `next` have 1 entry, `wait` 2, `acc` 3, the flags 4, the
+# of the marks; `gate`, `wn` and `next` have 1 entry, `wait` 2, `acc` 3, the flags 2, the
 # scan's totals 7 and the walk's `wtot` 3.
 
 const _CV_CTX = Symbol("#convert")
@@ -76,24 +75,10 @@ end
 Adapt.adapt_structure(to, ::ConvertHandle) = nothing
 
 """
-    _convert_slice(ph, st, ctx, backend) -> Bool
-
-Whether pass `ph` on state `st` with run context `ctx` runs through the pipeline on
-`backend`: the pass scratch present, and every compound write into a float or integer
-column. A pass with an exact write type (neither float nor integer, added in site order on
-the host, `_cv_writes!`) runs the exact-write pass (convert.jl).
-"""
-function _convert_slice(ph::ConvertPass, st, ctx, backend)
-    haskey(st.cell, _CV_FROM) || return false
-    dsts = map(P -> P(st), ph.wcols)
-    return all(d -> _wfloat(eltype(d)) || eltype(d) <: Integer, dsts)
-end
-
-"""
     convert_contexts(phases, st, p, ctx, key, backend) -> NamedTuple
 
-The run-context entry of the conversion pipelines of `phases` (`(;)` when no pass is in
-the slice), built once per integrator after the rest of `ctx`.
+The run-context entry of the conversion pipelines of `phases` (`(;)` without a pass), built
+once per integrator after the rest of `ctx`.
 """
 function convert_contexts(phases::Phases, st, p, ctx, key, backend)
     pipes = (;)
@@ -108,7 +93,6 @@ function convert_contexts(phases::Phases, st, p, ctx, key, backend)
                     ArgumentError("two conversion passes are named `$K`; name each one")
                 )
                 names = (names..., K)
-                _convert_slice(ph, st, ctx, backend) || continue
                 D = ConvertPipeline(backend, st, ph, p, ctx, key)
                 pipes = merge(pipes, NamedTuple{(K,)}((D,)))
             end
@@ -143,9 +127,10 @@ round's walk (`SiteWalk`; tests pass smaller bounds to make candidates wait).
 mutable struct ConvertPipeline{S, W, H, A, K, B, L}
     scan::S
     walk::W
-    const hooks::H      # (; walk, decide, wexp, wsum)
+    const hooks::H      # (; walk, decide, low, wexp, wsum, wparts)
     args::A
-    const kernels::K    # (; prepare!, middle!, pre!, cells!, mark!, root!, tail!)
+    # (; prepare!, middle!, pre!, wpart!, cells!, mark!, root!, tail!)
+    const kernels::K
     const items::Int
     const bufs::B
     launch::L
@@ -166,7 +151,14 @@ function ConvertPipeline(
             `init_moments(σ, lattice, capacity)` to the cell state"
         )
     )
+    haskey(st.cell, _CV_FIRST) || throw(
+        ArgumentError(
+            "a `@convert` pass needs its scratch in the state: add the slots of \
+            `convert_scratch(dims, capacity; writes)`"
+        )
+    )
     _cv_wscratch_check(getfield(st.cell, _CV_WEXP), length(ph.wcols))
+    _cv_wtype_check(ph.wcols, st)
     z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
     I = eltype(getfield(st.cell, _CV_FIRST))
     # with pieces: the round's possible add targets (`aim`), the walked targets that
@@ -183,7 +175,7 @@ function ConvertPipeline(
     o = (; st, ctx = _cv_strip(ctx), key)
     host = _cv_host(o, ph, bufs, backend)
     k = _groupsize_probe!(backend)
-    round = (; p, mcs = 0, stamp = Int32(0))
+    round = (; p, mcs = 0, stamp = Int32(0), wpart = Val(1))
     pa = _with_round(_launch_args(k, host), round)
     Ms = _scan_lanes(backend, _probe_groupsize(backend, cld(cap, _ALLOC_BITS)))
     gp(f::F) where {F} = _kernel_groupsize(backend, Val(Ms), f, pa)
@@ -197,6 +189,7 @@ function ConvertPipeline(
         ),
         decide = WalkHooks(; site = _cv_decide!), low = WalkHooks(; site = _cv_low!),
         wexp = WalkHooks(; site = _cv_wexp!), wsum = WalkHooks(; site = _cv_wsum!),
+        wparts = Val(_cv_nparts(map(P -> P(st), ph.wcols))),
     )
     lat, tr = o.ctx.lattice, _lc_trackers(st, o.ctx)
     N = ndims(lat)
@@ -228,7 +221,8 @@ function ConvertPipeline(
     l = walk.lanes
     kernels = (;
         prepare! = _cv_prepare!(backend, l), middle! = _cv_middle!(backend, l),
-        pre! = _cv_pre!(backend, l), cells! = _cv_cells!(backend, l),
+        pre! = _cv_pre!(backend, l), wpart! = _cv_wpart!(backend, l),
+        cells! = _cv_cells!(backend, l),
         mark! = _cv_mark!(backend, l), root! = _cv_root!(backend, l),
         tail! = _cv_tail!(backend, l),
     )
@@ -310,13 +304,15 @@ Enqueue pass `ph` of MCS `mcs` through its pipeline `D`, whose stage arguments h
 `st` (`sync_launch!`). Returns the number of launches. Each spine is a probe: the host
 waits for it and reads the candidates' count (`_scan_events`, counted in `stats`), so a
 round without candidates ends after the first spine (three launches) and a round that
-converts nothing after the second (ten). A round that converts enqueues the cluster
-launches of a model with clusters; their work items return at once when their gate is not
-set. Site indices of 64 bits add one launch after the decide stage (`_cv_low_launch!`).
+converts nothing after the second (ten). The compound writes take three launches per
+float part of the written columns (`_cv_nparts`), less one: the last part's sums are added
+by the cells stage. A round that converts enqueues the cluster launches of a model with
+clusters; their work items return at once when their gate is not set. Site indices of 64
+bits add one launch after the decide stage (`_cv_low_launch!`).
 """
 function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend, stats)
     D.stamp = D.stamp == typemax(Int32) ? Int32(1) : D.stamp + Int32(1)
-    a = _with_round(D.args, (; p, mcs = Int(mcs), stamp = D.stamp))
+    a = _with_round(D.args, (; p, mcs = Int(mcs), stamp = D.stamp, wpart = Val(1)))
     kn, cap, items, scan = D.kernels, D.scan.capacity, D.items, D.scan
     kn.prepare!(a; ndrange = cap)
     allocation_count!(scan, _cv_count, a)
@@ -336,16 +332,17 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend,
     kn.pre!(a, items; ndrange = items)
     n = 13 + nl
     if ph.writes! !== nothing
-        _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wexp)
-        _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wsum)
-        n += 2
+        parts = ntuple(Val, h.wparts)
+        n += sum(map(_CvWritePart(D, p, mcs, h.wparts), parts))
     end
     _walk_pass1_launch!(w, _cv_record, _cv_owner, a)
     _walk_pass2_launch!(w, _cv_record, _cv_owner, a, h.walk)
     _walk_label_launch!(w, h.walk, a)
     _walk_fold_launch!(w, h.walk, a)
     _walk_join_launch!(w, h.walk, a)
-    kn.cells!(a, items; ndrange = items)
+    # the cells stage adds the sums of the last part of the writes
+    al = _with_round(D.args, (; p, mcs = Int(mcs), stamp = D.stamp, wpart = h.wparts))
+    kn.cells!(al, items; ndrange = items)
     n += 5 + _walk_label_launches(w)
     if _has_clusters(st)
         kn.mark!(a; ndrange = cap)
@@ -354,6 +351,30 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend,
         n += 3
     end
     return n
+end
+
+# the number of float parts of the compound writes: the most parts of a written column (an
+# integer column counts as one part)
+_cv_nparts(dsts::Tuple) = maximum(d -> something(_nparts(eltype(d)), 1), dsts; init = 1)
+
+"""The write launches of part `k` of `P` (`_run_convert!`): the exponent and the sums
+passes, then, for a part before the last, the fold of the part's sums
+(`_cv_wpart!`). Returns the number of launches."""
+struct _CvWritePart{D, Q, M, P}
+    D::D
+    p::Q
+    mcs::M
+    last::P
+end
+function (r::_CvWritePart)(part::Val{k}) where {k}
+    D = r.D
+    w, h = D.walk, D.hooks
+    a = _with_round(D.args, (; r.p, mcs = Int(r.mcs), stamp = D.stamp, wpart = part))
+    _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wexp)
+    _walk_pass2_launch!(w, _cv_record, _cv_keep, a, h.wsum)
+    part === r.last && return 2
+    D.kernels.wpart!(a, D.items; ndrange = D.items)
+    return 3
 end
 
 # ---------------------------------------------------------------------------------------
@@ -558,7 +579,7 @@ end
 @inline _cv_keep(e, i, x) = (e.c, e.kc)
 
 """The decide stage's site hook at site `i` of event cell `c`: `decide` once, with the
-entity's `to` (0 for a slot, as the exact-write pass's), none at a target-only entry; the
+entity's `to` (0 for a slot), none at a target-only entry; the
 mark (the cell that converts the site, else 0), the count, the lowest site, the flags and
 the target's hit."""
 @inline function _cv_decide!(a, i, x, c, n, κ)
@@ -616,25 +637,27 @@ end
     return nothing
 end
 @inline function _cv_wexp!(a, i, x, c, n, κ)
-    return _cv_write_site!(a, i, c, _WriteExpList(_WriteExp(a.wsc), a.cv))
+    return _cv_write_site!(a, i, c, _WriteExpList(_WriteExp(a.wsc, a.wpart), a.cv))
 end
 @inline function _cv_wsum!(a, i, x, c, n, κ)
     return _cv_write_site!(a, i, c, _cv_wsum_acc(a.watomic, a))
 end
-# the sums pass's accumulator: the fixed-point terms, or the float atomics of the negative
-# control (`_FLOAT_ATOMICS`; the fold then adds the zero sums)
-@inline _cv_wsum_acc(::Val{false}, a) = _WriteSum(a.wsc, a.wL, a.paired)
-@inline _cv_wsum_acc(::Val{true}, a) = _WriteAtomic()
+# the sums pass's accumulator of part `a.wpart`: the fixed-point terms, or the float
+# atomics of the negative control (`_FLOAT_ATOMICS`, float columns; the fold then adds the
+# zero sums)
+@inline _cv_wsum_acc(::Val{false}, a) = _WriteSum(a.wsc, a.wL, a.paired, a.wpart)
+@inline _cv_wsum_acc(::Val{true}, a) = _WriteAtomic(a.wpart)
 
-"""The exponent pass's accumulator: `_WriteExp`, and the first write into a float slot
-lists the slot (`seen`, `list`, `wn`), so the cells stage adds each sum once."""
+"""The exponent pass's accumulator: `_WriteExp`, and the first write into a slot of a
+column with float parts lists the slot (`seen`, `list`, `wn`; part 1 lists every such
+slot, and the list stays for the later parts), so each part's sum is added once."""
 struct _WriteExpList{M, C}
     m::M
     cv::C
 end
 @inline function cv_write!(w::_WriteExpList, ::Val{j}, dst, idx, v) where {j}
     ((0 < idx) & (idx <= length(dst))) || return nothing
-    _wfloat(eltype(dst)) || return nothing
+    _has_part(eltype(dst), w.m.part) || return nothing
     cv = w.cv
     # bounds: 0 < idx ≤ length(dst) ≤ the capacity (a cell column, or a model variable's
     # slot 1); the list has the capacity's length and takes each slot once
@@ -649,10 +672,10 @@ end
 # Release, pre, cells
 
 """Slot `c` after the decide stage: item 1 counts an invalid round; the reference reset
-after a decide that wants a fresh slot (as the exact-write pass's: before any slot takes a
-cell); a candidate whose region did not fit in a valid round is counted (it waits, as the
-events of the lifecycle; `_cv_event_count` adds the count); an entry that converts
-nothing and is no hit target empties its box (the event list does not walk it)."""
+after a decide that wants a fresh slot (before any slot takes a cell); a candidate whose
+region did not fit in a valid round is counted (it waits, as the events of the lifecycle;
+`_cv_event_count` adds the count); an entry that converts nothing and is no hit target
+empties its box (the event list does not walk it)."""
 @inline function _cv_middle_item!(a, c)
     if c == 1 && !_cv_valid(a)
         # item 1 of its launch is the only writer of acc (`_CVA_N` entries)
@@ -732,10 +755,30 @@ end
     _cv_pre_item!(a, j, n)
 end
 
+"""Item `j` of `n` of a part `a.wpart` before the last of the compound writes: adds the
+part's sums of the listed slots `j, j + n, …` once and clears them; the list stays for the
+next part."""
+@inline function _cv_wpart_item!(a, j, n)
+    cv = a.cv
+    w = Int(@inbounds cv.wn[1])
+    q = j
+    while q <= w
+        c = @inbounds cv.list[q]
+        _cv_wfold_body!(c, a.wdst, a.wjs, a.wsc, a.wL, a.paired, a.wpart)
+        _cv_wzero_body!(c, a.wsc)
+        q += n
+    end
+    return nothing
+end
+@kernel function _cv_wpart!(a, n)
+    j = @index(Global, Linear)
+    _cv_wpart_item!(a, j, n)
+end
+
 """Item `j` of `n`: item 1 counts the round (an invalid round; the slot events with no
-free slot; the serial counter advances past every slot taken); each item adds the write
-sums of its listed slots `j, j + n, …` once and clears them, and empties the boxes of its
-deferred events among the slots `j, j + n, …`."""
+free slot; the serial counter advances past every slot taken); each item adds the last
+part's write sums of its listed slots `j, j + n, …` once and clears them, and empties the
+boxes of its deferred events among the slots `j, j + n, …`."""
 @inline function _cv_cells_item!(a, j, n)
     s = a.stotals
     E = @inbounds s[_ALLOC_EVENTS]
@@ -745,7 +788,7 @@ deferred events among the slots `j, j + n, …`."""
     q = j
     while q <= w
         c = @inbounds cv.list[q]
-        _cv_wfold_body!(c, a.wdst, a.wjs, a.wsc, a.wL, a.paired)
+        _cv_wfold_body!(c, a.wdst, a.wjs, a.wsc, a.wL, a.paired, a.wpart)
         _cv_wzero_body!(c, a.wsc)
         @inbounds cv.seen[c] = Int32(0)
         q += n
@@ -814,29 +857,14 @@ end
 # Host read points
 
 """Fold the conversion counts of integrator `integ` into `stats.lifecycle` (read points,
-as `_fold_lifecycle!`): the deferred and skipped entries of every pass's flags (then
-zeroed) and the pipelines' Int64 counts of deferred slot events and region waits; throws
-on a round whose scan or walk status was set. `report = false` throws nothing."""
+as `_fold_lifecycle!`): the pipelines' Int64 counts of deferred slot events and region
+waits; throws on a round whose scan or walk status was set. `report = false` throws
+nothing."""
 function _fold_converts!(integ; report::Bool = true)
     stats = _stats(integ)
-    _fold_convert_flags!(stats, integ.state.model)
     ctx = integ.ctx
     ctx isa NamedTuple && haskey(ctx, _CV_CTX) || return nothing
     foreach(D -> _fold_convert!(stats, D, report), values(getfield(ctx, _CV_CTX).pipes))
-    return nothing
-end
-function _fold_convert_flags!(stats, model)
-    haskey(model, CONVERT_FLAGS) || return nothing
-    dev = getfield(model, CONVERT_FLAGS)
-    f = _ondevice(dev) ? to_host(stats, dev) : dev
-    # bounds: the flags have the _FLAG_* entries
-    d, l = @inbounds(f[_FLAG_DEFERRED]), @inbounds(f[_FLAG_LARGE])
-    (iszero(d) && iszero(l)) && return nothing
-    s = stats.lifecycle
-    # the counts since the last read point (each below the flag type's range)
-    s.conversions_deferred += Int(unsigned(d))
-    s.conversions_skipped += Int(unsigned(l))
-    fill!(view(dev, _FLAG_DEFERRED:_FLAG_LARGE), zero(eltype(dev)))
     return nothing
 end
 function _fold_convert!(stats, D::ConvertPipeline, report)

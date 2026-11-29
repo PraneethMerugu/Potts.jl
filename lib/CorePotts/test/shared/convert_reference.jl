@@ -40,6 +40,13 @@
 # slot event that converts nothing still takes a slot). `waits`, when given, receives the
 # candidates that waited.
 
+# the reference's compound writes: each added to its target in site order
+struct RefWriteSeq end
+function CorePotts.cv_write!(::RefWriteSeq, ::Val, dst, idx, w)
+    (0 < idx <= length(dst)) && (dst[idx] += convert(eltype(dst), w))
+    return nothing
+end
+
 function cv_reference_round!(
         st, ph, p, ctx, key, mcs; decide_mcs = mcs, unused = false,
         items = typemax(Int32), waits = nothing
@@ -170,7 +177,7 @@ function cv_reference_round!(
             mark[i] || continue
             f = σ0[i]
             created = ev[f] == 2 && low[f] == i
-            ph.writes!(st, p, ctx, key, mcs, i, f, to[f], created, CorePotts._WriteSeq())
+            ph.writes!(st, p, ctx, key, mcs, i, f, to[f], created, RefWriteSeq())
         end
     end
     # 8: owners

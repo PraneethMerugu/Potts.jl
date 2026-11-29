@@ -724,12 +724,10 @@ Base.@kwdef mutable struct LifecycleStats
     transitions::Int = 0
     deferred::Int = 0
     empty_daughters::Int = 0
-    # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, the
-    # candidates that waited because the round's regions passed the site walk's bound, and
-    # the entities skipped for the Int32 moment scratch (a pass with an exact write type)
+    # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, and
+    # the candidates that waited because the round's regions passed the site walk's bound
     conversions_deferred::Int = 0
     conversions_waited::Int = 0
-    conversions_skipped::Int = 0
 end
 
 """

@@ -1860,12 +1860,11 @@ end
 # cell's slot can be taken again. The lifecycle runs once per MCS (`Phases`); the
 # pipeline's count runs `release` at every slot before compaction gives the slots
 # (`_lc_count`, `_LcTrigger`), and a conversion pass before it takes a fresh slot
-# (`_cv_middle_item!`, `_cv_allocate_body!`). It may not read there a
-# variable that a transition sets (another cell's transition may write it in the same
-# launch), a reference (`release` resets references to removed cells in the same
-# launch), or a tracker or other built-in quantity (the walk updates them as it applies
-# the removals and divisions). Each would depend on the order in which the cells are
-# processed.
+# (`_cv_middle_item!`). It may not read there a variable that a transition sets (another
+# cell's transition may write it in the same launch), a reference (`release` resets
+# references to removed cells in the same launch), or a tracker or other built-in quantity
+# (the walk updates them as it applies the removals and divisions). Each would depend on
+# the order in which the cells are processed.
 function _check_transition_reads(name, v, written)
     _walk(v) do y
         (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return

@@ -279,11 +279,9 @@ function reduce_scratch(ncell::Integer)
     )
 end
 
-# Without 64-bit atomics (`_atomic64`, Metal) a float cell sum (`_cell_reduce!`) and the
-# write sums of a `@convert` pass with an exact write type (convert.jl) take the paired
-# 32-bit form (`_PairedArray`);
-# `_FORCE_PAIRED` (tests) takes it on any backend. The lifecycle and `@convert` pipelines
-# always take it and read neither.
+# Without 64-bit atomics (`_atomic64`, Metal) a float cell sum (`_cell_reduce!`) takes
+# the paired 32-bit form (`_PairedArray`); `_FORCE_PAIRED` (tests) takes it on any
+# backend. The lifecycle and `@convert` pipelines always take it and read neither.
 const _FORCE_PAIRED = Ref(false)
 _paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)
 # Negative controls only (tests): `true` restores the float atomics (order-dependent) of a

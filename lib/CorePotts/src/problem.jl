@@ -1093,7 +1093,7 @@ Base.@nospecializeinfer function _init(
     kf = device_functions(prob.f)
     law = _device_law(_law(alg, prob.f), backend)
     key = RNGKey(prob.seed, prob.replica, prob.repeat)
-    # the conversion passes' pipelines (a pass with an exact write type runs convert.jl's)
+    # the conversion passes' pipelines
     ctx = merge(ctx, convert_contexts(prob.f.phases, state, p, ctx, key, backend))
     cache = alg isa CheckerboardCPM ?
         CheckerboardCache(
