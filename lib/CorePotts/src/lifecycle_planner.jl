@@ -1011,16 +1011,20 @@ _plane(normal, ::Type) = normal
 
 """
 Enqueue the lifecycle of MCS `mcs`. `refresh` is `nothing` or `(frozen, kinds)` of a
-standard-rule frozen mask. Returns the number of kernel launches. On a device nothing is
-synchronized or transferred; on the CPU a quiet round ends after the trigger kernel.
-`cache.device.par[]` is the round's event-flag slot (`_events_on`).
+standard-rule frozen mask; `stats` counts the pipeline probe's wait and read. Returns the
+number of kernel launches. The pipeline waits for its probe on every backend and ends a
+round without events there (`_run_pipeline!`). The planner synchronizes and transfers
+nothing on a device; on the CPU its quiet round ends after the trigger kernel.
+`cache.device.par[]` is the planner round's event-flag slot (`_events_on`).
 """
-function run_lifecycle!(lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, refresh)
+function run_lifecycle!(
+        lc::Lifecycle, cache, st, p, ctx, key, mcs, backend, refresh, stats = nothing
+    )
     D = cache.device
     # removed before merge: the pipeline (`_pipeline_slice`)
     if D isa LifecyclePipeline
         sync_launch!(D, (; st, ctx, key, lc, refresh))
-        return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend)
+        return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend, stats)
     end
     mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
     r = (D.round[] += 1)
@@ -1183,8 +1187,8 @@ end
 
 """Whether the last checked round had an event (the CPU: a read of host memory; a device:
 one synchronizing read of the 4-byte flag, counted in `stats`)."""
-_events_on(stats, ::CPU, D) = _on(D.dv, D.par[])
-function _events_on(stats, backend, D)
+_events_on(stats, ::CPU, D::LifecyclePlanner) = _on(D.dv, D.par[])
+function _events_on(stats, backend, D::LifecyclePlanner)
     sync!(stats, backend)
     counted_copy!(stats, D.flagh, 1, D.dv.flag, Int(D.par[]), 1)
     return D.flagh[1] != 0

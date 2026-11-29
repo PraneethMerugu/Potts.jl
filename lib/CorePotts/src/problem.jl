@@ -1664,7 +1664,7 @@ function _step_lifecycle!(integ)
     lc = integ.f.lifecycle
     _stats(integ).launches += run_lifecycle!(
         lc, integ.lcache, integ.state, integ.p, integ.ctx, integ.key, integ.t,
-        integ.backend, refresh
+        integ.backend, refresh, _stats(integ)
     )
     integ.t % lc.every == 0 && _host_stage!(integ, integ.lcache.device, integ.backend)
     return nothing

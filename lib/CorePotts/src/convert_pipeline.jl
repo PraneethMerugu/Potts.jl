@@ -168,6 +168,7 @@ mutable struct ConvertPipeline{S, W, H, A, K, B, L}
     stamp::Int32
     const acc::Vector{Int64}
     const acc_seen::Vector{Int64}
+    const flagh::Vector{Int32}      # the host copy of a probe's count (`_scan_events`)
 end
 
 function ConvertPipeline(
@@ -235,7 +236,8 @@ function ConvertPipeline(
     )
     return ConvertPipeline(
         scan, walk, hooks, args, kernels, walk.chunks * walk.lanes, bufs, o,
-        current_task(), Int32(0), zeros(Int64, _CVA_N), zeros(Int64, _CVA_N)
+        current_task(), Int32(0), zeros(Int64, _CVA_N), zeros(Int64, _CVA_N),
+        zeros(Int32, 1)
     )
 end
 
@@ -300,19 +302,21 @@ end
 
 """
 Enqueue pass `ph` of MCS `mcs` through its pipeline `D`, whose stage arguments hold state
-`st` (`sync_launch!`). Returns the number of launches: on the CPU a round without
-candidates ends after the first spine (three launches), a round that converts nothing
-after the second (ten), and the cluster launches run only when their gate is set. Site
-indices of 64 bits add one launch after the decide stage (`_cv_low_launch!`).
+`st` (`sync_launch!`). Returns the number of launches. Each spine is a probe: the host
+waits for it and reads the candidates' count (`_scan_events`, counted in `stats`), so a
+round without candidates ends after the first spine (three launches) and a round that
+converts nothing after the second (ten). A round that converts enqueues the cluster
+launches of a model with clusters; their work items return at once when their gate is not
+set. Site indices of 64 bits add one launch after the decide stage (`_cv_low_launch!`).
 """
-function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
+function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend, stats)
     D.stamp = D.stamp == typemax(Int32) ? Int32(1) : D.stamp + Int32(1)
     a = _with_round(D.args, (; p, mcs = Int(mcs), stamp = D.stamp))
     kn, cap, items, scan = D.kernels, D.scan.capacity, D.items, D.scan
     kn.prepare!(a; ndrange = cap)
     allocation_count!(scan, _cv_count, a)
     _alloc_spine_launch!(scan)
-    _pipeline_quiet(backend, D) && return 3
+    _scan_events(stats, backend, scan, D.flagh) || return 3
     _alloc_compact_launch!(scan, _cv_listed, a)
     w, h = D.walk, D.hooks
     _walk_regions_launch!(w, h.decide, a)
@@ -321,7 +325,7 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
     kn.middle!(a; ndrange = cap)
     allocation_count!(scan, _cv_slot_count, a)
     _alloc_spine_launch!(scan)
-    _pipeline_quiet(backend, D) && return 10 + nl
+    _scan_events(stats, backend, scan, D.flagh) || return 10 + nl
     _alloc_compact_launch!(scan, _cv_slot_count, a)
     _walk_relist_launch!(w, h.walk, a)
     kn.pre!(a, items; ndrange = items)
@@ -337,7 +341,7 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
     _walk_join_launch!(w, h.walk, a)
     kn.cells!(a, items; ndrange = items)
     n += 5
-    if _has_clusters(st) && _cv_on(backend, D.bufs.gate, 1)
+    if _has_clusters(st)
         kn.mark!(a; ndrange = cap)
         kn.root!(a; ndrange = cap)
         kn.tail!(a; ndrange = cap)
@@ -345,12 +349,6 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend)
     end
     return n
 end
-
-# whether gate entry `j` may be set: on the CPU a read of host memory (the launches before
-# have completed); a device enqueues the gated launches (their work items return at once)
-_cv_on(backend, v, j) = true
-# bounds: j is an entry of the gate or flag vector
-_cv_on(::CPU, v, j) = @inbounds(v[j]) != 0
 
 # ---------------------------------------------------------------------------------------
 # Prepare, count and compaction

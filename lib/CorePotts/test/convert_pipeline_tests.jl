@@ -295,7 +295,7 @@ function cv_bounded(prob, rounds, items)
         waits = Int32[]
         k = cv_reference_round!(ref, ph, p, ctx, key, mcs; items, waits)
         counts = map(+, counts, k)
-        CorePotts._run_convert!(D, ph, st, p, mcs, CorePotts.CPU())
+        CorePotts._run_convert!(D, ph, st, p, mcs, CorePotts.CPU(), nothing)
         u = host(st)
         same &= visible(u) == visible(ref)
         recount &= recount_ok(u, ctx.lattice, ctx)
@@ -620,7 +620,7 @@ end
     ph = only(integ.f.phases.after_mcs)
     D = CorePotts._cv_pipeline(integ.ctx, Val(:cvpass))
     st, cpu = integ.state, CorePotts.CPU()
-    run!(mcs) = CorePotts._run_convert!(D, ph, st, integ.p, mcs, cpu)
+    run!(mcs) = CorePotts._run_convert!(D, ph, st, integ.p, mcs, cpu, nothing)
     @test run!(1) > 3
     kind = copy(st.cell.kind)
     st.cell.kind .= ifelse.(st.cell.kind .== 1, Int32(3), st.cell.kind)
@@ -641,7 +641,7 @@ end
     sync_bytes(D, ph, o) = @allocated CorePotts.sync_launch!(D, ph, o)
     sync_bytes(D, ph, o)
     @test sync_bytes(D, ph, o) == 0
-    types = typeof.((D, ph, st, integ.p, 1, cpu))
+    types = typeof.((D, ph, st, integ.p, 1, cpu, nothing))
     @test isempty(filter(ours, check_allocs(CorePotts._run_convert!, types)))
     # the pass as the integrator calls it, with the run context's pipelines stripped; but
     # for the re-conversion that `sync_launch!` calls only when the state's arrays change

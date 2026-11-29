@@ -334,7 +334,7 @@ function pl_bounded(prob, rounds, items)
     for mcs in 1:rounds
         ref = deepcopy(host(st))
         rs = map(+, rs, reference_round!(ref, lc, p, ctx, key, mcs, T; items))
-        CorePotts._run_pipeline!(D, lc, st, p, ctx, key, mcs, CorePotts.CPU())
+        CorePotts._run_pipeline!(D, lc, st, p, ctx, key, mcs, CorePotts.CPU(), nothing)
         u = host(st)
         same &= pl_same(u, ref)
         recount &= recount_ok(u, ctx.lattice, ctx)
@@ -632,7 +632,8 @@ end
     )
     b = init(busy, SequentialCPM(); save_start = false)
     @test CorePotts._run_pipeline!(
-        b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU()
+        b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU(),
+        nothing
     ) == 13
 end
 
@@ -706,13 +707,14 @@ end
     q = init(quiet, SequentialCPM(); save_start = false)
     st, lc = q.state, q.f.lifecycle
     @test CorePotts._run_pipeline!(
-        q.lcache.device, lc, st, q.p, q.ctx, q.key, 0, CorePotts.CPU()
+        q.lcache.device, lc, st, q.p, q.ctx, q.key, 0, CorePotts.CPU(), nothing
     ) == 2
     # every live cell of four sites or more divides: the round has events
     busy = pl_problem(Xoshiro(3), lat; n = 24, spare = 6, r = (0.0, 1.0, 0.0, 0.0))
     b = init(busy, SequentialCPM(); save_start = false)
     @test CorePotts._run_pipeline!(
-        b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU()
+        b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU(),
+        nothing
     ) == 9
     # As in the site walk's check: an allocation counts as ours when the innermost frame
     # of its backtrace outside Base is in CorePotts' source.
@@ -733,7 +735,12 @@ end
     sync_bytes(D, o) = @allocated CorePotts.sync_launch!(D, o)
     sync_bytes(D, o)
     @test sync_bytes(D, o) == 0
-    types = typeof.((D, a.f.lifecycle, a.state, a.p, a.ctx, a.key, 1, CorePotts.CPU()))
+    types = typeof.(
+        (
+            D, a.f.lifecycle, a.state, a.p, a.ctx, a.key, 1, CorePotts.CPU(),
+            CorePotts._stats(a),
+        )
+    )
     @test isempty(filter(ours, check_allocs(CorePotts._run_pipeline!, types)))
     # and with pieces columns (the labeling launches)
     pp = pl_problem(
@@ -742,7 +749,12 @@ end
     )
     e = init(pp, SequentialCPM(); save_start = false)
     De = e.lcache.device
-    types = typeof.((De, e.f.lifecycle, e.state, e.p, e.ctx, e.key, 1, CorePotts.CPU()))
+    types = typeof.(
+        (
+            De, e.f.lifecycle, e.state, e.p, e.ctx, e.key, 1, CorePotts.CPU(),
+            CorePotts._stats(e),
+        )
+    )
     @test isempty(filter(ours, check_allocs(CorePotts._run_pipeline!, types)))
     args = CorePotts._with_round(D.args, (; p = a.p, mcs = 1))
     @test isempty(
@@ -771,7 +783,8 @@ end
     end
     # one round of the stages as they stand (no identity check)
     run!(integ, st) = CorePotts._run_pipeline!(
-        integ.lcache.device, integ.f.lifecycle, st, integ.p, integ.ctx, integ.key, 2, cpu
+        integ.lcache.device, integ.f.lifecycle, st, integ.p, integ.ctx, integ.key, 2, cpu,
+        nothing
     )
     # an ordinary run holds the integrator's objects: no reconversion
     integ, D, o, st = setup()
@@ -822,7 +835,8 @@ end
         before = host(integ.state)
         D = c.lcache.device
         CorePotts._run_pipeline!(
-            D, c.f.lifecycle, c.state, c.p, c.ctx, c.key, Int(c.t) + 1, backend
+            D, c.f.lifecycle, c.state, c.p, c.ctx, c.key, Int(c.t) + 1, backend,
+            CorePotts._stats(c)
         )
         @test host(integ.state) != before
     end

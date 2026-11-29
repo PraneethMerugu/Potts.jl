@@ -44,10 +44,15 @@ function transfer_divide_problem(; T = Float64, tspan = (0, 4))
     )
 end
 
-"""Hand count of the event MCS of the division fixture on a device backend. Since
-the lifecycle is planned and applied on the device (`run_lifecycle!`
-enqueues kernels only): (0, 0, 0). Before it, the host plan made (2, 18, 1098)."""
-transfer_division_counts(u0) = (0, 0, 0)
+"""Hand count of a checked MCS of a device lifecycle without clusters, quiet or with
+events: the pipeline's probe, one sync and one transfer of the 4-byte event count
+(`_events_on`)."""
+transfer_probe_counts() = (1, 1, sizeof(Int32))
+
+"""Hand count of the event MCS of the division fixture on a device backend: the lifecycle
+is planned and applied on the device, so only the probe (`transfer_probe_counts`). The
+host plan before it made (2, 18, 1098)."""
+transfer_division_counts(u0) = transfer_probe_counts()
 
 """Hand count of `current_state(integ)` (a host read point) for a model with a device
 lifecycle: one sync (`current_state`), the fold of the device lifecycle statistics
@@ -67,9 +72,9 @@ function transfer_read_counts(u0, nblocks, nacc)
 end
 
 # Declared-tracker fixture (CorePotts level): a lifecycle with a declared site sum,
-# frozen dynamics, one division at MCS 2. The pipeline keeps the sum on the device, so no
-# MCS transfers anything; the planner reads the 4-byte event flag on every checked MCS
-# (one sync, one transfer) and recounts the sum on the host at the event.
+# frozen dynamics, one division at MCS 2. The pipeline keeps the sum on the device, so an
+# MCS transfers only the probe's event count; the planner reads the 4-byte event flag on
+# every checked MCS (one sync, one transfer) and recounts the sum on the host at the event.
 function transfer_hook_problem(; T = Float32)
     lat = CorePotts.Lattice((16, 8))
     σ = zeros(Int32, 16, 8)
@@ -325,8 +330,8 @@ end
             # folded at the read
             @test integ.stats.lifecycle.divisions == 2
             @test count(>(0), u.cell.volume) == 4
-            # a lifecycle with a declared site sum: on the pipeline nothing on any MCS,
-            # quiet (MCS 0, 1, 3, 4) or with the event (MCS 2)
+            # a lifecycle with a declared site sum: on the pipeline only the probe on every
+            # MCS, quiet (MCS 0, 1, 3, 4) or with the event (MCS 2)
             prob = transfer_hook_problem()
             integ = init(
                 prob, alg; backend, save_start = false,
@@ -336,7 +341,7 @@ end
             for t in 0:4
                 c0 = transfer_counts(integ.stats)
                 step!(integ)
-                @test transfer_counts(integ.stats) .- c0 == (0, 0, 0)
+                @test transfer_counts(integ.stats) .- c0 == transfer_probe_counts()
             end
             # control: the event happened, and the sum follows it
             u = current_state(integ)
@@ -451,8 +456,8 @@ end
                     @test waits == d[1] + 2 * d[2]
                 end
             end
-            # the event MCS of the division fixture: planned on the device (D-089), no
-            # wait at all (2 syncs + 2 × 18 transfers = 38 waits on the D-035 host plan)
+            # the event MCS of the division fixture: planned on the device, only the
+            # probe waits (2 syncs + 2 × 18 transfers = 38 waits on the old host plan)
             prob = transfer_divide_problem(; T = Float32)
             integ = init(
                 prob, alg; backend, save_start = false,
@@ -462,7 +467,7 @@ end
             PottsDevices.device_sync()
             waits, d = transfer_waits(() -> step!(integ))
             @test waits == d[1] + 2 * d[2]
-            @test waits == 0
+            @test d == transfer_probe_counts()
             # control: the event fired
             @test checkpoint(integ).stats.lifecycle.divisions == 2
             # HostPhase MCS

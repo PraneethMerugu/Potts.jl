@@ -395,37 +395,41 @@ end
 
 """
 Enqueue the pipeline of MCS `mcs` (an MCS the lifecycle does not check runs `before`
-alone). Returns the number of launches: on the CPU a round without events ends after the
-spine (two launches), and a round in which no cluster root died skips the re-root.
+alone). Returns the number of launches. The spine is the round's probe: the host waits
+for it and reads the event count (`_events_on`, counted in `stats`), and a round without
+events ends there, with the re-root only when a cluster root died (a second read of 4
+bytes). An event round enqueues the re-root, whose work items return at once when no root
+died.
 """
-function _run_pipeline!(D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mcs, backend)
+function _run_pipeline!(
+        D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mcs, backend, stats
+    )
     mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
     a = _with_round(D.args, (; p, mcs = Int(mcs)))
     n = _lc_prepare!(D, a, a.cl)
     allocation_count!(D.scan, _lc_count, a)
     _alloc_spine_launch!(D.scan)
     n += 2
-    if !_pipeline_quiet(backend, D)
-        _alloc_compact_launch!(D.scan, _lc_listed, a)
-        # the walk's launches as `site_walk!` makes them, with the rules between pass 2 and
-        # the labeling; its check that the hooks' targets match the walk's holds by
-        # construction (the constructor builds `walk` with `hooks`). The rules run before
-        # the labeling: the labeling writes the pieces columns of the walked cells and
-        # their daughters, and a rule reads every cell column, the pieces too, as it was
-        # before the round (as on the planner, which recounts the pieces after its round).
-        # The labeling reads only the ownership pass 2 wrote, which no rule writes.
-        w, h = D.walk, D.hooks
-        _walk_regions_launch!(w, h, a)
-        _walk_pass1_launch!(w, _lc_record, _lc_owner, a)
-        _walk_pass2_launch!(w, _lc_record, _lc_owner, a, h)
-        n += _lc_rules_launch!(D.rules!, a, D.items)
-        _walk_label_launch!(w)
-        _walk_fold_launch!(w, h, a)
-        _walk_join_launch!(w, h, a)
-        D.cells!(a, D.items; ndrange = D.items)
-        n += 7 + _walk_targets(h) + _walk_label_launches(w)
-    end
-    return n + _lc_reroot!(D, a, a.cl, backend)
+    _events_on(stats, backend, D) || return n + _lc_quiet_reroot!(D, a, a.cl, stats)
+    _alloc_compact_launch!(D.scan, _lc_listed, a)
+    # the walk's launches as `site_walk!` makes them, with the rules between pass 2 and
+    # the labeling; its check that the hooks' targets match the walk's holds by
+    # construction (the constructor builds `walk` with `hooks`). The rules run before
+    # the labeling: the labeling writes the pieces columns of the walked cells and
+    # their daughters, and a rule reads every cell column, the pieces too, as it was
+    # before the round (as on the planner, which recounts the pieces after its round).
+    # The labeling reads only the ownership pass 2 wrote, which no rule writes.
+    w, h = D.walk, D.hooks
+    _walk_regions_launch!(w, h, a)
+    _walk_pass1_launch!(w, _lc_record, _lc_owner, a)
+    _walk_pass2_launch!(w, _lc_record, _lc_owner, a, h)
+    n += _lc_rules_launch!(D.rules!, a, D.items)
+    _walk_label_launch!(w)
+    _walk_fold_launch!(w, h, a)
+    _walk_join_launch!(w, h, a)
+    D.cells!(a, D.items; ndrange = D.items)
+    n += 7 + _walk_targets(h) + _walk_label_launches(w)
+    return n + _lc_reroot!(D, a, a.cl)
 end
 
 # The rules launch (`_lc_rules!`): only for a lifecycle with a transition rule, chosen by
@@ -439,37 +443,47 @@ function _lc_rules_launch!(k, a, items)
 end
 
 # The cluster launches before the count (`trigger`, `prepare`) and after the cells (`mark`,
-# `rewrite`, only when a root died: the CPU reads the flag, host memory after the cells)
+# `rewrite`: their work items return at once when no root died)
 _lc_prepare!(D, a, ::Nothing) = 0
 function _lc_prepare!(D, a, cl)
     D.slots!(a, _LcTrigger(), D.items; ndrange = D.items)
     D.slots!(a, _LcPrepare(), D.items; ndrange = D.items)
     return 2
 end
-_lc_reroot!(D, a, ::Nothing, backend) = 0
-function _lc_reroot!(D, a, cl, backend)
-    _lc_rerooting(backend, cl.b.flag) || return 0
+_lc_reroot!(D, a, ::Nothing) = 0
+function _lc_reroot!(D, a, cl)
     D.slots!(a, _LcMark(), D.items; ndrange = D.items)
     D.slots!(a, _LcRewrite(), D.items; ndrange = D.items)
     return 2
 end
-_lc_rerooting(backend, flag) = true
-# bounds: the flag has 1 entry
-_lc_rerooting(::CPU, flag) = @inbounds(flag[1]) != 0
+# a round without events: the probe has waited for the prepare stage, the only writer of
+# the re-root flag in such a round, so a read of 4 bytes tells whether a root died
+_lc_quiet_reroot!(D, a, ::Nothing, stats) = 0
+function _lc_quiet_reroot!(D, a, cl, stats)
+    # the flag as allocated (`D.rec.cl`); `cl.b` is its form converted for the kernels
+    counted_copy!(stats, D.flagh, 1, D.rec.cl.flag, 1, 1)
+    # bounds: the host flag has 1 entry
+    return @inbounds(D.flagh[1]) == 0 ? 0 : _lc_reroot!(D, a, cl)
+end
 
-# A round without events on the CPU: the scan's totals are host memory, and the
-# launches before have completed
-_pipeline_quiet(backend, D) = false
-# bounds: the totals have 7 entries
-_pipeline_quiet(::CPU, D) = @inbounds(D.scan.totals[_ALLOC_EVENTS]) == 0
+"""
+    _scan_events(stats, backend, scan, flagh) -> Bool
 
-"""Whether the last checked round had an event (the CPU: a read of host memory; a device:
-one synchronizing read of 4 bytes, counted in `stats`)."""
-_events_on(stats, ::CPU, D::LifecyclePipeline) = !_pipeline_quiet(CPU(), D)
-function _events_on(stats, backend, D::LifecyclePipeline)
+The probe of a pipeline round: wait for the work enqueued so far, then read the event
+count of `scan`'s last spine into host vector `flagh` (4 bytes; the wait and the read
+counted in `stats`, neither on the CPU, where the totals are host memory). Whether the
+round has an event.
+"""
+function _scan_events(stats, backend, scan, flagh)
     sync!(stats, backend)
-    counted_copy!(stats, D.flagh, 1, D.scan.totals, _ALLOC_EVENTS, 1)
-    return D.flagh[1] != 0
+    counted_copy!(stats, flagh, 1, scan.totals, _ALLOC_EVENTS, 1)
+    # bounds: the host flag has 1 entry
+    return @inbounds(flagh[1]) != 0
+end
+
+"""Whether the last checked round had an event (`_scan_events`)."""
+function _events_on(stats, backend, D::LifecyclePipeline)
+    return _scan_events(stats, backend, D.scan, D.flagh)
 end
 
 # since the last fold: the rounds whose status was set, and the events that waited because

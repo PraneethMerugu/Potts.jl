@@ -816,13 +816,17 @@ _quiet(backend, flag, j) = false
 # bounds: j is one of the _FLAG_* entries of the flag column
 _quiet(::KernelAbstractions.CPU, flag, j) = @inbounds(flag[j]) == 0
 
-function (ph::ConvertPass{K})(st, p, ctx, key, mcs, backend) where {K}
+function (ph::ConvertPass)(st, p, ctx, key, mcs, backend)
+    return run_phase(ph, st, p, ctx, key, mcs, backend, nothing)
+end
+# `stats` counts the pipeline probes' waits and reads (`_run_convert!`)
+function run_phase(ph::ConvertPass{K}, st, p, ctx, key, mcs, backend, stats) where {K}
     D = _cv_pipeline(ctx, Val(K))
     if D !== nothing
         # the stages read the context without the pipelines
         c = _cv_strip(ctx)
         sync_launch!(D, ph, (; st, ctx = c, key))
-        return _run_convert!(D, ph, st, p, mcs, backend)
+        return _run_convert!(D, ph, st, p, mcs, backend, stats)
     end
     sc = _cv(st)
     cap = length(st.cell.kind)

@@ -237,7 +237,7 @@ function cl_bounded(prob, rounds, items)
     for mcs in 1:rounds
         r = deepcopy(host(st))
         rs = map(+, rs, reference_cluster_round!(r, lc, p, ctx, key, mcs, T; items))
-        CorePotts._run_pipeline!(D, lc, st, p, ctx, key, mcs, CorePotts.CPU())
+        CorePotts._run_pipeline!(D, lc, st, p, ctx, key, mcs, CorePotts.CPU(), nothing)
         u = host(st)
         same &= cl_same(u, r)
         recount &= cl_recount_ok(u, ctx.lattice, ctx)

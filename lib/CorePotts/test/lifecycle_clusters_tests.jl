@@ -168,7 +168,7 @@ end
     lat = Lattice((40, 40))
     cpu = CorePotts.CPU()
     run!(q, mcs) = CorePotts._run_pipeline!(
-        q.lcache.device, q.f.lifecycle, q.state, q.p, q.ctx, q.key, mcs, cpu
+        q.lcache.device, q.f.lifecycle, q.state, q.p, q.ctx, q.key, mcs, cpu, nothing
     )
     quiet(dead_root) = init(
         cl_problem(
@@ -189,13 +189,14 @@ end
     @test cl_recount_ok(u, lat, q.ctx)
     @test u.ownership == u0.ownership
     @test run!(q, 1) == 4
-    # a round with events: the nine launches, the join, and the cluster launches before
+    # a round with events: the nine launches, the join, the cluster launches before and
+    # the re-root (its work items return at once when no root died)
     busy = init(
         cl_problem(
             Xoshiro(3), lat; n = 30, ncl = 8, spare = 60, r = (0, 1, 0, 0, 0, 0)
         ), SequentialCPM(); save_start = false
     )
-    @test run!(busy, 0) == 12
+    @test run!(busy, 0) == 14
     # no allocation of ours (as in the pipeline's check: the innermost frame of an
     # allocation's backtrace outside Base is in CorePotts' source)
     src = joinpath("CorePotts", "src")
@@ -208,7 +209,9 @@ end
         return false
     end
     D = busy.lcache.device
-    types = typeof.((D, busy.f.lifecycle, busy.state, busy.p, busy.ctx, busy.key, 1, cpu))
+    types = typeof.(
+        (D, busy.f.lifecycle, busy.state, busy.p, busy.ctx, busy.key, 1, cpu, nothing)
+    )
     @test isempty(filter(ours, check_allocs(CorePotts._run_pipeline!, types)))
     args = CorePotts._with_round(D.args, (; p = busy.p, mcs = 1))
     for f in (CorePotts._lc_cells_item!, CorePotts._lc_slot!)
@@ -245,7 +248,7 @@ end
     for root_low in (true, false)
         q = init(directed(root_low), SequentialCPM(); save_start = false)
         n = CorePotts._run_pipeline!(
-            q.lcache.device, q.f.lifecycle, q.state, q.p, q.ctx, q.key, 0, cpu
+            q.lcache.device, q.f.lifecycle, q.state, q.p, q.ctx, q.key, 0, cpu, nothing
         )
         u = host(q.state)
         @test n == 14
