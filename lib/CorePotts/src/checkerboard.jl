@@ -33,20 +33,22 @@
 # one phase lie in one cell when the cell is wider than (k - 1)·region + 1, and then one
 # work item's commit changes a total another item's decision is reading, so the accepted ΔH
 # stops summing to the trajectory's energy change. Every phase is therefore checked before
-# it runs (`_phase_conflict!`): a phase whose items share a cell runs inline, one work item
-# after another in block order, on the live state, which is exact; a phase whose items share
-# no cell is a coloring and runs as one launch. Nothing is snapshotted: a coloring phase's
-# items share no cell and write only their own sites, so the live columns they read cannot
-# be changed under them.
+# it runs (`_phase_conflict!`): a phase whose items share a cell, or where one item reads a
+# cell that another can change (the model's read sets, `CPMFunction.reads`), runs inline,
+# one work item after another in block order, on the live state, which is exact; every
+# other phase is a coloring and runs as one launch. Nothing is snapshotted: a coloring
+# phase's items share no cell, read no cell another item can change and write only their
+# own sites, so the live columns they read cannot be changed under them.
 #
 # The CPU. Every coloring phase is one KA launch, whatever its size, in workgroups of a
 # fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one task
 # per thread). Its work items share no cell, so they reach the same decisions and leave the
 # same state in any order, and a shared-cell phase runs inline. A copy step that reads a
 # cluster total or adds non-integer values to one claims the cluster roots too
-# (`Footprint(; cluster_roots)`, below). Not yet for a copy step that reads another cell's
-# state through an index: two items can race there at more than one thread. Otherwise a
-# CPU run is reproducible from its seed on the same machine and thread count.
+# (`Footprint(; cluster_roots)`, below), and a copy step that reads other cells' state
+# (link partners, chain neighbors, referenced cells, a fold over the cells) checks its read
+# sets, so every copy-time read is exact on the CPU. A CPU run is reproducible from its seed
+# on the same machine and thread count (by design, not tested).
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
@@ -378,13 +380,14 @@ end
 # another's commit, so the sum of the accepted ΔH stops being the energy change of the
 # trajectory (`stats.accepted_energy_change`); the phase runs inline instead, one work item
 # after another in block order, which is exact and independent of any scheduling. Every
-# other phase is a coloring: its items share no cell and only their own sites, so in any
-# order and on any number of tasks they reach the same decisions. A cell column is read for
+# other phase is a coloring: its items share no cell, read no cell another item can change
+# and write only their own sites, so in any order and on any number of tasks they reach the
+# same decisions. A cell column is read for
 # the cells a copy's target and source belong to (`kind` of a neighbor is read at the
 # neighbor's cell, and no kind changes inside a sweep), so sharing a cell is the only way
 # two items of one phase can invalidate each other, except through state reached from a
 # cell: a cluster total (claimed below when the model asks), or another cell's columns
-# through an index (not claimed yet).
+# through an index (the read sets, below).
 #
 # The claim covers every cell a work item can touch, not only its target's: a proposal's
 # source lies within `radius(proposal)` of the target, and the commit hooks write the
@@ -404,7 +407,22 @@ end
 # second stamp array indexed by root, so two items that can change one cluster's totals
 # make the phase run inline. Integer adds alone commute and need no claim. Without the flag
 # `root` is `nothing` and the scan compiles without the root claim.
-function _claim_columns(::KernelAbstractions.CPU, cell, roots::Bool, zone::Int)
+#
+# Read sets. Some copy-step functions read cells away from the copy: the link partners of
+# an edge energy, the chain neighbors two links deep of an angle term, the referents of a
+# cell reference (drives read referenced centroids), and every cell for a fold over the
+# cells in a drive, constraint or `@on_copy` update. The model lists them in
+# `CPMFunction.reads(st, p, c, ctx, visit, acc)` for each cell `c` that can be a copy's
+# `old` or `new`: a cell of the copy zone. After the claim scan has stamped every cell an
+# item can change, a second scan folds the read set of each copy-zone cell (once per cell
+# and block, `seen`), and a read cell held by another block, or a cell whose cluster root
+# another block holds, makes the phase run inline. The read sets stay valid through the
+# phase: links change only between sweeps, a copy writes a reference only `old`, `new` or 0
+# (cells of its own box), and the copy zone's cells can only leave it. A fold over the
+# cells reads every cell, so its phases run inline whenever two items touch a cell. Without
+# read sets (`reads === nothing`, as in every gate model) the second scan compiles to
+# `false`.
+function _claim_columns(::KernelAbstractions.CPU, cell, roots::Bool, zone::Int, reads)
     n = length(cell.volume)
     roots && !haskey(cell, :cluster) && throw(
         ArgumentError(
@@ -413,25 +431,27 @@ function _claim_columns(::KernelAbstractions.CPU, cell, roots::Bool, zone::Int)
     )
     return (;
         stamp = zeros(UInt64, n), root = roots ? zeros(UInt64, n) : nothing, zone,
-        token = Ref(UInt32(0)),
+        token = Ref(UInt32(0)), reads,
+        seen = reads === nothing ? nothing : zeros(UInt64, n),
     )
 end
-_claim_columns(backend, cell, roots, zone) = nothing
+_claim_columns(backend, cell, roots, zone, reads) = nothing
 
-function _phase_conflict!(st, cache::CheckerboardCache, lat, layout, off)
-    return _phase_conflict!(st, cache.claim, cache.reach, lat, layout, off)
+function _phase_conflict!(st, cache::CheckerboardCache, lat, layout, off, p, ctx)
+    return _phase_conflict!(st, cache.claim, cache.reach, lat, layout, off, p, ctx)
 end
 # a device: no coloring guarantee
-_phase_conflict!(st, ::Nothing, reach, lat, layout, off) = false
+_phase_conflict!(st, ::Nothing, reach, lat, layout, off, p, ctx) = false
 function _phase_conflict!(
         st, claim::NamedTuple, reach::Int, lat::Lattice{N},
-        layout::BlockLayout{N}, off
+        layout::BlockLayout{N}, off, p, ctx
     ) where {N}
     tok = UInt64(claim.token[])
     # 4 billion phases: the stamps restart with the token
     if tok == UInt64(typemax(UInt32))
         fill!(claim.stamp, UInt64(0))
         claim.root === nothing || fill!(claim.root, UInt64(0))
+        claim.seen === nothing || fill!(claim.seen, UInt64(0))
         tok = UInt64(0)
     end
     tok += 1
@@ -459,7 +479,7 @@ function _phase_conflict!(
             end
         end
     end
-    return false
+    return _read_conflict(claim.reads, st, p, ctx, claim, tok, lat, layout, off)
 end
 
 # Stamp `stamp[i]` for block `blk` in the phase with token `tok`; whether another block
@@ -471,6 +491,13 @@ end
     return false
 end
 
+# whether another block than `blk` holds `stamp[i]` in the phase with token `tok`;
+# i ≤ length(stamp), a cell id or a cluster root
+@inline function _held_elsewhere(stamp, i, tok::UInt64, blk::UInt64)
+    v = @inbounds stamp[i]                               # bounds: see above
+    return (v >>> 32 == tok) & ((v & 0xffffffff) != blk)
+end
+
 # the root claim of cell `c`, seen at offset `δ` from a sub-region site: only a copy-zone
 # cell's root (`zone` = the proposal radius)
 _claim_root!(::Nothing, cell, c, δ, zone, tok, blk) = false
@@ -478,6 +505,71 @@ function _claim_root!(root::AbstractVector, cell, c, δ, zone, tok, blk)
     maximum(abs, Tuple(δ)) <= zone || return false
     return _claim!(root, cluster_of(cell, c), tok, blk)
 end
+
+# The read sets after the claim scan, which has stamped every cell an item can change. A
+# model without read sets (`reads === nothing`) compiles to `false`. Otherwise every cell of
+# an item's copy zone is visited once (`seen`), and its read set is folded with a check: a
+# cell, or the cluster root of a cell, that another block holds makes the phase run inline.
+function _read_conflict(
+        ::Nothing, st, p, ctx, claim, tok, ::Lattice{N}, ::BlockLayout{N}, off
+    ) where {N}
+    return false
+end
+function _read_conflict(
+        reads::F, st, p, ctx, claim, tok, lat::Lattice{N}, layout::BlockLayout{N}, off
+    ) where {F, N}
+    σ, seen = st.ownership, claim.seen
+    box = CartesianIndices(ntuple(_ -> (-claim.zone):(claim.zone), Val(N)))
+    for I in CartesianIndices(layout.nblocks)
+        bc = map(i -> i - 1, Tuple(I))
+        blk = UInt64(block_index(layout, bc))
+        lo, side = block_region(layout, bc, off)
+        check = _ReadCheck(claim.stamp, claim.root, st.cell, tok, blk)
+        for idx in CartesianIndices(side)
+            x = ntuple(d -> lo[d] + idx[d], Val(N))
+            for δ in box
+                inside, z = shift(lat, x, ntuple(d -> Int32(δ[d]), Val(N)))
+                inside || continue
+                # bounds: linear_index of an inside site is ≤ nsites = length(σ)
+                c = @inbounds σ[linear_index(lat, z)]
+                c == 0 && continue
+                # one fold per cell and block
+                _first_visit!(seen, c, tok, blk) || continue
+                reads(st, p, c, ctx, check, false) && return true
+            end
+        end
+    end
+    return false
+end
+
+# whether block `blk` visits cell `c` for the first time in the phase with token `tok`
+# (and mark it); c ≤ length(seen), a cell id
+@inline function _first_visit!(seen, c, tok::UInt64, blk::UInt64)
+    mark = tok << 32 | blk
+    @inbounds(seen[c]) == mark && return false           # bounds: see above
+    @inbounds seen[c] = mark                             # bounds: see above
+    return true
+end
+
+# The visitor of a read set (`CPMFunction.reads`): whether a visited cell `d`, or its
+# cluster root when roots are claimed, is held by another block. An id outside
+# 1:capacity (0, or a reference to no cell) names no cell and is skipped.
+struct _ReadCheck{S, R, C}
+    stamp::S
+    root::R
+    cell::C
+    tok::UInt64
+    blk::UInt64
+end
+@inline function (v::_ReadCheck)(acc::Bool, d)
+    (0 < d) & (d <= length(v.stamp)) || return acc
+    # bounds: 0 < d ≤ length(stamp), checked above
+    return acc | _held_elsewhere(v.stamp, d, v.tok, v.blk) |
+        _root_held(v.root, v.cell, d, v.tok, v.blk)
+end
+_root_held(::Nothing, cell, d, tok, blk) = false
+# bounds: a cluster root is a cell id ≤ length(root)
+_root_held(root, cell, d, tok, blk) = _held_elsewhere(root, cluster_of(cell, d), tok, blk)
 
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256
@@ -553,7 +645,9 @@ function CheckerboardCache(
         @warn "CheckerboardCPM on a device: $n work items per phase \
             (blocks $(layout.nblocks)) leave the GPU mostly idle; a lattice this small \
                 runs as fast or faster on the CPU" maxlog = 1
-    claims = _claim_columns(backend, cell, f.footprint.cluster_roots, radius(proposal))
+    claims = _claim_columns(
+        backend, cell, f.footprint.cluster_roots, radius(proposal), f.reads
+    )
     status = z(UInt32, 1)
     kernel = block_kernel!(backend)
     full = _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
@@ -604,7 +698,9 @@ function checkerboard_mcs!(
         a = _with_round(a0, (; p, mcs = Int(mcs), off, q))
         # an inline phase counts as one, like a one-workgroup launch
         launches += 1
-        if _phase_conflict!(a0.st, cache, a0.ctx.lattice, l, off)
+        # the copy step's context, for the read sets
+        ctx = sweep_ctx(a0.ctx, mcs)
+        if _phase_conflict!(a0.st, cache, ctx.lattice, l, off, p, ctx)
             # a shared-cell phase: one work item after another, so each decision sees
             # what the item before it left: exact (the ΔH sum reconciles with the
             # trajectory)
