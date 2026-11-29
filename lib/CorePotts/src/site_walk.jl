@@ -1554,7 +1554,7 @@ end
 bounds when both hold the same cell and sets lane `t - d`'s cell to 0 (min and max are
 idempotent, so the merge is exact). In a level the lanes read and write disjoint rows, so
 the merge needs no second buffer."""
-function _box_merge_step!(ids, lds, t, k, ::Val{R}, op::O) where {R, O}
+@inline function _box_merge_step!(ids, lds, t, k, ::Val{R}, op::O) where {R, O}
     d = 1 << (k - 1)
     t % (2d) == 0 || return nothing
     # bounds: t ≤ the lanes, and t - d ≥ d ≥ 1 since t is a positive multiple of 2d
@@ -1568,7 +1568,7 @@ end
 
 """Each lane whose bounds no other lane took in the tree merge adds them to its cell's
 side `a` of the boxes."""
-function _walk_box_tail!(a, ids, lds, t, ::Val{R}, op::O) where {R, O}
+@inline function _walk_box_tail!(a, ids, lds, t, ::Val{R}, op::O) where {R, O}
     # bounds: t ≤ the lanes ≤ M, the rows of ids and lds
     c = @inbounds ids[t]
     c == Int32(0) && return nothing
