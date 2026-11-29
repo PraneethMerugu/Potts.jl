@@ -313,6 +313,45 @@ function _reduce_bits(n::Integer)
     return n <= 1 ? 0 : 64 - leading_zeros(n - 1)
 end
 
+# Float parts. An exact sum (a cell sum, a `@convert` compound write) takes a column type
+# with float parts and sums each part by the float path above: Float16, Float32 and Float64
+# have one part, the value; the ForwardDiff extension gives a `Dual{Tg, V, N}` of such a
+# float N + 1 parts (the value, then the partials). The column value is rebuilt part by
+# part (`_set_part`). An integer column takes atomic adds. Any other type has no parts
+# (`nothing`), and its sum is refused at setup (`_check_sum_type`): its addition can
+# throw, and a kernel cannot throw.
+const _PartFloat = Union{Float16, Float32, Float64}
+"""The number of float parts of type `T` (1 for a float), or `nothing`."""
+_nparts(::Type) = nothing
+_nparts(::Type{<:_PartFloat}) = 1
+"""The float type of the parts of `T`."""
+_part_type(::Type{T}) where {T <: _PartFloat} = T
+"""Part `k` of `x` (static `k ≤ _nparts(typeof(x))`)."""
+@inline _get_part(x::_PartFloat, ::Val{1}) = x
+"""`x` with part `k` set to `v`, of the part type (static `k ≤ _nparts(typeof(x))`)."""
+@inline _set_part(::T, ::Val{1}, v::T) where {T <: _PartFloat} = v
+"""Whether type `T` has part `k`."""
+@inline function _has_part(::Type{T}, ::Val{k}) where {T, k}
+    P = _nparts(T)
+    return P !== nothing && k <= P
+end
+
+"""Throws an `ArgumentError` when `what` (an exact sum) into the column `name` of type `T`
+is refused: `T` is neither a float, a `Dual` of a float, nor an integer."""
+function _check_sum_type(::Type{T}, what, name) where {T}
+    (T <: Integer || _nparts(T) !== nothing) && return nothing
+    throw(
+        ArgumentError(
+            string(
+                what, " into the ", T, " column `", name, "` is refused on every backend: ",
+                T, " is neither a float, a ForwardDiff.Dual of a float, nor an integer. ",
+                "Its addition can throw (overflow), and a kernel cannot throw. Use a float ",
+                "(Float16, Float32, Float64), a Dual of a float, or an integer column"
+            )
+        )
+    )
+end
+
 _cr_work(::Type{Float16}) = Float32
 _cr_work(::Type{T}) where {T <: Union{Float32, Float64}} = T
 # (unsigned type, significand bits, exponent bias) of the work type
