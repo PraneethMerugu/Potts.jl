@@ -375,10 +375,10 @@ function _reads_function(c::CompiledPottsSystem, refs)
     wrote = [r for (r, _) in refs if r isa _WrittenRef]
     # a value written to a reference is read only where the copy step reads a referent
     written = isempty(read) ? Any[] : Any[r.ex for r in wrote]
-    # A referent that reads a written reference and then dereferences its value
-    # (`partner[partner[old]]`, written or read, when `partner` is written): the later
-    # attempts of one work item follow written values from cell to cell, to cells that no
-    # read set holds, so the read set is every cell
+    # A referent that uses the value of a written reference other than as its own value
+    # (`partner[partner[old]]` or `next(chain, partner[old])`, written or read, when
+    # `partner` is written): the later attempts of one work item follow written values
+    # from cell to cell, to cells that no read set holds, so the read set is every cell
     names = Set{Symbol}(r.name for r in wrote)
     all_cells = !isempty(written) &&
         any(r -> _follows_written(_as_referent(r, vals), names), [read; written])
@@ -410,22 +410,34 @@ function _reads_function(c::CompiledPottsSystem, refs)
     return _rgf(:((st, p, c, ctx, visit, acc) -> $(Expr(:block, body..., :(return acc)))))
 end
 
-# Whether referent `r` dereferences the value of a reference named in `names`: a read
-# through a referent (`_REFERENT_READS`) whose referent reads such a reference
+# Whether referent `r` uses the value of a reference named in `names` other than as the
+# cell the referent names. Between such a read and the referent's value only an `ifelse`
+# branch and an `Int32` conversion may lie; anything else (a further dereference, a chain
+# query, an `ifelse` condition) can carry the value written by one attempt to a cell no
+# read set holds.
 function _follows_written(r, names)
     r isa Expr || return false
     f = r.head === :call ? _callee(r.args[1]) : nothing
-    f in keys(_REFERENT_READS) &&
-        any(i -> _reads_reference(r.args[i], names), _REFERENT_READS[f]) && return true
-    return any(a -> _follows_written(a, names), r.args)
+    k = _reference_index(r, f, names)
+    k > 0 && return _reads_reference(r.args[k], names)  # the read itself is the value
+    f === :ifelse && return _reads_reference(r.args[2], names) ||
+        _follows_written(r.args[3], names) || _follows_written(r.args[4], names)
+    r.head === :if && return _reads_reference(r.args[1], names) ||
+        _follows_written(r.args[2], names) || _follows_written(r.args[3], names)
+    f === :Int32 && length(r.args) == 2 && return _follows_written(r.args[2], names)
+    return _reads_reference(r, names)
 end
-# whether `ex` reads a reference column named in `names`: at a cell of the copy
-# (`_cellval(column, old)`) or through another referent (`_deref(ctx, column, …)`)
+# For a read of a reference column named in `names` (`_cellval(column, c)` or
+# `_deref(ctx, column, vol, c, d)`), the position of its cell argument in `ex.args`; else 0
+function _reference_index(ex, f, names)
+    col, k = f === :_cellval ? (2, 3) : f === :_deref ? (3, 5) : (0, 0)
+    k > 0 && !isdisjoint(_field_names!(Set{Symbol}(), ex.args[col]), names) && return k
+    return 0
+end
+# whether `ex` reads a reference column named in `names`
 function _reads_reference(ex, names)
     ex isa Expr || return false
-    f = ex.head === :call ? _callee(ex.args[1]) : nothing
-    col = f === :_cellval ? 2 : f === :_deref ? 3 : 0
-    col > 0 && !isdisjoint(_field_names!(Set{Symbol}(), ex.args[col]), names) &&
+    _reference_index(ex, ex.head === :call ? _callee(ex.args[1]) : nothing, names) > 0 &&
         return true
     return any(a -> _reads_reference(a, names), ex.args)
 end
