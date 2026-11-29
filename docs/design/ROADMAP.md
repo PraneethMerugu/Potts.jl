@@ -215,8 +215,9 @@ The gaps and the items that carry them. State lives in the items below.
   `research/cb-scaling/design-note.md`) was built exact on `lp/cb-components` and parked
   on 2026-11-29 (user ruling): Graner–Glazier 1152² went from 33.6 to 20.0 ns/site at 8
   threads, but Fortuna ran 1.75× and Merks 2008 2× slower at 4 threads, because their
-  large cells join each phase into one group. Its exact side gains go to
-  `lp/cb-side-gains` (single-task path, frozen sites, null filter, copy-zone claim).
+  large cells join each phase into one group. Its exact side gains (single-task path,
+  frozen sites, null filter, copy-zone claim; D-368) merged 8c748c7d on 2026-11-29:
+  Fortuna 39.2 to 29.8 and Wortel Act 26.9 to 14.2 ns/site at 4 threads.
   Thread scaling comes next from the CPU lockless path, after a tier-2 kinetics check.
 - Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
   larger runs faster at 4 threads than at 1, measured in the ab lane.
