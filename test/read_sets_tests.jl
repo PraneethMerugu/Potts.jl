@@ -614,6 +614,20 @@ end
         @test r.nmiss == 0
         @test r.nitems > 100
     end
+    # a value that is no whole number in 0:typemax(Int32) names no cell: it reads as the
+    # medium (as 0 does), and neither the copy step nor the read set throws
+    prob = PottsProblem(
+        RSIdxDirect(; name = :h), [cop; [:q => collect(1.0:n)]], (0, 2); seed = 4
+    )
+    u, prop = first(filter(((u, pr),) -> pr.new != 0, random_copies(prob; n = 40)))
+    ctx = (; lattice = prob.lattice, contact = prob.contact, prob.relations...)
+    function at_index(v)
+        u.cell.idx .= v
+        return prob.f.delta_H(u, prob.p, prop, ctx), [read_set(prob, u, c) for c in 1:n]
+    end
+    medium = at_index(0.0)
+    @test at_index(2.0)[1] != medium[1]
+    @test all(v -> at_index(v) == medium, (2.5, -1.0, NaN, Inf, 3.0e9))
     # a cell variable read at a cluster's root is read through the root as a referent
     @potts_model RSClusterRoot begin
         @kinds medium seg

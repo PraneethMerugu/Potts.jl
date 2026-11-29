@@ -394,7 +394,8 @@ function _reads_function(c::CompiledPottsSystem, refs)
         grown = length(reach) > n
     end
     written = Any[
-        :(Int32($ex)) for (x, exs) in wrote if x in reach for ex in exs if ex !== nothing
+        :(Potts._as_slot($ex))
+            for (x, exs) in wrote if x in reach for ex in exs if ex !== nothing
     ]
     # A referent whose value can change between the attempts of one phase other than to a
     # value the read sets visit: the later attempts of a work item read cells that no read
@@ -406,9 +407,9 @@ function _reads_function(c::CompiledPottsSystem, refs)
         all_cells && break
         all_cells = r === _ALL_CELLS
         all_cells && break
-        # old and new both stand for c, and a written value's `Int32` conversion is a no-op
-        # on a cell id: one visit per referent
-        conv = r isa Expr && r.head === :call && r.args[1] === :Int32 && length(r.args) == 2
+        # old and new both stand for c, and a written value's slot conversion (`_as_slot`)
+        # is a no-op on a cell id: one visit per referent
+        conv = r isa Expr && r.head === :call && _callee(r.args[1]) === :_as_slot
         key = _one_side(conv ? r.args[2] : r)
         key in seen && continue
         push!(seen, key)
@@ -491,7 +492,7 @@ function _index_steady(r, wrote, stable, top = true)
     f in (:cluster_of, :_birth_at) && return steady(a[3])
     f === :ifelse && return steady(a[2]) && steady(a[3], top) && steady(a[4], top)
     r.head === :if && return steady(a[1]) && all(x -> steady(x, top), a[2:end])
-    f === :Int32 && length(a) == 2 && return steady(a[2], top)
+    f in (:Int32, :_as_slot) && length(a) == 2 && return steady(a[2], top)
     if r.head === :.
         x = _cell_column(r)
         x === nothing || return x in stable

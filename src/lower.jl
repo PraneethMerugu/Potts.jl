@@ -167,7 +167,7 @@ function lower(x, env::LowerEnv)
         ctr === nothing && return :(Potts._sibling(st.cell, $cl, Int32($k)))
         return :(Potts._sibling_counted(st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])))
     end
-    op === as_ref && return :(Int32($(lower(args[1], env))))
+    op === as_ref && return :(Potts._as_slot($(lower(args[1], env))))
     op isa RelationshipQuery && return _lower_relationship_query(op, args, env)
     if op === outer_value
         haskey(env.bind, :__outer) ||
@@ -1090,6 +1090,18 @@ end
 @inline function _deref(ctx, a, vol, r, d)
     return _alive_slot(ctx, vol, r) ? CorePotts.read_cell(ctx, a, r) : d
 end
+"""
+The cell slot that the number `x` names: `x` as an `Int32` when it is a whole number in
+`0:typemax(Int32)`, else 0 (the medium). Branch-free and without a throw, for kernels; the
+comparisons are in `x`'s own type.
+"""
+@inline function _as_slot(x::Real)
+    ok = isinteger(x) & (x >= zero(x)) & (x < -oftype(x, typemin(Int32)))
+    return ifelse(ok, unsafe_trunc(Int32, x), Int32(0))
+end
+@inline function _as_slot(x::Integer)
+    return ifelse((x >= zero(x)) & (x <= typemax(Int32)), x % Int32, Int32(0))
+end
 """Column `a` of slot `r` as stored, alive or dead, or zero when `r` is 0 or outside the
 capacity: a plain read of a numbered cell, through `read_cell`."""
 @inline function _slot_read(ctx, a, r)
@@ -1194,7 +1206,7 @@ end
 # checks the relationship exists and, but for `linked`, is ordered
 function _lower_relationship_query(q::RelationshipQuery, args, env)
     store = :((; links = $(_refst(env)).cell.$(CorePotts.adjacency_name(q.relationship))))
-    c = map(a -> :(Int32($(lower(a, env)))), args)
+    c = map(a -> :(Potts._as_slot($(lower(a, env)))), args)
     q.what === :prev && return :(CorePotts.chain_prev($store, $(c[1])))
     q.what === :next && return :(CorePotts.chain_next($store, $(c[1])))
     q.what === :rank && return :(CorePotts.chain_rank($store, $(c[1])))
@@ -1265,7 +1277,8 @@ function _lower_at(args, env)
         return _lower_deref(i, args[2], env)
     # `x[e]` with `e` no cell of the copy (a number, a numeric variable's value, a cluster):
     # read as stored at slot `root(e)`, so that the copy step's read sets hold the cell `e`
-    # names; the value is a plain read's (a dead cell's stored value, 0 outside the cells)
+    # names. The value is a plain read's: a dead cell's stored value, or 0 (the medium's)
+    # for a value that names no cell (outside the capacity, or no whole number: `_as_slot`)
     length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
         !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
