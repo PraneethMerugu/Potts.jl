@@ -1,0 +1,138 @@
+# The paired 32-bit words (`src/paired_words.jl`): an `Int64` value held as a low word
+# (`UInt32`) and a high word (`Int32`), whose atomic sums and key minima need only 32-bit
+# atomics. Kernels add signed values into a few slots and take two-pass key minima; the
+# results match `Int64` sums and `minimum`. The values carry across the low word's 2³²
+# boundary, go negative, and sum beyond 2³¹ in one slot.
+
+@testsetup module CP_paired_words
+using Test, CorePotts, Random, KernelAbstractions
+using CorePotts: _PairedArray, _sum_zeros, _key_fill, _atomic_add!, _key_min_high!,
+    _key_min_low!
+include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
+
+@kernel function add_kernel!(acc, @Const(slot), @Const(v))
+    i = @index(Global)
+    _atomic_add!(acc, (slot[i],), v[i])
+end
+
+@kernel function min_high_kernel!(m, @Const(slot), @Const(k))
+    i = @index(Global)
+    _key_min_high!(m, (slot[i],), k[i])
+end
+
+@kernel function min_low_kernel!(m, @Const(slot), @Const(k))
+    i = @index(Global)
+    _key_min_low!(m, (slot[i],), k[i])
+end
+
+"""The `Int64` sums of `v` by slot (`n` slots)."""
+function host_sums(slot, v, n)
+    s = zeros(Int64, n)
+    for (j, x) in zip(slot, v)
+        s[j] += x
+    end
+    return s
+end
+
+"""The least key of `k` by slot (`typemax` where a slot gets no key)."""
+function host_mins(slot, k, n)
+    return [minimum(k[slot .== j]; init = typemax(Int64)) for j in 1:n]
+end
+
+"""`v` added into `n` slots on `backend` by one kernel (paired words)."""
+function paired_sums(backend, arr, slot, v, n)
+    acc = _sum_zeros(backend, Int64, n)
+    add_kernel!(backend)(acc, arr(slot), arr(v); ndrange = length(v))
+    KernelAbstractions.synchronize(backend)
+    return Array(acc)
+end
+
+"""The least key of `k` by slot on `backend`: the high-word pass, then the low-word pass
+in a second launch."""
+function paired_mins(backend, arr, slot, k, n)
+    m = _key_fill(backend, typemax(Int64), n)
+    s, kd = arr(slot), arr(k)
+    min_high_kernel!(backend)(m, s, kd; ndrange = length(k))
+    KernelAbstractions.synchronize(backend)
+    min_low_kernel!(backend)(m, s, kd; ndrange = length(k))
+    KernelAbstractions.synchronize(backend)
+    return Array(m)
+end
+
+"""The sum cases: values near 2³², negative values, and many adds into one slot whose
+total is beyond 2³¹."""
+function sum_cases(rng)
+    return [
+        "carry across 2³²" => (fill(1, 8), fill(Int64(2)^31 + 7, 8), 1),
+        "negatives" => (rand(rng, 1:3, 500), rand(rng, -2^40:(2^20), 500), 3),
+        "mixed signs, low-word borrows" => (
+            rand(rng, 1:2, 400), rand(rng, (-1, 1, typemax(UInt32) % Int64, -2^33), 400), 2,
+        ),
+        "many adds, total beyond 2³¹" => (fill(1, 4096), fill(Int64(2)^20 + 3, 4096), 1),
+        "random 64-bit" => (rand(rng, 1:5, 1000), rand(rng, -2^50:(2^50), 1000), 5),
+    ]
+end
+
+"""The minimum cases: keys that differ only in the low word, only in the high word, and
+negative keys."""
+function min_cases(rng)
+    hi = Int64(5) << 32
+    return [
+        "low word only" => (
+            rand(rng, 1:3, 300), hi .+ rand(rng, 0:Int64(typemax(UInt32)), 300), 3,
+        ),
+        "high word only" => (rand(rng, 1:3, 300), rand(rng, -40:40, 300) .<< 32, 3),
+        "negative keys" => (rand(rng, 1:4, 600), rand(rng, -2^45:-1, 600), 4),
+        "random 64-bit" => (rand(rng, 1:6, 800), rand(rng, Int64, 800), 6),
+        "one high word, near ties" => (
+            rand(rng, 1:2, 200), -(Int64(1) << 32) .+ rand(rng, 0:3, 200), 2,
+        ),
+    ]
+end
+
+"""Every sum and minimum case on `backend`, against `Int64` arithmetic."""
+function check_paired(backend, arr, rng)
+    @testset "sum: $name" for (name, (slot, v, n)) in sum_cases(rng)
+        @test paired_sums(backend, arr, slot, v, n) == host_sums(slot, v, n)
+    end
+    @testset "minimum: $name" for (name, (slot, k, n)) in min_cases(rng)
+        @test paired_mins(backend, arr, slot, k, n) == host_mins(slot, k, n)
+    end
+    return nothing
+end
+
+include("shared/export_all.jl")
+end
+
+@testitem "paired words: host read, write and copies" setup = [CP_paired_words] tags = [
+    :corepotts, :paired_words,
+] begin
+    v = Int64[0, -1, typemin(Int64), typemax(Int64), Int64(2)^32, -Int64(2)^32 + 5, 7]
+    a = _sum_zeros(CorePotts.CPU(), Int64, length(v))
+    @test a isa _PairedArray
+    copyto!(a, v)
+    @test Array(a) == v
+    @test [a[i] for i in eachindex(v)] == v
+    a[3] = Int32(-9)
+    @test a[3] == -9
+    fill!(a, -Int64(2)^40)
+    @test all(==(-Int64(2)^40), Array(a))
+    @test _sum_zeros(CorePotts.CPU(), Int32, 4) isa Vector{Int32}
+    @test _key_fill(CorePotts.CPU(), typemax(Int32), 4) == fill(typemax(Int32), 4)
+end
+
+@testitem "paired words: sums and minima on the CPU" setup = [CP_paired_words] tags = [
+    :corepotts, :paired_words,
+] begin
+    check_paired(CorePotts.CPU(), copy, Xoshiro(41))
+end
+
+@testitem "paired words: sums and minima on the device" setup = [
+    CP_paired_words,
+] tags = [:corepotts, :paired_words, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        check_paired(PottsDevices.device_backend(), PottsDevices.device_array, Xoshiro(42))
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
