@@ -91,7 +91,7 @@ end
                     return nothing
                 end
                 cv = (;
-                    tgt = Int32[0, 0], to = Int32[2, 0],
+                    tgt = Int32[0, 0], to = Int32[2, 0], events = Int32[2, 0], pc = nothing,
                     cnt = CorePotts._sum_zeros(CorePotts.CPU(), Int64, 2),
                     low = CorePotts._key_fill(CorePotts.CPU(), typemax(Int64), 2),
                 )

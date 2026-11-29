@@ -470,10 +470,11 @@ slot is dead and holds no cluster."""
     return (e, Int32(e == Int32(2)), free)
 end
 """The events' count producer at slot `i`: `_cv_slot_count`; slot 1 (evaluated once) adds
-the decide round's waiting candidates (`_cv_middle_item!`) to the counts of a valid
-round, the only writer of `acc`."""
+the decide round's waiting candidates (`_cv_middle_item!`, 0 in an invalid round) to the
+counts, the only writer of `acc`. It reads only the pipeline's buffers, which the scan's
+group size probe has."""
 @inline function _cv_event_count(a, i)
-    if i == 1 && _cv_valid(a)
+    if i == 1
         # bounds: acc has `_CVA_N` entries, wait 2
         @inbounds a.cv.acc[_CVA_REGIONS] += Int64(@inbounds a.cv.wait[1])
     end
@@ -644,9 +645,9 @@ end
 
 """Slot `c` after the decide stage: item 1 counts an invalid round; the reference reset
 after a decide that wants a fresh slot (as the planner's: before any slot takes a cell);
-a candidate whose region did not fit is counted (it waits, as the events of the
-lifecycle; `_cv_event_count` adds the count); an entry that converts nothing and is no
-hit target empties its box (the event list does not walk it)."""
+a candidate whose region did not fit in a valid round is counted (it waits, as the
+events of the lifecycle; `_cv_event_count` adds the count); an entry that converts
+nothing and is no hit target empties its box (the event list does not walk it)."""
 @inline function _cv_middle_item!(a, c)
     if c == 1 && !_cv_valid(a)
         # item 1 of its launch is the only writer of acc (`_CVA_N` entries)
@@ -656,7 +657,7 @@ hit target empties its box (the event list does not walk it)."""
     cv = a.cv
     # bounds: c ≤ the capacity, the length of events and cnt
     e = @inbounds cv.events[c]
-    ((e == Int32(1)) | (e == Int32(2))) && !_walk_touched(a, c) &&
+    ((e == Int32(1)) | (e == Int32(2))) && _cv_valid(a) && !_walk_touched(a, c) &&
         Atomix.@atomic cv.wait[1] += Int32(1)
     off = (e > Int32(0)) & (@inbounds(cv.cnt[c]) == Int32(0)) & !_cv_hit(cv.pc, c, a.stamp)
     off && _walk_box_clear!(a.boxes, c)
