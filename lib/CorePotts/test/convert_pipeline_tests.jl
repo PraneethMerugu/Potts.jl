@@ -400,7 +400,7 @@ end
         total = (; converted = 0, deferred = 0, used = 0, chained = 0, waited = 0)
         for (lat, n, spare) in cases, clusters in (false, true)
             res = cv_compare(cv_problem(rng, lat; n, spare, clusters, euler = true), 12)
-            D = res.integ.ctx[Symbol("#convert")]
+            D = CorePotts._cv_pipeline(res.integ.ctx, Val(:cvpass))
             @test wide_walk(D.walk)
             @test D.bufs.low isa CorePotts._PairedArray
             @test D.bufs.cnt isa CorePotts._PairedArray
@@ -510,7 +510,7 @@ end
             for (lat, n, spare) in cases, clusters in (false, true)
                 prob = cv_problem(rng, lat; n, spare, clusters, T = Float32)
                 res = cv_compare(prob, 12; alg = CheckerboardCPM(), backend)
-                @test wide_walk(res.integ.ctx[Symbol("#convert")].walk)
+                @test wide_walk(CorePotts._cv_pipeline(res.integ.ctx, Val(:cvpass)).walk)
                 @test res.same && res.recount
                 @test res.counts.converted > 0 && res.counts.used > 0
             end
