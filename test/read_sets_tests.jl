@@ -123,16 +123,19 @@ function isolation_check(prob; m = 3)
                 continue
             end
             st0 = deepcopy(a0.st)
-            tk = sa[12]
+            round = (; integ.p, mcs, off, q)
             for I in CartesianIndices(l.nblocks)
                 bc = Tuple(I) .- 1
-                alone = (; tk.track, acc = zero(tk.acc))
-                live = (; tk.track, acc = zero(tk.acc))
+                # the item alone on the state from the start of the phase, then live, each
+                # with a track accumulator of its own (round values replace launch values)
+                alone = (; a0.tk.track, acc = zero(a0.tk.acc))
+                live = (; a0.tk.track, acc = zero(a0.tk.acc))
+                one = CP._with_round(a0, (; round..., st = deepcopy(st0), tk = alone))
+                CP.block_stay!(bc, CP._stay_args(one)..., Val(false))
                 CP.block_stay!(
-                    bc, Base.setindex(Base.setindex(sa, deepcopy(st0), 1), alone, 12)...,
+                    bc, CP._stay_args(CP._with_round(a0, (; round..., tk = live)))...,
                     Val(false)
                 )
-                CP.block_stay!(bc, Base.setindex(sa, live, 12)..., Val(false))
                 (any(!iszero, alone.acc) || any(!iszero, live.acc)) || continue
                 nitems += 1
                 tol = sqrt(eps(eltype(live.acc)))
@@ -248,6 +251,142 @@ end
     end
 end
 
+@testitem "read sets: references in constraints, on-copy updates and chains" setup = [
+    OrderedSetup, ReadSetsSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    @potts_model RSCovDeref begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * volume[partner[new]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSCovConstraint begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @constraint volume[partner[new]] > 2
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # the on-copy value reads another cell, and the energy reads the value
+    @potts_model RSCovOnCopy begin
+        @kinds medium seg
+        @variables begin
+            partner(cell)::CellRef
+            tag(cell) = 1.0
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25 - tag)^2
+        @on_copy tag[new] ~ tag[partner[old]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSCovTwoDeep begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * volume[partner[partner[new]]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ = zigzag((40, 24))
+    partner = [4, 5, 6, 2, 3, 1]
+    op = [ownership => σ, kind => fill(:seg, 6), :partner => partner]
+    two = PottsProblem(RSCovTwoDeep(; name = :t), op, (0, 1))
+    @test all(c -> partner[c] in read_set(two, two.u0, c), 1:6)
+    @test all(c -> partner[partner[c]] in read_set(two, two.u0, c), 1:6)
+    models = (
+        RSCovDeref(; name = :d), RSCovConstraint(; name = :k), RSCovOnCopy(; name = :o),
+        RSCovTwoDeep(; name = :t),
+    )
+    for sys in models
+        prob = PottsProblem(sys, op, (0, 1))
+        nother = nmissed = 0
+        for (u, prop) in random_copies(prob)
+            logged, allowed = logged_reads(prob, u, prop)
+            nother += !isempty(logged)
+            nmissed += !issubset(logged, allowed)
+        end
+        @test nother > 50                    # the copy step reads other cells
+        @test nmissed == 0
+    end
+end
+
+@testitem "read sets: written and mixed references" setup = [
+    OrderedSetup, ReadSetsSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # The copy writes the gainer's reference from the loser's (no copy reads `partner`)
+    @potts_model RSWritten begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 4)^2
+            edges(chain) => (distance - 2)^2
+        end
+        @on_copy partner[new] ~ partner[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # The written value `other[old]` is a cell that a later attempt of the same work item
+    # reads through `partner[new]`, so it is in the read set of `old`
+    @potts_model RSWrittenDrive begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 4)^2
+            edges(chain) => (distance - 2)^2
+        end
+        @drive copy => 4.0 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ other[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # a referent that is `old`'s reference or `new`'s by a condition on both cells
+    @potts_model RSMixed begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 4)^2
+        @drive copy => 0.1 * centroid(
+            ifelse(volume[old] > volume[new], partner[old], partner[new]), 1
+        )
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ, n = compact_layout((48, 32))
+    partners = vcat([4, 5, 6, 1, 2, 3], zeros(Int, n - 6))
+    others = vcat([3, 1, 2, 6, 4, 5], zeros(Int, n - 6))
+    op = [
+        ownership => σ, kind => fill(:seg, n), :partner => partners,
+        :chain => ZIGZAG_LINKS,
+    ]
+    kw = (; seed = 4, track = (:energy_change,))
+    written = PottsProblem(RSWritten(; name = :w), op, (0, 4); kw...)
+    drive = PottsProblem(RSWrittenDrive(; name = :d), [op; :other => others], (0, 4); kw...)
+    @test all(c -> others[c] in read_set(drive, drive.u0, c), 1:6)
+    @test all(c -> partners[c] in read_set(drive, drive.u0, c), 1:6)
+    for prob in (written, drive)
+        for alg in (SequentialCPM(), CheckerboardCPM())
+            @test Symbol(solve(prob, alg).retcode) === :Success
+        end
+        r = isolation_check(prob)
+        @test r.nmiss == 0
+        @test r.nitems > 100
+    end
+    # the referent is not one cell's: the read set is every cell
+    mixed = PottsProblem(RSMixed(; name = :m), op[1:3], (0, 4); capacity = n + 2, kw...)
+    @test all(c -> read_set(mixed, mixed.u0, c) == 1:(n + 2), 1:n)
+    @test Symbol(solve(mixed, CheckerboardCPM()).retcode) === :Success
+    @test isolation_check(mixed).nmiss == 0
+end
+
 @testitem "read sets: CheckerboardCPM phases with read sets on the CPU" setup = [
     OrderedSetup, ReadSetsSetup,
 ] tags = [:potts, :symbolic] begin
@@ -307,8 +446,10 @@ end
     r = isolation_check(fold)
     @test r.nmiss == 0
     @test r.ninline > 0.9 * r.nphase
-    # negative control: without the read sets, some items read a cell that an item before
-    # them changed in the same launch (5² cells in a zigzag, linked across work items)
+    # The evidence that the read sets are needed. On the compact cells above the chain
+    # mostly lies within one item's zone, so few items read across items there. On 5²
+    # cells in a zigzag the links cross work items: without the read sets, some items read
+    # a cell that an item before them changed in the same launch.
     @potts_model RSTightChain begin
         @kinds medium seg
         @relationship chain(cell, cell) ordered = true
@@ -317,6 +458,17 @@ end
             cells => (volume - 25)^2
             edges(chain) => (distance - 5)^2
             angles(chain) => 300.0 * curvature^2
+        end
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # the angle term alone: its read set is the chain neighbors two links deep
+    @potts_model RSTightAngle begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 25)^2
+            angles(chain) => 300.0 * curvature^2 + 20.0 * (π - angle)^2
         end
         @sweep Metropolis(; temperature = 8.0)
     end
@@ -337,9 +489,19 @@ end
         [ownership => z, kind => fill(:seg, 6), :partner => [4, 5, 6, 1, 2, 3]], (0, 1);
         kw...
     )
-    for (prob, m) in ((tight_chain, 3), (tight_ref, 10))
-        @test isolation_check(prob; m).nmiss == 0
-        @test isolation_check(remake(prob; f = without_reads(prob.f)); m).nmiss > 0
+    tight_angle = PottsProblem(
+        RSTightAngle(; name = :a), [ownership => z, :chain => ZIGZAG_LINKS], (0, 1); kw...
+    )
+    # misses summed over 16 seeds of 10 MCS each (without the read sets: about 1100 for
+    # each chain and 70 for the reference)
+    function misses(prob)
+        return sum(1:16) do seed
+            isolation_check(remake(prob; seed); m = 10).nmiss
+        end
+    end
+    for prob in (tight_chain, tight_angle, tight_ref)
+        @test misses(prob) == 0
+        @test misses(remake(prob; f = without_reads(prob.f))) >= 20
     end
 end
 
@@ -365,9 +527,12 @@ end
     prob = PottsProblem(RSAngle(; name = :a), op, (0, 6); seed = 2)
     # At every committed copy, the ΔH that CheckerboardCPM commits against the
     # brute-force change of the generated total energy, the oracle of `SequentialCPM`'s
-    # angle-term ΔH ("angle terms: exact energy change"). The lattice has fewer blocks
-    # than one workgroup, so the phases run on the calling task and the state at the
-    # commit is the state the copy saw.
+    # angle-term ΔH ("angle terms: exact energy change"). This checks the angle-term ΔH
+    # on the CheckerboardCPM path only: the lattice has fewer blocks than one workgroup,
+    # so the items of a phase run one after another on the calling task and see each
+    # other's copies. That the read sets keep the items of a phase apart is the
+    # isolation check of "read sets: CheckerboardCPM phases with read sets on the CPU"
+    # (the compact chain, and the angle-only negative control).
     worst = Ref(0.0)
     ncopies = Ref(0)
     struct BruteForce{P}

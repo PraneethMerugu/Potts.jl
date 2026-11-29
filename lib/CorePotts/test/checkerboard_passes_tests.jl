@@ -536,10 +536,10 @@ end
         R3 = [[3], Int[], Int[], Int[]]
         @test inline(sites, R3; cluster = [1, 2, 2, 4], roots = true) == first_only
         @test inline(sites, R3; cluster = [1, 2, 2, 4], roots = false) == none
-        # random layouts against a brute-force check: a phase runs inline exactly when a
-        # cell within reach of two blocks' sub-regions exists, or a cell within the
-        # zone (radius 1) of block b reads a cell, or a cell of a cluster, that another
-        # block reaches
+        # random layouts (one cell per cluster, roots not claimed) against a brute-force
+        # check: a phase runs inline exactly when a cell within reach of two blocks'
+        # sub-regions exists, or a cell within the zone (radius 1) of block b reads a
+        # cell that another block reaches
         function oracle(sites, R, ph; reach)
             σ = zeros(Int32, dims)
             for (c, x) in enumerate(sites)
