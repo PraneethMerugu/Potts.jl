@@ -441,9 +441,10 @@ end
 # model) the second scan compiles to `false`.
 #
 # The claim columns: per cell `stamp` (and `root`, by cluster root; `seen`, one read-set
-# fold per cell and block), per block whether the item is not null (`live`). `offs` lists
-# the box offsets with the copy zone first (the site, then its `np - 1` proposal offsets),
-# `lin` the same as linear offsets for a site at least `need` from every edge.
+# fold per cell and block), per block whether the item is not null (`live`), the block
+# where the next scan starts (`first`). `offs` lists the box offsets with the copy zone
+# first (the site, then its `np - 1` proposal offsets), `lin` the same as linear offsets
+# for a site at least `need` from every edge.
 function _claim_columns(
         ::KernelAbstractions.CPU, cell, lat::Lattice{N}, layout::BlockLayout{N},
         proposal, need::Int; roots::Bool, wbox::Bool, reads
@@ -460,7 +461,7 @@ function _claim_columns(
     return (;
         stamp = zeros(UInt64, n), root = roots ? zeros(UInt64, n) : nothing,
         seen = reads === nothing ? nothing : zeros(UInt64, n), reads,
-        token = Ref(UInt32(0)), live = zeros(Bool, nblocks(layout)),
+        token = Ref(UInt32(0)), first = Ref(1), live = zeros(Bool, nblocks(layout)),
         offs, lin, np, need, wbox,
     )
 end
@@ -535,12 +536,18 @@ function _phase_conflict!(
     tok += 1
     claim.token[] = UInt32(tok)
     m = (;
-        claim.stamp, claim.root, claim.live, claim.offs, claim.lin, claim.np, claim.need,
-        claim.wbox, σ = st.ownership, cell = st.cell, mob = ctx.mobility, lat, layout,
-        off, tok,
+        claim.stamp, claim.root, claim.first, claim.live, claim.offs, claim.lin, claim.np,
+        claim.need, claim.wbox, σ = st.ownership, cell = st.cell, mob = ctx.mobility, lat,
+        layout, off, tok,
     )
-    for blk in 1:nblocks(layout)
-        _scan_item!(m, blk) && return true
+    # Whether two items share a cell does not depend on the order of the scan, so the scan
+    # starts at the block that held the claim of the last shared cell found (`first`):
+    # cells that span blocks stay put from phase to phase, and the scan meets the next
+    # shared cell after a few items. A phase without a shared cell scans every item.
+    nb = nblocks(layout)
+    s = claim.first[]
+    for i in 0:(nb - 1)
+        _scan_item!(m, s + i > nb ? s + i - nb : s + i) && return true
     end
     return _read_conflict(claim.reads, st, p, ctx, claim, m)
 end
@@ -586,7 +593,7 @@ function _scan_item!(m, blk::Int)
         inner = _interior(lat, x, m.need)
         for j in 1:length(m.offs)
             inside, c = _box_owner(σ, lat, x, t, inner, m.offs, m.lin, j)
-            (inside && c != 0) && _claim!(m.stamp, c, m.tok, b) && return true
+            (inside && c != 0) && _claim_held!(m, m.stamp, c, b) && return true
         end
     end
     return false
@@ -611,12 +618,21 @@ end
 # cluster root; whether another block holds either
 @inline function _claim_zone!(m, c, b::UInt64)
     c == 0 && return false
-    _claim!(m.stamp, c, m.tok, b) && return true
-    return _claim_root!(m.root, m.cell, c, m.tok, b)
+    _claim_held!(m, m.stamp, c, b) && return true
+    return _claim_root!(m, m.root, c, b)
 end
-_claim_root!(::Nothing, cell, c, tok, b) = false
-function _claim_root!(root::AbstractVector, cell, c, tok, b)
-    return _claim!(root, cluster_of(cell, c), tok, b)
+_claim_root!(m, ::Nothing, c, b) = false
+function _claim_root!(m, root::AbstractVector, c, b)
+    return _claim_held!(m, root, cluster_of(m.cell, c), b)
+end
+
+# `_claim!` in the scan's phase; when another block holds `stamp[i]`, that block becomes
+# the start of the next scan (`m.first`)
+@inline function _claim_held!(m, stamp, i, b::UInt64)
+    _claim!(stamp, i, m.tok, b) || return false
+    # bounds: i ≤ length(stamp), as in `_claim!`; the holder is a block of this phase
+    m.first[] = Int(@inbounds(stamp[i]) & 0xffffffff)
+    return true
 end
 
 # Stamp `stamp[i]` for block `blk` in the phase with token `tok`; whether another block
