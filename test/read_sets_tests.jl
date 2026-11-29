@@ -428,6 +428,76 @@ end
         RSTwoDeepWritten(; name = :t), [zop; :other => [3, 4, 5, 6, 1, 2]], (0, 2)
     )
     @test all(c -> read_set(deep, deep.u0, c) == 1:length(deep.u0.cell.volume), 1:6)
+    # A chain query on a written reference walks one link per copy within one work item
+    # (next(1), next²(1), …), plain or under an `ifelse`: every cell. A chain query on a
+    # cell of the copy, and a written reference read at a cell named by an unwritten one,
+    # stay narrow.
+    @potts_model RSNextWritten begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ next(chain, partner[old])
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSNextIfelse begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ ifelse(mcs > 0, partner[old], next(chain, partner[old]))
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSNextOld begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ next(chain, old)
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSThroughOther begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ partner[other[old]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ8 = zeros(Int32, 40, 24)
+    for c in 1:8
+        σ8[(2 + 4 * (c - 1)):(4 + 4 * (c - 1)), 3:5] .= c
+    end
+    op8 = [
+        ownership => σ8, kind => fill(:seg, 8), :partner => fill(1, 8),
+        :chain => [(i, i + 1) for i in 1:7],
+    ]
+    for sys in (RSNextWritten(; name = :n), RSNextIfelse(; name = :f))
+        prob = PottsProblem(sys, op8, (0, 2))
+        cap = length(prob.u0.cell.volume)
+        @test all(c -> read_set(prob, prob.u0, c) == 1:cap, 1:8)
+    end
+    narrow = (
+        (RSNextOld(; name = :o), []),
+        (RSThroughOther(; name = :t), [:other => collect(8:-1:1)]),
+    )
+    for (sys, extra) in narrow
+        prob = PottsProblem(sys, [op8; extra], (0, 2))
+        cap = length(prob.u0.cell.volume)
+        @test all(c -> length(read_set(prob, prob.u0, c)) < cap, 1:8)
+        @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
+    end
     # the referent is not one cell's: the read set is every cell
     mixed = PottsProblem(RSMixed(; name = :m), op[1:3], (0, 4); capacity = n + 2, kw...)
     @test all(c -> read_set(mixed, mixed.u0, c) == 1:(n + 2), 1:n)
