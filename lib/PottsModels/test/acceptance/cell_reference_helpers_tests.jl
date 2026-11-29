@@ -1,5 +1,5 @@
-# E2 named pairs and the
-# E7 geometry helpers `centroid(c, k)`, `minimum_image`, `separation` and
+# Named pairs and the
+# The geometry helpers `centroid(c, k)`, `minimum_image`, `separation` and
 # `integral(x; over = cluster)` (D-243 amendment; planned as `cluster_integral`).
 # Decisions and sources: D-231 "Scope" (`centroid(c, k)`, `separation`, `minimum_image` get
 # their own tests, here), D-075 / api-synthesis §2.6–2.7 and §6.4 (the reference
