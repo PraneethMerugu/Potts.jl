@@ -99,8 +99,6 @@ function transfer_hook_problem(; T = Float32)
     )
     return CorePotts.PottsProblem(f, st, lat, (0, 6), (;))
 end
-# a quiet MCS: none on the pipeline, the event flag on the planner
-transfer_hook_counts(pipe) = pipe ? (0, 0, 0) : (1, 1, sizeof(Int32))
 
 # HostPhase fixture (CorePotts level): a no-op host phase after every sweep.
 function transfer_hostphase_problem(; T = Float64)
@@ -319,9 +317,8 @@ end
             c1 = transfer_counts(integ.stats)
             # a host read point; the pipeline also counts invalid rounds and the events
             # that waited for their regions
-            pipe = integ.lcache.device isa CorePotts.LifecyclePipeline
-            @test pipe == CorePotts._atomic64(backend)
-            nacc = pipe ? CorePotts._PIPE_NACC : CorePotts._NACC
+            @test integ.lcache.device isa CorePotts.LifecyclePipeline
+            nacc = CorePotts._PIPE_NACC
             u = current_state(integ)
             @test transfer_counts(integ.stats) .- c1 ==
                 transfer_read_counts(prob.u0, CorePotts.nblocks(integ.cache.layout), nacc)
@@ -329,20 +326,17 @@ end
             @test integ.stats.lifecycle.divisions == 2
             @test count(>(0), u.cell.volume) == 4
             # a lifecycle with a declared site sum: on the pipeline nothing on any MCS,
-            # quiet (MCS 0, 1, 3, 4) or with the event (MCS 2); on the planner the event
-            # flag on every quiet MCS
+            # quiet (MCS 0, 1, 3, 4) or with the event (MCS 2)
             prob = transfer_hook_problem()
             integ = init(
                 prob, alg; backend, save_start = false,
                 save_everystep = false, save_end = false
             )
-            hpipe = integ.lcache.device isa CorePotts.LifecyclePipeline
-            @test hpipe == pipe
+            @test integ.lcache.device isa CorePotts.LifecyclePipeline
             for t in 0:4
                 c0 = transfer_counts(integ.stats)
                 step!(integ)
-                (hpipe || t != 2) &&
-                    @test transfer_counts(integ.stats) .- c0 == transfer_hook_counts(hpipe)
+                @test transfer_counts(integ.stats) .- c0 == (0, 0, 0)
             end
             # control: the event happened, and the sum follows it
             u = current_state(integ)

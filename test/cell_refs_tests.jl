@@ -553,10 +553,8 @@ end
             cpu = cr_release_summary(solve(prob, CheckerboardCPM()).u[end])
             @test cpu == (; nalive = 4, slot3 = true, names2 = 2, names0 = 2, other = 0)
             integ = init(prob, CheckerboardCPM(); backend)
-            # the pipeline needs 64-bit atomics: Metal keeps the planner
-            pipe = CorePotts._atomic64(backend)
-            D = integ.lcache.device
-            @test D isa (pipe ? CorePotts.LifecyclePipeline : CorePotts.LifecyclePlanner)
+            # the pipeline needs only 32-bit atomics: every backend takes it
+            @test integ.lcache.device isa CorePotts.LifecyclePipeline
             # release in the count, with the trigger: the same as the CPU
             dev = cr_release_summary(solve!(integ).u[end])
             @test Symbol(integ.retcode) === :Success
