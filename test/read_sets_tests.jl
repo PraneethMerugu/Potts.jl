@@ -748,6 +748,38 @@ end
         @test misses(prob) == 0
         @test misses(remake(prob; f = without_reads(prob.f))) >= 20
     end
+    # The read check folds the read sets alone, not the rest of the box: a contact energy
+    # reads the box corners (Moore(1)) outside the copy zone (von Neumann proposals), and
+    # every item of a phase run as one launch still makes the copies and ΔH it makes
+    # alone. The 3² cells touch, and partners lie seven cells apart, in other work items.
+    @potts_model RSBoxRef begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @parameters J[kind, kind] = [0 6; 6 10]
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 9)^2
+            contacts => J[kind, neighbor_kind]
+        end
+        @drive copy => 4.0 * separation(partner[old], partner[new])[1]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σb = zeros(Int32, 48, 32)
+    for (c, (x, y)) in enumerate(Iterators.product(2:3:44, 2:3:29))
+        σb[x:(x + 2), y:(y + 2)] .= c
+    end
+    nb = maximum(σb)
+    box_ref = PottsProblem(
+        RSBoxRef(; name = :r),
+        [ownership => σb, kind => fill(:seg, nb), :partner => mod1.((1:nb) .+ 7, nb)],
+        (0, 1); kw...
+    )
+    claim = init(box_ref, CheckerboardCPM()).cache.claim
+    @test length(claim.offs) > claim.np && !claim.wbox && claim.reads !== nothing
+    r = isolation_check(box_ref; m = 10)
+    @test r.nmiss == 0
+    @test r.nitems > 100
+    @test isolation_check(remake(box_ref; f = without_reads(box_ref.f)); m = 10).nmiss > 0
 end
 
 @testitem "angle terms: CheckerboardCPM on the CPU commits the exact ΔH" setup = [
