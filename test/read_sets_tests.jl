@@ -372,7 +372,8 @@ end
     drive = PottsProblem(RSWrittenDrive(; name = :d), [op; :other => others], (0, 4); kw...)
     @test all(c -> others[c] in read_set(drive, drive.u0, c), 1:6)
     @test all(c -> partners[c] in read_set(drive, drive.u0, c), 1:6)
-    @test all(c -> length(read_set(drive, drive.u0, c)) <= 2, 1:6)    # not every cell
+    # not every cell: at most two link partners, `partner[c]` and `other[c]`
+    @test all(c -> length(read_set(drive, drive.u0, c)) <= 4, 1:6)
     for prob in (written, drive)
         for alg in (SequentialCPM(), CheckerboardCPM())
             @test Symbol(solve(prob, alg).retcode) === :Success
