@@ -145,11 +145,11 @@ two contact counts, a birth counter, `frozen` sites of kind 3 when `frozen`, flo
 `S` over relation `srel`, the first contact count is over `crel` and the second has type
 `C`; `euler` adds both Euler columns, of type `E`; the ownership has type `O`. `pieces`:
 the pieces columns of `:face` and `:full` adjacency; `scatter`: the fraction of sites
-given to a random cell."""
+given to a random cell; `moments`: the moment trackers."""
 function pl_problem(
         rng, lat; n, spare, r, frozen = false, normal = AlongMinorAxis(), T = Float64,
         rich = false, S = Int32, srel = Moore(1), crel = Moore(1), C = Int32, euler = false,
-        O = Int32, E = Int32, pieces = (), scatter = 0.0
+        O = Int32, E = Int32, pieces = (), scatter = 0.0, moments = true
     )
     σ = pl_ownership(rng, lat, n, 0.15; scatter)
     used = sort!(unique(filter(>(0), vec(σ))))
@@ -161,7 +161,7 @@ function pl_problem(
     cap = m + spare
     masks = (UInt64(0b0011), UInt64(0b1100))
     cell = merge(
-        init_moments(σ, lat, m),
+        moments ? init_moments(σ, lat, m) : (;),
         (;
             surface = recompute_surface(σ, lat, relation(srel, lat), m; T = S),
             n_a = recompute_contact_count(σ, kinds, lat, crel, masks[1], m),
@@ -246,7 +246,8 @@ end
 
 """The trackers of state `u` against a recount from its σ: the volume, the surface (every
 other owner, whatever its kind), the contact counts (kinds 0 to 63), the Euler columns,
-the moments about each cell's own anchor (centered) and the pieces columns."""
+the moments (when kept) about each cell's own anchor (centered) and the pieces
+columns."""
 function recount_ok(u, lat, ctx)
     σ, cell = u.ownership, u.cell
     pieces_recount_ok(cell, σ, lat) || return false
@@ -265,6 +266,7 @@ function recount_ok(u, lat, ctx)
         haskey(cell, k) || continue
         getfield(cell, k) == recompute_euler(σ, lat, adj, cap) || return false
     end
+    haskey(cell, :m1) || return true
     N = ndims(lat)
     m1 = zeros(Int64, size(cell.m1))
     m2 = zeros(Int64, size(cell.m2))
@@ -370,6 +372,40 @@ end
         @test res.stats == res.rstats
         @test res.stats.divisions > 0 && res.stats.deferred > 0
     end
+end
+
+@testitem "lifecycle pipeline: removals and transitions without moment trackers" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    rng = Xoshiro(2026)
+    # removal, division, transitioning division, transition
+    r = (0.05, 0.0, 0.0, 0.2)
+    cases = (
+        Lattice((36, 36)), Lattice((40, 28); boundary = (Periodic(), Closed())),
+        Lattice((12, 12, 10)),
+    )
+    for lat in cases, frozen in (false, true), rich in (false, true)
+        prob = pl_problem(rng, lat; n = 24, spare = 4, r, frozen, rich, moments = false)
+        @test !haskey(prob.u0.cell, :m1)
+        res = pl_compare(prob, 10)
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.removals > 0 && res.stats.transitions > 0
+        @test res.stats.divisions == 0
+    end
+    # a division needs the moments: dropped on the device, thrown at the next read point
+    prob = pl_problem(
+        rng, Lattice((36, 36)); n = 24, spare = 6, r = (0.0, 0.5, 0.0, 0.0),
+        moments = false
+    )
+    integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
+    @test integ.lcache.device isa LifecyclePipeline
+    err = @test_throws ArgumentError begin
+        foreach(_ -> step!(integ), 1:3)
+        current_state(integ)
+    end
+    @test err.value isa ArgumentError && occursin("moment trackers", err.value.msg)
 end
 
 @testitem "lifecycle pipeline: rules, before, release, links, every, kind 64" setup = [

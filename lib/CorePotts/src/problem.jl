@@ -1261,9 +1261,6 @@ neighborhood and the relations the copy-step functions read, `copy_step_relation
 relation by default. A relation read only at the MCS boundary does not count.)
 """
 function _preflight(prob::PottsProblem, alg::AbstractCPMAlgorithm, ctx)
-    prob.f.lifecycle === nothing || haskey(prob.u0.cell, :m1) ||
-        throw(ArgumentError("a lifecycle needs the moment trackers: add `init_moments(σ, \
-            lattice, capacity)` to the cell state"))
     haskey(ctx, :surface) && has_origin(ctx.surface) &&
         throw(ArgumentError("the surface relation must not include the origin: pass a \
             neighbor relation without offset zero (such as `VonNeumann(1)` or `Moore(1)`)"))

@@ -97,7 +97,9 @@
 # that wait because their regions do not fit (also in the deferred count)
 const _ACC_INVALID = _NACC + 1
 const _ACC_REGIONS = _NACC + 2
-const _PIPE_NACC = _NACC + 2
+# divisions in a state without the moment trackers (an error, thrown on the host)
+const _ACC_NOMOMENTS = _NACC + 3
+const _PIPE_NACC = _NACC + 3
 
 # The switch of the routing: off, every model keeps the planner (the planner's own tests
 # turn it off). Removed before merge.
@@ -250,6 +252,7 @@ function _lc_host(o, events, rec, dv)
         daughter_kind = lc.daughter_kind, normal = _plane(lc.normal, eltype(rec.normal)),
         divide! = lc.divide!, transition! = lc.transition!,
         owner_changed = lc.owner_changed, ruled = lc.rules, cols,
+        moments = Val(haskey(st.cell, :m1)),
         links, births = _births(st), o.refresh,
         cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
     )
@@ -283,7 +286,7 @@ end
 and minima it keeps (`nothing`: none)."""
 function _lc_trackers(st, ctx, lc = nothing)
     t = (;
-        st.cell.volume, st.cell.anchor, st.cell.m1, st.cell.m2,
+        st.cell.volume, _lc_moments(st.cell)...,
         contacts = _lc_contacts(st, ctx), sums = _lc_sums(lc, st),
         mins = _lc_mins(lc, st), pieces = _lc_pieces(st.cell), _lc_euler(st.cell)...,
     )
@@ -296,6 +299,9 @@ _lc_sums(::Nothing, st) = ()
 _lc_sums(lc::Lifecycle, st) = _declared_sums(lc, st)
 _lc_mins(::Nothing, st) = ()
 _lc_mins(lc::Lifecycle, st) = _declared_mins(lc, st)
+
+# the moment columns (`anchor`, `m1`, `m2`), all or none
+_lc_moments(cell) = haskey(cell, :m1) ? (; cell.anchor, cell.m1, cell.m2) : (;)
 
 # the Euler columns present (`euler`, `euler_full`)
 function _lc_euler(cell)
@@ -471,6 +477,11 @@ end
 # their regions did not fit (the planner has neither)
 _invalid_rounds(D) = 0
 _invalid_rounds(D::LifecyclePipeline) = Int(D.acc[_ACC_INVALID] - D.acc_seen[_ACC_INVALID])
+# the divisions dropped because the state has no moment trackers
+_nomoment_divisions(D) = 0
+function _nomoment_divisions(D::LifecyclePipeline)
+    return Int(D.acc[_ACC_NOMOMENTS] - D.acc_seen[_ACC_NOMOMENTS])
+end
 _region_waits(D) = 0
 _region_waits(D::LifecyclePipeline) = Int(D.acc[_ACC_REGIONS] - D.acc_seen[_ACC_REGIONS])
 
@@ -555,7 +566,19 @@ planner)."""
         _lc_nocluster!(a.cl, a.dv)
         raw = _with_rule(ruled, _undivided(e), raw)
     end
-    return raw
+    return _lc_undivided(a.moments, a.dv, ruled, raw)
+end
+
+"""Event code `raw` in a state with the moment trackers (`Val(true)`): unchanged. Without
+them a division has no plane: it is counted (thrown on the host) and dropped, its
+transition kept."""
+@inline _lc_undivided(::Val{true}, dv, ruled, raw) = raw
+function _lc_undivided(::Val{false}, dv, ruled, raw)
+    e = _event(ruled, raw)
+    b = _base_event(e)
+    ((b == EVENT_DIVIDE) | (b == EVENT_DIVIDE_CLUSTER)) || return raw
+    Atomix.@atomic dv.acc[_ACC_NOMOMENTS] += Int32(1)
+    return _with_rule(ruled, _undivided(e), raw)
 end
 @inline _lc_root(::Nothing, st, c) = false
 @inline _lc_root(cl, st, c) = @inbounds(st.cell.cluster[c]) == c
@@ -583,9 +606,15 @@ removed and, for a division, the daughter's kind, the plane normal and the centr
     rec = a.rec
     @inbounds rec.kn[k] = kn
     @inbounds rec.removed[k] = e == EVENT_REMOVE
-    _lc_split!(a.cl, a, c % Int32, k, d, raw, kn)
+    _lc_split!(a.moments, a.cl, a, c % Int32, k, d, raw, kn)
     return nothing
 end
+
+# A state without the moment trackers has no division (the count drops it), so the split
+# code, which reads the moments, is not compiled for it: a device compiler refuses a
+# missing column even on a branch that never runs.
+@inline _lc_split!(::Val{false}, cl, a, c, k, d, raw, kn) = nothing
+_lc_split!(::Val{true}, cl, a, c, k, d, raw, kn) = _lc_split!(cl, a, c, k, d, raw, kn)
 
 """The split of listed event `k` (cell `c`, daughter `d`, new kind `kn`): a division's
 daughter kind, plane normal and centroid. With clusters, a member of a dividing cluster
@@ -696,9 +725,12 @@ daughter is the record target (`_lc_target`)."""
         kd = @inbounds(rec.kd[k]), removed = @inbounds(rec.removed[k]), lat = a.lat,
         normal = ntuple(q -> @inbounds(rec.normal[q, k]), Val(N)),
         center = ntuple(q -> @inbounds(rec.center[q, k]), Val(N)),
-        anchor = anchor(a.st.cell, c, Val(N)), bias = _lc_bias(a.cl, k, T),
+        anchor = _lc_anchor(a.moments, a.st.cell, c, Val(N)), bias = _lc_bias(a.cl, k, T),
     )
 end
+# the anchor of cell `c`; `nothing` without the moment trackers (no division reads it)
+@inline _lc_anchor(::Val{false}, cell, c, ::Val) = nothing
+@inline _lc_anchor(::Val{true}, cell, c, V::Val) = anchor(cell, c, V)
 @inline _lc_tgt(::Nothing, k, d) = d
 @inline _lc_tgt(cl, k, d) = @inbounds cl.b.tgt[k]
 @inline _lc_bias(::Nothing, k, ::Type{T}) where {T} = zero(T)
@@ -710,18 +742,23 @@ centroid (a cluster member's: the cluster centroid), as the planner's partition;
 cell with its new kind."""
 @inline function _lc_owner(e, i, x)
     e.removed && return (Int32(0), Int32(0))
-    if e.d > 0
-        N = ndims(e.lat)
-        T = eltype(e.normal)
-        δ = min_image(e.lat, x, e.anchor)
-        offset = embed(e.lat, ntuple(q -> T(δ[q]) - e.center[q], Val(N)))
-        side = e.bias
-        for q in 1:N
-            side += T(offset[q]) * e.normal[q]
-        end
-        side > 0 && return (e.d, e.kd)
-    end
+    (e.d > 0) && _lc_side(e.anchor, e, x) && return (e.d, e.kd)
     return (e.c, e.kn)
+end
+
+"""Whether site `x` lies on the daughter's side of the plane of division record `e`
+(anchor `a`); without the moment trackers (`a = nothing`) there is no division."""
+@inline _lc_side(::Nothing, e, x) = false
+@inline function _lc_side(a, e, x)
+    N = ndims(e.lat)
+    T = eltype(e.normal)
+    δ = min_image(e.lat, x, a)
+    offset = embed(e.lat, ntuple(q -> T(δ[q]) - e.center[q], Val(N)))
+    side = e.bias
+    for q in 1:N
+        side += T(offset[q]) * e.normal[q]
+    end
+    return side > 0
 end
 
 """

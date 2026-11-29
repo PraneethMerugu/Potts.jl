@@ -37,6 +37,7 @@ using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, WalkHoo
     coordinates, linear_index, min_image, relation, shift, _recenter!, _accumulate!,
     _walk_region, _alloc_proceeds, _kind_bit
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
+include("shared/frame_boxes.jl")
 
 const DIVIDE, REMOVE, TRANSITION, CONVERT, STRAY, NO_SITES = Int32.(1:6)
 const JOIN, PART, WRONG_KIND = Int32.(7:9)
@@ -221,21 +222,9 @@ function voronoi(rng, lat, ncell; medium = 0.05)
     return σ
 end
 
-"""The exact box of each cell about its anchor (the walk's boxes of a round); a cell
-without sites gets an empty box."""
-function exact_boxes(lat, σ, anchor, capacity)
-    N = ndims(lat)
-    lo = fill(typemax(Int32), N, capacity)
-    hi = fill(typemin(Int32), N, capacity)
-    for i in 1:nsites(lat)
-        c = σ[i]
-        c == 0 && continue
-        δ = min_image(lat, coordinates(lat, i), ntuple(d -> Int(anchor[d, c]), N))
-        lo[:, c] .= min.(lo[:, c], δ)
-        hi[:, c] .= max.(hi[:, c], δ)
-    end
-    return (; ref = anchor, lo, hi)
-end
+"""The exact two-frame box of each cell (the walk's boxes of a round); a cell without
+sites gets an empty box."""
+exact_boxes(lat, σ, capacity) = frame_boxes(σ, lat, 1:capacity)
 
 """The trackers on the device (`todev` copies; on the CPU, `copy`)."""
 function dev_trackers(todev, t)
@@ -490,7 +479,7 @@ reverse order, a wrong join)."""
 function ordered_sums(case, r, σn; rev = false)
     (; lat, σ, values) = case
     N, a = ndims(lat), host_args(case)
-    boxes = exact_boxes(lat, σ, case.trk.anchor, length(case.kind))
+    boxes = exact_boxes(lat, σ, length(case.kind))
     regs = map(c -> _walk_region(boxes, c, lat), r.list)
     off = [0; cumsum([prod(t[2] for t in g) for g in regs])]
     Q = max(cld(off[end], r.groups), 1)
@@ -798,7 +787,7 @@ function walk_bound(
     for case in cases
         r = run_round(backend, todev, case; lanes, targets)
         m = length(r.list)
-        boxes = exact_boxes(case.lat, case.σ, case.trk.anchor, length(case.kind))
+        boxes = exact_boxes(case.lat, case.σ, length(case.kind))
         sizes = [prod(t[2] for t in _walk_region(boxes, c, case.lat)) for c in r.list]
         off = cumsum(sizes)
         @test m >= 4 && r.wtot[3] == m && r.wtot[1] == off[end]
@@ -1020,7 +1009,7 @@ function target_suite(
     case = with_target!(adjacent_case(; capacity = 6, ops = (DIVIDE, DIVIDE)), 3, 2)
     r = run_round(backend, todev, case; targets = true)
     @test r.wtot[2] == 0 && round_ok(case, r) == ALL_OK
-    boxes = exact_boxes(case.lat, case.σ, case.trk.anchor, length(case.kind))
+    boxes = exact_boxes(case.lat, case.σ, length(case.kind))
     off = cumsum([prod(t[2] for t in _walk_region(boxes, c, case.lat)) for c in r.list])
     k2 = findfirst(==(2), r.list)
     r = run_round(backend, todev, case; targets = true, items = off[k2 - 1] + 1)

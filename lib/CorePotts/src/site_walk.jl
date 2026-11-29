@@ -4,8 +4,8 @@
 # (`allocation_scan.jl`) and reads the scan's results on the device.
 #
 #   boxes    (one launch) the box pass reads the ownership once and gives each listed
-#            event cell its exact box about its anchor (in a round without events every
-#            lane walks no site)
+#            event cell its exact box (in a round without events every lane walks no
+#            site); see "Boxes" below
 #   regions  (one launch, one workgroup) the box of each listed event cell gives its
 #            region of sites, and each event cell records its list position
 #            (`event_of`); an exclusive scan of the region sizes gives each event's first
@@ -124,6 +124,22 @@
 # atomically: integer sums are exact, float sums may differ in the last bits between
 # runs.
 #
+# Boxes. A box keeps no anchor. Per axis of length `E` it holds the least and the largest
+# coordinate of the cell's sites in two frames: frame 0 is the 0-based coordinate `x`,
+# frame 1 is `(x + h) mod E` with `h = E ÷ 2` (rows `1:N` and `N + 1:2N` of the box
+# arrays). In either frame `[lo, hi]` maps back to one circular arc that holds every site
+# of the cell, so either is a valid cover. On a periodic axis the region takes the frame
+# with the smaller span (frame 0 on a tie; a span of `E` is the whole axis): it is the
+# least arc whenever the cell's extent on that axis is below `E / 2`, and a cell that wraps
+# the seam is narrow in frame 1. A closed axis uses frame 0. Every model takes the same
+# boxes, with or without moments.
+#
+# Moments. The trackers hold the moment columns `anchor`, `m1` and `m2` together, or none
+# of them (a model that reads no geometry). Without them the walk binds `nothing` for the
+# columns and their partials, and the moment terms (the run sums, the partials, the fold's
+# updates, the recentering and the join's adds) are empty tuples or no-op methods, so no
+# moment code is compiled.
+#
 # Index bounds of the `@inbounds` below: a list position `k` is ≤ `m` ≤ the capacity,
 # the length of `list`, `first` and `free`; `off` holds capacity + 1 entries; cell ids (`c`,
 # `d`, `q`) are ≤ the capacity, the columns of every tracker and of the boxes; a site `i`
@@ -159,8 +175,9 @@ end
 The site walk of an event round: preallocated buffers and kernels that visit the sites of
 the events that `scan` lists, give them their new owners and update the trackers by
 exact deltas. A round is [`site_walk!`](@ref) after the scan's round. The walk keeps no
-boxes between rounds: each round first finds the exact box of every listed event cell
-about its anchor, in one pass over the lattice (a round without events walks no site).
+boxes between rounds: each round first finds the exact box of every listed event cell, in
+one pass over the lattice (a round without events walks no site). A box needs no anchor:
+it keeps each axis's bounds in two frames (see "Boxes" in the file header).
 
 # Arguments
 - `scan`: the round's [`AllocationScan`](@ref) (its backend, list, daughters and proceed
@@ -171,7 +188,8 @@ about its anchor, in one pass over the lattice (a round without events walks no 
 - `kind`: the kind of every cell slot (the medium has kind 0).
 - `trackers`: `(; volume, anchor, m1, m2, contacts = (), sums = (), mins = (),
   pieces = (), euler, euler_full, clusters)` (the last three optional): the volume and
-  the moment columns (`geometry.jl`; integer moment sums), contact counts
+  the moment columns (`geometry.jl`; integer moment sums; `anchor`, `m1` and `m2` all
+  present or all absent: without them the walk keeps no moments), contact counts
   `(; count, relation, mask)` (a resolved symmetric relation and a kind mask, as in
   [`ContactCount`](@ref), or `mask = nothing` to count every other owner, as a surface
   does, whatever its kind; an integer column needs an unweighted relation, a float column
@@ -402,9 +420,17 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
         )
     )
     t = trackers
-    length(t.volume) == cap && size(t.anchor) == (N, cap) && size(t.m1) == (N, cap) &&
+    length(t.volume) == cap ||
+        throw(DimensionMismatch("the volume must hold the capacity"))
+    n = count(k -> haskey(t, k), (:anchor, :m1, :m2))
+    n in (0, 3) || throw(
+        ArgumentError(
+            "the moment trackers `anchor`, `m1` and `m2` come together or not at all"
+        )
+    )
+    n == 0 || size(t.anchor) == (N, cap) && size(t.m1) == (N, cap) &&
         size(t.m2) == (npairs(N), cap) ||
-        throw(DimensionMismatch("volume and moments must hold the capacity"))
+        throw(DimensionMismatch("the moments must hold the capacity"))
     foreach(_walk_contacts(t)) do x
         length(x.count) == cap ||
             throw(DimensionMismatch("a contact count must hold the capacity"))
@@ -472,6 +498,11 @@ function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
 end
 
 _walk_contacts(t) = haskey(t, :contacts) ? t.contacts : ()
+# the moment columns `(; anchor, m1, m2)`, each `nothing` without moments
+function _walk_moment_cols(t)
+    haskey(t, :m1) || return (; anchor = nothing, m1 = nothing, m2 = nothing)
+    return (; t.anchor, t.m1, t.m2)
+end
 _walk_clusters(t) = haskey(t, :clusters) ? t.clusters : nothing
 
 _walk_check_clusters(::Nothing, lat, cap) = nothing
@@ -599,18 +630,17 @@ function _walk_params(
     nw = length(_walk_float_contacts(trackers))
     ne = length(_walk_euler_cols(trackers))
     own = (;
-        # the exact boxes of the round's event cells about their anchors, empty between
-        # rounds (the box pass sets them, the fold empties them)
-        boxes = (;
-            lo = _walk_fill(b, typemax(Int32), N, cap),
-            hi = _walk_fill(b, typemin(Int32), N, cap),
-        ),
+        # the exact boxes of the round's event cells, per axis in two frames (rows 1:N
+        # and N + 1:2N), empty between rounds (the box pass sets them, the fold empties
+        # them)
+        boxes = _walk_empty_boxes(b, N, cap),
         event_of = z(Int32, cap), off = z(Int32, cap + 1),
         wtot = z(Int32, _WALK_TOTALS),
         pint = z(Int32, 1 + 2 * nc, slots),
-        pmom = z(eltype(trackers.m1), N + npairs(N), slots),
+        pmom = _walk_pmom(b, _walk_moment_cols(trackers).m1, N, slots),
         psum = map(x -> z(eltype(x.sum), slots), _walk_sums(trackers)), gsz = z(Int32, 1),
-        tg = targets ? _walk_tbufs(b, eltype(trackers.m1), N, cap, slots) : nothing,
+        tg = targets ? _walk_tbufs(b, _walk_moment_cols(trackers).m1, N, cap, slots) :
+            nothing,
         # the counts in float columns: their partials in weight units (rows: event cell,
         # then target), and the third cells' units by cell (`_walk_w3`)
         pw = nw > 0 ? z(Int64, 2 * nw, slots) : nothing,
@@ -664,13 +694,27 @@ The buffers of record targets, for `cap` cell slots and `slots` partial slots:
   `lead`, by list position: whether the event was pushed first, so its lane runs the
   target's join;
 - `pmom`: the moment partials of add targets, about the target's anchor (the event's own
-  moment partials are about the event cell's anchor).
+  moment partials are about the event cell's anchor); `nothing` without moments (`m1`).
 """
-function _walk_tbufs(b, TM, N, cap, slots)
+function _walk_tbufs(b, m1, N, cap, slots)
     z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     return (;
         code = z(Int32, cap), top = z(Int32, cap), next = z(Int32, cap),
-        lead = z(Bool, cap), pmom = z(TM, N + npairs(N), slots),
+        lead = z(Bool, cap), pmom = _walk_pmom(b, m1, N, slots),
+    )
+end
+
+"""The moment partials, `N + npairs(N)` rows of `m1`'s type by `slots`; `nothing` without
+moments."""
+_walk_pmom(b, ::Nothing, N, slots) = nothing
+_walk_pmom(b, m1, N, slots) = KernelAbstractions.zeros(b, eltype(m1), N + npairs(N), slots)
+
+"""Empty boxes of `cap` cells on an `N`-axis lattice: `lo` and `hi`, `2N` rows (the two
+frames of each axis) by `cap`."""
+function _walk_empty_boxes(b, N, cap)
+    return (;
+        lo = _walk_fill(b, typemax(Int32), 2N, cap),
+        hi = _walk_fill(b, typemin(Int32), 2N, cap),
     )
 end
 
@@ -692,9 +736,9 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         list = scan.list, first = scan.first, free = scan.free,
         proceed = scan.proceed_words, stotals = scan.totals,
         # the state
-        lat, σ, kind, boxes = (; ref = trackers.anchor, own.boxes.lo, own.boxes.hi),
-        volume = trackers.volume, anchor = trackers.anchor, m1 = trackers.m1,
-        m2 = trackers.m2, contacts = _walk_groups(ints), sums,
+        lat, σ, kind, boxes = (; own.boxes.lo, own.boxes.hi),
+        volume = trackers.volume, _walk_moment_cols(trackers)...,
+        contacts = _walk_groups(ints), sums,
         wcontacts = _walk_groups(_walk_float_contacts(trackers), nsites(lat)), euler,
         mins, pieces,
         clusters = _walk_bind_clusters(_walk_clusters(trackers), own.cw, nsites(lat)),
@@ -792,8 +836,9 @@ round; they must be the hooks the walk was built with, as far as targets go.
 
 After a valid round (`w.buffers.wtot[2] == 0`):
 - every site of a walked event cell holds `g`'s new owner;
-- the volume, moments (`m1`, `m2` about the anchor, recentered as in `geometry.jl`) and
-  site sums of every walked event cell and daughter, and every contact count, equal a
+- the volume, moments (when kept: `m1`, `m2` about the anchor, recentered as in
+  `geometry.jl`) and site sums of every walked event cell and daughter, and every contact
+  count, equal a
   recount from the new ownership with the new kinds (`g`'s kinds; the walk does not write
   the kind column). A daughter takes its parent's anchor before recentering; its trackers
   are set, not added, so a free slot's stale values do not matter. A daughter that
@@ -953,27 +998,27 @@ end
 """
     _walk_region(boxes, c, lattice) -> NTuple{N, (first, length, axis length)}
 
-The region of cell `c`'s box, per axis: the first coordinate, the number of coordinates
-and the axis length. On a periodic axis the coordinates wrap past the axis length once
-(an offset range of at least the axis length is the whole axis); on a closed axis the box
-is cut to the lattice. An empty box has length 0 on every axis.
+The region of cell `c`'s box, per axis: the first coordinate (1-based), the number of
+coordinates and the axis length. On a periodic axis the region takes the box's frame with
+the smaller span (frame 0 on a tie), its least coordinate mapped back to frame 0; the
+coordinates then wrap past the axis length at most once, and a span of the axis length is
+the whole axis. A closed axis takes frame 0. An empty box has length 0 on every axis.
 """
 @inline function _walk_region(b, c, lat::Lattice{N}) where {N}
-    # bounds: c ≤ the capacity columns, k ≤ N rows of the box arrays
+    # bounds: c ≤ the capacity columns; k, N + k ≤ 2N, the rows of the box arrays
     empty = @inbounds(b.lo[1, c]) > @inbounds(b.hi[1, c])
     return ntuple(Val(N)) do k
         E = lat.dims[k]
-        lo = Int(@inbounds b.lo[k, c])
-        hi = Int(@inbounds b.hi[k, c])
-        r = Int(@inbounds b.ref[k, c])
+        lo0, hi0 = Int(@inbounds b.lo[k, c]), Int(@inbounds b.hi[k, c])
+        lo1, hi1 = Int(@inbounds b.lo[N + k, c]), Int(@inbounds b.hi[N + k, c])
+        s0, s1 = hi0 - lo0 + 1, hi1 - lo1 + 1
         if empty
             (1, 0, E)
-        elseif lat.periodic[k]
-            span = hi - lo + 1
-            span >= E ? (1, E, E) : (mod1(r + lo, E), span, E)
+        elseif lat.periodic[k] & (s1 < s0)
+            x = lo1 - (E >> 1)          # frame 1 back to frame 0: x - h, mod E
+            (ifelse(x < 0, x + E, x) + 1, s1, E)
         else
-            a = max(1, r + lo)
-            (a, max(0, min(E, r + hi) - a + 1), E)
+            (lo0 + 1, s0, E)
         end
     end
 end
@@ -1206,24 +1251,26 @@ end
 """
 Lane `t` of workgroup `wg` takes every `W`-th site of its workgroup's consecutive sites of
 the lattice, from the `t`-th (`G` chunks of `W` lanes; none when the round lists no
-event), so the workgroup's lanes read neighboring sites together. It adds the offset of
-every site whose owner's event proceeds to a run box about that owner's anchor. Within a
-row only the first axis changes, so a row keeps the first-axis offsets of the run's cell
-and adds them once, at the row's end or when the run ends. The run continues across sites
-of other owners and is added to the owner's box (atomic, read first) when a site of
-another event cell starts a new run. Returns the last run: `(cell, box)`, cell 0 for none.
+event), so the workgroup's lanes read neighboring sites together. It adds the coordinates
+(both frames, file header "Boxes") of every site whose owner's event proceeds to a run
+box. Within a row only the first axis changes, so a row keeps the first-axis bounds of the
+run's cell in both frames and adds them once, at the row's end or when the run ends. The
+run continues across sites of other owners and is added to the owner's box (atomic, read
+first) when a site of another event cell starts a new run. Returns the last run:
+`(cell, box)`, cell 0 for none.
 """
 @inline function _walk_lane_boxes(p, wg, t, ::Val{N}) where {N}
     lat = p.lat
     E = nsites(lat)
     n1 = lat.dims[1]
+    h1 = n1 >> 1                              # the frame-1 shift of the first axis
     W = p.W
     Q = cld(E, p.G)
     i = (wg - 1) * Q + (t - 1)                # the lane's next site, 0-based
     hi = ifelse(_walk_events(p) > 0, min(wg * Q, E), 0)
     o = _walk_decode(ntuple(k -> (1, lat.dims[k], lat.dims[k]), Val(N)), min(i, E - 1))
-    cc, a, b = Int32(0), ntuple(_ -> 0, Val(N)), _walk_box_empty(Val(N))
-    r = (typemax(Int32), typemin(Int32))  # the run's first-axis offsets in this row
+    cc, b = Int32(0), _walk_box_empty(Val(N))
+    r = _walk_run_empty()           # the run's first-axis bounds in this row, both frames
     lastq, lastok = Int32(0), false
     while i < hi
         m = min(cld(n1 - o[1], W), cld(hi - i, W))     # the lane's sites in this row
@@ -1234,24 +1281,38 @@ another event cell starts a new run. Returns the last run: `(cell, box)`, cell 0
                 ok = q == lastq ? lastok : _alloc_proceeds(p.proceed, q)
                 lastq, lastok = q, ok
                 if ok
-                    b = _walk_row_add(b, r, o, a, lat)
+                    b = _walk_row_add(b, r, o, lat)
                     cc != Int32(0) && _walk_box_merge!(p.boxes, cc, b)
-                    cc, a, b = q, anchor((; p.anchor), q, Val(N)), _walk_box_empty(Val(N))
-                    r = (typemax(Int32), typemin(Int32))
+                    cc, b = q, _walk_box_empty(Val(N))
+                    r = _walk_run_empty()
                 end
             end
             if (q == cc) & (cc != Int32(0))
-                δ = _wrap(o[1] + j * W + 1 - a[1], n1, lat.periodic[1]) % Int32
-                r = (min(r[1], δ), max(r[2], δ))
+                x0 = o[1] + j * W                       # < n1: the row's sites
+                x1 = _walk_shift(x0, h1, n1)
+                r = (
+                    min(r[1], x0 % Int32), max(r[2], x0 % Int32),
+                    min(r[3], x1 % Int32), max(r[4], x1 % Int32),
+                )
             end
         end
-        b = _walk_row_add(b, r, o, a, lat)
-        r = (typemax(Int32), typemin(Int32))
+        b = _walk_row_add(b, r, o, lat)
+        r = _walk_run_empty()
         i += m * W
         o = _walk_skip(o, m * W, lat.dims)
     end
     return cc, b
 end
+
+"""Coordinate `x` (0-based, below `E`) in frame 1: `(x + h) mod E` with `h ≤ E ÷ 2`, by
+one subtraction."""
+@inline function _walk_shift(x, h, E)
+    y = x + h
+    return ifelse(y >= E, y - E, y)
+end
+
+"""An empty run of a row: the first-axis `(lo0, hi0, lo1, hi1)` in frames 0 and 1."""
+@inline _walk_run_empty() = (typemax(Int32), typemin(Int32), typemax(Int32), typemin(Int32))
 
 """Offsets `o` (0-based, first axis fastest) moved on by `s` sites, carried by subtraction
 (no division: a lane's step from row to row spans few rows)."""
@@ -1273,29 +1334,37 @@ end
 @inline _with_entry(o::NTuple{N, Int}, x::Int, k::Int) where {N} =
     ntuple(j -> j == k ? x : o[j], Val(N))
 
-"""Run box `b` grown by the sites of a row (offsets `o`, 0-based, of the row's first-axis
-start) whose first-axis offsets about anchor `a` span `r` (nothing when `r` is empty)."""
-@inline function _walk_row_add(b, r, o::NTuple{N, Int}, a, lat) where {N}
+"""Run box `b` grown by the sites of a row (`o`, the 0-based coordinates of the row's
+first-axis start) whose first-axis bounds in both frames are `r` (`_walk_run_empty`;
+nothing when `r` is empty). The other axes hold `o[k]` and its frame-1 coordinate."""
+@inline function _walk_row_add(b, r, o::NTuple{N, Int}, lat) where {N}
     r[1] > r[2] && return b
-    δ = ntuple(Val(N)) do k
-        k == 1 ? 0 : _wrap(o[k] + 1 - a[k], lat.dims[k], lat.periodic[k])
-    end
-    lo = ntuple(k -> min(b[1][k], k == 1 ? r[1] : δ[k] % Int32), Val(N))
-    hi = ntuple(k -> max(b[2][k], k == 1 ? r[2] : δ[k] % Int32), Val(N))
-    return (lo, hi)
+    d = lat.dims
+    x1 = ntuple(k -> _walk_shift(o[k], d[k] >> 1, d[k]) % Int32, Val(N))
+    lo = (
+        ntuple(k -> k == 1 ? r[1] : o[k] % Int32, Val(N))...,
+        ntuple(k -> k == 1 ? r[3] : x1[k], Val(N))...,
+    )
+    hi = (
+        ntuple(k -> k == 1 ? r[2] : o[k] % Int32, Val(N))...,
+        ntuple(k -> k == 1 ? r[4] : x1[k], Val(N))...,
+    )
+    return (map(min, b[1], lo), map(max, b[2], hi))
 end
 
-"""An empty run box: `(lo, hi)` per axis."""
+"""An empty run box: `(lo, hi)`, each `2N` bounds (frame 0 of every axis, then frame 1)."""
 @inline _walk_box_empty(::Val{N}) where {N} =
-    (ntuple(_ -> typemax(Int32), Val(N)), ntuple(_ -> typemin(Int32), Val(N)))
+    (ntuple(_ -> typemax(Int32), Val(2N)), ntuple(_ -> typemin(Int32), Val(2N)))
 
 """Run box `b` added to the box of cell `c` (atomic min and max, each only when it
-widens the box: most runs of a cell repeat its bounds)."""
-@inline function _walk_box_merge!(bx, c, b)
-    for k in 1:length(b[1])
-        # bounds: c ≤ the capacity, the columns of the boxes; k ≤ N their rows
+widens the box: most runs of a cell repeat its bounds). Unrolled, as
+`_walk_atomic_rows!`."""
+@inline function _walk_box_merge!(bx, c, b::Tuple{NTuple{R}, NTuple{R}}) where {R}
+    ntuple(Val(R)) do k
+        # bounds: c ≤ the capacity, the columns of the boxes; k ≤ 2N, their rows
         b[1][k] < @inbounds(bx.lo[k, c]) && Atomix.@atomic bx.lo[k, c] min b[1][k]
         b[2][k] > @inbounds(bx.hi[k, c]) && Atomix.@atomic bx.hi[k, c] max b[2][k]
+        nothing
     end
     return nothing
 end
@@ -1309,12 +1378,12 @@ without events every lane walks no site and nothing is written.
 """
 @kernel function _walk_boxes!(p, ::Val{M}, ::Val{N}) where {M, N}
     ids = @localmem Int32 (M,)
-    lds = @localmem Int32 (M, 2N, 2)
+    lds = @localmem Int32 (M, 4N, 2)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
     c0, b0 = _walk_lane_boxes(p, wg, t, Val(N))
-    # bounds: t ≤ the lanes ≤ M, the rows of ids and lds; their columns are 2N and 2
+    # bounds: t ≤ the lanes ≤ M, the rows of ids and lds; their columns are 4N and 2
     @inbounds ids[t] = c0
     _lds_set!(lds, t, 1, (b0[1]..., b0[2]...))
     @synchronize
@@ -1333,19 +1402,19 @@ box when both hold the same cell (min and max are idempotent, so the merge is ex
     s = 2 - k % 2
     w = 3 - s
     d = 1 << (k - 1)
-    v = _lds_get(lds, t, s, Val(2N))
+    v = _lds_get(lds, t, s, Val(4N))
     # bounds: t ≤ the lanes, and t - d ≥ 1 when read
     if t > d && @inbounds(ids[t - d]) == @inbounds(ids[t])
-        v = _box_join(v, _lds_get(lds, t - d, s, Val(2N)), Val(N))
+        v = _box_join(v, _lds_get(lds, t - d, s, Val(4N)), Val(2N))
     end
     _lds_set!(lds, t, w, v)
     return nothing
 end
 
-"""Two boxes as `(lo..., hi...)` tuples joined: the minima of the first `N`, the maxima of
-the rest."""
-@inline _box_join(v, u, ::Val{N}) where {N} =
-    ntuple(j -> j <= N ? min(v[j], u[j]) : max(v[j], u[j]), Val(2N))
+"""Two boxes as `(lo..., hi...)` tuples of `R` bounds each joined: the minima of the first
+`R`, the maxima of the rest."""
+@inline _box_join(v, u, ::Val{R}) where {R} =
+    ntuple(j -> j <= R ? min(v[j], u[j]) : max(v[j], u[j]), Val(2R))
 
 """The last lane of each segment of the scan adds its merged run to its cell's box."""
 @inline function _walk_box_tail!(p, ids, lds, t, ::Val{N}) where {N}
@@ -1353,8 +1422,10 @@ the rest."""
     c = @inbounds ids[t]
     tail = (t == p.W) || (@inbounds(ids[min(t + 1, p.W)]) != c)
     (tail & (c != Int32(0))) || return nothing
-    v = _lds_get(lds, t, _scan_buffer(p.steps), Val(2N))
-    _walk_box_merge!(p.boxes, c, (ntuple(j -> v[j], Val(N)), ntuple(j -> v[N + j], Val(N))))
+    v = _lds_get(lds, t, _scan_buffer(p.steps), Val(4N))
+    _walk_box_merge!(
+        p.boxes, c, (ntuple(j -> v[j], Val(2N)), ntuple(j -> v[2N + j], Val(2N)))
+    )
     return nothing
 end
 
@@ -1464,16 +1535,14 @@ end
     return nothing
 end
 
-"""The zero deltas of a run (`m1t`, `m2t`: the moments about an add target's anchor,
-empty in a walk without record targets; `wc`, `wt`: the weight units of the counts in
-float columns; `ec`, `et`: the Euler deltas; `mins`: the empty minimum keys, which pass 1
-carries unchanged and the fold reads). A tracker the walk does not keep has an empty
-tuple."""
+"""The zero deltas of a run (`m1`, `m2`: the moments about the event cell's anchor, empty
+without moments; `m1t`, `m2t`: the moments about an add target's anchor, empty in a walk
+without record targets; `wc`, `wt`: the weight units of the counts in float columns;
+`ec`, `et`: the Euler deltas; `mins`: the empty minimum keys, which pass 1 carries
+unchanged and the fold reads). A tracker the walk does not keep has an empty tuple."""
 @inline function _walk_zero(p, ::Lattice{N}) where {N}
-    TM = eltype(p.pmom)
     dc = map(_ZeroCounts(), p.contacts)
-    m1 = ntuple(_ -> zero(TM), Val(N))
-    m2 = ntuple(_ -> zero(TM), Val(npairs(N)))
+    m1, m2 = _walk_zero_moments(p.pmom, Val(N))
     m1t, m2t = p.tg === nothing ? ((), ()) : (m1, m2)
     sums = map(_ZeroOf(), p.psum)
     wc = map(_ZeroUnits(), p.wcontacts)
@@ -1486,6 +1555,17 @@ tuple."""
 end
 struct _ZeroOf end
 @inline (::_ZeroOf)(a) = zero(eltype(a))
+
+"""The zero moment sums `(m1, m2)` in the partials' type; empty without moments."""
+@inline _walk_zero_moments(::Nothing, ::Val) = ((), ())
+@inline function _walk_zero_moments(pmom, ::Val{N}) where {N}
+    TM = eltype(pmom)
+    return ntuple(_ -> zero(TM), Val(N)), ntuple(_ -> zero(TM), Val(npairs(N)))
+end
+
+"""The anchor of cell `c` (`anchor`), `nothing` without moments."""
+@inline _walk_anchor(::Nothing, c, ::Val) = nothing
+@inline _walk_anchor(a, c, V::Val) = anchor((; anchor = a), c, V)
 struct _ZeroCounts end
 @inline (::_ZeroCounts)(grp) = map(_ -> Int32(0), grp.masks)
 struct _ZeroUnits end
@@ -1521,9 +1601,9 @@ event's slot of workgroup `wg`."""
     d = _walk_daughter(p, k)
     e = f(args, c, k, d)
     t, add = _walk_target(p, k, d)
-    a = anchor((; p.anchor), c, Val(N))
+    a = _walk_anchor(p.anchor, c, Val(N))
     # an add target keeps its anchor; its kind is the moved sites' kind (t ≥ 1 when add)
-    at = add ? anchor((; p.anchor), t, Val(N)) : a
+    at = add ? _walk_anchor(p.anchor, t, Val(N)) : a
     # j: c is itself an add target (it gains sites); tt: the add target is a walked event
     # cell (it loses sites); both only change the Euler attribution
     j = _walk_joined(p.tg, c)
@@ -1644,10 +1724,9 @@ end
     bad = mv & ((n != ev.t) | (ev.add & (kn != ev.kt)))
     # bounds: wtot has 2 entries
     bad && (@inbounds p.wtot[_WALK_STATUS] = Int32(1))
-    TM = eltype(p.pmom)
-    m1, m2 = _walk_moments(acc.m1, acc.m2, min_image(p.lat, x, ev.a), mv, TM)
+    m1, m2 = _walk_moments(acc.m1, acc.m2, p.lat, x, ev.a, mv)
     m1t, m2t = if ev.add
-        _walk_moments(acc.m1t, acc.m2t, min_image(p.lat, x, ev.at), mv, TM)
+        _walk_moments(acc.m1t, acc.m2t, p.lat, x, ev.at, mv)
     else
         acc.m1t, acc.m2t
     end
@@ -1665,10 +1744,12 @@ end
     )
 end
 
-"""The moment sums `(m1, m2)` plus the offset `δ` of a moved site (`mv`), in `TM`; empty
-sums stay empty."""
-@inline _walk_moments(m1::Tuple{}, m2::Tuple{}, δ, mv, TM) = (m1, m2)
-@inline function _walk_moments(m1::NTuple{N}, m2, δ, mv, TM) where {N}
+"""The moment sums `(m1, m2)` plus, for a moved site (`mv`) at `x`, its offset `δ` from
+anchor `a`, in the sums' type; empty sums stay empty (no moments, or no record target),
+and then nothing reads `a`."""
+@inline _walk_moments(m1::Tuple{}, m2::Tuple{}, lat, x, a, mv) = (m1, m2)
+@inline function _walk_moments(m1::NTuple{N, TM}, m2, lat, x, a, mv) where {N, TM}
+    δ = min_image(lat, x, a)
     a = ntuple(q -> m1[q] + ifelse(mv, δ[q] % TM, zero(TM)), Val(N))
     b = ntuple(Val(npairs(N))) do q
         u, v = _pair_axes(Val(N), q)
@@ -2189,16 +2270,13 @@ end
 
 """Column `i` of the slot arrays added into column `j`, then cleared."""
 @inline function _walk_slot_merge!(p, j, i)
-    N = ndims(p.lat)
     # bounds: i, j ≤ m + G - 1 < the columns of the slot arrays (file header); pint has
-    # 1 + 2nc rows, pmom N + npairs(N)
+    # 1 + 2nc rows
     for q in 1:(1 + 2 * p.nc)
         @inbounds p.pint[q, j] += p.pint[q, i]
     end
-    for q in 1:(N + npairs(N))
-        @inbounds p.pmom[q, j] += p.pmom[q, i]
-    end
-    _walk_tslot_merge!(p.tg, N, j, i)
+    _walk_rows_merge!(p.pmom, j, i)
+    _walk_tslot_merge!(p.tg, j, i)
     map(_SlotMerge(j, i), p.psum)
     _walk_rows_merge!(p.pw, j, i)
     _walk_rows_merge!(p.peu, j, i)
@@ -2209,15 +2287,12 @@ end
 
 """Column `j` of the slot arrays set to zero."""
 @inline function _walk_slot_clear!(p, j)
-    N = ndims(p.lat)
     # bounds: as in `_walk_slot_merge!`
     for q in 1:(1 + 2 * p.nc)
         @inbounds p.pint[q, j] = Int32(0)
     end
-    for q in 1:(N + npairs(N))
-        @inbounds p.pmom[q, j] = zero(eltype(p.pmom))
-    end
-    _walk_tslot_clear!(p.tg, N, j)
+    _walk_rows_clear!(p.pmom, j)
+    _walk_tslot_clear!(p.tg, j)
     map(_SlotClear(j), p.psum)
     _walk_rows_clear!(p.pw, j)
     _walk_rows_clear!(p.peu, j)
@@ -2225,8 +2300,8 @@ end
     return nothing
 end
 
-# the rows of slot `i` of a partial array (the weight units, the Euler deltas) added into
-# slot `j`; the rows of slot `j` cleared. No array, no code.
+# the rows of slot `i` of a partial array (the moments, the weight units, the Euler deltas)
+# added into slot `j`; the rows of slot `j` cleared. No array, no code.
 @inline _walk_rows_merge!(::Nothing, j, i) = nothing
 @inline function _walk_rows_merge!(a, j, i)
     for q in 1:size(a, 1)
@@ -2267,22 +2342,10 @@ end
 end
 
 # the add targets' moment partials of slot `i` merged into slot `j`, and cleared
-@inline _walk_tslot_merge!(::Nothing, N, j, i) = nothing
-@inline function _walk_tslot_merge!(tg, N, j, i)
-    # bounds: as in `_walk_slot_merge!`
-    for q in 1:(N + npairs(N))
-        @inbounds tg.pmom[q, j] += tg.pmom[q, i]
-    end
-    return nothing
-end
-@inline _walk_tslot_clear!(::Nothing, N, j) = nothing
-@inline function _walk_tslot_clear!(tg, N, j)
-    # bounds: as in `_walk_slot_merge!`
-    for q in 1:(N + npairs(N))
-        @inbounds tg.pmom[q, j] = zero(eltype(tg.pmom))
-    end
-    return nothing
-end
+@inline _walk_tslot_merge!(::Nothing, j, i) = nothing
+@inline _walk_tslot_merge!(tg, j, i) = _walk_rows_merge!(tg.pmom, j, i)
+@inline _walk_tslot_clear!(::Nothing, j) = nothing
+@inline _walk_tslot_clear!(tg, j) = _walk_rows_clear!(tg.pmom, j)
 
 """`acc` plus the partials of slot `j`."""
 @inline function _walk_slot_add(p, acc, j)
@@ -2291,8 +2354,8 @@ end
     # `_walk_flush!`
     return (;
         moved = acc.moved + @inbounds(p.pint[1, j]),
-        m1 = ntuple(q -> acc.m1[q] + @inbounds(p.pmom[q, j]), Val(N)),
-        m2 = ntuple(q -> acc.m2[q] + @inbounds(p.pmom[N + q, j]), Val(npairs(N))),
+        m1 = _walk_col_add(p.pmom, acc.m1, j, 0),
+        m2 = _walk_col_add(p.pmom, acc.m2, j, N),
         m1t = _walk_tslot(p.tg, acc.m1t, j, 0),
         m2t = _walk_tslot(p.tg, acc.m2t, j, N),
         dc = map(_SlotCounts(p.pint, j, 1), p.contacts, acc.dc),
@@ -2375,12 +2438,11 @@ add target this round, the join takes it next: its moments stay about its anchor
 join's moments are about it) and its weight units wait in its third-cell units, so the
 join recenters it and converts its units once."""
 @inline function _walk_fold_event!(p, k, acc)
-    N = ndims(p.lat)
     c = @inbounds p.list[k]
     t, add = _walk_target(p, k, _walk_daughter(p, k))
     d = ifelse(add, Int32(0), t)
     V = eltype(p.volume)
-    # bounds: c, d ≤ the capacity, the columns of every tracker; rows ≤ N, npairs(N)
+    # bounds: c, d ≤ the capacity, the columns of every tracker
     Vc = @inbounds(p.volume[c]) - acc.moved % V
     @inbounds p.volume[c] = Vc
     _walk_rows!(-, p.m1, acc.m1, c)
@@ -2394,9 +2456,6 @@ join recenters it and converts its units once."""
     map(_MinFold(c, 1), p.mins, acc.mins)
     if d > 0
         @inbounds p.volume[d] = acc.moved % V
-        for q in 1:N
-            @inbounds p.anchor[q, d] = p.anchor[q, c]
-        end
         _walk_rows!(_walk_set, p.m1, acc.m1, d)
         _walk_rows!(_walk_set, p.m2, acc.m2, d)
         map(_CountSet(d), p.contacts, acc.dt)
@@ -2405,9 +2464,24 @@ join recenters it and converts its units once."""
         map(_EulerSet(d), p.euler, acc.et)
         map(_MinFold(d, 2), p.mins, acc.mins)
     end
-    cell = (; p.anchor, p.m1, p.m2)
+    _walk_recenter_fold!(p.anchor, p, c, d, j, Vc, acc.moved % V)
+    return nothing
+end
+
+"""The moments of event cell `c` and set target `d` after the fold (no moments: nothing):
+`d` (when `d > 0`) takes `c`'s anchor, then each is recentered, `c` only when no join
+follows (`j`: the join recenters it) and `d` with volume `Vd`."""
+@inline _walk_recenter_fold!(::Nothing, p, c, d, j, Vc, Vd) = nothing
+function _walk_recenter_fold!(anc, p, c, d, j, Vc, Vd)
+    if d > 0
+        for q in 1:ndims(p.lat)
+            # bounds: q ≤ N, the rows of the anchors; c, d ≤ the capacity, their columns
+            @inbounds anc[q, d] = anc[q, c]
+        end
+    end
+    cell = (; anchor = anc, p.m1, p.m2)
     j || _recenter!(cell, p.lat, c, Vc)
-    d > 0 && _recenter!(cell, p.lat, d, acc.moved % V)
+    d > 0 && _recenter!(cell, p.lat, d, Vd)
     return nothing
 end
 
@@ -2664,7 +2738,7 @@ end
 """The box of cell `c` set empty (after the round)."""
 @inline function _walk_box_clear!(bx, c)
     for k in 1:size(bx.lo, 1)
-        # bounds: c ≤ the capacity, the columns of the boxes; k ≤ N their rows
+        # bounds: c ≤ the capacity, the columns of the boxes; k ≤ 2N, their rows
         @inbounds bx.lo[k, c] = typemax(Int32)
         @inbounds bx.hi[k, c] = typemin(Int32)
     end
@@ -2738,6 +2812,12 @@ anchor, the target's contact deltas and the site sums) added into the trackers o
     return nothing
 end
 
+"""Cell `u` recentered with volume `V` (no moments: nothing)."""
+@inline _walk_recenter!(::Nothing, p, u, V) = nothing
+function _walk_recenter!(anc, p, u, V)
+    return _recenter!((; anchor = anc, p.m1, p.m2), p.lat, u, V)
+end
+
 """
 The add target `u` of a valid round: its events, sorted into list order, each add their
 partials (`Q` items per chunk) to its trackers in that order; the target is recentered
@@ -2762,7 +2842,7 @@ once; then the join hook runs for each event in the same order.
     end
     map(_UnitsAdd(u), p.wcontacts, wt)
     # bounds: u ≤ the capacity, the length of the volume
-    _recenter!((; p.anchor, p.m1, p.m2), p.lat, u, @inbounds p.volume[u])
+    _walk_recenter!(p.anchor, p, u, @inbounds p.volume[u])
     q = q0
     while q != 0
         # bounds: as above; list holds the capacity

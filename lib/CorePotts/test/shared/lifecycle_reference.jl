@@ -10,9 +10,9 @@
 #      waits otherwise; a transitioning division that waits still transitions
 #   4. the list: the events without a daughter (removals, transitions, transitioning
 #      divisions, a rule's value without an event) in id order, then the divisions with
-#      one in id order. Its longest prefix whose regions (each cell's exact box about its
-#      anchor) add up to fewer sites than `items` proceeds; the rest wait (counted as
-#      deferred; their daughters stay free, and their serials are skipped)
+#      one in id order. Its longest prefix whose regions (`ref_regions`) add up to fewer
+#      sites than `items` proceeds; the rest wait (counted as deferred; their daughters
+#      stay free, and their serials are skipped)
 #   5. the new owners from the state before the round: a removed cell's sites go to the
 #      medium; a division gives its daughter the sites on the positive side of the plane
 #      through the centroid
@@ -20,8 +20,9 @@
 #   7. per division: the daughter copies the parent's other columns, takes the next
 #      generation and its serial; then a removed cell and every daughter lose their links
 #      (each partner drops them)
-#   8. the trackers recounted from the new ownership: the volume, the moments about the
-#      anchor (a daughter takes its parent's) then recentered, the surface (every other
+#   8. the trackers recounted from the new ownership: the volume, the moments (when the
+#      state keeps them) about the anchor (a daughter takes its parent's) then
+#      recentered, the surface (every other
 #      owner counts, whatever its kind), the contact counts, the Euler columns and the
 #      pieces columns (face and full adjacency); then `divide!` per division
 #   9. the frozen mask by the standard rule, recomputed over every site
@@ -35,22 +36,49 @@ function ref_event(e)
     return (b == EVENT_TRANSITION || b != e, b)
 end
 
-"""The number of sites in the exact box of each cell of `σ` about its anchor (0 without
-sites): the walk's region of the cell."""
-function ref_regions(σ, lat, anchor, cap)
+"""The number of sites in the walk's region of each cell of `σ` (0 without sites): per
+axis of length `E`, the span of the cell's coordinates `x` (0-based) or, on a periodic
+axis when it is smaller, of `(x + E ÷ 2) mod E`."""
+function ref_regions(σ, lat, cap)
     N = ndims(lat)
-    lo = fill(typemax(Int), N, cap)
-    hi = fill(typemin(Int), N, cap)
+    lo = fill(typemax(Int), 2N, cap)
+    hi = fill(typemin(Int), 2N, cap)
     for i in eachindex(σ)
         c = σ[i]
         c == 0 && continue
-        δ = min_image(lat, coordinates(lat, i), ntuple(q -> Int(anchor[q, c]), N))
-        lo[:, c] .= min.(lo[:, c], δ)
-        hi[:, c] .= max.(hi[:, c], δ)
+        x = coordinates(lat, i) .- 1
+        f = (x..., ntuple(k -> mod(x[k] + lat.dims[k] ÷ 2, lat.dims[k]), N)...)
+        lo[:, c] .= min.(lo[:, c], f)
+        hi[:, c] .= max.(hi[:, c], f)
     end
-    # a periodic axis wraps: a span of the whole axis or more covers it once
-    span(c) = prod(min.(hi[:, c] .- lo[:, c] .+ 1, collect(lat.dims)))
-    return [lo[1, c] > hi[1, c] ? 0 : span(c) for c in 1:cap]
+    function span(c, k)
+        s0, s1 = hi[k, c] - lo[k, c] + 1, hi[N + k, c] - lo[N + k, c] + 1
+        return lat.periodic[k] && s1 < s0 ? s1 : s0
+    end
+    return [lo[1, c] > hi[1, c] ? 0 : prod(k -> span(c, k), 1:N) for c in 1:cap]
+end
+
+"""The moments of `cell` recounted from `σ` about each cell's anchor (a daughter, of
+`daughter`, takes its parent's from `anchor0`), then recentered."""
+function ref_moments!(cell, σ, lat, daughter, anchor0)
+    N = ndims(lat)
+    for c in eachindex(daughter)
+        d = daughter[c]
+        d > 0 && (cell.anchor[:, d] .= anchor0[:, c])
+    end
+    cell.m1 .= 0
+    cell.m2 .= 0
+    for i in eachindex(σ)
+        c = σ[i]
+        c == 0 && continue
+        a = ntuple(q -> Int(cell.anchor[q, c]), N)
+        δ = min_image(lat, coordinates(lat, i), a)
+        CorePotts._accumulate!(cell.m1, cell.m2, c, δ, 1)
+    end
+    for c in eachindex(cell.volume)
+        CorePotts._recenter!(cell, lat, c, Int(cell.volume[c]))
+    end
+    return nothing
 end
 
 """The pieces columns of `cell` (those present) recounted from `σ` by
@@ -97,8 +125,9 @@ function reference_round!(
     lc.release === nothing || foreach(c -> lc.release(st, Int32(c)), 1:cap)
     σ0 = copy(st.ownership)
     vol0 = copy(cell.volume)
-    anchor0 = copy(cell.anchor)
-    m10 = copy(cell.m1)
+    moments = haskey(cell, :m1)
+    anchor0 = moments ? copy(cell.anchor) : nothing
+    m10 = moments ? copy(cell.m1) : nothing
     kind0 = copy(cell.kind)
     raw = [
         vol0[c] > 0 ? Int32(lc.trigger(st, p, ctx, key, mcs, Int32(c))) : Int32(0)
@@ -129,7 +158,7 @@ function reference_round!(
         filter(c -> raw[c] != 0 && !plain(c), 1:cap);
         filter(c -> plain(c) && daughter[c] > 0, 1:cap)
     ]
-    reach = cumsum(ref_regions(σ0, lat, anchor0, cap)[list])
+    reach = cumsum(ref_regions(σ0, lat, cap)[list])
     walked = count(<(items), reach)
     for c in list[(walked + 1):end]
         deferred += 1
@@ -221,25 +250,9 @@ function reference_round!(
     # round)
     divide_first && foreach(c -> daughter[c] > 0 && divide!(c), 1:cap)
     # 8: trackers
-    parent = zeros(Int, cap)
-    foreach(c -> daughter[c] > 0 && (parent[daughter[c]] = c), 1:cap)
-    for c in 1:cap
-        parent[c] > 0 && (cell.anchor[:, c] .= anchor0[:, parent[c]])
-    end
     cell.volume .= 0
-    cell.m1 .= 0
-    cell.m2 .= 0
-    for i in eachindex(σ)
-        c = σ[i]
-        c == 0 && continue
-        cell.volume[c] += 1
-        a = ntuple(q -> Int(cell.anchor[q, c]), N)
-        δ = min_image(lat, coordinates(lat, i), a)
-        CorePotts._accumulate!(cell.m1, cell.m2, c, δ, 1)
-    end
-    for c in 1:cap
-        CorePotts._recenter!(cell, lat, c, Int(cell.volume[c]))
-    end
+    foreach(c -> c > 0 && (cell.volume[c] += 1), σ)
+    moments && ref_moments!(cell, σ, lat, daughter, anchor0)
     if haskey(cell, :surface) && haskey(ctx, :surface)
         T_s = eltype(cell.surface)
         cell.surface .= recompute_surface(σ, lat, ctx.surface, cap; T = T_s)

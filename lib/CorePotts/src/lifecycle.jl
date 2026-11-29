@@ -744,6 +744,13 @@ function LifecycleCache(
     )
     T = Exec.default_float(backend)
     device = if pipeline === nothing
+        # the pipeline needs the moments only for a division (counted, thrown on the host)
+        st === nothing || haskey(st.cell, :m1) || throw(
+            ArgumentError(
+                "the lifecycle planner needs the moment trackers: add \
+                `init_moments(σ, lattice, capacity)` to the cell state"
+            )
+        )
         LifecyclePlanner(backend, N, capacity, st; fused_limits...)
     else
         q = pipeline

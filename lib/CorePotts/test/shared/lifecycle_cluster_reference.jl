@@ -141,7 +141,7 @@ function reference_cluster_round!(
         filter(c -> raw[c] != 0 && !late(c), 1:cap);
         filter(c -> late(c) && first[c] >= 0, 1:cap)
     ]
-    reach = cumsum(ref_regions(σ0, lat, pre.anchor, cap)[list])
+    reach = cumsum(ref_regions(σ0, lat, cap)[list])
     walked = falses(cap)
     foreach(c -> walked[c] = true, list[1:count(<(items), reach)])
     # the targets and their serial offsets

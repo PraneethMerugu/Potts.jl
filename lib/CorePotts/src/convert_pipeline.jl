@@ -202,10 +202,7 @@ function ConvertPipeline(
     lat, tr = o.ctx.lattice, _lc_trackers(st, o.ctx)
     N = ndims(lat)
     # stand-in boxes for the probe (the walk's are not built yet)
-    stand = (;
-        lo = _walk_fill(backend, typemax(Int32), N, 1),
-        hi = _walk_fill(backend, typemin(Int32), N, 1),
-    )
+    stand = _walk_empty_boxes(backend, N, 1)
     a0 = _with_round(
         _launch_args(
             k, merge(host, _lc_scan_args(scan, nothing), _cv_walk_args(scan, stand))

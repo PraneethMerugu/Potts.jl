@@ -5,8 +5,8 @@
 #      order: a live `from` other than its `to` is bid for, and the highest entity wins
 #   2. the candidate of each `from`: an add event with a live `to` (which may itself be a
 #      candidate: chains and cycles), a slot event without one (only with a `fresh` kind).
-#      The longest prefix of the candidates in id order whose regions (each `from`'s box
-#      about its anchor) add up to fewer sites than `items` proceeds; the rest wait (they
+#      The longest prefix of the candidates in id order whose regions (each `from`'s,
+#      `ref_regions`) add up to fewer sites than `items` proceeds; the rest wait (they
 #      decide nothing and convert nothing; counted as `waited`)
 #   3. `decide` at every site of every candidate's `from` (with `to = 0` for a slot event),
 #      on the state at the start of the pass; the flags count every site that decides to
@@ -73,7 +73,7 @@ function cv_reference_round!(
         ev[f] = t > 0 ? 1 : 2
     end
     cands = filter(f -> ev[f] > 0, 1:cap)
-    reach = cumsum(ref_regions(σ0, lat, anchor0, cap)[cands])
+    reach = cumsum(ref_regions(σ0, lat, cap)[cands])
     walked = count(<(items), reach)
     waited = length(cands) - walked
     foreach(f -> ev[f] = 0, cands[(walked + 1):end])

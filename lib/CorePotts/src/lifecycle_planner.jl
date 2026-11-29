@@ -1520,6 +1520,7 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
     nocluster = δ(_ACC_NOCLUSTER)
     badtrans = δ(_ACC_BADTRANS)
     invalid = _invalid_rounds(D)
+    nomoments = _nomoment_divisions(D)
     D.acc_seen .= D.acc
     if integ.mscratch !== nothing
         counted_copy!(stats, D.mask, D.dv.mask)
@@ -1545,6 +1546,12 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
         throw(ArgumentError("lifecycle: EVENT_DIVIDE_CLUSTER needs cluster state \
             (`init_clusters`)"))
     badtrans > 0 && throw(_bad_transition_error(badtrans))
+    nomoments > 0 && throw(
+        ArgumentError(
+            "lifecycle: a division needs the moment trackers: add \
+            `init_moments(σ, lattice, capacity)` to the cell state"
+        )
+    )
     invalid > 0 && throw(
         AssertionError(
             "lifecycle: $invalid round(s) with an invalid allocation or site walk; " *
