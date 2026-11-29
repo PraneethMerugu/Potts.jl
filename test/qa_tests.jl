@@ -762,8 +762,8 @@ end
         root = joinpath(@__DIR__, "..")
         qa_error_rules(
             root;
-            # the two read-set checks of the copy step's code (`src/codegen.jl`)
-            reviewed_invariants = ["src/codegen.jl", "src/codegen.jl"],
+            # the read-set check of the copy step's code (`src/codegen.jl`)
+            reviewed_invariants = ["src/codegen.jl"],
             allowed_bcs_files = [
                 joinpath(root, "src", "macro.jl"),
                 joinpath(root, "test", "fields_couple_checks_tests.jl"),
