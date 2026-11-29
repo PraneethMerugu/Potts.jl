@@ -6226,7 +6226,8 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   or reference. The variables whose values reach a cell index are those a referent reads
   (through `root`, a dereference, a chain or relationship query, or `x[e]` with `e` a
   number, a numeric value or a cluster), together with those their written values read.
-  `x[e]` reads plainly only when `e` is `old`, `new`, 0, a cell of a site (`owner[s]`, a
+  `x[e]` reads plainly only when `e` is `old`, `new`, 0, another cell-sorted index
+  (`owner[s]`, `neighbor_owner`, `a` and `b` of an edge, `pivot` of an angle, `id`, a
   bound cell) or an `ifelse` whose branches are only those; any other index reads as
   stored at slot `root(e)`. That read records the referent and keeps the plain read's
   value: a dead cell's stored value, not the medium's (amended after review 2026-11-29;

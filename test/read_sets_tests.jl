@@ -628,6 +628,23 @@ end
     medium = at_index(0.0)
     @test at_index(2.0)[1] != medium[1]
     @test all(v -> at_index(v) == medium, (2.5, -1.0, NaN, Inf, 3.0e9))
+    # a dead cell read through a number reads as stored, not as the medium, and the read
+    # is recorded: the read set holds the cell and `read_cell` logs it
+    k = 5
+    pick = ((u, pr),) -> pr.new ∉ (0, k) && pr.old != k
+    u, prop = first(filter(pick, random_copies(prob; n = 40)))
+    u = deepcopy(u)
+    medium = at_index(0.0)[1]
+    alive = at_index(k)[1]
+    u.ownership[u.ownership .== k] .= 0
+    u.cell.volume[k] = 0
+    dead = at_index(k)
+    @test alive != medium
+    @test dead[1] == alive
+    @test all(==([k]), dead[2])
+    logged, allowed = logged_reads(prob, u, prop)
+    @test k in logged
+    @test k in allowed
     # a cell variable read at a cluster's root is read through the root as a referent
     @potts_model RSClusterRoot begin
         @kinds medium seg
