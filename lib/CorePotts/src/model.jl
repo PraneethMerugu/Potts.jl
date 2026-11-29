@@ -240,10 +240,11 @@ end
 
 """
     Footprint(; read = 1, write = 0, source_read = -1, source_write = -1,
-              cluster_roots = false)
+              cluster_roots = false, third_cell_writes = true)
 
 The lattice distances that a model's copy-step functions read and write, which set the
-spacing of [`CheckerboardCPM`](@ref)'s blocks, and whether they reach cluster totals.
+spacing of [`CheckerboardCPM`](@ref)'s blocks, whether they reach cluster totals, and
+whether a commit writes cells other than the copy's two cells.
 
 The distances are Chebyshev distances in sites. Reads and writes anchored at the source
 reach [`radius`](@ref)`(proposal)` further from the target. The effective read distance is
@@ -259,6 +260,13 @@ non-integer values to them (a float `cluster_surface`). Integer adds alone, as
 [`commit_cluster_volume!`](@ref) makes, give the same totals in any order and do not need
 it. Symbolic models (`Potts.PottsProblem`) set it from their generated code.
 
+A commit that writes the columns of third cells, such as a contact-count tracker that
+counts the target's neighbors' contacts, makes `CheckerboardCPM` on the CPU treat every
+cell within the spacing of a target as written. With `third_cell_writes = false`, only the
+cells of the copy zone (the active sites and their proposal neighbors) count as written,
+and fewer phases run one item after another. Symbolic models set it from their
+contact-count and Euler trackers, links and relationships.
+
 # Keywords
 - `read = 1`: the largest distance from the target that the functions read.
 - `write = 0`: the largest distance from the target that they write, besides the target
@@ -268,6 +276,8 @@ it. Symbolic models (`Potts.PottsProblem`) set it from their generated code.
   none.
 - `cluster_roots = false`: whether the functions read the cluster totals of a copy's cells
   or add non-integer values to them. The state then needs a `cluster` cell column.
+- `third_cell_writes = true`: whether a commit can write the columns of cells other than
+  the copy's `old` and `new` (and their cluster totals).
 
 # Examples
 ```jldoctest
@@ -285,6 +295,7 @@ Base.@kwdef struct Footprint
     source_read::Int = -1
     source_write::Int = -1
     cluster_roots::Bool = false
+    third_cell_writes::Bool = true
 end
 
 """
