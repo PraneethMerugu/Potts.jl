@@ -89,6 +89,11 @@ weak (λ_act = 100), and about 1 % faster at λ_act = 300.
   block spacing therefore gain nothing from threads. The same holds for read sets: chains,
   links and references that span blocks make their phases run inline, and a fold over the
   cells in a drive, constraint or `@on_copy` update makes almost every phase run inline.
+  So does a reference whose cell the compiler cannot name for one cell: one chosen by a
+  condition on both `old` and `new`, or one reached through a reference that an
+  `@on_copy` update writes (as `partner[partner[old]]` when an update writes `partner`).
+  Its read set is every cell, so such a model gains nothing from threads on the CPU
+  checkerboard.
   On a device, the outcome depends on the timing of the work items, so the same seed does
   not give the same run.
 - **Threads on the CPU.** Each phase runs in workgroups of 256 blocks, spread over the

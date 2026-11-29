@@ -6220,17 +6220,23 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   references), recorded while the copy-step code is generated. A model without such reads
   gets `reads = nothing`, as all ten gate models do.
 - **Written references (review 2026-11-28).** An `@on_copy` update that writes a reference
-  records the written value as a referent: for `partner[new] ~ partner[old]`, the cell
-  that `partner[c]` names joins the read set of every cell c. A later copy in the same
-  launch can read that cell through the new reference, and the written value is computed
-  from the state at the start of the phase, so the read set of the writer covers it. An
-  earlier version refused such writes in any model with read sets; the refusal is
+  records the written value as a referent: for `partner[new] ~ other[old]`, the cell that
+  `other[c]` names joins the read set of every cell c. A later attempt of the same work
+  item can read that cell through the new reference. A one-level value (`partner[old]`,
+  `other[old]`) evaluated at a written cell gives the value written there, which is again
+  the value of a recorded referent at a copy-zone cell, so the read sets cover every
+  chain of such writes. This fails when a referent dereferences the value of a written
+  reference: a written `partner[partner[old]]` reaches partner³(c) and further over the
+  item's attempts, and a read `volume[partner[partner[new]]]` after `partner[new] ~
+  other[old]` reaches `partner[other[c]]`. Such a model's read set is every cell. An
+  earlier version refused reference writes in any model with read sets; the refusal is
   deleted. Values `old`, `new` and 0 are cells of the item's own box and add nothing.
 - **Every cell as the fallback.** A referent whose cell the read set cannot name
   evaluates to every cell, as a fold does: a referent that mixes `old` and `new`
   (`ifelse(volume[old] > volume[new], partner[old], partner[new])`), one that uses a name
-  the read set cannot bind, and the sibling scan of `cluster_sibling`. No solver refuses
-  such a model (D-332).
+  the read set cannot bind, the sibling scan of `cluster_sibling`, and the written
+  references above. No solver refuses such a model (D-332), but its phases on the CPU
+  checkerboard run almost all inline, so it gains nothing from threads.
 - **Logged reads and the generation check.** Every copy-time read of another cell's
   volume, and every column read through a referent (`_deref` and the other dereference
   helpers, `_alive_slot`, `_count_dead`), goes through `CorePotts.read_cell`. Moments are
