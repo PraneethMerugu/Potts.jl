@@ -1053,7 +1053,7 @@ function target_controls(backend, todev)
     function bump!(w)
         v = Array(w.buffers.tg.pmom)
         v[1, :] .+= 1
-        return copyto!(w.buffers.tg.pmom, todev(v))
+        return copyto!(w.buffers.tg.pmom, v)
     end
     case = with_target!(base(), 3, 1)
     r = run_round(backend, todev, case; targets = true, corrupt! = bump!)

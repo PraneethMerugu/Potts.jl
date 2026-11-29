@@ -49,8 +49,8 @@ function Base.fill!(a::_PairedArray, v)
 end
 # host copies (the words are copied, then joined or split on the host)
 Base.Array(a::_PairedArray) = _paired_join.(Array(a.lo), Array(a.hi))
-function Base.copyto!(a::_PairedArray, src::AbstractArray)
-    v = Array(src) .% Int64
+function Base.copyto!(a::_PairedArray, src::Array)
+    v = src .% Int64
     copyto!(a.lo, _paired_lo.(v))
     copyto!(a.hi, _paired_hi.(v))
     return a
