@@ -751,7 +751,9 @@ end
     # The read check folds the read sets alone, not the rest of the box: a contact energy
     # reads the box corners (Moore(1)) outside the copy zone (von Neumann proposals), and
     # every item of a phase run as one launch still makes the copies and ΔH it makes
-    # alone. The 3² cells touch, and partners lie seven cells apart, in other work items.
+    # alone. The 3² cells touch; every fifth cell's partner lies seven cells on, in another
+    # work item, and the other cells are their own partners, so only some phases have an
+    # item that reads a cell another item can change.
     @potts_model RSBoxRef begin
         @kinds medium seg
         @variables partner(cell)::CellRef
@@ -771,7 +773,10 @@ end
     nb = maximum(σb)
     box_ref = PottsProblem(
         RSBoxRef(; name = :r),
-        [ownership => σb, kind => fill(:seg, nb), :partner => mod1.((1:nb) .+ 7, nb)],
+        [
+            ownership => σb, kind => fill(:seg, nb),
+            :partner => [c % 5 == 0 ? mod1(c + 7, nb) : c for c in 1:nb],
+        ],
         (0, 1); kw...
     )
     claim = init(box_ref, CheckerboardCPM()).cache.claim
