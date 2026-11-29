@@ -6351,7 +6351,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   `old`, `new`, the owners of the target and the source and their cluster roots, such as
   a drive's `volume[owner[n]]` (`_reads_other_cells`, on the generated copy step). It is
   false otherwise. `@on_copy` writes only `x[new]`, `x[old]` or `x[target]`, so its
-  writes need no box. With the fact, the scan claims the box round each
+  writes need no box. With the fact, the scan claims the box around each
   mobile target (all offsets, frozen cells included), and with `cluster_roots` the
   cluster roots of the box cells as well as of the copy-zone cells: a box cell's cluster
   totals can be read (`cluster_volume[owner[n]]`) while another item changes them.

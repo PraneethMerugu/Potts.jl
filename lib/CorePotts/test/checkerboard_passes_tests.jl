@@ -440,7 +440,7 @@ end
         inline(σ, ph; kw...) = check(σ, ph; kw...)[1]
         # Brute force: block i is live when a mobile site of its sub-region and a mobile
         # neighbor of it hold two owners; it writes W (the owners of those mobile sites,
-        # and with `box` the box of radius `need` round every mobile site) and reads R
+        # and with `box` the box of radius `need` around every mobile site) and reads R
         # (the read sets of the copy-zone cells). The phase runs inline when W of one live
         # block meets W or R of another, in cells or in cluster roots (the roots of W
         # cells, and of read-set cells).
@@ -505,7 +505,7 @@ end
         # a cluster over two blocks makes the phase inline only when roots are claimed
         @test inline(σ, 1; cluster = [1, 1, 3, 4], roots = true)
         @test !inline(σ, 1; cluster = [1, 1, 3, 4], roots = false)
-        # a read of a cell another block writes, either way round
+        # a read of a cell another block writes, either way around
         @test inline(σ, 1; R = [[2], Int[], Int[], Int[]])
         @test inline(σ, 1; R = [Int[], [1], Int[], Int[]])
         # reads of 0, of the item's own cell and of an id past the capacity

@@ -406,10 +406,10 @@ end
 # Frozen sites. A copy needs a mobile target and a mobile source (`block_attempt!` returns
 # before any read of a cell otherwise), so its two cells are owners of mobile sites: the
 # copy zone counts only a mobile site of the sub-region and its mobile proposal neighbors,
-# and the box of `other_cells` is taken round mobile targets only. A cell seen only at
-# frozen sites, such as a frozen frame, is no item's claim. The box keeps frozen cells round
-# a mobile target: a tracker writes cells next to the target whether frozen or not. The
-# mask changes only between sweeps (`refresh_frozen!`, events), so the scan and the
+# and the box of `other_cells` is taken around mobile targets only. A cell seen only at
+# frozen sites, such as a frozen frame, is no item's claim. The box keeps frozen cells
+# around a mobile target: a tracker writes cells next to the target whether frozen or not.
+# The mask changes only between sweeps (`refresh_frozen!`, events), so the scan and the
 # attempts read the same one.
 #
 # Null items. An item is null when every mobile site of its sub-region and every
@@ -492,7 +492,7 @@ function _claim_offsets(poffs, need::Int, ::Val{N}) where {N}
     return offs, np
 end
 
-# whether the box of radius `need` round x lies inside the lattice without wrapping
+# whether the box of radius `need` around x lies inside the lattice without wrapping
 @inline function _interior(lat::Lattice{N}, x::NTuple{N, Int}, need::Int) where {N}
     return all(ntuple(d -> (x[d] > need) & (x[d] + need <= lat.dims[d]), Val(N)))
 end
@@ -593,7 +593,7 @@ function _scan_item!(m, blk::Int)
     end
     @inbounds m.live[blk] = live                         # bounds: blk ≤ nblocks
     (live && m.box) || return false
-    # the box round each mobile target: a model whose copy step reads or writes other cells
+    # the box around each mobile target: a model whose copy step reads or writes other cells
     for idx in CartesianIndices(side)
         x = map((l, j) -> l + j, lo, Tuple(idx))
         t = linear_index(lat, x)

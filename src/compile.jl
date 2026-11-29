@@ -1212,7 +1212,7 @@ end
 
 # Whether a commit can write a cell other than the copy's two cells (and their cluster
 # roots): a contact-count tracker counts the target's neighbors' contacts, an Euler tracker
-# updates every owner of the windows round the target, and links and relationships tie a
+# updates every owner of the windows around the target, and links and relationships tie a
 # cell's state to other cells. The other commit hooks (volume, surface, moments, cluster
 # totals, pieces) and `@on_copy` updates write only `old`, `new` and their roots. The
 # problem also sets `other_cells` when the generated copy step reads a column that copies
