@@ -480,6 +480,9 @@ function _index_steady(r, wrote, stable, top = true)
     a = r.args
     steady(x, t = false) = _index_steady(x, wrote, stable, t)
     f === :_cellval && return _column_steady(a[2], wrote, stable, top) && steady(a[3])
+    # `_slot_read(ctx, column, r)`, `_slot_birth(ctx, cell, r)`: stored values, 0 outside
+    f === :_slot_read && return _column_steady(a[3], wrote, stable, top) && steady(a[4])
+    f === :_slot_birth && return steady(a[4])
     # `_deref(ctx, column, volume, r, d)`
     f === :_deref && return top && _zero_value(a[6]) &&
         _column_steady(a[3], wrote, stable, true) && steady(a[5])
@@ -521,7 +524,8 @@ end
 # positions of their referent arguments in the call (`ex.args`)
 const _REFERENT_READS = (
     _alive_slot = (4,), _deref = (5,), _deref_volume = (4,), _deref_kind = (4,),
-    _deref_cluster = (4,), _deref_birth = (4,), _count_dead = (6,),
+    _deref_cluster = (4,), _deref_birth = (4,), _count_dead = (6,), _slot_read = (4,),
+    _slot_birth = (4,),
     _ref_centroid_axis = (5,), _separation_axis = (5, 6),
 )
 # the copy-step calls that scan every cell, and those that read link partners or chain
