@@ -40,7 +40,8 @@
 # phase's items share no cell, read no cell another item can change and write only their
 # own sites, so the live columns they read cannot be changed under them. A phase that runs
 # on one task anyway (one workgroup, or one thread: `_one_task`) skips the check and runs
-# inline.
+# inline, unless the model defers whole-cell searches to a serial pass: an inline phase
+# decides those in place, so such a model always takes the check.
 #
 # The CPU. Every coloring phase is one KA launch, whatever its size, in workgroups of a
 # fixed number of blocks (`BLOCK_GROUP`; KA's CPU backend spreads them over at most one task
@@ -818,11 +819,13 @@ _window(::Nothing) = 0
 _window(h::ConnectivityHooks) = h.window
 
 # Whether a CPU phase of `nb` blocks runs on one task: one workgroup (KA runs a launch of
-# one workgroup on the calling task), or one thread. Such a phase runs inline in block
-# order with no scan. That is the order of a one-task launch, and a coloring phase gives
-# the same decisions in any order, so the run is the one the scan would give, except that
-# whole-cell searches are decided in place (as in any inline phase) rather than after the
-# phase. The condition is structural, not a tuned size.
+# one workgroup on the calling task), or one thread. Such a phase of a model with no
+# serial pass runs inline in block order with no scan. That is the order of a one-task
+# launch, and a coloring phase gives the same decisions in any order, so the run is the one
+# the scan would give. A model with a serial pass always takes the scan: an inline phase
+# decides whole-cell searches in place, a launched one after the phase, so skipping the
+# scan would make the decisions depend on the lattice size and the thread count. The
+# condition is structural, not a tuned size.
 _one_task(nb::Int) = Threads.nthreads() == 1 || nb <= BLOCK_GROUP
 
 # whether the serial pass runs after each phase (a type-level choice: a model with copies to
@@ -849,8 +852,9 @@ function checkerboard_mcs!(
     launches = 0
     j, np = part
     P = length(order)
-    # on the CPU, a phase that runs on one task runs inline with no scan (`_one_task`)
-    inline = cache.host && _one_task(nblocks(l))
+    # on the CPU, a phase that runs on one task runs inline with no scan (`_one_task`),
+    # unless whole-cell searches would move from the serial pass into the phase
+    inline = cache.host && !serial && _one_task(nblocks(l))
     for q in ((j - 1) * P ÷ np + 1):(j * P ÷ np)
         ph = @inbounds order[q]                      # q ∈ 1:P (the range above)
         off = phase_offset(l, ph)

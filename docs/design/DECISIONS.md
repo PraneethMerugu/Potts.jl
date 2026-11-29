@@ -6337,8 +6337,11 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   mark costs more than base's scan.
 - **One-task path.** A phase that runs on one task anyway (one thread, or at most one
   workgroup of 256 blocks) skips the check and the launch and runs its blocks inline in
-  block order. The condition is structural, not a tuned cutoff. Such a phase decides its
-  whole-cell searches in place, as an inline phase does.
+  block order. The condition is structural, not a tuned cutoff. Amended 2026-11-29 (user
+  ruling, one-path audit): a model with a serial pass (deferred whole-cell searches, or an
+  exact post check) never takes this path. An inline phase decides those searches in
+  place and a launched one after the phase, so the shortcut made the decisions depend on
+  the lattice size and the thread count. Such a model always takes the check.
 - **Copy zone (amends RL-Q3).** An item claims the owners of its mobile sites and of their
   mobile proposal neighbors (the copy zone), not every cell of its box, unless the copy
   step reads or writes cells beyond `old` and `new`. The compiler states that as a fact,
