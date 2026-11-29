@@ -371,24 +371,45 @@ function _reads_function(c::CompiledPottsSystem, refs)
         )
     end
     vals = Dict{Any, Any}(r.name => r.ex for (r, _) in refs if r isa _OnCopyValue)
-    read = Any[r for (r, _) in refs if !(r isa _OnCopyValue || r isa _WrittenRef)]
-    wrote = [r for (r, _) in refs if r isa _WrittenRef]
-    # a value written to a reference is read only where the copy step reads a referent
-    written = isempty(read) ? Any[] : Any[r.ex for r in wrote]
-    # A referent that uses the value of a written reference other than as its own value
-    # (`partner[partner[old]]` or `next(chain, partner[old])`, written or read, when
-    # `partner` is written): the later attempts of one work item follow written values
-    # from cell to cell, to cells that no read set holds, so the read set is every cell
-    names = Set{Symbol}(r.name for r in wrote)
-    all_cells = !isempty(written) &&
-        any(r -> _follows_written(_as_referent(r, vals), names), [read; written])
+    read = Any[
+        _as_referent(r, vals)
+            for (r, _) in refs if !(r isa _OnCopyValue || r isa _WrittenRef)
+    ]
+    # the values that on-copy updates write to each cell variable (`nothing`: a copy cell)
+    wrote = Dict{Symbol, Vector{Any}}()
+    for (r, _) in refs
+        r isa _WrittenRef && push!(get!(wrote, r.name, Any[]), r.ex)
+    end
+    # The cell variables whose values reach a cell index: those a referent reads and, as a
+    # written value is read where its variable is, those their written values read. Their
+    # written values are referents too: later attempts of the phase read the cells they
+    # name.
+    reach = foldl((a, r) -> _cell_columns!(a, r), read; init = Set{Symbol}())
+    grown = true
+    while grown
+        n = length(reach)
+        for (x, exs) in wrote, ex in exs
+            x in reach && ex !== nothing && _cell_columns!(reach, ex)
+        end
+        grown = length(reach) > n
+    end
+    written = Any[
+        :(Int32($ex)) for (x, exs) in wrote if x in reach for ex in exs if ex !== nothing
+    ]
+    # A referent whose value can change between the attempts of one phase other than to a
+    # value the read sets visit: the later attempts of a work item read cells that no read
+    # set holds, so the read set is every cell (`_index_steady`)
+    stable = _stable_columns(c, keys(wrote))
+    all_cells = !all(r -> _index_steady(r, keys(wrote), stable), [read; written])
     seen = Set{Any}()
     for r in Iterators.flatten((read, written))
         all_cells && break
         all_cells = r === _ALL_CELLS
         all_cells && break
-        r = _as_referent(r, vals)
-        key = _one_side(r)           # old and new both stand for c: one visit per referent
+        # old and new both stand for c, and a written value's `Int32` conversion is a no-op
+        # on a cell id: one visit per referent
+        conv = r isa Expr && r.head === :call && r.args[1] === :Int32 && length(r.args) == 2
+        key = _one_side(conv ? r.args[2] : r)
         key in seen && continue
         push!(seen, key)
         v = _referent_visit(r)
@@ -410,37 +431,78 @@ function _reads_function(c::CompiledPottsSystem, refs)
     return _rgf(:((st, p, c, ctx, visit, acc) -> $(Expr(:block, body..., :(return acc)))))
 end
 
-# Whether referent `r` uses the value of a reference named in `names` other than as the
-# cell the referent names. Between such a read and the referent's value only an `ifelse`
-# branch and an `Int32` conversion may lie; anything else (a further dereference, a chain
-# query, an `ifelse` condition) can carry the value written by one attempt to a cell no
-# read set holds.
-function _follows_written(r, names)
-    r isa Expr || return false
+# The columns of `st.cell` that no copy changes: the cell variables that no on-copy update
+# writes (`wrote`), kinds, births, clusters, generations and the link stores (host phases
+# and events change these). Every other column (volume, surface, moments, Euler numbers,
+# pieces, cluster totals, contact counts) changes with the copies.
+function _stable_columns(c::CompiledPottsSystem, wrote)
+    stable = Set{Symbol}((:kind, :birth, :cluster, :generation))
+    for x in _p(getfield(c, :sys), :variables)
+        i = info(x)
+        i.role === :cell && i.name ∉ wrote && push!(stable, i.name)
+    end
+    for r in getfield(c, :relationships)
+        push!(stable, CorePotts.adjacency_name(r.name))
+    end
+    return stable
+end
+
+# the column `X` that `ex` names as `….cell.X`, else `nothing`
+function _cell_column(ex)
+    ex isa Expr && ex.head === :. && ex.args[2] isa QuoteNode || return nothing
+    b = ex.args[1]
+    return b isa Expr && b.head === :. && b.args[2] == QuoteNode(:cell) ?
+        ex.args[2].value : nothing
+end
+# the columns `ex` reads (`….cell.X`)
+function _cell_columns!(acc, ex)
+    ex isa Expr || return acc
+    x = _cell_column(ex)
+    x === nothing || return push!(acc, x)
+    foreach(a -> _cell_columns!(acc, a), ex.args)
+    return acc
+end
+
+"""
+Whether referent `r`, evaluated for a cell, names at every attempt of a phase a cell that
+the read sets visit. Its value may read the stable columns (`stable`) anywhere. It may read
+a written cell variable (`wrote`) only as its own value, through `ifelse` branches and an
+`Int32` conversion: the read sets visit the written values, which cover that use only, not
+a read in an index, a condition, arithmetic or a query. Every other column changes with
+the copies, and a referent that reads one anywhere, in a condition too (the read set visits
+only the branch taken before the phase), names cells that no read set holds. So does a
+dereference whose referent can die in the phase, unless its value is the cell itself and
+a dead referent reads as 0, no cell.
+"""
+function _index_steady(r, wrote, stable, top = true)
+    r isa Expr || return true
     f = r.head === :call ? _callee(r.args[1]) : nothing
-    k = _reference_index(r, f, names)
-    k > 0 && return _reads_reference(r.args[k], names)  # the read itself is the value
-    f === :ifelse && return _reads_reference(r.args[2], names) ||
-        _follows_written(r.args[3], names) || _follows_written(r.args[4], names)
-    r.head === :if && return _reads_reference(r.args[1], names) ||
-        _follows_written(r.args[2], names) || _follows_written(r.args[3], names)
-    f === :Int32 && length(r.args) == 2 && return _follows_written(r.args[2], names)
-    return _reads_reference(r, names)
+    a = r.args
+    steady(x, t = false) = _index_steady(x, wrote, stable, t)
+    f === :_cellval && return _column_steady(a[2], wrote, stable, top) && steady(a[3])
+    # `_deref(ctx, column, volume, r, d)`
+    f === :_deref && return top && _zero_value(a[6]) &&
+        _column_steady(a[3], wrote, stable, true) && steady(a[5])
+    # stable values, or 0 for a dead referent
+    f in (:_deref_kind, :_deref_cluster, :_deref_birth) && return top && steady(a[4])
+    f in (:cluster_of, :_birth_at) && return steady(a[3])
+    f === :ifelse && return steady(a[2]) && steady(a[3], top) && steady(a[4], top)
+    r.head === :if && return steady(a[1]) && all(x -> steady(x, top), a[2:end])
+    f === :Int32 && length(a) == 2 && return steady(a[2], top)
+    if r.head === :.
+        x = _cell_column(r)
+        x === nothing || return x in stable
+        # the whole cell table, or another part of the state (the ownership): changed
+        return !(a[2] == QuoteNode(:cell) || a[1] === :st)
+    end
+    return all(steady, a)
 end
-# For a read of a reference column named in `names` (`_cellval(column, c)` or
-# `_deref(ctx, column, vol, c, d)`), the position of its cell argument in `ex.args`; else 0
-function _reference_index(ex, f, names)
-    col, k = f === :_cellval ? (2, 3) : f === :_deref ? (3, 5) : (0, 0)
-    k > 0 && !isdisjoint(_field_names!(Set{Symbol}(), ex.args[col]), names) && return k
-    return 0
-end
-# whether `ex` reads a reference column named in `names`
-function _reads_reference(ex, names)
-    ex isa Expr || return false
-    _reference_index(ex, ex.head === :call ? _callee(ex.args[1]) : nothing, names) > 0 &&
-        return true
-    return any(a -> _reads_reference(a, names), ex.args)
-end
+_column_steady(col, wrote, stable, top) = (
+    x = _cell_column(col);
+    x === nothing ? _index_steady(col, wrote, stable, false) :
+        x in stable || (top && x in wrote)
+)
+_zero_value(d) = d isa Number ? iszero(d) : d == :(Int32(0))
 
 # Whether on-copy value `x` is `old`, `new` or 0 (or an `ifelse` of these): a cell of the
 # copy, whose referents the read sets already hold
@@ -1128,7 +1190,7 @@ function _oncopy_after(c::CompiledPottsSystem, T, rn)
         push!(binds, name => Symbol(:v_oncopy_, j))
         ex = _with_ref_term(() -> lower(u.eq.rhs, _proposal_env(T, rn)), _update_label(u))
         # a referent that reads this value is evaluated with it (`_reads_function`)
-        _is_ref_var(x) && _copy_record!(_OnCopyValue(Symbol(:v_oncopy_, j), ex))
+        _copy_record!(_OnCopyValue(Symbol(:v_oncopy_, j), ex))
         push!(vals, :($(Symbol(:v_oncopy_, j)) = $ex))
     end
     return after, binds, vals
@@ -1165,10 +1227,11 @@ function _commit_expr(c::CompiledPottsSystem, T)
         push!(vals, :($v = $ex))
         x, idx = arguments(_unwrap(u.eq.lhs))
         xi = info(x)
-        # a value written to a reference that is not a cell of the copy: later copies of the
-        # phase can read the cell it names (`_reads_function`)
-        _is_ref_var(x) && !_copy_cell_value(u.eq.rhs) &&
-            _copy_record!(_WrittenRef(xi.name, ex))
+        # a value written to a cell variable: later copies of the phase can read it as a
+        # cell index (`_reads_function`); `nothing` for a cell of the copy, which the read
+        # sets hold
+        xi.role === :cell &&
+            _copy_record!(_WrittenRef(xi.name, _copy_cell_value(u.eq.rhs) ? nothing : ex))
         if xi.role === :cell && (:cell, xi.name) in _uses(u.eq.rhs)
             # a write that reads its own cell value: the lockless checkerboard adds the
             # change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell all count
