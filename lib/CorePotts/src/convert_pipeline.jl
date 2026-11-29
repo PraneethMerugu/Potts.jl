@@ -214,10 +214,12 @@ function ConvertPipeline(
     M = _scan_lanes(backend, _probe_groupsize(backend, nsites(lat)))
     pp = _walk_params(scan, lat, st.ownership, st.cell.kind, tr, 1, 1; targets = true)
     gs(g, h) = _walk_groupsize(backend, Val(M), pp, _cv_record, g, a0, h)
-    L = min(
-        M, gs(_cv_owner, hooks.walk), gs(_cv_keep, hooks.decide),
-        gs(_cv_keep, hooks.wexp), gs(_cv_keep, hooks.wsum)
-    )
+    L = min(M, gs(_cv_owner, hooks.walk), gs(_cv_keep, hooks.decide))
+    # the write rounds run (and compile) only for a pass with writes: without them the
+    # hooks call `nothing`, which a device compiler refuses even where it never runs
+    if ph.writes! !== nothing
+        L = min(L, gs(_cv_keep, hooks.wexp), gs(_cv_keep, hooks.wsum))
+    end
     walk = SiteWalk(
         scan, lat, st.ownership, st.cell.kind, tr, L, M;
         rule = (_cv_record, _cv_owner, a0), hooks = hooks.walk, items
