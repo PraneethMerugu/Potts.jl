@@ -942,9 +942,10 @@ end
 # The context that referents are read with: in the copy step, `ctx`, so the reads go through
 # `CorePotts.read_cell` (whose test log checks the read sets); elsewhere `nothing`
 _ref_ctx() = _COPY_REFS[] === nothing ? :nothing : :ctx
-# An on-copy value of a reference that the copy step reads (`v_oncopy_j`, `_oncopy_after`)
-# and the expression that computes it, and a value an on-copy update writes to a reference
-# (`_commit_expr`): recorded with the referents (`_reads_function`)
+# An on-copy value of a cell variable that the copy step reads (`v_oncopy_j`,
+# `_oncopy_after`) and the expression that computes it, and a value an on-copy update writes
+# to a cell variable (`_commit_expr`; `nothing` for a cell of the copy): recorded with the
+# referents (`_reads_function`)
 struct _OnCopyValue
     name::Symbol
     ex::Any
@@ -1021,6 +1022,20 @@ function _lower_deref(i::Entity, ref, env)
     end
     throw(PottsCompileError("cannot index `$(i.name)` by a reference"))
 end
+
+# whether `x` is `cluster` or `cluster[c]`: the root cell of a cluster
+function _is_cluster_index(x)
+    x = _unwrap(x)
+    x isa SymbolicUtils.BasicSymbolic || return false
+    iscall(x) && operation(x) === value_at && (x = _unwrap(arguments(x)[1]))
+    i = info(x)
+    return i !== nothing && i.role === :builtin && i.name === :cluster
+end
+# whether `_lower_deref` reads quantity `i` of a referent
+_derefable(i::Entity) = i.role === :cell || i.role === :builtin && (
+    i.name in (:volume, :surface, :generation, :birth, :cluster, :euler, :euler_full) ||
+        i.name in _PIECES_NAMES
+)
 
 # the value a dead referent's cell variable reads as: its declared default (0 for a
 # reference)
@@ -1220,6 +1235,12 @@ function _lower_at(args, env)
     # `x[ref]`: the referent's value, the medium's when it is dead or 0 (D-066 item 5)
     i.role !== :kindtable && length(args) == 2 && _is_ref(args[2]) &&
         return _lower_deref(i, args[2], env)
+    # `x[e]` with `e` no cell of the copy (a number, a numeric variable's value, a cluster):
+    # read as `x[root(e)]`, through the guarded dereference, so that the copy step's read
+    # sets hold the cell `e` names and a value outside the cells reads as the medium's
+    length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
+        (!_is_cell_index(args[2]) || _is_cluster_index(args[2])) &&
+        return _lower_deref(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
     if i.role === :kindtable
         # bounds: kinds are in 0:nk - 1; the problem checks nk entries per kind-table axis
