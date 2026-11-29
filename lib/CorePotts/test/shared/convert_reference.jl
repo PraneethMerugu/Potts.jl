@@ -2,18 +2,22 @@
 # rules cell by cell in id order and site by site in site order:
 #
 #   1. the held slots (the cluster of each live cell); each live cell's entity, in id
-#      order: a live `from` other than its `to` is bid for, and the highest entity wins
+#      order: a live `from` other than its `to` is bid for, and the highest entity wins;
+#      with pieces, every such live `to` is aimed at
 #   2. the candidate of each `from`: an add event with a live `to` (which may itself be a
 #      candidate: chains and cycles), a slot event without one (only with a `fresh` kind).
-#      The longest prefix of the candidates in id order whose regions (each `from`'s,
-#      `ref_regions`) add up to fewer sites than `items` proceeds; the rest wait (they
-#      decide nothing and convert nothing; counted as `waited`)
-#   3. `decide` at every site of every candidate's `from` (with `to = 0` for a slot event),
-#      on the state at the start of the pass; the flags count every site that decides to
-#      convert
+#      With pieces, an aimed live cell that is no candidate is listed too (target only).
+#      The longest prefix of the listed cells in id order whose regions (each cell's,
+#      `ref_regions`) add up to fewer sites than `items` proceeds; the candidates of the
+#      rest wait (they decide nothing and convert nothing; counted as `waited`)
+#   3. `decide` at every site of every walked candidate's `from` (with `to = 0` for a slot
+#      event), on the state at the start of the pass; the flags count every site that
+#      decides to convert; a walked cell that receives a site is hit
 #   4. the free slots (dead and not held, ascending); the j-th slot event in `from` id
 #      order among those that convert a site takes the j-th free slot; the rest are
-#      deferred and convert nothing
+#      deferred and convert nothing. With pieces, an add event whose target is not walked
+#      again (a converting event that is not deferred, or a hit cell that converts
+#      nothing) waits: it converts nothing (counted as `waited`)
 #   5. `release` at every slot when some site asks for a fresh slot
 #   6. per event that converts, in list order (add events, then slot events, each in id
 #      order): a slot becomes a cell of the `fresh` kind (generation, serial, the entity's
@@ -22,10 +26,11 @@
 #      site of a slot event
 #   8. the new owners, `owner_changed` at each converted site
 #   9. the trackers recounted from σ: a slot takes the anchor of its event's `from`; the
-#      volume, the moments then recentered, the surface and the contact counts
+#      volume, the moments then recentered, the surface, the contact counts,
+#      the Euler columns and the pieces
 #  10. after a pass that converted, the clusters re-rooted (a cell whose root is dead or
 #      names another cluster joins the lowest live member of its root's kind, else the
-#      lowest member) and the cluster volumes recounted
+#      lowest member) and the cluster volumes and surfaces recounted
 #  11. the flags: the sites that decide to convert and those that ask for a slot (the
 #      deferred slot events are counted by the pipeline, not in the flags)
 #
@@ -40,7 +45,6 @@ function cv_reference_round!(
         items = typemax(Int32), waits = nothing
     )
     lat = ctx.lattice
-    N = ndims(lat)
     cell = st.cell
     cap = length(cell.kind)
     flags = getfield(st.model, CONVERT_FLAGS)
@@ -48,6 +52,7 @@ function cv_reference_round!(
     vol0 = copy(cell.volume)
     σ0 = copy(st.ownership)
     anchor0 = copy(cell.anchor)
+    pieces = haskey(cell, :pieces) || haskey(cell, :pieces_full)
     live(c) = 0 < c <= cap && vol0[c] > 0
     clusters = haskey(cell, :cluster)
     # 1: held slots, the entities' bids
@@ -55,6 +60,7 @@ function cv_reference_round!(
     clusters && foreach(c -> live(c) && (held[cell.cluster[c]] = true), 1:cap)
     src = zeros(Int32, cap)
     eto = zeros(Int32, cap)
+    aim = falses(cap)
     for c in 1:cap
         live(c) || continue
         ok, f, t = ph.entity(st, p, ctx, key, mcs, Int32(c))
@@ -63,6 +69,7 @@ function cv_reference_round!(
         t == f && continue
         eto[c] = t
         src[f] = max(src[f], Int32(c))
+        pieces && t > 0 && (aim[t] = true)
     end
     # 2: the candidates
     ev = zeros(Int32, cap)
@@ -72,16 +79,20 @@ function cv_reference_round!(
         (t > 0 || ph.fresh > 0) || continue
         ev[f] = t > 0 ? 1 : 2
     end
-    cands = filter(f -> ev[f] > 0, 1:cap)
-    reach = cumsum(ref_regions(σ0, lat, cap)[cands])
+    listed = filter(f -> ev[f] > 0 || (live(f) && aim[f]), 1:cap)
+    reach = cumsum(ref_regions(σ0, lat, cap)[listed])
     walked = count(<(items), reach)
-    waited = length(cands) - walked
-    foreach(f -> ev[f] = 0, cands[(walked + 1):end])
-    waits === nothing || append!(waits, cands[(walked + 1):end])
+    walk1 = falses(cap)
+    walk1[listed[1:walked]] .= true
+    late = filter(f -> ev[f] > 0, listed[(walked + 1):end])
+    waited = length(late)
+    foreach(f -> ev[f] = 0, late)
+    waits === nothing || append!(waits, late)
     # 3: decide
     mark = falses(length(σ0))
     cnt = zeros(Int32, cap)
     low = fill(typemax(Int), cap)
+    hit = falses(cap)
     for i in eachindex(σ0)
         f = σ0[i]
         (f > 0 && ev[f] > 0) || continue
@@ -93,8 +104,10 @@ function cv_reference_round!(
         low[f] = min(low[f], i)
         flags[1] += 1
         tg == 0 && (flags[2] += 1)
+        tg > 0 && walk1[tg] && (hit[tg] = true)
     end
     # 4: slots, only for the slot events that convert
+    decided = copy(cnt)
     free = [c for c in 1:cap if vol0[c] == 0 && !held[c]]
     slot = zeros(Int32, cap)
     rank = zeros(Int, cap)
@@ -112,7 +125,18 @@ function cv_reference_round!(
         end
     end
     taken = count(>(0), slot)
-    # a deferred event's sites stay
+    # with pieces, the cells walked again: the events that convert (not deferred) and the
+    # hit cells that convert nothing; an add event whose target is not among them waits
+    if pieces
+        walk2 = [cnt[f] > 0 || (decided[f] == 0 && walk1[f] && hit[f]) for f in 1:cap]
+        for f in 1:cap
+            (ev[f] == 1 && cnt[f] > 0 && !walk2[eto[src[f]]]) || continue
+            cnt[f] = 0
+            waited += 1
+            waits === nothing || push!(waits, Int32(f))
+        end
+    end
+    # a deferred or waiting event's sites stay
     foreach(i -> mark[i] && cnt[σ0[i]] == 0 && (mark[i] = false), eachindex(σ0))
     to = [ev[f] == 1 ? eto[src[f]] : slot[f] for f in 1:cap]
     list = [filter(f -> ev[f] == 1, 1:cap); filter(f -> ev[f] == 2, 1:cap)]
@@ -157,19 +181,9 @@ function cv_reference_round!(
         ph.owner_changed === nothing || ph.owner_changed(st, i)
     end
     # 9: trackers
-    foreach(f -> slot[f] > 0 && (cell.anchor[:, slot[f]] .= anchor0[:, f]), list)
     cell.volume .= 0
-    cell.m1 .= 0
-    cell.m2 .= 0
-    for i in eachindex(σ)
-        c = σ[i]
-        c == 0 && continue
-        cell.volume[c] += 1
-        a = ntuple(q -> Int(cell.anchor[q, c]), N)
-        δ = min_image(lat, coordinates(lat, i), a)
-        CorePotts._accumulate!(cell.m1, cell.m2, c, δ, 1)
-    end
-    foreach(c -> CorePotts._recenter!(cell, lat, c, Int(cell.volume[c])), 1:cap)
+    foreach(c -> c > 0 && (cell.volume[c] += 1), σ)
+    ref_moments!(cell, σ, lat, anchor0, slot, list)
     if haskey(cell, :surface)
         S = recompute_surface(σ, lat, ctx.surface, cap; T = eltype(cell.surface))
         cell.surface .= S
@@ -183,16 +197,44 @@ function cv_reference_round!(
     haskey(cell, :euler) && (cell.euler .= recompute_euler(σ, lat, Val(:face), cap))
     haskey(cell, :euler_full) &&
         (cell.euler_full .= recompute_euler(σ, lat, Val(:full), cap))
+    cols = ((:pieces, :largest_piece, false), (:pieces_full, :largest_piece_full, true))
+    for (k, l, adj) in cols
+        haskey(cell, k) || continue
+        P, L = recompute_pieces(σ, lat, Val(adj), cap)
+        getfield(cell, k) .= P
+        getfield(cell, l) .= L
+    end
     # 10: clusters
-    any(>(0), cnt) && clusters && cv_reroot!(cell)
+    any(>(0), cnt) && clusters && cv_reroot!(cell, σ, lat, ctx)
     used = count(f -> slot[f] > 0 && cnt[f] > 0, 1:cap)
     # the add events whose target is itself a converting `from` (chains and cycles)
     chained = count(f -> ev[f] == 1 && cnt[f] > 0 && cnt[to[f]] > 0, 1:cap)
     return (; converted = Int(flags[1]), deferred, used, chained, waited)
 end
 
-"""Re-root the clusters of `cell` serially and recount the cluster volumes."""
-function cv_reroot!(cell)
+"""The moments of `cell` recounted from `σ`: a slot takes the anchor of its event's `from`
+(`anchor0`, the anchors before the pass); the moments about each anchor, recentered."""
+function ref_moments!(cell, σ, lat, anchor0, slot, list)
+    N = ndims(lat)
+    foreach(f -> slot[f] > 0 && (cell.anchor[:, slot[f]] .= anchor0[:, f]), list)
+    cell.m1 .= 0
+    cell.m2 .= 0
+    for i in eachindex(σ)
+        c = σ[i]
+        c == 0 && continue
+        a = ntuple(q -> Int(cell.anchor[q, c]), N)
+        δ = min_image(lat, coordinates(lat, i), a)
+        CorePotts._accumulate!(cell.m1, cell.m2, c, δ, 1)
+    end
+    foreach(eachindex(cell.volume)) do c
+        CorePotts._recenter!(cell, lat, c, Int(cell.volume[c]))
+    end
+    return nothing
+end
+
+"""Re-root the clusters of `cell` serially and recount the cluster volumes and the
+cluster surfaces (over `ctx.surface`) from `σ`."""
+function cv_reroot!(cell, σ, lat, ctx)
     cap = length(cell.kind)
     V = cell.volume
     k0 = copy(cell.cluster)
@@ -210,6 +252,11 @@ function cv_reroot!(cell)
     if haskey(cell, :cluster_volume)
         cell.cluster_volume .= 0
         foreach(c -> V[c] > 0 && (cell.cluster_volume[cell.cluster[c]] += V[c]), 1:cap)
+    end
+    if haskey(cell, :cluster_surface) && haskey(ctx, :surface)
+        T = eltype(cell.cluster_surface)
+        S = recompute_cluster_surface(σ, cell.cluster, lat, ctx.surface; T)
+        cell.cluster_surface .= S
     end
     return nothing
 end

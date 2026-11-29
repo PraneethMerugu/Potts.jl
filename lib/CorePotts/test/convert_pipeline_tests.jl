@@ -7,16 +7,17 @@
 # the models have shared `from` cells, shared and dead `to` cells, chains and cycles, slot
 # events beyond the free slots and slot events that convert nothing; with and without a
 # `fresh` kind and clusters; with Euler columns and an `Int16` or `Int64` ownership (in
-# the pipeline alone: the sweeps take an `Int32` ownership); on the CPU and on a device.
-# The pass also equals the planner's. Negative controls: a reference with another MCS's
-# `decide`, a reference that gives a slot event that converts nothing a slot, and a
-# corrupted tracker.
+# the pipeline alone: the sweeps take an `Int32` ownership); with pieces columns, cluster
+# surfaces (integer, and float over a weighted relation) and a contact count over a
+# weighted relation; on the CPU and on a device. The pass also equals the planner's.
+# Negative controls: a reference with another MCS's `decide`, a reference that gives a
+# slot event that converts nothing a slot, and a corrupted tracker.
 
 @testsetup module CP_convert_pipeline
 using Test, CorePotts, Random
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     min_image, in_domain, recompute_contact_count, recompute_surface, NEXT_BIRTH, shift,
-    linear_index,
+    linear_index, recompute_pieces, recompute_cluster_surface,
     CONVERT_FLAGS, ConvertPass, convert_scratch, atomic_add!, cv_write!, CPMState
 using SciMLBase: init, step!
 include("shared/gg_model.jl")
@@ -133,30 +134,38 @@ end
 """A random model on `lat`: `n` cells (kinds 1 to 3), `spare` free slots, the pass with
 kind `fresh` for its slots, clusters when `clusters`, floats of type `T`, frozen dynamics
 unless `live` (`pass = nothing`: no pass; a tuple: several passes). `own`: a given
-ownership with cells `1:maximum(own)` instead. `weighted`: a float surface over a
-weighted relation (dyadic weights: exact sums in any order). `euler` adds both Euler
-columns, of type `E`; the cluster volume has type `V` (`nothing`: none)."""
+ownership with cells `1:maximum(own)` instead. `weighted`: a surface of type `S` over a
+weighted relation (dyadic weights: exact sums in any order; an integer `S` is refused).
+`euler` adds both Euler columns, of type `E`; the cluster volume has type `V` (`nothing`:
+none) and the cluster surface type `C` (`nothing`: none). `pieces`: the pieces columns
+of `:face` and `:full` adjacency; `cweighted`: the count `n_a` over the weighted relation
+(an integer column: a count of pairs). `writes`: the rows of the write scratch;
+`moments = false` leaves out the moment trackers."""
 function cv_problem(
         rng, lat; n = 0, spare, fresh = CV_FRESH, clusters = false, T = Float64,
-        live = false, pass = cv_pass(fresh), own = nothing, weighted = false,
-        euler = false, O = Int32, E = Int32, V = Int32
+        live = false, pass = cv_pass(fresh), own = nothing, weighted = false, S = T,
+        euler = false, O = Int32, E = Int32, V = Int32, C = nothing, pieces = (),
+        cweighted = false, writes = 3, moments = true
     )
     σ, m = own === nothing ? cv_ownership(rng, lat, n, 0.15) : (own, Int(maximum(own)))
     kinds = rand(rng, Int32(1):Int32(3), m)
     cap = m + spare
     masks = (UInt64(0b0011), UInt64(0b1100))
     surf = weighted ? CV_WEIGHTED : Moore(1)
+    arel = cweighted ? CV_WEIGHTED : Moore(1)
+    float_surface = weighted && !(S <: Integer)
     cell = merge(
-        init_moments(σ, lat, m),
+        moments ? init_moments(σ, lat, m) : (;),
         (;
-            surface = weighted ? recompute_surface(σ, lat, relation(surf, lat), m; T) :
+            surface = float_surface ?
+                recompute_surface(σ, lat, relation(surf, lat), m; T = S) :
                 recompute_contact_count(σ, kinds, lat, Moore(1), typemax(UInt64), m),
-            n_a = recompute_contact_count(σ, kinds, lat, Moore(1), masks[1], m),
+            n_a = recompute_contact_count(σ, kinds, lat, arel, masks[1], m),
             n_b = recompute_contact_count(σ, kinds, lat, VonNeumann(1), masks[2], m),
             target = T.(rand(rng, 20:60, m)), wsum = zeros(T, m), tag = zeros(Int32, m),
             partner = rand(rng, Int32(0):Int32(m), m), birth = Int64.(1:m),
         ),
-        empty_links(3, m),
+        empty_links(3, m), pieces_columns(σ, lat, m, pieces),
     )
     euler && (
         cell = merge(
@@ -177,6 +186,10 @@ function cv_problem(
         foreach(c -> cv[cl[c]] += vol[c], 1:m)
         cell = merge(cell, (; cluster = cl))
         V === nothing || (cell = merge(cell, (; cluster_volume = V.(cv))))
+        if C !== nothing
+            cs = recompute_cluster_surface(σ, cl, lat, relation(surf, lat); T = C)
+            cell = merge(cell, (; cluster_surface = cs))
+        end
     end
     for _ in 1:m
         a, b = rand(rng, 1:m), rand(rng, 1:m)
@@ -189,7 +202,7 @@ function cv_problem(
         ), cap
     )
     # the scratch at the full capacity (its root scratch starts at typemax)
-    s = convert_scratch(lat.dims, cap, ndims(lat); writes = 3)
+    s = convert_scratch(lat.dims, cap, ndims(lat); writes)
     st = CPMState(
         O.(st.ownership), merge(st.cell, (; s.cell...)), merge(st.site, (; s.site...)),
         merge(st.model, (; s.model...)), st.history
@@ -202,7 +215,7 @@ function cv_problem(
     )
     cc = ContactCounts(
         (
-            ContactCount(:n_a, Moore(1), masks[1]),
+            ContactCount(:n_a, arel, masks[1]),
             ContactCount(:n_b, VonNeumann(1), masks[2]),
         )
     )
@@ -223,7 +236,8 @@ function visible(u)
 end
 
 """The trackers of host state `u` against a recount from its σ: the volume, the surface,
-the contact counts, the moments about each cell's anchor and the cluster volumes."""
+the contact counts, the moments about each cell's anchor, the pieces and the cluster
+volumes and surfaces."""
 function recount_ok(u, lat, ctx)
     σ, cell = u.ownership, u.cell
     cap = length(cell.kind)
@@ -250,6 +264,12 @@ function recount_ok(u, lat, ctx)
         CorePotts._accumulate!(m1, m2, c, min_image(lat, coordinates(lat, i), a), 1)
     end
     (m1 == cell.m1 && m2 == cell.m2) || return false
+    pieces_recount_ok(cell, σ, lat) || return false
+    if haskey(cell, :cluster_surface)
+        T = eltype(cell.cluster_surface)
+        S = recompute_cluster_surface(σ, cell.cluster, lat, ctx.surface; T)
+        cell.cluster_surface == S || return false
+    end
     haskey(cell, :cluster_volume) || return true
     cv = zeros(Int32, cap)
     foreach(c -> vol[c] > 0 && (cv[cell.cluster[c]] += vol[c]), 1:cap)
@@ -460,6 +480,103 @@ end
     end
 end
 
+@testitem "convert pipeline: pieces, cluster surfaces and weighted counts" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    # The pieces columns relabel the regions the walk visits; the cluster surfaces follow
+    # each move and the re-rooting; the count `n_a` counts pairs over a weighted relation.
+    rng = Xoshiro(2041)
+    cases = (
+        (Lattice((36, 36)), 24, 6),
+        (Lattice((12, 12, 10); boundary = Closed()), 16, 3),
+    )
+    total = (; converted = 0, deferred = 0, used = 0, chained = 0, waited = 0)
+    for (lat, n, spare) in cases, pieces in ((:face,), (:face, :full))
+        prob = cv_problem(
+            rng, lat; n, spare, clusters = true, C = Int32, pieces, cweighted = true
+        )
+        res = cv_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+        total = map(+, total, res.counts)
+    end
+    @test total.deferred > 0 && total.chained > 0
+    # a float cluster surface over a weighted relation, with pieces
+    for (lat, n, spare) in cases
+        prob = cv_problem(
+            rng, lat; n, spare, clusters = true, weighted = true, C = Float64,
+            pieces = (:full,)
+        )
+        @test eltype(prob.u0.cell.cluster_surface) === Float64
+        res = cv_compare(prob, 12)
+        @test res.same
+        @test res.recount
+        @test res.counts.converted > 0 && res.counts.used > 0
+    end
+    # candidates wait when their regions do not fit, with pieces
+    waited = 0
+    for items in (120, 240)
+        prob = cv_problem(rng, Lattice((36, 36)); n = 24, spare = 3, pieces = (:face,))
+        res = cv_bounded(prob, 8, items)
+        @test res.same && res.recount && res.kept
+        @test res.acc.waited == res.counts.waited
+        @test res.acc.deferred == res.counts.deferred && res.acc.invalid == 0
+        waited += res.counts.waited
+    end
+    @test waited > 0
+end
+
+@testitem "convert pipeline: with pieces, an add event into an unwalked cell waits" setup =
+    [CP_convert_pipeline] tags = [:corepotts, :convert] begin
+    # The chain 1 → 2 → 3 → slot and the cycle 4 ↔ 5 with no free slot: the slot event of
+    # 3 is deferred, so 3 is not walked again and its sites are not relabeled; the add
+    # event 2 → 3 waits (2 keeps its sites), and 1 → 2 still converts.
+    lat = Lattice((12, 12); boundary = Closed())
+    pass = cv_pass(CV_FRESH; entity = cv_chain_entity, decide = cv_odd_decide)
+    prob = cv_problem(Xoshiro(5), lat; spare = 0, own = CV_BANDS, pass, pieces = (:face,))
+    res = cv_compare(prob, 1)
+    @test res.same && res.recount
+    @test res.counts.waited == 1 && res.counts.deferred == 1
+    CorePotts.current_state(res.integ)
+    @test res.integ.stats.lifecycle.conversions_waited == 1
+    u = host(res.integ.state)
+    σ0, σ = CV_BANDS, u.ownership
+    @test all(i -> σ[i] == σ0[i], findall(c -> c == 2 || c == 3, σ0))
+    # 2 holds row 1 and rows 3 and 4; 5 holds rows 7 and 10; 4 holds rows 8 and 9
+    @test u.cell.pieces[2] == 2 && u.cell.pieces[5] == 2 && u.cell.pieces[4] == 1
+    @test cv_compare(prob, 3).same
+end
+
+@testitem "convert pipeline: refusals at construction" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    lat = Lattice((36, 36))
+    # an integer surface over a weighted relation
+    prob = cv_problem(Xoshiro(9), lat; n = 24, spare = 6, weighted = true, S = Int32)
+    @test eltype(prob.u0.cell.surface) <: Integer
+    @test_throws ArgumentError init(prob, SequentialCPM())
+    @test_throws "needs a float contact count" init(prob, SequentialCPM())
+    # a write scratch of fewer rows than the pass's compound writes: refused when the
+    # pipeline is built, and by the planner's pass when it writes
+    prob = cv_problem(Xoshiro(9), lat; n = 24, spare = 6, writes = 2)
+    @test_throws ArgumentError init(prob, SequentialCPM())
+    @test_throws "writes = 3" init(prob, SequentialCPM())
+    on = CorePotts._PIPELINE_ON[]
+    CorePotts._PIPELINE_ON[] = false
+    try
+        integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
+        @test_throws "writes = 3" foreach(_ -> step!(integ), 1:4)
+    finally
+        CorePotts._PIPELINE_ON[] = on
+    end
+    # no moment trackers
+    prob = cv_problem(Xoshiro(9), lat; n = 24, spare = 6, moments = false)
+    @test !haskey(prob.u0.cell, :m1)
+    @test_throws ArgumentError init(prob, SequentialCPM())
+    @test_throws "`m1`" init(prob, SequentialCPM())
+end
+
 @testitem "convert pipeline: the serial reference on the device" setup = [
     CP_convert_pipeline,
 ] tags = [:corepotts, :convert, :gpu, :device, :gpu_only] begin
@@ -481,6 +598,19 @@ end
             # repeatable: ids, serials, σ and every tracker
             again = cv_compare(prob, 12; alg = CheckerboardCPM(), backend)
             @test host(again.integ.state) == host(res.integ.state)
+        end
+        # pieces, cluster surfaces (integer, and float over a weighted relation) and a
+        # count of pairs over a weighted relation
+        for (lat, n, spare) in cases, (weighted, C) in ((false, Int32), (true, Float32))
+            prob = cv_problem(
+                rng, lat; n, spare, clusters = true, T = Float32, weighted, C,
+                pieces = (:face, :full), cweighted = true
+            )
+            res = cv_compare(prob, 12; alg = CheckerboardCPM(), backend)
+            @test res.same
+            @test res.recount
+            @test res.counts.converted > 0 && res.counts.used > 0
+            chained += res.counts.chained
         end
         # the cases have add events into cells that convert
         @test chained > 0
