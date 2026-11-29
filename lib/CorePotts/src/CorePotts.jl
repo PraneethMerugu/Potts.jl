@@ -10,7 +10,7 @@ module CorePotts
 using Adapt: Adapt
 using Atomix: Atomix
 using CommonSolve: CommonSolve, init, solve, solve!, step!
-using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, @uniform, CPU,
+using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, CPU,
     @localmem, @groupsize
 using KernelAbstractions.Extras: @unroll
 using Logging: @logmsg, LogLevel
