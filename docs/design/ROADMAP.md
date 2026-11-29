@@ -209,8 +209,15 @@ The gaps and the items that carry them. State lives in the items below.
 - State: found 2026-11-27 (W0.2 review). Cause found 2026-11-28 (profile in
   `~/lpwork/rl1/NOTES.md`): in 2D Graner–Glazier 288² to 1152² every phase has a cell
   shared by two work items, so `_phase_conflict!` runs every phase inline on one thread.
-  The scan (0.3 µs per phase) and the launch are not the cost. The fix is RL1's rounds,
-  which are on hold (RL1 row).
+  The scan (0.3 µs per phase) and the launch are not the cost. RL1's rounds were parked
+  (RL1 row). Read sets joined the shared-cell check (D-363, merged b4a6bce7, 2026-11-29).
+  A component schedule (conflict groups run as parallel chains, design note
+  `research/cb-scaling/design-note.md`) was built exact on `lp/cb-components` and parked
+  on 2026-11-29 (user ruling): Graner–Glazier 1152² went from 33.6 to 20.0 ns/site at 8
+  threads, but Fortuna ran 1.75× and Merks 2008 2× slower at 4 threads, because their
+  large cells join each phase into one group. Its exact side gains go to
+  `lp/cb-side-gains` (single-task path, frozen sites, null filter, copy-zone claim).
+  Thread scaling comes next from the CPU lockless path, after a tier-2 kinetics check.
 - Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
   larger runs faster at 4 threads than at 1, measured in the ab lane.
 - Size: 1 measurement, then 1 build cycle and 1 A/B. Risk: low; re-measure after
@@ -300,7 +307,7 @@ unprotected today; the read layer protects them.
 | Item | What | Needs | Unlocks | Size, risk |
 |---|---|---|---|---|
 | RL0 | Restate the read-layer design under D-343 in `research/parallel-mechanisms.md`. Docs only. Merged into `monorepo` at f5597dea (2026-11-28, local); Q6 and Q7 settled by D-359. | none | RL1 | under 1 cycle. |
-| RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2. Held on 2026-11-28 over a kinetics concern; hold lifted the same day after two measurements outside the repo (`~/lpwork/block-order/`): random per-phase block order and deferred whole-cell decisions both pass the kinetics harness against `SequentialCPM` (Graner–Glazier sort and foam; Act with `Global()` 0.5–1.8 % above today's checkerboard, inside the 5 % margin). Thread layout: the one that is best on the KernelAbstractions 0.10 CPU backend (PoCL). **Parked 2026-11-28 (user ruling), not merged.** Built on `lp/rl1` (all fresh lanes pass, tier 2 passes), but the CPU checkerboard ran 6.6× slower at 1 thread: 2D Graner–Glazier 576² 215 / 88 / 47 ns per site at 1 / 4 / 8 threads (`-t N,0`, KA 0.10) against 32.5 inline; Act 44.7 against 3.3 ms per MCS; Fortuna about 407 rounds per phase. Per-item bookkeeping (key, box fold, marks) costs several times one copy attempt. Replaced by read sets in the old shared-cell check (`lp/cb-read-sets`); W0.7 thread scaling needs a separate design note, shown to the user before any build. | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
+| RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2. Held on 2026-11-28 over a kinetics concern; hold lifted the same day after two measurements outside the repo (`~/lpwork/block-order/`): random per-phase block order and deferred whole-cell decisions both pass the kinetics harness against `SequentialCPM` (Graner–Glazier sort and foam; Act with `Global()` 0.5–1.8 % above today's checkerboard, inside the 5 % margin). Thread layout: the one that is best on the KernelAbstractions 0.10 CPU backend (PoCL). **Parked 2026-11-28 (user ruling), not merged.** Built on `lp/rl1` (all fresh lanes pass, tier 2 passes), but the CPU checkerboard ran 6.6× slower at 1 thread: 2D Graner–Glazier 576² 215 / 88 / 47 ns per site at 1 / 4 / 8 threads (`-t N,0`, KA 0.10) against 32.5 inline; Act 44.7 against 3.3 ms per MCS; Fortuna about 407 rounds per phase. Per-item bookkeeping (key, box fold, marks) costs several times one copy attempt. Replaced by read sets in the old shared-cell check (D-363, merged b4a6bce7); W0.7 thread scaling needs a separate design note, shown to the user before any build. | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
 | RL2 | Device `:exact`, rounds only (D-354); decide D-332 Q3, the device default, by measurement (about 400 launches and 192 syncs per MCS at 64 phases × 3 rounds) | RL1 | Starruß on the device | 2 build cycles, 1 A/B. Risk: host launch cost. |
 | RL3 | The per-pair contact store | RL1 | G4, G6 | 1-2 build cycles, 1 A/B. |
 | W5.3 G4 + G6 | Moment-tensor terms (CorePotts computes the descriptors, `lib/CorePotts/src/geometry.jl:478`, but only `major_length` reaches the symbolic layer, `src/observed.jl:60`); interface energies; `neighbors(c)` and `contact(c, n)` (neither exists in `src/`) | RL3; exact pair trackers (R11b) | Zajac | 2 build cycles, 1 A/B. |
