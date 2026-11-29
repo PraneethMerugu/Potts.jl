@@ -1370,44 +1370,48 @@ widens the box: most runs of a cell repeat its bounds). Unrolled, as
 end
 
 """
-The box pass (the launch before the regions): each lane's last run goes through a
-segmented inclusive scan across the workgroup (lanes with the same cell merge their
-boxes), and only the last lane of each segment adds it to the cell's box. So a cell that
-spans many lanes costs one atomic per bound per workgroup, not one per lane. In a round
-without events every lane walks no site and nothing is written.
+The box pass (the launch before the regions): each lane's last run goes through an
+in-place tree merge across the workgroup. At level `k` lane `t`, a multiple of `2^k`,
+takes lane `t - 2^(k - 1)`'s box when both hold the same cell, and that lane drops out.
+Every lane left adds its box to its cell's box. A cell over many consecutive lanes costs
+at most `⌊log₂ L⌋ + 1` atomics per bound per workgroup, not one per lane. The merge needs
+one buffer of `4N` bounds per lane; a scan needs two, which at 1024 lanes exceeds the
+64 KB of workgroup memory of an AMD GPU. In a round without events every lane walks no
+site and nothing is written.
 """
 @kernel function _walk_boxes!(p, ::Val{M}, ::Val{N}) where {M, N}
     ids = @localmem Int32 (M,)
-    lds = @localmem Int32 (M, 4N, 2)
+    lds = @localmem Int32 (M, 4N, 1)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
     c0, b0 = _walk_lane_boxes(p, wg, t, Val(N))
-    # bounds: t ≤ the lanes ≤ M, the rows of ids and lds; their columns are 4N and 2
+    # bounds: t ≤ the lanes ≤ M, the rows of ids and lds; their columns are 4N and 1
     @inbounds ids[t] = c0
     _lds_set!(lds, t, 1, (b0[1]..., b0[2]...))
     @synchronize
     for k in 1:p.steps
         tk = @index(Local, Linear)
-        _box_scan_step!(ids, lds, tk, k, Val(N))
+        _box_merge_step!(ids, lds, tk, k, Val(N))
         @synchronize
     end
     tz = @index(Local, Linear)
     _walk_box_tail!(p, ids, lds, tz, Val(N))
 end
 
-"""Step `k` of the segmented scan of the lanes' last runs: lane `t` merges lane `t - d`'s
-box when both hold the same cell (min and max are idempotent, so the merge is exact)."""
-@inline function _box_scan_step!(ids, lds, t, k, ::Val{N}) where {N}
-    s = 2 - k % 2
-    w = 3 - s
+"""Level `k` of the tree merge of the lanes' last runs: lane `t`, a multiple of `2d`
+(`d = 2^(k - 1)`), takes lane `t - d`'s box when both hold the same cell and sets lane
+`t - d`'s cell to 0 (min and max are idempotent, so the merge is exact). In a level the
+lanes read and write disjoint rows, so the merge needs no second buffer."""
+function _box_merge_step!(ids, lds, t, k, ::Val{N}) where {N}
     d = 1 << (k - 1)
-    v = _lds_get(lds, t, s, Val(4N))
-    # bounds: t ≤ the lanes, and t - d ≥ 1 when read
-    if t > d && @inbounds(ids[t - d]) == @inbounds(ids[t])
-        v = _box_join(v, _lds_get(lds, t - d, s, Val(4N)), Val(2N))
-    end
-    _lds_set!(lds, t, w, v)
+    t % (2d) == 0 || return nothing
+    # bounds: t ≤ the lanes, and t - d ≥ d ≥ 1 since t is a positive multiple of 2d
+    c = @inbounds ids[t]
+    ((c != Int32(0)) & (@inbounds(ids[t - d]) == c)) || return nothing
+    v = _box_join(_lds_get(lds, t, 1, Val(4N)), _lds_get(lds, t - d, 1, Val(4N)), Val(2N))
+    _lds_set!(lds, t, 1, v)
+    @inbounds ids[t - d] = Int32(0)
     return nothing
 end
 
@@ -1416,13 +1420,12 @@ end
 @inline _box_join(v, u, ::Val{R}) where {R} =
     ntuple(j -> j <= R ? min(v[j], u[j]) : max(v[j], u[j]), Val(2R))
 
-"""The last lane of each segment of the scan adds its merged run to its cell's box."""
-@inline function _walk_box_tail!(p, ids, lds, t, ::Val{N}) where {N}
-    # bounds: t ≤ the lanes W ≤ M, the rows of ids and lds
+"""Each lane whose run no other lane took in the tree merge adds it to its cell's box."""
+function _walk_box_tail!(p, ids, lds, t, ::Val{N}) where {N}
+    # bounds: t ≤ the lanes ≤ M, the rows of ids and lds
     c = @inbounds ids[t]
-    tail = (t == p.W) || (@inbounds(ids[min(t + 1, p.W)]) != c)
-    (tail & (c != Int32(0))) || return nothing
-    v = _lds_get(lds, t, _scan_buffer(p.steps), Val(4N))
+    c == Int32(0) && return nothing
+    v = _lds_get(lds, t, 1, Val(4N))
     _walk_box_merge!(
         p.boxes, c, (ntuple(j -> v[j], Val(2N)), ntuple(j -> v[2N + j], Val(2N)))
     )
