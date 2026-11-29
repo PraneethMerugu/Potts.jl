@@ -711,6 +711,7 @@ end
 @testitem "float cell sums on the device equal the host bitwise" setup = [CP_gpu] tags = [
     :corepotts, :gpu, :device, :gpu_only,
 ] begin
+    using ForwardDiff: ForwardDiff
     @testset "float cell sums on the device equal the host bitwise" begin
         backend = PottsDevices.device_backend()
         dims = (96, 80)
@@ -739,6 +740,18 @@ end
             )
         )
         @test isnan(d[1]) && d[2] == -Inf32 && bits(d[3:n]) == bits(host[3:n])
+        # a Dual column is summed by parts on the device: each part ≈ its float sum
+        D2 = ForwardDiff.Dual{Nothing, Float32, 2}
+        sr = CorePotts.reduce_scratch(n)
+        vd = map(x -> D2(x, ForwardDiff.Partials((2x, -x))), v)
+        st = initial_state(
+            σ, ones(Int32, n); site = (; v = vd),
+            cell = (; x = zeros(D2, n), sr.cell...), model = sr.model
+        )
+        dd = Array(cs_run!(CorePotts._to_backend(backend, st); backend))
+        @test ForwardDiff.value.(dd) ≈ host
+        @test [ForwardDiff.partials(x, 1) for x in dd] ≈ 2 .* host
+        @test [ForwardDiff.partials(x, 2) for x in dd] ≈ -host
         CorePotts._FLOAT_ATOMICS[] = true
         try
             host0 = cs_run!(cs_state(σ, v, n; T = Float32))

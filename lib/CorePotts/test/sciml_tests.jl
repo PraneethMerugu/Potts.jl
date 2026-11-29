@@ -376,10 +376,12 @@ end
     end
 end
 
-@testitem "CorePotts ForwardDiff.Dual refusal messages" setup = [CP_sciml] tags = [
+@testitem "CorePotts ForwardDiff.Dual: refusals and cell sums by parts" setup = [
+    CP_sciml,
+] tags = [
     :corepotts, :sciml,
 ] begin
-    @testset "CorePotts ForwardDiff.Dual refusal messages" begin
+    @testset "CorePotts ForwardDiff.Dual: refusals and cell sums by parts" begin
         # 1. Passing Dual parameters into a plain PottsProblem/SequentialCPM: CorePotts
         #    keeps CPM on concrete floats (derivative parts run through fields only); Dual
         #    in cell/temperature arithmetic or TrackEnergyChange is rejected cleanly.
@@ -406,23 +408,22 @@ end
         @test err_cpm isa MethodError
         @test occursin("Dual", sprint(showerror, err_cpm))
 
-        # 2. CellReduce on a non-CPU device backend refuses Dual / BigFloat columns
-        st_dual_col = initial_state(
-            σ, kinds;
-            cell = merge(
-                init_moments(σ, lat, length(kinds)),
-                (; w = fill(Dual{Nothing}(1.0, 0.5), length(kinds)))
-            )
+        # 2. A Dual column of a cell sum is summed by parts (the value and each partial
+        #    an exact float sum, on every backend); a BigFloat column is refused when the
+        #    state is built
+        n = length(kinds)
+        sr = CorePotts.reduce_scratch(n)
+        st_dual = initial_state(
+            σ, kinds; cell = (; w = fill(Dual{Nothing}(0.0, 0.0), n), sr.cell...),
+            model = sr.model
         )
-        @test_throws ArgumentError CorePotts._cell_reduce!(
-            +, (st, p, ctx, key, mcs, i) -> Dual{Nothing}(1.0, 0.5),
-            fill(Dual{Nothing}(0.0, 0.0), length(kinds)), CorePotts.Part{:cell, :w},
-            st_dual_col, gg_params(), nothing, RNGKey(1), 0, TestDevice()
-        )
-        @test_throws ArgumentError CorePotts._cell_reduce!(
-            +, (st, p, ctx, key, mcs, i) -> BigFloat(1.0),
-            fill(BigFloat(0.0), length(kinds)), CorePotts.Part{:cell, :w},
-            st_dual_col, gg_params(), nothing, RNGKey(1), 0, TestDevice()
+        ph = CellReduce((:cell, :w), (st, p, ctx, key, mcs, i) -> Dual{Nothing}(1.0, 0.5))
+        ph(st_dual, gg_params(), (;), RNGKey(1), 0, CPU())
+        vol = [count(==(c), σ) for c in 1:n]
+        @test ForwardDiff.value.(st_dual.cell.w) ≈ vol
+        @test [ForwardDiff.partials(w, 1) for w in st_dual.cell.w] ≈ 0.5 .* vol
+        @test_throws ArgumentError initial_state(
+            σ, kinds; cell = (; w = fill(BigFloat(0.0), n))
         )
     end
 end
