@@ -193,8 +193,10 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   cell's sum sits in values far below `m`, the sum's relative error can reach
   `n_c * N * 2^-62` for a cell of `n_c` sites (3.7e-6 for one cell of 2048² with one site at
   `m`): coarser than a Float64 sum, and no finer than a sequential Float32 sum. A NaN in `x`
-  makes the cell's sum NaN. A sum beyond the problem's number type is stored as `±Inf`, and
-  the run warns and names the variable. The other sums over sites are exact too, and also
+  makes the cell's sum NaN. In a derivative run, a `ForwardDiff.Dual` sum is summed part by
+  part: the value and each partial is such an exact sum. A sum beyond the problem's number
+  type is stored as `±Inf`, and the run warns and names the variable. The other sums over
+  sites are exact too, and also
   the same on the CPU and on a device: `surface` and `cluster_surface` over a weighted
   lattice neighborhood after a division or a `@convert` pass, and the compound writes of a
   `@convert` pass. The weighted sums count each weight in integer units, so a weight is held
@@ -206,7 +208,8 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   as an exact sum per target. Every `e` reads the state from before the pass's writes: an
   `e` may not read a variable that the pass writes (refused when the model is built). The
   writes are evaluated twice (an exponent pass and a sum pass), which is safe for `rand()`,
-  whose draw depends only on the seed, the MCS, the site and the pass.
+  whose draw depends only on the seed, the MCS, the site and the pass. A write into a
+  `ForwardDiff.Dual` variable is summed part by part (the two passes run once per part).
 - **`@on_copy`** writes the target site of an accepted copy, with the copy names `new`,
   `old`, `source`, `target`: `act[target] ~ ifelse(new != 0, max_act, 0.0)`.
   It runs inside the sweep, while `integral(x)` is refreshed only between sweeps, so an
