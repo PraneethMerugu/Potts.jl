@@ -372,11 +372,19 @@ function _reads_function(c::CompiledPottsSystem, refs)
     end
     vals = Dict{Any, Any}(r.name => r.ex for (r, _) in refs if r isa _OnCopyValue)
     read = Any[r for (r, _) in refs if !(r isa _OnCopyValue || r isa _WrittenRef)]
+    wrote = [r for (r, _) in refs if r isa _WrittenRef]
     # a value written to a reference is read only where the copy step reads a referent
-    written = isempty(read) ? Any[] : Any[r.ex for (r, _) in refs if r isa _WrittenRef]
+    written = isempty(read) ? Any[] : Any[r.ex for r in wrote]
+    # A referent that reads a written reference and then dereferences its value
+    # (`partner[partner[old]]`, written or read, when `partner` is written): the later
+    # attempts of one work item follow written values from cell to cell, to cells that no
+    # read set holds, so the read set is every cell
+    names = Set{Symbol}(r.name for r in wrote)
+    all_cells = !isempty(written) &&
+        any(r -> _follows_written(_as_referent(r, vals), names), [read; written])
     seen = Set{Any}()
-    all_cells = false
     for r in Iterators.flatten((read, written))
+        all_cells && break
         all_cells = r === _ALL_CELLS
         all_cells && break
         r = _as_referent(r, vals)
@@ -400,6 +408,26 @@ function _reads_function(c::CompiledPottsSystem, refs)
     end
     isempty(body) && return nothing
     return _rgf(:((st, p, c, ctx, visit, acc) -> $(Expr(:block, body..., :(return acc)))))
+end
+
+# Whether referent `r` dereferences the value of a reference named in `names`: a read
+# through a referent (`_REFERENT_READS`) whose referent reads such a reference
+function _follows_written(r, names)
+    r isa Expr || return false
+    f = r.head === :call ? _callee(r.args[1]) : nothing
+    f in keys(_REFERENT_READS) &&
+        any(i -> _reads_reference(r.args[i], names), _REFERENT_READS[f]) && return true
+    return any(a -> _follows_written(a, names), r.args)
+end
+# whether `ex` reads a reference column named in `names`: at a cell of the copy
+# (`_cellval(column, old)`) or through another referent (`_deref(ctx, column, …)`)
+function _reads_reference(ex, names)
+    ex isa Expr || return false
+    f = ex.head === :call ? _callee(ex.args[1]) : nothing
+    col = f === :_cellval ? 2 : f === :_deref ? 3 : 0
+    col > 0 && !isdisjoint(_field_names!(Set{Symbol}(), ex.args[col]), names) &&
+        return true
+    return any(a -> _reads_reference(a, names), ex.args)
 end
 
 # Whether on-copy value `x` is `old`, `new` or 0 (or an `ifelse` of these): a cell of the
@@ -1127,7 +1155,8 @@ function _commit_expr(c::CompiledPottsSystem, T)
         xi = info(x)
         # a value written to a reference that is not a cell of the copy: later copies of the
         # phase can read the cell it names (`_reads_function`)
-        _is_ref_var(x) && !_copy_cell_value(u.eq.rhs) && _copy_record!(_WrittenRef(ex))
+        _is_ref_var(x) && !_copy_cell_value(u.eq.rhs) &&
+            _copy_record!(_WrittenRef(xi.name, ex))
         if xi.role === :cell && (:cell, xi.name) in _uses(u.eq.rhs)
             # a write that reads its own cell value: the lockless checkerboard adds the
             # change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell all count

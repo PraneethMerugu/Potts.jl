@@ -950,6 +950,7 @@ struct _OnCopyValue
     ex::Any
 end
 struct _WrittenRef
+    name::Symbol
     ex::Any
 end
 function _copy_record!(x)
