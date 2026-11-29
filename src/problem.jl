@@ -637,9 +637,13 @@ function _problem_function(
                 # (last in the build order: a model without them keeps its fingerprint)
                 _check_read_sets(c, copy_step, refs)
                 reads = _reads_function(c, refs)
+                # a read of a changing column at another cell has no read set: the
+                # checkerboard then claims the whole box (`Footprint(; other_cells)`)
+                wrote = Set{Symbol}(r.name for (r, _) in refs if r isa _WrittenRef)
+                other_reads = _reads_other_cells(copy_step, _stable_columns(c, wrote))
                 (;
                     delta_H, commit!, constraint, temperature, phases,
-                    lifecycle, total, delta_E, connectivity, copy_step, reads,
+                    lifecycle, total, delta_E, connectivity, copy_step, reads, other_reads,
                 )
             end
         end
@@ -755,12 +759,22 @@ function _problem_function(
         fns.delta_H; fns.commit!, fns.constraint, fns.temperature,
         phases, lifecycle, acceptance = _acceptance(_p(sys, :sweep), T),
         attempts = _p(sys, :sweep).attempts,
-        footprint = getfield(c, :footprint), fingerprint = _code_hash(generated, h),
+        footprint = _copy_footprint(getfield(c, :footprint), fns.other_reads),
+        fingerprint = _code_hash(generated, h),
         sys = PottsModelInfo(
             c, T, fns.total, fns.delta_E, hctx, cache, spec, copy_relations, copy_fns
         ),
         track = :energy_change in track ? CorePotts.TrackEnergyChange{T}() : nothing,
         fns.connectivity, fns.reads
+    )
+end
+
+# The compiled footprint, with `other_cells` set also when the copy step reads a column
+# that copies change at another cell (`other_reads`)
+function _copy_footprint(fp::Footprint, other_reads::Bool)
+    return Footprint(;
+        fp.read, fp.write, fp.source_read, fp.source_write, fp.cluster_roots,
+        other_cells = fp.other_cells || other_reads,
     )
 end
 

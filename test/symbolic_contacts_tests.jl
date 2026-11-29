@@ -723,9 +723,9 @@ end
     SymbolicSetup,
 ] tags = [:potts, :symbolic] begin
     @testset "a commit that writes other cells claims the whole box" begin
-        # `third_cell_writes`: whether a commit can write a cell other than the copy's two;
-        # the CPU checkerboard then claims every cell within reach instead of the copy zone
-        third(m) = getfield(mtkcompile(m(; name = :m)), :footprint).third_cell_writes
+        # `other_cells`: whether a commit can write a cell other than the copy's two; the
+        # CPU checkerboard then claims every cell within reach instead of the copy zone
+        third(m) = getfield(mtkcompile(m(; name = :m)), :footprint).other_cells
         @potts_model ContactsOnly begin
             @kinds medium A
             @parameters J[kind, kind] = [0 16; 16 14]

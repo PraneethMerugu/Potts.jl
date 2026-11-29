@@ -417,7 +417,7 @@ end
         mobility(frozen) = frozen === nothing ? CorePotts.AllMobile() :
             CorePotts.MaskMobility(frozen, nothing)
         function columns(
-                σ; cluster = nothing, roots = false, wbox = false, R = nothing,
+                σ; cluster = nothing, roots = false, box = false, R = nothing,
                 need = 1
             )
             n = max(1, maximum(σ))
@@ -425,7 +425,7 @@ end
                 (; volume = ones(Int32, n), cluster = Int32.(cluster))
             reads = R === nothing ? nothing : table_reads(R)
             claim = CorePotts._claim_columns(
-                cpu, cell, lat, layout, vn, need; roots, wbox, reads
+                cpu, cell, lat, layout, vn, need; roots, box, reads
             )
             return claim, (; ownership = σ, cell)
         end
@@ -440,12 +440,12 @@ end
         inline(σ, ph; kw...) = check(σ, ph; kw...)[1]
         # Brute force: block i is live when a mobile site of its sub-region and a mobile
         # neighbor of it hold two owners; it writes W (the owners of those mobile sites,
-        # and with `wbox` the box of radius `need` round every mobile site) and reads R
+        # and with `box` the box of radius `need` round every mobile site) and reads R
         # (the read sets of the copy-zone cells). The phase runs inline when W of one live
         # block meets W or R of another, in cells or in cluster roots (the roots of W
         # copy-zone cells, and of read-set cells).
         function oracle(
-                σ, ph; cluster = nothing, roots = false, wbox = false,
+                σ, ph; cluster = nothing, roots = false, box = false,
                 R = nothing, need = 1, frozen = nothing
             )
             W, Rd = [Set{Int}() for _ in 1:nb], [Set{Int}() for _ in 1:nb]
@@ -456,7 +456,7 @@ end
             for i in 1:nb
                 lo, side = CorePotts.block_region(layout, i, ph)
                 zone = Int[]
-                box = Int[]
+                inbox = Int[]
                 for I in CartesianIndices(side)
                     x = lo .+ Tuple(I)
                     mobile(x) || continue
@@ -467,12 +467,12 @@ end
                         push!(zone, c)
                     end
                     for δ in CartesianIndices(((-need):need, (-need):need))
-                        push!(box, at(x .+ Tuple(δ)))
+                        push!(inbox, at(x .+ Tuple(δ)))
                     end
                 end
                 live[i] || continue
                 union!(W[i], zone)
-                wbox && union!(W[i], box)
+                box && union!(W[i], inbox)
                 if R !== nothing
                     for c in zone
                         c == 0 && continue
@@ -530,11 +530,11 @@ end
         # blocks (0, 0) and (1, 0) but in neither copy zone
         σ4 = state([(2, 2), (10, 2)])
         σ4[6:7, 2] .= 3
-        @test !inline(σ4, 1; need = 2, wbox = false)
-        @test inline(σ4, 1; need = 2, wbox = true)
+        @test !inline(σ4, 1; need = 2, box = false)
+        @test inline(σ4, 1; need = 2, box = true)
         # a frozen frame: cell 3 on row 1 touches blocks (0, 0) and (1, 0), whose cells sit
-        # on row 2 next to it; frozen, it can be no copy's cell, but a commit that writes
-        # third cells (the box) still claims it
+        # on row 2 next to it; frozen, it can be no copy's cell, but a copy step that reads
+        # or writes other cells (the box) still claims it
         σ5 = state([(2, 2), (6, 2)])
         σ5[:, 1] .= 3
         σ5[3:5, 2] .= 1
@@ -543,7 +543,7 @@ end
         fz[:, 1] .= true
         @test inline(σ5, 1)
         @test !inline(σ5, 1; frozen = fz)
-        @test inline(σ5, 1; frozen = fz, wbox = true)
+        @test inline(σ5, 1; frozen = fz, box = true)
         # a block whose only other owner lies at frozen sites is null
         σ6 = zeros(Int32, dims)
         σ6[2:3, 1] .= 1
@@ -566,7 +566,7 @@ end
             n = max(1, maximum(σr))
             kw = (;
                 cluster = rand(rng, 1:n, n), roots = rand(rng, Bool),
-                wbox = rand(rng, Bool), need = rand(rng, 1:3),
+                box = rand(rng, Bool), need = rand(rng, 1:3),
                 R = rand(rng, Bool) ?
                     [unique(rand(rng, 0:(n + 1), rand(rng, 0:2))) for _ in 1:n] : nothing,
                 frozen = rand(rng, Bool) ? rand(rng, dims...) .< 0.3 : nothing,
@@ -591,7 +591,7 @@ end
         # the cluster column is required for root claims
         @test_throws ArgumentError CorePotts._claim_columns(
             cpu, (; volume = ones(Int32, 2)), lat, layout, vn, 1;
-            roots = true, wbox = false, reads = nothing
+            roots = true, box = false, reads = nothing
         )
     end
 end

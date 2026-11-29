@@ -6340,11 +6340,18 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   block order. The condition is structural, not a tuned cutoff. Such a phase decides its
   whole-cell searches in place, as an inline phase does.
 - **Copy zone (amends RL-Q3).** An item claims the owners of its mobile sites and of their
-  mobile proposal neighbors (the copy zone), not every cell of its box, unless a commit
-  writes other cells. The compiler states that as a fact, `Footprint(; third_cell_writes)`:
-  true for contact trackers, Euler characteristics, relationships, edge and angle terms
-  and link rules; false otherwise. `@on_copy` writes only `x[new]`, `x[old]` or
-  `x[target]`, so it needs no box. With the fact, the scan claims the box round each
+  mobile proposal neighbors (the copy zone), not every cell of its box, unless the copy
+  step reads or writes cells beyond `old` and `new`. The compiler states that as a fact,
+  `Footprint(; other_cells)`, true by default. It is true for contact trackers, Euler
+  characteristics, relationships, edge and angle terms and link rules, which write other
+  cells. It is also true when a copy-step expression (an energy, drive, constraint,
+  `@on_copy` right-hand side or the copy-scope temperature) reads a column that copies
+  change (any column outside `_stable_columns`: volume, surface, moments, Euler numbers,
+  pieces, cluster totals, cell variables that `@on_copy` writes) at a cell other than
+  `old`, `new`, the owners of the target and the source and their cluster roots, such as
+  a drive's `volume[owner[n]]` (`_reads_other_cells`, on the generated copy step). It is
+  false otherwise. `@on_copy` writes only `x[new]`, `x[old]` or `x[target]`, so its
+  writes need no box. With the fact, the scan claims the box round each
   mobile target (all offsets, frozen cells included).
 - **Frozen sites.** A copy needs a mobile target and a mobile source, and the mobility mask
   changes only between sweeps, so the copy zone, the null test and the read cover count
@@ -6354,9 +6361,16 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   the site's owner makes only null copies (`block_attempt!` returns at `a == b`), so it
   claims nothing. The test is fused into the scan: the copy zone is read once, and the
   claims start at the first site whose zone shows a second owner.
-- **Read cover: the read sets alone (amends D-363 "R").** The read pass folds only the read
-  sets of copy-zone cells of items that are not null. A copy reads box cells outside them
-  only as site values, which no other item writes in the phase.
+- **Read cover: the read sets, or the box (amends D-363 "R").** The read pass folds only
+  the read sets of copy-zone cells of items that are not null. Without `other_cells`, a
+  copy reads box cells outside them only as site values, which no other item writes in
+  the phase, or through columns that no copy changes (kinds, clusters, cell variables
+  that no `@on_copy` update writes). A read set cannot hold a cell that a site names
+  (`volume[owner[n]]`), so such a read sets `other_cells`, and the box claims cover it.
+  (Review correction: the first version claimed the read sets alone covered every read,
+  which missed `volume[owner[n]]` in drives. No gate model reads that way, so none
+  changes; a 96² model with such a drive missed in 92 of 2515 items over 5 MCS with the
+  copy-zone claim, and in none with the box.)
 - **Scan start.** Whether two items share a cell does not depend on the order of the scan,
   so each scan starts at the block that held the last shared cell found. Without this,
   Merks 2008's scan, which no longer stops at the frame cell, walked further before its
@@ -6398,5 +6412,8 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   cluster roots, read sets, null items, frozen sites, copy zone against box) that compares
   the conflict and the null flags, a frozen frame and a frozen cell next to the medium,
   zero allocations of the scan, the read-set isolation check of a model that reads box
-  cells only as site values (`test/read_sets_tests.jl`), and the `third_cell_writes` fact
-  for contacts only, a contact fold and a linked chain.
+  cells only as site values (`test/read_sets_tests.jl`), the isolation check of a model
+  whose drive reads `volume[owner[n]]` (the box claim, no misses; with the copy-zone
+  claim, misses) against a control whose drive reads `kind[owner[n]]` (the copy-zone
+  claim), and the `other_cells` fact for contacts only, a contact fold and a linked
+  chain.

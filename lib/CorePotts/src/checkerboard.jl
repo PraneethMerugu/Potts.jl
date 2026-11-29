@@ -388,21 +388,25 @@ end
 #
 # The scan claims, per work item, the cells it can write: the copy zone, the owners of the
 # active sub-region's sites and of their proposal neighbors (the copy's `old` and `new`).
-# A model whose commits write third cells (contact-count and Euler trackers, links and
-# relationships: `Footprint(; third_cell_writes)`) claims every cell of the box of radius
-# `need` round each target instead, the layout's own reach, which holds whatever a commit
-# hook writes or a copy reads near the target. The rest of the box needs no claim: a copy
-# reads its sites only as site values (owners, kinds, site fields), which no other item
-# writes in the phase (the spacing keeps every other target out of the box), `kind`
-# changes only at events, and every read of another cell's columns comes from a read set
-# (the compiler refuses one without: `_check_read_sets`). One 8-byte stamp per cell holds
-# the phase's token and the block that first claimed it, so a claim costs one read and one
-# write, and the scan allocates nothing.
+# A model whose copy step reads or writes other cells (`Footprint(; other_cells)`: the
+# writes of contact-count and Euler trackers, links and relationships, and reads such as a
+# drive's `volume[owner[n]]` of a column that copies change) claims every cell of the box
+# of radius `need` around each target instead, the layout's own reach, which holds
+# whatever a commit hook writes or a copy reads near the target. Without the flag the rest
+# of the box needs no claim: a copy reads its sites only as site values (owners, kinds,
+# site fields), which no other item writes in the phase (the spacing keeps every other
+# target out of the box); it reads other cells' columns that no copy changes (kinds,
+# clusters, cell variables that no `@on_copy` update writes), which change only between
+# sweeps; and every other read of another cell's columns comes from a read set (the
+# compiler refuses one without: `_check_read_sets`), or sets the flag
+# (`_reads_other_cells`). One 8-byte stamp per cell holds the phase's token and the block
+# that first claimed it, so a claim costs one read and one write, and the scan allocates
+# nothing.
 #
 # Frozen sites. A copy needs a mobile target and a mobile source (`block_attempt!` returns
 # before any read of a cell otherwise), so its two cells are owners of mobile sites: the
 # copy zone counts only a mobile site of the sub-region and its mobile proposal neighbors,
-# and the box of `third_cell_writes` is taken round mobile targets only. A cell seen only at
+# and the box of `other_cells` is taken round mobile targets only. A cell seen only at
 # frozen sites, such as a frozen frame, is no item's claim. The box keeps frozen cells round
 # a mobile target: a tracker writes cells next to the target whether frozen or not. The
 # mask changes only between sweeps (`refresh_frozen!`, events), so the scan and the
@@ -432,13 +436,15 @@ end
 # `old` or `new`: a cell of the copy zone. After the claim scan has stamped every cell an
 # item can change, a second scan folds the read set of each copy-zone cell of each item
 # that is not null (once per cell and block, `seen`), and a read cell held by another
-# block, or a cell whose cluster root another block holds, makes the phase run inline. The
-# read sets are the whole read cover: box cells outside them are read only as site values
-# (above). They stay valid through the phase: links change only between sweeps, a copy
-# writes a reference only `old`, `new` or 0 (cells of its own box), and the copy zone's
-# cells can only leave it. A fold over the cells reads every cell, so its phases run inline
-# whenever two items touch a cell. Without read sets (`reads === nothing`, as in every gate
-# model) the second scan compiles to `false`.
+# block, or a cell whose cluster root another block holds, makes the phase run inline.
+# Without `other_cells` the read sets cover every read of a changing column at another
+# cell: box cells outside them are read only as site values or through columns that no
+# copy changes (above); with it the box claims cover the rest. The read sets stay valid
+# through the phase: links change only between sweeps, a copy writes a reference only
+# `old`, `new` or 0 (cells of its own box), and the copy zone's cells can only leave it.
+# A fold over the cells reads every cell, so its phases run inline whenever two items
+# touch a cell. Without read sets (`reads === nothing`, as in every gate model) the second
+# scan compiles to `false`.
 #
 # The claim columns: per cell `stamp` (and `root`, by cluster root; `seen`, one read-set
 # fold per cell and block), per block whether the item is not null (`live`), the block
@@ -447,7 +453,7 @@ end
 # for a site at least `need` from every edge.
 function _claim_columns(
         ::KernelAbstractions.CPU, cell, lat::Lattice{N}, layout::BlockLayout{N},
-        proposal, need::Int; roots::Bool, wbox::Bool, reads
+        proposal, need::Int; roots::Bool, box::Bool, reads
     ) where {N}
     n = length(cell.volume)
     roots && !haskey(cell, :cluster) && throw(
@@ -462,10 +468,10 @@ function _claim_columns(
         stamp = zeros(UInt64, n), root = roots ? zeros(UInt64, n) : nothing,
         seen = reads === nothing ? nothing : zeros(UInt64, n), reads,
         token = Ref(UInt32(0)), first = Ref(1), live = zeros(Bool, nblocks(layout)),
-        offs, lin, np, need, wbox,
+        offs, lin, np, need, box,
     )
 end
-_claim_columns(backend, cell, lat, layout, proposal, need; roots, wbox, reads) = nothing
+_claim_columns(backend, cell, lat, layout, proposal, need; roots, box, reads) = nothing
 
 # The box offsets of radius `need`, the copy zone first: the zero offset, the distinct
 # nonzero proposal offsets (all within the box: `need` ≥ the proposal radius), then the
@@ -537,7 +543,7 @@ function _phase_conflict!(
     claim.token[] = UInt32(tok)
     m = (;
         claim.stamp, claim.root, claim.first, claim.live, claim.offs, claim.lin, claim.np,
-        claim.need, claim.wbox, σ = st.ownership, cell = st.cell, mob = ctx.mobility, lat,
+        claim.need, claim.box, σ = st.ownership, cell = st.cell, mob = ctx.mobility, lat,
         layout, off, tok,
     )
     # Whether two items share a cell does not depend on the order of the scan, so the scan
@@ -584,8 +590,8 @@ function _scan_item!(m, blk::Int)
         end
     end
     @inbounds m.live[blk] = live                         # bounds: blk ≤ nblocks
-    (live && m.wbox) || return false
-    # the box round each mobile target: a model whose commits write third cells
+    (live && m.box) || return false
+    # the box round each mobile target: a model whose copy step reads or writes other cells
     for idx in CartesianIndices(side)
         x = map((l, j) -> l + j, lo, Tuple(idx))
         t = linear_index(lat, x)
@@ -786,7 +792,7 @@ function CheckerboardCache(
                 runs as fast or faster on the CPU" maxlog = 1
     claims = _claim_columns(
         backend, cell, lat, layout, proposal, need;
-        roots = f.footprint.cluster_roots, wbox = f.footprint.third_cell_writes,
+        roots = f.footprint.cluster_roots, box = f.footprint.other_cells,
         reads = f.reads,
     )
     status = z(UInt32, 1)

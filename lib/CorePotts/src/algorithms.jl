@@ -259,9 +259,10 @@ with no copy in flight.
 On the CPU, every phase is checked before it runs. A phase where two work items can change
 one cell (possible when a cell is wider than `(parts - 1) · region + 1`) runs inline, one
 item after another. An item can change the cells of its copy zone: the owners of its
-mobile sites and of their mobile proposal neighbors. When a commit writes other cells too
-([`Footprint`](@ref)`(; third_cell_writes = true)`: contact-count and Euler trackers,
-links, relationships), every cell within the spacing of a mobile site counts. An item
+mobile sites and of their mobile proposal neighbors. When the copy step reads or writes
+other cells too ([`Footprint`](@ref)`(; other_cells = true)`: contact-count and Euler
+trackers, links, relationships, or a drive that reads `volume[owner[n]]`), every cell
+within the spacing of a mobile site counts. An item
 whose copy zone lies in one cell can make only null copies and changes nothing. A phase
 where one item reads a cell that another item can change runs inline too: the copy step's
 read sets (the `reads` of [`CPMFunction`](@ref)) list the link partners of an edge energy,

@@ -38,7 +38,9 @@ after another, when its items share a cell or read each other's cells. An item c
 the owners of its mobile sites and of their mobile proposal neighbors, so a cell is shared
 when the copies of two items can reach it, which happens when a cell is wider than the
 spacing. When a commit also writes other cells (contact-count and Euler trackers, links,
-relationships), every cell within the spacing of a mobile site counts. An item whose
+relationships), or a copy reads a total that copies change at another cell (a drive that
+sums `volume[owner[n]]` near the target), every cell within the spacing of a mobile site
+counts. An item whose
 sites and their neighbors all belong to one cell makes only null copies, so it shares
 nothing. A phase that runs on one task anyway (one thread, or at most 256 blocks) is not
 checked: it runs inline. A copy reads another item's cells through its read sets: the

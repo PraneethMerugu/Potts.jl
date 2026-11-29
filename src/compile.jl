@@ -1198,7 +1198,7 @@ function _compile_bound(
         Footprint(;
             read = radius_read, source_read, source_write,
             cluster_roots = reads_cluster_totals || uses_cluster_surface,
-            third_cell_writes = _third_cell_writes(
+            other_cells = _other_cell_writes(
                 contact_trackers, uses_euler, uses_euler_full, relationships,
                 edge_terms, angle_terms, _p(sys, :link_rules)
             )
@@ -1214,8 +1214,10 @@ end
 # roots): a contact-count tracker counts the target's neighbors' contacts, an Euler tracker
 # updates every owner of the windows round the target, and links and relationships tie a
 # cell's state to other cells. The other commit hooks (volume, surface, moments, cluster
-# totals, pieces) and `@on_copy` updates write only `old`, `new` and their roots.
-function _third_cell_writes(
+# totals, pieces) and `@on_copy` updates write only `old`, `new` and their roots. The
+# problem also sets `other_cells` when the generated copy step reads a column that copies
+# change at another cell (`_reads_other_cells`).
+function _other_cell_writes(
         contact_trackers, uses_euler, uses_euler_full, relationships, edge_terms,
         angle_terms, link_rules
     )

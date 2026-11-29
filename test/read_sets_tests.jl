@@ -837,11 +837,75 @@ end
         (0, 1); kw...
     )
     claim = init(box_ref, CheckerboardCPM()).cache.claim
-    @test length(claim.offs) > claim.np && !claim.wbox && claim.reads !== nothing
+    @test length(claim.offs) > claim.np && !claim.box && claim.reads !== nothing
     r = isolation_check(box_ref; m = 10)
     @test r.nmiss == 0
     @test r.nitems > 100
     @test isolation_check(remake(box_ref; f = without_reads(box_ref.f)); m = 10).nmiss > 0
+end
+
+@testitem "read sets: a read of another cell's volume claims the whole box" setup = [
+    ReadSetsSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # A drive that reads `volume[owner[n]]` around the target reads cells that a copy of
+    # another work item can change, and no read set lists them: the compiler sets
+    # `Footprint(; other_cells)`, so the check claims the whole box around each target. The
+    # 6² cells two sites apart lie, in some phases, in one item's box and another item's
+    # copy zone.
+    @potts_model RSGatherVolume begin
+        @kinds medium seg
+        @parameters J[kind, kind] = [0 6; 6 10]
+        @lattice Lattice((96, 96); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 36)^2
+            contacts => J[kind, neighbor_kind]
+        end
+        @drive copy => sum(
+            ifelse(owner[n] == 0, 0.0, volume[owner[n]] - 36.0) for n in Moore(2)(target)
+        )
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # control: kinds change only at events, so a drive that reads `kind[owner[n]]` keeps
+    # the copy-zone claim
+    @potts_model RSGatherKind begin
+        @kinds medium seg
+        @parameters J[kind, kind] = [0 6; 6 10]
+        @lattice Lattice((96, 96); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 36)^2
+            contacts => J[kind, neighbor_kind]
+        end
+        @drive copy => 2.0 * sum(kind[owner[n]] for n in Moore(2)(target))
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ = zeros(Int32, 96, 96)
+    for (c, (x, y)) in enumerate(Iterators.product(2:8:90, 2:8:90))
+        σ[x:(x + 5), y:(y + 5)] .= c
+    end
+    u0 = [ownership => σ, kind => fill(:seg, maximum(σ))]
+    kw = (; seed = 4, track = (:energy_change,))
+    volume_drive = PottsProblem(RSGatherVolume(; name = :v), u0, (0, 1); kw...)
+    kind_drive = PottsProblem(RSGatherKind(; name = :k), u0, (0, 1); kw...)
+    @test volume_drive.f.footprint.other_cells
+    @test !kind_drive.f.footprint.other_cells
+    r = isolation_check(volume_drive; m = 5)
+    @test r.nitems > 0 && r.nmiss == 0
+    @test isolation_check(kind_drive; m = 5).nmiss == 0
+    # negative control: the same model with the copy-zone claim misses
+    fp = volume_drive.f.footprint
+    f = volume_drive.f
+    zone = CorePotts.CPMFunction(
+        f.delta_H, f.commit!, f.constraint, f.temperature, f.bias, f.phases, f.lifecycle,
+        f.acceptance, f.attempts,
+        CorePotts.Footprint(;
+            fp.read, fp.write, fp.source_read, fp.source_write,
+            fp.cluster_roots, other_cells = false
+        ),
+        f.fingerprint, f.sys, f.track, f.connectivity, f.reads
+    )
+    @test isolation_check(remake(volume_drive; f = zone); m = 5).nmiss > 0
 end
 
 @testitem "angle terms: CheckerboardCPM on the CPU commits the exact ΔH" setup = [
