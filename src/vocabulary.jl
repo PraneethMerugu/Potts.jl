@@ -1082,12 +1082,26 @@ history_lag(x, k) = throw(ArgumentError("`history_lag` is symbolic-only"))
 Symbolics.@register_symbolic history_lag(x, k)
 
 """
+`history_window(x, n)`: the sum of `x` at the ends of the `n` MCS before the current one
+(`history_lag(x, 1) + … + history_lag(x, n)`), read from the history ring in one loop; 0
+for `n = 0` (`window_mean(x, 1)`).
+"""
+history_window(x, n) = throw(ArgumentError("`history_window` is symbolic-only"))
+Symbolics.@register_symbolic history_window(x, n)
+
+# the operations that read a history ring rather than the variable
+_is_history_op(op) = op === history_lag || op === history_window
+
+"""
 `Pre(x)`: the value of `x` before the update being written (MTK). `Pre(x, k)`: the value of
-the site, field or model quantity `x` at the end of the MCS `k` before the current one (the
-MCS boundary, after the lifecycle), read from a ring buffer of depth `k`. `Pre(x, 1)` is
-`Pre(x)` unless `x` changed earlier in the same MCS. Before the run started, the lag is the
-initial value. Lags are available where the MCS clock is: updates, equations,
-division conditions and rules, link rules.
+the site, field, cell or model quantity `x` at the end of the MCS `k` before the current one
+(the MCS boundary, after the lifecycle), read from a ring buffer of depth `k`. `Pre(x, 1)`
+is `Pre(x)` unless `x` changed earlier in the same MCS. Before the run started, the lag is
+the initial value. A cell made during the run (a division or `@convert`) starts its own
+history: until its first MCS boundary, its lags read its current value; after it, a lag
+that reaches back past that boundary reads the value there. A division daughter does not
+inherit the mother's history. Lags are available where the MCS clock is: updates,
+equations, division conditions and rules, link rules.
 """
 _pre(x) = _builtin_now(ModelingToolkitBase.Pre(x))
 # MTK's `Pre` distributes over a call's arguments, and a built-in is a function of `t`, so
@@ -1112,6 +1126,22 @@ _pre(v::AbstractVector, k::Integer) = [_pre(x, k) for x in v]
 function _pre(x, k::Integer)
     (k >= 1 || throw(ArgumentError("Pre(x, k) needs k ≥ 1")); history_lag(x, Num(k)))
 end
+
+"""
+`window_mean(x, n)`: the mean of `x` over the last `n` MCS, the current value included:
+`(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`, with `Pre(x, k)` the lag of `x` (so the window
+counts MCS, whatever the cadence of the update that writes `x`). `x` is a site, field, cell
+or model quantity, or an expression of them; `n` is a literal integer ≥ 1. Early in the
+run, and early in a new cell's life, the lags read the values `Pre(x, k)` gives there, so
+the mean is always over `n` values. Available where `Pre(x, k)` is.
+"""
+function _window_mean(x, n::Integer)
+    n >= 1 || throw(ArgumentError("window_mean(x, n) needs n ≥ 1"))
+    # also for n = 1 (a window of no lags): the operand and context checks are the same
+    return (x + history_window(x, Num(n - 1))) / n
+end
+_window_mean(v::AbstractVector, n::Integer) = [_window_mean(x, n) for x in v]
+_window_mean(x, n) = throw(ArgumentError("window_mean(x, n): `n` is a literal integer"))
 
 """
 `_nonzero(x)`: a Boolean node of a discrete component read from its slot (stored in the
@@ -1212,16 +1242,18 @@ function _fold_or_gather(fold, body, R, s, cond; kws...)
     R isa ShellRelation && return _shell_fold(fold, body, Around(R, s), cond; kws...)
     R isa Union{CorePotts.AbstractRelationSpec, RelationRef} &&
         return _gather(fold, body, Around(R, s), cond; kws...)
-    isempty(kws) || return if cond === nothing
-        fold((body(n) for n in R(s)); kws...)
+    (isempty(kws) || (_symbolic_kws(fold) && (R === cells || R === members))) ||
+        return if cond === nothing
+        _plain_fold(fold)((body(n) for n in R(s)); kws...)
     else
-        fold((body(n) for n in R(s) if cond(n)); kws...)
+        _plain_fold(fold)((body(n) for n in R(s) if cond(n)); kws...)
     end
     # `contacts(rel)` (D-150)
     R isa ContactDomain && return _contact_fold(fold, body, R(s), cond)
-    R === cells && return _population(fold, body, cells(s), cond)
+    R === cells && return _population(fold, body, cells(s), cond; kws...)
     # a cluster's members (R6)
-    R === members && return _population(fold, body, members(s), cond)
+    R === members && return _population(fold, body, members(s), cond; kws...)
+    _plain_fold(fold)
     return if cond === nothing
         fold(body(n) for n in R(s))
     else
@@ -1234,16 +1266,17 @@ end
 plain Julia.
 """
 function _fold_iter(fold, body, itr, cond; kws...)
-    isempty(kws) || return if cond === nothing
-        fold((body(n) for n in itr); kws...)
-    else
-        fold((body(n) for n in itr if cond(n)); kws...)
-    end
     itr === cells && (itr = CellDomain(Int[]))
-    itr isa Union{CellDomain, SiteDomain, MembersDomain} &&
-        return _population(fold, body, itr, cond)
+    pop = itr isa _Population
+    (isempty(kws) || (pop && _symbolic_kws(fold))) || return if cond === nothing
+        _plain_fold(fold)((body(n) for n in itr); kws...)
+    else
+        _plain_fold(fold)((body(n) for n in itr if cond(n)); kws...)
+    end
+    pop && return _population(fold, body, itr, cond; kws...)
     # a cell's contacts (D-150)
     itr isa ContactDomain && return _contact_fold(fold, body, itr, cond)
+    _plain_fold(fold)
     return if cond === nothing
         fold(body(n) for n in itr)
     else
@@ -1251,9 +1284,49 @@ function _fold_iter(fold, body, itr, cond; kws...)
     end
 end
 
-const _POPULATION_FOLDS = (:sum, :mean, :minimum, :maximum, :count, :any, :all)
+"""
+    _plain_fold(fold) -> fold
 
-function _population(fold, body, d, cond)
+`fold` for a generator over a plain Julia iterator inside a model. `argmax` and `only` are
+refused: over a relation or a population they give the element, while Julia's generator
+form gives a position, so the same spelling would mean two things.
+"""
+function _plain_fold(fold::F) where {F}
+    (fold === argmax || fold === only) && throw(
+        ArgumentError(
+            "`$fold(x for … in itr)` over a plain Julia iterator inside a \
+                model: inside models this spelling folds over a relation, `cells`, \
+                `members` or `sites` and gives the element; write `argmax(f, itr)` or \
+                `only(itr)` for a plain collection"
+        )
+    )
+    return fold
+end
+
+const _POPULATION_FOLDS = (
+    :sum, :mean, :var, :minimum, :maximum, :argmax, :only, :count, :any, :all,
+)
+
+# Keywords on a population fold stay symbolic: `_fold_options` accepts `var`'s `corrected`
+# and names any other keyword in its error, instead of a host fold over no cells
+_symbolic_kws(fold) = nameof(fold) in _POPULATION_FOLDS
+
+# The options of the fold `op` with keywords `kws` (`var`'s `corrected`, default `true`)
+function _fold_options(op, kws)
+    for (k, v) in pairs(kws)
+        (op === :var && k === :corrected && v isa Bool) || throw(
+            ArgumentError(
+                "`$op(…; $k = $(repr(v)))`: " * (
+                    op === :var ? "`var` takes only `corrected = true | false`" :
+                        "`$op` over a relation or a population takes no keywords"
+                )
+            )
+        )
+    end
+    return op === :var ? (; corrected = get(kws, :corrected, true)) : (;)
+end
+
+function _population(fold, body, d, cond; kws...)
     op = nameof(fold)
     op in _POPULATION_FOLDS ||
         throw(ArgumentError("`$op` over a population is not supported; use one \
@@ -1261,25 +1334,27 @@ function _population(fold, body, d, cond)
     k = _next_number!()
     role = d isa SiteDomain ? :bound_site : :bound_cell
     kinds = d isa SiteDomain ? Int[] : d.kinds
-    n = _tag(
-        _sym(Symbol(role === :bound_cell ? :c_ : :s_, k)), Entity(
-            role, :n, nothing, (;
-                op, kinds,
-            )
-        )
-    )
+    opts = _fold_options(op, kws)
+    op in (:argmax, :only) && Threads.atomic_add!(_CHECKED_BUILT, 1)
+    name = Symbol(role === :bound_cell ? :c_ : :s_, k)
+    n = _tag(_sym(name), Entity(role, :n, nothing, (; op, kinds, opts...)))
+    b = body(n)
     c = cond === nothing ? true : cond(n)
     # the alive cells of the enclosing cell's cluster `d.cluster`
     if d isa MembersDomain
         same = _index(B.cluster, n) == Symbolics.wrap(outer_value(_symarg(d.cluster)))
         c = c === true ? same : same & c
     end
-    return population(n, body(n), c)
+    return _picked(population(n, b, c), n, b)
 end
 
+# A fold that picks a cell (`argmax(… for c in cells(k))`, `only(owner[n] for n in …)`) is a
+# reference: it reads 0 (the medium) when it found none
+_picked(f, n, b) = _element_kind(info(n), n, b) === :cell ? Symbolics.wrap(as_ref(f)) : f
+
 const FOLDS = (
-    :sum, :prod, :mean, :geomean, :log1p_geomean, :minimum, :maximum, :count,
-    :any, :all, :distinct, :pieces,
+    :sum, :prod, :mean, :var, :geomean, :log1p_geomean, :minimum, :maximum, :argmax,
+    :only, :count, :any, :all, :distinct, :pieces,
 )
 
 # A fold over `shell(s)`. Two folds lower to the same code as a ring builtin (D-193):
@@ -1296,6 +1371,7 @@ function _shell_fold(fold, body, a::Around, cond; kws...)
     _shell_anchor(a.anchor)
     count0 = _build().count
     g = _gather(fold, body, a, cond; kws...)
+    (iscall(_unwrap(g)) && operation(_unwrap(g)) === gather) || return g
     n, anchor, b, c = arguments(_unwrap(g))
     if isequal(_unwrap(anchor), _unwrap(B.target))
         own = _unwrap(_index(B.owner, n))
@@ -1323,13 +1399,38 @@ log1p_geomean(itr) = expm1(sum(v -> log1p(max(zero(v), v)), itr) / length(itr))
 geomean(itr) = any(iszero, itr) ? zero(first(itr)) : exp(sum(log, itr) / length(itr))
 """`mean(itr)`: arithmetic mean (a fold over relations inside models)."""
 mean(itr) = sum(itr) / length(itr)
+"""
+`var(itr; corrected = true)`: the variance of `itr` (a fold over relations and populations
+inside models), as `Statistics.var`: the sample variance with `corrected = true` (divided
+by `n - 1`), the population variance with `corrected = false` (by `n`). `NaN` for fewer
+than two values, or for no value with `corrected = false`; an empty input of a float type
+gives that type's `NaN`. Welford's one-pass update, stable in `Float32`.
+"""
+function var(itr; corrected::Bool = true)
+    y = iterate(itr)
+    if y === nothing
+        E = eltype(itr)
+        return E <: Number && isconcretetype(E) ? oftype(float(zero(E)), NaN) : NaN
+    end
+    x, state = y
+    n, m = 1, float(x)
+    s = zero(m)
+    while (y = iterate(itr, state)) !== nothing
+        x, state = y
+        n += 1
+        d = x - m
+        m += d / n
+        s += d * (x - m)
+    end
+    return n <= corrected ? oftype(s, NaN) : s / (n - corrected)
+end
 
 """
     _gather(fold, body, around, cond)
 
 `fold(body(n) for n in around if cond(n))` with a fresh bound site variable `n`.
 """
-function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing)
+function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing, kws...)
     op = nameof(fold)
     op in FOLDS ||
         throw(ArgumentError("`$op` is not a recognized fold over a relation; use one \
@@ -1344,12 +1445,13 @@ function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing)
             full = _check_adjacency("pieces", something(adjacency, :face)) === :full,
         )
     else
-        (; relation = a.relation, op)
+        (; relation = a.relation, op, _fold_options(op, kws)...)
     end
+    op in (:argmax, :only) && Threads.atomic_add!(_CHECKED_BUILT, 1)
     n = _tag(_sym(Symbol(:n_, _next_number!())), Entity(:bound, :n, nothing, opts))
     b = body(n)
     c = cond === nothing ? true : cond(n)
-    return gather(n, a.anchor, b, c)
+    return _picked(gather(n, a.anchor, b, c), n, b)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -2696,23 +2798,39 @@ Base.@kwdef struct RK4
     substeps::Int = 1
 end
 
-"""The sweep protocol: acceptance law, temperature expression and MCS duration. The solvers
-are `PottsProblem` keywords, not part of the model."""
+"""The sweep protocol: acceptance law, temperature expression, MCS duration and attempts per
+site. The solvers are `PottsProblem` keywords, not part of the model."""
 struct SweepSpec{O <: AbstractFloat, M <: AbstractFloat}
     law::Symbol
     temperature::Any          # copy scope, or cell scope (`T[kind]`, a cell variable)
     combine::Any              # combines the source and target cells' temperatures
     offset::O                 # `float` of the given value
     mcs_duration::M           # `float` of the given value
-    # D-126: the `offset`, `combine` and `mcs_duration` checks live here, in that order, so
-    # a hand-built `SweepSpec` passed to `PottsSystem(; sweep)` is checked as `@sweep`
-    # checks it
-    function SweepSpec(law::Symbol, temperature, combine, offset, mcs_duration)
+    attempts::Int             # copy attempts per mobile site per MCS
+    # D-126: the `offset`, `combine`, `mcs_duration` and `attempts` checks live here, in
+    # that order, so a hand-built `SweepSpec` passed to `PottsSystem(; sweep)` is checked as
+    # `@sweep` checks it
+    function SweepSpec(
+            law::Symbol, temperature, combine, offset, mcs_duration, attempts = 1
+        )
         o = _sweep_offset(offset)
         _sweep_combine(combine)
         md = _sweep_mcs_duration(mcs_duration)
-        return new{typeof(o), typeof(md)}(law, temperature, combine, o, md)
+        k = _sweep_attempts(attempts)
+        return new{typeof(o), typeof(md)}(law, temperature, combine, o, md, k)
     end
+end
+# an integer of at least 1; a fraction of an MCS is a `repeat` of `@schedule`
+function _sweep_attempts(attempts)
+    (attempts isa Integer && !(attempts isa Bool) && attempts >= 1) || throw(
+        ArgumentError(
+            "`@sweep`: `attempts` must be an integer of at least 1 (copy attempts per \
+                mobile site per MCS), got $(repr(attempts))::$(typeof(attempts)); to split \
+                one MCS's attempts into n passes, use `@schedule repeat(n, sweep(fraction \
+                = 1//n), …)`"
+        )
+    )
+    return Int(attempts)
 end
 # D-123: a finite real, also after `float` and in `Float64` (the state converts it to its
 # float type)
@@ -2778,10 +2896,18 @@ function _sweep_combine(combine)
     )
 end
 """
-    sweep_spec(law; temperature, combine = min, offset = 0.0, mcs_duration = 1.0)
+    sweep_spec(law; temperature, combine = min, offset = 0.0, mcs_duration = 1.0,
+               attempts = 1)
 
 The `SweepSpec` built by `@sweep Metropolis(; …)` (`law = :metropolis`) or
-`@sweep Barker(; …)` (`law = :barker`).
+`@sweep Barker(; …)` (`law = :barker`). `@sweep MetropolisHastings(…)`
+(`law = :metropolis_hastings`) is an `ArgumentError`: the Hastings correction is an
+algorithm choice, `SequentialCPM(; acceptance = MetropolisHastings())`, not a model law.
+
+- `attempts`, the copy attempts per mobile site in the sweep of one MCS, must be an
+  integer of at least 1; anything else is an `ArgumentError`. The other phases still run
+  once per MCS. To split one MCS's attempts into passes with other phases between them,
+  use `@schedule repeat(n, sweep(fraction = 1//n), …)`.
 
 - `offset` must be finite; NaN and ±Inf are an `ArgumentError`.
 - `mcs_duration`, the time one MCS stands for, must be a positive, finite real number; NaN,
@@ -2798,21 +2924,30 @@ The `SweepSpec` built by `@sweep Metropolis(; …)` (`law = :metropolis`) or
   a callable struct
   (`struct Mix; w::Float64; end; (m::Mix)(a, b) = m.w * a + (1 - m.w) * b`).
 
-A hand-built `SweepSpec(law, temperature, combine, offset, mcs_duration)` checks `offset`,
-`combine` and `mcs_duration` the same way.
+A hand-built `SweepSpec(law, temperature, combine, offset, mcs_duration, attempts = 1)`
+checks `offset`, `combine`, `mcs_duration` and `attempts` the same way.
 """
 function sweep_spec(
         law::Symbol; temperature, combine = min,
-        offset = 0.0, mcs_duration = 1.0, kwargs...
+        offset = 0.0, mcs_duration = 1.0, attempts = 1, kwargs...
+    )
+    law === :metropolis_hastings && throw(
+        ArgumentError(
+            "`@sweep MetropolisHastings(…)`: the Hastings correction is an algorithm \
+                choice, not a model law; write `@sweep Metropolis(…)` and solve with \
+                `SequentialCPM(; acceptance = MetropolisHastings())` or \
+                `CheckerboardCPM(; acceptance = MetropolisHastings())`"
+        )
     )
     isempty(kwargs) || throw(
         ArgumentError(
             "`@sweep`: unknown keyword(s) $(join(("`$k`" for k in keys(kwargs)), ", ")); " *
-                "it takes `temperature`, `combine`, `offset` and `mcs_duration`"
+                "it takes `temperature`, `combine`, `offset`, `mcs_duration` and `attempts`"
         )
     )
-    # `offset`, `combine` and `mcs_duration` are checked by the constructor, in that order
-    return SweepSpec(law, temperature, combine, offset, mcs_duration)
+    # `offset`, `combine`, `mcs_duration` and `attempts` are checked by the constructor, in
+    # that order
+    return SweepSpec(law, temperature, combine, offset, mcs_duration, attempts)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -3181,6 +3316,13 @@ struct MembersDomain
 end
 members(cl, kinds::_KindArg...) = MembersDomain(cl, _flat_kinds(kinds))
 
+# `argmax(f, cells(k))`, `only(cells(k))`: Julia's forms over a population, the element
+const _Population = Union{CellDomain, SiteDomain, MembersDomain}
+Base.argmax(f, d::_Population) = _population(argmax, f, d, nothing)
+Base.argmax(f, ::typeof(cells)) = argmax(f, CellDomain(Int[]))
+Base.only(d::_Population) = _population(only, identity, d, nothing)
+Base.only(::typeof(cells)) = only(CellDomain(Int[]))
+
 # ---------------------------------------------------------------------------------------
 # Site conversion (R8 `@convert`, D-233, D-075)
 
@@ -3262,8 +3404,8 @@ none. In the writes, `created` is true for the conversion that allocated `to` an
 otherwise.
 
 A compound write (`x[to] += e`, `m += e`) adds `e` once per converted site. The adds of one
-pass are an exact fixed-point sum per target, so the result is the same for every
-thread count and on every backend. Every `e` reads the state from before the writes: an `e`
+pass are an exact fixed-point sum per target, so the result does not depend on the order
+of the adds. Every `e` reads the state from before the writes: an `e`
 may not read a variable the pass writes (refused at build). The writes are evaluated twice
 (an exponent pass and a sum pass); `rand()` is a counter draw, the same in both.
 """
@@ -3364,7 +3506,8 @@ const DSL = (;
     RandomPlane = _random_plane, Split, ExplicitEuler, RK4, Adaptive, Every,
     rand = _rand, randn = _randn, count = _Count(),
     centroid = _centroid, displacement = _displacement, integral = _integral,
-    dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean,
+    dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,
+    window_mean = _window_mean,
     CellRef, alive, sibling, root, members, Fresh, created = CONVERT_CREATED, transfer,
     minimum_image = _minimum_image, separation = _separation, ismember,
     neighbor = _primed, angles = _angles, prev = _rel_prev, next = _rel_next,

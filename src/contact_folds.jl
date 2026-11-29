@@ -154,18 +154,7 @@ The distinct contact folds read by the statements of `sys`, sorted by name:
 """
 function _contact_folds(sys::PottsSystem)
     found = Dict{Symbol, Entity}()
-    xs = Any[
-        (u.eq.rhs for u in _p(sys, :updates))..., (u.eq.lhs for u in _p(sys, :updates))...,
-        (eq.rhs for eq in _p(sys, :equations))..., (d.when for d in _p(sys, :divisions))...,
-        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
-        _event_rule_exprs(sys)...,
-        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in _p(sys, :observed))...,
-        (e.expr for e in _p(sys, :energies))..., (d.expr for d in _p(sys, :drives))...,
-        (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
-        _p(sys, :sweep).temperature,
-        (x for b in _p(sys, :discrete) for x in b.next)...,
-    ]
-    for x in xs
+    for x in _statement_exprs(sys)
         _walk(x) do y
             i = info(y)
             i !== nothing && i.role === :contact_count && (found[i.name] = i)
@@ -303,9 +292,44 @@ _is_one_of(op, ops::Vector{Any}) = any(o -> o === op, ops)
 """Whether `x` draws (`rand()`, `randn()`, `randn(μ, σ; lower_bound)`)."""
 _has_draw(x) = _has_any_op(x, _DRAW_OPS)
 
+"""Every expression of the model's statements, for walks that look for a feature."""
+function _statement_exprs(sys::PottsSystem)
+    return Any[
+        (u.eq.rhs for u in _p(sys, :updates))..., (u.eq.lhs for u in _p(sys, :updates))...,
+        (eq.rhs for eq in _p(sys, :equations))..., (d.when for d in _p(sys, :divisions))...,
+        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        _event_rule_exprs(sys)...,
+        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in _p(sys, :observed))...,
+        (e.expr for e in _p(sys, :energies))..., (d.expr for d in _p(sys, :drives))...,
+        (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
+        _p(sys, :sweep).temperature,
+        (x for b in _p(sys, :discrete) for x in b.next)...,
+        (x for v in _p(sys, :converts) for x in _convert_exprs(v))..., _bcs_exprs(sys)...,
+    ]
+end
+
 """
-Whether the model has a bounded draw (`randn(μ, σ; lower_bound)`): its state carries a
-status word.
+Whether the model's state carries a status word: it has a bounded draw or a fold that can
+fail (`argmax` over nothing, `only` over no element or several).
+"""
+_has_status_word(sys::PottsSystem) = _has_bounded_draw(sys) || _has_checked_fold(sys)
+
+function _has_checked_fold(sys::PottsSystem)
+    _may_have(sys, :checked) || return false
+    found = Ref(false)
+    for x in _statement_exprs(sys)
+        _walk(x) do y
+            (iscall(y) && operation(y) in (gather, population)) || return
+            get(info(arguments(y)[1]).options, :op, nothing) in (:argmax, :only) &&
+                (found[] = true)
+        end
+        found[] && return true
+    end
+    return false
+end
+
+"""
+Whether the model has a bounded draw (`randn(μ, σ; lower_bound)`).
 """
 function _has_bounded_draw(sys::PottsSystem)
     _may_have(sys, :bounded) || return false

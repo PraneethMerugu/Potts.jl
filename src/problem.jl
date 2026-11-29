@@ -693,14 +693,20 @@ function _problem_function(
     _p(sys, :sweep).law === :metropolis || push!(cad, "law=$(_p(sys, :sweep).law)")
     _p(sys, :sweep).offset == 0 ||
         push!(cad, "offset=$(repr(Float64(_p(sys, :sweep).offset)))")
+    # the attempts per mobile site per MCS (`@sweep Metropolis(; attempts = k)`); only a
+    # non-default count, so `attempts = 1` keeps the fingerprint
+    _p(sys, :sweep).attempts == 1 || push!(cad, "attempts=$(_p(sys, :sweep).attempts)")
     # the proposal and contact neighbourhoods, run data outside the generated code (D-122):
     # each resolved on the lattice and hashed with its role when it differs from its default
     # (proposal `VonNeumann(1)`, contact the lattice's `neighborhood`). A default that does
     # not resolve on this lattice (it aliases on a thin periodic axis) is unused here, so it
     # is resolved leniently and any resolvable relation differs from it.
     lat = hctx.lattice
+    proposal = getfield(c, :proposal_spec)
+    # the proposal law, when not the uniform draw (`UnlikeNeighbor`)
+    proposal isa CorePotts.UnlikeNeighbor && push!(cad, "proposal_law=unlike")
     for (role, nb, default) in (
-            ("proposal", getfield(c, :proposal_spec), CorePotts.VonNeumann(1)),
+            ("proposal", CorePotts._proposal_relation(proposal), CorePotts.VonNeumann(1)),
             ("contact", getfield(c, :contact_spec), _p(sys, :lattice).neighborhood),
         )
         r = CorePotts.relation(nb, lat)
@@ -753,6 +759,7 @@ function _problem_function(
     return CorePotts.CPMFunction(
         fns.delta_H; fns.commit!, fns.constraint, fns.temperature,
         phases, lifecycle, acceptance = _acceptance(_p(sys, :sweep), T),
+        attempts = _p(sys, :sweep).attempts,
         footprint = getfield(c, :footprint), fingerprint = _code_hash(generated, h),
         sys = PottsModelInfo(
             c, T, fns.total, fns.delta_E, hctx, cache, spec, copy_relations, copy_fns
@@ -1707,7 +1714,7 @@ function _initial_state(
     end
     # contact folds (D-150)
     append!(cell, _contact_count_columns(c, σ, kinds, lat, ncell))
-    _has_bounded_draw(sys) && push!(model, CorePotts.MODEL_STATUS => zeros(UInt32, 1))
+    _has_status_word(sys) && push!(model, CorePotts.MODEL_STATUS => zeros(UInt32, 1))
     getfield(c, :needs_moments) &&
         append!(cell, pairs(CorePotts.init_moments(σ, lat, ncell)))
     ckey = _unwrap(B.cluster)
@@ -1784,13 +1791,13 @@ function _initial_state(
             )
         end
     end
-    for (n, _) in Iterators.flatten(
+    for (n, x) in Iterators.flatten(
             (
                 getfield(c, :update_pops), getfield(c, :energy_snapshots),
                 getfield(c, :cell_ode_pops), getfield(c, :discrete_pops),
             )
         )
-        push!(model, n => zeros(T, 1))
+        push!(model, n => zeros(_slot_type(T, x), 1))
     end
     # cell serials (R6, D-066 item 3): a model that divides numbers its cells 1, 2, … and
     # its daughters from the counter on; without divisions a cell's serial is its slot. A
@@ -1800,10 +1807,12 @@ function _initial_state(
         push!(model, CorePotts.NEXT_BIRTH => Int64[ncell + 1])
     end
     sitent, modelnt = NamedTuple(site), NamedTuple(model)
+    depths = sort!(collect(_history_depths(sys)); by = first)
+    cellnt = NamedTuple(cell)
     history = (;
         (
             n => CorePotts.history_buffer(haskey(sitent, n) ? sitent[n] : modelnt[n], d)
-                for (n, d) in sort!(collect(_history_depths(sys)); by = first)
+                for (n, d) in depths if !haskey(cellnt, n)
         )...,
     )
     st = CorePotts.initial_state(
@@ -1816,7 +1825,26 @@ function _initial_state(
         capacity
     end
     st = cap > ncell ? CorePotts.with_capacity(st, cap) : st
+    st = _cell_history(st, [(n, d) for (n, d) in depths if haskey(cellnt, n)])
     return _reduce_layout(_convert_layout(st, c), c)
+end
+
+# The rings of lagged cell variables, built at full capacity (free slots hold zeros), with
+# one birth stamp each: every slot's generation now (`CorePotts.HistoryPush`)
+function _cell_history(st::CorePotts.CPMState, depths)
+    isempty(depths) && return st
+    rings = (;
+        (
+            p for (n, d) in depths
+                for p in (
+                    n => CorePotts.history_buffer(getfield(st.cell, n), d),
+                    _history_births(n) => copy(st.cell.generation),
+                )
+        )...,
+    )
+    return CorePotts.CPMState(
+        st.ownership, st.cell, st.site, st.model, merge(st.history, rings)
+    )
 end
 
 # Cell serials and spare slots: a model that divides or allocates by `@convert`

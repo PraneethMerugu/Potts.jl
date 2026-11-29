@@ -387,7 +387,9 @@ end
 
 function run_julia(project, script, sel::Selection)
     bounds = Base.JLOptions().check_bounds == 0 ? ["--check-bounds=auto"] : String[]
-    cmd = `$(Base.julia_cmd()) --startup-file=no $bounds --project=$project $script`
+    # the package's process gets the caller's threads, so its workers do too (README)
+    threads = "--threads=$(Threads.nthreads())"
+    cmd = `$(Base.julia_cmd()) --startup-file=no $bounds $threads --project=$project $script`
     @info "Running $script" GROUP = get(ENV, "GROUP", "")
     return run(addenv(cmd, selection_env(sel)...))
 end

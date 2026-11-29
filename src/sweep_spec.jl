@@ -168,7 +168,10 @@ entries with the model: read it, do not mutate it.
 - `constraints`: one entry per `@constraint` (the entry type is not public).
 - `temperature`: the `@sweep` temperature as written (a declared symbol or an expression,
   wrapped; or a number).
-- `proposal`: the `@relations proposal` relation (default `VonNeumann(1)`).
+- `proposal`: the `@relations proposal` relation or proposal law (default
+  `VonNeumann(1)`; `UnlikeNeighbor(rel)` for the unlike-neighbor law).
+- `attempts`: the copy attempts per mobile site per MCS (`@sweep Metropolis(; attempts)`,
+  default 1).
 
 # Examples
 ```julia
@@ -186,12 +189,14 @@ struct PottsSweepSpec
     constraints::Vector{Constraint}
     temperature::Any
     proposal::Any
+    attempts::Int
 end
 
 function _sweep_spec(sys::PottsSystem)
     return PottsSweepSpec(
         hamiltonian(sys), drives(sys), copy(_p(sys, :constraints)),
-        _wrapped(_p(sys, :sweep).temperature), _proposal_spec(sys)
+        _wrapped(_p(sys, :sweep).temperature), _proposal_spec(sys),
+        _p(sys, :sweep).attempts
     )
 end
 
@@ -201,7 +206,8 @@ function Base.show(io::IO, s::PottsSweepSpec)
         io, "PottsSweepSpec(", _count_string(length(s.hamiltonian), "term"), ", ",
         _count_string(length(s.drives), "drive"), ", ",
         _count_string(length(s.constraints), "constraint"),
-        "; temperature = ", s.temperature, ", proposal = ", s.proposal, ")"
+        "; temperature = ", s.temperature, ", proposal = ", s.proposal,
+        s.attempts == 1 ? "" : ", attempts = $(s.attempts)", ")"
     )
 end
 function Base.show(io::IO, ::MIME"text/plain", s::PottsSweepSpec)
@@ -216,6 +222,7 @@ function Base.show(io::IO, ::MIME"text/plain", s::PottsSweepSpec)
         println(io, "  constraint ", c.kind === :expr ? c.expr : string(c.kind, c.kinds))
     end
     println(io, "  temperature ", s.temperature)
+    s.attempts == 1 || println(io, "  attempts ", s.attempts)
     return print(io, "  proposal ", s.proposal)
 end
 

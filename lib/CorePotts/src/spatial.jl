@@ -99,8 +99,7 @@ Construct a phase that reduces a site function over every cell's sites:
 It covers owner sums, means (divide by the volume), counts of the sites that satisfy a
 predicate (return a `Bool` or `Int32`), and structured owner sums.
 
-The result is the same for every order of the sites, so for every thread count and
-backend:
+The result is the same for every order of the sites:
 
 - An integer column, and `max` or `min`, use atomics, which are exact.
 - A float sum (Float16, Float32, Float64) is an exact Int64 fixed-point sum with a

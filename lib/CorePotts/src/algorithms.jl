@@ -73,6 +73,59 @@ function _device_law(law::Barker{Float64}, backend)
     return Exec.default_float(backend) <: Float64 ? law : Barker(Float32(law.offset))
 end
 
+"""
+    MetropolisHastings(; offset = 0)
+
+The Metropolis-Hastings rule: accept a copy attempt with probability
+`min(1, R · exp(-(ΔH - offset)/T))`, where `R` is the proposal ratio of the copy.
+
+`R` is the probability of the reverse copy over the probability of the copy, both under the
+proposal law ([`UnlikeNeighbor`](@ref) or a plain relation). With `R`, the chain satisfies
+detailed balance with respect to the Boltzmann distribution `exp(-H/T)` on the states that
+the moves connect: plain [`Metropolis`](@ref) does not, because the neighbor-copy proposal
+is not symmetric. The models of the literature run the uncorrected chain, and their
+kinetics depend on it. Use this rule when the stationary distribution matters, not the
+kinetics. It is an algorithm choice (`SequentialCPM(; acceptance = MetropolisHastings())`),
+not a model law.
+
+Let the target site `t` hold cell `a` and the source hold cell `b`. Of the on-lattice,
+mobile proposal neighbors of `t` (the site itself excluded), `m` are counted, `n_a` belong
+to `a` and `n_b` to `b`. Then:
+
+- a plain relation (one neighbor drawn uniformly): `R = n_a / n_b`;
+- `UnlikeNeighbor`: `R = (n_a / (m - n_b)) / (n_b / (m - n_a))`.
+
+With `n_a = 0`, `R = 0`: the reverse copy is impossible, so the copy is refused. Under this
+rule a cell never loses its last site.
+
+At `T ≤ 0` the rule takes the limit `T → 0`: a copy with `ΔH < offset` is accepted if
+`R > 0`, a tie (`ΔH == offset`) with probability `min(R, 1)/2` (½ for `R ≥ 1`, as
+`Metropolis`), and any other copy is refused. When the backend's default float type is
+not `Float64` (on a device), a `Float64` offset is stored as `Float32`.
+
+# Keywords
+- `offset = 0`: the shift of the energy change.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> MetropolisHastings(; offset = 2.0).offset
+2.0
+```
+
+See also [`UnlikeNeighbor`](@ref), [`Metropolis`](@ref), [`SequentialCPM`](@ref).
+"""
+struct MetropolisHastings{T} <: AbstractAcceptanceLaw
+    offset::T
+end
+MetropolisHastings(; offset = 0) = MetropolisHastings(offset)
+
+function _device_law(law::MetropolisHastings{Float64}, backend)
+    return Exec.default_float(backend) <: Float64 ? law :
+        MetropolisHastings(Float32(law.offset))
+end
+
 @inline function accept(law::Metropolis, dH::T, temperature::T, u::T) where {T}
     x = dH - T(law.offset)
     if temperature <= zero(T)
@@ -87,6 +140,18 @@ end
     return u < inv(one(T) + exp(x / temperature))
 end
 
+# `ratio`: the proposal ratio R ≥ 0 of the copy (`proposal_ratio`)
+@inline function accept(
+        law::MetropolisHastings, dH::T, temperature::T, u::T, ratio::T
+    ) where {T}
+    x = dH - T(law.offset)
+    if temperature <= zero(T)
+        tie = x == zero(T) && u < min(ratio, one(T)) / 2
+        return (x < zero(T) && ratio > zero(T)) || tie
+    end
+    return u < ratio * exp(-x / temperature)
+end
+
 abstract type AbstractCPMAlgorithm <: SciMLBase.AbstractSciMLAlgorithm end
 
 # Potts dynamics advance in whole MCS: a discrete-time algorithm (D-075 Q2). Keep this
@@ -99,15 +164,16 @@ SciMLBase.isdiscrete(::AbstractCPMAlgorithm) = true
 
 Random-site sequential dynamics on the host: the reference algorithm for kinetics.
 
-One MCS is `N` copy attempts at mobile sites drawn with replacement. `N` is the number of
-mobile (not frozen) sites, which can change during a run when the frozen mask follows the
-state. Each attempt draws a source among the target's proposal neighbors and commits an
-accepted copy at once.
+One MCS is `k · N` copy attempts at mobile sites drawn with replacement, `k` the model's
+`attempts` (`CPMFunction(…; attempts)`, default 1). `N` is the number of mobile (not
+frozen) sites, which can change during a run when the frozen mask follows the state. Each
+attempt draws a source among the target's proposal neighbors (uniformly, or by the
+[`UnlikeNeighbor`](@ref) law) and commits an accepted copy at once.
 
 With `skip_interior = true`, only boundary sites are drawn: mobile sites with a mobile
 proposal neighbor in another cell. Every other pick would propose a copy of its own cell
 number (a null attempt), so the run of such picks between two boundary picks is drawn at
-once, from a geometric law in the boundary fraction. One MCS is still `N` attempts
+once, from a geometric law in the boundary fraction. One MCS is still `k · N` attempts
 (`stats.attempts`), and a skip run ends at the MCS end. So the law of the state after every
 MCS is the same as with `skip_interior = false`, but the random stream differs: the results
 are equal in distribution, not bitwise. It is fastest on lattices that are mostly medium.
@@ -115,10 +181,12 @@ Each MCS also pays one pass over all sites that compares the state with the boun
 copy.
 
 # Keywords
-- `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref) or [`Barker`](@ref)).
-  `nothing` uses the model's (`CPMFunction(…; acceptance)`), else `Metropolis()`.
-- `proposal = nothing`: the proposal relation. `nothing` uses the problem's
-  (`PottsProblem(…; proposal)`, default `VonNeumann(1)`).
+- `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref), [`Barker`](@ref) or
+  [`MetropolisHastings`](@ref)). `nothing` uses the model's (`CPMFunction(…;
+  acceptance)`), else `Metropolis()`.
+- `proposal = nothing`: the proposal relation, or a proposal law such as
+  `UnlikeNeighbor(VonNeumann(1))`. `nothing` uses the problem's (`PottsProblem(…;
+  proposal)`, default `VonNeumann(1)`).
 - `skip_interior = false`: draw only boundary sites, as above. It accepts no
   [`Repeat`](@ref) with `n > 1`.
 
@@ -165,9 +233,8 @@ end
 
 """
     CheckerboardCPM(; acceptance = nothing, proposal = nothing, parts = nothing,
-                    region = nothing, switches = 1, threads = :auto,
-                    inline_max_blocks = 512, fused_lifecycle_max_sites = 65536,
-                    fused_lifecycle_max_cells = 8192)
+                    region = nothing, switches = 1,
+                    fused_lifecycle_max_sites = 65536, fused_lifecycle_max_cells = 8192)
 
 Lockless parallel block dynamics on the CPU or a GPU (KernelAbstractions), after Sultan et
 al.
@@ -176,27 +243,40 @@ The lattice is cut into blocks, and each block into `parts` sub-regions along ea
 each `region` sites wide. A phase activates the same sub-region in every block. One work
 item per block makes its attempts there one after another, each against the current state,
 and commits an accepted copy at once. Nothing is locked: per-cell totals change by atomic
-adds and are read as they are. Each MCS draws `parts^d · switches` phases at random, so
-every site is attempted once per MCS on average, as with [`SequentialCPM`](@ref).
+adds and are read as they are. Each MCS draws `parts^d · switches · k` phases at random
+(`k` the model's `attempts`), so every site is attempted `k` times per MCS on average, as
+with [`SequentialCPM`](@ref).
 
 Cell trackers stay exact: moments add atomically and re-center once per MCS, pieces
 trackers add their changes, and an `@on_copy` write that reads its own cell value adds the
-difference. A float-valued column summed by concurrent commits can differ in its last bits
-with the thread count; an integer column is exact. `stats.accepted` and `stats.committed`
-count the copies (they are equal) and are brought up to date at the host read points. A
-copy whose decision needs a whole-cell search (a `Global` veto without a window, or pieces
-off their local fast path) is decided after its phase by one work item, with no copy in
-flight.
+difference. On a device, a float-valued column summed by concurrent commits can differ in
+its last bits from run to run; an integer column is exact. `stats.accepted` and
+`stats.committed` count the copies (they are equal) and are brought up to date at the host
+read points. A copy whose decision needs a whole-cell search (a `Global` veto without a
+window, or pieces off their local fast path) is decided after its phase by one work item,
+with no copy in flight.
 
 Every phase is checked before it runs. A phase whose work items share a cell (possible when
 a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another. Every
-other phase is a coloring: its items share no cell that a decision or commit touches, so it
-reaches the same decisions inline or threaded. A CPU run is therefore reproducible from its
-seed at any thread count. A device run depends on the timing of the work items and is not
-reproducible. Because shared-cell phases run inline, cells wider than the spacing gain
-nothing from threads. How many phases run inline depends on the layout and the state: with
-the default 2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every
-phase inline and 5 × 5 cells ran none inline.
+other phase is a coloring: its items share no cell that a decision or commit touches. It
+runs as one launch, and its whole-cell searches run after it, so its decisions do not
+depend on the order of its items. When a copy step reads a cluster total or adds
+non-integer values to one (compartments: the cluster volume and surface;
+[`Footprint`](@ref)`(; cluster_roots = true)`), the check also claims the cluster of every
+cell that an item's copies can change, so two items that can change one cluster's totals
+make the phase run inline, and every read of a cluster total is exact. The check does not
+cover a copy step that reads another cell's state through an index: at more than one Julia
+thread, two items can race there. Otherwise a CPU run is reproducible from its seed on the
+same machine and thread count. A device run depends on the timing of the work items and is
+not reproducible.
+Because shared-cell phases run inline, cells wider than the spacing gain nothing from
+threads. How many phases run inline depends on the layout and the state: with the default
+2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every phase inline
+and 5 × 5 cells ran none inline.
+
+On the CPU, a coloring phase runs in workgroups of 256 blocks, spread over the Julia
+threads; a phase of at most 256 blocks runs on the calling task. In a threaded ensemble,
+the workgroups of each trajectory's phases share the threads with the other trajectories.
 
 The kinetics match `SequentialCPM` within the statistical resolution of the project's
 checkerboard kinetics checks (foam, cell sorting, the OpenVT chain and monolayer, Akeeb
@@ -207,7 +287,9 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
 # Keywords
 - `acceptance = nothing`: the acceptance rule; `nothing` uses the model's, as for
   `SequentialCPM`.
-- `proposal = nothing`: the proposal relation; `nothing` uses the problem's.
+- `proposal = nothing`: the proposal relation or law; `nothing` uses the problem's. With
+  [`UnlikeNeighbor`](@ref), a target with no neighbor in another cell is a null attempt
+  that still counts, as with `SequentialCPM`.
 - `parts = nothing`: sub-regions per block along each axis, at least 2. The default gives
   about 64 phases per MCS: 8 in 2D and 4 in 3D. More parts mean fewer copies in flight at
   once.
@@ -217,11 +299,6 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
   `ArgumentError`.
 - `switches = 1`: phases per sub-region per MCS, at least 1. Each phase makes
   `1/switches` of the sub-region's attempts.
-- `threads = :auto`: CPU only. `:auto` runs a phase inline with one Julia thread, with at
-  most `inline_max_blocks` blocks, or inside a threaded ensemble, and threaded otherwise.
-  `false` always runs inline and `true` always threaded. `integ.cache.inline` tells which.
-- `inline_max_blocks = 512`: CPU only. With `threads = :auto`, a phase with at most this
-  many blocks runs inline; `0` threads every phase.
 - `fused_lifecycle_max_sites = 65536`, `fused_lifecycle_max_cells = 8192`: devices only.
   Up to this many sites and cell slots, the device lifecycle runs as one launch. A larger
   problem launches one kernel per stage, and `0` always does.
@@ -230,8 +307,8 @@ invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-c
 ```jldoctest
 julia> using CorePotts
 
-julia> CheckerboardCPM(; parts = 4, threads = false)
-CheckerboardCPM(; parts = 4, threads = false)
+julia> CheckerboardCPM(; parts = 4, switches = 2)
+CheckerboardCPM(; parts = 4, switches = 2)
 ```
 
 # References
@@ -246,24 +323,20 @@ Base.@kwdef struct CheckerboardCPM{A, R} <: AbstractCPMAlgorithm
     region::Union{Nothing, Int} = nothing
     parts::Union{Nothing, Int} = nothing
     switches::Int = 1
-    threads::Union{Symbol, Bool} = :auto
-    inline_max_blocks::Int = _INLINE_MAX_BLOCKS
     fused_lifecycle_max_sites::Int = _FUSED_LIFECYCLE_MAX_SITES
     fused_lifecycle_max_cells::Int = _FUSED_LIFECYCLE_MAX_CELLS
     function CheckerboardCPM{A, R}(
-            acceptance, proposal, region, parts, switches, threads, inline_max_blocks,
+            acceptance, proposal, region, parts, switches,
             fused_lifecycle_max_sites, fused_lifecycle_max_cells
         ) where {A, R}
         for (k, v) in (
-                (:inline_max_blocks, inline_max_blocks), (
-                    :fused_lifecycle_max_sites, fused_lifecycle_max_sites,
-                ),
+                (:fused_lifecycle_max_sites, fused_lifecycle_max_sites),
                 (:fused_lifecycle_max_cells, fused_lifecycle_max_cells),
             )
             v >= 0 || throw(ArgumentError("CheckerboardCPM(; $k = $v): use at least 0"))
         end
         return new{A, R}(
-            acceptance, proposal, region, parts, switches, threads, inline_max_blocks,
+            acceptance, proposal, region, parts, switches,
             fused_lifecycle_max_sites, fused_lifecycle_max_cells
         )
     end
@@ -278,7 +351,7 @@ function Base.show(io::IO, a::CheckerboardCPM)
     for (k, d) in (
             (:acceptance, nothing), (:proposal, nothing), (:region, nothing),
             (:parts, nothing),
-            (:switches, 1), (:threads, :auto), (:inline_max_blocks, _INLINE_MAX_BLOCKS),
+            (:switches, 1),
             (:fused_lifecycle_max_sites, _FUSED_LIFECYCLE_MAX_SITES), (
                 :fused_lifecycle_max_cells, _FUSED_LIFECYCLE_MAX_CELLS,
             ),

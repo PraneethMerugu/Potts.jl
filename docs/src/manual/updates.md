@@ -23,6 +23,7 @@ using Potts.Layouts
         hits(site) = 0.0
         ticks(model) = 0.0
         lagged(model) = 0.0
+        smooth(cell) = 0.0
         noise(cell) = 0.0
         mean_hits(cell) = 0.0
     end
@@ -36,6 +37,7 @@ using Potts.Layouts
         age ~ Pre(age) + 1
         lagged ~ Pre(ticks, 3)                         # ticks, three MCS ago
         noise ~ rand()                                  # a fresh uniform number per cell
+        smooth ~ window_mean(noise, 10)                 # its mean over the last 10 MCS
         mean_hits ~ integral(hits) / volume             # mean over the cell's sites
     end
     @after_mcs Every(5) ticks += 1                      # every 5 MCS
@@ -45,7 +47,10 @@ end
 @named clocks = Clocks()
 op = layout(Tiling((5, 5); region = (6:25, 6:25), spacing = 1, kinds = [:cell]), clocks)
 sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat = 1)
-(ticks = sol[:ticks], lagged = sol[:lagged], age = sol[:age][end][1])
+(
+    ticks = sol[:ticks], lagged = sol[:lagged], age = sol[:age][end][1],
+    smooth = sol[:smooth][end][1],
+)
 ```
 
 ## Rules
@@ -55,23 +60,83 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   that suggests `+=`. In an extension, an update of a variable replaces the base's.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
-- **Lags.** `Pre(x, k)` is the value of a site, field or model variable at the end of the
-  MCS `k` before the current one (`k` ≥ 1). Lags of cell variables are not supported (chain
-  `Pre` through an extra variable instead).
+- **Lags.** `Pre(x, k)` is the value of a site, field, cell or model variable at the end of
+  the MCS `k` before the current one (`k` ≥ 1). Before the run started, a lag is the initial
+  value. A cell made during the run (by a division or `@convert`, also in a slot a dead cell
+  left) starts its own history: until its first MCS boundary, its lags read its current
+  value (as stored when the lag is read); after it, a lag that reaches back past that
+  boundary reads the value the cell had there. A division daughter does not inherit the
+  mother's history; the mother keeps hers. The operand of a lag reads variables,
+  parameters and constants only; a lag may sit in a fold, as in
+  `sum(Pre(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), edge
+  variables, `integral(…)`, folds over cells, random draws and references have no
+  history; store them in a variable and lag that.
+- **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
+  current value included: `(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`. The window counts
+  MCS, whatever the cadence of the update that writes `x`. Early in the run, and early in a
+  new cell's life, the lags read the values above, so the mean is always over `n` values;
+  gate on `mcs` (or on an age variable) to use another value until the window is full, for
+  example `ifelse(mcs < 100, x0, window_mean(x, 100))`.
 - **Randomness.** `rand()` is a uniform number in (0, 1), drawn fresh for every cell or site
-  and every MCS from the problem's seed; runs are reproducible, on any backend. `randn()`
+  and every MCS from the problem's seed; the draws are the same on any backend. `randn()`
   is a standard normal number with the same contract, `randn(μ, σ)` is `μ + σ * randn()`,
   and `randn(μ, σ; lower_bound)` is redrawn while it is `≤ lower_bound` (a truncated normal; after 64
   draws all `≤ lower_bound` the value is NaN and the run fails with `ReturnCode.Failure`, which
   for a bound below `μ + 2σ` does not happen in practice). Each draw depends only on the
-  seed, the MCS, the cell or site and the draw's place in the model, so it is the same on
-  every algorithm and thread count. Other random functions (`rand(1:6)`, `randn(3)`,
-  `randexp()`, `shuffle(v)`, `Base.rand(…)` with arguments) are an error when the model is
-  built: they would run once, at build time, and become constants.
+  seed, the MCS, the cell or site and the draw's place in the model. Other random functions
+  (`rand(1:6)`, `randn(3)`, `randexp()`, `shuffle(v)`, `Base.rand(…)` with arguments)
+  are an error when the model is built: they would run once, at build time, and become
+  constants.
 - **Folds.** Updates can fold over the cells (`count(true for c in cells(k))`,
-  `sum(volume for c in cells)`, `mean`, `minimum`, `maximum`, `any`, `all`), over the sites
-  (`sum(x[s] for s in sites)`) and over a relation around a site (`sum(c[n] for n in
-  Moore(1)(site))`).
+  `sum(volume for c in cells)`, `mean`, `var`, `minimum`, `maximum`, `argmax`, `only`,
+  `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a relation around a
+  site (`sum(c[n] for n in Moore(1)(site))`).
+- **Picking folds.** `argmax` and `only` can give an element, not a value:
+  - `argmax(cx for c in cells(k))`, or Julia's form `argmax(c -> cx[c], cells(k))`, is the
+    cell with the largest `cx`. Over a relation or `sites` it is a site.
+  - This differs from Julia: there, `argmax(x for x in v)` is a position, not an element.
+    Inside a model the generator form must fold over a relation, `cells`, `members` or
+    `sites`; over a plain Julia collection it is an error when the model is built. Write
+    `argmax(f, v)` or `only(v)` for a plain collection.
+  - A tie goes to the lowest cell id, the lowest site index, or the first offset of the
+    relation. The comparison is Julia's `isless`, so NaN counts as the largest value.
+  - `only(cells(k))` and `only(c for c in cells(k) if …)` are the one cell that passes.
+    `only(n for n in R(site) if …)` is the one site. `only(x[n] for n in … if …)` is the
+    value at that element, not the element.
+  - A picked cell is a reference: `cx[argmax(…)]` reads the cell's value, and a reference
+    to no cell (0) reads the medium's value.
+  - If `only` finds no element or several, or `argmax` finds none, the fold reads 0 and the
+    run ends with `ReturnCode.Failure`. A site fold reads its anchor site (site 1 over
+    `sites`) instead of 0.
+- **Variance.** `var(x for …)` is the sample variance, as `Statistics.var`.
+  `var(x for …; corrected = false)` divides by ``n`` instead of ``n - 1``. It is NaN for
+  fewer than two values, or for no value with `corrected = false`. Folds take no other
+  keyword.
+
+  ```@example updates
+  @potts_model Leader begin
+      @kinds medium A B[frozen]
+      @variables begin
+          cx(cell) = 0.0
+          tip(cell) = 0.0
+          spread(model) = 0.0
+          anchor_x(model) = 0.0
+      end
+      @lattice Lattice((30, 30); boundary = Closed(), neighborhood = Moore(1))
+      @energy cells(A) => 5.0 * (volume - 16)^2
+      @after_mcs begin
+          cx ~ centroid(1)
+          tip ~ id == argmax(cx for c in cells(A))
+          spread ~ var(cx for c in cells(A))
+          anchor_x ~ cx[only(cells(B))]
+      end
+      @sweep Metropolis(; temperature = 2.0)
+  end
+  @named leader = Leader()
+  op = layout(Tiling((4, 4); region = (5:24, 13:16), kinds = [:A, :A, :A, :A, :B]), leader)
+  sol = solve(PottsProblem(leader, op, (0, 5); seed = 1), SequentialCPM())
+  (sol.retcode, sol[:tip][end], sol[:spread][end], sol[:anchor_x][end])
+  ```
 - **Contact counts.** In cell scope (cell updates and equations, division conditions and
   rules, cell observed quantities), `count(pred for _ in contacts)` is the number of the
   cell's contact pairs (s, s′), s in the cell and s′ a neighbor of s (inside the lattice)
@@ -120,9 +185,9 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   once per recomputation of the integral, not at every site: it costs what
   `integral(w) * mean(volume[c] for c in cells)` costs. Folds that draw `rand()`, and
   folds nested inside a fold that reads the site, stay per site.
-  The sum is exact fixed point: the same seed gives the same `integral(x)` and the same
-  cell averages at every thread count and on every backend, so a rule that thresholds an
-  average (`when = avg > θ`) runs the same way each time. Each term is rounded to about
+  The sum is exact fixed point, so `integral(x)` and the cell averages do not depend on
+  the order of the sites, and a rule that thresholds an average (`when = avg > θ`) does
+  not flip with that order. Each term is rounded to about
   `m * N * 2^-62`, with `m` the largest `abs(x)` in the cell and `N` the lattice sites
   (1.5e-11 m at 300³), so a cell average is within about that of the exact average. When a
   cell's sum sits in values far below `m`, the sum's relative error can reach

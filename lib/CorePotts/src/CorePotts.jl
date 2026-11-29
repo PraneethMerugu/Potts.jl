@@ -19,7 +19,6 @@ using LatticeFields: LatticeFields, Exec, Problems, isfatal
 using SciMLBase: SciMLBase, remake, reinit!, derivative_discontinuity!, EnsembleProblem,
     EnsembleSerial, EnsembleThreads,
     DiscreteCallback, CallbackSet, terminate!
-using Base.ScopedValues: ScopedValue, @with
 using Serialization: Serialization
 using StaticArrays: MVector, SMatrix
 using SymbolicIndexingInterface: SymbolicIndexingInterface, getu, setu, getp, setp
@@ -62,7 +61,8 @@ export cluster_of, same_cluster, init_clusters, recompute_cluster_volume,
     recompute_cluster_surface, commit_cluster_volume!, cluster_volume_delta,
     cluster_surface_change, cluster_surface_delta, commit_cluster_surface!
 export FieldPhase, owner_kind
-export Metropolis, Barker, SequentialCPM, CheckerboardCPM
+export Metropolis, Barker, MetropolisHastings, UnlikeNeighbor
+export SequentialCPM, CheckerboardCPM
 export PottsProblem, PottsIntegrator, PottsSolution, current_state, refresh_frozen!,
     frozen_sites, StateIndex, getu, setu, getp, setp
 export init, solve, solve!, step!, remake, CPU
@@ -96,9 +96,9 @@ const MODEL_COMPILER_INTERFACE = (
     :maxdegree, :angle_at, :check_algorithm,
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
-    :MODEL_STATUS, :bump!, :atomic_add!, :cv_write!, :to_host, :report_run, :no_bias,
-    :no_divide_rule, :no_transition_rule, :keep_kind, :remake_function,
-    :remake_parameters, :remake_state,
+    :MODEL_STATUS, :STATUS_FOLD_SIZE, :fold_failed!, :bump!, :atomic_add!, :cv_write!,
+    :to_host, :report_run, :no_bias, :no_divide_rule, :no_transition_rule, :keep_kind,
+    :remake_function, :remake_parameters, :remake_state,
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,
     :parameter_setter, :name_setter, :symbol_setter, :stream_id, :praw, :table_values,
@@ -132,6 +132,7 @@ include("convert.jl")
 include("convert_pipeline.jl")
 include("trackers.jl")
 include("algorithms.jl")
+include("proposal_laws.jl")
 include("sequential.jl")
 include("boundary_site.jl")
 include("checkerboard.jl")

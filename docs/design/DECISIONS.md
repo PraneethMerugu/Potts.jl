@@ -653,6 +653,8 @@ up.
 
 ## D-052 Acceptance for non-symmetric proposal laws (2026-09-30, maintainer-approved)
 
+Amended by D-358 (2026-11-28): built. `UnlikeNeighbor` and `MetropolisHastings` exist; the measured deviation of plain `Metropolis()` is in D-358.
+
 Answers `research/feature-roadmap-review.md` §7 question 3. The maintainer approved it in
 the models-and-publications session, which relayed it here.
 
@@ -2623,6 +2625,7 @@ Amended by D-320: `@boundary`, `Dirichlet` and `NoFlux` are removed; field condi
 ## D-157 Device testing and benchmarks are backend-neutral: Metal (Mac) and ROCm (PC), with ROCm in CI (2026-10-06, maintainer; coordinator design)
 
 Amended by D-336: `POTTS_GPU` is the one device variable; `COREPOTTS_GPU` (and `LATTICEPDE_GPU`, `LATTICEFIELDS_GPU`) are gone, without aliases.
+Amended by D-342 (2026-11-27): every lifecycle stage on Metal uses the paired 32-bit form; it stays unverified until a Mac is available.
 
 - **Why.** The maintainer's PC (D-156) has a Radeon 8060S (gfx1151). A probe on 2026-10-06 with AMDGPU.jl, ROCm 7.2.1 and Julia 1.12.6 passed:
   - `AMDGPU.functional()`;
@@ -2774,6 +2777,8 @@ Amended by D-259 (item 4) and D-262: a `PottsSystem` refused MTK's metadata func
 - **Open.** P6.3f's FULL run, its 01b figure targets and video clock overlays remain open. P6.1h may reuse this re-freeze.
 
 ## D-162 P6.0bp re-scoped: no event callbacks today; `Potts.updates(sys)` now, MTK callbacks with P6.4c; the paper says "update rules" (2026-10-07, maintainer, on the P6.0bp test author's D-156 stop; amends D-159)
+
+Amended by D-349 (2026-11-27): `@discrete_events` and `@terminate` (G1d) are off every model's critical path but stay in the plan.
 
 - **Finding.**
   - Potts has no `@discrete_events` or `@terminate` yet (P6.4c), so `ModelingToolkitBase.discrete_events(sys)` and `continuous_events(sys)` already return `[]`.
@@ -4817,6 +4822,8 @@ Amended by D-330: drives may read `centroid(c, k)` and `separation(a, b)` of ref
 
 ## D-253 Site lists and mask counters take Int64 above 2³¹ − 1 sites (2026-10-15; maintainer's request, "fix the Int32 site lists now"; number reserved by the coordinator; supersedes D-247 rule 4's refusal; P6.0cd)
 
+Amended by D-342 (2026-11-27): Int64 values work on Metal; only 64-bit atomic adds are missing, which `_atomic64` names. Every lifecycle stage uses the paired 32-bit form there.
+
 - **Gap.** Three structures stored site indices or site counts as `Int32`:
   - the boundary-site sweep's list and positions (`BoundaryCache.list`/`pos`);
   - a frozen mask's mobile-site list (`MaskMobility.sites`), from which `SequentialCPM` draws its targets;
@@ -4972,7 +4979,7 @@ The Manifest is git-ignored (one per checkout), and the CI checkout removes it, 
 
 - Measured (`benchmark/kinetics/ensemble.jl`, ROCm on the PC, CPUs 12-15/28-31, GPU shared with a test gate): the OpenVT monolayer case (b), 1400² to 1000 cells, ran at about 720 MCS/s one trajectory at a time, 1,865 MCS/s in total with 4 at once and 1,944 with 8 (an earlier probe with 8 Julia tasks: 1,750–2,240). The plateau is about 2.6× the serial rate; 4 at once take most of it. Cells lost per run (0–3) are as in single runs.
 - A waiting trajectory spins on its CPU thread (`_device_wait`), so the number of Julia threads sets how many run at once and how many CPUs are busy.
-- On the CPU, a `CheckerboardCPM(; threads = :auto)` trajectory of a parallel ensemble runs its phases inline (`IN_THREADED_ENSEMBLE`, a scoped value the trajectory tasks inherit): threaded phases would wait at their barriers on threads that other trajectories hold.
+- On the CPU, a `CheckerboardCPM(; threads = :auto)` trajectory of a parallel ensemble runs its phases inline (`IN_THREADED_ENSEMBLE`, a scoped value the trajectory tasks inherit): threaded phases would wait at their barriers on threads that other trajectories hold. Amended by D-343 (2026-11-27): `threads` and this rule are removed; the phase workgroups nest in the trajectory tasks.
 - Untested: Metal and CUDA. Both Julia packages are expected to give each task its own queue, as AMDGPU does; not checked or run here.
 - Not done: batched replicas (one launch over several replicas). Concurrent queues reach the plateau above with no change to the kernels.
 
@@ -5285,6 +5292,8 @@ Review fixes (F4-B6 review, 2026-11-11; tests in test/fields_couple_b6.jl, negat
 
 ## D-322 (formerly D-INT-1) Integration of the field-compiler line onto monorepo: frozen resolutions and removed pins (2026-11-11; user rulings 2026-11-11: "integrate now as ONE local branch", then "fuck the repin, move straight to TS (the test-suite phase); I accept any and all git wizardry needed"; standing frozen-edit OK 2026-11-05)
 
+Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any thread count, except for models whose copy step reads a cluster total or adds non-integer values to one, or reads another cell's state through an index. Other models no longer need `threads = false` for a reproducible run. The excepted models still need it until the read layer claims those cells (D-354); since `threads` was removed (user ruling 2026-11-27), they are reproducible only on one Julia thread. Amended 2026-11-28 (D-343, W0.6): cluster roots are claimed now, so a copy step's reads of cluster totals are exact on the CPU; only a copy step that reads another cell's state through an index can still race at more than one thread. Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for the same machine, thread count and device.
+
 - **What.** Branch `lp/int2` holds the C series, F1, F2, F3 and F4 (from `lp/f4-w3` 70f5ce1b, fixups folded, one commit per item) on `origin/monorepo` 9fdd6231, which brought the lockless block checkerboard (D-271), the CI dependency lock (D-272) and device ensembles (D-273).
 - **Pins that changed on one side.** A frozen pin that only monorepo re-pinned (D-271) takes monorepo's value; a pin that only this line re-pinned (D-270, D-C9, D-319) takes this line's value.
 - **Pins that changed on both sides are removed.** Each was re-pinned once for the field compiler (D-303, D-307, D-308, D-309) and once for the lockless checkerboard (D-271), so the combined value is new. By the user's ruling they are not re-pinned: each assertion is removed, with the comment `# pin removed at integration (D-322); replaced by a correctness test in the TS series`, and its loop skips the model (`haskey(…) || continue`). The TS series replaces them with correctness tests.
@@ -5509,6 +5518,7 @@ Review fixes (F4-B6 review, 2026-11-11; tests in test/fields_couple_b6.jl, negat
 - **`u.σ` becomes `u.ownership`.**
 - **Layout words move** to an opt-in `Potts.Layouts` submodule, as `Potts.Fields` holds `t`, `x`, `y`, `z`.
 - **Checkerboard keywords** are `inline_max_blocks`, `fused_lifecycle_max_sites` and `fused_lifecycle_max_cells`.
+  Amended by D-343 (2026-11-27): `inline_max_blocks` is removed (one launch path on the CPU); the keywords are `fused_lifecycle_max_sites` and `fused_lifecycle_max_cells`.
 - **C-87 is closed as conforming.** Only F5-03 remains of it: `PottsEntity`, `get_potts_entity` and the `potts_entity` option move from LatticePDE to Potts.
 - **Solver keywords.** `inner` becomes `linsolve`, `rtol` becomes `reltol`, `budget` becomes `maxiters` and `restart` becomes `gmres_restart`. `precond` and `newton` are not renamed here. A later "solver composition" batch makes the device solvers LinearSolve algorithms, moves the preconditioner to LinearSolve's `precs` contract, and gives `nlsolve` a Newton object whose keywords mean what OrdinaryDiffEq's `NLNewton` keywords mean. It starts with a design check of the current OrdinaryDiffEq and NonlinearSolve interfaces and needs an A/B window.
 
@@ -5894,6 +5904,14 @@ Thomas et al. (2022, Physica A 587:126511) restate the Fortuna model. Each diffe
 - **Trend rows (spec P4, P5).** The spec asks for "the same monotonic trends". The rule is tightened from "≥ 2 of 3 λ_F curves" to all 3 curves. The remaining relaxation is deliberate: a curve's trend is the sign of Kendall's τ over its four φ points, not strict monotonicity, so one swapped pair still passes.
 
 ## D-332 Parallel-first mechanisms: one model path, a read policy per algorithm, one lifecycle planner, tiered kinetic checks (2026-11-22; user rulings of 2026-11-22, revised in place the same day after the design review `~/lpwork/d332-review/review.md`, before any code; amends D-051 item 5, D-065 Q7, D-075 (the time-boxed D-051 item 5 exceptions), D-271, D-329 "Solvers", D-330 and the sequential-only parts of the 2026-11-22 model-list rulings)
+
+Amended by D-343 (2026-11-27): one read path on the CPU, no cost threshold; `:exact` is the default for every model after a fresh A/B; `:snapshot` and `:live` are deferred.
+Amended by D-344 and D-345 (2026-11-27): P1 gains a moment pre-stage for a retire into a dividing `ref`, and `@create` takes sites from any owner not in an event, in its own round.
+Amended by D-351 and D-352 (2026-11-27): the one planner is the staged lifecycle pipeline, with no host hooks in the lifecycle.
+Amended by D-346 (2026-11-27): Q4 is closed; item 11's contact fractions are count trackers read before the sweep, with no neighbor loop at copy time.
+Amended by D-354 (2026-11-27): "Read sets": a cluster root joins W (the write set) only if a copy-time term reads it or the commit adds non-integer floats to it, and only for the roots of the copy zone's cells; R comes from the copy-zone cells, not every box cell. "Reads": the device form of `:exact` is rounds only. "Hastings ratio" and Q5: Hastings-corrected proposals with `skip_interior` are allowed on every algorithm, `CheckerboardCPM` included; Q5 is closed.
+Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ factor; its skipped picks are counted, so the D-332 ratio is exact on every algorithm (exact-kernel evidence in D-358).
+
 - **Design record.** `docs/design/research/parallel-mechanisms.md`.
 - **One model path.** Every model has one generated code path, and it runs under every algorithm: `SequentialCPM` (CPU only) and `CheckerboardCPM` on the CPU and a device. Nothing is refused per algorithm. This replaces D-051 item 5's exception list and reverses the earlier 2026-11-22 rulings that allowed sequential-only forms for the Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's refusal of non-sequential algorithms for angle terms is lifted when the read layer lands.
 - **State.** Every shared cell quantity that a copy-time term reads is a running sum that a commit only adds to (N, Σx, Σy, Σz, Σx², Σy², Σxy and the other second moments, perimeter, contact counts, a per-pair contact store where needed). The adds are plain on `SequentialCPM` and atomic on parallel backends, from one KernelAbstractions and Atomix source. Position sums are integers, so they are exact and independent of order. Centroid, axis, angle and curvature are computed on read. The per-pair store has a fixed maximum degree per cell, overflow in the status word, and slots freed only between sweeps.
@@ -5956,6 +5974,163 @@ Thomas et al. (2022, Physica A 587:126511) restate the Fortuna model. Each diffe
 - **Check.** When a Mac is available, run the GPU group on Metal with `MTL_SHADER_VALIDATION=1`.
 - **Other backends.** On ROCm, the launches skip AMDGPU's per-stream ownership in the same way. A reconversion (a `deepcopy`, or a step from another task) launches an empty kernel with the plain arguments first, which hands the buffers to the current task's stream (`_relaunch!`, 2454ba00). The CPU needs neither.
 
+## D-342 Metal: every lifecycle stage uses the paired 32-bit form; unverified (2026-11-27; user ruling 1 on the roadmap review; clarifies D-253; amends D-157 and D-332's "Int64 moment scratch where `_atomic64`")
+
+- **Rule.** On a backend without 64-bit atomic adds (Metal), every stage of the lifecycle pipeline uses the existing paired 32-bit form: `_paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)` (`lib/CorePotts/src/spatial.jl:282`) and Int32 planner counters (`M = _atomic64(backend) ? Int64 : Int32`, `lib/CorePotts/src/lifecycle_planner.jl:113`). Lifecycle models are not refused on Metal, and the old planner is not kept for Metal (one path).
+- **Clarifies D-253.** Int64 values work on Metal. What Metal lacks is 64-bit atomic adds, which is what `_atomic64` names.
+- **Status.** Unverified: no Mac compute since 2026-10-20. Today the pipeline refuses backends without 64-bit atomics (`_pipeline_slice`, 15523e40 on `lp/lc-pipeline`). The walk's Int64 partials need this form before the old planner is removed (`research/lifecycle/assembly-plan.md` §1, in the ecosystem tree).
+- **Check.** Here, `_FORCE_PAIRED[]` runs the paired form on the CPU and ROCm, as the lockless sweep tests do (`lib/CorePotts/test/gpu_lockless_ir_tests.jl`). On a Mac, run the GPU group on Metal, lifecycle items included.
+
+## D-343 The read layer is one path on the CPU; `:exact` is the default; `:snapshot` and `:live` are deferred (2026-11-27; user ruling 2 on the roadmap review; amends D-332 "Reads" and "Exactness", under the one-path ruling of 2026-11-23)
+
+Amended by D-354 (2026-11-27): the device form of `:exact` is rounds only; until RL2 the device keeps the lockless path and refuses no term.
+
+Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for the same machine, thread count and device.
+
+- **One path on the CPU.** `CheckerboardCPM` on the CPU has no cost threshold. D-332's "On the CPU the scheduler may run any phase inline in key order instead, by cost" (`research/parallel-mechanisms.md` at 4acc25f8, lines 286-290) is withdrawn under the one-path ruling of 2026-11-23. `inline_max_blocks` (`lib/CorePotts/src/checkerboard.jl:482`) is removed; that is the approved item "One path: checkerboard inline cutoff".
+- **Reproducibility (implemented 2026-11-27, branch `lp/cb-one-path`).** With the cutoff gone, every coloring phase on the CPU is one KernelAbstractions launch and defers its whole-cell searches (`Global` without a window, cell-scope `pieces`) to the serial pass, at any size and thread count; only a shared-cell phase runs inline and decides them in place. `threads` now sets only the number of workgroups (`false`: one; `true`: one per thread; `:auto`: one inside a threaded ensemble, else one per thread). (Amended below, 2026-11-27: fixed workgroups of `BLOCK_GROUP`, then `threads` removed.) A CPU run is reproducible from its seed at any thread count and with any `threads`, except for one class of models. `_phase_conflict!` claims a copy's own cells only. So in a model whose copy step reads a cluster total or adds non-integer values to one (compartments: `cluster_volume`, `cluster_surface`), or reads another cell's state through an index, two work items of one cluster can run at once at more than one thread. Measured 2026-11-27 at 4 threads: compartments whose nucleus sits in its own cytoplasm never diverged (48² to 1024²); at 48² with 8-wide cells every phase shares a cell and runs inline. Small compartments whose nucleus joins a cluster half the lattice away diverged in 4 of 4 runs at 1024² (6 MCS) and in none at 256² or below, where a phase's threads barely overlap. Such models are reproducible only with `threads = false` until the read layer claims the cluster root for the copy zone's cells (D-354). Stamping every cluster id here was rejected as the broad rule. The thread-count test records the exception as `@test_broken` (amended below: `@test_skip`). Before the change, inline and threaded runs differed for deferred-copy models: confirmed by a run on 2026-11-27 (L = 190, `region = 2`, an exact `Global` veto, `threads = false` against `true` at 4 threads: different states; a window-2 veto and no veto: equal). CPU results for deferred-copy models change where phases used to run inline. One acceptance test changes with it: the global-connectivity test compared the trajectory of a `Global` veto without window against a window covering the lattice on `CheckerboardCPM`, and the two now differ (the first decides its copies after each phase, the second in place). It now checks the equality on `SequentialCPM`, where both rules decide in place. On the checkerboard it checks the covering window by properties: no copy refused for want of window, the pieces of A never increase, and A gains or loses sites.
+- **Amended 2026-11-27 (user ruling "Fixed workgroup size").** A coloring phase now launches over its blocks in linear order, in workgroups of a fixed 256 blocks (`BLOCK_GROUP`), on the CPU and on devices alike. This replaces one workgroup per thread on the CPU and the backend's choice on a device. On the CPU, `threads = false`, and `:auto` inside a threaded ensemble, still run a phase as one workgroup. The ruling asked for a constant that gives the small 2D gate grids (63 to 144 blocks per phase) one to three workgroups. 64 was tried first. Its timing run (pueue 1869) overlapped other test runs and is discarded; in it, 64 looked slower than one workgroup per thread at 4 and 8 threads. With 256, those grids launch one workgroup, which KernelAbstractions runs on the calling task, and larger grids still split over the threads. The kernel decodes the linear block index with one `divrem` per axis but the last: about 1.2 ns per block, against 3.7 ns for a `div` and a `rem` per axis (microbenchmark, 12 × 7 blocks). The thread-count test moves from L = 190 (121 blocks, one workgroup) to L = 400 (625 blocks, three workgroups), so that its 4-thread run still splits phases over tasks. The review fixes (8fe86681) then moved it to L = 800 with `region = 2` (2500 blocks, ten workgroups); the other threaded-phase checks stay on 400² with `region = 2`. Measured 2026-11-27 (pueue 1871, nothing else running: `CheckerboardCPM()`, ns/site of a warm MCS, candidate b8547089 over base 4acc25f8, 1, 4 and 8 threads on CPUs 12-15 and 28-31, three interleaved rounds; `~/lpwork/cb-one-path/threads/` on the PC). Akeeb 99×60: 2.14, 2.15, 2.13. OpenVT monolayer: 2.21, 2.25, 2.24. Wortel Act: 2.04, 2.05, 2.04. OpenVT reference: 1.32, 1.32, 1.30. Graner–Glazier 72²: 1.24, 1.24, 1.23. Merks: 1.01, 1.03, 1.03. Graner–Glazier 40³: 1.00, 1.00, 0.98. Graner–Glazier 576² 2D: 1.00, 1.00, 1.01. With one workgroup per thread (pueue 1867) the small grids grew worse with threads (Akeeb 2.04, 2.84, 3.27; OpenVT monolayer 2.17, 2.93, 3.65; OpenVT reference 1.34, 1.98, 1.78); with 256 they cost the same at every thread count. The user accepts the residual cost on the small 2D grids (the launch and the conflict scan, 1.2 to 2.2 times the base) as the price of one path. Re-check it after the KernelAbstractions 0.10 upgrade, which may cut the CPU launch cost.
+- **Amended 2026-11-27 (user ruling 2026-11-27: `threads` removed).** `CheckerboardCPM` has no `threads` keyword; no alias, no deprecation. Every phase launches in workgroups of `BLOCK_GROUP` blocks on every backend; on the CPU, KernelAbstractions runs a single workgroup on the calling task and spreads more over at most one task per thread. D-273's CPU rule (a trajectory of a threaded ensemble runs its phases inline, `IN_THREADED_ENSEMBLE`) is gone: the phase workgroups of each trajectory nest inside its task. The exception models (cluster totals, cross-cell reads) are reproducible only on one Julia thread until the read layer (D-354). Tests that pinned `threads = false` for reproducibility now rely on cell-local models or on lattices of at most 256 blocks per phase; the thread-count test compares a 1-thread and a 4-thread process. The manual's claim of a 3.3–3.7× speed-up at 4 threads on 576² and larger is withdrawn: 2D Graner–Glazier 576² runs at 34–35 ns/site at 1, 4 and 8 threads (pueue 1871), and Merks (105 → 46 ns/site at 4 threads) runs its 144-block phases on one task, so its gain comes from the rest of the step. Measured 2026-11-27 (pueue 1874, nothing else in the queue; 8 trajectories of `CheckerboardCPM()` under `EnsembleThreads()` at `-t 8` on CPUs 12-15 and 28-31; ensemble wall time per MCS and site of one trajectory, median of 7 solves, median of 3 interleaved rounds; before a1584089, after the removal; `~/lpwork/cb-one-path/ensemble/` on the PC). OpenVT monolayer (144 blocks): 55.0 → 55.7 ns. Akeeb 99×60 (84 blocks): 80.4 → 80.6 ns. Graner–Glazier 576² 2D (5184 blocks, 20 MCS): 47.7 → 47.3 ns. All within 1.5 %: nesting costs nothing measurable here.
+- **Amended 2026-11-27 (ROCm cost accepted by the user, 2026-11-27).** The ROCm A/B of the fixed workgroup (pueue 1873, a1584089 against 4acc25f8; paired ratios, candidate over base): Wortel Act 100 1.043, Graner–Glazier 72² 1.025, Akeeb 1.012, OpenVT monolayer 100 0.921, the other cases within ±1 %. The verdict was UNREADABLE only because the noisy Merks 2006 control shrank the margin to 1.012. The user accepts the cost and the merge. Likely cause (reviewer): at the base, the backend's occupancy-based workgroup size split a small phase over 2-3 compute units, while the fixed 256 puts it on one. To be revisited at the KernelAbstractions 0.10 merge, where the ROADMAP row tries `nothing` (the workgroup size the backend picks) against the constant on every backend. The thread-count test records the cluster race with `@test_skip` rather than `@test_broken`: whether the race shows depends on the machine's load, and an unexpected pass would fail the suite.
+- **Amended 2026-11-28 (W0.6, branch `lp/cb-cluster-roots`): cluster roots are claimed, so reads of cluster totals are exact on the CPU.** Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for the same machine, thread count and device. The compiler sets `Footprint(; cluster_roots = true)` from its own facts: the model has a `clusters(k)` term (`cluster_terms`), a copy-time expression names `cluster_volume` or `cluster_surface` (the cell, contact and site terms, drives, constraints, on-copy right sides and the `@sweep` temperature; the temperature skips the name check and can read them in its cell scope, so a refusal elsewhere is not enough), or its commit adds non-integer values to `cluster_surface` (`uses_cluster_surface`). The Int32 adds of `commit_cluster_volume!` commute and leave it off, so Fortuna is not flagged (D-354). With the flag on, `_phase_conflict!` also stamps the cluster root of every cell within `radius(proposal)` of the sub-region (a second stamp array, CPU only). Two blocks that can change one cluster's totals then make the phase run inline. The serial list holds one segment per block (`cld(nbox, switches)` slots each, a fill count per block, the atomic total kept), and the serial pass walks the blocks in linear order and each block's copies in draw order, on every backend; no sort and no allocation per call (the first build sorted the host list by (block, draw) with an O(n²) insertion sort). A fast unit test of `_phase_conflict!` checks the root stamps on hand-built layouts (split clusters, same-block clusters, the copy-zone reach) and on 200 random layouts against a direct oracle; with the flag off the same split cluster runs no phase inline (the negative control). The thread-count tests are removed (D-359). Evidence, recorded and not a test (2026-11-28, fresh processes through the shim; 1024², small compartments whose nucleus joins a cluster half the lattice away, 6 MCS): at 4 threads, 10 runs with the flag on all equaled the 1-thread state, and 10 runs with the flag off all differed from it (4 distinct states). The generated code is byte-identical to the base for Graner–Glazier, Wortel Act, Fortuna and compartments, with equal fingerprints. The benchmark gate gains `compartments_100` and `fortuna_80`. The CPU A/B of the claim (pueue 1877, ecc81a0c against 399d56c3, single-threaded, 16 rounds; paired ratios, candidate over base) passed: compartments_100 checkerboard 1.0019 [0.9757, 1.0157], sequential 0.9967; fortuna_80 checkerboard 1.0006, sequential 1.0058; pass margin 1.0216 (largest control deviation 0.0284). The per-block segments get their own A/B. A copy step that reads another cell's state through an index is not claimed yet: at more than one thread two items can race there until the read layer.
+- **Default.** `reads = :exact` is the default for every model. It changes CPU results for every model (`research/parallel-mechanisms.md` at 4acc25f8, lines 293-294), and the user accepts this. A fresh A/B against today's path checks it before it becomes the default.
+- **Deferred.** `:snapshot` and `:live` are not built until a measurement needs them. This amends D-332's "built generically in codegen and CorePotts for every model with extra read sets" and the tier 2 runs per deferred policy.
+- **Device.** D-332 Q3 (the device default, by measurement) stays open. It is decided when the device form of `:exact` is measured.
+
+## D-344 A cell retired into a reference that divides in the same MCS joins first, through an order-free moment pre-stage (2026-11-27; user ruling 3 on the roadmap review; amends D-332 P1)
+
+- **Rule.** When `@retire … sites => ref` and a division of `ref` fall in the same MCS, D-332 P1 stands: the sites join `ref` first, then `ref` divides. The division of `ref` is not deferred.
+- **How.** An order-free pre-stage runs before the division plane is computed. It sums the retiring cells' integer moments into `ref` and adds their sites to `ref`'s region. The plane then uses the joined moments.
+- **Why a stage.** The pipeline's site walk takes its deltas from the unmodified lattice in two passes (`research/lifecycle/design.md` §7 ruling 6). Without the pre-stage, the plane of `ref` would not see the incoming sites. The proposal to defer the division of `ref` by one round was declined.
+
+## D-345 `@create` takes sites from any owner not in an event, in its own round (2026-11-27; user ruling 4 on the roadmap review; amends D-332 P1)
+
+- **Sources.** A `@create` may take sites from any owner that is not in an event in that MCS. The P1 precedence table did not cover owners outside events; this settles it.
+- **Order.** Creation runs in its own round, after retire and divide, as P1's order requires.
+- **Donors.** A donor cell loses the volume it gives up. Its targets are unchanged.
+- **Scope.** Only Bauer 2009 (spec 05) needs a true `@create`: the new cell paints over the fluid and matrix collectives (`docs/design/research/model-specs/sketches/05_bauer2009_ecm.md`, about lines 233-241). In specs 06, 07, 08 and 11, "@create for division" means `@divide`, which exists.
+
+## D-346 Item 11 (Jafari Nivlouei 2021): reproduction assumptions from reverse engineering; no G6 (2026-11-27; user ruling 5 on the roadmap review, then the user's adoption of the findings the same day; closes D-332 Q4)
+
+- **Reverse engineering first.** The integrin mapping (spec 11:126-131), the contact-inhibition rule (spec 11:141) and the units of β (spec 11:456) were resolved before any code, from the paper's text and tables, without simulations or author contact. Findings: `~/lpwork/item11-re/README.md` on the PC, outside the repo. The model descends from the CompuCell3D VascularTumor demo and Shirinifard et al. 2009 (ref [8] of the paper), CONFIRMED by matching values (1 MCS = 1 min, about 32 voxels per cell, the J values, S_n, S0).
+- **Adopted assumptions.** The user adopted the INFERRED-strong readings as documented reproduction assumptions:
+  - The integrin and contact fractions are CC3D first-order pixel-pair counts over cell area. The existing count trackers compute them (`count(pred for _ in contacts(rel))`, `docs/src/manual/updates.md:76-85`); G6 is not needed.
+  - Cadherin comes from cell-cell contact over area directly, not from `1 - ecm`.
+  - β is a per-voxel uptake cap per MCS, β × 60 / 32: β_P ≈ 0.097 and β_Q ≈ 0.045 from Table 2. Table 4 prints β_Q = β_P / 2; Table 2 is used and the discrepancy is noted. Concentrations are in the demo's units (INFERRED-weak).
+- **Needs.** Item 11 needs only G1a and those trackers. It no longer depends on G6 or the read layer.
+- **D-332 Q4 closed.** Q4 asked whether the paper's neighbor loops run at copy time. They do not: the fractions are trackers read before the sweep.
+- **Screens at build time.** UNRESOLVED points are settled by simulation screens when the model is built, and documented: how interior cells survive ITG-off apoptosis (two readings), the Wnt form, the derivation of T_RTK, the J neighbor order (4 or 5), and the effective D and substeps.
+- **Uptake.** Uptake is per site (spec 11 §G6, line 412). The sketch's `per = :cell` is corrected to match.
+
+## D-347 The Fortuna 14a and 14b FULL runs wait until the lifecycle pipeline is finished (2026-11-27; user ruling 6 on the roadmap review, revised the same day: "lets skip it in favor of getting lifecycle and features done first")
+
+Amended by D-353: the runs now wait for every planned feature, not only the lifecycle pipeline; the cost figures below are a projection, not a measured run.
+
+- **Rule.** The 14a and 14b FULL runs come only after the lifecycle pipeline is completely finished, `@convert` moved into it included. They then run at that commit, recording the commit and the Manifest with the data. The runner records the commit, a dirty flag and the Manifest's sha256 per job, and refuses a dirty tree. It uses `SequentialCPM` (`lib/PottsModels/reproductions/data/14/run_full.jl:629`; protocol at `protocol.jl:328`, `:440-443`; record at `record.jl:223`).
+- **Stage 1, informational (2026-11-27 at e25bdf59).** The tier check passed with c = 0.1, all 13 checks; the mean displacement was 20.56 against a bound of 20, a thin margin. A 14b trial ran end to end. Both are redone at the later commit.
+- **Cost.** The runner's own estimate (19.4 h for 14a) is 4-5 times too low, because the runs are memory-bandwidth bound. Measured under contention on 24 threads (CPUs 0-11, 16-27): 14a takes 3.2-4.2 days and 14b 1.8-2.3 days. SMT adds nothing. Peak memory is about 18 GiB with no saveat. Evidence and wrappers: `~/lpwork/full-14/` on the PC, outside the repo.
+- **Machine time.** A separate pueue group `full14`. No full gates during the run (OOM risk next to the 55G gate slice). The run pauses around each A/B. Both stages are resumable.
+
+## D-353 The Fortuna FULL runs wait until every planned feature lands (2026-11-27; user ruling; amends D-347)
+
+- **Rule.** The 14a and 14b FULL runs and their reproduction page start only after every
+  feature item of the live plan has merged: Wave 0 (W0.1-W0.5), the lifecycle pipeline and
+  G1a (Wave 1), Wave 2 (W2.1-W2.3), Wave 3 (W3.1, W3.2), and Waves 4 and 5 (RL0-RL3, W5.3).
+  Model builds of other paper models and the items off the critical path (G1d, ergonomics,
+  the one-path rows) do not hold them. The runs then use that commit, as D-347 says.
+- **Correction to D-347's cost.** 14a has never run. The 3.2-4.2 days for 14a and 1.8-2.3
+  days for 14b are projections from a per-copy-attempt time measured with 24 runs at once
+  (`~/lpwork/full-14/contention.jl` on the PC), not observed wall times.
+- **Roadmap.** The runs move from Wave 1 (W1.11) to their own step after Wave 5 (W6.1).
+
+## D-348 Kind-scoped component state stays dormant across `@transition` (2026-11-27; user ruling 7 on the roadmap review; part of gap G1a)
+
+- **Rule.** While a cell is in a kind without a kind-scoped component, the component's state stays in the cell's columns and is not integrated. When the cell returns to a kind with the component, the state continues from the stored values, unless the `@transition` sets them.
+
+## D-349 The roadmap is a plan by model outcome; G1 is split into four items (2026-11-27; user ruling 8 on the roadmap review, approved with changes; the user reviews the diff before it merges)
+
+- **Structure.** The live part of ROADMAP.md is organized by model outcome, with a definition of a shipped model. Each item has a state from a fixed ladder, a verification stamp, what it unlocks and needs, its rulings (open ones listed), a "done when" line and a size with its main risk. ROADMAP holds state, DECISIONS the reasons, design notes the method. An item is one branch, one review and at most one A/B; the lifecycle pipeline is a named exception (several reviews on one branch, one A/B).
+- **G1 split.** G1a: `@transition` and `@retire` to the medium. G1b: `@retire … sites => ref`, retirement chains and collective targets. G1c: `@create`. G1d: `@discrete_events` and `@terminate`. G1d is off every model's critical path, because callbacks cover the models' needs (`~/lpwork/models-gap/audit.md:100-104`, `:151-155` on the PC), but it stays in the plan.
+- **Rulings get ids.** The lifecycle pipeline rulings of 2026-11-22, 2026-11-24, 2026-11-25 and 2026-11-26 are D-350, D-351 and D-352.
+- **Parked ids.** D-333 and D-337 exist only on the parked branches `lp/lc-eff` and `lp/lc-event`. They are cited as such and are not copied here.
+- **Superseded item.** "Multi-workgroup plan scans" (from D-337 "Not done") is closed: the pipeline's allocation is multi-workgroup by requirement (`research/lifecycle/design.md` §1, §4.1).
+
+## D-350 The division log is the full device log, after a lifecycle efficiency pass (2026-11-22 user ruling, recorded 2026-11-27; P6.13)
+
+- **Rule.** Divisions go to an append-only device log, not a parent column. Records are `(mcs, parent serial, daughter serial)`, written at the serials' block offset with no extra atomic. The log drains only at existing host reads (saves, run end, near full). Overflow is counted in the statistics and flagged in the status word. `lineage(sol)` reads it; there is no `mother` variable and no dense save. Checkpoints and `remake` carry the log offset. The log is designed to extend to removals, transitions, `@convert` and discrete events.
+- **Precondition.** A lifecycle efficiency pass, with budgets set before the log lands and checked after. A quiet MCS stays at 0 syncs and 0 transfers.
+- **Now.** The efficiency pass is the lifecycle pipeline (D-351), not the parked branches `lp/lc-eff` and `lp/lc-event`. The log is built on the pipeline after the old planner is removed.
+
+## D-351 The lifecycle becomes one staged pipeline (2026-11-24 user rulings, recorded 2026-11-27; `research/lifecycle/design.md` §1, §6 and §7 rulings 1-13; amends D-332 "One lifecycle planner")
+
+- **Parked.** `lp/lc-eff` (D-333) and `lp/lc-event` (D-337) are parked: not merged and not held for an A/B. The work restarts as a staged pipeline on `lp/lc-pipeline`.
+- **Requirements.** Any workload, from 10 cells on 64² to 10⁶ cells on 8192² or 256³. Multi-workgroup cooperation; no single-workgroup planner. Daughter ids, serials and site assignment do not depend on scheduling. One path on every backend, the CPU through KernelAbstractions included, with no size cutoffs or twins; backend probes are allowed. One pipeline for division, removal, transition, `@convert` and model hooks. A kind changes only through the lifecycle. Slots freed in a round are reusable from the next round. Fragment labeling only when a rule asks for it.
+- **Rulings 1-13.** Site visits by load-balanced boxes. `@convert` is a per-site rule over its source cells' sites. No host hooks in the lifecycle; FBCA's host operator gets the event list at its own sync. The cost bars of design §3. GPU runs repeat ids, serials, site assignment and integer trackers, not whole runs bitwise; CPU runs repeat bitwise. Two-pass site walk with deltas from the unmodified lattice. Zero-daughter events always proceed. Free slots recomputed each checked step without atomics. `@unroll 16` in the count. The daughter kind is set before the walk (`kind => expr` in `@divide`). A probed walk grid. One neighbor primitive (`fold_neighbors`). Revised cost bars.
+- **Order.** One A/B against the `monorepo` lifecycle, then the old planner is removed.
+- **Amends D-332.** The one planner is this pipeline. D-332's "host hooks as a stage after the planner" is replaced by ruling 3 (no host hooks in the lifecycle).
+
+## D-352 Lifecycle assembly rulings (2026-11-25 and 2026-11-26 user rulings, recorded 2026-11-27; `research/lifecycle/design.md` §7 rulings 14-18 and `assembly-plan.md`)
+
+- **14, assembly.** `@convert` slots are speculative; an unused slot stays free and leaves a serial gap. `rebuild!` is removed; site sums and minima become declared trackers updated by the walk; a custom `remake_frozen` becomes a per-site device predicate. A transitioning division at capacity still transitions. Clusters re-root by a gated pass over all slots, a named exception to the no-O(C) bar.
+- **15, boxes.** Variant C: no box state in the sweep; one launch on event rounds gives the exact boxes of the event cells, fused into the regions stage. The end-to-end slice comes first, with an early small-model A/B. Two spin-offs became their own items and merged: the minimum image without a 64-bit division (450a8189) and the sweep's launch arguments converted once (8655cdb2).
+- **16, quiet cost.** Every stage's launch arguments are converted once. All stages are enqueued and gated on the device, with no sync. The target is a quiet overhead of at most 5% of a small-model MCS. Sizes, scan and offsets fold into one launch after the box pass: nine launches per round. No static ndrange in the lifecycle.
+- **17, last-workgroup fusion.** Not adopted (gain within noise). The quiet-overhead miss is accepted for now: about 7.5-10% of a small ROCm MCS against 5%, to be re-measured.
+- **18, CPU count grain.** One count kernel. The backend probe of the CPU task count is deferred (amended the same day). The about 4 µs quiet gap per MCS at 4 CPU threads is a known miss, re-measured after the move to KernelAbstractions 0.10.
+
+## D-354 The read layer's design rulings (2026-11-27; user rulings; amends D-332)
+
+Amended 2026-11-28 (D-343, W0.6): RL-Q2's narrow cluster-root rule is built into today's CPU
+conflict scan ahead of RL1 (`Footprint(; cluster_roots)`, set from the compiler's cluster facts;
+a root stamp for each cell of the copy zone). The serial list keeps one segment per block, so
+the serial pass runs in (block, draw) order on every backend. The device has no conflict scan
+yet. Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for
+the same machine, thread count and device.
+
+Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
+
+- **No `reads` keyword (RL-Q1).** `CheckerboardCPM` has one exact path; the accessor has
+  no policy type parameter (§5.8).
+- **Cluster roots, the narrow rule (RL-Q2; amends D-332 "Read sets").** A cluster root
+  joins W only if a copy-time term reads it or the commit adds non-integer floats to it,
+  and only for the roots of the copy zone's cells. Fortuna gets no extra conflicts (§5.2).
+- **R from the copy zone (RL-Q3).** Built so in RL1; W stays the box (§5.2).
+- **Key-mix law (RL-Q4).** For n ≤ 4, enumerate the mixer's round-function space (4^r
+  choices), test that seeds map uniformly to round keys, and report which of the n! orders
+  it reaches; it fits every gate; no 2^32 seed enumeration (§5.11).
+- **Rounds only (RL-Q5).** The device rebuilds W and R every round and reads the count
+  after every round. A round budget is at most a later optimization that needs its own
+  measurements and the user's approval (§5.6).
+- **Tier 2 scope (RL-Q6).** The conflict-phase statistic, against RL1's parent (the commit
+  after the checkerboard one-path change); cluster-term models count as models with extra
+  read sets (§5.14).
+  *Amended by D-359 (2026-11-28): no equality run against RL1's parent.*
+- **The device until RL2 (RL-Q7).** "keep lockless and just use the best one path solution
+  to accept angle terms, even if they dont read perfect" (user). The device keeps the
+  lockless path and refuses no term: angle terms, link energies, D-330 drive reads and
+  cluster terms run close-to-exact, with the read error stated in the docstring (§5.6).
+- **Hastings with `skip_interior` everywhere (RL-Q8; amends D-332 "Hastings ratio", closes
+  Q5).** Allowed on `CheckerboardCPM` too; the uniform target within a sub-region keeps the
+  D-332 ratio valid (§5.10).
+- **From the review, not a user ruling.** The serial pass sorts deferred copies by (key,
+  attempt), and the reference of a phase is its items in key order, then its deferred
+  copies in key order (§5.3, §5.5).
+
+## D-355 Lags of a new cell start fresh; daughters do not inherit (2026-11-27; user ruling; W0.3)
+
+- **Ruling.** A cell made during the run (a division daughter, a `@convert` cell, a reused
+  slot) starts its own history. The mother keeps hers. This settles R12's "ring buffers
+  follow division" as fresh history, not inheritance.
+- **Semantics.** Until a new cell's first MCS boundary, its lags read its current value
+  (the read compares the ring's birth stamp with the slot's generation, so it holds under
+  any `@schedule`). At that boundary the push fills the cell's ring with its value, so
+  later lags that reach back past it read that value.
+- **Windowed means.** `window_mean(x, n)` is `(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`
+  over MCS (whatever the writer's cadence), always over `n` values; a partial window is
+  gated by the model (14c: `ifelse(mcs < 100, φ_F, window_mean(f, 100))`).
+- **Operands.** A lag's operand reads site, field, cell and model variables, parameters
+  and constants only; every other read (built-ins, edge variables, references,
+  `integral(…)`, folds, random draws) is refused with a typed error.
+
 ## D-356 `@convert` on the pipeline: decide then allocate, simultaneous chains, Int64 birth serials (2026-11-27; user rulings; amends D-233)
 
 - **Decide, then allocate.** The pipeline's pass decides every candidate site first, with no slot held. A second allocation scan then lists only the add events and the slot events that convert at least one site, and gives slots and serials only to those. The site walk reruns its regions over that list and keeps the boxes of the first list. Slots go in the order of the `from` cells' ids. The planner's pass now gives them in the same order, so both paths give the same new-cell ids, `birth` serials and slot columns for one model and seed (one path: Metal and the passes outside the pipeline's slice keep the planner's pass).
@@ -5978,6 +6153,84 @@ Thomas et al. (2022, Physica A 587:126511) restate the Fortuna model. Each diffe
 - **Known cost for large clusters.** Each member finds its share of the daughters by walking its cluster's member list (`_lc_cluster_share`), so a dividing cluster of `n` members costs O(n²) in the target hook. Compartment clusters have a few members; a model with large clusters would need a prefix sum over the members instead.
 - **Left to the planner.** Weighted cluster-surface relations and Metal.
 - **Precedent (a source read of other frameworks, 2026-11-28).** CompuCell3D's compartment division is all or nothing: `MitosisSteppable.cpp` returns before it creates any cell (lines 884-893). It gives the new cluster id first, then consecutive compartment ids in increasing order of the parent compartments' ids (`initializeClusters`, lines 1039-1069). Artistoo's SuperCells example gives the host the first new id, then the subcells in list order. No framework surveyed has a fixed id pool that defers divisions (Artistoo throws at its cap), and none assigns ids in slot order.
+
+## D-358 Proposal laws: `UnlikeNeighbor`, `MetropolisHastings` and `attempts` (2026-11-28; implementer, under D-052, D-332 and D-354; amends D-332 "Hastings ratio" and the n/n′ factor of `parallel-mechanisms.md` §5.10)
+
+- **API.** `UnlikeNeighbor(rel)` is a proposal law: the source is uniform among the
+  mobile, on-lattice neighbors of the target in `rel` that another cell owns; with none,
+  the attempt is null and still counts. It goes wherever a proposal relation goes:
+  `PottsProblem(…; proposal)`, `SequentialCPM(; proposal)`, `CheckerboardCPM(; proposal)`
+  and `@relations proposal = UnlikeNeighbor(Moore(1))`. `MetropolisHastings(; offset = 0)`
+  is an acceptance law, an algorithm choice only (D-052):
+  `SequentialCPM(; acceptance = MetropolisHastings())`; `@sweep MetropolisHastings(…)` is
+  an `ArgumentError`. `CPMFunction(…; attempts = k)` and `@sweep Metropolis(; attempts = k)`
+  make `k` copy attempts per mobile site in the sweep of each MCS: `k · N` attempts in one
+  sweep phase (`stats.attempts` counts them), `k` an integer of at least 1. Time advances
+  one MCS and the other phases (fields, updates, components, lifecycle, saving) run once,
+  so this differs from `k` steps, which run them `k` times and advance `k` MCS. The sweep
+  alone has the law of `k` plain sweeps. `@schedule repeat(n, sweep(fraction = 1//n))` is
+  the reverse: it splits the `N` attempts of one MCS into `n` passes with other phases
+  between them, and keeps the count.
+  The default is unchanged: uniform proposal, plain Metropolis, `attempts = 1`.
+- **One path.** The law is a type-level key of the sweep context (`#law`), absent for the
+  uniform draw, so the default context type and code are unchanged. `_source_dir` draws the
+  source and `_accept` passes the ratio to `MetropolisHastings`; `SequentialCPM`,
+  `skip_interior` and the checkerboard kernel (CPU and device) all call them. The
+  checkerboard's phase count is `parts^d · switches · k`.
+- **Ratio.** R = q(reverse)/q(forward) at the target: n_a/n_b for the uniform law and
+  n_a(m − n_a)/(n_b(m − n_b)) for `UnlikeNeighbor` (m the mobile on-lattice neighbors,
+  n_a and n_b those of the old and new owner). This is D-332's (n_a/u′)/(n_b/u). R = 0
+  when n_a = 0. At T ≤ 0 the acceptance is (ΔH < offset and R > 0) or (ΔH = offset with
+  probability min(R, 1)/2), which is Metropolis's limit when R = 1.
+- **Correction to §5.10 (amends D-332 "Hastings ratio").** `skip_interior` needs no n/n′
+  factor. It counts the skipped picks exactly, so its law per MCS is that of the all-site
+  chain, whose targets are uniform over all mobile sites; the D-332 ratio is then exact.
+  Exact kernel of the 4 × 4 periodic VonNeumann(1) torus (2 cells, J = 1, λ = 0.5,
+  V0 = (12, 4), T = 2, 50 MCS from one start, all 2^16 states), joint law of
+  (V1, |B|) against Boltzmann in total variation: `UnlikeNeighbor` with the D-332 ratio
+  7.0e-12, the uniform law with n_a/n_b 9.0e-9, the D-332 ratio times n/n′ 0.060 (E|B|
+  12.20 against 12.49), plain Metropolis 0.22. On the checkerboard the target is uniform
+  in the sub-region, which cancels (D-354); there is no `skip_interior` keyword there
+  (D-271), and `UnlikeNeighbor`'s null attempt plays its part.
+- **D-052's measured deviation of plain Metropolis.** On the complete graph (3 × 3
+  periodic Moore(1): each site neighbors the other 8; 3 cells of kinds 1, 2, 1, no medium,
+  J = [0 1 1; 1 1 2; 1 2 1], λ = 1, V0 = 3, T = 4, no cell may vanish), the volume vector
+  is a 28-state lumpable chain. Its exact stationary law against Boltzmann, in total
+  variation: plain Metropolis 0.327 (uniform law) and 0.198 (`UnlikeNeighbor`);
+  `MetropolisHastings` below 1e-10 for both.
+- **Tests (`lib/CorePotts/test/proposal_laws_tests.jl`).** Exact finite-time kinetics with
+  `UnlikeNeighbor` under Metropolis and Hastings on `SequentialCPM`, `skip_interior` and
+  `CheckerboardCPM`, on Closed 3 × 2, Periodic 3 × 3 and Closed 3 × 3 with a frozen site
+  (oracle_core.jl gains the law and frozen sites); Boltzmann reached by the Hastings
+  chains on the complete graph (both laws, both algorithms) and on the torus
+  (`skip_interior`, sequential, checkerboard); the negative control (plain Metropolis
+  misses Boltzmann, and matches its own exact stationary law); `attempts`: counts on every
+  sweep, one MCS of `attempts = 2` equal in law to two MCS (sequential, lumped chain;
+  checkerboard, transition oracle) with power against one MCS; a ROCm item on the
+  complete graph. All use 40 000 separately seeded runs and χ² z < 4.5 (z > 4.5 for the
+  controls).
+- **Open.** A `source` predicate on the law (only other cells, or only some kinds) is not
+  built. The foam reproduction (DV1) still uses the uniform law; switching it is a model
+  change with a re-run.
+
+## D-359 Determinism by design, not by test; one cluster-root flag per model (2026-11-28; user rulings; amends D-343, D-354)
+
+- **Determinism.** A run is promised to repeat bit for bit from its seed only on the same
+  machine, thread count and device. Stronger equality across thread counts or machines
+  costs too much speed to promise. User: "even that should be by design and not be tested,
+  since extensive bit by bit reproducibility testing typically eats up CI time".
+- **Tests.** No test compares runs bit for bit across thread counts or commits. D-343's
+  1- vs 4-thread test and W0.6's 1024² cluster test are removed. Correctness tests stay:
+  oracles, statistical kinetics checks (tier 2), and unit tests of the conflict logic.
+- **Docs.** "Reproducible from its seed at any thread count" becomes "on the same machine,
+  thread count and device". The fixed block grid of D-343 stays, so the CPU still gives the
+  same result at any thread count, but that is a design property, not a promise.
+- **RL-Q6 equality run dropped (amends D-354).** RL1 gets no trajectory comparison with its
+  parent commit. RL0 Q7 (deferred copies in that run) is dropped with it.
+- **Cluster-root flag scope (RL0 Q6).** One flag per model: one cluster term of one kind
+  puts the root of every copy-zone cell in W. The narrower per-kind form is not built.
+- **Precedent.** No surveyed framework (CompuCell3D, Morpheus, Artistoo and Sultan's
+  GPU CPM) tests parallel against serial runs bit for bit; they compare statistics.
 
 ## D-360 The frozen mask is static or follows frozen kinds; the custom frozen hook is removed (2026-11-28; user ruling; amends D-081, D-128, D-133)
 

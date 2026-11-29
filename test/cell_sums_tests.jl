@@ -1,16 +1,15 @@
-# Cell sums are exact Int64 fixed-point sums, so a model that reads a cell average runs
-# bitwise the same at every thread count (D-029). Two models, each run in this process (one
-# thread) and in fresh processes at `-t 4` and `-t 8` (32³ and 200² lattices: above
-# `HOST_GRAIN` sites):
+# Cell sums are exact Int64 fixed-point sums, so a cell average does not depend on the
+# order of the adds (D-029). Two models, each run in this process (32³ and 200² lattices:
+# above `HOST_GRAIN` sites):
 #
 # - the Jiang-like model: the digest of `ocell = integral(o) / volume` after 2 MCS;
 # - a Merks-like model whose energy thresholds a cell average (`cavg > θ` moves the target
 #   volume): the digests of σ and `cavg` after 8 MCS.
 #
-# Each run also takes the host site passes one site per item (`CorePotts._CR_RUN_HOST`), so
-# they are threaded at these sizes. Negative control in the same runs:
+# Each model runs twice: with the default host site runs and with one site per item
+# (`CorePotts._CR_RUN_HOST`), which groups the adds another way. Negative control:
 # `CorePotts._FLOAT_ATOMICS` restores the float atomics of the code before the fixed-point
-# sums, and the averages then differ between one thread and several.
+# sums, and the averages then differ.
 #
 # The same for the other sums over sites, in Float32 with CheckerboardCPM and
 # the device lifecycle on the CPU (as a device runs it): `surface` over a weighted lattice
@@ -49,23 +48,6 @@ end
     end
 end
 
-@testitem "fixed-point cell averages are bitwise the same at 1 and 4 threads \
-    (in-process)" setup = [CellSumsSetup] tags = [:multithreaded] begin
-    Threads.nthreads() >= 4||
-        error("This testitem requires at least 4 Julia threads \
-            (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    @testset "fixed-point cell averages are bitwise the same at 1 and 4 threads \
-        (in-process)" begin
-        @test 32^3 > CorePotts.Exec.HOST_GRAIN && 200^2 > CorePotts.Exec.HOST_GRAIN
-        one_run = cs_digests1(false)
-        four_run = cs_digests1(false; run = 1)
-        @test four_run == one_run
-        # negative control: float atomics differ from fixed-point
-        ctl_run = cs_digests1(true; run = 1)
-        @test ctl_run != one_run
-    end
-end
-
 @testitem "threaded CheckerboardCPM Repeat invariants, Global veto, and negative \
     control" setup = [CellSumsSetup] tags = [:multithreaded] begin
     Threads.nthreads() >= 4||
@@ -74,16 +56,16 @@ end
     @testset "threaded CheckerboardCPM Repeat invariants, Global veto, and negative \
         control" begin
         @test cs_threaded_cb_invariants() == (true, true, true, true, true)
-        gv = cs_threaded_cb_global_veto_check(CsThreadedCBGlobalVeto; threads = true)
+        gv = cs_threaded_cb_global_veto_check(CsThreadedCBGlobalVeto)
         @test gv.nonzero_cells && gv.committed > 0
-        @test gv.over_grain
+        @test gv.split
         @test gv.vol_ok
         @test gv.deferred > 0
         @test gv.one_piece_ok
         # negative control: removing the Global veto allows cells to fragment
-        nv = cs_threaded_cb_global_veto_check(CsThreadedCBNoVeto; threads = true)
+        nv = cs_threaded_cb_global_veto_check(CsThreadedCBNoVeto)
         @test nv.nonzero_cells && nv.committed > 0
-        @test nv.over_grain
+        @test nv.split
         @test !nv.one_piece_ok && nv.max_pieces > 1
     end
 end
@@ -94,7 +76,6 @@ end
     :potts, :cell_sums,
 ] begin
     @testset "weighted surfaces, cluster surfaces and @convert writes" begin
-        # (at 4 and 8 threads: above)
         r1, (nw, nc) = CS_SITE_SUMS
         # both models divide
         @test nw > 100 && nc > 10

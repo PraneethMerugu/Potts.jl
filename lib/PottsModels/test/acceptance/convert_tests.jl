@@ -94,8 +94,9 @@
 #      `cell_references_tests.jl`'s `release`), so a reference never aliases the new cell.
 #    - A cell emptied by copies dies (D-066); the next pass that converts for its entity
 #      creates a new one.
-#    - Draws are counter-addressed, so results do not depend on the thread count, the
-#      algorithm (`SequentialCPM`/`CheckerboardCPM`) or the backend beyond the float type.
+#    - Draws are counter-addressed, so results do not depend on the order of the work
+#      items, the algorithm (`SequentialCPM`/`CheckerboardCPM`) or the backend beyond the
+#      float type.
 # C. Schedule (D-075, D-145). Each `@convert name` is a named phase: `@schedule` may list
 #    `name` among the canonical phases (`@schedule sweep, protrusion, after_mcs`). An
 #    unlisted `@convert` runs, in declaration order, right before `lifecycle` (its default
@@ -137,9 +138,8 @@
 # `transfer`); 3 the exact draw oracle over seeds (independence, determinism, algorithms); 4
 # negative controls; 5 trackers and the ΔH self-check after every pass; 6 birth, death, the
 # reference reset and re-creation; 7 schedule; 8 `@extend` replacement and a site-dependent
-# p, the `from`/`at` defaults; 9 zero cost when off; 10 thread counts (FULL tier); 11
-# device; 12 the Fortuna-shaped block (E3) and kind-conditional defaults (E1); 13 the clamp
-# at 1.
+# p, the `from`/`at` defaults; 9 zero cost when off; 10 device; 11 the Fortuna-shaped
+# block (E3) and kind-conditional defaults (E1); 12 the clamp at 1.
 #
 # Fixtures that use the new syntax are defined through `define`, so a build failure
 # today fails the testsets that use them instead of aborting the file.
@@ -149,8 +149,6 @@ include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Test, Potts, PottsModels
 using Potts: CorePotts
 using Statistics: mean
-const CONVERT_FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true" ||
-    get(ENV, "REPRO", "") == "full"
 const ON_DEVICE = PottsDevices.on_device()
 # ---------------------------------------------------------------------------------------
 # 0. Helpers
@@ -471,7 +469,7 @@ function tracker_checks(prob, u)
     return nothing
 end
 # ---------------------------------------------------------------------------------------
-# 12. The Fortuna-shaped block (E3) and kind-conditional defaults (E1)
+# 11. The Fortuna-shaped block (E3) and kind-conditional defaults (E1)
 
 # Kinds: medium 0, substrate 1 (frozen), cytoplasm 2, lamellipodium 3, nucleus 4. The block
 # is the ergonomics review's, verbatim but for `touches_substrate`, written with the
@@ -1018,7 +1016,7 @@ end
     ConvertSetup,
 ] tags = [:pottsmodels, :acceptance] begin
     # --------------------------------------------------------------------------------------
-    # 13. The clamp at 1
+    # 12. The clamp at 1
     @testset "convert convert: p > 1 converts every candidate (the clamp at 1)" begin
         for seed in 1:8
             # c = 2.5: A's p = 2.5, B's p = 2.5 · (1 − 2/4) = 1.25: every candidate converts
@@ -1035,60 +1033,11 @@ end
     end
 end
 
-@testitem "convert convert: bitwise equal across thread counts (FULL tier)" setup = [
-    ConvertSetup,
-] tags = [:pottsmodels, :acceptance] begin
-    # --------------------------------------------------------------------------------------
-    # 10. Thread counts (FULL tier: two subprocesses)
-    @testset "convert convert: bitwise equal across thread counts (FULL tier)" begin
-        if CONVERT_FULL
-            dir = mktempdir()
-            src = joinpath(dir, "model.jl")
-            write(src, string(SRC[:Convert]))
-            script = joinpath(dir, "run.jl")
-            # runic: off
-        write(script, """
-            using Potts, PottsModels, Serialization
-            include($(repr(src)))
-            σ = zeros(Int32, 20, 20); σ[3:8, 3:10] .= 1; σ[5:6, 6:7] .= 2; σ[12:14, 3:6] \
-                .= 3; σ[15, 3:4] .= 4; σ[2:5, 14:17] .= 5
-            s = zeros(20, 20); s[8, :] .= 1.0; s[14, :] .= 1.0
-            out = Any[]
-            for seed in 1:32
-                prob = PottsProblem(Convert(; name = :cv), [ownership => σ,
-                    kind => [:cytoplasm, :nucleus, :cytoplasm, :lamellipodium, \
-                        :cytoplasm], cluster => [1, 1, 3, 3, 5],
-                    :sub => s, :V_target => [40.0, 4.0, 10.0, 2.0, 16.0]], (0, 4); seed, \
-                        capacity = 8)
-                for alg in (SequentialCPM(), CheckerboardCPM())
-                    sol = solve(prob, alg; saveat = 1)
-                    push!(out, [(Array(u.ownership), Array(u.cell.V_target), \
-                        Array(u.cell.birth)) for u in sol.u])
-                end
-            end
-            serialize(ARGS[1], out)
-            """)
-            # runic: on
-            proj = dirname(Base.active_project())
-            res = map((1, 4)) do nt
-                path = joinpath(dir, "t$nt.jls")
-                run(`$(Base.julia_cmd()) -t $nt --project=$proj $script $path`)
-                deserialize(path)
-            end
-            @test res[1] == res[2]
-        else
-            @test_skip "FULL tier: set POTTS_FULL_REPRODUCTION=true"
-        end
-        @info "convert convert: light tier ran with $(Threads.nthreads()) thread(s); the \
-            exact oracle of section 3 is thread-count free"
-    end
-end
-
 @testitem "convert convert: the pass on the device (Float32)" setup = [
     ConvertSetup,
 ] tags = [:pottsmodels, :acceptance] begin
     # --------------------------------------------------------------------------------------
-    # 11. Device
+    # 10. Device
     @testset "convert convert: the pass on the device (Float32)" begin
         if ON_DEVICE
             backend = PottsDevices.device_backend()

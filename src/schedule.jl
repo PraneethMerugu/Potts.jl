@@ -46,7 +46,7 @@ function _reads!(
     end
     iscall(x) || return out
     op = operation(x)
-    op === history_lag && return out                  # reads the ring, not the variable
+    _is_history_op(op) && return out                 # reads the ring, not the variable
     p = pre || op isa ModelingToolkitBase.Pre
     nl = nonlocal || op === gather || op === population || op === value_at ||
         op === laplacian

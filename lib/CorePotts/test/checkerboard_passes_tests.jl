@@ -1,7 +1,8 @@
 # CheckerboardCPM, the lockless block scheme: the
 # layout, the stays, the copy counts, the serial pass and the lockless trackers. On the CPU
-# the work items run one after another, so ΔH and every tracker are exact there; the device
-# tests (gpu.jl) check the trackers after concurrent runs. The closeness to SequentialCPM is
+# the work items of a phase share no cell, nor a cluster whose totals they read, or they run
+# one after another, so ΔH and every tracker are exact there; the device tests (gpu.jl)
+# check the trackers after concurrent runs. The closeness to SequentialCPM is
 # measured by `benchmark/kinetics.jl` and `benchmark/kinetics/`, not here; these tests pin
 # correctness.
 
@@ -16,6 +17,7 @@ using CorePotts: global_keeps
 include("shared/gg_model.jl")
 # PottsDevices: the device of the GPU group (test/shared/devices.jl)
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
+
 include("shared/export_all.jl")
 end
 
@@ -148,8 +150,8 @@ end
             # SequentialCPM's option only
             @test_throws MethodError CheckerboardCPM(; skip_interior = true)
             @test repr(CheckerboardCPM()) == "CheckerboardCPM()"
-            @test repr(CheckerboardCPM(; parts = 4, threads = false)) ==
-                "CheckerboardCPM(; parts = 4, threads = false)"
+            @test repr(CheckerboardCPM(; parts = 4, switches = 2)) ==
+                "CheckerboardCPM(; parts = 4, switches = 2)"
         end
 
         @testset "invalid settings" begin
@@ -278,75 +280,74 @@ end
         end
 
         @testset "threaded CPU phases" begin
-            # `threads = true`: each phase one KA launch (any thread count, any phase size);
-            # trackers stay exact, a Global veto without window goes through the host serial
-            # pass
-            # 900 sites: inline
-            @test init(prob, CheckerboardCPM()).cache.inline
-            @test init(prob, CheckerboardCPM(; threads = false)).cache.inline
-            @test_throws ArgumentError init(prob, CheckerboardCPM(; threads = :many))
-            integ = init(
-                prob, CheckerboardCPM(; proposal = Moore(1), threads = true);
-                save_start = false
+            # each coloring phase is one KA launch at any size, in workgroups of a fixed
+            # number of blocks spread over the threads. On a lattice whose phases hold
+            # more blocks than one workgroup: trackers stay exact, a Global veto without
+            # window goes through the host serial pass, a launched phase runs every
+            # block, and a threaded ensemble nests each trajectory's workgroups in its task
+            bl = Lattice((400, 400))
+            bσ, bk = blocks((400, 400), 5)
+            alg = CheckerboardCPM(; proposal = Moore(1), region = 2)
+            bprob = PottsProblem(
+                tracked, initial_state(bσ, bk), bl, (0, 3), gg_params(); seed = 3
             )
-            nb = integ.cache.layout.nblocks
-            @test !integ.cache.inline &&
-                integ.cache.groupsize == (nb[1], cld(nb[2], Threads.nthreads()))
+            integ = init(bprob, alg; save_start = false)
+            # several workgroups per phase
+            @test CorePotts.nblocks(integ.cache.layout) > CorePotts.BLOCK_GROUP
+            brecount(u) = [count(==(c), u.ownership) for c in eachindex(bk)]
             u0 = current_state(integ)
-            for _ in 1:15
+            for _ in 1:3
                 step!(integ)
             end
             u = current_state(integ)
-            @test u.cell.volume == recount(u)
+            @test u.cell.volume == brecount(u)
             @test integ.stats.committed == integ.stats.accepted > 0
+            bH(u) = total_H(u, bl, bprob.contact, gg_params())
             Threads.nthreads() == 1 &&
                 # one task: in order
-                @test integ.stats.accepted_energy_change ≈ H(u) - H(u0) atol = 1.0e-6
+                @test integ.stats.accepted_energy_change ≈ bH(u) - bH(u0) atol = 1.0e-6
             fc = CPMFunction(
                 gg_delta_H; temperature = gg_temperature,
                 connectivity = vetoes[2][2]
             )
             ci = init(
-                PottsProblem(
-                    fc, initial_state(σ, kinds), lat, (0, 15), gg_params(); seed = 4
-                ),
-                CheckerboardCPM(; proposal = Moore(1), threads = true); save_start = false
+                PottsProblem(fc, initial_state(bσ, bk), bl, (0, 3), gg_params(); seed = 4),
+                alg; save_start = false
             )
-            pieces0 = first(CorePotts.recompute_pieces(σ, lat, Val(false), length(kinds)))
-            for _ in 1:15
+            pieces(σ) = first(CorePotts.recompute_pieces(σ, bl, Val(false), length(bk)))
+            pieces0 = pieces(bσ)
+            for _ in 1:3
                 step!(ci)
             end
             uc = current_state(ci)
-            @test all(
-                first(
-                    CorePotts.recompute_pieces(
-                        uc.ownership, lat, Val(false),
-                        length(kinds)
-                    )
-                ) .<=
-                    pieces0
-            )
-            @test uc.cell.volume == recount(uc) && all(iszero, ci.cache.serial.count)
-            # `:auto` in a threaded ensemble runs inline (its trajectories hold the
-            # threads); in a serial ensemble or a plain run the size rule decides (here:
-            # threaded, `inline_max_blocks = 0`)
-            threaded = CheckerboardCPM(; inline_max_blocks = 0)
-            seen = Channel{Bool}(Inf)
-            cb = DiscreteCallback(
-                (u, t, i) -> t == 1, i -> put!(seen, i.cache.inline);
-                save_positions = (false, false)
-            )
-            function inline_in(e)
-                solve(
-                    EnsembleProblem(remake(prob; tspan = (0, 2))), threaded, e;
-                    trajectories = 3,
-                    callback = cb
-                )
-                return [take!(seen) for _ in 1:3]
+            @test all(pieces(uc.ownership) .<= pieces0)
+            @test uc.cell.volume == brecount(uc) && all(iszero, ci.cache.serial.count) &&
+                all(iszero, ci.cache.serial.filled)
+            # one launched phase runs every block: one-site cells on every other site,
+            # each copy across a von Neumann neighbor changes owner and a hot run accepts
+            # it, so a block's first attempt commits
+            σ1 = zeros(Int32, 400, 400)
+            n1 = 0
+            for I in CartesianIndices(σ1)
+                isodd(sum(Tuple(I))) && (σ1[I] = (n1 += 1))
             end
-            @test all(inline_in(EnsembleThreads()))
-            @test inline_in(EnsembleSerial()) == fill(Threads.nthreads() == 1, 3)
-            @test init(prob, threaded).cache.inline == (Threads.nthreads() == 1)
+            hot = merge(gg_params(), (; T = 1.0e6))
+            c1 = init(
+                PottsProblem(GG, initial_state(σ1, ones(Int32, n1)), bl, (0, 1), hot),
+                CheckerboardCPM(; region = 2); save_start = false
+            ).cache
+            @test CorePotts.nblocks(c1.layout) > CorePotts.BLOCK_GROUP
+            CorePotts.checkerboard_mcs!(c1, hot, 0, (1, length(c1.order)))  # one phase
+            @test all(>(0), c1.cnt)
+            # the trajectories of a threaded ensemble are those of a serial one
+            eprob = EnsembleProblem(remake(bprob; tspan = (0, 2), seed = 5))
+            function finals(e)
+                sol = solve(eprob, alg, e; trajectories = 3, save_start = false)
+                return [r.u[end].ownership for r in sol.u]
+            end
+            serial = finals(EnsembleSerial())
+            @test finals(EnsembleThreads()) == serial
+            @test serial[1] != serial[2]                    # each trajectory its own seed
         end
 
         @testset "on-copy cell writes" begin
@@ -380,30 +381,106 @@ end
         σ, kinds = blocks((30, 30), 5)
         prob = PottsProblem(GG, initial_state(σ, kinds), lat, (0, 2), gg_params())
         alg = CheckerboardCPM()
-        @test alg.inline_max_blocks > 0 && alg.fused_lifecycle_max_sites > 0 &&
-            alg.fused_lifecycle_max_cells > 0
+        @test alg.fused_lifecycle_max_sites > 0 && alg.fused_lifecycle_max_cells > 0
         # printed as the keyword call that rebuilds it, defaults left out
         @test repr(alg) == "CheckerboardCPM()"
-        tuned = CheckerboardCPM(; inline_max_blocks = 7, fused_lifecycle_max_cells = 3)
+        tuned = CheckerboardCPM(; switches = 2, fused_lifecycle_max_cells = 3)
         @test eval(Meta.parse(repr(tuned))) == tuned
         # a negative limit is refused when the algorithm is built, naming the keyword
-        for k in (
-                :inline_max_blocks, :fused_lifecycle_max_sites,
-                :fused_lifecycle_max_cells,
-            )
+        for k in (:fused_lifecycle_max_sites, :fused_lifecycle_max_cells)
             @test_throws ArgumentError CheckerboardCPM(; (k => -1,)...)
         end
-        # a phase with at most `inline_max_blocks` work items runs inline; 0 sends every
-        # phase to the threads (one thread runs everything inline)
-        @test init(prob, CheckerboardCPM(; inline_max_blocks = 10^6)).cache.inline
-        @test init(prob, CheckerboardCPM(; inline_max_blocks = 0)).cache.inline ==
-            (Threads.nthreads() == 1)
-        for kw in (
-                (; inline_max_blocks = -1), (; fused_lifecycle_max_sites = -1),
-                (; fused_lifecycle_max_cells = -1),
-            )
-            @test_throws ArgumentError init(prob, CheckerboardCPM(; kw...))
+    end
+end
+
+@testitem "checkerboard: the phase check claims cluster roots" setup = [
+    CP_checkerboard_passes,
+] tags = [:corepotts, :checkerboard_passes] begin
+    @testset "checkerboard: the phase check claims cluster roots" begin
+        # 32² with sub-regions of side 4 and 2 parts: 4 × 4 blocks, 4 phases; in phase 1
+        # block (i, j) has the sub-region 8i + 1:8i + 4 × 8j + 1:8j + 4
+        dims = (32, 32)
+        lat = Lattice(dims)
+        layout = CorePotts.BlockLayout(dims, 4, 2)
+        cpu = CorePotts.KernelAbstractions.CPU()
+        # single-site cells at `sites`, in the clusters `cluster`; whether each phase runs
+        # inline
+        function inline(sites, cluster; roots = true, reach = 1, zone = reach)
+            σ = zeros(Int32, dims)
+            for (c, x) in enumerate(sites)
+                σ[x...] = c
+            end
+            cell = (; volume = ones(Int32, length(sites)), cluster = Int32.(cluster))
+            claim = CorePotts._claim_columns(cpu, cell, roots, zone)
+            st = (; ownership = σ, cell)
+            return [
+                CorePotts._phase_conflict!(
+                    st, claim, reach, lat, layout, CorePotts.phase_offset(layout, ph)
+                ) for ph in 1:4
+            ]
         end
+        none = falses(4)
+        first_only = [true, false, false, false]
+        # cells in the phase-1 sub-regions of blocks (0, 0), (1, 0), (0, 1) and (2, 2),
+        # out of reach of every other phase's sub-regions
+        sites = [(2, 2), (10, 2), (2, 10), (18, 18)]
+        @test inline(sites, [1, 2, 3, 4]) == none
+        # one cluster over blocks (0, 0) and (1, 0): phase 1 runs inline, the others not
+        @test inline(sites, [1, 1, 3, 4]) == first_only
+        # control: without the root claim the phase check does not see it
+        @test inline(sites, [1, 1, 3, 4]; roots = false) == none
+        # one cluster split, one not
+        @test inline(sites, [1, 2, 3, 3]) == first_only
+        @test inline(sites, [1, 2, 1, 4]) == first_only
+        # two members in one block's sub-region: one work item, no conflict
+        @test inline([(2, 2), (4, 4), (18, 18)], [1, 1, 3]) == none
+        # a member within reach but outside the copy zone claims no root: with reach 2,
+        # (14, 3) is 2 sites from block (1, 0)'s phase-1 sub-region and (3, 3) 2 sites
+        # from block (0, 0)'s sub-region in phases 2 to 4
+        far = [(3, 3), (14, 3)]
+        @test inline(far, [1, 1]; reach = 2, zone = 1) == none
+        @test inline(far, [1, 1]; reach = 2, zone = 2) == trues(4)
+        @test inline(far, [1, 2]; reach = 2, zone = 2) == none
+        # the cluster column is required
+        @test_throws ArgumentError CorePotts._claim_columns(
+            cpu, (; volume = ones(Int32, 2)), true, 1
+        )
+        # random layouts: a phase runs inline exactly when a cell within reach of two
+        # blocks' sub-regions, or the root of a cell within the zone of two, exists
+        function oracle(sites, cluster, ph; reach, zone)
+            σ = zeros(Int32, dims)
+            for (c, x) in enumerate(sites)
+                σ[x...] = c
+            end
+            cells, roots = Dict{Int, Int}(), Dict{Int, Int}()
+            for blk in 1:CorePotts.nblocks(layout)
+                lo, side = CorePotts.block_region(layout, blk, ph)
+                box = CartesianIndices(((-reach):reach, (-reach):reach))
+                for i in CartesianIndices(side), δ in box
+                    z = mod1.(lo .+ Tuple(i) .+ Tuple(δ), dims)
+                    c = Int(σ[z...])
+                    c == 0 && continue
+                    get!(cells, c, blk) == blk || return true
+                    maximum(abs, Tuple(δ)) <= zone || continue
+                    get!(roots, cluster[c], blk) == blk || return true
+                end
+            end
+            return false
+        end
+        rng = Random.Xoshiro(5)
+        seen = 0
+        for _ in 1:200
+            n = rand(rng, 2:6)
+            sites = unique([(rand(rng, 1:32), rand(rng, 1:32)) for _ in 1:n])
+            # a root is a cell
+            cluster = rand(rng, 1:min(2, length(sites)), length(sites))
+            reach = rand(rng, 1:2)
+            zone = rand(rng, 1:reach)
+            got = inline(sites, cluster; reach, zone)
+            @test got == [oracle(sites, cluster, ph; reach, zone) for ph in 1:4]
+            seen += count(got)
+        end
+        @test seen > 0
     end
 end
 
@@ -415,7 +492,7 @@ end
         σ, kinds = blocks((30, 30), 5)
         u0 = initial_state(σ, kinds)
         prob = PottsProblem(GG, u0, lat, (0, 6), gg_params(); seed = 2)
-        alg = CheckerboardCPM(; threads = false)            # reproducible
+        alg = CheckerboardCPM()
         run(integ, n) = (foreach(_ -> step!(integ), 1:n); copy(integ.state.ownership))
         # the converted arguments are the integrator's own state and context
         integ = init(prob, alg)
@@ -463,7 +540,7 @@ end
         lat = Lattice((30, 30))
         σ, kinds = blocks((30, 30), 5)
         prob = PottsProblem(GG, initial_state(σ, kinds), lat, (0, 6), gg_params(); seed = 2)
-        alg = CheckerboardCPM(; threads = false)            # reproducible
+        alg = CheckerboardCPM()
         # a state with arrays of its own (on the CPU a conversion keeps the arrays, so only
         # the identity check makes the sweep write these)
         function other_state()

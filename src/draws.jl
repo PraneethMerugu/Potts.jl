@@ -21,9 +21,8 @@ Symbolics.@register_symbolic random_normal_above(n, μ, σ, lower_bound)
 """
 `randn()` inside a model: a standard normal draw with `rand()`'s contract, fresh per MCS and
 per cell (or site), from its own counter-based stream (a pure function of the seed, the MCS,
-the cell or site and the draw's occurrence in the model, so it is the same on every
-algorithm, backend and thread count). Available in updates, equations, division conditions
-and rules; not in energies, drives or constraints.
+the cell or site and the draw's occurrence in the model). Available in updates, equations,
+division conditions and rules; not in energies, drives or constraints.
 
 `randn(μ, σ)` is `μ + σ * randn()`. `randn(μ, σ; lower_bound)` redraws while the value is
 `≤ lower_bound` (a truncated normal, e.g. `randn(2.0, 0.4; lower_bound = 0.0)` for a
@@ -60,27 +59,30 @@ naming the call.
 """
 _rand(args...) = _rng_error(:rand, args, (;))
 
-# What a model's construction built (D-150): every contact fold and bounded draw
-# bumps a counter, and the constructor records whether its own window saw any in the
-# system's metadata, so models without them skip the walks that look for them at
-# `mtkcompile` and `PottsProblem`. A concurrent build can only turn a `false` into `true`
-# (a walk, never a miss); systems built without the macro carry no record and are walked.
+# What a model's construction built (D-150): every contact fold, bounded draw and fold that
+# can fail (`argmax`, `only`) bumps a counter, and the constructor records whether its own
+# window saw any in the system's metadata, so models without them skip the walks that look
+# for them at `mtkcompile` and `PottsProblem`. A concurrent build can only turn a `false`
+# into `true` (a walk, never a miss); systems built without the macro carry no record and
+# are walked.
 const _FOLDS_BUILT = Threads.Atomic{Int}(0)
 const _BOUNDED_BUILT = Threads.Atomic{Int}(0)
-"""Metadata key: `(; folds, bounded)`, what the model constructor built."""
+const _CHECKED_BUILT = Threads.Atomic{Int}(0)
+"""Metadata key: `(; folds, bounded, checked)`, what the model constructor built."""
 struct _BuiltFeatures end
-_feature_counts() = (_FOLDS_BUILT[], _BOUNDED_BUILT[])
+_feature_counts() = (_FOLDS_BUILT[], _BOUNDED_BUILT[], _CHECKED_BUILT[])
 function _built_metadata(c0)
     return Base.ImmutableDict(
         Base.ImmutableDict{DataType, Any}(), _BuiltFeatures => (;
             folds = _FOLDS_BUILT[] != c0[1],
             bounded = _BOUNDED_BUILT[] != c0[2],
+            checked = _CHECKED_BUILT[] != c0[3],
         )
     )
 end
 """
-Whether `sys` may contain feature `k` (`:folds`, `:bounded`): `false` only if its
-constructor built none.
+Whether `sys` may contain feature `k` (`:folds`, `:bounded`, `:checked`): `false` only if
+its constructor built none.
 """
 function _may_have(sys, k::Symbol)
     m = get(_p(sys, :metadata), _BuiltFeatures, nothing)

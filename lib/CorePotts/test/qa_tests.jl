@@ -81,8 +81,8 @@ end
         @test sync_bytes(sync...) == 0
         @test_opt target_modules = (CorePotts,) CorePotts.checkerboard_mcs!(cargs...)
         @test_opt target_modules = (CorePotts,) step!(cinteg)
-        # `checkerboard_mcs!` branches on the runtime `Bool` `cache.inline`, so `AllocCheck`
-        # analyzes the `cache.kernel(...)` KernelAbstractions CPU launch (`Threads.@threads`
+        # `checkerboard_mcs!` launches each coloring phase, so `AllocCheck` analyzes the
+        # `cache.kernel(...)` KernelAbstractions CPU launch (`Threads.@threads`
         # / `sync_end`). Verify the CorePotts per-phase and kernel helpers directly for zero
         # allocations, and verify every frame reported on `checkerboard_mcs!` is inside the
         # KA/Threads launch scheduler rather than `CorePotts` or unexpected `Base` calls.

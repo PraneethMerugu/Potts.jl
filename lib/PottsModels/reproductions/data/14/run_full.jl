@@ -5,7 +5,10 @@
 #   1. `--stage qtier`: the c calibration, the short checks and the timing
 #      (`qtier_calibration`, `qtier_controls`, `qtier_timing`). It writes <out>/qtier.toml:
 #      the commit, the chosen c, the calibration rows, the ns per copy attempt at R = 10,
-#      15, 20, every check and `pass`. Exit status 0 only if every check passed. After a
+#      15, 20 (one unrecorded run alone), the load measurement (`qtier_load`: a recorded
+#      run on every thread at once), every check and `pass`. Launch it with the --threads
+#      of the FULL stage: the FULL cost estimate holds for the load's thread count. Exit
+#      status 0 only if every check passed. After a
 #      pass it makes one info-only run at the first set (the chosen c, seed 1, 2 × 10⁴ MCS)
 #      with the diagnostics of record.jl: qtier_first_set_track.tsv.gz,
 #      qtier_first_set_diag.tsv.gz and qtier_first_set_diag.toml.
@@ -167,8 +170,9 @@ if QTIER && OPT["dry"]
         "dry run of --stage qtier, nothing run. It would run the c calibration and the first-set ",
         "checks (R = 10, φ_l = 0.05, λ_F = 150; c in the order 0.1, 0.3, 1.0 until volume_window ",
         "passes; 3 runs of 2 × 10⁴ MCS per c), confined_set (R = 15, φ_l = 0.30, λ_F = 125), ",
-        "no_drive_control (λ_F = 0) and timing (R = 10, ",
-        "15, 20) on ", Threads.nthreads(), " threads, then write ", QTIER_FILE,
+        "no_drive_control (λ_F = 0), timing (R = 10, 15, 20) and the load measurement (a ",
+        "recorded run on each thread) on ", Threads.nthreads(), " threads, then write ",
+        QTIER_FILE,
         DIRTY ? ". This checkout is dirty: the real launch would refuse to start." : "."
     )
     exit(0)
@@ -183,6 +187,40 @@ let rows = P.oracle()
     all(m -> P.method_passes(rows, m), P.METHODS) ||
         error("run_full.jl: the S-resolution oracle fails; not running")
 end
+# The cost under load: one timed run of T MCS per thread, each recorded every MCS with the
+# diagnostics (the costliest recording of the FULL sets), at R = 15, φ_l = 0.05, λ_F = 150,
+# after a 20-MCS warm-up run on every thread. A thread that finishes its timed run keeps
+# running short untimed runs until every thread has finished, so each thread's ns per copy
+# attempt is taken with every thread busy. With `qtier_timing` they give the FULL cost
+# estimate (P.load_factor, P.wall_estimate, whose docstrings list the approximations).
+function qtier_load(c; R = 15, φ = 0.05, T = 1000, filler = 100)
+    sys = P.system(R, φ)
+    lay = fortuna_layout(R, sys)
+    L, _, Lz = P.dims(R, φ)
+    nt = Threads.nthreads()
+    go(k, t) = record_run(
+        P.problem(R, φ, 150; c, seed = P.qseed(21, k), T = t, sys, layout = lay);
+        T = t, every = 1, L, Lz
+    )
+    Threads.@threads :static for k in 1:nt
+        go(k, 20)
+    end
+    wall = zeros(nt)
+    done = Threads.Atomic{Int}(0)
+    Threads.@threads :static for k in 1:nt
+        # counted in `finally`: a timed run that throws must not leave the others in fillers
+        try
+            wall[k] = @elapsed go(k, T)
+        finally
+            Threads.atomic_add!(done, 1)
+        end
+        while done[] < nt
+            go(k, filler)
+        end
+    end
+    ns = 1.0e9 .* wall ./ (prod(P.dims(R, φ)) * T)
+    return Dict("R" => R, "phi" => φ, "T" => T, "threads" => nt, "ns" => ns)
+end
 # ------------------------------------------------------------------------------------------
 # Stage qtier: the checks and numbers to <out>/qtier.toml
 if QTIER
@@ -194,6 +232,7 @@ if QTIER
     checks = [cal.checks; ctl.checks]
     pass = isfinite(cal.c) && all(last, checks)
     tns = isfinite(cal.c) ? P.qtier_timing(cal.c) : Dict{String, Float64}()
+    load = isfinite(cal.c) ? qtier_load(cal.c) : Dict{String, Any}()
     for (label, ok) in checks
         logmsg(ok ? "PASS " : "FAIL ", label)
     end
@@ -209,13 +248,17 @@ if QTIER
                 "commit" => COMMIT, "dirty" => DIRTY, "pass" => pass,
                 "manifest_sha256" => MANIFEST_SHA, "c" => cal.c, "first_set_disp_sites" => cal.first_set_disp,
                 "confined_disp_sites" => ctl.confined_disp, "no_drive_disp_sites" => ctl.no_drive_disp, "scal" => scal,
-                "ns_per_attempt" => tns, "checks" => Dict(first.(checks) .=> last.(checks)),
+                "ns_per_attempt" => tns, "load" => load,
+                "checks" => Dict(first.(checks) .=> last.(checks)),
                 "threads" => Threads.nthreads(), "julia" => JULIA,
                 "cpu" => strip(Sys.cpu_info()[1].model), "finished" => string(now()),
             )
         )
     end
-    logmsg("qtier ", pass ? "PASSED" : "FAILED", ": c = ", cal.c, ", ns per attempt ", tns, "; written to ", QTIER_FILE)
+    logmsg(
+        "qtier ", pass ? "PASSED" : "FAILED", ": c = ", cal.c, ", ns per attempt ", tns,
+        ", under load ", load, "; written to ", QTIER_FILE
+    )
     # info only, after the verdict: one run at the first set with the chosen c, seed 1,
     # 2 × 10⁴ MCS, with the seam and nucleus-shape series
     if pass
@@ -292,17 +335,36 @@ else
     q
 end
 
-# cost: sites × MCS × ns per copy attempt (the qtier timing per R when there is one, else
-# 110 ns, an estimate; the record's wall_time row reports real wall times)
-ns_attempt(R) = QREC === nothing ? 110.0 :
-    Float64(get(QREC["ns_per_attempt"], string(R), maximum(values(QREC["ns_per_attempt"]))))
-cost(i) = (s = P.SETS[i]; prod(P.dims(s[1], s[2])) * TMAX * ns_attempt(s[1]) * 1.0e-9)    # seconds
-let total = sum(cost(i) for (i, _) in RUNS)
+# cost: sites × MCS × the qtier ns per copy attempt of the run's R, times the measured
+# factor of a recorded run under load (P.wall_estimate); the record's wall_time row reports
+# real wall times. A trial has no qtier record and no estimate. `cost` orders the jobs.
+const QNS = QREC === nothing ? Dict{String, Any}() : QREC["ns_per_attempt"]
+cost(i) = (s = P.SETS[i]; prod(P.dims(s[1], s[2])) * get(QNS, string(s[1]), 1.0))
+if QREC === nothing
+    logmsg(length(RUNS), " runs of ", TMAX, " MCS; a trial has no cost estimate")
+elseif isempty(get(QREC, "load", Dict()))
+    OPT["dry"] ||
+        error("run_full.jl: $QTIER_FILE has no load measurement; rerun `--stage qtier`")
     logmsg(
-        length(RUNS), " runs of ", TMAX, " MCS in ", length(SET_IDS), " sets ≈ ", round(total / 3600; digits = 1),
-        " core-hours ≈ ", round(total / 3600 / Threads.nthreads(); digits = 1), " h on ", Threads.nthreads(), " threads (",
-        QREC === nothing ? "110 ns per copy attempt, an estimate" : "the qtier ns per copy attempt", ")"
+        length(RUNS), " runs of ", TMAX, " MCS; no cost estimate: ", QTIER_FILE,
+        " has no load measurement (a qtier stage of this runner writes one)"
     )
+else
+    let load = QREC["load"], nt = load["threads"], f = P.load_factor(QNS, load),
+            runs = [P.SETS[i][1:2] for (i, _) in RUNS],
+            days = P.wall_estimate(runs, TMAX, QNS, load) ./ 86400
+        logmsg(
+            length(RUNS), " runs of ", TMAX, " MCS in ", length(SET_IDS), " sets ≈ ",
+            round(days[1]; digits = 1), " days on ", nt, " threads, at most ",
+            round(days[2]; digits = 1), " (the qtier ns per copy attempt × ",
+            round(f; digits = 2), ", the measured cost of a recorded run with ", nt,
+            " threads busy)"
+        )
+        nt == Threads.nthreads() || logmsg(
+            "this launch has ", Threads.nthreads(), " threads, the load had ", nt,
+            ": rerun `--stage qtier --threads ", Threads.nthreads(), "` for its estimate"
+        )
+    end
 end
 if OPT["dry"]
     for (i, s) in enumerate(P.SETS)

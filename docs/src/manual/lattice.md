@@ -102,6 +102,8 @@ A model uses relations in three roles:
   by `@lattice … neighborhood = …`.
 - **proposal**: where a copy comes from: a random neighbor of the target site in this
   relation. The default is the first shell (`VonNeumann(1)`: 4 in 2D, 6 in 3D).
+  `proposal = UnlikeNeighbor(Moore(1))` draws among the neighbors in other cells only
+  (see [Proposal laws](@ref manual-algorithms-proposal-laws)).
 - **named relations**, used by `contacts(name)` terms and by folds such as
   `sum(c[n] for n in name(site))`.
 

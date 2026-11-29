@@ -251,20 +251,27 @@ function lower(x, env::LowerEnv)
             Potts._minimum_image_axis($(env.T), ctx.lattice, $(lower(args[1], env)), $k)
         )
     end
-    if op === history_lag
+    if _is_history_op(op)
         (haskey(env.bind, :mcs) && env.mode !== :proposal) ||
-            throw(PottsCompileError("`Pre(x, k)` needs the MCS clock: use it in updates, \
-                equations, division conditions or link rules (not \
+            throw(PottsCompileError("`Pre(x, k)` and `window_mean` need the MCS clock: use \
+                them in updates, equations, division conditions or link rules (not \
                     in $(_MODE_NAMES[env.mode]))"))
-        _walk(args[1]) do y
-            i = info(y)
-            i !== nothing && i.role === :cell &&
-                throw(PottsCompileError("`Pre($(i.name), k)`: lags of cell variables are \
-                    not tracked; chain lag variables instead (`$(i.name)_1 ~ \
-                        Pre($(i.name))`, `$(i.name)_2 ~ Pre($(i.name)_1)`, …)"))
-        end
+        names = _history_operand(args[1])
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
-        return _retarget_history(lower(args[1], env), env.bind[:mcs], k)
+        x, mcs = lower(args[1], env), env.bind[:mcs]
+        op === history_lag && return _retarget_history(x, mcs, k, names)
+        # `window_mean(x, 1)`: no lags (the operand and context checks above still run)
+        k == 0 && return :(zero($x))
+        # the sum of the lags 1:k, in the operand's own number type promoted by `+` (a Dual
+        # stays a Dual; a `Bool` sums in `Int`)
+        acc, j = gensym(:window), gensym(:lag)
+        return quote
+            $acc = Potts._window_start($(_retarget_history(x, mcs, 1, names)))
+            for $j in 2:$k
+                $acc += $(_retarget_history(x, mcs, j, names))
+            end
+            $acc
+        end
     end
     if op === random_uniform
         haskey(env.bind, :__draw) ||
@@ -408,14 +415,81 @@ function _lower_named(x, i::Entity, env::LowerEnv)
     throw(PottsCompileError("cannot lower `$x` (role $r)"))
 end
 
-"""Site and model variable reads in `ex` → reads of their history ring `k` MCS back."""
-function _retarget_history(ex, mcs, k)
+"""
+The reads in `ex` of the site, cell and model variables `names` → reads of their history
+ring `k` MCS back (`k` a literal or the name of a loop variable). A cell variable's read
+also carries its birth stamp and the generations (`_CellLagView`).
+"""
+function _retarget_history(ex, mcs, k, names)
     ex isa Expr || return ex
-    if ex.head === :. && (ex.args[1] == :(st.site) || ex.args[1] == :(st.model))
+    if ex.head === :. && ex.args[2] isa QuoteNode && ex.args[2].value in names
         name = ex.args[2].value
-        return :(Potts._LagView(st.history.$name, $mcs, $k))
+        ring = :(st.history.$name)
+        if ex.args[1] == :(st.cell)
+            born = Expr(:., :(st.history), QuoteNode(_history_births(name)))
+            return :(
+                Potts._CellLagView(
+                    $ring, $born, st.cell.generation, st.cell.$name, $mcs, $k
+                )
+            )
+        elseif ex.args[1] == :(st.site) || ex.args[1] == :(st.model)
+            return :(Potts._LagView($ring, $mcs, $k))
+        end
     end
-    return Expr(ex.head, (_retarget_history(a, mcs, k) for a in ex.args)...)
+    return Expr(ex.head, (_retarget_history(a, mcs, k, names) for a in ex.args)...)
+end
+
+# A lag keeps the history of variables only. Its operand may read site, field, cell and
+# model variables (each gets a ring), parameters, constants and the index of an enclosing
+# fold, through arithmetic and Base functions. Any other read has no ring and is refused:
+# built-ins (`volume`, `mcs`, `centroid(…)`, …), edge variables, contact counts,
+# references, `integral(…)`, folds over cells and random draws. Returns the names lagged.
+const _HISTORY_ROLES = (:site, :field, :model, :cell)
+const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)
+# the operations defined here that only compute with their arguments and the lattice (`x[i]`
+# reads; its index is checked as a leaf: a reference or a built-in is refused there)
+function _pure_history_op(op)
+    return op === _nonzero || op === _intdiv || op === value_at ||
+        op === axis_minimum_image || op === ismember || op isa ModelingToolkitBase.Pre
+end
+# how a refused operation is written in a model
+function _history_op_text(op)
+    op === cell_centroid && return "`centroid(…)`"
+    (op === gather || op === population) && return "a fold over cells"
+    (op === random_uniform || op === random_normal || op === random_normal_above) &&
+        return "a random draw"
+    return "`$(nameof(op))`"
+end
+function _history_refusal(what)
+    return PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of site, \
+        field, cell and model variables; $what has none: store it in a variable updated \
+            @after_mcs and lag that")
+end
+function _history_operand(x)
+    names = Set{Symbol}()
+    _walk(x) do y
+        i = info(y)
+        if i !== nothing
+            if i.role === :cell && get(i.options, :reference, false) === true
+                throw(_history_refusal("the reference `$(i.name)`"))
+            elseif i.role in _HISTORY_ROLES
+                push!(names, i.name)
+            elseif !(i.role in _CONSTANT_ROLES)
+                throw(_history_refusal("`$(i.name)`"))
+            end
+        elseif iscall(y)
+            op = operation(y)
+            if op === cell_integral || op === cluster_integral_sum
+                throw(_history_refusal("`integral(…)`"))
+            elseif !_pure_history_op(op) && op isa Function &&
+                    parentmodule(op) in (@__MODULE__, LatticePDE, CorePotts)
+                throw(_history_refusal(_history_op_text(op)))
+            end
+        else
+            SymbolicUtils.isconst(y) || throw(_history_refusal("`$y`"))
+        end
+    end
+    return names
 end
 
 """
@@ -433,6 +507,31 @@ end
     )
 end
 Base.@propagate_inbounds Base.getindex(v::_LagView, i::Integer) = v.ring[i + v.offset]
+Base.eltype(::Type{_LagView{R}}) where {R} = eltype(R)
+
+"""
+The lag of a cell variable: its ring slot, except for a cell made since the last push (its
+generation differs from the ring's birth stamp), whose lags read its current value.
+"""
+struct _CellLagView{R, S, G, C}
+    ring::R
+    stamp::S
+    gen::G
+    now::C
+    offset::Int
+end
+@inline function _CellLagView(ring, stamp, gen, now, mcs, k)
+    return _CellLagView(ring, stamp, gen, now, _LagView(ring, mcs, k).offset)
+end
+# a Potts cell column has one entry per cell slot, so `i` is the slot: the caller's bounds
+# on `now` cover `stamp` and `gen` (same length, checked by `HistoryPush`) and the ring slot
+Base.@propagate_inbounds function Base.getindex(v::_CellLagView, i::Integer)
+    return v.stamp[i] == v.gen[i] ? v.ring[i + v.offset] : v.now[i]
+end
+Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
+
+# the first lag of a window sum, promoted as the sum's `+` promotes it
+@inline _window_start(x) = x + zero(x)
 
 """Distinct site expressions `x` of `integral(x)` in the model's statements, as stored
 (`_integral_operand`): those read by a statement other than `@observed`, and with
@@ -488,7 +587,10 @@ function _integrals_folds(sys::PottsSystem; observed = false)
     return out[order], folds[order]
 end
 
-"""Largest lag `k` of `Pre(x, k)` per site/model variable name in the model's statements."""
+"""
+Largest lag `k` of `Pre(x, k)` (and `n - 1` of `window_mean(x, n)`) per site, cell or model
+variable name in the model's statements.
+"""
 function _history_depths(sys::PottsSystem)
     return _history_depths(
         Any[
@@ -505,15 +607,27 @@ function _history_depths(sys::PottsSystem)
         ]
     )
 end
+# the state part of the lagged variable `n` (`:site` for fields)
+function _history_scope(sys::PottsSystem, n::Symbol)
+    for x in _p(sys, :variables)
+        i = info(x)
+        i.name === n && i.role in (:model, :cell) && return i.role
+    end
+    return :site
+end
+# the birth stamp of a cell variable's ring (`CorePotts.HistoryPush`)
+_history_births(n::Symbol) = Symbol("#born_", n)
+
 function _history_depths(xs::Vector{Any})
     depths = Dict{Symbol, Int}()
     for x in xs
         _walk(x) do y
-            (iscall(y) && operation(y) === history_lag) || return
+            (iscall(y) && _is_history_op(operation(y))) || return
             k = Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[2])))
+            k >= 1 || return                     # `window_mean(x, 1)` reads no ring
             _walk(arguments(y)[1]) do z
                 i = info(z)
-                i !== nothing && i.role in (:site, :field, :model) &&
+                i !== nothing && i.role in (:site, :field, :model, :cell) &&
                     (depths[i.name] = max(get(depths, i.name, 0), k))
             end
         end
@@ -963,6 +1077,12 @@ function _sort(x)
         a = info(arguments(x)[1])
         a !== nothing && a.role === :builtin && a.name === :owner && return :cell
     end
+    # a fold that picks a site (`argmax(c[n] for n in R(s))`, `only(s for s in sites if …)`)
+    if x isa SymbolicUtils.BasicSymbolic && iscall(x) &&
+            operation(x) in (gather, population)
+        a = arguments(x)
+        _element_kind(info(a[1]), a[1], a[end - 1]) === :site && return :site
+    end
     return :unknown
 end
 
@@ -1130,6 +1250,69 @@ function _lower_at(args, env)
     throw(PottsCompileError("cannot index `$(i.name)`"))
 end
 
+"""
+What the fold of `body` over the bound variable `n` (Entity `ni`) yields when it picks an
+element: `:cell` (a cell id, read as a reference), `:site` (a site index), or `nothing` (a
+value). `argmax` yields the element of its domain; `only` the bound element itself or a
+cell index (`only(owner[n] for n in …)`), else its body's value.
+"""
+function _element_kind(ni, n, body)
+    op = get(ni.options, :op, nothing)
+    elem = op === :argmax || (op === :only && isequal(_unwrap(body), _unwrap(n)))
+    elem && return ni.role === :bound_cell ? :cell : :site
+    op === :only && _is_cell_index(body) && return :cell
+    return nothing
+end
+
+# The loop of the folds `argmax`, `only` and `var` (`init`, `step`, `fin` and the extra
+# `let` bindings), or `nothing`s for the other folds. `site0`: the gather's anchor site,
+# `nothing` over a population.
+#  - `argmax`: the first element whose value is largest under `isless` (Julia's `argmax`:
+#    ties go to the lowest cell id, site index or relation offset; NaN is largest).
+#  - `only`: the value of the one element. No element or several set the status bit
+#    `STATUS_FOLD_SIZE` and read 0; so does an `argmax` over nothing. A site fold then reads
+#    the gather's anchor (site 1 over `sites`), an index that stays in bounds.
+#  - `var`: Welford's update of the mean (`acc`) and the sum of squared deviations (`m2`);
+#    `NaN` for fewer than two values, or none with `corrected = false`, as `Statistics.var`.
+function _fold_steps(ni, n, body, T, nsym, acc, cnt, v, site0)
+    op = ni.options.op
+    none = (nothing, nothing, nothing, ())
+    op in (:argmax, :only, :var) || return none
+    best, m2, d = map(p -> Symbol(p, :_, nsym), (:best, :m2, :d))
+    if op === :var
+        corr = Int(ni.options.corrected)
+        step = quote
+            $d = $T($v) - $acc
+            $acc += $d / $T($cnt + 1)
+            $m2 += $d * ($T($v) - $acc)
+        end
+        fin = :($cnt <= $corr ? $T(NaN) : $m2 / $T($cnt - $corr))
+        return :(zero($T)), step, fin, (:($m2 = zero($T)),)
+    end
+    elem = _element_kind(ni, n, body)
+    # bounds: a site fold's failure value is a site in range (the anchor, or 1)
+    failed = elem === :site ? (site0 === nothing ? :(Int32(1)) : :($site0 % Int32)) :
+        elem === :cell ? :(Int32(0)) : :(zero($T))
+    raise = :(CorePotts.fold_failed!(st.model.$(CorePotts.MODEL_STATUS)))
+    # site and cell indices fit in `Int32` (the lattice and cell-capacity limits)
+    value = elem === nothing ? :($T($v)) : elem === :site ? :($nsym % Int32) :
+        _is_cell_index(body) && op === :only ? :($v % Int32) : :($nsym % Int32)
+    if op === :argmax
+        # branch-free: on ROCm (LLVM AMDGPU) the form `if cnt == 0 || isless(…)` inside the
+        # filter's branch kept the first element
+        take = Symbol(:take_, nsym)
+        step = quote
+            $take = ($cnt == 0) | isless($acc, $T($v))
+            $acc = ifelse($take, $T($v), $acc)
+            $best = ifelse($take, $value, $best)
+        end
+        fin = :($cnt == 0 ? ($raise; $failed) : $best)
+        return :(zero($T)), step, fin, (:($best = $failed),)
+    end
+    # `only`
+    return failed, :($acc = $value), :($cnt == 1 ? $acc : ($raise; $failed)), ()
+end
+
 # Fold over live cells (optionally of some kinds) or over all sites; the body sees the bound
 # cell/site as the implicit index (`volume`, `x`, `kind` refer to it).
 function _lower_population(args, env)
@@ -1197,23 +1380,26 @@ function _lower_population(args, env)
     bind[:__outer] = env
     inner = LowerEnv(T, env.mode, bind, env.relname, env.keys)
     op = ni.options.op
-    init, step, fin = if op === :sum
-        :(zero($T)), :($acc += $v), acc
-    elseif op === :mean
-        :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
-    elseif op === :minimum
-        :(typemax($T)), :($acc = min($acc, $T($v))), acc
-    elseif op === :maximum
-        :(typemin($T)), :($acc = max($acc, $T($v))), acc
-    elseif op === :count
-        :(Int32(0)), :($acc += Int32($v)), acc
-    elseif op === :any
-        false, :($acc |= $v), acc
-    elseif op === :all
-        true, :($acc &= $v), acc
-    end
+    init, step, fin, extra = _fold_steps(ni, n, body, T, nsym, acc, cnt, v, nothing)
+    init === nothing && (
+        (init, step, fin) = if op === :sum
+            :(zero($T)), :($acc += $v), acc
+        elseif op === :mean
+            :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
+        elseif op === :minimum
+            :(typemax($T)), :($acc = min($acc, $T($v))), acc
+        elseif op === :maximum
+            :(typemin($T)), :($acc = max($acc, $T($v))), acc
+        elseif op === :count
+            :(Int32(0)), :($acc += Int32($v)), acc
+        elseif op === :any
+            false, :($acc |= $v), acc
+        elseif op === :all
+            true, :($acc &= $v), acc
+        end
+    )
     return quote
-        let $acc = $init, $cnt = 0
+        let $acc = $init, $cnt = 0, $(extra...)
             for $nsym in $range
                 if $skip && $(lower(cond, inner))
                     $v = $(lower(body, inner))
@@ -1246,41 +1432,46 @@ function _lower_gather(args, env)
     nsym = Symbol(nameof(_unwrap(n)))
     # names derived from the (unique) bound variable: deterministic, so rebuilding a problem
     # yields the same generated function and never recompiles
-    acc, cnt, flag, x0, y, k, v, ins = map(
+    acc, cnt, flag, x0, y, k, v, ins, anchor_site = map(
         p -> Symbol(p, :_, nsym), (
-            :acc, :cnt, :zero, :x0, :y, :k, :v, :in,
+            :acc, :cnt, :zero, :x0, :y, :k, :v, :in, :anchor,
         )
     )
     op = ni.options.op
-    init, step, fin = if op === :sum
-        :(zero($T)), :($acc += $v), acc
-    elseif op === :prod
-        :(one($T)), :($acc *= $v), acc
-    elseif op === :mean
-        :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
-    elseif op === :geomean
-        :(zero($T)), :(($v > 0 ? ($acc += log($T($v))) : ($flag = true))),
-            :(($cnt == 0 || $flag) ? zero($T) : exp($acc / $T($cnt)))
-    elseif op === :log1p_geomean
-        :(zero($T)), :($acc += log1p(max(zero($T), $T($v)))),
-            :($cnt == 0 ? zero($T) : expm1($acc / $T($cnt)))
-    elseif op === :minimum
-        :(typemax($T)), :($acc = min($acc, $T($v))), acc
-    elseif op === :maximum
-        :(typemin($T)), :($acc = max($acc, $T($v))), acc
-    elseif op === :count
-        :(Int32(0)), :($acc += Int32($v)), acc
-    elseif op === :any
-        false, :($acc |= $v), acc
-    elseif op === :all
-        true, :($acc &= $v), acc
-    elseif op === :pieces             # a mask of the shell positions, then their pieces
-        :(UInt32(0)), :($acc |= UInt32(1) << ($k - 1)),
-            :(CorePotts.shell_pieces(ctx.lattice, $acc, $(ni.options.full)))
-        # counted at its first occurrence: no earlier site gives it
-    elseif op === :distinct
-        nothing, nothing, acc
-    end
+    init, step, fin, extra = _fold_steps(ni, n, body, T, nsym, acc, cnt, v, anchor_site)
+    # the anchor is bound by name only for the folds that read it on failure
+    picks = init !== nothing
+    init === nothing && (
+        (init, step, fin) = if op === :sum
+            :(zero($T)), :($acc += $v), acc
+        elseif op === :prod
+            :(one($T)), :($acc *= $v), acc
+        elseif op === :mean
+            :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
+        elseif op === :geomean
+            :(zero($T)), :(($v > 0 ? ($acc += log($T($v))) : ($flag = true))),
+                :(($cnt == 0 || $flag) ? zero($T) : exp($acc / $T($cnt)))
+        elseif op === :log1p_geomean
+            :(zero($T)), :($acc += log1p(max(zero($T), $T($v)))),
+                :($cnt == 0 ? zero($T) : expm1($acc / $T($cnt)))
+        elseif op === :minimum
+            :(typemax($T)), :($acc = min($acc, $T($v))), acc
+        elseif op === :maximum
+            :(typemin($T)), :($acc = max($acc, $T($v))), acc
+        elseif op === :count
+            :(Int32(0)), :($acc += Int32($v)), acc
+        elseif op === :any
+            false, :($acc |= $v), acc
+        elseif op === :all
+            true, :($acc &= $v), acc
+        elseif op === :pieces             # a mask of the shell positions, then their pieces
+            :(UInt32(0)), :($acc |= UInt32(1) << ($k - 1)),
+                :(CorePotts.shell_pieces(ctx.lattice, $acc, $(ni.options.full)))
+            # counted at its first occurrence: no earlier site gives it
+        elseif op === :distinct
+            nothing, nothing, acc
+        end
+    )
     condc = lower(cond, env)
     bodyc = lower(body, env)
     if op === :distinct
@@ -1300,9 +1491,11 @@ function _lower_gather(args, env)
             $acc += Int32(!$dup)
         end
     end
+    site0 = picks ? anchor_site : lower(anchor, env)
     return quote
-        let $x0 = CorePotts.coordinates(ctx.lattice, $(lower(anchor, env))), $acc = $init,
-                $cnt = 0, $flag = false
+        let $((picks ? (:($anchor_site = $(lower(anchor, env))),) : ())...),
+                $x0 = CorePotts.coordinates(ctx.lattice, $site0), $acc = $init,
+                $cnt = 0, $flag = false, $(extra...)
 
             for $k in 1:($len)
                 $ins, $y = CorePotts.shift(ctx.lattice, $x0, @inbounds $offs[$k])

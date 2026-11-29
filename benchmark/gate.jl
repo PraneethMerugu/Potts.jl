@@ -115,6 +115,48 @@ function clamped_euler(n, lo)
     end
 end
 
+# Compartments: a cytoplasm and its nucleus form one cluster, with cluster volume and
+# surface energies (the copy step reads the cluster totals) and a lower contact energy
+# inside a cluster. 10 × 10 cytoplasm boxes of 8 × 8 sites, each with a central nucleus of
+# 4 × 4.
+@potts_model GateCompartments begin
+    @kinds medium cytoplasm nucleus
+    @parameters begin
+        J[kind, kind] = [0 16 16; 16 14 30; 16 30 14]
+        Jint = 2.0
+        V₀[kind] = [0.0, 48.0, 16.0]
+        λ = 1.0
+        λc = 1.0
+        Vc = 64.0
+        λs = 0.1
+        Sc = 32.0
+        T = 10.0
+    end
+    @lattice Lattice((100, 100); neighborhood = Moore(1))
+    @energy begin
+        cells => λ * (volume - V₀[kind])^2
+        contacts =>
+            ifelse(cluster[owner] == cluster[neighbor_owner], Jint, J[kind, neighbor_kind])
+        clusters(cytoplasm) =>
+            λc * (cluster_volume - Vc)^2 + λs * (cluster_surface - Sc)^2
+    end
+    @constraint no_extinction
+    @sweep Metropolis(; temperature = T)
+end
+function compartments_state()
+    σ = zeros(Int32, 100, 100)
+    n = 0
+    for i in 2:10:92, j in 2:10:92
+        n += 1
+        σ[i:(i + 7), j:(j + 7)] .= n
+        σ[(i + 2):(i + 5), (j + 2):(j + 5)] .= 100 + n
+    end
+    return [
+        ownership => σ, kind => vcat(fill(:cytoplasm, n), fill(:nucleus, n)),
+        cluster => vcat(1:n, 1:n),
+    ]
+end
+
 function cases(T)
     gg = graner_glazier_state()
     return [
@@ -181,6 +223,20 @@ function cases(T)
             Merks2008(; name = :m8),
             [Potts.layout(merks2008_sprout(), (202, 202)); :t_relax => 0.0], (0, 10^6); T,
             field_solver = ExplicitEuler(substeps = 15)
+        ),
+        # cluster models: compartments read their cluster totals in the copy step;
+        # Fortuna (R = 10, φ_l = 0.05, 80 × 80 × 21) keeps cluster volumes by integer adds
+        "compartments_100" =>
+            () -> PottsProblem(
+            GateCompartments(; name = :gc), compartments_state(), (0, 10^6); T
+        ),
+        "fortuna_80" =>
+            () -> (
+            sys = FortunaMigration(; name = :f, lattice = fortuna_lattice(10, 0.05));
+            PottsProblem(
+                sys, [fortuna_layout(10, sys); :R => 10.0; :φ_l => 0.05], (0, 10^6); T,
+                field_solver = ExplicitEuler(substeps = 1)
+            )
         ),
     ]
 end

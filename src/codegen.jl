@@ -1543,15 +1543,9 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     finish = groups[:end_mcs]
     append!(finish, boundary)
     for (n, _) in sort!(collect(_history_depths(getfield(c, :sys))); by = first)
-        scope = if any(
-                x -> info(x).name === n && info(x).role === :model,
-                _p(getfield(c, :sys), :variables)
-            )
-            :model
-        else
-            :site
-        end
-        push!(finish, CorePotts.HistoryPush(n => (scope, n)))
+        scope = _history_scope(getfield(c, :sys), n)
+        births = scope === :cell ? _history_births(n) : nothing
+        push!(finish, CorePotts.HistoryPush(n => (scope, n); births))
     end
     # the `@convert` passes (R8, D-233), compiled last (a model without them compiles as
     # before)
@@ -1736,12 +1730,27 @@ function _reads_own_only(ex, writes)
 end
 
 """
+The element type of the model slot of the hoisted fold `x`: `Int32` for a fold that picks
+a cell or a site (`argmax`, `only(cells(k))`), else the scalar type `T`.
+"""
+function _slot_type(T, x)
+    x = _unwrap(x)
+    (x isa SymbolicUtils.BasicSymbolic && iscall(x)) || return T
+    operation(x) in (gather, population) || return T
+    a = arguments(x)
+    return _element_kind(info(a[1]), a[1], a[end - 1]) === nothing ? T : Int32
+end
+
+"""
 One model phase computing the population folds `slots` (`name => fold`) into `st.model`.
 """
 function _slots_phase(T, slots, rn)
     env = _model_env(T, rn; key = :key)
     # bounds: every model column has one entry
-    body = [:(@inbounds st.model.$(n)[1] = $T($(lower(x, env)))) for (n, x) in slots]
+    body = [
+        :(@inbounds st.model.$(n)[1] = $(_slot_type(T, x))($(lower(x, env))))
+            for (n, x) in slots
+    ]
     return CorePotts.ModelPhase(
         _rgf(:((st, p, ctx, key, mcs) -> $(Expr(:block, body..., :(return nothing)))))
     )

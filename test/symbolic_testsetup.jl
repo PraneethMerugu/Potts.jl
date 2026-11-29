@@ -467,6 +467,9 @@ end
         w(site) = 0.0
         wlag(site) = -1.0
         u(cell) = 0.0
+        ub(cell) = 0.0
+        u1(cell) = 0.0
+        fu(model) = 0.0
     end
     @lattice Lattice((8, 8))
     @after_mcs begin
@@ -474,6 +477,10 @@ end
         lag3 ~ Pre(n, 3)
         w ~ Pre(w) + 1
         wlag ~ Pre(w, 2) - Pre(w, 1)
+        u ~ Pre(u) + 0.3
+        ub ~ window_mean(u > 0.5, 3)
+        u1 ~ window_mean(u > 0.5, 1)
+        fu ~ sum(Pre(u, 2) for c in cells)
     end
     @sweep Metropolis(; temperature = 1.0)
 end

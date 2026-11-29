@@ -1,7 +1,7 @@
-@testitem "fields: the threaded host loop equals one thread and allocates nothing" setup = [
+@testitem "fields: the threaded host loop allocates nothing" setup = [
     FieldsSetup, FieldsScheduleSetup,
 ] tags = [:potts, :fields, :subprocess] begin
-    @testset "fields: the threaded host loop equals one thread and allocates nothing" begin
+    @testset "fields: the threaded host loop allocates nothing" begin
         @test 120 * 100 > Potts.CorePotts.Exec.HOST_GRAIN
         function run(t)
             return split(
@@ -14,10 +14,9 @@
                 )
             )
         end
-        one, three = run(1), run(3)
-        @test parse(Int, one[1]) == 1 && parse(Int, three[1]) == 3
-        @test parse(Int, three[2]) == 0 && parse(Int, one[2]) == 0
-        @test three[3] == one[3]
+        three = run(3)
+        @test parse(Int, three[1]) == 3
+        @test parse(Int, three[2]) == 0
     end
 end
 

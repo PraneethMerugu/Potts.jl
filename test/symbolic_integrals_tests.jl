@@ -14,6 +14,10 @@
             @test u.model.lag3[1] == max(m - 3, 0)
             # w(end m - 3) - w(end m - 2)
             @test all(==(m == 1 ? 0 : -1), u.site.wlag)
+            # u = 0.3 m: a window of `u > 0.5` and a lag summed over the one cell
+            @test u.cell.ub[1] ≈ count(j -> 0.3 * max(j, 0) > 0.5, (m - 2):m) / 3
+            @test u.model.fu[1] ≈ 0.3 * max(m - 2, 0)
+            @test u.cell.u1[1] == (0.3 * m > 0.5)
         end
         @potts_model _BadLag begin
             @structural_parameters case = 1
@@ -32,7 +36,9 @@
             end
             @sweep Metropolis(; temperature = 1.0)
         end
-        for case in 1:3
+        # a cell variable has a history; the tracker volume and @observed have none
+        @test mtkcompile(_BadLag(; name = :b, case = 1)) isa Potts.CompiledPottsSystem
+        for case in 2:3
             @test_throws Potts.PottsCompileError mtkcompile(_BadLag(; name = :b, case))
         end
     end

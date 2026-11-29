@@ -1527,7 +1527,7 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
         dM = D.mask[2] - D.mask_seen[2]
         # the MCS after a refresh at MCS m (m + 1 … now − 1) ran with the old mobile count
         integ.nmobile += Int(dD)
-        stats.attempts += Int(dD * (now - 1) - dM)
+        stats.attempts += Int(dD * (now - 1) - dM) * integ.f.attempts
         stats.refreshes += Int(D.mask[3] - D.mask_seen[3])
         # a site changed: the host mobile-site list (`SequentialCPM`, CPU) follows the mask
         m = integ.ctx.mobility

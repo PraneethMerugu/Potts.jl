@@ -1184,6 +1184,21 @@ function _compile_bound(
             )
         )
     )
+    # cluster roots: the commit adds non-integer values only to a `cluster_surface` column
+    # (Int32 adds to `cluster_volume` commute), and a copy step reads a cluster total in a
+    # cluster term or wherever a copy-time expression names `cluster_volume` or
+    # `cluster_surface` (the `@sweep` temperature can, in its cell scope)
+    oncopy_rhs = (u.eq.rhs for u in get(updates, (:on_copy, :proposal), Update[]))
+    copy_exprs = Any[
+        last.(cell_terms)..., values(contact_terms)..., site_terms...,
+        (drive === nothing ? () : (drive,))...,
+        (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
+        oncopy_rhs..., _p(sys, :sweep).temperature,
+    ]
+    reads_cluster_totals = !isempty(cluster_terms) || any(
+        x -> _uses_builtin(x, :cluster_volume) || _uses_builtin(x, :cluster_surface),
+        copy_exprs
+    )
     sys = _wrap_payload(nameof(sys), fsys, getfield(sys, :part))
     return CompiledPottsSystem(
         sys, cell_terms, cluster_terms, contact_terms, site_terms, drive,
@@ -1193,7 +1208,10 @@ function _compile_bound(
         uses_euler_full,
         euler_full_column, cluster_division,
         needs_moments, relations, contact_spec, proposal_spec, gather_names,
-        Footprint(; read = radius_read, source_read, source_write),
+        Footprint(;
+            read = radius_read, source_read, source_write,
+            cluster_roots = reads_cluster_totals || uses_cluster_surface
+        ),
         scratch, schedule, pre_snapshots, update_pops, energy_snapshots,
         cell_ode_pops, discrete, discrete_pops,
         contact_trackers, authored, ode_systems, initialization, uses_pieces,
@@ -2412,9 +2430,9 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     for o in _p(sys, :observed)
         _located(sys, o) do
             _check_geometry(o.rhs, N; hex)
-            _has_op(o.rhs, history_lag) &&
-                throw(PottsCompileError("`Pre(x, k)` is not available in @observed; keep \
-                    the lag in a variable updated @after_mcs"))
+            (_has_op(o.rhs, history_lag) || _has_op(o.rhs, history_window)) &&
+                throw(PottsCompileError("`Pre(x, k)` and `window_mean` are not available \
+                    in @observed; keep the lag in a variable updated @after_mcs"))
             _has_op(o.rhs, random_uniform) &&
                 throw(PottsCompileError("`rand()` is not available in @observed (observed \
                     quantities are pure functions of the state)"))

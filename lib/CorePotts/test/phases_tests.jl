@@ -124,6 +124,35 @@ end
             end
         end
 
+        @testset "history ring of a cell quantity with birth stamps" begin
+            # two entries per cell slot (the cell is the last axis); the stamp of cell 2
+            # differs from its generation, as for a cell made since the last push
+            nc = length(kinds)
+            M0 = zeros(2, nc)
+            set!(st, p, ctx, key, mcs, c) = (st.cell.M[:, c] .= (mcs + c, -c); nothing)
+            stamp = Int32[(c == 2 ? 0 : 1) for c in 1:nc]
+            st = initial_state(
+                σ, kinds; cell = (; M = M0),
+                history = (; Mh = history_buffer(M0, 3), born = stamp)
+            )
+            f = CPMFunction(
+                gg_delta_H; temperature = gg_temperature,
+                phases = Phases(
+                    after_mcs = (CellPhase(set!),),
+                    end_mcs = (HistoryPush(:Mh => (:cell, :M); births = :born),)
+                )
+            )
+            u = solve(PottsProblem(f, st, lat, (0, 1), gg_params()), SequentialCPM()).u[end]
+            h, now = u.history.Mh, u.cell.M
+            @test now[:, 2] == [2, -2] && now[:, 3] == [3, -3]
+            # the new cell fills its whole ring; the others write the slot of MCS 0 only
+            @test all(h[:, 2, s] == now[:, 2] for s in 1:3)
+            s0 = history_slot(3, 0, 0)
+            @test h[:, 3, s0] == now[:, 3] &&
+                all(h[:, 3, s] == [0, 0] for s in 1:3 if s != s0)
+            @test u.history.born == u.cell.generation
+        end
+
         @testset "accepted-copy affect: clear on ownership change" begin
             age!(st, p, ctx, key, mcs, i) = (@inbounds st.site.age[i] += 1; nothing)
             function commit!(st, p, prop, ctx)

@@ -406,7 +406,7 @@ function _check_algebraic(sys::PottsSystem, deqs, aeqs)
                 )
             )
             (
-                _has_op(eq.rhs, history_lag) ||
+                _has_op(eq.rhs, history_lag) || _has_op(eq.rhs, history_window) ||
                     _has_operator(eq.rhs, ModelingToolkitBase.Pre)
             ) && throw(
                 PottsCompileError(
@@ -486,7 +486,7 @@ function _check_algebraic(sys::PottsSystem, deqs, aeqs)
         _walk_all(x) do y
             iscall(y) || return
             op = operation(y)
-            (op === value_at || op === history_lag || op isa ModelingToolkitBase.Pre) ||
+            (op === value_at || _is_history_op(op) || op isa ModelingToolkitBase.Pre) ||
                 return
             i = info(_unwrap(arguments(y)[1]))
             (i !== nothing && i.role in _ODE_SCOPES && haskey(byname, i.name)) || return

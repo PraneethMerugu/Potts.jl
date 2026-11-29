@@ -1,5 +1,4 @@
-# The models of test/cell_sums.jl, also loaded by its `-t 4` / `-t 8` processes and by
-# the device tests (test/gpu.jl).
+# The models of test/cell_sums.jl, also loaded by the device tests (test/gpu.jl).
 isdefined(@__MODULE__, :JiangLike) || include(joinpath(@__DIR__, "fields_jiang_model.jl"))
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 module CsPDE
@@ -207,12 +206,11 @@ function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs =
     f0 = CorePotts._FORCE_FUSED_LIFECYCLE[]
     CorePotts._FORCE_FUSED_LIFECYCLE[] = true
     try
-        # Pin `threads = false` so the 1-thread vs 4-thread comparison stays deterministic
-        # regardless of `inline_max_blocks`.
+        # each phase of these small lattices is one workgroup: it runs on the calling task
         function run(m, op, t; kw...)
             return solve(
                 PottsProblem(m, op, (0, t); T = Float32, seed = 7, capacity = 2000),
-                CheckerboardCPM(; threads = false, kw...); backend, save_start = false
+                CheckerboardCPM(; kw...); backend, save_start = false
             )
         end
         # the weighted surface in the staged device lifecycle (one kernel per stage), the
@@ -236,14 +234,12 @@ end
 function cs_conv_digests(backend = CorePotts.CPU(); ctl::Bool = false)
     CorePotts._FLOAT_ATOMICS[] = ctl
     try
-        # Pin `threads = false` so `:auto` does not switch to threaded execution under `-t
-        # 4`.
         v = solve(
             PottsProblem(
                 CsConv(; name = :v), cs_conv_op(), (0, 30);
                 T = Float32, seed = 7, capacity = 8
             ),
-            CheckerboardCPM(; threads = false); backend, save_start = false
+            CheckerboardCPM(); backend, save_start = false
         ).u[end]
         return [cs_digest(v.ownership), cs_bits(v.model.tot), cs_bits(v.cell.V_target)]
     finally
@@ -272,10 +268,9 @@ function cs_threaded_cb_invariants()
         CsThreadedCBRepeat(; name = :tcb),
         [ownership => σ, kind => fill(:A, id)], (0, 2); seed = 7
     )
-    alg = CheckerboardCPM(; threads = true)
+    alg = CheckerboardCPM()
     integ = init(prob, alg; save_start = false)
     lay = integ.cache.layout
-    nblocks_pass = prod(cld.(lay.nblocks, lay.k))
     sol = solve!(integ)
     u = sol.u[end]
     σ_arr = Array(u.ownership)
@@ -288,7 +283,7 @@ function cs_threaded_cb_invariants()
     attempts_ok = sol.stats.attempts == 2 * length(σ_arr)
     committed_ok = sol.stats.accepted >= sol.stats.committed > 0
     return (
-        id > 0 && nblocks_pass > alg.inline_max_blocks,
+        id > 0 && CorePotts.nblocks(lay) > CorePotts.BLOCK_GROUP,
         vol_ok, surf_ok, attempts_ok, committed_ok,
     )
 end
@@ -310,7 +305,7 @@ end
     @sweep Metropolis(; temperature = 12.0)
 end
 
-function cs_threaded_cb_global_veto_check(M; threads::Bool = true)
+function cs_threaded_cb_global_veto_check(M)
     σ = zeros(Int32, 1536, 1536)
     id = 0
     for bj in 0:6:1524, bi in 0:6:1524
@@ -322,7 +317,7 @@ function cs_threaded_cb_global_veto_check(M; threads::Bool = true)
         M(; name = :gv), [ownership => σ, kind => fill(:A, id)], (0, 6);
         seed = 7
     )
-    alg = CheckerboardCPM(; threads)
+    alg = CheckerboardCPM()
     integ = init(prob, alg; save_start = false)
     lay = integ.cache.layout
     nblocks_pass = prod(cld.(lay.nblocks, lay.k))
@@ -339,7 +334,7 @@ function cs_threaded_cb_global_veto_check(M; threads::Bool = true)
     one_piece_ok = !isempty(live) && all(==(1), pieces[live])
     return (;
         nonzero_cells = id > 0, committed = sol.stats.committed, nblocks_pass,
-        over_grain = nblocks_pass > alg.inline_max_blocks,
+        split = CorePotts.nblocks(lay) > CorePotts.BLOCK_GROUP,
         vol_ok, one_piece_ok, deferred = sol.stats.connectivity_deferred,
         max_pieces = isempty(live) ? 0 : maximum(pieces[live]),
     )
