@@ -5,7 +5,8 @@
 # `cases` is a comma list of `min64` (64², 10 cells, a hand-written CorePotts model whose
 # trigger reads `p.ctl`: cells 1:n divide), `openvt` (OpenVTGrowingMonolayer, 100²) and
 # `reference` (OpenVTReferenceMonolayer, 100², the gate's 6 × 6 colony). The script uses
-# only entry points the planner's checkouts have too, so it runs unchanged on a base.
+# only internal entry points that older checkouts have too (`_step_lifecycle!`,
+# `_fold_lifecycle!`, `_run_entry!`), so it runs unchanged on a base.
 #
 # Method. A paper model runs MCS after MCS (sweep, lifecycle) from its start; the state
 # before the lifecycle of the first quiet round and of the first round with an event is
@@ -266,45 +267,6 @@ function measure(integ, snap, b, ns, k)
     return median(host), median(dev), median(wl), Int(median(la))
 end
 
-# The host time of each launch of the pipeline in the quiet round on ROCm (enqueued 32
-# times behind the spinner), with its arguments converted once (`after`) and as
-# `NamedTuple`s that every launch converts (`before`, the arguments of the earlier form)
-function stage_launches(D, a, sp, wp)
-    w, h, s = D.walk, D.hooks, D.scan
-    rec, own = CorePotts._lc_record, CorePotts._lc_owner
-    ns, nw = CorePotts._alloc_tiles(s) * s.lanes, w.chunks * w.lanes
-    V = Val(ndims(D.walk.buffers.lat))
-    return (
-        count = () -> s.count!(sp, CorePotts._lc_count, a, s.bound; ndrange = ns),
-        spine = () -> s.spine!(sp, s.bound; ndrange = s.lanes),
-        compact = () -> s.compact!(sp, CorePotts._lc_listed, a, s.bound; ndrange = ns),
-        boxes = () -> w.boxes!(wp, w.bound, V; ndrange = nw),
-        regions = () -> w.regions!(wp, w.bound, h, a; ndrange = w.lanes),
-        pass1 = () -> w.pass1!(wp, rec, own, a; ndrange = nw),
-        pass2 = () -> w.pass2!(wp, rec, own, a, h; ndrange = nw),
-        fold = () -> w.fold!(wp, h, a; ndrange = nw),
-        cells = () -> D.cells!(a, D.items; ndrange = D.items),
-    )
-end
-
-function per_launch(integ, snap, b, ns)
-    D = integ.lcache.device
-    isdefined(CorePotts, :LifecyclePipeline) || return nothing
-    D isa getfield(CorePotts, :LifecyclePipeline) || return nothing
-    # stages launched alone need the state of a round with events before them
-    round = (; integ.p, mcs = 3)
-    sp, wp = D.scan.params, D.walk.params
-    after = stage_launches(D, CorePotts._with_round(D.args, round), sp, wp)
-    before = stage_launches(
-        D, merge(getfield(D.args, :once), round), getfield(sp, :once), getfield(wp, :once)
-    )
-    t(f) = (
-        restore!(integ, snap); sync(b); f(); sync(b);
-        median([behind_spinner(f, b, 32, 2_000_000)[1] for _ in 1:ns])
-    )
-    return map((x, y) -> (t(x), t(y)), before, after)
-end
-
 # one whole MCS: the model's phases, the lifecycle last (left out when `lc` is false)
 function one_mcs!(integ, lc)
     for e in integ.f.phases.mcs
@@ -411,20 +373,6 @@ function run_case(name, b, ns)
             tag, name, kind, r[2], h, d, w, l, pipe, extra
         )
         flush(stdout)
-    end
-    if quiet !== nothing && isrocm(b)
-        r = per_launch(integ, quiet[1], b, ns)
-        restore!(integ, quiet[1])
-        if r !== nothing
-            for (k, (x, y)) in pairs(r)
-                @printf("ROW %s %s launch %s before=%.2f after=%.2f\n", tag, name, k, x, y)
-            end
-            @printf(
-                "ROW %s %s launch sum before=%.2f after=%.2f\n", tag, name,
-                sum(first, r), sum(last, r)
-            )
-            flush(stdout)
-        end
     end
     if quiet !== nothing
         for (row, lc) in (("mcs16", true), ("sweep16", false))
