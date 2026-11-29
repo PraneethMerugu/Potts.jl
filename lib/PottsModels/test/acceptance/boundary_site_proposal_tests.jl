@@ -139,6 +139,7 @@
 
 @testsetup module BoundarySiteProposalSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
+include(joinpath(@__DIR__, "..", "shared", "own_allocs.jl"))
 using Test, Potts, PottsModels
 using Potts: CorePotts
 using Statistics: mean, var
@@ -599,7 +600,7 @@ sha(σ) = bytes2hex(sha256(reinterpret(UInt8, vec(Array{Int32}(σ)))))
 function warm_allocs(integ)          # a function barrier, as in benchmark/gate.jl
     m = typemax(Int)
     for _ in 1:5
-        m = min(m, @allocated step!(integ))
+        m = min(m, own_allocated(() -> step!(integ)))
     end
     return m
 end
@@ -1334,6 +1335,10 @@ end
         step!(integ)
         step!(integ)
         @test warm_allocs(integ) == 0
+        # control: the measurement sees an allocation of ours (kept in `sink`, so the
+        # compiler cannot remove it)
+        sink = Vector{Int}[]
+        @test own_allocated(() -> (step!(integ); push!(sink, zeros(Int, 8)))) > 0
     end
 end
 

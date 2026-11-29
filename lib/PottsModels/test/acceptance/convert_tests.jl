@@ -115,8 +115,8 @@
 #    through the device division planner (D-089), and a paint kernel through the shared
 #    ownership-delta routine with atomic tracker updates. On a device a pass costs NO host
 #    round trip: 0 syncs, 0 transfers, 0 bytes per MCS (D-085 counters), including the MCS
-#    that allocates. Zero cost when off: a quiet pass allocates nothing on the CPU (0 bytes
-#    per warm `step!`).
+#    that allocates. Zero cost when off: our code allocates nothing in a quiet pass on the
+#    CPU (0 bytes per warm `step!`, apart from the task spawns of a threaded launch).
 # F. Not pinned here: `budget` (see the report: per-entity budgets need an order among
 #    independent candidates, which D-233 removed; it needs a ruling), `gate`,
 #    `when`, `order`, `Every(n)` on `@convert`, `cells(…)` domains with allocation, `to = 0`
@@ -146,6 +146,7 @@
 
 @testsetup module ConvertSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
+include(joinpath(@__DIR__, "..", "shared", "own_allocs.jl"))
 using Test, Potts, PottsModels
 using Potts: CorePotts
 using Statistics: mean
@@ -926,7 +927,8 @@ end
     # --------------------------------------------------------------------------------------
     # 9. Zero cost when off
     @testset "convert convert: zero cost when no @convert is declared" begin
-        # a quiet pass (p ≤ 0 everywhere: c = 0) allocates nothing on a warm CPU step
+        # a quiet pass (p ≤ 0 everywhere: c = 0): our code allocates nothing on a warm
+        # CPU step (`own_allocated`)
         prob = problem(; c = 0.0, tspan = (0, 50))
         integ = init(
             prob, SequentialCPM(); save_start = false, save_end = false,
@@ -935,7 +937,7 @@ end
         for _ in 1:3
             step!(integ)
         end
-        @test minimum(_ -> (@allocated step!(integ)), 1:3) == 0       # DEFECT CHECK
+        @test minimum(_ -> own_allocated(() -> step!(integ)), 1:3) == 0       # DEFECT CHECK
         # and after the passes have converted (A full, B at or past its target: quiet from
         # then on)
         integ2 = init(
@@ -947,7 +949,7 @@ end
         end
         # control: the pass did convert
         @test count(==(6), Array(current_state(integ2).ownership)) == 8
-        @test minimum(_ -> (@allocated step!(integ2)), 1:3) == 0
+        @test minimum(_ -> own_allocated(() -> step!(integ2)), 1:3) == 0
     end
 end
 
