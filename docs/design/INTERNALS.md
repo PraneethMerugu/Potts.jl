@@ -208,31 +208,29 @@ for each MCS:
 
 Event-driven and validate-then-commit:
 
-1. `lifecycle.trigger(st, p, c)` (generated) marks candidate cells and sets the round's
-   event flag. All later kernels exit immediately when the flag is not set, so
-   the pipeline costs a few launches on quiet MCS and never synchronizes (D-089). One
-   KernelAbstractions planner runs on every backend and algorithm: a device runs the fused
-   form (one workgroup) for small problems, else one kernel per stage; the CPU runs the
-   staged form and ends a quiet MCS after the trigger kernel (the flag is host memory).
-2. Plan (one workgroup, `lifecycle_planner.jl`): daughter ids lowest-first among free ids
-   by prefix scans in slot order (deterministic), clusters first in root order with the
-   D-035 greedy deferral when capacity runs out, then cells dividing alone; cluster planes
-   from the members' exact moments; cell normals.
-3. Apply: partition by plane (the daughter's volume and moment sums accumulate in integer
-   scratch), daughter column copies, `generation += 1`, cluster ids, links, state rules,
-   then the trackers of parents, daughters and removed cells, cluster re-rooting and the
-   cluster trackers. Statistics stay on the device until a host read point (the CPU
-   folds them after every event round). Every tracker is updated incrementally and never
-   recounted from σ, so division needs the moment trackers and a `commit!` that keeps them
-   (`commit_moments!`; Potts adds it with the moment columns). A hand-written model whose
-   `commit!` does not maintain a tracker it holds divides through stale values.
-   `Lifecycle.release` runs in the copy stage, after the plan, so a `normal` that reads
-   cell references sees them before the reset.
-4. Host stage, on event rounds only: the cell-scope `pieces` recount and the declared
-   site sums and minima (`Lifecycle(; sums, mins)`). On a device only a model with such a
-   recount reads the event flag (one sync, 4 bytes per checked MCS). The lifecycle pipeline needs no host stage for pieces or declared
-   trackers: it labels the event cells' sites after the copy pass and updates the sums
-   and minima in the same site walk.
+1. `lifecycle.trigger(st, p, c)` (generated) marks candidate cells. One pipeline
+   (`lifecycle_pipeline.jl`) runs on every backend and algorithm, with no host decision
+   (D-089, D-332): the allocation scan (`allocation_scan.jl`) counts the events per slot,
+   and its spine is the round's probe. The host waits for the probe and reads the 4-byte
+   event count (D-365); a round without events ends there.
+2. Allocate: compaction lists the events in slot order and gives daughter `k` the `k`-th
+   free slot (deterministic, lowest-first); the longest prefix of the divisions that fits
+   proceeds and the rest wait. A dividing cluster takes consecutive free slots, root
+   first. Cluster planes come from the members' exact moments.
+3. Apply (the site walk, `site_walk.jl`): the exact boxes of the listed cells, the event
+   records and regions, then two passes over the regions (the tracker deltas of the new
+   owners, then the new owners and the frozen mask), the transition rules, the pieces
+   labeling, and the fold (column copies, `generation += 1`, serials, links, the
+   trackers) and the cells launch (kinds, `divide!`, statistics). Cluster re-rooting
+   runs after the cells when a root died. Statistics stay on the device until a host read
+   point (the CPU folds them after every event round). Every tracker, the pieces
+   columns and the declared site sums and minima (`Lifecycle(; sums, mins)`) included,
+   is updated on the device and never recounted from σ on the host, so division needs
+   the moment trackers and a `commit!` that keeps them (`commit_moments!`; Potts adds it
+   with the moment columns). A hand-written model whose `commit!` does not maintain a
+   tracker it holds divides through stale values. `Lifecycle.release` runs in the count,
+   before compaction gives the slots, so a `normal` that reads cell references sees them
+   after the reset.
 
 All lifecycle vocabulary from the survival matrix maps onto (trigger, plan, apply) plus
 a small set of CorePotts primitives (partition by plane, place at stencil, retire id).
@@ -263,8 +261,9 @@ applied at the boundary.
     rule when kinds are named, and `PottsProblem` rejects a different `frozen` (a user
     mask cannot be combined with frozen kinds). Potts defines `frozen_kinds` (`nothing`
     without `[frozen]`).
-  - The standard-rule refresh kernel is enqueued with the lifecycle (D-089,
-    `lifecycle_planner.jl`) and returns at once on quiet rounds; the CPU folds its counts
+  - The standard-rule refresh runs in the lifecycle's site walk (D-089,
+    `lifecycle_pipeline.jl`, pass 2 at every visited site), only on event rounds; the CPU
+    folds its counts
     (mobile count, attempts, the `SequentialCPM` mobile-site list) after each event round.
     `reinit!`, `set_state!` on `kind` and `derivative_discontinuity!(integ, true)` refresh too
     (immediately, reading the counts).
@@ -272,8 +271,8 @@ applied at the boundary.
     domain or the owner's kind is listed) rewrites `frozen` in place and counts, with
     atomics, the change of the mobile count and the number of changed sites (entries 2
     and 3 of a 3-entry counter). A direct refresh reads the counts at once (on the CPU the
-    site list is rebuilt in place when a site changed). In the lifecycle, a one-item
-    kernel folds each round's change `d` and its changed sites `n` into
+    site list is rebuilt in place when a site changed). In the lifecycle, one lane of
+    the cells launch folds each round's change `d` and its changed sites `n` into
     `mask = [Σ d, Σ d·mcs, refreshes, Σ n]` (Int64). The host reads it at its read points
     (`_fold_lifecycle!`: `current_state`, so saves, `integ.u` and `checkpoint`; the end of
     `solve!`; a direct refresh; `reinit!`), and on the CPU also after every event round

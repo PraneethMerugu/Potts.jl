@@ -235,10 +235,19 @@ columns (`cols`, `links`) from `init`, and GPUArrays copies a device array at ea
 so after a `deepcopy` of a device integrator the copy's planner holds the original's columns.
 It goes when the old planner is removed (W1.8).
 
+Status 2026-11-29: the pipeline is the only lifecycle path (16290cc9; `_pipeline_slice` is
+gone) and the old planner is removed on `lp/lc-pipeline` (`lifecycle_planner.jl` deleted,
+with the `fused_lifecycle_max_sites`/`fused_lifecycle_max_cells` keywords and
+`benchmark/launch_cost.jl`), so the `deepcopy` fault above went with it. A `@convert` pass
+with an exact write type (`Rational`, ...) still runs the older pass in `convert.jl`.
+
 The slice still excludes: pieces, Euler, `@convert` (`_CV_FROM`), custom
 `rebuild!` and frozen predicates, weighted relations, backends without 64-bit atomics,
 models without `:m1`, non-Int32 ownership, lattices of `typemax(Int32)` sites or more,
 non-integer surface and contact, and asymmetric relations.
+(Status 2026-11-29: every exclusion is lifted: W1.4, W1.7, the paired words on every
+backend 6315149d, wide lattices 34ee4a91, `@convert` with pieces, cluster surfaces and
+weighted counts 19cee6c5.)
 
 | Item | What | Size, risk |
 |---|---|---|
@@ -248,7 +257,7 @@ non-integer surface and contact, and asymmetric relations.
 | W1.4 | Pieces with declared trackers. Merged into `lp/lc-pipeline` at eb872383 (2026-11-28, review OK): pieces are labeled in the walk after pass 2 (4 launches); declared `SiteSum`/`SiteMin` replace `rebuild!`; the custom `remake_frozen` hook is removed (D-360). Open: the labeling costs 1-4× the rest of the walk on busy rounds (hook by atomic min, no find before union; a faster labeling is a performance item); `@convert` still refuses pieces. | 1 build cycle. |
 | W1.5 | `@convert` as a per-site rule with speculative slots (D-351 ruling 2, D-352 ruling 14). Merged into `lp/lc-pipeline` at 3a4e2575 (2026-11-27, review OK; D-356: decide then allocate, chains and cycles in one round, Int64 serials; both paths give slots in `from`-id order). Open: the Metal form (W1.6); confirm the pass for the device `@convert` fixtures and `ownership_delta_tests.jl`, then drop the planner's pass (W1.8); leftover phase IDs in comments and item names (`src/codegen.jl`, `src/compile.jl`, `src/lower.jl`, `src/problem.jl`, `test/cell_refs_tests.jl`, `test/ref_helpers_tests.jl`). | 1 build cycle. Risk: Fortuna's results; its FULL runs come after every planned feature (W6.1). |
 | W1.6 | The Metal paired 32-bit form for every stage (D-342). Unverified on Metal; tested here with `_FORCE_PAIRED[]`. | 1 build cycle. Risk: no Mac. |
-| W1.7 | Lift the remaining exclusions listed above. Merged into `lp/lc-pipeline` at 82f618b2 (2026-11-28, review OK after two rounds): Euler columns (signed or float), any ownership integer type in the walk, weighted and float surfaces and counts, optional cluster columns of any number type; cluster totals and transition rules read the pre-round state (D-361: a rules launch after pass 2, before the labeling and the fold); `generation` and `birth` of another cell allowed in transition values. Still on the planner: Metal, `typemax(Int32)` sites or more, `_FLOAT_ATOMICS`. Open: `@convert` still excludes pieces and cluster surfaces; no test of a model with both a transition rule and pieces (14 launches per busy round). | 1 build cycle. |
+| W1.7 | Lift the remaining exclusions listed above. Merged into `lp/lc-pipeline` at 82f618b2 (2026-11-28, review OK after two rounds): Euler columns (signed or float), any ownership integer type in the walk, weighted and float surfaces and counts, optional cluster columns of any number type; cluster totals and transition rules read the pre-round state (D-361: a rules launch after pass 2, before the labeling and the fold); `generation` and `birth` of another cell allowed in transition values. Still on the planner: Metal, `typemax(Int32)` sites or more, `_FLOAT_ATOMICS` (status 2026-11-29: lifted by 6315149d and 34ee4a91, and the planner is removed; `_FLOAT_ATOMICS` stays a negative control of the pipelines and the exact-write `@convert` pass). Open: `@convert` still excludes pieces and cluster surfaces; no test of a model with both a transition rule and pieces (14 launches per busy round). | 1 build cycle. |
 | W1.8 | One A/B against the `monorepo` lifecycle, then remove the old planner and merge. Open misses carried (D-352): quiet overhead about 7.5-10% of a small ROCm MCS against 5%; about 4 µs per quiet MCS at 4 CPU threads, both re-measured after KernelAbstractions 0.10. Also measure the sweep cost of the moment trackers that transition-only models now build. | 1 build cycle, 1 A/B. Risk: the CPU law for every lifecycle model. |
 | W1.9 | P6.13 division log (D-350) on the pipeline. `lineage(records)` in `PottsModels.Analysis` (f3b22176) reads host records, not this log. | 1 build cycle, 1 A/B. |
 | W1.10 | Share the converted-once launch arguments (`_LaunchArgs`, `lib/CorePotts/src/launch_args.jl`) and their identity check through `LatticeFields.Exec`, so the sweep, field and lifecycle launches use one form. Proposed 2026-11-26. | 1 build cycle, 1 A/B. |
@@ -675,7 +684,8 @@ Every item's acceptance also includes the standing checks:
 - [x] (merge, 2026-10-07; D-157) **P6.0bg** (D-157) A backend-neutral device harness for Metal and ROCm.
   - One shared helper, `test/shared/devices.jl`: `POTTS_GPU ∈ {metal, rocm}`, `device_backend()`, `device_sync()`, `device_name()` and a uniform skip.
   - Every test project includes it. The frozen acceptance files are re-frozen to use it (23 `Main.Metal.MetalBackend()` sites); the change is mechanical and no assertion changes. `GROUP=GPU` reads the backend from the environment.
-  - Check the Metal.jl workaround in `lifecycle_planner.jl` (~853) on ROCm.
+  - Check the Metal.jl workaround in `lifecycle_planner.jl` (~853) on ROCm. (Status
+    2026-11-29: moot; `lifecycle_planner.jl` is removed on `lp/lc-pipeline`.)
   - Add a ROCm check that no device kernel's LLVM IR contains `double` (extends D-047), so Metal-breaking code is caught without a Mac.
   - Accept: the full GPU group passes under `POTTS_GPU=rocm` on the PC, and the double-IR check fails on a deliberate Float64 literal (negative control).
 - [x] (2026-10-07; first green run 37582486493 at fd9a519c, after D-158) **P6.0bh** (D-157; approved by the maintainer) The repository's first workflow: on pushes to `monorepo`, run the CPU suites and the GPU group under `POTTS_GPU=rocm` on the self-hosted runner ("rocm,amd").
@@ -1036,7 +1046,7 @@ API changes here follow D-254: no back-compatibility shims before the paper, so 
   - Results can be read as kind symbols or as a categorical (`sol[:kind]` today returns integers in `@kinds` order, with the medium first).
   - Build errors for a table of the wrong size and for a forgotten medium.
 - [ ] (built on `lp/proposal-laws`, D-358, not merged: integer `attempts = k`, k attempts per site in one sweep with the other phases once per MCS; splitting an MCS into passes stays `repeat(n, sweep(fraction = 1//n))`; getting_started not yet simplified) **P6.E2** `attempts = k` (D-051 item 2), pulled forward from P6.4b: run in the paper's MCS (Graner–Glazier `attempts = 16`), then simplify getting_started's "3200 of our MCS are 200 of the paper's".
-- [ ] (open 2026-11-24: the default is twice the initial cells plus 64, `docs/src/manual/lifecycle.md:20`; the overflow warning says "Pass a larger `capacity`" without an N, `lib/CorePotts/src/lifecycle_planner.jl:1500`, line checked 2026-11-27) **P6.E3** `capacity`.
+- [ ] (open 2026-11-24: the default is twice the initial cells plus 64, `docs/src/manual/lifecycle.md:20`; the overflow warning says "Pass a larger `capacity`" without an N, `lib/CorePotts/src/lifecycle_planner.jl:1500`, line checked 2026-11-27; on `lp/lc-pipeline` the warning is in `_fold_lifecycle!`, `lib/CorePotts/src/lifecycle_pipeline.jl`, since the planner removal) **P6.E3** `capacity`.
   - Size it automatically, or let it grow, for growing populations (the OpenVT minimal run needs `capacity = 256` today).
   - At minimum, on overflow, say "raise capacity to ≥ N" with N.
 - [ ] (open 2026-11-24; part of G1) **P6.E4** `@terminate` / a `stop =` keyword (P6.4c) for cell count, edge reached and time, replacing the `CallbackSet(edge_guard, stop_at_cells)` boilerplate.
