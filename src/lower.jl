@@ -154,15 +154,20 @@ function lower(x, env::LowerEnv)
         )
     )
     # cell references (R6, D-066 item 5): liveness, sources, the enclosing cell of a fold
-    op === cell_alive &&
-        return :(Potts._alive_slot($(_refst(env)).cell.volume, $(lower(args[1], env))))
+    op === cell_alive && return :(
+        Potts._alive_slot(
+            $(_ref_ctx()), $(_refst(env)).cell.volume, $(_copy_ref!(lower(args[1], env)))
+        )
+    )
     if op === cluster_sibling
+        # the scan reads every cell's volume, which copies change
+        _copy_ref_all!()
         cl, k = lower(args[1], env), lower(args[2], env)
         ctr = _ref_counter(_SIBLING_LABEL)
         ctr === nothing && return :(Potts._sibling(st.cell, $cl, Int32($k)))
         return :(Potts._sibling_counted(st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])))
     end
-    op === as_ref && return :(Int32($(lower(args[1], env))))
+    op === as_ref && return :(Potts._as_slot($(lower(args[1], env))))
     op isa RelationshipQuery && return _lower_relationship_query(op, args, env)
     if op === outer_value
         haskey(env.bind, :__outer) ||
@@ -234,13 +239,13 @@ function lower(x, env::LowerEnv)
         op === ref_centroid &&
             return :(
             Potts._ref_centroid_axis(
-                $(env.T), st.cell, ctx.lattice, $(lower(args[1], env)), $k
+                $(env.T), st.cell, ctx, $(_copy_ref!(lower(args[1], env))), $k
             )
         )
         return :(
             Potts._separation_axis(
-                $(env.T), st.cell, ctx.lattice,
-                $(lower(args[1], env)), $(lower(args[2], env)), $k
+                $(env.T), st.cell, ctx,
+                $(_copy_ref!(lower(args[1], env))), $(_copy_ref!(lower(args[2], env))), $k
             )
         )
     end
@@ -657,16 +662,17 @@ const _HEX_MINIMUM_IMAGE = "`minimum_image` wraps one lattice axis, which is not
 
 """Coordinate `k` of the centroid of referent `r` in `centroid(k)`'s convention (embedded,
 periodic axes wrapped); 0 when `r` is 0, out of range or dead."""
-@inline function _ref_centroid_axis(::Type{T}, cell, lat, r, k) where {T}
-    _alive_slot(cell.volume, r) || return zero(T)
-    return CorePotts.centroid_position(T, cell, lat, Int(r))[k]
+@inline function _ref_centroid_axis(::Type{T}, cell, ctx, r, k) where {T}
+    _alive_slot(ctx, cell.volume, r) || return zero(T)
+    return CorePotts.centroid_position(T, cell, ctx.lattice, Int(r))[k]
 end
 
 """Component `k` of the embedded minimum-image `centroid(a) − centroid(b)`; 0 unless both
 referents are alive."""
-@inline function _separation_axis(::Type{T}, cell, lat, a, b, k) where {T}
-    (_alive_slot(cell.volume, a) && _alive_slot(cell.volume, b)) || return zero(T)
-    return CorePotts.centroid_separation(T, cell, lat, Int(a), Int(b))[k]
+@inline function _separation_axis(::Type{T}, cell, ctx, a, b, k) where {T}
+    (_alive_slot(ctx, cell.volume, a) && _alive_slot(ctx, cell.volume, b)) ||
+        return zero(T)
+    return CorePotts.centroid_separation(T, cell, ctx.lattice, Int(a), Int(b))[k]
 end
 
 """`d` on axis `k`: on a periodic axis of length L, `d − L round(d / L)` (the image nearest
@@ -683,7 +689,7 @@ cluster (`c` alone in a model without clusters); 0 for the medium and a dead slo
 # O(capacity) per cell, so O(capacity²) per refresh; member lists could replace the scan.
 @inline function _over_cluster(cell, col, c)
     s = zero(eltype(col))
-    _alive_slot(cell.volume, c) || return s           # (also checks 0 < c ≤ capacity)
+    _alive_slot(nothing, cell.volume, c) || return s  # (also checks 0 < c ≤ capacity)
     haskey(cell, :cluster) || return col[c]
     cl = cell.cluster[c]
     for m in eachindex(col)
@@ -923,9 +929,44 @@ const REF_COUNTS = Symbol("#ref_counts")
 const _SIBLING_LABEL =
     "sibling(k) found several alive members of kind k (the lowest birth is used)"
 const _REF_SLOTS = Base.ScopedValues.ScopedValue{Union{Nothing, Dict{String, Int}}}(nothing)
+
+# The referents that the copy-step code reads (the generated `reads` visits them): while the
+# copy-step functions are generated, every lowered referent expression is recorded with
+# the term being lowered.
+const _COPY_REFS = Base.ScopedValues.ScopedValue{Union{Nothing, Vector{Any}}}(nothing)
+function _copy_ref!(r)
+    log = _COPY_REFS[]
+    log === nothing || (r isa Integer && iszero(r)) || push!(log, (r, _REF_TERM[]))
+    return r
+end
+# The context that referents are read with: in the copy step, `ctx`, so the reads go through
+# `CorePotts.read_cell` (whose test log checks the read sets); elsewhere `nothing`
+_ref_ctx() = _COPY_REFS[] === nothing ? :nothing : :ctx
+# An on-copy value of a cell variable that the copy step reads (`v_oncopy_j`,
+# `_oncopy_after`) and the expression that computes it, and a value an on-copy update writes
+# to a cell variable (`_commit_expr`; `nothing` for a cell of the copy): recorded with the
+# referents (`_reads_function`)
+struct _OnCopyValue
+    name::Symbol
+    ex::Any
+end
+struct _WrittenRef
+    name::Symbol
+    ex::Any
+end
+function _copy_record!(x)
+    log = _COPY_REFS[]
+    log === nothing || push!(log, (x, _REF_TERM[]))
+    return nothing
+end
+# A fold over the cell population in copy-step code reads every cell's volume, which a copy
+# changes: it is recorded as the referent `_ALL_CELLS`
+const _ALL_CELLS = :ˍall_cells
+_copy_ref_all!() = (_copy_ref!(_ALL_CELLS); nothing)
 const _REF_TERM = Base.ScopedValues.ScopedValue{Union{Nothing, String}}(nothing)
 function _with_ref_term(f, label)
-    return _REF_SLOTS[] === nothing ? f() : Base.ScopedValues.with(f, _REF_TERM => label)
+    _REF_SLOTS[] === nothing && _COPY_REFS[] === nothing && return f()
+    return Base.ScopedValues.with(f, _REF_TERM => label)
 end
 # `(counter, slot)` for `label` (default: the term being lowered), or `nothing` (untracked)
 function _ref_counter(label = _REF_TERM[])
@@ -938,34 +979,40 @@ end
 
 # `x[ref]` for a quantity `x` (Entity `i`) of the referent `ref`
 function _lower_deref(i::Entity, ref, env)
-    r = lower(ref, env)
+    r = _copy_ref!(lower(ref, env))
     rs = _refst(env)
     ctr = _refst(env) === :st ? _ref_counter() : nothing
     # tracked: a dereference of a dead referent (nonzero, not alive) is counted for its term
-    ctr === nothing || (r = :(Potts._count_dead($(ctr[1]), $(ctr[2]), $rs.cell.volume, $r)))
+    rc = _ref_ctx()
+    ctr === nothing ||
+        (r = :(Potts._count_dead($rc, $(ctr[1]), $(ctr[2]), $rs.cell.volume, $r)))
     if i.role === :cell
         return :(
-            Potts._deref($rs.cell.$(i.name), $rs.cell.volume, $r, $(_ref_default(i, env)))
+            Potts._deref(
+                $rc, $rs.cell.$(i.name), $rs.cell.volume, $r, $(_ref_default(i, env))
+            )
         )
     elseif i.role in (:site, :field)
         throw(PottsCompileError("site variable `$(i.name)` indexed by a reference (a \
             cell); a site variable is read at a site"))
     elseif i.role === :builtin
         n = i.name
-        n === :kind && return :(Potts._deref_kind($rs.cell, $r))
-        n === :volume && return :($(env.T)(Potts._deref_volume($rs.cell.volume, $r)))
-        n === :birth && return :(Potts._deref_birth($rs.cell, $r))
-        n === :cluster && return :(Potts._deref_cluster($rs.cell, $r))
+        n === :kind && return :(Potts._deref_kind($rc, $rs.cell, $r))
+        n === :volume && return :($(env.T)(Potts._deref_volume($rc, $rs.cell.volume, $r)))
+        n === :birth && return :(Potts._deref_birth($rc, $rs.cell, $r))
+        n === :cluster && return :(Potts._deref_cluster($rc, $rs.cell, $r))
         n in (:surface, :generation) &&
             return :(
-            Potts._deref($rs.cell.$n, $rs.cell.volume, $r, zero(eltype($rs.cell.$n)))
+            Potts._deref(
+                $rc, $rs.cell.$n, $rs.cell.volume, $r, zero(eltype($rs.cell.$n))
+            )
         )
         if n in (:euler, :euler_full) || n in _PIECES_NAMES
             col = n in _PIECES_NAMES ? _pieces_column(n) : _euler_column(n)
             return :(
                 $(env.T)(
                     Potts._deref(
-                        $rs.cell.$col, $rs.cell.volume, $r,
+                        $rc, $rs.cell.$col, $rs.cell.volume, $r,
                         zero(eltype($rs.cell.$col))
                     )
                 )
@@ -975,6 +1022,37 @@ function _lower_deref(i::Entity, ref, env)
     end
     throw(PottsCompileError("cannot index `$(i.name)` by a reference"))
 end
+
+# `x[e]` for a quantity `x` (Entity `i`) read as stored at slot `ref = as_ref(e)`: the
+# referent is recorded for the read sets, and the value is the plain read's, alive or dead
+function _lower_slot(i::Entity, ref, env)
+    r = _copy_ref!(lower(ref, env))
+    rc, cell = _ref_ctx(), :($(_refst(env)).cell)
+    i.role === :cell && return :(Potts._slot_read($rc, $cell.$(i.name), $r))
+    n = i.name
+    n === :birth && return :(Potts._slot_birth($rc, $cell, $r))
+    col = n in _PIECES_NAMES ? _pieces_column(n) :
+        n in (:euler, :euler_full) ? _euler_column(n) : n
+    v = :(Potts._slot_read($rc, $cell.$col, $r))
+    return n in (:surface, :generation, :cluster) ? v : :($(env.T)($v))
+end
+
+# whether index `x` is read plainly: 0, a cell of the copy or of the bound sites (`old`,
+# `new`, `id`, `owner[s]`, a bound cell), or an `ifelse` whose branches are only those
+function _plain_index(x)
+    x = _unwrap(x)
+    SymbolicUtils.isconst(x) && (x = SymbolicUtils.unwrap_const(x))
+    x isa Real && return !(x isa Bool) && iszero(x)
+    _sort(x) === :cell && return true
+    (x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === ifelse) ||
+        return false
+    return all(_plain_index, arguments(x)[2:3])
+end
+# whether `_lower_deref` reads quantity `i` of a referent
+_derefable(i::Entity) = i.role === :cell || i.role === :builtin && (
+    i.name in (:volume, :surface, :generation, :birth, :cluster, :euler, :euler_full) ||
+        i.name in _PIECES_NAMES
+)
 
 # the value a dead referent's cell variable reads as: its declared default (0 for a
 # reference)
@@ -999,24 +1077,55 @@ function _ref_default(i::Entity, env)
     )
 end
 
-# bounds: 0 < r ≤ length(vol), checked first (the `_deref*` below check it too)
+# The reads of a referent `r`: `ctx` is the copy step's context, whose reads of another
+# cell go through `CorePotts.read_cell`, or `nothing` outside the copy step. `read_cell`
+# loads without a bounds check: `_alive_slot` checks 0 < r ≤ length(vol) first, and every
+# cell column has the capacity's length.
 """Whether slot `r` (a reference) holds an alive cell: `0 < r ≤ capacity` and
 `volume[r] > 0`."""
-@inline _alive_slot(vol, r) = (0 < r) & (r <= length(vol)) && @inbounds(vol[r] > 0)
-# r checked by `_alive_slot`
+@inline function _alive_slot(ctx, vol, r)
+    return (0 < r) & (r <= length(vol)) && CorePotts.read_cell(ctx, vol, r) > 0
+end
 """Column `a` of referent `r`, or `d` (the medium's value) when `r` is 0 or dead."""
-@inline _deref(a, vol, r, d) = _alive_slot(vol, r) ? @inbounds(a[r]) : d
-@inline _deref_volume(vol, r) = _alive_slot(vol, r) ? @inbounds(vol[r]) : zero(eltype(vol))
-@inline function _deref_kind(cell, r)
-    return if _alive_slot(cell.volume, r)
-        Int32(@inbounds cell.kind[r])
+@inline function _deref(ctx, a, vol, r, d)
+    return _alive_slot(ctx, vol, r) ? CorePotts.read_cell(ctx, a, r) : d
+end
+"""
+The cell slot that the number `x` names: `x` as an `Int32` when it is a whole number in
+`0:typemax(Int32)`, else 0 (the medium). Branch-free and without a throw, for kernels; the
+comparisons are in `x`'s own type.
+"""
+@inline function _as_slot(x::Real)
+    ok = isinteger(x) & (x >= zero(x)) & (x < -oftype(x, typemin(Int32)))
+    return ifelse(ok, unsafe_trunc(Int32, x), Int32(0))
+end
+@inline function _as_slot(x::Integer)
+    return ifelse((x >= zero(x)) & (x <= typemax(Int32)), x % Int32, Int32(0))
+end
+"""Column `a` of slot `r` as stored, alive or dead, or zero when `r` is 0 or outside the
+capacity: a plain read of a numbered cell, through `read_cell`."""
+@inline function _slot_read(ctx, a, r)
+    return (0 < r) & (r <= length(a)) ? CorePotts.read_cell(ctx, a, r) : zero(eltype(a))
+end
+"""The birth of slot `r` as stored (its slot number without a birth column), or 0 when `r`
+is 0 or outside the capacity."""
+@inline function _slot_birth(ctx, cell, r)
+    haskey(cell, :birth) && return _slot_read(ctx, cell.birth, r)
+    return (0 < r) & (r <= length(cell.volume)) ? Int32(r) : Int32(0)
+end
+@inline function _deref_volume(ctx, vol, r)
+    return _alive_slot(ctx, vol, r) ? CorePotts.read_cell(ctx, vol, r) : zero(eltype(vol))
+end
+@inline function _deref_kind(ctx, cell, r)
+    return if _alive_slot(ctx, cell.volume, r)
+        Int32(CorePotts.read_cell(ctx, cell.kind, r))
     else
         Int32(0)
     end
 end
-@inline function _deref_cluster(cell, r)
-    return if _alive_slot(cell.volume, r)
-        @inbounds(cell.cluster[r])
+@inline function _deref_cluster(ctx, cell, r)
+    return if _alive_slot(ctx, cell.volume, r)
+        CorePotts.read_cell(ctx, cell.cluster, r)
     else
         Int32(0)
     end
@@ -1026,7 +1135,13 @@ end
 # `_alive_slot` checked; every column has the capacity's length)
 @inline _birth(cell, c) = haskey(cell, :birth) ? @inbounds(cell.birth[c]) : Int32(c)
 @inline _birth_at(cell, c) = c == 0 ? Int32(0) : _birth(cell, c)
-@inline _deref_birth(cell, r) = _alive_slot(cell.volume, r) ? _birth(cell, r) : Int32(0)
+@inline function _deref_birth(ctx, cell, r)
+    return if _alive_slot(ctx, cell.volume, r)
+        haskey(cell, :birth) ? CorePotts.read_cell(ctx, cell.birth, r) : Int32(r)
+    else
+        Int32(0)
+    end
+end
 """
 The alive member of kind `k` of cluster `cl`, or 0. With several, the one with the lowest
 `birth` (the oldest; E5); `_sibling_scan` also says whether there were several.
@@ -1053,8 +1168,8 @@ end
     return s
 end
 # tracked (E4): `r`, counted in slot `j` when it names a dead cell (nonzero and not alive)
-@inline function _count_dead(cnt, j, vol, r)
-    (r != 0 && !_alive_slot(vol, r)) && CorePotts.bump!(cnt, j)
+@inline function _count_dead(ctx, cnt, j, vol, r)
+    (r != 0 && !_alive_slot(ctx, vol, r)) && CorePotts.bump!(cnt, j)
     return r
 end
 
@@ -1091,7 +1206,7 @@ end
 # checks the relationship exists and, but for `linked`, is ordered
 function _lower_relationship_query(q::RelationshipQuery, args, env)
     store = :((; links = $(_refst(env)).cell.$(CorePotts.adjacency_name(q.relationship))))
-    c = map(a -> :(Int32($(lower(a, env)))), args)
+    c = map(a -> :(Potts._as_slot($(lower(a, env)))), args)
     q.what === :prev && return :(CorePotts.chain_prev($store, $(c[1])))
     q.what === :next && return :(CorePotts.chain_next($store, $(c[1])))
     q.what === :rank && return :(CorePotts.chain_rank($store, $(c[1])))
@@ -1160,6 +1275,12 @@ function _lower_at(args, env)
     # `x[ref]`: the referent's value, the medium's when it is dead or 0 (D-066 item 5)
     i.role !== :kindtable && length(args) == 2 && _is_ref(args[2]) &&
         return _lower_deref(i, args[2], env)
+    # `x[e]` with `e` no cell of the copy (a number, a numeric variable's value, a cluster):
+    # read as stored at slot `root(e)`, so that the copy step's read sets hold the cell `e`
+    # names. The value is a plain read's: a dead cell's stored value, or 0 (the medium's)
+    # for a value that names no cell (outside the capacity, or no whole number: `_as_slot`)
+    length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
+        !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
     if i.role === :kindtable
         # bounds: kinds are in 0:nk - 1; the problem checks nk entries per kind-table axis
@@ -1322,6 +1443,7 @@ function _lower_population(args, env)
     nsym = Symbol(nameof(_unwrap(n)))
     acc, cnt, flag, v = map(p -> Symbol(p, :_, nsym), (:acc, :cnt, :zero, :v))
     bind = copy(env.bind)
+    _copy_ref_all!()                # every cell's volume, or every site's owner
     if ni.role === :bound_cell
         # bounds: the bound cell is a cell id ≤ capacity
         merge!(

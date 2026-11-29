@@ -36,22 +36,6 @@ function CorePotts.copy_step_relations(mi::PottsModelInfo, f)
 end
 _same_temperature(t, g) = t === g      # (and `anneal`'s `_ZeroTemperature`, analysis.jl)
 
-# An angle term's exact ΔH reads the centroids of two-hop chain neighbors, which another
-# checkerboard block may change during the same sweep: only the sequential solver runs it
-function CorePotts.check_algorithm(mi::PottsModelInfo, alg)
-    alg isa CorePotts.SequentialCPM && return nothing
-    terms = getfield(mi.csys, :angle_terms)
-    isempty(terms) && return nothing
-    throw(
-        ArgumentError(
-            "this model has an angle term (`angles($(first(first(terms)))) => …`), whose \
-                exact energy change reads the centroids of two-hop chain neighbors; \
-                only the sequential solver evaluates it exactly: solve with \
-                `SequentialCPM()` (on the CPU), not $(nameof(typeof(alg)))"
-        )
-    )
-end
-
 # An initial link `x => y` of an ordered relationship: `y` follows `x`
 function _add_initial_chain_link!(store, r, x, y, ncell, defaults)
     ok = x isa Integer && y isa Integer && 0 < x <= ncell && 0 < y <= ncell
@@ -620,13 +604,22 @@ function _problem_function(
                 # copy-step code
                 glog = _GENERATED[]
                 i0 = length(glog)
-                ce = _with_ref_term(() -> _constraint_expr(c, T), "@constraint")
-                delta_H = _rgf(_delta_H_expr(c, T))
-                commit! = _rgf(_commit_expr(c, T))
-                constraint = ce === nothing ? CorePotts.always : _rgf(ce)
-                temperature = _rgf(
-                    _with_ref_term(() -> _temperature_expr(c, T), "@sweep temperature")
-                )
+                # the referents that the copy-step functions read (`_COPY_REFS`)
+                refs = Any[]
+                delta_H, commit!, constraint, temperature =
+                    Base.ScopedValues.with(_COPY_REFS => refs) do
+                    cex = _with_ref_term(() -> _constraint_expr(c, T), "@constraint")
+                    (
+                        _rgf(_delta_H_expr(c, T)),
+                        _rgf(_commit_expr(c, T)),
+                        cex === nothing ? CorePotts.always : _rgf(cex),
+                        _rgf(
+                            _with_ref_term(
+                                () -> _temperature_expr(c, T), "@sweep temperature"
+                            )
+                        ),
+                    )
+                end
                 i1 = length(glog)
                 phases = _phases_parts(c, T, values, spec)
                 lifecycle = _with_ref_term(() -> _lifecycle(c, T), "@divide")
@@ -640,9 +633,13 @@ function _problem_function(
                 i2 = length(glog)
                 connectivity = _connectivity_hooks(c, T)
                 copy_step = [glog[(i0 + 1):i1]; glog[(i2 + 1):end]]
+                # every other-cell read of the copy step has a read set; the read sets
+                # (last in the build order: a model without them keeps its fingerprint)
+                _check_read_sets(c, copy_step, refs)
+                reads = _reads_function(c, refs)
                 (;
                     delta_H, commit!, constraint, temperature, phases,
-                    lifecycle, total, delta_E, connectivity, copy_step,
+                    lifecycle, total, delta_E, connectivity, copy_step, reads,
                 )
             end
         end
@@ -763,7 +760,7 @@ function _problem_function(
             c, T, fns.total, fns.delta_E, hctx, cache, spec, copy_relations, copy_fns
         ),
         track = :energy_change in track ? CorePotts.TrackEnergyChange{T}() : nothing,
-        fns.connectivity
+        fns.connectivity, fns.reads
     )
 end
 

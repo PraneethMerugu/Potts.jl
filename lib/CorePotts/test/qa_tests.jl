@@ -91,7 +91,8 @@ end
                 typeof.(
                     (
                         cinteg.state, cinteg.cache, cinteg.ctx.lattice,
-                        cinteg.cache.layout, (0, 0),
+                        cinteg.cache.layout, (0, 0), cinteg.p,
+                        CorePotts.sweep_ctx(cinteg.ctx, 0),
                     )
                 )
             )

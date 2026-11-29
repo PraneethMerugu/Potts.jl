@@ -256,23 +256,30 @@ read points. A copy whose decision needs a whole-cell search (a `Global` veto wi
 window, or pieces off their local fast path) is decided after its phase by one work item,
 with no copy in flight.
 
-Every phase is checked before it runs. A phase whose work items share a cell (possible when
-a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after another. Every
-other phase is a coloring: its items share no cell that a decision or commit touches. It
-runs as one launch, and its whole-cell searches run after it, so its decisions do not
-depend on the order of its items. When a copy step reads a cluster total or adds
-non-integer values to one (compartments: the cluster volume and surface;
-[`Footprint`](@ref)`(; cluster_roots = true)`), the check also claims the cluster of every
-cell that an item's copies can change, so two items that can change one cluster's totals
-make the phase run inline, and every read of a cluster total is exact. The check does not
-cover a copy step that reads another cell's state through an index: at more than one Julia
-thread, two items can race there. Otherwise a CPU run is reproducible from its seed on the
-same machine and thread count. A device run depends on the timing of the work items and is
-not reproducible.
-Because shared-cell phases run inline, cells wider than the spacing gain nothing from
-threads. How many phases run inline depends on the layout and the state: with the default
-2D layout (spacing 8 sites), in the measured tilings, 10 × 10 cells ran every phase inline
-and 5 × 5 cells ran none inline.
+On the CPU, every phase is checked before it runs. A phase whose work items share a cell
+(possible when a cell is wider than `(parts - 1) · region + 1`) runs inline, one item after
+another. So does a phase where one item reads a cell that another item can change: the
+copy step's read sets (the `reads` of [`CPMFunction`](@ref)) list the link partners of an
+edge energy, the chain neighbors two links deep of an angle term, referenced cells, and
+every cell for a fold over the cells in a drive, constraint or `@on_copy` update. Every
+other phase is a coloring: its items share no cell that a decision or commit touches, and
+read no cell that another item changes. It runs as one launch, and its whole-cell searches
+run after it, so its decisions do not depend on the order of its items. When a copy step
+reads a cluster total or adds non-integer values to one (compartments: the cluster volume
+and surface; [`Footprint`](@ref)`(; cluster_roots = true)`), the check also claims the
+cluster of every cell that an item's copies can change, so two items that can change one
+cluster's totals make the phase run inline. So on the CPU, every copy-time read is exact
+and the energy change of each copy is exact. A CPU run is reproducible from its seed on
+the same machine and thread count.
+
+On a device, nothing is checked and every phase is one launch. A copy reads the cells of
+its read sets, and the cells it shares with another item, as they are while other items
+change them, so those reads, and the energy change, are not exact there. A device run
+depends on the timing of the work items and is not reproducible.
+Because these phases run inline, cells wider than the spacing, and models whose read sets
+span blocks, gain nothing from threads. How many phases run inline depends on the layout
+and the state: with the default 2D layout (spacing 8 sites), in the measured tilings,
+10 × 10 cells ran every phase inline and 5 × 5 cells ran none inline.
 
 On the CPU, a coloring phase runs in workgroups of 256 blocks, spread over the Julia
 threads; a phase of at most 256 blocks runs on the calling task. In a threaded ensemble,

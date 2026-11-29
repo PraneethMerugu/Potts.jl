@@ -6199,3 +6199,120 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   puts the root of every copy-zone cell in W. The narrower per-kind form is not built.
 - **Precedent.** No surveyed framework (CompuCell3D, Morpheus, Artistoo and Sultan's
   GPU CPM) tests parallel against serial runs bit for bit; they compare statistics.
+
+## D-363 CPU checkerboard: read sets join the shared-cell check (RL1 parked) (2026-11-28; user ruling; implementer under D-332, D-354 and D-359; amends D-329 "Solvers" and D-332 "Exactness")
+
+- **Ruling.** RL1, the priority rounds of branch `lp/rl1`, is parked and will not be
+  merged. Instead, the existing shared-cell check of `CheckerboardCPM` on the CPU
+  (`_phase_conflict!`) also covers the read sets of the copy step: a phase where a work
+  item's read set meets a cell that another item can change runs inline, one item after
+  another in block order, as a shared-cell phase already does. Every other phase is one
+  launch, as before. So every copy-time read, and the energy change of every copy, is
+  exact on the CPU.
+- **Why.** RL1 was exact without inline phases, but its per-item bookkeeping (a mark and a
+  check per item and round, each folding the box) costs several times one copy attempt.
+  Measured on the PC, 2D Graner–Glazier 576², ns per site and MCS: 215, 88 and 47 at 1, 4
+  and 8 threads, against 32.5 for the inline check at any thread count. Wortel Act: 44.7
+  ms per MCS against 3.3 ms. Fortuna took about 407 rounds per phase, near serial.
+- **Read sets, from RL1.** The compiler emits `CPMFunction.reads(st, p, c, ctx, visit,
+  acc) -> acc`: the link partners of edge energies, the chain neighbors two links deep of
+  angle terms, and every referent that the copy step reads (D-330 drive reads, cell
+  references), recorded while the copy-step code is generated. A model without such reads
+  gets `reads = nothing`, as all ten gate models do.
+- **Values that reach a cell index (review 2026-11-28; whole-model rule).** A referent is
+  evaluated for each copy-zone cell before the phase, so it is exact only if every later
+  attempt of the phase names a cell that the read sets visit. The rule covers the whole
+  copy step (drives, constraints, energies and on-copy updates) and every variable, numeric
+  or reference. The variables whose values reach a cell index are those a referent reads
+  (through `root`, a dereference, a chain or relationship query, or `x[e]` with `e` a
+  number, a numeric value or a cluster), together with those their written values read.
+  `x[e]` reads plainly only when `e` is `old`, `new`, 0, another cell-sorted index
+  (`owner[s]`, `neighbor_owner`, `a` and `b` of an edge, `pivot` of an angle, `id`, a
+  bound cell) or an `ifelse` whose branches are only those; any other index reads as
+  stored at slot `root(e)`. That read records the referent and keeps the plain read's
+  value: a dead cell's stored value, not the medium's (amended after review 2026-11-29;
+  the first version read a dead cell as 0). A number names a cell only when it is a whole
+  number in `0:typemax(Int32)`; any other value (2.5, -1, NaN, Inf, 3e9) names no cell
+  and reads as the medium, in `root`, in `x[e]` and in chain and relationship queries, so
+  the copy step never throws on it. Every `@on_copy` value written to such a variable is
+  a referent too: for `partner[new] ~ other[old]`, the cell that `other[c]` names joins
+  the read set of every cell c. A one-level value (`partner[old]`, `other[old]`,
+  `idx[old]`, `next(chain, old)`) evaluated at a written cell gives a value that is again a
+  recorded referent's at a copy-zone cell, so the read sets cover every chain of such
+  writes. The read set is every
+  cell when a referent or such a written value reads:
+  - a written variable other than as its own value, through `ifelse` branches and an
+    `Int32` conversion: in an index, a condition, arithmetic or a query (`next(chain,
+    partner[old])` and `partner[partner[old]]` written, `volume[partner[partner[new]]]`
+    read after `partner[new] ~ other[old]`, `idx[new] ~ idx[old] + 1` read as
+    `root(idx[new])`, directly or through `partner[new] ~ root(idx[new])`);
+  - a column that the copies change (volume, surface, moments, Euler numbers, pieces,
+    cluster totals, contact counts), anywhere, a condition included, since a read set
+    visits only the branch taken before the phase (`root(volume[new])`,
+    `ifelse(volume[new] > 9, partner[new], other[new])`), or the ownership;
+  - a dereference whose referent can die in the phase, unless the dereference is the
+    referent's value and a dead referent reads as 0 (no cell).
+
+  Kinds, births, clusters, generations, link stores and unwritten cell variables do not
+  change in a copy, so they may appear anywhere: `partner[other[old]]` with `other`
+  unwritten, `root(cluster[new])` and `next(chain, old)` stay narrow, and so does a
+  numeric variable written on copy that never reaches a cell index. Values `old`, `new` and
+  0 are cells of the item's own box and add nothing. An earlier version refused reference
+  writes in any model with read sets; the refusal is deleted.
+- **Every cell as the fallback.** A referent whose cell the read set cannot name
+  evaluates to every cell, as a fold does: a referent that mixes `old` and `new`
+  (`ifelse(volume[old] > volume[new], partner[old], partner[new])`), one that uses a name
+  the read set cannot bind, the sibling scan of `cluster_sibling`, and the values that
+  reach a cell index above. No solver refuses such a model (D-332), but its phases on the
+  CPU checkerboard run almost all inline, so it gains nothing from threads.
+- **Logged reads and the generation check.** Every copy-time read of another cell's
+  volume, and every column read through a referent (`_deref` and the other dereference
+  helpers, `_alive_slot`, `_count_dead`), goes through `CorePotts.read_cell`. Moments are
+  read after the cell's volume. The test log of `read_cell` then names every other cell
+  the copy step reads, except in folds and sibling scans, whose read set is every cell.
+  When the copy step is generated, a check walks its code: each referent argument of a
+  dereference helper must be a recorded referent, a scan needs the read set of every
+  cell, and each `link_at` or `angle_at` call must read the store of a relationship with
+  an edge or angle energy. A miss is an internal error.
+- **The check.** After the claim scan has stamped every cell an item can change (the box,
+  and the cluster roots of the copy-zone cells under `Footprint(; cluster_roots)`), a
+  second scan folds the read set of every copy-zone cell, once per cell and block. A read
+  cell held by another block, or a cell whose cluster root another block holds, makes the
+  phase run inline. The second scan dispatches on `reads`: with `nothing` it compiles to
+  `false`, so models without read sets pay nothing and keep their kinetics.
+- **Population folds (ruling 2026-11-28, kept).** A fold over the cells or sites in a
+  drive, constraint or `@on_copy` update reads every cell, so its read set is every cell.
+  Such a phase runs inline whenever two items touch a cell; in practice almost every phase
+  does. No snapshot and no live policy. A running total per fold remains the fix if a model
+  needs the speed.
+- **Linked cells wider than a sub-region.** The copy zones of one phase cover the whole
+  lattice, so a link whose two cells lie in the zones of two items makes the phase inline.
+  Chains of cells larger than a sub-region therefore run almost every phase inline, as
+  folds do: six linked 5² cells on 40 × 24 ran 318 of 320 phases inline, while six linked
+  2² cells among unlinked ones on 48 × 32 ran about a fifth inline. An inline phase costs
+  about one thread's sweep, which on Graner–Glazier (32.5 ns per site) is still below RL1
+  at 8 threads (47 ns).
+- **Angle terms.** Their copy-time reads are covered: the triples a copy changes have
+  members at most two links from `old` or `new`, the members' moments change only through
+  copies of the box owners, and the cell variables an angle term reads are ones no
+  `@on_copy` update writes. The `check_algorithm` refusal of D-329 is deleted on every
+  backend. On the CPU, angle terms are exact under `CheckerboardCPM`. A device keeps the
+  lockless path, which does not run the check: a copy reads the centroids of neighbors
+  that other blocks move at the same time, as for link energies and D-330 drive reads.
+- **Tests.** Unit tests of the phase check against a brute-force classification
+  (`checkerboard_passes_tests.jl`). In `test/read_sets_tests.jl`: the compiler's read sets,
+  and their coverage of every logged read (edges, angles, a chain drive, a dereference
+  drive, a constraint, an on-copy reference and a two-deep reference). The evidence that
+  phases run as one launch are exact is the isolation check: every item of such a phase
+  makes the same copies with the same ΔH as it does alone on the phase's start state.
+  The evidence that the read sets are what makes them exact is its negative controls on
+  six linked 5² cells, whose links cross work items: an edge-and-angle chain, an
+  angle-only chain and a reference drive. Summed over 16 seeds of 10 MCS, they miss about
+  1100, 1200 and 70 times without read sets, and never with them. On compact 2² cells
+  (a chain with edge and angle terms, a reference drive, a fold, written references and a
+  mixed referent) the check passes with most phases run as one launch; there the chain
+  mostly lies within one item's zone, so this part shows that coloring phases still run,
+  not that the read sets are needed. The per-copy brute-force ΔH check of an angle-term
+  model under `CheckerboardCPM` checks the angle-term ΔH on that path only: its phases run
+  one item after another on the calling task, so it cannot detect a missing read set. No
+  thread-count equality test (D-359).

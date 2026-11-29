@@ -243,7 +243,7 @@ end
 end
 
 """
-    angle_at(T, fr, cell, lattice, store, j) -> (q, p, n, mode, before, after)
+    angle_at(T, fr, cell, ctx, store, j) -> (q, p, n, mode, before, after)
 
 Read the `j`-th triple a copy changes, for the exact energy change of an energy over
 three consecutive chain members.
@@ -263,7 +263,8 @@ pairs.
 - `T::Type`: the float type of the geometry.
 - `fr`: the frame from [`link_frame`](@ref link_frame).
 - `cell`: the cell state, with `volume` and the moment trackers.
-- `lattice::Lattice`: the lattice.
+- `ctx`: the kernel context; the function reads `ctx.lattice`. The state of the members
+  is read through [`read_cell`](@ref).
 - `store`: an ordered link store (see [`add_chain_link!`](@ref)).
 - `j::Int`: the candidate, in `1:6`.
 
@@ -275,15 +276,17 @@ pairs.
 
 # Examples
 ```julia
-fr = link_frame(T, cell, lat, prop)
+fr = link_frame(T, cell, ctx.lattice, prop)
 for j in 1:6
-    q, p, n, m, g0, g1 = angle_at(T, fr, cell, lat, store, j)
+    q, p, n, m, g0, g1 = angle_at(T, fr, cell, ctx, store, j)
     m == 0 && continue                         # no triple to count
     dH += m == 1 ? -E(g0...) : E(g1...) - E(g0...)
 end
 ```
 """
-@inline function angle_at(::Type{T}, fr, cell, lat::Lattice{N}, store, j::Int) where {T, N}
+@inline function angle_at(::Type{T}, fr, cell, ctx, store, j::Int) where {T}
+    lat = ctx.lattice
+    N = ndims(lat)
     zg = (zero(T), zero(T))
     a, b = fr.a, fr.b
     pa, na = chain_prev(store, a), chain_next(store, a)
@@ -297,9 +300,8 @@ end
     end
     p, n = chain_prev(store, q), chain_next(store, q)
     (p == 0 || n == 0) && return none
-    # bounds: p, q, n are linked cell ids ≤ capacity = length(volume)
-    Vp, Vq, Vn = @inbounds(cell.volume[p]), @inbounds(cell.volume[q]),
-        @inbounds(cell.volume[n])
+    Vp, Vq, Vn = read_cell(ctx, cell.volume, p), read_cell(ctx, cell.volume, q),
+        read_cell(ctx, cell.volume, n)
     (Vp == 0 || Vq == 0 || Vn == 0) && return none        # a dead member: not counted
     cp, cq, cn = _member_centroid(T, cell, lat, fr, p, Vp),
         _member_centroid(T, cell, lat, fr, q, Vq), _member_centroid(T, cell, lat, fr, n, Vn)
