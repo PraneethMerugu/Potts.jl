@@ -34,16 +34,21 @@ volume and other totals change by atomic adds, and each copy reads them as they 
 trackers stay exact.
 
 On the CPU, Potts.jl checks every phase before it runs. A phase runs inline, one work item
-after another, when its items share a cell or read each other's cells. A cell is shared
-when two active sub-regions reach it, which happens when a cell is wider than the spacing.
-A copy reads another item's cells through its read sets: the link partners of an edge
-energy, the chain neighbors two links deep of an angle term, referenced cells, and every
-cell for a fold over the cells in a drive, constraint or `@on_copy` update. Every other
-phase runs as one launch. So on the CPU, the energy change of every copy is exact. On a GPU
-nothing is checked, and a copy reads shared and read-set cells while other copies change
-them. A copy whose decision needs a whole-cell search (a `Global`
-connectivity veto without window, the `pieces` tracker off its local fast path) is decided
-after its phase by one work item, with no other copy in flight.
+after another, when its items share a cell or read each other's cells. An item can change
+the owners of its mobile sites and of their mobile proposal neighbors, so a cell is shared
+when the copies of two items can reach it, which happens when a cell is wider than the
+spacing. When a commit also writes other cells (contact-count and Euler trackers, links,
+relationships), every cell within the spacing of a mobile site counts. An item whose
+sites and their neighbors all belong to one cell makes only null copies, so it shares
+nothing. A phase that runs on one task anyway (one thread, or at most 256 blocks) is not
+checked: it runs inline. A copy reads another item's cells through its read sets: the
+link partners of an edge energy, the chain neighbors two links deep of an angle term,
+referenced cells, and every cell for a fold over the cells in a drive, constraint or
+`@on_copy` update. Every other phase runs as one launch. So on the CPU, the energy change
+of every copy is exact. On a GPU nothing is checked, and a copy reads shared and read-set
+cells while other copies change them. A copy whose decision needs a whole-cell search (a
+`Global` connectivity veto without window, the `pieces` tracker off its local fast path) is
+decided after its phase by one work item, with no other copy in flight.
 
 ![The block layout: 3 × 3 blocks, each of 3 × 3 sub-regions 2 sites wide; the active sub-region is the same in every block](../assets/checkerboard-layout.svg)
 
@@ -100,8 +105,9 @@ weak (λ_act = 100), and about 1 % faster at λ_act = 300.
   Julia threads; a phase of at most 256 blocks runs on the calling task. In a threaded
   ensemble, the workgroups of each trajectory share the threads with the other
   trajectories. Threads did not speed up the phases of the cases we measured (PC, AMD
-  Ryzen AI Max+ 395): 2D Graner–Glazier on 576² (5184 blocks) ran at 34–35 ns per site
-  and MCS at 1, 4 and 8 threads. A Merks run on 100² went from 105 to 46 ns per site and
+  Ryzen AI Max+ 395): 2D Graner–Glazier on 576² (5184 blocks) ran at about 33 ns per
+  site and MCS at 1, 4 and 8 threads, and Merks 2008 on 202² (625 blocks) and Fortuna on
+  80² (2000 blocks) ran every phase inline. A Merks run on 100² went from 105 to 46 ns per site and
   MCS at 4 threads, but its phases (144 blocks) run on one task, so the gain comes from
   the rest of the step. Each phase waits for its slowest thread, so start Julia with
   fewer threads than free CPUs.
