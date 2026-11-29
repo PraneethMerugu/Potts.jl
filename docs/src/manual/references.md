@@ -89,9 +89,11 @@ that variable.
 - **Drives and constraints** can read anything through a reference.
 - **Between sweeps**, everything is available.
 
-A copy reads its referents as they are. Under `CheckerboardCPM` another copy of a referent
-may be in flight at the same time, as for any cell the copy reads. A model that reads
-references only between sweeps adds nothing to the copy step.
+Under `CheckerboardCPM` on the CPU, a phase in which one copy reads a referent that
+another copy of the phase can change runs one copy after another, so the read is exact. On
+a GPU another copy of a referent may be in flight at the same time, as for any cell the
+copy reads. A model that reads references only between sweeps adds nothing to the copy
+step.
 
 ## Geometry helpers
 

@@ -19,7 +19,7 @@ proposal law, by default a uniformly drawn neighbor of the target in the proposa
 neighborhood ([Proposal laws](@ref manual-algorithms-proposal-laws)); they differ in how
 targets are chosen.
 
-## How `CheckerboardCPM` works
+## [How `CheckerboardCPM` works](@id manual-algorithms-checkerboard)
 
 The lattice is cut into blocks. Each block has `parts` sub-regions along each axis, each
 `region` sites wide. A phase activates the same sub-region in every block, and one work
@@ -31,7 +31,17 @@ apart that their copies never read or write each other's sites. Each MCS draws
 
 Nothing is locked. Two copies in flight at the same time can change the same cell: its
 volume and other totals change by atomic adds, and each copy reads them as they are. Cell
-trackers stay exact. A copy whose decision needs a whole-cell search (a `Global`
+trackers stay exact.
+
+On the CPU, Potts.jl checks every phase before it runs. A phase runs inline, one work item
+after another, when its items share a cell or read each other's cells. A cell is shared
+when two active sub-regions reach it, which happens when a cell is wider than the spacing.
+A copy reads another item's cells through its read sets: the link partners of an edge
+energy, the chain neighbors two links deep of an angle term, referenced cells, and every
+cell for a fold over the cells in a drive, constraint or `@on_copy` update. Every other
+phase runs as one launch. So on the CPU, the energy change of every copy is exact. On a GPU
+nothing is checked, and a copy reads shared and read-set cells while other copies change
+them. A copy whose decision needs a whole-cell search (a `Global`
 connectivity veto without window, the `pieces` tracker off its local fast path) is decided
 after its phase by one work item, with no other copy in flight.
 
@@ -76,10 +86,11 @@ weak (λ_act = 100), and about 1 % faster at λ_act = 300.
   non-integer values to one (compartments: the cluster volume and surface), a phase whose
   copies can change the totals of one cluster from two blocks runs one block after
   another, so every read of a cluster total is exact. Clusters that span more than one
-  block spacing therefore gain nothing from threads. A copy step that reads another
-  cell's state through an index is not checked yet: at more than one Julia thread, two
-  copies can race there. On a device, the outcome depends on the timing of the work
-  items, so the same seed does not give the same run.
+  block spacing therefore gain nothing from threads. The same holds for read sets: chains,
+  links and references that span blocks make their phases run inline, and a fold over the
+  cells in a drive, constraint or `@on_copy` update makes almost every phase run inline.
+  On a device, the outcome depends on the timing of the work items, so the same seed does
+  not give the same run.
 - **Threads on the CPU.** Each phase runs in workgroups of 256 blocks, spread over the
   Julia threads; a phase of at most 256 blocks runs on the calling task. In a threaded
   ensemble, the workgroups of each trajectory share the threads with the other

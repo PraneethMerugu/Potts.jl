@@ -6199,3 +6199,52 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   puts the root of every copy-zone cell in W. The narrower per-kind form is not built.
 - **Precedent.** No surveyed framework (CompuCell3D, Morpheus, Artistoo and Sultan's
   GPU CPM) tests parallel against serial runs bit for bit; they compare statistics.
+
+## D-363 CPU checkerboard: read sets join the shared-cell check (RL1 parked) (2026-11-28; user ruling; implementer under D-332, D-354 and D-359; amends D-329 "Solvers" and D-332 "Exactness")
+
+- **Ruling.** RL1, the priority rounds of branch `lp/rl1`, is parked and will not be
+  merged. Instead, the existing shared-cell check of `CheckerboardCPM` on the CPU
+  (`_phase_conflict!`) also covers the read sets of the copy step: a phase where a work
+  item's read set meets a cell that another item can change runs inline, one item after
+  another in block order, as a shared-cell phase already does. Every other phase is one
+  launch, as before. So every copy-time read, and the energy change of every copy, is
+  exact on the CPU.
+- **Why.** RL1 was exact without inline phases, but its per-item bookkeeping (a mark and a
+  check per item and round, each folding the box) costs several times one copy attempt.
+  Measured on the PC, 2D Graner–Glazier 576², ns per site and MCS: 215, 88 and 47 at 1, 4
+  and 8 threads, against 32.5 for the inline check at any thread count. Wortel Act: 44.7
+  ms per MCS against 3.3 ms. Fortuna took about 407 rounds per phase, near serial.
+- **Read sets, from RL1.** The compiler emits `CPMFunction.reads(st, p, c, ctx, visit,
+  acc) -> acc`: the link partners of edge energies, the chain neighbors two links deep of
+  angle terms, and every referent that the copy step reads (D-330 drive reads, cell
+  references), recorded while the copy-step code is generated. A model without such reads
+  gets `reads = nothing`, as all ten gate models do. Copy-time reads of other cells go
+  through `CorePotts.read_cell`, whose test log checks that the read sets cover them. In a
+  model with read sets, `@on_copy` may write to a reference only `old`, `new`, 0 or an
+  `ifelse` of these (a `PottsCompileError` otherwise), so a written referent is a cell of
+  the item's own box.
+- **The check.** After the claim scan has stamped every cell an item can change (the box,
+  and the cluster roots of the copy-zone cells under `Footprint(; cluster_roots)`), a
+  second scan folds the read set of every copy-zone cell, once per cell and block. A read
+  cell held by another block, or a cell whose cluster root another block holds, makes the
+  phase run inline. The second scan dispatches on `reads`: with `nothing` it compiles to
+  `false`, so models without read sets pay nothing and keep their kinetics.
+- **Population folds (ruling 2026-11-28, kept).** A fold over the cells or sites in a
+  drive, constraint or `@on_copy` update reads every cell, so its read set is every cell.
+  Such a phase runs inline whenever two items touch a cell; in practice almost every phase
+  does. No snapshot and no live policy. A running total per fold remains the fix if a model
+  needs the speed.
+- **Angle terms.** Their copy-time reads are covered: the triples a copy changes have
+  members at most two links from `old` or `new`, the members' moments change only through
+  copies of the box owners, and the cell variables an angle term reads are ones no
+  `@on_copy` update writes. The `check_algorithm` refusal of D-329 is deleted on every
+  backend. On the CPU, angle terms are exact under `CheckerboardCPM`. A device keeps the
+  lockless path, which does not run the check: a copy reads the centroids of neighbors
+  that other blocks move at the same time, as for link energies and D-330 drive reads.
+- **Tests.** Unit tests of the phase check against a brute-force classification
+  (`checkerboard_passes_tests.jl`), the compiler's read sets and their coverage of every
+  logged read, an isolation check (every item of a phase run as one launch makes the same
+  copies with the same ΔH as it does alone on the phase's start state; the negative control
+  without read sets fails it), and a per-copy brute-force ΔH check of an angle-term model
+  under `CheckerboardCPM` (`test/read_sets_tests.jl`). No thread-count equality test
+  (D-359).
