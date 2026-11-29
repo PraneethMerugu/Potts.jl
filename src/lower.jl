@@ -1037,13 +1037,16 @@ function _lower_slot(i::Entity, ref, env)
     return n in (:surface, :generation, :cluster) ? v : :($(env.T)($v))
 end
 
-# whether `x` is `cluster` or `cluster[c]`: the root cell of a cluster
-function _is_cluster_index(x)
+# whether index `x` is read plainly: 0, a cell of the copy or of the bound sites (`old`,
+# `new`, `id`, `owner[s]`, a bound cell), or an `ifelse` whose branches are only those
+function _plain_index(x)
     x = _unwrap(x)
-    x isa SymbolicUtils.BasicSymbolic || return false
-    iscall(x) && operation(x) === value_at && (x = _unwrap(arguments(x)[1]))
-    i = info(x)
-    return i !== nothing && i.role === :builtin && i.name === :cluster
+    SymbolicUtils.isconst(x) && (x = SymbolicUtils.unwrap_const(x))
+    x isa Real && return !(x isa Bool) && iszero(x)
+    _sort(x) === :cell && return true
+    (x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === ifelse) ||
+        return false
+    return all(_plain_index, arguments(x)[2:3])
 end
 # whether `_lower_deref` reads quantity `i` of a referent
 _derefable(i::Entity) = i.role === :cell || i.role === :builtin && (
@@ -1264,8 +1267,7 @@ function _lower_at(args, env)
     # read as stored at slot `root(e)`, so that the copy step's read sets hold the cell `e`
     # names; the value is a plain read's (a dead cell's stored value, 0 outside the cells)
     length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
-        (!_is_cell_index(args[2]) || _is_cluster_index(args[2])) &&
-        return _lower_slot(i, as_ref(args[2]), env)
+        !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
     if i.role === :kindtable
         # bounds: kinds are in 0:nk - 1; the problem checks nk entries per kind-table axis

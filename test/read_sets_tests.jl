@@ -630,6 +630,32 @@ end
     )
     @test all(c -> read_set(prob, prob.u0, c) == [groups[c]], 1:8)
     @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
+    # an `ifelse` with a branch other than `old`, `new` or 0 is read through `root`: with
+    # the volume in its condition the read set is every cell; with an unwritten variable
+    # in it, the cluster root
+    @potts_model RSIfCluster begin
+        @kinds medium seg
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * volume[ifelse(volume[old] > 9, old, cluster[new])]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model RSIfClusterZero begin
+        @kinds medium seg
+        @variables q(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * volume[ifelse(q[new] > 0, 0, cluster[new])]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    prob = PottsProblem(RSIfCluster(; name = :i), [op8; [cluster => groups]], (0, 2))
+    cap = length(prob.u0.cell.volume)
+    @test all(c -> read_set(prob, prob.u0, c) == 1:cap, 1:8)
+    prob = PottsProblem(
+        RSIfClusterZero(; name = :z), [op8; [cluster => groups, :q => zeros(8)]], (0, 2)
+    )
+    @test all(c -> read_set(prob, prob.u0, c) == [groups[c]], 1:8)
+    @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
 end
 
 @testitem "read sets: CheckerboardCPM phases with read sets on the CPU" setup = [
