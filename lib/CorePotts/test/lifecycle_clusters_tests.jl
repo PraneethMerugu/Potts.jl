@@ -196,27 +196,27 @@ end
             dead_root
         ), SequentialCPM(); save_start = false
     )
-    # trigger, prepare, count, spine; then the re-root (mark, rewrite) only when a root
+    # trigger, prepare, count; then the re-root (mark, rewrite) only when a root
     # is dead
     q = quiet(false)
-    @test run!(q, 0) == 4
+    @test run!(q, 0) == 3
     q = quiet(true)
     st = q.state
     u0 = host(st)
     @test !cl_recount_ok(u0, lat, q.ctx)            # a live cell names a dead root
-    @test run!(q, 0) == 6
+    @test run!(q, 0) == 5
     u = host(st)
     @test cl_recount_ok(u, lat, q.ctx)
     @test u.ownership == u0.ownership
-    @test run!(q, 1) == 4
-    # a round with events: the nine launches, the join, the cluster launches before and
+    @test run!(q, 1) == 3
+    # a round with events: the eight launches, the join, the cluster launches before and
     # the re-root (its work items return at once when no root died)
     busy = init(
         cl_problem(
             Xoshiro(3), lat; n = 30, ncl = 8, spare = 60, r = (0, 1, 0, 0, 0, 0)
         ), SequentialCPM(); save_start = false
     )
-    @test run!(busy, 0) == 14
+    @test run!(busy, 0) == 13
     # no allocation of ours (as in the pipeline's check: the innermost frame of an
     # allocation's backtrace outside Base is in CorePotts' source)
     src = joinpath("CorePotts", "src")
@@ -248,7 +248,7 @@ end
     # cluster centroid (x = 20.5); the plane is normal to x. Root 1 at the low end keeps
     # all its sites, so its daughter 4, the new cluster's root, is empty; at the high end
     # all its sites go to daughter 4, so root 1 is empty. Either way the round re-roots
-    # (mark and rewrite: two launches more than the busy round's twelve).
+    # (mark and rewrite: two launches more than the busy round's eleven).
     lat = Lattice((40, 30))
     cpu = CorePotts.CPU()
     function directed(root_low)
@@ -271,7 +271,7 @@ end
             q.lcache.device, q.f.lifecycle, q.state, q.p, q.ctx, q.key, 0, cpu, nothing
         )
         u = host(q.state)
-        @test n == 14
+        @test n == 13
         @test u.cell.volume[root_low ? 4 : 1] == 0
         @test count(>(0), u.cell.volume) == 4
         # every live cell names a live root

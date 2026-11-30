@@ -694,7 +694,7 @@ end
     @test CorePotts._run_pipeline!(
         b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU(),
         nothing
-    ) == 13
+    ) == 12
 end
 
 @testitem "lifecycle pipeline: pieces negative controls" setup = [
@@ -801,14 +801,14 @@ end
     st, lc = q.state, q.f.lifecycle
     @test CorePotts._run_pipeline!(
         q.lcache.device, lc, st, q.p, q.ctx, q.key, 0, CorePotts.CPU(), nothing
-    ) == 2
+    ) == 1
     # every live cell of four sites or more divides: the round has events
     busy = pl_problem(Xoshiro(3), lat; n = 24, spare = 6, r = (0.0, 1.0, 0.0, 0.0))
     b = init(busy, SequentialCPM(); save_start = false)
     @test CorePotts._run_pipeline!(
         b.lcache.device, b.f.lifecycle, b.state, b.p, b.ctx, b.key, 0, CorePotts.CPU(),
         nothing
-    ) == 9
+    ) == 8
     # As in the site walk's check: an allocation counts as ours when the innermost frame
     # of its backtrace outside Base is in CorePotts' source.
     src = joinpath("CorePotts", "src")
@@ -886,14 +886,14 @@ end
     CorePotts.sync_launch!(D, merge(o, (; st)))
     @test D.launch.st === st && D.args.st === st && D.walk.buffers.σ === st.ownership
     @test D.walk.buffers.volume === st.cell.volume
-    @test run!(integ, st) == 9
+    @test run!(integ, st) == 8
     @test host(st) != new                           # the stages wrote the new arrays
     @test host(integ.state) == old                  # and left the old ones
     @test recount_ok(host(st), lat, o.ctx)
     # negative control: with no reconversion the stages write the stale arrays
     integ, D, o, st = setup()
     old, new = host(integ.state), host(st)
-    @test run!(integ, st) == 9
+    @test run!(integ, st) == 8
     @test host(st) == new && host(integ.state) != old
 end
 

@@ -850,7 +850,7 @@ end
     @test run!(1) > 3
     kind = copy(st.cell.kind)
     st.cell.kind .= ifelse.(st.cell.kind .== 1, Int32(3), st.cell.kind)
-    @test run!(2) == 3
+    @test run!(2) == 2
     st.cell.kind .= kind
     # As in the site walk's check: an allocation counts as ours when the innermost frame
     # of its backtrace outside Base is in CorePotts' source.

@@ -26,7 +26,9 @@
 # The producer runs in the tile shape: each lane evaluates the producer's function at its
 # slots, packs and stores its event and free words and sums its slots; the workgroup adds
 # the lanes, and lane 1 stores the tile's sums. A lane owns its words, so every store is a
-# plain store and the scan uses no atomics. Two launches allocate:
+# plain store. The last workgroup to finish (one atomic add per workgroup,
+# `_alloc_tile_done!`) then runs the spine in the same launch, and one more launch
+# allocates:
 #
 #   spine    (one workgroup) the exclusive scan of the tile counts, the totals, and which
 #            tiles compaction must visit: a tile with an event that wants no daughter (or a
@@ -209,6 +211,7 @@ struct AllocationScan{
     first::V
     free::V
     groupsize::V        # the work items per workgroup of the last probe launch
+    done::V             # (1): the producer's workgroups done this round (0 between rounds)
     params::P           # all of the above and the sizes, in the kernels' device form
     count!::K1
     spine!::K3
@@ -248,7 +251,7 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     return AllocationScan(
         backend, Int(capacity), Int(L), p.Kw * _ALLOC_BITS, p.Ks, p.steps, Val(Int(M)),
         p.tile_map, p.event_words, p.free_words, p.proceed_words, p.counts, p.free_counts,
-        p.sums, p.totals, p.list, p.first, p.free, p.gsz,
+        p.sums, p.totals, p.list, p.first, p.free, p.gsz, p.done,
         _launch_args(spine!, p), count!, spine!, compact!
     )
 end
@@ -259,7 +262,7 @@ function _reconvert(a::AllocationScan)
     return AllocationScan(
         a.backend, a.capacity, a.lanes, a.per_lane, a.spine_per_lane, a.steps, a.bound,
         a.tile_map, a.event_words, a.free_words, a.proceed_words, a.counts, a.free_counts,
-        a.sums, a.totals, a.list, a.first, a.free, a.groupsize,
+        a.sums, a.totals, a.list, a.first, a.free, a.groupsize, a.done,
         _launch_args(a.spine!, _alloc_host(a)), a.count!, a.spine!, a.compact!
     )
 end
@@ -270,7 +273,7 @@ function _alloc_host(a::AllocationScan)
         n = a.capacity, tiles = _alloc_tiles(a), Kw = _alloc_lane_words(a),
         Ks = a.spine_per_lane, a.steps, L = a.lanes, T = _alloc_tile_slots(a), a.tile_map,
         a.event_words, a.free_words, a.proceed_words, a.counts, a.free_counts, a.sums,
-        a.totals, a.list, a.first, a.free, gsz = a.groupsize,
+        a.totals, a.list, a.first, a.free, gsz = a.groupsize, a.done,
     )
 end
 
@@ -289,6 +292,7 @@ function _alloc_params(backend, capacity, L)
         free_counts = z(Int32, tiles), sums = z(Int32, 5, tiles),
         totals = z(Int32, _ALLOC_TOTALS), list = z(Int32, capacity),
         first = z(Int32, capacity), free = z(Int32, capacity), gsz = z(Int32, 1),
+        done = z(Int32, 1),
     )
 end
 
@@ -345,7 +349,9 @@ The producer's part of a round: one launch in the scan's tile shape that evaluat
 returns `(event, daughters, free)`: an integer event code (any nonzero value, negative
 too, is an event), the daughters the event wants (`Int32`; negative read as 0), and
 whether the slot is free (`Bool`). The launch stores the event and free words and each
-tile's counts. `f` runs in a kernel, so it must be device code. It must be pure within the
+tile's counts, and its last workgroup to finish runs the spine: the exclusive scan of the
+tile counts, the totals, the status and the tiles that compaction visits. `f` runs in a
+kernel, so it must be device code. It must be pure within the
 round: [`allocation_allocate!`](@ref) evaluates it again at the event slots and expects
 the same daughters (a walked tile whose daughters differ sets the status). Any per-slot
 result it stores (the trigger's event codes) must be the same at both calls. `args` is
@@ -391,14 +397,14 @@ allocation_args(a::AllocationScan, args) = _launch_args(a.count!, args)
     allocation_allocate!(a::AllocationScan, f, args)
     allocation_allocate!(a::AllocationScan, events, daughters, free)
 
-Enqueue the allocation over the capacity on `a`'s backend (no wait), once the round's
-events are counted with the same `f` and `args` (or vectors). Compaction evaluates `f`
+Enqueue the compaction over the capacity on `a`'s backend (no wait), once the round's
+events are counted (and the spine run) with the same `f` and `args` (or vectors), by
+[`allocation_count!`](@ref). Compaction evaluates `f`
 again at the event slots it walks, for their daughters. The results are in `a.list`,
 `a.first`, `a.free` and `a.totals` ([`AllocationScan`](@ref)). Counts out of range, or
 words and daughters that disagree with the counts of a visited tile, set the status.
 """
 function allocation_allocate!(a::AllocationScan, f::F, args) where {F}
-    _alloc_spine_launch!(a)
     _alloc_compact_launch!(a, f, args)
     return nothing
 end
@@ -434,7 +440,8 @@ function allocation_scan!(
     return nothing
 end
 
-"""The spine launch of `allocation_allocate!` (also timed alone by the benchmark)."""
+"""The spine alone, as the producer's last workgroup runs it (`allocation_count!`): the
+benchmark times it, and the tests run it again on counts they edit."""
 function _alloc_spine_launch!(a::AllocationScan)
     a.spine!(a.params, a.bound; ndrange = a.lanes)
     return nothing
@@ -678,7 +685,46 @@ counts, from `f(args, i)` at every slot.
         _lane_scan_step!(lds, tk, k, Val(4))
         @synchronize
     end
-    _alloc_tile_counts!(p, lds, @index(Group, Linear), @index(Local, Linear))
+    gc = @index(Group, Linear)
+    tc = @index(Local, Linear)
+    _alloc_tile_counts!(p, lds, gc, tc)
+    tc == 1 && _alloc_tile_done!(p, lds)
+    @synchronize
+    # the last workgroup to finish runs the spine (`_alloc_spine!`'s body) over every
+    # tile's counts, in the same order as its own launch
+    # bounds: lds has at least 1 row, 1 counter and 2 buffers
+    spines = @uniform Int(@inbounds lds[1, 1, 2])
+    for _ in 1:spines
+        ts = @index(Local, Linear)
+        _spine_reduce!(lds, p, ts)
+        @synchronize
+        for k in 1:p.steps
+            tk = @index(Local, Linear)
+            _lane_scan_step!(lds, tk, k, Val(4))
+            @synchronize
+        end
+        tz = @index(Local, Linear)
+        _spine_store!(p, lds, tz)
+        tz == 1 && _totals_set!(p, _lane_total(lds, p.steps, p.L, Val(4)))
+    end
+end
+
+"""
+Lane 1 of a producer workgroup, after its tile's counts: counts the workgroup done (an
+acquire-release add, so the last workgroup's lanes read every tile's counts) and sets
+`lds[1, 1, 2]` to 1 in the last workgroup of the launch (which resets the count for the
+next round), else 0. The flag takes no workgroup memory of its own (the scan's buffers
+fill Metal's 32 KB at 1024 lanes): lane 1 has read the lane scan's total, no other lane
+reads the buffers before the barrier that follows, and the spine writes only buffer 1
+until its first barrier, after which every lane has read the flag.
+"""
+@inline function _alloc_tile_done!(p, lds)
+    # bounds: done has 1 entry; lds at least 1 row, 1 counter and 2 buffers
+    n = Atomix.@atomic :acquire_release p.done[1] += Int32(1)
+    fin = n == p.tiles % Int32
+    fin && (@inbounds p.done[1] = Int32(0))
+    @inbounds lds[1, 1, 2] = Int32(fin)
+    return nothing
 end
 
 # ---------------------------------------------------------------------------------------
@@ -852,8 +898,9 @@ end
 end
 
 """
-Pass 1 of the allocation, one workgroup of `L` lanes with `Ks` tile counts each: the
-exclusive prefix of every tile's counts, the visit flags, the totals and the status.
+The spine alone, one workgroup of `L` lanes with `Ks` tile counts each: the exclusive
+prefix of every tile's counts, the visit flags, the totals and the status
+(`_alloc_spine_launch!`; the producer's last workgroup runs the same body).
 """
 @kernel function _alloc_spine!(p, ::Val{M}) where {M}
     lds = @localmem Int32 (M, 4, 2)

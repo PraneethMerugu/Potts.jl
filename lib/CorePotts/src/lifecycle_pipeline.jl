@@ -3,9 +3,9 @@
 # fixed sequence of launches with no host decision on a device:
 #
 #   count     (the scan's tiles) `before`, `release` and the trigger of every slot; the
-#             normalized event code per cell; event and free bits; tile counts
-#   spine     the scan's totals (on the CPU a round without events ends here: the host
-#             reads `totals[1]`, host memory)
+#             normalized event code per cell; event and free bits; tile counts; the
+#             last workgroup runs the spine, the scan's totals (on the CPU a round
+#             without events ends here: the host reads `totals[1]`, host memory)
 #   compact   the event list; daughter `k` takes the `k`-th free slot; the longest prefix
 #             of the divisions that fits proceeds, the rest wait; a transitioning division
 #             that waits is listed without a daughter and still transitions
@@ -32,11 +32,11 @@
 #             trackers), the statistics; one lane advances the serial counter and folds
 #             the round's counts
 #
-# The regions cannot fold into the scan (count, spine, compact): a region is the exact box
+# The regions cannot fold into the scan (count, compact): a region is the exact box
 # of a cell whose event proceeds, so its size is known only after compaction has set the
 # proceed bits and every workgroup of the box pass has added to the box, and the end of a
 # launch is the only barrier across workgroups. So the box pass and the regions are two
-# launches after compaction, nine in all (ten with the rules).
+# launches after compaction, eight in all (nine with the rules).
 #
 # The rules have their own launch so that every rule reads the state before the round's
 # writes: a rule may read another cell's kind, generation and `birth` (`y[partner]`), and
@@ -462,11 +462,11 @@ end
 
 """
 Enqueue the pipeline of MCS `mcs` (an MCS the lifecycle does not check runs `before`
-alone). Returns the number of launches. The spine is the round's probe: the host waits
-for it and reads the event count (`_events_on`, counted in `stats`), and a round without
-events ends there, with the re-root only when a cluster root died (a second read of 4
-bytes). An event round enqueues the re-root, whose work items return at once when no root
-died.
+alone). Returns the number of launches. The count is the round's probe: the host waits
+for it (its last workgroup runs the spine) and reads the event count (`_events_on`,
+counted in `stats`), and a round without events ends there, with the re-root only when a
+cluster root died (a second read of 4 bytes). An event round enqueues the re-root, whose
+work items return at once when no root died.
 """
 function _run_pipeline!(
         D::LifecyclePipeline, lc::Lifecycle, st, p, ctx, key, mcs, backend, stats
@@ -475,8 +475,7 @@ function _run_pipeline!(
     a = _with_round(D.args, (; p, mcs = Int(mcs)))
     n = _lc_prepare!(D, a, a.cl)
     allocation_count!(D.scan, _lc_count, a)
-    _alloc_spine_launch!(D.scan)
-    n += 2
+    n += 1
     _events_on(stats, backend, D) || return n + _lc_quiet_reroot!(D, a, a.cl, stats)
     _alloc_compact_launch!(D.scan, _lc_listed, a)
     # the walk's launches as `site_walk!` makes them, with the rules between pass 2 and
@@ -537,9 +536,9 @@ end
     _scan_events(stats, backend, scan, flagh) -> Bool
 
 The probe of a pipeline round: wait for the work enqueued so far, then read the event
-count of `scan`'s last spine into host vector `flagh` (4 bytes; the wait and the read
-counted in `stats`, neither on the CPU, where the totals are host memory). Whether the
-round has an event.
+count of `scan`'s last count (its spine's totals) into host vector `flagh` (4 bytes; the
+wait and the read counted in `stats`, neither on the CPU, where the totals are host
+memory). Whether the round has an event.
 """
 function _scan_events(stats, backend, scan, flagh)
     sync!(stats, backend)

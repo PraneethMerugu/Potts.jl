@@ -13,8 +13,9 @@
 #             pieces, every live `to` aimed at
 #   count     (the scan's tiles) the candidate of every `from`: an add event with a live
 #             `to`, else a slot event (only with a `fresh` kind); with pieces, an aimed
-#             cell that is no candidate as a target-only entry; no slots
-#   spine     the scan's totals (a round without candidates ends here)
+#             cell that is no candidate as a target-only entry; no slots; the last
+#             workgroup runs the spine, the scan's totals (a round without candidates
+#             ends here)
 #   compact   the candidate list
 #   boxes     the exact boxes of the listed cells
 #   regions   the region offsets (the regions past the walk's bound wait)
@@ -28,8 +29,7 @@
 #   count     the events that convert a site: the add events, then the slot events, each
 #             in id order; the `k`-th slot event takes the `k`-th free slot, and the rest
 #             are deferred; with pieces, the walked targets that receive a site and
-#             convert nothing as target-only entries
-#   spine     (a round that converts nothing ends here)
+#             convert nothing as target-only entries; the spine
 #   compact   the event list (a sub-list of the walked candidates, so its regions fit)
 #   regions   on the decide stage's boxes: the event records (target, its kind); with
 #             pieces, an add event whose target is not walked waits (it keeps its sites)
@@ -301,9 +301,10 @@ end
 
 """
 Enqueue pass `ph` of MCS `mcs` through its pipeline `D`, whose stage arguments hold state
-`st` (`sync_launch!`). Returns the number of launches. The first spine is the round's
-probe: the host waits for it and reads the candidates' count (`_scan_events`, counted in
-`stats`), so a round without candidates ends after it (three launches). Every later launch
+`st` (`sync_launch!`). Returns the number of launches. The first count is the round's
+probe (its last workgroup runs the spine): the host waits for it and reads the
+candidates' count (`_scan_events`, counted in `stats`), so a round without candidates ends
+after it (two launches). Every later launch
 has a size fixed by the pipeline, and the events of the second count are a subset of the
 candidates (a candidate that converts a site, or a target-only entry that the first count
 listed), so a round with candidates runs all of its launches without a second probe; with
@@ -320,8 +321,7 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend,
     kn, cap, items, scan = D.kernels, D.scan.capacity, D.items, D.scan
     kn.prepare!(a; ndrange = cap)
     allocation_count!(scan, _cv_count, a)
-    _alloc_spine_launch!(scan)
-    _scan_events(stats, backend, scan, D.flagh) || return 3
+    _scan_events(stats, backend, scan, D.flagh) || return 2
     _alloc_compact_launch!(scan, _cv_listed, a)
     w, h = D.walk, D.hooks
     _walk_regions_launch!(w, h.decide, a)
@@ -329,11 +329,10 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend,
     nl = _cv_low_launch!(D.bufs.low, w, a, h)
     kn.middle!(a; ndrange = cap)
     allocation_count!(scan, _cv_event_count, a)
-    _alloc_spine_launch!(scan)
     _alloc_compact_launch!(scan, _cv_slot_count, a)
     _walk_relist_launch!(w, h.walk, a)
     kn.pre!(a, items; ndrange = items)
-    n = 13 + nl
+    n = 11 + nl
     if ph.writes! !== nothing
         parts = ntuple(Val, h.wparts)
         n += sum(map(_CvWritePart(D, p, mcs, h.wparts), parts))

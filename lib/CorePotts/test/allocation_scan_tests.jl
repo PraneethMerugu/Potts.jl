@@ -518,7 +518,8 @@ function alloc_rounds(backend, todev, a, rounds, rng)
     g = cld(tiles, 2)
     slots = min(g * T, n) - (g - 1) * T
     # negative controls. A count out of range sets the status: nothing proceeds, no tile
-    # is visited, and the result differs from the reference.
+    # is visited, and the result differs from the reference. The count's launch ran the
+    # spine, so it runs again on the edited count.
     events = collect(.!free .& (rand(rng, n) .< 0.3))
     daughters = Int32.(rand(rng, 0:2, n))
     ref = alloc_reference(events, daughters, free)
@@ -528,6 +529,7 @@ function alloc_rounds(backend, todev, a, rounds, rng)
         )
         args, _ = trigger!(a, todev, codes, rng, events, daughters, fd)
         set_count!(a, which, g, Int32(v))
+        CorePotts._alloc_spine_launch!(a)
         allocation_allocate!(a, stand_in_trigger, args)
         r = alloc_result(a)
         @test r.totals[6] == 1 && r.totals[4] == 0 && r.totals[5] == 0
