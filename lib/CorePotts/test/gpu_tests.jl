@@ -788,6 +788,26 @@ end
     end
 end
 
+@testitem "device: statistics read after step! equal the CPU's" setup = [
+    CP_gpu,
+] tags = [:corepotts, :gpu, :device, :gpu_only] begin
+    @testset "device: statistics read after step! equal the CPU's" begin
+        prob = events_stats_problem(; T = Float32)
+        # `integ.stats` read straight after the steps, with no other read point
+        function counts(backend)
+            integ = init(prob, CheckerboardCPM(); backend, save_everystep = false)
+            for _ in 1:7
+                step!(integ)
+            end
+            s = integ.stats.lifecycle
+            return (; s.divisions, s.removals, s.transitions, s.deferred)
+        end
+        cpu = counts(CorePotts.CPU())
+        @test cpu == (; divisions = 3, removals = 1, transitions = 1, deferred = 0)
+        @test counts(PottsDevices.device_backend()) == cpu
+    end
+end
+
 @testitem "device: pieces columns equal a recount after lifecycle events" setup = [
     CP_gpu,
 ] tags = [:corepotts, :gpu, :device, :gpu_only] begin

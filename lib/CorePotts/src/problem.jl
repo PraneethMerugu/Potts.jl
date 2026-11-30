@@ -1332,11 +1332,7 @@ volumes(current_state(integ))
 See also [`PottsIntegrator`](@ref).
 """
 function current_state(integ::PottsIntegrator)
-    sync!(_stats(integ), integ.backend)
-    _fold_lifecycle!(integ)
-    _fold_track!(integ)
-    _fold_deferred!(integ)
-    _fold_counts!(integ)
+    _fold_all!(integ)
     snap = snapshot(_stats(integ), integ.backend, integ.state)
     # (a run with derivative parts: its fields as Duals)
     return tangent_snapshot(_stats(integ), integ.ctx, snap)
@@ -1349,12 +1345,30 @@ function Base.getproperty(integ::PottsIntegrator, name::Symbol)
     name === :ps && return SymbolicIndexingInterface.ParameterIndexingProxy(integ)
     name === :tdir && return 1
     name === :sol && return invokelatest(PottsSolution, integ)
-    # a read of `integ.stats`: on a device the field groups' status words are read first
-    # (one synchronization), so `integ.stats.fields` counts every window so far, as
-    # `field_stats` does; the solver itself reads `_stats(integ)`
-    name === :stats && !Exec.ishost(getfield(integ, :backend)) &&
-        _read_statuses!(_stats(integ), getfield(integ, :ctx))
+    # a read of `integ.stats` is a host read point on every backend: on a device the field
+    # groups' status words are read first, so `integ.stats.fields` counts every window so
+    # far, as `field_stats` does; then every count kept on the device or in per-block
+    # counters is folded in (`_fold_all!`; one synchronization on a device), so a read
+    # gives the same counts on every backend. The solver itself reads `_stats(integ)`
+    name === :stats && _read_stats!(integ)
     return getfield(integ, name)
+end
+function _read_stats!(integ)
+    Exec.ishost(getfield(integ, :backend)) ||
+        _read_statuses!(_stats(integ), getfield(integ, :ctx))
+    _fold_all!(integ)
+    return nothing
+end
+# the host read point of the counts: a synchronization, then the lifecycle and conversion
+# statistics with the frozen-mask counts, the accepted energy change, the deferred
+# refusals and the copy counts folded into `integ.stats`
+function _fold_all!(integ)
+    sync!(_stats(integ), integ.backend)
+    _fold_lifecycle!(integ)
+    _fold_track!(integ)
+    _fold_deferred!(integ)
+    _fold_counts!(integ)
+    return nothing
 end
 function Base.propertynames(integ::PottsIntegrator)
     return (fieldnames(typeof(integ))..., :u, :ps, :tdir, :sol)
@@ -1765,9 +1779,10 @@ it then reads back its counts (one small transfer).
 
 On a device, the integrator's own refreshes after lifecycle events run on the device.
 `integrator.nmobile`, `integrator.stats.attempts` and `stats.refreshes` are brought up to
-date at the host read points (a save, `current_state`, `checkpoint`, the end of `solve!`)
-and by any direct `refresh_frozen!`. Code that calls `step!` directly and reads them in
-between sees lagging values; the mask itself is always current.
+date at the host read points (a save, `current_state`, `checkpoint`, a read of
+`integrator.stats`, the end of `solve!`) and by any direct `refresh_frozen!`. Code that
+calls `step!` directly and reads `integrator.nmobile` in between sees a lagging value; the
+mask itself is always current.
 
 # Arguments
 - `integrator::PottsIntegrator`: the integrator.

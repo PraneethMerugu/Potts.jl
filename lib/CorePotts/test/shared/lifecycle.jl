@@ -138,6 +138,34 @@ function pieces_lifecycle_problem(; T = Float64)
     )
     return PottsProblem(f, st, lat, (0, 7), gg_params(T))
 end
+# Frozen dynamics, so only the lifecycle changes σ and the events are the same on every
+# backend: cells 1, 2 and 3 divide at MCS 1, 2 and 3, cell 2 is removed at MCS 5 and cell 3
+# becomes kind 2 at MCS 6
+function events_stats_problem(; T = Float64)
+    lat = Lattice((30, 30))
+    σ = zeros(Int32, 30, 30)
+    σ[4:13, 4:9] .= 1
+    σ[18:25, 4:9] .= 2
+    σ[18:23, 18:27] .= 3
+    st = lc_state(σ, Int32[1, 1, 1], lat; capacity = 8)
+    trigger(st, p, ctx, key, mcs, c) = if mcs == c && c <= 3
+        EVENT_DIVIDE
+    elseif mcs == 5 && c == 2
+        EVENT_REMOVE
+    elseif mcs == 6 && c == 3
+        EVENT_TRANSITION
+    else
+        EVENT_NONE
+    end
+    lc = Lifecycle(
+        trigger; normal = AlongMajorAxis{T}(), kind = (st, p, ctx, key, mcs, c) -> Int32(2)
+    )
+    f = CPMFunction(
+        gg_delta_H; commit! = gg_commit!, temperature = gg_temperature,
+        constraint = frozen_dynamics, lifecycle = lc
+    )
+    return PottsProblem(f, st, lat, (0, 7), gg_params(T))
+end
 # every saved state's pieces columns equal a recount from its σ
 function pieces_match_recount(sol, lat)
     return all(sol.u) do u

@@ -298,8 +298,10 @@ end
         @test count(!, Array(integ.ctx.mobility.frozen)) == 900
         # MCS S+1: no read-back …
         step!(integ)
-        @test integ.nmobile == 900 - 36 && integ.stats.lifecycle.removals == 0
-        # … until a host read point
+        @test integ.nmobile == 900 - 36
+        # … until a host read point: a read of `integ.stats` is one, as is
+        # `current_state(integ)`
+        @test integ.stats.lifecycle.removals == 1 && integ.nmobile == 900
         current_state(integ)
         @test integ.nmobile == 900 && integ.stats.lifecycle.removals == 1
         # D-253: the Int64 width (forced; it is the width above 2³¹ − 1 sites) on the
