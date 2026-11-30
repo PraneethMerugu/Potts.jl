@@ -1221,7 +1221,7 @@ Base.@nospecializeinfer function _init(
         CheckerboardCache(
             backend, lat, prob.f, ctx.proposal;
             alg.region, alg.parts, alg.switches, min_read = _copy_step_reach(prob, ctx),
-            cell = state.cell, launch = (; st = state, f = kf, ctx, law, key)
+            launch = (; st = state, f = kf, ctx, law, key)
         ) :
         _skips_interior(alg) ?
         BoundaryCache(state.ownership, ctx.mobility, ctx.lattice, ctx.proposal) :
@@ -2408,8 +2408,9 @@ end
 
 A SciML ensemble of Potts runs. Trajectory `i` solves
 `remake(prob′; replica = prob.replica + i)`, where `prob′ = prob_func(prob, ctx)` (default:
-`prob`), so trajectories are independent and reproducible: trajectory `i` equals
-`solve(remake(prob; replica = prob.replica + i), alg)`.
+`prob`), so trajectories are independent: trajectory `i` is a run of
+`solve(remake(prob; replica = prob.replica + i), alg)`, and equals it bit for bit when
+`alg` is deterministic (as `SequentialCPM` is, and `CheckerboardCPM` on one Julia thread).
 """
 function SciMLBase.EnsembleProblem(
         prob::PottsProblem; prob_func = SciMLBase.DEFAULT_PROB_FUNC,
