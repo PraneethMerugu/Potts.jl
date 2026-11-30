@@ -28,9 +28,9 @@
 #   pass 2   (one launch) the same walk writes the new owners
 #   label    (four launches, only with `pieces`) the connected components of the event
 #            cells and their targets over the same items, from the new owners
-#   fold     (one launch) one lane per event reduces its partials by a fixed pairwise
-#            tree, updates the trackers of its cell and of its daughter and empties the
-#            cell's box
+#   fold     (one launch) the lanes of a workgroup reduce the partials of its events by a
+#            fixed pairwise tree, one level at a time; then one lane per event updates
+#            the trackers of its cell and of its daughter and empties the cell's box
 #   join     (one launch, only with record targets) one lane per add target sorts the
 #            events that add to it into list order and adds their partials in that order.
 #            A target's join is serial: for `m` events the sort takes about
@@ -891,7 +891,7 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G
         probe(() -> _walk_regions!(b)(a, V, h, args; ndrange = M)),
         probe(() -> _walk_pass1!(b)(a, f, g, args; ndrange = M)),
         probe(() -> _walk_pass2!(b)(a, f, g, args, h; ndrange = M)),
-        probe(() -> _walk_fold!(b)(a, h, args; ndrange = M)),
+        probe(() -> _walk_fold!(b)(a, V, h, args; ndrange = M)),
         q.tg === nothing ? M : probe(() -> _walk_join!(b)(a, h, args; ndrange = M)),
         isempty(q.pieces) ? M :
             probe(() -> _walk_label!(b)(a, _LabelHook(), h, args; ndrange = M)),
@@ -1029,7 +1029,7 @@ _walk_label_launches(w::SiteWalk) = isempty(w.params.pieces) ? 0 : 4
 
 """The fold alone (the benchmark times it)."""
 function _walk_fold_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
-    w.fold!(w.params, h, args; ndrange = w.chunks * w.lanes)
+    w.fold!(w.params, w.bound, h, args; ndrange = w.chunks * w.lanes)
     return nothing
 end
 
@@ -2788,22 +2788,10 @@ end
 end
 
 """
-Event `k`'s partials reduced into its first slot by a fixed pairwise tree, then folded
-into the trackers. Its partials are the `n` slots `j0, …, j0 + n - 1` of the chunks that
-hold its items (`Q` items per chunk); at each level `h = 1, 2, 4, …` slot `j0 + a` takes
-slot `j0 + a + h` for every `a` that is a multiple of `2h`.
+Event `k`'s partials, already reduced into its first slot `j0` (`n` slots; see
+`_walk_fold_level!`), folded into the trackers.
 """
-@inline function _walk_fold_event_tree!(p, hooks::H, args, k, Q) where {H}
-    j0, n = _walk_event_slots(p, k, Q)
-    h = 1
-    while h < n
-        a = 0
-        while a + h < n
-            _walk_slot_merge!(p, j0 + a, j0 + a + h)
-            a += 2h
-        end
-        h *= 2
-    end
+@inline function _walk_fold_event_finish!(p, hooks::H, args, k, j0, n) where {H}
     acc = _walk_zero(p, p.lat)
     d = _walk_daughter(p, k)
     if n > 0
@@ -2815,6 +2803,38 @@ slot `j0 + a + h` for every `a` that is a multiple of `2h`.
     hooks.fold(args, @inbounds(p.list[k]), k, d)
     _walk_fold_event!(p, k, acc)
     return nothing
+end
+
+"""
+One level `h` (1, 2, 4, …) of the fixed pairwise trees of the events of a batch: in the
+tree of an event with `n` slots `j0, …, j0 + n - 1`, slot `j0 + a` takes slot `j0 + a + h`
+for every `a` that is a multiple of `2h` (`a + h < n`). Lane `t` of the batch's `W` lanes
+takes the pairs `a = 2h·(t - 1), 2h·(t - 1 + W), …` of every event of the batch; `slots`
+holds each event's `(n, j0)` (rows 1 and 2). The pairs of a level are disjoint, and the
+levels are separated by barriers, so every merge adds the same two slots as a serial tree.
+"""
+@inline function _walk_fold_level!(p, slots, h, t, W)
+    for u in 1:W
+        # bounds: u ≤ W ≤ the rows of slots; 2 columns
+        n, j0 = Int(@inbounds slots[u, 1]), Int(@inbounds slots[u, 2])
+        a = 2h * (t - 1)
+        while a + h < n
+            _walk_slot_merge!(p, j0 + a, j0 + a + h)
+            a += 2h * W
+        end
+    end
+    return nothing
+end
+
+"""The levels of the deepest tree of a batch (`slots`, `W` events): `⌈log₂ n⌉` for its
+largest slot count `n`."""
+@inline function _walk_fold_levels(slots, W)
+    n = 1
+    for u in 1:W
+        # bounds: u ≤ W ≤ the rows of slots
+        n = max(n, Int(@inbounds slots[u, 1]))
+    end
+    return 8 * sizeof(Int) - leading_zeros(n - 1)
 end
 
 """The partial slots of event `k` (`Q` items per chunk): the first, `j0`, and their number
@@ -2835,21 +2855,12 @@ end
     return nothing
 end
 
-"""Lane `t` of workgroup `wg` folds the events `lane, lane + G·W, …` of the round when it
-is valid. When pass 1 has made it invalid (it walked items: `S > 0`), the lane clears the
-events' partial slots instead, so the next round does not read them. It also empties the
-box of every listed event cell, valid round or not."""
-@inline function _walk_fold_lane!(p, h::H, args, wg, t) where {H}
-    S = Int(@inbounds p.wtot[_WALK_ITEMS])
-    m = ifelse(S > 0, _walk_walked(p), 0)
-    Q = ifelse(S > 0, cld(S, max(p.G, 1)), 1)
+"""Lane `t` of workgroup `wg`, after the events' folds (`_walk_fold!`): it empties the box
+of every listed event cell `t, t + G·W, …` of its workgroup, valid round or not, and folds
+the third cells' and the cluster labels' changes."""
+@inline function _walk_fold_tail!(p, wg, t)
     ok = _walk_valid(p)
     n = p.G * p.W
-    k = (wg - 1) * p.W + t
-    while k <= m
-        ok ? _walk_fold_event_tree!(p, h, args, k, Q) : _walk_event_clear!(p, k, Q)
-        k += n
-    end
     k = (wg - 1) * p.W + t
     while k <= _walk_events(p)
         # bounds: k ≤ m ≤ the capacity, the length of list
@@ -2859,6 +2870,15 @@ box of every listed event cell, valid round or not."""
     _walk_third_fold!(p.w3, p, ok, (wg - 1) * p.W + t, n)
     _walk_label_fold!(p.clusters, ok, (wg - 1) * p.W + t, n)
     return nothing
+end
+
+"""Event `k` of a batch (lane `t`, base `kb`) and its slots: `(k, j0, n)`; `n = 0` past
+the walked events or in a round that pass 1 made invalid."""
+@inline function _walk_fold_event_slots(p, kb, t, m, Q, ok)
+    k = kb + t
+    (ok & (k <= m)) || return k, 0, 0
+    j0, n = _walk_event_slots(p, k, Q)
+    return k, j0, n
 end
 
 """The listed labels `k, k + n, …` of the cluster trackers: in a valid round each adds its
@@ -2955,14 +2975,56 @@ end
 end
 
 """
-The fold, `G` workgroups of `W` lanes over the listed events, one lane per event: each
-event's partials by a fixed tree into its cell's and its daughter's trackers.
+The fold, `G` workgroups of `W` lanes over the listed events, in batches of `W` events
+per workgroup (events `kb + 1, …, kb + W`, `kb = (wg - 1)·W, (wg - 1 + G)·W, …`): the
+workgroup's lanes reduce the partials of the batch's events together, one tree level at a
+time (`_walk_fold_level!`), then lane `t` folds event `kb + t` into its cell's and its
+daughter's trackers. In a round that pass 1 made invalid (it walked items: `S > 0`), the
+lanes clear the events' partial slots instead, so the next round does not read them.
 """
-@kernel function _walk_fold!(p, h::H, args) where {H}
+@kernel function _walk_fold!(p, ::Val{M}, h::H, args) where {M, H}
+    slots = @localmem Int32 (M, 2)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
     _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    _walk_fold_lane!(p, h, args, wg, t)
+    S = @uniform Int(@inbounds p.wtot[_WALK_ITEMS])
+    m = @uniform ifelse(S > 0, _walk_walked(p), 0)
+    Q = @uniform ifelse(S > 0, cld(S, max(p.G, 1)), 1)
+    # the same count of batches in every workgroup (uniform), so a workgroup may run a
+    # last batch without events
+    batches = @uniform cld(m, p.G * p.W)
+    for b in 0:(batches - 1)
+        wb = @index(Group, Linear)
+        tb = @index(Local, Linear)
+        kb = (wb - 1 + b * p.G) * p.W
+        k, j0, n = _walk_fold_event_slots(p, kb, tb, m, Q, _walk_valid(p))
+        # bounds: tb ≤ W ≤ M, the rows of slots; 2 columns
+        @inbounds slots[tb, 1] = n % Int32
+        @inbounds slots[tb, 2] = j0 % Int32
+        @synchronize
+        levels = @uniform _walk_fold_levels(slots, p.W)
+        for lv in 1:levels
+            tl = @index(Local, Linear)
+            _walk_fold_level!(p, slots, 1 << (lv - 1), tl, p.W)
+            @synchronize
+        end
+        we = @index(Group, Linear)
+        te = @index(Local, Linear)
+        ke = (we - 1 + b * p.G) * p.W + te
+        if ke <= m
+            # bounds: te ≤ W ≤ M, the rows of slots
+            ne, je = Int(@inbounds slots[te, 1]), Int(@inbounds slots[te, 2])
+            if _walk_valid(p)
+                _walk_fold_event_finish!(p, h, args, ke, je, ne)
+            else
+                _walk_event_clear!(p, ke, Q)
+            end
+        end
+        @synchronize
+    end
+    wt = @index(Group, Linear)
+    tt = @index(Local, Linear)
+    _walk_fold_tail!(p, wt, tt)
 end
 
 # ---------------------------------------------------------------------------------------
