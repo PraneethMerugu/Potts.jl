@@ -174,15 +174,28 @@ function ConvertPipeline(
     )
     o = (; st, ctx = _cv_strip(ctx), key)
     host = _cv_host(o, ph, bufs, backend)
-    k = _groupsize_probe!(backend)
-    round = (; p, mcs = 0, stamp = Int32(0), wpart = Val(1))
-    pa = _with_round(_launch_args(k, host), round)
-    Ms = _scan_lanes(backend, _probe_groupsize(backend, cld(cap, _ALLOC_BITS)))
-    gp(f::F) where {F} = _kernel_groupsize(backend, Val(Ms), f, pa)
-    scan = AllocationScan(
-        backend, cap,
-        min(Ms, gp(_cv_count), gp(_cv_listed), gp(_cv_event_count), gp(_cv_slot_count)), Ms
+    lat, tr = o.ctx.lattice, _lc_trackers(st, o.ctx)
+    N = ndims(lat)
+    # The probes launch with the argument types of the rounds, so the kernels they compile
+    # are the rounds': the scan's and the walk's results and the walk's boxes are empty
+    # stand-ins of their types until both are built (kept alive in `stand`: converted
+    # arguments hold no reference)
+    sb = _alloc_params(backend, 1, 1)
+    stand = merge(
+        _lc_probe_args(backend, nsites(lat)),
+        _cv_walk_args(sb, _walk_empty_boxes(backend, N, 1, site_index_type(nsites(lat))))
     )
+    a0 = _with_round(
+        _launch_args(_groupsize_probe!(backend), merge(host, stand)),
+        (; p, mcs = 0, stamp = Int32(0), wpart = Val(1))
+    )
+    Ms = _scan_lanes(backend, _probe_groupsize(backend, cld(cap, _ALLOC_BITS)))
+    # the count and the compaction of the candidates, then of the events
+    gp(f::F, c::C) where {F, C} = _kernel_groupsize(backend, Val(Ms), f, a0, c)
+    Ls = GC.@preserve stand min(
+        Ms, gp(_cv_count, _cv_listed), gp(_cv_event_count, _cv_slot_count)
+    )
+    scan = AllocationScan(backend, cap, Ls, Ms)
     hooks = (;
         walk = WalkHooks(;
             event = _cv_event!, target = _cv_target, site = _cv_site!, origin = _cv_origin
@@ -191,31 +204,27 @@ function ConvertPipeline(
         wexp = WalkHooks(; site = _cv_wexp!), wsum = WalkHooks(; site = _cv_wsum!),
         wparts = Val(_cv_nparts(map(P -> P(st), ph.wcols))),
     )
-    lat, tr = o.ctx.lattice, _lc_trackers(st, o.ctx)
-    N = ndims(lat)
-    # stand-in boxes for the probe (the walk's are not built yet)
-    stand = _walk_empty_boxes(backend, N, 1, site_index_type(nsites(lat)))
-    a0 = _with_round(
-        _launch_args(
-            k, merge(host, _lc_scan_args(scan, nothing), _cv_walk_args(scan, stand))
-        ), round
-    )
     M = _scan_lanes(backend, _probe_groupsize(backend, nsites(lat)))
     pp = _walk_params(scan, lat, st.ownership, st.cell.kind, tr, 1, 1; targets = true)
-    gs(g, h) = _walk_groupsize(backend, Val(M), pp, _cv_record, g, a0, h)
-    L = min(
-        M, gs(_cv_owner, hooks.walk), gs(_cv_keep, hooks.decide),
-        _cv_low_groups(bufs.low, gs, hooks)
-    )
-    # the write rounds run (and compile) only for a pass with writes: without them the
-    # hooks call `nothing`, which a device compiler refuses even where it never runs
-    if ph.writes! !== nothing
-        L = min(L, gs(_cv_keep, hooks.wexp), gs(_cv_keep, hooks.wsum))
+    # every kernel a round launches, and no other: the walk with its own hooks; the
+    # regions and pass 2 of the decide stage; pass 2 alone of the other stages
+    gs(h, R) = _walk_groupsize(backend, Val(M), pp, _cv_record, _cv_keep, a0, h, R)
+    walk = GC.@preserve stand begin
+        L = min(
+            M, _walk_groupsize(backend, Val(M), pp, _cv_record, _cv_owner, a0, hooks.walk),
+            gs(hooks.decide, Val(true)), _cv_low_groups(bufs.low, gs, hooks)
+        )
+        # the write rounds run (and compile) only for a pass with writes: without them
+        # the hooks call `nothing`, which a device compiler refuses even where it never
+        # runs
+        if ph.writes! !== nothing
+            L = min(L, gs(hooks.wexp, Val(false)), gs(hooks.wsum, Val(false)))
+        end
+        SiteWalk(
+            scan, lat, st.ownership, st.cell.kind, tr, L, M;
+            rule = (_cv_record, _cv_owner, a0), hooks = hooks.walk, items
+        )
     end
-    walk = SiteWalk(
-        scan, lat, st.ownership, st.cell.kind, tr, L, M;
-        rule = (_cv_record, _cv_owner, a0), hooks = hooks.walk, items
-    )
     wa = _cv_walk_args(scan, walk.buffers.boxes)
     args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk), wa))
     l = walk.lanes
@@ -617,7 +626,7 @@ function _cv_low_launch!(::_PairedArray, w, a, h)
     return 1
 end
 _cv_low_groups(::AbstractArray, gs::F, h) where {F} = typemax(Int)
-_cv_low_groups(::_PairedArray, gs::F, h) where {F} = gs(_cv_keep, h.low)
+_cv_low_groups(::_PairedArray, gs::F, h) where {F} = gs(h.low, Val(false))
 
 """Pass 2's site hook: the ownership hook at a moved site."""
 @inline function _cv_site!(a, i, x, c, n, κ)

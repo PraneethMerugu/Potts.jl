@@ -97,9 +97,10 @@
 # producer, spine and compaction scan four `Int32` counters in two buffers: 32 KB at 1024
 # lanes, exactly Metal's limit, so no kernel holds any other workgroup memory.
 #
-# Launches: every kernel has a static workgroup of `L` items and takes the scan's buffers
-# and sizes as one NamedTuple converted to its device form once, at construction
-# (`params`); KernelAbstractions then converts nothing else per launch.
+# Launches: every kernel is launched with a workgroup of `L` items, given at the launch
+# (the kernel type does not hold it, so the probe's compiled kernel is the rounds'), and
+# takes the scan's buffers and sizes as one NamedTuple converted to its device form once,
+# at construction (`params`); KernelAbstractions then converts nothing else per launch.
 #
 # Index bounds of the `@inbounds` below: a slot `i` is ≤ the capacity `n`, the length of
 # the producer's inputs; a word `w` is ≤ the words, `⌈n / 32⌉`, the length of both word
@@ -183,8 +184,9 @@ launches allocate. `producer = (f, args)` gives the producer's function and argu
 the rounds (device arrays, or [`allocation_args`](@ref)): the count and compact kernels
 inline `f`, and a heavy `f` may allow fewer work items per workgroup (a backend may size
 each compiled kernel's limit, as Metal does), so the probe launches them with these types.
-Without it the probe uses flag inputs (`events`, `daughters`, `free`). Rounds must use `f`
-and `args` of the probed types; another producer may need a scan of its own.
+`compact = c` gives the function of the rounds' compaction when it is not `f`. Without a
+producer the probe uses flag inputs (`events`, `daughters`, `free`). Rounds must use
+functions and `args` of the probed types; another producer may need a scan of its own.
 """
 struct AllocationScan{
         B, V <: AbstractVector{Int32}, W <: AbstractVector{UInt32},
@@ -215,11 +217,13 @@ struct AllocationScan{
     compact!::K4
 end
 
-function AllocationScan(backend, capacity::Integer; producer = nothing)
+function AllocationScan(
+        backend, capacity::Integer; producer = nothing, compact = nothing
+    )
     _check_capacity(capacity)
     M = _scan_lanes(backend, _probe_groupsize(backend, cld(capacity, _ALLOC_BITS)))
     f, args = something(producer, (_flag_slot, _flag_args(backend)))
-    L = min(M, _kernel_groupsize(backend, Val(M), f, args))
+    L = min(M, _kernel_groupsize(backend, Val(M), f, args, something(compact, f)))
     return AllocationScan(backend, capacity, L, M)
 end
 
@@ -243,8 +247,8 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     _check_capacity(capacity)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
     p = _alloc_params(backend, capacity, L)
-    count! = _alloc_count!(backend, Int(L))
-    spine!, compact! = _alloc_spine!(backend, Int(L)), _alloc_compact!(backend, Int(L))
+    count! = _alloc_count!(backend)
+    spine!, compact! = _alloc_spine!(backend), _alloc_compact!(backend)
     return AllocationScan(
         backend, Int(capacity), Int(L), p.Kw * _ALLOC_BITS, p.Ks, p.steps, Val(Int(M)),
         p.tile_map, p.event_words, p.free_words, p.proceed_words, p.counts, p.free_counts,
@@ -357,7 +361,8 @@ The second form reads `events` and `free` (`Bool`) and `daughters` (`Int32`), on
 slot of the capacity.
 """
 function allocation_count!(a::AllocationScan, f::F, args) where {F}
-    a.count!(a.params, f, args, a.bound; ndrange = _alloc_tiles(a) * a.lanes)
+    n = _alloc_tiles(a) * a.lanes
+    a.count!(a.params, f, args, a.bound; ndrange = n, workgroupsize = a.lanes)
     return nothing
 end
 
@@ -436,13 +441,14 @@ end
 
 """The spine launch of `allocation_allocate!` (also timed alone by the benchmark)."""
 function _alloc_spine_launch!(a::AllocationScan)
-    a.spine!(a.params, a.bound; ndrange = a.lanes)
+    a.spine!(a.params, a.bound; ndrange = a.lanes, workgroupsize = a.lanes)
     return nothing
 end
 
 """The compaction launch of `allocation_allocate!` (also timed alone by the benchmark)."""
 function _alloc_compact_launch!(a::AllocationScan, f::F, args) where {F}
-    a.compact!(a.params, f, args, a.bound; ndrange = _alloc_tiles(a) * a.lanes)
+    n = _alloc_tiles(a) * a.lanes
+    a.compact!(a.params, f, args, a.bound; ndrange = n, workgroupsize = a.lanes)
     return nothing
 end
 
@@ -705,16 +711,18 @@ function _probe_groupsize(backend, n::Integer)
 end
 
 """
-    _kernel_groupsize(backend, Val(M), f, args) -> Int
+    _kernel_groupsize(backend, Val(M), f, args, c = f) -> Int
 
 The fewest work items per workgroup that the backend picks for the producer, spine and
-compact kernels, the first and last with the producer's `f` and `args` inlined, launched
-over `M` items with the workgroup left open: the backend sizes it from the compiled
-kernel's own limit (on Metal each pipeline has its own). The probe's buffers have the
-scan's types and its sizes are zero, so the launches call no `f`, and read and store
-nothing but the workgroup size.
+compact kernels, the first with the producer's `f` and the last with the compaction's `c`
+inlined, both with `args`, launched over `M` items with the workgroup left open: the
+backend sizes it from the compiled kernel's own limit (on Metal each pipeline has its
+own). The probe's buffers have the scan's types and its sizes are zero, so the launches
+call no `f`, and read and store nothing but the workgroup size. The rounds launch the
+same kernels with their workgroup size given, so a kernel that the probe compiled for the
+rounds' argument types is the one the rounds run.
 """
-function _kernel_groupsize(b, V::Val{M}, f::F, args) where {M, F}
+function _kernel_groupsize(b, V::Val{M}, f::F, args, c::C = f) where {M, F, C}
     p = merge(
         _alloc_params(b, 1, 1),
         (; n = 0, tiles = 0, Kw = 1, Ks = 1, steps = 0, L = 1, T = 1)
@@ -723,7 +731,7 @@ function _kernel_groupsize(b, V::Val{M}, f::F, args) where {M, F}
     a = _launch_args(_groupsize_probe!(b), p)     # the scan's argument type
     w0 = probe(() -> _alloc_count!(b)(a, f, args, V; ndrange = M))
     w1 = probe(() -> _alloc_spine!(b)(a, V; ndrange = M))
-    w2 = probe(() -> _alloc_compact!(b)(a, f, args, V; ndrange = M))
+    w2 = probe(() -> _alloc_compact!(b)(a, c, args, V; ndrange = M))
     return min(w0, w1, w2)
 end
 

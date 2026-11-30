@@ -116,7 +116,7 @@ resident workgroups per compute unit for the kernel's registers and workgroup me
 times the device's compute units.
 """
 function CorePotts._concurrent_groups(::ROCBackend, obj, L, args...)
-    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, nothing)
+    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, L)
     ctx = KernelAbstractions.mkcontext(obj, ndrange, iterspace)
     k = AMDGPU.@roc launch = false obj.f(ctx, args...)
     n = Ref{Cint}(0)

@@ -13,7 +13,7 @@ resident blocks per multiprocessor for the kernel's registers and shared memory
 device's multiprocessors.
 """
 function CorePotts._concurrent_groups(::CUDABackend, obj, L, args...)
-    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, nothing)
+    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, L)
     ctx = KernelAbstractions.mkcontext(obj, ndrange, iterspace)
     k = CUDA.@cuda launch = false obj.f(ctx, args...)
     n = CUDA.active_blocks(k.fun, L; shmem = 0)
