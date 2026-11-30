@@ -21,7 +21,20 @@ struct _LaunchArgs{X, R <: NamedTuple}
 end
 
 """`args` converted once for the kernel `k`'s backend, with no round values."""
-_launch_args(k, args) = _LaunchArgs(KernelAbstractions.argconvert(k, args), (;))
+_launch_args(k, args) = _LaunchArgs(_argconvert(k, args), (;))
+
+# KernelAbstractions' argument conversion of `args` for `k`. A `NamedTuple` is converted
+# field by field through dynamic dispatch. The result is that of `argconvert(k, args)`,
+# which maps the conversion over the fields too, but the compiler infers one conversion
+# per field type, shared by every `NamedTuple` with a field of that type, and not one
+# large conversion per `NamedTuple` type (about 0.4 s each for a pipeline's arguments on
+# ROCm). The dispatch costs host time once per conversion, at setup, not per launch.
+_argconvert(k, args) = KernelAbstractions.argconvert(k, args)
+function _argconvert(k, @nospecialize(args::NamedTuple))
+    vals = Any[_argconvert_field(k, getfield(args, i)) for i in 1:nfields(args)]
+    return NamedTuple{keys(args)}(Tuple(vals))
+end
+_argconvert_field(k, @nospecialize(x)) = KernelAbstractions.argconvert(k, x)
 
 """The converted arguments `a` with the round values `round` (a `NamedTuple`)."""
 _with_round(a::_LaunchArgs, round::NamedTuple) = _LaunchArgs(getfield(a, :once), round)

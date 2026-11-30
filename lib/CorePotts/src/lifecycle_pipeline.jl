@@ -309,12 +309,8 @@ the records and the device statistics."""
 function _lc_host(o, events, rec, dv)
     st, lc = o.st, o.lc
     names = keys(st.cell)
-    cols = Tuple(
-        getfield(st.cell, k)
-            for k in names
-            if !(k in _LIFECYCLE_OWNED) && !_is_link_data(k) && !_is_scratch_column(k)
-    )
-    links = Tuple(getfield(st.cell, k) for k in names if _is_adjacency(k))
+    cols = values(NamedTuple{_lc_names(_lc_copied, names)}(st.cell))
+    links = values(NamedTuple{_lc_names(_is_adjacency, names)}(st.cell))
     return (;
         st, o.ctx, o.key, lat = o.ctx.lattice, events, rec, dv,
         before = lc.before, release = lc.release, trigger = lc.trigger, kind = lc.kind,
@@ -325,6 +321,21 @@ function _lc_host(o, events, rec, dv)
         links, births = _births(st), o.refresh,
         cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
     )
+end
+
+# a cell column that a daughter copies from its parent
+function _lc_copied(k::Symbol)
+    return !(k in _LIFECYCLE_OWNED) && !_is_link_data(k) && !_is_scratch_column(k)
+end
+
+# The names of `names` that satisfy `keep`, in order. Not specialized on the names: the
+# selection is compiled once, and not for every model's columns.
+function _lc_names(keep::F, @nospecialize(names::Tuple)) where {F}
+    kept = Symbol[]
+    for k in names
+        keep(k::Symbol) && push!(kept, k)
+    end
+    return Tuple(kept)
 end
 
 """The cluster arguments: the scratch, `cluster_normal`, `cluster_divide!` and the
