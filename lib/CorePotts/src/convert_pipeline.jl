@@ -764,8 +764,8 @@ next part."""
     q = j
     while q <= w
         c = @inbounds cv.list[q]
-        _cv_wfold_body!(c, a.wdst, a.wjs, a.wsc, a.wL, a.paired, a.wpart)
-        _cv_wzero_body!(c, a.wsc)
+        _cv_wfold_slot!(c, a.wdst, a.wjs, a.wsc, a.wL, a.paired, a.wpart)
+        _cv_wzero_slot!(c, a.wsc)
         q += n
     end
     return nothing
@@ -788,8 +788,8 @@ boxes of its deferred events among the slots `j, j + n, …`."""
     q = j
     while q <= w
         c = @inbounds cv.list[q]
-        _cv_wfold_body!(c, a.wdst, a.wjs, a.wsc, a.wL, a.paired, a.wpart)
-        _cv_wzero_body!(c, a.wsc)
+        _cv_wfold_slot!(c, a.wdst, a.wjs, a.wsc, a.wL, a.paired, a.wpart)
+        _cv_wzero_slot!(c, a.wsc)
         @inbounds cv.seen[c] = Int32(0)
         q += n
     end

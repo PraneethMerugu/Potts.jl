@@ -204,7 +204,7 @@ end
 # The compound writes, for each float part `k` of the written columns (`_nparts`: 1 for a
 # float, N + 1 for a Dual): `writes!` runs in two passes, with `acc` = `_WriteExp` (the
 # largest exponent of part k per write and target) then `_WriteSum` (the fixed-point
-# terms of part k); then `_cv_wfold_body!` adds each target's sum to part k of its column
+# terms of part k); then `_cv_wfold_slot!` adds each target's sum to part k of its column
 # once. `j` is the write's row; a column with fewer parts than k is skipped, and an
 # integer column takes its atomic add in part 1.
 struct _WriteExp{S, K <: Val}
@@ -285,7 +285,7 @@ struct _WriteAtomic{K <: Val}
 end
 @inline cv_write!(m::_WriteAtomic, ::Val, dst, idx, w) = _cv_int_add!(m.part, dst, idx, w)
 
-@inline function _cv_wzero_body!(c, sc)
+@inline function _cv_wzero_slot!(c, sc)
     for j in 1:size(sc.wexp, 1)
         r = _wrow(sc, j, c)                                # c ≤ capacity: in bounds
         # bounds: j ≤ size(wexp, 1) and c ≤ capacity give a row of every write scratch
@@ -334,7 +334,7 @@ struct _WFold{C, S, L, P, K}
     part::K
 end
 @inline (f::_WFold)(dst, j) = _cw_fold!(dst, j, f.c, f.sc, f.L, f.paired, f.part)
-@inline function _cv_wfold_body!(c, dsts::D, js::J, sc, L, paired, part) where {D, J}
+@inline function _cv_wfold_slot!(c, dsts::D, js::J, sc, L, paired, part) where {D, J}
     map(_WFold(c, sc, L, paired, part), dsts, js)
     return nothing
 end
