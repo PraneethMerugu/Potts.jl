@@ -97,10 +97,12 @@
 # producer, spine and compaction scan four `Int32` counters in two buffers: 32 KB at 1024
 # lanes, exactly Metal's limit, so no kernel holds any other workgroup memory.
 #
-# Launches: every kernel is launched with a workgroup of `L` items, given at the launch
-# (the kernel type does not hold it, so the probe's compiled kernel is the rounds'), and
-# takes the scan's buffers and sizes as one NamedTuple converted to its device form once,
-# at construction (`params`); KernelAbstractions then converts nothing else per launch.
+# Launches: every kernel is launched with a workgroup of `L` items. With more than one
+# possible (`M > 1`) the size is given at the launch and the kernel type does not hold it,
+# so the kernel that the probe compiled is the one the rounds run. With `M == 1` there is
+# nothing to probe and the kernel type holds the size (`_lane_kernel`). A kernel takes the
+# scan's buffers and sizes as one NamedTuple converted to its device form once, at
+# construction (`params`); KernelAbstractions then converts nothing else per launch.
 #
 # Index bounds of the `@inbounds` below: a slot `i` is ≤ the capacity `n`, the length of
 # the producer's inputs; a word `w` is ≤ the words, `⌈n / 32⌉`, the length of both word
@@ -247,8 +249,10 @@ function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer)
     _check_capacity(capacity)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
     p = _alloc_params(backend, capacity, L)
-    count! = _alloc_count!(backend)
-    spine!, compact! = _alloc_spine!(backend), _alloc_compact!(backend)
+    V = Val(Int(M))
+    count! = _lane_kernel(_alloc_count!, backend, V)
+    spine! = _lane_kernel(_alloc_spine!, backend, V)
+    compact! = _lane_kernel(_alloc_compact!, backend, V)
     return AllocationScan(
         backend, Int(capacity), Int(L), p.Kw * _ALLOC_BITS, p.Ks, p.steps, Val(Int(M)),
         p.tile_map, p.event_words, p.free_words, p.proceed_words, p.counts, p.free_counts,
@@ -362,7 +366,7 @@ slot of the capacity.
 """
 function allocation_count!(a::AllocationScan, f::F, args) where {F}
     n = _alloc_tiles(a) * a.lanes
-    a.count!(a.params, f, args, a.bound; ndrange = n, workgroupsize = a.lanes)
+    a.count!(a.params, f, args, a.bound; ndrange = n, _lane_size(a.bound, a.lanes)...)
     return nothing
 end
 
@@ -441,14 +445,14 @@ end
 
 """The spine launch of `allocation_allocate!` (also timed alone by the benchmark)."""
 function _alloc_spine_launch!(a::AllocationScan)
-    a.spine!(a.params, a.bound; ndrange = a.lanes, workgroupsize = a.lanes)
+    a.spine!(a.params, a.bound; ndrange = a.lanes, _lane_size(a.bound, a.lanes)...)
     return nothing
 end
 
 """The compaction launch of `allocation_allocate!` (also timed alone by the benchmark)."""
 function _alloc_compact_launch!(a::AllocationScan, f::F, args) where {F}
     n = _alloc_tiles(a) * a.lanes
-    a.compact!(a.params, f, args, a.bound; ndrange = n, workgroupsize = a.lanes)
+    a.compact!(a.params, f, args, a.bound; ndrange = n, _lane_size(a.bound, a.lanes)...)
     return nothing
 end
 
@@ -720,8 +724,10 @@ backend sizes it from the compiled kernel's own limit (on Metal each pipeline ha
 own). The probe's buffers have the scan's types and its sizes are zero, so the launches
 call no `f`, and read and store nothing but the workgroup size. The rounds launch the
 same kernels with their workgroup size given, so a kernel that the probe compiled for the
-rounds' argument types is the one the rounds run.
+rounds' argument types is the one the rounds run. With `M == 1` the answer is 1 and
+nothing is launched.
 """
+_kernel_groupsize(b, ::Val{1}, f::F, args, c::C = f) where {F, C} = 1
 function _kernel_groupsize(b, V::Val{M}, f::F, args, c::C = f) where {M, F, C}
     p = merge(
         _alloc_params(b, 1, 1),
@@ -734,6 +740,24 @@ function _kernel_groupsize(b, V::Val{M}, f::F, args, c::C = f) where {M, F, C}
     w2 = probe(() -> _alloc_compact!(b)(a, c, args, V; ndrange = M))
     return min(w0, w1, w2)
 end
+
+"""
+    _lane_kernel(k, backend, Val(M))
+
+The kernel `k` on `backend` for workgroups of at most `M` work items. With `M > 1` the
+kernel type leaves the workgroup size open: the probe launches it so
+(`_kernel_groupsize`), the rounds give the size at each launch (`_lane_size`), and both
+run one compiled kernel. With `M == 1` the workgroup is one item, nothing is probed, and
+the kernel type holds the size: KernelAbstractions' CPU backend then launches without
+allocating and keeps per-item memory on the stack.
+"""
+_lane_kernel(k::K, backend, ::Val{1}) where {K} = k(backend, 1)
+_lane_kernel(k::K, backend, ::Val) where {K} = k(backend)
+
+"""The launch keywords of a kernel of `_lane_kernel` for workgroups of `L` items: the
+workgroup size, unless the kernel type holds it."""
+@inline _lane_size(::Val{1}, L) = (;)
+@inline _lane_size(::Val, L) = (; workgroupsize = L)
 
 """
     _scan_lanes(backend, tile) -> Int

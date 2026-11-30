@@ -415,12 +415,11 @@ function SiteWalk(
         throw(ArgumentError("a join hook needs a target hook"))
     b = scan.backend
     targets = _walk_targets(hooks)
-    # The workgroup size is given at each launch, not in the kernel type: the kernels the
-    # probes compiled are the rounds' (`_walk_groupsize`). The box pass alone has it in
-    # its type: it keeps per-item memory across its barriers, which KernelAbstractions'
-    # CPU backend takes from the heap unless the kernel type gives the workgroup size.
-    k0, k1 = _walk_boxes!(b, L), _walk_regions!(b)
-    k2, k3, k4 = _walk_pass1!(b), _walk_pass2!(b), _walk_fold!(b)
+    # the kernels the probes compiled are the rounds' (`_lane_kernel`)
+    V = Val(M)
+    k0, k1 = _lane_kernel(_walk_boxes!, b, V), _lane_kernel(_walk_regions!, b, V)
+    k2, k3 = _lane_kernel(_walk_pass1!, b, V), _lane_kernel(_walk_pass2!, b, V)
+    k4 = _lane_kernel(_walk_fold!, b, V)
     G = if isnothing(groups)
         _walk_concurrent(b, k2, L, scan, lat, σ, kind, trackers, rule, targets)
     else
@@ -430,7 +429,7 @@ function SiteWalk(
     p = _walk_params(scan, lat, σ, kind, trackers, L, G, items; targets)
     return SiteWalk(
         b, scan.capacity, L, Int(p.G), Val(M), p, _launch_args(k1, p), k0, k1, k2, k3, k4,
-        _walk_join!(b), _walk_label!(b)
+        _lane_kernel(_walk_join!, b, V), _lane_kernel(_walk_label!, b, V)
     )
 end
 
@@ -881,8 +880,10 @@ launched over `M` items with the workgroup left open, the passes with the rule's
 and `args` and the hooks inlined (`_kernel_groupsize` of the scan, for the walk). The
 launches see no event and no tile, so they read and store nothing but the workgroup size.
 The rounds launch the same kernels with their workgroup size given, so a kernel that a
-probe compiled for the rounds' argument types is the one the rounds run.
+probe compiled for the rounds' argument types is the one the rounds run. With `M == 1`
+the answer is 1 and nothing is launched.
 """
+_walk_groupsize(b, ::Val{1}, p, f::F, g::G, args, h::H) where {F, G, H} = 1
 function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G, H}
     q, a = _walk_probe_args(b, p)
     return min(
@@ -905,6 +906,7 @@ end
 The same for the launches of a round that runs pass 2 alone with these hooks, and with
 `regions` also the regions: the kernels that such a round launches, and no other.
 """
+_walk_groupsize(b, ::Val{1}, p, f::F, g::G, args, h::H, ::Val) where {F, G, H} = 1
 function _walk_groupsize(
         b, V::Val{M}, p, f::F, g::G, args, h::H, ::Val{R}
     ) where {M, F, G, H, R}
@@ -1016,7 +1018,8 @@ end
 the region sizes and their offsets, in one workgroup); also timed alone by the benchmark."""
 function _walk_regions_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     p = w.params
-    w.boxes!(p, w.bound, Val(ndims(p.lat)); ndrange = w.chunks * w.lanes)
+    n, g = w.chunks * w.lanes, _lane_size(w.bound, w.lanes)
+    w.boxes!(p, w.bound, Val(ndims(p.lat)); ndrange = n, g...)
     _walk_relist_launch!(w, h, args)
     return nothing
 end
@@ -1028,14 +1031,15 @@ Its regions then fit as that prefix did. A cell of the first list that the secon
 list keeps its box: its owner empties it (`_walk_box_clear!`) before the next round.
 """
 function _walk_relist_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
-    w.regions!(w.params, w.bound, h, args; ndrange = w.lanes, workgroupsize = w.lanes)
+    g = _lane_size(w.bound, w.lanes)
+    w.regions!(w.params, w.bound, h, args; ndrange = w.lanes, g...)
     return nothing
 end
 
 """Pass 1 of the walk alone (the benchmark times it)."""
 function _walk_pass1_launch!(w::SiteWalk, f::F, g::G, args) where {F, G}
-    n, L = w.chunks * w.lanes, w.lanes
-    w.pass1!(w.params, f, g, args; ndrange = n, workgroupsize = L)
+    n = w.chunks * w.lanes
+    w.pass1!(w.params, f, g, args; ndrange = n, _lane_size(w.bound, w.lanes)...)
     return nothing
 end
 
@@ -1043,8 +1047,8 @@ end
 function _walk_pass2_launch!(
         w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()
     ) where {F, G, H}
-    n, L = w.chunks * w.lanes, w.lanes
-    w.pass2!(w.params, f, g, args, h; ndrange = n, workgroupsize = L)
+    n = w.chunks * w.lanes
+    w.pass2!(w.params, f, g, args, h; ndrange = n, _lane_size(w.bound, w.lanes)...)
     return nothing
 end
 
@@ -1053,11 +1057,11 @@ end
 function _walk_label_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     p = w.params
     isempty(p.pieces) && return nothing
-    n, L = w.chunks * w.lanes, w.lanes
-    w.label!(p, _LabelInit(), h, args; ndrange = n, workgroupsize = L)
-    w.label!(p, _LabelHook(), h, args; ndrange = n, workgroupsize = L)
-    w.label!(p, _LabelCount(), h, args; ndrange = n, workgroupsize = L)
-    w.label!(p, _LabelRoots(), h, args; ndrange = n, workgroupsize = L)
+    n, g = w.chunks * w.lanes, _lane_size(w.bound, w.lanes)
+    w.label!(p, _LabelInit(), h, args; ndrange = n, g...)
+    w.label!(p, _LabelHook(), h, args; ndrange = n, g...)
+    w.label!(p, _LabelCount(), h, args; ndrange = n, g...)
+    w.label!(p, _LabelRoots(), h, args; ndrange = n, g...)
     return nothing
 end
 
@@ -1066,16 +1070,16 @@ _walk_label_launches(w::SiteWalk) = isempty(w.params.pieces) ? 0 : 4
 
 """The fold alone (the benchmark times it)."""
 function _walk_fold_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
-    n, L = w.chunks * w.lanes, w.lanes
-    w.fold!(w.params, h, args; ndrange = n, workgroupsize = L)
+    n = w.chunks * w.lanes
+    w.fold!(w.params, h, args; ndrange = n, _lane_size(w.bound, w.lanes)...)
     return nothing
 end
 
 """The join of the add targets, only in a walk with record targets."""
 function _walk_join_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     w.buffers.tg === nothing && return nothing
-    n, L = w.chunks * w.lanes, w.lanes
-    w.join!(w.params, h, args; ndrange = n, workgroupsize = L)
+    n = w.chunks * w.lanes
+    w.join!(w.params, h, args; ndrange = n, _lane_size(w.bound, w.lanes)...)
     return nothing
 end
 
