@@ -177,12 +177,10 @@ function ConvertPipeline(
     k = _groupsize_probe!(backend)
     round = (; p, mcs = 0, stamp = Int32(0), wpart = Val(1))
     pa = _with_round(_launch_args(k, host), round)
-    Ms = _scan_lanes(backend, _probe_groupsize(backend, cld(cap, _ALLOC_BITS)))
+    Ms = _scan_lanes(backend, _probe_groupsize(backend, cap))
     gp(f::F) where {F} = _kernel_groupsize(backend, Val(Ms), f, pa)
-    scan = AllocationScan(
-        backend, cap,
-        min(Ms, gp(_cv_count), gp(_cv_listed), gp(_cv_event_count), gp(_cv_slot_count)), Ms
-    )
+    C = min(Ms, gp(_cv_count), gp(_cv_listed), gp(_cv_event_count), gp(_cv_slot_count))
+    scan = AllocationScan(backend, cap, min(C, _alloc_words(cap)), Ms, C)
     hooks = (;
         walk = WalkHooks(;
             event = _cv_event!, target = _cv_target, site = _cv_site!, origin = _cv_origin

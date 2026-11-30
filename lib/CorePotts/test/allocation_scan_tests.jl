@@ -396,6 +396,21 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         check_alloc(s, todev, events, daughters, free)
         alloc_rounds(backend, todev, s, 4, rng)
     end
+    # producer lanes below a word: a word's bits are merged from several lanes
+    @testset "$L lanes, producer up to $C" for L in (1, 2, 5), C in (2, 7, 64, 256)
+        C < L && continue
+        for n in (1, 2, 33, 100, 6000)
+            s = AllocationScan(backend, n, L, C, C)
+            T = s.lanes * s.per_lane
+            @test L <= s.count_lanes <= C && s.count_lanes * s.count_per_lane >= T
+            @test s.count_per_lane in (1, 2, 4, 8, 16) || s.count_per_lane % 32 == 0
+            @test T > C || s.count_per_lane == 1
+            events, daughters, free = alloc_input(rng, n; pe = 0.3, pf = 0.3)
+            check_alloc(s, todev, events, daughters, free)
+        end
+        s = AllocationScan(backend, 100, L, C, C)
+        alloc_rounds(backend, todev, s, 3, rng)
+    end
     @testset "rounds of stand-in stages, capacity $n" for n in (1, 77, 5003, 20_000)
         # probed with the trigger and arguments of the rounds' types
         z(T) = todev(zeros(T, 1))
@@ -413,6 +428,7 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test_throws ArgumentError AllocationScan(backend, 0)
         @test_throws ArgumentError AllocationScan(backend, TMAX)
         @test_throws ArgumentError AllocationScan(backend, 10, 0)
+        @test_throws ArgumentError AllocationScan(backend, 10, 4, 8, 2)
         s = AllocationScan(backend, 4)
         e, d, f = todev(zeros(Bool, 4)), todev(zeros(Int32, 4)), todev(zeros(Bool, 4))
         @test_throws DimensionMismatch allocation_scan!(a, e, d, f)
