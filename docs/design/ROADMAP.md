@@ -199,6 +199,8 @@ The gaps and the items that carry them. State lives in the items below.
   of 10 with it off. Generated code of unflagged models is unchanged. CPU A/B of the claim,
   pueue 1877: pass (compartments checkerboard 1.0019, Fortuna checkerboard 1.0006). The
   per-block segments await their A/B. Details in the D-343 amendment of 2026-11-28.
+  Superseded by D-370 (2026-11-30): the scan, the flag and the root stamps are deleted, and
+  cluster totals are read live on the CPU as on the device. The serial segments stay.
 
 **W0.7 CPU checkerboard: no gain from threads.**
 - What: find what is serial per phase on the CPU checkerboard, then fix it. 2D
@@ -219,6 +221,20 @@ The gaps and the items that carry them. State lives in the items below.
   frozen sites, null filter, copy-zone claim; D-368) merged 8c748c7d on 2026-11-29:
   Fortuna 39.2 to 29.8 and Wortel Act 26.9 to 14.2 ns/site at 4 threads.
   Thread scaling comes next from the CPU lockless path, after a tier-2 kinetics check.
+  Tier 2 passed on the probe (`~/lpwork/lockless-cpu/README.md`, 2026-11-30), and the
+  user ruled the CPU lockless at every thread count (D-370, branch `lp/lockless-cpu`,
+  2026-11-30): the scan, the inline phases, the one-task path and the cluster-root and
+  `other_cells` claims of W0.6 and D-368 are deleted, and every CPU phase is one launch.
+  Quick check on Graner–Glazier 576²: 8.2 against 32.3 ns per site and MCS at 8 threads,
+  6 % slower at 1 thread; the formal A/B is pending.
+- Follow-ups (D-370):
+  - Rerun tier 2 on the CPU after KernelAbstractions 0.10: its PoCL CPU backend schedules
+    work items differently, so races may become more frequent than on KA 0.9's chunks.
+  - Polyester to KA in LatticeFields' host executor, under "KernelAbstractions on the CPU
+    everywhere" below: Wortel Act gains nothing from threads until then.
+  - A device tier 2 for models with read sets (the rods model of the CPU pass, on ROCm,
+    against `SequentialCPM`), since a device exposes 41-73 % of decisions to a
+    conflicting commit in the same launch.
 - Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
   larger runs faster at 4 threads than at 1, measured in the ab lane.
 - Size: 1 measurement, then 1 build cycle and 1 A/B. Risk: low; re-measure after
@@ -335,7 +351,7 @@ and the items off the critical path do not hold it.
 | G1d `@discrete_events`, `@terminate`, E4 (P6.4c, D-162) | designed | Kept in the plan (D-349); models use callbacks meanwhile (`CallbackSet(edge_guard, stop_at_cells)`). D-332 Q1 (device `@terminate` cadence) open. |
 | `:snapshot` and `:live` read policies | deferred (D-343) | Built only when a measurement needs them. |
 | KernelAbstractions 0.10 | review OK (second review, 32494667); building `lp/ka010`@0d6981e4 (2026-11-27) | KA 0.10.9, KernelInterface 0.4.7, AMDGPU 2.13.0 (no ROCmDeviceLibs_jll), Metal 1.12.1; JumpProcesses from a pinned commit. `Exec.launch_argument_bytes` (D-335) is redone on `KernelInterface.argconvert`. Host time per sweep launch on ROCm 1.8-2.6 µs, against 5.5-6.3 µs on `monorepo`. Two PoCL bugs are marked broken in tests (KernelAbstractions.jl#996, pocl#2418, fix in pocl#2419; SPIR-V `OpPtrEqual`, llvm-project#246540, KernelAbstractions.jl#997). ROCm full GPU gate green; ROCm A/B run after the one-CPU harness fix (0d6981e4; D-341 on `lp/ka010`). Merge held only for a JumpProcesses release that allows KA 0.10 (temporary `[sources]` pin to JumpProcesses PR #684). Regressions accepted (user ruling 2026-11-27, recorded in DECISIONS at the merge): wortel +13 ns/site (the early `LoopFullUnrollPass` of GPUCompiler 2.23+ unrolls a generated gather loop; `@unroll 1` on it, `lp/ka010-unroll`@3c47676f, was dropped) and graner +5-6 ns/site (cause unknown). Upstream: JuliaGPU/GPUToolbox.jl#47, JuliaLang/julia#65310, a comment on JuliaGPU/CUDA.jl#3060. Its merge closes the device libraries 7.0 item (D-256 item 4; KA 0.10 rulings 2026-11-24, D-338). At the merge, `lp/ka010` predates the checkerboard's fixed workgroup (D-343, `BLOCK_GROUP`): try `nothing` (the workgroup size KernelAbstractions picks per kernel) on every backend in place of the constant, and time the small 2D gate cases at 1, 4 and 8 PoCL threads against the constant; keep whichever is faster as the one form. |
-| One path: KernelAbstractions on the CPU everywhere | ruled 2026-11-23, not started | One CPU executor: delete the host twins (the serial pass and recenter in `checkerboard.jl`, the `::CPU` methods of `_device_copy!`, `_device_fill!` and `_quiet`), one cell-reduce run length (`_CR_RUN_HOST`, `_CR_RUN_DEVICE`, `lib/CorePotts/src/spatial.jl:352-353`), replace the LatticeFields host executor (`HOST_GRAIN`, `lib/LatticeFields/src/exec.jl:30`). One mask clamp: fused into the mask launch on every backend, one KA kernel for the rest (today fused on a device, `_clamp_device!` or `_clamp_host!` otherwise, `lib/LatticeFields/src/problems/group.jl:1657`, ruled 2026-11-29). After KA 0.10 (user ruling 2026-11-24 on the KA 0.10 migration audit), whose CPU backend runs on PoCL (D-338). A/B. |
+| One path: KernelAbstractions on the CPU everywhere | ruled 2026-11-23, not started | One CPU executor: delete the host twins (the serial pass and recenter in `checkerboard.jl`, the `::CPU` methods of `_device_copy!`, `_device_fill!` and `_quiet`), one cell-reduce run length (`_CR_RUN_HOST`, `_CR_RUN_DEVICE`, `lib/CorePotts/src/spatial.jl:352-353`), replace the LatticeFields host executor (`HOST_GRAIN`, `lib/LatticeFields/src/exec.jl:30`) and its Polyester `@batch` loops (whose spinning workers hold the threads the checkerboard's KA tasks need; D-370). One mask clamp: fused into the mask launch on every backend, one KA kernel for the rest (today fused on a device, `_clamp_device!` or `_clamp_host!` otherwise, `lib/LatticeFields/src/problems/group.jl:1657`, ruled 2026-11-29). After KA 0.10 (user ruling 2026-11-24 on the KA 0.10 migration audit), whose CPU backend runs on PoCL (D-338). A/B. |
 | One path: two-word site pick | ruled 2026-11-23, not started | Delete `PICK_ONE_WORD_MAX` (`lib/CorePotts/src/rng.jl:231`). A/B. |
 | One path: integer minimum image in the compiler | found 2026-11-26, not started | `_minimum_image_axis` (`src/lower.jl:560`, called at `:251`) keeps the sign on ties, unlike `min_image`'s `+n/2`. Use one form; check the generated code on ties. |
 | One path: later rulings | waiting for rulings | The emit index strategy, `_hoistable`, `solver_type = :auto` (`~/lpwork/one-path-audit/README.md`). |

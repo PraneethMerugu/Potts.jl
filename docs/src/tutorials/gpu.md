@@ -25,8 +25,8 @@ samples the same model with kinetics close to `SequentialCPM`'s (see
 [Kinetics](@ref manual-algorithms-checkerboard-time)).
 
 - Use one algorithm throughout a study.
-- On a GPU the same seed does not give the same run: the outcome depends on the timing of
-  the parallel work. On the CPU it does.
+- On a GPU, or on the CPU with more than one Julia thread, the same seed does not give the
+  same run: the outcome depends on the timing of the parallel work. On one thread it does.
 
 `CheckerboardCPM` runs on the CPU too:
 
@@ -109,8 +109,9 @@ ens.u
 - **Use the same model.** Everything a model can express runs on the GPU: fields, cell and
   model ODEs with fixed-step solvers, divisions, links and components. An `Adaptive` ODE
   solver integrates on the host and transfers the state once per MCS.
-- **Reproducibility.** Potts.jl draws the random numbers from counter-based streams keyed by
-  the seed. A run therefore does not depend on thread scheduling.
+- **Random numbers.** Potts.jl draws the random numbers from counter-based streams keyed by
+  the seed, so the draws do not depend on thread scheduling. The outcome of a
+  `CheckerboardCPM` run still does, because its copies read cell totals as they change.
 
 ## What you learned
 

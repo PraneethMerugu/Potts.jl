@@ -5283,7 +5283,7 @@ Review fixes (F4-B6 review, 2026-11-11; tests in test/fields_couple_b6.jl, negat
 
 ## D-322 (formerly D-INT-1) Integration of the field-compiler line onto monorepo: frozen resolutions and removed pins (2026-11-11; user rulings 2026-11-11: "integrate now as ONE local branch", then "fuck the repin, move straight to TS (the test-suite phase); I accept any and all git wizardry needed"; standing frozen-edit OK 2026-11-05)
 
-Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any thread count, except for models whose copy step reads a cluster total or adds non-integer values to one, or reads another cell's state through an index. Other models no longer need `threads = false` for a reproducible run. The excepted models still need it until the read layer claims those cells (D-354); since `threads` was removed (user ruling 2026-11-27), they are reproducible only on one Julia thread. Amended 2026-11-28 (D-343, W0.6): cluster roots are claimed now, so a copy step's reads of cluster totals are exact on the CPU; only a copy step that reads another cell's state through an index can still race at more than one thread. Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for the same machine, thread count and device.
+Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any thread count, except for models whose copy step reads a cluster total or adds non-integer values to one, or reads another cell's state through an index. Other models no longer need `threads = false` for a reproducible run. The excepted models still need it until the read layer claims those cells (D-354); since `threads` was removed (user ruling 2026-11-27), they are reproducible only on one Julia thread. Amended 2026-11-28 (D-343, W0.6): cluster roots are claimed now, so a copy step's reads of cluster totals are exact on the CPU; only a copy step that reads another cell's state through an index can still race at more than one thread. Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for the same machine, thread count and device. Amended by D-370 (2026-11-30): a CPU checkerboard run repeats from its seed only on one Julia thread.
 
 - **What.** Branch `lp/int2` holds the C series, F1, F2, F3 and F4 (from `lp/f4-w3` 70f5ce1b, fixups folded, one commit per item) on `origin/monorepo` 9fdd6231, which brought the lockless block checkerboard (D-271), the CI dependency lock (D-272) and device ensembles (D-273).
 - **Pins that changed on one side.** A frozen pin that only monorepo re-pinned (D-271) takes monorepo's value; a pin that only this line re-pinned (D-270, D-C9, D-319) takes this line's value.
@@ -5978,6 +5978,8 @@ Amended by D-354 (2026-11-27): the device form of `:exact` is rounds only; until
 
 Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for the same machine, thread count and device.
 
+Amended by D-370 (2026-11-30): the CPU checkerboard has no conflict scan and no inline phase; every phase is one launch with live reads, so a CPU run repeats from its seed only on one thread, and the W0.6 cluster-root claim is removed.
+
 - **One path on the CPU.** `CheckerboardCPM` on the CPU has no cost threshold. D-332's "On the CPU the scheduler may run any phase inline in key order instead, by cost" (`research/parallel-mechanisms.md` at 4acc25f8, lines 286-290) is withdrawn under the one-path ruling of 2026-11-23. `inline_max_blocks` (`lib/CorePotts/src/checkerboard.jl:482`) is removed; that is the approved item "One path: checkerboard inline cutoff".
 - **Reproducibility (implemented 2026-11-27, branch `lp/cb-one-path`).** With the cutoff gone, every coloring phase on the CPU is one KernelAbstractions launch and defers its whole-cell searches (`Global` without a window, cell-scope `pieces`) to the serial pass, at any size and thread count; only a shared-cell phase runs inline and decides them in place. `threads` now sets only the number of workgroups (`false`: one; `true`: one per thread; `:auto`: one inside a threaded ensemble, else one per thread). (Amended below, 2026-11-27: fixed workgroups of `BLOCK_GROUP`, then `threads` removed.) A CPU run is reproducible from its seed at any thread count and with any `threads`, except for one class of models. `_phase_conflict!` claims a copy's own cells only. So in a model whose copy step reads a cluster total or adds non-integer values to one (compartments: `cluster_volume`, `cluster_surface`), or reads another cell's state through an index, two work items of one cluster can run at once at more than one thread. Measured 2026-11-27 at 4 threads: compartments whose nucleus sits in its own cytoplasm never diverged (48² to 1024²); at 48² with 8-wide cells every phase shares a cell and runs inline. Small compartments whose nucleus joins a cluster half the lattice away diverged in 4 of 4 runs at 1024² (6 MCS) and in none at 256² or below, where a phase's threads barely overlap. Such models are reproducible only with `threads = false` until the read layer claims the cluster root for the copy zone's cells (D-354). Stamping every cluster id here was rejected as the broad rule. The thread-count test records the exception as `@test_broken` (amended below: `@test_skip`). Before the change, inline and threaded runs differed for deferred-copy models: confirmed by a run on 2026-11-27 (L = 190, `region = 2`, an exact `Global` veto, `threads = false` against `true` at 4 threads: different states; a window-2 veto and no veto: equal). CPU results for deferred-copy models change where phases used to run inline. One acceptance test changes with it: the global-connectivity test compared the trajectory of a `Global` veto without window against a window covering the lattice on `CheckerboardCPM`, and the two now differ (the first decides its copies after each phase, the second in place). It now checks the equality on `SequentialCPM`, where both rules decide in place. On the checkerboard it checks the covering window by properties: no copy refused for want of window, the pieces of A never increase, and A gains or loses sites.
 - **Amended 2026-11-27 (user ruling "Fixed workgroup size").** A coloring phase now launches over its blocks in linear order, in workgroups of a fixed 256 blocks (`BLOCK_GROUP`), on the CPU and on devices alike. This replaces one workgroup per thread on the CPU and the backend's choice on a device. On the CPU, `threads = false`, and `:auto` inside a threaded ensemble, still run a phase as one workgroup. The ruling asked for a constant that gives the small 2D gate grids (63 to 144 blocks per phase) one to three workgroups. 64 was tried first. Its timing run (pueue 1869) overlapped other test runs and is discarded; in it, 64 looked slower than one workgroup per thread at 4 and 8 threads. With 256, those grids launch one workgroup, which KernelAbstractions runs on the calling task, and larger grids still split over the threads. The kernel decodes the linear block index with one `divrem` per axis but the last: about 1.2 ns per block, against 3.7 ns for a `div` and a `rem` per axis (microbenchmark, 12 × 7 blocks). The thread-count test moves from L = 190 (121 blocks, one workgroup) to L = 400 (625 blocks, three workgroups), so that its 4-thread run still splits phases over tasks. The review fixes (8fe86681) then moved it to L = 800 with `region = 2` (2500 blocks, ten workgroups); the other threaded-phase checks stay on 400² with `region = 2`. Measured 2026-11-27 (pueue 1871, nothing else running: `CheckerboardCPM()`, ns/site of a warm MCS, candidate b8547089 over base 4acc25f8, 1, 4 and 8 threads on CPUs 12-15 and 28-31, three interleaved rounds; `~/lpwork/cb-one-path/threads/` on the PC). Akeeb 99×60: 2.14, 2.15, 2.13. OpenVT monolayer: 2.21, 2.25, 2.24. Wortel Act: 2.04, 2.05, 2.04. OpenVT reference: 1.32, 1.32, 1.30. Graner–Glazier 72²: 1.24, 1.24, 1.23. Merks: 1.01, 1.03, 1.03. Graner–Glazier 40³: 1.00, 1.00, 0.98. Graner–Glazier 576² 2D: 1.00, 1.00, 1.01. With one workgroup per thread (pueue 1867) the small grids grew worse with threads (Akeeb 2.04, 2.84, 3.27; OpenVT monolayer 2.17, 2.93, 3.65; OpenVT reference 1.34, 1.98, 1.78); with 256 they cost the same at every thread count. The user accepts the residual cost on the small 2D grids (the launch and the conflict scan, 1.2 to 2.2 times the base) as the price of one path. Re-check it after the KernelAbstractions 0.10 upgrade, which may cut the CPU launch cost.
@@ -6183,6 +6185,8 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 
 ## D-359 Determinism by design, not by test; one cluster-root flag per model (2026-11-28; user rulings; amends D-343, D-354)
 
+Amended by D-370 (2026-11-30): a CPU checkerboard run on more than one thread no longer repeats from its seed; the promise holds for one thread. The cluster-root flag and the unit tests of the conflict logic are removed with the scan.
+
 - **Determinism.** A run is promised to repeat bit for bit from its seed only on the same
   machine, thread count and device. Stronger equality across thread counts or machines
   costs too much speed to promise. User: "even that should be by design and not be tested,
@@ -6201,6 +6205,8 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   GPU CPM) tests parallel against serial runs bit for bit; they compare statistics.
 
 ## D-363 CPU checkerboard: read sets join the shared-cell check (RL1 parked) (2026-11-28; user ruling; implementer under D-332, D-354 and D-359; amends D-329 "Solvers" and D-332 "Exactness")
+
+Amended by D-370 (2026-11-30): the shared-cell check is removed; the read sets no longer decide anything on the CPU (the compiler still emits them), and copy-time reads of other cells are live on every backend.
 
 - **Ruling.** RL1, the priority rounds of branch `lp/rl1`, is parked and will not be
   merged. Instead, the existing shared-cell check of `CheckerboardCPM` on the CPU
@@ -6319,6 +6325,8 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 
 ## D-368 CPU checkerboard: component schedule parked; side gains kept (2026-11-29; user ruling; implementer under D-332, D-359 and D-363; amends D-354 "R from the copy zone (RL-Q3)" and D-363 "R" and "The check")
 
+Amended by D-370 (2026-11-30): the scan, the copy-zone and box claims, `Footprint(; other_cells)` and the one-task path are removed; every CPU phase is one launch.
+
 Design record: `research/cb-scaling/design-note.md`. The component schedule is kept on the
 branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1`.
 
@@ -6423,3 +6431,56 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   claim, misses) against a control whose drive reads `kind[owner[n]]` (the copy-zone
   claim), and the `other_cells` fact for contacts only, a contact fold and a linked
   chain.
+
+## D-370 CPU checkerboard: lockless at every thread count, in the device's form (2026-11-30; user ruling; implementer under D-332 and D-359; amends D-343, D-359, D-363 and D-368)
+
+- **Ruling.** `CheckerboardCPM` on the CPU runs every phase as one KernelAbstractions
+  launch with no conflict scan, the form a device already uses. Its work items read cell
+  columns live and commit through the same atomic hooks as on a device (volume, surface,
+  moments, pieces, `@on_copy` adds). Deferred whole-cell searches (`Global` without a
+  window, cell-scope `pieces`) still go to the serial pass after each phase.
+- **Removed.** The CPU phase scan (`_phase_conflict!`, `_scan_item!`, the claim stamps,
+  roots and boxes, `_read_conflict` and its read-set claims), the inline phase path, the
+  one-task shortcut of D-368, the cache fields `claim` and `host`, and the compiler facts
+  that existed only for the scan: `Footprint(; cluster_roots)` and
+  `Footprint(; other_cells)`, with `_copy_footprint`, `_other_cell_writes` and
+  `_reads_other_cells`. The read sets (`CPMFunction.reads`) stay: the compiler still emits
+  them for a later read layer, and the tests still check that they cover every read.
+- **Evidence (tier 2, `~/lpwork/lockless-cpu/README.md`, probe `c21452a19`).** The
+  lockless arms at 4 and 8 threads (`ll4`, `ll8`) pass against `SequentialCPM` and
+  against the exact CPU checkerboard on every observable for Graner–Glazier sorting and
+  foam (144², 256 seeds), Wortel Act with a `Global` veto (200², 1024 seeds), a segmented
+  rod model with read sets (576², 3456 cells, 64 seeds), and Wortel Act at 576², sparse
+  and confluent (64 seeds). Where lockless deviates from `SequentialCPM` (Act msd and
+  persistence, +4 to +6 %), the exact checkerboard deviates by the same amount, and
+  lockless against exact stays within 0.5 %. The negative controls fail: one phase of
+  stale cell columns on every Act decision fails three to six observables, and a stale
+  read of 10 MCS on every rod decision fails the diffusion constant. On the CPU, at most
+  0.035 % of decisions face a conflicting commit on another thread within 1 µs (none for
+  the rods). The volume column equals a recount at the end of every run.
+- **Why.** The scan made every phase of every gate model with more than 256 blocks run
+  inline (D-368), so the CPU checkerboard did not scale with threads. The rods ran at
+  3.3 ms per MCS lockless at 8 threads against 14.8 ms for `SequentialCPM` and 14.9 ms
+  for the exact checkerboard.
+- **Accepted costs.** A CPU run on more than one thread no longer repeats from its seed.
+  A run on one thread still does, as does a phase of at most 256 blocks (one workgroup,
+  run in order on the calling task). `accepted_energy_change` is exact only in those two
+  cases. One thread is slower than the scan's inline path: about 7 % on the probe, and
+  6 % on the branch (Graner–Glazier 576², 5184 blocks, timing cores, 18 repeats per arm
+  over two alternating rounds: median 33.9 against 32.1 ns per site and MCS). At 8
+  threads the same case runs at 8.2 against 32.3 ns (3.9 times faster). The formal A/B
+  is separate.
+- **Caveat: KernelAbstractions 0.10.** On KA 0.9 the CPU backend gives each task a
+  contiguous chunk of workgroups, so items running at the same moment are hundreds of
+  blocks apart and races are rare. KA 0.10 moves the CPU backend to POCL, which schedules
+  work differently. Tier 2 is rerun after that switch.
+- **Caveat: Act.** Wortel Act gains little from threads until LatticeFields' Polyester
+  loops move to KA: after a `@batch`, Polyester's workers spin for milliseconds and hold
+  the threads that the sweep's KA tasks need.
+- **Tests.** The scan's tests are deleted: the phase-check oracle, the read-set isolation
+  checks, the cluster-root and `other_cells` facts, and the zero-allocation check of the
+  scan. Exact energy checks of `CheckerboardCPM` use one workgroup or one thread, or a
+  tolerance of 1 % of the energy change with more threads (as the device tests do).
+  Trajectory comparisons on the CPU checkerboard use one workgroup per phase or a model
+  without a volume term, so their order does not matter. Volume and surface columns are
+  still checked against a recount after threaded runs.
