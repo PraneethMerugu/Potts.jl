@@ -5966,7 +5966,7 @@ Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ 
 - **LatticeFields.** `Exec.supports(backend, T)` is false for every non-isbits `T`, the host included. A `FieldProblem` whose element type is not isbits is refused on every backend with an `ArgumentError` that names the type. The BigFloat notes of the implicit solve's refusals no longer say "not supported yet".
 - **LatticePDE.** `LatticeDiscretization(grid; T = BigFloat)` is refused at `discretize` ("not a state type"); the state types are Float16, Float32 and Float64. BigFloat parameter defaults and `remake` values are kept and rounded once to the compute type, as before.
 - **CorePotts.** `initial_state` refuses a `cell`, `site` or `model` array whose element type is not isbits, with an `ArgumentError` that names the column (history buffers are not checked). Other isbits number types (Dual, Rational) keep the site-order sum on the host.
-- **Amended by D-368** (2026-11-29): the site-order sum is removed. A Dual of a float is summed by parts on every backend, and a Rational or any other isbits type that is neither a float, a Dual of a float, nor an integer is refused on every backend when the integrator is created.
+- **Amended by D-369** (2026-11-29): the site-order sum is removed. A Dual of a float is summed by parts on every backend, and a Rational or any other isbits type that is neither a float, a Dual of a float, nor an integer is refused on every backend when the integrator is created.
 - **Tests and docs.** The BigFloat state runs (the LatticePDE "BigFloat reference", the LatticeFields generic float types, the BigFloat state table and default checks, the CorePotts BigFloat column sum) become refusal tests; the CorePotts site-order sum is checked with a Rational column instead, and the CorePotts refusal test is in `phases_tests.jl` ("state validation"). Docs list Float16, Float32 and Float64 as the state types.
 
 ## D-339 The checkerboard sweep on Metal is unverified: its converted-once arguments skip Metal's buffer residency (2026-11-26; user ruling on the review of the branch `lp/sweep-args`: record only, no code)
@@ -6144,7 +6144,7 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 - **Reports.** A slot event that finds no free slot is deferred; a candidate past the walk's per-round bound waits. Both convert nothing that MCS. Each read point adds them to `stats.lifecycle` (`conversions_deferred`, `conversions_waited`, `conversions_skipped`), and Potts reports the totals once per solve. The pipeline keeps its deferrals and waits in Int64 device counters, so they do not wrap between read points; the planner's flags keep the site index type, because Metal has no 64-bit atomic add. A checkpoint written before these fields does not load.
 - **Remaining differences from the planner's pass.** The planner's skip of cells too large for its Int32 moment scratch (the pipeline keeps no such scratch); the walk's per-round bound; float surfaces summed in another order (equal within rounding).
 - **Slice.** The pipeline now also takes a float surface or float contact counts over a weighted relation. Metal and the other passes stay on the planner's pass until the planner is removed.
-- **Status (2026-11-29).** The planner is removed (`lp/lc-pipeline`). Metal and the passes "left to the planner" above run on the pipeline (D-364, D-366). A pass with an exact write type (`Rational`, ...) still runs the older pass in `convert.jl` (`ConvertPass` stages, `_cv_writes!`), on the CPU only, until D-366's ordered per-target fold is built. Later on 2026-11-29 that older pass is removed too, and every pass runs on the pipeline: a Dual write is summed by parts, and a Rational write is refused (D-368). `conversions_skipped` is gone with it.
+- **Status (2026-11-29).** The planner is removed (`lp/lc-pipeline`). Metal and the passes "left to the planner" above run on the pipeline (D-364, D-366). A pass with an exact write type (`Rational`, ...) still runs the older pass in `convert.jl` (`ConvertPass` stages, `_cv_writes!`), on the CPU only, until D-366's ordered per-target fold is built. Later on 2026-11-29 that older pass is removed too, and every pass runs on the pipeline: a Dual write is summed by parts, and a Rational write is refused (D-369). `conversions_skipped` is gone with it.
 
 ## D-357 Compartment clusters on the lifecycle pipeline: a cluster divides as a unit, re-roots in the round, and a member transitions by its own rule (2026-11-27; agent design under the cluster ruling of the lifecycle pipeline plan; deferral and daughter ids ruled by the user 2026-11-28; amends the refusal of `@transition` with `@divide clusters(…)`)
 
@@ -6310,7 +6310,7 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   backend: each target's writes are added in a fixed order, so the result does not depend
   on the thread schedule. It is not refused. This replaces the planner's host-only
   site-order adds and its device refusal.
-- **Amended by D-368** (2026-11-29): no ordered fold is built. A write into a Dual of a
+- **Amended by D-369** (2026-11-29): no ordered fold is built. A write into a Dual of a
   float is summed by parts, and a write into a Rational or any other type that is
   neither a float, a Dual of a float, nor an integer is refused on every backend when
   the integrator is created.
@@ -6330,7 +6330,7 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   over 1 ms or 3 ms). These device steps are host-bound at 1.2-1.5 ms, so a busy host fails
   it; that headroom is accepted.
 
-## D-368 Exact sums of Duals by parts; Rational sums refused (2026-11-29; user ruling; amends D-338 and D-366)
+## D-369 Exact sums of Duals by parts; Rational sums refused (2026-11-29; user ruling; amends D-338 and D-366)
 
 - **Rule.** A cell sum (`CellReduce`) or a `@convert` compound write into a column of
   `ForwardDiff.Dual{Tag, V, N}`, with `V` Float16, Float32 or Float64, is summed by parts:
