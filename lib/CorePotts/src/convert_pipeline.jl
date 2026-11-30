@@ -575,6 +575,11 @@ another decided cell this round (marked with that cell's id).
     @inbounds(e.mark[i]) == e.c && return (e.t, e.kt)
     return (e.c, e.kc)
 end
+# its decision at a site is fixed for the round (the marks), so pass 2 replays pass 1; a
+# site moved into `e.c` holds `e.c` as its new owner and stays, as here
+_walk_replays(::typeof(_cv_owner)) = Val(true)
+# the kind of new owner `n` (`_cv_owner`'s; `t ≠ c`)
+@inline _walk_replay_kind(::typeof(_cv_owner), e, n) = ifelse(n == e.c, e.kc, e.kt)
 """No site moves (the decide and write stages)."""
 @inline _cv_keep(e, i, x) = (e.c, e.kc)
 

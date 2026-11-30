@@ -720,6 +720,9 @@ function _walk_params(
         # and N + 1:2N), empty between rounds (the box pass sets them, the fold empties
         # them)
         boxes = _walk_empty_boxes(b, N, cap, I),
+        # the new owner by site that pass 1 found at each site of an event cell, which
+        # pass 2 reads back for a rule that replays (`_walk_replays`)
+        newowner = z(eltype(σ), nsites(lat)),
         event_of = z(Int32, cap), off = z(I, cap + 1),
         wtot = z(I, _WALK_TOTALS),
         pint = _sum_zeros(b, I, 1 + 2 * nc, slots),
@@ -834,7 +837,7 @@ function _walk_bind(scan, lat::Lattice, σ, kind, trackers, own)
         mins, pieces,
         clusters = _walk_bind_clusters(_walk_clusters(trackers), own.cw, own.cunits),
         # the walk's buffers
-        own.event_of, own.off, own.wtot, own.pint, nc = length(ints),
+        own.newowner, own.event_of, own.off, own.wtot, own.pint, nc = length(ints),
         own.pmom, own.psum, own.gsz, own.tg, own.pw, own.w3, own.cw, own.peu,
         # sizes
         own.L, own.steps, own.G, own.W, own.items,
@@ -1083,6 +1086,27 @@ kind 0 whatever `κ`, so a rule cannot change the medium's counts."""
 @inline function _walk_new(nk)
     n = nk[1] % Int32
     return n, ifelse(n == Int32(0), Int32(0), nk[2] % Int32)
+end
+
+"""
+Whether pass 2 replays pass 1's decisions for rule `g`: `Val(true)` or `Val(false)` (the
+default). A rule that replays has a fixed decision at every site for the round, runs pass
+2 only after pass 1 of the same round, and gives the kind of a new owner `n` of event `e`
+by `_walk_replay_kind(g, e, n)`. Pass 2 then reads the new owner that pass 1 stored at the
+site (`newowner`) instead of calling `g`. A site that pass 2 moved into event cell `c`
+from another event holds `c` there, so it stays with `c`, as `g` must keep it.
+"""
+_walk_replays(g) = Val(false)
+
+"""The new owner and kind of site `i` of event `e` in pass 2: from `g`, or the new owner
+that pass 1 stored (`Val(true)`, `_walk_replays`)."""
+@inline function _walk_new_at(::Val{false}, g::G, p, e, i, x) where {G}
+    return _walk_new(@inline g(e, i, x))
+end
+@inline function _walk_new_at(::Val{true}, g::G, p, e, i, x) where {G}
+    # bounds: i is a site of the lattice, ≤ the length of newowner
+    n = @inbounds(p.newowner[i]) % Int32
+    return _walk_new((n, _walk_replay_kind(g, e, n)))
 end
 
 """Whether the round is valid so far (pass 2 and the fold write only then)."""
@@ -1628,7 +1652,7 @@ the site minima, added once to the event's slot of workgroup `wg`)."""
         i = linear_index(p.lat, x)
         # bounds: i is a site of the lattice, ≤ the length of the ownership
         if _walk_owner(p.σ, i) == c
-            n, kn = _walk_new(@inline g(e, i, x))
+            n, kn = _walk_new_at(_walk_replays(g), g, p, e, i, x)
             n != c && _walk_own!(p.σ, i, n)
             h.site(args, i, x, c, n, kn)
             # pass 2 runs only in a valid round: a moved site goes to the target
@@ -1925,6 +1949,8 @@ end
 @inline function _walk_site(p, f::F, g::G, args, e, ev, i, x, acc) where {F, G}
     N = ndims(p.lat)
     n, kn = _walk_new(@inline g(e, i, x))
+    # pass 2 reads it back when the rule replays (`_walk_new_at`)
+    _walk_own!(p.newowner, i, n)
     mv = n != ev.c
     # a moved site goes to the event's target, into an add target with its kind
     bad = mv & ((n != ev.t) | (ev.add & (kn != ev.kt)))

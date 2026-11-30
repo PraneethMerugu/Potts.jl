@@ -894,6 +894,11 @@ centroid (a cluster member's: the cluster centroid); else the cell with its new 
     (e.d > 0) && _lc_side(e.anchor, e, x) && return (e.d, e.kd)
     return (e.c, e.kn)
 end
+# its decision at a site is fixed for the round, so pass 2 replays pass 1
+_walk_replays(::typeof(_lc_owner)) = Val(true)
+# the kind of new owner `n` (`_lc_owner`'s): the cell's new kind, else the daughter's (the
+# medium's 0 is `_walk_new`'s)
+@inline _walk_replay_kind(::typeof(_lc_owner), e, n) = ifelse(n == e.c, e.kn, e.kd)
 
 """Whether site `x` lies on the daughter's side of the plane of division record `e`
 (anchor `a`); without the moment trackers (`a = nothing`) there is no division."""
