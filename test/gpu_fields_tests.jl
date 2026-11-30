@@ -96,8 +96,8 @@ end
 
 # A Float32 problem with a Float64 field computed in
 # Float64 on ROCm equals the host run to 1e-12; its kernels hold `double` and are registered
-# in LatticeFields' Exec registry, which the full scan below skips (and, with the registry
-# entries removed, flags: the scan's own negative control). Base f5641ce1: no registry, the
+# in LatticeFields' Exec registry, which the device IR check skips (and, with the registry
+# entries removed, flags: the check's own negative control). Base f5641ce1: no registry, the
 # model fails to build (`lattice_storage = Float64`).
 @testitem "a declared Float64 field group on ROCm (registered for the Float64 scan)" setup =
     [

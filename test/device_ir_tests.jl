@@ -1,8 +1,9 @@
 # No `double` in device kernels' LLVM IR (D-157; extends D-047): the hook-based half. Metal
 # has no doubles, so device code never touches Float64 (CLAUDE.md); ROCm has them and would
-# run such code silently. The full scan of every kernel the GPU group compiles is
-# `test/shared/device_ir_scan.jl` (run at the end of both GPU suites) with its coverage
-# check `test/device_coverage.jl`; this file holds what needs GPUCompiler's compile hook:
+# run such code silently. The check of every kernel the GPU group compiles is
+# `test/shared/device_ir_scan.jl` (each kernel checked when it is built, the verdicts
+# reported at the end of both GPU suites) with its coverage check
+# `test/device_coverage.jl`; this file holds what needs GPUCompiler's compile hook:
 #
 # negative controls for the scan itself: a kernel that widens to Float64 through a Float64
 # literal, and one that converts explicitly, are flagged; their Float32 twin is not.

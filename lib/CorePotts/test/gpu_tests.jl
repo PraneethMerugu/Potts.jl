@@ -64,8 +64,8 @@ function global_penalty_dH(st, p, prop, ctx)
     )
 end
 
-# ROCm, last: no `double` in any kernel this suite compiled (full scan of the kernel
-# listing, D-157); the scan lives with the monorepo's shared test helpers
+# ROCm, last: no `double` in any kernel this suite compiled (checked as each was built,
+# shared/device_ir_scan.jl, which devices.jl installs; D-157)
 const DEVICE_IR_SCAN = joinpath(
     @__DIR__, "..", "..", "..", "test", "shared", "device_ir_scan.jl"
 )

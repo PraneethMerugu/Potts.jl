@@ -39,3 +39,13 @@ if !isdefined(Main, :PottsDevices)
     )
 end
 import Main.PottsDevices
+
+# ROCm, in a test process: every kernel's device IR is checked for `double` as it is built
+# (device_ir_scan.jl), and each GPU suite's last item reports the verdicts. Installed here,
+# where every GPU test setup starts, so the check is in place before the first device
+# kernel. Only where the test runner is loaded into `Main`: the benchmarks include this file
+# too, and their kernels are built without the check.
+if isdefined(Main, :PottsTestRunner) && PottsDevices.device_name() == "rocm" &&
+        !isdefined(Main, :DeviceIRScan)
+    Base.include(Main, joinpath(@__DIR__, "device_ir_scan.jl"))
+end

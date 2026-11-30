@@ -818,9 +818,9 @@ end
 @testitem "device IR: no double in any kernel this suite compiled" setup = [CP_gpu] tags = [
     :corepotts, :gpu, :device, :gpu_only, :device_scan,
 ] begin
-    if PottsDevices.device_name() == "rocm"&&isfile(DEVICE_IR_SCAN)
-        include(DEVICE_IR_SCAN)
-        DeviceIRScan.check("CorePotts")
+    if PottsDevices.device_name() == "rocm"
+        isdefined(Main, :DeviceIRScan) || Base.include(Main, DEVICE_IR_SCAN)
+        Base.invokelatest(Main.DeviceIRScan.check, "CorePotts")
     end
 end
 

@@ -1,14 +1,29 @@
-# The full no-`double` scan (D-157; extends D-047), ROCm only. Included at the END of
-# `test/gpu.jl` and `lib/CorePotts/test/gpu.jl`, after every device test of that suite has
-# run: every kernel AMDGPU compiled and loaded in this process (`compiled_kernels`,
-# kernel_listing.jl; compile-only launches included) is rebuilt as a GPUCompiler job with
-# the device's default config (what a KA launch uses) and its optimized LLVM module is
-# scanned for the LLVM type `double`. Metal refuses such kernels itself; ROCm
-# would run them, so this stands in for Metal while Metal verification is deferred.
+# No `double` in any kernel a GPU suite compiled (D-157; extends D-047), ROCm only. Metal
+# refuses such kernels itself; ROCm would run them, so this stands in for Metal while Metal
+# verification is deferred.
+#
+# Each kernel is checked when AMDGPU builds it. This file adds a method of GPUCompiler's
+# `mcgen` (machine-code generation) for AMDGPU's jobs: it scans the kernel's LLVM module
+# for the type `double`, then runs the GCN target's own `mcgen` on the module unchanged.
+# GPUCompiler calls `mcgen` with the final module, after optimization, clean-up and every
+# `finish_ir!` (AMDGPU's included), so the scan reads the IR that becomes the kernel's
+# machine code. Neither GPUCompiler nor AMDGPU defines `mcgen` for AMDGPU's jobs; if one
+# does, loading this file fails instead of replacing that method. Only a verdict per kernel
+# is kept: the signature and the first offending lines. The compiled code is not held.
+#
+# The suite's last item (`check`) lists the kernels AMDGPU compiled and loaded in this
+# process (`compiled_kernels`, kernel_listing.jl; compile-only launches included) and
+# tests the verdict of each. A listed kernel with no verdict (built before this file was
+# loaded) is rebuilt with the device's default config and its `code_llvm` module scanned
+# then, so every listed kernel is checked either way.
+#
+# Loaded once per process, into `Main`, by test/shared/devices.jl, which every GPU test
+# setup includes first: on ROCm, in a process with the test runner (not the benchmarks).
 #
 # Negative control in the same route: two Float64-touching kernels and their Float32 twin
-# are launched first, so they sit in the same cache; the scan must flag exactly the
-# Float64 ones (with test/device_ir.jl's three hook controls, in the Potts suite, alike).
+# are launched first, so they are built while the check is in place; the check must flag
+# exactly the Float64 ones, at build time (with test/device_ir_tests.jl's three hook
+# controls, in the Potts suite, alike).
 #
 # The kernel signatures seen are written to `$POTTS_DEVICE_IR_DIR/<suite>.txt` when that
 # variable is set (the `GROUP=GPU` runner sets it); `test/device_coverage.jl` then checks
@@ -17,6 +32,7 @@ module DeviceIRScan
 using Test
 import AMDGPU
 const GPUCompiler = AMDGPU.GPUCompiler
+const LLVM = GPUCompiler.LLVM
 const KA = Base.loaded_modules[
     Base.PkgId(
         Base.UUID("63c18a36-062a-441e-b654-da1e3ab1ce7c"), "KernelAbstractions"
@@ -27,9 +43,77 @@ include(joinpath(@__DIR__, "kernel_listing.jl"))
 
 # the LLVM type token `double`, not part of a name (`%double`, `@julia_double_1`, `.double`)
 const DOUBLE = r"(?<![%@.\w\"])double(?![\w.\"])"
+# a debug-info node (`!7 = !DIBasicType(...)`); `code_llvm` strips these, so the scan skips
+# them
+const DEBUG_NODE = r"^!\d+ = (?:distinct )?!DI"
+# what a verdict keeps of the lines that mention `double`
+const MAX_LINES = 8
+const MAX_LINE_LENGTH = 300
 
-"""The lines of `ir` that mention `double`."""
-doubles(ir) = filter(l -> occursin(DOUBLE, l), split(ir, '\n'))
+"""The lines of `ir` that mention `double`, outside debug-info nodes."""
+function doubles(ir)
+    return filter(l -> occursin(DOUBLE, l) && !occursin(DEBUG_NODE, l), split(ir, '\n'))
+end
+
+"""
+A kernel's check: its signature `Tuple{F, args...}`, the number of lines of its LLVM module
+that mention `double`, and copies of the first `MAX_LINES` of them.
+"""
+struct Verdict
+    sig::String
+    ndouble::Int
+    lines::Vector{String}
+end
+
+# The verdicts by the kernel's `specTypes`, over all the configs it was built with. An
+# entry holds copies of a few lines, never the module.
+const VERDICTS = Dict{Any, Verdict}()
+const VERDICTS_LOCK = ReentrantLock()
+# modules checked at build time, and errors the check itself raised (reported by `check`)
+const BUILT = Ref(0)
+const CHECK_ERRORS = String[]
+
+function record!(job, mod)
+    spec = job.source.specTypes
+    d = doubles(string(mod))
+    lines = String[first(l, MAX_LINE_LENGTH) for l in first(d, MAX_LINES)]
+    lock(VERDICTS_LOCK) do
+        BUILT[] += 1
+        old = get(VERDICTS, spec, nothing)
+        if old === nothing || (old.ndouble == 0 && !isempty(d))
+            VERDICTS[spec] = Verdict(string(spec), length(d), lines)
+        end
+    end
+    return nothing
+end
+
+# `mcgen` for AMDGPU's jobs, added only if no package defines it: a method of the same
+# signature would replace that package's
+const HIP_MCGEN = Tuple{
+    typeof(GPUCompiler.mcgen), AMDGPU.Compiler.HIPCompilerJob, LLVM.Module, Any,
+}
+for m in methods(GPUCompiler.mcgen)
+    m.sig == HIP_MCGEN && parentmodule(m) !== (@__MODULE__) && error(
+        "$(parentmodule(m)) defines `mcgen` for AMDGPU's jobs; the device IR check \
+        would replace it (test/shared/device_ir_scan.jl)"
+    )
+end
+
+function GPUCompiler.mcgen(
+        @nospecialize(job::AMDGPU.Compiler.HIPCompilerJob), mod::LLVM.Module, format
+    )
+    # a failed check must not fail the build: `check` reports it
+    try
+        record!(job, mod)
+    catch e
+        lock(() -> push!(CHECK_ERRORS, sprint(showerror, e)), VERDICTS_LOCK)
+    end
+    return invoke(
+        GPUCompiler.mcgen,
+        Tuple{GPUCompiler.CompilerJob{GPUCompiler.GCNCompilerTarget}, LLVM.Module, Any},
+        job, mod, format
+    )
+end
 
 KA.@kernel function scan_f64_literal!(a)
     i = KA.@index(Global, Linear)
@@ -44,7 +128,7 @@ KA.@kernel function scan_f32!(a)
     @inbounds a[i] = a[i] * 1.000000001f0
 end
 
-"""Launch the three control kernels (so that the kernel listing holds them)."""
+"""Launch the three control kernels (so that they are built and listed)."""
 function run_controls!()
     backend = AMDGPU.ROCBackend()
     for k in (scan_f64_literal!, scan_f64_convert!, scan_f32!)
@@ -54,17 +138,27 @@ function run_controls!()
     return nothing
 end
 
-"""`[(signature, lines with double)]` of every kernel in the kernel listing."""
-function scan()
-    # the IR is built with the default compiler configuration; under KernelAbstractions
-    # 0.10 a launch passes `maxthreads`, so the launched configuration (and its IR) may
-    # differ from the one scanned here
+"""
+`[(signature, lines with double, checked at build)]` of every kernel in the kernel listing.
+A kernel with no verdict is rebuilt here and its `code_llvm` module scanned.
+"""
+function verdicts()
+    # rebuilt with the default compiler configuration; under KernelAbstractions 0.10 a
+    # launch passes `maxthreads`, so the launched configuration (and its IR) may differ
     config = AMDGPU.Compiler.compiler_config(AMDGPU.device())
-    out = Tuple{String, Vector{SubString{String}}}[]
+    out = Tuple{String, Vector{String}, Bool}[]
     for (F, TT) in compiled_kernels(AMDGPU)
-        job = GPUCompiler.CompilerJob(GPUCompiler.methodinstance(F, TT), config)
-        ir = sprint(io -> GPUCompiler.code_llvm(io, job; dump_module = true))
-        push!(out, (string(Tuple{F, TT.parameters...}), doubles(ir)))
+        mi = GPUCompiler.methodinstance(F, TT)
+        v = lock(() -> get(VERDICTS, mi.specTypes, nothing), VERDICTS_LOCK)
+        at_build = v !== nothing
+        lines = if at_build
+            v.lines
+        else
+            job = GPUCompiler.CompilerJob(mi, config)
+            ir = sprint(io -> GPUCompiler.code_llvm(io, job; dump_module = true))
+            String[first(l, MAX_LINE_LENGTH) for l in first(doubles(ir), MAX_LINES)]
+        end
+        push!(out, (string(Tuple{F, TT.parameters...}), lines, at_build))
     end
     return out
 end
@@ -78,7 +172,7 @@ end
 
 # The D-157 carve-out: kernels whose Float64 a user declared (a group's
 # `compute_type` or `solver_type`, a field's `lattice_storage` of Float64) are registered in
-# LatticeFields' Exec registry, and the scan skips exactly those
+# LatticeFields' Exec registry, and the check skips exactly those
 function _exec()
     k = findfirst(id -> id.name == "LatticeFields", collect(keys(Base.loaded_modules)))
     return if k === nothing
@@ -89,15 +183,21 @@ function _exec()
 end
 registered(sig) = (E = _exec(); E !== nothing && E.float64_registered(sig))
 
-"""Run the controls, scan the cache, test; record the signatures for the coverage check."""
+"""Run the controls, test every listed kernel's verdict; record the signatures for the
+coverage check."""
 function check(suite::AbstractString)
-    @testset "device IR: no `double` in any kernel this suite compiled ($suite, full \
-        scan)" begin
+    @testset "device IR: no `double` in any kernel this suite compiled ($suite)" begin
         run_controls!()
-        res = scan()
+        res = verdicts()
+        # the check itself raised no error while a kernel was built
+        @test isempty(CHECK_ERRORS)
+        isempty(CHECK_ERRORS) ||
+            @error "device IR: the build-time check failed" errors = first(CHECK_ERRORS, 4)
         ctl = filter(r -> iscontrol(r[1]), res)
-        # control: all three cached
-        @test count(r -> occursin("DeviceIRScan.gpu_scan_", r[1]), ctl) == 3
+        # control: all three listed, and checked when they were built
+        scan_ctl = filter(r -> occursin("DeviceIRScan.gpu_scan_", r[1]), ctl)
+        @test length(scan_ctl) == 3
+        @test all(r -> r[3], scan_ctl)
         @test count(r -> !isempty(r[2]), ctl) == count(r -> occursin("f64", r[1]), ctl) >= 2
         # flagged ⇔ Float64
         @test all(r -> occursin("f64", r[1]) == !isempty(r[2]), ctl)
@@ -121,15 +221,16 @@ function check(suite::AbstractString)
                 r -> !isempty(r[2]), reg
             )
         end
-        for (sig, d) in real
+        for (sig, d, _) in real
             @test isempty(d)
             isempty(d) ||
                 @error "device IR: `double` in a \
-                    kernel" kernel = first(sig, 2000) lines = first(d, 8)
+                    kernel" kernel = first(sig, 2000) lines = d
         end
-        @info "device IR full scan ($suite)" kernels = length(real) with_double = count(
+        @info "device IR ($suite)" kernels = length(real) with_double = count(
             r -> !isempty(r[2]), real
-        )
+        ) checked_at_build = count(r -> r[3], res) rebuilt = count(r -> !r[3], res) builds =
+            BUILT[]
         dir = get(ENV, "POTTS_DEVICE_IR_DIR", "")
         isempty(dir) || write(joinpath(dir, "$suite.txt"), join((r[1] for r in real), '\n'))
     end
