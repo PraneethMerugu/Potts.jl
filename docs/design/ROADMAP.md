@@ -232,9 +232,10 @@ The gaps and the items that carry them. State lives in the items below.
     work items differently, so races may become more frequent than on KA 0.9's chunks.
   - Polyester to KA in LatticeFields' host executor, under "KernelAbstractions on the CPU
     everywhere" below: Wortel Act gains nothing from threads until then.
-  - A device tier 2 for models with read sets (the rods model of the CPU pass, on ROCm,
-    against `SequentialCPM`), since a device exposes 41-73 % of decisions to a
-    conflicting commit in the same launch.
+  - A device tier 2 for models with read sets, since a device exposes 41-73 % of
+    decisions to a conflicting commit in the same launch. Done for the rods model on
+    ROCm (2026-11-30, D-370): pass on all 14 observables. Still open: cluster totals
+    (compartments) and folds over the cells on a device.
 - Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
   larger runs faster at 4 threads than at 1, measured in the ab lane.
 - Size: 1 measurement, then 1 build cycle and 1 A/B. Risk: low; re-measure after

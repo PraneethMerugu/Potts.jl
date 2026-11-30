@@ -6474,6 +6474,14 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   contiguous chunk of workgroups, so items running at the same moment are hundreds of
   blocks apart and races are rare. KA 0.10 moves the CPU backend to POCL, which schedules
   work differently. Tier 2 is rerun after that switch.
+- **Device tier 2 (rods, 2026-11-30, `~/lpwork/lockless-build/dev/`).** The rod model
+  in Float32 on ROCm (`CheckerboardCPM`, 64 seeds of 1000 MCS) passes against
+  `SequentialCPM` on the CPU (Float32, 64 seeds) on all 14 observables (ratios 0.992 to
+  1.005), and against the CPU checkerboard on one thread (no races) on all 14. The
+  positive control (a second `SequentialCPM` seed set) passes; the negative controls fail
+  (stale link and chain reads refreshed every 10 MCS: the diffusion constant, 0.916;
+  every 50 MCS: four observables). The volume column equals a recount at the end of every
+  device run. The device ran at 2.0 ms per MCS.
 - **Caveat: Act.** Wortel Act gains little from threads until LatticeFields' Polyester
   loops move to KA: after a `@batch`, Polyester's workers spin for milliseconds and hold
   the threads that the sweep's KA tasks need.
