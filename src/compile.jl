@@ -2499,9 +2499,9 @@ function _check_copy_geometry(x, what)
     return nothing
 end
 
-# The geometry helpers an energy may not read (D-243), refused before the reference checks so the
-# error names the helper: `centroid(c, k)` and `separation` (no ΔH, D-032 until R7) and
-# `integral(x; over = cluster)` (refreshed once per MCS, as `integral`)
+# The geometry helpers an energy may not read (D-243), refused before the reference checks
+# so the error names the helper: `centroid(c, k)` and `separation` (no ΔH, D-032 until R7)
+# and `integral(x; over = cluster)` (refreshed once per MCS, as `integral`)
 function _check_energy_geometry(E)
     _has_op(E, ref_centroid) && throw(_energy_centroid_error("centroid"))
     _has_op(E, ref_separation) && throw(_energy_centroid_error("separation"))

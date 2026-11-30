@@ -265,7 +265,11 @@ const RAW_TRANSFER_ALLOW = Dict(
     # the frame writer's two host buffers (`Array` allocation and `adapt` at its start) and
     # the host-to-host copy of a CPU state into them; a device copy goes through the
     # counted `_frame_copy_async!`
-    "lib/CorePotts/src/frames.jl" => 3
+    "lib/CorePotts/src/frames.jl" => 3,
+    # `Base.Array` and the host `copyto!` of a paired-word array (`_PairedArray`): each
+    # copies or fills the two word arrays and joins or splits them on the host; host
+    # conveniences for tests, no stage of either pipeline calls them
+    "lib/CorePotts/src/paired_words.jl" => 6
 )
 
 # `synchronize` of any module, `Array(`/`Base.Array(`/`Array{…}(`, `Vector(`/`Vector{…}(`,
