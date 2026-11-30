@@ -1484,7 +1484,8 @@ frame 1)."""
     (ntuple(_ -> typemax(I), Val(2N)), ntuple(_ -> typemin(I), Val(2N)))
 
 """Run box `b` added to the box of cell `c` (atomic min and max, each only when it
-widens the box: most runs of a cell repeat its bounds)."""
+widens the box: most runs of a cell repeat its bounds). The atomics are relaxed: a bound
+is a min or max, the same in any order, and only later launches read the boxes."""
 @inline function _walk_box_merge!(bx, c, b::Tuple{NTuple{R}, NTuple{R}}) where {R}
     _walk_box_bound!(bx.lo, c, b[1], min)
     _walk_box_bound!(bx.hi, c, b[2], max)
@@ -1505,11 +1506,11 @@ end
 end
 # bounds (both): the caller's
 @inline function _walk_atomic_bound!(a, k, c, v, ::typeof(min))
-    Atomix.@atomic a[k, c] min v
+    Atomix.@atomic :monotonic a[k, c] min v
     return nothing
 end
 @inline function _walk_atomic_bound!(a, k, c, v, ::typeof(max))
-    Atomix.@atomic a[k, c] max v
+    Atomix.@atomic :monotonic a[k, c] max v
     return nothing
 end
 
