@@ -301,10 +301,14 @@ end
 
 """
 Enqueue pass `ph` of MCS `mcs` through its pipeline `D`, whose stage arguments hold state
-`st` (`sync_launch!`). Returns the number of launches. Each spine is a probe: the host
-waits for it and reads the candidates' count (`_scan_events`, counted in `stats`), so a
-round without candidates ends after the first spine (three launches) and a round that
-converts nothing after the second (ten). The compound writes take three launches per
+`st` (`sync_launch!`). Returns the number of launches. The first spine is the round's
+probe: the host waits for it and reads the candidates' count (`_scan_events`, counted in
+`stats`), so a round without candidates ends after it (three launches). Every later launch
+has a size fixed by the pipeline, and the events of the second count are a subset of the
+candidates (a candidate that converts a site, or a target-only entry that the first count
+listed), so a round with candidates runs all of its launches without a second probe; with
+no event left, they find empty lists and change nothing. The compound writes take three
+launches per
 float part of the written columns (`_cv_nparts`), less one: the last part's sums are added
 by the cells stage. A round that converts enqueues the cluster launches of a model with
 clusters; their work items return at once when their gate is not set. Site indices of 64
@@ -326,7 +330,6 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend,
     kn.middle!(a; ndrange = cap)
     allocation_count!(scan, _cv_event_count, a)
     _alloc_spine_launch!(scan)
-    _scan_events(stats, backend, scan, D.flagh) || return 10 + nl
     _alloc_compact_launch!(scan, _cv_slot_count, a)
     _walk_relist_launch!(w, h.walk, a)
     kn.pre!(a, items; ndrange = items)
