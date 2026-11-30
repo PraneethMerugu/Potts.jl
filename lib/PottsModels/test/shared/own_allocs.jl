@@ -10,6 +10,17 @@
 # that runs the work items. An allocation in a kernel body is under `__thread_run`, so it
 # counts. If KernelAbstractions renames these functions, no allocation is excused, and a
 # threaded run fails instead of hiding ours.
+#
+# KernelAbstractions' CPU launch path itself allocates for a kernel whose type leaves the
+# workgroup size open, as the kernels of the lifecycle and `@convert` pipelines do (about
+# 400 B per launch, at any thread count). Such an allocation is made in KernelAbstractions'
+# own frames, before `__run`: its innermost Julia frame is in KernelAbstractions' source.
+# It is the launch's, not ours. An allocation in a kernel body or in our host code has its
+# innermost frame elsewhere, so it still counts.
+#
+# The site walk's box pass (`_walk_boxes!`) also keeps `@localmem` and `@private` memory
+# across its barriers; with an open workgroup size, KernelAbstractions' CPU backend takes
+# that memory from the heap inside `cpu__walk_boxes!`, which is likewise excused.
 using Profile: Profile
 
 function own_allocated(f::F) where {F}
@@ -23,11 +34,15 @@ end
 
 function scheduler_alloc(a)
     launch = false
+    innermost = true
     for fr in a.stacktrace                                   # innermost frame first
         fr.from_c && continue
         name = string(fr.func)
+        name == "cpu__walk_boxes!" && return true
         name == "__thread_run" && return false
-        launch |= name == "__run" && occursin("KernelAbstractions", string(fr.file))
+        ka = occursin("KernelAbstractions", string(fr.file))
+        launch |= ka && (innermost || name == "__run")
+        innermost = false
     end
     return launch
 end

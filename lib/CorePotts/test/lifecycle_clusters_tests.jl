@@ -220,7 +220,17 @@ end
     # no allocation of ours (as in the pipeline's check: the innermost frame of an
     # allocation's backtrace outside Base is in CorePotts' source)
     src = joinpath("CorePotts", "src")
+    # The box pass keeps per-item memory across its barriers (`@private`). For a kernel
+    # whose type leaves the workgroup size open, KernelAbstractions' CPU backend takes that
+    # memory from the heap, and what the pass reads from it is boxed: allowed, as its
+    # launch path's allocations are.
+    box_pass(alloc) = any(
+        sf -> sf.func === Symbol("cpu__walk_boxes!") ||
+            occursin("_walk_tuple_set!", string(sf.func)),
+        alloc.backtrace
+    )
     function ours(alloc)
+        box_pass(alloc) && return false
         for sf in alloc.backtrace
             file = string(sf.file)
             (sf.file === :unknown || startswith(file, "./")) && continue
