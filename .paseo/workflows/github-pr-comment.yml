@@ -1,6 +1,13 @@
 name: github-pr-comment
 on: github.pull_request_comment_created
 max_runtime: 2h
+inputs:
+  agent:
+    type: string
+    default: coder
+    choices:
+      - coder
+      - gemini-coder
 filters:
   connection: praneethmerugu-github
   repo: "PraneethMerugu/Potts.jl"
@@ -12,7 +19,7 @@ steps:
     environment: rocm-pr
     max_runtime: 90m
     idle_timeout: 15m
-    agent: coder
+    agent: "${{ paseo.inputs.agent }}"
     title: "PR comment handler · ${{ paseo.execution.id }}"
     github:
       connection: praneethmerugu-github

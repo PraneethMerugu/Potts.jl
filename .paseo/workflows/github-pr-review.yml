@@ -1,6 +1,13 @@
 name: github-pr-review
 on: github.pull_request_label_added
 max_runtime: 2h
+inputs:
+  agent:
+    type: string
+    default: reviewer
+    choices:
+      - reviewer
+      - gemini-reviewer
 filters:
   connection: praneethmerugu-github
   repo: "PraneethMerugu/Potts.jl"
@@ -12,7 +19,7 @@ steps:
     environment: rocm-pr
     max_runtime: 90m
     idle_timeout: 10m
-    agent: reviewer
+    agent: "${{ paseo.inputs.agent }}"
     title: "Adversarial PR review · ${{ paseo.execution.id }}"
     github:
       connection: praneethmerugu-github

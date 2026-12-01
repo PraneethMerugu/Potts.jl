@@ -1,6 +1,19 @@
 name: github-issue-build
 on: github.issue_label_added
 max_runtime: 3h
+inputs:
+  preflight_agent:
+    type: string
+    default: planner
+    choices:
+      - planner
+      - gemini-planner
+  agent:
+    type: string
+    default: coder
+    choices:
+      - coder
+      - gemini-coder
 filters:
   connection: praneethmerugu-github
   repo: "PraneethMerugu/Potts.jl"
@@ -12,7 +25,7 @@ steps:
     environment: rocm-qa
     max_runtime: 20m
     idle_timeout: 5m
-    agent: planner
+    agent: "${{ paseo.inputs.preflight_agent }}"
     title: "Prior-art preflight · ${{ paseo.execution.id }}"
     github:
       connection: praneethmerugu-github
@@ -59,7 +72,7 @@ steps:
     environment: rocm-build
     max_runtime: 2h
     idle_timeout: 15m
-    agent: coder
+    agent: "${{ paseo.inputs.agent }}"
     title: "Implement issue · ${{ paseo.execution.id }}"
     github:
       connection: praneethmerugu-github

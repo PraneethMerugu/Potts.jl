@@ -1,6 +1,13 @@
 name: github-pr-bench
 on: github.pull_request_label_added
 max_runtime: 4h
+inputs:
+  agent:
+    type: string
+    default: fast
+    choices:
+      - fast
+      - gemini-fast
 filters:
   connection: praneethmerugu-github
   repo: "PraneethMerugu/Potts.jl"
@@ -12,7 +19,7 @@ steps:
     environment: rocm-qa
     max_runtime: 3h
     idle_timeout: 30m
-    agent: fast
+    agent: "${{ paseo.inputs.agent }}"
     title: "Paired A/B benchmark · ${{ paseo.execution.id }}"
     github:
       connection: praneethmerugu-github
