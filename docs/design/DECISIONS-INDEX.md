@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-370`)
+# Decision Index (`D-001`–`D-371`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -10,10 +10,10 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-005`–`D-010`, `D-012`–`D-014` | Philox4x32 RNG, no `Float64` on Metal (`D-007`), `SequentialCPM`/`CheckerboardCPM`, `PottsState`, RGF codegen | **Active** (`D-008` claiming replaced by `D-271`/`D-370`; `D-009` `BoundarySiteCPM` → `skip_interior` `D-198`). |
 | `D-015`, `D-017`, `D-026`–`D-028`, `D-037`–`D-039`, `D-041`–`D-047` | MTKBase symbolic surface, lattice/neighborhoods, `DynamicQuantities`, update discrete semantics, `D-046` type rule, `D-047` latency | **Active** (`D-015`/`D-038`/`D-077` amended by `D-256`, `D-259`, `D-165`; `D-037` liveness amended by `D-066`). |
 | `D-016`, `D-105`, `D-107`, `D-118`, `D-121`–`D-124`, `D-130`, `D-132` | Deterministic codegen fingerprints & hash independence | **Active** for codegen determinism (`D-107`, `D-132`); **Retired** for hardcoded test-file pin literals (`D-274`, `D-275`). |
-| `D-025`, `D-095`, `D-181`, `D-297` | Maintainer gates, MIT license (`D-181`), early cut-over (`D-095`), no dev IDs in public docs (`D-297`) | **Active** (never force-push `D-025`; `monorepo` → `main` cut-over complete). |
+| `D-025`, `D-095`, `D-181`, `D-297` | Maintainer gates, MIT license (`D-181`), early cut-over (`D-095`), no dev IDs in public docs (`D-297`) | **Active** (never force-push `D-025`; `monorepo` → `main` cut-over complete; `D-297` regex guard removed by `D-371`, the rule stays and review enforces it). |
 | `D-029`, `D-030`, `D-031`, `D-032` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment | **Active** foundational principles. |
-| `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active**. |
-| `D-287`, `D-290`, `D-293`, `D-294`, `D-298` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container). |
+| `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active** (`D-299` line-length QA check removed by `D-371`; 92 columns is a review rule). |
+| `D-287`, `D-290`, `D-293`, `D-294`, `D-298`, `D-371` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards), behavior and structure tests over prose and source-text regexes (`D-371`) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container). |
 
 ## 2. Checkerboard, Read Layer & Kernels
 
@@ -33,7 +33,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-052`, `D-100`, `D-177`, `D-198`, `D-358` | Proposal laws (`UnlikeNeighbor`, `MetropolisHastings`, `attempts`, `skip_interior`) | **Active** (`D-198` supersedes `D-177` `BoundarySiteCPM`; `D-358` corrects `n/n′` on `skip_interior`). |
 | `D-056`, `D-057`, `D-062`, `D-073`, `D-091`, `D-094`, `D-138`, `D-141` | Layouts (`Scattered`, `Tiling`, `Frame`, `InsertUntil`, `Voronoi`, `Eden`, `paint!`) | **Active**. |
 | `D-074`, `D-099`, `D-189`, `D-191`–`D-194`, `D-201` | Connectivity vocabulary (`Local`, `Simple`, `Global`, Euler tracker) | **Active**. |
-| `D-061`, `D-075`, `D-076`, `D-080`–`D-088`, `D-092`, `D-093`, `D-102`–`D-140`, `D-329`, `D-330`, `D-334` | Target DSL (`api-synthesis` R3), `track = (:ΔH,)`, named kind tables (`D-334`), ordered chains/angles (`D-329`, `D-330`), `Potts.updates`/`ode_system`/`initialization_system` (`D-160`–`D-170`) | **Active** (`D-081`/`D-128` custom frozen hook removed by `D-360`; `D-112`–`D-117` computed params amended by `D-312`; `D-329` sequential-only angle constraint awaits `RL1`/`RL2` per `D-332`). |
+| `D-061`, `D-075`, `D-076`, `D-080`–`D-088`, `D-092`, `D-093`, `D-102`–`D-140`, `D-329`, `D-330`, `D-334` | Target DSL (`api-synthesis` R3), `track = (:ΔH,)`, named kind tables (`D-334`), ordered chains/angles (`D-329`, `D-330`), `Potts.updates`/`ode_system`/`initialization_system` (`D-160`–`D-170`) | **Active** (`D-081`/`D-128` custom frozen hook removed by `D-360`; `D-085` raw-transfer QA guard removed by `D-371`, counters and the Metal wait identity stay; `D-112`–`D-117` computed params amended by `D-312`; `D-329` sequential-only angle constraint awaits `RL1`/`RL2` per `D-332`). |
 
 ## 4. Field Compiler Cutover (`LatticeFields` / `LatticePDE`)
 
@@ -48,7 +48,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 |---|---|---|
 | `D-019`, `D-020`, `D-048`, `D-053`, `D-157`, `D-171`, `D-232`, `D-242`, `D-248`, `D-252`, `D-272`, `D-289`, `D-291`, `D-292`, `D-296`, `D-336` | Ordinary tests (`D-048`), `rocm-pc` CI & pueue lanes (`D-157`, `D-232`, `D-248`), paired `ab.jl` + `gate.jl` (`D-171`, `D-242`, `D-252`, `D-291`), unified `ReTestItems` runner (`D-281`–`D-284`, `D-296`, `D-336`), typed refusal assertions (`D-292`) | **Active** (`D-157` Metal checks deferred to Phase 5 `mac-studio`; `D-232` CI branch updated from `monorepo` to `main`). |
 | `D-021`, `D-022`, `D-054`, `D-059`, `D-060`, `D-072`, `D-131`, `D-134`, `D-136`, `D-250`, `D-274`, `D-275` | Legacy parity harness (`D-021`/`D-022`), frozen test pins, `frozen.toml`, `D-250` `AUTO` | **Superseded / Retired** (`D-048` replaced parity; `D-274`/`D-275` deleted all pins, `frozen.toml`, `frozen_diff.jl`, and `D-250` `AUTO`). |
-| `D-277`, `D-279`, `D-280`, `D-281`–`D-285` | Julia 1.13+ fixes (`_js_kind`, `let`-wrapped stubs), `Base.@nospecializeinfer`, `TS-H` / `Wave T1`–`T3b` / `ts-tidy` | **Active**. |
+| `D-277`, `D-279`, `D-280`, `D-281`–`D-285` | Julia 1.13+ fixes (`_js_kind`, `let`-wrapped stubs), `Base.@nospecializeinfer`, `TS-H` / `Wave T1`–`T3b` / `ts-tidy` | **Active** (`D-285` testset "DSL vocabulary is documented" removed by `D-371`). |
 
 ## 6. Published Paper Models & OpenVT Benchmark
 

@@ -6656,3 +6656,61 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   Trajectory comparisons on the CPU checkerboard use one workgroup per phase or a model
   without a volume term, so their order does not matter. Volume and surface columns are
   still checked against a recount after threaded runs.
+
+## D-371 Tests check behavior and structure, not prose or source text (2026-12-01; user request, issue #134; amends D-085, D-285, D-297 and D-299)
+
+- **Rule.** A test checks what the code does: values, types, thrown errors, logs, symbolic
+  trees, parsed ASTs, IR, counters and allocations. A test does not match regexes against
+  Markdown prose or against the text of source files. Such a test fails when the wording
+  changes and passes when the behavior is wrong. Formatting is the job of the Runic check
+  in CI.
+- **D-297: the process-ID guard is removed.** `qa_phase_tokens`, `qa_decision_ids`,
+  `qa_no_phase_names`, the Potts QA item "no development-process IDs in names, titles,
+  comments or messages" and `test/phase_names_allow.txt` are deleted. The rule of D-297
+  stays: public names, docs pages, docstrings and error messages do not cite process IDs.
+  Review enforces it.
+- **D-299: the line-length check is removed.** `qa_long_lines`, `qa_line_allowlist`, the
+  Potts QA item "lines fit in 92 columns" and `test/line_length_allow.txt` are deleted.
+  Runic, its CI check and the 92-column limit stay. Runic does not wrap long lines, so the
+  limit is now a review rule. The D-299 follow-up on the 01 and 15 page tables no longer
+  blocks anything: the whole-file allowlist entries are gone with the check.
+- **D-085: the raw-transfer QA guard is removed.** `RAW_TRANSFER`, `RAW_TRANSFER_ALLOW`,
+  `_raw_transfer_hits` and the Potts QA item "no raw host transfer outside the counted
+  helpers" are deleted. The counters, the counting helpers, the device targets of
+  `transfer_counters_tests.jl`, the exact counts and the Metal wait identity
+  (waits = `syncs + 2 × transfers`) in `test/transfer_counts_tests.jl` stay.
+  - **Gap.** The wait identity is Metal-only (ROCm skips it, D-157). On ROCm and the other
+    non-Metal devices, a raw copy that bypasses the helpers and writes into a buffer that
+    already exists is neither counted nor allocated, so no test fails. A raw copy that
+    allocates a host array fails a zero-allocation test only if one covers that path.
+- **D-285: the testset "DSL vocabulary is documented" is removed.** It read
+  `docs/src/manual` with regexes. A unit test replaces it for `connectivity`: an unknown
+  rule throws an `ArgumentError` that names the rule and the four accepted rules, and each
+  accepted rule builds. The surface of `Potts.DSL` is still reviewed in its diff.
+  - **Gap.** No test now requires each `Potts.DSL` name to be documented. 37 of the 62
+    names have no docstring bound to Potts's own name.
+- **Other text scans removed** (not tied to a numbered decision).
+  - `qa_source_rules` (a banned-name regex and a search for the string `"@generated"`).
+    The AST check of D-051 (`_privileged_hits`) now also scans `lib/LatticePDE/src`.
+    `qa_code_lints` (AST: `@generated`, unparameterized `::Function` arguments, `Float64`
+    fields in adapted structs) now also runs for LatticeFields and LatticePDE. CorePotts
+    already ran it.
+  - `_QA_STALE_FRONTEND_RE` and `allowed_bcs_files`. The AST checks of the error rules
+    stay. The `@bcs` refusal is tested by its error type and remedy text in
+    `test/fields_couple_checks_tests.jl`.
+  - The Markdown scans in the PottsModels acceptance files: sections W and N of
+    `modelingtoolkit_claims_tests.jl`, and one docs item each in
+    `initial_state_tests.jl`, `predicate_source_tests.jl` and
+    `mean_squared_displacement_tests.jl`. Claim C8 now walks the symbolic equations: `c`
+    has a rate equation in `Potts.fields(sys)` that applies `laplacian`, and no equation of
+    the system or its ODE systems names `c`.
+- **Kept.** `@test_logs` and `@test_throws` checks, LLVM IR checks, the release and page
+  privacy checks, Aqua, ExplicitImports, JET, AllocCheck, `qa_api_docs`, `qa_code_lints`,
+  `qa_mtk_system_interface`, `qa_sciml_interface` and claims C1 to C9.
+- **Open.**
+  1. The item "transfer counters: the host-transfer audit document" in
+     `transfer_counters_tests.jl` still matches headings, model names and roadmap IDs in
+     `docs/design/research/gpu-host-transfer-audit.md`. It breaks this rule and is left
+     for a follow-up.
+  2. The ROCm raw-transfer gap above.
+  3. Docstrings for the 37 undocumented `Potts.DSL` names.
