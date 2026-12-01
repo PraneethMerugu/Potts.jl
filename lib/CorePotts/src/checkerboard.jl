@@ -284,11 +284,6 @@ end
     _recenter!(cell, a.ctx.lattice, c, @inbounds cell.volume[c])
 end
 
-# an empty launch with the sweep's plain arguments `a` (see `sync_launch!`)
-@kernel function handoff_kernel!(a)
-    _ = @index(Global, Linear)
-end
-
 mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, L, A}
     const layout::BlockLayout{N}
     const switches::Int               # a stay makes n / switches attempts (n sites)
