@@ -895,8 +895,6 @@ end
 
 # Read point of the deferred-refusal counter: added into `stats.connectivity_deferred` and
 # zeroed (one counted copy on a device).
-_fold_deferred!(integ, count_stats = _stats(integ)) =
-    _fold_deferred!(_stats(integ), integ.cache, count_stats)
 _fold_deferred!(stats, cache, count_stats = stats) = nothing
 _fold_deferred!(stats, cache::CheckerboardCache, count_stats = stats) =
     _fold_deferred!(stats, cache.serial, count_stats)
