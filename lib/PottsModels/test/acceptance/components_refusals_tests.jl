@@ -1,5 +1,5 @@
 # the remaining
-# `@components` gaps and three review nits.
+# `@components` gaps and two review nits.
 # Parameter bindings (user OK 2026-10-22; amends D-133): bindings of parameters build.
 #
 #  1. MTK `tstops` and `assertions` of a component System are rejected by name at
@@ -15,11 +15,7 @@
 #     base propagates unchanged; the extension does not relabel it with its own (or another
 #     base's) description of `x` (D-088 residual). Today it becomes "`x′`: primes exist only
 #     for site/field variables … `x` is a cell variable" from the outer model.
-#  4. `init` does not warn about `frozen_varies` when the system defines `frozen_varies`
-#     itself (outside CorePotts), even as `false` (a deliberately static mask); the warning
-#     still fires for a custom `remake_frozen` with CorePotts' default `frozen_varies`
-#     (D-081).
-#  5. The temperature's `integral(Pre(x))` error carries its location "in @sweep" (D-080).
+#  4. The temperature's `integral(Pre(x))` error carries its location "in @sweep" (D-080).
 #
 # Errors may surface while a macro expands (a `LoadError`), at `mtkcompile`, at
 # `PottsProblem` or at `solve`; the helpers unwrap a `LoadError` and say which stage they
@@ -187,38 +183,7 @@ function refusal_undef(f, var::Symbol)
     return "accepted silently"
 end
 # ---------------------------------------------------------------------------------------
-# 4. `init`'s `frozen_varies` warning
-
-# a custom `remake_frozen` with `frozen_varies` defined outside CorePotts: false on purpose
-# (a static mask), false through a supertype, true (the documented contract)
-struct Static end
-CorePotts.remake_frozen(::Static, prob, u) = prob.frozen
-CorePotts.frozen_varies(::Static) = false
-abstract type StaticFamily end
-struct StaticMember <: StaticFamily end
-CorePotts.frozen_varies(::StaticFamily) = false
-CorePotts.remake_frozen(::StaticMember, prob, u) = prob.frozen
-struct Varies end
-CorePotts.remake_frozen(::Varies, prob, u) = prob.frozen
-CorePotts.frozen_varies(::Varies) = true
-# a custom `remake_frozen` with CorePotts' default `frozen_varies` (the warning's case)
-struct Forgot end
-CorePotts.remake_frozen(::Forgot, prob, u) = prob.frozen
-"""A hand-written CorePotts problem (zero ΔH) with system `sys` and a static frozen row."""
-function core_problem(sys)
-    lat = CorePotts.Lattice((10, 10))
-    st = CorePotts.initial_state(ONE, Int32[1])
-    f = CorePotts.CPMFunction(
-        (st, p, prop, ctx) -> 0.0; temperature = (
-            st, p, prop, ctx
-        ) -> 1.0, sys
-    )
-    fz = falses(10, 10)
-    fz[1, :] .= true
-    return CorePotts.PottsProblem(f, st, lat, (0, 2), (;); frozen = fz)
-end
-# ---------------------------------------------------------------------------------------
-# 5. The temperature's `integral(Pre(x))` error says where
+# 4. The temperature's `integral(Pre(x))` error says where
 """A model with a site variable `w` and the temperature `temp` (law `law`)."""
 function refusal_temperature(temp; law = :Metropolis)
     ex = quote
@@ -520,58 +485,11 @@ end
     end
 end
 
-@testitem "components refusals 4: frozen_varies defined outside CorePotts silences init's \
-    warning" setup = [ComponentsRefusalsSetup] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    @testset "components refusals 4: frozen_varies defined outside CorePotts silences \
-        init's warning" begin
-        alg = CorePotts.SequentialCPM()
-        W = Base.CoreLogging.Warn
-        function warn_logs(f)
-            logger = Test.TestLogger(; min_level = W)
-            val = Base.CoreLogging.with_logger(f, logger)
-            return val, logger.logs
-        end
-        # targets: a deliberately static mask (order-independent: check specifically for
-        # frozen_varies in an isolated TestLogger so unrelated once-per-session warnings
-        # cannot cause order dependence)
-        for sys in (Static(), StaticMember())
-            integ, logs = warn_logs(() -> CorePotts.init(core_problem(sys), alg))
-            @test integ isa CorePotts.PottsIntegrator
-            @test !any(r -> occursin("frozen_varies", string(r.message)), logs)
-        end
-        sol, logs = warn_logs(() -> CorePotts.solve(core_problem(Static()), alg))
-        @test Symbol(sol.retcode) === :Success
-        @test !any(r -> occursin("frozen_varies", string(r.message)), logs)
-        # the mask stays static (frozen_varies is false): row 1 never moves
-        @test !CorePotts.frozen_varies(Static()) && sol.stats.refreshes == 0
-        # controls: the warning still fires for CorePotts' default `frozen_varies`
-        integ_f, logs_f = warn_logs(() -> CorePotts.init(core_problem(Forgot()), alg))
-        @test integ_f isa CorePotts.PottsIntegrator
-        @test any(
-            r -> r.level == W && occursin("frozen_varies", string(r.message)) &&
-                occursin("Forgot", string(r.message)),
-            logs_f
-        )
-        # controls: no frozen_varies warning for `frozen_varies = true`, no system, or a
-        # Potts model (frozen_kinds)
-        for prob in (
-                core_problem(Varies()), core_problem(nothing),
-                PottsProblem(OuterOK(; name = :o), REFUSAL_OP, (0, 1)),
-            )
-            integ_c, logs_c = warn_logs(() -> init(prob, alg))
-            @test integ_c isa CorePotts.PottsIntegrator
-            @test !any(r -> occursin("frozen_varies", string(r.message)), logs_c)
-        end
-    end
-end
-
-@testitem "components refusals 5: the temperature's integral(Pre) error is located in \
+@testitem "components refusals 4: the temperature's integral(Pre) error is located in \
     @sweep" setup = [ComponentsRefusalsSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "components refusals 5: the temperature's integral(Pre) error is located in \
+    @testset "components refusals 4: the temperature's integral(Pre) error is located in \
         @sweep" begin
         # targets
         for law in (:Metropolis, :Barker)

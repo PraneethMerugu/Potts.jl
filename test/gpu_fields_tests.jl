@@ -96,8 +96,8 @@ end
 
 # A Float32 problem with a Float64 field computed in
 # Float64 on ROCm equals the host run to 1e-12; its kernels hold `double` and are registered
-# in LatticeFields' Exec registry, which the full scan below skips (and, with the registry
-# entries removed, flags: the scan's own negative control). Base f5641ce1: no registry, the
+# in LatticeFields' Exec registry, which the device IR check skips (and, with the registry
+# entries removed, flags: the check's own negative control). Base f5641ce1: no registry, the
 # model fails to build (`lattice_storage = Float64`).
 @testitem "a declared Float64 field group on ROCm (registered for the Float64 scan)" setup =
     [
@@ -341,7 +341,7 @@ end
 # neighborhood after divisions (the device lifecycle's recompute), `cluster_surface` of
 # weighted compartments that divide, and the compound writes of a `@convert` pass are sums
 # in integer units, so a device run and its recount from `σ` agree to a few Float32 ulps
-# (rtol 1e-5), and the CPU's two lifecycle planners give the same bits.
+# (rtol 1e-5).
 #
 # D-271 (the lockless checkerboard) changed what is reproducible across runs and backends:
 # the per-copy `commit_surface!` adds `Float32` deltas atomically across concurrent GPU
@@ -366,17 +366,14 @@ end
             b, _ = cs_site_sum_digests(backend)
             @test nw > 100 && nc > 10
             # the weighted surface against a recount from `σ`, on the run `a[2]` comes from
-            # (CsWSurf, 80 MCS, the staged device lifecycle): copies add the float weights
+            # (CsWSurf, 80 MCS): copies add the float weights
             # and divisions their integer units, so the tracker and the recount differ in
             # the last bits
             pw_w = PottsProblem(
                 CsWSurf(; name = :w), cs_wsurf_op(), (0, 80);
                 T = Float32, seed = 7, capacity = 2000
             )
-            sw_w = solve(
-                pw_w, CheckerboardCPM(; fused_lifecycle_max_sites = 0); backend,
-                save_start = false
-            )
+            sw_w = solve(pw_w, CheckerboardCPM(); backend, save_start = false)
             w_end = sw_w.u[end]
             @test sw_w.stats.lifecycle.divisions > 100
             @test Array(w_end.cell.surface) ≈
@@ -403,26 +400,16 @@ end
                 @info "the five ROCm @convert runs left σ (lockless order)" σ =
                 first.(conv)
             same_conv_σ && @test allequal(conv)
-            # the compartments in the staged device lifecycle too (its cluster-surface fold
-            # launch), against a recount from `σ`; the bits are the fused form's where the
-            # lockless `σ` agrees
+            # the compartments' cluster surface against a recount from `σ`
             pc_w = PottsProblem(
                 CsWComp(; name = :c), cs_wcomp_op(), (0, 40);
                 T = Float32, seed = 7, capacity = 2000
             )
-            staged = solve(
-                pc_w, CheckerboardCPM(; fused_lifecycle_max_sites = 0); backend,
-                save_start = false
-            ).u[end]
-            @test Array(staged.cell.cluster_surface) ≈
+            c_end = solve(pc_w, CheckerboardCPM(); backend, save_start = false).u[end]
+            @test Array(c_end.cell.cluster_surface) ≈
                 CorePotts.recompute_cluster_surface(
-                Array(staged.ownership), Array(staged.cell.cluster), pc_w.lattice, CS_W
+                Array(c_end.ownership), Array(c_end.cell.cluster), pc_w.lattice, CS_W
             ) rtol = 1.0e-5
-            cs_digest(staged.ownership) == a[3] ||
-                @info "the staged compartments' σ differs from the fused \
-                    run's" staged = cs_digest(staged.ownership) fused = a[3]
-            cs_digest(staged.ownership) == a[3] &&
-                @test cs_bits(staged.cell.cluster_surface) == a[4]
             # the CPU: σ of each model ([1, 3, 5]) and, where σ is equal, its sums
             h, _ = cs_site_sum_digests(CorePotts.CPU())
             same = (h[1] == a[1], h[3] == a[3], h[5] == a[5])

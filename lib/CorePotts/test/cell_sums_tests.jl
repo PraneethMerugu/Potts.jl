@@ -7,7 +7,8 @@
 
 @testsetup module CP_cell_sums
 using Test, CorePotts, StaticArrays, Statistics, Random
-using SciMLBase: SciMLBase, ReturnCode, remake
+using SciMLBase: SciMLBase, ReturnCode, remake, init
+using ForwardDiff: ForwardDiff
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift
 include("shared/gg_model.jl")
@@ -189,15 +190,51 @@ end
 
         @testset "other number types; the missing scratch; backends without 64-bit \
             atomics" begin
-            # a Rational column (isbits, not a float): summed in site order on the host
-            vr = round.(Int64, 8 .* v) .// 8
+            # a Dual of a float is summed by parts: the value and each partial is an
+            # exact float sum, so each part matches the plain float sum of that part
+            # within the fixed-point bound (one rounding of the exact sum)
+            D2 = ForwardDiff.Dual{Nothing, Float64, 2}
+            sr = reduce_scratch(n)
+            vd = map(x -> D2(x, ForwardDiff.Partials((2x, -x / 3))), v)
             st = initial_state(
-                σ, ones(Int32, n); site = (; v = vr), cell = (;
-                    x = zeros(Rational{Int64}, n),
-                )
+                σ, ones(Int32, n); site = (; v = vd),
+                cell = (; x = zeros(D2, n), sr.cell...), model = sr.model
             )
             a = cs_run!(st)
-            @test all(c -> a[c] == sum(vr[σ .== c]; init = 0 // 1), 1:n)
+            for (k, g) in enumerate((x -> x, x -> 2x, x -> -x / 3))
+                part(d) = k == 1 ? ForwardDiff.value(d) : ForwardDiff.partials(d, k - 1)
+                ref = cs_run!(cs_state(σ, g.(v), n))
+                @test map(part, a) ≈ ref rtol = 1.0e-12
+            end
+            # a non-finite part stays in its part: NaN in partial 1, finite elsewhere
+            vn = copy(vd)
+            vn[findfirst(==(1), σ)] = D2(1.0, ForwardDiff.Partials((NaN, 1.0)))
+            st = initial_state(
+                σ, ones(Int32, n); site = (; v = vn),
+                cell = (; x = zeros(D2, n), sr.cell...), model = sr.model
+            )
+            b = cs_run!(st)
+            @test isnan(ForwardDiff.partials(b[1], 1)) &&
+                isfinite(ForwardDiff.value(b[1])) && isfinite(ForwardDiff.partials(b[1], 2))
+            @test all(c -> isfinite(ForwardDiff.partials(b[c], 1)), 2:n)
+            # a Rational column (isbits, not a float): its addition can overflow, and a
+            # kernel cannot throw, so the sum is refused when the integrator is created,
+            # on every backend (`CS_NoAtomic64` stands in for a device)
+            vr = round.(Int64, 8 .* v) .// 8
+            st = initial_state(
+                σ, ones(Int32, n); site = (; v = vr),
+                cell = (; x = zeros(Rational{Int64}, n), sr.cell...), model = sr.model
+            )
+            f = CPMFunction(
+                gg_delta_H; temperature = gg_temperature,
+                phases = Phases(after_mcs = (CS_SUM,))
+            )
+            prob = PottsProblem(f, st, Lattice(dims), (0, 1), gg_params())
+            err = @test_throws ArgumentError init(prob, SequentialCPM())
+            @test occursin("Rational", sprint(showerror, err.value))
+            for b in (CPU(), CS_NoAtomic64())
+                @test_throws ArgumentError CorePotts.phase_context(CS_SUM, st, nothing, b)
+            end
             # integer columns keep their atomics (no scratch needed)
             st = initial_state(
                 σ, ones(Int32, n); site = (; v), cell = (;
@@ -210,16 +247,8 @@ end
             st = initial_state(σ, ones(Int32, n); site = (; v), cell = (; x = zeros(n)))
             @test_throws ArgumentError cs_run!(st)
             # a backend without 64-bit atomics (Metal, which cannot be tested here) takes
-            # the paired form; a Rational sum (site order) is refused on any device
-            nob = CS_NoAtomic64()
-            @test CorePotts._paired(nob) && !CorePotts._paired(CPU())
-            st = initial_state(
-                σ, ones(Int32, n); site = (; v = vr), cell = (;
-                    x = zeros(Rational{Int64}, n),
-                )
-            )
-            err = @test_throws ArgumentError cs_run!(st; backend = nob)
-            @test occursin("run on the CPU", sprint(showerror, err.value))
+            # the paired form
+            @test CorePotts._paired(CS_NoAtomic64()) && !CorePotts._paired(CPU())
             # the scratch is not copied to a daughter, and is grown with the state
             @test CorePotts._is_scratch_column(Symbol("#cr_acc")) &&
                 !CorePotts._is_scratch_column(:x)

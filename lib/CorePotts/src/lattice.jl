@@ -486,6 +486,8 @@ struct Relation{N, K, W <: Union{Nothing, NTuple{K, Float32}}}
 end
 Relation{N, K}(offsets) where {N, K} = Relation{N, K, Nothing}(offsets, nothing)
 Base.length(::Relation{N, K}) where {N, K} = K
+# a relation's offsets without its weights: the pairs a contact count counts
+_pairs(r::Relation{N, K}) where {N, K} = Relation{N, K}(r.offsets)
 
 """
     weight(relation, k)
@@ -567,7 +569,8 @@ See also [`neighbor_index`](@ref).
         ntuple(
             k -> foldl(max, ntuple(d -> abs(Int(@inbounds rel.offsets[k][d])), Val(N))),
             Val(K)
-        )
+        );
+        init = 0,  # a relation without offsets: every site is interior
     )
     return all(ntuple(d -> r < x[d] <= l.dims[d] - r, Val(N)))
 end
@@ -612,6 +615,70 @@ end
                 prod(ntuple(e -> e < d ? l.dims[e] : 1, Val(N))), Val(N)
         )
     )
+end
+
+"""
+    fold_neighbors(f, acc, lattice, x, t, relation) -> acc
+
+Fold `f` over the neighbors of site `t` (coordinates `x`) under `relation`:
+`acc = f(acc, k, y, s)` for each offset number `k` in increasing order whose pair
+interacts, with the neighbor's coordinates `y` and linear index `s`. A pair that does not
+interact (the neighbor is outside a closed face or the domain) is skipped, as
+[`shift`](@ref) reports it.
+
+For every site the neighbors and their order are those of [`shift`](@ref) and
+[`linear_index`](@ref). The function branches once per site, and the branch is purely
+geometric: when [`interior`](@ref) holds for `x`, a loop takes each neighbor as
+`x + offset` and `t` plus the offset's linear stride, with no wrap arithmetic; otherwise
+a loop calls [`shift`](@ref) and [`linear_index`](@ref). The choice depends only on the
+site, the lattice and the relation, never on a size or a tuned value.
+
+# Arguments
+- `f`: called as `f(acc, k, y, s)`; returns the new `acc`, of the same type.
+- `acc`: the initial value.
+- `lattice::Lattice{N}`: the lattice.
+- `x`: the coordinates of site `t`.
+- `t::Int`: the linear index of the site.
+- `relation`: a relation from [`relation`](@ref).
+
+# Returns
+- The final `acc`.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> l = Lattice((4, 4); boundary = Closed()); r = relation(VonNeumann(1), l);
+
+julia> CorePotts.fold_neighbors((a, k, y, s) -> (a..., s), (), l, (1, 1), 1, r)
+(2, 5)
+```
+
+See also [`neighbor_index`](@ref), [`interior`](@ref).
+"""
+@inline function fold_neighbors(
+        f::F, acc, l::Lattice{N}, x, t::Int, rel::Relation{N}
+    ) where {F, N}
+    if interior(l, x, rel)
+        return _fold_neighbors(f, acc, l, x, t, rel, Val(true))
+    end
+    return _fold_neighbors(f, acc, l, x, t, rel, Val(false))
+end
+@inline function _fold_neighbors(
+        f::F, acc, l::Lattice{N}, x, t, rel, ::Val{inner}
+    ) where {F, N, inner}
+    @unroll for k in 1:length(rel)
+        # bounds: k ≤ length(rel), an offset of the relation
+        o = @inbounds rel.offsets[k]
+        if inner
+            y = ntuple(d -> x[d] + Int(o[d]), Val(N))
+            acc = f(acc, k, y, t + _linear_offset(l, o))
+        else
+            inside, y = shift(l, x, o)
+            inside && (acc = f(acc, k, y, linear_index(l, y)))
+        end
+    end
+    return acc
 end
 
 """
@@ -1005,17 +1072,19 @@ function _check_aliasing(offs, l::Lattice{N}) where {N}
 end
 
 # ---------------------------------------------------------------------------------------
-# Site lists and site counts (D-253): `Int32` up to 2³¹ − 1 sites, `Int64` above. The width
-# is part of the array types, chosen once from the site count, so a lattice that fits keeps
-# the Int32 arrays and their code exactly; there is no per-site branch.
+# Site lists and site counts (D-253): `Int32` below 2³¹ − 1 sites, `Int64` from there. Below
+# the bound every site index, every count of sites and one past either fit in `Int32`
+# (a site walk's exclusive end, a count plus one). The width is part of the array types,
+# chosen once from the site count, so a lattice that fits keeps the Int32 arrays; there is
+# no per-site branch.
 const _FORCE_WIDE_SITES = Ref(false)    # tests: the Int64 width on a small lattice
 function site_index_type(nsite::Integer)
-    return (_FORCE_WIDE_SITES[] || nsite > typemax(Int32)) ? Int64 : Int32
+    return (_FORCE_WIDE_SITES[] || nsite >= typemax(Int32)) ? Int64 : Int32
 end
 # Whether the backend's kernels have 64-bit atomics, which the Int64 mask counters and the
-# `@convert` scratch need. Metal's do not (its extension says so): there, a lattice above
-# 2³¹ − 1 sites whose mask follows the state, or with an `@convert` pass, is refused at
-# `init` (`_mobility_scratch`, `_check_convert_atomics`).
+# site walk's Int64 boxes and labels need. Metal's do not (its extension says so): there, a
+# lattice of 2³¹ − 1 sites or more whose mask follows the state, or with an `@convert`
+# pass, is refused at `init` (`_mobility_scratch`, `_check_convert_atomics`).
 _atomic64(backend) = true
 
 # ---------------------------------------------------------------------------------------
@@ -1039,7 +1108,7 @@ or a source of a copy.
 
 Frozen sites still count in contact energies. On the host, `sites` lists the mobile sites:
 [`SequentialCPM`](@ref) draws its targets from it, and the mobile count is
-`length(sites)`. Its element type is `Int32`, or `Int64` above 2³¹ − 1 sites. On a device
+`length(sites)`. Its element type is `Int32`, or `Int64` from 2³¹ − 1 sites. On a device
 `sites` is `nothing`: [`CheckerboardCPM`](@ref) reads only `frozen`, and the integrator
 keeps the mobile count on the host. A refresh ([`refresh_frozen!`](@ref), `reinit!`)
 rewrites both arrays in place, so the integrator's context stays valid.
@@ -1091,23 +1160,6 @@ function _mobile_sites!(sites::Union{Vector{Int32}, Vector{Int64}}, frozen)
     end
     resize!(sites, j)
     return sites
-end
-
-# Overwrite a mask mobility from a host mask (the custom-rule fallback of
-# `refresh_frozen!`). `stats` counts the host→device copy (D-085), or `nothing`.
-function _set_mobility!(stats, m::MaskMobility, frozen::AbstractArray{Bool})
-    counted_copy!(stats, m.frozen, frozen isa Array{Bool} ? frozen : Array{Bool}(frozen))
-    m.sites === nothing || _mobile_sites!(m.sites, frozen)
-    return nothing
-end
-function _set_mobility!(stats, m, frozen)
-    throw(
-        ArgumentError(
-            "the frozen mask changed \
-                from $(frozen === nothing ? "a mask to none" : "none to a mask"); use \
-                    `remake` and `init`"
-        )
-    )
 end
 
 # The standard rule, one work item per site: a site is frozen when it lies outside the

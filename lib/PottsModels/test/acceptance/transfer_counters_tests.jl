@@ -20,14 +20,14 @@
 # Expected counts on Metal. (a) and (b) are exact and are also the long-term targets
 # ((a) held at the first version: 1554d56, plus the frozen-kind mask, whose
 # `refresh_frozen!` returns before synchronizing when nothing is frozen, as in every fixture
-# here; (b) was amended under D-089):
+# here; (b) was amended under D-089 and again under D-365):
 #  (a) A quiet MCS of a gate model without a lifecycle (Graner–Glazier, Wortel Act, Merks
 #      with the explicit field solver): 0 syncs, 0 transfers. `CheckerboardCPM` reads its
 #      status back only at a save; the field step copies device to device.
 #  (b) A quiet MCS (no lifecycle event) of a model with a lifecycle (OpenVT monolayer,
-#      Akeeb, the division fixture after MCS 0): 0 syncs, 0 transfers, 0 bytes (D-089: the
-#      lifecycle is planned on the device, with no trigger read-back; D-035's 1 sync,
-#      1 transfer, 4 bytes event-count readback is withdrawn on GPU backends).
+#      Akeeb, the division fixture after MCS 0): 1 sync, 1 transfer, 4 bytes (D-365: the
+#      lifecycle round waits for a cheap probe and reads its 4-byte event count, and the
+#      other launches run only when an event happened).
 # (c) and (d) are invariants that survive the device lifecycle work (their exact
 #     current-path counts are an
 # ordinary regression test that it updates):
@@ -230,14 +230,14 @@ end
                 deltas = step_deltas(make(), alg; backend)
                 quiet = [d for (q, d) in deltas if q]
                 @test length(quiet) >= 2
-                expected = (0, 0, 0)                                         # (b): D-089
+                # (b): D-365, one wait and one 4-byte read per lifecycle MCS
+                expected = lifecycle ? (1, 1, 4) : (0, 0, 0)
                 @test all(==(expected), quiet)
                 all(==(expected), quiet) ||
                     @info "transfer counters quiet-MCS counts" label quiet
             end
             # (c) the division fixture: both cells divide at MCS 0 (read at a checkpoint);
-            #     later
-            # MCS are quiet (exact, as (b))
+            #     later MCS are quiet (exact, as (b))
             prob = divide_problem(; T = Float32)
             integ = init(
                 prob, alg; backend, save_start = false,
@@ -249,7 +249,7 @@ end
             for _ in 1:3
                 c0 = transfer_counts(integ.stats)
                 step!(integ)
-                @test transfer_counts(integ.stats) .- c0 == (0, 0, 0)          # (b): D-089
+                @test transfer_counts(integ.stats) .- c0 == (1, 1, 4)          # (b): D-365
             end
             @test checkpoint(integ).stats.lifecycle.divisions == 2
             # (d) a HostPhase every MCS

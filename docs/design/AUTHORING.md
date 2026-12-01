@@ -612,6 +612,37 @@ did not fire, never writes the daughters' state, even when it names the same kin
 Daughter state rules: `Split()` (conservative), `Copy()`, `Reset(v)`,
 `Redraw(dist)`; the default is `Copy()`.
 
+**Transitions and removals (implemented).** `@transition cells(k…) => target [Every(n)]
+when = cond, x => value, …` changes a cell's kind; the cell keeps its number, sites and
+state. `@retire cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
+medium and zeroes its trackers (`sites => medium` states the default; `sites =>
+neighbors` is planned). Both lower onto the core events (`EVENT_TRANSITION`,
+`EVENT_REMOVE`). For models built without the macro, the public functions
+`Potts.transition(cells(k) => t; when, every)`, `Potts.retire(cells(k); when, every)` and
+`Potts.divide(cells(k); when, along, every)` make the rules; the target `t` is a kind
+number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
+an `ArgumentError`.
+- Order per cell: a matching `@retire` wins; then the first matching `@transition` (none
+  when the cell already has the target kind); then the `@divide` rules, matched on the
+  kind before the transition. A dividing cell transitions first, so both daughters get the
+  new kind and the transition's values.
+- Conditions read the state before any rule of the MCS. A transition computes every value
+  before it writes; `kind` in a value is the new kind. At another cell, a value reads the
+  pre-round state: the kind, and the variables that no transition sets (also those that
+  only a division sets; the new kinds and the division rules are written in a later
+  launch). These reads at another cell are a `PottsCompileError`, because other cells
+  apply their rules at the same time, in no fixed order: a variable that a transition
+  sets, a cell reference (the planner resets references to removed cells in the same
+  launch), and a tracker, contact count or other built-in quantity (the walk updates them
+  as it applies the removals and divisions).
+- The target is one kind: the medium (use `@retire`) and kind classes are refused, as are
+  `Split()`, `kind => …` and non-cell targets in the values. Transitions cannot be
+  combined with `@divide clusters(…)` rules (cluster members take their root's rule).
+- Kind-scoped components rest outside their kinds: their columns keep their values and
+  are not integrated, and they resume from them on return unless the transition sets them
+  (`c.x => 0.0`).
+- A Bernoulli draw (`rand(Bernoulli(p))`) is planned; write `rand() < p` today.
+
 **Frozen kinds follow the lifecycle (P6.0d, D-081).** The sites of cells of `[frozen]`
 kinds never change owner. The mask is recomputed after every MCS that had a lifecycle
 event (transition, division, removal), so a cell that becomes frozen stops moving from the
@@ -1173,7 +1204,7 @@ end
     along = normal(orientation[c]),                 # plane oriented from cell state
     clock => (daughter == 1 ? 0.0 : rand(Uniform(0, 1)))   # `daughter` index; parent via Pre
 @create tumor at = density(ρ(position)), when = rand(Bernoulli(p))
-@retire cells(tumor) when = volume < 2, sites => neighbors    # or => medium
+@retire cells(tumor) when = volume < 2, sites => neighbors    # planned; => medium works
 @terminate when = count(cells(tumor)) == 0
 ```
 

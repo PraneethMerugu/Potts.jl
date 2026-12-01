@@ -2,21 +2,16 @@
 # covered here: it changes every fingerprint and is batched with another fingerprint change.
 #
 # What is pinned:
-#  (a) A fused lifecycle form whose first launch fails (on a device: its workgroup exceeds
-#      the kernel's limit; simulated by `_LAUNCH_FAULT`) hands the MCS to the staged form
-#      before anything is enqueued, so the fused `Lifecycle.before` cell update runs once.
-#      Oracle: the unfused twin of the same problem (`before = nothing`, the update as the
-#      last after-MCS `CellPhase`, D-101's construction), run staged.
-#        - fused + fault  ==  unfused + the same fault  ==  unfused staged: bitwise in σ,
-#          every cell column and the model state (CPU);
+#  (a) The fused `Lifecycle.before` cell update runs once per checked MCS. Oracle: the
+#      unfused twin of the same problem (`before = nothing`, the update as the last
+#      after-MCS `CellPhase`, D-101's construction).
+#        - fused  ==  unfused: equal in σ, every cell column and the model state (CPU);
 #        - the trackers equal a recount from σ (centroid and covariance of every live
-#          cell), and every run counts each division once;
-#        - the handover really happened (the form ends staged, at the first checked MCS;
-#          the "cannot launch" warning is logged) and the fused problem really is fused.
-#      Negative control: a twin that applies the update twice at the handover MCS differs
-#      from the fused + fault run, so the comparison detects a double application.
-#      CPU: the fused form forced on the CPU backend (`_FORCE_FUSED_LIFECYCLE`). A device
-#      (POTTS_GPU set): the same, without the run-to-run comparisons (D-271).
+#          cell), and every run counts each division once; the fused problem really is
+#          fused.
+#      Negative control: a twin that applies the update twice at one MCS differs from the
+#      fused run, so the comparison detects a double application. A device (POTTS_GPU
+#      set): the same, without the comparison of the two runs (D-271).
 #  (b) `generated_code(sys)` shows the lifecycle as Potts builds it. Contract: the result
 #      has a field `lifecycle`, `nothing` for a model without divisions, else a NamedTuple
 #      with at least `trigger` (the trigger's expression) and `before` (the expression of
@@ -107,7 +102,8 @@ function unfuse(prob; extra = ())
     @assert lc.before !== nothing
     lc0 = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
-        lc.rebuild!, lc.every, lc.rules, nothing, nothing, nothing
+        lc.trackers, lc.every, lc.rules, nothing, nothing, nothing, lc.daughter_kind,
+        lc.transition!
     )
     ph = f.phases
     ph0 = CorePotts.Phases(
@@ -183,29 +179,10 @@ function divisions_seen(sol)
     s = sol.stats.lifecycle
     return s.removals == 0 && s.divisions == births(sol) + s.empty_daughters
 end
-# Solve with CheckerboardCPM: `fused = true` starts from the fused form (forced on the CPU),
-# `fault = true` makes its first launch fail; returns the solution, the final form and the
-# MCS at which the form changed (or -1)
-function lifecycle_run(prob, fault::Bool; fused::Bool = true, backend = nothing)
-    CorePotts._FORCE_FUSED_LIFECYCLE[] = fused
-    CorePotts._LAUNCH_FAULT[] = fault ? CorePotts._FORM_FUSED : 0
-    try
-        kw = backend === nothing ? (;) : (; backend)
-        alg = fused ? CheckerboardCPM() : CheckerboardCPM(; fused_lifecycle_max_sites = 0)
-        integ = init(prob, alg; saveat = 1, kw...)
-        D = integ.lcache.device
-        @assert D isa CorePotts.LifecyclePlanner && (D.fused! !== nothing) == fused
-        handover = -1
-        while integ.t < last(prob.tspan)
-            t = integ.t
-            step!(integ)
-            handover < 0 && fused && D.form[] == CorePotts._FORM_STAGED && (handover = t)
-        end
-        return solve!(integ), D.form[], handover
-    finally
-        CorePotts._FORCE_FUSED_LIFECYCLE[] = false
-        CorePotts._LAUNCH_FAULT[] = 0
-    end
+# Solve with CheckerboardCPM, saving every MCS
+function lifecycle_run(prob; backend = nothing)
+    kw = backend === nothing ? (;) : (; backend)
+    return solve(prob, CheckerboardCPM(); saveat = 1, kw...)
 end
 function cases(T)
     [
@@ -227,30 +204,20 @@ function cases(T)
         ),
     ]
 end
-function check_handover(name, prob; backend = nothing)
+function check_before(name, prob; backend = nothing)
     @test prob.f.lifecycle.before !== nothing                     # the problem is fused
-    q = unfuse(prob)
-    fa, form, at = @test_logs (
-        :warn,
-        r"cannot launch",
-    ) match_mode = :any lifecycle_run(prob, true; backend)
-    # the handover happened, at the first checked MCS
-    @test form == CorePotts._FORM_STAGED && first(prob.tspan) <= at < first(prob.tspan) + 2
-    ua, uform, uat = lifecycle_run(q, true; backend)
-    @test uform == CorePotts._FORM_STAGED && uat == at
-    un = first(lifecycle_run(q, false; fused = false, backend))
+    fa = lifecycle_run(prob; backend)
+    un = lifecycle_run(unfuse(prob); backend)
     # a device checkerboard is not reproducible (D-271): its runs are compared only through
-    # the recount below; the CPU runs (phases inline) carry the run-to-run comparisons
+    # the recount below; the CPU runs (phases inline) carry the comparison
     if backend === nothing
-        @test same(fa, ua) && same(fa, un)
-        @test fa.stats.lifecycle.divisions == un.stats.lifecycle.divisions ==
-            ua.stats.lifecycle.divisions > 0
+        @test same(fa, un)
+        @test fa.stats.lifecycle.divisions == un.stats.lifecycle.divisions > 0
     end
-    @test trackers_exact(fa, prob.lattice) && trackers_exact(un, prob.lattice) &&
-        trackers_exact(ua, prob.lattice)
+    @test trackers_exact(fa, prob.lattice) && trackers_exact(un, prob.lattice)
     # each run counts the divisions it made, once
-    @test divisions_seen(fa) && divisions_seen(ua) && divisions_seen(un)
-    return fa, at
+    @test divisions_seen(fa) && divisions_seen(un)
+    return fa
 end
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
@@ -261,39 +228,30 @@ end
     :pottsmodels, :acceptance,
 ] begin
     @testset "lifecycle launch fusion: lifecycle follow-ups" begin
-        @testset "(a) a fused form that cannot launch hands over to staged (CPU)" begin
+        @testset "(a) the fused update equals its unfused twin (CPU)" begin
             for (name, prob) in cases(Float64), seed in (1, 2)
                 @testset "$name, seed $seed" begin
-                    check_handover(name, remake(prob; seed))
+                    check_before(name, remake(prob; seed))
                 end
             end
-            # negative control: applying the update twice at the handover MCS is detected
-            # by the comparison
+            # negative control: applying the update twice at one MCS is detected by the
+            # comparison
             prob = remake(last(cases(Float64)[1]); seed = 1)
-            fa, _, at = lifecycle_run(prob, true)
+            fa = lifecycle_run(prob)
+            at = first(prob.tspan) + 1
             up = prob.f.lifecycle.before
             function twice(st, p, ctx, key, mcs, c)
                 mcs == at && up(st, p, ctx, key, mcs, c)
                 return nothing
             end
-            dbl = first(
-                lifecycle_run(
-                    unfuse(prob; extra = (CorePotts.CellPhase(twice),)), false;
-                    fused = false
-                )
-            )
+            dbl = lifecycle_run(unfuse(prob; extra = (CorePotts.CellPhase(twice),)))
             @test !same_but_trackers(fa, dbl)
             # control of the control: the wrapper is inert at an MCS the run never reaches
             function never(st, p, ctx, key, mcs, c)
                 mcs == -7 && up(st, p, ctx, key, mcs, c)
                 return nothing
             end
-            inert = first(
-                lifecycle_run(
-                    unfuse(prob; extra = (CorePotts.CellPhase(never),)), false;
-                    fused = false
-                )
-            )
+            inert = lifecycle_run(unfuse(prob; extra = (CorePotts.CellPhase(never),)))
             @test same(fa, inert)
         end
 
@@ -302,7 +260,7 @@ end
                 backend = PottsDevices.device_backend()
                 for (name, prob) in cases(Float32)
                     @testset "$name" begin
-                        check_handover(name, remake(prob; seed = 1); backend)
+                        check_before(name, remake(prob; seed = 1); backend)
                     end
                 end
             end

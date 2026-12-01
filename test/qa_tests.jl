@@ -242,10 +242,9 @@ const POTTS_NONPUBLIC_EXPLICIT = (
 # counted helpers in `lib/CorePotts/src/transfers.jl`. A raw call anywhere else must be in
 # this allowlist, with the reason it is not in the step path (or not a transfer).
 const RAW_TRANSFER_ALLOW = Dict(
-    # Lattice `==` and `hash` (host utilities, 79-80); `Array{Bool}` of host masks: the
-    # domain (66, construction), `mobility` (366, construction), `_set_mobility!` (392,
-    # converts the host mask; its device copy is the counted `counted_copy!`)
-    "lib/CorePotts/src/lattice.jl" => 6,
+    # Lattice `==` and `hash` (host utilities); `Array{Bool}` of host masks: the domain
+    # and `mobility` (both at construction)
+    "lib/CorePotts/src/lattice.jl" => 5,
     # `initial_state` builds host arrays (53 `Vector{Int32}`, 66 `Array{Int32}`; setup)
     "lib/CorePotts/src/model.jl" => 2,
     # `_standard_frozen` on a host state (problem construction, remake, reinit!,
@@ -269,7 +268,11 @@ const RAW_TRANSFER_ALLOW = Dict(
     # the frame writer's two host buffers (`Array` allocation and `adapt` at its start) and
     # the host-to-host copy of a CPU state into them; a device copy goes through the
     # counted `_frame_copy_async!`
-    "lib/CorePotts/src/frames.jl" => 3
+    "lib/CorePotts/src/frames.jl" => 3,
+    # `Base.Array` and the host `copyto!` of a paired-word array (`_PairedArray`): each
+    # copies or fills the two word arrays and joins or splits them on the host; host
+    # conveniences for tests, no stage of either pipeline calls them
+    "lib/CorePotts/src/paired_words.jl" => 6
 )
 
 # `synchronize` of any module, `Array(`/`Base.Array(`/`Array{…}(`, `Vector(`/`Vector{…}(`,

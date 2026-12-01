@@ -1729,7 +1729,8 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     ints = _integrals(s)
     all_ints = Set{Int}(eachindex(ints))
     pde(eq) = _field_lhs(eq) !== nothing
-    hasdiv = !isempty(_p(s, :divisions))
+    # every lifecycle rule moves σ or a cell's kind
+    hasdiv = _has_lifecycle_rules(s)
     # what each non-block entry reads (the uncompiled ticks: the compiled ones read their
     # population folds through slots)
     reads = Dict{Symbol, Vector{Int}}(n => Int[] for n in order)
@@ -1752,6 +1753,7 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
             Any[
                 (d.when for d in _p(s, :divisions))...,
                 (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+                _event_rule_exprs(s)...,
             ], ints
         )
     )
@@ -2075,7 +2077,8 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     _reads_own_only(_trigger_expr(c, T).args[2], cand.writes) || return phases, lc
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
-        lc.rebuild!, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed
+        lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
+        lc.daughter_kind, lc.transition!
     )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
@@ -3149,8 +3152,7 @@ end
 # (`Lifecycle.every`: the other MCS skip the trigger kernel and its host sync), and a rule
 # whose `n` is not `g` is gated inside the trigger by `_cadence_gate`. A model whose rules
 # share one cadence (the default `Every(1)` included) generates no modulo gate at all.
-# Future lifecycle rules (`@remove`, `@transition`) that join the trigger take the same
-# path: include their cadence in `_lifecycle_every` and prefix their test with `_gated`.
+# `@transition` and `@retire` rules take the same path (`_lifecycle_rules`).
 _lifecycle_every(rules) = isempty(rules) ? 1 : gcd((r.every for r in rules)...)
 _cadence_gate(n, g) = n == g ? nothing : :(mcs % $n == 0)
 _gated(gate, test) = gate === nothing ? test : :($gate && $test)
@@ -3168,13 +3170,62 @@ function _overlapping_rules(divisions)
     return false
 end
 
-# The trigger: the event of cell `c` (the first rule that fires)
+# The lifecycle rules of a model, each with its cadence: retirements, transitions, divisions
+function _lifecycle_rules(c::CompiledPottsSystem)
+    s = getfield(c, :sys)
+    return Any[_p(s, :retirements); _p(s, :transitions); getfield(c, :divisions)]
+end
+
+# Rule indices. With `@transition` rules every event names its rules (`ruled_event`): the
+# index `i + M * j` holds the division rule `i` and the transition rule `j` that fired (0:
+# none), with `M` the number of division rules plus one. Without transitions `M = 0` and the
+# index is the division rule's alone (only when divisions overlap).
+_rule_base(c::CompiledPottsSystem) =
+    isempty(_p(getfield(c, :sys), :transitions)) ? 0 : length(getfield(c, :divisions)) + 1
+_ruled(c::CompiledPottsSystem) =
+    _rule_base(c) > 0 || _overlapping_rules(getfield(c, :divisions))
+# the test that division rule `i` fired, in a function of the rule index `rule`
+_division_fired(i, M) = M == 0 ? :(rule == $i) : :(rule % $M == $i)
+
+# The trigger: the event of cell `c`. A retirement wins; otherwise the first transition and
+# the first division that fire, a division with its transition (`transitioning`). Every
+# condition reads the state before the lifecycle.
 function _trigger_expr(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
+    s = getfield(c, :sys)
     env = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
-    g = _lifecycle_every(getfield(c, :divisions))
-    ruled = _overlapping_rules(getfield(c, :divisions))
-    event(e, i) = ruled ? :(CorePotts.ruled_event($e, $i)) : e
+    g = _lifecycle_every(_lifecycle_rules(c))
+    ruled = _ruled(c)
+    M = _rule_base(c)
+    kindtest(d) = _kindtest(:(Potts._cellkind(st, c)), d.kinds)
+    retires = map(_p(s, :retirements)) do r
+        _gated(
+            _cadence_gate(r.every, g),
+            :(
+                $(kindtest(r.domain)) && $(lower(r.when, env)) &&
+                    return CorePotts.EVENT_REMOVE
+            )
+        )
+    end
+    transitions = map(enumerate(_p(s, :transitions))) do (j, r)
+        _gated(
+            _cadence_gate(r.every, g),
+            :(
+                tj == 0 && Potts._cellkind(st, c) != $(_transition_target(s, r)) &&
+                    $(kindtest(r.domain)) &&
+                    $(lower(r.when, env)) && (tj = Int32($j))
+            )
+        )
+    end
+    function event(e, i)
+        ruled || return e
+        M == 0 && return :(CorePotts.ruled_event($e, $i))
+        return :(
+            CorePotts.ruled_event(
+                tj > 0 ? CorePotts.transitioning($e) : $e, Int32($i) + Int32($M) * tj
+            )
+        )
+    end
     # each rule divides by its own domain: cells(k…) → the cell alone, clusters(k…) →
     # the whole cluster of the root (only the root's rule fires; compile.jl keeps kinds
     # disjoint)
@@ -3199,19 +3250,28 @@ function _trigger_expr(c::CompiledPottsSystem, T)
             )
         end
     end
-    return :(
-        (st, p, ctx, key, mcs, c) ->
-        $(Expr(:block, tests..., :(return CorePotts.EVENT_NONE)))
-    )
+    body = if M == 0
+        Any[retires..., tests..., :(return CorePotts.EVENT_NONE)]
+    else
+        Any[
+            retires..., :(tj = Int32(0)), transitions..., tests...,
+            :(
+                return tj > 0 ?
+                    CorePotts.ruled_event(CorePotts.EVENT_TRANSITION, Int32($M) * tj) :
+                    CorePotts.EVENT_NONE
+            ),
+        ]
+    end
+    return :((st, p, ctx, key, mcs, c) -> $(Expr(:block, body...)))
 end
 
 function _lifecycle(c::CompiledPottsSystem, T)
-    isempty(getfield(c, :divisions)) && return nothing
+    _has_lifecycle_rules(getfield(c, :sys)) || return nothing
     rn = getfield(c, :gather_names)
     # compiled first (`generated_code` reads it so)
     trigger = _rgf(_trigger_expr(c, T))
-    g = _lifecycle_every(getfield(c, :divisions))
-    ruled = _overlapping_rules(getfield(c, :divisions))
+    g = _lifecycle_every(_lifecycle_rules(c))
+    ruled = _ruled(c)
     ids = eachindex(getfield(c, :divisions))
     cellids = filter(i -> getfield(c, :divisions)[i].domain isa CellDomain, ids)
     clusterids = filter(i -> getfield(c, :divisions)[i].domain isa ClusterDomain, ids)
@@ -3223,8 +3283,94 @@ function _lifecycle(c::CompiledPottsSystem, T)
             c, clusterids, T, :(CorePotts.cluster_of(st.cell, parent)), ruled
         ),
         every = g, rules = ruled, release = _release(c),
-        owner_changed = _ownership_hook(c, T)
+        owner_changed = _ownership_hook(c, T),
+        daughter_kind = _daughter_kind_rule(c, T, ruled), kind = _transition_kind(c),
+        transition! = _transition_rules(c, T)
     )
+end
+
+# The new kind of a transitioning cell: the target of the transition rule that fired
+_transition_kind(c::CompiledPottsSystem) = _transition_fn(r -> nothing, c, :kind)
+# The state rules of the transition rule that fired, for cell `c` (`kind` is the new kind).
+# Every value is computed before any is written.
+function _transition_rules(c::CompiledPottsSystem, T)
+    rn = getfield(c, :gather_names)
+    return _transition_fn(c, :rules) do r
+        to = _transition_target(getfield(c, :sys), r)
+        env = _cell_env(T, :c, rn; kind = :(Int32($to)), mcs = :mcs, key = :key)
+        isempty(r.rules) && return nothing
+        vals = Any[]
+        writes = Any[]
+        for (k, (x, v)) in enumerate(r.rules)
+            name = info(x).name
+            tmp = Symbol(:v, k)
+            push!(vals, :($tmp = $(lower(v, env))))
+            # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+            push!(writes, :(@inbounds st.cell.$name[c] = $tmp))
+        end
+        return Expr(:block, vals..., writes...)
+    end
+end
+# A function of the transition rule `j = rule ÷ M` that fired: per rule, `body(r)` (`what =
+# :rules`, a block run for rule `r`) or its target (`what = :kind`)
+function _transition_fn(body, c::CompiledPottsSystem, what)
+    M = _rule_base(c)
+    M == 0 && return what === :kind ? CorePotts.keep_kind : CorePotts.no_transition_rule
+    branches = Any[]
+    for (j, r) in enumerate(_p(getfield(c, :sys), :transitions))
+        if what === :kind
+            to = _transition_target(getfield(c, :sys), r)
+            push!(branches, :(j == $j && return Int32($to)))
+        else
+            b = body(r)
+            b === nothing || push!(branches, :(j == $j && $b))
+        end
+    end
+    what === :rules && isempty(branches) && return CorePotts.no_transition_rule
+    tail = what === :kind ? :(return @inbounds st.cell.kind[c]) : :(return nothing)
+    return _rgf(
+        :(
+            (st, p, ctx, key, mcs, c, rule) -> begin
+                j = rule ÷ Int32($M)
+                $(branches...)
+                $tail
+            end
+        )
+    )
+end
+
+# `kind => expr` in `@divide`: the daughter's kind, not a state rule of both cells
+function _is_kind_target(x)
+    i = info(x)
+    return i !== nothing && i.role === :builtin && i.name === :kind
+end
+
+# The daughter's kind: the `kind => expr` of the rule that fired (gated as the state rules
+# are, by the parent's kind or the cluster root's kind, or by the rule index), evaluated
+# for the parent `c` whose kind after any transition is `k`; else `k`.
+function _daughter_kind_rule(c::CompiledPottsSystem, T, ruled)
+    rn = getfield(c, :gather_names)
+    env = _cell_env(T, :c, rn; kind = :k, mcs = :mcs, key = :key)
+    tests = Any[]
+    for (i, d) in enumerate(getfield(c, :divisions))
+        for (x, r) in d.rules
+            _is_kind_target(x) || continue
+            who = d.domain isa ClusterDomain ? :(CorePotts.cluster_of(st.cell, c)) : :c
+            test = if ruled
+                _division_fired(i, _rule_base(c))
+            else
+                _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
+            end
+            push!(tests, :($test && return $(lower(r, env)) % Int32))
+        end
+    end
+    isempty(tests) && return CorePotts.parent_kind
+    args = if ruled
+        :((st, p, ctx, key, mcs, c, k, rule))
+    else
+        :((st, p, ctx, key, mcs, c, k))
+    end
+    return _rgf(:($args -> $(Expr(:block, tests..., :(return k % Int32)))))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -3394,7 +3540,7 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
     links = Tuple(CorePotts.adjacency_name(r.name) for r in getfield(c, :relationships))
     return CorePotts.ConvertPass(
         entity, decide; init!, transfer!, writes!, owner_changed = _ownership_hook(c, T),
-        release = _release(c), fresh = v.fresh, links, wcols
+        release = _release(c), fresh = v.fresh, links, wcols, name = v.name
     )
 end
 
@@ -3453,7 +3599,10 @@ function _ref_count_labels(c::CompiledPottsSystem)
         _term_label(c, ks)
             for (ks, _) in _sorted(_group_terms(getfield(c, :cell_terms)))
     ]
-    append!(labels, ("@drive", "@constraint", "@sweep temperature", "@divide"))
+    append!(
+        labels,
+        ("@drive", "@constraint", "@sweep temperature", _lifecycle_label(getfield(c, :sys)))
+    )
     for (_, us) in _sorted(getfield(c, :updates)), u in us
         push!(labels, _update_label(u))
     end
@@ -3466,6 +3615,14 @@ function _ref_count_labels(c::CompiledPottsSystem)
     return unique!(labels)
 end
 _convert_label(v::ConvertSpec) = "@convert $(v.name)"
+# the label of the lifecycle's code: the sections of its rules ("@divide" without any)
+function _lifecycle_label(sys::PottsSystem)
+    secs = String[]
+    isempty(_p(sys, :retirements)) || push!(secs, "@retire")
+    isempty(_p(sys, :transitions)) || push!(secs, "@transition")
+    (isempty(secs) || !isempty(_p(sys, :divisions))) && push!(secs, "@divide")
+    return join(secs, " or ")
+end
 _convert_nan_label(v::ConvertSpec) = "@convert $(v.name): p was NaN (it converts nothing)"
 function _ref_count_slots(c::CompiledPottsSystem)
     return Dict(l => j for (j, l) in enumerate(_ref_count_labels(c)))
@@ -3477,8 +3634,8 @@ function _ref_columns(c::CompiledPottsSystem)
 end
 
 # D-066 item 5 (a): `Lifecycle.release`, the reset of a live cell's references to dead cells
-# (at every event round, before any id is allocated); `nothing` for a model without
-# references
+# (at every checked MCS, before the trigger and any id allocation); `nothing` for a model
+# without references
 function _release(c::CompiledPottsSystem)
     refs = _ref_columns(c)
     isempty(refs) && return nothing
@@ -3538,6 +3695,7 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
         d = getfield(c, :divisions)[i]
         block = Any[]
         for (x, r) in d.rules
+            _is_kind_target(x) && continue
             name = info(x).name
             role(x) === :cell ||
                 throw(ArgumentError("division rules set cell variables; `$name` \
@@ -3574,7 +3732,7 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
             end
         end
         test = if ruled
-            :(rule == $i)
+            _division_fired(i, _rule_base(c))
         else
             _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
         end

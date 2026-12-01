@@ -1,8 +1,8 @@
 # A dividing model that never reads `birth` keeps no cell serials (D-066 item 3), so
-# neither lifecycle planner runs the serial pass. Decided when the model is compiled
-# (`CompiledPottsSystem.uses_birth`: `birth`, `birth[ref]`, `sibling`, `@convert`); the
-# state then has no `birth` column or `NEXT_BIRTH` counter and the planners take `births =
-# nothing`.
+# neither the lifecycle nor a `@convert` pass runs the serial pass. Decided when the model
+# is compiled (`CompiledPottsSystem.uses_birth`: `birth`, `birth[ref]`, `sibling`,
+# `@convert`); the state then has no `birth` column or `NEXT_BIRTH` counter and both take
+# `births = nothing`.
 #
 # Oracle (D-048): the same problem with the serial column and counter installed by hand
 # (built through CorePotts, since `remake_state` refuses a state of another layout) runs the
@@ -29,11 +29,11 @@ isdefined(@__MODULE__, :SingleDivisionFixture) ||
 function bs_with_serials(prob)
     st = prob.u0
     n = Int(maximum(Array(st.ownership)))
-    birth = zeros(Int32, length(st.cell.kind))
-    birth[1:n] .= Int32.(1:n)
+    birth = zeros(Int64, length(st.cell.kind))
+    birth[1:n] .= Int64.(1:n)
     stb = CorePotts.CPMState(
         st.ownership, merge(st.cell, (; birth)), st.site,
-        merge(st.model, NamedTuple{(CorePotts.NEXT_BIRTH,)}((Int32[n + 1],))), st.history
+        merge(st.model, NamedTuple{(CorePotts.NEXT_BIRTH,)}((Int64[n + 1],))), st.history
     )
     return CorePotts.PottsProblem(
         prob.f, stb, prob.lattice, prob.tspan, prob.p; prob.contact, prob.proposal,
@@ -268,23 +268,6 @@ end
                 # the pass ran on the oracle arm
                 @test bs_serial_rule(b)
             end
-            # both forms of the lifecycle planner on the CPU backend (fused forced)
-            CorePotts._FORCE_FUSED_LIFECYCLE[] = true
-            try
-                for form in (CorePotts._FORM_FUSED, CorePotts._FORM_STAGED)
-                    function go(p)
-                        integ = init(p, CheckerboardCPM(); saveat = 1)
-                        integ.lcache.device.form[] = form
-                        return solve!(integ)
-                    end
-                    a, b = go(prob), go(with)
-                    @test bs_divisions(a) > 0 && bs_divisions(a) == bs_divisions(b)
-                    @test bs_same(a, b)
-                    @test bs_serial_rule(b)
-                end
-            finally
-                CorePotts._FORCE_FUSED_LIFECYCLE[] = false
-            end
         end
     end
 end
@@ -306,7 +289,7 @@ end
         ) + 1
         d = findfirst(Array(b.u[i].cell.generation) .> Array(b.u[i - 1].cell.generation))
         # one daughter off by one: the rule fails
-        b.u[i].cell.birth[d] += Int32(1)
+        b.u[i].cell.birth[d] += 1
         @test !bs_serial_rule(b)
     end
 end
@@ -318,8 +301,8 @@ end
 ] begin
     @testset "a model reading `birth` (sibling) keeps the pass (negative control)" begin
         prob = bs_blob(BSSibling(; name = :s))
-        @test prob.u0.cell.birth[1:3] == Int32[1, 2, 3] &&
-            prob.u0.model[CorePotts.NEXT_BIRTH] == Int32[4]
+        @test prob.u0.cell.birth[1:3] == Int64[1, 2, 3] &&
+            prob.u0.model[CorePotts.NEXT_BIRTH] == Int64[4]
         for alg in (SequentialCPM(), CheckerboardCPM())
             sol = solve(prob, alg; saveat = 1)
             @test bs_divisions(sol) > 0
@@ -371,30 +354,24 @@ end
     end
 end
 
-@testitem "the skip on the device (PottsDevices; lifecycle planner forms)" setup = [
+@testitem "the skip on the device (PottsDevices)" setup = [
     BirthSkipSetup,
 ] tags = [
     :potts, :birth_skip, :device,
 ] begin
-    @testset "the skip on the device (PottsDevices; lifecycle planner forms)" begin
+    @testset "the skip on the device (PottsDevices)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
             alg = CheckerboardCPM()
             for mk in (bs_akeeb, bs_openvt)
                 prob = mk(; T = Float32)
                 with = bs_with_serials(prob)
-                for form in (CorePotts._FORM_FUSED, CorePotts._FORM_STAGED)
-                    function go(p)
-                        integ = init(p, alg; backend, saveat = 1)
-                        integ.lcache.device.form[] = form
-                        return solve!(integ)
-                    end
-                    a, b = go(prob), go(with)
-                    @test Symbol(a.retcode) === :Success && Symbol(b.retcode) === :Success
-                    @test bs_divisions(a) > 0 && bs_divisions(a) == bs_divisions(b)
-                    @test bs_same(a, b)
-                    @test bs_serial_rule(b)
-                end
+                a = solve(prob, alg; backend, saveat = 1)
+                b = solve(with, alg; backend, saveat = 1)
+                @test Symbol(a.retcode) === :Success && Symbol(b.retcode) === :Success
+                @test bs_divisions(a) > 0 && bs_divisions(a) == bs_divisions(b)
+                @test bs_same(a, b)
+                @test bs_serial_rule(b)
             end
             # the negative control on the device: serials kept, by the rule
             sol = solve(

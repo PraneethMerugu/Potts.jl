@@ -12,6 +12,7 @@ module CorePottsAMDGPUExt
 
 using AMDGPU: AMDGPU, ROCArray, ROCBackend
 using CorePotts: CorePotts
+using KernelAbstractions: KernelAbstractions
 
 const HIP_SUCCESS = UInt32(0)
 const HIP_ERROR_NOT_READY = UInt32(600)
@@ -103,20 +104,26 @@ function CorePotts._wait_frame_copied(e::AMDGPU.HIP.HIPEvent)
     return nothing
 end
 function CorePotts._pin!(b::ROCBackend, a::Array)
-    CorePotts.KernelAbstractions.pagelock!(b, a)
+    KernelAbstractions.pagelock!(b, a)
     return nothing
 end
 CorePotts._unpin!(::ROCBackend, a::Array) = (AMDGPU.Mem.unpin(pointer(a)); nothing)
 
-# A launch whose workgroup exceeds the kernel's limit: HIP refuses its configuration
-# (`hipErrorInvalidConfiguration` or `hipErrorInvalidValue`) or its resources
-# (`hipErrorLaunchOutOfResources`)
-function CorePotts._workgroup_limit_error(e::AMDGPU.HIP.HIPError)
+"""
+The workgroups of `L` lanes that the device runs at once for the compiled kernel: HIP's
+resident workgroups per compute unit for the kernel's registers and workgroup memory
+(`hipModuleOccupancyMaxActiveBlocksPerMultiprocessor`, no dynamic workgroup memory)
+times the device's compute units.
+"""
+function CorePotts._concurrent_groups(::ROCBackend, obj, L, args...)
+    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, nothing)
+    ctx = KernelAbstractions.mkcontext(obj, ndrange, iterspace)
+    k = AMDGPU.@roc launch = false obj.f(ctx, args...)
+    n = Ref{Cint}(0)
     H = AMDGPU.HIP
-    return e.code in (
-        H.hipErrorInvalidConfiguration, H.hipErrorInvalidValue,
-        H.hipErrorLaunchOutOfResources,
-    )
+    H.hipModuleOccupancyMaxActiveBlocksPerMultiprocessor(n, k.fun, Cint(L), Csize_t(0))
+    units = H.attribute(AMDGPU.device(), H.hipDeviceAttributeMultiprocessorCount)
+    return Int(n[]) * Int(units)
 end
 
 end # module CorePottsAMDGPUExt

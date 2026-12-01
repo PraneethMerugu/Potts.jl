@@ -298,11 +298,6 @@ end
     _recenter!(cell, a.ctx.lattice, c, @inbounds cell.volume[c])
 end
 
-# an empty launch with the sweep's plain arguments `a` (see `sync_launch!`)
-@kernel function handoff_kernel!(a)
-    _ = @index(Global, Linear)
-end
-
 mutable struct CheckerboardCache{N, B, TK, CN, SL, CK, K1, K2, K3, L, A}
     const layout::BlockLayout{N}
     const switches::Int               # a stay makes n / switches attempts (n sites)
@@ -341,35 +336,22 @@ function _sweep_launch(c::CheckerboardCache, launch)
 end
 
 # The converted arguments follow the integrator, as a field phase's binding does
-# (`FieldPhase`): before each MCS the host objects they were converted from, and the task
-# that converted them, are compared by identity with the integrator's current ones and the
-# current task, and a difference converts them again (cold, past an inference barrier).
-# The objects have concrete types, so `===` compiles to one compare per leaf: a pointer
-# compare per array or other mutable object, a value compare per bits field, with no
-# `jl_egal` call and no allocation.
+# (`FieldPhase`), by the identity check of `launch_args.jl`: before each MCS the host
+# objects they were converted from, and the task that converted them, are compared with
+# the integrator's current ones and the current task, and a difference converts them
+# again (cold, past an inference barrier) after an empty launch with the plain arguments.
 #
 # The state's and the context's arrays are written in place (`set_state!`, `reinit!`,
-# checkpoint restore, the frozen refresh), so a run in one task converts once. A
-# `deepcopy` of an integrator makes them differ on a device: GPUArrays copies a device
-# array at each reference (its `deepcopy_internal` ignores the `IdDict`), so the copy's
-# stored arguments hold arrays other than its state's.
-#
-# A device queue is per task (AMDGPU), and a backend orders its queues through the launches
-# that pass its arrays: a launch takes them over on its task's queue, after the queue that
-# last wrote them (AMDGPU: `take_ownership!`). The converted arguments skip that, and so
-# does their conversion. So a reconversion first launches an empty kernel with the plain
-# arguments, which hands them over to the current task's queue.
+# checkpoint restore, the frozen refresh), so a run in one task converts once.
 sync_launch!(cache, launch) = nothing
 function sync_launch!(c::CheckerboardCache, launch)
-    c.task === current_task() && c.launch === _sweep_launch(c, launch) ||
+    _launch_holds(c.launch, c.task, _sweep_launch(c, launch)) ||
         Base.invokelatest(_relaunch!, c, launch)
     return nothing
 end
 function _relaunch!(c::CheckerboardCache, launch)
     full = _sweep_launch(c, launch)
-    handoff_kernel!(KernelAbstractions.get_backend(c.status))(
-        full; ndrange = 1, workgroupsize = 1
-    )
+    _handoff!(KernelAbstractions.get_backend(c.status), full)
     c.args = _launch_args(c.kernel, full)
     c.launch = full
     c.task = current_task()

@@ -555,7 +555,7 @@ function _integrals_folds(sys::PottsSystem; observed = false)
             r for d in _p(sys, :divisions)
                 for (_, r) in d.rules if !(r isa Split)
         )...,
-        (r.when for r in _p(sys, :link_rules))...,
+        _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))...,
     ]
     tail = Any[
         _p(sys, :sweep).temperature, (
@@ -605,7 +605,7 @@ function _history_depths(sys::PottsSystem)
                 r for d in _p(sys, :divisions)
                     for (_, r) in d.rules if !(r isa Split)
             )...,
-            (r.when for r in _p(sys, :link_rules))..., (
+            _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))..., (
                 x for b in _p(sys, :discrete)
                     for x in b.next
             )...,
@@ -1144,24 +1144,24 @@ end
 end
 """
 The alive member of kind `k` of cluster `cl`, or 0. With several, the one with the lowest
-`birth` (the oldest; E5); `_sibling_scan` also says whether there were several.
+`birth` (the oldest); `_sibling_scan` also says whether there were several.
 """
 @inline _sibling(cell, cl, k) = first(_sibling_scan(cell, cl, k))
 @inline function _sibling_scan(cell, cl, k)
-    best, bb, dup = Int32(0), typemax(Int32), false
+    best, bb, dup = Int32(0), typemax(Int64), false
     cl == 0 && return best, dup
     for m in 1:length(cell.kind)          # m ∈ 1:capacity: every column has that length
         # bounds: m ∈ 1:capacity, the length of every cell column
         if @inbounds(cell.volume[m]) > 0 && @inbounds(cell.cluster[m]) == cl &&
                 @inbounds(cell.kind[m]) == k
             dup |= best != 0
-            b = Int32(_birth(cell, m))
+            b = _birth(cell, m) % Int64
             b < bb && ((best, bb) = (Int32(m), b))
         end
     end
     return best, dup
 end
-# tracked (E5): counts the scans that found several members
+# tracked: counts the scans that found several members
 @inline function _sibling_counted(cell, cl, k, cnt, j)
     s, dup = _sibling_scan(cell, cl, k)
     dup && CorePotts.bump!(cnt, j)

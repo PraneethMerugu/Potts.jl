@@ -61,7 +61,7 @@ function compartment_model(;
     return f, p
 end
 
-"""Moment trackers of `u` exact: the lifecycle planner keeps the parent's anchor for a
+"""Moment trackers of `u` exact: the lifecycle may keep the parent's anchor for a
 daughter (a representation choice), so the same centroid and covariance of every live cell
 as a recount from σ."""
 function same_moments(u, lat::Lattice{N}, cap, alg) where {N}

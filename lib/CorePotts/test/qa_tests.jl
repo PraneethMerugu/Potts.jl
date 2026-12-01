@@ -20,12 +20,18 @@ using ExplicitImports: ExplicitImports, check_no_implicit_imports,
     check_all_qualified_accesses_via_owners,
     check_all_qualified_accesses_are_public
 
+# Names imported with `using M: x` that are not public in `M`: ForwardDiff's documented
+# `Dual` type, its partials and their accessors (the float parts of a Dual,
+# `CorePottsForwardDiffExt`); ForwardDiff declares no public API
+const COREPOTTS_NONPUBLIC_EXPLICIT = (:Dual, :Partials, :partials, :value)
+
 const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # Adapt's documented struct-adaptor macro; Adapt declares no public API
     Symbol("@adapt_structure"),
     # Atomix's documented atomics (GPU-portable); not declared public
     Symbol("@atomic"),
     Symbol("@atomicreplace"),
+    Symbol("@atomicswap"),
     # KernelAbstractions.zeros(backend, T, dims): KA's documented device allocator; KA
     # declares no public API
     :zeros,
@@ -40,9 +46,12 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # `remake` and `PottsProblem` inferred once for every model
     Symbol("@nospecializeinfer"),
     # KernelAbstractions.argconvert: the launch-time argument conversion that backends
-    # extend; the checkerboard sweep converts its run-constant arguments once at setup
-    # instead of at every launch. KA declares no public API
+    # extend; the checkerboard sweep and the lifecycle stages convert their run-constant
+    # arguments once instead of at every launch. KA declares no public API
     :argconvert,
+    # CorePotts' own float-parts interface of the exact sums (spatial.jl), which
+    # `CorePottsForwardDiffExt` extends for a Dual of a float; internal, not modeling API
+    :_PartFloat, :_nparts, :_part_type, :_get_part, :_set_part,
 )
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "qa_common.jl"))
 include("shared/export_all.jl")
@@ -201,13 +210,20 @@ end
 
 @testitem "QA: error and message rules" setup = [CP_qa] tags = [:corepotts, :qa] begin
     @testset "QA: error and message rules" begin
-        qa_error_rules(pkgdir(CorePotts); reviewed_invariants = ["src/fields.jl"])
+        qa_error_rules(
+            pkgdir(CorePotts); reviewed_invariants = [
+                "src/convert_pipeline.jl", "src/fields.jl", "src/lifecycle_pipeline.jl",
+            ]
+        )
     end
 end
 
 @testitem "QA: ExplicitImports (CorePotts)" setup = [CP_qa] tags = [:corepotts, :qa] begin
     @testset "QA: ExplicitImports (CorePotts)" begin
-        qa_explicit_imports(CorePotts; nonpublic_qualified = COREPOTTS_NONPUBLIC_QUALIFIED)
+        qa_explicit_imports(
+            CorePotts; nonpublic_explicit = COREPOTTS_NONPUBLIC_EXPLICIT,
+            nonpublic_qualified = COREPOTTS_NONPUBLIC_QUALIFIED
+        )
     end
 end
 
@@ -218,9 +234,8 @@ end
     @testset "QA: Docs and extensions (CorePotts)" begin
         qa_api_docs(CorePotts; docs_dir = joinpath(@__DIR__, "..", "..", "..", "docs"))
         for (ext_sym, trigger) in (
-                (:CorePottsAMDGPUExt, "AMDGPU"), (
-                    :CorePottsMetalExt, "Metal",
-                ),
+                (:CorePottsAMDGPUExt, "AMDGPU"), (:CorePottsCUDAExt, "CUDA"),
+                (:CorePottsMetalExt, "Metal"), (:CorePottsForwardDiffExt, "ForwardDiff"),
             )
             if any(k -> k.name == trigger, keys(Base.loaded_modules))
                 @test Base.get_extension(CorePotts, ext_sym) !== nothing

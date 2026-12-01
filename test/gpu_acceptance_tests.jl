@@ -278,17 +278,18 @@ end
     end
 end
 
-# D-157, ROCm: no `double` in any kernel this suite compiled (a full scan of the process's
-# kernel cache). It is an item of its own, tagged `:device_scan`: it runs after every other
-# device item and in the process that compiled those kernels (the last pass of
-# test/runner/PottsTestRunner.jl), not when a setup is evaluated.
+# D-157, ROCm: no `double` in any kernel this suite compiled (each kernel is checked when
+# it is built; shared/device_ir_scan.jl). It is an item of its own, tagged `:device_scan`:
+# it reports the verdicts after every other device item, in the process that compiled
+# those kernels (the last pass of test/runner/PottsTestRunner.jl).
 @testitem "device IR: no double in any kernel this suite compiled (ROCm)" setup = [
     GpuSetup,
 ] tags = [
     :potts, :gpu, :device, :gpu_only, :device_scan,
 ] begin
     if PottsDevices.device_name() == "rocm"
-        include(joinpath(@__DIR__, "shared", "device_ir_scan.jl"))
-        DeviceIRScan.check("Potts")
+        isdefined(Main, :DeviceIRScan) ||
+            Base.include(Main, joinpath(@__DIR__, "shared", "device_ir_scan.jl"))
+        Base.invokelatest(Main.DeviceIRScan.check, "Potts")
     end
 end

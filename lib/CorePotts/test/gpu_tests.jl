@@ -64,16 +64,12 @@ function global_penalty_dH(st, p, prop, ctx)
     )
 end
 
-# ROCm, last: no `double` in any kernel this suite compiled (full scan of the kernel
-# listing, D-157); the scan lives with the monorepo's shared test helpers
+# ROCm, last: no `double` in any kernel this suite compiled (checked as each was built,
+# shared/device_ir_scan.jl, which devices.jl installs; D-157)
 const DEVICE_IR_SCAN = joinpath(
     @__DIR__, "..", "..", "..", "test", "shared", "device_ir_scan.jl"
 )
 
-# Compile before enqueue: the staged lifecycle's compile set (`_CompileOnly`,
-# `Exec.compile!` with `n = 0`) compiles exactly the kernels the launches then run, on host
-# tasks, and writes nothing. Counted in the device's kernel listing.
-@inline cp_compile_write!(i, a, v) = (@inbounds a[i] = v; nothing)      # i ≤ length(a)
 include("shared/export_all.jl")
 end
 
@@ -789,6 +785,26 @@ end
         # nothing counts into `nothing`
         CorePotts.to_host(nothing, d)
         @test counts() .- before == (0, 1, 16)
+    end
+end
+
+@testitem "device: statistics read after step! equal the CPU's" setup = [
+    CP_gpu,
+] tags = [:corepotts, :gpu, :device, :gpu_only] begin
+    @testset "device: statistics read after step! equal the CPU's" begin
+        prob = events_stats_problem(; T = Float32)
+        # `integ.stats` read straight after the steps, with no other read point
+        function counts(backend)
+            integ = init(prob, CheckerboardCPM(); backend, save_everystep = false)
+            for _ in 1:7
+                step!(integ)
+            end
+            s = integ.stats.lifecycle
+            return (; s.divisions, s.removals, s.transitions, s.deferred)
+        end
+        cpu = counts(CorePotts.CPU())
+        @test cpu == (; divisions = 3, removals = 1, transitions = 1, deferred = 0)
+        @test counts(PottsDevices.device_backend()) == cpu
     end
 end
 

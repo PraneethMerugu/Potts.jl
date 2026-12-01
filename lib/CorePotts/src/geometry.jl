@@ -168,7 +168,9 @@ end
         @inbounds cell.m1[d, c] -= V * shift[d]
         a = @inbounds(cell.anchor[d, c]) + shift[d]
         n = l.dims[d]
-        @inbounds cell.anchor[d, c] = l.periodic[d] ? mod1(a, n) : a
+        # unchecked: the anchor stays a coordinate in 1:n (wrapped on a periodic axis; on
+        # a closed one it is the rounded mean of coordinates in 1:n), so it fits its type
+        @inbounds cell.anchor[d, c] = (l.periodic[d] ? mod1(a, n) : a) % eltype(cell.anchor)
     end
     return nothing
 end

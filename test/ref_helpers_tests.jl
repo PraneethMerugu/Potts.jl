@@ -1,4 +1,4 @@
-# The E7 geometry helpers (D-243): forms the frozen acceptance test
+# The geometry helpers (D-243): forms the frozen acceptance test
 # lib/PottsModels/test/acceptance/cell_reference_helpers_tests.jl does not reach. (Kind
 # tables by name are tested in kind_tables_tests.jl.)
 
@@ -25,7 +25,7 @@ end
 
 # --- the reference helpers in further forms
 # -------------------------------------------------
-@potts_model RHE7Case begin
+@potts_model RefHelperCase begin
     @structural_parameters begin
         hex = false
         mode = :ok
@@ -83,7 +83,7 @@ function rh_build_error(; hex = false, mode = :ok)
     σ[5, 5] = 2
     try
         PottsProblem(
-            RHE7Case(; name = :b, hex, mode),
+            RefHelperCase(; name = :b, hex, mode),
             [ownership => σ, kind => [:ka, :ka], :partner => [2, 1]], (0, 1)
         )
         return nothing
@@ -427,10 +427,10 @@ end
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
-@testitem "E7 helpers: copy-scope and hexagonal refusals" setup = [RefHelpersSetup] tags = [
-    :potts, :ref_helpers,
-] begin
-    @testset "E7 helpers: copy-scope and hexagonal refusals" begin
+@testitem "geometry helpers: copy-scope and hexagonal refusals" setup = [
+    RefHelpersSetup,
+] tags = [:potts, :ref_helpers] begin
+    @testset "geometry helpers: copy-scope and hexagonal refusals" begin
         # control: the template builds
         @test rh_build_error(; hex = false, mode = :ok) === nothing
         # a drive reads centroid(c, k) and separation before the copy
@@ -452,10 +452,10 @@ end
     end
 end
 
-@testitem "E7 helpers: a reference 0, no clusters" setup = [RefHelpersSetup] tags = [
+@testitem "geometry helpers: a reference 0, no clusters" setup = [RefHelpersSetup] tags = [
     :potts, :ref_helpers,
 ] begin
-    @testset "E7 helpers: a reference 0, no clusters" begin
+    @testset "geometry helpers: a reference 0, no clusters" begin
         σ = zeros(Int32, 8, 8)
         σ[2, 2] = 1
         σ[6, 3:4] .= 2
@@ -491,10 +491,10 @@ end
     end
 end
 
-@testitem "E7 helpers on the device (PottsDevices)" setup = [RefHelpersSetup] tags = [
+@testitem "geometry helpers on the device (PottsDevices)" setup = [RefHelpersSetup] tags = [
     :potts, :ref_helpers, :device,
 ] begin
-    @testset "E7 helpers on the device (PottsDevices)" begin
+    @testset "geometry helpers on the device (PottsDevices)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
             for hex in (false, true)
@@ -521,12 +521,12 @@ end
     end
 end
 
-@testitem "E7 helpers in a @convert gate (sketch 14c's Q)" setup = [
+@testitem "geometry helpers in a @convert gate" setup = [
     RefHelpersSetup,
 ] tags = [
     :potts, :ref_helpers,
 ] begin
-    @testset "E7 helpers in a @convert gate (sketch 14c's Q)" begin
+    @testset "geometry helpers in a @convert gate" begin
         sol = solve(rh_conv_problem(4), SequentialCPM())
         @test Symbol(sol.retcode) === :Success
         ok, n, k3 = rh_conv_check(sol.u[end], 4; converted = true)
@@ -539,12 +539,12 @@ end
     end
 end
 
-@testitem "E7 helpers in a field equation, a site update and a site @observed" setup = [
+@testitem "geometry helpers in a field equation, site update and observable" setup = [
     RefHelpersSetup,
 ] tags = [
     :potts, :ref_helpers,
 ] begin
-    @testset "E7 helpers in a field equation, a site update and a site @observed" begin
+    @testset "geometry helpers in a field equation, site update and observable" begin
         prob = rh_field_problem(4)
         u = solve(prob, SequentialCPM()).u[end]
         # control: σ held through the sweep
@@ -564,11 +564,11 @@ end
     end
 end
 
-@testitem "E7 helpers in a @convert gate and a field equation on the device \
+@testitem "geometry helpers in a @convert gate and a field equation on the device \
     (PottsDevices)" setup = [RefHelpersSetup] tags = [
     :potts, :ref_helpers, :device,
 ] begin
-    @testset "E7 helpers in a @convert gate and a field equation on the device \
+    @testset "geometry helpers in a @convert gate and a field equation on the device \
         (PottsDevices)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
@@ -636,12 +636,12 @@ end
     end
 end
 
-@testitem "E7 helper axes and the hexagonal refusal in every context" setup = [
+@testitem "geometry helper axes and the hexagonal refusal in every context" setup = [
     RefHelpersSetup,
 ] tags = [
     :potts, :ref_helpers,
 ] begin
-    @testset "E7 helper axes and the hexagonal refusal in every context" begin
+    @testset "geometry helper axes and the hexagonal refusal in every context" begin
         # control
         @test rh_ctx_error(; mode = :ctrl_at) === nothing
         @test rh_msg(rh_ctx_error(; mode = :bad_at_axis), "minimum_image")

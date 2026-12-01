@@ -110,50 +110,107 @@ end
             )
         end
         E(c, g) = Potts.CorePotts.cell_entity(c, g)
-        # the lifecycle planner, staged on the CPU (both algorithms), then fused
-        for (label, alg, fused) in (
-                ("sequential", SequentialCPM(), false),
-                ("checkerboard", CheckerboardCPM(), false),
-                ("fused", CheckerboardCPM(), true),
+        for (label, alg) in (
+                ("sequential", SequentialCPM()), ("checkerboard", CheckerboardCPM()),
             )
-            Potts.CorePotts._FORCE_FUSED_LIFECYCLE[] = fused
-            try
-                st = solve(prob, alg; save_start = false).u[end].cell
-                gen, X, u = Array(st.generation), Array(st.X), Array(st.u)
-                live = findall(>(0), Array(st.volume))
-                parents = filter(c -> 3 <= c <= 6, live)
-                daughters = filter(c -> !(3 <= c <= 6) && X[c] != 0, live)
-                @test length(parents) == 4 && !isempty(daughters)
-                # some daughter took a reused slot
-                @test any(d -> gen[d] >= 2, daughters)
-                # the rule's stream, recovered from the parents alone (generation 1
-                # throughout)
-                ns = filter(n -> all(c -> X[c] == U(E(c, gen[c]), n, 8), parents), 0:63)
-                @test length(ns) == 1
-                n = only(ns)
-                for d in daughters
-                    # her generation after the increment
-                    @test X[d] == U(E(d, gen[d]), n, 8)
-                    # not the one before
-                    @test X[d] != U(E(d, gen[d] - 1), n, 8)
-                    @test X[d] != U(d, n, 8)                             # nor the raw id
-                end
-                # `@after_mcs u ~ rand()`: every live cell at its own (id, generation), one
-                # stream and MCS
-                hits = [
-                    (k, m)
-                        for k in 0:63, m in 0:10
-                        if all(c -> u[c] == U(E(c, gen[c]), k, m), live)
-                ]
-                @test length(hits) == 1
-                k, m = only(hits)
-                @test all(c -> u[c] != U(c, k, m), live)
-                @info "draw-address oracle ($label): $(length(daughters)) daughters, \
-                    generations $(gen[daughters])"
-            finally
-                Potts.CorePotts._FORCE_FUSED_LIFECYCLE[] = false
+            st = solve(prob, alg; save_start = false).u[end].cell
+            gen, X, u = Array(st.generation), Array(st.X), Array(st.u)
+            live = findall(>(0), Array(st.volume))
+            parents = filter(c -> 3 <= c <= 6, live)
+            daughters = filter(c -> !(3 <= c <= 6) && X[c] != 0, live)
+            @test length(parents) == 4 && !isempty(daughters)
+            # some daughter took a reused slot
+            @test any(d -> gen[d] >= 2, daughters)
+            # the rule's stream, recovered from the parents alone (generation 1
+            # throughout)
+            ns = filter(n -> all(c -> X[c] == U(E(c, gen[c]), n, 8), parents), 0:63)
+            @test length(ns) == 1
+            n = only(ns)
+            for d in daughters
+                # her generation after the increment
+                @test X[d] == U(E(d, gen[d]), n, 8)
+                # not the one before
+                @test X[d] != U(E(d, gen[d] - 1), n, 8)
+                @test X[d] != U(d, n, 8)                             # nor the raw id
             end
+            # `@after_mcs u ~ rand()`: every live cell at its own (id, generation), one
+            # stream and MCS
+            hits = [
+                (k, m)
+                    for k in 0:63, m in 0:10
+                    if all(c -> u[c] == U(E(c, gen[c]), k, m), live)
+            ]
+            @test length(hits) == 1
+            k, m = only(hits)
+            @test all(c -> u[c] != U(c, k, m), live)
+            @info "draw-address oracle ($label): $(length(daughters)) daughters, \
+                generations $(gen[daughters])"
         end
+    end
+end
+
+@testitem "@divide kind => k: the daughter's kind" setup = [SymbolicSetup] tags = [
+    :potts, :symbolic,
+] begin
+    @testset "@divide kind => k: the daughter's kind" begin
+        @potts_model DaughterKinds begin
+            @kinds medium A B C
+            @parameters T = 1.0
+            @lattice Lattice((16, 16))
+            @energy cells(A, B, C) => (volume - 9.0)^2
+            @divide cells(A) when = mcs == 2, along = (1.0, 0.0),
+                kind => ifelse(rand() < 0.5, B, C)
+            @divide cells(B) when = mcs == 2, along = (1.0, 0.0), kind => A
+            @sweep Metropolis(; temperature = T)
+        end
+        σ = zeros(Int32, 16, 16)
+        for (k, (i, j)) in enumerate(((2, 2), (2, 10), (10, 2), (10, 10)))
+            σ[i:(i + 3), j:(j + 3)] .= k
+        end
+        kinds = [:A, :A, :A, :B]
+        prob = PottsProblem(
+            DaughterKinds(; name = :dk), [ownership => σ, kind => kinds], (0, 3);
+            seed = 3, capacity = 8
+        )
+        st = solve(prob, SequentialCPM(); save_start = false).u[end].cell
+        k = Array(st.kind)
+        live = findall(>(0), Array(st.volume))
+        @test length(live) == 8
+        # the parents keep their kinds (1 = A, 2 = B, 3 = C)
+        @test k[1:4] == [1, 1, 1, 2]
+        # the daughters of A are B or C, the daughter of B is A
+        daughters = 5:8
+        @test count(==(1), k[daughters]) == 1
+        @test all(in((2, 3)), filter(!=(1), k[daughters]))
+        # two rules fire for the cells with `tag = 1`: the first rule wins, and only its
+        # `kind =>` sets the daughter's kind
+        @potts_model OverlapKinds begin
+            @kinds medium A B C
+            @parameters T = 1.0
+            @variables tag(cell)
+            @lattice Lattice((16, 16))
+            @energy cells(A, B, C) => (volume - 9.0)^2
+            @divide cells(A) when = mcs == 2 && tag > 0.5, along = (1.0, 0.0), kind => B
+            @divide cells(A) when = mcs == 2, along = (1.0, 0.0), kind => C
+            @sweep Metropolis(; temperature = T)
+        end
+        prob = PottsProblem(
+            OverlapKinds(; name = :ok),
+            [ownership => σ, kind => [:A, :A, :A, :A], :tag => [1.0, 0.0, 1.0, 0.0]],
+            (0, 3); seed = 3, capacity = 8
+        )
+        st = solve(prob, SequentialCPM(); save_start = false).u[end].cell
+        @test findall(>(0), Array(st.volume)) == 1:8
+        # parent j's daughter takes slot 4 + j: B (2) after tag 1, C (3) after tag 0
+        @test Array(st.kind) == [1, 1, 1, 1, 2, 3, 2, 3]
+        @potts_model SplitKind begin
+            @kinds medium A
+            @lattice Lattice((8, 8))
+            @energy cells(A) => volume
+            @divide cells(A) when = mcs == 2, kind => Split()
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        @test_throws Potts.PottsCompileError mtkcompile(SplitKind(; name = :sk))
     end
 end
 

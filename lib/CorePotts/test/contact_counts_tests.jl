@@ -1,6 +1,6 @@
 # Contact counts with a kind predicate (D-150 G1, `src/contact_counts.jl`) and the normal
 # draws (`normal`, `bounded_normal`, the model status word): ordinary tests (D-048) against
-# a brute-force count from σ, on both algorithms and every lifecycle planner.
+# a brute-force count from σ, on both algorithms and under the lifecycle.
 
 # brute force: per cell, the pairs (s, s′) over `offs` with σ(s′) ≠ σ(s) and the partner's
 # kind (0 for the medium) in `kinds`
@@ -58,28 +58,6 @@ end
                 relations = (; vn = VonNeumann(1)), seed = 7
             )
             @test cc_bad(solve(bare, alg; saveat = 1), lat) > 0
-        end
-        @testset "the lifecycle planner forms ($form)" for (form, sites) in (
-                (
-                    "fused", CheckerboardCPM().fused_lifecycle_max_sites,
-                ), ("staged", 0),
-            )
-            CorePotts._FORCE_FUSED_LIFECYCLE[] = true
-            try
-                integ = init(
-                    cc_problem(), CheckerboardCPM(;
-                        fused_lifecycle_max_sites = sites
-                    ); saveat = 1
-                )
-                @test integ.lcache.device isa CorePotts.LifecyclePlanner
-                @test (integ.lcache.device.fused! === nothing) == (form == "staged")
-                sol = solve!(integ)
-                @test sol.stats.lifecycle.divisions >= 3 &&
-                    sol.stats.lifecycle.transitions >= 1
-                @test cc_bad(sol, lat) == 0
-            finally
-                CorePotts._FORCE_FUSED_LIFECYCLE[] = false
-            end
         end
         @testset "rebuild_trackers! after a host edit" begin
             prob = cc_problem(; lifecycle = false)

@@ -18,8 +18,9 @@ isdefined(@__MODULE__, :SingleDivisionFixture) ||
 isdefined(@__MODULE__, :stat_accept) ||
     include(joinpath(@__DIR__, "shared", "stats_helpers.jl"))
 
-# ROCm: the hook-based IR checks (negative controls, compile-only launches; D-157)
-# (PottsDevices.device_name() == "rocm" && include("device_ir.jl"): now its own item file)
+# ROCm: devices.jl installs the build-time device IR check (shared/device_ir_scan.jl; the
+# suite's last item reports the verdicts). The hook-based negative controls are their own
+# item file, device_ir_tests.jl.
 
 # Two relationships, each with its own store, law and shared read claims, on the device
 @potts_model MetalSprings begin

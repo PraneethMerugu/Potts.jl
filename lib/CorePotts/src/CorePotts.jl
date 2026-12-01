@@ -10,7 +10,9 @@ module CorePotts
 using Adapt: Adapt
 using Atomix: Atomix
 using CommonSolve: CommonSolve, init, solve, solve!, step!
-using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, @uniform, CPU
+using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, CPU,
+    @localmem, @groupsize, @uniform
+using KernelAbstractions.Extras: @unroll
 using Logging: @logmsg, LogLevel
 using PrecompileTools: @setup_workload, @compile_workload
 using LatticeFields: LatticeFields, Exec, Problems, isfatal
@@ -46,7 +48,8 @@ export is_extension, is_retraction, chemotaxis_delta, saturating, saturating_lin
     forbid_extinction
 export is_boundary_site, count_neighbors, CellReduce, ContactGraph, contact_graph,
     contact_neighbors, empty_contacts, ContactPhase, contact_slot, contact_measure
-export Lifecycle, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER, EVENT_REMOVE,
+export Lifecycle, SiteSum, SiteMin, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER,
+    EVENT_REMOVE,
     EVENT_TRANSITION, AlongMinorAxis,
     AlongMajorAxis, RandomPlane,
     principal_axis, rebuild_trackers!, with_capacity
@@ -71,11 +74,12 @@ export read_piff, write_piff
 export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameWriteError,
     open_frames!, write_frame!, frame_times, read_frame
 # Public but not exported: generic lattice and randomness primitives for hand-written models
-# and generated code, and the frozen-mask hooks a model system extends (ExplicitImports
+# and generated code, and the frozen-kinds hook a model system extends (ExplicitImports
 # checks qualified accesses against this list).
-public Part, BindingScratch, coordinates, shift, interior, neighbor_index, linear_index,
-    draw, cell_entity, uniform, normal, bounded_normal, radius, weight, RNGKey,
-    frozen_varies, frozen_kinds, frozen_reads, DeviceTimeoutError, isfatal,
+public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_neighbors,
+    linear_index, draw, cell_entity, uniform, normal, bounded_normal, radius, weight,
+    RNGKey,
+    frozen_kinds, DeviceTimeoutError, isfatal,
     TrackEnergyChange, track_eltype, phase_contexts, field_clamp, shell_offsets,
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
@@ -93,16 +97,18 @@ const MODEL_COMPILER_INTERFACE = (
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :fold_failed!, :bump!, :atomic_add!, :cv_write!,
-    :to_host, :report_run, :no_bias,
-    :no_divide_rule, :remake_frozen, :remake_function, :remake_parameters, :remake_state,
+    :to_host, :report_run, :no_bias, :no_divide_rule, :no_transition_rule, :keep_kind,
+    :remake_function, :remake_parameters, :remake_state,
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,
     :parameter_setter, :name_setter, :symbol_setter, :stream_id, :praw, :table_values,
+    :proposal_relation,
 )
 eval(Expr(:public, MODEL_COMPILER_INTERFACE...))
 
 include("rng.jl")
 include("launch_args.jl")
+include("paired_words.jl")
 include("lattice.jl")
 include("piff.jl")
 include("model.jl")
@@ -120,8 +126,11 @@ include("relationships.jl")
 include("chains.jl")
 include("compartments.jl")
 include("lifecycle.jl")
-include("lifecycle_planner.jl")
+include("allocation_scan.jl")
+include("site_walk.jl")
+include("lifecycle_pipeline.jl")
 include("convert.jl")
+include("convert_pipeline.jl")
 include("trackers.jl")
 include("algorithms.jl")
 include("proposal_laws.jl")

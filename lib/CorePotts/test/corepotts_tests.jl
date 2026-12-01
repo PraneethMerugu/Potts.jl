@@ -43,6 +43,59 @@ end
     end
 end
 
+@testitem "fold_neighbors gives shift's neighbors in order" setup = [CP_corepotts] tags = [
+    :corepotts, :core,
+] begin
+    using CorePotts: fold_neighbors, interior, radius
+    # (k, y, s) of every interacting neighbor, from shift and from one branch of the fold
+    by_shift(l, x, r) = [
+        (k, y, linear_index(l, y)) for (k, o) in enumerate(r.offsets)
+            for (inside, y) in (shift(l, x, o),) if inside
+    ]
+    collect!(a, k, y, s) = push!(a, (k, y, s))
+    branch(l, x, t, r, inner) =
+        CorePotts._fold_neighbors(collect!, Any[], l, x, t, r, Val(inner))
+    @testset "fold_neighbors gives shift's neighbors in order" begin
+        P, C = Periodic(), Closed()
+        lattices = (
+            Lattice((7, 6); boundary = P), Lattice((7, 6); boundary = C),
+            Lattice((7, 6); boundary = (P, C)), Lattice((7, 6); boundary = (C, P)),
+            Lattice((6, 5, 7); boundary = P), Lattice((6, 5, 7); boundary = C),
+            Lattice((6, 5, 7); boundary = (C, P, C)),
+            Lattice((7, 6); boundary = (P, C), geometry = Hexagonal()),
+            Lattice((7, 6); boundary = C, domain = x -> x[1] + x[2] != 7),
+        )
+        specs = (VonNeumann(1), Moore(1), Moore(2), NeighborOrder(4))
+        for l in lattices, spec in specs
+            hex = l.geometry isa Hexagonal
+            hex && spec isa Union{VonNeumann, NeighborOrder} && continue
+            r = relation(spec, l)
+            bad_fold = bad_edge = bad_inner = inner_sites = 0
+            for t in 1:nsites(l)
+                x = coordinates(l, t)
+                want = by_shift(l, x, r)
+                got = fold_neighbors(collect!, Any[], l, x, t, r)
+                bad_fold += got != want
+                # the edge branch is valid at every site, the interior one where it applies
+                bad_edge += branch(l, x, t, r, false) != want
+                if interior(l, x, r)
+                    inner_sites += 1
+                    bad_inner += branch(l, x, t, r, true) != want
+                end
+            end
+            @test (bad_fold, bad_edge, bad_inner) == (0, 0, 0)
+            # interior: more than the radius from every face; never with a domain mask
+            rr = radius(r)
+            n_inner = l.mask === nothing ? prod(d -> max(0, d - 2rr), l.dims) : 0
+            @test inner_sites == n_inner
+        end
+        # a relation without offsets: every site is interior, and the fold visits nothing
+        l, none = Lattice((4, 3); boundary = Closed()), CorePotts.Relation{2, 0}(())
+        @test interior(l, (1, 1), none)
+        @test isempty(fold_neighbors(collect!, Any[], l, (1, 1), 1, none))
+    end
+end
+
 @testitem "rng" setup = [CP_corepotts] tags = [:corepotts, :core] begin
     @testset "rng" begin
         # (seed, replica) tuples never collide (the XOR-key bug)

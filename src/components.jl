@@ -90,6 +90,15 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
             )
         )
     end
+    function ft(r::TransitionRule)
+        return keep(
+            r, TransitionRule(
+                r.domain, r.to, f(r.when),
+                Pair{Any, Any}[f(k) => f(v) for (k, v) in r.rules], r.every
+            )
+        )
+    end
+    fr(r::RetireRule) = keep(r, RetireRule(r.domain, f(r.when), r.every))
     fl(r::LinkRule) = keep(r, LinkRule(r.relationship, r.action, f(r.when), r.every))
     fo(o::Equation) = keep(o, Equation(o.lhs, _unwrap(f(o.rhs))))
     function fb(b::DiscreteBlock)
@@ -118,6 +127,8 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
         energies = map(fe, _p(sys, :energies)), drives = map(fd, _p(sys, :drives)),
         constraints = map(fc, _p(sys, :constraints)), updates = map(fu, _p(sys, :updates)),
         equations = map(fq, _p(sys, :equations)), divisions = map(fv, _p(sys, :divisions)),
+        transitions = map(ft, _p(sys, :transitions)),
+        retirements = map(fr, _p(sys, :retirements)),
         link_rules = map(fl, _p(sys, :link_rules)), observed = map(fo, _p(sys, :observed)),
         discrete = map(fb, _p(sys, :discrete)), converts = map(fcv, _p(sys, :converts)),
         sweep, sources = src,
@@ -369,7 +380,8 @@ function _bind_components(sys::PottsSystem)
             mapped.equations;
             odes
         ],
-        divisions = mapped.divisions, converts = mapped.converts,
+        divisions = mapped.divisions, transitions = mapped.transitions,
+        retirements = mapped.retirements, converts = mapped.converts,
         link_rules = mapped.link_rules, observed = mapped.observed,
         discrete = blocks, sweep = mapped.sweep,
         sources = merge(_p(sys, :sources), mapped.sources), components = Any[]

@@ -12,7 +12,7 @@
 # sums, and the averages then differ.
 #
 # The same for the other sums over sites, in Float32 with CheckerboardCPM and
-# the device lifecycle on the CPU (as a device runs it): `surface` over a weighted lattice
+# the lifecycle pipeline on the CPU: `surface` over a weighted lattice
 # neighborhood after divisions, `cluster_surface` of weighted compartments that divide, and
 # the compound writes of a `@convert` pass (`cs_site_sum_digests`). Their negative control
 # is on ROCm (gpu_fields_tests.jl), where the float atomics differ run to run; here it only

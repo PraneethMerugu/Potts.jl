@@ -15,8 +15,9 @@ components a shorter one would drop). Structural replacement: an update of `sys`
 the base's updates of the same target in the same phase (whatever their cadences; a warning
 names a changed cadence), an equation the base's equation for the same variable, an observed
 quantity the base's of the same name. Energies, drives, constraints, divisions,
-relationships and link rules accumulate, base first (a division rule for kinds the base
-divides at another cadence warns: both rules apply, each at its own `Every`). A `@schedule`
+transition and retirement rules, relationships and link rules accumulate, base first (a
+division rule for kinds the base divides at another cadence warns: both rules apply, each
+at its own `Every`). A `@schedule`
 of `sys` replaces the base's; a `@convert` pass of `sys` replaces the base's pass of the
 same name as a whole (in the base's place). A name keeps its category: a name that is, say,
 a parameter of `base` and a variable of `sys` is an `ArgumentError` naming both. An edge
@@ -130,6 +131,8 @@ function ModelingToolkitBase.extend(
         ],
         initialization_eqs = [_p(base, :initialization_eqs); _p(sys, :initialization_eqs)],
         divisions = [_p(base, :divisions); _p(sys, :divisions)],
+        transitions = [_p(base, :transitions); _p(sys, :transitions)],
+        retirements = [_p(base, :retirements); _p(sys, :retirements)],
         converts = _merged_converts(_p(base, :converts), _p(sys, :converts)),
         relationships = unique(
             r -> r.name, [
@@ -460,7 +463,7 @@ function _random_exprs(s::PottsSystem)
             r for d in _p(s, :divisions)
                 for (_, r) in d.rules
         )...,
-        (r.when for r in _p(s, :link_rules))...,
+        _event_rule_exprs(s)..., (r.when for r in _p(s, :link_rules))...,
         (x for b in _p(s, :discrete) for x in b.next)...,
     ]
 end

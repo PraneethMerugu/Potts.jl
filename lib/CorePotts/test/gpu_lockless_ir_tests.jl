@@ -264,19 +264,18 @@ end
     @testset "the frozen mask follows a lifecycle transition on the device" begin
         # fixture in lifecycle.jl: cell 1 → frozen kind 2, cell 2 → free kind 1 at MCS 10
         S = 10
-        for sys in (FrozenKind(2), HostFrozen(2))       # device rule, host fallback
-            sol = solve(
-                fk_problem(fk_flip(S); kind = fk_swap, sys, T = Float32),
-                CheckerboardCPM(); backend, saveat = 1
-            )
-            @test sol.retcode == ReturnCode.Success && sol.stats.lifecycle.transitions == 2
-            @test sol.stats.refreshes == 1
-            @test fk_moved(sol, 1, 2:(S + 2)) >= (S + 1) ÷ 2
-            @test fk_moved(sol, 2, 2:(S + 2)) == 0
-            # frozen from the next sweep on
-            @test fk_moved(sol, 1, (S + 3):31) == 0
-            @test fk_moved(sol, 2, (S + 3):31) >= 9              # released
-        end
+        sol = solve(
+            fk_problem(fk_flip(S); kind = fk_swap, T = Float32),
+            CheckerboardCPM(); backend, saveat = 1
+        )
+        @test sol.retcode == ReturnCode.Success && sol.stats.lifecycle.transitions == 2
+        @test sol.stats.refreshes == 1
+        @test fk_moved(sol, 1, 2:(S + 2)) >= (S + 1) ÷ 2
+        @test fk_moved(sol, 2, 2:(S + 2)) == 0
+        # frozen from the next sweep on
+        @test fk_moved(sol, 1, (S + 3):31) == 0
+        @test fk_moved(sol, 2, (S + 3):31) >= 9              # released
+        @test frozen_sites(sol.prob, sol.u[end]) == fk_mask(sol.u[end], 2)
         # on the device the context holds the mask only; the count lives on the host
         integ = init(
             fk_problem(fk_flip(S); kind = fk_swap, T = Float32), CheckerboardCPM();
@@ -299,8 +298,10 @@ end
         @test count(!, Array(integ.ctx.mobility.frozen)) == 900
         # MCS S+1: no read-back …
         step!(integ)
-        @test integ.nmobile == 900 - 36 && integ.stats.lifecycle.removals == 0
-        # … until a host read point
+        @test integ.nmobile == 900 - 36
+        # … until a host read point: a read of `integ.stats` is one, as is
+        # `current_state(integ)`
+        @test integ.stats.lifecycle.removals == 1 && integ.nmobile == 900
         current_state(integ)
         @test integ.nmobile == 900 && integ.stats.lifecycle.removals == 1
         # D-253: the Int64 width (forced; it is the width above 2³¹ − 1 sites) on the
@@ -402,27 +403,26 @@ end
                 save_everystep = false, save_end = false
             )
             step!(integ)
-            c0 = (integ.stats.syncs, integ.stats.transfers)
+            s = CorePotts._stats(integ)
+            c0 = (s.syncs, s.transfers)
             step!(integ)
             step!(integ)
-            @test (integ.stats.syncs, integ.stats.transfers) == c0
+            @test (s.syncs, s.transfers) == c0
         end
     end
 end
 
-# The device lifecycle's staged form (one kernel per stage; what problems above
-# `fused_lifecycle_max_sites` use) with the optional stages: the surface tracker, contact
-# counts, cluster volume and surface, and the frozen-mask refresh. The fixtures above are
-# small, so they run fused; here they run staged, against the same oracles (and the full
-# no-`double` scan below then sees every stage kernel, D-157).
-@testitem "the staged device lifecycle on the device (surface, contact counts, clusters, \
-    frozen mask)" setup = [CP_gpu] tags = [
+# The device lifecycle with the optional trackers: the surface tracker, contact counts,
+# cluster volume and surface, the frozen-mask refresh and the Euler columns, against
+# oracles from σ (and the full no-`double` scan below then sees these kernels, D-157).
+@testitem "the device lifecycle with the optional trackers (surface, contact counts, \
+    clusters, frozen mask)" setup = [CP_gpu] tags = [
     :corepotts, :gpu, :device, :gpu_only,
 ] begin
-    @testset "the staged device lifecycle on the device (surface, contact counts, \
+    @testset "the device lifecycle with the optional trackers (surface, contact counts, \
         clusters, frozen mask)" begin
         backend = PottsDevices.device_backend()
-        staged = CheckerboardCPM(; fused_lifecycle_max_sites = 0)
+        alg = CheckerboardCPM()
         begin
             # a cluster divides as a unit; cell surface and cluster surface tracked
             # (Moore(1))
@@ -452,10 +452,7 @@ end
             prob = PottsProblem(
                 fd, std, latd, (0, 1), pd; relations = (; surface = Moore(1))
             )
-            integ = init(prob, staged; backend)
-            # control: staged
-            @test integ.lcache.device.fused! === nothing
-            u = solve!(integ).u[end]
+            u = solve(prob, alg; backend).u[end]
             σu, cl = Array(u.ownership), Array(u.cell.cluster)
             @test Array(u.cell.volume)[1:4] == Int32[68, 12, 68, 12]
             @test cl[1:4] == Int32[1, 1, 3, 3]
@@ -473,18 +470,14 @@ end
                     )
                 )
             )
-            integ = init(cp, staged; backend, saveat = 1)
-            @test integ.lcache.device.fused! === nothing
-            sol = solve!(integ)
+            sol = solve(cp, alg; backend, saveat = 1)
             @test sol.stats.lifecycle.divisions >= 3 && sol.stats.lifecycle.transitions >= 1
             @test cc_bad(sol, cp.lattice) == 0
-            # the frozen mask follows a removal (lifecycle.jl's fixture); counts as fused
+            # the frozen mask follows a removal (lifecycle.jl's fixture)
             S = 10
             rm2(st, p, ctx, key, mcs, c) = mcs == S && c == 2 ? EVENT_REMOVE : EVENT_NONE
             fp = fk_problem(rm2; T = Float32)
-            integ = init(fp, staged; backend)
-            @test integ.lcache.device.fused! === nothing
-            sol = solve!(integ)
+            sol = solve(fp, alg; backend)
             @test sol.stats.attempts == (S + 1) * (900 - 36) + (30 - S - 1) * 900
             @test sol.u[end].cell.volume[1:2] ==
                 [count(==(c), sol.u[end].ownership) for c in 1:2]
@@ -497,9 +490,7 @@ end
                     )
                 )
             )
-            integ = init(ep, staged; backend, saveat = 1)
-            @test integ.lcache.device.fused! === nothing
-            sol = solve!(integ)
+            sol = solve(ep, alg; backend, saveat = 1)
             @test sol.stats.lifecycle.divisions >= 2
             @test sum(
                 u -> eu_bad(map(Array, u.cell), Array(u.ownership), ep.lattice),
@@ -723,6 +714,7 @@ end
 @testitem "float cell sums on the device equal the host bitwise" setup = [CP_gpu] tags = [
     :corepotts, :gpu, :device, :gpu_only,
 ] begin
+    using ForwardDiff: ForwardDiff
     @testset "float cell sums on the device equal the host bitwise" begin
         backend = PottsDevices.device_backend()
         dims = (96, 80)
@@ -751,6 +743,18 @@ end
             )
         )
         @test isnan(d[1]) && d[2] == -Inf32 && bits(d[3:n]) == bits(host[3:n])
+        # a Dual column is summed by parts on the device: each part ≈ its float sum
+        D2 = ForwardDiff.Dual{Nothing, Float32, 2}
+        sr = CorePotts.reduce_scratch(n)
+        vd = map(x -> D2(x, ForwardDiff.Partials((2x, -x))), v)
+        st = initial_state(
+            σ, ones(Int32, n); site = (; v = vd),
+            cell = (; x = zeros(D2, n), sr.cell...), model = sr.model
+        )
+        dd = Array(cs_run!(CorePotts._to_backend(backend, st); backend))
+        @test ForwardDiff.value.(dd) ≈ host
+        @test [ForwardDiff.partials(x, 1) for x in dd] ≈ 2 .* host
+        @test [ForwardDiff.partials(x, 2) for x in dd] ≈ -host
         CorePotts._FLOAT_ATOMICS[] = true
         try
             host0 = cs_run!(cs_state(σ, v, n; T = Float32))
@@ -817,9 +821,9 @@ end
 @testitem "device IR: no double in any kernel this suite compiled" setup = [CP_gpu] tags = [
     :corepotts, :gpu, :device, :gpu_only, :device_scan,
 ] begin
-    if PottsDevices.device_name() == "rocm"&&isfile(DEVICE_IR_SCAN)
-        include(DEVICE_IR_SCAN)
-        DeviceIRScan.check("CorePotts")
+    if PottsDevices.device_name() == "rocm"
+        isdefined(Main, :DeviceIRScan) || Base.include(Main, DEVICE_IR_SCAN)
+        Base.invokelatest(Main.DeviceIRScan.check, "CorePotts")
     end
 end
 
@@ -854,41 +858,5 @@ end
         end
     else
         @test_skip "the device LLVM scan runs on ROCm"
-    end
-end
-
-@testitem "compile-only launches compile what the launch runs, and write nothing \
-    (device)" setup = [CP_gpu] tags = [
-    :corepotts, :gpu, :device, :gpu_only,
-] begin
-    @testset "compile-only launches compile what the launch runs, and write nothing \
-        (device)" begin
-        backend = PottsDevices.device_backend()
-        ninst() = length(PottsDevices.device_kernels())
-        a = PottsDevices.device_array(ones(Float32, 300))
-        b = PottsDevices.device_array(ones(Int32, 40))
-        m = CorePotts._CompileOnly()
-        CorePotts._stage!(m, cp_compile_write!, backend, 300, (a, 2.0f0))
-        CorePotts._stage!(m, cp_compile_write!, backend, 40, (b, Int32(5)))
-        @test length(m.jobs) == 2
-        PottsDevices.device_sync()
-        n0 = ninst()
-        CorePotts._compile!(m, backend)
-        PottsDevices.device_sync()
-        @test ninst() == n0 + 2
-        @test Array(a) == ones(Float32, 300) && Array(b) == ones(Int32, 40)
-        CorePotts._stage!(CorePotts._Enqueue(), cp_compile_write!, backend, 300, (a, 2.0f0))
-        CorePotts._stage!(
-            CorePotts._Enqueue(), cp_compile_write!, backend, 40, (b, Int32(5))
-        )
-        PottsDevices.device_sync()
-        # reused: no compile at the launch
-        @test ninst() == n0 + 2
-        @test Array(a) == fill(2.0f0, 300) && Array(b) == fill(Int32(5), 40)
-        # negative control: a launch with new argument types compiles
-        c = PottsDevices.device_array(ones(Float32, 8))
-        CorePotts.Exec.launch!(backend, cp_compile_write!, 8, (c, Int32(7)))
-        PottsDevices.device_sync()
-        @test ninst() == n0 + 3
     end
 end

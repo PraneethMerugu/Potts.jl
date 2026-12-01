@@ -1,5 +1,5 @@
-# E2 named pairs and the
-# E7 geometry helpers `centroid(c, k)`, `minimum_image`, `separation` and
+# Named pairs and the
+# geometry helpers `centroid(c, k)`, `minimum_image`, `separation` and
 # `integral(x; over = cluster)` (D-243 amendment; planned as `cluster_integral`).
 # Decisions and sources: D-231 "Scope" (`centroid(c, k)`, `separation`, `minimum_image` get
 # their own tests, here), D-075 / api-synthesis §2.6–2.7 and §6.4 (the reference
@@ -10,7 +10,7 @@
 # (Π_CN−N, 14b Eq 10: r_CN − r_N = V_C (r_C − r_N) / (V_C + V_N), xy-projected; the
 # lamellipodium–nucleus distance, 14a Fig 12; 14c's base statistics over a cluster).
 #
-# Scope (D-231 follow-ups): E2 named pairs; E6 docs for cell references; E7 helpers
+# Scope (D-231 follow-ups): named pairs; docs for cell references; the geometry helpers
 # `centroid(c, k)`, `minimum_image`, `cluster_integral` (api-synthesis §6.4), with their own
 # tests.
 #
@@ -146,7 +146,7 @@ function define(name::Symbol, ex::Expr)
 end
 function model(name::Symbol)
     if isdefined(@__MODULE__, name)
-        return getfield(@__MODULE__, name)
+        return Base.invokelatest(getglobal, @__MODULE__, name)
     else
         error("cell reference helpers fixture $name did not \
             build: $(get(DEFINE_ERRORS, name, "unknown"))")
@@ -161,7 +161,9 @@ ctx(prob) = Potts._host_ctx(prob)
 function build_error(name::Symbol, ex::Expr, op)
     try
         Core.eval(@__MODULE__, ex)
-        sys = Base.invokelatest(getfield(@__MODULE__, name); name = :bad)
+        sys = Base.invokelatest(
+            Base.invokelatest(getglobal, @__MODULE__, name); name = :bad
+        )
         Base.invokelatest(PottsProblem, sys, op(sys), (0, 1))
         return nothing
     catch e

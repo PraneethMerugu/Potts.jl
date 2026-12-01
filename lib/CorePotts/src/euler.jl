@@ -162,8 +162,8 @@ end
 # ---------------------------------------------------------------------------------------
 # From scratch: one anchor per vertex of the grid, `dims .+ 1` on a closed axis (the far
 # corners of the last sites), `dims` on a periodic one. Each anchor adds the signed counts
-# of the complex cells it anchors to their cells (atomically: the same body runs as a device
-# kernel, `_deuler_body!`), so the per-cell sums are exact integers in any order.
+# of the complex cells it anchors to their cells (atomically), so the per-cell sums are
+# exact integers in any order.
 
 @inline function _euler_extent(lat::Lattice{N}) where {N}
     return ntuple(
@@ -337,24 +337,5 @@ function _rebuild_euler!(stats, st, σ, lat, cap)
         counted_copy!(stats, st.cell.euler, recompute_euler(σ, lat, Val(:face), cap))
     haskey(st.cell, :euler_full) &&
         counted_copy!(stats, st.cell.euler_full, recompute_euler(σ, lat, Val(:full), cap))
-    return nothing
-end
-
-# device rebuild (`lifecycle_planner.jl`): zero every slot, then sum the windows
-@inline _ezero!(::Nothing, c) = nothing
-# c in 1:capacity (the launch range)
-@inline _ezero!(col, c) = (@inbounds col[c] = Int32(0); nothing)
-@inline function _deuler_zero_body!(c, dv, par, cols)
-    _on(dv, par) || return nothing
-    _ezero!(cols[1], c)
-    _ezero!(cols[2], c)
-    return nothing
-end
-@inline _ewin!(::Nothing, σ, lat, a, adj) = nothing
-@inline _ewin!(col, σ, lat, a, adj) = _euler_window!(col, σ, lat, a, adj)
-@inline function _deuler_body!(a, dv, par, σ, cols, lat)
-    _on(dv, par) || return nothing
-    _ewin!(cols[1], σ, lat, a, Val(:face))
-    _ewin!(cols[2], σ, lat, a, Val(:full))
     return nothing
 end

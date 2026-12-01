@@ -1,5 +1,6 @@
 # Launch fusion, Metal codegen fixes and
-# no hidden GPU waits. Decisions: D-085 (counters), D-089/D-096 (device lifecycle), D-090
+# no hidden GPU waits. Decisions: D-085 (counters), D-089/D-096 (device lifecycle), D-365
+# (the lifecycle probe), D-090
 # (Metal timings), D-092 (column copies; the double sync of item 4), D-098 (Merks'
 # 15 field substeps). Audit: `docs/design/research/gpu-host-transfer-audit.md` §2.1, §6 T3,
 # §8 (F1–F6, §8.2, §8.3, §8.4), §9–§11.
@@ -8,7 +9,10 @@
 #  (1) A quiet MCS of every gate model (`benchmark/gate.jl` cases, built the same
 #      way and at the same sizes: Graner–Glazier 72, Wortel Act 100, Merks 100 with 15
 #      field substeps, OpenVT monolayer 100, Akeeb 99×60) makes 0 syncs, 0 transfers, 0 B
-#      AND 0 GPU waits. GPU waits are the calls of Metal.jl's `wait_cmdbuf!`, counted with
+#      AND 0 GPU waits, except the lifecycle probe of the models with a lifecycle (OpenVT,
+#      Akeeb; D-365): 1 sync, 1 transfer, 4 B and its 3 waits (a counted sync waits once
+#      and a counted transfer twice). GPU waits are the calls of Metal.jl's `wait_cmdbuf!`,
+#      counted with
 #      the test-only wrapper of `test/transfer_counts_tests.jl` (Metal.jl 1.10.0 bodies; the
 #      back-pressure of `wait_oldest_cleanup!`, the host running ahead of a busy GPU, is not
 #      a wait). Controls: the window is quiet (checkpoints around it show no lifecycle
@@ -467,23 +471,26 @@ end
     end
 end
 
-@testitem "(1): a quiet MCS of every gate model makes no sync, transfer or GPU wait on \
-    Metal" setup = [LaunchFusionSetup] tags = [
+@testitem "(1): a quiet MCS of every gate model makes no sync, transfer or GPU wait but \
+    the lifecycle probe on Metal" setup = [LaunchFusionSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "(1): a quiet MCS of every gate model makes no sync, transfer or GPU wait on \
-        Metal" begin
+    @testset "(1): a quiet MCS of every gate model makes no sync, transfer or GPU wait \
+        but the lifecycle probe on Metal" begin
         if WAITS_ON
             for (name, make) in gate_cases(Float32)
-                integ = metal_integ(make())
-                out, quiet, ckwaits = quiet_window!(integ)
+                prob = make()
+                # D-365: a model with a lifecycle waits for its probe and reads 4 bytes
+                c = prob.f.lifecycle === nothing ? (0, 0, 0) : (1, 1, sizeof(Int32))
+                w = c[1] + 2 * c[2]
+                out, quiet, ckwaits = quiet_window!(metal_integ(prob))
                 # control: no lifecycle event
                 @test quiet
                 # control: the wrapper counts
                 @test ckwaits >= 1
-                @test all(o -> o[1] == (0, 0, 0), out)
-                @test all(o -> o[2] == 0, out)
-                all(o -> o[1] == (0, 0, 0) && o[2] == 0, out) ||
+                @test all(o -> o[1] == c, out)
+                @test all(o -> o[2] == w, out)
+                all(o -> o[1] == c && o[2] == w, out) ||
                     @info "launch fusion quiet MCS (counters, waits, launches)" name out
             end
         else

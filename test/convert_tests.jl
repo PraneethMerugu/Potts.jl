@@ -96,10 +96,10 @@ const CV_EXPECTED = (;
 )
 
 # Several entities allocating in one pass: three cytoplasm clusters (cells 1, 2, 3), the
-# sweep frozen, every `sub` site converting at MCS 1. Entities allocate in slot order, each
-# the lowest free slot: with capacity 5 (free slots 4, 5) cells 1 and 2 get 4 and 5, cell
-# 3's allocation is deferred and counted (it converts nothing that MCS; later passes convert
-# nothing, p = 0).
+# sweep frozen, every `sub` site converting at MCS 1. Entities allocate in the order of
+# their `from` cells, each the lowest free slot: with capacity 5 (free slots 4, 5) cells 1
+# and 2 get 4 and 5, cell 3's allocation is deferred and counted (it converts nothing that
+# MCS; later passes convert nothing, p = 0).
 @potts_model CVMany begin
     @kinds medium cytoplasm lamellipodium
     @parameters mobile = 0.0
@@ -136,10 +136,8 @@ function cv_many_problem(model = CVMany; capacity = 5, σ3 = 3)
     )
 end
 
-# The Int32 moment scratch: an entity whose cells' second moments
-# exceed the bound converts nothing and is counted (the bound lowered here, as the device
-# lifecycle's tests lower it)
-@potts_model CVLarge begin
+# A NaN `p` at MCS 1 at the three `sub` sites: counted under `track = (:references,)`
+@potts_model CVNaN begin
     @kinds medium cytoplasm lamellipodium
     @parameters mobile = 0.0
     @variables sub(site) = 0.0
@@ -149,7 +147,7 @@ end
     @convert protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
-        p = ifelse(mcs == 1, 1.0, 0.0)
+        p = ifelse(mcs == 1, NaN, 0.0)
     end
     @sweep Metropolis(; temperature = 1.0)
 end
@@ -349,26 +347,15 @@ end
     end
 end
 
-@testitem "@convert: cells too large for the Int32 moment scratch are skipped and \
-    reported" setup = [ConvertSetup] tags = [
-    :potts, :convert,
-] begin
-    @testset "@convert: cells too large for the Int32 moment scratch are skipped and \
-        reported" begin
-        old = CorePotts._SCRATCH_LIMIT[]
-        try
-            # cell 1 (4×4): m2 = 20 per axis > 8 ÷ 4
-            CorePotts._SCRATCH_LIMIT[] = 8
-            prob = cv_many_problem(CVLarge)
-            sol = @test_logs (:warn, r"entity pass\(es\) skipped") match_mode = :any solve(
-                prob, SequentialCPM()
-            )
-            @test sol.u[end].ownership == prob.u0.ownership
-        finally
-            CorePotts._SCRATCH_LIMIT[] = old
-        end
-        prob = cv_many_problem(CVLarge; capacity = 6)      # control: the default bound
-        @test solve(prob, SequentialCPM()).u[end].ownership[3, 3] == 4
+@testitem "@convert: a NaN p is counted once per candidate" setup = [
+    ConvertSetup,
+] tags = [:potts, :convert] begin
+    @testset "@convert: a NaN p is counted once per candidate" begin
+        prob = remake(cv_many_problem(CVNaN); track = (:references,))
+        nan = r"p was NaN \(it converts nothing\): 3 time\(s\)"
+        @test haskey(init(prob, SequentialCPM()).ctx, Symbol("#convert"))
+        sol = @test_logs (:warn, nan) match_mode = :any solve(prob, SequentialCPM())
+        @test sol.u[end].ownership == prob.u0.ownership
     end
 end
 

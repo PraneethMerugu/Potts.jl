@@ -2,7 +2,6 @@
 
 @testsetup module CP_lifecycle
 using Test, CorePotts, StaticArrays, Statistics, Random
-using Base.CoreLogging: ConsoleLogger, Warn, with_logger
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift
@@ -259,13 +258,8 @@ end
         # saved u at t = 1 … S+1 and t = S+2 … 30
         before, after = 2:(S + 2), (S + 3):31
         @testset "transition into and out of the frozen kind \
-            ($(nameof(typeof(alg))), $(nameof(typeof(sys))))" for alg in (
-                    SequentialCPM(),
-                    CheckerboardCPM(),
-                ),
-                sys in (FrozenKind(2), HostFrozen(2))
-
-            sol = solve(fk_problem(fk_flip(S); kind = fk_swap, sys), alg; saveat = 1)
+            ($(nameof(typeof(alg))))" for alg in (SequentialCPM(), CheckerboardCPM())
+            sol = solve(fk_problem(fk_flip(S); kind = fk_swap), alg; saveat = 1)
             @test sol.retcode == ReturnCode.Success && sol.stats.lifecycle.transitions == 2
             @test sol.stats.refreshes == 1                           # the one event MCS
             @test Array(sol.u[end].cell.kind)[1:2] == [2, 1]
@@ -380,19 +374,6 @@ end
                         (30 - S) * (900 - 36 - Int(sol.u[end].cell.volume[1]))
                 end
             end
-            # a custom rule without `frozen_varies` is static: init warns once per logger,
-            # independent of prior test execution order or session warn cache
-            @test_logs (:warn, r"frozen_varies") init(
-                fk_problem(; sys = OnlyRemake()),
-                SequentialCPM()
-            )
-            io = IOBuffer()
-            with_logger(ConsoleLogger(io, Warn)) do
-                init(fk_problem(; sys = OnlyRemake()), SequentialCPM())
-                init(fk_problem(; sys = OnlyRemake()), SequentialCPM())
-            end
-            msg = String(take!(io))
-            @test occursin("frozen_varies", msg) && count("is overridden", msg) == 1
             # refresh_frozen! on a problem without a mask is a no-op
             integ = init(
                 PottsProblem(
@@ -462,70 +443,6 @@ end
             integ = init(fk_problem(; sys = nothing, tspan = (0, 2)), alg)
             reinit!(integ, u2)
             @test integ.ctx.mobility.frozen == fk_mask(prob.u0, 2)
-        end
-    end
-end
-
-@testitem "a custom rule's declared reads (frozen_reads)" setup = [CP_lifecycle] tags = [
-    :corepotts, :lifecycle,
-] begin
-    @testset "a custom rule's declared reads (frozen_reads)" begin
-        @test CorePotts.frozen_reads(HostFrozen(2)) === nothing &&
-            CorePotts.frozen_reads(FrozenKind(2)) === nothing
-        S = 10
-        for alg in (SequentialCPM(), CheckerboardCPM())
-            dec = solve(
-                fk_problem(
-                    fk_flip(S); kind = fk_swap, sys = DeclaredFrozen(
-                        2, (
-                            :ownership, :kind,
-                        )
-                    )
-                ),
-                alg;
-                saveat = 1
-            )
-            ref = solve(
-                fk_problem(fk_flip(S); kind = fk_swap, sys = HostFrozen(2)), alg;
-                saveat = 1
-            )
-            @test dec.stats.refreshes == ref.stats.refreshes == 1
-            # same masks, same run
-            @test [u.ownership for u in dec.u] == [u.ownership for u in ref.u]
-            # frozen after the transition
-            @test fk_moved(dec, 1, (S + 3):31) == 0
-            # checkpoint resume and reinit! refresh by the declared rule
-            prob = fk_problem(
-                fk_flip(S); kind = fk_swap,
-                sys = DeclaredFrozen(2, (:ownership, :kind)), tspan = (0, 20)
-            )
-            integ = init(prob, alg)
-            for _ in 1:15
-                step!(integ)
-            end
-            ck = checkpoint(integ)
-            @test init(prob, alg; checkpoint = ck).ctx.mobility.frozen ==
-                fk_mask(ck.state, 2) != fk_mask(prob.u0, 2)
-            reinit!(integ, prob.u0)
-            @test integ.ctx.mobility.frozen == fk_mask(prob.u0, 2)
-            # a name that is not `:ownership` or a cell column, or not a tuple of Symbols:
-            # rejected at init
-            for bad in (
-                    (:ownership, :knd), (:ownership, :q), [:ownership],
-                    (:ownership, "kind"),
-                    (:ownership, :kind, :kind), (:ownership, :ownership),
-                )
-                @test_throws ArgumentError init(
-                    fk_problem(; sys = DeclaredFrozen(2, bad)),
-                    alg
-                )
-            end
-            @test_throws ArgumentError init(
-                fk_problem(; sys = DeclaredFrozen(2, (:ownership, :kind, :kind))), alg
-            )
-            # negative control: the standard rule ignores the hook (not even checked)
-            integ = init(fk_problem(; sys = KindsBadReads()), alg)
-            @test refresh_frozen!(integ).ctx.mobility.frozen == fk_mask(prob.u0, 2)
         end
     end
 end

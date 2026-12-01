@@ -198,6 +198,7 @@ P6.0d recomputes the frozen-kind mobility mask after a lifecycle event.
   - Standard rule: a device fill, one kernel over all sites, then a blocking
     `copyto!(host, device)` of 8 B on every event MCS of a model with `[frozen]` kinds.
   - Custom rule: a full snapshot, a host `remake_frozen`, and the mask copied up.
+    (Amended by D-360: the custom `remake_frozen` hook is removed.)
 - **Final (ee2331b).**
   - The standard-rule kernel writes its two counts into entries 2–3 of the lifecycle's
     3-entry `count` (host mirror `LifecycleCache.host`).
@@ -531,3 +532,5 @@ the CPU keeps the host plan of §6–7 unchanged.
   frozen kinds. The deferral warning is emitted there.
 - **Kept on the host:** a `Lifecycle` with a `rebuild!` hook (L16) or a custom
   `remake_frozen` rule (R4) is planned on the host as before, because the hook is host code.
+  (Amended: declared `SiteSum`/`SiteMin` replaced `rebuild!`, and D-360 removed the
+  custom `remake_frozen` hook.)

@@ -1,7 +1,8 @@
 # Whole-cell connectivity (`src/pieces.jl`): ordinary tests (D-048). `recompute_pieces`
 # and the per-copy after-values against an independent flood fill; `global_keeps` (exact
 # and windowed) and `global_gains` against brute force; the window's three outcomes on a
-# loop. The model-level acceptance is PottsModels'
+# loop; the pieces columns after lifecycle events, kept by the lifecycle pipeline's
+# labeling, against a recount. The model-level acceptance is PottsModels'
 # `lib/PottsModels/test/acceptance/global_connectivity_tests.jl`.
 
 @testsetup module CP_pieces
@@ -207,5 +208,29 @@ end
             ) ==
                 GLOBAL_REFUSED
         end
+    end
+end
+
+@testsetup module CP_pieces_lifecycle
+using Test, CorePotts
+using SciMLBase: ReturnCode, init
+using CorePotts: LifecyclePipeline
+include("shared/gg_model.jl")
+include("shared/lifecycle.jl")
+include("shared/export_all.jl")
+end
+
+@testitem "pieces: the lifecycle pipeline keeps the columns equal to a recount" setup = [
+    CP_pieces_lifecycle,
+] tags = [:corepotts, :pieces, :lifecycle] begin
+    prob = pieces_lifecycle_problem()
+    for alg in (SequentialCPM(), CheckerboardCPM())
+        @test init(prob, alg).lcache.device isa LifecyclePipeline
+        sol = solve(prob, alg; saveat = 1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.lifecycle.divisions == 3 && sol.stats.lifecycle.removals == 1
+        @test pieces_match_recount(sol, prob.lattice)
+        # control: the columns changed, so stale columns would fail
+        @test sol.u[end].cell.pieces != prob.u0.cell.pieces
     end
 end

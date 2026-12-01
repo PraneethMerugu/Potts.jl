@@ -1605,6 +1605,8 @@ Amended by D-256: G1 no longer applies; full ModelingToolkit left the dependenci
   - **API.** `refresh_frozen!`, `frozen_sites(prob, u)` (MakiePotts frames use it per saved state) and `u_modified!` (re-exported from SciMLBase) are exported; `frozen_varies`/`frozen_kinds` are public hooks. `PottsStats.refreshes` is new, so checkpoints from before this item do not load. A lattice that becomes fully frozen mid-run makes 0 attempts per MCS.
   - **Review.** Three implementer rounds; the coordinator applied the final read-back fix (ee2331b: 4 B with its sync unless counts are pending). Fingerprints of every published model unchanged; CPU warm timings within noise.
 
+Amended by D-360: the custom `remake_frozen` hook, `frozen_varies` and `init`'s override warning are removed; the mask is static or follows `frozen_kinds` by the standard rule.
+
 ## D-082 P6.2a2: `akeeb_state` on `InsertUntil` and StableRNG (2026-10-01, P6.2a2; amends D-068, D-075)
 
 - **Construction.** `akeeb_state` is `layout(akeeb_layout(...))`: an internal follower-slab layer (`_AkeebSlab`, using the D-057 `paint!` API, because `Tiling` cannot express the clipped right column with x-fastest ids) overlaid with `InsertUntil(:leader; into = [:follower], fraction = 1//4, misses = :count | :retry, region = (2:X, 2:slab−1))`, plus clocks from `StableRNG(seed + 1)` with the old recipe. `akeeb_layout` is exported and validates the lattice (width, rank, height above the slab).
@@ -1680,6 +1682,7 @@ Amended by D-256: G1 no longer applies; full ModelingToolkit left the dependenci
 
 - **User decision** (2026-10-01), asked by the coordinator after the P6.0v audit: "Remove it, device-side (Recommended)".
 - **Rule.** On a GPU backend, lifecycle events are planned and applied on the device every lifecycle MCS, with no host decision and no read-back of the event count. Events keep their exact MCS (no backend difference). A quiet MCS of every model costs 0 syncs / 0 transfers / 0 B. D-035's "one 4-byte readback per checked MCS" is withdrawn for GPU backends; the CPU path is unchanged.
+- **Amended by D-365** (2026-11-28): a checked lifecycle MCS on a device reads its 4-byte event count again (the pipeline's probe), so a quiet MCS costs 1 sync / 1 transfer / 4 B. Planning on the device stays.
 - **Consequences.**
   - P6.0v1 builds the device planner (daughter-id allocation, rule-carrying events, cluster handling, link updates and tracker updates on the device) and drops the trigger read-back.
   - Frozen target (b) of `p6_0v_transfer_counters.jl` (1 / 1 / 4 B per quiet lifecycle MCS) changes to 0 / 0 / 0 B: P6.0v1 re-freezes that file under this decision (D-060 style; only (b)'s numbers change).
@@ -1991,6 +1994,8 @@ Amended by D-312: the evaluation rules are unchanged; a computed value can no lo
 - **Frozen acceptance** `p6_0v2b_frozen_refresh_bytes.jl` (freeze ed72ba35): on Metal, per-refresh (syncs, transfers, bytes) of a declared custom rule steady and identical between twins differing only in unused cell, model and site quantities, bytes ≤ σ + read columns + nsites (mask up) + 16 B; the standard rule twin-invariant and ≤ 16 B for a direct call; the undeclared fallback's twins differ (negative control); masks hand-checked (16, then 32 frozen sites) and equal to today's on the CPU. On 18861b25, 3 of 70 CPU and 6 of 90 Metal tests fail (all the gap); a prototype passes 74 CPU and 94/94 Metal.
 - **Review (P6.0v2b, approved, round 2).** Round 1 found that a repeated name (`(:σ, :stiff, :stiff)`) passed `init` and failed on Metal at the first refresh with an `ErrorException` (duplicate `NamedTuple` field); a declaration must now be a tuple of distinct Symbols, checked at `init` and every refresh on every backend. Undeclared leaves are the live device arrays (docstring): reading them on the host errors on scalar indexing, and `Array(...)` works but is an uncounted transfer; making them absent was considered and not done, to keep the `HostPhase` (D-092) precedent. Metal per refresh: declared (1, 3, 1408) for both twins; undeclared (1, 6, 1792) / (1, 11, 3460); standard rule (0, 1, 12).
 
+Amended by D-360: the custom frozen rule is removed, and `frozen_reads` with it; the standard rule runs on the integrator's backend and copies no state leaf.
+
 ## D-129 P6.0aw: `integral` is not available in `@on_copy` right-hand sides (2026-10-04, P6.0aw; coordinator, follow-up of D-125)
 
 - **Gap.** `_dry_lower` checked drives and expression constraints with `_check_copy_integral` (D-125) but lowered an `@on_copy` right-hand side without it. A bare `integral(u)` failed with the generic "is per cell" message. Inside a fold over cells (`sum(integral(u) for c in cells if c == new)`, also with `Pre(u)`), site-scope (`x[target] ~ …`) and cell-scope (`y[new]`/`y[old] ~ …`) on-copy updates built and ran on Sequential and Checkerboard, writing the integral as refreshed at the start of the MCS while σ moved at every accepted copy. When an energy read the written cell variable (D-045), that stale value entered ΔH.
@@ -2030,6 +2035,8 @@ Amended by D-310: a component binding that reads only parameters builds; the rej
 - **Frozen acceptance** `p6_0u_components_gaps.jl` (freeze 272a6c73): 72 tests — targets per gap (8, 5 per scope, 3, 3, 2), negative and unchanged-message controls (a `@potts_model` base's own description, the extension's own and inherited primes, the default-`frozen_varies` warning, `integral(w)`, the `@equations` location, a Potts parameter without a default, F7 `continuous_events`), 7 fixture fingerprints pinned. On fe057508, 26 of 72 fail (all targets); a prototype (+28/−4) passes 72/72, and p6_0k, k2, e2, m3, am and d pass on it.
 - **Known limitations (P6.0u review; not filed, D-134).** A discrete component with a lag of a lag (`C4(k) ~ C4(k-1) + C4(k-2)`) fails with "cell variable `comp₊C4ₜ₋₁` has no initial value"; numeric array parameters in a component (`@parameters pa[1:2] = [0.1, 0.2]`) fail early with `MethodError: Float64(::Vector{Float64})`. Both look pre-existing; a reproduction that needs either reopens it.
 - **Review (P6.0u, approved, round 2).** The implementer narrowed the prototype's blanket binding rejection, which would have refused three things that work today (an unused bound parameter, a bound observed variable, an expression initial condition on an observed variable): only bindings of quantities Potts reads are rejected. Round 1 found that a bound parameter no component equation reads but the model reads as `comp.k2` still gave "unknown symbol … declare it"; let-through bindings are now recorded and any model read of one (energy, coupling, observed, constraint, drive, fold, update, temperature) is the binding error naming the component. `@extend` base errors use a per-call `Ref` and a `_BaseCall` wrapper (no global; base arguments evaluated outside it, so the extension's own primes in them stay translated); a prime error inside a closure the extension passes to a hand-written base is reported as the base's (accepted). `tstops` via public `get_tstops`/`get_systems`.
+
+Amended by D-360: item 4 (`init`'s `frozen_varies` warning) is removed with the custom frozen hook.
 
 ## D-134 Step 0 is frozen; reproductions start after P6.0g and P6.0o (2026-10-04, maintainer)
 
@@ -4376,6 +4383,9 @@ Amended by D-336 (item a): `test/shared/device_only.jl` and `POTTS_DEVICE_ONLY` 
   - No other failure in either order.
 
 ## D-233 `@convert` is a per-MCS independent-decision pass, device-capable (2026-10-13; maintainer-directed; spec 14 §2.5, §9 ruling; paper over code; amends the R8 sketch, P6.5b scope; under D-066, D-089, D-156)
+
+Amended by D-356: on the lifecycle pipeline, `@convert` decides every candidate before it allocates, gives a slot only to a slot event that converts (in `from`-id order), converts chains and cycles in one round, and keeps Int64 birth serials.
+
 - **Semantics.** Each candidate site decides independently from the start-of-pass state, with p evaluated once per MCS per cluster. The 14a code's sequential, re-evaluated form is a recorded variant.
 - **Implementation.** Generated KA kernels, one implementation for CPU and GPU, with no host round trip per MCS:
   - (a) a decide kernel with counter-addressed draws (key, mcs, site, a dedicated conversion stream), counting conversions per cluster with atomics;
@@ -5510,6 +5520,7 @@ Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any threa
 - **Layout words move** to an opt-in `Potts.Layouts` submodule, as `Potts.Fields` holds `t`, `x`, `y`, `z`.
 - **Checkerboard keywords** are `inline_max_blocks`, `fused_lifecycle_max_sites` and `fused_lifecycle_max_cells`.
   Amended by D-343 (2026-11-27): `inline_max_blocks` is removed (one launch path on the CPU); the keywords are `fused_lifecycle_max_sites` and `fused_lifecycle_max_cells`.
+  Amended by the planner removal (2026-11-29, `lp/lc-pipeline`, under D-364): both keywords are removed with the planner, with no alias; `CheckerboardCPM` has no lifecycle keywords.
 - **C-87 is closed as conforming.** Only F5-03 remains of it: `PottsEntity`, `get_potts_entity` and the `potts_entity` option move from LatticePDE to Potts.
 - **Solver keywords.** `inner` becomes `linsolve`, `rtol` becomes `reltol`, `budget` becomes `maxiters` and `restart` becomes `gmres_restart`. `precond` and `newton` are not renamed here. A later "solver composition" batch makes the device solvers LinearSolve algorithms, moves the preconditioner to LinearSolve's `precs` contract, and gives `nlsolve` a Newton object whose keywords mean what OrdinaryDiffEq's `NLNewton` keywords mean. It starts with a design check of the current OrdinaryDiffEq and NonlinearSolve interfaces and needs an A/B window.
 
@@ -5955,6 +5966,7 @@ Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ 
 - **LatticeFields.** `Exec.supports(backend, T)` is false for every non-isbits `T`, the host included. A `FieldProblem` whose element type is not isbits is refused on every backend with an `ArgumentError` that names the type. The BigFloat notes of the implicit solve's refusals no longer say "not supported yet".
 - **LatticePDE.** `LatticeDiscretization(grid; T = BigFloat)` is refused at `discretize` ("not a state type"); the state types are Float16, Float32 and Float64. BigFloat parameter defaults and `remake` values are kept and rounded once to the compute type, as before.
 - **CorePotts.** `initial_state` refuses a `cell`, `site` or `model` array whose element type is not isbits, with an `ArgumentError` that names the column (history buffers are not checked). Other isbits number types (Dual, Rational) keep the site-order sum on the host.
+- **Amended by D-369** (2026-11-29): the site-order sum is removed. A Dual of a float is summed by parts on every backend, and a Rational or any other isbits type that is neither a float, a Dual of a float, nor an integer is refused on every backend when the integrator is created.
 - **Tests and docs.** The BigFloat state runs (the LatticePDE "BigFloat reference", the LatticeFields generic float types, the BigFloat state table and default checks, the CorePotts BigFloat column sum) become refusal tests; the CorePotts site-order sum is checked with a Rational column instead, and the CorePotts refusal test is in `phases_tests.jl` ("state validation"). Docs list Float16, Float32 and Float64 as the state types.
 
 ## D-339 The checkerboard sweep on Metal is unverified: its converted-once arguments skip Metal's buffer residency (2026-11-26; user ruling on the review of the branch `lp/sweep-args`: record only, no code)
@@ -5967,9 +5979,11 @@ Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ 
 
 ## D-342 Metal: every lifecycle stage uses the paired 32-bit form; unverified (2026-11-27; user ruling 1 on the roadmap review; clarifies D-253; amends D-157 and D-332's "Int64 moment scratch where `_atomic64`")
 
+Amended by D-364 (2026-11-28): the paired form is the one form of the pipelines' sums on every backend; `_paired(backend)` and `_FORCE_PAIRED` leave the pipelines.
+
 - **Rule.** On a backend without 64-bit atomic adds (Metal), every stage of the lifecycle pipeline uses the existing paired 32-bit form: `_paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)` (`lib/CorePotts/src/spatial.jl:282`) and Int32 planner counters (`M = _atomic64(backend) ? Int64 : Int32`, `lib/CorePotts/src/lifecycle_planner.jl:113`). Lifecycle models are not refused on Metal, and the old planner is not kept for Metal (one path).
 - **Clarifies D-253.** Int64 values work on Metal. What Metal lacks is 64-bit atomic adds, which is what `_atomic64` names.
-- **Status.** Unverified: no Mac compute since 2026-10-20. Today the pipeline refuses backends without 64-bit atomics (`_pipeline_slice`, 15523e40 on `lp/lc-pipeline`). The walk's Int64 partials need this form before the old planner is removed (`research/lifecycle/assembly-plan.md` §1, in the ecosystem tree).
+- **Status.** Unverified: no Mac compute since 2026-10-20. Today the pipeline refuses backends without 64-bit atomics (`_pipeline_slice`, 15523e40 on `lp/lc-pipeline`). The walk's Int64 partials need this form before the old planner is removed (`research/lifecycle/assembly-plan.md` §1, in the ecosystem tree). Status 2026-11-29: the pipelines use the paired form on every backend (D-364, 6315149d), `_pipeline_slice` is gone (16290cc9), and the planner, with the `lifecycle_planner.jl` lines cited above, is removed; still unverified on Metal.
 - **Check.** Here, `_FORCE_PAIRED[]` runs the paired form on the CPU and ROCm, as the lockless sweep tests do (`lib/CorePotts/test/gpu_lockless_ir_tests.jl`). On a Mac, run the GPU group on Metal, lifecycle items included.
 
 ## D-343 The read layer is one path on the CPU; `:exact` is the default; `:snapshot` and `:live` are deferred (2026-11-27; user ruling 2 on the roadmap review; amends D-332 "Reads" and "Exactness", under the one-path ruling of 2026-11-23)
@@ -6122,6 +6136,31 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   and constants only; every other read (built-ins, edge variables, references,
   `integral(…)`, folds, random draws) is refused with a typed error.
 
+## D-356 `@convert` on the pipeline: decide then allocate, simultaneous chains, Int64 birth serials (2026-11-27; user rulings; amends D-233)
+
+- **Decide, then allocate.** The pipeline's pass decides every candidate site first, with no slot held. A second allocation scan then lists only the add events and the slot events that convert at least one site, and gives slots and serials only to those. The site walk reruns its regions over that list and keeps the boxes of the first list. Slots go in the order of the `from` cells' ids. The planner's pass now gives them in the same order, so both paths give the same new-cell ids, `birth` serials and slot columns for one model and seed (one path: Metal and the passes outside the pipeline's slice keep the planner's pass).
+- **Chains and cycles.** A cell walked as an event in the round can be an add target (`site_walk.jl`, `assembly-plan.md` §2.1). Chains (1 → 2 → 3 → a new cell) and cycles (4 ↔ 5) convert in one round; the pass no longer makes a chained entity wait. Pass 2 reads the ownership as it writes it, so a target's region can already hold sites moved into it; each decided site carries the id of the cell that decided it, and a cell moves only its own sites (without this a 2-cycle moved a site twice). The lifecycle pipeline has no target hook, so its walk is unchanged.
+- **Birth serials.** `birth` and its counter (`NEXT_BIRTH`, the model column `#next_birth`) are Int64 (a 32-bit serial wraps on long runs with many births).
+- **Reports.** A slot event that finds no free slot is deferred; a candidate past the walk's per-round bound waits. Both convert nothing that MCS. Each read point adds them to `stats.lifecycle` (`conversions_deferred`, `conversions_waited`, `conversions_skipped`), and Potts reports the totals once per solve. The pipeline keeps its deferrals and waits in Int64 device counters, so they do not wrap between read points; the planner's flags keep the site index type, because Metal has no 64-bit atomic add. A checkpoint written before these fields does not load.
+- **Remaining differences from the planner's pass.** The planner's skip of cells too large for its Int32 moment scratch (the pipeline keeps no such scratch); the walk's per-round bound; float surfaces summed in another order (equal within rounding).
+- **Slice.** The pipeline now also takes a float surface or float contact counts over a weighted relation. Metal and the other passes stay on the planner's pass until the planner is removed.
+- **Status (2026-11-29).** The planner is removed (`lp/lc-pipeline`). Metal and the passes "left to the planner" above run on the pipeline (D-364, D-366). A pass with an exact write type (`Rational`, ...) still runs the older pass in `convert.jl` (`ConvertPass` stages, `_cv_writes!`), on the CPU only, until D-366's ordered per-target fold is built. Later on 2026-11-29 that older pass is removed too, and every pass runs on the pipeline: a Dual write is summed by parts, and a Rational write is refused (D-369). `conversions_skipped` is gone with it.
+
+## D-357 Compartment clusters on the lifecycle pipeline: a cluster divides as a unit, re-roots in the round, and a member transitions by its own rule (2026-11-27; agent design under the cluster ruling of the lifecycle pipeline plan; deferral and daughter ids ruled by the user 2026-11-28; amends the refusal of `@transition` with `@divide clusters(…)`)
+
+- **Division as a unit.** A dividing cluster's root asks the allocation scan for one daughter per non-removed member, so the daughters of one cluster are consecutive free slots and a cluster that does not fit waits whole (the scan's longest prefix). The root takes the first daughter, which names the new cluster; the other non-removed members take the next in increasing id order (user ruling 2026-11-28). The planner gives the daughters in slot order, so when a root is not its cluster's lowest id the two paths give the members' daughters other ids. The walk requires it: an event with daughters targets its first daughter.
+- **When a cluster divides.** Only when the root is walked with its daughters and every non-removed member is walked too (`_walk_touched`); otherwise no member divides (a removed member still gives its sites to the medium, and a transition still runs), and the division counts as one deferral, at the root. A member whose event is not walked counts as deferred like any event that waits.
+- **Rules.** A member divides by its root's rule (the daughter kind and `cluster_divide!` read the root's rule index) and transitions by its own (its `kind` hook and state rule read its own). The rule index keeps the division and the transition apart, so `@transition` and `@divide clusters(…)` compile together; the compile error is removed.
+- **Re-rooting.** A cluster whose root is dead at the start of a round, or dies in it, re-roots at the end of that round (mark, rewrite): the lowest live member of the dead root's kind, else the lowest live member, as the planner's. The new root takes the cluster volume and surface. The planner re-roots at its next event round.
+- **Deferral.** One cell-id prefix of the slots replaces the planner's clusters-first order and its greedy pass, as the pipeline plan rules, so a cluster divides whole or waits whole (user ruling 2026-11-28). A member's own division yields to its cluster's in that round, also when the cluster waits; the planner lets such a member divide alone. With slots short of a cluster, every event after the cluster's root waits too, and the counts and daughter ids of rounds at capacity differ from the planner's.
+- **Target hook after the walked prefix.** The walk's target hook runs once the walked prefix is known, so a target never names a daughter whose event waits. An event with a daughter may now decline it (target `(0, false)`): it moves no site, and the walk leaves the daughter's slot as it was. A root whose cluster does not divide declines its daughter.
+- **Trackers before the division hooks.** The walk keeps the cluster volume and surface, so `divide!` and `cluster_divide!` see the values after the round's sites have moved, as a recount would.
+- **Cost.** Two launches over the slots before the count (trigger, prepare) and one join in the walk on every checked round; two more after the cells (mark, rewrite), which the CPU skips when no root died and a device runs every round (their items return at once). A quiet CPU round is four launches, a busy one twelve, each two more with a re-root; a quiet device round is fourteen (nine without clusters). Each workgroup of the slot launches takes one contiguous block of slots, as a strided loop made the CPU threads share cache lines (the trigger took 65 µs instead of 11 µs at 3000 slots on 8 threads). Measured on the PC (quiet MCS, median, 256 × 256 sites, 1500 cells in 300 clusters, 3000 slots): CPU 1 thread 18.7 µs without clusters, 26.8 µs with, 30.0 µs with a dead root; CPU 8 threads 10.1, 21.7 and 38.2 µs; ROCm 70.5, 103.0 and 108.9 µs.
+- **Known cost for large clusters.** Each member finds its share of the daughters by walking its cluster's member list (`_lc_cluster_share`), so a dividing cluster of `n` members costs O(n²) in the target hook. Compartment clusters have a few members; a model with large clusters would need a prefix sum over the members instead.
+- **Left to the planner.** Weighted cluster-surface relations and Metal.
+  Status 2026-11-29: both run on the pipeline (W1.7 82f618b2, D-364), and the planner is removed (`lp/lc-pipeline`); the comparisons with the planner above are historical.
+- **Precedent (a source read of other frameworks, 2026-11-28).** CompuCell3D's compartment division is all or nothing: `MitosisSteppable.cpp` returns before it creates any cell (lines 884-893). It gives the new cluster id first, then consecutive compartment ids in increasing order of the parent compartments' ids (`initializeClusters`, lines 1039-1069). Artistoo's SuperCells example gives the host the first new id, then the subcells in list order. No framework surveyed has a fixed id pool that defers divisions (Artistoo throws at its cap), and none assigns ids in slot order.
+
 ## D-358 Proposal laws: `UnlikeNeighbor`, `MetropolisHastings` and `attempts` (2026-11-28; implementer, under D-052, D-332 and D-354; amends D-332 "Hastings ratio" and the n/n′ factor of `parallel-mechanisms.md` §5.10)
 
 - **API.** `UnlikeNeighbor(rel)` is a proposal law: the source is uniform among the
@@ -6199,6 +6238,131 @@ Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
   puts the root of every copy-zone cell in W. The narrower per-kind form is not built.
 - **Precedent.** No surveyed framework (CompuCell3D, Morpheus, Artistoo and Sultan's
   GPU CPM) tests parallel against serial runs bit for bit; they compare statistics.
+
+## D-360 The frozen mask is static or follows frozen kinds; the custom frozen hook is removed (2026-11-28; user ruling; amends D-081, D-128, D-133)
+
+- **Ruling.** No shipped or paper model defines a custom `remake_frozen`, and the symbolic layer never emits one. The overridable hook is removed with everything that served only it: `frozen_varies` and `frozen_reads` (public), `remake_frozen` (in the model-compiler interface), `init`'s warning about an override without `frozen_varies` (D-133 item 4), and the custom-rule refresh on a host copy of the state (D-128).
+- **Two forms of the mask.** The mask is static (none, the lattice domain, a user `frozen` array), never recomputed, or it follows `frozen_kinds(sys)` by the standard rule (D-081): a site is frozen when its owner's kind is listed or it lies outside the domain. The standard rule runs on the integrator's backend, in the planner's mask stage and in the lifecycle pipeline. `frozen_kinds`, `refresh_frozen!` and `frozen_sites` stay; `remake` and `frozen_sites` apply the standard rule directly.
+- **Lifecycle.** The host stage after the planner keeps only the cell-scope `pieces` and the declared `SiteSum`/`SiteMin` recounts. The pipeline gate no longer sends a model to the planner because of its frozen rule.
+  Status 2026-11-29: the planner, its host stage and its recounts are removed (`lp/lc-pipeline`); the pipeline labels the pieces and updates the declared sums on the device.
+- **Tests.** The fixtures and items of the custom hook are removed (CorePotts `HostFrozen`, `OnlyRemake`, `DeclaredFrozen`, `KindsBadReads` and the `frozen_reads` item; components refusals item 4, whose item 5 becomes item 4). `frozen_kind_refresh_bytes_tests.jl` now checks the standard rule: hand-checked masks on the CPU with nothing counted, and on a device per-refresh bytes within 16 B and independent of unused quantities. The tests that frozen sites stay frozen across transitions and removals, checkpoint resume, `remake` and `reinit!` keep their oracle (the rule written out on a host state).
+- **No shims.** A plain removal, with no deprecation (pre-paper rule).
+
+## D-361 Transition rules on the lifecycle pipeline run in their own launch, on the state before the round's writes (2026-11-28; user ruling on a race in the review of the branch `lp/lc-exclusions`)
+
+- **Finding.** In the pipeline's fold, one lane per event ran the event's transition rule (`transition!`) and then wrote the event's trackers, in list order. A rule that reads another cell's kind, generation or `birth` (`kind[partner]`) read a partner that a lane had already removed as dead. On 1 CPU thread this was deterministic when the retiree had the lower id (36 of 36 such pairs read the value after the removal, 0 of the 36 others); on 4 threads the count varied from run to run, under `SequentialCPM` and `CheckerboardCPM` alike. The planner gives every rule the values before the round.
+- **Ruling.** One launch between pass 2 and the fold runs every transition rule of the walked events of a valid round (`_lc_rules!`, `lifecycle_pipeline.jl`); the fold no longer runs them. The end of the launch orders every rule before the first write to a cell column, so a rule reads the cell columns before the round, as the planner's. A daughter still copies its cell's columns in the fold, after the rule.
+- **One path.** The launch exists only for a lifecycle with a transition rule, chosen by the rule's type (`no_transition_rule` gives none), as the join exists only with target hooks. There is no backend check. A busy CPU round with a transition rule is ten launches instead of nine.
+- **Test.** 72 pairs of a transitioning cell that reads its partner's kind, generation and `birth` and a partner that retires (36) or divides (36), the partner first in the list in half of each: every pair reads the value before the MCS. 48 clusters of a transitioning cell, a retiree and a divider, the reader first, second or third: the reader sees its cluster's volume and surface (float or `Int32`) before the MCS. Both run under both sweeps with the pipeline asserted (`test/lifecycle_rules_tests.jl`), on the CPU at 1 and at 4 threads and on ROCm. They check the planner's rule, not bitwise equality (D-359).
+- **Pieces columns.** In a model with `pieces` columns the four launches of the labeling follow the rules launch: the labeling writes the pieces columns of the walked cells and their daughters, and a rule reads them as they were before the round, as on the planner, which recounts the pieces after its round. The labeling reads only the owners that pass 2 wrote, which no rule writes.
+- **Why after pass 2.** Pass 1 can set the walk's status, and an invalid round must change nothing after the failing stage, so the rules wait until the round is known to be valid.
+- **Cluster totals.** Pass 1 used to add the cluster volume and an integer cluster surface straight into their columns, so a rule that read its own cluster's `cluster_volume` or `cluster_surface` saw the round's moves. Pass 1 now adds both, as it already did a float cluster surface, into `Int64` accumulators by label, and the fold of a valid round applies them (`_walk_label_fold!`, `site_walk.jl`). Every rule reads the cluster totals before the round, as on the planner, and a round that pass 1 makes invalid leaves the cluster trackers as they were. Moving the rules before pass 1, a snapshot of the totals and a compile-time refusal were rejected. Pass 2 still writes the new owners, and pass 1 the integer contact counts of third cells, before the launch; the compiler refuses a read of a contact count or a tracker at another cell (`_check_transition_reads`).
+
+## D-364 The pipeline's sums use the paired 32-bit form on every backend (2026-11-28; user ruling on the planner removal plan; amends D-342)
+
+- **Ruling.** The paired 32-bit form (two Int32 words with carry, as `_cr_acc` does for cell
+  sums) is the one form of the lifecycle and `@convert` pipelines' atomic sums on every
+  backend, not only where `_atomic64` is false. Site and key minima become two 32-bit
+  passes: the high word first, then the low word among the lanes that hold the minimum
+  high word. `_paired(backend)` and `_FORCE_PAIRED` leave the pipelines. CPU and ROCm then
+  run the code Metal runs, so their tests cover it.
+- **Amends D-342.** D-342 applied the paired form only to backends without 64-bit atomic
+  adds. That is a backend check and a second form; it is withdrawn for the pipelines.
+- **Cost.** The extra atomics must pass the pipeline's A/B against the planner.
+- **Planner.** With one form on every backend, Metal needs no planner, and the planner is
+  removed with this work (the removal plan in `~/lpwork/w18/NOTES.md`).
+
+## D-365 A quiet lifecycle round reads one count, on every backend (2026-11-28; user ruling on the W1.8 measurements)
+
+- **Ruling.** A lifecycle round runs a cheap probe (the event count and its spine). The
+  host reads the count, and the other launches run only when an event happened. On a
+  device this needs one synchronizing read of 4 bytes per checked MCS; on the CPU the read
+  is host memory and the wait is a no-op, so the read is one form (`sync!` plus a counted
+  copy) with no backend check.
+- **Measured before the build (2026-11-28, ROCm, core 12, `~/lpwork/w18/probe.jl`, 21
+  rounds of 16 MCS).** Whole-MCS wall in µs, OpenVT monolayer 100² / OpenVT reference
+  100², 96 % of the checked MCS quiet: every launch enqueued 703.7 / 1362.3; probe 675.1 /
+  1354.4 (−28.6 / −7.9); the wait and read with every launch still enqueued 748.9 /
+  1414.5. The wait costs 45-52 µs per MCS and saves 60-74 µs of enqueue, so the probe is a
+  small gain. The user's condition (stop if the sync costs more than the launches it
+  saves) holds. On the CPU at `-t 4,0` the quiet round is already the probe: +1.6-2.2 µs
+  against the planner, the KernelAbstractions task spawn of the multi-block count launch.
+- **Amends D-089.** D-089's quiet MCS of 0 syncs / 0 transfers / 0 B on a device is
+  withdrawn. A checked lifecycle MCS on a device costs the probe, 1 sync / 1 transfer /
+  4 B, quiet or not when the events need no other host read (plain divisions). A model with
+  clusters reads one more 4-byte flag in a quiet round (the re-root flag), 1 / 2 / 8 B.
+  Models without a lifecycle still cost 0 / 0 / 0. Test edits under the standing OK for
+  frozen edits, measured on ROCm 2026-11-29 (no other change):
+  `transfer_counters_tests.jl` target (b) becomes 1 / 1 / 4 B; `device_lifecycle_tests.jl`
+  (i) and (ii) expect the probe (1 / 2 / 8 B for the compartment fixture's quiet MCS);
+  the Metal-only wait checks (`device_lifecycle_tests.jl` (v), `launch_fusion_tests.jl`
+  (1)) expect the probe's 3 waits per lifecycle MCS. The Metal checks are not run on this
+  machine.
+
+## D-366 `@convert` on the pipeline: pieces, cluster surfaces, weighted counts and exact write types (2026-11-28; user ruling on the planner removal plan)
+
+- **Exclusions lifted.** The `@convert` pipeline takes models with `pieces`, with a
+  `cluster_surface` column, and with integer counts over a weighted relation. The convert
+  walk reuses the lifecycle walk's code for each (its labeling launches, its
+  cluster-surface terms, its weighted counts), with no second form.
+- **Exact write types.** A `@convert` write into a column that is neither a float nor an
+  integer (`Rational` and other exact types) gets an ordered per-target fold on every
+  backend: each target's writes are added in a fixed order, so the result does not depend
+  on the thread schedule. It is not refused. This replaces the planner's host-only
+  site-order adds and its device refusal.
+- **Amended by D-369** (2026-11-29): no ordered fold is built. A write into a Dual of a
+  float is summed by parts, and a write into a Rational or any other type that is
+  neither a float, a Dual of a float, nor an integer is refused on every backend when
+  the integrator is created.
+
+## D-367 Coordinator decisions for the planner removal (2026-11-28; coordinator, under the user rulings D-364 to D-366)
+
+- **Moments.** A model builds the moment trackers only when something reads geometry:
+  divisions, relationships, `@convert`, or a geometric expression (the rule before the
+  pipeline). A model whose lifecycle has only transitions or retirements gets empty moment
+  trackers, which the site walk already supports (`_walk_moments(::Tuple{}, ...)`).
+  Measured: building them cost such a model 10 % (CPU) and 46 % (ROCm) of its sweep.
+- **Measurements on KernelAbstractions 0.9.48 stand** until the KernelAbstractions 0.10
+  upgrade.
+- **The pipeline's A/B gets one event-heavy case.**
+- **Test names.** The "E7 helpers" test items get plain names (no roadmap IDs).
+- **Device wait.** The device-wait test keeps its thresholds (6 slow reads or steps of 300
+  over 1 ms or 3 ms). These device steps are host-bound at 1.2-1.5 ms, so a busy host fails
+  it; that headroom is accepted.
+
+## D-369 Exact sums of Duals by parts; Rational sums refused (2026-11-29; user ruling; amends D-338 and D-366)
+
+- **Rule.** A cell sum (`CellReduce`) or a `@convert` compound write into a column of
+  `ForwardDiff.Dual{Tag, V, N}`, with `V` Float16, Float32 or Float64, is summed by parts:
+  `N + 1` float sums, the value and then each partial. Each part runs the float path
+  (the exponent pass, then the Int64 fixed-point pass) on every backend, and the Dual is
+  rebuilt with its tag. There is one code path: a float column is the one-part case. A
+  non-finite value or a range overflow in one part stays in that part.
+- **Refusal.** A sum into a `Rational` column, or into any other isbits type that is
+  neither a float, a Dual of a float, nor an integer, is refused on every backend with an
+  `ArgumentError` that names the column and the type. The refusal comes at setup, when the
+  integrator is created, never in a kernel: for a cell sum in `phase_context` of the
+  `CellReduce` phase, and for a `@convert` write when its pipeline is built. The reason is
+  that the type's addition can throw (overflow), and a kernel cannot throw. The message
+  points to a float, a Dual of a float, or an integer column. Integer sums and float or
+  integer max and min are unchanged.
+- **Site order removed.** The host site-order sum of cell sums and the older `@convert`
+  pass in `convert.jl` (its stages, the site-order write accumulator and the device
+  rebuilds of contact counts and Euler columns that only it used) are deleted. Every
+  `@convert` pass runs on the pipeline. The flags vector `CONVERT_FLAGS` keeps 2 entries,
+  and `stats.lifecycle.conversions_skipped` and its warning are removed, since the
+  pipeline keeps no Int32 moment scratch. The frozen expectation in
+  `device_lifecycle_tests.jl` (`check_read_points`) drops that field.
+- **Extension.** The float parts are a small internal interface in CorePotts (the part
+  count, the part float type, and a get and a set of part `k`). Floats implement it in
+  CorePotts. Duals implement it in the extension `CorePottsForwardDiffExt`, so ForwardDiff
+  is a weak dependency and not a new hard dependency: a model without derivatives does not
+  load it. Another number type with float parts can join by adding the same methods.
+- **Cost.** A sum of `P` parts costs `P` times the float launches. A cell sum takes 4
+  launches per part (zero, exponent, sum, final). A `@convert` pass with writes takes 3
+  launches per part less one (the exponent and sum passes, then the fold of each part
+  but the last, which the cells stage adds). Float-only sums and passes keep their
+  launches unchanged (`P = 1`), and the write scratch keeps its shape.
 
 ## D-363 CPU checkerboard: read sets join the shared-cell check (RL1 parked) (2026-11-28; user ruling; implementer under D-332, D-354 and D-359; amends D-329 "Solvers" and D-332 "Exactness")
 

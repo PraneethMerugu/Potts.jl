@@ -114,14 +114,18 @@ The result is the same for every order of the sites:
   beyond its column's number type is stored as ±Inf, and the integrator warns at its next
   read point. On a device without 64-bit atomics (Metal), the sum is held in a pair of
   32-bit words, with the same result.
-- Any other isbits number type (a `Dual`, a `Rational`) is summed in site order on the
-  host, and is refused on a device. A non-isbits column (`BigFloat`) is refused by
-  [`initial_state`](@ref): kernels take isbits values only.
+- A `ForwardDiff.Dual` of a float with `N` partials is summed by parts: `N + 1` float
+  sums as above (the value, then each partial), each with its own scale, NaN and ±Inf,
+  on every backend. It costs `N + 1` times the launches of a float sum.
+- Any other number type (a `Rational`) is refused on every backend when the integrator
+  is created (`ArgumentError`): its addition can throw (overflow), and a kernel cannot
+  throw. Use a float, a `Dual` of a float, or an integer column. A non-isbits column
+  (`BigFloat`) is refused by [`initial_state`](@ref): kernels take isbits values only.
 
 `f` must not read the destination column: it keeps its old values until the sum is
 written.
 
-A float sum needs the reduction scratch in the state. Merge
+A float or `Dual` sum needs the reduction scratch in the state. Merge
 `sc = CorePotts.reduce_scratch(ncell)` into the cell and model state, as in
 `initial_state(σ, kinds; cell = (; …, sc.cell...), model = sc.model)`. Potts adds it to
 every model with an `integral`.
@@ -275,13 +279,15 @@ function reduce_scratch(ncell::Integer)
     )
 end
 
-# Without 64-bit atomics (`_atomic64`, Metal) the sum takes the paired 32-bit form;
-# `_FORCE_PAIRED` (tests) takes it on any backend
+# Without 64-bit atomics (`_atomic64`, Metal) a float cell sum (`_cell_reduce!`) takes
+# the paired 32-bit form (`_PairedArray`); `_FORCE_PAIRED` (tests) takes it on any
+# backend. The lifecycle and `@convert` pipelines always take it and read neither.
 const _FORCE_PAIRED = Ref(false)
 _paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)
 # Negative controls only (tests): `true` restores the float atomics (order-dependent) of a
-# float cell sum, of the weight-unit sums (`_units_for`) and of the `@convert` compound
-# writes
+# float cell sum, of the weight-unit sums (`_units_for`: the sweep's, and the weighted float
+# surfaces, cluster surfaces and counts of the lifecycle and `@convert` walks) and of the
+# `@convert` compound writes
 const _FLOAT_ATOMICS = Ref(false)
 
 _has_reduce_scratch(st) = haskey(st.cell, _CR_ACC) && haskey(st.model, REDUCE_STATUS)
@@ -309,6 +315,46 @@ function _reduce_bits(n::Integer)
     return n <= 1 ? 0 : 64 - leading_zeros(n - 1)
 end
 
+# Float parts. An exact sum (a cell sum, a `@convert` compound write) takes a column type
+# with float parts and sums each part by the float path above: Float16, Float32 and Float64
+# have one part, the value; the ForwardDiff extension gives a `Dual{Tg, V, N}` of such a
+# float N + 1 parts (the value, then the partials). The column value is rebuilt part by
+# part (`_set_part`). An integer column takes atomic adds. Any other type has no parts
+# (`nothing`), and its sum is refused at setup (`_check_sum_type`): its addition can
+# throw, and a kernel cannot throw.
+const _PartFloat = Union{Float16, Float32, Float64}
+"""The number of float parts of type `T` (1 for a float), or `nothing`."""
+_nparts(::Type) = nothing
+_nparts(::Type{<:_PartFloat}) = 1
+"""The float type of the parts of `T`."""
+_part_type(::Type{T}) where {T <: _PartFloat} = T
+"""Part `k` of `x` (static `k ≤ _nparts(typeof(x))`)."""
+@inline _get_part(x::_PartFloat, ::Val{1}) = x
+"""`x` with part `k` set to `v`, of the part type (static `k ≤ _nparts(typeof(x))`)."""
+@inline _set_part(::T, ::Val{1}, v::T) where {T <: _PartFloat} = v
+"""Whether type `T` has part `k`."""
+@inline function _has_part(::Type{T}, ::Val{k}) where {T, k}
+    P = _nparts(T)
+    return P !== nothing && k <= P
+end
+
+"""Throws an `ArgumentError` when `what` (an exact sum) into the column `name` of type `T`
+is refused: `T` is neither a float, a `Dual` of a float, nor an integer."""
+function _check_sum_type(::Type{T}, what, name) where {T}
+    (T <: Integer || _nparts(T) !== nothing) && return nothing
+    throw(
+        ArgumentError(
+            string(
+                what, " into the ", T, " column `", name, "` is refused on every backend: ",
+                T, " is neither a float, a ForwardDiff.Dual of a float, nor an integer. ",
+                "Its addition can throw (overflow), and a kernel cannot throw. ",
+                "Use a float (Float16, Float32, Float64), a Dual of a float, ",
+                "or an integer column"
+            )
+        )
+    )
+end
+
 _cr_work(::Type{Float16}) = Float32
 _cr_work(::Type{T}) where {T <: Union{Float32, Float64}} = T
 # (unsigned type, significand bits, exponent bias) of the work type
@@ -325,9 +371,11 @@ end
     return 62 -
         (Int(b) - _cr_bits(W)[3] + 1) - L
 end
-# the value of site `i` in the column's type, then in the work type
-@inline function _cr_value(f::F, ::Type{T}, st, p, ctx, key, mcs, i) where {F, T}
-    return _cr_work(T)(convert(T, f(st, p, ctx, key, mcs, i)))
+# part `k` of the value of site `i` in the column's type, then in the work type
+@inline function _cr_value(
+        f::F, ::Type{T}, part::Val, st, p, ctx, key, mcs, i
+    ) where {F, T}
+    return _cr_work(_part_type(T))(_get_part(convert(T, f(st, p, ctx, key, mcs, i)), part))
 end
 
 @inline function _cr_zero_body!(c, sc)
@@ -361,7 +409,7 @@ _cr_run_length(backend) = Exec.ishost(backend) ? _CR_RUN_HOST[] : _CR_RUN_DEVICE
         Atomix.@atomic sc.exp[c] max b
     return nothing
 end
-@inline function _cr_exp_body!(j, k, f::F, dst, sc, st, p, ctx, key, mcs) where {F}
+@inline function _cr_exp_body!(j, k, f::F, dst, sc, st, p, ctx, key, mcs, part) where {F}
     σ = st.ownership
     cur = zero(eltype(σ))
     b = Int32(0)
@@ -370,7 +418,7 @@ end
         c = @inbounds σ[i]
         c != cur && (_cr_exp_flush!(sc, cur, b); cur = c; b = Int32(0))
         c == 0 && continue
-        w = _cr_value(f, eltype(dst), st, p, ctx, key, mcs, i)
+        w = _cr_value(f, eltype(dst), part, st, p, ctx, key, mcs, i)
         if !isfinite(w)
             bit = if isnan(w)
                 Int32(1)
@@ -399,21 +447,14 @@ end
     q != 0 && Atomix.@atomic sc.acc[c] += q
     return nothing
 end
-@inline function _cr_add!(sc, c, q, ::Val{true})
-    q == 0 && return nothing
-    lo = q % UInt32
-    hi = (q >> 32) % Int32
-    new = Atomix.@atomic sc.lo[c] += lo
-    hi += (new < lo) % Int32                              # the low word's carry
-    hi != 0 && Atomix.@atomic sc.hi[c] += hi
-    return nothing
-end
+# the paired 32-bit form (`_PairedArray`) of the (lo, hi) columns
+@inline _cr_add!(sc, c, q, ::Val{true}) = _atomic_add!(_PairedArray(sc.lo, sc.hi), (c,), q)
 
 @inline function _cr_sum_body!(
-        j, k, f::F, dst, L, sc, st, p, ctx, key, mcs, paired::Val
+        j, k, f::F, dst, L, sc, st, p, ctx, key, mcs, paired::Val, part::Val
     ) where {F}
     σ = st.ownership
-    W = _cr_work(eltype(dst))
+    W = _cr_work(_part_type(eltype(dst)))
     cur = zero(eltype(σ))
     q = Int64(0)
     e = 0
@@ -427,7 +468,7 @@ end
             c != 0 && (e = _cr_shift(W, @inbounds(sc.exp[c]), L))
         end
         c == 0 && continue
-        q += _cr_term(_cr_value(f, eltype(dst), st, p, ctx, key, mcs, i), e)
+        q += _cr_term(_cr_value(f, eltype(dst), part, st, p, ctx, key, mcs, i), e)
     end
     cur != 0 && _cr_add!(sc, cur, q, paired)
     return nothing
@@ -436,13 +477,10 @@ end
 # bounds: c ≤ length of the accumulator columns (a cell id, or a cell's pair row)
 @inline _cr_acc(sc, c, ::Val{false}) = @inbounds sc.acc[c]
 # bounds: as above, for the paired (hi, lo) accumulator columns
-@inline function _cr_acc(sc, c, ::Val{true})
-    return (Int64(@inbounds sc.hi[c]) << 32) +
-        Int64(@inbounds sc.lo[c])
-end
+@inline _cr_acc(sc, c, ::Val{true}) = @inbounds _PairedArray(sc.lo, sc.hi)[c]
 
-@inline function _cr_final_body!(c, dst, L, sc, paired::Val, col::UInt32)
-    T = eltype(dst)
+@inline function _cr_final_body!(c, dst, L, sc, paired::Val, col::UInt32, part::Val)
+    T = _part_type(eltype(dst))
     fl = @inbounds sc.flag[c]
     b = @inbounds sc.exp[c]
     v = if fl != 0
@@ -462,15 +500,17 @@ end
         isinf(s) && Atomix.@atomic sc.status[1] max ((col << 8) | STATUS_SUM_RANGE)
         s
     end
-    @inbounds dst[c] = v                                  # c ≤ capacity = length(dst)
+    # bounds: c ≤ capacity = length(dst)
+    @inbounds dst[c] = _set_part(@inbounds(dst[c]), part, v)
     return nothing
 end
 
+# a column with float parts (`_nparts`): the four launches below for each part
 function _cell_reduce!(
         ::typeof(+), f::F, dst::AbstractArray{T}, ::Type{D}, st, p, ctx, key, mcs,
         backend
-    ) where {F, T <: Union{Float16, Float32, Float64}, D}
-    _FLOAT_ATOMICS[] &&
+    ) where {F, T, D}
+    (T <: _PartFloat && _FLOAT_ATOMICS[]) &&
         return _cell_reduce_atomic!(+, f, dst, st, p, ctx, key, mcs, backend)
     _has_reduce_scratch(st) || throw(
         ArgumentError(
@@ -483,57 +523,55 @@ function _cell_reduce!(
             )
         )
     )
+    # for the range warning
+    col = UInt32(something(findfirst(==(_part_name(D)), keys(st.cell)), 0))
+    parts = ntuple(Val, Val(_nparts(T)))
+    return if _paired(backend)
+        sum(map(_CrPart(f, dst, st, p, ctx, key, mcs, backend, col, Val(true)), parts))
+    else
+        sum(map(_CrPart(f, dst, st, p, ctx, key, mcs, backend, col, Val(false)), parts))
+    end
+end
+
+# the launches of one part of a cell sum: zero, exponent, sum, final
+struct _CrPart{F, A, S, P, C, K, M, B, Q}
+    f::F
+    dst::A
+    st::S
+    p::P
+    ctx::C
+    key::K
+    mcs::M
+    backend::B
+    col::UInt32
+    paired::Q
+end
+function (r::_CrPart)(part::Val)
+    (; f, dst, st, p, ctx, key, mcs, backend, col, paired) = r
     sc = _cr(st)
     n = length(st.ownership)
     L = _reduce_bits(n)
     ncap = length(dst)
-    # for the range warning
-    col = UInt32(something(findfirst(==(_part_name(D)), keys(st.cell)), 0))
-    Exec.launch!(backend, _cr_zero_body!, ncap, (sc,))
     k = _cr_run_length(backend)
+    Exec.launch!(backend, _cr_zero_body!, ncap, (sc,))
     Exec.launch!(
         backend, _cr_exp_body!, _cr_runs(n, k), (
-            k, f, dst, sc, st, p, ctx, key, mcs,
+            k, f, dst, sc, st, p, ctx, key, mcs, part,
         )
     )
-    if _paired(backend)
-        Exec.launch!(
-            backend, _cr_sum_body!, _cr_runs(n, k),
-            (k, f, dst, L, sc, st, p, ctx, key, mcs, Val(true))
-        )
-        Exec.launch!(backend, _cr_final_body!, ncap, (dst, L, sc, Val(true), col))
-    else
-        Exec.launch!(
-            backend, _cr_sum_body!, _cr_runs(n, k),
-            (k, f, dst, L, sc, st, p, ctx, key, mcs, Val(false))
-        )
-        Exec.launch!(backend, _cr_final_body!, ncap, (dst, L, sc, Val(false), col))
-    end
+    Exec.launch!(
+        backend, _cr_sum_body!, _cr_runs(n, k),
+        (k, f, dst, L, sc, st, p, ctx, key, mcs, paired, part)
+    )
+    Exec.launch!(backend, _cr_final_body!, ncap, (dst, L, sc, paired, col, part))
     return 4
 end
 
-# any other isbits number type (Dual, Rational): summed in site order on the host
-function _cell_reduce!(
-        ::typeof(+), f::F, dst::AbstractArray{T}, ::Type{D}, st, p, ctx, key, mcs,
-        backend
-    ) where {F, T, D}
-    Exec.ishost(backend) || throw(
-        ArgumentError(
-            string(
-                "run on the CPU: the cell sum into the ", T, " column `", _part_name(D),
-                "` (`CellReduce`) runs on the host ",
-                "only, because a device has no atomics for ", T,
-                (T <: AbstractFloat ? "; or use a Float32 or Float64 column" : "")
-            )
-        )
-    )
-    fill!(dst, zero(T))
-    σ = st.ownership
-    for i in eachindex(σ)
-        c = σ[i]
-        c != 0 && (dst[c] += convert(T, f(st, p, ctx, key, mcs, i)))
-    end
-    return 1
+"""The setup check of a cell sum (`phase_context`, once per integrator): a sum into a
+column without float parts that is not an integer column is refused."""
+function phase_context(ph::CellReduce{D, F, typeof(+)}, st, p, backend) where {D, F}
+    _check_sum_type(eltype(ph.dst(st)), "the cell sum (`CellReduce`)", _part_name(D))
+    return (;)
 end
 _part_name(::Type{Part{A, B}}) where {A, B} = B
 
@@ -587,8 +625,9 @@ end
 @inline _wt(u::NamedTuple, rel, k, ::Type{T}) where {T} = @inbounds u.q[k]
 @inline _wzero(::Nothing, ::Type{T}) where {T} = zero(T)
 @inline _wzero(::NamedTuple, ::Type{T}) where {T} = Int64(0)
-# the value of `a` units in type T
+# the value of `a` units in type T (`e = nothing`: `a` is a float sum of the weights)
 @inline _wvalue(::Type{T}, a::Int64, e) where {T} = T(ldexp(_cr_work(T)(a), -e))
+@inline _wvalue(::Type{T}, a::AbstractFloat, ::Nothing) where {T} = T(a)
 
 """
 Warn when a cell sum exceeded its column's number type since the last read point

@@ -36,3 +36,35 @@ end
 end
 Base.propertynames(a::_LaunchArgs) =
     (propertynames(getfield(a, :once))..., propertynames(getfield(a, :round))...)
+
+# Arguments converted once follow their owner's host objects: before each round the objects
+# they were converted from, and the task that converted them, are compared by identity
+# with the current ones (`_launch_holds`), and a difference converts them again, past an
+# inference barrier. The objects have concrete types, so `===` compiles to one compare per
+# leaf: a pointer compare per array or other mutable object, a value compare per bits
+# field, with no `jl_egal` call and no allocation.
+#
+# A `deepcopy` makes them differ on a device: GPUArrays copies a device array at each
+# reference (its `deepcopy_internal` ignores the `IdDict`), so a copy's converted arguments
+# point at the original's arrays, and its own references to one array are separate copies.
+#
+# A device queue is per task (AMDGPU), and a backend orders its queues through the launches
+# that pass its arrays: a launch takes them over on its task's queue, after the queue that
+# last wrote them (AMDGPU: `take_ownership!`). Arguments converted once skip that, and so
+# does their conversion. So a reconversion first hands the arrays over (`_handoff!`).
+
+"""Whether arguments converted from the host objects `launch` in the task `task` still
+hold for the current objects `now` in the current task."""
+@inline _launch_holds(launch, task::Task, now) = task === current_task() && launch === now
+
+# an empty launch with plain arguments `a` (see `_handoff!`)
+@kernel function handoff_kernel!(a)
+    _ = @index(Global, Linear)
+end
+
+"""Hand the arrays of the host objects `a` over to the current task's queue on `backend`:
+an empty launch with `a` as plain arguments, through the backend's own launch path."""
+function _handoff!(backend, a)
+    handoff_kernel!(backend)(a; ndrange = 1, workgroupsize = 1)
+    return nothing
+end
