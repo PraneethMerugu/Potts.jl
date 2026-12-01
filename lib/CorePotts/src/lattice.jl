@@ -651,7 +651,7 @@ julia> using CorePotts
 julia> l = Lattice((4, 4); boundary = Closed()); r = relation(VonNeumann(1), l);
 
 julia> CorePotts.fold_neighbors((a, k, y, s) -> (a..., s), (), l, (1, 1), 1, r)
-(2, 5)
+(5, 2)
 ```
 
 See also [`neighbor_index`](@ref), [`interior`](@ref).
