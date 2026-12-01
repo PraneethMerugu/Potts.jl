@@ -14,7 +14,8 @@ Manifest or a nested `[workspace]` anywhere else.
 - `lib/MakiePotts` — plotting (renders CorePotts states and solutions)
 - `lib/PottsModels` — published models as `@potts_model` sources
 
-Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|MakiePotts|PottsModels|Potts` (and opt-in `GPU`),
+Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|MakiePotts|PottsModels|Potts` (and opt-in `GPU`)
+and the `POTTS_TEST_*` variables (`test/README.md`); a warm session is `test/runner/session.jl`,
 or run one group directly, e.g. `julia --project=lib/CorePotts/test lib/CorePotts/test/runtests.jl`.
 
 ## Code rules (INTERNALS §5)
@@ -30,7 +31,11 @@ or run one group directly, e.g. `julia --project=lib/CorePotts/test lib/CorePott
 - Closures passed to `ntuple` etc. must not reassign captured variables (they get boxed and
   allocate on every call — this cost 150 KB per MCS once).
 - Device code must not touch `Float64` values (Metal has no doubles), including struct fields.
-- SciML formatter style (`.JuliaFormatter.toml`); ExplicitImports clean.
+- Runic style on changed code (git-runic diff check); ExplicitImports clean.
+
+## Docs prose
+
+Follow `docs/design/STYLE.md`: page tiers, sentence rules and the terminology glossary.
 
 ## Git
 

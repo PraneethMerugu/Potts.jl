@@ -12,25 +12,37 @@ backend: CairoMakie for files and notebooks, GLMakie for interactive windows.
 | `record_potts(file, sol)` | a video of every saved state of a solution (or of a vector of frames) |
 | `potts_legend(position, plot)` | a legend of the kinds |
 
-`pottsplot` attributes: `encoding` (`CellTypeEncoding()`, the default, colours by kind;
+The fields of a LatticePDE solution have their own recipe, `fieldplot`, and video,
+`record_field`; [Getting started](@ref fields-getting-started) shows both.
+
+`pottsplot` attributes: `encoding` (`CellTypeEncoding()`, the default, colors by kind;
 `CellIdentityEncoding()` by cell; `ChannelEncoding(key)` by a channel), `boundaries`
 (cell outlines; off by default, and never used in these docs), `medium_color`,
 `obstacle_color`, `colormap`, `category_palette`.
 
 ```@example plotting
 using Potts, MakiePotts, CairoMakie
+using Potts.Layouts
+using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+using Potts.LatticePDE: laplacian, lattice_domain
 CairoMakie.activate!(type = "png") # hide
+
+t = Potts.t
+@parameters x y
+@variables c(..) = 0.0 isdark(..)::Bool [input = true]
+C = c(t, x, y)
+dye = PDESystem([Differential(t)(C) ~ 0.2 * laplacian(C) + 0.05 * isdark(t, x, y) - 0.01 * C], [],
+    lattice_domain(t, (x, y), (40, 40)), [t, x, y], [C, isdark(t, x, y)], []; name = :dye)
 
 @potts_model Mix begin
     @kinds medium dark light
     @parameters J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
-    @variables c(field) = 0.0
     @lattice Lattice((40, 40); neighborhood = Moore(1))
     @energy begin
         Volume(dark, light; target = 25.0, strength = 1.0)
-        contacts => J[kind, kind′]
+        contacts => J[kind, neighbor_kind]
     end
-    @equations D(c) ~ 0.2 * Δ(c) + 0.05 * (kind == dark) - 0.01 * c
+    @fields dye (isdark => kind == dark)
     @sweep Metropolis(; temperature = 10.0)
 end
 @named mix = Mix()
@@ -40,7 +52,7 @@ sol = solve(PottsProblem(mix, op, (0, 300); field_solver = ExplicitEuler(substep
 
 u = sol.u[end]
 key = SiteChannelKey(:c, Float64)
-frame = renderframe(u; channels = (RenderChannel(key, u.site.c; label = "c"),))
+frame = renderframe(u; channels = (RenderChannel(key, sol[:c][end]; label = "c"),))
 fig = Figure(size = (900, 300))
 for (i, enc) in enumerate((CellTypeEncoding(), CellIdentityEncoding(), ChannelEncoding(key)))
     ax = Axis(fig[1, i]; aspect = DataAspect())
@@ -49,7 +61,7 @@ for (i, enc) in enumerate((CellTypeEncoding(), CellIdentityEncoding(), ChannelEn
     if enc isa ChannelEncoding       # show the cells over the field as a translucent fill, not outlines
         nx, ny = frame_size(frame)
         ox, oy = frame_geometry(frame).origin
-        heatmap!(ax, ox .+ (0:nx), oy .+ (0:ny), [c != 0 ? 1.0 : NaN for c in Array(u.σ)];
+        heatmap!(ax, ox .+ (0:nx), oy .+ (0:ny), [c != 0 ? 1.0 : NaN for c in Array(ownership(u))];
             colormap = [(:white, 0.35), (:white, 0.35)], colorrange = (0, 1), nan_color = :transparent)
     end
 end

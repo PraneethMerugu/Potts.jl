@@ -1,33 +1,40 @@
 # [Tutorial 8: running on a GPU](@id tutorial-gpu)
 
-The same model runs on a GPU without changes: the problem is built in single precision and
-solved with the parallel `CheckerboardCPM` algorithm on a GPU backend. You will learn:
+The same model runs on a GPU without changes. You build the problem in single precision.
+You then solve it with the parallel `CheckerboardCPM` algorithm on a GPU backend. You will
+learn:
 
 - what `CheckerboardCPM` does and how it differs from `SequentialCPM`;
 - how to build a problem for a GPU with `T = Float32`;
 - the two lines that move a run to the GPU.
 
 !!! warning "This page runs on the CPU"
-    The documentation is built on a machine without a GPU. Every block on this page runs,
-    on the CPU, except the two blocks marked **GPU only**, which show the lines to add.
+    The documentation is built on a machine without a GPU. Every block on this page runs on
+    the CPU, except the two blocks marked **GPU only**. These two blocks show the lines to
+    add.
 
 GPU runs use any [KernelAbstractions](https://github.com/JuliaGPU/KernelAbstractions.jl)
-backend; Apple GPUs through [Metal.jl](https://github.com/JuliaGPU/Metal.jl) are tested.
+backend. Potts.jl is tested on Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl).
 
 ## The checkerboard algorithm
 
-`SequentialCPM` makes one copy attempt after another, which cannot be parallelised.
-`CheckerboardCPM` colours the lattice so that sites of one colour are far enough apart not
-to interact, and tries all sites of a colour at once. It samples the same model with
-slightly different dynamics, so use one algorithm throughout a study, and prefer
-`SequentialCPM` when you compare with a paper that used sequential updates. It runs on the
-CPU too:
+`CheckerboardCPM` makes copy attempts in parallel. `SequentialCPM` makes one copy attempt
+after another, which cannot be parallelized. `CheckerboardCPM` cuts the lattice into blocks
+and makes copy attempts in all blocks at once, at sites far enough apart not to interact. It
+samples the same model with kinetics close to `SequentialCPM`'s (see
+[Kinetics](@ref manual-algorithms-checkerboard-time)).
+
+- Use one algorithm throughout a study.
+- On a GPU, or on the CPU with more than one Julia thread, the same seed does not give the
+  same run: the outcome depends on the timing of the parallel work. On one thread it does.
+
+`CheckerboardCPM` runs on the CPU too:
 
 ```@example gpu
 using Potts, PottsModels, MakiePotts, CairoMakie
 CairoMakie.activate!(type = "png") # hide
 
-σ0, kinds0 = graner_glazier_state(2)                  # the paper's aggregate, 2×2 copies
+σ0, kinds0 = graner_glazier_state(2)                  # the paper's aggregate, 2×2 tiles
 @named gg = GranerGlazier(; lattice = size(σ0))
 prob = PottsProblem(gg, [ownership => σ0, kind => kinds0], (0, 1600); seed = 1, T = Float32)
 sol = solve(prob, CheckerboardCPM(); saveat = 25)
@@ -39,17 +46,23 @@ nothing # hide
 <video src="../gpu_checkerboard.mp4" controls autoplay loop muted playsinline width="420"></video>
 ```
 
-This is the shipped Graner & Glazier model with the paper's parameters on four copies of
-the paper's aggregate (paper: one aggregate of about 1000 cells, sequential updates, up to
-10⁴ of its MCS; here: 4 × 64 cells, checkerboard updates, 100 of its MCS).
+This is the shipped Graner & Glazier model with the paper's parameters, on four tiles of
+the paper's aggregate.
 
-`T = Float32` builds the generated code and the state in single precision. GPUs need it:
-Apple GPUs have no double precision at all, and other GPUs are much faster in single
-precision. Parameters given later with `remake` are converted to the problem's type.
+| | Paper | Here |
+|---|---|---|
+| Cells | one aggregate of about 1000 cells | 4 × 64 cells |
+| Copy attempts | sequential | checkerboard |
+| Run length | up to 10⁴ of its MCS (Monte Carlo steps) | 100 of its MCS |
+
+`T = Float32` builds the generated code and the state in single precision. GPUs need it.
+Apple GPUs have no double precision at all. Other GPUs are much faster in single precision.
+`remake` converts the parameters you give it to the problem's type.
 
 ## Moving to the GPU
 
-Load the GPU package and pass its backend to `solve`:
+1. Load the GPU package.
+2. Pass its backend to `solve`.
 
 **GPU only** (not run when the documentation is built):
 
@@ -58,42 +71,53 @@ using Metal
 sol = solve(prob, CheckerboardCPM(); backend = MetalBackend(), saveat = 25)
 ```
 
-Everything else is unchanged. The state lives on the GPU during the run; every saved
-state is copied back to the host, so `sol.u`, `sol[:volume]`, `record_potts` and the rest
-work as on the CPU. Ensembles take the backend too and run their trajectories one after
-another on the device:
+Everything else is unchanged. The state lives on the GPU during the run. Potts.jl
+transfers every saved state back to the host, so `sol.u`, `sol[:volume]`, `record_potts`
+and the rest work as on the CPU. Ensembles take the backend too. They run as many
+trajectories at once as Julia has threads, each on its own GPU queue:
 
 **GPU only**:
 
 ```julia
-solve(EnsembleProblem(prob), CheckerboardCPM(); backend = MetalBackend(), trajectories = 8)
+# start Julia with, for example, `julia -t 4`
+solve(EnsembleProblem(prob), CheckerboardCPM(); backend = MetalBackend(), trajectories = 8, save_everystep = false)
 ```
 
-On the CPU, the same calls without `backend` work, as above:
+One run alone often leaves the GPU partly idle, so several at once give more MCS per
+second in total. On an AMD Ryzen AI Max+ 395, the OpenVT monolayer (1400²) ran at about
+720 MCS/s alone and about 1,900 MCS/s in total with 4 or 8 runs at once. A run waiting for
+the GPU keeps its CPU thread busy, so use no more threads than free CPUs. Pass
+`EnsembleSerial()` to run the trajectories one after another.
+
+On the CPU, use the same calls without `backend`, as above:
 
 ```@example gpu
 ens = solve(EnsembleProblem(prob; output_func = (s, i) -> (total_energy(prob, s.u[end]), false)),
-    CheckerboardCPM(); trajectories = 2)
+    CheckerboardCPM(); trajectories = 2, save_everystep = false)
 ens.u
 ```
 
 ## Tips for fast GPU runs
 
-- **Save sparingly.** Each saved state is a copy from the device to the host. Save only the
-  times you need (`saveat`), or reduce on the fly with an `output_func` in an ensemble.
-- **Big lattices pay off.** A GPU is fast when there are many sites per colour; small
+- **Save sparingly.** Each saved state is a transfer from the GPU to the host. Save only
+  the times you need (`saveat`). In an ensemble, you can instead reduce on the fly with an
+  `output_func`.
+- **Big lattices pay off.** A GPU is fast when there are many blocks to run at once. Small
   lattices are often faster on the CPU.
+- **Run ensembles for many seeds.** Several runs at once fill the GPU better than one run
+  alone (see above).
 - **Use the same model.** Everything a model can express runs on the GPU: fields, cell and
-  model ODEs with fixed-step solvers, divisions, links, components. An `Adaptive` ODE solver
-  integrates on the host and copies the state once per MCS.
-- **Reproducibility.** The random numbers are drawn from counter-based streams keyed by the
-  seed, so a run does not depend on thread scheduling.
+  model ODEs with fixed-step solvers, divisions, links and components. An `Adaptive` ODE
+  solver integrates on the host and transfers the state once per MCS.
+- **Random numbers.** Potts.jl draws the random numbers from counter-based streams keyed by
+  the seed, so the draws do not depend on thread scheduling. The outcome of a
+  `CheckerboardCPM` run still does, because its copies read cell totals as they change.
 
 ## What you learned
 
-- `CheckerboardCPM` is the parallel algorithm; it runs on the CPU and on GPUs.
+- `CheckerboardCPM` is the parallel algorithm. It runs on the CPU and on GPUs.
 - `PottsProblem(…; T = Float32)` builds a single-precision problem.
-- `solve(prob, CheckerboardCPM(); backend = MetalBackend())` runs it on an Apple GPU.
+- `solve(prob, CheckerboardCPM(); backend = MetalBackend(), save_everystep = false)` runs it on an Apple GPU.
 
 The full run of the sorting model, as long as in the paper:
 
@@ -101,5 +125,5 @@ The full run of the sorting model, as long as in the paper:
 Main.paper_run("graner_glazier", "../../") # hide
 ```
 
-You have finished the tutorials. The [Workshop](@ref workshop) has exercises to practise
+You have finished the tutorials. The [Workshop](@ref workshop) has exercises to practice
 with, and the [Manual](@ref manual-models) describes every part of the model language.

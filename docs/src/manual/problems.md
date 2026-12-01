@@ -29,9 +29,9 @@ The operating point is a vector of pairs:
 |---|---|---|
 | `SequentialCPM(; proposal)` | CPU | one copy attempt at a time: the classic model |
 | `SequentialCPM(; proposal, skip_interior = true)` | CPU | the same dynamics, drawing only sites at a cell boundary and skipping the others' null attempts exactly: equal in distribution, faster on mostly-medium lattices |
-| `CheckerboardCPM(; proposal)` | CPU and GPU | all sites of one colour of a checkerboard at once |
+| `CheckerboardCPM(; proposal)` | CPU and GPU | many copy attempts at once, in blocks far enough apart not to interact |
 
-`proposal` overrides the model's proposal neighbourhood for this solve.
+`proposal` overrides the model's proposal neighborhood for this solve.
 
 Which one to use, and what `skip_interior = true` does exactly, is on [Choosing an algorithm](@ref manual-algorithms).
 
@@ -39,6 +39,7 @@ Which one to use, and what `skip_interior = true` does exactly, is on [Choosing 
 
 ```@example problems
 using Potts
+using Potts.Layouts
 
 @potts_model Simple begin
     @kinds medium cell
@@ -47,7 +48,7 @@ using Potts
     @lattice Lattice((30, 30); neighborhood = Moore(1))
     @energy begin
         Volume(cell; target = 25.0, strength = 1.0)
-        contacts => 8.0 * (kind != kind′)
+        contacts => 8.0 * (kind != neighbor_kind)
     end
     @after_mcs age += 1
     @sweep Metropolis(; temperature = T)
@@ -70,7 +71,7 @@ sol(50) === sol.u[3]
 `init` returns an **integrator** that you advance yourself, as in SciML:
 
 ```@example problems
-integ = init(prob, SequentialCPM())
+integ = init(prob, SequentialCPM(); save_everystep = false)
 step!(integ)                    # one MCS
 integ.t, integ[:age][1]
 ```
@@ -82,39 +83,64 @@ sol2 = solve!(integ)            # run to the end
 sol2.t
 ```
 
-`integ.u` is a copy of the current state.
+`integ.u` is the live state, as in SciML: a write into it is seen by the next MCS after
+`derivative_discontinuity!(integ, true)`. On a GPU backend it holds device arrays.
+`current_state(integ)` is a host copy of the current state.
+
+The setup in `init` and `solve` is not type-inferable, by design. It runs on the host behind
+a function barrier, so it compiles once per session, not once per model. The inferred
+return type of `init` is the abstract `PottsIntegrator`, and `@inferred init(prob, alg)`
+fails. The work after the barrier is specialized: a warm `step!` does not allocate.
 
 ## A saved state
 
-A state holds plain arrays: `u.σ` (cell numbers), `u.cell` (per-cell arrays: `kind`,
-`volume`, declared cell variables, …), `u.site` (site and field variables, as arrays over
-the lattice) and `u.model`. Prefer `sol[:name]` (see [Symbolic indexing](@ref
-manual-indexing)), which works for every quantity, derived ones included.
+A state holds plain arrays. Read them with the accessors: `ownership(u)` (cell numbers),
+`cell_kinds(u)`, `volumes(u)` and `cell_generations(u)` (one entry per cell). The other
+quantities (declared cell variables, site and field variables, model variables) have no
+accessor: read them with `sol[:name]` (see [Symbolic indexing](@ref manual-indexing)), which
+works for every quantity, derived ones included.
+
+```jldoctest
+julia> using Potts
+
+julia> u = CPMState(Int32[0 1; 1 2], (kind = Int32[1, 2], volume = [2, 1]));
+
+julia> ownership(u)
+2×2 Matrix{Int32}:
+ 0  1
+ 1  2
+
+julia> volumes(u)
+2-element Vector{Int64}:
+ 2
+ 1
+```
 
 ## Checkpoints
 
 A checkpoint saves an integrator, so a long run can be stopped and resumed exactly:
 
 ```@example problems
-integ = init(prob, SequentialCPM())
+integ = init(prob, SequentialCPM(); save_everystep = false)
 foreach(_ -> step!(integ), 1:40)
 ck = checkpoint(integ)
 path = tempname() * ".jls"
 save_checkpoint(path, ck)
-resumed = init(prob, SequentialCPM(); checkpoint = load_checkpoint(path))
+resumed = init(prob, SequentialCPM(); checkpoint = load_checkpoint(path), save_everystep = false)
 resumed.t
 ```
 
 The resumed run continues with the same random stream, so it equals the uninterrupted run.
 A checkpoint loads only into a problem built from the same model and solvers, with the same
-schedule, acceptance law and neighbourhoods: the cadences of clocked components, `Every(n)`
-rules, `mcs_duration`, the `@sweep` law (`Metropolis` or `Barker`) and its `offset`, and the
-`@relations proposal` and `@relations contact` neighbourhoods (resolved on the lattice) are part
-of the check. A neighbourhood that resolves to its default (`VonNeumann(1)` for the proposal,
-the lattice's `neighborhood` for contact) checks like omitting it. Named relations
-(`@relations far = Ball(2.0)`, read by `contacts(far)` or a fold `for n in far(site)`) and
+schedule, acceptance law and neighborhoods: the cadences of clocked components, `Every(n)`
+rules, `mcs_duration`, the `@sweep` law (`Metropolis` or `Barker`), its `offset` and
+`attempts`, and the `@relations proposal` and `@relations contact` neighborhoods (resolved on
+the lattice, with the proposal law: `UnlikeNeighbor(VonNeumann(1))` checks unlike
+`VonNeumann(1)`) are part of the check. A neighborhood that resolves to its default
+(`VonNeumann(1)` for the proposal, the lattice's `neighborhood` for contact) checks like omitting it. Named relations
+(`@relations far = EuclideanBall(2.0)`, read by `contacts(far)` or a fold `for n in far(site)`) and
 inline relations (`Moore(1)(42)`) are part of the check too, each resolved on the lattice:
-specs that resolve to the same offsets and weights (`Ball(1.5)` and `Moore(1)` on a square
+specs that resolve to the same offsets and weights (`EuclideanBall(1.5)` and `Moore(1)` on a square
 lattice) check alike, and a relation nothing reads, or one read only by `@observed`
 quantities, is not checked. The algorithm's `proposal` keyword (`SequentialCPM(; proposal)`)
 is a run choice and is not checked.

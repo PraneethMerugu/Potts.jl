@@ -7,13 +7,16 @@ function _rgf(ex)
     log = _GENERATED[]
     log === nothing || push!(log, ex)
     return RuntimeGeneratedFunctions.drop_expr(
-        RuntimeGeneratedFunctions.RuntimeGeneratedFunction(@__MODULE__, @__MODULE__, ex))
+        RuntimeGeneratedFunctions.RuntimeGeneratedFunction(@__MODULE__, @__MODULE__, ex)
+    )
 end
 
 # The expressions compiled while building one problem (D-016 fingerprints, `generated_code`)
 const _GENERATED = Base.ScopedValues.ScopedValue{Union{Nothing, Vector{Any}}}(nothing)
 
-"""Run `f()` and return `(result, exprs)`: every function expression compiled by `_rgf` in it."""
+"""
+Run `f()` and return `(result, exprs)`: every function expression compiled by `_rgf` in it.
+"""
 function _recording(f)
     log = Any[]
     r = Base.ScopedValues.with(f, _GENERATED => log)
@@ -21,8 +24,12 @@ function _recording(f)
 end
 
 """Hash of generated code, independent of line numbers and the install path."""
-_code_hash(exprs, h::UInt = zero(UInt)) =
-    foldl((h, ex) -> hash(string(_commutative_order!(_strip_lines!(deepcopy(ex)))), h), exprs; init = h)
+function _code_hash(exprs, h::UInt = zero(UInt))
+    return foldl(
+        (h, ex) -> hash(string(_commutative_order!(_strip_lines!(deepcopy(ex)))), h), exprs;
+        init = h
+    )
+end
 
 # Symbolics orders the terms of a sum or product by hashes that involve function identities,
 # so the operand order of generated `+`/`*` calls can differ between builds of the same
@@ -33,7 +40,8 @@ _code_hash(exprs, h::UInt = zero(UInt)) =
 function _commutative_order!(ex)
     ex isa Expr || return ex
     foreach(_commutative_order!, ex.args)
-    if ex.head === :call && length(ex.args) > 2 && any(f -> ex.args[1] === f, (:+, :*, +, *))
+    if ex.head === :call && length(ex.args) > 2 &&
+            any(f -> ex.args[1] === f, (:+, :*, +, *))
         op = ex.args[1]
         flat = Any[]
         for a in @view ex.args[2:end]
@@ -55,7 +63,8 @@ end
 function _strip_lines!(ex)
     ex isa Expr || return ex
     Base.remove_linenums!(ex)
-    ex.head === :macrocall && length(ex.args) >= 2 && ex.args[2] isa LineNumberNode && (ex.args[2] = nothing)
+    ex.head === :macrocall && length(ex.args) >= 2 && ex.args[2] isa LineNumberNode &&
+        (ex.args[2] = nothing)
     foreach(_strip_lines!, ex.args)
     return ex
 end
@@ -63,128 +72,567 @@ end
 # `key`: the RNG key in scope (functions of the MCS phases and lifecycle); enables `rand()`.
 _draws(key, mcs, entity) = key === nothing ? () : (:__draw => (key, mcs, entity),)
 
-_cell_env(T, c, relname; kind = :(Potts._cellkind(st, $c)), mcs = nothing, key = nothing, extra = ()) =
-    LowerEnv(T, :cell, Dict{Symbol, Any}(_draws(key, mcs, c)..., :volume => :($T(@inbounds st.cell.volume[$c])),
-        :surface => :(@inbounds st.cell.surface[$c]), :kind => kind, :id => c,
-        :generation => :(@inbounds st.cell.generation[$c]), :__cell => c,
-        :major_length => :(CorePotts.major_length($T, st.cell, ctx.lattice, $c)),
-        :euler => :($T(@inbounds st.cell.euler[$c])), :euler_full => :($T(@inbounds st.cell.$(_EULER_FULL[])[$c])),
-        (n => :($T(@inbounds st.cell.$(_pieces_column(n))[$c])) for n in _PIECES_NAMES)...,
-        :cluster => :(CorePotts.cluster_of(st.cell, $c)),
-        :cluster_volume => :($T(Potts._cellval(st.cell.cluster_volume, CorePotts.cluster_of(st.cell, $c)))),
-        :cluster_surface => :(Potts._cellval(st.cell.cluster_surface, CorePotts.cluster_of(st.cell, $c))),
-        (mcs === nothing ? () : (:mcs => mcs,))..., extra...), relname)
+# A cell's draws are addressed by id and generation (INTERNALS §1.4), so a reused id never
+# replays the randomness of the cell that held it before.
+_cell_entity(c) = :(CorePotts.cell_entity($c, @inbounds st.cell.generation[$c]))
 
-# A cluster named by its root `r` (cluster terms): its trackers, the root's kind and variables.
-_cluster_env(T, r, relname; δ = nothing) =
-    LowerEnv(T, :cell, Dict{Symbol, Any}(:cluster_volume => :($T(@inbounds st.cell.cluster_volume[$r])),
-        :cluster_surface => :(@inbounds st.cell.cluster_surface[$r]), :kind => :(Potts._cellkind(st, $r)),
-        :id => r, :__cell => r, (δ === nothing ? () : (:δcluster_surface => δ,))...), relname)
-
-# `bc`: field name → per-axis `@boundary` faces (`_face_bcs`), or `nothing`
-_site_env(T, i, relname; mcs = nothing, key = nothing, bc = nothing) =
-    LowerEnv(T, :site, Dict{Symbol, Any}(_draws(key, mcs, i)..., :owner => :(@inbounds st.σ[$i]),
-        :kind => :(CorePotts.owner_kind(st, $i)), :__site => i,
-        :position => :(Potts._position($T, ctx, $i)), :site => i,
-        (mcs === nothing ? () : (:mcs => mcs,))..., (bc === nothing ? () : (:__bc => bc,))...), relname)
-
-# The `@boundary` faces of every field that has some: name → one entry per lattice axis,
-# `nothing` or `(low, high)` (each `Dirichlet` or `NoFlux`); `nothing` without faces, so the
-# generated code of a model without them is today's.
-function _face_bcs(c::CompiledPottsSystem)
-    faces = [b for b in getfield(c.sys, :boundaries) if b.axis != 0]
-    isempty(faces) && return nothing
-    N = length(getfield(c.sys, :lattice).dims)
-    out = Dict{Symbol, Vector{Any}}()
-    for b in faces
-        axes = get!(() -> Any[nothing for _ in 1:N], out, info(b.field).name)
-        axes[b.axis] = b.sides
-    end
-    return out
+function _cell_env(
+        T, c, relname; kind = :(Potts._cellkind(st, $c)),
+        mcs = nothing, key = nothing, extra = ()
+    )
+    # bounds: c is a cell id ≤ capacity (the compiler accepts only cell-valued indices)
+    return LowerEnv(
+        T, :cell,
+        Dict{Symbol, Any}(
+            _draws(key, mcs, _cell_entity(c))..., :volume =>
+                :($T(@inbounds st.cell.volume[$c])),
+            :surface => :(@inbounds st.cell.surface[$c]), :kind => kind, :id => c,
+            :generation => :(@inbounds st.cell.generation[$c]), :__cell => c,
+            :birth => :(Potts._birth(st.cell, $c)),
+            :major_length => :(CorePotts.major_length($T, st.cell, ctx.lattice, $c)),
+            :euler => :($T(@inbounds st.cell.euler[$c])), :euler_full =>
+                :($T(@inbounds st.cell.$(_EULER_FULL[])[$c])),
+            (
+                n => :($T(@inbounds st.cell.$(_pieces_column(n))[$c]))
+                    for n in _PIECES_NAMES
+            )...,
+            :cluster => :(CorePotts.cluster_of(st.cell, $c)),
+            :cluster_volume =>
+                :(
+                $T(
+                    Potts._cellval(
+                        st.cell.cluster_volume,
+                        CorePotts.cluster_of(st.cell, $c)
+                    )
+                )
+            ),
+            :cluster_surface =>
+                :(
+                Potts._cellval(
+                    st.cell.cluster_surface,
+                    CorePotts.cluster_of(st.cell, $c)
+                )
+            ),
+            (mcs === nothing ? () : (:mcs => mcs,))..., extra...
+        ),
+        relname
+    )
 end
 
-# The faces of the model being generated: every `Δ` of a field with faces sees them, wherever
-# it is lowered (the field step, site updates, site energies, drives, constraints, `@observed`,
-# folds), unless its env binds `:__bc` itself
-const _FACES = Base.ScopedValues.ScopedValue{Any}(nothing)
-_with_faces(f, c::CompiledPottsSystem) =
-    Base.ScopedValues.with(f, _FACES => _face_bcs(c), _EULER_FULL => c.euler_full_column, _PIECES_HEX => c.pieces_hex,
-        _LATTICE_DIMS => Tuple(getfield(c.sys, :lattice).dims))
+# A cluster named by its root `r` (cluster terms): its trackers, the root's kind and
+# variables.
+function _cluster_env(T, r, relname; δ = nothing)
+    # bounds: r is a cluster root, a cell id ≤ capacity
+    return LowerEnv(
+        T, :cell,
+        Dict{Symbol, Any}(
+            :cluster_volume => :($T(@inbounds st.cell.cluster_volume[$r])),
+            :cluster_surface => :(@inbounds st.cell.cluster_surface[$r]), :kind =>
+                :(Potts._cellkind(st, $r)),
+            :id => r, :__cell => r, (δ === nothing ? () : (:δcluster_surface => δ,))...
+        ),
+        relname
+    )
+end
+
+function _site_env(T, i, relname; mcs = nothing, key = nothing)
+    return LowerEnv(
+        T, :site,
+        Dict{Symbol, Any}(
+            # bounds: i is a site index ≤ nsites = length(st.ownership)
+            _draws(key, mcs, i)..., :owner => :(@inbounds st.ownership[$i]),
+            :kind => :(CorePotts.owner_kind(st, $i)), :__site => i,
+            :position => :(Potts._position($T, ctx, $i)), :site => i,
+            (mcs === nothing ? () : (:mcs => mcs,))...
+        ),
+        relname
+    )
+end
+
+# The lattice of the model being generated, for the lowering: the Euler and pieces columns
+# its adjacency reads and its lattice size
+function _with_model_scope(f, c::CompiledPottsSystem)
+    return Base.ScopedValues.with(
+        f, _EULER_FULL => getfield(c, :euler_full_column),
+        _PIECES_HEX => getfield(c, :pieces_hex),
+        _LATTICE_DIMS => Tuple(_p(getfield(c, :sys), :lattice).dims)
+    )
+end
 
 # The column `euler(; adjacency = :full)` reads in the model being generated: `:euler` on a
 # hexagonal lattice (one self-dual adjacency, D-192 Q4), else `:euler_full`
 const _EULER_FULL = Base.ScopedValues.ScopedValue{Symbol}(:euler_full)
 _euler_column(name::Symbol) = name === :euler_full ? _EULER_FULL[] : name
 
-# P6.9a: the model being generated is on a hexagonal lattice (`pieces(; adjacency = :full)`
+# The model being generated is on a hexagonal lattice (`pieces(; adjacency = :full)`
 # reads the `:face` columns, `Global(; adjacency = :full)` is `:face`), and its lattice size
 # (the window's box capacity)
 const _PIECES_HEX = Base.ScopedValues.ScopedValue{Bool}(false)
 const _LATTICE_DIMS = Base.ScopedValues.ScopedValue{Tuple}(())
-_pieces_column(name::Symbol) = !_PIECES_HEX[] ? name : name === :pieces_full ? :pieces :
-                               name === :largest_piece_full ? :largest_piece : name
-
-# The masked clamp of field `name` (D-145): `(st, p, ctx, key, mcs, i, v) -> v′`, `v` replaced
-# by each `sites(pred) => Dirichlet(value)` whose `pred` holds at `i` (a later entry wins), or
-# `nothing` when the field has no mask.
-function _clamp_function(c::CompiledPottsSystem, T, name::Symbol)
-    masks = [b for b in getfield(c.sys, :boundaries) if b.axis == 0 && info(b.field).name === name]
-    isempty(masks) && return nothing
-    env = _site_env(T, :i, c.gather_names; mcs = :mcs, key = :key)
-    body = [:($(lower(b.mask, env)) && (v = $T($(lower(b.value, env))))) for b in masks]
-    return _rgf(:((st, p, ctx, key, mcs, i, v) -> $(Expr(:block, body..., :(return v)))))
+function _pieces_column(name::Symbol)
+    if !_PIECES_HEX[]
+        return name
+    elseif name === :pieces_full
+        return :pieces
+    elseif name === :largest_piece_full
+        return :largest_piece
+    else
+        return name
+    end
 end
 
-_proposal_env(T, relname) = LowerEnv(T, :proposal, Dict{Symbol, Any}(:source => :source,
-    :target => :target, :old => :old, :new => :new, :__kind_of => (:old => :k_old, :new => :k_new),
-    :local_components => :(Int32(CorePotts.local_components(st.σ, ctx, prop))),
-    :ring_arcs => :(Int32(CorePotts.ring_arcs(st.σ, ctx, prop))),
-    :ring_cells => :(Int32(CorePotts.ring_cells(st.σ, ctx, prop))),
-    :ring_medium => :(Int32(CorePotts.ring_medium(st.σ, ctx, prop))),
-    # P6.4a1 (D-188): functions of (source, target) and of the sweep's MCS alone; code is
-    # emitted only where a model reads them (`direction[k]`, `position[s][k]`, `mcs`)
-    :direction => :(Potts._direction($T, ctx, source, target)), :mcs => :(Potts._copy_mcs(ctx))), relname)
+function _proposal_env(T, relname)
+    return LowerEnv(
+        T, :proposal,
+        Dict{Symbol, Any}(
+            :source => :source,
+            :target => :target, :old => :old, :new => :new, :__kind_of =>
+                (:old => :k_old, :new => :k_new),
+            :local_components =>
+                :(Int32(CorePotts.local_components(st.ownership, ctx, prop))),
+            :ring_arcs => :(Int32(CorePotts.ring_arcs(st.ownership, ctx, prop))),
+            :ring_cells => :(Int32(CorePotts.ring_cells(st.ownership, ctx, prop))),
+            :ring_medium => :(Int32(CorePotts.ring_medium(st.ownership, ctx, prop))),
+            # D-188: functions of (source, target) and of the sweep's MCS alone; code is
+            # emitted only where a model reads them (`direction[k]`, `position[s][k]`,
+            # `mcs`)
+            :direction => :(Potts._direction($T, ctx, source, target)), :mcs =>
+                :(Potts._copy_mcs(ctx))
+        ),
+        relname
+    )
+end
 
 # a contact pair (s, s′): owners `a`, `n`, their kinds, the relation weight, and the sites
-# (site variables `x ≡ x[site]`, `x′ ≡ x[site′]`)
-_contact_env(T, a, ka, n, kn, w, site, site′, relname; extra = ()) = LowerEnv(T, :contact,
-    Dict{Symbol, Any}(:kind => ka, :kind′ => kn, :owner => a, :owner′ => n, :weight => w,
-        :__site => site, :site => site, :site′ => site′, :__cell => a, extra...), relname)
+# (site variables `x ≡ x[site]`, `x′ ≡ x[neighbor_site]`)
+function _contact_env(T, a, ka, n, kn, w, site, neighbor_site, relname; extra = ())
+    return LowerEnv(
+        T, :contact,
+        Dict{Symbol, Any}(
+            :kind => ka, :neighbor_kind => kn, :owner => a, :neighbor_owner => n, :weight =>
+                w,
+            :__site => site, :site => site, :neighbor_site => neighbor_site, :__cell => a,
+            extra...
+        ), relname
+    )
+end
 
-_edge_env(T, a, b, k, d, relname; mcs = nothing, mode = :edge) = LowerEnv(T, mode,
-    Dict{Symbol, Any}(:a => a, :b => b, :distance => d, :__edge => (k, a),
-        (mcs === nothing ? () : (:mcs => mcs,))...), relname)
+function _edge_env(T, a, b, k, d, relname; mcs = nothing, mode = :edge)
+    return LowerEnv(
+        T, mode,
+        Dict{Symbol, Any}(
+            :a => a, :b => b, :distance => d, :__edge => (k, a),
+            (mcs === nothing ? () : (:mcs => mcs,))...
+        ), relname
+    )
+end
+
+# An angle term's environment: the triple `a – pivot – b` and its geometry
+function _angle_env(T, p, q, n, θ, κ, relname)
+    return LowerEnv(
+        T, :angle,
+        Dict{Symbol, Any}(:a => p, :b => n, :pivot => q, :angle => θ, :curvature => κ),
+        relname
+    )
+end
+# Angle energies grouped by relationship, in declaration order.
+function _angle_energies(c::CompiledPottsSystem)
+    return [
+        (r.name, sum(E for (q, E) in getfield(c, :angle_terms) if q === r.name))
+            for r in getfield(c, :relationships)
+            if any(t -> first(t) === r.name, getfield(c, :angle_terms))
+    ]
+end
 
 # Relationship `r`'s link store in cell state `cell` (CorePotts `relationships.jl`): a
 # NamedTuple view of its adjacency and, with `payloads`, its edge-variable columns.
 _adjacency(r::Symbol, cell = :(st.cell)) = :($cell.$(CorePotts.adjacency_name(r)))
-function _link_store(c::CompiledPottsSystem, r::Symbol, cell = :(st.cell); payloads::Bool = false)
+function _link_store(
+        c::CompiledPottsSystem, r::Symbol, cell = :(st.cell);
+        payloads::Bool = false
+    )
     cols = Any[Expr(:kw, :links, _adjacency(r, cell))]
-    payloads && for x in c.edge_vars[r]
+    payloads && for x in getfield(c, :edge_vars)[r]
         n = Symbol(:link_, info(x).name)
         push!(cols, Expr(:kw, n, :($cell.$n)))
     end
     return Expr(:tuple, Expr(:parameters, cols...))
 end
 # Edge energies grouped by relationship, in declaration order.
-_edge_energies(c::CompiledPottsSystem) =
-    [(r.name, sum(E for (q, E) in c.edge_terms if q === r.name)) for r in c.relationships
-     if any(t -> first(t) === r.name, c.edge_terms)]
+function _edge_energies(c::CompiledPottsSystem)
+    return [
+        (r.name, sum(E for (q, E) in getfield(c, :edge_terms) if q === r.name))
+            for r in getfield(c, :relationships)
+            if any(t -> first(t) === r.name, getfield(c, :edge_terms))
+    ]
+end
 
 # ---------------------------------------------------------------------------------------
-# One shell read per generated function (P6.3h, connectivity doc §9.2)
+# The read sets of the copy step (`CPMFunction.reads`)
+
+# The names a referent expression may read besides functions and constants: the cell it is
+# evaluated for (bound as `old` and `new`, with their kinds), the state, the parameters and
+# the context
+const _REF_LOCALS = (:old, :new, :k_old, :k_new, :st, :p, :ctx)
+
+# the bare names in expression `ex` that are not field or keyword names
+_bare_names!(acc, x) = acc
+_bare_names!(acc, x::Symbol) = push!(acc, x)
+function _bare_names!(acc, ex::Expr)
+    if ex.head === :.
+        _bare_names!(acc, ex.args[1])
+    elseif ex.head === :kw                         # `f(a = x)`: `a` names a keyword
+        _bare_names!(acc, ex.args[2])
+    elseif ex.head in (:tuple, :parameters)        # `(; a = x)`: `a` names a field
+        for a in ex.args
+            a isa Expr && a.head in (:(=), :kw) ? _bare_names!(acc, a.args[2]) :
+                _bare_names!(acc, a)
+        end
+    elseif ex.head === :call
+        foreach(a -> _bare_names!(acc, a), ex.args[2:end])
+        ex.args[1] isa Expr && _bare_names!(acc, ex.args[1])
+    elseif ex.head !== :macrocall
+        foreach(a -> _bare_names!(acc, a), ex.args)
+    else
+        foreach(a -> _bare_names!(acc, a), ex.args[3:end])
+    end
+    return acc
+end
+
+# One visit per referent `r` of the copy step: `r` evaluated for cell `c`. A referent names
+# a cell from one of the copy's cells, so it is evaluated with that cell bound to `c`.
+# `nothing` when `r` cannot be evaluated for one cell: it reads both `old` and `new` (as
+# `ifelse(…, partner[old], partner[new])`) or a local other than the copy's cells, the
+# state, the parameters and the context. The caller then takes every cell as the read set.
+function _referent_visit(r)
+    names = _bare_names!(Set{Symbol}(), r)
+    any(x -> x ∉ _REF_LOCALS && !isdefined(@__MODULE__, x), names) && return nothing
+    ((:old in names || :k_old in names) && (:new in names || :k_new in names)) &&
+        return nothing
+    return :(
+        acc = let old = c, new = c, k_old = Potts._cellkind(st, c), k_new = k_old
+            visit(acc, $r)
+        end
+    )
+end
+
+_one_side(r) = r === :new ? :old : r === :k_new ? :k_old :
+    r isa Expr ? Expr(r.head, map(_one_side, r.args)...) : r
+
+# Referent `r` as the read set evaluates it: an on-copy value `v_oncopy_j` (`_oncopy_after`)
+# replaced by the expression that computes it (`vals`; an unknown one stays, so the
+# referent reads every cell), and the dead-referent counter `_count_dead`, which must not
+# count in the phase check, replaced by its referent.
+function _as_referent(r, vals)
+    r isa Symbol && return get(vals, r, r)
+    r isa Expr || return r
+    r.head === :call && _callee(r.args[1]) === :_count_dead &&
+        return _as_referent(r.args[end], vals)
+    return Expr(r.head, map(a -> _as_referent(a, vals), r.args)...)
+end
+
+"""
+The `reads` function of a compiled model (`CorePotts.CPMFunction`), or `nothing` when the
+copy step reads the state of no cell besides the copy's cells, their neighbors and cluster
+totals. `refs` are the referents recorded while the copy step was generated
+(`_COPY_REFS`). For cell `c` it visits the link partners of every relationship with an
+edge energy, the chain neighbors two links deep of every relationship with an angle
+energy, and every referent evaluated for `c`: the referents that the copy step reads, and
+the values that on-copy updates write to references, which later copies of the phase can
+read through those references. A referent that cannot be evaluated for one cell, or a
+fold over the population, makes the read set of every cell every cell.
+"""
+function _reads_function(c::CompiledPottsSystem, refs)
+    body = Any[]
+    for (r, _) in _edge_energies(c)
+        push!(
+            body, quote
+                let ˍstore = $(_link_store(c, r))
+                    for ˍk in 1:CorePotts.maxdegree(ˍstore)
+                        # bounds: ˍk ≤ maxdegree, the rows of links; c a cell id
+                        acc = visit(acc, @inbounds ˍstore.links[ˍk, c])
+                    end
+                end
+            end
+        )
+    end
+    for (r, _) in _angle_energies(c)
+        push!(
+            body, quote
+                let ˍstore = $(_link_store(c, r))
+                    ˍp = CorePotts.chain_prev(ˍstore, c)
+                    ˍn = CorePotts.chain_next(ˍstore, c)
+                    acc = visit(acc, ˍp)
+                    acc = visit(acc, ˍn)
+                    acc = visit(acc, ˍp == 0 ? ˍp : CorePotts.chain_prev(ˍstore, ˍp))
+                    acc = visit(acc, ˍn == 0 ? ˍn : CorePotts.chain_next(ˍstore, ˍn))
+                end
+            end
+        )
+    end
+    vals = Dict{Any, Any}(r.name => r.ex for (r, _) in refs if r isa _OnCopyValue)
+    read = Any[
+        _as_referent(r, vals)
+            for (r, _) in refs if !(r isa _OnCopyValue || r isa _WrittenRef)
+    ]
+    # the values that on-copy updates write to each cell variable (`nothing`: a copy cell)
+    wrote = Dict{Symbol, Vector{Any}}()
+    for (r, _) in refs
+        r isa _WrittenRef && push!(get!(wrote, r.name, Any[]), r.ex)
+    end
+    # The cell variables whose values reach a cell index: those a referent reads and, as a
+    # written value is read where its variable is, those their written values read. Their
+    # written values are referents too: later attempts of the phase read the cells they
+    # name.
+    reach = foldl((a, r) -> _cell_columns!(a, r), read; init = Set{Symbol}())
+    grown = true
+    while grown
+        n = length(reach)
+        for (x, exs) in wrote, ex in exs
+            x in reach && ex !== nothing && _cell_columns!(reach, ex)
+        end
+        grown = length(reach) > n
+    end
+    written = Any[
+        :(Potts._as_slot($ex))
+            for (x, exs) in wrote if x in reach for ex in exs if ex !== nothing
+    ]
+    # A referent whose value can change between the attempts of one phase other than to a
+    # value the read sets visit: the later attempts of a work item read cells that no read
+    # set holds, so the read set is every cell (`_index_steady`)
+    stable = _stable_columns(c, keys(wrote))
+    all_cells = !all(r -> _index_steady(r, keys(wrote), stable), [read; written])
+    seen = Set{Any}()
+    for r in Iterators.flatten((read, written))
+        all_cells && break
+        all_cells = r === _ALL_CELLS
+        all_cells && break
+        # old and new both stand for c, and a written value's slot conversion (`_as_slot`)
+        # is a no-op on a cell id: one visit per referent
+        conv = r isa Expr && r.head === :call && _callee(r.args[1]) === :_as_slot
+        key = _one_side(conv ? r.args[2] : r)
+        key in seen && continue
+        push!(seen, key)
+        v = _referent_visit(r)
+        all_cells = v === nothing
+        all_cells && break
+        push!(body, v)
+    end
+    # a fold over the population reads every cell: the read set of each cell is every cell
+    if all_cells
+        body = Any[
+            quote
+                for ˍd in 1:length(st.cell.volume)
+                    acc = visit(acc, ˍd)
+                end
+            end,
+        ]
+    end
+    isempty(body) && return nothing
+    return _rgf(:((st, p, c, ctx, visit, acc) -> $(Expr(:block, body..., :(return acc)))))
+end
+
+# The columns of `st.cell` that no copy changes: the cell variables that no on-copy update
+# writes (`wrote`), kinds, births, clusters, generations and the link stores (host phases
+# and events change these). Every other column (volume, surface, moments, Euler numbers,
+# pieces, cluster totals, contact counts) changes with the copies.
+function _stable_columns(c::CompiledPottsSystem, wrote)
+    stable = Set{Symbol}((:kind, :birth, :cluster, :generation))
+    for x in _p(getfield(c, :sys), :variables)
+        i = info(x)
+        i.role === :cell && i.name ∉ wrote && push!(stable, i.name)
+    end
+    for r in getfield(c, :relationships)
+        push!(stable, CorePotts.adjacency_name(r.name))
+    end
+    return stable
+end
+
+# the column `X` that `ex` names as `….cell.X`, else `nothing`
+function _cell_column(ex)
+    ex isa Expr && ex.head === :. && ex.args[2] isa QuoteNode || return nothing
+    b = ex.args[1]
+    return b isa Expr && b.head === :. && b.args[2] == QuoteNode(:cell) ?
+        ex.args[2].value : nothing
+end
+# the columns `ex` reads (`….cell.X`)
+function _cell_columns!(acc, ex)
+    ex isa Expr || return acc
+    x = _cell_column(ex)
+    x === nothing || return push!(acc, x)
+    foreach(a -> _cell_columns!(acc, a), ex.args)
+    return acc
+end
+
+"""
+Whether referent `r`, evaluated for a cell, names at every attempt of a phase a cell that
+the read sets visit. Its value may read the stable columns (`stable`) anywhere. It may read
+a written cell variable (`wrote`) only as its own value, through `ifelse` branches and an
+`Int32` conversion: the read sets visit the written values, which cover that use only, not
+a read in an index, a condition, arithmetic or a query. Every other column changes with
+the copies, and a referent that reads one anywhere, in a condition too (the read set visits
+only the branch taken before the phase), names cells that no read set holds. So does a
+dereference whose referent can die in the phase, unless its value is the cell itself and
+a dead referent reads as 0, no cell.
+"""
+function _index_steady(r, wrote, stable, top = true)
+    r isa Expr || return true
+    f = r.head === :call ? _callee(r.args[1]) : nothing
+    a = r.args
+    steady(x, t = false) = _index_steady(x, wrote, stable, t)
+    f === :_cellval && return _column_steady(a[2], wrote, stable, top) && steady(a[3])
+    # `_slot_read(ctx, column, r)`, `_slot_birth(ctx, cell, r)`: stored values, 0 outside
+    f === :_slot_read && return _column_steady(a[3], wrote, stable, top) && steady(a[4])
+    f === :_slot_birth && return steady(a[4])
+    # `_deref(ctx, column, volume, r, d)`
+    f === :_deref && return top && _zero_value(a[6]) &&
+        _column_steady(a[3], wrote, stable, true) && steady(a[5])
+    # stable values, or 0 for a dead referent
+    f in (:_deref_kind, :_deref_cluster, :_deref_birth) && return top && steady(a[4])
+    f in (:cluster_of, :_birth_at) && return steady(a[3])
+    f === :ifelse && return steady(a[2]) && steady(a[3], top) && steady(a[4], top)
+    r.head === :if && return steady(a[1]) && all(x -> steady(x, top), a[2:end])
+    f in (:Int32, :_as_slot) && length(a) == 2 && return steady(a[2], top)
+    if r.head === :.
+        x = _cell_column(r)
+        x === nothing || return x in stable
+        # the whole cell table, or another part of the state (the ownership): changed
+        return !(a[2] == QuoteNode(:cell) || a[1] === :st)
+    end
+    return all(steady, a)
+end
+_column_steady(col, wrote, stable, top) = (
+    x = _cell_column(col);
+    x === nothing ? _index_steady(col, wrote, stable, false) :
+        x in stable || (top && x in wrote)
+)
+_zero_value(d) = d isa Number ? iszero(d) : d == :(Int32(0))
+
+# Whether on-copy value `x` is `old`, `new` or 0 (or an `ifelse` of these): a cell of the
+# copy, whose referents the read sets already hold
+function _copy_cell_value(x)
+    y = _unwrap(x)
+    y isa Number && return iszero(y)
+    y isa SymbolicUtils.BasicSymbolic || return false
+    SymbolicUtils.isconst(y) && return iszero(SymbolicUtils.unwrap_const(y))
+    i = info(y)
+    i !== nothing && return i.role === :builtin && i.name in (:old, :new)
+    return iscall(y) && operation(y) === ifelse &&
+        all(_copy_cell_value, arguments(y)[2:3])
+end
+
+# The copy-step calls that read another cell's state through a referent, with the
+# positions of their referent arguments in the call (`ex.args`)
+const _REFERENT_READS = (
+    _alive_slot = (4,), _deref = (5,), _deref_volume = (4,), _deref_kind = (4,),
+    _deref_cluster = (4,), _deref_birth = (4,), _count_dead = (6,), _slot_read = (4,),
+    _slot_birth = (4,),
+    _ref_centroid_axis = (5,), _separation_axis = (5, 6),
+)
+# the copy-step calls that scan every cell, and those that read link partners or chain
+# members through the link store at position 6
+const _SCAN_READS = (:_sibling, :_sibling_counted)
+const _LINK_READS = (link_at = "an edge energy", angle_at = "an angle energy")
+
+"""
+Check that every other-cell read in the copy-step code `exs` has a source in the read
+sets: for `link_at` and `angle_at`, an edge or angle energy of the relationship whose store
+the call reads; for a read through a referent, that referent recorded (`refs`), or a
+fold's read set of every cell; for a scan over the cells, the read set of every cell. A
+read without one is a compiler defect.
+"""
+function _check_read_sets(c::CompiledPottsSystem, exs, refs)
+    recorded = Set{Any}(first(t) for t in refs)
+    all_cells = _ALL_CELLS in recorded
+    stores = (
+        link_at = Set{Symbol}(CorePotts.adjacency_name(r) for (r, _) in _edge_energies(c)),
+        angle_at = Set{Symbol}(
+            CorePotts.adjacency_name(r) for (r, _) in _angle_energies(c)
+        ),
+    )
+    defect(f, what) = throw(
+        AssertionError(
+            "the copy step calls `$f` without a read set from $what (internal error: \
+                please report it)"
+        )
+    )
+    # the expressions that `let` binds to local names in scope (the link store `ˍstore`)
+    binds = Dict{Symbol, Any}()
+    function check(ex)
+        ex isa Expr || return nothing
+        ex.head === :let && return check_let(ex)
+        f = ex.head === :call ? _callee(ex.args[1]) : nothing
+        if f in keys(_REFERENT_READS) && !all_cells
+            for i in _REFERENT_READS[f]
+                r = ex.args[i]
+                r isa Expr && r.head === :call && _callee(r.args[1]) === :_count_dead &&
+                    (r = r.args[end])
+                (r isa Integer && iszero(r)) || r in recorded ||
+                    defect(f, "a recorded referent (`$r`)")
+            end
+        elseif f in _SCAN_READS
+            all_cells || defect(f, "every cell")
+        elseif f in keys(_LINK_READS)
+            store = ex.args[6]
+            store isa Symbol && (store = get(binds, store, store))
+            names = _field_names!(Set{Symbol}(), store)
+            isdisjoint(names, stores[f]) && defect(f, _LINK_READS[f])
+        end
+        foreach(check, ex.args)
+        return nothing
+    end
+    function check_let(ex)
+        head = ex.args[1]
+        bs = head isa Expr && head.head === :block ? head.args : Any[head]
+        saved = copy(binds)
+        for b in bs
+            b isa Expr && b.head === :(=) || continue
+            check(b.args[2])
+            b.args[1] isa Symbol && (binds[b.args[1]] = b.args[2])
+        end
+        check(ex.args[2])
+        empty!(binds)
+        merge!(binds, saved)
+        return nothing
+    end
+    foreach(check, exs)
+    return nothing
+end
+
+# the name of a called function `f`, `Potts.f` or `CorePotts.f`, else `nothing`
+_callee(f::Symbol) = f
+_callee(f::Expr) = f.head === :. && f.args[2] isa QuoteNode ? f.args[2].value : nothing
+_callee(f) = nothing
+# the field names that `ex` reads (`x.name`)
+_field_names!(acc, ex) = acc
+function _field_names!(acc, ex::Expr)
+    ex.head === :. && ex.args[2] isa QuoteNode && push!(acc, ex.args[2].value)
+    foreach(a -> _field_names!(acc, a), ex.args)
+    return acc
+end
+
+# ---------------------------------------------------------------------------------------
+# One shell read per generated function
 
 # CorePotts kernels that read the target's shell from their first argument, σ or a
 # `CorePotts.ShellRead`
-const _SHELL_KERNELS = (:local_rule, :arc_or_pair, :simple_point, :euler_change, :local_components, :ring_arcs,
-    :ring_cells, :ring_medium)
+const _SHELL_KERNELS = (
+    :local_rule, :arc_or_pair, :simple_point, :euler_change, :local_components, :ring_arcs,
+    :ring_cells, :ring_medium,
+)
 # what each CorePotts shell-reading call is, as the model names it (`_shell_quantities`)
-const _SHELL_QUANTITY = Dict(:local_rule => "Local", :arc_or_pair => "ArcOrPair", :simple_point => "Simple",
-    :euler_change => "euler", :local_components => "local_components", :ring_arcs => "ring_arcs",
-    :ring_cells => "ring_cells", :ring_medium => "ring_medium", :shell_pieces => "pieces(…, shell(…))",
+const _SHELL_QUANTITY = Dict(
+    :local_rule => "Local", :arc_or_pair => "ArcOrPair", :simple_point => "Simple",
+    :euler_change => "euler", :local_components => "local_components",
+    :ring_arcs => "ring_arcs",
+    :ring_cells => "ring_cells", :ring_medium => "ring_medium",
+    :shell_pieces => "pieces(…, shell(…))",
     :global_keeps => "Global", :global_gains => "Global", :global_defer => "Global",
-    :pieces_after! => "pieces/largest_piece", :pieces_defer => "pieces/largest_piece")
-"""The model-facing names of the shell-based quantities the expressions `exs` read, sorted."""
+    :pieces_after! => "pieces/largest_piece", :pieces_defer => "pieces/largest_piece"
+)
+"""
+The model-facing names of the shell-based quantities the expressions `exs` read, sorted.
+"""
 function _shell_quantities(exs)
     acc = Set{String}()
     walk(x) = x isa Expr ? (_shell_quantity!(acc, x); foreach(walk, x.args)) : nothing
@@ -192,17 +640,37 @@ function _shell_quantities(exs)
     return sort!(collect(acc))
 end
 function _shell_quantity!(acc, x::Expr)
-    x.head === :call && x.args[1] isa Expr && x.args[1].head === :. && x.args[1].args[1] === :CorePotts || return
+    x.head === :call && x.args[1] isa Expr && x.args[1].head === :. &&
+        x.args[1].args[1] === :CorePotts || return
     q = x.args[1].args[2]
-    q isa QuoteNode && haskey(_SHELL_QUANTITY, q.value) && push!(acc, _SHELL_QUANTITY[q.value])
+    q isa QuoteNode && haskey(_SHELL_QUANTITY, q.value) &&
+        push!(acc, _SHELL_QUANTITY[q.value])
     return
 end
-_is_shell_call(x) = x isa Expr && x.head === :call && length(x.args) >= 4 && x.args[1] isa Expr &&
-                    x.args[1].head === :. && x.args[1].args[1] === :CorePotts &&
-                    x.args[1].args[2] in QuoteNode.(_SHELL_KERNELS) && x.args[2] == :(st.σ)
-_count_shell_calls(x) = x isa Expr ? Int(_is_shell_call(x)) + sum(_count_shell_calls, x.args; init = 0) : 0
-_on_shell(x) = x isa Expr ? (_is_shell_call(x) ? Expr(:call, x.args[1], :shell_read, map(_on_shell, x.args[3:end])...) :
-                             Expr(x.head, map(_on_shell, x.args)...)) : x
+function _is_shell_call(x)
+    return x isa Expr && x.head === :call && length(x.args) >= 4 && x.args[1] isa Expr &&
+        x.args[1].head === :. && x.args[1].args[1] === :CorePotts &&
+        x.args[1].args[2] in QuoteNode.(_SHELL_KERNELS) && x.args[2] == :(st.ownership)
+end
+function _count_shell_calls(x)
+    if x isa Expr
+        return Int(_is_shell_call(x)) +
+            sum(_count_shell_calls, x.args; init = 0)
+    else
+        return 0
+    end
+end
+function _on_shell(x)
+    if x isa Expr
+        if _is_shell_call(x)
+            return Expr(:call, x.args[1], :shell_read, map(_on_shell, x.args[3:end])...)
+        else
+            return Expr(x.head, map(_on_shell, x.args)...)
+        end
+    else
+        return x
+    end
+end
 
 """
 `f` with every shell kernel reading one `CorePotts.read_shell` bound at its top, when two
@@ -212,10 +680,26 @@ read, and the generated code of models with no or one shell kernel stays as it w
 function _share_shell(f::Expr)
     args, body = f.args
     _count_shell_calls(body) >= 2 || return f
-    return Expr(:->, args, Expr(:block, :(shell_read = CorePotts.read_shell(st.σ, ctx, prop)), _on_shell(body)))
+    return Expr(
+        :->,
+        args,
+        Expr(
+            :block, :(shell_read = CorePotts.read_shell(st.ownership, ctx, prop)),
+            _on_shell(body)
+        )
+    )
 end
 
-_kindtest(k, kinds) = isempty(kinds) ? true : foldl((a, b) -> :($a || $b), [:($k == $x) for x in kinds])
+function _kindtest(k, kinds)
+    if isempty(kinds)
+        return true
+    else
+        return foldl(
+            (a, b) -> :($a || $b),
+            [:($k == $x) for x in kinds]
+        )
+    end
+end
 
 const _PROP_LOCALS = quote
     old = prop.old
@@ -229,135 +713,413 @@ end
 # ---------------------------------------------------------------------------------------
 # delta_H
 
+# Operations a pair-only subexpression may use: those that cannot throw, so evaluating one
+# outside the branch that used it is safe (`log`, `sqrt` and powers stay in their branch)
+const _HOIST_SAFE = (+, -, *, /, exp, max, min, abs, ifelse)
+
+# A pair-only expression: parameters, constants, the bond weight and site values at the two
+# sites (`value_at(x, site)`, `value_at(x, neighbor_site)`), combined by `_HOIST_SAFE`
+# operations
+function _pair_only(x)
+    x = _unwrap(x)
+    x isa SymbolicUtils.BasicSymbolic || return true
+    SymbolicUtils.isconst(x) && return true
+    i = info(x)
+    if i !== nothing
+        i.role === :param && return true
+        return i.role === :builtin && i.name in (:site, :neighbor_site, :weight)
+    end
+    issym(x) && return false
+    op = operation(x)
+    if op === value_at && length(arguments(x)) == 2
+        v, w = arguments(x)
+        return role(v) in (:site, :field) && _pair_only(w)
+    end
+    any(f -> op === f, _HOIST_SAFE) || return false
+    return all(_pair_only, arguments(x))
+end
+
+# The pair-only call subtrees of the contact energies `Ea` (new owner) and `E` (old owner),
+# children before parents, each bound to a fresh name: returns both energies with those
+# subtrees replaced, and `[(name, subtree with its children replaced)]` in binding order.
+# The names are fixed (`__pair_<relation>_<k>`), so the generated code hashes the same every
+# build
+function _hoist_pair_terms(Ea, E, rel::Symbol)
+    found = Any[]
+    seen = Set{Any}()
+    function visit(x)
+        x = _unwrap(x)
+        # a tagged quantity (`site(t)`, `cue(t)`: MTK-native calls since C3) is a leaf, as a
+        # plain symbol is: only its uses are bound
+        (x isa SymbolicUtils.BasicSymbolic && iscall(x) && info(x) === nothing) ||
+            return nothing
+        foreach(visit, arguments(x))
+        _pair_only(x) && !(x in seen) && (push!(seen, x); push!(found, x))
+        return nothing
+    end
+    visit(Ea)
+    visit(E)
+    isempty(found) && return Ea, E, Tuple{Any, Any}[]
+    sub = Dict{Any, Any}()
+    binds = Tuple{Any, Any}[]
+    for (k, x) in enumerate(found)
+        v = _tag(_sym(Symbol(:__pair_, rel, :_, k)), Entity(:bound, :pair, nothing, (;)))
+        push!(
+            binds, (
+                v, isempty(sub) ? x : Symbolics.substitute(x, sub; fold = Val(false)),
+            )
+        )
+        sub[x] = _unwrap(v)
+    end
+    return Symbolics.substitute(_unwrap(Ea), sub; fold = Val(false)),
+        Symbolics.substitute(_unwrap(E), sub; fold = Val(false)), binds
+end
+
 function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     body = Any[_PROP_LOCALS, :(dH = zero($T))]
-    surf_rel = c.uses_surface ? :surface : nothing
+    surf_rel = getfield(c, :uses_surface) ? :surface : nothing
     fused_surface = false
-    if c.uses_surface
-        push!(body, :(δs_old = zero(eltype(st.cell.surface))), :(δs_new = zero(eltype(st.cell.surface))))
+    if getfield(c, :uses_surface)
+        push!(
+            body, :(δs_old = zero(eltype(st.cell.surface))),
+            :(δs_new = zero(eltype(st.cell.surface)))
+        )
     end
     # on-copy writes the energies read (D-045): the state after the copy has them applied
     after, oc_binds, oc_vals = _oncopy_after(c, T, rn)
     append!(body, oc_vals)
     # contact pairs around the target: site values stay with the copy except those written
     # at the target, which the after-copy pairs read (`x[site]` at `site = target`)
-    contact_after = Dict{Any, Any}(_unwrap(at(Symbolics.wrap(x), B.site)) => v for (x, v) in after[:target])
-    for (rel, E) in _sorted(c.contact_terms)
+    contact_after = Dict{Any, Any}(
+        _unwrap(value_at(Symbolics.wrap(x), B.site)) => v
+            for (x, v) in after[:target]
+    )
+    for (rel, E) in _sorted(getfield(c, :contact_terms))
         R = rel === :contact ? :(ctx.contact) : :(ctx.$rel)
         ctxname = rel === :contact ? :contact : rel
-        Ea = isempty(contact_after) ? E : Symbolics.substitute(E, contact_after; fold = Val(false))
-        Enew = lower(Ea, _contact_env(T, :new, :k_new, :n, :k_n, :w, :target, :sn, rn; extra = oc_binds))
+        Ea = if isempty(contact_after)
+            E
+        else
+            Symbolics.substitute(E, contact_after; fold = Val(false))
+        end
+        # the pair-only parts (no kind, owner or cell value) are the same for the old and
+        # the new owner: bound once per neighbor, before the energy's branches (found by
+        # profiling)
+        Ea, E, pair = _hoist_pair_terms(Ea, E, rel)
+        newenv = _contact_env(
+            T, :new, :k_new, :n, :k_n, :w, :target, :sn, rn; extra = oc_binds
+        )
+        Enew = lower(Ea, newenv)
         Eold = lower(E, _contact_env(T, :old, :k_old, :n, :k_n, :w, :target, :sn, rn))
-        fuse = c.uses_surface && !fused_surface && _same_relation(c, ctxname, :surface)
+        pairbinds = [:($(nameof(_unwrap(v))) = $(lower(x, newenv))) for (v, x) in pair]
+        fuse = getfield(c, :uses_surface) && !fused_surface &&
+            _same_relation(c, ctxname, :surface)
         fused_surface |= fuse
-        surfacc = fuse ? quote
-            ws = eltype(st.cell.surface)(w)
-            δs_old += ifelse(n == old, ws, -ws)
-            δs_new += ifelse(n == new, -ws, ws)
-        end : nothing
-        push!(body, quote
-            for kk in 1:length($R)
-                ins, y = CorePotts.shift(ctx.lattice, prop.x, @inbounds $R.offsets[kk])
-                if ins
-                    sn = CorePotts.linear_index(ctx.lattice, y)
-                    n = @inbounds st.σ[sn]
-                    w = CorePotts.weight($R, kk)
-                    k_n = Potts._cellkind(st, n)
-                    n != new && (dH += $Enew)
-                    n != old && (dH -= $Eold)
-                    $surfacc
+        surfacc = if fuse
+            quote
+                ws = eltype(st.cell.surface)(w)
+                δs_old += ifelse(n == old, ws, -ws)
+                δs_new += ifelse(n == new, -ws, ws)
+            end
+        else
+            nothing
+        end
+        # a target at least the relation's radius from every face takes its neighbors as
+        # `target + linear offset`, without the wrap arithmetic (found by profiling the
+        # kernel)
+        # fixed names: the code's hash must not change between builds
+        inner = Symbol(:__interior_, rel)
+        push!(
+            body, quote
+                $inner = CorePotts.interior(ctx.lattice, prop.x, $R)
+                for kk in 1:length($R)
+                    ins, sn = CorePotts.neighbor_index(
+                        ctx.lattice, prop.x, prop.target, $R, kk, $inner
+                    )
+                    if ins
+                        # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
+                        n = @inbounds st.ownership[sn]
+                        w = CorePotts.weight($R, kk)
+                        k_n = Potts._cellkind(st, n)
+                        $(pairbinds...)
+                        n != new && (dH += $Enew)
+                        n != old && (dH -= $Eold)
+                        $surfacc
+                    end
                 end
             end
-        end)
+        )
     end
-    if c.uses_surface && !fused_surface
-        push!(body, :((δs_old, δs_new) = CorePotts.surface_change(st.σ, ctx, prop; T = eltype(st.cell.surface))))
+    if getfield(c, :uses_surface) && !fused_surface
+        push!(
+            body,
+            :(
+                (δs_old, δs_new) = CorePotts.surface_change(
+                    st.ownership, ctx, prop; T = eltype(st.cell.surface)
+                )
+            )
+        )
     end
-    # Euler characteristics (P6.3j): exact Int32 changes of the two cells, from the shell
-    c.uses_euler && push!(body, :((δe_old, δe_new) = CorePotts.euler_change(st.σ, ctx, prop, Val(:face))))
-    c.uses_euler_full && push!(body, :((δf_old, δf_new) = CorePotts.euler_change(st.σ, ctx, prop, Val(:full))))
-    # cell-scope pieces (P6.9a): the exact after-values of both cells, kept for the commit
+    # Euler characteristics: exact Int32 changes of the two cells, from the shell
+    getfield(c, :uses_euler) &&
+        push!(
+        body,
+        :(
+            (δe_old, δe_new) = CorePotts.euler_change(
+                st.ownership, ctx, prop,
+                Val(:face)
+            )
+        )
+    )
+    getfield(c, :uses_euler_full) &&
+        push!(
+        body,
+        :(
+            (δf_old, δf_new) = CorePotts.euler_change(
+                st.ownership, ctx, prop,
+                Val(:full)
+            )
+        )
+    )
+    # cell-scope pieces: the exact after-values of both cells, kept for the commit
     append!(body, _pieces_prelude(c))
     # cell terms, grouped by kind filter
     groups = Dict{Vector{Int}, Any}()
-    for (kinds, E) in c.cell_terms
+    for (kinds, E) in getfield(c, :cell_terms)
         groups[kinds] = haskey(groups, kinds) ? groups[kinds] + E : E
     end
-    for (side, dv, k, δs, δe, δf) in ((:old, -1, :k_old, :δs_old, :δe_old, :δf_old), (:new, +1, :k_new, :δs_new, :δe_new, :δf_new))
+    for (side, dv, k, δs, δe, δf) in (
+            (:old, -1, :k_old, :δs_old, :δe_old, :δf_old),
+            (:new, +1, :k_new, :δs_new, :δe_new, :δf_new),
+        )
         terms = Any[]
         for (kinds, E) in _sorted(groups)
             ΔE = _cell_delta(E, dv; after = after[side])
             _nops(ΔE) == 0 && isequal(_unwrap(ΔE), 0) && continue
-            env = _cell_env(T, side, rn; kind = k, extra = (:δsurface => δs, :δeuler => :($T($δe)), :δeuler_full => :($T($(c.uses_euler_full ? δf : δe))),
-                :δmajor_length => :(CorePotts.major_length_after($T, st.cell, ctx.lattice, $side, prop.x, $dv)),
-                _pieces_binds(c, T, side)..., oc_binds...))
-            push!(terms, :($(_kindtest(k, kinds)) && (dH += $(lower(ΔE, env)))))
+            env = _cell_env(
+                T, side,
+                rn;
+                kind = k,
+                extra = (
+                    :δsurface => δs, :δeuler => :($T($δe)),
+                    :δeuler_full => :($T($(getfield(c, :uses_euler_full) ? δf : δe))),
+                    :δmajor_length => :(
+                        CorePotts.major_length_after(
+                            $T, st.cell, ctx.lattice, $side, prop.x, $dv
+                        )
+                    ),
+                    _pieces_binds(c, T, side)..., oc_binds...,
+                )
+            )
+            push!(
+                terms,
+                :(
+                    $(_kindtest(k, kinds)) &&
+                        (
+                        dH += $(
+                            _with_ref_term(() -> lower(ΔE, env), _term_label(c, kinds))
+                        )
+                    )
+                )
+            )
         end
         isempty(terms) || push!(body, Expr(:&&, :($side != 0), Expr(:block, terms...)))
     end
     append!(body, _cluster_delta_code(c, T))
     for (r, E) in _edge_energies(c)
         Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
-        push!(body, :(dH += CorePotts.link_delta($T, st.cell, $(_link_store(c, r)), ctx, prop,
-            (ea, eb, ek, ed) -> $Ecode)))
+        # `CorePotts.link_delta` with the edge energy inline, not as a closure (a closure
+        # here becomes an opaque closure, which a downstream package cannot precompile)
+        push!(
+            body, quote
+                dH += let ˍfr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop),
+                        ˍstore = $(_link_store(c, r)), ˍdH = zero($T)
+
+                    for ˍside in 1:2, ek in 1:CorePotts.maxdegree(ˍstore)
+                        (ea, eb, ˍm, ˍd0, ˍd1) = CorePotts.link_at(
+                            $T, ˍfr, st.cell, ctx, ˍstore, ˍside, ek
+                        )
+                        ˍm == 0 && continue
+                        ˍe0 = let ed = ˍd0
+                            $Ecode
+                        end
+                        ˍdH += ˍm == 1 ? -ˍe0 : (
+                                let ed = ˍd1
+                                    $Ecode
+                            end
+                            ) - ˍe0
+                    end
+                    ˍdH
+                end
+            end
+        )
     end
-    for E in c.site_terms
-        Eafter = lower(isempty(after[:target]) ? E : Symbolics.substitute(E, after[:target]; fold = Val(false)),
-            LowerEnv(T, :site, Dict{Symbol, Any}(:owner => :new, :kind => :k_new, :__site => :target,
-            :position => :(Potts._position($T, ctx, target)), :site => :target, oc_binds...), rn))
-        before = lower(E, LowerEnv(T, :site, Dict{Symbol, Any}(:owner => :old, :kind => :k_old, :__site => :target,
-            :position => :(Potts._position($T, ctx, target)), :site => :target), rn))
+    # one frame for every angle relationship
+    isempty(_angle_energies(c)) ||
+        push!(body, :(ˍafr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop)))
+    for (r, E) in _angle_energies(c)
+        Ecode = lower(E, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+        # every triple containing `old` or `new`, with both centroid shifts (CorePotts
+        # `angle_at`); the energy inline, as for edges
+        push!(
+            body, quote
+                dH += let ˍfr = ˍafr, ˍstore = $(_link_store(c, r)), ˍdH = zero($T)
+
+                    for ˍj in 1:6
+                        (aq, ap, an, ˍm, ˍg0, ˍg1) = CorePotts.angle_at(
+                            $T, ˍfr, st.cell, ctx, ˍstore, ˍj
+                        )
+                        ˍm == 0 && continue
+                        ˍe0 = let (aθ, aκ) = ˍg0
+                            $Ecode
+                        end
+                        ˍdH += ˍm == 1 ? -ˍe0 : (
+                                let (aθ, aκ) = ˍg1
+                                    $Ecode
+                            end
+                            ) - ˍe0
+                    end
+                    ˍdH
+                end
+            end
+        )
+    end
+    for E in getfield(c, :site_terms)
+        Eafter = lower(
+            if isempty(after[:target])
+                E
+            else
+                Symbolics.substitute(E, after[:target]; fold = Val(false))
+            end,
+            LowerEnv(
+                T, :site,
+                Dict{Symbol, Any}(
+                    :owner => :new, :kind => :k_new, :__site => :target,
+                    :position => :(Potts._position($T, ctx, target)), :site => :target,
+                    oc_binds...
+                ),
+                rn
+            )
+        )
+        before = lower(
+            E, LowerEnv(
+                T, :site,
+                Dict{Symbol, Any}(
+                    :owner => :old, :kind => :k_old, :__site => :target,
+                    :position => :(Potts._position($T, ctx, target)), :site => :target
+                ),
+                rn
+            )
+        )
         push!(body, :(dH += $Eafter - $before))
     end
-    drives && c.drive !== nothing && push!(body, :(dH += $(lower(c.drive, _proposal_env(T, rn)))))
+    drives && getfield(c, :drive) !== nothing && push!(
+        body,
+        :(
+            dH += $(
+                _with_ref_term(
+                    () -> lower(getfield(c, :drive), _proposal_env(T, rn)),
+                    "@drive"
+                )
+            )
+        )
+    )
     push!(body, :(return $T(dH)))
     return _share_shell(:((st, p, prop, ctx) -> $(Expr(:block, body...))))
 end
 
-_group_terms(terms) = (g = Dict{Vector{Int}, Any}(); foreach(((k, E),) -> (g[k] = haskey(g, k) ? g[k] + E : E), terms); g)
+function _group_terms(terms)
+    (
+        g = Dict{Vector{Int}, Any}();
+        foreach(((k, E),) -> (g[k] = haskey(g, k) ? g[k] + E : E), terms); g
+    )
+end
 
-# Cell-scope pieces (P6.9a): one `pieces_after!` per adjacency read, slot 1 for the first.
+# Cell-scope pieces: one `pieces_after!` per adjacency read, slot 1 for the first.
 # Nothing for a model that reads neither (its code is unchanged).
 function _pieces_slots(c::CompiledPottsSystem)
-    fulls = Bool[f for (u, f) in ((c.uses_pieces, false), (c.uses_pieces_full, true)) if u]
+    fulls = Bool[
+        f
+            for (u, f) in (
+                (getfield(c, :uses_pieces), false), (
+                    getfield(c, :uses_pieces_full), true,
+                ),
+            ) if u
+    ]
     return [(full, slot) for (slot, full) in enumerate(fulls)]
 end
 function _pieces_prelude(c::CompiledPottsSystem)
     out = Any[]
     for (full, slot) in _pieces_slots(c)
         P, L = full ? (:pieces_full, :largest_piece_full) : (:pieces, :largest_piece)
-        vars = full ? (:pf_old, :lf_old, :pf_new, :lf_new) : (:pa_old, :la_old, :pa_new, :la_new)
-        push!(out, :($(Expr(:tuple, vars...)) = CorePotts.pieces_after!(st.σ, ctx, prop, st.cell.$P, st.cell.$L,
-            st.cell.volume, Val($full), $slot)))
+        vars = if full
+            (:pf_old, :lf_old, :pf_new, :lf_new)
+        else
+            (:pa_old, :la_old, :pa_new, :la_new)
+        end
+        push!(
+            out, :(
+                $(Expr(:tuple, vars...)) = CorePotts.pieces_after!(
+                    st.ownership, ctx, prop, st.cell.$P, st.cell.$L,
+                    st.cell.volume, Val($full), $slot
+                )
+            )
+        )
     end
     return out
 end
 # the after-values a cell term reads, for side `side` (`:full` on hex is the face pair)
 function _pieces_binds(c::CompiledPottsSystem, T, side)
-    (c.uses_pieces || c.uses_pieces_full) || return ()
+    (getfield(c, :uses_pieces) || getfield(c, :uses_pieces_full)) || return ()
     o = side === :old
     face = o ? (:pa_old, :la_old) : (:pa_new, :la_new)
-    full = c.uses_pieces_full ? (o ? (:pf_old, :lf_old) : (:pf_new, :lf_new)) : face
-    return (:δpieces => :($T($(face[1]))), :δlargest_piece => :($T($(face[2]))),
-        :δpieces_full => :($T($(full[1]))), :δlargest_piece_full => :($T($(full[2]))))
+    full = if getfield(c, :uses_pieces_full)
+        o ? (:pf_old, :lf_old) : (:pf_new, :lf_new)
+    else
+        face
+    end
+    return (
+        :δpieces => :($T($(face[1]))), :δlargest_piece => :($T($(face[2]))),
+        :δpieces_full => :($T($(full[1]))), :δlargest_piece_full => :($T($(full[2]))),
+    )
 end
 
 # Cluster terms: the target moves from the cluster of `old` to that of `new` (nothing
 # changes when both are the same cluster).
 function _cluster_delta_code(c::CompiledPottsSystem, T)
-    isempty(c.cluster_terms) && return Any[]
-    rn = c.gather_names
-    body = Any[:(cl_old = CorePotts.cluster_of(st.cell, old)), :(cl_new = CorePotts.cluster_of(st.cell, new))]
-    c.uses_cluster_surface && push!(body,
-        :(δc = CorePotts.cluster_surface_change(st.σ, st.cell, ctx, prop; T = eltype(st.cell.cluster_surface))))
+    isempty(getfield(c, :cluster_terms)) && return Any[]
+    rn = getfield(c, :gather_names)
+    body = Any[
+        :(cl_old = CorePotts.cluster_of(st.cell, old)),
+        :(cl_new = CorePotts.cluster_of(st.cell, new)),
+    ]
+    getfield(c, :uses_cluster_surface) && push!(
+        body,
+        :(
+            δc = CorePotts.cluster_surface_change(
+                st.ownership, st.cell, ctx, prop; T = eltype(st.cell.cluster_surface)
+            )
+        )
+    )
     sides = Any[]
     for (side, dv, δ) in ((:cl_old, -1, :(δc[1])), (:cl_new, +1, :(δc[2])))
         terms = Any[]
-        for (kinds, E) in _sorted(_group_terms(c.cluster_terms))
+        for (kinds, E) in _sorted(_group_terms(getfield(c, :cluster_terms)))
             ΔE = _cell_delta(E, dv)
-            env = _cluster_env(T, side, rn; δ = c.uses_cluster_surface ? δ : nothing)
-            push!(terms, :($(_kindtest(:(Potts._cellkind(st, $side)), kinds)) && (dH += $(lower(ΔE, env)))))
+            env = _cluster_env(
+                T, side, rn; δ = if getfield(c, :uses_cluster_surface)
+                    δ
+                else
+                    nothing
+                end
+            )
+            push!(
+                terms, :(
+                    $(_kindtest(:(Potts._cellkind(st, $side)), kinds)) &&
+                        (dH += $(lower(ΔE, env)))
+                )
+            )
         end
         push!(sides, Expr(:&&, :($side != 0), Expr(:block, terms...)))
     end
@@ -369,9 +1131,20 @@ end
 # hash order, or rebuilding a model would produce a new function type).
 _sorted(d::AbstractDict) = sort!(collect(d); by = x -> string(first(x)))
 
-_same_relation(c::CompiledPottsSystem, a::Symbol, b::Symbol) =
-    a === b || isequal(a === :contact ? c.contact_spec : get(c.relations, a, nothing),
-        b === :contact ? c.contact_spec : get(c.relations, b, nothing))
+function _same_relation(c::CompiledPottsSystem, a::Symbol, b::Symbol)
+    return a === b || isequal(
+        if a === :contact
+            getfield(c, :contact_spec)
+        else
+            get(getfield(c, :relations), a, nothing)
+        end,
+        if b === :contact
+            getfield(c, :contact_spec)
+        else
+            get(getfield(c, :relations), b, nothing)
+        end
+    )
+end
 
 """
 On-copy updates whose targets the energies read, as after-copy stand-ins: `after[side]`
@@ -380,32 +1153,60 @@ local holding its on-copy value, computed as `commit!` will. A site variable cle
 ownership change (and not written) is its default after the copy.
 """
 function _oncopy_after(c::CompiledPottsSystem, T, rn)
-    after = Dict(:new => Dict{Any, Any}(), :old => Dict{Any, Any}(), :target => Dict{Any, Any}())
+    after = Dict(
+        :new => Dict{Any, Any}(), :old => Dict{Any, Any}(), :target =>
+            Dict{Any, Any}()
+    )
     binds = Pair{Symbol, Any}[]
     vals = Any[]
-    read = Set{Symbol}(n for E in Any[last.(c.cell_terms)..., c.site_terms..., values(c.contact_terms)...]
-                       for (r, n) in _uses(E) if r in SCOPES)
-    for x in getfield(c.sys, :variables)                         # `commit!` resets these before the writes
+    read = Set{Symbol}(
+        n
+            for E in Any[
+                last.(getfield(c, :cell_terms))..., getfield(c, :site_terms)..., values(
+                    getfield(
+                        c, :contact_terms
+                    )
+                )...,
+            ]
+            for (r, n) in _uses(E) if r in SCOPES
+    )
+    # `commit!` resets these before the writes
+    for x in _p(getfield(c, :sys), :variables)
         i = info(x)
-        (i.role in (:site, :field) && i.name in read && get(i.options, :clear_on_ownership_change, false) === true) || continue
-        after[:target][_unwrap(x)] = i.default isa Real ? T(i.default) : zero(T)
+        (
+            i.role in (:site, :field) && i.name in read &&
+                get(i.options, :clear_on_ownership_change, false) === true
+        ) || continue
+        after[:target][_unwrap(x)] = _reset_value(T, i.default)
     end
-    for (j, u) in enumerate(get(c.updates, (:on_copy, :proposal), Update[]))
+    for (j, u) in enumerate(get(getfield(c, :updates), (:on_copy, :proposal), Update[]))
         x, idx = arguments(_unwrap(u.eq.lhs))
         i = info(x)
         i.name in read || continue
         side = _oncopy_side(i, idx)
         side === nothing && continue                 # rejected by mtkcompile
         name = Symbol(:__oncopy_, j)
-        after[side][_unwrap(x)] = _unwrap(_tag(_sym(name), Info(:builtin, name, nothing, (;))))
+        # a written reference stays a reference (R6): `q[partner]` with `partner[new]`
+        # written reads the referent through the guarded dereference, as `H` does after the
+        # copy
+        opts = _is_ref_var(x) ? (; reference = true) : (;)
+        after[side][_unwrap(x)] = _unwrap(
+            _tag(_sym(name), Entity(:builtin, name, nothing, opts))
+        )
         push!(binds, name => Symbol(:v_oncopy_, j))
-        push!(vals, :($(Symbol(:v_oncopy_, j)) = $(lower(u.eq.rhs, _proposal_env(T, rn)))))
+        ex = _with_ref_term(() -> lower(u.eq.rhs, _proposal_env(T, rn)), _update_label(u))
+        # a referent that reads this value is evaluated with it (`_reads_function`)
+        _copy_record!(_OnCopyValue(Symbol(:v_oncopy_, j), ex))
+        push!(vals, :($(Symbol(:v_oncopy_, j)) = $ex))
     end
     return after, binds, vals
 end
 
-"""Where an on-copy write `x[idx]` lands for the energies: `:new`, `:old`, `:target` or `nothing`."""
-function _oncopy_side(i::Info, idx)
+"""
+Where an on-copy write `x[idx]` lands for the energies: `:new`, `:old`, `:target` or
+`nothing`.
+"""
+function _oncopy_side(i::Entity, idx)
     ii = info(idx)
     (ii === nothing || ii.role !== :builtin) && return nothing
     i.role === :cell && ii.name in (:new, :old) && return ii.name
@@ -417,41 +1218,98 @@ end
 # commit!, constraint, temperature
 
 function _commit_expr(c::CompiledPottsSystem, T)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     env = _proposal_env(T, rn)
     body = Any[_PROP_LOCALS]
-    vals = Any[]; writes = Any[]
-    for (j, u) in enumerate(get(c.updates, (:on_copy, :proposal), Update[]))
-        # the commit may run in parallel (checkerboard): no whole-cell search there (P6.9a)
-        _reads_global(u.eq.rhs) && throw(ArgumentError("@on_copy: `connected(…; rule = Global())` reads the whole cell; use it in @constraint or @drive"))
+    vals = Any[]
+    writes = Any[]
+    for (j, u) in enumerate(get(getfield(c, :updates), (:on_copy, :proposal), Update[]))
+        # the commit may run in parallel (checkerboard): no whole-cell search there
+        _reads_global(u.eq.rhs) &&
+            throw(ArgumentError("@on_copy: `connected(…; rule = Global())` reads the \
+                whole cell; use it in @constraint or @drive"))
         v = Symbol(:v_, j)
-        push!(vals, :($v = $(lower(u.eq.rhs, env))))
-        push!(writes, _write(_unwrap(u.eq.lhs), v, env))
+        ex = _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
+        push!(vals, :($v = $ex))
+        x, idx = arguments(_unwrap(u.eq.lhs))
+        xi = info(x)
+        # a value written to a cell variable: later copies of the phase can read it as a
+        # cell index (`_reads_function`); `nothing` for a cell of the copy, which the read
+        # sets hold
+        xi.role === :cell &&
+            _copy_record!(_WrittenRef(xi.name, _copy_cell_value(u.eq.rhs) ? nothing : ex))
+        if xi.role === :cell && (:cell, xi.name) in _uses(u.eq.rhs)
+            # a write that reads its own cell value: the lockless checkerboard adds the
+            # change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell all count
+            a, jj, pre = :(st.cell.$(xi.name)), Symbol(:j_, j), Symbol(:pre_, j)
+            push!(vals, :($jj = $(lower(idx, env))))
+            # bounds: jj ≠ 0 is a cell of the copy (compile checks the index), ≤ capacity
+            push!(vals, :($pre = $jj == 0 ? zero(eltype($a)) : (@inbounds $a[$jj])))
+            push!(writes, :(CorePotts.oncopy_cell!($a, $jj, $v, $pre, ctx)))
+        else
+            push!(writes, _write(_unwrap(u.eq.lhs), v, env))
+        end
     end
     append!(body, vals)
-    c.uses_surface && push!(body, :(δs = CorePotts.surface_change(st.σ, ctx, prop; T = eltype(st.cell.surface))))
+    getfield(c, :uses_surface) &&
+        push!(
+        body,
+        :(
+            δs = CorePotts.surface_change(
+                st.ownership, ctx, prop;
+                T = eltype(st.cell.surface)
+            )
+        )
+    )
     push!(body, :(CorePotts.commit_volume!(st, p, prop, ctx)))
-    append!(body, _contact_count_commits(c))            # contact folds (D-150; none: no code)
-    c.uses_surface && push!(body, :(CorePotts.commit_surface!(st.cell.surface, prop, δs)))
+    # contact folds (D-150; none: no code)
+    append!(body, _contact_count_commits(c))
+    getfield(c, :uses_surface) &&
+        push!(body, :(CorePotts.commit_surface!(st.cell.surface, prop, δs)))
     # recomputed, as `surface_change` is: the checkerboard commits in a separate launch from
-    # ΔH, so reusing ΔH's value would need a per-copy buffer (P6.3h declined it)
-    c.uses_euler && push!(body, :(CorePotts.commit_euler!(st.cell.euler, prop, CorePotts.euler_change(st.σ, ctx, prop, Val(:face)))))
-    c.uses_euler_full && push!(body,
-        :(CorePotts.commit_euler!(st.cell.euler_full, prop, CorePotts.euler_change(st.σ, ctx, prop, Val(:full)))))
-    for (full, slot) in _pieces_slots(c)            # the after-values ΔH stored (P6.9a)
+    # ΔH, so reusing ΔH's value would need a per-copy buffer (not done)
+    getfield(c, :uses_euler) && push!(
+        body,
+        :(
+            CorePotts.commit_euler!(
+                st.cell.euler, prop,
+                CorePotts.euler_change(st.ownership, ctx, prop, Val(:face))
+            )
+        )
+    )
+    getfield(c, :uses_euler_full) && push!(
+        body,
+        :(
+            CorePotts.commit_euler!(
+                st.cell.euler_full, prop,
+                CorePotts.euler_change(st.ownership, ctx, prop, Val(:full))
+            )
+        )
+    )
+    for (full, slot) in _pieces_slots(c)            # the after-values ΔH stored
         P, L = full ? (:pieces_full, :largest_piece_full) : (:pieces, :largest_piece)
         push!(body, :(CorePotts.commit_pieces!(st.cell.$P, st.cell.$L, prop, ctx, $slot)))
     end
-    c.needs_moments && push!(body, :(CorePotts.commit_moments!(st.cell, ctx.lattice, prop)))
-    c.uses_cluster_surface && push!(body, :(CorePotts.commit_cluster_surface!(st.cell, prop,
-        CorePotts.cluster_surface_change(st.σ, st.cell, ctx, prop; T = eltype(st.cell.cluster_surface)))))
-    c.uses_clusters && push!(body, :(CorePotts.commit_cluster_volume!(st.cell, prop)))
+    getfield(c, :needs_moments) &&
+        push!(body, :(CorePotts.commit_moments!(st.cell, ctx, prop)))
+    getfield(c, :uses_cluster_surface) && push!(
+        body, :(
+            CorePotts.commit_cluster_surface!(
+                st.cell, prop,
+                CorePotts.cluster_surface_change(
+                    st.ownership, st.cell, ctx, prop; T = eltype(st.cell.cluster_surface)
+                )
+            )
+        )
+    )
+    getfield(c, :uses_clusters) &&
+        push!(body, :(CorePotts.commit_cluster_volume!(st.cell, prop)))
     # `clear_on_ownership_change`: the target's value resets to the default, before the
     # on-copy writes (which may set it again)
-    for x in getfield(c.sys, :variables)
+    for x in _p(getfield(c, :sys), :variables)
         i = info(x)
         get(i.options, :clear_on_ownership_change, false) === true || continue
-        v = i.default isa Real ? T(i.default) : zero(T)
+        v = _reset_value(T, i.default)
         push!(body, :(@inbounds st.site.$(i.name)[target] = $v))
     end
     append!(body, writes)
@@ -467,126 +1325,233 @@ function _write(lhs, v, env)
     j = lower(i, env)
     if xi.role === :cell
         a = :(st.cell.$(xi.name))
+        # bounds: j ≠ 0 is a cell of the copy (compile checks the index), ≤ capacity
         return :(($j) != 0 && (@inbounds $a[$j] = convert(eltype($a), $v)))
     elseif xi.role in (:site, :field)
+        # a `Coarse(k)` field's node holds a block of sites: one copy cannot set it
+        haskey(xi.options, :lattice_level) && throw(
+            PottsCompileError(
+                "@on_copy cannot assign `$(xi.name)`, which has `lattice_level " *
+                    "= $(xi.options.lattice_level)`: a node of its grid holds a block of " *
+                    "sites, so one site's copy has no node of its own; write the change as \
+                        a source in its equation (a term of `kind` or another site read, \
+                        folded over the block)"
+            )
+        )
         a = :(st.site.$(xi.name))
         return :(@inbounds $a[$j] = convert(eltype($a), $v))
     end
-    error("@on_copy can assign site or cell variables, not `$(xi.name)`")
+    throw(PottsCompileError("@on_copy can assign site or cell variables, not `$(xi.name)`"))
 end
 
 function _constraint_expr(c::CompiledPottsSystem, T)
-    cons = filter(!_is_global_veto, c.constraints)    # the `Global` veto runs after the draw (`_post_expr`)
+    # the `Global` veto runs after the draw (`_post_expr`)
+    cons = filter(!_is_global_veto, getfield(c, :constraints))
     isempty(cons) && return nothing
-    env = _proposal_env(T, c.gather_names)
+    env = _proposal_env(T, getfield(c, :gather_names))
     tests = Any[]
     for k in cons
         if k.kind === :expr
             push!(tests, lower(k.expr, env))
-        elseif k.kind === :connectivity          # evaluated only for a losing cell of `kinds`
-            push!(tests, :(old == 0 || !$(_kindtest(:k_old, k.kinds)) || $(lower(k.expr, env))))
+            # evaluated only for a losing cell of `kinds`
+        elseif k.kind === :connectivity
+            push!(
+                tests, :(
+                    old == 0 || !$(_kindtest(:k_old, k.kinds)) ||
+                        $(lower(k.expr, env))
+                )
+            )
             # a rule that tests the gaining cell too (`Simple()`), against the same kinds
-            k.gain === nothing || push!(tests, :(new == 0 || !$(_kindtest(:k_new, k.kinds)) || $(lower(k.gain, env))))
+            k.gain === nothing || push!(
+                tests, :(
+                    new == 0 || !$(_kindtest(:k_new, k.kinds)) ||
+                        $(lower(k.gain, env))
+                )
+            )
         elseif k.kind === :no_extinction
             push!(tests, :(CorePotts.forbid_extinction(st.cell.volume, prop)))
         end
     end
     test = foldl((a, b) -> :($a && $b), tests)
-    return _share_shell(:((st, p, prop, ctx) -> $(Expr(:block, _PROP_LOCALS, :(return $test)))))
+    return _share_shell(
+        :((st, p, prop, ctx) -> $(Expr(:block, _PROP_LOCALS, :(return $test))))
+    )
 end
 
 # ---------------------------------------------------------------------------------------
-# Whole-cell connectivity (P6.9a): the `Global` veto after the acceptance draw, and the copies
+# Whole-cell connectivity: the `Global` veto after the acceptance draw, and the copies
 # the checkerboard runs serially (exact floods)
 
 # the rule code of a connectivity constraint (`_connected(old, code)`), or `nothing`
-_connectivity_code(k::Constraint) =
-    k.kind === :connectivity ? Int(SymbolicUtils.unwrap_const(_unwrap(arguments(_unwrap(k.expr))[2]))) : nothing
-_is_global_veto(k::Constraint) = (code = _connectivity_code(k); code !== nothing && code >= 7)
+function _connectivity_code(k::Constraint)
+    return if k.kind === :connectivity
+        Int(SymbolicUtils.unwrap_const(_unwrap(arguments(_unwrap(k.expr))[2])))
+    else
+        nothing
+    end
+end
+function _is_global_veto(k::Constraint)
+    (code = _connectivity_code(k); code !== nothing && code >= 7)
+end
 
 # `Global` rules read inline (drives, `:expr` constraints, a copy-scope temperature):
 # `(who, rule)` for each
 function _inline_globals(c::CompiledPottsSystem)
     out = Tuple{Symbol, Global}[]
-    xs = Any[c.drive, (k.expr for k in c.constraints if k.kind === :expr)..., getfield(c.sys, :sweep).temperature]
+    xs = Any[
+        getfield(c, :drive), (
+            k.expr
+                for k in getfield(c, :constraints) if k.kind === :expr
+        )..., _p(getfield(c, :sys), :sweep).temperature,
+    ]
     for x in xs
         x === nothing && continue
         _walk(x) do y
             (iscall(y) && operation(y) === _connected) || return
             a = arguments(y)
             g = _global_rule(Int(SymbolicUtils.unwrap_const(_unwrap(a[2]))))
-            g === nothing || push!(out, (isequal(_unwrap(a[1]), _unwrap(B.old)) ? :old : :new, g))
+            g === nothing ||
+                push!(out, (isequal(_unwrap(a[1]), _unwrap(B.old)) ? :old : :new, g))
         end
     end
     return out
 end
 
 """The `post` hook: `(st, p, prop, ctx, stage) -> Int32` (0 pass, 1 for want of window, 2
-refused) over every `Global` veto, each cell against its kind filter; `nothing` without one."""
+refused) over every `Global` veto, each cell against its kind filter; `nothing` without
+one."""
 function _post_expr(c::CompiledPottsSystem, T)
-    vetoes = filter(_is_global_veto, c.constraints)
+    vetoes = filter(_is_global_veto, getfield(c, :constraints))
     isempty(vetoes) && return nothing
     body = Any[_PROP_LOCALS, :(code = Int32(0))]
-    for k in vetoes                                      # the gaining side first: local and exact
+    # the gaining side first: local and exact
+    for k in vetoes
         g = _global_rule(_connectivity_code(k))
-        push!(body, :(new != 0 && $(_kindtest(:k_new, k.kinds)) && !CorePotts.global_gains(st.σ, ctx, prop, $(_global_adj(g))) &&
-                      return Int32(2)))
+        push!(
+            body, :(
+                new != 0 && $(_kindtest(:k_new, k.kinds)) &&
+                    !CorePotts.global_gains(st.ownership, ctx, prop, $(_global_adj(g))) &&
+                    return Int32(2)
+            )
+        )
     end
     for k in vetoes
         g = _global_rule(_connectivity_code(k))
-        push!(body, :(old != 0 && $(_kindtest(:k_old, k.kinds)) &&
-                      (code = max(code, CorePotts.global_keeps(st.σ, ctx, prop, $(_global_vals(g)...), stage)))))
+        push!(
+            body, :(
+                old != 0 && $(_kindtest(:k_old, k.kinds)) &&
+                    (
+                    code = max(
+                        code,
+                        CorePotts.global_keeps(
+                            st.ownership, ctx, prop, $(_global_vals(g)...), stage
+                        )
+                    )
+                )
+            )
+        )
     end
     push!(body, :(return code))
     return :((st, p, prop, ctx, stage) -> $(Expr(:block, body...)))
 end
 
 """The `defer` hook: `(st, p, prop, ctx) -> Bool`, whether the copy needs the exact floods
-(cell-scope pieces off their fast path, an inline `Global` of `old` without window whose local
+(cell-scope pieces off their fast path, an inline `Global` of `old` without window whose
+local
 test fails); `nothing` when the model has neither."""
 function _defer_expr(c::CompiledPottsSystem, T)
     tests = Any[]
     for (full, _) in _pieces_slots(c)
         P = full ? :pieces_full : :pieces
-        push!(tests, :(CorePotts.pieces_defer(st.σ, ctx, prop, st.cell.$P, st.cell.volume, Val($full))))
+        push!(
+            tests, :(
+                CorePotts.pieces_defer(
+                    st.ownership, ctx, prop, st.cell.$P, st.cell.volume, Val($full)
+                )
+            )
+        )
     end
     for (who, g) in unique(_inline_globals(c))
-        who === :old && g.window === nothing && push!(tests, :(CorePotts.global_defer(st.σ, ctx, prop, $(_global_adj(g)))))
+        who === :old && g.window === nothing &&
+            push!(
+            tests,
+            :(CorePotts.global_defer(st.ownership, ctx, prop, $(_global_adj(g))))
+        )
     end
     isempty(tests) && return nothing
-    return :((st, p, prop, ctx) -> $(Expr(:block, _PROP_LOCALS, :(return $(foldl((a, b) -> :($a || $b), tests))))))
+    return :(
+        (st, p, prop, ctx) -> $(
+            Expr(
+                :block, _PROP_LOCALS, :(return $(foldl((a, b) -> :($a || $b), tests)))
+            )
+        )
+    )
 end
 
-"""The model's `CorePotts.ConnectivityHooks`, or `nothing` (no `Global`, no cell-scope pieces)."""
+"""
+The model's `CorePotts.ConnectivityHooks`, or `nothing` (no `Global`, no cell-scope pieces).
+"""
 function _connectivity_hooks(c::CompiledPottsSystem, T)
-    vetoes = filter(_is_global_veto, c.constraints)
+    vetoes = filter(_is_global_veto, getfield(c, :constraints))
     inline = _inline_globals(c)
     slots = length(_pieces_slots(c))
     isempty(vetoes) && isempty(inline) && slots == 0 && return nothing
     pe = _post_expr(c, T)
     de = _defer_expr(c, T)
-    return CorePotts.ConnectivityHooks(; post = pe === nothing ? nothing : _rgf(pe), defer = de === nothing ? nothing : _rgf(de),
+    windows = Int[
+        g.window
+            for g in (
+                Any[_global_rule(_connectivity_code(k)) for k in vetoes]...,
+                last.(inline)...,
+            )
+            if g.window !== nothing
+    ]
+    return CorePotts.ConnectivityHooks(;
+        post = pe === nothing ? nothing : _rgf(pe), defer = if de === nothing
+            nothing
+        else
+            _rgf(de)
+        end,
         uses_global = !isempty(vetoes) || !isempty(inline),
-        exact_veto = any(k -> _global_rule(_connectivity_code(k)).window === nothing, vetoes), after_slots = slots)
+        exact_veto = any(
+            k -> _global_rule(_connectivity_code(k)).window === nothing,
+            vetoes
+        ), after_slots = slots,
+        window = isempty(windows) ? 0 : maximum(windows)
+    )
 end
 
 # The copy temperature: a copy-scope expression, or a cell-scope one evaluated for the
 # gaining and losing cells and combined (`combine`, default `min`); the medium never
 # contributes (CompuCell3D/Morpheus convention).
 function _temperature_expr(c::CompiledPottsSystem, T)
-    sw = getfield(c.sys, :sweep)
-    rn = c.gather_names
+    sw = _p(getfield(c, :sys), :sweep)
+    rn = getfield(c, :gather_names)
     if _observed_scope(sw.temperature) === :cell
         tn = lower(sw.temperature, _cell_env(T, :new, rn; kind = :k_new))
         to = lower(sw.temperature, _cell_env(T, :old, rn; kind = :k_old))
-        return :((st, p, prop, ctx) -> $(Expr(:block, _PROP_LOCALS, quote
-            new == 0 && return $T($to)
-            old == 0 && return $T($tn)
-            return $T($(sw.combine)($tn, $to))
-        end)))
+        return :(
+            (st, p, prop, ctx) -> $(
+                Expr(
+                    :block, _PROP_LOCALS, quote
+                        new == 0 && return $T($to)
+                        old == 0 && return $T($tn)
+                        return $T($(sw.combine)($tn, $to))
+                    end
+                )
+            )
+        )
     end
-    return _share_shell(:((st, p, prop, ctx) -> $(Expr(:block, _PROP_LOCALS,
-        :(return $T($(lower(sw.temperature, _proposal_env(T, rn)))))))))
+    return _share_shell(
+        :(
+            (st, p, prop, ctx) -> $(
+                Expr(
+                    :block, _PROP_LOCALS,
+                    :(return $T($(lower(sw.temperature, _proposal_env(T, rn)))))
+                )
+            )
+        )
+    )
 end
 
 # ---------------------------------------------------------------------------------------
@@ -597,16 +1562,24 @@ the hoisted folds (`_integral_hoist`), then one `CellReduce` per integral (the s
 expression `x` summed over each cell)."""
 function _integral_phases(c::CompiledPottsSystem, T; observed = false)
     reduces, folds = _integral_reduces(c, T; observed)
-    return _integral_refresh(T, c.gather_names, reduces, folds, eachindex(reduces))
+    return _integral_refresh(
+        T, getfield(c, :gather_names), reduces, folds, eachindex(reduces)
+    )
 end
 
 # One `CellReduce` per stored integral operand (with `observed = true`, also those read only
 # by `@observed`, D-120), and the slots of each one's hoisted folds.
 function _integral_reduces(c::CompiledPottsSystem, T; observed = false)
-    env = _site_env(T, :i, c.gather_names; mcs = :mcs, key = :key)
-    ints, folds = _integrals_folds(c.sys; observed)
-    return Any[CorePotts.CellReduce((:cell, _integral_name(x)), _rgf(:((st, p, ctx, key, mcs, i) -> $(lower(x, env)))))
-               for x in ints], folds
+    env = _site_env(T, :i, getfield(c, :gather_names); mcs = :mcs, key = :key)
+    ints, folds = _integrals_folds(getfield(c, :sys); observed)
+    return Any[
+            CorePotts.CellReduce(
+                (:cell, _integral_name(x)),
+                _rgf(:((st, p, ctx, key, mcs, i) -> $(lower(x, env))))
+            )
+            for x in ints
+        ],
+        folds
 end
 
 # The refresh of the integrals `js`: their hoisted folds (one model phase, each fold once),
@@ -616,10 +1589,16 @@ function _integral_refresh(T, rn, reduces, folds, js)
     for j in js, sl in folds[j]
         any(q -> q.first === sl.first, slots) || push!(slots, sl)
     end
-    return Any[(isempty(slots) ? () : (_slots_phase(T, slots, rn),))..., (reduces[j] for j in js)...]
+    return Any[
+        (isempty(slots) ? () : (_slots_phase(T, slots, rn),))..., (
+            reduces[j]
+                for j in js
+        )...,
+    ]
 end
 
-# Indices (into `_integrals(sys)`) of the integrals `integral(x)` read in the expressions `xs`.
+# Indices (into `_integrals(sys)`) of the integrals `integral(x)` read in the expressions
+# `xs`.
 function _integrals_read(xs, ints)
     out = Int[]
     for x in xs
@@ -636,59 +1615,112 @@ end
 # Names the stage writes (its updates' left sides).
 _stage_writes(stage) = Set{Symbol}(_update_name(u) for u in stage.updates)
 
-_phases(c::CompiledPottsSystem, T, values, spec::SolverSpec) = first(_phases_parts(c, T, values, spec))
+function _phases(c::CompiledPottsSystem, T, values, spec::SolverSpec)
+    return first(_phases_parts(c, T, values, spec))
+end
 
-"""The model's MCS phase order (D-145): its `@schedule` placed, or the default order."""
-_phase_order(sys::PottsSystem) = isempty(getfield(sys, :schedule)) ? collect(SCHEDULE_PHASES) : _placed_schedule(getfield(sys, :schedule))
+"""The model's MCS phase order: its `@schedule` placed, or the default order."""
+function _phase_order(sys::PottsSystem)
+    if isempty(_p(sys, :schedule))
+        return _default_order(_convert_names(sys))
+    else
+        return _placed_schedule(_p(sys, :schedule), _convert_names(sys))
+    end
+end
 
 # The phases, and the last cell update phase with the columns it writes and its expression
-# (`(; phase, writes, expr)`, or `nothing`): a candidate to run with the lifecycle trigger (`_fuse_before`)
+# (`(; phase, writes, expr)`, or `nothing`): a candidate to run with the lifecycle trigger
+# (`_fuse_before`)
 #
-# The phases are built per canonical schedule phase (D-145): `before_mcs` and `after_mcs` (the
-# update blocks), `fields` (the PDE steps), `components` (cell and model ODEs, discrete
+# The phases are built per canonical schedule phase (D-145): `before_mcs` and `after_mcs`
+# (the update blocks), `fields` (the PDE steps), `components` (cell and model ODEs, discrete
 # components, links), `operators` (none yet), `end_mcs` (the boundary refresh and history);
 # the sweep carries the energy snapshots just before it and the post-sweep integral refresh
 # just after it. The MCS order lists them as `@schedule` places them, adjacent phases merged
-# into one tuple: the default order is `(before, SweepPhase(), after, LifecyclePhase(), end)`
-# with today's tuples, so a model without `@schedule` compiles to today's `step!`.
+# into one tuple: the default order is `(before, SweepPhase(), after, LifecyclePhase(),
+# end)` with today's tuples, so a model without `@schedule` compiles to today's `step!`.
 function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     cand = nothing
     reduces, folds = _integral_reduces(c, T)
     refresh(js) = _integral_refresh(T, rn, reduces, folds, js)
-    order = _phase_order(c.sys)
-    groups = Dict{Symbol, Vector{Any}}(n => Any[] for n in SCHEDULE_PHASES)
+    order = _phase_order(getfield(c, :sys))
+    groups = Dict{Symbol, Vector{Any}}(n => Any[] for n in order)
     # Integrals (D-042, D-120): fresh at every MCS boundary (and at init); the sweep and a
     # lifecycle with divisions move σ, and an update writing an integral's operand dirties
-    # it. One rule on the placed order (D-145): after each σ-moving entry, the integrals read
-    # before the next one are refreshed at once, except those an update block in between
-    # dirties (the block refreshes them itself: before the stage that reads them, and at its
-    # end for the entries after it); any integral still stale is refreshed just before an
-    # entry that reads it. In the default order this is exactly the earlier placement: the
-    # refresh at the head of the after-MCS phases, the per-stage and end-of-block refreshes,
-    # and none elsewhere.
-    s = c.sys
+    # it. One rule on the placed order (D-145): after each σ-moving entry, the integrals
+    # read before the next one are refreshed at once, except those an update block in
+    # between dirties (the block refreshes them itself: before the stage that reads them,
+    # and at its end for the entries after it); any integral still stale is refreshed just
+    # before an entry that reads it. In the default order this is exactly the earlier
+    # placement: the refresh at the head of the after-MCS phases, the per-stage and
+    # end-of-block refreshes, and none elsewhere.
+    s = getfield(c, :sys)
     ints = _integrals(s)
     all_ints = Set{Int}(eachindex(ints))
-    pde(eq) = info(arguments(_unwrap(eq.lhs))[1]).role in (:field, :site)
-    hasdiv = !isempty(getfield(s, :divisions))
+    pde(eq) = _field_lhs(eq) !== nothing
+    # every lifecycle rule moves σ or a cell's kind
+    hasdiv = _has_lifecycle_rules(s)
     # what each non-block entry reads (the uncompiled ticks: the compiled ones read their
     # population folds through slots)
-    reads = Dict{Symbol, Vector{Int}}(n => Int[] for n in SCHEDULE_PHASES)
-    reads[:fields] = _integrals_read(Any[eq.rhs for eq in getfield(s, :equations) if pde(eq)], ints)
-    reads[:components] = _integrals_read(Any[(eq.rhs for eq in getfield(s, :equations) if !pde(eq))...,
-            (r.when for r in getfield(s, :link_rules))..., (x for b in getfield(s, :discrete) for x in b.next)...], ints)
-    reads[:sweep] = _integrals_read(Any[getfield(s, :sweep).temperature], ints)
-    hasdiv && (reads[:lifecycle] = _integrals_read(Any[(d.when for d in getfield(s, :divisions))...,
-            (r for d in getfield(s, :divisions) for (_, r) in d.rules if !(r isa Split))...], ints))
+    reads = Dict{Symbol, Vector{Int}}(n => Int[] for n in order)
+    reads[:fields] = _integrals_read(
+        Any[eq.rhs for eq in _p(s, :equations) if pde(eq)],
+        ints
+    )
+    reads[:components] = _integrals_read(
+        Any[
+            (eq.rhs for eq in _p(s, :equations) if !pde(eq))...,
+            (r.when for r in _p(s, :link_rules))..., (
+                x for b in _p(s, :discrete)
+                    for x in b.next
+            )...,
+        ], ints
+    )
+    reads[:sweep] = _integrals_read(Any[_p(s, :sweep).temperature], ints)
+    hasdiv && (
+        reads[:lifecycle] = _integrals_read(
+            Any[
+                (d.when for d in _p(s, :divisions))...,
+                (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+                _event_rule_exprs(s)...,
+            ], ints
+        )
+    )
+    # a `@convert` pass reads the integrals in its expressions, and moves σ (R8, D-233)
+    convs = Dict{Symbol, ConvertSpec}(v.name => v for v in _p(s, :converts))
+    for (n, v) in convs
+        reads[n] = _integrals_read(_convert_exprs(v), ints)
+    end
     blocks = (:before_mcs, :after_mcs)
-    block_reads(n) = _integrals_read(Any[u.eq.rhs for u in getfield(s, :updates) if u.phase === n], ints)
+    function block_reads(n)
+        return _integrals_read(
+            Any[u.eq.rhs for u in _p(s, :updates) if u.phase === n], ints
+        )
+    end
     # an operand's reads include those of its hoisted folds
-    operands = [Set(n for y in Any[x, last.(folds[j])...] for (n, pre, _) in _reads(y) if !pre) for (j, x) in enumerate(ints)]
-    written(phase) = Set{Symbol}(_update_name(u) for u in getfield(s, :updates) if u.phase === phase)
-    dirtied(phase) = [j for j in eachindex(ints) if !isempty(intersect(operands[j], written(phase)))]
-    moves(n) = n === :sweep || (n === :lifecycle && hasdiv)
-    # the entries after position k up to the next σ-moving one (that one included) or `end_mcs`
+    operands = [
+        Set(
+            n for y in Iterators.flatten(((x,), last.(folds[j])))
+                for (n, pre, _) in _reads(y) if !pre
+        ) for (j, x) in enumerate(ints)
+    ]
+    function written(phase)
+        return Set{Symbol}(
+            _update_name(u)
+                for u in _p(s, :updates) if u.phase === phase
+        )
+    end
+    function dirtied(phase)
+        return [
+            j
+                for j in eachindex(ints)
+                if !isempty(intersect(operands[j], written(phase)))
+        ]
+    end
+    moves(n) = n === :sweep || (n === :lifecycle && hasdiv) || haskey(convs, n)
+    # the entries after position k up to the next σ-moving one (that one included) or
+    # `end_mcs`
     function ahead(k)
         out = Symbol[]
         for n in order[(k + 1):end]
@@ -699,20 +1731,34 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         return out
     end
     # update blocks (D-042): snapshots of previous values, then the ordered stages, each
-    # after its hoisted population folds; `stale` in, `stale` out. Run once to plan (`build =
-    # false`, nothing compiled) and once to build, in the compile order of the default layout.
+    # after its hoisted population folds; `stale` in, `stale` out. Run once to plan (`build
+    # = false`, nothing compiled) and once to build, in the compile order of the default
+    # layout.
     function run_block!(phase, stale, later, build)
         dst = groups[phase]
         dirty = dirtied(phase)
         if build
-            for (scope, n) in c.pre_snapshots[phase]
+            for (scope, n) in getfield(c, :pre_snapshots)[phase]
                 push!(dst, CorePotts.CopyPhase((scope, Symbol(n, :__pre)) => (scope, n)))
             end
         end
-        for stage in c.schedule[phase]
-            for j in _integrals_read(Any[(u.eq.rhs for u in stage.updates)..., (x for (_, x) in stage.pops)...], ints)
+        for stage in getfield(c, :schedule)[phase]
+            for j in _integrals_read(
+                    Any[
+                        (u.eq.rhs for u in stage.updates)...,
+                        (x for (_, x) in stage.pops)...,
+                    ],
+                    ints
+                )
                 j in stale || continue
-                build && append!(dst, stage.every == 1 ? refresh((j,)) : [_Gated(stage.every, ph) for ph in refresh((j,))])
+                build && append!(
+                    dst,
+                    if stage.every == 1
+                        refresh((j,))
+                    else
+                        [_Gated(stage.every, ph) for ph in refresh((j,))]
+                    end
+                )
                 stage.every == 1 && delete!(stale, j)      # a gated refresh leaves it stale
             end
             if build
@@ -723,14 +1769,24 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
                 if stage.scope === :site
                     append!(dst, _site_update_phases(c, T, stage.updates, stage.every, rn))
                 elseif stage.scope === :model
-                    push!(dst, CorePotts.ModelPhase(_rgf(_model_update_expr(c, T, stage.updates, stage.every, rn))))
+                    push!(
+                        dst,
+                        CorePotts.ModelPhase(
+                            _rgf(
+                                _model_update_expr(
+                                    c, T, stage.updates, stage.every, rn
+                                )
+                            )
+                        )
+                    )
                 elseif stage.scope === :edge
                     append!(dst, _edge_update_phases(c, T, stage.updates, stage.every, rn))
                 else
                     ex = _cell_update_expr(c, T, stage.updates, stage.every, rn)
                     ph = CorePotts.CellPhase(_rgf(ex))
                     push!(dst, ph)
-                    phase === :after_mcs && (cand = (; phase = ph, writes = _stage_writes(stage), expr = ex))
+                    phase === :after_mcs &&
+                        (cand = (; phase = ph, writes = _stage_writes(stage), expr = ex))
                 end
             end
             w = _stage_writes(stage)
@@ -768,71 +1824,106 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         end
         n === :end_mcs && (stale = Set{Int}())
     end
-    # build, in the compile order of the default layout (the fingerprint hashes the generated
-    # code in compile order): the post-sweep refresh, the blocks, the energy snapshots, the
-    # fields, the components, the boundary; then the refreshes only a schedule adds
+    # build, in the compile order of the default layout (the fingerprint hashes the
+    # generated code in compile order): the post-sweep refresh, the blocks, the energy
+    # snapshots, the fields, the components, the boundary; then the refreshes only a
+    # schedule adds
     postsweep = refresh(post[:sweep])
     for n in blocks
         run_block!(n, copy(binit[n]), blater[n], true)
     end
     # energy snapshots (D-041): after the before-MCS updates, constant during the sweep
-    snapshots = isempty(c.energy_snapshots) ? () : (_slots_phase(T, c.energy_snapshots, rn),)
-    # fields after the synchronous updates (MTK equations advance with the MCS clock)
-    dt = getfield(c.sys, :sweep).mcs_duration
-    bcs = _face_bcs(c)
-    for (x, rate) in c.fields
-        name = info(x).name
-        f = _rgf(:((st, p, ctx, key, mcs, i, c) -> $(lower(rate, _site_env(T, :i, rn; mcs = :mcs, key = :key, bc = bcs)))))
-        solver = spec.resolved[name]
-        sub = _auto_substeps(x, rate, values, dt, getfield(c.sys, :lattice), solver.substeps)
-        lowerclip = solver.lower
-        push!(groups[:fields], CorePotts.FieldStep((:site, name) => (:site, Symbol(name, :__next)), f;
-            dt = T(dt), substeps = sub, lower = lowerclip === nothing ? nothing : T(lowerclip),
-            clamp = _clamp_function(c, T, name)))
+    snapshots = if isempty(getfield(c, :energy_snapshots))
+        ()
+    else
+        (_slots_phase(T, getfield(c, :energy_snapshots), rn),)
     end
+    # fields after the synchronous updates (MTK equations advance with the MCS clock): the
+    # CPM inputs, then one field phase per solver group (fields.jl)
+    dt = Float64(_p(getfield(c, :sys), :sweep).mcs_duration)   # the run clock is Float64
+    fsteps, clamps = _field_phases(c, T, spec)
+    append!(groups[:fields], fsteps)
     # cell then model ODEs (model ODEs see the cells' new values; D-077 N3), one phase per
     # solver (`_ode_groups`; one group unless `solvers` sets a variable apart), after the
     # population folds their rates read. Several groups in a scope, or cell ODEs that read
     # another cell's unknowns (`_ode_scratch`), write scratch `x__ode`, published after the
-    # scope's last group, so every rate reads the pre-step state (Jacobi, P6.0n).
+    # scope's last group, so every rate reads the pre-step state (Jacobi).
     comps = groups[:components]
-    isempty(c.cell_ode_pops) || push!(comps, _slots_phase(T, c.cell_ode_pops, rn))
+    isempty(getfield(c, :cell_ode_pops)) ||
+        push!(comps, _slots_phase(T, getfield(c, :cell_ode_pops), rn))
     for scope in (:cell, :model)
-        ogroups = _ode_groups(scope === :cell ? c.cell_odes : c.model_odes, spec)
+        ogroups = _ode_groups(
+            if scope === :cell
+                getfield(c, :cell_odes)
+            else
+                getfield(c, :model_odes)
+            end, spec
+        )
         scratch = _ode_scratch(c, spec, scope)
         for (solver, odes) in ogroups
             # a host phase right after another one finds the queue idle (the previous one
-            # synchronized and only copied since): it skips its sync (P6.0v3, D-101)
+            # synchronized and only copied since): it skips its sync (D-101)
             sync = isempty(comps) || !(last(comps) isa _AdaptiveODE)
-            push!(comps, solver isa Adaptive ? _adaptive_phase(c, T, dt, scope, odes, solver; scratch, sync) :
-                         scope === :cell ? CorePotts.CellPhase(_rgf(_cell_ode_expr(c, T, dt, odes, solver; scratch))) :
-                         CorePotts.ModelPhase(_rgf(_model_ode_expr(c, T, dt, odes, solver; scratch))))
+            phase = if solver isa Adaptive
+                _adaptive_phase(c, T, dt, scope, odes, solver; scratch, sync)
+            elseif scope === :cell
+                CorePotts.CellPhase(_rgf(_cell_ode_expr(c, T, dt, odes, solver; scratch)))
+            else
+                CorePotts.ModelPhase(_rgf(_model_ode_expr(c, T, dt, odes, solver; scratch)))
+            end
+            push!(comps, phase)
         end
         scratch || continue
-        for (x, _) in (scope === :cell ? c.cell_odes : c.model_odes)
+        for (x, _) in (scope === :cell ? getfield(c, :cell_odes) : getfield(c, :model_odes))
             n = info(x).name
             push!(comps, CorePotts.CopyPhase((scope, n) => (scope, _ode_scratch_name(n))))
         end
     end
     append!(comps, _discrete_phases(c, T))
     append!(comps, _link_phases(c, T))
-    # at the MCS boundary (after the lifecycle): integrals, then history rings take the values
+    # at the MCS boundary (after the lifecycle): integrals, then history rings take the
+    # values
     boundary = refresh(eachindex(ints))
     finish = groups[:end_mcs]
     append!(finish, boundary)
-    for (n, _) in sort!(collect(_history_depths(c.sys)); by = first)
-        scope = any(x -> info(x).name === n && info(x).role === :model, getfield(c.sys, :variables)) ? :model : :site
-        push!(finish, CorePotts.HistoryPush(n => (scope, n)))
+    for (n, _) in sort!(collect(_history_depths(getfield(c, :sys))); by = first)
+        scope = _history_scope(getfield(c, :sys), n)
+        births = scope === :cell ? _history_births(n) : nothing
+        push!(finish, CorePotts.HistoryPush(n => (scope, n); births))
+    end
+    # the `@convert` passes (R8, D-233), compiled last (a model without them compiles as
+    # before)
+    for v in _p(s, :converts)
+        push!(groups[v.name], _convert_pass(c, T, v))
     end
     # the refreshes only a non-default order needs (empty in the default order)
-    prerefresh = Dict{Symbol, Vector{Any}}(n => refresh(js) for (n, js) in pre if !isempty(js))
-    postlife = haskey(post, :lifecycle) && !isempty(post[:lifecycle]) ? refresh(post[:lifecycle]) : Any[]
-    # masked clamps hold on a fresh initial state (D-145), before its derived quantities (a
-    # checkpoint restore and `anneal` run `at_init` without them: `CorePotts._derived`)
-    clamps = Any[CorePotts.FieldClamp(ph.field, ph.clamp) for ph in groups[:fields] if ph.clamp !== nothing]
+    prerefresh = Dict{Symbol, Vector{Any}}(
+        n => refresh(js)
+            for (n, js) in pre if !isempty(js)
+    )
+    postlife = if haskey(post, :lifecycle) && !isempty(post[:lifecycle])
+        refresh(post[:lifecycle])
+    else
+        Any[]
+    end
+    postconv = Dict{Symbol, Vector{Any}}(
+        n => (
+            if haskey(post, n) && !isempty(post[n])
+                refresh(post[n])
+            else
+                Any[]
+            end
+        ) for n in keys(convs)
+    )
+    # masked clamps hold on a fresh initial state (D-145), after its inputs and before its
+    # derived quantities (a checkpoint restore and `anneal` run `at_init` without them:
+    # `CorePotts.derived`)
     # the MCS order: entries of adjacent groups merged into one tuple
     entries = Any[]
+    rsched = _schedule_repeat(_p(s, :schedule))
+    rspan = 0:-1
     for n in order
+        rsched !== nothing && n === first(rsched.names) && (rspan = (length(entries) + 1):0)
         append!(entries, get(prerefresh, n, Any[]))
         if n === :sweep
             append!(entries, snapshots)
@@ -841,14 +1932,39 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         elseif n === :lifecycle
             push!(entries, CorePotts.LifecyclePhase())
             append!(entries, postlife)
+        elseif haskey(convs, n)
+            append!(entries, groups[n])
+            append!(entries, postconv[n])
         else
             append!(entries, groups[n])
         end
+        rsched !== nothing && n === last(rsched.names) &&
+            (rspan = first(rspan):length(entries))
+    end
+    # the sub-MCS repeat (`@schedule repeat(n, sweep(fraction = 1//n), …)`): its entries,
+    # with the refreshes they carry, become one `CorePotts.Repeat` entry
+    if rsched !== nothing
+        inner, run = Any[], Any[]
+        for e in entries[rspan]
+            if e isa CorePotts.SweepPhase
+                (push!(inner, Tuple(run), e); run = Any[])
+            else
+                push!(run, e)
+            end
+        end
+        push!(inner, Tuple(run))
+        log = _GENERATED[]
+        log === nothing || push!(log, Expr(:schedule_repeat, rsched.n, rsched.names...))
+        entries = Any[
+            entries[1:(first(rspan) - 1)];
+            CorePotts.Repeat(rsched.n, Tuple(inner));
+            entries[(last(rspan) + 1):end]
+        ]
     end
     mcs = Any[]
     run = Any[]
     for e in entries
-        if e isa Union{CorePotts.SweepPhase, CorePotts.LifecyclePhase}
+        if e isa Union{CorePotts.SweepPhase, CorePotts.LifecyclePhase, CorePotts.Repeat}
             push!(mcs, Tuple(run), e)
             run = Any[]
         else
@@ -858,41 +1974,65 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     push!(mcs, Tuple(run))
     extra = Any[(ph for (_, v) in sort!(collect(prerefresh); by = first) for ph in v)...]
     before = Any[groups[:before_mcs]..., snapshots...]
-    after = Any[postsweep..., groups[:after_mcs]..., groups[:fields]..., comps..., groups[:operators]..., postlife..., extra...]
-    phases = CorePotts.Phases(; before_mcs = Tuple(before), after_mcs = Tuple(after), end_mcs = Tuple(finish),
-        at_init = (clamps..., boundary..., snapshots...), mcs = Tuple(mcs))
+    after = Any[
+        postsweep..., groups[:after_mcs]..., groups[:fields]..., comps...,
+        groups[:operators]...,
+        (
+            ph for v in _p(s, :converts)
+                for ph in (groups[v.name]..., postconv[v.name]...)
+        )..., postlife..., extra...,
+    ]
+    phases = CorePotts.Phases(;
+        before_mcs = Tuple(before), after_mcs = Tuple(after), end_mcs = Tuple(finish),
+        at_init = (clamps..., boundary..., snapshots...), mcs = Tuple(mcs)
+    )
     return phases, cand
 end
 
-# F1 (P6.0v3, D-101): when the phase right before the lifecycle in the MCS order is a cell
-# update (`cand`) and the trigger reads the columns it writes only at the trigger's own cell,
-# the update moves into the lifecycle as `Lifecycle.before`: on a device, update and trigger
-# of a cell then run in one work item, one launch for both. Same code, same order (the host
-# planner runs `before` as its own launch first); the expressions and so the fingerprint are
-# unchanged.
+# D-101: when the phase right before the lifecycle in the MCS order is a cell
+# update (`cand`) and the trigger reads the columns it writes only at the trigger's own
+# cell, the update moves into the lifecycle as `Lifecycle.before`: on a device, update and
+# trigger of a cell then run in one work item, one launch for both. Same code, same order
+# (an MCS the lifecycle does not check runs `before` as its own launch); the expressions
+# and so the fingerprint are unchanged.
 function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     (lc === nothing || cand === nothing || lc.before !== nothing) && return phases, lc
     mcs = phases.mcs
     k = findfirst(e -> e isa CorePotts.LifecyclePhase, mcs)
-    (k > 1 && mcs[k - 1] isa Tuple && !isempty(mcs[k - 1]) && last(mcs[k - 1]) === cand.phase) || return phases, lc
-    _reads_own_only(_trigger_expr(c, T).args[2], cand.writes) || return phases, lc     # the body
-    fused = CorePotts.Lifecycle(lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
-        lc.rebuild!, lc.every, lc.rules, cand.phase.f!)
+    (
+        k > 1 && mcs[k - 1] isa Tuple && !isempty(mcs[k - 1]) &&
+            last(mcs[k - 1]) === cand.phase
+    ) || return phases, lc
+    # the body
+    _reads_own_only(_trigger_expr(c, T).args[2], cand.writes) || return phases, lc
+    fused = CorePotts.Lifecycle(
+        lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
+        lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
+        lc.daughter_kind, lc.transition!
+    )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
     after = (after[1:(j - 1)]..., after[(j + 1):end]...)
     mcs = ntuple(i -> i == k - 1 ? Base.front(mcs[i]) : mcs[i], length(mcs))
-    return CorePotts.Phases(phases.before_mcs, after, phases.end_mcs, phases.at_init, mcs), fused
+    return CorePotts.Phases(phases.before_mcs, after, phases.end_mcs, phases.at_init, mcs),
+        fused
 end
 
 # Whether generated cell code `ex` (of cell `c`) reads the cell columns `writes` only at its
 # own cell: as `st.cell.x[c]` or `Potts._cellval(st.cell.x, c)`. Any other use of such a
 # column, of the whole cell state (except a `_CELL_HELPER_READS` helper that reads none of
-# them) or of the whole state (except `Potts._cellkind(st, c)` with `kind` unwritten) is not.
+# them) or of the whole state (except `Potts._cellkind(st, c)` with `kind` unwritten) is
+# not.
 function _reads_own_only(ex, writes)
     ok = Ref(true)
-    column(x) = x isa Expr && x.head === :. && length(x.args) == 2 && x.args[1] == :(st.cell) &&
-                x.args[2] isa QuoteNode ? x.args[2].value : nothing
+    function column(x)
+        if x isa Expr && x.head === :. && length(x.args) == 2 && x.args[1] == :(st.cell) &&
+                x.args[2] isa QuoteNode
+            return x.args[2].value
+        else
+            return nothing
+        end
+    end
     own(col, i) = column(col) !== nothing && i === :c
     function visit(x)
         ok[] || return
@@ -903,19 +2043,26 @@ function _reads_own_only(ex, writes)
         elseif (n = column(x)) !== nothing
             n in writes && (ok[] = false)                   # a written column, not at `c`
         elseif x.head === :. && x.args[1] === :st && x.args[2] isa QuoteNode
-            return                                          # σ, site, model, history: never written
+            # σ, site, model, history: never written
+            return
         elseif x.head === :ref && length(x.args) == 2 && own(x.args[1], x.args[2])
             return
-        elseif x.head === :call && string(x.args[1]) == "Potts._cellval" && length(x.args) == 3 &&
-               own(x.args[2], x.args[3])
+        elseif x.head === :call && string(x.args[1]) == "Potts._cellval" &&
+                length(x.args) == 3 &&
+                own(x.args[2], x.args[3])
             return
-        elseif x.head === :call && string(x.args[1]) == "Potts._cellkind" && length(x.args) == 3 && x.args[2] === :st
+        elseif x.head === :call && string(x.args[1]) == "Potts._cellkind" &&
+                length(x.args) == 3 && x.args[2] === :st
             :kind in writes && (ok[] = false)
             visit(x.args[3])
         elseif x.head === :call && haskey(_CELL_HELPER_READS, string(x.args[1]))
             for a in x.args[2:end]
-                a == :(st.cell) ? (isempty(intersect(_CELL_HELPER_READS[string(x.args[1])], writes)) || (ok[] = false)) :
-                visit(a)
+                if a == :(st.cell)
+                    isempty(intersect(_CELL_HELPER_READS[string(x.args[1])], writes)) ||
+                        (ok[] = false)
+                else
+                    visit(a)
+                end
             end
         else
             foreach(visit, x.args)
@@ -926,11 +2073,31 @@ function _reads_own_only(ex, writes)
     return ok[]
 end
 
-"""One model phase computing the population folds `slots` (`name => fold`) into `st.model`."""
+"""
+The element type of the model slot of the hoisted fold `x`: `Int32` for a fold that picks
+a cell or a site (`argmax`, `only(cells(k))`), else the scalar type `T`.
+"""
+function _slot_type(T, x)
+    x = _unwrap(x)
+    (x isa SymbolicUtils.BasicSymbolic && iscall(x)) || return T
+    operation(x) in (gather, population) || return T
+    a = arguments(x)
+    return _element_kind(info(a[1]), a[1], a[end - 1]) === nothing ? T : Int32
+end
+
+"""
+One model phase computing the population folds `slots` (`name => fold`) into `st.model`.
+"""
 function _slots_phase(T, slots, rn)
     env = _model_env(T, rn; key = :key)
-    body = [:(@inbounds st.model.$(n)[1] = $T($(lower(x, env)))) for (n, x) in slots]
-    return CorePotts.ModelPhase(_rgf(:((st, p, ctx, key, mcs) -> $(Expr(:block, body..., :(return nothing))))))
+    # bounds: every model column has one entry
+    body = [
+        :(@inbounds st.model.$(n)[1] = $(_slot_type(T, x))($(lower(x, env))))
+            for (n, x) in slots
+    ]
+    return CorePotts.ModelPhase(
+        _rgf(:((st, p, ctx, key, mcs) -> $(Expr(:block, body..., :(return nothing)))))
+    )
 end
 
 # The cell ODEs `odes` of one solver (`D(x) ~ f` on cell variables, component equations;
@@ -941,82 +2108,143 @@ end
 # (several solver groups, or reads of other cells' unknowns: `_ode_scratch`) to `x__ode`,
 # where an empty cell slot copies its value through so the whole-array publish is exact.
 function _cell_ode_expr(c::CompiledPottsSystem, T, dt, odes, solver; scratch = false)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     ys, locals, bind = _ode_locals(odes)
     env = _cell_env(T, :c, rn; mcs = :mcs, key = :key, extra = (bind..., :time => :tt))
     names = [info(x).name for (x, _) in odes]
     outs = scratch ? _ode_scratch_name.(names) : names
-    body = _ode_steps(solver, T, dt, ys, [lower(_substitute_locals(rate, locals), env) for (_, rate) in odes])
-    live = scratch ? :(if !(@inbounds st.cell.volume[c] > 0)
-                         $([:(@inbounds st.cell.$(outs[i])[c] = st.cell.$(names[i])[c]) for i in eachindex(ys)]...)
-                         return nothing
-                     end) : :(@inbounds st.cell.volume[c] > 0 || return nothing)
-    return :((st, p, ctx, key, mcs, c) -> begin
-        $live
-        $([:($(ys[i]) = $T(@inbounds st.cell.$(names[i])[c])) for i in eachindex(ys)]...)
-        $body
-        $([:(@inbounds st.cell.$(outs[i])[c] = $(ys[i])) for i in eachindex(ys)]...)
-        return nothing
-    end)
+    body = _ode_steps(
+        solver, T, dt, ys,
+        [lower(_substitute_locals(rate, locals), env) for (_, rate) in odes]
+    )
+    live = if scratch
+        # bounds: the cell phase runs over c ∈ 1:capacity, every cell column's length
+        :(
+            if !(@inbounds st.cell.volume[c] > 0)
+                $(
+                    [
+                        :(@inbounds st.cell.$(outs[i])[c] = st.cell.$(names[i])[c])
+                            for i in eachindex(ys)
+                    ]...
+                )
+                return nothing
+            end
+        )
+    else
+        :(@inbounds st.cell.volume[c] > 0 || return nothing)
+    end
+    return :(
+        (st, p, ctx, key, mcs, c) -> begin
+            $live
+            $(
+                [
+                    :($(ys[i]) = $T(@inbounds st.cell.$(names[i])[c]))
+                        for i in eachindex(ys)
+                ]...
+            )
+            $body
+            $([:(@inbounds st.cell.$(outs[i])[c] = $(ys[i])) for i in eachindex(ys)]...)
+            return nothing
+        end
+    )
 end
 
 # Model ODEs (`D(x) ~ rhs` on model variables): the same fixed-step solver, one work item.
 function _model_ode_expr(c::CompiledPottsSystem, T, dt, odes, solver; scratch = false)
     ys, locals, bind = _ode_locals(odes)
-    env = _model_env(T, c.gather_names; key = :key, extra = (bind..., :time => :tt))
+    env = _model_env(
+        T, getfield(c, :gather_names); key = :key, extra = (
+            bind..., :time => :tt,
+        )
+    )
     names = [info(x).name for (x, _) in odes]
     outs = scratch ? _ode_scratch_name.(names) : names
-    body = _ode_steps(solver, T, dt, ys, [lower(_substitute_locals(rate, locals, :model), env) for (_, rate) in odes])
-    return :((st, p, ctx, key, mcs) -> begin
-        $([:($(ys[i]) = $T(@inbounds st.model.$(names[i])[1])) for i in eachindex(ys)]...)
-        $body
-        $([:(@inbounds st.model.$(outs[i])[1] = $(ys[i])) for i in eachindex(ys)]...)
-        return nothing
-    end)
+    body = _ode_steps(
+        solver, T, dt, ys,
+        [lower(_substitute_locals(rate, locals, :model), env) for (_, rate) in odes]
+    )
+    return :(
+        (st, p, ctx, key, mcs) -> begin
+            # bounds: every model column has one entry
+            $(
+                [
+                    :($(ys[i]) = $T(@inbounds st.model.$(names[i])[1]))
+                        for i in eachindex(ys)
+                ]...
+            )
+            $body
+            $([:(@inbounds st.model.$(outs[i])[1] = $(ys[i])) for i in eachindex(ys)]...)
+            return nothing
+        end
+    )
 end
 
-# Adaptive host integration (`ode_solver = Adaptive(alg)`, or a `solvers` entry): an in-place
-# SciML right-hand side `f!(du, u, (st, p, ctx, mcs, c), t)` from the same lowered rates of
-# the ODEs `odes` of that solver, and a phase that keeps one integrator (created on first
-# use) and re-initializes it per cell / per MCS.
-function _adaptive_phase(c::CompiledPottsSystem, T, dt, scope, odes, solver; scratch = false, sync = true)
+# Adaptive host integration (`ode_solver = Adaptive(alg)`, or a `solvers` entry): an
+# in-place SciML right-hand side `f!(du, u, (st, p, ctx, mcs, c), t)` from the same lowered
+# rates of the ODEs `odes` of that solver, and a phase that keeps one integrator (created on
+# first use) and re-initializes it per cell / per MCS.
+function _adaptive_phase(
+        c::CompiledPottsSystem, T, dt, scope, odes, solver; scratch = false, sync = true
+    )
     ys, locals, bind = _ode_locals(odes)
-    env = scope === :cell ? _cell_env(T, :c, c.gather_names; mcs = :mcs, extra = (bind..., :time => :tt)) :
-          _model_env(T, c.gather_names; extra = (bind..., :time => :tt))
+    env = if scope === :cell
+        _cell_env(
+            T, :c, getfield(c, :gather_names); mcs = :mcs, extra = (bind..., :time => :tt)
+        )
+    else
+        _model_env(T, getfield(c, :gather_names); extra = (bind..., :time => :tt))
+    end
     rates = [lower(_substitute_locals(rate, locals, scope), env) for (_, rate) in odes]
-    f = _rgf(:((du, u, P, tt) -> begin
-        (st, p, ctx, mcs, c) = P
-        $([:($(ys[i]) = u[$i]) for i in eachindex(ys)]...)
-        $([:(du[$i] = $(rates[i])) for i in eachindex(ys)]...)
-        return nothing
-    end))
+    f = _rgf(
+        :(
+            (du, u, P, tt) -> begin
+                (st, p, ctx, mcs, c) = P
+                $([:($(ys[i]) = u[$i]) for i in eachindex(ys)]...)
+                $([:(du[$i] = $(rates[i])) for i in eachindex(ys)]...)
+                return nothing
+            end
+        )
+    )
     names = [info(x).name for (x, _) in odes]
-    return _AdaptiveODE(f, solver.alg, solver.kwargs, names, scratch ? _ode_scratch_name.(names) : names, scope, T,
-        Float64(dt), _state_reads(rates), sync, Dict{UInt, Tuple{WeakRef, Any}}(), ReentrantLock())
+    return _AdaptiveODE(
+        f, solver.alg, solver.kwargs, names,
+        scratch ? _ode_scratch_name.(names) : names, scope, T,
+        Float64(dt), _state_reads(rates), sync, Dict{UInt, Tuple{WeakRef, Any}}(),
+        ReentrantLock()
+    )
 end
 
 # The state leaves generated host code reads (D-092): `nothing` when it uses the state in a
 # way this scan does not follow (then the caller copies everything), else the leaves as
-# `(; σ, cell, site, model, history)` (Bool and tuples of names). It follows `st.σ`,
-# `st.<part>.<name>`, `alias.<name>` for `alias` bound to `st.cell` (a `HostPhase` body's
-# `cell`), the cell helpers below given the whole cell state, and `Potts._cellkind` /
-# `CorePotts.owner_kind`. `length`/`size` of a leaf read only its shape (not a read).
+# `(; ownership, cell, site, model, history)` (Bool and tuples of names). It follows
+# `st.ownership`, `st.<part>.<name>`, `alias.<name>` for `alias` bound to `st.cell` (a
+# `HostPhase` body's `cell`), the cell helpers below given the whole cell state, and
+# `Potts._cellkind` / `CorePotts.owner_kind`. `length`/`size` of a leaf read only its shape
+# (not a read).
 const _CELL_HELPER_READS = Dict{String, Tuple{Vararg{Symbol}}}(
-    "CorePotts.centroid_distance" => (:volume, :anchor, :m1), "CorePotts.centroid" => (:volume, :anchor, :m1),
-    "CorePotts.centroid_position" => (:volume, :anchor, :m1), "Potts._centroid_axis" => (:volume, :anchor, :m1),
-    "Potts._displacement_axis" => (:volume, :anchor, :m1), "CorePotts.major_length" => (:volume, :m1, :m2),
-    "CorePotts.cluster_of" => (:cluster,))
+    "CorePotts.centroid_distance" => (:volume, :anchor, :m1), "CorePotts.centroid" =>
+        (:volume, :anchor, :m1),
+    "CorePotts.centroid_position" => (:volume, :anchor, :m1), "Potts._centroid_axis" =>
+        (:volume, :anchor, :m1),
+    "Potts._displacement_axis" => (:volume, :anchor, :m1), "CorePotts.major_length" =>
+        (:volume, :m1, :m2),
+    "CorePotts.cluster_of" => (:cluster,)
+)
+# (the reference helpers `Potts._deref_*`, `_sibling`, `_birth` are not listed: code calling
+# them reads the whole cell state, conservatively)
 function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
     σ = Ref(false)
     whole = Ref(false)
     parts = Dict(p => Set{Symbol}() for p in (:cell, :site, :model, :history))
     iscell(x) = x == :(st.cell) || (alias !== nothing && x === alias)
     function leaf(x)                  # (part, name) of a leaf access, or nothing
-        x isa Expr && x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode || return nothing
+        x isa Expr && x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode ||
+            return nothing
         a, n = x.args[1], x.args[2].value
-        a === :st && n === :σ && return (:σ, :σ)
+        a === :st && n === :ownership && return (:ownership, :ownership)
         iscell(a) && return (:cell, n)
-        a isa Expr && a.head === :. && a.args[1] === :st && a.args[2] isa QuoteNode && a.args[2].value in keys(parts) &&
+        a isa Expr && a.head === :. && a.args[1] === :st && a.args[2] isa QuoteNode &&
+            a.args[2].value in keys(parts) &&
             return (a.args[2].value, n)
         return nothing
     end
@@ -1027,21 +2255,27 @@ function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
         elseif x isa Expr
             l = leaf(x)
             if l !== nothing
-                l[1] === :σ ? (σ[] = true) : push!(parts[l[1]], l[2])
+                l[1] === :ownership ? (σ[] = true) : push!(parts[l[1]], l[2])
             elseif iscell(x)
                 whole[] = true
             elseif x.head === :. && any(p -> x == Expr(:., :st, QuoteNode(p)), keys(parts))
                 whole[] = true                          # a whole part passed somewhere
-            elseif x.head === :call && x.args[1] in (:length, :size) && length(x.args) >= 2 && leaf(x.args[2]) !== nothing
+            elseif x.head === :call && x.args[1] in (:length, :size) &&
+                    length(x.args) >= 2 && leaf(x.args[2]) !== nothing
                 foreach(visit, x.args[3:end])           # the shape only
-            elseif x.head === :call && string(x.args[1]) in ("Potts._cellkind", "CorePotts.owner_kind") &&
-                   length(x.args) >= 2 && x.args[2] === :st
+            elseif x.head === :call &&
+                    string(x.args[1]) in ("Potts._cellkind", "CorePotts.owner_kind") &&
+                    length(x.args) >= 2 && x.args[2] === :st
                 push!(parts[:cell], :kind)
                 string(x.args[1]) == "CorePotts.owner_kind" && (σ[] = true)
                 foreach(visit, x.args[3:end])
             elseif x.head === :call && haskey(_CELL_HELPER_READS, string(x.args[1]))
                 for a in x.args[2:end]
-                    iscell(a) ? union!(parts[:cell], _CELL_HELPER_READS[string(x.args[1])]) : visit(a)
+                    if iscell(a)
+                        union!(parts[:cell], _CELL_HELPER_READS[string(x.args[1])])
+                    else
+                        visit(a)
+                    end
                 end
             else
                 foreach(visit, x.args)
@@ -1052,7 +2286,10 @@ function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
     foreach(visit, exprs)
     whole[] && return nothing
     sorted(p) = Tuple(sort!(collect(parts[p])))
-    return (; σ = σ[], cell = sorted(:cell), site = sorted(:site), model = sorted(:model), history = sorted(:history))
+    return (;
+        ownership = σ[], cell = sorted(:cell), site = sorted(:site),
+        model = sorted(:model), history = sorted(:history),
+    )
 end
 
 # One SciML integrator per trajectory, keyed by the identity of its live state array (held
@@ -1067,43 +2304,59 @@ struct _AdaptiveODE{F, A, K, R}
     scope::Symbol
     T::Type
     dt::Float64
-    reads::R                     # the state leaves the rates read (`_state_reads`; `nothing`: all)
-    sync::Bool                   # synchronize first (`false`: right after another host phase,
-                                 # which synchronized and enqueued nothing but its copies)
+    # the state leaves the rates read (`_state_reads`; `nothing`: all)
+    reads::R
+    # synchronize first (`false`: right after another host phase, which synchronized and
+    # enqueued nothing but its copies)
+    sync::Bool
     integrators::Dict{UInt, Tuple{WeakRef, Any}}
     lock::ReentrantLock
 end
 
-(ph::_AdaptiveODE)(st, p, ctx, key, mcs, backend) = CorePotts._run_phase(ph, st, p, ctx, key, mcs, backend, nothing)
+function (ph::_AdaptiveODE)(st, p, ctx, key, mcs, backend)
+    return CorePotts.run_phase(ph, st, p, ctx, key, mcs, backend, nothing)
+end
 
 # `stats`: the integrator's `PottsStats`, counting the host copies (D-085)
-function CorePotts._run_phase(ph::_AdaptiveODE, st, p, ctx, key, mcs, backend, stats)
-    ph.sync && CorePotts._sync!(stats, backend)
-    owner = st.σ                                   # identifies the trajectory
+function CorePotts.run_phase(ph::_AdaptiveODE, st, p, ctx, key, mcs, backend, stats)
+    ph.sync && CorePotts.sync!(stats, backend)
+    owner = st.ownership                                   # identifies the trajectory
     cpu = backend isa KernelAbstractions.CPU
     host = cpu ? st : _adaptive_host_state(ph, stats, backend, st)
-    hp = cpu ? p : CorePotts._adapt_host(stats, p)     # Potts' parameters are isbits: nothing to copy
-    hctx = merge(ctx, (; lattice = CorePotts._host_lattice(stats, ctx.lattice)))
+    # Potts' parameters are isbits: nothing to copy
+    hp = cpu ? p : CorePotts.adapt_host(stats, p)
+    hctx = merge(ctx, (; lattice = CorePotts.host_lattice(stats, ctx.lattice)))
     part = ph.scope === :cell ? host.cell : host.model
     arrays = [getfield(part, n) for n in ph.names]
     outs = [getfield(part, n) for n in ph.outs]
     u = zeros(ph.T, length(arrays))
     t0 = mcs * ph.dt
-    advance!(P, c) = begin
+    function advance!(P, c)
         integ = lock(() -> _cached_integrator(ph.integrators, owner), ph.lock)
         if integ === nothing || typeof(integ.p) !== typeof(P)
             prob = SciMLBase.ODEProblem{true}(ph.f, copy(u), (t0, t0 + ph.dt), P)
-            integ = SciMLBase.init(prob, ph.alg; save_everystep = false, save_start = false, ph.kwargs...)
+            integ = SciMLBase.init(
+                prob, ph.alg; save_everystep = false, save_start = false, ph.kwargs...
+            )
             lock(() -> _cache_integrator!(ph.integrators, owner, integ), ph.lock)
         else
-            integ.p = P                       # before `reinit!`: its initial-dt guess evaluates the rate
-            SciMLBase.reinit!(integ, u; t0, tf = t0 + ph.dt, erase_sol = true, reset_dt = true)
+            # before `reinit!`: its initial-dt guess evaluates the rate
+            integ.p = P
+            SciMLBase.reinit!(
+                integ, u; t0, tf = t0 + ph.dt, erase_sol = true, reset_dt = true
+            )
         end
         SciMLBase.solve!(integ)
-        SciMLBase.successful_retcode(integ.sol) || error("Adaptive ODE integration failed at MCS $mcs" *
-                                                         (c == 0 ? "" : " (cell $c)") * ": retcode $(integ.sol.retcode)")
+        if !SciMLBase.successful_retcode(integ.sol)
+            LatticeFields.Exec.VERBOSE[] &&
+                @warn "Adaptive ODE integration failed at MCS $mcs" *
+                (c == 0 ? "" : " (cell $c)") * ": retcode $(integ.sol.retcode)"
+            stats !== nothing && (stats.ode_code = integ.sol.retcode)
+            return nothing
+        end
         return integ.u
     end
+    ok = true
     if ph.scope === :cell
         for c in 1:length(host.cell.kind)
             if !(host.cell.volume[c] > 0)
@@ -1114,6 +2367,10 @@ function CorePotts._run_phase(ph::_AdaptiveODE, st, p, ctx, key, mcs, backend, s
                 u[i] = a[c]
             end
             v = advance!((host, hp, hctx, mcs, c), c)
+            if v === nothing
+                ok = false
+                break
+            end
             for (i, o) in enumerate(outs)
                 o[c] = v[i]
             end
@@ -1123,30 +2380,58 @@ function CorePotts._run_phase(ph::_AdaptiveODE, st, p, ctx, key, mcs, backend, s
             u[i] = a[1]
         end
         v = advance!((host, hp, hctx, mcs, 0), 0)
-        for (i, o) in enumerate(outs)
-            o[1] = v[i]
+        if v === nothing
+            ok = false
+        else
+            for (i, o) in enumerate(outs)
+                o[1] = v[i]
+            end
         end
     end
-    if !cpu
+    if ok && !cpu
         dst = ph.scope === :cell ? st.cell : st.model
-        foreach(n -> CorePotts._copy!(stats, getfield(dst, n), getfield(part, n)), ph.outs)
+        foreach(
+            n -> CorePotts.counted_copy!(stats, getfield(dst, n), getfield(part, n)),
+            ph.outs
+        )
     end
     return 0
 end
 
-# The host state of an adaptive solve on a device (D-092): the unknowns, the leaves the rates
-# read and, for cell ODEs, `volume` (dead cells are skipped) come down; scratch outputs are
-# host buffers (every entry is written); every other leaf stays on the device, unread.
+# The host state of an adaptive solve on a device (D-092): the unknowns, the leaves the
+# rates read and, for cell ODEs, `volume` (dead cells are skipped) come down; scratch
+# outputs are host buffers (every entry is written); every other leaf stays on the device,
+# unread.
 function _adaptive_host_state(ph::_AdaptiveODE, stats, backend, st)
     r = ph.reads
-    r === nothing && return CorePotts._snapshot(stats, backend, st)
-    cell, model = ph.scope === :cell ? ((r.cell..., ph.names..., :volume), r.model) : (r.cell, (r.model..., ph.names...))
-    host = CorePotts._host_leaves(stats, st; σ = r.σ, cell = unique(cell), model = unique(model), r.site, r.history)
-    fresh = Tuple(n for n in ph.outs if !(n in (ph.scope === :cell ? cell : model)))    # not copied down
+    r === nothing && return CorePotts.snapshot(stats, backend, st)
+    cell, model = if ph.scope === :cell
+        ((r.cell..., ph.names..., :volume), r.model)
+    else
+        (r.cell, (r.model..., ph.names...))
+    end
+    host = CorePotts.host_leaves(
+        stats, st; ownership = r.ownership, cell = unique(cell),
+        model = unique(model), r.site, r.history
+    )
+    # not copied down
+    fresh = Tuple(n for n in ph.outs if !(n in (ph.scope === :cell ? cell : model)))
     isempty(fresh) && return host
-    bufs(nt) = merge(nt, NamedTuple{fresh}(map(n -> CorePotts._host_buffer(getfield(nt, n)), fresh)))
-    return ph.scope === :cell ? CorePotts.CPMState(host.σ, bufs(host.cell), host.site, host.model, host.history) :
-           CorePotts.CPMState(host.σ, host.cell, host.site, bufs(host.model), host.history)
+    function bufs(nt)
+        return merge(
+            nt,
+            NamedTuple{fresh}(map(n -> CorePotts.host_buffer(getfield(nt, n)), fresh))
+        )
+    end
+    if ph.scope === :cell
+        return CorePotts.CPMState(
+            host.ownership, bufs(host.cell), host.site, host.model, host.history
+        )
+    else
+        return CorePotts.CPMState(
+            host.ownership, host.cell, host.site, bufs(host.model), host.history
+        )
+    end
 end
 
 function _cached_integrator(cache, owner)
@@ -1166,7 +2451,7 @@ function _ode_locals(odes)
     locals = Dict{Any, Any}()
     bind = Dict{Symbol, Any}()
     for (i, (x, _)) in enumerate(odes)
-        s = _tag(_sym(Symbol(:__y, i)), Info(:builtin, Symbol(:__y, i), nothing, (;)))
+        s = _tag(_sym(Symbol(:__y, i)), Entity(:builtin, Symbol(:__y, i), nothing, (;)))
         locals[_unwrap(x)] = _unwrap(s)
         bind[Symbol(:__y, i)] = ys[i]
     end
@@ -1176,7 +2461,7 @@ end
 # The ODE locals replace the current entity's unknowns, but not inside population folds nor
 # as the variable of an indexed read: `sum(h for c in cells)` and `h[j]` read the cells'
 # stored values (the state at the start of the MCS step, D-029, held over the whole step
-# through scratch `x__ode`, P6.0n), not `ncells` copies of this cell's local. The index of
+# through scratch `x__ode`), not `ncells` copies of this cell's local. The index of
 # a read is this cell's expression, so it does see the locals (`w[ifelse(h > 0, id, j)]`
 # follows the stepped `h`; `_index_reads!`). A literal `h[id]` is this cell's own
 # unknown, so it is the local (`_own_read`). (Model unknowns are one value everywhere, so
@@ -1188,25 +2473,34 @@ function _substitute_locals(rate, locals, scope = :cell)
     return _substitute_cell(rate, subs)
 end
 
-# The indexed reads `at(x, i)` outside population folds whose index `i` holds a local map
-# to `at(x, i′)` (`_index_reads!`); one substitution then applies them with the locals. A
-# rate without such reads substitutes exactly as before (same code).
+# The indexed reads `value_at(x, i)` outside population folds whose index `i` holds a local
+# map to `value_at(x, i′)` (`_index_reads!`); one substitution then applies them with the
+# locals. A rate without such reads substitutes exactly as before (same code).
 function _substitute_cell(x, subs)
     x = _unwrap(x)
     reads = _index_reads!(Dict{Any, Any}(), x, subs)
-    return Symbolics.substitute(x, isempty(reads) ? subs : merge(subs, reads); fold = Val(false),
-        filterer = _outside_populations)
+    return Symbolics.substitute(
+        x, isempty(reads) ? subs : merge(subs, reads); fold = Val(false),
+        filterer = _outside_populations
+    )
 end
-_outside_populations(ex) = !(iscall(ex) && operation(ex) in (population, at)) &&
-                           SymbolicUtils.default_substitute_filter(ex)
+function _outside_populations(ex)
+    return !(
+        iscall(ex) && (
+            operation(ex) === population ||
+                operation(ex) === value_at && length(arguments(ex)) == 2
+        )
+    ) &&
+        SymbolicUtils.default_substitute_filter(ex)
+end
 
 function _index_reads!(out, x, subs)
     (x isa SymbolicUtils.BasicSymbolic && iscall(x)) || return out
     (haskey(subs, x) || operation(x) === population) && return out
-    if operation(x) === at
+    if operation(x) === value_at && length(arguments(x)) == 2
         v, i = arguments(x)
         j = _substitute_cell(i, subs)
-        isequal(j, i) || (out[x] = _unwrap(at(Symbolics.wrap(v), Symbolics.wrap(j))))
+        isequal(j, i) || (out[x] = _unwrap(value_at(Symbolics.wrap(v), Symbolics.wrap(j))))
         return out
     end
     foreach(a -> _index_reads!(out, a, subs), arguments(x))
@@ -1227,16 +2521,47 @@ function _ode_steps(solver, T, dt, ys, rates)
     h = :($T($dt / $substeps))
     bindings(t, args) = Expr(:block, :(tt = $t), [:($(ys[i]) = $(args[i])) for i in 1:n]...)
     call(t, args...) = Expr(:let, bindings(t, args), :(($(rates...),)))
-    lowerclip = solver isa ExplicitEuler ? solver.lower : nothing
+    lowerclip = solver isa ExplicitEuler ? solver.lower_bound : nothing
     clip(v) = lowerclip === nothing ? v : :(max($v, $T($lowerclip)))
     step = if solver isa RK4
         k(j) = [Symbol(:k, j, :_, i) for i in 1:n]
         quote
             ($(k(1)...),) = $(call(:tt, ys...))
-            ($(k(2)...),) = $(call(:(tt + h / 2), [:($(ys[i]) + h / 2 * $(k(1)[i])) for i in 1:n]...))
-            ($(k(3)...),) = $(call(:(tt + h / 2), [:($(ys[i]) + h / 2 * $(k(2)[i])) for i in 1:n]...))
-            ($(k(4)...),) = $(call(:(tt + h), [:($(ys[i]) + h * $(k(3)[i])) for i in 1:n]...))
-            ($(ys...),) = ($([clip(:($(ys[i]) + h / 6 * ($(k(1)[i]) + 2 * $(k(2)[i]) + 2 * $(k(3)[i]) + $(k(4)[i])))) for i in 1:n]...),)
+            ($(k(2)...),) = $(
+                call(
+                    :(tt + h / 2), [
+                        :($(ys[i]) + h / 2 * $(k(1)[i]))
+                            for i in 1:n
+                    ]...
+                )
+            )
+            ($(k(3)...),) = $(
+                call(
+                    :(tt + h / 2), [
+                        :($(ys[i]) + h / 2 * $(k(2)[i]))
+                            for i in 1:n
+                    ]...
+                )
+            )
+            (
+                $(k(4)...),
+            ) = $(call(:(tt + h), [:($(ys[i]) + h * $(k(3)[i])) for i in 1:n]...))
+            ($(ys...),) = (
+                $(
+                    [
+                        clip(
+                            :(
+                                $(ys[i]) +
+                                    h / 6 *
+                                    (
+                                    $(k(1)[i]) + 2 * $(k(2)[i]) + 2 * $(k(3)[i]) +
+                                        $(k(4)[i])
+                                )
+                            )
+                        ) for i in 1:n
+                    ]...
+                ),
+            )
         end
     else
         quote
@@ -1246,82 +2571,152 @@ function _ode_steps(solver, T, dt, ys, rates)
     end
     return quote
         h = $h
-        for s in 1:$substeps
+        for s in 1:($substeps)
             tt = $T(mcs) * $T($dt) + $T(s - 1) * h
             $step
         end
     end
 end
 
-# Discrete components (P6.0k, D-065 Q9): one fused phase per clock and scope, after the ODEs
-# and before the links and the lifecycle. Every new value is computed from the pre-tick state
-# before any slot is written (Jacobi; a same-step read `x(k)` arrives already substituted by
-# `mtkcompile`), for live cells of each component's kinds. With several phases (cell and model
-# scope, or several clocks that may tick at the same MCS) every phase first writes scratch
-# slots `x__tick`, and the slots are published only after all of them ran, so no block ever
-# reads another's post-tick value. A model with a single phase writes its slots directly.
-_tick_groups(c::CompiledPottsSystem) = unique((b.scope, b.every, b.offset) for b in c.discrete)
-_tick_scratch(c::CompiledPottsSystem) = length(_tick_groups(c)) > 1 || _reads_other_cells_slots(c)
+# Discrete components (D-065 Q9): one fused phase per clock and scope, after the ODEs
+# and before the links and the lifecycle. Every new value is computed from the pre-tick
+# state before any slot is written (Jacobi; a same-step read `x(k)` arrives already
+# substituted by `mtkcompile`), for live cells of each component's kinds. With several
+# phases (cell and model scope, or several clocks that may tick at the same MCS) every phase
+# first writes scratch slots `x__tick`, and the slots are published only after all of them
+# ran, so no block ever reads another's post-tick value. A model with a single phase writes
+# its slots directly.
+function _tick_groups(c::CompiledPottsSystem)
+    return unique((b.scope, b.every, b.offset) for b in getfield(c, :discrete))
+end
+function _tick_scratch(c::CompiledPottsSystem)
+    return length(_tick_groups(c)) > 1 || _reads_other_cells_slots(c)
+end
 
-# A cell-scope tick that reads a discrete slot of another cell (`x[j]`, a gather, a fold that is
-# not hoisted, a link partner) must not see cells that already ticked: it needs scratch slots
-# even in a single phase (review P6.0k round 2). Reads of the cell's own slots do not.
+# A cell-scope tick that reads a discrete slot of another cell (`x[j]`, a gather, a fold
+# that is not hoisted, a link partner) must not see cells that already ticked: it needs
+# scratch slots even in a single phase. Reads of the cell's own slots do not.
 function _reads_other_cells_slots(c::CompiledPottsSystem)
-    slots = Set{Symbol}(info(x).name for b in c.discrete if b.scope === :cell for x in b.slots)
+    slots = Set{Symbol}(
+        info(x).name for b in getfield(c, :discrete) if b.scope === :cell
+            for x in b.slots
+    )
     isempty(slots) && return false
     hit = Ref(false)
-    reads_slot(y) = (found = Ref(false);
-        _walk_all(z -> (i = info(z); i !== nothing && i.role === :cell && i.name in slots && (found[] = true)), y); found[])
-    for b in c.discrete, x in b.next
+    function reads_slot(y)
+        found = Ref(false)
+        _walk_all(
+            z -> (
+                i = info(z);
+                i !== nothing && i.role === :cell && i.name in slots && (found[] = true)
+            ),
+            y
+        )
+        return found[]
+    end
+    for b in getfield(c, :discrete), x in b.next
         b.scope === :cell || continue
         _walk_all(x) do y
             hit[] && return
-            iscall(y) && operation(y) in (at, at2, gather, population) && reads_slot(y) && (hit[] = true)
+            iscall(y) && operation(y) in (value_at, gather, population) && reads_slot(y) &&
+                (hit[] = true)
         end
     end
     return hit[]
 end
 _tick_scratch_name(n::Symbol) = Symbol(n, :__tick)
 
-# MTK clock ticks at `t = offset + k·every` MCS happen after MCS `t - 1`: `mcs % every == mod(offset - 1, every)`
-_clocked(every, offset, ph) = every == 1 && offset == 0 ? ph : _Gated(every, mod(offset - 1, every), ph)
+# MTK clock ticks at `t = offset + k·every` MCS happen after MCS `t - 1`: `mcs % every ==
+# mod(offset - 1, every)`
+function _clocked(every, offset, ph)
+    return every == 1 && offset == 0 ? ph : _Gated(every, mod(offset - 1, every), ph)
+end
 
 function _discrete_phases(c::CompiledPottsSystem, T)
-    isempty(c.discrete) && return Any[]
-    rn = c.gather_names
+    isempty(getfield(c, :discrete)) && return Any[]
+    rn = getfield(c, :gather_names)
     scratch = _tick_scratch(c)
     computes = Any[]
     commits = Any[]
     for key in _tick_groups(c)
         scope, every, offset = key
-        bs = [b for b in c.discrete if (b.scope, b.every, b.offset) == key]
+        bs = [b for b in getfield(c, :discrete) if (b.scope, b.every, b.offset) == key]
         if scope === :cell
             used = Set(n for b in bs for x in b.next for (r, n) in _uses(x) if r === :model)
-            pops = [s for s in c.discrete_pops if s.first in used]
-            isempty(pops) || push!(computes, _clocked(every, offset, _slots_phase(T, pops, rn)))
-            push!(computes, _clocked(every, offset, CorePotts.CellPhase(_rgf(_tick_expr(bs, T, rn, :cell; scratch)))))
+            pops = [s for s in getfield(c, :discrete_pops) if s.first in used]
+            isempty(pops) ||
+                push!(computes, _clocked(every, offset, _slots_phase(T, pops, rn)))
+            push!(
+                computes,
+                _clocked(
+                    every, offset, CorePotts.CellPhase(
+                        _rgf(
+                            _tick_expr(
+                                bs, T, rn, :cell; scratch
+                            )
+                        )
+                    )
+                )
+            )
         else
-            push!(computes, _clocked(every, offset, CorePotts.ModelPhase(_rgf(_tick_expr(bs, T, rn, :model; scratch)))))
+            push!(
+                computes,
+                _clocked(
+                    every, offset, CorePotts.ModelPhase(
+                        _rgf(
+                            _tick_expr(
+                                bs, T, rn, :model; scratch
+                            )
+                        )
+                    )
+                )
+            )
         end
         scratch || continue
         for b in bs, x in b.slots
             n = info(x).name
-            push!(commits, _clocked(every, offset, CorePotts.CopyPhase((scope, n) => (scope, _tick_scratch_name(n)))))
+            push!(
+                commits,
+                _clocked(
+                    every, offset, CorePotts.CopyPhase(
+                        (scope, n) =>
+                            (scope, _tick_scratch_name(n))
+                    )
+                )
+            )
         end
     end
     return Any[computes..., commits...]
 end
 
 function _tick_expr(bs, T, rn, scope; scratch = false)
-    env = scope === :cell ? _cell_env(T, :c, rn; mcs = :mcs, key = :key) : _model_env(T, rn; key = :key)
+    env = if scope === :cell
+        _cell_env(T, :c, rn; mcs = :mcs, key = :key)
+    else
+        _model_env(T, rn; key = :key)
+    end
     arr(n) = scope === :cell ? :(st.cell.$n) : :(st.model.$n)
     idx = scope === :cell ? :c : 1
     dst(n) = arr(scratch ? _tick_scratch_name(n) : n)
     body = Any[]
     if scope === :cell
-        # a dead cell does not tick (its scratch keeps its value, so publishing leaves it unchanged)
-        keep = scratch ? [:(@inbounds $(dst(info(x).name))[c] = $(arr(info(x).name))[c]) for b in bs for x in b.slots] : Any[]
-        push!(body, :(@inbounds st.cell.volume[c] > 0 || $(Expr(:block, keep..., :(return nothing)))))
+        # a dead cell does not tick (its scratch keeps its value, so publishing leaves it
+        # unchanged)
+        keep = if scratch
+            [
+                :(@inbounds $(dst(info(x).name))[c] = $(arr(info(x).name))[c])
+                    for b in bs
+                    for x in b.slots
+            ]
+        else
+            Any[]
+        end
+        push!(
+            body, :(
+                @inbounds st.cell.volume[c] > 0 ||
+                    $(Expr(:block, keep..., :(return nothing)))
+            )
+        )
         any(b -> !isempty(b.kinds), bs) && push!(body, :(kc = Potts._cellkind(st, c)))
     end
     writes = Any[]
@@ -1347,18 +2742,26 @@ end
 # D-066 boundary (c): each `@link`/`@unlink` host phase first drops every link of a dead
 # cell (volume 0, killed by copies), before any condition is evaluated or link created, so
 # a stale degree or `linked` never blocks creation and no 0/0 centroid reaches `distance`.
-_drop_dead_links() = quote
-    for ea in 1:length(cell.kind)
-        cell.volume[ea] == 0 && CorePotts.remove_incident!(store, ea)
+function _drop_dead_links()
+    return quote
+        for ea in 1:length(cell.kind)
+            cell.volume[ea] == 0 && CorePotts.remove_incident!(store, ea)
+        end
     end
 end
 
+_ordered(c::CompiledPottsSystem, r::Symbol) =
+    any(x -> x.name === r && x.ordered, getfield(c, :relationships))
+
 function _link_phases(c::CompiledPottsSystem, T)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     out = Any[]
-    for r in c.link_rules
+    for r in getfield(c, :link_rules)
         store = _link_store(c, r.relationship, :cell; payloads = true)
-        defaults = [Expr(:kw, info(x).name, T(info(x).default)) for x in c.edge_vars[r.relationship]]
+        defaults = [
+            Expr(:kw, info(x).name, T(info(x).default))
+                for x in getfield(c, :edge_vars)[r.relationship]
+        ]
         body = if r.action === :unlink
             cond = lower(r.when, _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs))
             quote
@@ -1372,51 +2775,116 @@ function _link_phases(c::CompiledPottsSystem, T)
                 end
             end
         else
-            ab = lower(r.when, LowerEnv(T, :edge, Dict{Symbol, Any}(:a => :ea, :b => :eb, :distance => :ed, :mcs => :mcs), rn))
-            ba = lower(r.when, LowerEnv(T, :edge, Dict{Symbol, Any}(:a => :eb, :b => :ea, :distance => :ed, :mcs => :mcs), rn))
+            ab = lower(
+                r.when,
+                LowerEnv(
+                    T, :edge, Dict{Symbol, Any}(
+                        :a => :ea, :b => :eb, :distance =>
+                            :ed, :mcs => :mcs
+                    ), rn
+                )
+            )
+            ba = lower(
+                r.when,
+                LowerEnv(
+                    T, :edge, Dict{Symbol, Any}(
+                        :a => :eb, :b => :ea, :distance =>
+                            :ed, :mcs => :mcs
+                    ), rn
+                )
+            )
+            ordered = _ordered(c, r.relationship)
+            add = if ordered
+                # an ordered link runs from the end the condition holds for (`a`) to
+                # the other; a link that would branch the chain or close a cycle is not made
+                :(
+                    (
+                        $ab && CorePotts.add_chain_link!(store, ea, eb; $(defaults...))
+                    ) || (
+                        $ba && CorePotts.add_chain_link!(store, eb, ea; $(defaults...))
+                    )
+                )
+            else
+                :(($ab || $ba) && CorePotts.add_link!(store, ea, eb; $(defaults...)))
+            end
             quote
                 store = $store
                 $(_drop_dead_links())
-                g = CorePotts.contact_graph(st.σ, ctx.lattice, ctx.contact, length(cell.kind))
+                g = CorePotts.contact_graph(
+                    st.ownership, ctx.lattice, ctx.contact,
+                    length(cell.kind)
+                )
                 for ea in 1:length(cell.kind)
                     cell.volume[ea] > 0 || continue
-                    for eb in CorePotts.neighbors(g, ea)
+                    for eb in CorePotts.contact_neighbors(g, ea)
                         eb > ea || continue
                         CorePotts.linked(store, ea, eb) && continue
                         ed = CorePotts.centroid_distance($T, cell, ctx.lattice, ea, eb)
-                        ($ab || $ba) && CorePotts.add_link!(store, ea, eb; $(defaults...))
+                        $add
                     end
                 end
             end
         end
         f = _rgf(:((cell, st, p, ctx, mcs) -> $(Expr(:block, body, :(return nothing)))))
-        # D-092: the body writes only its relationship's columns; it reads what the scan finds
-        writes = (CorePotts.adjacency_name(r.relationship), (Symbol(:link_, info(x).name) for x in c.edge_vars[r.relationship])...)
+        # D-092: the body writes only its relationship's columns; it reads what the scan
+        # finds
+        writes = (
+            CorePotts.adjacency_name(r.relationship),
+            (
+                Symbol(:link_, info(x).name)
+                    for x in getfield(c, :edge_vars)[r.relationship]
+            )...,
+        )
         rd = _state_reads((body,); alias = :cell)
-        reads = rd === nothing || !all(isempty, (rd.site, rd.model, rd.history)) ? nothing :
-                Tuple(n for n in ((rd.σ ? (:σ,) : ())..., rd.cell...) if !(n in writes))
+        reads = if rd === nothing || !all(isempty, (rd.site, rd.model, rd.history))
+            nothing
+        else
+            Tuple(
+                n
+                    for n in ((rd.ownership ? (:ownership,) : ())..., rd.cell...)
+                    if !(n in writes)
+            )
+        end
         push!(out, CorePotts.HostPhase(f; every = r.every, reads, writes))
     end
     return out
 end
 
-
 function _site_update_phases(c, T, us, every, rn)
-    env = _site_env(T, :i, rn; mcs = :mcs, key = :key, bc = _face_bcs(c))
+    env = _site_env(T, :i, rn; mcs = :mcs, key = :key)
     names = [info(_unwrap(u.eq.lhs)).name for u in us]
-    buffered = any(in(c.scratch), names)
-    vals = [:($(Symbol(:v_, j)) = $(lower(u.eq.rhs, env))) for (j, u) in enumerate(us)]
-    writes = [begin
-        dst = buffered ? Symbol(n, :__next) : n
-        :(@inbounds st.site.$dst[i] = $(Symbol(:v_, j)))
-    end for (j, n) in enumerate(names)]
+    buffered = any(in(getfield(c, :scratch)), names)
+    vals = [
+        :(
+            $(Symbol(:v_, j)) = $(
+                _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
+            )
+        )
+            for (j, u) in enumerate(us)
+    ]
+    writes = [
+        begin
+            dst = buffered ? Symbol(n, :__next) : n
+            # bounds: the site phase runs over i ∈ 1:nsites, every site column's length
+            :(@inbounds st.site.$dst[i] = $(Symbol(:v_, j)))
+        end
+            for (j, n) in enumerate(names)
+    ]
     gate = every == 1 ? nothing : :(mcs % $every == 0 || return nothing)
-    f = _rgf(:((st, p, ctx, key, mcs, i) -> $(Expr(:block, gate, vals..., writes..., :(return nothing)))))
+    f = _rgf(
+        :(
+            (st, p, ctx, key, mcs, i) -> $(
+                Expr(
+                    :block, gate, vals..., writes..., :(return nothing)
+                )
+            )
+        )
+    )
     phases = Any[CorePotts.SitePhase(f)]
     if buffered
         for n in names
-            push!(phases, every == 1 ? CorePotts.CopyPhase((:site, n) => (:site, Symbol(n, :__next))) :
-                          _Gated(every, CorePotts.CopyPhase((:site, n) => (:site, Symbol(n, :__next)))))
+            copier = CorePotts.CopyPhase((:site, n) => (:site, Symbol(n, :__next)))
+            push!(phases, every == 1 ? copier : _Gated(every, copier))
         end
     end
     return phases
@@ -1432,162 +2900,171 @@ struct _Gated{P}
     phase::P
 end
 _Gated(every::Integer, phase) = _Gated(every, 0, phase)
-(g::_Gated{P})(st, p, ctx, key, mcs, backend) where {P} =
-    CorePotts._run_phase(g, st, p, ctx, key, mcs, backend, nothing)
-CorePotts._run_phase(g::_Gated{P}, st, p, ctx, key, mcs, backend, stats) where {P} =
-    mcs % g.every == g.offset ? CorePotts._run_phase(g.phase, st, p, ctx, key, mcs, backend, stats) : 0
+function (g::_Gated{P})(st, p, ctx, key, mcs, backend) where {P}
+    return CorePotts.run_phase(g, st, p, ctx, key, mcs, backend, nothing)
+end
+function CorePotts.run_phase(g::_Gated{P}, st, p, ctx, key, mcs, backend, stats) where {P}
+    return if mcs % g.every == g.offset
+        CorePotts.run_phase(g.phase, st, p, ctx, key, mcs, backend, stats)
+    else
+        0
+    end
+end
 
-_model_env(T, rn; mcs = :mcs, key = nothing, extra = ()) =
-    LowerEnv(T, :model, Dict{Symbol, Any}(:mcs => mcs, _draws(key, mcs, 0)..., extra...), rn)
+function _model_env(T, rn; mcs = :mcs, key = nothing, extra = ())
+    return LowerEnv(
+        T, :model,
+        Dict{Symbol, Any}(:mcs => mcs, _draws(key, mcs, 0)..., extra...), rn
+    )
+end
 
 function _model_update_expr(c, T, us, every, rn)
     env = _model_env(T, rn; key = :key)
-    vals = [:($(Symbol(:v_, j)) = $(lower(u.eq.rhs, env))) for (j, u) in enumerate(us)]
-    writes = [:(@inbounds st.model.$(info(_unwrap(u.eq.lhs)).name)[1] = $(Symbol(:v_, j))) for (j, u) in enumerate(us)]
+    vals = [
+        :(
+            $(Symbol(:v_, j)) = $(
+                _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
+            )
+        )
+            for (j, u) in enumerate(us)
+    ]
+    # bounds: every model column has one entry
+    writes = [
+        :(@inbounds st.model.$(info(_unwrap(u.eq.lhs)).name)[1] = $(Symbol(:v_, j)))
+            for (j, u) in enumerate(us)
+    ]
     gate = every == 1 ? nothing : :(mcs % $every == 0 || return nothing)
-    return :((st, p, ctx, key, mcs) -> $(Expr(:block, gate, vals..., writes..., :(return nothing))))
+    return :(
+        (st, p, ctx, key, mcs) -> $(
+            Expr(
+                :block, gate, vals..., writes..., :(return nothing)
+            )
+        )
+    )
 end
 
 function _cell_update_expr(c, T, us, every, rn)
     env = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
-    vals = [:($(Symbol(:v_, j)) = $(lower(u.eq.rhs, env))) for (j, u) in enumerate(us)]
-    writes = [:(@inbounds st.cell.$(info(_unwrap(u.eq.lhs)).name)[c] = $(Symbol(:v_, j))) for (j, u) in enumerate(us)]
+    vals = [
+        :(
+            $(Symbol(:v_, j)) = $(
+                _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
+            )
+        )
+            for (j, u) in enumerate(us)
+    ]
+    # bounds: the cell phase runs over c ∈ 1:capacity, every cell column's length
+    writes = [
+        :(@inbounds st.cell.$(info(_unwrap(u.eq.lhs)).name)[c] = $(Symbol(:v_, j)))
+            for (j, u) in enumerate(us)
+    ]
     gate = every == 1 ? nothing : :(mcs % $every == 0 || return nothing)
-    return :((st, p, ctx, key, mcs, c) -> $(Expr(:block, gate,
-        :(@inbounds st.cell.volume[c] > 0 || return nothing), vals..., writes..., :(return nothing))))
+    return :(
+        (st, p, ctx, key, mcs, c) -> $(
+            Expr(
+                :block, gate,
+                :(@inbounds st.cell.volume[c] > 0 || return nothing), vals..., writes...,
+                :(return nothing)
+            )
+        )
+    )
 end
 
 # Edge-scope updates of one stage (D-169): once per existing link `(ea, eb)` of the written
-# variables' relationship, run by the link's lower-numbered end `ea` (one work item per cell),
-# in the environment of `edges(rel)` and `@unlink` (`a`, `b`, `distance`, parameters, `mcs`,
-# the relationship's edge variables at slot `ek` of `ea`'s row). Every new value of the link
-# is computed before any is written, and each is written at both stored ends (`ek` in `ea`'s
-# row, its partner slot in `eb`'s): each slot is written and read by one work item only, so
-# the cells run in parallel. Links are neither created nor removed; empty slots and links
-# with a dead end (volume 0, whose centroid is 0/0: `link_delta` skips them too) are left as
-# they are.
-# One phase per relationship of the stage, in declaration order (an edge update reads only
-# its own relationship's variables, so they are independent).
+# variables' relationship, run by the link's lower-numbered end `ea` (one work item per
+# cell), in the environment of `edges(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
+# `mcs`, the relationship's edge variables at slot `ek` of `ea`'s row). Every new value of
+# the link is computed before any is written, and each is written at both stored ends (`ek`
+# in `ea`'s row, its partner slot in `eb`'s): each slot is written and read by one work item
+# only, so the cells run in parallel. Links are neither created nor removed; empty slots and
+# links with a dead end (volume 0, whose centroid is 0/0: `link_delta` skips them too) are
+# left as they are. One phase per relationship of the stage, in declaration order (an edge
+# update reads only its own relationship's variables, so they are independent).
 function _edge_update_phases(c, T, us, every, rn)
-    rel(u) = only(r for (r, vs) in c.edge_vars if any(x -> info(x).name === _update_name(u), vs))
-    return Any[CorePotts.CellPhase(_rgf(_edge_update_expr(c, T, r.name, filter(u -> rel(u) === r.name, us), every, rn)))
-               for r in c.relationships if any(u -> rel(u) === r.name, us)]
+    function rel(u)
+        return only(
+            r
+                for (r, vs) in getfield(c, :edge_vars)
+                if any(x -> info(x).name === _update_name(u), vs)
+        )
+    end
+    return Any[
+        CorePotts.CellPhase(
+            _rgf(
+                _edge_update_expr(
+                    c, T, r.name, filter(u -> rel(u) === r.name, us), every, rn
+                )
+            )
+        )
+            for r in getfield(c, :relationships) if any(u -> rel(u) === r.name, us)
+    ]
 end
 function _edge_update_expr(c, T, r::Symbol, us, every, rn)
     names = [info(_unwrap(u.eq.lhs)).name for u in us]
     env = _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs, mode = :edge_update)
-    vals = [:($(Symbol(:v_, j)) = $(lower(u.eq.rhs, env))) for (j, u) in enumerate(us)]
-    writes = [begin
-        col = :(st.cell.$(Symbol(:link_, n)))
-        :(@inbounds ($col[ek, ea] = $(Symbol(:v_, j)); $col[kb, eb] = $(Symbol(:v_, j))))
-    end for (j, n) in enumerate(names)]
+    vals = [
+        :(
+            $(Symbol(:v_, j)) = $(
+                _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
+            )
+        )
+            for (j, u) in enumerate(us)
+    ]
+    writes = [
+        begin
+            col = :(st.cell.$(Symbol(:link_, n)))
+            # bounds: ek, kb ≤ maxdegree rows; ea, eb are linked cell ids ≤ capacity
+            :(
+                @inbounds (
+                    $col[ek, ea] = $(Symbol(:v_, j));
+                    $col[kb, eb] = $(Symbol(:v_, j))
+                )
+            )
+        end
+            for (j, n) in enumerate(names)
+    ]
     gate = every == 1 ? nothing : :(mcs % $every == 0 || return nothing)
-    return :((st, p, ctx, key, mcs, c) -> $(Expr(:block, gate,
-        :(@inbounds st.cell.volume[c] > 0 || return nothing),
-        :(store = $(_link_store(c, r))),
-        :(ea = c),
-        :(for ek in 1:size(store.links, 1)
-            eb = @inbounds store.links[ek, ea]
-            eb > ea || continue                        # empty (0) or counted from `eb`
-            @inbounds st.cell.volume[eb] > 0 || continue
-            ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)
-            $(vals...)
-            kb = CorePotts.link_slot(store, eb, ea)    # ≥ 1: links are stored at both ends
-            $(writes...)
-        end),
-        :(return nothing))))
-end
-
-# Explicit-Euler substeps from a bound on the diffusion coefficient D (the factor multiplying
-# Δ(x)) and a bound k on the reaction's |∂f/∂x| (`_abs_bound`), `CorePotts.stable_substeps`,
-# computed from the current parameters every MCS (a `remake(p = …)` keeps the step stable).
-# An explicit `substeps = n` is a minimum: an unstable step silently diverges, so the stable
-# count wins when it is larger. A coefficient with no bound from the parameters needs `n`.
-# Only the field's own `Δ(x)` is its diffusion: `Δ(u)` of another field `u` is a source
-# term here (fields are stepped one after another, so `u` is fixed during this step), with
-# no part in ∂f/∂x.
-function _auto_substeps(x, rate, values, dt, lattice, n = nothing)
-    L = _unwrap(Symbolics.variable(:__Lap))
-    lap = Dict{Any, Any}()
-    xu = _unwrap(x)
-    _walk(y -> (iscall(y) && operation(y) === Δ && isequal(_unwrap(arguments(y)[1]), xu) && (lap[y] = L)), rate)
-    rate_L = _unwrap(Symbolics.substitute(rate, lap; fold = Val(false)))
-    coef = isempty(lap) ? 0 : _unwrap(Symbolics.derivative(Symbolics.wrap(rate_L), Symbolics.wrap(L)))
-    _warn_negative_diffusion(x, coef, values)
-    h = something(lattice.spacing, ntuple(_ -> 1.0, length(lattice.dims)))
-    env = _model_env(Float64, Dict{Any, Symbol}())
-    db = _abs_bound(coef, env)
-    if db !== nothing
-        reaction = isempty(lap) ? rate_L : Symbolics.substitute(rate_L, Dict{Any, Any}(L => 0); fold = Val(false))
-        kb = _rate_bound(x, reaction, env)
-        if kb === nothing
-            nm = info(x).name
-            n === nothing && @warn "the substep count of the field `$nm` counts diffusion only: no bound on the " *
-                                   "reaction's rate ∂f/∂$nm follows from the parameters (it is not linear in `$nm`, " *
-                                   "or its coefficient of `$nm` reads other state such as variables or `mcs`). If the " *
-                                   "reaction is fast, give `ExplicitEuler(; substeps = n)` with " *
-                                   "`n ≥ mcs_duration · (D · Σ 4/h² + max|∂f/∂$nm|) / 1.8`."
-            kb = 0.0
-        end
-        least = something(n, 1)
-        return _rgf(:(p -> max($least, CorePotts.stable_substeps($db, $(Float64(dt)), $h, $kb))))
-    end
-    n === nothing || return n
-    throw(ArgumentError("the diffusion coefficient of `$(info(x).name)` ($coef) is not bounded by the parameters; " *
-                        "give `PottsProblem` `field_solver = ExplicitEuler(; substeps = n)` " *
-                        "(or `solvers = [$(info(x).name) => ExplicitEuler(; substeps = n)]`)"))
-end
-
-# A diffusion coefficient below zero is anti-diffusion: the continuum problem is ill-posed
-# (every short wavelength grows), whatever the step. Warned at build time from the values the
-# problem is built with, for a parameter expression or a kind table `D[kind]`.
-function _warn_negative_diffusion(x, coef, values)
-    values === nothing && return
-    neg = false
-    if _param_only(coef)
-        w = _unwrap(Symbolics.substitute(coef, values; fold = Val(true)))
-        w = SymbolicUtils.isconst(w) ? SymbolicUtils.unwrap_const(w) : w
-        neg = w isa Real && w < 0
-    elseif iscall(coef) && (operation(coef) === at || operation(coef) === at2)
-        i = info(_unwrap(arguments(coef)[1]))
-        if i !== nothing && i.role === :kindtable
-            v = get(values, _unwrap(arguments(coef)[1]), nothing)
-            neg = v isa AbstractArray{<:Real} && any(<(0), v)
-        end
-    end
-    neg && @warn "the diffusion coefficient of the field `$(info(x).name)` ($coef) is negative: that is " *
-                 "anti-diffusion, an ill-posed problem whose short wavelengths grow without bound; " *
-                 "no substep count makes it stable"
-    return
-end
-
-# A host expression (in `p`) bounding |∂f/∂x| over every site and state, for the field's
-# reaction `f` (the rate without its diffusion term), or `nothing` when no bound follows from
-# the parameters alone (a reaction nonlinear in `x`, or a rate scaled by other state). For a
-# reaction linear in `x` the derivative is a parameter expression, possibly weighted by
-# indicators (`kind == medium`, `position[1] > 75`, each in {0, 1}), draws (`rand()`, in
-# (0, 1)) and kind-table entries (`δ[kind]`, bounded by the largest |entry|): `−k x`,
-# `−k x (kind == medium)` and `−k x rand()` are bounded by |k|.
-function _rate_bound(x, reaction, env)
-    d = try
-        _unwrap(Symbolics.derivative(Symbolics.wrap(reaction), Symbolics.wrap(x)))
-    catch
-        return nothing
-    end
-    return _abs_bound(d, env)
+    return :(
+        (st, p, ctx, key, mcs, c) -> $(
+            Expr(
+                :block, gate,
+                :(@inbounds st.cell.volume[c] > 0 || return nothing),
+                :(store = $(_link_store(c, r))),
+                :(ea = c),
+                :(
+                    for ek in 1:size(store.links, 1)
+                        eb = @inbounds store.links[ek, ea]
+                        # empty (0) or counted from `eb`
+                        eb > ea || continue
+                        @inbounds st.cell.volume[eb] > 0 || continue
+                        ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)
+                        $(vals...)
+                        # ≥ 1: links are stored at both ends
+                        kb = CorePotts.link_slot(store, eb, ea)
+                        $(writes...)
+                    end
+                ),
+                :(return nothing)
+            )
+        )
+    )
 end
 
 const _INDICATOR_OPS = (==, !=, <, <=, >, >=, !, &, |, xor)
 # operations a parameter-only expression may use (evaluated on the host from `p`)
-const _HOST_OPS = (_FLOAT_OPS..., +, -, *, ^, abs, min, max, ifelse, _intdiv, _INDICATOR_OPS...)
+const _HOST_OPS = (
+    _FLOAT_OPS..., +, -, *, ^, abs, min, max, ifelse, _intdiv, _INDICATOR_OPS...,
+)
 
-"""Whether `x` reads only parameters and constants through plain arithmetic."""
-function _param_only(x)
+"""Whether `x` reads only parameters and constants through plain arithmetic (`kind = true`:
+and the built-in `kind`, a kind-conditional cell-variable default, E1)."""
+function _param_only(x; kind = false)
     ok = Ref(true)
     _walk(x) do y
         i = info(y)
         if i !== nothing
-            i.role === :param || (ok[] = false)
+            (i.role === :param || (kind && i.role === :builtin && i.name === :kind)) ||
+                (ok[] = false)
         elseif iscall(y)
             operation(y) in _HOST_OPS || (ok[] = false)
         else
@@ -1597,49 +3074,15 @@ function _param_only(x)
     return ok[]
 end
 
-function _abs_bound(d, env)
-    d = _unwrap(d)
-    d isa SymbolicUtils.BasicSymbolic || return d isa Real ? Float64(abs(d)) : nothing
-    SymbolicUtils.isconst(d) && return _abs_bound(SymbolicUtils.unwrap_const(d), env)
-    _param_only(d) && return :(abs(Float64($(lower(d, env)))))
-    iscall(d) || return nothing
-    op, args = operation(d), arguments(d)
-    op in _INDICATOR_OPS && return 1.0
-    op === random_uniform && return 1.0                       # a draw, uniform in (0, 1)
-    if op === at || op === at2                                # a kind-table entry: the largest |entry|
-        i = info(_unwrap(args[1]))
-        return i !== nothing && i.role === :kindtable ? :(Float64(maximum(abs, p.$(i.name)))) : nothing
-    end
-    if op === ifelse
-        a, b = _abs_bound(args[2], env), _abs_bound(args[3], env)
-        return a === nothing || b === nothing ? nothing : :(max($a, $b))
-    end
-    if op === (/) && _param_only(args[2])
-        a = _abs_bound(args[1], env)
-        return a === nothing ? nothing : :($a / abs(Float64($(lower(args[2], env)))))
-    end
-    if op === (^) && SymbolicUtils.isconst(_unwrap(args[2]))
-        e = SymbolicUtils.unwrap_const(_unwrap(args[2]))
-        (e isa Real && isinteger(e) && e >= 0) || return nothing
-        a = _abs_bound(args[1], env)
-        return a === nothing ? nothing : :($a^$(Int(e)))
-    end
-    (op === (+) || op === (-) || op === (*)) || return nothing
-    bs = map(a -> _abs_bound(a, env), args)
-    any(isnothing, bs) && return nothing
-    return Expr(:call, op === (*) ? :* : :+, bs[sortperm(map(_code_key, bs))]...)   # canonical order (D-107)
-end
-
 # ---------------------------------------------------------------------------------------
 # Lifecycle
 
-# Rule cadences (P6.0f). Every lifecycle rule has its own `Every(n)`: it is checked at MCS
+# Rule cadences. Every lifecycle rule has its own `Every(n)`: it is checked at MCS
 # where `mcs % n == 0`. The whole lifecycle pass runs every `g = gcd(n…)` MCS
 # (`Lifecycle.every`: the other MCS skip the trigger kernel and its host sync), and a rule
 # whose `n` is not `g` is gated inside the trigger by `_cadence_gate`. A model whose rules
 # share one cadence (the default `Every(1)` included) generates no modulo gate at all.
-# Future lifecycle rules (`@remove`, `@transition`) that join the trigger take the same path:
-# include their cadence in `_lifecycle_every` and prefix their test with `_gated`.
+# `@transition` and `@retire` rules take the same path (`_lifecycle_rules`).
 _lifecycle_every(rules) = isempty(rules) ? 1 : gcd((r.every for r in rules)...)
 _cadence_gate(n, g) = n == g ? nothing : :(mcs % $n == 0)
 _gated(gate, test) = gate === nothing ? test : :($gate && $test)
@@ -1651,59 +3094,524 @@ _gated(gate, test) = gate === nothing ? test : :($gate && $test)
 # plain events and kind-gated state rules (no rule index at all).
 function _overlapping_rules(divisions)
     for (i, a) in enumerate(divisions), b in divisions[(i + 1):end]
-        typeof(a.domain) == typeof(b.domain) && _kinds_overlap(a.domain, b.domain) && return true
+        typeof(a.domain) == typeof(b.domain) && _kinds_overlap(a.domain, b.domain) &&
+            return true
     end
     return false
 end
 
-# The trigger: the event of cell `c` (the first rule that fires)
+# The lifecycle rules of a model, each with its cadence: retirements, transitions, divisions
+function _lifecycle_rules(c::CompiledPottsSystem)
+    s = getfield(c, :sys)
+    return Any[_p(s, :retirements); _p(s, :transitions); getfield(c, :divisions)]
+end
+
+# Rule indices. With `@transition` rules every event names its rules (`ruled_event`): the
+# index `i + M * j` holds the division rule `i` and the transition rule `j` that fired (0:
+# none), with `M` the number of division rules plus one. Without transitions `M = 0` and the
+# index is the division rule's alone (only when divisions overlap).
+_rule_base(c::CompiledPottsSystem) =
+    isempty(_p(getfield(c, :sys), :transitions)) ? 0 : length(getfield(c, :divisions)) + 1
+_ruled(c::CompiledPottsSystem) =
+    _rule_base(c) > 0 || _overlapping_rules(getfield(c, :divisions))
+# the test that division rule `i` fired, in a function of the rule index `rule`
+_division_fired(i, M) = M == 0 ? :(rule == $i) : :(rule % $M == $i)
+
+# The trigger: the event of cell `c`. A retirement wins; otherwise the first transition and
+# the first division that fire, a division with its transition (`transitioning`). Every
+# condition reads the state before the lifecycle.
 function _trigger_expr(c::CompiledPottsSystem, T)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
+    s = getfield(c, :sys)
     env = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
-    g = _lifecycle_every(c.divisions)
-    ruled = _overlapping_rules(c.divisions)
-    event(e, i) = ruled ? :(CorePotts.ruled_event($e, $i)) : e
-    # each rule divides by its own domain (P6.0a): cells(k…) → the cell alone, clusters(k…) →
-    # the whole cluster of the root (only the root's rule fires; compile.jl keeps kinds disjoint)
-    tests = map(enumerate(c.divisions)) do (i, d)
+    g = _lifecycle_every(_lifecycle_rules(c))
+    ruled = _ruled(c)
+    M = _rule_base(c)
+    kindtest(d) = _kindtest(:(Potts._cellkind(st, c)), d.kinds)
+    retires = map(_p(s, :retirements)) do r
+        _gated(
+            _cadence_gate(r.every, g),
+            :(
+                $(kindtest(r.domain)) && $(lower(r.when, env)) &&
+                    return CorePotts.EVENT_REMOVE
+            )
+        )
+    end
+    transitions = map(enumerate(_p(s, :transitions))) do (j, r)
+        _gated(
+            _cadence_gate(r.every, g),
+            :(
+                tj == 0 && Potts._cellkind(st, c) != $(_transition_target(s, r)) &&
+                    $(kindtest(r.domain)) &&
+                    $(lower(r.when, env)) && (tj = Int32($j))
+            )
+        )
+    end
+    function event(e, i)
+        ruled || return e
+        M == 0 && return :(CorePotts.ruled_event($e, $i))
+        return :(
+            CorePotts.ruled_event(
+                tj > 0 ? CorePotts.transitioning($e) : $e, Int32($i) + Int32($M) * tj
+            )
+        )
+    end
+    # each rule divides by its own domain: cells(k…) → the cell alone, clusters(k…) →
+    # the whole cluster of the root (only the root's rule fires; compile.jl keeps kinds
+    # disjoint)
+    tests = map(enumerate(getfield(c, :divisions))) do (i, d)
         gate = _cadence_gate(d.every, g)
         if d.domain isa ClusterDomain
-            _gated(gate, :(CorePotts.cluster_of(st.cell, c) == c && $(_kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)) &&
-                           $(lower(d.when, env)) && return $(event(:(CorePotts.EVENT_DIVIDE_CLUSTER), i))))
+            _gated(
+                gate, :(
+                    CorePotts.cluster_of(st.cell, c) == c &&
+                        $(_kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)) &&
+                        $(lower(d.when, env)) &&
+                        return $(event(:(CorePotts.EVENT_DIVIDE_CLUSTER), i))
+                )
+            )
         else
-            _gated(gate, :($(_kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)) && $(lower(d.when, env)) &&
-                           return $(event(:(CorePotts.EVENT_DIVIDE), i))))
+            _gated(
+                gate, :(
+                    $(_kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)) &&
+                        $(lower(d.when, env)) &&
+                        return $(event(:(CorePotts.EVENT_DIVIDE), i))
+                )
+            )
         end
     end
-    return :((st, p, ctx, key, mcs, c) -> $(Expr(:block, tests..., :(return CorePotts.EVENT_NONE))))
+    body = if M == 0
+        Any[retires..., tests..., :(return CorePotts.EVENT_NONE)]
+    else
+        Any[
+            retires..., :(tj = Int32(0)), transitions..., tests...,
+            :(
+                return tj > 0 ?
+                    CorePotts.ruled_event(CorePotts.EVENT_TRANSITION, Int32($M) * tj) :
+                    CorePotts.EVENT_NONE
+            ),
+        ]
+    end
+    return :((st, p, ctx, key, mcs, c) -> $(Expr(:block, body...)))
 end
 
 function _lifecycle(c::CompiledPottsSystem, T)
-    isempty(c.divisions) && return nothing
-    rn = c.gather_names
-    trigger = _rgf(_trigger_expr(c, T))         # compiled first (`generated_code` reads it so)
-    g = _lifecycle_every(c.divisions)
-    ruled = _overlapping_rules(c.divisions)
-    ids = eachindex(c.divisions)
-    cellids = filter(i -> c.divisions[i].domain isa CellDomain, ids)
-    clusterids = filter(i -> c.divisions[i].domain isa ClusterDomain, ids)
-    return CorePotts.Lifecycle(trigger; normal = _division_normal(c.divisions[cellids], T),
-        cluster_normal = _division_normal(c.divisions[clusterids], T),
+    _has_lifecycle_rules(getfield(c, :sys)) || return nothing
+    rn = getfield(c, :gather_names)
+    # compiled first (`generated_code` reads it so)
+    trigger = _rgf(_trigger_expr(c, T))
+    g = _lifecycle_every(_lifecycle_rules(c))
+    ruled = _ruled(c)
+    ids = eachindex(getfield(c, :divisions))
+    cellids = filter(i -> getfield(c, :divisions)[i].domain isa CellDomain, ids)
+    clusterids = filter(i -> getfield(c, :divisions)[i].domain isa ClusterDomain, ids)
+    return CorePotts.Lifecycle(
+        trigger; normal = _division_normal(getfield(c, :divisions)[cellids], T),
+        cluster_normal = _division_normal(getfield(c, :divisions)[clusterids], T),
         divide! = _division_rules(c, cellids, T, :parent, ruled),
-        cluster_divide! = _division_rules(c, clusterids, T, :(CorePotts.cluster_of(st.cell, parent)), ruled),
-        every = g, rules = ruled)
+        cluster_divide! = _division_rules(
+            c, clusterids, T, :(CorePotts.cluster_of(st.cell, parent)), ruled
+        ),
+        every = g, rules = ruled, release = _release(c),
+        owner_changed = _ownership_hook(c, T),
+        daughter_kind = _daughter_kind_rule(c, T, ruled), kind = _transition_kind(c),
+        transition! = _transition_rules(c, T)
+    )
+end
+
+# The new kind of a transitioning cell: the target of the transition rule that fired
+_transition_kind(c::CompiledPottsSystem) = _transition_fn(r -> nothing, c, :kind)
+# The state rules of the transition rule that fired, for cell `c` (`kind` is the new kind).
+# Every value is computed before any is written.
+function _transition_rules(c::CompiledPottsSystem, T)
+    rn = getfield(c, :gather_names)
+    return _transition_fn(c, :rules) do r
+        to = _transition_target(getfield(c, :sys), r)
+        env = _cell_env(T, :c, rn; kind = :(Int32($to)), mcs = :mcs, key = :key)
+        isempty(r.rules) && return nothing
+        vals = Any[]
+        writes = Any[]
+        for (k, (x, v)) in enumerate(r.rules)
+            name = info(x).name
+            tmp = Symbol(:v, k)
+            push!(vals, :($tmp = $(lower(v, env))))
+            # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+            push!(writes, :(@inbounds st.cell.$name[c] = $tmp))
+        end
+        return Expr(:block, vals..., writes...)
+    end
+end
+# A function of the transition rule `j = rule ÷ M` that fired: per rule, `body(r)` (`what =
+# :rules`, a block run for rule `r`) or its target (`what = :kind`)
+function _transition_fn(body, c::CompiledPottsSystem, what)
+    M = _rule_base(c)
+    M == 0 && return what === :kind ? CorePotts.keep_kind : CorePotts.no_transition_rule
+    branches = Any[]
+    for (j, r) in enumerate(_p(getfield(c, :sys), :transitions))
+        if what === :kind
+            to = _transition_target(getfield(c, :sys), r)
+            push!(branches, :(j == $j && return Int32($to)))
+        else
+            b = body(r)
+            b === nothing || push!(branches, :(j == $j && $b))
+        end
+    end
+    what === :rules && isempty(branches) && return CorePotts.no_transition_rule
+    tail = what === :kind ? :(return @inbounds st.cell.kind[c]) : :(return nothing)
+    return _rgf(
+        :(
+            (st, p, ctx, key, mcs, c, rule) -> begin
+                j = rule ÷ Int32($M)
+                $(branches...)
+                $tail
+            end
+        )
+    )
+end
+
+# `kind => expr` in `@divide`: the daughter's kind, not a state rule of both cells
+function _is_kind_target(x)
+    i = info(x)
+    return i !== nothing && i.role === :builtin && i.name === :kind
+end
+
+# The daughter's kind: the `kind => expr` of the rule that fired (gated as the state rules
+# are, by the parent's kind or the cluster root's kind, or by the rule index), evaluated
+# for the parent `c` whose kind after any transition is `k`; else `k`.
+function _daughter_kind_rule(c::CompiledPottsSystem, T, ruled)
+    rn = getfield(c, :gather_names)
+    env = _cell_env(T, :c, rn; kind = :k, mcs = :mcs, key = :key)
+    tests = Any[]
+    for (i, d) in enumerate(getfield(c, :divisions))
+        for (x, r) in d.rules
+            _is_kind_target(x) || continue
+            who = d.domain isa ClusterDomain ? :(CorePotts.cluster_of(st.cell, c)) : :c
+            test = if ruled
+                _division_fired(i, _rule_base(c))
+            else
+                _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
+            end
+            push!(tests, :($test && return $(lower(r, env)) % Int32))
+        end
+    end
+    isempty(tests) && return CorePotts.parent_kind
+    args = if ruled
+        :((st, p, ctx, key, mcs, c, k, rule))
+    else
+        :((st, p, ctx, key, mcs, c, k))
+    end
+    return _rgf(:($args -> $(Expr(:block, tests..., :(return k % Int32)))))
+end
+
+# ---------------------------------------------------------------------------------------
+# Site conversion passes (R8 `@convert`, D-233): the model's functions of a
+# `CorePotts.ConvertPass` (its kernels are CorePotts')
+
+function _convert_pass(c::CompiledPottsSystem, T, v::ConvertSpec)
+    return _with_ref_term(() -> _convert_pass_fns(c, T, v), _convert_label(v))
+end
+
+function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
+    rn = getfield(c, :gather_names)
+    # the entity (a live cell): its `from` and `to` in its own (cell) scope
+    cenv = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
+    root = v.domain isa ClusterDomain ? :(CorePotts.cluster_of(st.cell, c) == c) : true
+    entity = _rgf(
+        :(
+            (st, p, ctx, key, mcs, c) -> begin
+                ($(_kindtest(:(Potts._cellkind(st, c)), v.domain.kinds)) && $root) ||
+                    return (false, Int32(0), Int32(0))
+                return (true, Int32($(lower(v.from, cenv))), Int32($(lower(v.to, cenv))))
+            end
+        )
+    )
+    # the decision of a candidate site `i` of `from`, on the state at the start of the pass
+    senv = _site_env(T, :i, rn; mcs = :mcs, key = :key)
+    senv.bind[:from] = :from
+    senv.bind[:to] = :to
+    # the draw address is the contract (D-233 ruling 8)
+    stream = CorePotts.stream_id("Potts.convert.$(v.name)")
+    # `track = (:references,)`: NaN p counted
+    nan = _ref_counter(_convert_nan_label(v))
+    decide = _rgf(
+        :(
+            (st, p, ctx, key, mcs, i, from, to) -> begin
+                $(v.at === true ? nothing : :($(lower(v.at, senv)) || return false))
+                q = $T($(lower(v.p, senv)))
+                $(
+                    nan === nothing ? nothing :
+                        :(isnan(q) && CorePotts.bump!($(nan[1]), $(nan[2])))
+                )
+                u = CorePotts.uniform($T, CorePotts.draw(key, mcs, i, $stream)[1])
+                # A NaN `p` converts nothing: `clamp` keeps NaN, and `u < NaN` is false
+                # (D-233 ruling 6). Do not rewrite this test as `!(u >= q)`, which would
+                # convert every candidate of a NaN `p`.
+                return u < clamp(q, zero($T), one($T))
+            end
+        )
+    )
+    # a slot the pass allocates for kind `k`: every cell variable at its declared default
+    # for that kind (E1; nothing is copied from the slot's dead predecessor), and so its
+    # previous-value snapshot (`x__pre`) and its tick scratch (`x__tick`) where it has them
+    kenv = LowerEnv(T, :cell, Dict{Symbol, Any}(:kind => :k), rn)
+    pre = Set{Symbol}(
+        n
+            for (scope, n) in Iterators.flatten(values(getfield(c, :pre_snapshots)))
+            if scope === :cell
+    )
+    tick = if _tick_scratch(c)
+        Set{Symbol}(
+            info(x).name for b in getfield(c, :discrete) if b.scope === :cell
+                for x in b.slots
+        )
+    else
+        Set{Symbol}()
+    end
+    inits = Any[]
+    for x in _p(getfield(c, :sys), :variables)
+        i = info(x)
+        i.role === :cell || continue
+        val = if get(i.options, :reference, false) === true
+            :(Int32($(Int(i.default))))
+        elseif i.default isa Real && !_is_symbolic(i.default)
+            T(i.default)
+        else
+            :($T($(lower(i.default, kenv))))
+        end
+        cols = Symbol[i.name]
+        i.name in pre && push!(cols, Symbol(i.name, :__pre))
+        i.name in tick && push!(cols, _tick_scratch_name(i.name))
+        if length(cols) == 1
+            # d ∈ 1:capacity (a free slot)
+            push!(inits, :(@inbounds st.cell.$(i.name)[d] = $val))
+        else
+            v0 = Symbol(:init_, i.name)
+            # d ∈ 1:capacity
+            push!(inits, :($v0 = $val), (:(@inbounds st.cell.$n[d] = $v0) for n in cols)...)
+        end
+    end
+    init! = _rgf(
+        :(
+            (st, p, ctx, key, mcs, d, k) -> begin
+                $(inits...)
+                return nothing
+            end
+        )
+    )
+    # `transfer(x, from => to; per_site)`: once per entity `r` with `n` conversions
+    transfer! = nothing
+    if !isempty(v.transfers)
+        tenv = _cell_env(T, :r, rn; mcs = :mcs, key = :key)
+        tenv.bind[:from] = :from
+        tenv.bind[:to] = :to
+        body = Any[]
+        for (j, t) in enumerate(v.transfers)
+            a = Symbol(:a_, j)
+            x = info(t.var).name
+            push!(
+                body, :($a = $T($(lower(t.per_site, tenv))) * $T(n)),
+                :(CorePotts.atomic_add!(st.cell.$x, $(lower(t.from, tenv)), -$a)),
+                :(CorePotts.atomic_add!(st.cell.$x, $(lower(t.to, tenv)), $a))
+            )
+        end
+        transfer! = _rgf(
+            :(
+                (st, p, ctx, key, mcs, r, from, to, n) -> begin
+                    $(body...)
+                    return nothing
+                end
+            )
+        )
+    end
+    # the compound writes, once per conversion: exact sums over the pass (CorePotts
+    # runs `writes!` in an exponent and a fixed-point pass), so they do not depend on the
+    # order
+    writes! = nothing
+    wcols = ()
+    if !isempty(v.writes)
+        wenv = _site_env(T, :i, rn; mcs = :mcs, key = :key)
+        wenv.bind[:from] = :from
+        wenv.bind[:to] = :to
+        wenv.bind[:created] = :created
+        vals = Any[]
+        adds = Any[]
+        cols = Tuple{Symbol, Symbol}[]
+        for (j, (lhs, d)) in enumerate(v.writes)
+            w = Symbol(:w_, j)
+            push!(vals, :($w = $T($(lower(d, wenv)))))
+            i = info(lhs)
+            if i !== nothing
+                push!(adds, :(CorePotts.cv_write!(acc, Val($j), st.model.$(i.name), 1, $w)))
+                push!(cols, (:model, i.name))
+            else
+                x = info(arguments(lhs)[1]).name
+                push!(
+                    adds,
+                    :(
+                        CorePotts.cv_write!(
+                            acc, Val($j), st.cell.$x, $(lower(arguments(lhs)[2], wenv)), $w
+                        )
+                    )
+                )
+                push!(cols, (:cell, x))
+            end
+        end
+        wcols = Tuple(cols)
+        writes! = _rgf(
+            :(
+                (st, p, ctx, key, mcs, i, from, to, created, acc) -> begin
+                    $(vals...)
+                    $(adds...)
+                    return nothing
+                end
+            )
+        )
+    end
+    links = Tuple(CorePotts.adjacency_name(r.name) for r in getfield(c, :relationships))
+    return CorePotts.ConvertPass(
+        entity, decide; init!, transfer!, writes!, owner_changed = _ownership_hook(c, T),
+        release = _release(c), fresh = v.fresh, links, wcols, name = v.name
+    )
+end
+
+# The ownership hook (R8, D-075 clarify): at every site whose owner changes outside a copy
+# (the lifecycle, a `@convert` pass), each site variable declared
+# `clear_on_ownership_change` resets to its default (as a copy's commit resets it);
+# `nothing` for a model without such variables. `@on_copy` updates never run there. the
+# value a `clear_on_ownership_change` site variable resets to: its numeric default, else 0
+# (a `Num` is a `Real`: a symbolic default is no number here)
+_reset_value(T, d) = (d isa Real && !_is_symbolic(d)) ? T(d) : zero(T)
+
+function _ownership_hook(c::CompiledPottsSystem, T)
+    resets = Any[]
+    for x in _p(getfield(c, :sys), :variables)
+        i = info(x)
+        (
+            i.role in (:site, :field) &&
+                get(i.options, :clear_on_ownership_change, false) === true
+        ) || continue
+        v = _reset_value(T, i.default)
+        # i ∈ 1:nsites (the launch range)
+        push!(resets, :(@inbounds st.site.$(i.name)[i] = $v))
+    end
+    isempty(resets) && return nothing
+    return _rgf(
+        :(
+            (st, i) -> begin
+                $(resets...)
+                return nothing
+            end
+        )
+    )
+end
+
+# Reference diagnostics (E4/E5, `track = (:references,)`): the terms whose dereferences of
+# dead referents are counted, each one slot of `st.model[REF_COUNTS]`, and the slot of
+# `sibling` scans that found several members
+function _term_label(c::CompiledPottsSystem, kinds)
+    return if isempty(kinds)
+        "@energy cells"
+    else
+        "@energy \
+            cells($(join((_p(getfield(c, :sys), :kinds)[k + 1] for k in kinds), ", ")))"
+    end
+end
+function _update_label(u)
+    l = _unwrap(u.eq.lhs)
+    i = info(l)
+    i === nothing && iscall(l) &&
+        (operation(l) === value_at && length(arguments(l)) == 2) &&
+        (i = info(arguments(l)[1]))     # `x[new]` on copy
+    return "update of `$(i === nothing ? l : i.name)`"
+end
+function _ref_count_labels(c::CompiledPottsSystem)
+    labels = String[
+        _term_label(c, ks)
+            for (ks, _) in _sorted(_group_terms(getfield(c, :cell_terms)))
+    ]
+    append!(
+        labels,
+        ("@drive", "@constraint", "@sweep temperature", _lifecycle_label(getfield(c, :sys)))
+    )
+    for (_, us) in _sorted(getfield(c, :updates)), u in us
+        push!(labels, _update_label(u))
+    end
+    push!(labels, _SIBLING_LABEL)
+    # `@convert` passes (D-233 ruling 6): their dereferences of dead referents, and their
+    # NaN p
+    for v in _p(getfield(c, :sys), :converts)
+        push!(labels, _convert_label(v), _convert_nan_label(v))
+    end
+    return unique!(labels)
+end
+_convert_label(v::ConvertSpec) = "@convert $(v.name)"
+# the label of the lifecycle's code: the sections of its rules ("@divide" without any)
+function _lifecycle_label(sys::PottsSystem)
+    secs = String[]
+    isempty(_p(sys, :retirements)) || push!(secs, "@retire")
+    isempty(_p(sys, :transitions)) || push!(secs, "@transition")
+    (isempty(secs) || !isempty(_p(sys, :divisions))) && push!(secs, "@divide")
+    return join(secs, " or ")
+end
+_convert_nan_label(v::ConvertSpec) = "@convert $(v.name): p was NaN (it converts nothing)"
+function _ref_count_slots(c::CompiledPottsSystem)
+    return Dict(l => j for (j, l) in enumerate(_ref_count_labels(c)))
+end
+
+# The model's `CellRef` columns, in declaration order (R6)
+function _ref_columns(c::CompiledPottsSystem)
+    return Symbol[info(x).name for x in _p(getfield(c, :sys), :variables) if _is_ref_var(x)]
+end
+
+# D-066 item 5 (a): `Lifecycle.release`, the reset of a live cell's references to dead cells
+# (at every checked MCS, before the trigger and any id allocation); `nothing` for a model
+# without references
+function _release(c::CompiledPottsSystem)
+    refs = _ref_columns(c)
+    isempty(refs) && return nothing
+    resets = [
+        quote
+            # bounds: the release runs over c ∈ 1:capacity (the launch range)
+            r = @inbounds st.cell.$n[c]
+            (r != 0 && !Potts._alive_slot(nothing, st.cell.volume, r)) &&
+                (@inbounds st.cell.$n[c] = zero(r))
+        end
+            for n in refs
+    ]
+    # c ∈ 1:capacity (the launch range)
+    return _rgf(
+        :(
+            (st, c) -> begin
+                @inbounds(st.cell.volume[c]) > 0 || return nothing
+                $(resets...)
+                return nothing
+            end
+        )
+    )
 end
 
 # the plane of one domain's divisions (the rules of a domain share it)
 function _division_normal(divisions, T)
     isempty(divisions) && return CorePotts.AlongMinorAxis{T}()
-    alongs = unique(d -> d.along isa Tuple ? ("tuple", d.along) : typeof(d.along), divisions)
-    length(alongs) == 1 || throw(ArgumentError("divisions of one domain with different planes are not supported yet"))
+    alongs = unique(
+        d -> d.along isa Tuple ? ("tuple", d.along) : typeof(d.along),
+        divisions
+    )
+    length(alongs) == 1 ||
+        throw(ArgumentError("divisions of one domain with different planes are not \
+            supported yet"))
     along = divisions[1].along
-    return along isa AlongMinor ? CorePotts.AlongMinorAxis{T}() :
-           along isa AlongMajor ? CorePotts.AlongMajorAxis{T}() :
-           along isa AlongRandom ? CorePotts.RandomPlane{T}() :
-           _rgf(:((st, p, ctx, key, mcs, c) -> $(Expr(:tuple, map(v -> T(v), along)...))))
+    if along isa AlongMinor
+        return CorePotts.AlongMinorAxis{T}()
+    elseif along isa AlongMajor
+        return CorePotts.AlongMajorAxis{T}()
+    elseif along isa AlongRandom
+        return CorePotts.RandomPlane{T}()
+    else
+        return _rgf(
+            :((st, p, ctx, key, mcs, c) -> $(Expr(:tuple, map(v -> T(v), along)...)))
+        )
+    end
 end
 
 # daughter state rules of one domain (the rules `ids` of the model). Each runs for the rule
@@ -1711,33 +3619,61 @@ end
 # parent's cluster root `who` for cluster divisions), which identify the rule when no two
 # rules of a domain share a kind; else (`ruled`) by the firing rule's index `rule`.
 function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     rules = Any[]
     for i in ids
-        d = c.divisions[i]
+        d = getfield(c, :divisions)[i]
         block = Any[]
         for (x, r) in d.rules
+            _is_kind_target(x) && continue
             name = info(x).name
-            role(x) === :cell || throw(ArgumentError("division rules set cell variables; `$name` is $(role(x))"))
+            role(x) === :cell ||
+                throw(ArgumentError("division rules set cell variables; `$name` \
+                    is $(role(x))"))
             if r isa Split
-                push!(block, :(@inbounds st.cell.$name[parent] /= 2), :(@inbounds st.cell.$name[daughter] = st.cell.$name[parent]))
+                # bounds: parent and daughter are cell ids ≤ capacity
+                push!(
+                    block, :(@inbounds st.cell.$name[parent] /= 2),
+                    :(@inbounds st.cell.$name[daughter] = st.cell.$name[parent])
+                )
             elseif _has_draw(r)
-                # a drawing rule is evaluated for each daughter (D-150): the parent's draws are
-                # keyed by its id, the daughter's by hers; everything else reads the parent
+                # a drawing rule is evaluated for each daughter (D-150): the parent's draws
+                # are keyed by its id and generation, the daughter's by hers (her generation
+                # is already incremented); everything else reads the parent
                 vp = lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key))
-                vd = lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key, extra = (:__draw => (:key, :mcs, :daughter),)))
-                push!(block, :(vp = $vp), :(vd = $vd), :(@inbounds st.cell.$name[parent] = vp),
-                    :(@inbounds st.cell.$name[daughter] = vd))
+                vd = lower(
+                    r,
+                    _cell_env(
+                        T, :parent, rn; mcs = :mcs, key = :key,
+                        extra = (:__draw => (:key, :mcs, _cell_entity(:daughter)),)
+                    )
+                )
+                push!(
+                    block, :(vp = $vp), :(vd = $vd),
+                    :(@inbounds st.cell.$name[parent] = vp),
+                    :(@inbounds st.cell.$name[daughter] = vd)
+                )
             else
                 v = lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key))
-                push!(block, :(v = $v), :(@inbounds st.cell.$name[parent] = v), :(@inbounds st.cell.$name[daughter] = v))
+                push!(
+                    block, :(v = $v), :(@inbounds st.cell.$name[parent] = v),
+                    :(@inbounds st.cell.$name[daughter] = v)
+                )
             end
         end
-        test = ruled ? :(rule == $i) : _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
+        test = if ruled
+            _division_fired(i, _rule_base(c))
+        else
+            _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
+        end
         isempty(block) || push!(rules, Expr(:&&, test, Expr(:block, block...)))
     end
     isempty(rules) && return CorePotts.no_divide_rule
-    args = ruled ? :((st, p, ctx, key, mcs, parent, daughter, rule)) : :((st, p, ctx, key, mcs, parent, daughter))
+    args = if ruled
+        :((st, p, ctx, key, mcs, parent, daughter, rule))
+    else
+        :((st, p, ctx, key, mcs, parent, daughter))
+    end
     return _rgf(:($args -> $(Expr(:block, rules..., :(return nothing)))))
 end
 
@@ -1749,113 +3685,210 @@ end
 # the cell terms of one model, summed per kind group
 function _cell_term_groups(c::CompiledPottsSystem)
     groups = Dict{Vector{Int}, Any}()
-    for (kinds, E) in c.cell_terms
+    for (kinds, E) in getfield(c, :cell_terms)
         groups[kinds] = haskey(groups, kinds) ? groups[kinds] + E : E
     end
     return _sorted(groups)
 end
 
 # `live[r]`: cluster root `r` has an alive member (one pass over the slots)
-_live_roots_expr() = quote
-    live = falses(length(st.cell.kind))
-    for m in 1:length(st.cell.kind)
-        rm = st.cell.cluster[m]
-        (rm > 0 && st.cell.volume[m] > 0) && (live[rm] = true)
+function _live_roots_expr()
+    return quote
+        live = falses(length(st.cell.kind))
+        for m in 1:length(st.cell.kind)
+            rm = st.cell.cluster[m]
+            (rm > 0 && st.cell.volume[m] > 0) && (live[rm] = true)
+        end
     end
 end
 
+# (angle, curvature) of the centroids of the alive cells `p – q – n` (an angle term's total)
+function _chain_triple_geometry(::Type{T}, cell, l, p, q, n) where {T}
+    cp = CorePotts.centroid(T, cell, l, p)
+    cq = CorePotts.centroid(T, cell, l, q)
+    cn = CorePotts.centroid(T, cell, l, n)
+    return (
+        CorePotts.pivot_angle(T, l, cp, cq, cn),
+        CorePotts.menger_curvature(T, l, cp, cq, cn),
+    )
+end
+
 function _total_energy_expr(c::CompiledPottsSystem, T)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     body = Any[:(H = zero($T))]
     for (kinds, E) in _cell_term_groups(c)
         env = _cell_env(T, :c, rn; kind = :k)
-        push!(body, quote
-            for c in 1:length(st.cell.kind)           # alive cells only: a dead cell leaves H
-                st.cell.volume[c] > 0 || continue
-                k = Potts._cellkind(st, c)
-                $(_kindtest(:k, kinds)) && (H += $(lower(E, env)))
+        push!(
+            body, quote
+                # alive cells only: a dead cell leaves H
+                for c in 1:length(st.cell.kind)
+                    st.cell.volume[c] > 0 || continue
+                    k = Potts._cellkind(st, c)
+                    $(_kindtest(:k, kinds)) && (H += $(lower(E, env)))
+                end
             end
-        end)
+        )
     end
-    cterms = _sorted(_group_terms(c.cluster_terms))
+    cterms = _sorted(_group_terms(getfield(c, :cluster_terms)))
     isempty(cterms) || push!(body, _live_roots_expr())
     for (kinds, E) in cterms
         e = lower(E, _cluster_env(T, :r, rn))
-        push!(body, quote
-            for r in 1:length(st.cell.kind)           # roots of clusters with an alive member
-                (st.cell.cluster[r] == r && live[r]) || continue
-                $(_kindtest(:(Potts._cellkind(st, r)), kinds)) && (H += $e)
-            end
-        end)
-    end
-    for (rel, E) in _sorted(c.contact_terms)
-        R = rel === :contact ? :(ctx.contact) : :(ctx.$rel)
-        e = lower(E, _contact_env(T, :a, :ka, :n, :kn, :w, :i, :j, rn))
-        push!(body, quote
-            for i in 1:length(st.σ)
-                a = st.σ[i]
-                ka = Potts._cellkind(st, a)
-                x = CorePotts.coordinates(ctx.lattice, i)
-                for kk in 1:length($R)
-                    ins, y = CorePotts.shift(ctx.lattice, x, $R.offsets[kk])
-                    ins || continue
-                    j = CorePotts.linear_index(ctx.lattice, y)
-                    n = st.σ[j]
-                    n == a && continue
-                    w = CorePotts.weight($R, kk)
-                    kn = Potts._cellkind(st, n)
-                    H += $e / 2
+        push!(
+            body, quote
+                # roots of clusters with an alive member
+                for r in 1:length(st.cell.kind)
+                    (st.cell.cluster[r] == r && live[r]) || continue
+                    $(_kindtest(:(Potts._cellkind(st, r)), kinds)) && (H += $e)
                 end
             end
-        end)
+        )
+    end
+    for (rel, E) in _sorted(getfield(c, :contact_terms))
+        R = rel === :contact ? :(ctx.contact) : :(ctx.$rel)
+        e = lower(E, _contact_env(T, :a, :ka, :n, :kn, :w, :i, :j, rn))
+        push!(
+            body, quote
+                for i in 1:length(st.ownership)
+                    a = st.ownership[i]
+                    ka = Potts._cellkind(st, a)
+                    x = CorePotts.coordinates(ctx.lattice, i)
+                    for kk in 1:length($R)
+                        ins, y = CorePotts.shift(ctx.lattice, x, $R.offsets[kk])
+                        ins || continue
+                        j = CorePotts.linear_index(ctx.lattice, y)
+                        n = st.ownership[j]
+                        n == a && continue
+                        w = CorePotts.weight($R, kk)
+                        kn = Potts._cellkind(st, n)
+                        H += $e / 2
+                    end
+                end
+            end
+        )
     end
     for (r, E) in _edge_energies(c)
         Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
         L = _adjacency(r)
-        push!(body, quote
-            for ea in 1:length(st.cell.kind), ek in 1:size($L, 1)
-                eb = $L[ek, ea]
-                eb > ea || continue
-                (st.cell.volume[ea] > 0 && st.cell.volume[eb] > 0) || continue   # both ends alive (D-066 item 5)
-                ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)
-                H += $Ecode
+        push!(
+            body, quote
+                for ea in 1:length(st.cell.kind), ek in 1:size($L, 1)
+                    eb = $L[ek, ea]
+                    eb > ea || continue
+                    # both ends alive (D-066 item 5)
+                    (st.cell.volume[ea] > 0 && st.cell.volume[eb] > 0) || continue
+                    ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)
+                    H += $Ecode
+                end
             end
-        end)
+        )
     end
-    for E in c.site_terms
+    for (r, E) in _angle_energies(c)
+        Ecode = lower(E, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+        L = _adjacency(r)
+        push!(
+            body, quote
+                for aq in 1:length(st.cell.kind)
+                    ap, an = $L[1, aq], $L[2, aq]
+                    (ap != 0 && an != 0) || continue
+                    # every member alive (D-066 item 5)
+                    (
+                        st.cell.volume[ap] > 0 && st.cell.volume[aq] > 0 &&
+                            st.cell.volume[an] > 0
+                    ) || continue
+                    aθ, aκ = Potts._chain_triple_geometry(
+                        $T, st.cell, ctx.lattice, ap, aq, an
+                    )
+                    H += $Ecode
+                end
+            end
+        )
+    end
+    for E in getfield(c, :site_terms)
         e = lower(E, _site_env(T, :i, rn))
-        push!(body, :(for i in 1:length(st.σ)
-            H += $e
-        end))
+        push!(
+            body, :(
+                for i in 1:length(st.ownership)
+                    H += $e
+                end
+            )
+        )
     end
     push!(body, :(return H))
     return :((st, p, ctx) -> $(Expr(:block, body...)))
 end
 
-# The energy that leaves H when slot `o` dies, evaluated in `st` (the state after its death):
-# o's cell terms, plus its cluster's terms when that cluster has no alive member left. A
-# killing copy's ΔH pays the cell (and cluster) term change to the empty state, while H
-# drops the dead cell, so ΔH == H(after) − H(before) + this (D-083; edges carry no credit).
-# Host, internal: for the self-check helpers (`Potts._killing_credit`).
+# The energy that leaves H when slot `o` dies, evaluated in `st` (the state after its
+# death): o's cell terms, plus its cluster's terms when that cluster has no alive member
+# left. A killing copy's ΔH pays the cell (and cluster) term change to the empty state,
+# while H drops the dead cell, so ΔH == H(after) − H(before) + this (D-083; edges carry no
+# credit). Host, internal: for the self-check helpers (`Potts._killing_credit`).
 function _vacated_energy_expr(c::CompiledPottsSystem, T)
-    rn = c.gather_names
+    rn = getfield(c, :gather_names)
     body = Any[:(H = zero($T))]
-    for (kinds, E) in _cell_term_groups(c)
-        push!(body, :($(_kindtest(:(Potts._cellkind(st, c)), kinds)) && (H += $(lower(E, _cell_env(T, :c, rn))))))
+    groups = _cell_term_groups(c)
+    refs = _cell_terms_read_refs(c)
+    # with references (R6): the dead cell's term reads its referents before the copy (`sr`),
+    # as ΔH does
+    own = refs ? (:__refst => :sr,) : ()
+    for (kinds, E) in groups
+        push!(
+            body,
+            :(
+                $(_kindtest(:(Potts._cellkind(st, c)), kinds)) &&
+                    (H += $(lower(E, _cell_env(T, :c, rn; extra = own))))
+            )
+        )
     end
-    cterms = _sorted(_group_terms(c.cluster_terms))
+    if refs
+        # every other alive cell m: E_m(its values after; referents before) − E_m(after). ΔH
+        # saw no reader of the dead cell, which now reads the medium in H (D-231 item 2)
+        terms = Any[]
+        for (kinds, E) in groups
+            _reads_refs(E) || continue
+            before = lower(E, _cell_env(T, :m, rn; kind = :km, extra = (:__refst => :sr,)))
+            after = lower(E, _cell_env(T, :m, rn; kind = :km))
+            push!(terms, :($(_kindtest(:km, kinds)) && (H += $before - $after)))
+        end
+        push!(
+            body, quote
+                for m in 1:length(st.cell.kind)
+                    (m == c || st.cell.volume[m] == 0) && continue
+                    km = Potts._cellkind(st, m)
+                    $(terms...)
+                end
+            end
+        )
+    end
+    cterms = _sorted(_group_terms(getfield(c, :cluster_terms)))
     if !isempty(cterms)
         push!(body, :(r = st.cell.cluster[c]), _live_roots_expr())
         for (kinds, E) in cterms
             e = lower(E, _cluster_env(T, :r, rn))
-            push!(body, :((r > 0 && !live[r] && $(_kindtest(:(Potts._cellkind(st, r)), kinds))) && (H += $e)))
+            push!(
+                body, :(
+                    (
+                        r > 0 && !live[r] &&
+                            $(_kindtest(:(Potts._cellkind(st, r)), kinds))
+                    ) && (H += $e)
+                )
+            )
         end
     end
     push!(body, :(return H))
-    return :((st, p, ctx, c) -> $(Expr(:block, body...)))
+    return if refs
+        :((st, sr, p, ctx, c) -> $(Expr(:block, body...)))
+    else
+        :((st, p, ctx, c) -> $(Expr(:block, body...)))
+    end
 end
 
-struct _VacatedEnergy end     # `PottsModelInfo.cache` key of the compiled `_vacated_energy_expr`
+# whether a cell term of the model reads through a reference (R6)
+function _cell_terms_read_refs(c::CompiledPottsSystem)
+    return any(((_, E),) -> _reads_refs(E), getfield(c, :cell_terms))
+end
+
+# `PottsModelInfo.cache` key of the compiled `_vacated_energy_expr`
+struct _VacatedEnergy end
 
 """
     Potts._killing_credit(prob, u, prop, a)
@@ -1864,13 +3897,22 @@ Self-check credit of copy `prop` from state `u` to state `a`: the energy that le
 `H` with the cell the copy kills (`prop.old` owned one site), or zero when it kills none, so
 that `energy_change(prob, u, prop) == total_energy(prob, a) − total_energy(prob, u) +
 credit` for every copy. Internal, host.
+
+With cell terms reading references, ΔH reads every referent before the
+copy, so the credit is `E_cell(o, empty state; referents in u)` plus, over every other cell
+`c` alive in `a`, `E_c(c's values in a; referents in u) − E_c(a)`: the readers of the dead
+cell.
 """
 function _killing_credit(prob, u, prop, a)
     o = prop.old
     info = prob.f.sys
     (o == 0 || u.cell.volume[o] != 1) && return zero(info.T)
     f = lock(_OBSERVED_LOCK) do
-        get!(() -> _rgf(_vacated_energy_expr(info.csys, info.T)), info.cache, _VacatedEnergy())
+        get!(
+            () -> _rgf(_vacated_energy_expr(info.csys, info.T)), info.cache,
+            _VacatedEnergy()
+        )
     end
+    _cell_terms_read_refs(info.csys) && return f(a, u, prob.p, _host_ctx(prob), o)
     return f(a, prob.p, _host_ctx(prob), o)
 end

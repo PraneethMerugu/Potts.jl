@@ -60,14 +60,14 @@ The monolayer reference model is a direct transcription of the schema and Table 
         cells(cell) => λ * (volume - A_star)^2
         contacts => J[kind, kind′]
     end
-    @before_mcs X ~ ifelse(Pre(X) > 0, Pre(X), randn(μ_X, σ_X; lower = 0.0))
+    @before_mcs X ~ ifelse(Pre(X) > 0, Pre(X), randn(μ_X, σ_X; lower_bound = 0.0))
     @after_mcs begin
         f ~ ifelse(count(true for _ in contacts) > 0,
             count(kind′ == medium for _ in contacts) / count(true for _ in contacts), 1.0)
         A_star ~ ifelse((volume / Pre(A_star) >= β) && (f >= γ), Pre(A_star) + α, Pre(A_star))
     end
     @divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), A_star => Split(),
-        X => randn(μ_X, σ_X; lower = 0.0)
+        X => randn(μ_X, σ_X; lower_bound = 0.0)
     @sweep Metropolis(; temperature = T)
 end
 ```
@@ -118,7 +118,8 @@ Julia port of the consortium's `metrics.cpp`. It is checked against `metrics.cpp
   build, independent of sort order.
 - **The remaining frame.** It differs only through the concave-hull candidate pruning of
   `concaveman`. There the port equals `metrics.cpp` with that pruning disabled.
-- **Build.** The Potts.jl values were computed with `metrics.cpp` built with GCC 13 on Linux.
+- **Build.** The Potts.jl values were computed by the Julia port of `metrics.cpp`, checked
+  against `metrics.cpp` built with `-ffp-contract=off` (Apple clang 17.0.0 and GCC 15.2.0) on the consortium's centroid files.
 
 **Calibration.** The relaxation tests of Fig. 2 reproduce the Table S1 time scale. With 100
 replicates per λ, the fitted T(λ) is 297, 156, 111 and 77 MCS for λ = 1, 2, 3 and 5 (Table S5).

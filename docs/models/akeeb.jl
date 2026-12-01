@@ -1,6 +1,6 @@
-# # [Leader–follower tumour invasion](@id model-akeeb)
+# # [Leader–follower tumor invasion](@id model-akeeb)
 #
-# Tumours invade the surrounding tissue in several ways: as single cells, as fingers or
+# Tumors invade the surrounding tissue in several ways: as single cells, as fingers or
 # as detached clusters. In many carcinomas a minority of *leader* cells, which sense and
 # follow cues in the matrix, pulls a majority of *follower* cells behind it. Akeeb, Marcus
 # and Jiang (2026) model a slab of followers seeded with leaders, and map how adhesion
@@ -28,7 +28,8 @@
 # The paper's energy, Eq. (1), is
 #
 # ```math
-# H = \sum_{\langle i,j \rangle} J\big(\tau(\sigma_i), \tau(\sigma_j)\big)\,(1 - \delta_{\sigma_i \sigma_j})
+# H = \sum_{\langle i,j \rangle} J\big(\tau(\sigma_i), \tau(\sigma_j)\big)
+#   \,(1 - \delta_{\sigma_i \sigma_j})
 #   + \sum_\sigma \lambda_V (V_\sigma - V_{T,\sigma})^2
 #   - \sum_x \lambda\, c(x)\, \delta_{\sigma(x), \text{LC}} ,
 # ```
@@ -48,13 +49,14 @@
 # The rest of this page builds the model and runs it at a size that takes seconds.
 
 using Potts, PottsModels
+using Potts.Layouts
 
 # ## Step 1: the lattice
 #
 # <<fragment lattice>>
 #
 # 500 × 300 sites, periodic along ``x`` and closed along ``y`` (paper p. 4). Contacts
-# use the 8 neighbours and copies the 4 nearest, as in the authors' CompuCell3D files.
+# use the 8 neighbors and copies the 4 nearest, as in the authors' CompuCell3D files.
 #
 # ## Step 2: cell kinds
 #
@@ -66,6 +68,8 @@ using Potts, PottsModels
 #
 # The values of the paper's Table 1: ``\lambda_V = 2``, ``T = 10`` and the contact
 # energies medium–leader 2, medium–follower 10, leader–leader 16 and follower–follower 5.
+# The contact table `J` is written entry by entry with the kind names. It is symmetric, so
+# `J[leader, follower]` also sets `J[follower, leader]`.
 # The leader–follower energy ``J_{LF}`` (here 2) is the paper's main scanned parameter,
 # over ``[-5, 5]``; `akeeb_contacts(J_LF)` builds the table for any value. `μ` is the
 # chemotaxis strength (the paper's ``\lambda``); its default is the paper's reference value
@@ -95,16 +99,17 @@ using Potts, PottsModels
 #
 # Eq. (1)'s third term is a potential summed over leader sites. The authors' code applies
 # it as CompuCell3D's default chemotaxis instead: each copy whose gaining (`new`) or losing
-# (`old`) cell is a leader changes ``\Delta H`` by ``-\mu\,(c(\text{target}) - c(\text{source}))``.
-# The model follows the code. With the cue ``c = y - 1`` (set in the starting state, as
-# in the paper, p. 6) leaders are biased upwards, into the empty matrix.
+# (`old`) cell is a leader changes ``\Delta H`` by
+# ``-\mu\,(c(\text{target}) - c(\text{source}))``. The model follows the code. With the cue
+# ``c = y - 1`` (set in the starting state, as in the paper, p. 6) leaders are biased
+# upwards, into the empty matrix.
 #
 # ## Step 7: constraints
 #
 # <<fragment constraints>>
 #
 # `connectivity(leader, follower)` forbids copies that would split a leader or a
-# follower: the cell losing the target site must keep its neighbours of that site in one
+# follower: the cell losing the target site must keep its neighbors of that site in one
 # arc (CompuCell3D's `Connectivity` plugin, used by the authors; the default rule
 # `Local()`, see [Connectivity](@ref manual-connectivity)). `no_extinction` forbids
 # copies that take a cell's last site.
@@ -153,9 +158,13 @@ dims = (500, 300)
 # draw that misses (lands on a leader) towards the quota, as the authors' loop does.
 # `overlay` paints the layers in order:
 
-slab = overlay(Tiling((3, 3); region = (1:500, 1:21), kinds = [:follower], partial = :clip),
-    InsertUntil(:leader; into = [:follower], fraction = 1 // 4, seed = 0x5cd2609, misses = :count,
-        region = (2:500, 2:20), splits = :allow))
+slab = overlay(
+    Tiling((3, 3); region = (1:500, 1:21), kinds = [:follower], partial = :clip),
+    InsertUntil(
+        :leader; into = [:follower], fraction = 1 // 4, seed = 0x05cd2609, misses = :count,
+        region = (2:500, 2:20), splits = :allow
+    )
+)
 point = layout(slab, dims)
 kinds = point[2].second
 count(==(:leader), kinds), count(==(:follower), kinds)
@@ -192,8 +201,11 @@ sol.stats.lifecycle.divisions
 
 using MakiePotts, CairoMakie
 mkpath("akeeb") #hide
-record_potts("akeeb/invasion.mp4", sol; framerate = 15, title = "Leader–follower invasion", figure = (; size = (640, 420)),
-    plot = (; category_palette = [:red3, :forestgreen], medium_color = :white))
+record_potts(
+    "akeeb/invasion.mp4", sol; framerate = 15, title = "Leader–follower invasion",
+    figure = (; size = (640, 420)),
+    plot = (; category_palette = [:red3, :forestgreen], medium_color = :white)
+)
 nothing #hide
 
 # ```@raw html
@@ -205,12 +217,20 @@ nothing #hide
 #
 # ## Measuring the invasion
 #
-# Each saved state holds the owner array `u.σ` and each cell's kind `u.cell.kind`
-# (1 leader, 2 follower). The mean height of each kind's sites shows leaders moving ahead
-# of the followers:
+# For each saved state `u`, `ownership(u)` gives the owner array and `cell_kinds(u)` each
+# cell's kind (1 leader, 2 follower). The mean height of each kind's sites shows leaders
+# moving ahead of the followers:
 
 using Statistics: mean
-mean_height(u, k) = mean(I[2] for I in CartesianIndices(u.σ) if u.σ[I] > 0 && u.cell.kind[u.σ[I]] == k)
+function mean_height(
+        u,
+        k
+    )
+    return mean(
+        I[2] for I in CartesianIndices(ownership(u))
+            if ownership(u)[I] > 0 && cell_kinds(u)[ownership(u)[I]] == k
+    )
+end
 CairoMakie.activate!(type = "png")
 fig = Figure(size = (520, 340))
 ax = Axis(fig[1, 1]; xlabel = "MCS (the authors' count)", ylabel = "mean height (sites)")
@@ -220,8 +240,8 @@ axislegend(ax; position = :lt)
 fig
 
 # The paper measures the final front with the authors' analysis code: the areas under the
-# top of the main tumour (invasive) and under the top of any cell (infiltrative), both
-# above the tumour's lowest top; the fingers of the front; single leaders; detached
+# top of the main tumor (invasive) and under the top of any cell (infiltrative), both
+# above the tumor's lowest top; the fingers of the front; single leaders; detached
 # cells; and clusters that contain a follower.
 # `akeeb_observables` computes exactly these quantities (built from the
 # `PottsModels.Analysis` tools) at a state. Here they are for this run at the authors'
@@ -230,13 +250,20 @@ fig
 
 obs = akeeb_observables(sol.u[end])
 using Markdown
-reference = (invasive = "15734 ± 1362", infiltrative = "44029 ± 1669", singles = "204.5 ± 9.3",
-    fingers = "12.0 ± 1.2", detached = "239.4 ± 11.1", clusters = "5.5 ± 2.3")
+reference = (
+    invasive = "15734 ± 1362", infiltrative = "44029 ± 1669", singles = "204.5 ± 9.3",
+    fingers = "12.0 ± 1.2", detached = "239.4 ± 11.1", clusters = "5.5 ± 2.3",
+)
 fmt(v) = v isa Integer ? string(v) : string(round(v; digits = 1))
-Markdown.parse("""
-| Measure | This run | Authors (10 runs) |
-|:--|--:|--:|
-""" * join(["| $m | $(fmt(getproperty(obs, m))) | $(reference[m]) |" for m in keys(reference)], "\n"))
+Markdown.parse(
+    """
+    | Measure | This run | Authors (10 runs) |
+    |:--|--:|--:|
+    """ * join(
+        ["| $m | $(fmt(getproperty(obs, m))) | $(reference[m]) |" for m in keys(reference)],
+        "\n"
+    )
+)
 
 # One run is not an ensemble: the reproduction of this paper compares ensembles of runs
 # with every reference point and its tolerance.
@@ -250,7 +277,7 @@ Markdown.parse("""
 # | Leader cue | a potential ``-\lambda \sum_x c(x)`` over leader sites (Eq. (1)) | CompuCell3D's per-copy chemotaxis, ``-\mu\,(c(\text{target}) - c(\text{source}))`` when a leader gains or loses the site |
 # | Leaders at the start | 25% of the followers "reassigned" (p. 5) | one-site leaders inserted into followers; missed draws counted, so about 382 painted for 390 counted |
 # | Division time | one draw from ``U(25, 125)`` MCS per cycle (p. 6) | a fresh test every MCS: clock ``> 75 + 50\,U`` |
-# | Neighbourhoods | not stated | contacts over 8 neighbours, copies from 4 (CompuCell3D orders 2 and 1) |
+# | Neighborhoods | not stated | contacts over 8 neighbors, copies from 4 (CompuCell3D orders 2 and 1) |
 # | ``y`` boundary | not stated | a closed wall (the CompuCell3D default) |
 # | Connectivity | not mentioned | every cell kept in one piece (CompuCell3D `Connectivity`) |
 # | Time | 700 MCS (701 CompuCell3D steps) | 701 MCS (the authors' MCS 700) |

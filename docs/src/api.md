@@ -10,7 +10,7 @@ Depth = 2
 
 ## Potts
 
-The modelling language: `@potts_model`, `PottsProblem` for symbolic models, layouts,
+The modeling language: `@potts_model`, `PottsProblem` for symbolic models, layouts,
 solver specifications, and measurements of a state: `total_energy` and the public, not
 exported, `Potts.boundary_lengths` and `Potts.anneal` (see [Boundary lengths and annealed
 states](@ref manual-analysis)).
@@ -20,14 +20,14 @@ part of a model relates to ModelingToolkit; this section lists the functions it 
 
 The sweep's definition is visible to ModelingToolkit's generic tools.
 `Potts.hamiltonian(sys)` gives the `@energy` terms as `domain => expr` pairs of Symbolics
-expressions, `Potts.drives(sys)` gives the `@drive` expressions, and MTK's
-`ModelingToolkitBase.constraints(sys)` gives the `@constraint` entries. Generic code detects
-a Potts model, and reads its sweep, with MTK's metadata API:
+expressions, `Potts.drives(sys)` gives the `@drive` expressions, and the payload's
+`constraints` property gives the `@constraint` entries. Generic code detects
+a Potts model, and reads its sweep, with MTK's metadata API on the model's inner System:
 
 ```julia
 using ModelingToolkitBase: getmetadata, hasmetadata
-hasmetadata(sys, Potts.PottsSweepSpec)               # true for every Potts model, false for a System
-spec = getmetadata(sys, Potts.PottsSweepSpec, nothing)
+hasmetadata(Potts.inner(sys), Potts.PottsSweepSpec)   # true for every Potts model, false for a plain System
+spec = getmetadata(Potts.inner(sys), Potts.PottsSweepSpec, nothing)
 spec.hamiltonian, spec.drives, spec.constraints, spec.temperature, spec.proposal
 ```
 
@@ -54,6 +54,27 @@ Its entity-local initialization is too: `Potts.initialization_system(csys, :cell
 `Potts.initialization_system(csys, :model)` are the systems whose `initialization_equations`
 are the model's `@initialization_equations`, solved through MTK's `InitializationProblem`
 when a problem is built (see [Variables](@ref manual-variables)).
+A model's fields come from a ModelingToolkit `PDESystem`: `@fields` in `@potts_model`, or
+`Potts.couple(model, pdesys; inputs)` outside it, couples it. `Potts.fields(model)` is the
+`PDESystem` of the model's fields, and `Potts.field_inputs(integ)` gives its inputs at the CPM
+state of an integrator (see
+[The SciML path](@ref manual-sciml-path)). `using Potts.Fields` brings the names a field's
+`PDESystem` is written with:
+
+```@docs
+Potts.Fields
+Potts.Fields.t
+Potts.Fields.x
+Potts.Fields.y
+Potts.Fields.z
+```
+
+`using Potts.Layouts` brings the initial-state vocabulary (`layout`, its layers, shapes and
+point patterns) into scope (see [Layouts](@ref manual-layouts)):
+
+```@docs
+Potts.Layouts
+```
 
 ```@autodocs
 Modules = [Potts]
@@ -68,6 +89,18 @@ callbacks and checkpoints.
 ```@autodocs
 Modules = [CorePotts]
 Private = false
+Filter = t -> !Main.corepotts_interface(t)
+```
+
+### Interface for model compilers
+
+The hooks, defaults and counted host transfers that Potts builds problems and generates code
+against. They are public so that a model compiler can use them; a model does not need them.
+
+```@autodocs
+Modules = [CorePotts]
+Private = false
+Filter = t -> Main.corepotts_interface(t)
 ```
 
 ## PottsModels
@@ -88,6 +121,11 @@ Filter = t -> !Main.on_model_page(t)
 Modules = [PottsModels.Analysis]
 Private = false
 ```
+
+## LatticePDE and LatticeFields
+
+The field library has its own API page in the fields section:
+[Fields API](@ref fields-api).
 
 ## MakiePotts
 

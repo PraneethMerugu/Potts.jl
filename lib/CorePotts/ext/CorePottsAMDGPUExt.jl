@@ -12,6 +12,7 @@ module CorePottsAMDGPUExt
 
 using AMDGPU: AMDGPU, ROCArray, ROCBackend
 using CorePotts: CorePotts
+using KernelAbstractions: KernelAbstractions
 
 const HIP_SUCCESS = UInt32(0)
 const HIP_ERROR_NOT_READY = UInt32(600)
@@ -32,7 +33,10 @@ end
 @noinline function resolve_hip_calls()
     Libdl = Base.Libc.Libdl
     lib = Libdl.dlopen(AMDGPU.libhip)
-    return HIPCalls(Libdl.dlsym(lib, :hipStreamQuery), Libdl.dlsym(lib, :hipStreamSynchronize))
+    return HIPCalls(
+        Libdl.dlsym(lib, :hipStreamQuery),
+        Libdl.dlsym(lib, :hipStreamSynchronize)
+    )
 end
 
 """`done()` for `_spin_until`: the stream has no work left (any answer but "not ready":
@@ -52,7 +56,8 @@ function CorePotts._device_wait(::ROCBackend; timeout::Real = CorePotts.DEVICE_W
     CorePotts._spin_until(StreamDone(h.query, handle), timeout)
     code = ccall(h.sync, UInt32, (Ptr{Cvoid},), handle)
     code == HIP_SUCCESS || hip_failed(code)
-    AMDGPU.throw_if_exception(s.device)          # a kernel exception, as `synchronize` reports it
+    # a kernel exception, as `synchronize` reports it
+    AMDGPU.throw_if_exception(s.device)
     return nothing
 end
 
@@ -60,14 +65,65 @@ end
 # The stream is drained first: an async copy into pageable host memory may itself block in
 # HIP until earlier work finishes, with no yield (a hostcall kernel would deadlock) and no
 # timeout, so the copy is only enqueued on an idle stream.
-function CorePotts._copy_to_host!(dst::Array{T}, doff::Integer, src::ROCArray{T}, soff::Integer, n::Integer) where {T}
+function CorePotts._copy_to_host!(
+        dst::Array{T}, doff::Integer, src::ROCArray{T}, soff::Integer, n::Integer
+    ) where {T}
     CorePotts._device_wait(ROCBackend())
     copyto!(dst, doff, src, soff, n; async = true)
     CorePotts._device_wait(ROCBackend())
     return dst
 end
-CorePotts._copy_to_host!(dst::Array{T}, src::ROCArray{T}) where {T} =
-    CorePotts._copy_to_host!(dst, 1, src, 1, length(src))
-CorePotts._host_copy(a::ROCArray{T, N}) where {T, N} = CorePotts._copy_to_host!(Array{T, N}(undef, size(a)), a)
+function CorePotts._copy_to_host!(dst::Array{T}, src::ROCArray{T}) where {T}
+    return CorePotts._copy_to_host!(dst, 1, src, 1, length(src))
+end
+function CorePotts._host_copy(a::ROCArray{T, N}) where {T, N}
+    return CorePotts._copy_to_host!(Array{T, N}(undef, size(a)), a)
+end
+
+# Frames (`FrameWritingCallback`): the copy into a pinned host buffer is enqueued on the
+# task's stream without a wait, and an event recorded after it tells the writer task when
+# the copies are done. The writer task spins on the event (`_spin_until`: it yields, so a
+# single thread still runs the rest of the program). AMDGPU has no public API for events or
+# for unpinning: `HIP.HIPEvent`, `HIP.isdone` and `Mem.unpin` are its internals, kept here.
+# Pinning goes through KernelAbstractions' documented `pagelock!` (AMDGPU's `Mem.pin`), and
+# it is done only here, next to the unpin.
+function CorePotts._frame_copy_async!(dst::Array{T}, src::ROCArray{T}) where {T}
+    copyto!(dst, 1, src, 1, length(src); async = true)
+    return nothing
+end
+CorePotts._frame_copied(::ROCBackend) = AMDGPU.HIP.HIPEvent(AMDGPU.stream())
+
+"""`done()` for `_spin_until`: the event's work is done (an error is raised by `isdone`)."""
+struct EventDone
+    event::AMDGPU.HIP.HIPEvent
+end
+(d::EventDone)() = AMDGPU.HIP.isdone(d.event)
+
+function CorePotts._wait_frame_copied(e::AMDGPU.HIP.HIPEvent)
+    CorePotts._spin_until(EventDone(e), CorePotts.DEVICE_WAIT_TIMEOUT)
+    return nothing
+end
+function CorePotts._pin!(b::ROCBackend, a::Array)
+    KernelAbstractions.pagelock!(b, a)
+    return nothing
+end
+CorePotts._unpin!(::ROCBackend, a::Array) = (AMDGPU.Mem.unpin(pointer(a)); nothing)
+
+"""
+The workgroups of `L` lanes that the device runs at once for the compiled kernel: HIP's
+resident workgroups per compute unit for the kernel's registers and workgroup memory
+(`hipModuleOccupancyMaxActiveBlocksPerMultiprocessor`, no dynamic workgroup memory)
+times the device's compute units.
+"""
+function CorePotts._concurrent_groups(::ROCBackend, obj, L, args...)
+    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, L)
+    ctx = KernelAbstractions.mkcontext(obj, ndrange, iterspace)
+    k = AMDGPU.@roc launch = false obj.f(ctx, args...)
+    n = Ref{Cint}(0)
+    H = AMDGPU.HIP
+    H.hipModuleOccupancyMaxActiveBlocksPerMultiprocessor(n, k.fun, Cint(L), Csize_t(0))
+    units = H.attribute(AMDGPU.device(), H.hipDeviceAttributeMultiprocessorCount)
+    return Int(n[]) * Int(units)
+end
 
 end # module CorePottsAMDGPUExt

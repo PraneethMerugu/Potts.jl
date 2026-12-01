@@ -22,10 +22,23 @@ the roadmap. An untagged line uses syntax that exists today (`src/vocabulary.jl`
 `src/macro.jl`, AUTHORING "implemented"). `[verify]` marks existing syntax that I believe
 works in that position but have not run.
 
-Defaults follow the heuristic in README §4: use the code that produced the figures. So
-J_CL = 10 (C1), the target-based conversion (C2), the PDE (C3 for 14a), the code's initial
-state (C5) and protrusion in both directions (C7). Kind indices: medium 0, substrate 1,
-lid 2, cytoplasm 3, lamellipodium 4, nucleus 5.
+Defaults follow the spec's paper-over-code ruling (14 §9, end; 2026-10-13), which supersedes
+the earlier code defaults: J_CL = 20 (Table 1), the paper conversion p = c·(1 − V₃/(φ_l V))
+evaluated once per MCS, fixed targets from t = 0 with no V_target transfer, V = (4π/3)R³,
+the PDE (C3 for 14a), the code's initial geometry (6³ nucleus, ball tangent at z = 1) with
+the cytoplasm sized to its target, and protrusion in both directions (C7). The code's
+J_CL = 10 and target-based sequential conversion are recorded variants (§5). Kind indices:
+medium 0, substrate 1, lid 2, cytoplasm 3, lamellipodium 4, nucleus 5. (audit 2026-10-13)
+
+**API alignment 2026-10-14.** The sketch now follows the merged API, as checked by the
+P6.5d brief (`../../p6-5d-brief.md` §8). The brief's §2 model is the reference spelling.
+- `field_solver` moves from `@sweep` to `PottsProblem`.
+- The initial state uses `Objects(Interior(Sphere(...)))`, `Fill` and `Group` (D-244).
+- `@convert` has no `max(0, …)` (the runtime clamps p to [0, 1], D-233) and no
+  `V_target[to]` write (kind-conditional defaults, E1).
+- `@terminate` and `contact(c, n)` are not merged. Detachment is classified after the run
+  (brief §6 Q1).
+- `Pre(x, k)` on a cell variable is refused, so the 14c block waits for R12 (P6.7b).
 
 ## 1. Sketch
 
@@ -36,13 +49,16 @@ using Potts
     @structural_parameters begin
         lattice = (120, 120, 31)       # R = 15: int(8R)² × int(2.1R) (14 §2.9.1; 10R if R ≥ 20 and φ_F ≥ 0.2)
         retraction = true              # C7 (D-067): Medium → lamellipodium copies also pay the term; false = Eq 7
-        stop_on_detachment = true      # code: stop when CYTO–FRONT contact is 0 at a 50-MCS sample (14 §2.9.1)
+        # code's stop_on_detachment dropped: @terminate is not merged; classify after the run (API alignment 2026-10-14)
     end
     @kinds medium substrate[frozen] lid[frozen] cytoplasm lamellipodium nucleus   # 14 §2.9.1 types
     @parameters begin
         T = 100.0                      # T_B (14 §5.1, Table 1; code CellMig3D.py:80)
         λ = 10.0                       # λ_c = λ_l = λ_n (14 §5.1; code Steppables.py:110, 115, 156)
-        φ_F = 0.05                     # lamellipodium fraction (14 §5.1; code CellMig3D.py:45)
+        φ_F = 0.05                     # lamellipodium fraction φ_l (14 §5.1; code CellMig3D.py:45)
+        φ_n = 0.15                     # nucleus fraction (Table 1)
+        R = 15.0                       # V = (4π/3)R³ (14a p.2806; audit 2026-10-13)
+        c_conv = 0.1                   # conversion constant, unstated; calibrate (D-156), start 0.1
         λ_F = 150.0                    # protrusion, 14a sign = −λ_CC3D (14 §2.9.4; code CellMig3D.py:48)
         D_F = 1.0e-4                   # F-actin diffusion (14 §5.1, Table 1)
         k_decay = 0.9                  # (14 §5.1, Table 1)
@@ -50,13 +66,16 @@ using Potts
         # Contact table: pairs of different clusters (CC3D Contact, 14 §2.9.3). Order M S lid C L N
         J[kind, kind] = [1 20 -20 20 40/3 100; 20 1 1 20 20/3 100; -20 1 1 20 40/3 100;
                          20 20 20 40 40 100; 40/3 20/3 40/3 40 40 100; 100 100 100 100 100 100]
-        # Pairs within one cluster (CC3D ContactInternal, 14 §2.9.3). J_CL = 10 (C1; Table 1 gives 20)
+        # Pairs within one cluster (CC3D ContactInternal, 14 §2.9.3). J_CL = 20 (Table 1; ruling
+        # 2026-10-13); the code's 10 is a variant
         Jint[kind, kind] = [0 0 0 0 0 0; 0 0 0 0 0 0; 0 0 0 0 0 0;
-                            0 0 0 0 10 20; 0 0 0 10 0 40; 0 0 0 20 40 0]
+                            0 0 0 0 20 20; 0 0 0 20 0 40; 0 0 0 20 40 0]
     end
     @variables begin
         F(field) = 0.0                 # F-actin, on the whole lattice, unconfined (14 §2.9.2)
-        V_target(cell) = 0.0           # moves between compartments on conversion (14 §2.9.5)
+        V_target(cell) = ifelse(kind == nucleus, φ_n, ifelse(kind == lamellipodium, φ_F,
+                         ifelse(kind == cytoplasm, 1 - φ_n - φ_F, 0.0))) * (4π / 3) * R^3
+                                       # fixed from t = 0 by kind (E1, D-233); medium 0 (API alignment 2026-10-14)
         front_births(model) = 0.0      # D-066 diagnostic: FRONT deaths = births − alive
     end
     @lattice Lattice(lattice; boundary = (Periodic(), Periodic(), Closed()),   # 14 §2.7; z = CC3D default
@@ -78,20 +97,22 @@ using Potts
     @equations D(F) ~ D_F * Δ(F) - k_decay * F +
                       k_source * (kind == lamellipodium) * touches_substrate(site)          # [R5] [verify]
 
-    # Conversion: cytoplasm at the substrate → lamellipodium, after the PDE (14 §2.9.5, §2.9.6; C2)
-    @convert protrusion clusters(cytoplasm) begin                                          # [R8] [NEW name]
-        from  = sibling(cytoplasm); to = sibling(lamellipodium)   # `to` is made on demand (D-066)  # [R6]
-        at    = touches_substrate(site)                           # every CYTO site at z = 1
-        order = Shuffled()                                        # sequential, shuffled   # [NEW]
-        p     = 0.1 * (1 - V_target[to] / (φ_F * sum(V_target[m] for m in members(cluster))))  # [R6]
-        V_target[to]   += ifelse(created, 1.5, 1.0)               # FRONT starts at 1.5     # [NEW created]
-        V_target[from] -= ifelse(created, 1.5, 1.0)               # total target conserved
-        front_births   += created
+    # Conversion: cytoplasm at the substrate → lamellipodium, after the PDE (14 §2.5, §9 ruling)
+    # Paper form (audit 2026-10-13): independent per site, p from the start-of-pass V₃, once per
+    # MCS; the runtime clamps p to [0, 1] (D-233), so no max(0, …). φ_F is the parameter. With
+    # the medium's default V_target = 0, V_target[to] of an absent FRONT gives 0/0 = NaN and
+    # u < NaN is false; the parameter form is used regardless. No V_target[to] write: the E1
+    # kind default fixes the target, with no transfer (API alignment 2026-10-14).
+    @convert protrusion clusters(cytoplasm) begin                                          # D-233
+        to    = sibling(lamellipodium)                            # `to` is made on demand (D-066)
+        at    = touches_substrate(site)                           # every CYTO site at z = 2 (ball bottoms at z = 2, brief §3)
+        p     = c_conv * (1 - volume[to] / (φ_F * (4π / 3) * R^3))
+        front_births += created
     end
-    if stop_on_detachment
-        @terminate Every(50) when = (mcs > 10) &&                                          # [R3]
-            any(contact(c, sibling(c, lamellipodium)) == 0 for c in cells(cytoplasm))       # [R11a] [R6]
-    end
+    # Detachment (API alignment 2026-10-14): @terminate (R3) and contact(c, n) (R11a) are not
+    # merged. The run goes to the end; the observable lam_cyto below is classified after the
+    # run (brief §6 Q1): a replicate detaches if lam_cyto == 0 at any sample after MCS 10; a
+    # set detaches if ≥ 5 of 10 replicates do.
 
     @observed begin
         front_deaths ~ front_births - count(true for c in cells(lamellipodium))
@@ -100,22 +121,30 @@ using Potts
                    (volume + volume[sibling(nucleus)])
         Πy(cell) ~ volume * minimum_image(centroid(2) - centroid(sibling(nucleus), 2), 2) /
                    (volume + volume[sibling(nucleus)])
+        # FRONT sites with a CYTO face neighbor; 0 means detached (API alignment 2026-10-14; brief §2)
+        lam_cyto(cell) ~ integral((kind == lamellipodium) *
+                   (count(true for n in VonNeumann(1)(site) if kind[n] == cytoplasm) > 0); over = cluster)
     end
-    @sweep Metropolis(; temperature = T, field_solver = ExplicitEuler(substeps = 1))
-    # order per MCS: sweep → F → @convert (14 §2.9.6), to be pinned by the R5 phase order  # [R5]
+    @sweep Metropolis(; temperature = T)   # field_solver goes to PottsProblem (API alignment 2026-10-14)
+    # order per MCS (default schedule): sweep → after_mcs → fields → protrusion → lifecycle (brief §2)
 end
 
-# --- 14a-code initial state: ball tangent to the substrate, 6³ nucleus, no FRONT (C5, 14 §2.9.1) ---
+# --- Initial state: ball tangent to the substrate, 6³ nucleus, no FRONT (C5, 14 §2.9.1; brief §3) ---
+# API alignment 2026-10-14: Objects(Interior(Sphere)), Fill and Group (D-244) replace Spheres,
+# Plane, Tiling and the hand-written cluster list. Group emits the cluster; the kind defaults
+# set V_target, so the operating point carries no V_target column.
 @named cell = FortunaCrawling()
-R = 15; L, Lz = 120, 31; V = 4.19R^3                                  # code volume (14 §2.9.7 item 3)
-c = (L ÷ 2 + 1, L ÷ 2 + 1, R + 1)                                    # CC3D (L/2, L/2, int R), 1-based
-op = layout(overlay(Spheres([c]; radius = R, kinds = [:cytoplasm]),  # |r − c| < R          # [R2]
-                    Tiling((6, 6, 6); region = map(a -> (a - 3):(a + 2), c), kinds = [:nucleus]),
-                    Plane(:substrate; axis = 3, at = 1),             # overwrites the ball's z = 0 point  # [R2]
-                    Plane(:lid; axis = 3, at = Lz)), cell)                                    # [R2]
-op = [op; cluster => [1, 1, 3, 4],                                   # ids follow layer order  # [NEW helper wanted]
-      :V_target => [floor(0.85V) + 0.5, floor(0.15V) + 0.5, 0, 0]]   # 12020.5, 2121.5 at R = 15
-prob = PottsProblem(mtkcompile(cell), op, (0, 100_001); seed = 1)    # tSim = 100001 (14 §2.9.1)
+R = 15; L, Lz = 120, 31; V = (4π / 3) * R^3; φ_F = 0.05             # paper volume (14a p.2806; audit 2026-10-13)
+Vc = (1 - 0.15 - φ_F) * V                                            # cytoplasm target, fixed from t = 0
+r0 = cbrt((Vc + 216) / (4π / 3))                                     # ball holds ≈ Vc cytoplasm + 6³ nucleus seed
+c  = (L ÷ 2 + 1, L ÷ 2 + 1, r0 + 1)                                  # Interior excludes |r − c| = r0: bottoms at z = 2
+cn = (L ÷ 2 + 1, L ÷ 2 + 1, round(Int, r0 + 1))                      # nucleus cube center (brief §3)
+op = layout(overlay(Group(Objects(Interior(Sphere(Point(c...), r0)); kinds = [:cytoplasm]),
+                          Fill(:nucleus; region = map(a -> (a - 3):(a + 2), cn))),
+                    Fill(:substrate; region = (1:L, 1:L, 1:1)),
+                    Fill(:lid; region = (1:L, 1:L, Lz:Lz))), cell)
+prob = PottsProblem(mtkcompile(cell), op, (0, 100_001); seed = 1,
+                    field_solver = ExplicitEuler(substeps = 1))      # PottsProblem keyword (API alignment 2026-10-14)
 sol  = solve(prob, SequentialCPM(); saveat = 0:50:100_001)           # deltaT = 50 (code output cadence)
 ens  = EnsembleProblem(prob; trajectories = 5)                       # Fig 5 replicas; MSD/Fürth fits: R16 docs
 
@@ -135,10 +164,10 @@ ens  = EnsembleProblem(prob; trajectories = 5)                       # Fig 5 rep
         F ~ (kind == lamellipodium) * touches_substrate(site)                           # SS:88–95
         φ_frac ~ volume[sibling(lamellipodium)] /
                  (V_target + volume[sibling(lamellipodium)] + volume[sibling(nucleus)])  # SS:107 (CELLvol)
-        φ_sum ~ Pre(φ_sum) + φ_frac - Pre(φ_frac, 100)                                   # [R12]
+        φ_sum ~ Pre(φ_sum) + φ_frac - Pre(φ_frac, 100)   # [R12] refused on cell vars today (src/lower.jl:163); 14c waits for P6.7b (API alignment 2026-10-14)
         φ_EST ~ ifelse(mcs < 100, φ_F, φ_sum / 100)                                      # SS:41, 110–114
-        Q̄  ~ cluster_integral(Q * base_site) / cluster_integral(base_site)               # [NEW]
-        σQ ~ sqrt(cluster_integral(Q^2 * base_site) / cluster_integral(base_site) - Q̄^2)
+        Q̄  ~ integral(Q * base_site; over = cluster) / integral(base_site; over = cluster)               # [NEW]
+        σQ ~ sqrt(integral(Q^2 * base_site; over = cluster) / integral(base_site; over = cluster) - Q̄^2)
     end
     @convert protrusion clusters(cytoplasm) begin     # replaces the base rule by name     # [R8] [NEW]
         from  = sibling(cytoplasm); to = sibling(lamellipodium); order = Shuffled()
@@ -146,7 +175,7 @@ ens  = EnsembleProblem(prob; trajectories = 5)                       # Fig 5 rep
         p     = ρ * (χ * tanh(μ * (Q - Q̄[from]) / σQ[from]) + 1)                         # Eq 7; SS:156–159
         gate  = volume[to] / (V_target[from] + volume[to] + volume[sibling(nucleus)]) - δ <= φ_EST[from]  # SS:162–172
     end
-    @terminate when = count(true for c in cells(lamellipodium)) == 0                     # D-066 item 7 # [R3]
+    @terminate when = count(true for c in cells(lamellipodium)) == 0                     # D-066 item 7 # [R3] not merged (API alignment 2026-10-14)
 end
 ```
 
@@ -161,7 +190,7 @@ Proposed syntax used above:
 - **`centroid(c, k)`** [NEW]. Coordinate `k` of cell `c`'s centroid, as the cell-first
   counterpart of `displacement(c, k)`.
 - **`minimum_image(d, axis)`** [NEW]. A wrapped coordinate difference on periodic axes.
-- **`cluster_integral(x)`** [NEW]. `integral` summed over the members of a cluster.
+- **`integral(x; over = cluster)`** (P6.5a2, D-243; formerly `cluster_integral`). `integral` summed over the alive members of a cluster, with the integrand in site scope.
 - **`Shuffled()`** [NEW]. A visiting order for sequential host passes, drawn from the
   addressed RNG.
 
@@ -183,14 +212,14 @@ Proposed syntax used above:
 | `cells(…) => λ(volume − V_target)²` | 14 §2.2, §2.9.1 | Eq 5, p.2805 |
 | `contacts => ifelse(cluster …, Jint, J)` | 14 §2.2, §9 item 4 | Eq 4; CellMig3D.py:162, 218 |
 | `@drive … λ_F (F[target] − F[source])`, both directions | 14 §2.4, §2.9.4; C7 | Eq 7; CC379 ChemotaxisPlugin.cpp:434–455, 487–502 |
-| `D(F) ~ …`, `ExplicitEuler(substeps = 1)` | 14 §2.3, §2.9.2 | Eq 6, p.2805; CC379 DiffusionSolverFE_CPU.cpp:835–841, 1204, 316–335 |
+| `D(F) ~ …`, `ExplicitEuler(substeps = 1)` (a `PottsProblem` keyword; API alignment 2026-10-14) | 14 §2.3, §2.9.2 | Eq 6, p.2805; CC379 DiffusionSolverFE_CPU.cpp:835–841, 1204, 316–335 |
 | `touches_substrate` (6 face neighbours) | 14 §2.9.2 | CC379 DiffusableVectorCommon.h:78 |
-| `@convert protrusion` (p, targets, sequential) | 14 §2.9.5; C2 | p.2806; Steppables.py:121–165 |
+| `@convert protrusion` (paper p, fixed targets, per MCS) | 14 §2.5, §9 ruling (audit 2026-10-13) | p.2806; code variant Steppables.py:121–165 |
 | FRONT created on demand, dies when it empties | 14 §2.9.5; D-066 item 7 | Steppables.py:149–159 |
-| `@terminate` on detachment | 14 §2.9.1 row "Detachment stop", §2.9.7 item 17 | Steppables.py:404–411 |
+| `lam_cyto` + post-run detachment classification (was `@terminate`; API alignment 2026-10-14) | 14 §2.9.1 row "Detachment stop", §2.9.7 item 17; P6.5d brief §6 Q1 | Steppables.py:404–411 |
 | `Πx`, `Πy` | 14 §3 (Eq 10), §2.8 | 14b Eq 10–11, p.6, p.11 |
-| initial ball, 6³ nucleus, planes | 14 §2.9.1; C5 | Steppables.py:65–105 |
-| `V_target` initial 12020.5 / 2121.5 | 14 §2.9.1 row "Volume constraint" | CellMig3D.py:45–47, 60; Steppables.py:109–115 |
+| initial ball, 6³ nucleus, planes (`Objects`/`Fill`/`Group`, D-244; API alignment 2026-10-14) | 14 §2.9.1; C5; P6.5d brief §3 | Steppables.py:65–105 |
+| `V_target` fixed: (1−φ_n−φ_F)V, φ_n V, φ_F V; V = (4π/3)R³ | 14 §9 ruling (audit 2026-10-13) | 14a p.2806 (code variant: CellMig3D.py:45–47, 60; Steppables.py:109–115) |
 | `(0, 100_001)`, `saveat = 50` | 14 §2.9.1 | CellMig3D.py:41, 84 |
 | 14c: lattice 59×59×21, `λ_F = 175` | 14 §4.2, §5.2 | SC:22, 32–33 |
 | 14c: `ρ, μ, χ, δ` | 14 §4.2, §5.2; C6 | Eq 7, 14c p.9; SC:45–51 |
@@ -212,23 +241,23 @@ Proposed syntax used above:
 | relation gather `any(… for n in VonNeumann(1)(site))` in a field rate | exists as syntax [verify]: the field rate is lowered in a site environment with gather names (`codegen.jl:382`), but ROADMAP P6.5c still lists a "predicate-sourced PDE" |
 | `@after_mcs` updates of site and cell variables, `Pre(x)`, `mcs` | exists |
 | `@observed`, `count(true for c in cells(k))` | exists |
-| `Tiling`, `overlay`, `layout`, `cluster =>` in the operating point, `PottsProblem`, `SequentialCPM`, `EnsembleProblem` | exists |
+| `overlay`, `layout`, `PottsProblem` (with `field_solver`), `SequentialCPM`, `EnsembleProblem` | exists |
 | `@convert` (R8, P6.5b); FRONT created on demand; ownership hooks | planned (R8, step 5) |
 | `sibling`, `members`, reading `x[ref]` (R6, P6.5a) | planned (R6, step 5) |
-| `Spheres`, `Plane` (R2, P6.5c) | planned (R2, step 5) |
+| `Objects(Interior(Sphere(...)))`, `Fill`, `Group` (P6.5c, D-244; replace `Spheres`, `Plane`, `Tiling` and a hand `cluster =>`) | merged (API alignment 2026-10-14) |
 | explicit phase order (R5, P6.3b) | planned (R5, step 3) |
-| `@terminate` (R3, P6.4c) | planned (R3, step 4) |
-| `contact(c, n)` (R11a) | planned (R11a; AUTHORING §12.3) |
-| `Pre(x, 100)` on a cell variable (R12, P6.7b) | planned (R12) |
+| `@terminate` (R3, P6.4c) | not merged; 14a classifies detachment after the run (API alignment 2026-10-14) |
+| `contact(c, n)` (R11a) | not merged; 14a uses the `integral` observable `lam_cyto` (API alignment 2026-10-14) |
+| `Pre(x, 100)` on a cell variable (R12, P6.7b) | refused today (`src/lower.jl:163`); 14c waits (API alignment 2026-10-14) |
 | MSD, modified-Fürth fits, ψ_δ (R16, P6.5c) | planned (R16, docs) |
 | named rules that an `@extend` can replace (`@convert protrusion`) | **NEW** |
 | `created` flag and `order = Shuffled()` in a host pass | **NEW** |
 | `centroid(c, k)` (cell-first) | **NEW** |
 | `minimum_image(d, axis)` | **NEW** (AUTHORING §12.2 mentions "a wrapped difference" but gives no primitive) |
-| `cluster_integral(x)` | **NEW** (R15 lists "rim reductions", not cluster reductions) |
+| `integral(x; over = cluster)` (formerly `cluster_integral`) | **P6.5a2 (D-243)** (R15 lists "rim reductions", not cluster reductions) |
 | replacing a base equation by an update in an `@extend` (`F(field)` → `F(site)`) | **NEW** |
 | `@extend` binding a model-body helper function (`touches_substrate`) | **NEW** |
-| layout helper to set `cluster` | **NEW** |
+| layout helper to set `cluster` | `Group` (D-244; API alignment 2026-10-14) |
 
 ## 4. Friction found
 
@@ -244,7 +273,9 @@ Proposed syntax used above:
    - or drop the implicit gain gate and put it in `when`.
 
    Merks 2008 M7 (`:extension_retraction`) needs the same fix.
-2. **`@convert` needs a precise sequential contract.** R8's "too-narrow shapes" list names
+2. **(Superseded for 14a by the 2026-10-13 ruling: per-MCS independent decisions, fixed
+   targets, no transfer writes; kept for the code variant. audit 2026-10-13)**
+   **`@convert` needs a precise sequential contract.** R8's "too-narrow shapes" list names
    `from`/`to`, a predicate, a probability and a budget. Fortuna also needs these:
    - **Recompute per candidate.** `p` and `gate` are evaluated again before each
      candidate, on the running trackers (volume) and the running cell variables
@@ -289,7 +320,7 @@ Proposed syntax used above:
    write it:
    - `sum(integral(x)[m] for m in members(cluster))`, which needs `integral` at a
      reference (neither R6 nor §12.3 has it);
-   - a `cluster_integral(x)` next to `cluster_volume` (NEW).
+   - `integral(x; over = cluster)` next to `cluster_volume` (P6.5a2, D-243).
 
    The same applies to CELLvol-style sums, which I wrote here as `members` folds.
 7. **A site-scope expression that reads the owner's sibling.** `Q` is a site expression
@@ -303,6 +334,8 @@ Proposed syntax used above:
    `alive(sibling(…))` guard. The code's behaviour with no FRONT at a sample is unknown
    (not in spec). `sibling` also needs a cell-explicit form inside population folds:
    `sibling(c, k)` versus the cell-scope `sibling(k)`.
+   (API alignment 2026-10-14: moot for 14a. Neither `@terminate` nor `contact(c, n)` is
+   merged; `lam_cyto` reads 0 once FRONT is dead, and detachment is classified after the run.)
 9. **Phase order.** In the code, one MCS is sweep → PDE → conversion → analysis
    (14 §2.9.6). Today fields run in the after phase (`codegen.jl:380–390`). Where the
    R8 routine will run relative to the fields and the after-MCS updates is undefined. In
@@ -325,6 +358,8 @@ Proposed syntax used above:
     fragile. A combinator such as `Group(Spheres(…), Tiling(…))` that emits `cluster` is
     wanted (NEW). 14c also needs a hemisphere and an annulus ("ring") layer (R2 lists
     neither).
+    (API alignment 2026-10-14: resolved for 14a by `Group`, `Objects(Interior(Sphere))` and
+    `Fill`, D-244; §1 uses them.)
 13. **`@extend` cannot bind a helper function.** 14c reuses `touches_substrate`.
     Body-local Julia functions (like WortelAct's `act_mean`) are not part of a system, so
     `@extend` cannot bind them. The extension must repeat the definition, or the helper
@@ -333,21 +368,23 @@ Proposed syntax used above:
     100-deep ring per cell for one running mean. A `window_mean(x, n)` primitive, or the
     running-sum idiom above, is enough. The running-sum idiom is expressible once R12
     exists. The review merged the spec's G15 into R12; that holds, at a memory cost.
+    (API alignment 2026-10-14: `Pre(x, k)` on a cell variable is refused today,
+    `src/lower.jl:163`, so 14c waits for R12, P6.7b.)
 
 ## 5. Open choices
 
 | Choice | Default (spec) | Variant(s) |
 |---|---|---|
-| J_cyto–lamellipodium | 10, both codes (C1) | 20, Table 1 (`Jint[3,4] = Jint[4,3] = 20`) |
-| Conversion law | code: 0.1·(1 − V₃ᵗ/(φ_F ΣVᵗ)) on targets, sequential, stops once reached (C2) | paper literal: p ∝ (1 − V₃/V₃ᵗ) with V₃ᵗ = φ_l V fixed; constant UNSPECIFIED (14 §2.5) |
+| J_cyto–lamellipodium | 20, Table 1 (ruling 2026-10-13; audit 2026-10-13) | 10, both codes (`Jint[3,4] = Jint[4,3] = 10`) |
+| Conversion law | paper: p = c·(1 − V₃/(φ_l V)), V₃ actual at pass start, per MCS, clamped at 0, fixed targets; c calibrated from 0.1 (ruling 2026-10-13) | code: 0.1·(1 − V₃ᵗ/(φ_F ΣVᵗ)) on targets with 1.5/1.0 transfer, sequential, stops once reached (C2) |
 | Protrusion direction | both extension and retraction (C7, D-067) | Eq 7 extension only (`retraction = false`) |
 | F-actin | PDE, source on FRONT touching SUBS_A (C3; 14 §2.9.2) | 14b Eq 9: source on all lamellipodium sites; 14c binary indicator |
-| Initial state | ball tangent to substrate, 6³ cube nucleus, no FRONT (C5) | 14a-S1: centred sphere with spherical nucleus; 14a Fig 4A "suspended" cell |
-| Cell volume | 4.19 R³, int + 0.5 (code) | (4π/3) R³ (paper) |
+| Initial state | ball tangent at z = 1 (strict <), 6³ cube nucleus, no FRONT, cytoplasm ≈ (1−φ_n−φ_l)V (ruling; audit 2026-10-13) | code ball of radius R; 14a-S1 p.6: centred concentric spheres; 14a Fig 4A "suspended" cell |
+| Cell volume | (4π/3) R³ (paper; audit 2026-10-13) | 4.19 R³, int + 0.5 (code) |
 | Lattice | int(8R) (10R when R ≥ 20 and φ_F ≥ 0.2) | paper range [8R, 14R] |
 | Top lid | frozen SUBS_NA at z = L_z − 1, J(M, lid) = −20 (code) | none (paper is silent) |
 | Extra SUBS_NA secretion | off (14a-code) | on (14a-nH port addition, 14 §2.9.8) |
-| Detachment stop | on (code) | off; classify detachment after the run |
+| Detachment stop | off; classify after the run (P6.5d brief §6 Q1; `@terminate` not merged; API alignment 2026-10-14) | on (code) |
 | Conversion RNG | addressed per replicate (§9 item 18; performance over exactness) | fixed `seed(1000)` shared across replicates (code) |
 | Polarization observable | Π_CN−N (14b choice) | lamellipodium–nucleus COM distance (14a Fig 12), `dcm_F_CN` (code; §9 item 19) |
 | R, φ_F, λ_F | 15, 0.05, 150 (code defaults) | scans R ∈ {10, 15, 20}, φ ∈ {0.05, 0.1, 0.2, 0.3}, λ ∈ 75–250 (14a-S1 p.3; Table 2 adds 160–170) |

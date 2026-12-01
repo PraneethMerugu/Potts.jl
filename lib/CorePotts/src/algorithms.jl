@@ -1,16 +1,32 @@
 # Acceptance laws and algorithms.
 
-abstract type AcceptanceLaw end
+abstract type AbstractAcceptanceLaw end
 
 """
     Metropolis(; offset = 0)
 
-Accept if `ΔH ≤ offset`, otherwise with probability `exp(-(ΔH - offset)/T)`. At `T ≤ 0`
-ties (`ΔH == offset`) are accepted with probability ½ (CompuCell3D convention). The
-Morpheus yield `Y` corresponds to `offset = -Y`. On GPU backends without Float64 (Metal)
-a floating-point offset is stored as `Float32`.
+The Metropolis rule: accept a copy attempt with probability
+`min(1, exp(-(ΔH - offset)/T))`.
+
+At `T ≤ 0` a copy is accepted if `ΔH < offset`, and a tie (`ΔH == offset`) with
+probability ½, as in CompuCell3D. Morpheus's yield `Y` corresponds to `offset = -Y`. When
+the backend's default float type is not `Float64` (on a device), a `Float64` offset is
+stored as `Float32`.
+
+# Keywords
+- `offset = 0`: the shift of the energy change.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> Metropolis(; offset = 2.0).offset
+2.0
+```
+
+See also [`Barker`](@ref), [`CPMFunction`](@ref).
 """
-struct Metropolis{T} <: AcceptanceLaw
+struct Metropolis{T} <: AbstractAcceptanceLaw
     offset::T
 end
 Metropolis(; offset = 0) = Metropolis(offset)
@@ -18,26 +34,97 @@ Metropolis(; offset = 0) = Metropolis(offset)
 # The acceptance law: the algorithm's, else the model's, else Metropolis().
 _law(alg, f) = something(alg.acceptance, f.acceptance, Metropolis())
 
-# Backends without doubles (Metal) cannot even truncate a Float64 field on the device.
+# Device code stays in the default float type (`Exec.default_float`, a policy): Float32 on
+# every device, so backends without doubles (Metal) never see a Float64 field.
 _device_law(law, backend) = law
-_device_law(law::Metropolis{Float64}, backend) =
-    backend isa KernelAbstractions.CPU ? law : Metropolis(Float32(law.offset))
+function _device_law(law::Metropolis{Float64}, backend)
+    return Exec.default_float(backend) <: Float64 ? law : Metropolis(Float32(law.offset))
+end
 
 """
     Barker(; offset = 0)
 
-Barker (heat-bath) acceptance: probability `1 / (1 + exp((ΔH - offset)/T))`. The offset
-shifts ΔH exactly as in `Metropolis`, so at `T ≤ 0` the two laws coincide: accept
-if `ΔH < offset`, and ties (`ΔH == offset`) with probability ½. On GPU backends without
-Float64 (Metal) a floating-point offset is stored as `Float32`.
+The Barker (heat-bath) rule: accept a copy attempt with probability
+`1 / (1 + exp((ΔH - offset)/T))`.
+
+The offset shifts ΔH as in [`Metropolis`](@ref), so at `T ≤ 0` the two rules agree: a copy
+is accepted if `ΔH < offset`, and a tie with probability ½. When the backend's default
+float type is not `Float64` (on a device), a `Float64` offset is stored as `Float32`.
+
+# Keywords
+- `offset = 0`: the shift of the energy change.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> Barker().offset
+0
+```
+
+See also [`Metropolis`](@ref), [`CPMFunction`](@ref).
 """
-struct Barker{T} <: AcceptanceLaw
+struct Barker{T} <: AbstractAcceptanceLaw
     offset::T
 end
 Barker(; offset = 0) = Barker(offset)
 
-_device_law(law::Barker{Float64}, backend) =
-    backend isa KernelAbstractions.CPU ? law : Barker(Float32(law.offset))
+function _device_law(law::Barker{Float64}, backend)
+    return Exec.default_float(backend) <: Float64 ? law : Barker(Float32(law.offset))
+end
+
+"""
+    MetropolisHastings(; offset = 0)
+
+The Metropolis-Hastings rule: accept a copy attempt with probability
+`min(1, R · exp(-(ΔH - offset)/T))`, where `R` is the proposal ratio of the copy.
+
+`R` is the probability of the reverse copy over the probability of the copy, both under the
+proposal law ([`UnlikeNeighbor`](@ref) or a plain relation). With `R`, the chain satisfies
+detailed balance with respect to the Boltzmann distribution `exp(-H/T)` on the states that
+the moves connect: plain [`Metropolis`](@ref) does not, because the neighbor-copy proposal
+is not symmetric. The models of the literature run the uncorrected chain, and their
+kinetics depend on it. Use this rule when the stationary distribution matters, not the
+kinetics. It is an algorithm choice (`SequentialCPM(; acceptance = MetropolisHastings())`),
+not a model law.
+
+Let the target site `t` hold cell `a` and the source hold cell `b`. Of the on-lattice,
+mobile proposal neighbors of `t` (the site itself excluded), `m` are counted, `n_a` belong
+to `a` and `n_b` to `b`. Then:
+
+- a plain relation (one neighbor drawn uniformly): `R = n_a / n_b`;
+- `UnlikeNeighbor`: `R = (n_a / (m - n_b)) / (n_b / (m - n_a))`.
+
+With `n_a = 0`, `R = 0`: the reverse copy is impossible, so the copy is refused. Under this
+rule a cell never loses its last site.
+
+At `T ≤ 0` the rule takes the limit `T → 0`: a copy with `ΔH < offset` is accepted if
+`R > 0`, a tie (`ΔH == offset`) with probability `min(R, 1)/2` (½ for `R ≥ 1`, as
+`Metropolis`), and any other copy is refused. When the backend's default float type is
+not `Float64` (on a device), a `Float64` offset is stored as `Float32`.
+
+# Keywords
+- `offset = 0`: the shift of the energy change.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> MetropolisHastings(; offset = 2.0).offset
+2.0
+```
+
+See also [`UnlikeNeighbor`](@ref), [`Metropolis`](@ref), [`SequentialCPM`](@ref).
+"""
+struct MetropolisHastings{T} <: AbstractAcceptanceLaw
+    offset::T
+end
+MetropolisHastings(; offset = 0) = MetropolisHastings(offset)
+
+function _device_law(law::MetropolisHastings{Float64}, backend)
+    return Exec.default_float(backend) <: Float64 ? law :
+        MetropolisHastings(Float32(law.offset))
+end
 
 @inline function accept(law::Metropolis, dH::T, temperature::T, u::T) where {T}
     x = dH - T(law.offset)
@@ -53,34 +140,67 @@ end
     return u < inv(one(T) + exp(x / temperature))
 end
 
-abstract type CPMAlgorithm <: SciMLBase.AbstractSciMLAlgorithm end
+# `ratio`: the proposal ratio R ≥ 0 of the copy (`proposal_ratio`)
+@inline function accept(
+        law::MetropolisHastings, dH::T, temperature::T, u::T, ratio::T
+    ) where {T}
+    x = dH - T(law.offset)
+    if temperature <= zero(T)
+        tie = x == zero(T) && u < min(ratio, one(T)) / 2
+        return (x < zero(T) && ratio > zero(T)) || tie
+    end
+    return u < ratio * exp(-x / temperature)
+end
+
+abstract type AbstractCPMAlgorithm <: SciMLBase.AbstractSciMLAlgorithm end
 
 # Potts dynamics advance in whole MCS: a discrete-time algorithm (D-075 Q2). Keep this
 # method when the planned `AbstractPottsAlgorithm <: AbstractDEAlgorithm` lands: it
 # overrides SciMLBase's default `false`.
-SciMLBase.isdiscrete(::CPMAlgorithm) = true
+SciMLBase.isdiscrete(::AbstractCPMAlgorithm) = true
 
 """
     SequentialCPM(; acceptance = nothing, proposal = nothing, skip_interior = false)
 
-Random-site sequential dynamics on the host: one MCS is `N` copy attempts with
-replacement over the mobile (not frozen) lattice sites, so `N` is the number of mobile
-sites, which can change during a run when the frozen mask follows the state. The
-fidelity reference. `acceptance = nothing` uses the
-model's law (`CPMFunction(…; acceptance)`), else `Metropolis()`; `proposal = nothing` uses
-the problem's copy neighbourhood (`PottsProblem(…; proposal)`, default `VonNeumann(1)`).
+Random-site sequential dynamics on the host: the reference algorithm for kinetics.
 
-`skip_interior = true` draws only boundary sites (D-177, D-198): mobile sites with a mobile
-proposal neighbour of another owner. Every other pick would propose a copy of its own owner
-(a null move), so the run of such picks between two boundary picks is drawn at once,
-geometric in the boundary fraction. One MCS is still `N` attempts over all mobile sites
-(`stats.attempts`), and a skip run ends at the MCS end, so the law of the state after every
-MCS is the same as with `skip_interior = false`; the random stream differs, so results are
-equal in distribution, not bitwise. Fast on mostly-medium lattices; each MCS also pays one
-O(N) pass comparing the state with the boundary set's shadow copy (a few percent of the
-sweep at typical cover, more on nearly empty lattices).
+One MCS is `k · N` copy attempts at mobile sites drawn with replacement, `k` the model's
+`attempts` (`CPMFunction(…; attempts)`, default 1). `N` is the number of mobile (not
+frozen) sites, which can change during a run when the frozen mask follows the state. Each
+attempt draws a source among the target's proposal neighbors (uniformly, or by the
+[`UnlikeNeighbor`](@ref) law) and commits an accepted copy at once.
+
+With `skip_interior = true`, only boundary sites are drawn: mobile sites with a mobile
+proposal neighbor in another cell. Every other pick would propose a copy of its own cell
+number (a null attempt), so the run of such picks between two boundary picks is drawn at
+once, from a geometric law in the boundary fraction. One MCS is still `k · N` attempts
+(`stats.attempts`), and a skip run ends at the MCS end. So the law of the state after every
+MCS is the same as with `skip_interior = false`, but the random stream differs: the results
+are equal in distribution, not bitwise. It is fastest on lattices that are mostly medium.
+Each MCS also pays one pass over all sites that compares the state with the boundary set's
+copy.
+
+# Keywords
+- `acceptance = nothing`: the acceptance rule ([`Metropolis`](@ref), [`Barker`](@ref) or
+  [`MetropolisHastings`](@ref)). `nothing` uses the model's (`CPMFunction(…;
+  acceptance)`), else `Metropolis()`.
+- `proposal = nothing`: the proposal relation, or a proposal law such as
+  `UnlikeNeighbor(VonNeumann(1))`. `nothing` uses the problem's (`PottsProblem(…;
+  proposal)`, default `VonNeumann(1)`).
+- `skip_interior = false`: draw only boundary sites, as above. It accepts no
+  [`Repeat`](@ref) with `n > 1`.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> SequentialCPM(; skip_interior = true)
+SequentialCPM(; skip_interior = true)
+```
+
+See also [`CheckerboardCPM`](@ref), [`PottsProblem`](@ref).
 """
-struct SequentialCPM{A, R, S} <: CPMAlgorithm
+struct SequentialCPM{A, R, S} <: AbstractCPMAlgorithm
     acceptance::A
     proposal::R
     skip_interior::Bool
@@ -90,15 +210,20 @@ struct SequentialCPM{A, R, S} <: CPMAlgorithm
         return new{A, R, skip_interior}(acceptance, proposal, skip_interior)
     end
 end
-SequentialCPM(; acceptance = nothing, proposal = nothing, skip_interior::Bool = false) =
-    SequentialCPM(acceptance, proposal, skip_interior)
+function SequentialCPM(;
+        acceptance = nothing, proposal = nothing,
+        skip_interior::Bool = false
+    )
+    return SequentialCPM(acceptance, proposal, skip_interior)
+end
 
 # Printed as the keyword call that rebuilds it (the type parameter `S` is not a keyword);
 # keywords at their defaults are left out.
 function Base.show(io::IO, a::SequentialCPM)
     print(io, "SequentialCPM(")
     kw = String[]
-    a.acceptance === nothing || push!(kw, "acceptance = " * repr(a.acceptance; context = io))
+    a.acceptance === nothing ||
+        push!(kw, "acceptance = " * repr(a.acceptance; context = io))
     a.proposal === nothing || push!(kw, "proposal = " * repr(a.proposal; context = io))
     a.skip_interior && push!(kw, "skip_interior = true")
     isempty(kw) || print(io, "; ", join(kw, ", "))
@@ -107,29 +232,107 @@ function Base.show(io::IO, a::SequentialCPM)
 end
 
 """
-    CheckerboardCPM(; acceptance = nothing, proposal = nothing, skip_interior = false)
+    CheckerboardCPM(; acceptance = nothing, proposal = nothing, parts = nothing,
+                    region = nothing, switches = 1)
 
-Parallel dynamics on CPU or GPU (KernelAbstractions). Sites are colored so that same-color
-targets lie outside each other's read/write footprints; each MCS visits every site once in
-a random color order. Accepted proposals claim their cells with a unique priority and
-commit only if they win every claim, so each cell changes at most once per color.
-`acceptance` and `proposal` default to the model's, as for `SequentialCPM`.
-`skip_interior = true` is not yet implemented on the checkerboard (P6.0bk): `init` and
-`solve` raise an `ArgumentError`.
+Lockless parallel block dynamics on the CPU or a GPU (KernelAbstractions), after Sultan et
+al.
 
-One `CheckerboardCPM` MCS is not one `SequentialCPM` MCS. Accepted copies that lose a claim
-are dropped: with Moore(1) proposals in 2D (4 colours), only about 27% of accepted copies
-commit in a crowded monolayer, about 3.6× fewer copies per MCS than `SequentialCPM`. ΔH is
-exact; the difference is one of time scale. Calibrate time-dependent parameters (growth
-rates, schedules) with the algorithm you run, e.g. a relaxation time T on a reference
-geometry. See "Choosing an algorithm" in the manual.
+The lattice is cut into blocks, and each block into `parts` sub-regions along each axis,
+each `region` sites wide. A phase activates the same sub-region in every block. One work
+item per block makes its attempts there one after another, each against the current state,
+and commits an accepted copy at once. Nothing is locked: per-cell totals change by atomic
+adds and are read as they are. Each MCS draws `parts^d · switches · k` phases at random
+(`k` the model's `attempts`), so every site is attempted `k` times per MCS on average, as
+with [`SequentialCPM`](@ref).
+
+Cell trackers stay exact: moments add atomically and re-center once per MCS, pieces
+trackers add their changes, and an `@on_copy` write that reads its own cell value adds the
+difference. A float-valued column summed by concurrent commits can differ in its last bits
+from run to run; an integer column is exact. `stats.accepted` and `stats.committed` count
+the copies (they are equal) and are brought up to date at the host read points. A copy
+whose decision needs a whole-cell search (a `Global` veto without a window, or pieces off
+their local fast path) is decided after its phase by one work item, with no copy in
+flight.
+
+Every phase is one launch on every backend. Nothing checks whether two work items touch
+one cell. A cell wider than `(parts - 1) · region + 1` can hold active sites of two items,
+and a copy step can read cells away from its own two (the link partners of an edge energy,
+the chain neighbors of an angle term, referenced cells, a fold over the cells). Such a read
+sees the cell as it is while another item may be changing it, so it and the energy change
+of the copy are not exact, and `stats.accepted_energy_change` can differ from the energy
+change of the run. In the project's kinetics checks against `SequentialCPM` this had no
+measurable effect on the CPU, with cells wider than the spacing and with linked chains.
+
+On the CPU, a phase runs in workgroups of 256 blocks, spread over the Julia threads; the
+items of one workgroup run one after another on one task, so a phase of at most 256 blocks
+runs on the calling task. A run on one Julia thread is reproducible from its seed on the
+same machine. With more threads, as on a device, the outcome depends on the timing of the
+work items and is not reproducible. In a threaded ensemble, the workgroups of each
+trajectory's phases share the threads with the other trajectories.
+
+The kinetics match `SequentialCPM` within the statistical resolution of the project's
+checkerboard kinetics checks (foam, cell sorting, the OpenVT chain and monolayer, Akeeb
+invasion, a 3D RPE sheet and the Act cell's persistence). In the project's Act-cell check
+(one cell, CPU, 64 seeds), the cell moves up to 6 % faster at weak activity
+(λ_act = 100); see `docs/design/research/checkerboard-kinetics.md`.
+
+# Keywords
+- `acceptance = nothing`: the acceptance rule; `nothing` uses the model's, as for
+  `SequentialCPM`.
+- `proposal = nothing`: the proposal relation or law; `nothing` uses the problem's. With
+  [`UnlikeNeighbor`](@ref), a target with no neighbor in another cell is a null attempt
+  that still counts, as with `SequentialCPM`.
+- `parts = nothing`: sub-regions per block along each axis, at least 2. The default gives
+  about 64 phases per MCS: 8 in 2D and 4 in 3D. More parts mean fewer copies in flight at
+  once.
+- `region = nothing`: the side of a sub-region, in sites. The default is the smallest with
+  `(parts - 1) · region` at least the distance that a copy reads and writes around its
+  target, including the window of a windowed `Global` search. A smaller value throws an
+  `ArgumentError`.
+- `switches = 1`: phases per sub-region per MCS, at least 1. Each phase makes
+  `1/switches` of the sub-region's attempts.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> CheckerboardCPM(; parts = 4, switches = 2)
+CheckerboardCPM(; parts = 4, switches = 2)
+```
+
+# References
+- Sultan, Devi, Mueller and Textor, "A parallelized cellular Potts model that enables
+  simulations at tissue scale", arXiv:2312.09317 (2023).
+
+See also [`SequentialCPM`](@ref), [`Footprint`](@ref).
 """
-Base.@kwdef struct CheckerboardCPM{A, R} <: CPMAlgorithm
+Base.@kwdef struct CheckerboardCPM{A, R} <: AbstractCPMAlgorithm
     acceptance::A = nothing
     proposal::R = nothing
-    skip_interior::Bool = false
+    region::Union{Nothing, Int} = nothing
+    parts::Union{Nothing, Int} = nothing
+    switches::Int = 1
+end
+function CheckerboardCPM(acceptance::A, proposal::R, args...) where {A, R}
+    return CheckerboardCPM{A, R}(acceptance, proposal, args...)
+end
+
+# printed as the keyword call that rebuilds it; keywords at their defaults are left out
+function Base.show(io::IO, a::CheckerboardCPM)
+    kw = String[]
+    for (k, d) in (
+            (:acceptance, nothing), (:proposal, nothing), (:region, nothing),
+            (:parts, nothing),
+            (:switches, 1),
+        )
+        v = getfield(a, k)
+        v == d || push!(kw, "$k = " * repr(v; context = io))
+    end
+    print(io, "CheckerboardCPM(", isempty(kw) ? "" : "; " * join(kw, ", "), ")")
+    return nothing
 end
 
 # The boundary-site sweep (`SequentialCPM(; skip_interior = true)`), known from the type.
-_skips_interior(::CPMAlgorithm) = false
+_skips_interior(::AbstractCPMAlgorithm) = false
 _skips_interior(::SequentialCPM{A, R, S}) where {A, R, S} = S

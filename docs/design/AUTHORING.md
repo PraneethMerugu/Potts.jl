@@ -47,10 +47,10 @@ plot(sol, 100)                      # MakiePotts recipe
 ```
 
 `@potts_model` mirrors `@mtkmodel`: a block of sections that produce a
-`PottsSystem <: ModelingToolkitBase.AbstractSystem` (D-137: MTK's `equations`, `unknowns`,
-`parameters`, `observed`, metadata and `sys.x` namespacing work on it). Everything the macro does is also
-available as plain constructors (`PottsSystem(energies, equations, …; name)`); the macro
-is sugar.
+`PottsSystem <: ModelingToolkitBase.AbstractSystem` that holds a complete MTK `System`
+(W-lite LA, v3 §7.1: MTK's `equations`, `unknowns`, `parameters`, `observed` and `sys.x` read the
+inner System). Everything the macro does is also available as the plain constructor
+(`PottsSystem(; name, kinds, lattice, sweep, energies, equations, …)`); the macro is sugar.
 
 ---
 
@@ -83,7 +83,7 @@ statements on or off:
 @structural_parameters begin connected = false end
 …
 if connected
-    @constraint connectivity(cell; rule = :arc_or_pair)
+    @constraint connectivity(cell; rule = ArcOrPair())
 end
 ```
 
@@ -344,7 +344,7 @@ Connectivity rules are then ordinary statements:
 | Rule | Statement |
 |---|---|
 | Hard (CC3D, Morpheus) | `@constraint connectivity(k)`, i.e. `local_components == 1` for losers of kind `k` (D-074: zero pieces, the last site or an isolated fragment, is rejected too, so such a cell cannot die by copies) |
-| Ring rule (TST `ConnectivityPreservedP`, Merks) | `connectivity(k; rule = :arc_or_pair)`, i.e. `ring_arcs <= 1 \|\| (ring_cells == 2 && ring_medium == 0)` (one arc, or exactly two cells and no medium on the ring, D-099; zero arcs pass; D-074 covers the local rule only) |
+| Ring rule (TST `ConnectivityPreservedP`, Merks) | `connectivity(k; rule = ArcOrPair())`, i.e. `ring_arcs <= 1 \|\| (ring_cells == 2 && ring_medium == 0)` (one arc, or exactly two cells and no medium on the ring, D-099; zero arcs pass; D-074 covers the local rule only) |
 | Soft penalty (Artistoo, CC3D strength, Merks E₀ under Metropolis) | `@drive copy => λ * (local_components > 1)` |
 
 An unknown `rule` is an error.
@@ -371,7 +371,6 @@ site, owner; relation, fold)` for hand-written models.
 @variables begin
     act(site)   = 0.0, [clear_on_ownership_change = true]
     clock(cell) = 0.0
-    c(field)    = 0.0
     total(model)
 end
 
@@ -408,11 +407,33 @@ end
   ```julia
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])
   ```
-  `sum`, `prod`, `mean`, `geomean`, `minimum`, `maximum`, `count`, `any`, `all` are
-  recognised and lowered to unrolled loops with the right fold; `if` filters become
-  masks. Inline comprehensions work everywhere an expression does, including division
-  conditions and rules, `@link`/`@unlink` conditions, `edges(name) =>` energies, the
-  index of an `@on_copy` update and `@observed` quantities (D-132).
+  `sum`, `prod`, `mean`, `var`, `geomean`, `minimum`, `maximum`, `argmax`, `only`,
+  `count`, `any`, `all` are recognized and lowered to unrolled loops with the right fold;
+  `if` filters become masks. Inline comprehensions work everywhere an expression does,
+  including division conditions and rules, `@link`/`@unlink` conditions, `edges(name) =>`
+  energies, the index of an `@on_copy` update and `@observed` quantities (D-132).
+- **Picking folds and the variance (implemented).** `argmax`, `only` and `var` fold over a
+  relation, over `cells(k…)`, `members(cluster)` and `sites`, as the other folds do:
+  - `argmax(x for c in cells(k))` and Julia's `argmax(c -> x[c], cells(k))` give the
+    element with the largest value: a cell (a reference, so `cx[argmax(…)]` reads 0 for
+    none), or a site over a relation or `sites`. This differs from Julia's generator form,
+    which gives a position. So `argmax`/`only` over a plain Julia generator in a model is
+    an `ArgumentError`; `argmax(f, v)` and `only(v)` on a collection stay Julia's. Ties go
+    to the first element: the lowest cell id or site index, or the first offset of the
+    relation. The order is `isless`, as in Julia, so NaN is the largest value.
+  - `only(cells(k))` is the one cell of kind `k`, and `only(n for n in R(s) if …)` the one
+    site. `only(x[n] for … if …)` is the body's value at the one element. A body that is a
+    cell (`only(owner[n] for n in …)`) gives a reference.
+  - With no element or several (`only`), or no element (`argmax`), the fold reads 0 (a
+    site fold reads its anchor site, or site 1 over `sites`, so that indexing stays in
+    bounds). It sets the bit `CorePotts.STATUS_FOLD_SIZE` of the model's status word, and
+    the run ends with `ReturnCode.Failure` at the next host read point. Kernels never
+    throw.
+  - `var(x for …)` is `Statistics.var`: the sample variance, or the population variance
+    with `corrected = false`. It is NaN for fewer than two values, or for no value with
+    `corrected = false`.
+    It uses Welford's one-pass update, which is stable in `Float32`. Any other keyword on
+    a fold over a relation or a population is an `ArgumentError` when the model is built.
 - `rand(dist)` inside any expression is an addressed draw: reproducible, backend
   independent, keyed to the site/cell/MCS it belongs to.
 - **After-MCS order (D-130; INTERNALS §1.6).** After the copy sweep, every MCS runs, in
@@ -439,18 +460,18 @@ algorithm fields.
 
 ```julia
 prob = PottsProblem(sys, op, (0, 500);
-    field_solver = ExplicitEuler(substeps = 15, lower = 0.0),   # required when the model has a field
+    field_solver = ExplicitEuler(substeps = 15, lower_bound = 0.0),   # required when the model has a field
     ode_solver = ExplicitEuler(),                                # the default: one step per MCS (D-038)
     solvers = [V => Adaptive(Rodas5P(); reltol = 1e-8)])         # per variable, keyed symbolically
-prob2 = remake(prob; field_solver = ExplicitEuler(substeps = 30, lower = 0.0))
+prob2 = remake(prob; field_solver = ExplicitEuler(substeps = 30, lower_bound = 0.0))
 ```
 
-- `field_solver = ExplicitEuler(; substeps, lower)` has **no default**: a model with an
+- `field_solver = ExplicitEuler(; substeps, lower_bound)` has **no default**: a model with an
   integrated field (`D(c) ~ …`) needs it, even when `solvers` names every field, and a
   model without one rejects it. `substeps = nothing` takes the stable count from the
-  diffusion coefficient; an explicit `n` is a minimum. `lower` clips after every substep. A
+  diffusion coefficient; an explicit `n` is a minimum. `lower_bound` clips after every substep. A
   published model's docstring gives its value (Merks: `ExplicitEuler(substeps = 15,
-  lower = 0.0)`, the paper's schedule).
+  lower_bound = 0.0)`, the paper's schedule).
 - `ode_solver` integrates every cell and model ODE (`D(x) ~ …`, components):
   `ExplicitEuler(; substeps)`, `RK4(; substeps)` or `Adaptive(alg; kwargs...)`. It has a
   default, so a model without ODEs accepts it silently (it changes nothing, fingerprint
@@ -535,7 +556,6 @@ snapshot on a device), so adaptive trajectories changed within tolerance.
 
 ```julia
 @equations begin
-    D(c) ~ Dc * Δ(c) + σ * (kind == endothelial) - δ * c     # field PDE (c(field))
     D(g) ~ r * g * (1 - g / K)                                # per-cell ODE (g(cell))
     D(h) ~ -h                                                 # model ODE (h(model))
 end
@@ -545,11 +565,12 @@ prob = PottsProblem(sys, op, tspan; field_solver = ExplicitEuler(substeps = 4),
     ode_solver = Adaptive(Tsit5()))
 ```
 
-The variable's scope decides what the equation is: a field variable with `Δ`/`∇`
-becomes a lattice PDE step, a cell variable becomes a batched per-cell ODE, a model
-variable a scalar ODE. `D = Differential(t)` and `t` are MTK's; `Δ`, `∇`, `∇²` are
-lattice operators registered by Potts. `MethodOfLines` remains available for PDEs that
-should not use the built-in stencils.
+The variable's scope decides what the equation is: a cell variable becomes a batched
+per-cell ODE, a model variable a scalar ODE. `D = Differential(t)` and `t` are MTK's. A
+field is not written here: its PDE is a PDESystem (`using Potts.Fields`), coupled into the
+model with `@fields` (§12.5). A field line in `@equations` is refused with that route
+(D-320). `MethodOfLines` remains available for PDEs that should not use the built-in
+stencils.
 
 ---
 
@@ -591,6 +612,37 @@ did not fire, never writes the daughters' state, even when it names the same kin
 Daughter state rules: `Split()` (conservative), `Copy()`, `Reset(v)`,
 `Redraw(dist)`; the default is `Copy()`.
 
+**Transitions and removals (implemented).** `@transition cells(k…) => target [Every(n)]
+when = cond, x => value, …` changes a cell's kind; the cell keeps its number, sites and
+state. `@retire cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
+medium and zeroes its trackers (`sites => medium` states the default; `sites =>
+neighbors` is planned). Both lower onto the core events (`EVENT_TRANSITION`,
+`EVENT_REMOVE`). For models built without the macro, the public functions
+`Potts.transition(cells(k) => t; when, every)`, `Potts.retire(cells(k); when, every)` and
+`Potts.divide(cells(k); when, along, every)` make the rules; the target `t` is a kind
+number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
+an `ArgumentError`.
+- Order per cell: a matching `@retire` wins; then the first matching `@transition` (none
+  when the cell already has the target kind); then the `@divide` rules, matched on the
+  kind before the transition. A dividing cell transitions first, so both daughters get the
+  new kind and the transition's values.
+- Conditions read the state before any rule of the MCS. A transition computes every value
+  before it writes; `kind` in a value is the new kind. At another cell, a value reads the
+  pre-round state: the kind, and the variables that no transition sets (also those that
+  only a division sets; the new kinds and the division rules are written in a later
+  launch). These reads at another cell are a `PottsCompileError`, because other cells
+  apply their rules at the same time, in no fixed order: a variable that a transition
+  sets, a cell reference (the planner resets references to removed cells in the same
+  launch), and a tracker, contact count or other built-in quantity (the walk updates them
+  as it applies the removals and divisions).
+- The target is one kind: the medium (use `@retire`) and kind classes are refused, as are
+  `Split()`, `kind => …` and non-cell targets in the values. Transitions cannot be
+  combined with `@divide clusters(…)` rules (cluster members take their root's rule).
+- Kind-scoped components rest outside their kinds: their columns keep their values and
+  are not integrated, and they resume from them on return unless the transition sets them
+  (`c.x => 0.0`).
+- A Bernoulli draw (`rand(Bernoulli(p))`) is planned; write `rand() < p` today.
+
 **Frozen kinds follow the lifecycle (P6.0d, D-081).** The sites of cells of `[frozen]`
 kinds never change owner. The mask is recomputed after every MCS that had a lifecycle
 event (transition, division, removal), so a cell that becomes frozen stops moving from the
@@ -605,14 +657,14 @@ next sweep at once, and its counts stay on the device until the next host read.
 `stats.attempts` is the sum over MCS of the number of mobile sites at that MCS's sweep,
 which may reach zero mid-run (the MCS then makes no attempt). On the CPU it is exact after
 every `step!`. On a device it, `stats.lifecycle` and `stats.refreshes` are exact at the
-host read points: a save, `integrator.u` (`current_state`), `checkpoint`, the end of
+host read points: a save, `current_state(integrator)`, `checkpoint`, the end of
 `solve!`, and after `refresh_frozen!`/`reinit!`. Between those they may lag (the device
 counts are folded in at the next read point, exactly).
 
 State written outside the lifecycle:
 - `setu`/`set_state!` on `kind` refreshes the mask itself.
 - A `DiscreteCallback` that writes `integrator.state.cell.kind` directly must call
-  `refresh_frozen!(integrator)` or SciML's `u_modified!(integrator, true)`; otherwise the
+  `refresh_frozen!(integrator)` or SciML's `derivative_discontinuity!(integrator, true)`; otherwise the
   change reaches the mask at the next lifecycle event.
 - `reinit!` recomputes the mask and accepts a state with a different number of frozen
   sites.
@@ -621,7 +673,7 @@ State written outside the lifecycle:
 
 ```julia
 freeze = DiscreteCallback((u, t, integ) -> t == 100,
-    integ -> (integ.state.cell.kind[3] = 2; u_modified!(integ, true)))   # kind 2 is `wall[frozen]`
+    integ -> (integ.state.cell.kind[3] = 2; derivative_discontinuity!(integ, true)))   # kind 2 is `wall[frozen]`
 ```
 
 ### Relationships
@@ -802,7 +854,7 @@ act_mean(s) = geomean(act[n] for n in Moore(1; include_self = true)(s) if owner[
 @on_copy act[target] ~ ifelse(new != 0, max_act, 0.0)                          # gained sites active
 @after_mcs act ~ max(Pre(act) - 1, 0)
 if connected
-    @constraint connectivity(cell; rule = :arc_or_pair)
+    @constraint connectivity(cell; rule = ArcOrPair())
 end
 ```
 
@@ -819,11 +871,11 @@ else                                                   # 2006: every copy
     @drive copy => -χ * (c[target] - c[source])
 end
 @equations D(c) ~ Dc * Δ(c) + σc * (kind == endothelial) - δc * c * (kind == medium)
-@constraint connectivity(endothelial; rule = :local)
+@constraint connectivity(endothelial; rule = Local())
 ```
 
 Its problem gives the field solver (D-075): `PottsProblem(MerksVasculogenesis(…), op, tspan;
-field_solver = ExplicitEuler(substeps = 15, lower = 0.0))`.
+field_solver = ExplicitEuler(substeps = 15, lower_bound = 0.0))`.
 
 ### OpenVT growing monolayer (`OpenVTGrowingMonolayer`, Artistoo parameter set)
 
@@ -841,21 +893,23 @@ end
 
 ```julia
 @named clock = ODESystem([D(m) ~ 1 / τ], t; name = :clock)   # mitotic clock, MTK
+using Potts.Fields                                             # the field: a PDESystem
+@variables c(..) = 0.0 src(..)::Bool [input = true]
+field = pdesystem([Differential(t)(c(t, x, y)) ~ Δ(c(t, x, y)) - 0.1c(t, x, y) + src(t, x, y)]; name = :field)
 
 @potts_model Invasion begin
     @structural_parameters begin lattice = (500, 300) end
     @kinds medium leader follower
     @parameters begin λ = 1.0; V₀ = 40.0; T = 8.0; μ = 30.0; k = 0.5; ℓ₀ = 6.0
                       J[kind, kind] = [0 16 16; 16 4 6; 16 6 8] end
-    @variables c(field) = 0.0
     @components clock = clock                     # per-cell instance (cell scope inferred)
     @lattice Lattice(lattice; boundary = (Closed(), Periodic()), neighborhood = Moore(1))
+    @fields c = field (src => kind == leader)
     @energy begin
         cells(leader, follower) => λ * (volume - V₀)^2
         contacts                => J[kind, kind′]
         edges(bond)             => k * (distance - ℓ₀)^2
     end
-    @equations D(c) ~ Δ(c) - 0.1c + (kind == leader)
     @drive copy => -μ * (c[target] - c[source]) * (kind[source] == leader)
     @relationship bond(cell, cell)  distance = centroid_distance, capacity = 4
     @link   bond when = new_contact(a, b) && kind[a] == leader && kind[b] == follower
@@ -1015,14 +1069,24 @@ with the target site added or removed. The length constraint is
 
 ### 12.5 Fields
 
+A model's fields are a plain MTK `PDESystem`, written with `using Potts.Fields` and coupled
+into the model with `@fields` (or `Potts.couple(model, pdesys; inputs)`); front end A's field
+lines in `@equations`, `@boundary` and `@bcs` were removed in F4-B6 (D-320). The CPM enters
+through inputs (`[input = true]`) that the `@fields` line binds to model expressions; a kind
+table is the model's (`dk => δ[kind]`).
+
 ```julia
-@equations begin
-    D(c) ~ ∇⋅(Dc[kind] * ∇(c)) - δ[kind] * c + secrete(σ; at = outer_rim(tumor))
-    D(c) ~ … - uptake(c; vmax, K, by = kind == tumor)       # Michaelis–Menten, conservative
-    0    ~ Do * Δ(o) - consume(o; rate = k, by = kind == tumor)   # quasi-steady (LinearSolve.jl)
-end
-@boundary c begin
-    x => (Dirichlet(1.0), NoFlux())       # per axis, per face; default follows the lattice
+using Potts.Fields
+@parameters Do = 10.0 k = 0.1 σ = 1.0
+@variables c(..) = 0.0 o(..) = 0.0 dk(..) [input = true] tumor(..)::Bool [input = true]
+C, O = c(t, x, y), o(t, x, y)
+tumor_fields() = pdesystem([Differential(t)(C) ~ DivKGrad(:harmonic)(dk(t, x, y), C) + σ * tumor(t, x, y) - k * C,
+        0 ~ Do * Δ(O) - k * tumor(t, x, y) * O],      # quasi-steady (LinearSolve.jl)
+    [c(t, 0, y) ~ 1.0]; name = :tumor_fields)         # a face condition; the other faces are zero flux
+
+@potts_model Tumor begin
+    # … kinds (with `tumor`), parameters (`Dc[kind]`), lattice …
+    @fields c, o = tumor_fields() (dk => Dc[kind], tumor => kind == tumor)
 end
 ```
 
@@ -1121,11 +1185,8 @@ end
   `Clock(dt; phase)`. `ShiftIndex()` (an inferred clock) is not available.
 - Random-order asynchronous updating is written in MTK form: a per-cell draw
   `@equations grn.u ~ rand()` and rules `A(k) ~ ifelse(u < 1/3, f_A, A(k - 1))`.
-- Loading full `ModelingToolkit` (11.45 or later; its compiler rejects clocked systems) is
-  supported: the `PottsModelingToolkitExt` extension compiles discrete components through
-  MTK's discrete-pass hook, with the same generated code. Full MTK also compiles
-  continuous components itself; it may order their unknowns differently (so the cell
-  variables are declared in another order), with the same results.
+- Components compile with ModelingToolkitBase's `mtkcompile`. Full `ModelingToolkit` (AGPL)
+  is not a dependency, and Potts has no extension for it (D-256).
 
 **Randomness (implemented).**
 - `rand()` inside a model is a uniform draw in (0, 1), fresh every MCS for every cell or
@@ -1143,7 +1204,7 @@ end
     along = normal(orientation[c]),                 # plane oriented from cell state
     clock => (daughter == 1 ? 0.0 : rand(Uniform(0, 1)))   # `daughter` index; parent via Pre
 @create tumor at = density(ρ(position)), when = rand(Bernoulli(p))
-@retire cells(tumor) when = volume < 2, sites => neighbors    # or => medium
+@retire cells(tumor) when = volume < 2, sites => neighbors    # planned; => medium works
 @terminate when = count(cells(tumor)) == 0
 ```
 
@@ -1185,6 +1246,21 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     (the members already divide with the cluster).
   - Each domain has one plane (`along`): the rules of one domain must agree; the two
     domains may differ.
+
+### 12.7b `sibling` and `birth` serials (D-066, D-245)
+
+- `sibling(k)` is the alive member of kind `k` of the cell's cluster; with several, the
+  one with the lowest `birth` (the oldest).
+- `birth` is a cell's monotone serial, never reused. A model without divisions or
+  `@convert` has none: `birth` is the slot.
+- **Kept only when read.** A dividing model keeps serials only when it reads them: bare
+  `birth`, `birth[ref]`, `sibling`, or any `@convert`. `members` and `root` do not count.
+  Otherwise the state has no `birth` column, and reading `birth` or `sibling` after the
+  run (`sol[birth]`) is an `ArgumentError`. To record serials, declare them in the model:
+
+  ```julia
+  @observed bth(cell) ~ birth
+  ```
 
 ### 12.8 Initialization, import and steering
 
@@ -1262,8 +1338,9 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     (so a layout in another package passes ExplicitImports' qualified-access check), as
     are CorePotts' `shift`, `relation` and `embed`. Ids are those of the paint so far;
     cells with no site are dropped after the whole layout. A random layout owns its seed,
-    so adding a layer never changes another layer's draws. Planned: Eden growth and splits, BrickWall, Chains, Spheres,
-    Fibres, Plane, FromImage/FromMask.
+    so adding a layer never changes another layer's draws. Planned: Eden growth and splits, BrickWall, Chains,
+    Fibres, FromImage/FromMask. Spheres and Plane are not separate layers (D-087): they are
+    `Objects(Interior(Sphere(r)), points)` and a one-layer `Fill(kind; region = …)` slab (P6.5c, D-244).
 - **PIFF import/export** (pure Julia).
 - **MorpheusML importer** (pure Julia, EzXML.jl + expression translation to Symbolics):
   makes the Morpheus model repository a test corpus.

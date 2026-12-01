@@ -17,6 +17,389 @@ Feature scope per milestone is extended by `research/legacy-spec-adjudication.md
 Each milestone: id, depends-on, deliverable, acceptance (commands that must exit 0 or
 numbers that must hold). Tick with `[x] <commit> <date>` when merged.
 
+## Plan: the remaining paper models
+
+This is the live plan. It was checked on 2026-11-27 against `monorepo` at e25bdf59, the
+branches named below, the code and DECISIONS. The phase sections further down are history.
+Where they differ from this plan, this plan is current.
+
+### How to read this plan
+
+Each item states its place on one ladder: designed, ruled, building `<branch>@<hash>`,
+review OK, A/B passed, merged `<hash>`. "Not started" means designed or ruled with no branch.
+
+Each item carries a stamp: "verified 2026-11-27, read" means checked by reading code, git or
+documents; "run" means checked by a run.
+
+ROADMAP holds state. DECISIONS holds the reasons, and the design notes hold the method. A
+fact lives in one of them, and the others point to it.
+
+An item is sized to one branch, one review and at most one A/B. Sizes are estimates in build
+cycles (one build and its review rounds) and A/B windows. The lifecycle pipeline is the one
+named exception (D-349): several reviews on one branch, one A/B.
+
+The gap ids G1-G12 come from the model-gap audit of 2026-11-22 (`~/lpwork/models-gap/audit.md`
+§2 on the PC), checked again against the code. G1 is split into G1a-G1d (D-349).
+
+### Definition of shipped
+
+A paper model is shipped when all of these hold:
+
+- the model source in `lib/PottsModels/src/`, with tests that check correctness by oracles and
+  properties (D-048, D-275);
+- reproduction tests `lib/PottsModels/test/reproductions/<nn>_<model>_*tests.jl`;
+- a FULL record in `lib/PottsModels/reproductions/data/<nn>/` with its commit and Manifest, and
+  videos in a release (D-146, D-156);
+- a Literate reproduction page `lib/PottsModels/reproductions/<nn>_<model>.jl` with a deviation
+  table (D-154), and a model page `docs/models/<model>.jl`;
+- one model path that runs under `SequentialCPM` and `CheckerboardCPM` (D-332).
+
+A model may ship provisional (D-155). Shipped or provisional today: 01 Merks, 04 foam, 09 cell
+sorting, 10 Akeeb and 15 OpenVT (reproduction pages in `lib/PottsModels/reproductions/`).
+
+### Model outcomes
+
+| Model | Spec | State (verified 2026-11-27, read) | Needs | Wave |
+|---|---|---|---|---|
+| Fortuna 2020 (14a) | 14 | Model, protocol and FULL runner merged with C11 (6dfca14a, D-327, D-328). The model page `docs/models/fortuna.jl` exists and includes the polarization study. No FULL record in `reproductions/data/14/` (runner scripts only) and no reproduction page. | W6.1, after every planned feature (D-353) | after 5 |
+| Thomas 2022 (14b) | 14 | Merged as options of the 14a model (635c525a, D-331). No FULL record. | W6.1, after every planned feature (D-353) | after 5 |
+| Dal-Castel 2025 (14c) | 14 | Not started (P6.7b). | G7 (W0.3); `var` from G11a (W0.5), or two sums; `@terminate` from G1d, or a callback | 0 |
+| Bauer 2009 | 05 | Not started (P6.9). `Global`, `pieces` and `largest_piece` done (P6.9a). Fibers and skeleton analysis done (f3b22176). | the pipeline (W1); G1a; G1c (`@create`, D-345); G1b (a site retired into a collective); G2 only if the §8b screen picks per-cell uptake | 2 |
+| Jiang 2005 | 06 | Not started (P6.11). Fields, coarse grids, implicit steps, fractional sweeps and Boolean components exist. | the pipeline (W1); G1a (`@transition`); G1b (`@retire … sites => ref`) | 2 |
+| Bauer 2007 | 07 | Not started (P6.8). `Rod`, `Fibers`, the shape form of `InsertUntil` and jittered `Tiling` done (f3b22176). | the pipeline (W1); G1a; G3 (W0.4, `UnlikeNeighbor`); G11a (the tip as an `argmax`); G11b; G2 only for per-cell uptake | 2 |
+| FBCA (08a reproduced, 08b calibrated) | 08 | Not started (P6.12). The lineage helper is done (f3b22176). | G1a (`@retire`); G2 (the FBA operator); G8 (neighbor-site writes, 08b); G3 (`attempts = 4`, or `repeat` today); G11b (a plane drawn from a set) | 3 |
+| Jafari Nivlouei 2021 (item 11) | 11a | Not started (P6.10). Pair tables (F5), Boolean components, periodic fields and `pieces` exist. Andasari 2012 only as an ODE conformance test. Reverse engineering done 2026-11-27; assumptions adopted (D-346). | G1a; the existing count trackers for the contact fractions (no G6, no read layer, D-346) | 2 |
+| Zajac 2000/2003 | 12 | Not started (P6.7). A reconstruction. | RL1-RL3; G4; G6 for its observables | 5 |
+| Starruß 2007 | 13 | Not started as a model (P6.6). Its mechanisms are merged: ordered relationships, angle terms and drive reads (4c9f8264, D-329, D-330), rods, chains and the cluster graph (f3b22176). Angle terms run only on `SequentialCPM` (`src/problem.jl:41`). | RL1 for `CheckerboardCPM` on the CPU; RL2 for the device | 4 (CPU), 5 (device) |
+
+**Conflict, ruled 2026-11-24 (user).** D-332 forbids sequential-only mechanisms, but the code
+still refuses angle terms on `CheckerboardCPM` (D-329). Starruß does not ship on
+`SequentialCPM` first; it waits until angle terms run on `CheckerboardCPM` through the read
+layer. Zajac is in the same position: G4 needs the read layer's running sums and G6 its
+per-pair contact store.
+
+### Feature gaps
+
+The gaps and the items that carry them. State lives in the items below.
+
+| Gap | What it is | Models | Carried by | Item |
+|---|---|---|---|---|
+| G1a | `@transition` (cell state kept; component state dormant, D-348) and `@retire` to the medium | 05, 06, 07, 08, 11a | P6.4c, P6.9 (R8) | W1' |
+| G1b | `@retire … sites => ref` into a collective, retirement chains by pointer doubling (chains of up to 16 links), collective target updates in cell order (D-332 P1, P2), the moment pre-stage (D-344) | 05, 06 | P6.4c, P6.9 (R8) | W2.1 |
+| G1c | `@create` at a site set, from owners not in an event (D-345) | 05 | P6.4c, P6.9 (R8) | W2.2 |
+| G1d | `@discrete_events` and `@terminate` as MTK `SymbolicDiscreteCallback`s (D-162); E4 | 14c (`@terminate` only; a callback works) | P6.4c, P6.E4 | off path |
+| G2 | Per-cell operators in the `operators` phase; `uptake` and `secrete` helpers; an FBA operator as a COBREXA/JuMP extension; random-order FBA with write-back in priority rounds (D-332) | 08; 05 and 07 only for per-cell uptake. The audit also lists 06 and 11a, but its per-model tables show no need. | P6.8 (R15), P6.12 | W3.1 |
+| G3 | Proposal laws: `UnlikeNeighbor`, Hastings acceptance, `attempts = k` (E2) | 07 (the law); 08 (`k = 4`) | P6.4b (R10), P6.E2 | W0.4 |
+| G4 | The moment tensor in energies and drives (`orientation`, `eccentricity`, `minor_length`, the polar moment), exact per copy; a contact-geometry energy over the interfaces of both cells (`interfaces(k, k)`) | 12 | P6.7 (R7, R11b) | W5.3 |
+| G5 | Ordered relationships: `prev`, `next`, `rank`, three-member angle terms, linked-centroid reads in drives | 13 | P6.6 | closed on `SequentialCPM` (4c9f8264, D-329, D-330); the checkerboard form is RL1/RL2 |
+| G6 | `neighbors(c)` with the interface length `contact(c, n)`, and its lag | 12 (observables); the Andasari conformance test. Not 11a (D-346). | P6.7 (R11a), P6.4a | W5.3 |
+| G7 | `Pre(x, k)` on cell variables, and windowed means | 14c | P6.7b (R12) | W0.3 |
+| G8 | Copy-time writes into neighbor sites (an `@on_copy` neighbor-target form), the sequential and checkerboard forms in one item; the Eq 6 averaging as an aux-field map (not verified) | 08b | P6.12 | W3.2 |
+| G9 | Layouts: fibers, rods and chains with links, the shape form of `InsertUntil` to a density, jittered `Tiling` | 05, 07, 13 | P6.4d, P6.6, P6.8 | closed: f3b22176 2026-11-22 (`Bar`, `Rod`, `Fibers`, `Chains`, `InsertUntil(shape; density, occupied, collective)`, `Tiling(; jitter)`). A staggered `Tiling` (P6.4d) is off path; no model here needs it. |
+| G10 | Analysis: skeleton branches and loops, percolation, a cluster graph on a pair predicate, sprout length and thickness, lineage trees | 05, 07, 08, 13 | P6.4d, P6.9 (R16) | closed: f3b22176 2026-11-22 (`skeleton_counts`, `percolates`, `pair_graph`, `sprout_length`, `sprout_thickness`, `lineage`, `clone_sizes` in `PottsModels.Analysis`). The device division log is W1.9. |
+| G11a | Small folds: `argmax`, `only`, `var` | 07, 14c | P6.4a | W0.5 |
+| G11b | Division parts: a plane drawn from a set, a division side (`RandomSide`, `CanonicalSide`) and a `daughter` index (model-specs README §2.4) | 07, 08 | P6.4a, model-specs README §2.4 | W2.3 |
+| G12 | SBML import or a Catalyst extension | the Andasari conformance test only (optional) | none | not planned: the Catalyst extension was dropped on 2026-10-17 (`research/field-compiler/build/HANDOFF-backup.md:51,104`, in the ecosystem tree), and item 11 is Jafari Nivlouei |
+
+### Wave 0: independent of the lifecycle pipeline
+
+**W0.1 FULL runner cost estimate.**
+- What: fix the cost estimate of `lib/PottsModels/reproductions/data/14/run_full.jl` to
+  include the recorder and memory-bandwidth contention. It gives 19.4 h for 14a, 4-5 times
+  too low (D-347).
+- State: merged 38d9468e (2026-11-27). The qtier stage measures a load factor (a recorded
+  run on every thread, all busy) and the FULL stage prints the expected time and a
+  list-scheduling upper bound; launch the qtier stage with the FULL stage's `--threads`. A
+  24-thread probe on 2026-11-27 gave 14a 3.8 days (at most 4.5) and 14b 2.1 (at most 2.7).
+- Unlocks: honest machine-time plans for W6.1 and later FULL runs. Done when: the estimate
+  is within the measured range on the PC (`~/lpwork/full-14/`, outside the repo).
+- Size: under 1 build cycle, no A/B. Risk: low.
+
+**W0.2 One path: remove the checkerboard inline cutoff.**
+- What: remove `inline_max_blocks` (`lib/CorePotts/src/checkerboard.jl:482`, default at
+  `:438`): one threaded launch, and coloring phases always defer to `serial_pass!`
+  (`checkerboard.jl:248`). It fixes a correctness divergence: with deferred copies (`Global()`
+  without a window, cell-scope `pieces` or `largest_piece`) the inline and threaded paths
+  decide differently, so results depend on the lattice size and the thread count. The
+  docstrings (`checkerboard.jl:46`, `algorithms.jl:192`) and DECISIONS disagree on
+  reproducibility. The divergence was found by reading the code, not by a run.
+- State: ruled 2026-11-23 (`~/lpwork/one-path-audit/README.md`) and D-343. Done on branch
+  `lp/cb-one-path` (2026-11-27): the cutoff is removed, and a run confirmed the divergence
+  before the fix. The regression test and both docstrings are in; the CPU A/B is pueue task
+  1866. Phases launch in fixed workgroups of 256 blocks (D-343 amendment; multi-thread
+  timing pueue 1871). The `threads` keyword is removed (user ruling 2026-11-27). ROCm A/B
+  pueue 1873: cost accepted by the user. Merged into `monorepo` 2026-11-27 (local).
+  Exception: cluster-total and cross-cell models stay reproducible only on one
+  Julia thread until the read layer (D-354).
+- Unlocks: new models with deferred copies do not inherit the divergence; RL1.
+- Done when: a regression test (L = 800 with `region = 2`, `Global()` without a window, 1
+  against 4 threads, `window = 2` as the control), both docstrings fixed, an A/B.
+- Size: 1 build cycle, 1 A/B. Risk: CPU results change for deferred-copy models.
+
+**W0.3 G7: `Pre(x, k)` on cell variables and windowed means.**
+- State: merged 2026-11-27 (c7d7ea99, review fixes a4f59c78). Cell lags read their ring, or the
+  current value for a cell made since the last push (a birth stamp per ring); a daughter
+  starts fresh history and the mother keeps hers (D-355). `window_mean(x, n)` includes the
+  current MCS. A lag may sit inside a fold over cells.
+- Unlocks: 14c (with `var` and a `@terminate` callback). Needs: nothing; lags and windowed
+  means run between sweeps, so they do not need the read layer.
+- Done when: lags and windowed means tested against a host oracle; the refusal removed.
+- Size: 1 build cycle; an A/B only if the generated code of existing models changes.
+  Risk: history buffer layout on the device.
+
+**W0.4 G3 with E2: proposal laws.**
+- What: `UnlikeNeighbor`, Hastings acceptance and `attempts = k` (E2). The checkerboard notes
+  of P6.4b predate D-271; Hastings with `skip_interior` is D-332 Q5.
+- State: merged into `monorepo` 2026-11-28 (local; CPU A/B pass, D-358): `UnlikeNeighbor`,
+  `MetropolisHastings` (algorithm-only) and `attempts = k`, on `SequentialCPM`,
+  `skip_interior` and `CheckerboardCPM` (CPU and ROCm). The Hastings ratio is checked
+  against the exact Boltzmann law, with plain Metropolis as the negative control.
+  `skip_interior` needs no n/n′ factor (D-358 corrects §5.10). Open: a `source`
+  predicate; the foam reproduction still uses the uniform law.
+- Unlocks: Bauer 2007 (the law), FBCA (`attempts = 4`), Graner-Glazier in the paper's MCS.
+- Done when: the D-332 Hastings ratio checked against a detailed-balance oracle; E2's
+  acceptance lines.
+- Size: 1 build cycle, 1 A/B. Risk: Q5 (the global boundary-site count under
+  `skip_interior`).
+
+**W0.5 G11a: small folds `argmax`, `only`, `var`.**
+- State: merged into `monorepo` 2026-11-27 (7f841a0f, local). `only` and an empty `argmax`
+  set a status bit and end the run with Failure; existing generated code is unchanged. A
+  ROCm miscompile of a guarded keep-first loop (`cnt == 0 || isless(...)`) is avoided by a
+  branch-free step; minimal reproducer `~/lpwork/small-folds/rocm_min.jl` (not filed;
+  retest after the KA 0.10 / AMDGPU upgrade).
+- Unlocks: Bauer 2007 (the tip), 14c (`var`). Done when: each fold checked against a host
+  fold. Size: under 1 build cycle, no A/B. Risk: low.
+
+**W0.6 Cluster roots in the CPU checkerboard's conflict scan.**
+- What: D-354's narrow cluster-root rule, built into today's conflict scan ahead of the
+  read layer. A compile-time flag is set when a copy-time expression reads cluster
+  aggregates (`clusters(k)` energies, or any copy-time expression that names
+  `cluster_volume` or `cluster_surface`, such as a cell-scope `@sweep` temperature) or
+  when the commit adds non-integer floats to them. With the flag on,
+  `_phase_conflict!` also claims the cluster root of each cell a block's copies can change
+  (a second stamp array). The serial list keeps one segment per block, so the serial pass
+  runs in (block, draw) order without a sort.
+- Why: with the inline cutoff removed (W0.2), two blocks of one phase can read and add to
+  one cluster's totals at once, so a copy can read a cluster total that another block is
+  changing (W0.2 review, 2026-11-27). The claim makes every read of a cluster total exact.
+  User approved building it 2026-11-27.
+- Needs: W0.2 merged. RL1 later folds the same claim into its read and write sets.
+- Done when: the `_phase_conflict!` unit test defers the expected items with the flag on
+  (their phases run inline); a negative control with the flag off differs; models without
+  the flag keep their A/B numbers; no cross-thread-count test (D-359). The device stays
+  lockless (D-354).
+- Size: 1 build cycle, 1 A/B on cluster models only, 1 A/B for the per-block segments.
+  Risk: more deferred copies for large clusters.
+- State: merged into `monorepo` at 925f38a7 (2026-11-28, local; CPU and ROCm A/B pass; CPU A/B rerun on the final commit, pueue 1907: pass, 0.980 to 1.002). The flag is
+  `Footprint(; cluster_roots)`, set from the compiler's cluster facts; the root stamps are
+  CPU only. The unit test checks hand-built and 200 random layouts; with the flag off, a
+  split cluster runs no phase inline. Recorded evidence, not a test: a 1024² compartment
+  run at 4 threads matched the 1-thread state in 10 of 10 runs with the flag on and in 0
+  of 10 with it off. Generated code of unflagged models is unchanged. CPU A/B of the claim,
+  pueue 1877: pass (compartments checkerboard 1.0019, Fortuna checkerboard 1.0006). The
+  per-block segments await their A/B. Details in the D-343 amendment of 2026-11-28.
+  Superseded by D-370 (2026-11-30): the scan, the flag and the root stamps are deleted, and
+  cluster totals are read live on the CPU as on the device. The serial segments stay.
+
+**W0.7 CPU checkerboard: no gain from threads.**
+- What: find what is serial per phase on the CPU checkerboard, then fix it. 2D
+  Graner–Glazier 576² (5184 blocks per phase, 21 workgroups) runs at 34-35 ns/site at 1, 4
+  and 8 threads (pueue 1871, D-343), so the per-phase work outside the launch dominates.
+  Candidates: the host `_phase_conflict!` scan and the cost of each launch (task spawns and
+  the barrier).
+- State: found 2026-11-27 (W0.2 review). Cause found 2026-11-28 (profile in
+  `~/lpwork/rl1/NOTES.md`): in 2D Graner–Glazier 288² to 1152² every phase has a cell
+  shared by two work items, so `_phase_conflict!` runs every phase inline on one thread.
+  The scan (0.3 µs per phase) and the launch are not the cost. RL1's rounds were parked
+  (RL1 row). Read sets joined the shared-cell check (D-363, merged b4a6bce7, 2026-11-29).
+  A component schedule (conflict groups run as parallel chains, design note
+  `research/cb-scaling/design-note.md`) was built exact on `lp/cb-components` and parked
+  on 2026-11-29 (user ruling): Graner–Glazier 1152² went from 33.6 to 20.0 ns/site at 8
+  threads, but Fortuna ran 1.75× and Merks 2008 2× slower at 4 threads, because their
+  large cells join each phase into one group. Its exact side gains (single-task path,
+  frozen sites, null filter, copy-zone claim; D-368) merged 8c748c7d on 2026-11-29:
+  Fortuna 39.2 to 29.8 and Wortel Act 26.9 to 14.2 ns/site at 4 threads.
+  Thread scaling comes next from the CPU lockless path, after a tier-2 kinetics check.
+  Tier 2 passed on the probe (`~/lpwork/lockless-cpu/README.md`, 2026-11-30), and the
+  user ruled the CPU lockless at every thread count (D-370, branch `lp/lockless-cpu`,
+  2026-11-30): the scan, the inline phases, the one-task path and the cluster-root and
+  `other_cells` claims of W0.6 and D-368 are deleted, and every CPU phase is one launch.
+  Quick check on Graner–Glazier 576²: 8.2 against 32.3 ns per site and MCS at 8 threads,
+  6 % slower at 1 thread. Integrated with `lp/lc-pipeline` (`3c7869741`) and `lp/lc-compile`
+  (`3f011aadf`) on `lp/w18-integrated` and merged into `monorepo` (2026-12-01; `74c2cbab5`).
+- Follow-ups (D-370):
+  - Rerun tier 2 on the CPU after KernelAbstractions 0.10: its PoCL CPU backend schedules
+    work items differently, so races may become more frequent than on KA 0.9's chunks.
+  - Polyester to KA in LatticeFields' host executor, under "KernelAbstractions on the CPU
+    everywhere" below: Wortel Act gains nothing from threads until then.
+  - A device tier 2 for models with read sets, since a device exposes 41-73 % of
+    decisions to a conflicting commit in the same launch. Done for the rods model on
+    ROCm (2026-11-30, D-370): pass on all 14 observables. Still open: cluster totals
+    (compartments) and folds over the cells on a device.
+- Done when: a per-phase profile at 1 and 4 threads names the cost; after the fix, 576² and
+  larger runs faster at 4 threads than at 1, measured in the ab lane.
+- Size: 1 measurement, then 1 build cycle and 1 A/B. Risk: low; re-measure after
+  KernelAbstractions 0.10, whose CPU backend changes the launch cost.
+
+### Wave 1: the lifecycle pipeline
+
+Branch `lp/lc-pipeline`, building @8eca3ddc (2026-11-26), 80 commits ahead of `monorepo`
+(merged `monorepo` at b7ff47e3). Design: `research/lifecycle/design.md` and
+`assembly-plan.md` in the ecosystem tree. Rulings: D-351, D-352. It replaces the one
+KernelAbstractions planner (c92882dc, D-332). Every G1 rule and P6.13 is built inside it.
+
+Done so far on the branch (verified 2026-11-27, read): allocation by reduce-then-scan and the
+two-pass site walk with boxes as primitives with oracles (design §6 steps 2-3); the end-to-end
+slice for division, removal and transition (`_pipeline_slice`,
+`lib/CorePotts/src/lifecycle_pipeline.jl:68`; review fixes 32212398); nine launches per round
+(2f23f828); stage arguments that follow the integrator, which fixes the planner after a device
+`deepcopy` (ba3e4d74); the identity check of converted-once arguments (b0043e46,
+`launch_args.jl`); the pipeline only on backends with 64-bit atomics (15523e40). The
+`deepcopy` fault stays on the old planner, found 2026-11-26: it keeps the state's cell
+columns (`cols`, `links`) from `init`, and GPUArrays copies a device array at each reference,
+so after a `deepcopy` of a device integrator the copy's planner holds the original's columns.
+It goes when the old planner is removed (W1.8).
+
+Status 2026-11-29: the pipeline is the only lifecycle path (16290cc9; `_pipeline_slice` is
+gone) and the old planner is removed on `lp/lc-pipeline` (`lifecycle_planner.jl` deleted,
+with the `fused_lifecycle_max_sites`/`fused_lifecycle_max_cells` keywords and
+`benchmark/launch_cost.jl`), so the `deepcopy` fault above went with it. A `@convert` pass
+with an exact write type (`Rational`, ...) still runs the older pass in `convert.jl`.
+
+The slice still excludes: pieces, Euler, `@convert` (`_CV_FROM`), custom
+`rebuild!` and frozen predicates, weighted relations, backends without 64-bit atomics,
+models without `:m1`, non-Int32 ownership, lattices of `typemax(Int32)` sites or more,
+non-integer surface and contact, and asymmetric relations.
+(Status 2026-11-29: every exclusion is lifted: W1.4, W1.7, the paired words on every
+backend 6315149d, wide lattices 34ee4a91, `@convert` with pieces, cluster surfaces and
+weighted counts 19cee6c5.)
+
+| Item | What | Size, risk |
+|---|---|---|
+| W1.1 | Record targets with an add-or-set fold, and a deterministic many-into-one fold (many events into one target in a round, as in Jiang). Integer targets may use atomics (`parallel-mechanisms.md:104-105`); float or generic targets need an ordered per-target reduction. This conflicts with the Euler note "two conversions sharing a `to` set the status" (`assembly-plan.md` §2.4); resolve it here. Merged into `lp/lc-pipeline` at ee7dde6d (2026-11-27, review OK): the Euler note is withdrawn; an add target changed by a walked event in the same round makes the round invalid, so the producer must prevent it (`assembly-plan.md` §2.1). Follow-up: the 3D pass-1 kernel spills heavily on ROCm (192 VGPRs, about 1600 VGPR spills, with or without targets); a lighter pass 1 is open. | 1 build cycle. Risk: the ordered reduction's cost. |
+| W1.2 | Walk trackers: site sums and minima as declared trackers, weighted surface, Euler, site minimum (D-352 ruling 14). Merged into `lp/lc-pipeline` at 54a3f471 (2026-11-27, review OK). | 1 build cycle. Risk: pass-1 cost bar (D-351 ruling 13). |
+| W1.3 | Clusters: the gated re-rooting pass and the cluster surface (D-352 ruling 14). Also: a rule index with separate division and transition fields, which lifts the refusal of `@transition` with `@divide clusters(…)`; and the set-target hazard for cluster members (the target hook runs before the walked prefix is known, `assembly-plan.md` §2.1). Merged into `lp/lc-pipeline` at e6cf86c0 (2026-11-28, review OK; D-357: a cluster divides whole or waits whole, so the walked prefix ends at a cluster boundary; the root takes the first daughter, members follow in id order). | 1 build cycle. Risk: the no-O(C) exception's cost. |
+| W1.4 | Pieces with declared trackers. Merged into `lp/lc-pipeline` at eb872383 (2026-11-28, review OK): pieces are labeled in the walk after pass 2 (4 launches); declared `SiteSum`/`SiteMin` replace `rebuild!`; the custom `remake_frozen` hook is removed (D-360). Open: the labeling costs 1-4× the rest of the walk on busy rounds (hook by atomic min, no find before union; a faster labeling is a performance item); `@convert` still refuses pieces. | 1 build cycle. |
+| W1.5 | `@convert` as a per-site rule with speculative slots (D-351 ruling 2, D-352 ruling 14). Merged into `lp/lc-pipeline` at 3a4e2575 (2026-11-27, review OK; D-356: decide then allocate, chains and cycles in one round, Int64 serials; both paths give slots in `from`-id order). Open: the Metal form (W1.6); confirm the pass for the device `@convert` fixtures and `ownership_delta_tests.jl`, then drop the planner's pass (W1.8); leftover phase IDs in comments and item names (`src/codegen.jl`, `src/compile.jl`, `src/lower.jl`, `src/problem.jl`, `test/cell_refs_tests.jl`, `test/ref_helpers_tests.jl`). | 1 build cycle. Risk: Fortuna's results; its FULL runs come after every planned feature (W6.1). |
+| W1.6 | The Metal paired 32-bit form for every stage (D-342). Unverified on Metal; tested here with `_FORCE_PAIRED[]`. | 1 build cycle. Risk: no Mac. |
+| W1.7 | Lift the remaining exclusions listed above. Merged into `lp/lc-pipeline` at 82f618b2 (2026-11-28, review OK after two rounds): Euler columns (signed or float), any ownership integer type in the walk, weighted and float surfaces and counts, optional cluster columns of any number type; cluster totals and transition rules read the pre-round state (D-361: a rules launch after pass 2, before the labeling and the fold); `generation` and `birth` of another cell allowed in transition values. Still on the planner: Metal, `typemax(Int32)` sites or more, `_FLOAT_ATOMICS` (status 2026-11-29: lifted by 6315149d and 34ee4a91, and the planner is removed; `_FLOAT_ATOMICS` stays a negative control of the pipelines and the exact-write `@convert` pass). Open: `@convert` still excludes pieces and cluster surfaces; no test of a model with both a transition rule and pieces (14 launches per busy round). | 1 build cycle. |
+| W1.8 | Done and merged into `monorepo` (2026-12-01): `lp/lc-pipeline` (`3c7869741`), `lp/lc-compile` (`3f011aadf`), and `lp/lockless-cpu` (`74c2cbab5`) integrated on `lp/w18-integrated`. Verified targeted CPU+ROCm suites; Stage 1 CPU + ROCm A/B (`divisions_100.rocm` 0.8980, `openvt_reference_100.rocm` 0.9635, `akeeb_99x60.rocm` 0.9748, `compartments_100.rocm` 0.9992, `wortel_act_100.rocm` 0.9993, `openvt_monolayer_100.rocm` 1.0411, `fortuna_80.rocm` 1.1066); GPU-first / `_kind_bit` `v5` rulings applied (KA 0.10 conditions logged above). Stage 2 A/B, full gate, and final review skipped by user permission (2026-12-01). | Done (2026-12-01). |
+| W1.9 | P6.13 division log (D-350) on the pipeline. `lineage(records)` in `PottsModels.Analysis` (f3b22176) reads host records, not this log. | 1 build cycle, 1 A/B. |
+| W1.10 | Share the converted-once launch arguments (`_LaunchArgs`, `lib/CorePotts/src/launch_args.jl`) and their identity check through `LatticeFields.Exec`, so the sweep, field and lifecycle launches use one form. Proposed 2026-11-26. | 1 build cycle, 1 A/B. |
+
+Unlocks: G1a-G1c, P6.13, every lifecycle model. Done (2026-12-01): W1.8 integrated and merged into
+`monorepo` with the old planner removed (Stage 2 A/B, full gate, and final review skipped by
+user permission).
+
+**W1' G1a front end: `@transition` and `@retire` to the medium.**
+- State: merged into `lp/lc-pipeline` at 6c1cd981 (2026-11-27, review OK; branch `lp/g1a-front`).
+  `@transition`, `@retire` and their public functions; kind names as targets; a transition
+  value may not read at another cell a column another transition sets, a reference through a
+  reference, or a tracker. Refused: transitions with `@divide clusters(…)` (lifted in W1.3);
+  `rand(Bernoulli(p))` (use `rand() < p`).
+- Needs: a branch off `lp/lc-pipeline`; merges after W1.8. Unlocks: Jiang (with G1b), Bauer
+  2009 and 2007, FBCA, item 11.
+- Done when: both rules in the DSL with oracle tests on CPU and ROCm; component state across a
+  transition per D-348.
+- Size: 1-2 build cycles, 1 A/B. Risk: the MTK front end for kind-scoped components.
+
+### Wave 2: lifecycle rules for Jiang, Bauer 2009 and Bauer 2007
+
+| Item | What | Needs | Unlocks | Size, risk |
+|---|---|---|---|---|
+| W2.1 G1b | `@retire … sites => ref`, chains (four pointer-doubling steps, or one lane per chain of up to 16 links), longer chains and cycles to the medium and counted; collective targets in cell order (P2); the moment pre-stage (D-344) | W1.1, W1' | Jiang 2005 | 1-2 build cycles, 1 A/B. Risk: the ordered target reduction. |
+| W2.2 G1c | `@create` from owners not in an event, its own round after retire and divide (D-345); producer entries in the scan; donor deltas | W1.8, W1' | Bauer 2009 | 1-2 build cycles, 1 A/B. Risk: donor volume bookkeeping. |
+| W2.3 G11b | Division plane from a set, `RandomSide`, `CanonicalSide`, a `daughter` index. Verified 2026-11-27, read: neither side type exists; a plane drawn from a set is not verified. | W1.8 | Bauer 2007, FBCA | 1 build cycle. |
+| Models | Jiang 2005 (06), Bauer 2009 (05), Bauer 2007 (07), item 11 (11a): each a model branch with its page, tests and FULL record | their gaps; item 11 needs only G1a and the count trackers (D-346) | shipped models | 2-3 build cycles each. Risk: calibration of unstated parameters. |
+
+Item 11's UNRESOLVED points are simulation screens at build time (D-346), each documented in
+the deviation table: how interior cells survive ITG-off apoptosis (two readings), the Wnt
+form, the derivation of T_RTK, the J neighbor order (4 or 5), and the effective D and
+substeps. Findings: `~/lpwork/item11-re/README.md` on the PC; summary at the top of spec 11.
+
+### Wave 3: FBCA
+
+| Item | What | Needs | Size, risk |
+|---|---|---|---|
+| W3.1 G2 | Per-cell operators in the `operators` phase (empty today, `docs/src/manual/sweep.md:59`; no per-cell operator or `uptake` in `src/` or CorePotts); `uptake`, `secrete`; the FBA operator as a COBREXA/JuMP extension; random-order FBA with write-back in priority rounds (D-332). FBA solves stay on the host; D-332 Q2 (host FBA for device runs) is open. | none | 2 build cycles, 1 A/B. Risk: Q2. |
+| W3.2 G8 | Copy-time writes into neighbor sites, sequential and checkerboard forms in one item. The parallel form widens `region` by the write radius (`parallel-mechanisms.md:726`); it does not need the read layer. | W3.1 for the full 08b loop | 1-2 build cycles, 1 A/B. |
+| Model | FBCA 08a, then 08b | G1a, W3.1, W3.2, W0.4, W2.3 | 2-3 build cycles. |
+
+### Waves 4 and 5: the read layer, Starruß and Zajac
+
+D-332's read layer as amended by D-343. Verified 2026-11-27, read: `CheckerboardCPM` has no
+`reads` keyword (`lib/CorePotts/src/algorithms.jl:168`). The D-330 drive reads are live and
+unprotected today; the read layer protects them.
+
+| Item | What | Needs | Unlocks | Size, risk |
+|---|---|---|---|---|
+| RL0 | Restate the read-layer design under D-343 in `research/parallel-mechanisms.md`. Docs only. Merged into `monorepo` at f5597dea (2026-11-28, local); Q6 and Q7 settled by D-359. | none | RL1 | under 1 cycle. |
+| RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2. Held on 2026-11-28 over a kinetics concern; hold lifted the same day after two measurements outside the repo (`~/lpwork/block-order/`): random per-phase block order and deferred whole-cell decisions both pass the kinetics harness against `SequentialCPM` (Graner–Glazier sort and foam; Act with `Global()` 0.5–1.8 % above today's checkerboard, inside the 5 % margin). Thread layout: the one that is best on the KernelAbstractions 0.10 CPU backend (PoCL). **Parked 2026-11-28 (user ruling), not merged.** Built on `lp/rl1` (all fresh lanes pass, tier 2 passes), but the CPU checkerboard ran 6.6× slower at 1 thread: 2D Graner–Glazier 576² 215 / 88 / 47 ns per site at 1 / 4 / 8 threads (`-t N,0`, KA 0.10) against 32.5 inline; Act 44.7 against 3.3 ms per MCS; Fortuna about 407 rounds per phase. Per-item bookkeeping (key, box fold, marks) costs several times one copy attempt. Replaced by read sets in the old shared-cell check (D-363, merged b4a6bce7); W0.7 thread scaling needs a separate design note, shown to the user before any build. | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
+| RL2 | Device `:exact`, rounds only (D-354); decide D-332 Q3, the device default, by measurement (about 400 launches and 192 syncs per MCS at 64 phases × 3 rounds) | RL1 | Starruß on the device | 2 build cycles, 1 A/B. Risk: host launch cost. |
+| RL3 | The per-pair contact store | RL1 | G4, G6 | 1-2 build cycles, 1 A/B. |
+| W5.3 G4 + G6 | Moment-tensor terms (CorePotts computes the descriptors, `lib/CorePotts/src/geometry.jl:478`, but only `major_length` reaches the symbolic layer, `src/observed.jl:60`); interface energies; `neighbors(c)` and `contact(c, n)` (neither exists in `src/`) | RL3; exact pair trackers (R11b) | Zajac | 2 build cycles, 1 A/B. |
+| Models | Starruß 2007 (13) after RL1 and RL2; Zajac (12) after W5.3 | as listed | shipped models | 2-3 build cycles each. |
+
+The MCS times quoted earlier for this estimate (WortelAct 603 µs, OpenVT 737 µs, Fortuna
+3284 µs, `research/lifecycle/boxes.md` §6) were measured before the sweep-arguments and
+minimum-image merges and are stale (2026-11-27). The host floor of an empty launch is about
+1.8 µs on ROCm.
+
+### Wave 6: the Fortuna FULL runs
+
+After every feature item of Waves 0-5 has merged (D-353). Model builds of other paper models
+and the items off the critical path do not hold it.
+
+| Item | What | Size, risk |
+|---|---|---|
+| W6.1 | Fortuna 14a and 14b: FULL runs and reproduction page, only after every feature item of Waves 0-5 has merged, at that commit, with commit and Manifest recorded (D-347, D-353). Stage 1 on 2026-11-27 at e25bdf59, informational and redone then: the tier check passed with c = 0.1, all 13 checks (mean displacement 20.56 against bound 20, a thin margin); a 14b trial ran end to end. Cost projected from a per-attempt time measured with 24 runs at once (CPUs 0-11, 16-27), not an observed run: 14a 3.2-4.2 days, 14b 1.8-2.3 days; SMT adds nothing; peak memory about 18 GiB with no saveat. Evidence and wrappers: `~/lpwork/full-14/` on the PC, outside the repo. Done when: the FULL record with commit and Manifest in `reproductions/data/14/`, videos in a release, `reproductions/14_fortuna.jl` and its tests pass. | 1 build cycle for the page, plus about 5-6.5 days of machine time. Risk: machine time against A/B windows and gates. |
+
+### Off the critical path
+
+| Item | State | Notes |
+|---|---|---|
+| G1d `@discrete_events`, `@terminate`, E4 (P6.4c, D-162) | designed | Kept in the plan (D-349); models use callbacks meanwhile (`CallbackSet(edge_guard, stop_at_cells)`). D-332 Q1 (device `@terminate` cadence) open. |
+| `:snapshot` and `:live` read policies | deferred (D-343) | Built only when a measurement needs them. |
+| KernelAbstractions 0.10 | review OK (second review, 32494667); building `lp/ka010`@0d6981e4 (2026-11-27) | KA 0.10.9, KernelInterface 0.4.7, AMDGPU 2.13.0 (no ROCmDeviceLibs_jll), Metal 1.12.1; JumpProcesses from a pinned commit. `Exec.launch_argument_bytes` (D-335) is redone on `KernelInterface.argconvert`. Host time per sweep launch on ROCm 1.8-2.6 µs, against 5.5-6.3 µs on `monorepo`. Two PoCL bugs are marked broken in tests (KernelAbstractions.jl#996, pocl#2418, fix in pocl#2419; SPIR-V `OpPtrEqual`, llvm-project#246540, KernelAbstractions.jl#997). ROCm full GPU gate green; ROCm A/B run after the one-CPU harness fix (0d6981e4; D-341 on `lp/ka010`). Merge held only for a JumpProcesses release that allows KA 0.10 (temporary `[sources]` pin to JumpProcesses PR #684). Regressions accepted (user ruling 2026-11-27, recorded in DECISIONS at the merge): wortel +13 ns/site (the early `LoopFullUnrollPass` of GPUCompiler 2.23+ unrolls a generated gather loop; `@unroll 1` on it, `lp/ka010-unroll`@3c47676f, was dropped) and graner +5-6 ns/site (cause unknown). Upstream: JuliaGPU/GPUToolbox.jl#47, JuliaLang/julia#65310, a comment on JuliaGPU/CUDA.jl#3060. Its merge closes the device libraries 7.0 item (D-256 item 4; KA 0.10 rulings 2026-11-24, D-338). At the merge, `lp/ka010` predates the checkerboard's fixed workgroup (D-343, `BLOCK_GROUP`): try `nothing` (the workgroup size KernelAbstractions picks per kernel) on every backend in place of the constant, and time the small 2D gate cases at 1, 4 and 8 PoCL threads against the constant; keep whichever is faster as the one form. **Conditions logged 2026-11-30 (W1.8):** (1) treat PoCL as a multi-lane device (`M > 1`, `_scan_lanes(backend, tile) = tile`, open workgroup + probe) in `AllocationScan`/`SiteWalk`, not `M == 1`; (2) drop the `M == 1` static `::CPU` form (`_lane_kernel`/`_lane_size`) only once PoCL replaces KA's `CPU()` or KA 0.10's `CPU()` stops heap-allocating open-workgroup launches and `@private` memory in `_walk_boxes!` (if `CPU()` stays supported and still allocates, keep `Val(1)` for `::CPU` rather than weakening allocation tests); (3) re-benchmark `_kind_bit` `v5` vs throw-free forms on KA 0.10 + AMDGPU/PoCL, and target packing/reducing `gpu_block_kernel!` arguments to relieve the 128-SGPR limit rather than relying on LLVM's noreturn-branch split. |
+| One path: KernelAbstractions on the CPU everywhere | ruled 2026-11-23, not started | One CPU executor: delete the host twins (the serial pass and recenter in `checkerboard.jl`, the `::CPU` methods of `_device_copy!`, `_device_fill!` and `_quiet`), one cell-reduce run length (`_CR_RUN_HOST`, `_CR_RUN_DEVICE`, `lib/CorePotts/src/spatial.jl:352-353`), replace the LatticeFields host executor (`HOST_GRAIN`, `lib/LatticeFields/src/exec.jl:30`) and its Polyester `@batch` loops (whose spinning workers hold the threads the checkerboard's KA tasks need; D-370). One mask clamp: fused into the mask launch on every backend, one KA kernel for the rest (today fused on a device, `_clamp_device!` or `_clamp_host!` otherwise, `lib/LatticeFields/src/problems/group.jl:1657`, ruled 2026-11-29). After KA 0.10 (user ruling 2026-11-24 on the KA 0.10 migration audit), whose CPU backend runs on PoCL (D-338), subject to the `M == 1` allocation check above. A/B. |
+| One path: two-word site pick | ruled 2026-11-23, not started | Delete `PICK_ONE_WORD_MAX` (`lib/CorePotts/src/rng.jl:231`). A/B. |
+| One path: integer minimum image in the compiler | found 2026-11-26, not started | `_minimum_image_axis` (`src/lower.jl:560`, called at `:251`) keeps the sign on ties, unlike `min_image`'s `+n/2`. Use one form; check the generated code on ties. |
+| One path: later rulings | waiting for rulings | The emit index strategy, `_hoistable`, `solver_type = :auto` (`~/lpwork/one-path-audit/README.md`). |
+| One path: one implicit solver path | ruled 2026-11-29, starts after the lifecycle pipeline merges | The matrix-free `JacobianOperator` is the default `jac_prototype` on every backend (today only on a device; the host forms a dense Jacobian, `lib/LatticeFields/src/problems/sparsity.jl:600`); `sparse` and `jac` stay explicit host-only choices, with the refusal no longer called a hardware limit. One CG loop on device scalars for any operator and preconditioner, which compiles to the fused program for a lattice operator with a multigrid preconditioner (today the fused `FieldSolver` CG and `Krylov.cg` differ in stop test, start and `maxiters`, `lib/LatticeFields/src/solvers/linearsolve.jl`, D-290); a non-symmetric cycle is refused. Check `LatticeGMRES` for the same split. A/B. |
+| Sweep on Metal: buffer residency | unverified (D-339) | Verify on a Mac with `MTL_SHADER_VALIDATION=1`. The Metal residency hook is withdrawn (user ruling 2026-11-26; D-340, which exists only on `lp/ka010`): if residency fails, the fix must be backend-neutral. |
+| Device libraries 7.0 doubles | blocked upstream (2026-11-22) | Details in the field-compiler row below; ROCmDeviceLibs_jll held at `~6.2.1` until the KA 0.10 merge. |
+| P6.0cd lockless 32-bit index audit | open | See P6.0cd below. |
+| Ergonomics E3, E5-E10 | open; E7 partial | E3 (`capacity`), E5 plot shortcuts, E6 time to first run, E7 error messages, E8 getting started, E9 `coming_from.md`, E10 docs polish. Rows under "Ergonomics" below. Docs-only rows (E6, E9, E10) need no A/B. |
+| P6.4a, P6.4d (staggered `Tiling`) | partial | Rows below. No remaining paper model needs a staggered `Tiling`. |
+| After the paper; `DivKGrad(:harmonic)` twin; upstream issues | open | Rows under "Field compiler" below. |
+
+### Machine time
+
+A/Bs run one at a time in the `ab` lane on a quiet machine. Expected A/B windows, in order
+of need: KA 0.10 (its regressions are open), W0.2 the inline cutoff, W1.8 the pipeline, RL1
+CPU `:exact`, RL2 device `:exact`.
+
+The Fortuna FULL runs (W6.1) come after every planned feature (D-353). They run in their own pueue
+group `full14` on cores 0-11 and 16-27, for about 5-6.5 days in total. No full gates run
+during them (OOM risk next to the 55G gate slice). They pause around each A/B, and both
+stages resume.
+
+### Parked branches
+
+- `lp/lc-eff`@f96b6e62 (2026-11-23): the CPU runs the lifecycle's KernelAbstractions kernels.
+  D-333 exists only on this branch. 24 commits, many marked WIP.
+- `lp/lc-event`@1064a9a3 (2026-11-24, contains `lp/lc-eff`): event-sized stages, per-cell
+  boxes, delta trackers, probed launch sizes, longest-prefix overflow. D-337 exists only here.
+
+Both are parked by user ruling 2026-11-24 (D-351): not merged and not held for an A/B.
+
+### Decision queue
+
+- D-332 Q1 (device `@terminate` cadence), Q2 (host FBA for device FBCA), Q3 (device read
+  default, at RL2; the device form is rounds only, D-354). Q5 is closed by D-354.
+- Rebalancing uneven walk item ranges (design §7 ruling 11, open).
+
 ## Phase 1 — Skeleton
 
 - [x] 7b0a81b 2026-09-29 **M1.1** workspace skeleton — root `Project.toml` `[workspace]`, `lib/{CorePotts,LocalMath,MakiePotts,PottsModels}`, `[sources]`, `.gitignore` Manifest, `CLAUDE.md` (rules from INTERNALS §5), JuliaFormatter config.
@@ -58,13 +441,13 @@ numbers that must hold). Tick with `[x] <commit> <date>` when merged.
 
 ## Phase 4 — Coupling and models
 
-- [ ] (partial, D-038: MTK components as batched cell ODEs, Euler/RK4, CPU+Metal; model-scope ODEs and components; host adaptive/stiff integration via `Adaptive(alg)` done; DAE and MethodOfLines pending) **M4.1** `ODEComponent`/`DAEComponent` init-once integrators; batched per-cell ODEs; scheduling phases; `MethodOfLinesComponent`; Metal via `EnsembleGPUKernel`.
+- [ ] (partial, D-038: MTK components as batched cell ODEs, Euler/RK4, CPU+Metal; model-scope ODEs and components; host adaptive/stiff integration via `Adaptive(alg)` done; DAE pending. 2026-11-16: fields are now MTK `PDESystem`s compiled by LatticePDE (D-256, D-317). The PDE discretizer stays swappable by the model author's choice; LatticePDE is ours, and a MethodOfLines backend is an option, not a replacement (D-286); the Metal part cannot run here, no Mac compute since 2026-10-20) **M4.1** `ODEComponent`/`DAEComponent` init-once integrators; batched per-cell ODEs; scheduling phases; `MethodOfLinesComponent`; Metal via `EnsembleGPUKernel`.
   Accept: Akeeb MTK-bridge targets bytewise vs discrete clock (as in `SCDPotts/research`).
-- [ ] (started 2026-09-29: package + Graner–Glazier, Wortel Act, Merks, OpenVT with reference parity; Akeeb invasion ported, statistical parity vs SCDPotts pending) **M4.2** `lib/PottsModels`: Wortel, Merks, OpenVT, Graner–Glazier, Wortel-Act 150², Akeeb leader/follower; tutorials; tested in CI. The published-model subset (Graner–Glazier/Osborne sorting, Merks 2006/2008, Akeeb) follows `research/model-specs/README.md` (unified features G1–G21, per-model decisions §4) and ships one reproduction tutorial each per `research/model-specs/TUTORIAL_TEMPLATE.md`.
+- [ ] (started 2026-09-29: package + Graner–Glazier, Wortel Act, Merks, OpenVT with reference parity; Akeeb invasion ported, statistical parity vs SCDPotts pending. 2026-11-16: Akeeb is reproduced against the authors' 13,310-run data instead (P6.2b, D-142, D-143), which replaces the SCDPotts parity check (D-286); reproduction pages exist for 01, 09, 10 and 15 (`lib/PottsModels/reproductions/`); no TTFX table found in the docs) **M4.2** `lib/PottsModels`: Wortel, Merks, OpenVT, Graner–Glazier, Wortel-Act 150², Akeeb leader/follower; tutorials; tested in CI. The published-model subset (Graner–Glazier/Osborne sorting, Merks 2006/2008, Akeeb) follows `research/model-specs/README.md` (unified features G1–G21, per-model decisions §4) and ships one reproduction tutorial each per `research/model-specs/TUTORIAL_TEMPLATE.md`.
   Accept (D-048): per model, brute-force ΔH, independent drive/effect checks, invariants
   and mechanism tests with negative controls; TTFX table in docs.
 
-- [ ] **M4.3** extended model library per `research/legacy-spec-adjudication.md` §3 "Models" (Mombach 3D, Shirinifard CNV, Wang 2025, OpenVT categories, Jiang 2005, Bauer 2007/2009, Zajac, Jafari Nivlouei, Starruß, Fortuna, Jiang 1999 foam, FBCA via COBREXA, hard-model set). Each: ordinary tests per D-048, plus the paper's qualitative results as mechanism tests.
+- [ ] (2026-11-16: Jiang 1999 foam ships provisional, P6.4r; OpenVT monolayer, Step 3b. 2026-11-24: Fortuna 14a merged with C11, 6dfca14a, and 14b as its options, 635c525a; neither has a FULL record or a page yet; the other models are not started, see "Plan: the remaining paper models") **M4.3** extended model library per `research/legacy-spec-adjudication.md` §3 "Models" (Mombach 3D, Shirinifard CNV, Wang 2025, OpenVT categories, Jiang 2005, Bauer 2007/2009, Zajac, Jafari Nivlouei, Starruß, Fortuna, Jiang 1999 foam, FBCA via COBREXA, hard-model set). Each: ordinary tests per D-048, plus the paper's qualitative results as mechanism tests.
   The 12 published models (Merks, Jiang 1999 foam, Bauer 2009, Jiang 2005, Bauer 2007, FBCA, sorting, Akeeb, item 11 = Jafari Nivlouei 2021, Zajac, Starruß, Fortuna/Thomas/Dal-Castel) are specified in `research/model-specs/` and built in the order of its README §6; each ships a reproduction tutorial per `research/model-specs/TUTORIAL_TEMPLATE.md` with ensemble validation against pre-registered tolerances.
 
 - [ ] (PIFF done 2026-09-29; MorpheusML pending) **M4.4** importers: PIFF (import/export) and MorpheusML (EzXML.jl → Symbolics); run the importable part of the Morpheus model repository as a regression corpus.
@@ -72,9 +455,9 @@ numbers that must hold). Tick with `[x] <commit> <date>` when merged.
 ## Phase 5 — Slim, docs, cut-over
 
 - [x] ~~**M5.1** LocalMath slimming (INTERNALS §3); TTFX benchmark for 1/4/8/32-stage programs.~~ Withdrawn by D-040: `lib/LocalMath` removed from the monorepo.
-- [ ] **M5.2** docs site (Learn / Published models / API per package). "Published models" renders the Literate reproduction tutorials `lib/PottsModels/reproductions/<nn>_<model>.jl` (structure: `research/model-specs/TUTORIAL_TEMPLATE.md`), one per published model.
+- [ ] (partial, 2026-11-16: Documenter site with manual and API pages; docs CI with doctests, D-281 H3, 1109c3c0; `POTTS_DOCS_PUBLISHED=true` renders the reproductions 01, 04, 09, 10 and 15, `docs/make.jl:7`; the other published models wait on their reproductions) **M5.2** docs site (Learn / Published models / API per package). "Published models" renders the Literate reproduction tutorials `lib/PottsModels/reproductions/<nn>_<model>.jl` (structure: `research/model-specs/TUTORIAL_TEMPLATE.md`), one per published model.
 - [ ] **M5.2a** MakiePotts: vector/arrow channels, relationship overlays, lineage, tensor ellipses, true-3D volume, WGLMakie, DataInspector, rerun controller.
-- [ ] **M5.3** cut-over per AUTONOMY.md §5; registration; archive legacy repos; `PottsStudies` repo for SCD material.
+- [ ] (partial: the repository cut-over to `PraneethMerugu/Potts.jl` was done 2026-10-01 under D-095, and the legacy repositories are archived; registration comes after the paper (D-286); the `PottsStudies` repo: no evidence found) **M5.3** cut-over per AUTONOMY.md §5; registration; archive legacy repos; `PottsStudies` repo for SCD material.
 
 ## Phase 6 — Model families (D-051, D-053; run by the agent protocol, AUTONOMY §7)
 
@@ -92,6 +475,8 @@ Every item's acceptance also includes the standing checks:
 - no frozen file edited.
 
 "Frozen:" names the files the coordinator commits first.
+
+**Pins and frozen files are gone (2026-11-12, D-274, D-275).** Every pin and the `frozen.toml` mechanism were deleted, not replaced. Where an open row below asks for a pin, digest, re-pin, re-freeze or frozen snapshot, that part is obsolete as written. The row notes the conflict; the maintainer decides the new acceptance.
 
 **Gates and compute (D-155–D-157, 2026-10-06).**
 - A "Gate:" below never parks an item. Under an open author question the model ships provisional, with a labelled default in its deviations table (D-154).
@@ -265,7 +650,7 @@ Every item's acceptance also includes the standing checks:
   - Accept: launches per MCS reduced as listed in the audit, per gate model; no gate case regresses.
 - [x] **P6.0v7** (merge, 2026-10-01; D-090) (top priority within P6.0v, before v1–v3; from the P6.0v audit and review) `benchmark/gate.jl` and `benchmark/ab_one.jl` time Metal `step!` to GPU completion (`synchronize`), then rebaseline Metal once. Today Graner–Glazier and Wortel Metal numbers measure only host enqueue time, so Metal A/B verdicts on them say nothing about GPU cost.
   - Accept: a Metal gate case's time includes a synchronize; baseline.toml's Metal rows re-measured under one lock; CPU rows unchanged.
-- [ ] **P6.0v4** Shared-storage host-visible scalars (from the P6.0v audit): values the host reads at saves and checkpoints (status word, lifecycle stats, P6.0d counts) live in shared-storage buffers instead of a private-storage copy (≈ 200 µs → 0.3 µs per read here), still counted as transfers. Decide with ab.jl after P6.0v7.
+- [ ] (blocked: Metal-only measurement and decision; no Mac compute since 2026-10-20) **P6.0v4** Shared-storage host-visible scalars (from the P6.0v audit): values the host reads at saves and checkpoints (status word, lifecycle stats, P6.0d counts) live in shared-storage buffers instead of a private-storage copy (≈ 200 µs → 0.3 µs per read here), still counted as transfers. Decide with ab.jl after P6.0v7.
 - [ ] **P6.0v5** (optional backlog) Device adaptive ODE solves and a device `@link` contact graph (audit A5, H5).
 - **P6.0v3 also includes P6.0v8** (from the audit): every device→device copy in the step path goes through a `_device_copy!` KA kernel (Metal.jl's `copyto!` waits on the GPU twice per copy; Merks makes 6 per MCS, probe 306 → 60 ns/site), and a Metal test wraps `Metal.synchronize` to assert that the GPU waits in a quiet MCS equal the counted syncs (Merks: 0).
 - **P6.0v overall accept** (checked when P6.0v1–v3 are merged; the last of them freezes it): quiet MCS has zero host transfers and zero GPU waits (counted or implicit) on Metal, on every gate model, lifecycle models included (D-089); event MCS traffic is O(events); no gate case regresses on CPU or Metal; CPU paths unchanged in performance, zero allocations where zero today.
@@ -311,7 +696,7 @@ Every item's acceptance also includes the standing checks:
 - [x] (merge, 2026-10-04; D-129) **P6.0aw** `@on_copy` right-hand sides that read an `integral` run during the sweep and see the value from the last boundary (P6.0au follow-up, D-125). Reject at build like drives (same message and workaround), or document that they read the start-of-MCS value; test both a site and a cell `@on_copy`.
 - [x] **P6.0ax** An inline gather in a `@divide when` (`count(owner[n] == id for n in Ball(2.0)(40)) > 100`) fails at build with `KeyError: key Ball(2.0, false) not found` (P6.0at review): gather numbering (`src/compile.jl` ~362) scans `all_exprs`, which leaves out division `when`/rules and `@link when`. A named fold there works. Include them in the scan; test a gather in a division `when` and a link `when`, and that it is fingerprinted (D-124).
 - [x] (merge, 2026-10-04; D-131) **P6.0ay** P6.0t's frozen cost check ("observed-only integrals cost nothing per MCS", `to <= 1.1 * tl`, `p6_0t_integral_refresh.jl` ~425) fails under parallel agent load (1.854 vs 1.545 ms at the P6.0au merge; again in the P6.0av implementer's run, load average 11–13) and passes alone each time. Make it load-robust under a new decision (e.g. more interleaved rounds with the minimum ratio of paired rounds, or a structural check that observed-only integrals emit no per-MCS `CellReduce`, which P6.0t's accept already names), re-freezing the file. Priority: a failure there aborts the acceptance include chain, so every later frozen file goes unrun in that suite run (P6.0aw implementer); at minimum the cost check must not stop the chain.
-- [ ] (→ P6.0z, D-134) **P6.0az** A closure-weighted lattice neighbourhood is not fingerprinted by value and not session-bound (P6.0c2 review; pre-existing, D-122 path): `@lattice Lattice((12, 12); neighborhood = Weighted(Moore(1), o -> $W))` with `@energy contacts => 1.0 * weight` gives the same fingerprint for W = 2.0 and 3.0 in two fresh processes, so a checkpoint loads across different dynamics. Cause: `src/problem.jl` (~165–176) skips the contact relation equal to its default (`sys.lattice.neighborhood`), and `_fingerprint_seed` prints only the closure type; `_session_bound` checks only the solver string. Always hash the resolved lattice neighbourhood (offsets, weights), or apply the D-130 session token when the seed contains `var"#`; decide which, re-pin if needed.
+- [x] bbd7db01 2026-11-13 (F4-E15: the lattice neighborhood's weights enter the fingerprint, `src/problem.jl`; negative control replayed in `test/fingerprint_properties_tests.jl`, D-282; landed with the field-compiler integration, D-322) **P6.0az** A closure-weighted lattice neighbourhood is not fingerprinted by value and not session-bound (P6.0c2 review; pre-existing, D-122 path): `@lattice Lattice((12, 12); neighborhood = Weighted(Moore(1), o -> $W))` with `@energy contacts => 1.0 * weight` gives the same fingerprint for W = 2.0 and 3.0 in two fresh processes, so a checkpoint loads across different dynamics. Cause: `src/problem.jl` (~165–176) skips the contact relation equal to its default (`sys.lattice.neighborhood`), and `_fingerprint_seed` prints only the closure type; `_session_bound` checks only the solver string. Always hash the resolved lattice neighbourhood (offsets, weights), or apply the D-130 session token when the seed contains `var"#`; decide which, re-pin if needed.
 - [x] (merge 2026-10-09; D-208) **P6.0ba** CheckerboardCPM's preflight refuses a relation that reaches beyond the copy footprint even when only an MCS-boundary rule reads it (P6.0ax test author; pre-existing, named and inline alike): a named `far = Ball(2.0)` read only in a division `when` fails with "declares Footprint(read = 1) but … reach distance 2". A relation read only at the boundary (lifecycle, link rules, boundary updates, observed) needs no copy footprint; restrict the preflight reach to relations read in the copy step. Test a boundary-only Ball(2.0) under Checkerboard, and that a copy-step read still raises.
 - [x] (merge 2026-10-07, D-171; CPU and ROCm acceptance: candidate/base 0.990–1.004 CPU and 0.991–1.017 ROCm; same-commit controls within 1.01 % CPU and 2.26 % ROCm; the Metal ±3 % accept moves to P6.0bi) **P6.0bb** Make `benchmark/ab.jl` reliable. P6.2b measured 5–16% offsets between two checkouts of the same commit on `akeeb_99x60` Metal: a false 1.16, and a 1.24 reading that was mostly this artefact. P6.3a's Merks 1.098 was probably the same artefact.
   - Interleave base and candidate in one process when only the workload or the parameters change (see the P6.2b interleaved μ A/B).
@@ -326,29 +711,32 @@ Every item's acceptance also includes the standing checks:
 - [x] (merge, 2026-10-07; D-157) **P6.0bg** (D-157) A backend-neutral device harness for Metal and ROCm.
   - One shared helper, `test/shared/devices.jl`: `POTTS_GPU ∈ {metal, rocm}`, `device_backend()`, `device_sync()`, `device_name()` and a uniform skip.
   - Every test project includes it. The frozen acceptance files are re-frozen to use it (23 `Main.Metal.MetalBackend()` sites); the change is mechanical and no assertion changes. `GROUP=GPU` reads the backend from the environment.
-  - Check the Metal.jl workaround in `lifecycle_device.jl` (~853) on ROCm.
+  - Check the Metal.jl workaround in `lifecycle_planner.jl` (~853) on ROCm. (Status
+    2026-11-29: moot; `lifecycle_planner.jl` is removed on `lp/lc-pipeline`.)
   - Add a ROCm check that no device kernel's LLVM IR contains `double` (extends D-047), so Metal-breaking code is caught without a Mac.
   - Accept: the full GPU group passes under `POTTS_GPU=rocm` on the PC, and the double-IR check fails on a deliberate Float64 literal (negative control).
 - [x] (2026-10-07; first green run 37582486493 at fd9a519c, after D-158) **P6.0bh** (D-157; approved by the maintainer) The repository's first workflow: on pushes to `monorepo`, run the CPU suites and the GPU group under `POTTS_GPU=rocm` on the self-hosted runner ("rocm,amd").
   - Jobs pin to `taskset -c 0-11,16-27`.
   - Accept: a push runs green, and a deliberately broken commit on a scratch branch runs red.
-- [ ] **P6.0bi** (D-157) Metal verification batch, after all paper models are done, on the maintainer's Mac Studio.
+- [ ] (blocked: no Mac compute since 2026-10-20. The digest check below is obsolete: device runs are no longer bitwise equal to the CPU, D-271, and the digests are deleted, D-275) **P6.0bi** (D-157) Metal verification batch, after all paper models are done, on the maintainer's Mac Studio.
   - The Metal suites, the Metal gate rows (new baselines for the new machine), and a seeded Metal A/B of every gate case against the last Metal-verified commit (ebb0f823; its OpenVT pair was skipped).
   - Confirm p6_0v3's Metal Merks digest equals the CPU Float32 digest re-pinned under D-153 (`0x2aba158700292a8c, 0x6529835b3477095c`), and run the Float32 Merks2006/2008 device paths.
-- [ ] **P6.0bj** (GE0, `research/gpu-ensembles.md` §9; approved by the maintainer) Measure first, on the PC, before any GPU-ensemble code is built.
+- [ ] (partial, 2026-11-16: device ensembles run their trajectories at once, one queue per task, about 2.6× the serial rate on ROCm, D-273, 6cdddae6; runners for the 2026-11-04 GPU speed work in fa956a6a and c9d8ecba; no K0–K3 table against 24-thread `EnsembleThreads` found; batched replicas, GE1/GE2, not done per D-273) **P6.0bj** (GE0, `research/gpu-ensembles.md` §9; approved by the maintainer) Measure first, on the PC, before any GPU-ensemble code is built.
   - K0: `EnsembleThreads` with a ROCm backend, with no new code.
   - K1: a minimal batched-checkerboard prototype (replicas as an extra array dimension, one launch per colour).
   - K2: S-a, one replica per work-item, for tiny lattices.
   - K3: a CPU-only census of S-b's mean conflict-free commit window on OpenVT growth.
-  - Accept: a table of measured ns/site·MCS per case, naming machine and backend, against 24-thread `EnsembleThreads` (pinned, D-157). GE1/2/4–8 then need a maintainer ruling. A device `SequentialCPM` would amend D-009; moving a frozen reproduction to checkerboard means a deviation row and re-run targets. S-b and device stop conditions fall under D-156's stop-and-ask rule.
-- [ ] **P6.0bk** (GE3; approved by the maintainer) An exact null-region skip in both algorithms, CPU first: proposals whose whole neighbourhood is medium are skipped without changing the trajectory. (Relation to P6.4b1, D-177: P6.0bk keeps the trajectory itself; `BoundarySiteCPM` skips every interior pick, not only medium ones, and matches `SequentialCPM` only in distribution. If P6.4b1 lands first, check whether P6.0bk is still worth doing.) **Folded (D-198):** this is `CheckerboardCPM(; skip_interior = true)`, done together with P6.0bk2.
+  - Accept: a table of measured ns/site·MCS per case, naming machine and backend, against 24-thread `EnsembleThreads` (pinned, D-157). GE1/2/4–8 then need a maintainer ruling.
+  - (2026-11-04, user, from the P6.0bl validation: "lets do all those fixes") Go ahead with the checkerboard GPU speed work, measured first: (1) a breakdown of small-problem GPU cost on the PC (compile, per MCS, launch overhead, FP64 vs FP32, HIP graph replay); (2) Float32 for the RPE 3D model on the device; (3) launch-overhead reduction by graph replay of an MCS (or GE6 if replay does not pay); (4) GE1 + GE2 batched checkerboard ensembles, with lifecycle. GE1/GE2/GE6 are ruled in; their acceptance gates in `research/gpu-ensembles.md` §9 stand. A device `SequentialCPM` would amend D-009; moving a frozen reproduction to checkerboard means a deviation row and re-run targets. S-b and device stop conditions fall under D-156's stop-and-ask rule.
+- [x] superseded by D-271 (the lockless `CheckerboardCPM` has no `skip_interior`, `lib/CorePotts/src/algorithms.jl:181`; D-271 makes `CheckerboardCPM(; skip_interior = true)` a `MethodError`; `SequentialCPM(; skip_interior)` stays, P6.0bk2) **P6.0bk** (GE3; approved by the maintainer) An exact null-region skip in both algorithms, CPU first: proposals whose whole neighbourhood is medium are skipped without changing the trajectory. (Relation to P6.4b1, D-177: P6.0bk keeps the trajectory itself; `BoundarySiteCPM` skips every interior pick, not only medium ones, and matches `SequentialCPM` only in distribution. If P6.4b1 lands first, check whether P6.0bk is still worth doing.) **Folded (D-198):** this is `CheckerboardCPM(; skip_interior = true)`, done together with P6.0bk2.
 - [x] (merge 2026-10-09; D-207) **P6.0bk2** (D-198; after the foam FULL record lands) Remove `BoundarySiteCPM` with no alias, and add `SequentialCPM(; skip_interior = true)` with the same code path. Re-freeze 04, 15 and any other frozen tests that name BoundarySiteCPM, through a test author. Code-identity check: same RNG draws, σ and SMOKE verdicts. Add one line to each affected record README. Then `CheckerboardCPM(; skip_interior = true)` (P6.0bk).
   - Accept: bit-identical trajectories with and without the skip on every gate case and one OpenVT growth case. Requires the per-attempt counter-RNG keying to stay unchanged; check this first.
   - Report the pinned speedup on the PC, naming machine and backend.
-- [ ] **P6.0bl** (P6.3d review) Are CheckerboardCPM's kinetics statistically equivalent to SequentialCPM's? On every Merks model they differ measurably. Eight seeds at 400 MCS: `MerksVasculogenesis` 100² H is +4140 ± 790 under checkerboard; Merks2008 sprout compactness is 0.821 (sequential) vs 0.869 (checkerboard).
+- [x] b3f16f49 2026-11-05 (D-271: the lockless block checkerboard replaces the claiming one; results in `docs/design/research/checkerboard-kinetics.md`) **P6.0bl** (P6.3d review) Are CheckerboardCPM's kinetics statistically equivalent to SequentialCPM's? On every Merks model they differ measurably. Eight seeds at 400 MCS: `MerksVasculogenesis` 100² H is +4140 ± 790 under checkerboard; Merks2008 sprout compactness is 0.821 (sequential) vs 0.869 (checkerboard).
   - Quantify it across the gate models.
   - Decide whether it is expected (the colouring order, proposal law) and document it, or whether it is a defect.
   - This matters for P6.0bj: GPU ensembles are checkerboard-only, and frozen reproductions use SequentialCPM.
+  - (2026-11-03, user) Close the gap with small kernel changes, not exactness: plan, variants and pre-registered criteria in `research/checkerboard-kinetics.md`. Phase 1, the closeness harness `benchmark/kinetics.jl` with its three controls; Phase 2, the variants (counters, `colors = :replacement`, `retries`, `cap`, `stride`), each with its correctness tests; Phase 3, the variant matrix on the PC; Phase 4, defaults in a DECISIONS entry. Branch `feat/cb-kinetics`.
 - [x] (merge 2026-10-07, D-161) **P6.0bd** (D-154, D-156) Deviations tables in the four-column form: our value, the paper's value, suspected cause, author-question status.
   - Apply it to the frozen 09 and 10 pages and the tutorial template, re-freezing under D-154.
   - Retire the 09 V-OS1–V-OS5 rows (Graner–Glazier only, D-156).
@@ -378,7 +766,7 @@ Every item's acceptance also includes the standing checks:
 - [x] (merge 2026-10-07, D-172) **P6.0by** (D-172; from the P6.15e review, AUDIT A-80) MakiePotts per-cell colours: hash the identity key well so neighbouring ids get clearly different colours; regenerate the OpenVT docs figures and the F5 per-cell videos. Small.
 - [ ] **P6.0bz** (from P6.0bb, D-171) Find the per-checkout timing offset. Two checkouts of one commit differ by up to 1.0 % CPU and 2.3 % ROCm (Merks 100², Wortel) after pinning and seeding; is it the per-path precompile cache or the code layout? Shrinking it tightens the A/B margin. Low priority.
 - [x] (merge 2026-10-09; D-209) **P6.0ca** (D-209) Refuse σ-dependent gathers in `cells(…)`/`edges(…)` energies at `mtkcompile` (they were missing from ΔH); clear contact-scope refusal; ΔH oracle tests; re-freeze the P6.0at and P6.0ba fixtures that used the form; correct AUTHORING §4 on the self-check. Optional later: exact local ΔH for the self-comparing form.
-- [ ] **P6.0cb** Status page: record 04 marks its negative controls `kind = control` with PASS meaning "behaved as required" (C-V1, C-V9, C-V12, C-V16), while 01/01b controls must FAIL; `docs/status/render.jl` counts 04's as ordinary PASS rows. Give records one control convention (e.g. a `required` column) and count controls as "N of M as required".
+- [x] 0e9a071e 2026-10-13 **P6.0cb** Status page: record 04 marks its negative controls `kind = control` with PASS meaning "behaved as required" (C-V1, C-V9, C-V12, C-V16), while 01/01b controls must FAIL; `docs/status/render.jl` counts 04's as ordinary PASS rows. Give records one control convention (e.g. a `required` column) and count controls as "N of M as required".
 - [x] **P6.0bw** (from P6.0bb) ROCm synchronize cost in library code. AMDGPU's default `synchronize` spins briefly, then waits on a HIP host callback through Julia's event loop. A benchmarked Graner–Glazier MCS read about 20, 47 or 2500 ns/site depending on which path it took; spinning on `hipStreamQuery` reads a stable 13.7.
   - Measure what every `KernelAbstractions.synchronize` inside `step!` costs on ROCm: host passes, lifecycle readbacks, saves.
   - If it is material, add a backend-neutral wait helper. It must be safe for hostcall kernels: a GC safepoint, a yield and a timeout.
@@ -388,6 +776,11 @@ Every item's acceptance also includes the standing checks:
   - Fix through a test-author re-freeze, and add a CI step that runs `benchmark/test` with `TMPDIR=$RUNNER_TEMP`.
 - [x] **P6.0bs** (D-159; after bm–bo) A frozen test that checks every MTK claim the paper makes, plus the paper and docs wording (plan §5).
 - [ ] **P6.0z** API surface audit and correction. This is the last item of step 0: it starts only when every other P6.0 row is merged, so it audits the API those rows leave behind (D-075 breaking batch, P6.0o `AbstractSystem`, P6.0k2/P6.0c2/P6.0m3/P6.0n fixes). Include from `research/initial-state-review.md`: `Any()` cannot be a Potts name (shadows `Base.Any`: layout `into`, D-075 Q5 `clamp = Any()`), and `Box` in `@create … at = Box(lo, hi)` clashes with Makie's `Box`. Also folds in the fingerprint corner cases (D-134): P6.0az; fix if cheap, else document as best-effort. Also (D-136, maintainer): consolidate the fingerprint tests into one frozen suite `lib/PottsModels/test/acceptance/fingerprint.jl` — the fingerprint testsets of p6_0p, p6_0aq, p6_0ar, p6_0as, p6_0at, p6_0ah, p6_0c2 and the pin blocks of p6_0t, p6_0x, p6_0au, p6_0aw, p6_0av, p6_0u, p6_0ag, p6_0ax, p6_0g; every distinctness, checkpoint-refusal and cross-session check kept; each published model and fixture pinned exactly once; touched files re-frozen under D-136. Also (P6.0ax review, D-134): gather bound-variable names, population variables and `rand()` addresses share one build counter (`_next_number!`, src/vocabulary.jl), so an `@observed` fold written before other statements shifts later names and `rand()` addresses — the fingerprint changes and, under a fixed seed, the trajectory changes (adding a diagnostic changes results). Give `rand()` addresses and bound names per-statement or canonical numbering at `mtkcompile`; re-pin under D-136. Priority before reproductions that add observables to seeded runs. Also (P6.0o review): a component's algebraic observed queried as `dc₊z` gets "namespaced by another system" — say it is substituted and suggest `@observed`; `s.λ` on a `CompiledPottsSystem` is a FieldError; `Potts.parameters` vs `ModelingToolkitBase.parameters` differ for component models.
+  - **Status 2026-11-16 (partial; not started as an audit).**
+    - P6.0az is closed by F4-E15 (bbd7db01).
+    - Public names have docstrings, and QA checks `Docs.undocumented_names` (D-281 H2).
+    - Fingerprint tests are property tests in `test/fingerprint_properties_tests.jl` (D-282). The D-136 "one frozen fingerprint suite", every "re-pin under D-136" and the "frozen public-API snapshot" accept below are obsolete as written (D-274, D-275).
+    - `research/api-surface-audit.md` does not exist. `_next_number!` still exists (`src/draws.jl:6`); whether the build-counter ordering issue remains is not checked.
   - **Scope.** Every exported and `public` name of Potts, CorePotts, MakiePotts and PottsModels: types, functions, macros, DSL vocabulary, keyword arguments and their defaults, and error messages a user sees.
   - **Audit.** An adversarial review writes `research/api-surface-audit.md`, one table row per name: what it is, who uses it, and the finding. It checks:
     - naming consistency, e.g. the `CPM*` names left after `PottsProblem` (`CPMAlgorithm`, `CPMFunction`, `CPMState`, `SequentialCPM`, `CheckerboardCPM`), and SciML/MTK conventions (D-075);
@@ -400,7 +793,7 @@ Every item's acceptance also includes the standing checks:
     - Non-breaking fixes land directly: docstrings, `public` markers, error messages, allowlist trimming.
     - Breaking ones (renames, removals, keyword changes) are collected into ONE proposal for the maintainer to ratify as a single DECISIONS entry, as D-075 was. They land with no aliases (D-028), with PottsModels, tests, benchmarks and tutorials updated in the same change.
   - Accept: the audit document exists and every finding is resolved, ratified for later, or rejected with a reason.
-  - Accept: a frozen public-API snapshot test lists every exported or `public` name per package, so any later change to the surface needs a DECISIONS entry.
+  - Accept: every exported or `public` name has a docstring (`Docs.undocumented_names`), and Aqua and ExplicitImports are clean. Surface changes are reviewed in the diff; there is no API snapshot test (D-286, replacing the frozen snapshot).
   - Accept: Documenter `checkdocs = :exports` passes with no missing docstrings, and Aqua and ExplicitImports are clean, with allowlists no larger than before.
   - Accept: the gate is unchanged, and generated code and fingerprints are unchanged except where a ratified rename touches them.
 
@@ -556,7 +949,7 @@ Goal (user, 2026-10-05): put Potts.jl in the OpenVT monolayer lineup.
 
 Full runs are offline (D-146).
 
-- [ ] (FULL record and page merged 2026-10-08, D-184; V-C12 re-defined to the MCS-0 reference 2026-10-09, D-200: 37/37 pass; 01b figure targets and video clock overlays open; the attempts row is now required by D-200 item 2, superseding "drop the Attempts per MCS row") **P6.3f** (D-153–D-156; after P6.3d merges) Re-freeze reproduction 01's page and test through a test author.
+- [ ] (FULL record and page merged 2026-10-08, D-184; V-C12 re-defined to the MCS-0 reference 2026-10-09, D-200: 37/37 pass; 01b figure targets and video clock overlays open; the attempts row is now required by D-200 item 2, superseding "drop the Attempts per MCS row". 2026-11-16: the 01b figure targets are merged, 24215292 2026-10-09 (D-202), with a FULL record, 4fa7f520 (27/29 rows, 7/7 controls); no commit found for the video clock overlays; the "re-freeze" mechanism is gone, D-275) **P6.3f** (D-153–D-156; after P6.3d merges) Update reproduction 01's page and test through a test author (the re-freeze step is gone, D-275).
   - Remove the cell outlines (page lines ~179, 203, 234).
   - Add the four-column deviations table, seeded from D-153 Applied's rows. Drop the wrong "Attempts per MCS" row (CorePotts already matches TST's interior-site count) and fix §2 Units.
   - Make the relaxation-end time the primary axis, with the code-MCS offset noted.
@@ -573,7 +966,7 @@ Full runs are offline (D-146).
   - **Akeeb.** Its frozen record test plus an A/B shows no change.
   - **FULL records.** Any FULL record whose dynamics change is re-run on the PC and reported under D-154.
 - [x] (merge, 2026-10-09; A/B passed with mb13/mb14) **P6.3h** (D-189; after P6.3g) Shell kernels.
-- [ ] **P6.3g-v** (D-196) Re-render the default-build model-page video `paper_runs/merks_vasculogenesis` under the new `Local()` rule (legacy MerksVasculogenesis dynamics changed); on the PC.
+- [ ] (no re-render commit found on `origin/monorepo`) **P6.3g-v** (D-196) Re-render the default-build model-page video `paper_runs/merks_vasculogenesis` under the new `Local()` rule (legacy MerksVasculogenesis dynamics changed); on the PC.
   - One shell read per generated function, a 2D run-count kernel for `Local()`, and a table-driven 3D flood fill with no div/rem in the loop.
   - *Accept:* oracles unchanged; A/B ≤ 1.00 within the controls' spread (D-171); zero warm allocations; Metal and ROCm equal the CPU.
 - [x] (folded into P6.3g, D-193; merged 2026-10-09) **P6.3i** (D-189) Gain-side and hole negative controls (§12) on `Moore(1)` and `NeighborOrder(2)` proposals.
@@ -617,23 +1010,35 @@ Full runs are offline (D-146).
   - R4: Fig 5 row re-rendered on the shared distance bins (0, 18.6, 37.2, 55.8, 74.4, 93).
   - R2: new Fig 8 β grid; five runs to 10⁴ cells at β = 0.625/0.9375/0.9875/1.007/1.0212 with an O5 writer, on the PC.
   - Package (D-204): R1, R2 and R4 become required figures; re-freeze the package test through a test author.
-- [ ] **P6.15l** (D-213; tests frozen D-217) Email-ready OpenVT package: `split = :email` → core.zip (≤ 20 MB) + bulk/ (one zip per case for a public pre-release, < 2 GB each) + EMAIL.md cover note; size assertions in the package test. Also the Q25 wording (M over TST; no open question). D-215: G conformance (O1 `g`, header `R`, O2 0…99 zipped, O5 both parameters, descriptive O1 zips with seed dirs, Table 1 in core, O2 + O1 manifest on the bulk side, README/EMAIL notes).
+- [x] e2e527ba 2026-10-10 (D-217; bulk files moved to a full release, bfcaa874) **P6.15l** (D-213; tests frozen D-217) Email-ready OpenVT package: `split = :email` → core.zip (≤ 20 MB) + bulk/ (one zip per case for a public pre-release, < 2 GB each) + EMAIL.md cover note; size assertions in the package test. Also the Q25 wording (M over TST; no open question). D-215: G conformance (O1 `g`, header `R`, O2 0…99 zipped, O5 both parameters, descriptive O1 zips with seed dirs, Table 1 in core, O2 + O1 manifest on the bulk side, README/EMAIL notes).
 
 ### Step 4 — Foam
 
-- [ ] **P6.0cc** (D-009 gap, found by the P6.15m GPU probe) `solve(prob; backend = ROCBackend())` without an algorithm gives a bare `MethodError` for `init(::PottsProblem; backend)`; only `init(prob, alg)` exists (`lib/CorePotts/src/problem.jl:279`). Add the promised ArgumentError naming `CheckerboardCPM` on non-CPU backends, with a test.
-- [ ] **P6.15m** (D-214; D-225: docs only, not in the submission) "Potts.jl (checkerboard)" as a second OpenVT entry, from `CheckerboardCPM` with the same model, parameters and clock.
+- [x] **P6.0cc** (D-009 gap, found by the P6.15m GPU probe) `solve(prob; backend = ROCBackend())` without an algorithm gives a bare `MethodError` for `init(::PottsProblem; backend)`; only `init(prob, alg)` exists (`lib/CorePotts/src/problem.jl:279`). Add the promised ArgumentError naming `CheckerboardCPM` on non-CPU backends, with a test. Done 2026-10-13: `init/solve(prob; backend)` without an algorithm run `SequentialCPM()` on the CPU and throw the D-009 ArgumentError naming `CheckerboardCPM` on any other backend (test in `lib/CorePotts/test/sciml.jl`).
+- [ ] **P6.0cd** (maintainer, 2026-10-13) 64-bit-safe indexing for a record-size single-GPU run. The goal: max out the PC's unified memory (128 GB; about 110 GB reachable by the GPU through a small BIOS carve-out plus a raised GTT limit) for the largest CPM run on one GPU. Today three 32-bit limits stop far short of that:
+  - the checkerboard claim priority packs the color-site index into a `UInt32` (`lib/CorePotts/src/checkerboard.jl:200`, it throws above 2^24 sites per color class), which caps the lattice at s^N × 2^24 sites (s = 3: 12,288² in 2D, 768³ in 3D) (fixed by D-246, below);
+  - (D-237, merged) `draw` takes a 64-bit entity: a nonzero high word is folded into the key (`k0 ⊻ hi·W1`); `cell_entity` is 64-bit; `SequentialCPM` refuses > 2^32 mobile sites at init. Draws below 2^32 are bit-identical; A/B clean on CPU and ROCm.
+  - (D-246, merged) The checkerboard claim word: above 2^24 sites per color, priorities are a keyed bijection `fmix32(j ⊻ k)` of the color index (k per MCS and color), unique without index bits. Up to 2^32 − 1 sites per color, refused beyond. The 2^24 regime is bit-identical. The new ceiling is 2^32 − 1 sites per color (s = 3: about 3.9e10 sites in 2D and 1.2e11 in 3D, more than the PC's memory holds).
+  - (D-247, merged) The sequential and boundary-site target picks use two words above 2^24 sites (`bounded64`, bias ≤ n/2^64; the boundary sweep's second word is draw j's local index 1). The 2^24 regime is bit-identical. D-237's refusal is narrowed: plain all-mobile lattices are unlimited. `skip_interior` and frozen masks were refused above 2^31 − 1 sites, because their site lists were `Int32`.
+  - (D-253, branch fix/site-list-width) The boundary list, the mobile-site list and the mask-refresh counters (host and device) take `Int64` above 2^31 − 1 sites (`site_index_type`, chosen once per array); smaller lattices keep `Int32` and their compiled code. The D-247 refusal is removed.
+  - Remaining: whole-cell connectivity lists color sites as `Int32` (≤ 2^31 − 1 per color, refused beyond). The two unguarded paths the D-253 review found are widened by the D-253 amendment (branch fix/site-index-paths): conversion `#cv_first` and flags, and the flood stacks, take `site_index_type`; Metal refuses `@convert` above 2^31 − 1 sites.
+  - Fix: a 64-bit claim word (priority bits plus site id) or a two-word claim, behind an A/B on the PC for the common case; the entity spread over two counter words (Philox has the room), so draws for entities below 2^32 are unchanged; refuse, never wrap, anything still out of range.
+  - Accept: brute-force ΔH and seed-determinism tests unchanged; a test that builds a lattice past each old limit (CPU, small `nsteps`) or, where memory forbids, checks the index math on synthetic ids; A/B on the PC shows no slowdown on 04 and 15 at their usual sizes.
+  - **Status 2026-11-16.** D-253 and its amendment are merged (232544f0, 2026-10-15). D-271 removed the claiming checkerboard and its D-246 claim word, so the "64-bit claim word" fix above no longer applies. The lockless checkerboard has its own 32-bit fields (`_block_lid`, `lib/CorePotts/src/checkerboard.jl:109`; `Int32` block ids, :120). They are not yet audited against this goal.
+  - Not a prerequisite of P6.0z. Cheaper before cut-over, since the counter layout is part of the checkpoint fingerprint. The record run itself (lean 3D sorting, `Int32` σ, CI runner paused by explicit ask, literature check of prior "largest" claims, stated as N sites and M cells on one named device, not as a speed comparison) is a separate later item.
+- [x] 9a518313 2026-10-11 (re-recorded for the lockless checkerboard 2026-11-05: record 164fe8e8, page 620bfa5c, D-271) **P6.15m** (D-214; D-225: docs only, not in the submission) "Potts.jl (checkerboard)" as a second OpenVT entry, from `CheckerboardCPM` with the same model, parameters and clock.
   - [x] m1 (frozen, D-216). Characterisation tests (test author): GPU checkerboard vs CPU sequential F3–F8 and O1 summaries over seeds, cases (b) and (f) first. Each difference beyond the seed spread is a deviation row with a cause; an unexplained one is investigated as a bug.
-  - [ ] m2. Generator and package: framework token as a parameter (`Potts.jl`, `Potts.jl (checkerboard)`; `Potts.jl_checkerboard`, D-215), its own seed ranges, results folder and provenance algorithm field.
-  - [ ] m3. Full runs on the PC's GPU (ROCm; required by D-214), with a record under `data/15/`, including its own F2/S5 chain calibration (T(λ = 2); cycle 5T if it differs significantly from 156 MCS, else 775).
-  - [ ] m4. Figures, page 15 and the package carry both entries; colour Q27; deviations table for the checkerboard entry.
+  - [x] superseded by D-225 (the submission keeps one entry; PottsModels has no checkerboard token and no `entries` keyword, D-226) m2. Generator and package: framework token as a parameter (`Potts.jl`, `Potts.jl (checkerboard)`; `Potts.jl_checkerboard`, D-215), its own seed ranges, results folder and provenance algorithm field.
+  - [x] 9a518313 2026-10-11 (record 12db8acb to 3d57e7f3, calibrated at the production color count, D-224, D-227; lockless re-record 164fe8e8, 2026-11-05) m3. Full runs on the PC's GPU (ROCm; required by D-214), with a record under `data/15/`, including its own F2/S5 chain calibration (T(λ = 2); cycle 5T if it differs significantly from 156 MCS, else 775).
+  - [x] 9a518313 2026-10-11 (re-scoped to page 15 by D-225 and D-226, cee9f2fe; Q27 withdrawn by D-225; page redone for the lockless record, 620bfa5c and 72b5209a, 2026-11-05) m4. Figures, page 15 and the package carry both entries; colour Q27; deviations table for the checkerboard entry.
   - [~] m5. (cancelled, D-225) (D-223) Checkerboard β/γ sweeps on the GPU at the entry's own T and α, for the inclusion gate (Fig 6 / Table 1); then a gate report (Fig 3, Fig 6/Table 1, Fig 9 vs the consortium spread) for the maintainer's call.
   - [x] m-doc. (merged e7ec82b5) (D-223) CheckerboardCPM docs note: one checkerboard MCS ≠ one sequential MCS (≈ 27 % of accepted copies commit at 4 colours); time-dependent parameters need the algorithm's own T or more colours; cite the D-220 ablations. ΔH brute-force evidence kept in citable form in the record.
 - [x] **P6.15n** (D-229) OpenVT F1: reframe the Potts.jl closeup to about 70 % tissue (rim top edge to right edge), no outer margin, thin grey frame; rebuild `core.zip` and publish it (done: the 12 Oct release is immutable, so the new core went into `openvt-monolayer-submission-2026-10-12b` on a961e5a8).
+- [x] **P6.ci** (D-232) CI speed: device-only GPU step (same ROCm kernel set), PottsModels in 3 shards, suites in parallel on disjoint core pairs; ~90 → ~30 min per push, no test removed.
 - [x] (merge, 2026-10-08; D-188) **P6.4a1** (D-186; foam stream 1) Copy-scope `direction`: the source→target lattice offset, minimum-image on periodic axes, readable in energies, so γ(y_i, t)·(x_i − x_j) can be written. Also `Metropolis(tie)` if the foam T → 0⁺ protocol needs it.
 - [x] **P6.4b2** (D-186; foam stream 2) Foam analysis functions in PottsModels (spec 04 §2.8): φ, neighbour lists and n, per-MCS T1 detection (A-15 counting unit), ρ(n), μ2(n), μ2(a), Eq. 9 spectra, N̄, yield strain. Merged 482e163a (D-187; power_spectrum on FFTW). For P6.4r: drop empty ids before topology_distribution; consider a log-binned spectral fit if α lands at the band edges.
-- [ ] **P6.4r** (D-186; foam streams 3–5) Reproduction 04 (Jiang et al. 1999): frozen test from spec §5.2 V1–V20; the no-shear page; FULL shear runs once P6.4a1 lands.
-- [ ] **P6.4a** R1: copy-scope `direction`, `time`, `mcs`; `Metropolis(tie)`.
+- [x] ed25ee94 2026-10-09 (test D-190, page d43383a9, first FULL record 22b70946; provisional under D-154 with the F1 gate open, see P6.4e; later screens D-230, D-236) **P6.4r** (D-186; foam streams 3–5) Reproduction 04 (Jiang et al. 1999): frozen test from spec §5.2 V1–V20; the no-shear page; FULL shear runs once P6.4a1 lands.
+- [ ] (partial: `direction` done in P6.4a1, D-188; an `at_init` phase exists. 2026-11-24: `mcs` is read in the copy scope, `docs/src/manual/drive.md:18`; at T ≤ 0 a tie is accepted with probability ½, `lib/CorePotts/src/algorithms.jl:11`; the small folds `argmax`, `only` and `var` are open, G11; `time` and the Akeeb expression defaults not verified) **P6.4a** R1: copy-scope `direction`, `time`, `mcs`; `Metropolis(tie)`.
   - D-075: **R17** initialization, as the `at_init` host phase: `A(cell) = volume`,
     `remake(u0 = sol[end])`, and `at_init` re-run on `remake(p = …)`.
   - D-075: the small folds (`argmax`/`only`/`var`, `init`/`default`, `Pre(neighbors(c))`)
@@ -641,7 +1046,7 @@ Full runs are offline (D-146).
   - D-075: Akeeb `cue`/`clock` become expression defaults from `Potts.init.<var>`
     streams. They get their own `papers.jl` re-baseline.
 - [x] **P6.4b1** (D-177; user ruling 2026-10-08; priority: P6.15g waits on it) `BoundarySiteCPM`: a separate sweep algorithm that draws only boundary sites and accounts the skipped interior (null) picks exactly, so it is statistically identical to `SequentialCPM`. `SequentialCPM` is unchanged. CPU first; incremental boundary set under copies, divisions and deaths.
-- [ ] **P6.4b** R10: `ProposalLaw` (`UniformNeighbor`, `UnlikeNeighbor`, ~~`BoundarySite`~~ dropped by D-198);
+- [ ] (built on `lp/proposal-laws`, D-358, not merged; no `UniformNeighbor` type: a plain relation is the uniform law) **P6.4b** R10: `ProposalLaw` (`UniformNeighbor`, `UnlikeNeighbor`, ~~`BoundarySite`~~ dropped by D-198);
   all-site attempt counting; fractional attempts per MCS at zero cost when unused (D-051
   item 2). Hastings acceptance (D-052).
   - Accept: the enumeration oracle for `MetropolisHastings()`.
@@ -649,33 +1054,35 @@ Full runs are offline (D-146).
   - D-075: the checkerboard thinning form (stream `CorePotts.thinning`); a sub-cycle index
     in `draw`/`_color_order!` for `attempts > 1`, bit-identical at 1; `@sweep
     MetropolisHastings` is an error.
-- [ ] **P6.4c** R3: `@retire`, `@transition`, `rand(dist)`, `hazard`, `@discrete_events` →
+  - (2026-11-16) The checkerboard items above name the colored, claiming checkerboard. D-271 replaced it with the lockless block scheme, and `_color_order!` no longer exists, so they need restating before work starts.
+- [ ] (partial 2026-11-24: the one KernelAbstractions planner is merged, c92882dc 2026-11-22, and the host planner deleted. Partial evidence for the §3 acceptance bar: the merge message records a CPU A/B with candidate/base 0.998–1.006 against a pass margin of 1.040; the rest of the bar is not verified. The lifecycle efficiency branches `lp/lc-eff`, D-333, and `lp/lc-event`, D-337, are parked by user ruling 2026-11-24: not merged and not held for an A/B. No symbolic `@retire`, `@create`, `@transition`, `@discrete_events` or `@terminate` yet; gap G1) **P6.4c** R3: `@retire`, `@transition`, `rand(dist)`, `hazard`, `@discrete_events` →
   SciMLBase callbacks, `@terminate`.
+  - (D-332; first in the parallel-first build order) One KernelAbstractions lifecycle planner on the CPU backend and the device replaces the host and device planners; every rule, `@create` and `@convert` included, is built once in it. Retire into a collective, create at a site set and state kept across a transition run on the device. The host planner is deleted only after the acceptance bar of `research/parallel-mechanisms.md` §3: the five host behaviors, transfer counters (a quiet device MCS at 0 syncs and 0 transfers), D-029 statistics and a CPU A/B. The new rules follow the user rulings P1–P3 of §3 (2026-11-22): the event precedence table with bounded resolution of retirement chains and cycles, collectives with target updates in cell order, and a staged form that always launches with no host fallback.
   - (D-162) `@discrete_events` (model scope, `t`/`mcs` conditions) and `@terminate` are stored as MTK `SymbolicDiscreteCallback`s from the start, so `ModelingToolkitBase.discrete_events(sys)` lists them. Per-cell, per-site, per-copy and structural rules are never listed as callbacks.
-- [ ] **P6.4d** R2 `BrickWall`; R16 T1 counts, topology moments.
+- [ ] (partial 2026-11-24: T1 counts and topology moments landed with the foam analysis, P6.4b2, 482e163a (`t1_events`, `topology_distribution`); a staggered `Tiling` is open, and no remaining paper model needs it) **P6.4d** R2 `BrickWall`; R16 T1 counts, topology moments.
   - Initial-state vocabulary (`research/initial-state-review.md` §2, §4): `Tiling(stagger, widths, partial = :wrap)` in place of `BrickWall` (04 is periodic in x); amends D-075 §3.3, **user-approved 2026-10-01 (D-087)**; confirm 04's layout reproduces exactly; the docs show a brick-wall recipe.
 - [x] (2026-10-09; D-210: no κ_b fits, pinning cliff; stopped for F1) **P6.4r-kb** (D-203) Pre-registered κ_b scan on the ordered foam (test author freezes the protocol; PC free cores); decision rule (d); then re-freeze + re-run of 200 bulk jobs, or stop and go to the F1 gate.
 - [x] (first FULL record merged 2026-10-09, provisional: 18/42 rows, 4/4 controls; κ_b scan under D-203 open) **P6.4e** reproduction 04. **Gate:** F1 (the shear form, γ₀); ships as provisional.
 
 ### Ergonomics (D-199; after the 2026-10-09 meeting, alongside foam and P6.3g/P6.9a)
 
-Every API change here keeps the old form working, and none changes a frozen verdict unless the maintainer rules otherwise. Priority: E1, E3, E7 and E8 first, then E2 and E4, then the rest.
+API changes here follow D-254: no back-compatibility shims before the paper, so a change is a plain rename or removal with every caller updated in the same change (D-286). There are no frozen verdicts (D-275). Priority: E1, E3, E7 and E8 first, then E2 and E4, then the rest.
 
-- [ ] **P6.E1** Named kind tables and symbolic kinds.
+- [x] 4b91393a 2026-11-23 (D-334: entry lines `J[k₁, k₂] = v`, symmetric by default, `kind_names`; `sol[:kind]` still returns numbers and a categorical is documented through CategoricalArrays; `Pairs` removed) **P6.E1** Named kind tables and symbolic kinds.
   - Write `J[dark, light] = 11`, symmetric unless declared otherwise, alongside the positional matrix.
   - Results can be read as kind symbols or as a categorical (`sol[:kind]` today returns integers in `@kinds` order, with the medium first).
   - Build errors for a table of the wrong size and for a forgotten medium.
-- [ ] **P6.E2** `attempts = k` (D-051 item 2), pulled forward from P6.4b: run in the paper's MCS (Graner–Glazier `attempts = 16`), then simplify getting_started's "3200 of our MCS are 200 of the paper's".
-- [ ] **P6.E3** `capacity`.
+- [ ] (built on `lp/proposal-laws`, D-358, not merged: integer `attempts = k`, k attempts per site in one sweep with the other phases once per MCS; splitting an MCS into passes stays `repeat(n, sweep(fraction = 1//n))`; getting_started not yet simplified) **P6.E2** `attempts = k` (D-051 item 2), pulled forward from P6.4b: run in the paper's MCS (Graner–Glazier `attempts = 16`), then simplify getting_started's "3200 of our MCS are 200 of the paper's".
+- [ ] (open 2026-11-24: the default is twice the initial cells plus 64, `docs/src/manual/lifecycle.md:20`; the overflow warning says "Pass a larger `capacity`" without an N, `lib/CorePotts/src/lifecycle_planner.jl:1500`, line checked 2026-11-27; on `lp/lc-pipeline` the warning is in `_fold_lifecycle!`, `lib/CorePotts/src/lifecycle_pipeline.jl`, since the planner removal) **P6.E3** `capacity`.
   - Size it automatically, or let it grow, for growing populations (the OpenVT minimal run needs `capacity = 256` today).
   - At minimum, on overflow, say "raise capacity to ≥ N" with N.
-- [ ] **P6.E4** `@terminate` / a `stop =` keyword (P6.4c) for cell count, edge reached and time, replacing the `CallbackSet(edge_guard, stop_at_cells)` boilerplate.
-- [ ] **P6.E5** Plot shortcuts: `pottsplot(sol, i)` and `pottsplot(sol)`, alongside `pottsplot(renderframe(…))`.
-- [ ] **P6.E6** Time to first run for a fresh user-written model.
+- [ ] (open 2026-11-24; part of G1) **P6.E4** `@terminate` / a `stop =` keyword (P6.4c) for cell count, edge reached and time, replacing the `CallbackSet(edge_guard, stop_at_cells)` boilerplate.
+- [ ] (open 2026-11-24: no `pottsplot(sol, i)` method found in `lib/MakiePotts/src`) **P6.E5** Plot shortcuts: `pottsplot(sol, i)` and `pottsplot(sol)`, alongside `pottsplot(renderframe(…))`.
+- [ ] (open 2026-11-24: getting_started still says "about a minute", `docs/src/getting_started.md:162`; not measured) **P6.E6** Time to first run for a fresh user-written model.
   - Measure it on the PC. getting_started says "about a minute".
   - Update the sentence.
   - If it is still about 60 s, scope precompile or workload changes for un-shipped models.
-- [ ] **P6.E7** Error-message audit.
+- [ ] (partial 2026-11-24: typed errors and plain messages landed in conformance batch B5, D-292, and D-334 covers a table of the wrong size, a forgotten medium and an unknown kind name; the beginner-mistake list and its test are not done) **P6.E7** Error-message audit.
   - Write the ~10 most common beginner mistakes:
     - a wrong kind name;
     - a J of the wrong size;
@@ -690,14 +1097,14 @@ Every API change here keeps the old form working, and none changes a frozen verd
   - Record what each prints.
   - Fix every unclear message so it names the offending item and suggests the fix.
   - Add the cases to a (non-frozen) test.
-- [ ] **P6.E8** Getting started around built-in observables.
+- [ ] (open 2026-11-24: `mixed_contacts` is still hand-written, `docs/src/getting_started.md:254`) **P6.E8** Getting started around built-in observables.
   - Replace the hand-written `mixed_contacts` loop.
   - `count_contacts` is symbolic-only, so either declare it as an `@observed` in the model or add a public helper for use after a run (decide in the item).
   - Show an "everyday observables" set: contact fractions, cluster counts, MSD/displacement, volumes by kind.
-- [ ] **P6.E9** `coming_from.md`.
+- [ ] (open 2026-11-24: the Connectivity rows carry no D-191 note, `docs/src/coming_from.md:32`, `:90`) **P6.E9** `coming_from.md`.
   - Add the lab's common CC3D patterns that are still missing (mitosis steppable and others).
   - Add the D-191 note to the Connectivity row: Penalty honoured in 4.3.1–4.6.0, a hard-coded 64 from 4.7.0, the hard form as the T → 0 limit.
-- [ ] **P6.E10** Docs polish.
+- [ ] (open 2026-11-24: the home page has one video, `docs/src/index.md:93`; no CC3D speed FAQ and no "Start here" path found) **P6.E10** Docs polish.
   - A home page led by a strip of 4–6 videos (before the MTK term table).
   - Physical units (h, µm) next to MCS results on the paper pages.
   - A FAQ "how fast vs CC3D" with our own labelled numbers only, no head-to-head claim (D-154).
@@ -708,50 +1115,79 @@ Every API change here keeps the old form working, and none changes a frozen verd
 - [x] (merge, 2026-09-30; D-066) **P6.5a0** Liveness survey (D-065 Q6): CompuCell3D, Morpheus and Artistoo death,
   id reuse and exclusion semantics. The output is `research/liveness-survey.md` and a
   decision amending D-035/D-037, with performance deviations recorded.
-- [ ] **P6.5a** R6: cell references (`sibling`, `members`, `root`, `partner`, `x[ref]`);
+- [x] (merge, 2026-10-14; D-231) **P6.5a** R6: cell references (`sibling`, `members`, `root`, `partner`, `x[ref]`);
   liveness per D-066 (alive ⇔ volume > 0; `birth` serial; `CellRef` references cleared
   at allocation boundaries; exact self-check credits); claim widening, with checkerboard validated
   statistically against sequential (D-065 Q7).
-- [ ] **P6.5b** R8: the shared ownership-delta routine (priority remove > convert >
+- [x] (merge, 2026-10-14; D-233) **P6.5b** R8: the shared ownership-delta routine (priority remove > convert >
   transition > divide > create); `@convert` (block form with `Fresh`, `created`,
   `budget`, each one a named `@schedule` phase costed per D-035 as amended by D-075);
   ownership hooks apply `clear_on_ownership_change`, and `@on_copy` never fires from the
   lifecycle (D-075 clarify). Fixes A-17.
-- [ ] **P6.5c** R2 `Plane`, `Spheres`; R5 predicate-sourced PDE; R16 MSD / Fürth fits.
+- [x] **P6.5a2** (merge, 2026-10-15; D-243) (D-231 follow-ups; alongside P6.5c; E7 before P6.5d) E2 named pairs; E6 docs for cell references; E7 helpers `centroid(c, k)`, `minimum_image`, `cluster_integral` (api-synthesis §6.4; spelled `integral(x; over = cluster)` by the D-243 amendment), with their own tests.
+- [x] **P6.5a3** (merge, 2026-10-14) (maintainer, 2026-10-14: "lets do the birth skip") Skip the per-round `birth` serial pass when the compiled model never reads `birth`. Decided at compile time from symbol use: `sibling` (lowest-birth rule), `birth[…]`, ordering reads, analysis hooks. Kept whenever anything reads it. Contract: trajectories bitwise unchanged with and without the skip (birth is a serial, not an RNG input, D-066), on CPU and on the device; negative control: a `birth`-reading model keeps the pass. A/B (D-242): CPU and ROCm on the dividing models. Target: win back most of P6.5a's 2.5–3 % CPU cost.
+- [x] **P6.5c** (merge, 2026-10-14) (brief: `research/p6-5c-brief.md`, 2026-10-14) (A) `Interior(shape)` strict membership, `Fill(kind; region)`, `Objects`, `Group`, with the Fortuna geometry's exact site counts; (B) R5 predicate-sourced PDE source: tests (device included) and docs, no new syntax; (C) R16 MSD and the Fürth fit in `PottsModels.Analysis` (host only; no A/B under D-242). Also fix `AUTHORING.md` §planned layers (`Spheres`, `Plane`), which contradicts D-087.
   - Initial-state vocabulary (`research/initial-state-review.md` §2, §4): `Fill`, `Objects(Sphere…)` and `Group` (with `set_column!`) in place of `Plane`/`Spheres`; amends D-075 §3.3, **user-approved 2026-10-01 (D-087)**; the docs show `Plane`/`Spheres` recipes.
-- [ ] **P6.5d** reproduction 14a/14b (and 14c, D-156). C4 resolved from the CC3D source (D-155); no gate.
+- [ ] (2026-11-24: the old note is out of date. 14a is merged with C11, 6dfca14a (D-327, D-328): the model, the protocol and the FULL runner `reproductions/data/14/run_full.jl`. 14b is merged as options of the same model, 635c525a (D-331). Open: no FULL record in `reproductions/data/14/`, no reproduction page `reproductions/14_*.jl`, and 14c (P6.7b, gap G7). The model page `docs/models/fortuna.jl` exists and includes the polarization study. The branches `feat/p6-5d1` (11 commits of 2026-10-15) and `test/p6-5d1` were superseded by C11 and are deleted (user, 2026-11-24); D-251, once reserved for it, is not used in DECISIONS) **P6.5d** reproduction 14a/14b (and 14c, D-156). C4 resolved from the CC3D source (D-155); no gate.
 
 ### Steps 6–12
 
 These are listed so that dependencies are visible. They are expanded into items when step 5
 merges (phase-end checkpoint).
 
-- **P6.6** myxobacteria:
+**Status 2026-11-24.** Step 5 is not closed: 14a and 14b are merged without FULL records,
+and 14c is open. The models below are no longer waiting for step 5. Each starts when its
+gaps close, in the waves of "Plan: the remaining paper models" at the top.
+A first line in each item gives its state.
+
+- **P6.6** myxobacteria (Starruß):
+  - (2026-11-24) Merged: ordered chains, `prev`/`next`/`rank`/`linked` and `angles(rel)`
+    energies, 4c9f8264 (D-329); drive reads of referenced centroids, 4c9f8264 (D-330);
+    `Chain`-style layouts as `Chains` and `Rod(; link)`, f3b22176. Not built: the model,
+    angle terms on `CheckerboardCPM` (the D-332 read layer). The model waits for the read
+    layer and does not ship on `SequentialCPM` first (user ruling 2026-11-24). `directed =
+    true` is not built (D-329). The Y1, Y2 gates ship provisional (D-155).
   - Initial-state vocabulary (`research/initial-state-review.md` §2, §4): `Chain` with `add_link!`.
   - R9 3-body terms and ordered chains;
   - R7 unwrapped centroids and cluster moments;
   - related centroids with declared footprints;
   - R2 `Chains`;
   - D-075: `ordered = true`, `prev`/`next`/`rank`/`linked`, `angles(rel)` energies. Gate: Y1, Y2.
+  - (D-332) Angle terms on `CheckerboardCPM` (CPU and device) on the one model path: read sets over linked cells and the algorithm's read policy (`research/parallel-mechanisms.md` §5); tiers 0–2 of §7 at the region the model's sweep picks. D-329's refusal is lifted when the read layer lands.
 - **P6.7** Zajac:
+  - (2026-11-24) Not started. Gaps G4 and G6, after the D-332 read layer. No release on
+    `SequentialCPM` alone (user ruling 2026-11-24).
   - R7 tensor ΔH;
   - R11a `neighbors`/`contact`;
   - R11b exact pair trackers (D-051 item 3);
-  - D-075: `interfaces(k, k)` sequential-exact first; the checkerboard form behind an A/B,
-    or a time-boxed D-051 item 5 exception; `count = true`;
-  - the 12a Eq 7 unit test. Labelled as a reconstruction.
-- **P6.7b** the 14c chemotaxis variant: R12 `Pre(x, k)` on cell variables.
+  - D-075: `interfaces(k, k)` sequential-exact first; the checkerboard form behind an A/B
+    (D-332: no D-051 item 5 exception; one model path; moments from integer running sums,
+    the per-pair contact store, read sets over both cells and their contact neighbors, exact
+    under `reads = :exact`; `:snapshot` and `:live` only as documented deviations after tier 2);
+    `count = true`;
+  - the 12a Eq 7 unit test. Labeled as a reconstruction.
+- **P6.7b** the 14c chemotaxis variant: R12 `Pre(x, k)` on cell variables. (2026-11-24: not
+  started; gap G7.)
 - **P6.8** Bauer 2007:
+  - (2026-11-24) Merged: `Rod`, `InsertUntil(shape; occupied, collective)` and `Fibers`,
+    f3b22176. Steady starts exist (`init = :steady`, the field solvers of F3). Open: G1
+    (`@transition`), G3 (`UnlikeNeighbor`) and G11 (tip identity); G2 only for per-cell
+    uptake. `CellOperator` already names a LatticeFields type
+    (`lib/LatticeFields/src/ir/types.jl:742`), so the per-cell operator needs another name.
   - Initial-state vocabulary (`research/initial-state-review.md` §2, §4): `Rod` and `InsertUntil(shape; occupied, collective)`.
   - R3 symbolic `@transition` with scope that survives it;
   - R14 steady init (SteadyStateDiffEq / NonlinearSolve);
-  - R15 `CellOperator` and `uptake` (once per MCS, D-065 Q8);
+  - R15 `CellOperator` and `uptake` (once per MCS, D-065 Q8); on the device, one work item
+    or workgroup per cell (D-332);
   - R10 `UnlikeNeighbor`;
   - R2 `Fibres`;
-  - D-075: `uptake` is one host round trip per MCS on Metal (D-035 as amended);
-    `solvers = [V => …]` for the steady/implicit field. Gate: B2.
+  - D-075: `uptake` is one host round trip per MCS on Metal (D-035 as amended); superseded by
+    D-332: per-cell operators run on the device, and only FBA solves stay on the host;
+    `solvers = [V => …]` for the steady/implicit field.
+  - B2 resolved (D-235): 0.554 µm/px, 300 × 192 square lattice, Moore-8 proposals. Keep the PDE step per MCS and per-site vs per-cell uptake configurable: the 05/07 §8b screen picks between them (2007 Fig 4c rules out a 1 h-per-MCS PDE with real D and λ). Also a fixed tip identity and a matrix/fluid underlay (Fig 7B, 7C).
 - [x] (merge, 2026-10-09; D-197, D-201; PC A/B pending) **P6.9a** (D-189 rulings 4, 8, 9; split from P6.9 on 2026-10-09) `Global(; window, adjacency)` as a rule value ("does not increase" pieces for both cells, evaluated after acceptance, bitwise equal to pre-acceptance); window and conservative-rejection counter; cell-scope `pieces` and `largest_piece` with exact after-values in energies; the D-075 device BFS. Test author first.
-- **P6.9** Bauer 2009: (amended by D-189: `Global(; window, adjacency)` as a rule value with "does not increase" semantics for both cells, evaluated after acceptance; cell-scope `pieces` and `largest_piece`, ruling 9)
+- **P6.9** Bauer 2009 (2026-11-24: R4 done in P6.9a; R16 branch and loop detection done,
+  `skeleton_counts`, f3b22176; `@create` open, G1): (amended by D-189: `Global(; window, adjacency)` as a rule value with "does not increase" semantics for both cells, evaluated after acceptance; cell-scope `pieces` and `largest_piece`, ruling 9)
   - R4 `Global()` on both algorithms, with the D-075 device BFS (api-synthesis §8.1 Q6):
     - a deferred kernel over the compacted list of local-test failures, with an
       `MVector` stack and an AllocCheck proof on the CPU path;
@@ -760,10 +1196,21 @@ merges (phase-end checkpoint).
     - state the extra launches: 4 per MCS in 2D;
     - a late-state benchmark via `benchmark/ab.jl`;
     - record `exp(−α/T)` for 05 and 11. Where it fails, widen `W` or fall back to
-      sequential; that fallback is a D-051 item 5 exception under D-075's time-boxed row;
+      sequential (superseded by D-332: one model path, no sequential fallback; local-test
+      failures defer to the serial list, the named exception to the order law of
+      `reads = :exact`; cluster-aggregate reads are read sets and follow
+      `reads = :exact | :snapshot | :live`, exact only under `:exact` priority rounds);
   - R8 `@create`;
-  - R16 branch and loop detection. Gate: B2.
+  - R16 branch and loop detection. B2 resolved (D-235); the §8b screens (about 45 min, 2D) run on the PC once P6.8 and P6.9 exist.
 - **P6.10** Jafari Nivlouei:
+  - (2026-11-24) Item 11 of the paper list (ruling of 2026-11-22). R13 tables exist as pair
+    tables (F5, D-301). Boolean networks as discrete components and periodic fields exist.
+    Open: G1, and G6 for the weighted contact fractions. `directed = true` is not built
+    (D-329). `links(c, rel)` (D-075) does not exist in `src/`. Whether the model needs
+    them is not verified. The
+    N1–N3 gate ships provisional (D-155).
+    (2026-11-27) Superseded in part: item 11 needs only G1a and the existing count trackers,
+    not G6 (D-346); see the live plan, wave 2.
   - R13 tables;
   - Boolean networks as MTK discrete (clocked, `Shift`) components lowered into the
     per-cell phases (D-065 Q9: no Potts helper; record MTK gaps and workarounds);
@@ -771,17 +1218,105 @@ merges (phase-end checkpoint).
   - D-075: `directed = true`, `links(c, rel)`, integer-indexed tables;
   - the Andasari ODE conformance test. Gate: N1–N3.
 - **P6.11** Jiang 2005:
+  - (2026-11-24) 3D, fractional sweeps (`repeat`), `Coarse(k)` grids and implicit field
+    solvers exist. Open: G1 (`@transition`, `@retire … sites => ref`).
   - 3D;
   - fractional attempts;
   - coarse field grids (D-051 item 4);
-  - R14 implicit transient;
+  - R14 implicit transient (a provisional choice: the paper does not state its solver);
   - `@retire … sites => ref`;
-  - D-075: `Coarse(k; clamp = All())` default, with T10 run under `Any()` and `All()`. Gate: J3.
+  - D-075: `Coarse(k; clamp = All())` default, with T10 run under `Any()` and `All()`. J3: Rb → E2F as drawn (D-234; a confirm-question, no longer a gate). Screens S1–S6 of 06 §8b (about 90 CPU-h) run on the PC after the build.
 - **P6.12** FBCA (X5 settled by D-067: published `mmc1.xls`, flagged):
+  - (2026-11-24) Not started. Gaps G1, G2, G8, G3 and G11. The lineage helper exists
+    (`lineage`, `clone_sizes`, f3b22176).
   - R15 FBA `CellOperator` (COBREXA/JuMP extension, warm start);
   - the Eq 6 averaging operator;
   - division plane by draw;
   - copy-time field writes: the `@on_copy` neighbour-target form, sequential first with the
-    08b conservation test. The checkerboard form (write footprint, 4 → 9 colours) is a
-    second item with an A/B. Until it lands, `CheckerboardCPM` rejects the model
-    (D-075). Gate: X5.
+    08b conservation test, and the checkerboard form (`region` widened by the write radius,
+    D-332) in the same item, with tier 0–2 checks and an A/B. The item is not done until
+    both land. Gate: X5.
+  - (D-332) random-order FBA with write-back runs in priority rounds over cells (asymmetric
+    read/write conflict test, LPs started per cell), equal to the sequential result for the
+    same permutation; FBA solves stay on the host.
+- **P6.13** division log (user ruling 2026-11-22: the full log, not a parent column): an
+  append-only device buffer of `(mcs, parent serial, daughter serial)` records written by the
+  lifecycle planner at the serials' block offset (`next + k`, no extra atomic), drained only
+  at existing host reads (saves, run end, near-full), overflow counted in the statistics and
+  flagged in the status word; `lineage(sol)` reads it, no `mother` variable or dense saves.
+  Checkpoints and `remake` carry the log offset. Designed to extend to removals,
+  transitions, `@convert` and discrete events. Precondition: a lifecycle-kernel efficiency
+  pass (ROCm profile of quiet and event MCS: launches, syncs, kernel time per stage vs the
+  sweep), with budgets set before the log lands and checked after; quiet MCS stays at 0
+  syncs and 0 transfers.
+  (2026-11-24) Not started. The efficiency pass is the branches `lp/lc-eff` (D-333) and
+  `lp/lc-event` (D-337), parked by user ruling 2026-11-24: not merged, not held for an
+  A/B. `lineage(records)` in `PottsModels.Analysis` (f3b22176) reads host records, not
+  this log.
+  (2026-11-27) Superseded: the efficiency pass is now the lifecycle pipeline, and the log is
+  item W1.9 of the live plan (D-350, D-351).
+
+## Field compiler: LatticeFields and LatticePDE (D-256 onward)
+
+Fields moved from `CorePotts.FieldStep` (explicit Euler only) to two new MIT packages: `lib/LatticeFields` (numerics) and `lib/LatticePDE` (the ModelingToolkitBase discretizer). Design of record: `research/field-compiler/v3-design.md` in the ecosystem tree. The series was built on local branches from 2026-10-16. It landed on `monorepo` as one integration (D-322), pushed as `9fdd6231..05dbab6b` on 2026-11-13 (`PottsWorktrees/lattice-pde/HANDOFF.md`). Each row gives its own commits and that landing date. A range gives the first and last commit of a series; the F4 series interleave.
+
+- [x] d34053f8..d0619260 2026-11-13 **C0–C9** The cutover (D-256, D-257).
+  - Full ModelingToolkit removed, MTKBase only (C1, 6c73b928). `LatticeFields.Exec` on KernelAbstractions 0.9.43 (C2, a24a637a).
+  - LatticePDE vocabulary and MTK-native symbols (C2b, C3). The W-lite container (C4, 16305c5b; D-259).
+  - IR, compile and schedule (C5). The discretizer (C6). Explicit stepping and the field solvers (C7a, C7b).
+  - The switch, with the old field path deleted (C8, 7ea484e4). Components through `Potts.compose` (C9, d0619260).
+- [x] f8478d90 2026-11-13 **F1** No silent wrong results in the field stack (from the 2026-10-18 refusal inventory: 307 refusal sites, 14 silent wrong results).
+- [x] 4a6054ee..acb772e5 2026-11-13 **F2** One field pipeline: a shared group layer and `lower_group`, `ExplicitEuler()` as the default solver (D-311), number types per role, `@bcs` lowered, computed parameters read-only (D-312), component parameter bindings (D-310).
+- [x] 3b182de9..9f42d948 2026-11-13 **F3** Field solvers and grids: `BackwardEuler`, `CrankNicolson`, `BDF2`, `QuasiSteady` and the coupled steady solve (D-315); `Coarse(k)` grids; the hexagonal Laplacian; field derivatives; deterministic integer cell sums (F3-23); cross-grid operators.
+- [x] e6a57296..89078581 2026-11-13 **F4** SciML problems and composition (F4-00 to F4-14): `discretize` returns SciML problems; `FieldIntegrator <: DEIntegrator`; callbacks and ensembles; sparse Jacobians; LatticeMG and LatticePCG in SciML linear solves; `PDESystem` components; `field_report`; precompile workloads (D-316). F4-16, the full Galerkin coarse hierarchy, is dropped (D-321).
+- [x] 31383432..3ab716c0 2026-11-13 **F4-B1..B6** One field front end, the MTK `PDESystem` (D-317, D-318). `Potts.couple` and `@fields` (B2, cd1389d1). Docs, models and tests respelled (B4, B5; D-319). Front end A's field surface deleted (B6, 3ab716c0; D-320). B3 is folded into B4 (`research/field-compiler/f4/F4-design.md` §11). Error-message follow-ups F4-E1 to F4-E17.
+- [x] 7d101740, f2f14a38..ac1f41c9 2026-11-13 **F4-15, F4-15b** A coarse grid folds every fine read by the block mean (D-323). A coarse mask blends, so a node blocked in part holds its free part (D-324).
+- [x] 5e972579 2026-11-13 **Integration** onto `monorepo` after D-271 to D-273 (D-322). Pins that both sides had re-pinned were removed for the TS series.
+
+Open and deferred:
+- [x] D-286 2026-11-16 **Confirm the provisional entries.** D-256 to D-270 and the C8/C9 re-freeze entries still say "provisional, awaiting confirmation". The maintainer's OK of 2026-10-17 and 2026-10-19 is recorded only in the git-ignored `PottsWorktrees/lattice-pde/HANDOFF.md` §1. C10 was to write it into DECISIONS. Also give numbers to the placeholder ids (D-C*, D-F2-*, D-F3-*, D-F4-*, D-INT-1 (now D-322)).
+- [x] 4944e171, e3fbf0db 2026-11-21 **C10** Field-compiler docs: the Fields (LatticePDE) docs section, field plotting and live recipe attributes (D-302), then the convergence page from committed data, numbered decision ids and amended-by notes (D-325). The old local branch `lp/c10` is deleted.
+- [x] 4c6b0157 2026-11-21 **F5** The feature batch: pair tables, `sign`, `mod`, `rem` and `clamp` in field terms, and per-field periodicity (D-301).
+- [ ] **KernelAbstractions 0.10.** One commit with its own A/B once the upstream packages are registered (D-256 item 4). Do it as soon as it is possible (maintainer, 2026-11-22): with AMDGPU 2.9+, it also fixes the device libraries 7.0 doubles, so KA, AMDGPU and ROCmDeviceLibs_jll stay at their current versions until then. Status 2026-11-22 (General registry): KernelAbstractions 0.10.8 and AMDGPU 2.11+ (KA 0.10, no ROCmDeviceLibs_jll) are registered; Metal.jl, up to 1.11, still requires KA 0.9, so the move waits for a Metal release on KA 0.10. The compat is `0.9.42` today (`Project.toml:49`). The port must also redo `Exec.launch_argument_bytes` (`lib/LatticeFields/src/exec.jl`, D-335): it sizes a device launch from the KernelAbstractions 0.9 internals `argconvert`, `launch_config` and `mkcontext`. Status 2026-11-24: the PC's copy of the General registry (2026-11-23) has Metal.jl 1.12.1, which requires KernelAbstractions 0.10, so the Metal blocker above looks gone; whether the whole environment resolves is not verified. Its order against "KernelAbstractions on the CPU everywhere" is pending the KernelAbstractions 0.10 migration audit (2026-11-24). Once D-333 (`lp/lc-eff`) merges, the port also covers the PoCL CPU backend for the lifecycle kernels and the lifecycle allocation test. (2026-11-27) Superseded: `lp/lc-eff` is parked, and the current state is the KernelAbstractions 0.10 row under "Off the critical path" in the live plan.
+- [ ] **After the paper.** LBM in its own package (D-256 item 6). FEM, IMEX, split stepping of mixed rate and map systems, and Duals for field and ODE parameters in Potts (rulings Q4, Q8, Q9, Q10 of 2026-10-18, HANDOFF). A two-ring hexagonal Galerkin coarse operator (D-321).
+- [ ] **`DivKGrad(:harmonic)` fine-reading blending twin** (deferred, `_migration/HANDOFF-coordinator-2026-11-12-b.md:69`). The note says the twin needs front end A, which D-320 deleted. Its route needs a new decision.
+- [ ] **Upstream issues.** Drafted, not filed (D-257 item 9, `research/field-compiler/build/upstream-issues.md`). The Symbolics `∈ Set` hazard is filed as Symbolics.jl#2126 (D-318).
+
+## Test suite: the TS series (D-274 to D-284)
+
+Goal (maintainer, 2026-11-11 and 2026-11-12): a fast test harness at SciML quality whose tests show correctness, with no pins. Plan: `research/test-suite/TS-plan-v2.md` in the ecosystem tree. Baseline: `TS0-audit.md`. Close-out: `TS3-final-audit.md`.
+
+- [x] (research note, no code change; measured on the local commit 4fadd476 of `lp/f4-w3`, not on `origin`) **TS0** Audit of the old suite: wall time per group, coverage per source line and the pin inventory.
+- [x] d8a7ba5a..35b61d3a 2026-11-14 **TS1** The ReTestItems harness: the Potts suite (TS1a, d8a7ba5a), the library suites and a PottsModels isolation wrapper (TS1b, ef4aa970), and host setup compiled once with closure-free generated code (TS1c, 0171b9d0; D-280).
+- [x] 1b799c66..8746a507 2026-11-13 **TS2 pins** Every pin and the frozen mechanism deleted, not replaced (D-274, D-275). Landed with the D-322 push.
+- [x] 3ffc8b61..eaefe6a1 2026-11-14 **TS-H** SciML harness conventions (D-281): a declarative `test_groups.toml` (H1), public docstrings checked (H2), docs CI with doctests (H3), non-gating coverage (H4), a Julia 1.12 lane with the LTS out of range (H6). Also LatticeFields under `--check-bounds=yes` (H7, c27a385e).
+- [x] d4c82779 2026-11-14 **T2** Property, oracle and determinism suites where pins were; a Philox4x32-10 known-answer test; nightly cross-build determinism (D-282).
+- [x] e7c1e649 2026-11-15 **T3a** Convergence orders, SciML conformance, generic number types, Welch TOST statistics, `GROUP=GPU`, a `[Multithreaded]` group, one QA helper for six packages, and Runic in CI (D-283).
+- [x] c581ff06 2026-11-15 **T3b** Compile hygiene, test files of at most 700 lines, warn-only wall-time budgets, typed refusal assertions and the final audit (D-284). Line coverage is 95.2 % over five packages. `GROUP=Potts` takes 28 min 17 s, against 71.5 min at TS0.
+
+## Next phase
+
+- [x] 1db3d3bf 2026-11-20 **Asynchronous frame writer** A `PottsProblem` callback that writes state frames to segment files while the run continues (D-300). Writing every 10 MCS at 2016² on ROCm costs 7.2 % over `save_everystep = false`, and a killed run loses at most `checkpoint` + 2 frames.
+- [x] f8a0d07d, 3a1c54e1, 4109d2ab, abf0fcd2 2026-11-21 **Docstring batch** SciMLStyle template docstrings on every exported and public name, in three waves, and the public-surface rule: a public name nothing outside its package uses is unmarked (D-326).
+
+- [x] 2180d8e9..6dfca14a, 5ac79fe5 (merge 2ad635c3) 2026-11-22 **C11** (approved 2026-11-16, D-286; starts after F5 and C10) Move the paper models onto LatticePDE. Result: Fortuna respelled on LatticePDE with whole-field oracles (merge 6dfca14a, D-327, D-328); a field oracle for `MerksVasculogenesis` (5ac79fe5); Fortuna at R = 15, φ_l = 0.05 on the PC: whole MCS 24.3 ms on 1 thread and 17.7 ms on 8, field step 3.04 / 0.90 ms; the maintainer accepted it against the provisional 14 ms bar (2026-11-22). Models not built yet take LatticePDE natively when built. Port each published model to native LatticePDE use: `PDESystem` fields and the solver its paper states. One model per commit, each with fidelity tests.
+  - Scope (maintainer, 2026-11-21): Merks is already native (D-319); C11 respells Fortuna (only on the old branch `feat/p6-5d1`) with whole-field oracle tests, adds a Merks field oracle, and times Fortuna. Models not built yet (Bauer 2009 and 2007, Jiang 2005, FBCA, Jafari Nivlouei 2021 as item 11, ruled 2026-11-22) are built natively when their turn comes. Audit: `~/lpwork/c11/audit.md` on the PC.
+  - Accept: Fortuna 3D matches or beats 14 ms/step, measured provisionally as a whole MCS on the PC, one thread, R = 15, φ_l = 0.05 (the original meaning of the 14 ms); also report 8 threads and the field step alone. The maintainer may adjust the bar.
+- [x] 4c9f8264 2026-11-22 **Ordered relationships and angle terms** Chains with `prev`, `next`, `rank` and `linked`, `angles(rel)` energies with an exact three-member ΔH, and drive reads of referenced centroids (D-329, D-330). Angle terms still run only on `SequentialCPM`; D-332 lifts that when the read layer lands. Starruß waits for it (user ruling 2026-11-24).
+- [x] 635c525a 2026-11-22 **Fortuna 14b** The Thomas 2022 polarization study as options of `FortunaMigration` (D-331).
+- [x] 2beb0f5e, e8efe10c 2026-11-22 **Parallel-first design** D-332 (2beb0f5e), amended before any code (merge e8efe10c): one model path, read policies, one lifecycle planner, tiered kinetic checks. Design record `research/parallel-mechanisms.md`.
+- [x] c92882dc 2026-11-22 **One lifecycle planner** One KernelAbstractions lifecycle planner for every backend and algorithm; the host planner is deleted (D-332).
+- [x] f3b22176 2026-11-22 **Layouts and analysis** `Bar`, `Rod`, `Fibers`, `Chains`, the shape form of `InsertUntil` and jittered `Tiling`; morphology and lineage analysis in `PottsModels.Analysis`. Closes gaps G9 and G10.
+- [x] 4b91393a 2026-11-23 **Named kind tables** (P6.E1, D-334).
+- [x] 29e5a661..c3775e89 2026-11-23 **One test runner** for every package, chosen by environment variables (D-336). It reached `monorepo` as a fast-forward, so it has no merge commit of its own.
+- [x] b1f8924b 2026-11-24 **Field fusion** Field kernels fuse whenever legal; the fusion cost model is deleted (D-335). The first of the four one-path removals.
+- [ ] **Lifecycle: one path** (D-333, branch `lp/lc-eff`) Parked. See "Parked branches" in the live plan.
+- [ ] **Lifecycle: event-sized stages** (D-337, branch `lp/lc-event`) Parked. See "Parked branches" in the live plan. The multi-workgroup plan scans are closed as superseded by the pipeline (D-349).
+- [ ] **One path: checkerboard inline cutoff** (ruling 2026-11-23, D-343) Live plan item W0.2.
+- [ ] **One path: KernelAbstractions on the CPU everywhere** (ruling 2026-11-23) See "Off the critical path" in the live plan.
+- [x] 450a8189 2026-11-26 **Minimum image without a 64-bit division** (ruling 2026-11-25) The periodic minimum image in `lib/CorePotts/src/geometry.jl` used a 64-bit `fld` on every accepted copy. Wrapping without a division (lattice offsets have \|δ\| < n, closed axes return at once) made the base device sweep kernel 11% faster at kernel level (Fortuna, rocprofv3; `research/lifecycle/boxes.md` §6.2 in the ecosystem tree). Prototype on `lp/lc-boxes` (ee96aaf3, 9aa75153). ROCm A/B: merks_100 and merks2006 −19 to −20%, akeeb −9%, openvt_reference −7%, others within controls; CPU unchanged.
+- [x] 8655cdb2 2026-11-26 **Sweep launch arguments converted once** (ruling 2026-11-25) Measured 2026-11-25, before this merge (stale since): the ROCm sweep was bound by host launch time (GPU busy about 45% on Fortuna); each state array cost about 2.3 µs of host time per block launch (64 per MCS on Fortuna), and three unused arrays cost +20–22% with unchanged device time (`boxes.md` §6.2). Cause, found on `lp/lc-pipeline` (6a958a4f, d33fd09c): KernelAbstractions converts every argument NamedTuple at every launch, even in device form; converting once into a pass-through type cut lifecycle launches 2-7× to about 4-6 µs host. The sweep now converts its launch arguments once at setup, as `allocation_args` does for the lifecycle scan. ROCm A/B: openvt_monolayer −35%, graner_glazier −23%, others −4…+2%; CPU within −4…+2%. Static ndrange (about 2 µs per launch, warm only; recompiles per lattice size and capacity) not adopted. Metal unverified (D-339). Landed before the lifecycle A/B.
+- [ ] **One path: two-word site pick** (ruling 2026-11-23) See "Off the critical path" in the live plan.
+- [ ] **One path: later rulings** See "Off the critical path" in the live plan.
+- [ ] **D-332 read layer** Live plan items RL0-RL3 (amended by D-343).
+- [ ] (blocked upstream, 2026-11-22) **Device libraries 7.0 put doubles in Potts kernels.** The cause is a ROCm Device Libraries bug, not Potts code: in rocm-7.0.0 to rocm-7.2.0, `ocml/src/builtins.h` defines `BUILTIN_FREXP_EXP_F32` with the double `__builtin_frexp` (6.2.1 used `__builtin_amdgcn_frexp_expf`; the amd-staging branch has the fix, `__builtin_frexpf`, in no release yet). Every Float32 ocml function that reaches it (`log1p`, `pow`/`pown`, `hypot`, `asinh`, `acosh`, `atanh`, `ilogb`, `logb`, `gamma`) widens to double; results stay exact, only speed suffers. With the integer-power fix of 2026-11-19, the device IR scan fails on 6 kernels (the two `log1p` acceptance models). A Potts-side `log1p` alone would hide the rest, so the hold of ROCmDeviceLibs_jll at `~6.2.1` (user ruling 2026-11-19) stays until a ROCm release ships the fix or the AMDGPU 2.9+ port (with KernelAbstractions 0.10), which drops ROCmDeviceLibs_jll. Evidence and a plain-KernelAbstractions reproducer: `~/lpwork/devlibs7/` on the PC.

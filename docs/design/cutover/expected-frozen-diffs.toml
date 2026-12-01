@@ -1,0 +1,1241 @@
+# Expected frozen-suite differences of the field-compiler cutover (D-256; v3 §11.2, §11.3).
+#
+# The frozen suite (files listed in lib/PottsModels/test/frozen.toml) runs on C2, C3, C8 and the
+# branch head. Its failure set must equal `failures` below EXACTLY: an unlisted failure, or a
+# listed failure that passes, stops the line. Edits to frozen files are never made in ordinary
+# commits; each is a separate `refreeze(list-A): <file> — <why>` commit, listed in `edits`, and
+# the whole list A is approved once by the maintainer before the merge.
+#
+# Schema.
+#
+# [[failures]]                 one per expected failing testset of a frozen file
+# path     = "acceptance/…jl"  relative to lib/PottsModels/test (as in frozen.toml)
+# testset  = "…"               the failing @testset name (exact)
+# since    = "C2"              the first commit at which it fails (C1 … C10)
+# list     = "A"               re-freeze list (v3 §11.3): "A" cutover, "B" KA 0.10 bump
+# category = "fingerprint"     one of: fingerprint | code-pin | mtk-container | digest |
+#                              launch-count | checkpoint | auto-repin | deleted-api
+# why      = "…"               one line: what changed and why the new value is right
+# assertion = "…"              (C3 on) file:line and the failing expression
+# old      = "…"               (C3 on) the value or behavior the frozen file expects
+# new      = "…"               (C3 on) what the commit gives instead
+#
+# [[edits]]                    one per prepared refreeze(list-A) commit
+# path     = "acceptance/…jl"
+# commit   = "…"               short hash of the refreeze commit (C4 list-A edits and C8 list-A edits, on lp/c8 after C8)
+# fixup_of = "C8"              the commit it folds into after approval (v3 §11.2)
+# decision = "D-…"             the DECISIONS draft that sets the new sha256 in frozen.toml
+# why      = "…"
+#
+# C1 (full ModelingToolkit removed): no frozen file loads full ModelingToolkit or its extension;
+# the frozen files that name ModelingToolkit do so in prose or claim regexes only. No entry.
+
+# C3: only p6_0g fails (15 testsets, all from its two class fixtures not building). Every other frozen
+# file matches the C2b baseline; the baseline itself fails the OpenVT package files on this Mac
+# (15_openvt_package.jl, 15_openvt_d213.jl: no bulk directory / package inputs), unchanged by C3.
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: @on_copy gate"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: a class name is not an operating-point kind"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: class fixtures build"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "p6_0g_kind_classes.jl:620-623 `ok` (fixtures P60gC and the second class fixture build)"
+old = "both class fixtures build"
+new = "ArgumentError: '@equations: `kind ∈ endothelial` tests membership with `∈`; an equation writes a kind set as `ismember(kind, endothelial)`'"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: classes lower to the explicit gates (same code, same fingerprint)/main"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: constraint gates (expression and connectivity(g))"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: drive and Chemotaxis(kinds = g) gates"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: energy gates (cells(g), contacts, sites) against an oracle"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: identical trajectories, class vs explicit (CheckerboardCPM, Float32)"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: identical trajectories, class vs explicit (CheckerboardCPM, Float64)"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: identical trajectories, class vs explicit (SequentialCPM, Float32)"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: identical trajectories, class vs explicit (SequentialCPM, Float64)"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: membership matters (a class without stalk)"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: update, equation and observed gates (CheckerboardCPM)"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: update, equation and observed gates (SequentialCPM)"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: ΔH self-check"
+since = "C3"
+list = "A"
+category = "deleted-api"
+why = "D-257 item 5 (V3-3): `∈` in @equations is a build error that prints the ismember form; the fixtures' two cell ODEs use it"
+assertion = "this testset builds the class fixtures (lines 207-208, 319-320 write `D(g) ~ 0.5 * (kind ∈ endothelial)`); it throws before its assertions"
+old = "the testset passes"
+new = "errors: the fixture does not build (same ArgumentError as 'class fixtures build')"
+
+
+[[edits]]
+path = "acceptance/p6_0g_kind_classes.jl"
+commit = "3236178d"
+fixup_of = "C3"
+decision = "D-258"
+why = "lines 207-208, 319-320: `(kind ∈ endothelial)` -> `ismember(kind, endothelial)` in @equations; lowers to the same code"
+# DONE (maintainer OK 2026-10-17): line 632 now reads `getfield(getfield(sys, :part), :kinds)`
+# (refreeze(list-A) c0144504, D-259); before it, `getfield(sys, :kinds)` failed at C4 (FieldError).
+
+# C4 (W-lite LA container, D-259): the container's fields, metadata and MTK's complete/extend change.
+# Measured on this Mac on the C4 code (frozen files p6_0o, bs, bm, bp, bv, bn, bo, al, av, merks_2006_defaults,
+# g, e2, k2, u, f, a, ak, ap, ao, an, ab); the files a scan for container names did not flag were not run here.
+# p6_0g's failures are C3's 15 unchanged. NOTE: p6_0g line 632 (`getfield(sys, :kinds)`, inside 'class fixtures
+# build') is masked by C3's failure; once C3's refreeze (D-258) lands it fails at C4 (FieldError: no field `kinds`).
+# The C4 refreeze of p6_0g must then also read `getfield(getfield(sys, :part), :kinds)`.
+
+[[failures]]
+path = "acceptance/p6_0o_abstract_system.jl"
+testset = "P6.0o S: PottsSystem <: AbstractSystem, mirrored fields, checks constructor"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite (D-256, v3 §7.1): PottsSystem is name/inner/fields/part and wraps a complete flat System; MTK's complete/extend/compose/metadata are loud on it; sys.x is the inner System's symbol"
+assertion = "p6_0o_abstract_system.jl:388 f in fieldnames(PottsSystem)"
+old = "the testset passes"
+new = "Expression: f in fieldnames(PottsSystem) Evaluated: eqs in (:name, :inner, :fields, :part)"
+
+[[failures]]
+path = "acceptance/p6_0o_abstract_system.jl"
+testset = "P6.0o A: nameof, getmetadata, setmetadata"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite (D-256, v3 §7.1): PottsSystem is name/inner/fields/part and wraps a complete flat System; MTK's complete/extend/compose/metadata are loud on it; sys.x is the inner System's symbol"
+assertion = "p6_0o_abstract_system.jl:467 nameof(P60O_M.complete(sys)) === :pr"
+old = "the testset passes"
+new = "Test threw exception Expression: nameof(P60O_M.complete(sys)) === :pr FieldError: type PottsSystem has no field `ps`, available fields: `name`, `inner`, `fields`, `part`"
+
+[[failures]]
+path = "acceptance/p6_0o_abstract_system.jl"
+testset = "P6.0o N: sys.x namespaces as in MTK"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite (D-256, v3 §7.1): PottsSystem is name/inner/fields/part and wraps a complete flat System; MTK's complete/extend/compose/metadata are loud on it; sys.x is the inner System's symbol"
+assertion = "p6_0o_abstract_system.jl:496 p60o_name(sys.λ) === :pr₊λ"
+old = "the testset passes"
+new = "Expression: p60o_name(sys.λ) === :pr₊λ Evaluated: λ === pr₊λ"
+
+[[failures]]
+path = "acceptance/p6_0o_abstract_system.jl"
+testset = "P6.0o C: complete, extend and show are Potts'"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite (D-256, v3 §7.1): PottsSystem is name/inner/fields/part and wraps a complete flat System; MTK's complete/extend/compose/metadata are loud on it; sys.x is the inner System's symbol"
+assertion = "p6_0o_abstract_system.jl:539 parentmodule(which(P60O_M.complete, Tuple{PottsSystem})) === Potts"
+old = "the testset passes"
+new = "Expression: parentmodule(which(P60O_M.complete, Tuple{PottsSystem})) === Potts Evaluated: ModelingToolkitBase === Potts"
+
+[[failures]]
+path = "acceptance/p6_0o_abstract_system.jl"
+testset = "P6.0o C: Potts.lattice, the public lattice accessor (D-137 rule 6)"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite (D-256, v3 §7.1): PottsSystem is name/inner/fields/part and wraps a complete flat System; MTK's complete/extend/compose/metadata are loud on it; sys.x is the inner System's symbol"
+assertion = "p6_0o_abstract_system.jl:571 Potts.lattice(s) === getfield(s, :lattice)"
+old = "the testset passes"
+new = "Test threw exception Expression: Potts.lattice(s) === getfield(s, :lattice) FieldError: type PottsSystem has no field `lattice`, available fields: `name`, `inner`, `fields`, `part`"
+
+[[failures]]
+path = "acceptance/p6_0o_abstract_system.jl"
+testset = "P6.0o E: compose, ODEProblem, JumpProblem, extend with a System"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite (D-256, v3 §7.1): PottsSystem is name/inner/fields/part and wraps a complete flat System; MTK's complete/extend/compose/metadata are loud on it; sys.x is the inner System's symbol"
+assertion = "p6_0o_abstract_system.jl:584 p60o_compose_clear(sys, [mtk])  [1] top-level scope"
+old = "the testset passes"
+new = "Expression: p60o_compose_clear(sys, [mtk])  [1] top-level scope"
+
+[[failures]]
+path = "acceptance/p6_0bs_mtk_claims.jl"
+testset = "P6.0bs C1: every Potts model is a ModelingToolkit AbstractSystem, not a System"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: Potts no longer exports complete (refused on a PottsSystem); metadata and events live on Potts.inner(sys); MTK's constraints has no field to read"
+assertion = "p6_0bs_mtk_claims.jl:184 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bs_mtk_claims.jl"
+testset = "P6.0bs C2: MTK's generic accessors on every published model"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: Potts no longer exports complete (refused on a PottsSystem); metadata and events live on Potts.inner(sys); MTK's constraints has no field to read"
+assertion = "p6_0bs_mtk_claims.jl:208 p60bs_names(P60BS_M.unknowns(complete(sys))) == p60bs_names(u)"
+old = "the testset passes"
+new = "Test threw exception Expression: p60bs_names(P60BS_M.unknowns(complete(sys))) == p60bs_names(u) UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling error"
+
+[[failures]]
+path = "acceptance/p6_0bs_mtk_claims.jl"
+testset = "P6.0bs C3: hamiltonian, drives, constraints and PottsSweepSpec metadata"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: Potts no longer exports complete (refused on a PottsSystem); metadata and events live on Potts.inner(sys); MTK's constraints has no field to read"
+assertion = "p6_0bs_mtk_claims.jl:245 P60BS_M.constraints(sys) isa AbstractVector"
+old = "the testset passes"
+new = "Test threw exception Expression: P60BS_M.constraints(sys) isa AbstractVector FieldError: type PottsSystem has no field `constraints`, available fields: `name`, `inner`, `fields`, `"
+
+[[failures]]
+path = "acceptance/p6_0bs_mtk_claims.jl"
+testset = "P6.0bs C4: cell and model ODEs through mtkcompile"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: Potts no longer exports complete (refused on a PottsSystem); metadata and events live on Potts.inner(sys); MTK's constraints has no field to read"
+assertion = "p6_0bs_mtk_claims.jl:265 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bs_mtk_claims.jl"
+testset = "P6.0bs C6: update rules, not events"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: Potts no longer exports complete (refused on a PottsSystem); metadata and events live on Potts.inner(sys); MTK's constraints has no field to read"
+assertion = "p6_0bs_mtk_claims.jl:326 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+testset = "P6.0bm H: the fixture's terms as written (oracle 1)"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: PottsSweepSpec is metadata on Potts.inner(sys) (amends D-160); complete/extend not exported (Potts.extend)"
+assertion = "p6_0bm_hamiltonian_metadata.jl:222 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+testset = "P6.0bm H: round trip against the hand H and CorePotts H (oracle 2)"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: PottsSweepSpec is metadata on Potts.inner(sys) (amends D-160); complete/extend not exported (Potts.extend)"
+assertion = "p6_0bm_hamiltonian_metadata.jl:244 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+testset = "P6.0bm H: extend merges the terms"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: PottsSweepSpec is metadata on Potts.inner(sys) (amends D-160); complete/extend not exported (Potts.extend)"
+assertion = "p6_0bm_hamiltonian_metadata.jl:267 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `extend` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+testset = "P6.0bm M: the fixture's payload"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: PottsSweepSpec is metadata on Potts.inner(sys) (amends D-160); complete/extend not exported (Potts.extend)"
+assertion = "p6_0bm_hamiltonian_metadata.jl:327 P60BM_M.hasmetadata(sys, Potts.PottsSweepSpec)"
+old = "the testset passes"
+new = "Test threw exception Expression: P60BM_M.hasmetadata(sys, Potts.PottsSweepSpec) FieldError: type PottsSystem has no field `metadata`, available fields: `name`, `inner`, `fields`, `"
+
+[[failures]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+testset = "P6.0bm M: extend gives the merged model's payload"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: PottsSweepSpec is metadata on Potts.inner(sys) (amends D-160); complete/extend not exported (Potts.extend)"
+assertion = "p6_0bm_hamiltonian_metadata.jl:349 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `extend` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+testset = "P6.0bm M: published models"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: PottsSweepSpec is metadata on Potts.inner(sys) (amends D-160); complete/extend not exported (Potts.extend)"
+assertion = "p6_0bm_hamiltonian_metadata.jl:362 P60BM_M.hasmetadata(sys, Potts.PottsSweepSpec)"
+old = "the testset passes"
+new = "Test threw exception Expression: P60BM_M.hasmetadata(sys, Potts.PottsSweepSpec) FieldError: type PottsSystem has no field `metadata`, available fields: `name`, `inner`, `fields`, `"
+
+[[failures]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+testset = "P6.0bm X: generic code detects the sweep"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: PottsSweepSpec is metadata on Potts.inner(sys) (amends D-160); complete/extend not exported (Potts.extend)"
+assertion = "p6_0bm_hamiltonian_metadata.jl:399 p60bm_has_sweep(P60bmHam(; name = :hx)) && p60bm_has_sweep(mtkcompile(P60bmHam(; name = :hx)))"
+old = "the testset passes"
+new = "Test threw exception Expression: p60bm_has_sweep(P60bmHam(; name = :hx)) && p60bm_has_sweep(mtkcompile(P60bmHam(; name = :hx))) FieldError: type PottsSystem has no field `metadata`"
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp U: the equations as written, in Pre form"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:305 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp F: plain, complete and mtkcompile agree"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:336 p60bp_same(p60bp_updates(complete(sys)), U)"
+old = "the testset passes"
+new = "Test threw exception Expression: p60bp_same(p60bp_updates(complete(sys)), U) UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing import"
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp F: extend lists the merged model's statements"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:341 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `extend` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp F: an edge-scope update (plain and complete)"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:363 p60bp_same(p60bp_updates(complete(sys)), U)"
+old = "the testset passes"
+new = "Test threw exception Expression: p60bp_same(p60bp_updates(complete(sys)), U) UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing import"
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp N: a model without updates"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:425 isempty(p60bp_updates(complete(sys))) && isempty(p60bp_updates(mtkcompile(sys)))"
+old = "the testset passes"
+new = "Test threw exception Expression: isempty(p60bp_updates(complete(sys))) && isempty(p60bp_updates(mtkcompile(sys))) UndefVarError: `complete` not defined in `Main` Suggestion: check "
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp N: no MTK events until P6.4c (D-162)"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:428 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `extend` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp N: the sweep payload and the D-137 rule 5 refusals are unaffected"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:443 P60BP_M.hasmetadata(sys, Potts.PottsSweepSpec)"
+old = "the testset passes"
+new = "Test threw exception Expression: P60BP_M.hasmetadata(sys, Potts.PottsSweepSpec) FieldError: type PottsSystem has no field `metadata`, available fields: `name`, `inner`, `fields`, `"
+
+[[failures]]
+path = "acceptance/p6_0bp_updates.jl"
+testset = "P6.0bp N: update timing (behaviour unchanged)"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is refused and not exported; extend is Potts.extend; events and metadata on Potts.inner(sys)"
+assertion = "p6_0bp_updates.jl:450 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bv_edge_after_mcs.jl"
+testset = "P6.0bv C: mtkcompile of an edge-scope update; updates(csys) as authored"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is not exported (refused on a PottsSystem); MTK events read the inner System"
+assertion = "p6_0bv_edge_after_mcs.jl:191 p60bv_same(Potts.updates(mtkcompile(complete(sys))), U)"
+old = "the testset passes"
+new = "Test threw exception Expression: p60bv_same(Potts.updates(mtkcompile(complete(sys))), U) UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or mi"
+
+[[failures]]
+path = "acceptance/p6_0bn_ode_mtkcompile.jl"
+testset = "P6.0bn S: the cell template of the alias model"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is not exported (it was MTK's, re-exported); a PottsSystem is already complete"
+assertion = "p6_0bn_ode_mtkcompile.jl:358 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bn_ode_mtkcompile.jl"
+testset = "P6.0bn N: complete keeps the alias, mtkcompile eliminates it"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is not exported (it was MTK's, re-exported); a PottsSystem is already complete"
+assertion = "p6_0bn_ode_mtkcompile.jl:575 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0bo_initialization.jl"
+testset = "P6.0bo S: the cell template carries the initialization equations"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: complete is not exported; a PottsSystem is already complete"
+assertion = "p6_0bo_initialization.jl:424 (outside a @test)"
+old = "the testset passes"
+new = "UndefVarError: `complete` not defined in `Main` Suggestion: check for spelling errors or missing imports. Hint: a global variable of this name also exists in ModelingToolkitBase."
+
+[[failures]]
+path = "acceptance/p6_0al_name_categories.jl"
+testset = "P6.0al one name, one category/programmatic builds: extend and PottsSystem"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: MTK's extend is refused (Potts.extend); the old struct's fields are in getfield(sys, :part); @observed entries are Equations (o.lhs)"
+assertion = "p6_0al_name_categories.jl:153 p60al_rejection((()->begin P60AL_MTKB.extend(var, base) end), \"gain\", \"parameter\", \"variable\") === :ok"
+old = "the testset passes"
+new = "Expression: p60al_rejection((()->begin P60AL_MTKB.extend(var, base) end), \"gain\", \"parameter\", \"variable\") === :ok"
+
+[[failures]]
+path = "acceptance/p6_0al_name_categories.jl"
+testset = "P6.0al one name, one category/controls: a redeclaration in its own category is an override"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: MTK's extend is refused (Potts.extend); the old struct's fields are in getfield(sys, :part); @observed entries are Equations (o.lhs)"
+assertion = "p6_0al_name_categories.jl:173 count((o->begin (Potts.info(o.var)).name === :total"
+old = "the testset passes"
+new = "Test threw exception Expression: count((o->begin (Potts.info(o.var)).name === :total"
+
+[[failures]]
+path = "acceptance/p6_0av_mcs_duration.jl"
+testset = "P6.0av: positive finite durations are accepted"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: the old struct's fields (here :sweep) moved into getfield(sys, :part)"
+assertion = "p6_0av_mcs_duration.jl:241 (getfield(P60avODE(; name = :ode, md = v), :sweep)).mcs_duration === Float64(v)"
+old = "the testset passes"
+new = "Test threw exception Expression: (getfield(P60avODE(; name = :ode, md = v), :sweep)).mcs_duration === Float64(v) FieldError: type PottsSystem has no field `sweep`, available fields"
+
+[[failures]]
+path = "acceptance/merks_2006_defaults.jl"
+testset = "Merks 2006 defaults: the paper's parameter set"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: the lattice moved into the part; Potts.lattice(sys) is the public accessor"
+assertion = "merks_2006_defaults.jl:89 (getfield(PottsModels.MerksVasculogenesis(; name = :m), :lattice)).dims == (500, 500)"
+old = "the testset passes"
+new = "Test threw exception Expression: (getfield(PottsModels.MerksVasculogenesis(; name = :m), :lattice)).dims == (500, 500) FieldError: type PottsSystem has no field `lattice`, availabl"
+
+[[failures]]
+path = "acceptance/p6_0e2_prime_errors.jl"
+testset = "P6.0e2: primes of non-site variables/a programmatic PottsSystem may not declare `c′` next to a site variable `c`"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: the old struct's fields (:kinds, :energies, :sweep, :lattice) moved into getfield(sys, :part)"
+assertion = "p6_0e2_prime_errors.jl:87 p60e2_rejection(\"c′\") do sys = PottsSystem(; name = :p60e2prog, kinds = getfield(base, :kinds), lattice = getfield(base, :lattice), parameters = Potts.parameter"
+old = "the testset passes"
+new = "Expression: p60e2_rejection(\"c′\") do sys = PottsSystem(; name = :p60e2prog, kinds = getfield(base, :kinds), lattice = getfield(base, :lattice), parameters = Potts.parameters(base),"
+
+[[failures]]
+path = "acceptance/p6_0aj_concurrent_builds.jl"
+testset = "acceptance/p6_0aj_concurrent_builds.jl"
+since = "C4"
+list = "A"
+category = "mtk-container"
+why = "W-lite: p60aj_binders walks the old PottsSystem fields (energies, drives, ...), now in getfield(sys, :part); the file fails while its top-level constants are built"
+assertion = "p6_0aj_concurrent_builds.jl:216 walk(getfield(sys, f)) (top level, P60AJ_SERIAL)"
+old = "the file loads and its testsets pass"
+new = "FieldError: type PottsSystem has no field `energies`; the file's testsets do not run"
+
+[[edits]]
+path = "acceptance/p6_0o_abstract_system.jl"
+commit = "3f29d4e5"
+fixup_of = "C4"
+decision = "D-260"
+why = "W-lite container: four fields, inner-System accessors, loud MTK rebuilds"
+
+[[edits]]
+path = "acceptance/p6_0bs_mtk_claims.jl"
+commit = "8f2ef8dd"
+fixup_of = "C4"
+decision = "D-261"
+why = "MTK claims read Potts.inner(sys); no complete"
+
+[[edits]]
+path = "acceptance/p6_0bm_hamiltonian_metadata.jl"
+commit = "b2328a69"
+fixup_of = "C4"
+decision = "D-262"
+why = "PottsSweepSpec read from Potts.inner(sys); Potts.extend"
+
+[[edits]]
+path = "acceptance/p6_0bp_updates.jl"
+commit = "a88f14cd"
+fixup_of = "C4"
+decision = "D-263"
+why = "plain and compiled forms; events and payload on Potts.inner(sys)"
+
+[[edits]]
+path = "acceptance/merks_2006_defaults.jl"
+commit = "c5b69c89"
+fixup_of = "C4"
+decision = "D-264"
+why = "mechanical container edits (part fields, Potts.extend, Potts.lattice, no complete)"
+
+[[edits]]
+path = "acceptance/p6_0al_name_categories.jl"
+commit = "c5b69c89"
+fixup_of = "C4"
+decision = "D-264"
+why = "mechanical container edits (part fields, Potts.extend, Potts.lattice, no complete)"
+
+[[edits]]
+path = "acceptance/p6_0av_mcs_duration.jl"
+commit = "c5b69c89"
+fixup_of = "C4"
+decision = "D-264"
+why = "mechanical container edits (part fields, Potts.extend, Potts.lattice, no complete)"
+
+[[edits]]
+path = "acceptance/p6_0bn_ode_mtkcompile.jl"
+commit = "c5b69c89"
+fixup_of = "C4"
+decision = "D-264"
+why = "mechanical container edits (part fields, Potts.extend, Potts.lattice, no complete)"
+
+[[edits]]
+path = "acceptance/p6_0bo_initialization.jl"
+commit = "c5b69c89"
+fixup_of = "C4"
+decision = "D-264"
+why = "mechanical container edits (part fields, Potts.extend, Potts.lattice, no complete)"
+
+[[edits]]
+path = "acceptance/p6_0bv_edge_after_mcs.jl"
+commit = "c5b69c89"
+fixup_of = "C4"
+decision = "D-264"
+why = "mechanical container edits (part fields, Potts.extend, Potts.lattice, no complete)"
+
+[[edits]]
+path = "acceptance/p6_0e2_prime_errors.jl"
+commit = "c5b69c89"
+fixup_of = "C4"
+decision = "D-264"
+why = "mechanical container edits (part fields, Potts.extend, Potts.lattice, no complete)"
+
+[[edits]]
+path = "acceptance/p6_0aj_concurrent_builds.jl"
+commit = "cffc97b9"
+fixup_of = "C4"
+decision = "D-265"
+why = "p60aj_binders walks getfield(getfield(sys, :part), f): the statement fields moved into the payload"
+
+[[edits]]
+path = "acceptance/p6_0v3_launch_fusion.jl"
+commit = "a10ebf5e"
+fixup_of = "C8"
+decision = "D-303"
+why = "CorePotts.FieldStep is deleted: the fixture's substep is a SitePhase into the scratch plus a CopyPhase (same operations, same order); Merks c digests move by roundoff only (σ digest unchanged)"
+
+[[edits]]
+path = "acceptance/p6_3b_boundary_schedule.jl"
+commit = "fa07a6df"
+fixup_of = "C8"
+decision = "D-304"
+why = "CorePotts.laplacian and FieldStep are deleted: the controls' oracle is a hand-written 5-point Laplacian with the per-face ghost rule, one SitePhase + CopyPhase per substep"
+
+[[edits]]
+path = "acceptance/p6_5c_predicate_source.jl"
+commit = "4d8fe43e"
+fixup_of = "C8"
+decision = "D-305"
+why = "CorePotts.stable_substeps is deleted (C8): the two controls assert the live substep count of an integrator built with the automatic count (expected 1, as before)"
+
+[[edits]]
+path = "acceptance/p6_0y_stable_substeps.jl"
+commit = "e67d6d1a"
+fixup_of = "C8"
+decision = "D-306"
+why = "the field compiler orders the update's floating-point operations differently: two bit-pattern pins are re-pinned (each changed word moves 1 ulp); the FTCS oracle at rtol 1e-13 stays"
+
+[[edits]]
+path = "acceptance/p6_0ag_ode_expand_all.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0ah_canonical_term_order.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0aq_acceptance_fingerprint.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0as_sweep_validation.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0at_relation_fingerprint.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0au_integral_readers.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0av_mcs_duration.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0ax_gather_scan.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0c2_canonical_followups.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0g_kind_classes.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0o_abstract_system.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0p_cadence_fingerprint.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0t_integral_refresh.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0x_gather_ode_alloc.jl"
+commit = "307d1d22"
+fixup_of = "C8"
+decision = "D-307"
+why = "fingerprint of a model with fields: the generated field code (filled inputs, field phases, PDESystem) changes the compiled-program hash"
+
+[[edits]]
+path = "acceptance/p6_0bk2_skip_interior.jl"
+commit = "26438bee"
+fixup_of = "C8"
+decision = "D-308"
+why = "D-250 AUTO re-pin: the sweeps take the attempt/color range of a sub-MCS pass (D-270 item 14), which changes the pinned IR text"
+
+# C8: measured on the PC (three PottsModels shards, CPU) at C8 on top of the C4 refreeze tail (the
+# former 5c01b6fd, before the review follow-ups; C8 is now 5fc74be9 and sits before the C4 refreezes).
+# Besides p6_0g line 632 (re-pinned in c0144504) and the bulk-less OpenVT package files (unchanged
+# baseline), these fail there and pass after the six C8 refreeze(list-A) commits. Re-measured at the
+# manifest commit's parent 26438bee (same tree as lp/c8 head): only p6_0g:632 and the OpenVT package files fail.
+
+[[failures]]
+path = "acceptance/p6_0ag_ode_expand_all.jl"
+testset = "P6.0ag: fingerprints of models without an ODE unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0ag_ode_expand_all.jl:407 (build()).f.fingerprint == P60AG_PUBLISHED[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0ah_canonical_term_order.jl"
+testset = "P6.0ah: fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0ah_canonical_term_order.jl:385 fp == P60AH_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0aq_acceptance_fingerprint.jl"
+testset = "P6.0aq: fingerprints under the default acceptance law unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0aq_acceptance_fingerprint.jl:265 fp == P60AQ_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0as_sweep_validation.jl"
+testset = "P6.0as: fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0as_sweep_validation.jl:363 fp == P60AS_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0at_relation_fingerprint.jl"
+testset = "P6.0at: fingerprints of models reading no named or gather relation unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0at_relation_fingerprint.jl:488 fp == P60AT_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0au_integral_readers.jl"
+testset = "P6.0au: fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0au_integral_readers.jl:367 fp == P60AU_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0ax_gather_scan.jl"
+testset = "P6.0ax: fingerprints of models that built before are unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0ax_gather_scan.jl:573 fp == P60AX_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0c2_canonical_followups.jl"
+testset = "P6.0c2: fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0c2_canonical_followups.jl:550 fp == get(P60C2_FINGERPRINTS, name, nothing)"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0p_cadence_fingerprint.jl"
+testset = "P6.0p: fingerprints of models without clocked components unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0p_cadence_fingerprint.jl:350 fp == P60P_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0t_integral_refresh.jl"
+testset = "P6.0t: fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0t_integral_refresh.jl:479 fp == P60T_FINGERPRINTS[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0x_gather_ode_alloc.jl"
+testset = "P6.0x: fingerprints of models without a gather unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0x_gather_ode_alloc.jl:252 (build()).f.fingerprint == p60x_PUBLISHED[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: published fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0g_kind_classes.jl:987 fp == P60G_PUBLISHED[name]"
+old = "MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0g_kind_classes.jl"
+testset = "P6.0g: classes lower to the explicit gates (same code, same fingerprint)"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (P60gX has a field) (fixed by D-307)"
+assertion = "p6_0g_kind_classes.jl:661 fx == P60G_X_PIN"
+old = "0x00f52e12e133c906"
+new = "0xcaa274201d432e7d"
+
+[[failures]]
+path = "acceptance/p6_0av_mcs_duration.jl"
+testset = "P6.0av: fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does (fixed by D-307)"
+assertion = "p6_0av_mcs_duration.jl:354 fps[name] == P60AV_FINGERPRINTS[name] (rows 'field md = 0.5' and MerksVasculogenesis)"
+old = "field md = 0.5 0x0604ff900ded1dcb; MerksVasculogenesis 0xe51b575884b86e8d"
+new = "0xf0609cefa9b93632; 0xd89dd8d35e4384c8"
+
+[[failures]]
+path = "acceptance/p6_0o_abstract_system.jl"
+testset = "P6.0o P: generated code and fingerprints unchanged"
+since = "C8"
+list = "A"
+category = "fingerprint"
+why = "C8 lowers the fields through the field compiler (filled inputs, FieldPhase, PDESystem): the generated code of every model with fields changes, so its fingerprint does; the raw and canonical code-text hashes too (fixed by D-307)"
+assertion = "p6_0o_abstract_system.jl:652/654/655 fp, canon, raw == pin (five rows: Merks Float32/Float64, contact-inhibited Float32/Float64, fixture field)"
+old = "the D-260 pins"
+new = "the D-307 pins"
+
+[[failures]]
+path = "acceptance/p6_0bk2_skip_interior.jl"
+testset = "P6.0bk2: SequentialCPM()'s loop compiles to the base code (GG 72²)"
+since = "C8"
+list = "A"
+category = "auto-repin"
+why = "the sweeps take the attempt/color range of a sub-MCS pass (D-270 item 14): the IR text changes, the trajectory does not (fixed by D-308)"
+assertion = "p6_0bk2_skip_interior.jl:287 p60bk2_ir_hash(mk()) == P60BK2_IR[label]"
+old = "96510374…9e38"
+new = "a390240e…e3e0"
+
+[[failures]]
+path = "acceptance/p6_0bk2_skip_interior.jl"
+testset = "P6.0bk2: SequentialCPM()'s loop compiles to the base code (cubes 16³)"
+since = "C8"
+list = "A"
+category = "auto-repin"
+why = "the sweeps take the attempt/color range of a sub-MCS pass (D-270 item 14): the IR text changes, the trajectory does not (fixed by D-308)"
+assertion = "p6_0bk2_skip_interior.jl:287 p60bk2_ir_hash(mk()) == P60BK2_IR[label]"
+old = "76c7b816…45d2"
+new = "7ba4a1c4…e5bc"
+
+[[failures]]
+path = "acceptance/p6_0v3_launch_fusion.jl"
+testset = "P6.0v3: the fixtures (CPU)"
+since = "C8"
+list = "A"
+category = "deleted-api"
+why = "CorePotts.FieldStep is deleted; the CorePotts-level field fixture uses it (fixed by D-303)"
+assertion = "p6_0v3_launch_fusion.jl:313 builds the fixture with CorePotts.FieldStep"
+old = "the testset passes"
+new = "errors: UndefVarError FieldStep not defined in CorePotts"
+
+[[failures]]
+path = "acceptance/p6_0v3_launch_fusion.jl"
+testset = "P6.0v3 (5): exactness on the CPU (SequentialCPM)"
+since = "C8"
+list = "A"
+category = "deleted-api"
+why = "CorePotts.FieldStep is deleted (the fixture); with the fixture rewritten, the Merks c digest moves by roundoff (σ digest unchanged) (fixed by D-303)"
+assertion = "p6_0v3_launch_fusion.jl:338 builds the fixture with CorePotts.FieldStep; after the fixture rewrite, :361 (σ, c) digests == P60V3_MERKS_DIGESTS[T]"
+old = "the testset passes"
+new = "errors (UndefVarError FieldStep); after the fixture rewrite the c digests are 0xc5b4a23678e39e9d (Float64), 0xe6e0367178bb509e (Float32): max abs dc 6.9e-18 / 3.7e-9"
+
+[[failures]]
+path = "acceptance/p6_0v3_launch_fusion.jl"
+testset = "P6.0v3 (5): exactness on the CPU (CheckerboardCPM)"
+since = "C8"
+list = "A"
+category = "deleted-api"
+why = "CorePotts.FieldStep is deleted (the fixture); with the fixture rewritten, the Merks c digest moves by roundoff (σ digest unchanged) (fixed by D-303)"
+assertion = "p6_0v3_launch_fusion.jl:338 builds the fixture with CorePotts.FieldStep; after the fixture rewrite, :361 (σ, c) digests == P60V3_MERKS_DIGESTS[T]"
+old = "the testset passes"
+new = "errors (UndefVarError FieldStep); after the fixture rewrite the c digests are 0xc5b4a23678e39e9d (Float64), 0xe6e0367178bb509e (Float32): max abs dc 6.9e-18 / 3.7e-9"
+
+[[failures]]
+path = "acceptance/p6_0v3_launch_fusion.jl"
+testset = "P6.0v3 (5): exactness on the device"
+since = "C8"
+list = "A"
+category = "deleted-api"
+why = "device runs only (GROUP=GPU): CorePotts.FieldStep is deleted (the fixture); inferred from the CPU testsets, not run at C8 (at head GROUP=GPU passes it, 7/7) (fixed by D-303)"
+assertion = "p6_0v3_launch_fusion.jl builds the fixture with CorePotts.FieldStep"
+old = "the testset passes"
+new = "errors (UndefVarError FieldStep)"
+
+[[failures]]
+path = "acceptance/p6_3b_boundary_schedule.jl"
+testset = "P6.3b control: the oracle is CorePotts' explicit Euler, per-face rule and clamp (base)"
+since = "C8"
+list = "A"
+category = "deleted-api"
+why = "CorePotts.laplacian and FieldStep are deleted; the oracle used them (fixed by D-304)"
+assertion = "p6_3b_boundary_schedule.jl:482 builds the oracle with CorePotts.FieldStep"
+old = "the testset passes"
+new = "errors: UndefVarError FieldStep not defined in CorePotts"
+
+[[failures]]
+path = "acceptance/p6_5c_predicate_source.jl"
+testset = "P6.5c predicate source: mass balance and the 7-point oracle (D_F = 1/16)"
+since = "C8"
+list = "A"
+category = "deleted-api"
+why = "CorePotts.stable_substeps is deleted (fixed by D-305)"
+assertion = "p6_5c_predicate_source.jl:205 CorePotts.stable_substeps(D, 1.0, (1.0, 1.0, 1.0), 0.5) == 1"
+old = "the testset passes"
+new = "errors: UndefVarError stable_substeps not defined in CorePotts"
+
+[[failures]]
+path = "acceptance/p6_5c_predicate_source.jl"
+testset = "P6.5c predicate source: Fortuna's values (one substep, F → 0.9, 0.99, 0.999)"
+since = "C8"
+list = "A"
+category = "deleted-api"
+why = "CorePotts.stable_substeps is deleted (fixed by D-305)"
+assertion = "p6_5c_predicate_source.jl:267 CorePotts.stable_substeps(0.0001, 1.0, (1.0, 1.0, 1.0), 0.9) == 1"
+old = "the testset passes"
+new = "errors: UndefVarError stable_substeps not defined in CorePotts"
+
+[[failures]]
+path = "acceptance/p6_0y_stable_substeps.jl"
+testset = "P6.0y: an explicit substeps = n is unchanged (bitwise)"
+since = "C8"
+list = "A"
+category = "digest"
+why = "the field compiler orders the update's floating-point operations differently: the last bits move (roundoff) (fixed by D-306)"
+assertion = "p6_0y_stable_substeps.jl:250 p60y_bits(us[end]) == bits (3 cases)"
+old = "the recorded bit patterns"
+new = "patterns equal in the leading digits, differing in the last bits"
+
+[[failures]]
+path = "acceptance/p6_0y_stable_substeps.jl"
+testset = "P6.0y: Merks with ExplicitEuler(substeps = 15, lower = 0.0) is unchanged"
+since = "C8"
+list = "A"
+category = "digest"
+why = "as above, for Merks' field (fixed by D-306)"
+assertion = "p6_0y_stable_substeps.jl:266 p60y_bits(c) == p60y_MERKS_BITS"
+old = "p60y_MERKS_BITS"
+new = "patterns equal in the leading digits, differing in the last bits"
+
+# C9 (components rebuilt from `Potts.compose`, SciMLStructures on PottsParameters; review round 1
+# fixes): measured on the PC on lp/c9 (on lp/c8 with the p6_0g frozen.toml re-pin), three
+# PottsModels shards (CPU). Besides the bulk-less OpenVT package files (15_openvt_package.jl,
+# 15_openvt_d213.jl; unchanged baseline), only p6_0bk2's two IR pins fail before the refreeze
+# below: the parameter object's type gains a type parameter (`PottsParameters{NT, D}`, the
+# computed-parameter list), and the printed IR differs from lp/c8 by exactly `…}}` → `…}, ()}`
+# (diffed on the PC in both cases). frozen.jl passes 369/369 after the refreeze.
+
+[[failures]]
+path = "acceptance/p6_0bk2_skip_interior.jl"
+testset = "P6.0bk2: SequentialCPM()'s loop compiles to the base code (GG 72²)"
+since = "C9"
+list = "A"
+category = "auto-repin"
+why = "PottsParameters gains its computed-parameter list as a type parameter (D-C9 item 5): the argument type in the printed IR changes (`, ()` inserted), nothing else (fixed by D-309)"
+assertion = "p6_0bk2_skip_interior.jl:287 p60bk2_ir_hash(mk()) == P60BK2_IR[label]"
+old = "a390240e…e3e0"
+new = "d1f7ef6e…d11e"
+
+[[failures]]
+path = "acceptance/p6_0bk2_skip_interior.jl"
+testset = "P6.0bk2: SequentialCPM()'s loop compiles to the base code (cubes 16³)"
+since = "C9"
+list = "A"
+category = "auto-repin"
+why = "as above (fixed by D-309)"
+assertion = "p6_0bk2_skip_interior.jl:287 p60bk2_ir_hash(mk()) == P60BK2_IR[label]"
+old = "7ba4a1c4…e5bc"
+new = "7dc82291…2789"
+
+[[edits]]
+path = "acceptance/p6_0bk2_skip_interior.jl"
+commit = "fa383e57"
+fixup_of = "C9"
+decision = "D-309"
+why = "D-250 AUTO re-pin: the parameter object's type gains a type parameter (`PottsParameters{NT, D}`), which changes the pinned IR text by one inserted `, ()`"
+
+# F2-14 (lp/f2): the approved list-A edit of p6_0u (user ruling 2026-10-22, review of batch 5),
+# in a fixup of F2-14 (FE-18). The commit is F2-14's hash on feat/lattice-pde (integrated 2026-10-23).
+[[edits]]
+path = "acceptance/p6_0u_components_gaps.jl"
+commit = "eaa439a6"
+fixup_of = "F2-14"
+decision = "D-310"
+why = "part 2: the four parameter-binding cases (y(t) = 2k :161, initial_conditions [y => 2k] :167, k2 = 2k :174, discrete s2 = !s :194) flip from 'rejected' to 'builds' with their values (y0 = 0.6; comp7₊k2 = 0.6 and read-only; net7₊s2 = true), in both scopes; the unknown bindings y(t) = 2z and X(t) = !Y stay rejected naming the component; testset title and header item 2 follow"
+
+# F2-05 (lp/f2): the approved list-A edit of p6_0c (user ruling 2026-10-19, F2 design Q1), in
+# the same commit as the default field solver (the ruling asks for one commit). The commit is
+# F2-05's hash on feat/lattice-pde (integrated 2026-10-23).
+[[edits]]
+path = "acceptance/p6_0c_solver_placement.jl"
+commit = "c2c9c43c"
+fixup_of = "F2-05"
+decision = "D-311"
+why = "lines 196-201 and 273-276 (R-F2a): `field_solver` has a default (`ExplicitEuler()`): the three 'required' assertions flip to 'builds, and its fingerprint equals the explicit one'; the header comment (9-11, with 12-14 rewrapped) and the titles at 195 and 273 follow"
+
+# F2-15 (lp/f2): the approved list-A edits of p6_0ak, p6_0an, p6_0ao and p6_0ap (user OK
+# 2026-10-20, F2 design §8 item 1), in the same commit as the read-only rule (D-312). The
+# commit is F2-15's hash on feat/lattice-pde (integrated 2026-10-23).
+[[edits]]
+path = "acceptance/p6_0ak_explicit_parameters.jl"
+commit = "1f2070b1"
+fixup_of = "F2-15"
+decision = "D-312"
+why = "the file's premise (an explicit value of a computed parameter survives unrelated changes, D-112) is withdrawn: each write of β, γ, J or V₀ asserts the ArgumentError naming its base inputs (remake, the operating point, setters, setp lists); the re-derivation and chain cases stay; the fixed values (J = M, β = 5) use the constructor keyword, with the same hand energies (100, 102, 104; 346, 371, 430), except the checkpoint case, which moved from J = M, β = 5 (124, 174) to Jx = 20, β = 5 (430, 480 by hand); the checkpoint restores bitwise and a hand-edited object is derived again; header and testset titles follow"
+[[edits]]
+path = "acceptance/p6_0an_remake_namedtuple.jl"
+commit = "1f2070b1"
+fixup_of = "F2-15"
+decision = "D-312"
+why = "NamedTuples naming β, J or V₀ (and their pair and Dict forms) are refused whole; the 'every parameter' case names every base parameter (the computed ones derived); `NamedTuple(prob.p)` is refused and the object itself round-trips; the Float32, integrator and ensemble cases use Jx/α instead of J/β; the fixed table uses the constructor keyword; header rule text follows"
+[[edits]]
+path = "acceptance/p6_0ao_computed_defaults.jl"
+commit = "1f2070b1"
+fixup_of = "F2-15"
+decision = "D-312"
+why = "the explicit-value survival sub-tests flip: writes of w, m, c, u, V₁, J, R (remake, operating point, integ.ps) assert the refusal naming the parameter; the fixed u and J use the constructor keyword with the same values (V₁, z, j, energies); every evaluation value stays (the oracle of LatticePDE.derivation), and the `sqrt(u)` failure at remake now runs on the keyword model `u = 4` (review S5 of batch 5); header rule text follows"
+[[edits]]
+path = "acceptance/p6_0ap_setter_loose_ends.jl"
+commit = "1f2070b1"
+fixup_of = "F2-15"
+decision = "D-312"
+why = "setp, setsym and remake_buffer lists naming β (or the table J) are refused whole, nothing set; the one-change cases use base-only lists {λ, α} (β, γ, V₀ derived: 331 by hand); the rejected-value control uses a vector for the scalar Jx; header text follows"
+[[edits]]
+path = "acceptance/p6_0ab_api_defects.jl"
+commit = "1f2070b1"
+fixup_of = "F2-15"
+decision = "D-312"
+why = "defect 1 (user OK 2026-10-22): the explicit table J = M is given by the constructor keyword P60abTable(; J = M), and remake(prob; p = [:J => M]) asserts the refusal naming Jx (the computed J is read-only); a comment line follows"
+[[edits]]
+path = "acceptance/p6_0u_components_gaps.jl"
+commit = "1f2070b1"
+fixup_of = "F2-15"
+decision = "D-310"
+why = "part 2's k2 = 2k case also asserts that comp7₊k2 is read-only (remake refused naming it), which holds from F2-15 on; the rest of the edit is F2-14's (entry above)"
+
+# F3-00 (lp/f3): the approved list-A edit of p6_0bn (user ruling 2026-10-23, F3 design §3.12,
+# §10), in the same commit as the aux-only groups. The commit is F3-00's hash on lp/f3 before
+# integration; squashing its fixups changes it, and the integration updates this field.
+[[edits]]
+path = "acceptance/p6_0bn_ode_mtkcompile.jl"
+commit = "3d0ba21b"
+fixup_of = "F3-00"
+decision = "D-313"
+why = "line 559: P60bnFieldAlg (`cfield ~ 1.0`, a model whose only field is an aux field) flips from 'rejected, algebraic, cfield' to 'builds, cfield = 1.0 at every site after one MCS' (its field phase evaluates the aux field once per MCS); the other six rejections of the testset are unchanged"
+
+# F3-ghost (user OK 2026-10-26: "fix it, and re-pin as needed"): a face coefficient that reads a
+# rate field takes the field's ghost value at a face with a value or a flux. No entry: no frozen
+# pin, sha or record moved (frozen 369/369, guard 513/513, PottsModels shards at the OpenVT
+# baseline). No PottsModels model uses `DivKGrad` or a raw flux.
+
+# F3-21b (lp/f3): the approved list-A edit of p6_0af (user ruling 2026-11-05), a fixup of F3-21b.
+# The commit field names the series item until integration records the hash.
+[[edits]]
+path = "acceptance/p6_0af_lifecycle_followups.jl"
+commit = "F3-21b"
+fixup_of = "F3-21b"
+decision = "D-314"
+why = "line 150: p60af_unfuse builds CorePotts.PottsProblem positionally; F3-21b added the 14th field `tangent`, so the call passes `prob.tangent`; no assertion changes"

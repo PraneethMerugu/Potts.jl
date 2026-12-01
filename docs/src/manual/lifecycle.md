@@ -1,4 +1,4 @@
-# [Lifecycle: division and death](@id manual-lifecycle)
+# [Lifecycle: division, transition and removal](@id manual-lifecycle)
 
 ## Division: `@divide`
 
@@ -10,19 +10,24 @@ x => rule, …`:
 | `cells(k…)` | the kinds that divide by this rule (`cells`: every kind) |
 | `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
 | `when` | a cell-scope condition: `volume`, cell variables, component variables, `mcs`, `rand()` |
-| `along` | the division plane: `RandomPlane()` (uniformly random), `principal_axis()` (across the long axis, the default), `major_axis()`, or a fixed normal `(1.0, 0.0)` |
-| `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `randn()`, `randn(μ, σ; lower)`) is drawn separately for each daughter |
+| `along` | the division plane: `RandomPlane()` (uniformly random), `principal_axis()` (across the long axis, the default), `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), or a fixed normal `(1.0, 0.0)` |
+| `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter |
 | `x => Split()` | halve the parent's `x` between the daughters |
+| `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
 
 Rules run at the end of the MCS. The daughter takes a new cell number and its sites are
-on one side of the plane through the centroid; state without a rule is copied. Several
-rules are tried in order and the first that fires for a cell wins. A problem reserves
-`capacity` cell slots (by default twice the initial cells plus 64); pass a larger
+on one side of the plane through the centroid; state without a rule is copied. The `when`
+condition, the plane and `kind =>` read the parent before the division. The `x => …`
+rules run after the split, when the volume, moments and contacts of the parent and the
+daughter are already their own: `volume` in a rule's value is the parent's new volume.
+Several rules are tried in order and the first that fires for a cell wins. A problem
+reserves `capacity` cell slots (by default twice the initial cells plus 64); pass a larger
 `capacity` for long growth runs. When the slots run out, divisions wait and a warning says
 so.
 
 ```@example lifecycle
 using Potts
+using Potts.Layouts
 
 @potts_model Divider begin
     @kinds medium cell
@@ -34,7 +39,7 @@ using Potts
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
     @energy begin
         cells(cell) => 2.0 * (volume - V₀ * (1 + clock / 50))^2
-        contacts => 8.0 * (kind != kind′)
+        contacts => 8.0 * (kind != neighbor_kind)
     end
     @after_mcs clock += 1
     @divide cells(cell) Every(5) when = (clock >= 50) && (rand() < 0.5), along = principal_axis(),
@@ -44,7 +49,7 @@ end
 
 @named divider = Divider()
 op = layout(Tiling((5, 5); region = (16:25, 16:25), kinds = [:cell]), divider)
-sol = solve(PottsProblem(divider, op, (0, 200); seed = 1, capacity = 64), SequentialCPM())
+sol = solve(PottsProblem(divider, op, (0, 200); seed = 1, capacity = 64), SequentialCPM(); save_everystep = false)
 alive = sol[:volume][end] .> 0
 (cells = count(alive), divisions = sol.stats.lifecycle.divisions, total_mass = sum(sol[:mass][end][alive]))
 ```
@@ -52,7 +57,7 @@ alive = sol[:volume][end] .> 0
 The total mass stays 4: `Split()` conserves it.
 
 A rule whose value draws gives each daughter its own draw: with
-`@divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), X => randn(2.0, 0.4; lower = 0.0)`
+`@divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), X => randn(2.0, 0.4; lower_bound = 0.0)`
 both daughters of a division draw a new size threshold `X` from a normal distribution
 truncated at 0 (the parent's draw is keyed by its cell number, the daughter's by hers). A
 rule without a draw sets the same value in both.
@@ -64,10 +69,109 @@ a whole cluster when its root (lowest live member, of kind `k`) meets the condit
 member is split by the same plane, and the daughters form a new cluster. A kind divides
 either by `cells(…)` or by `clusters(…)` rules, not both.
 
-## Death
+## Transition: `@transition`
 
-A cell dies when it loses its last site. There is no separate death statement: write the
-rule that empties the cell. The usual way is to set its target volume to zero:
+A transition rule changes the kind of a cell. The cell keeps its cell number, its sites and
+its state. The rule reads `@transition cells(k₁, k₂, …) => target [Every(n)] when =
+condition, x => value, …`:
+
+| Part | Meaning |
+|---|---|
+| `cells(k…) => target` | the kinds that change, and the one kind that they change to |
+| `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
+| `when` | a cell-scope condition, as for `@divide` |
+| `x => value` | set the cell variable or component variable `x` at the transition |
+
+```@example lifecycle
+@potts_model Maturation begin
+    @kinds medium young mature
+    @variables age(cell) = 0.0
+    @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells => 2.0 * (volume - 25.0)^2
+        contacts => 8.0 * (kind != neighbor_kind)
+    end
+    @after_mcs age += 1
+    @transition cells(young) => mature when = (age >= 20) && (rand() < 0.1), age => 0.0
+    @sweep Metropolis(; temperature = 8.0)
+end
+
+@named maturation = Maturation()
+op = layout(Tiling((5, 5); region = (16:25, 16:25), kinds = [:young]), maturation)
+sol = solve(PottsProblem(maturation, op, (0, 60); seed = 1), SequentialCPM(); saveat = 20)
+[count(==(2), v) for v in sol[:kind]]
+```
+
+The list gives the number of `mature` cells, of 4, at times 0, 20, 40 and 60.
+
+The rules run at the end of the MCS, with the division rules. Each condition reads the
+state before any rule of that MCS applies. The rules apply in this order:
+
+1. A cell that meets a `@retire` condition is removed, and no other rule applies to it.
+2. The first `@transition` whose kinds and condition hold changes the cell's kind. A cell
+   that is already of the target kind does not transition.
+3. The `@divide` rules then apply as usual. They select a rule by the kind before the
+   transition. Both daughters are of the new kind and carry the transition's values.
+
+A transition computes all of its values before it writes any of them, so `y => x + 1.0,
+x => 5.0` reads the old `x`. In a value, `kind` is the new kind. The target must be one
+kind of the model, not the medium (use `@retire`) and not a kind class. `Split()` is a
+division rule and is refused in a transition. `sol.stats.lifecycle.transitions` counts the
+transitions of a run.
+
+A value reads the state of its own cell. At another cell, such as `w[partner]`, it reads
+the state before the rules of that MCS: the kind, and the variables that no transition
+sets, such as those that only a division sets. Other cells apply their own rules at the
+same time, in no fixed order. Thus these reads at another cell are refused when the model
+compiles:
+
+- a variable that a transition sets, because that cell's transition may set it at the
+  same time;
+- a cell reference, such as `partner[partner]`, because references to removed cells are
+  reset at the same time;
+- a tracker, such as `volume[partner]`, a contact count or another built-in quantity,
+  because the removals and divisions of the MCS update them at the same time.
+
+To use such a value, copy it into a variable of the cell with an update, such as
+`@after_mcs y_seen ~ y[partner]`, and read that variable in the transition.
+
+A component scoped to kinds (`@components cells(k) c = …`) runs only while the cell is of
+one of those kinds. While the cell is of another kind, the component's variables keep
+their values. When the cell returns, the component continues from those values. A
+transition value such as `c.x => 0.0` replaces them.
+
+## Removal: `@retire`
+
+A removal rule takes a cell out of the model at the end of the MCS. Its sites become
+medium, and its volume and moments become 0. The rule reads `@retire cells(k…) [Every(n)]
+when = condition`. The option `sites => medium` states the default; the medium is the
+only destination.
+
+```@example lifecycle
+@potts_model Clearance begin
+    @kinds medium cell
+    @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells => 2.0 * (volume - 25.0)^2
+        contacts => 8.0 * (kind != neighbor_kind)
+    end
+    @retire cells(cell) when = (mcs == 20) && (id <= 2)
+    @sweep Metropolis(; temperature = 8.0)
+end
+
+@named clearance = Clearance()
+op = layout(Tiling((5, 5); region = (16:25, 16:25), kinds = [:cell]), clearance)
+sol = solve(PottsProblem(clearance, op, (0, 40); seed = 1), SequentialCPM(); saveat = 20)
+([count(>(0), v) for v in sol[:volume]], sol.stats.lifecycle.removals)
+```
+
+The rule fires in MCS 20, which ends at time 21 (MCS are numbered from 0). So the saved
+states at times 0, 20 and 40 hold 4, 4 and 2 cells.
+
+## Death by shrinking
+
+A cell also dies when it loses its last site. To model a gradual death, set its target
+volume to zero:
 
 ```@example lifecycle
 @potts_model Apoptosis begin
@@ -79,7 +183,7 @@ rule that empties the cell. The usual way is to set its target volume to zero:
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
     @energy begin
         cells(cell) => 2.0 * (volume - V_target)^2
-        contacts => 8.0 * (kind != kind′)
+        contacts => 8.0 * (kind != neighbor_kind)
     end
     @after_mcs begin
         doomed ~ ifelse((Pre(doomed) > 0) || ((mcs == 20) && (id <= 2)), 1.0, 0.0)

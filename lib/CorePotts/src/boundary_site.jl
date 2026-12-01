@@ -14,19 +14,22 @@
 # neighbours of every site (`unlike`; t ∈ B iff t is mobile and unlike[t] > 0), and host
 # shadows of σ and of the frozen mask. A committed copy t: a → b changes `unlike` only at t
 # (recounted) and at the sites whose proposal reaches t (the reversed offsets; ±1 each).
-# Every other writer (lifecycle events, `reinit!`, a callback, `u_modified!` /
+# Every other writer (lifecycle events, `reinit!`, a callback, `derivative_discontinuity!` /
 # `refresh_frozen!`) is caught by comparing σ and the mask against the shadows at the start
 # of each sweep and at every read of B (`_boundary_sites`): a site that differs is recounted
 # with the sites that read it. The comparison is one pass over two arrays (O(N) per MCS,
 # about 0.25 ms on 1400²); quiet sites cost nothing else.
 
-mutable struct BoundaryCache{N, K, FZ}
-    const list::Vector{Int32}       # B in `list[1:n]`, any order
-    const pos::Vector{Int32}        # position in `list`, 0 outside B
+mutable struct BoundaryCache{N, K, FZ, I}
+    # B in `list[1:n]`, any order (I: `site_index_type`, D-253)
+    const list::Vector{I}
+    const pos::Vector{I}            # position in `list`, 0 outside B
     const unlike::Vector{Int32}     # on-lattice mobile proposal neighbours of another owner
     const σ0::Vector{Int32}         # σ as B last saw it
-    const frozen0::FZ               # the frozen mask as B last saw it (`nothing`: all mobile)
-    const rev::NTuple{K, NTuple{N, Int32}}  # negated proposal offsets: the sites that read a site
+    # the frozen mask as B last saw it (`nothing`: all mobile)
+    const frozen0::FZ
+    # negated proposal offsets: the sites that read a site
+    const rev::NTuple{K, NTuple{N, Int32}}
     n::Int
     nq::Int                         # the `n` and the `N` of the cached `lq` (-1: none)
     Nq::Int
@@ -36,8 +39,11 @@ end
 function BoundaryCache(σ, mob, lat::Lattice{N}, proposal::Relation{N, K}) where {N, K}
     m = length(σ)
     rev = map(o -> map(-, o), proposal.offsets)
-    B = BoundaryCache{N, K, _shadow_type(mob)}(zeros(Int32, m), zeros(Int32, m), zeros(Int32, m),
-        zeros(Int32, m), _shadow_mask(mob, m), rev, 0, -1, -1, 0.0)
+    I = site_index_type(m)
+    B = BoundaryCache{N, K, _shadow_type(mob), I}(
+        zeros(I, m), zeros(I, m), zeros(Int32, m),
+        zeros(Int32, m), _shadow_mask(mob, m), rev, 0, -1, -1, 0.0
+    )
     _rebuild_boundary!(B, σ, mob, lat, proposal.offsets)
     return B
 end
@@ -46,7 +52,7 @@ _shadow_type(::MaskMobility) = Vector{Bool}
 _shadow_mask(::AllMobile, m) = nothing
 _shadow_mask(::MaskMobility, m) = zeros(Bool, m)
 
-"""The number of on-lattice mobile proposal neighbours of site `u` (coordinates `x`) owned
+"""The number of on-lattice mobile proposal neighbors of site `u` (coordinates `x`) owned
 by another cell than `u`'s."""
 @inline function _unlike(σ, mob, lat, offsets, u::Int, x)
     a = @inbounds σ[u]                      # u ∈ 1:length(σ)
@@ -76,8 +82,12 @@ end
     end
     return nothing
 end
-@inline _recount!(B::BoundaryCache, σ, mob, lat, offsets, u::Int, x) =
-    (c = _unlike(σ, mob, lat, offsets, u, x); @inbounds B.unlike[u] = c; _set_boundary!(B, u, c > 0 && is_mobile(mob, u)))
+@inline function _recount!(B::BoundaryCache, σ, mob, lat, offsets, u::Int, x)
+    c = _unlike(σ, mob, lat, offsets, u, x)
+    # bounds: u ≤ nsites = length(B.unlike)
+    @inbounds B.unlike[u] = c
+    return _set_boundary!(B, u, c > 0 && is_mobile(mob, u))
+end
 
 # The committed copy t: a → b (t mobile, nothing else changed): t is recounted, and every
 # site u whose proposal reaches t gains or loses one unlike neighbour.
@@ -112,7 +122,7 @@ end
 end
 
 function _rebuild_boundary!(B::BoundaryCache, σ, mob, lat, offsets)
-    fill!(B.pos, Int32(0))
+    fill!(B.pos, zero(eltype(B.pos)))
     B.n = 0
     for u in eachindex(B.σ0)
         _recount!(B, σ, mob, lat, offsets, u, coordinates(lat, u))
@@ -122,10 +132,12 @@ function _rebuild_boundary!(B::BoundaryCache, σ, mob, lat, offsets)
     return B
 end
 _copy_mask!(::Nothing, mob) = nothing
-_copy_mask!(f0, mob::MaskMobility) = (copyto!(f0, vec(mob.frozen)); nothing)
+function _copy_mask!(f0::AbstractVector{Bool}, mob::MaskMobility)
+    (copyto!(f0, vec(mob.frozen)); nothing)
+end
 
-# Bring B up to the current σ and mask: blocks of 64 sites are compared branch-free, and only
-# a block that differs is visited site by site.
+# Bring B up to the current σ and mask: blocks of 64 sites are compared branch-free, and
+# only a block that differs is visited site by site.
 function _sync_boundary!(B::BoundaryCache, σ, mob, lat, offsets)
     σ0 = B.σ0
     m = length(σ0)
@@ -133,7 +145,8 @@ function _sync_boundary!(B::BoundaryCache, σ, mob, lat, offsets)
         hi = min(lo + 63, m)
         _block_changed(σ, σ0, B.frozen0, mob, lo, hi) || continue
         for i in lo:hi
-            (@inbounds(σ[i]) != @inbounds(σ0[i]) || _mask_changed(B.frozen0, mob, i)) || continue
+            (@inbounds(σ[i]) != @inbounds(σ0[i]) || _mask_changed(B.frozen0, mob, i)) ||
+                continue
             @inbounds σ0[i] = σ[i]          # i ∈ lo:hi ⊆ 1:m, both of length m
             _note_mask!(B.frozen0, mob, i)
             _touch_boundary!(B, σ, mob, lat, offsets, i, coordinates(lat, i))
@@ -144,23 +157,36 @@ end
 @inline function _block_changed(σ, σ0, f0, mob, lo, hi)
     d = false
     @simd for i in lo:hi
-        d |= @inbounds(σ[i]) != @inbounds(σ0[i])            # lo:hi ⊆ 1:length(σ0) = 1:length(σ)
+        # lo:hi ⊆ 1:length(σ0) = 1:length(σ)
+        d |= @inbounds(σ[i]) != @inbounds(σ0[i])
     end
     return d || _block_mask_changed(f0, mob, lo, hi)
 end
 @inline _block_mask_changed(::Nothing, mob, lo, hi) = false
-@inline function _block_mask_changed(f0, mob::MaskMobility, lo, hi)
+@inline function _block_mask_changed(f0::AbstractVector{Bool}, mob::MaskMobility, lo, hi)
     d = false
     fz = mob.frozen
     @simd for i in lo:hi
-        d |= @inbounds(fz[i]) != @inbounds(f0[i])           # the mask has the lattice's size
+        # the mask has the lattice's size
+        d |= @inbounds(fz[i]) != @inbounds(f0[i])
     end
     return d
 end
 @inline _mask_changed(::Nothing, mob, i) = false
-@inline _mask_changed(f0, mob::MaskMobility, i) = @inbounds(mob.frozen[i]) != @inbounds(f0[i])
+# bounds: i ≤ nsites, the length of the mask and of its copy f0
+@inline function _mask_changed(
+        f0::AbstractVector{Bool}, mob::MaskMobility,
+        i
+    )
+    return @inbounds(mob.frozen[i]) !=
+        @inbounds(f0[i])
+end
 @inline _note_mask!(::Nothing, mob, i) = nothing
-@inline _note_mask!(f0, mob::MaskMobility, i) = (@inbounds f0[i] = mob.frozen[i]; nothing)
+# bounds: i ≤ nsites, the length of the mask and of its copy f0
+@inline function _note_mask!(f0::AbstractVector{Bool}, mob::MaskMobility, i)
+    @inbounds f0[i] = mob.frozen[i]
+    return nothing
+end
 
 # log(1 - n/N) of the geometric skip, cached for the pair (n, N): a mask change can move N
 # (the mobile count) and leave n as it was
@@ -178,26 +204,39 @@ up to date with its state. For tests; `integ.alg` must be
 """
 function _boundary_sites(integ)
     B = integ.cache
-    B isa BoundaryCache || throw(ArgumentError(
-        "_boundary_sites: the integrator runs $(integ.alg), not SequentialCPM(; skip_interior = true)"))
-    _sync_boundary!(B, integ.state.σ, integ.ctx.mobility, integ.ctx.lattice, integ.ctx.proposal.offsets)
+    B isa BoundaryCache || throw(
+        ArgumentError(
+            "_boundary_sites: the integrator runs $(integ.alg), not SequentialCPM(; \
+                skip_interior = true)"
+        )
+    )
+    _sync_boundary!(
+        B, integ.state.ownership, integ.ctx.mobility,
+        integ.ctx.lattice, integ.ctx.proposal.offsets
+    )
     return view(B.list, 1:B.n)
 end
 
 # Returns `(accepted, status, tracked)`, as `sequential_mcs!`. RNG: draw `j` of the MCS (the
-# j-th boundary pick) gives the skip, the site in B, the direction and the acceptance.
-function boundary_site_mcs!(st, f::F, p, ctx, law::L, key::RNGKey, mcs::Integer, B::BoundaryCache,
-        track::TK = nothing) where {F, L, TK}
-    σ = st.σ
+# j-th boundary pick) gives the skip, the site in B, the direction and the acceptance. The
+# MCS makes `attempts · N` attempts (the model's `attempts`). The skipped picks are counted
+# exactly, so each attempt has the law of a `sequential_mcs!` attempt: a proposal law and
+# its Hastings ratio need no correction for the boundary set (D-358).
+function boundary_site_mcs!(
+        st, f::F, p, ctx, law::L, key::RNGKey, mcs::Integer, B::BoundaryCache,
+        track::TK = nothing, attempts::Int = 1
+    ) where {F, L, TK}
+    σ = st.ownership
     lat = ctx.lattice
     mob = ctx.mobility
     offsets = ctx.proposal.offsets
     nsite = nmobile(mob, lat)
-    K = length(ctx.proposal)
+    M = nsite * attempts
     _sync_boundary!(B, σ, mob, lat, offsets)
     accepted = 0
     tracked = track === nothing ? nothing : 0.0
-    attempts = 0                            # attempts of this MCS used so far (null skips included)
+    # attempts of this MCS used so far (null skips included)
+    used = 0
     j = 0
     while true
         n = B.n
@@ -205,16 +244,21 @@ function boundary_site_mcs!(st, f::F, p, ctx, law::L, key::RNGKey, mcs::Integer,
         j += 1
         rg, rt, rd, ra = draw(key, mcs, j, STREAM_BOUNDARY_SITE)
         if n < nsite
-            g = log(uniform(Float64, rg)) / _skip_lq!(B, n, nsite)     # the null attempts before this one
-            g < nsite - attempts || break
-            attempts += unsafe_trunc(Int, g) + 1             # 0 ≤ g < nsite - attempts
+            # the null attempts before this one
+            g = log(uniform(Float64, rg)) / _skip_lq!(B, n, nsite)
+            g < M - used || break
+            used += unsafe_trunc(Int, g) + 1                 # 0 ≤ g < M - used
         else
-            attempts < nsite || break
-            attempts += 1
+            used < M || break
+            used += 1
         end
-        t = Int(@inbounds B.list[bounded(rt, n) + 1])      # bounded(·, n) ∈ 0:n-1
+        # the pick ∈ 0:n-1. In the two-word regime (the context's type, set by the caller
+        # above 2^24 mobile sites) the second word is draw j's local index 1 (D-247)
+        t = Int(@inbounds B.list[_boundary_pick(_pick_regime(ctx), rt, key, mcs, j, n) + 1])
         x = coordinates(lat, t)
-        dir = bounded(rd, K) + 1
+        dir = _source_dir(rd, σ, ctx, t, x)
+        dir == 0 && continue
+        # bounds: dir ∈ 1:K, K = length(offsets)
         inside, y = shift(lat, x, @inbounds offsets[dir])
         inside || continue
         s = linear_index(lat, y)
@@ -229,10 +273,11 @@ function boundary_site_mcs!(st, f::F, p, ctx, law::L, key::RNGKey, mcs::Integer,
         T = typeof(temperature)
         dH = _effective_dH(f, dH0, temperature, st, p, prop, ctx)
         isfinite(dH) || return accepted, STATUS_NONFINITE, tracked
-        if accept(law, T(dH), temperature, uniform(T, ra))
-            # the whole-cell veto (`Global`, P6.9a) after the draw: the same trajectory as
+        if _accept(law, σ, ctx, prop, T(dH), temperature, uniform(T, ra))
+            # the whole-cell veto (`Global`) after the draw: the same trajectory as
             # before ΔH, at a fraction of the cost (no code without it)
-            has_post(f) && _post(f)(st, p, prop, ctx, GlobalSearch()) != GLOBAL_PASS && continue
+            has_post(f) && _post(f)(st, p, prop, ctx, GlobalSearch()) != GLOBAL_PASS &&
+                continue
             track === nothing || (tracked += Float64(track(st, p, prop, ctx, dH0)))
             @inbounds σ[t] = b
             f.commit!(st, p, prop, ctx)
@@ -242,4 +287,18 @@ function boundary_site_mcs!(st, f::F, p, ctx, law::L, key::RNGKey, mcs::Integer,
         end
     end
     return accepted, UInt32(0), tracked
+end
+
+# the boundary sweep's pick (D-247): the two-word regime draws its second word only when
+# used
+@inline function _boundary_pick(::Nothing, rt::UInt32, key, mcs, j, n)
+    return Int(
+        (
+            UInt64(rt) *
+                UInt64(n)
+        ) >> 32
+    )
+end   # `bounded`, inlined (see `site_pick`)
+@inline function _boundary_pick(::TwoWordPick, rt::UInt32, key, mcs, j, n)
+    return bounded64(rt, draw(key, mcs, j, STREAM_BOUNDARY_SITE, 1)[1], n)
 end

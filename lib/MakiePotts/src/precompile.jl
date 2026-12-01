@@ -4,13 +4,15 @@ PrecompileTools.@setup_workload begin
     cell = RenderCellMetadata(RenderCellIdentity(1, 0), 1)
     key = CellChannelKey(:precompile_value, Float64)
     values = Dict(cell.identity => 0.5)
-    frame = PottsRenderFrame(0, owners, [cell];
-        channels = (RenderChannel(key, values),))
+    frame = PottsRenderFrame(
+        0, owners, [cell];
+        channels = (RenderChannel(key, values),)
+    )
 
     PrecompileTools.@compile_workload begin
-        encode(frame, CellTypeEncoding())
-        encode(frame, CellIdentityEncoding())
-        encode(frame, ChannelEncoding(key))
+        encode_frame(frame, CellTypeEncoding())
+        encode_frame(frame, CellIdentityEncoding())
+        encode_frame(frame, ChannelEncoding(key))
         _boundary_segments(frame)
         inspection_label(frame, CellTypeEncoding(), CartesianIndex(2, 2))
         render_frame_conformance(frame)

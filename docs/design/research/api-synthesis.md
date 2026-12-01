@@ -195,7 +195,7 @@ reltol)` is **kept** as the tolerance bundle around an OrdinaryDiffEq algorithm 
 `DynamicSS(alg; abstol)` precedent). Not adopted from the sketches: `@initialize` (10),
 `@kind_classes` (11), `@exchange` (08), `@relations proposal = … ` with a bare law (04 —
 kept but the law wraps a relation), `the(kind)` (05/06/07 → `only`), `initial(volume)`
-(05), `Fill`/`OneCell` (07 → `collective = true`), `cluster_integral` (14 → `sites(cluster)`),
+(05), `Fill`/`OneCell` (07 → `collective = true`), `cluster_integral` (14 → `integral(x; over = cluster)` (maintainer ruling 2026-10-14: `integral(x; over = cluster)`, a scope argument on the existing `integral`; plain `integral(x)` stays the cell sum; D-243 amended); the `sites(cluster)` fold later),
 `@convert x => y, sites => …` keyword form (05/07 → the block form), `order = (Sweep(), …)`
 in `@sweep` (06 → `@schedule`).
 
@@ -921,7 +921,7 @@ the streaming per-MCS series of 04 are `SavingCallback`s, not saved states.
 | `neighbors(c)` relation | `relation = Moore(1)` (04, 10); none (06, 11) | `neighbors(c; relation = contact)` | 04 F4, 09 F7, 10 F7 |
 | Medium as a neighbour | assumed (11) | `neighbors(c)` yields ref 0 for the medium | AUTHORING §12.3's `exposure` example needs it |
 | Contact-pair counts | `count(… for _ in contacts)` (09, 04, 13) | same, over `contacts(rel)` | One comprehension semantics |
-| Cluster reductions | `cluster_integral` (14) | `sum(x for s in sites(cluster))` | Uniform fold; `integral` stays sugar |
+| Cluster reductions | `cluster_integral` (14) | `integral(x; over = cluster)` now; `sum(x for s in sites(cluster))` later | **Update 2026-10-14 (maintainer ruling):** no new name. Cluster scope is an `over = cluster` argument on the existing `integral`, and plain `integral(x)` stays the cell sum. The integrand is in site scope (`kind`/`volume` bind to the site's owner, so a two-member cluster gives `integral(volume; over = cluster)` = V₁² + V₂²), and dead members drop out (D-243, amended). The explicit fold lands later as the general form |
 | Sibling centroid | `centroid(sibling(k), 1)` (14) | `centroid(c, k)` | Mirrors `displacement(c, k)` |
 | Periodic differences | `minimum_image(d, axis)` (14); `separation(x, y)` (13) | both | Scalar and vector forms of one primitive |
 | Rod order | `ν`, `prev`/`next` refs, `chain` links (13) | `@relationship chain … ordered = true` with `prev`/`next`/`rank`/`linked` | One store (13 F1) |
@@ -952,6 +952,8 @@ the streaming per-MCS series of 04 are `SavingCallback`s, not saved states.
 ## 5. Proof: three sketches in the unified API
 
 ### 5.1 Fortuna 14a/14b + Dal-Castel 14c (`@extend`, `@convert`, references, 3D)
+
+> **Superseded (audit 2026-10-13).** The Fortuna example below uses the authors' code values: 4.19R³, `floor(0.85V)`, `Shuffled()` and the target-volume transfer. Spec 14's paper rulings supersede them: V = (4π/3)R³, fixed targets, per-MCS independent conversion with p = c·(1 − V₃/(φ_l·V_cell)), and a strict-`<` ball sized to the target. See spec 14 l.616–631.
 
 ```julia
 using Potts
@@ -1067,7 +1069,7 @@ boundary.
 using Potts, ModelingToolkit, OrdinaryDiffEq, LinearSolve
 using ModelingToolkit: t_nounits as t
 
-function G1SNetwork(; name, rb_e2f = :inhibitory)            # J3 blocking; MTK clocked component
+function G1SNetwork(; name, rb_e2f = :as_drawn)              # J3: as drawn (D-234); MTK clocked component
     k = ShiftIndex(Clock(0.75))                                # one tick per Potts step (45 min)
     @variables GSK3b(t)=1 TGFb(t)=1 SCF(t)=1 SMAD(t)=0 P15(t)=0 P27(t)=0 P21(t)=0 CycD(t)=0 CycE(t)=0 Rb(t)=0 E2F(t)=0
     @parameters F θ stage u[1:8]
@@ -1316,7 +1318,7 @@ Every DECISIONS entry or roadmap wording the proposal touches, with the kind of 
 | D-068 / D-071 Akeeb seeding and the frozen `papers.jl` band | **amend** (re-baseline) | `clock(cell)`/`cue(site)` become expression defaults drawn by `at_init` from named streams, changing the RNG stream; done at P6.4a with R17, with its own re-baseline under the same D-07x entry, **separate** from P6.2a2's StableRNG re-baseline so a band shift is attributable; the clocks then vary with `replica` under a fixed layout | review S8; round-2 S4 |
 | D-058 item 4 zero cost when off | **unchanged, applied** | every new buffer (`track`, `count`, per-colour ΔH, BFS scratch, pair store) is `nothing` when its feature is off | review S4, S5 |
 | D-029 free determinism only | **unchanged** | no global atomic ships: the ΔH accumulator is a per-site buffer plus one relaxed reduction per MCS; neighbour scatters are plain stores | review S4, B3 |
-| D-051 item 5 both algorithms | **amend (time-boxed)** | `@on_copy` neighbour-target writes and `interfaces(k,k)` energies are sequential-only until their checkerboard forms land (P6.12, P6.7); `CheckerboardCPM` rejects such a model with a message naming the exception; the entry names the row that closes it | review B3, S7; round-2 S5 |
+| D-051 item 5 both algorithms | **amend (time-boxed; superseded by D-332)** | `@on_copy` neighbour-target writes and `interfaces(k,k)` energies are sequential-only until their checkerboard forms land (P6.12, P6.7); `CheckerboardCPM` rejects such a model with a message naming the exception; the entry names the row that closes it | review B3, S7; round-2 S5 |
 | D-051 item 2 fractional MCS at zero cost | **clarify** | the checkerboard form is Bernoulli thinning, compiled out at `attempts == 1` | review S10; §2.12 |
 | D-031 F-13 / `PottsStats` | **unchanged** | names `accepted`/`attempts`/`mcs`/`launches` stay; `accepted_ΔH` and `lifecycle.conversions` added; `count = true` opt-in on the checkerboard | review S5 |
 | D-032 / AUTHORING §12.2 "`centroid` is not allowed in energies" | **amend** | allowed once R7 gives exact after-values | Zajac and Starruß read centroids in energies |
@@ -1379,7 +1381,7 @@ Every DECISIONS entry or roadmap wording the proposal touches, with the kind of 
   only as the tolerance bundle inside the problem's `field_solver`/`solvers`.
 - `integral` as a separate lowering path (it becomes the `sites(c)` fold).
 - The four separate spellings of "initial value from state" in the sketches.
-- `@exchange`, `@initialize`, `@kind_classes`, `the`, `initial`, `cluster_integral`, `Fill`,
+- `@exchange`, `@initialize`, `@kind_classes`, `the`, `initial`, `cluster_integral` (→ `integral(x; over = cluster)`), `Fill`,
   `OneCell`, `T1Counter`, `spread`, `Relabel`-by-hand host code: none is needed.
 - Per-model `*_state` functions in PottsModels once layouts emit columns.
 

@@ -19,6 +19,7 @@ A closed boundary has no copies across it; fields have zero flux there. Sites ou
 
 ```@example lattice
 using Potts, MakiePotts, CairoMakie
+using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 
 @potts_model InADisk begin
@@ -27,13 +28,13 @@ CairoMakie.activate!(type = "png") # hide
         domain = x -> (x[1] - 25.5)^2 + (x[2] - 25.5)^2 <= 23^2)
     @energy begin
         Volume(cell; target = 25.0, strength = 1.0)
-        contacts => 6.0 * (kind != kind′)
+        contacts => 6.0 * (kind != neighbor_kind)
     end
     @sweep Metropolis(; temperature = 8.0)
 end
 @named disk = InADisk()
 op = layout(Tiling((5, 5); region = (11:40, 11:40), spacing = 1, kinds = [:cell]), disk)
-sol = solve(PottsProblem(disk, op, (0, 200); seed = 1), SequentialCPM())
+sol = solve(PottsProblem(disk, op, (0, 200); seed = 1), SequentialCPM(); save_everystep = false)
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
@@ -41,15 +42,17 @@ pottsplot!(ax, renderframe(sol))
 fig
 ```
 
-The grey region outside the disk is outside the domain.
+The gray region outside the disk is outside the domain.
 
 ### Hexagonal lattices
 
 `geometry = Hexagonal()` makes a 2D hexagonal lattice. Sites are stored on the usual array
-in axial coordinates. `Hex(k)` is the ball of hex distance `k` (6, 18, 36 neighbours);
+in axial coordinates. `Hex(k)` is the ball of hex distance `k` (6, 18, 36 neighbors);
 `Moore(k)` and `VonNeumann(k)` mean `Hex(k)` on this geometry. The 12 *second-nearest*
-neighbours of a hexagonal site (in Euclidean distance shells) are `NeighborOrder(2)`, not
-`Hex(2)`, which has 18. Centroids, distances and the Laplacian are Cartesian.
+neighbors of a hexagonal site (in Euclidean distance shells) are `NeighborOrder(2)`, not
+`Hex(2)`, which has 18. Centroids and distances are Cartesian. On a hexagonal lattice,
+`laplacian(c)` is the six-neighbor Laplacian `2/(3h²) Σ (cₙ − c)`. A missing neighbor reads the
+site itself (zero flux). The face conditions of a `PDESystem` are an error there.
 
 ```@example lattice
 @potts_model HexSorting begin
@@ -59,13 +62,13 @@ neighbours of a hexagonal site (in Euclidean distance shells) are `NeighborOrder
     @relations proposal = Hex(1)
     @energy begin
         cells(dark, light) => (volume - 19)^2
-        contacts => J[kind, kind′]
+        contacts => J[kind, neighbor_kind]
     end
     @sweep Metropolis(; temperature = 8.0)
 end
 @named hexsort = HexSorting()
 op = layout(Tiling((4, 4); region = (5:26, 5:26), kinds = [:dark, :light]), hexsort)
-sol = solve(PottsProblem(hexsort, op, (0, 200); seed = 1), SequentialCPM())
+sol = solve(PottsProblem(hexsort, op, (0, 200); seed = 1), SequentialCPM(); save_everystep = false)
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
@@ -75,20 +78,20 @@ fig
 
 The plot shows the axial array; the cells are compact on the hexagonal lattice.
 
-## Neighbourhoods
+## Neighborhoods
 
-A neighbourhood (a **relation**) is a set of offsets:
+A neighborhood (a **relation**) is a set of offsets:
 
 | Relation | Offsets | 2D count | 3D count |
 |---|---|---|---|
 | `VonNeumann(k)` | Manhattan distance ≤ k | 4 (k = 1) | 6 |
 | `Moore(k)` | Chebyshev distance ≤ k | 8 (k = 1), 24 (k = 2) | 26 |
 | `NeighborOrder(k)` | the first `k` distance shells (CompuCell3D) | 4, 8, 12, 20, … | 6, 18, 26, … |
-| `Ball(r)` | Euclidean distance ≤ r | | |
+| `EuclideanBall(r)` | Euclidean distance ≤ r | | |
 | `Hex(k)` | hex distance ≤ k (hexagonal lattices) | 6, 18, 36 | |
 | `Stencil([(1, 0), (-1, 0), …])` | explicit offsets | | |
 
-`include_self = true` adds the zero offset, for folds over a site and its neighbours (the
+`include_self = true` adds the zero offset, for folds over a site and its neighbors (the
 Act model's geometric mean).
 
 ## Relation roles: `@relations`
@@ -97,8 +100,10 @@ A model uses relations in three roles:
 
 - **contact**: the pairs of `contacts` energy terms and the bonds counted by `surface`; set
   by `@lattice … neighborhood = …`.
-- **proposal**: where a copy comes from: a random neighbour of the target site in this
+- **proposal**: where a copy comes from: a random neighbor of the target site in this
   relation. The default is the first shell (`VonNeumann(1)`: 4 in 2D, 6 in 3D).
+  `proposal = UnlikeNeighbor(Moore(1))` draws among the neighbors in other cells only
+  (see [Proposal laws](@ref manual-algorithms-proposal-laws)).
 - **named relations**, used by `contacts(name)` terms and by folds such as
   `sum(c[n] for n in name(site))`.
 
@@ -107,19 +112,19 @@ A model uses relations in three roles:
     @kinds medium cell
     @lattice Lattice((40, 40); neighborhood = Moore(1))
     @relations begin
-        proposal = Moore(1)           # copy from any of the 8 neighbours
-        far = Ball(3.0)               # a named relation
+        proposal = Moore(1)           # copy from any of the 8 neighbors
+        far = EuclideanBall(3.0)               # a named relation
     end
     @energy begin
         Volume(cell; target = 25.0, strength = 1.0)
-        contacts => 6.0 * (kind != kind′)
-        contacts(far) => 0.2 * (kind != kind′)
+        contacts => 6.0 * (kind != neighbor_kind)
+        contacts(far) => 0.2 * (kind != neighbor_kind)
     end
     @sweep Metropolis(; temperature = 8.0)
 end
 @named roles = Roles()
 prob = PottsProblem(roles, layout(Tiling((5, 5); region = (11:30, 11:30), kinds = [:cell]), roles), (0, 50))
-solve(prob, SequentialCPM()).retcode
+solve(prob, SequentialCPM(); save_everystep = false).retcode
 ```
 
 The algorithm can also override the proposal relation per solve:

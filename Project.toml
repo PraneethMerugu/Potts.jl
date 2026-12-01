@@ -10,11 +10,14 @@ CorePotts = "047998c1-3edd-4edf-b561-cee99549c5a6"
 GeometryBasics = "5c1252a2-5f33-56bf-86c9-59e7332b4326"
 JumpProcesses = "ccbc3e58-028d-4f4c-8cd5-9ae44345cda5"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+LatticeFields = "27141c10-c94d-4a11-8a68-94c33ddb5bc4"
+LatticePDE = "8c13e429-a5cc-4e77-8f91-d2d1c866aeb6"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 ModelingToolkitBase = "7771a370-6774-4173-bd38-47e70ca0b839"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 RuntimeGeneratedFunctions = "7e49a35a-f44a-4d26-94aa-eba1b4ca6b47"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+SciMLStructures = "53ae85a6-f571-4167-b2af-e1d143709226"
 SimpleNonlinearSolve = "727e6d20-b764-4bd8-a329-72de5adea6c7"
 StableRNGs = "860ef19b-820b-49d6-a774-d7a799459cd3"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
@@ -23,30 +26,35 @@ SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
 Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 
 [weakdeps]
+AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
 DynamicQuantities = "06fc5a27-2a28-4c7c-a15d-362465fb6821"
-ModelingToolkit = "961ee093-0014-501f-94e3-6117800e7a78"
 TermInterface = "8ea1fca8-c5ef-4a55-8b96-4e9afe9c9a3c"
 
 [extensions]
+PottsAMDGPUExt = "AMDGPU"
 PottsDynamicQuantitiesExt = ["DynamicQuantities", "TermInterface"]
-PottsModelingToolkitExt = "ModelingToolkit"
 
 [sources]
 CorePotts = {path = "lib/CorePotts"}
+LatticeFields = {path = "lib/LatticeFields"}
+LatticePDE = {path = "lib/LatticePDE"}
 
 [compat]
+AMDGPU = "2"
 ADTypes = "1"
 ConstructionBase = "1.5"
 CorePotts = "0.3"
 GeometryBasics = "0.5"
-JumpProcesses = "9.33"
+JumpProcesses = "10.2"
 KernelAbstractions = "0.9.42"
+LatticeFields = "0.1"
+LatticePDE = "0.1"
 LinearAlgebra = "1"
-ModelingToolkit = "11.45"
 SciMLBase = "3"
+SciMLStructures = "1.10.3"
 SimpleNonlinearSolve = "2.14"
 DynamicQuantities = "1"
-ModelingToolkitBase = "1.77"
+ModelingToolkitBase = "1.81"
 PrecompileTools = "1"
 RuntimeGeneratedFunctions = "0.5"
 StableRNGs = "1"
@@ -55,7 +63,7 @@ SymbolicIndexingInterface = "0.3"
 SymbolicUtils = "4"
 Symbolics = "7"
 TermInterface = "2"
-julia = "1.12"
+julia = "1.12 - 1.13"
 
 [workspace]
 projects = [
@@ -64,6 +72,10 @@ projects = [
     "docs",
     "lib/CorePotts",
     "lib/CorePotts/test",
+    "lib/LatticeFields",
+    "lib/LatticeFields/test",
+    "lib/LatticePDE",
+    "lib/LatticePDE/test",
     "lib/MakiePotts",
     "lib/MakiePotts/test",
     "lib/PottsModels",

@@ -10,58 +10,105 @@ module CorePotts
 using Adapt: Adapt
 using Atomix: Atomix
 using CommonSolve: CommonSolve, init, solve, solve!, step!
-using KernelAbstractions: KernelAbstractions, @kernel, @index, @Const, @localmem, @synchronize, CPU
-using SciMLBase: SciMLBase, remake, reinit!, u_modified!, EnsembleProblem, EnsembleSerial, EnsembleThreads,
+using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, CPU,
+    @localmem, @groupsize, @uniform
+using KernelAbstractions.Extras: @unroll
+using Logging: @logmsg, LogLevel
+using PrecompileTools: @setup_workload, @compile_workload
+using LatticeFields: LatticeFields, Exec, Problems, isfatal
+using SciMLBase: SciMLBase, remake, reinit!, derivative_discontinuity!, EnsembleProblem,
+    EnsembleSerial, EnsembleThreads,
     DiscreteCallback, CallbackSet, terminate!
 using Serialization: Serialization
-using StaticArrays: MVector
+using StaticArrays: MVector, SMatrix
 using SymbolicIndexingInterface: SymbolicIndexingInterface, getu, setu, getp, setp
 
-export Lattice, Periodic, Closed, nsites, Moore, VonNeumann, NeighborOrder, Ball, Stencil,
+export Lattice, Periodic, Closed, nsites, Moore, VonNeumann, NeighborOrder, EuclideanBall,
+    Stencil,
     Square, Hexagonal, Hex, embed, embed_covariance, centroid_position,
-    Weighted, OnIndices, relation, AllMobile, MaskMobility, is_mobile, in_domain, host_lattice
-export CPMState, ownership, cell_kinds, cell_generations, volumes, initial_state, Proposal, Footprint, CPMFunction, commit_volume!,
+    Weighted, OnIndices, relation, AllMobile, MaskMobility, is_mobile, in_domain,
+    host_lattice
+export CPMState, ownership, cell_kinds, cell_generations, volumes, initial_state, Proposal,
+    Footprint, CPMFunction, commit_volume!,
     contact_delta, volume_delta, surface_change, surface_delta, commit_surface!,
     recompute_surface, site_delta
 export euler_change, commit_euler!, recompute_euler
 export recompute_pieces
 export ContactCount, ContactCounts, commit_contact_count!, recompute_contact_count
 export init_moments, commit_moments!, centroid, centroid_shift, covariance,
-    principal_moments, shape, major_length, major_length_after, min_image
+    principal_moments, cell_shape, major_length, major_length_after, min_image
 export commit_site_sum!, recompute_site_sum, commit_site_min!, recompute_site_min!
-export Phases, SweepPhase, LifecyclePhase, SitePhase, CellPhase, ModelPhase, CopyPhase, HistoryPush, history_buffer, history_slot,
+export Phases, SweepPhase, LifecyclePhase, Repeat, SitePhase, CellPhase, ModelPhase,
+    CopyPhase, HistoryPush, history_buffer, history_slot,
     clear_on_copy!
 export is_extension, is_retraction, chemotaxis_delta, saturating, saturating_linear,
-    neighborhood_mean, MeanFold, ArithmeticMean, GeometricMean, Log1pGeometricMean,
-    local_components, locally_connected, ring_arcs, ring_cells, ring_medium, forbid_extinction
+    neighborhood_mean, AbstractNeighborhoodMean, ArithmeticMean, GeometricMean,
+    Log1pGeometricMean,
+    local_components, locally_connected, ring_arcs, ring_cells, ring_medium,
+    forbid_extinction
 export is_boundary_site, count_neighbors, CellReduce, ContactGraph, contact_graph,
-    neighbors, contact, empty_contacts, ContactPhase, contact_slot, contact_measure
-export Lifecycle, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER, EVENT_REMOVE, EVENT_TRANSITION, AlongMinorAxis,
-    AlongMajorAxis, RandomPlane, along_minor_axis, along_major_axis, random_plane,
+    contact_neighbors, empty_contacts, ContactPhase, contact_slot, contact_measure
+export Lifecycle, SiteSum, SiteMin, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER,
+    EVENT_REMOVE,
+    EVENT_TRANSITION, AlongMinorAxis,
+    AlongMajorAxis, RandomPlane,
     principal_axis, rebuild_trackers!, with_capacity
-export empty_links, linked, link_count, link_slot, add_link!, remove_link!, remove_incident!,
-    centroid_distance, link_delta, link_claims, HostPhase
+export empty_links, linked, link_count, link_slot, add_link!, remove_link!,
+    remove_incident!,
+    centroid_distance, centroid_separation, link_delta, HostPhase, add_chain_link!,
+    chain_prev, chain_next, chain_rank, pivot_angle, menger_curvature
 export cluster_of, same_cluster, init_clusters, recompute_cluster_volume,
     recompute_cluster_surface, commit_cluster_volume!, cluster_volume_delta,
-    cluster_surface_change, cluster_surface_delta, commit_cluster_surface!, cluster_claims
-export FieldStep, FieldClamp, laplacian, gradient, owner_kind, stable_substeps
-export Metropolis, Barker, SequentialCPM, CheckerboardCPM
-export PottsProblem, PottsIntegrator, PottsSolution, current_state, refresh_frozen!, frozen_sites, StateIndex, getu, setu, getp, setp
+    cluster_surface_change, cluster_surface_delta, commit_cluster_surface!
+export FieldPhase, owner_kind
+export Metropolis, Barker, MetropolisHastings, UnlikeNeighbor
+export SequentialCPM, CheckerboardCPM
+export PottsProblem, PottsIntegrator, PottsSolution, current_state, refresh_frozen!,
+    frozen_sites, StateIndex, getu, setu, getp, setp
 export init, solve, solve!, step!, remake, CPU
 # SciML ensembles and callbacks, as solver packages re-export them
-export EnsembleProblem, EnsembleSerial, EnsembleThreads, DiscreteCallback, CallbackSet, terminate!, u_modified!
+export EnsembleProblem, EnsembleSerial, EnsembleThreads, DiscreteCallback, CallbackSet,
+    terminate!, derivative_discontinuity!
 export PottsCheckpoint, checkpoint, save_checkpoint, load_checkpoint, reinit!
 export read_piff, write_piff
+export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameWriteError,
+    open_frames!, write_frame!, frame_times, read_frame
 # Public but not exported: generic lattice and randomness primitives for hand-written models
-# and generated code, and the frozen-mask hooks a model system extends (ExplicitImports
+# and generated code, and the frozen-kinds hook a model system extends (ExplicitImports
 # checks qualified accesses against this list).
-public coordinates, shift, linear_index, draw, uniform, normal, bounded_normal, radius, weight, RNGKey, frozen_varies, frozen_kinds, frozen_reads,
-    TrackDeltaH, track_eltype, GhostFace,
-    shell_offsets, shell_owners, shell_mask, shell_pieces, local_rule, arc_or_pair, simple_point, ShellRead, read_shell, check_shell_lattice,
-    ConnectivityHooks, GlobalExact, GlobalBoard, GlobalLocal, GlobalSearch, global_keeps, global_gains, global_defer,
-    pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx
+public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_neighbors,
+    linear_index, draw, cell_entity, uniform, normal, bounded_normal, radius, weight,
+    RNGKey,
+    frozen_kinds, DeviceTimeoutError, isfatal,
+    TrackEnergyChange, track_eltype, phase_contexts, field_clamp, shell_offsets,
+    shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
+    ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
+    pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
+    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS
+
+# The interface the symbolic layer (Potts) builds problems and generates code against: hooks
+# it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the
+# counted host transfers and atomics its generated phases call. Public so that a model
+# compiler uses it without reaching into internals; not part of the modeling API (the API
+# page lists it apart).
+const MODEL_COMPILER_INTERFACE = (
+    :AbstractBoundary, :AbstractRelationSpec, :run_phases, :link_frame, :link_at,
+    :maxdegree, :angle_at, :read_cell, :check_algorithm,
+    :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
+    :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
+    :MODEL_STATUS, :STATUS_FOLD_SIZE, :fold_failed!, :bump!, :atomic_add!, :cv_write!,
+    :to_host, :report_run, :no_bias, :no_divide_rule, :no_transition_rule, :keep_kind,
+    :remake_function, :remake_parameters, :remake_state,
+    :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
+    :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,
+    :parameter_setter, :name_setter, :symbol_setter, :stream_id, :praw, :table_values,
+    :proposal_relation,
+)
+eval(Expr(:public, MODEL_COMPILER_INTERFACE...))
 
 include("rng.jl")
+include("launch_args.jl")
+include("paired_words.jl")
 include("lattice.jl")
 include("piff.jl")
 include("model.jl")
@@ -76,15 +123,23 @@ include("euler.jl")
 include("pieces.jl")
 include("spatial.jl")
 include("relationships.jl")
+include("chains.jl")
 include("compartments.jl")
 include("lifecycle.jl")
-include("lifecycle_device.jl")
+include("allocation_scan.jl")
+include("site_walk.jl")
+include("lifecycle_pipeline.jl")
+include("convert.jl")
+include("convert_pipeline.jl")
 include("trackers.jl")
 include("algorithms.jl")
+include("proposal_laws.jl")
 include("sequential.jl")
 include("boundary_site.jl")
 include("checkerboard.jl")
 include("problem.jl")
 include("checkpoint.jl")
+include("frames.jl")
+include("precompile.jl")
 
 end

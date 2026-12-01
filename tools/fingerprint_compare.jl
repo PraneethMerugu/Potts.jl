@@ -16,6 +16,8 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 const WORKER = raw"""
 using Potts, PottsModels, TOML
 using OrdinaryDiffEqRosenbrock: Rodas5P
+# the test-only models of the checkout's PottsModels tests (D-254)
+isdefined(Main, :SingleDivisionFixture) || include(joinpath(dirname(Base.active_project()), "fixtures.jl"))
 two(dims, a, b) = (s = zeros(Int32, dims); s[a...] .= 1; s[b...] .= 2; s)
 @potts_model FCPair begin
     @kinds medium A
@@ -41,7 +43,7 @@ problems = [
         [ownership => two((8, 8), (2:3, 2:3), (6:7, 6:7)), kind => [:cell, :cell]], (0, 10)),
     "MerksVasculogenesis" => () -> PottsProblem(MerksVasculogenesis(; name = :merks, lattice = (8, 8)),
         [ownership => (s = zeros(Int32, 8, 8); s[3:5, 3:5] .= 1; s), kind => [:endothelial]], (0, 10);
-        field_solver = Potts.ExplicitEuler(substeps = 2, lower = 0.0)),
+        field_solver = Potts.ExplicitEuler(substeps = 2, lower_bound = 0.0)),
     "SingleDivisionFixture" => () -> PottsProblem(SingleDivisionFixture(; name = :fixture),
         [ownership => (s = zeros(Int32, 12, 8); s[5:8, 4:5] .= 1; s), kind => [:epithelial]], (0, 10)),
     "OpenVTGrowingMonolayer" => () -> PottsProblem(OpenVTGrowingMonolayer(; name = :openvt, lattice = (24, 24)),
@@ -80,7 +82,8 @@ function archive_copy(checkout)
         run(pipeline(`git -C $checkout archive HEAD`, `tar -x -C $dir`))
         manifest = joinpath(checkout, "Manifest.toml")
         isfile(manifest) && cp(manifest, joinpath(dir, "Manifest.toml"))
-        run(`$(Base.julia_cmd()) --startup-file=no --project=$dir -e "using Pkg; Pkg.instantiate()"`)
+        run(`$(Base.julia_cmd()) --startup-file=no --project=$dir -e \
+            "using Pkg; Pkg.instantiate()"`)
     catch
         rm(dir; recursive = true, force = true)
         rethrow()
@@ -92,12 +95,19 @@ end
 so the problems they touch show as DIFFER."""
 function warn_if_dirty(checkout)
     status = try
-        read(pipeline(`git -C $checkout status --porcelain --untracked-files=no`; stderr = devnull), String)
+        read(
+            pipeline(
+                `git -C $checkout status --porcelain --untracked-files=no`;
+                stderr = devnull
+            ), String
+        )
     catch
-        return nothing                                   # not a git checkout: nothing to compare
+        # not a git checkout: nothing to compare
+        return nothing
     end
-    isempty(strip(status)) || @warn "$checkout has uncommitted changes; they are not in the `git archive HEAD` " *
-                                    "copy B, so the problems they touch show as DIFFER" status
+    isempty(strip(status)) ||
+        @warn "$checkout has uncommitted changes; they are not in the `git archive HEAD` " *
+        "copy B, so the problems they touch show as DIFFER" status
     return nothing
 end
 
@@ -115,9 +125,17 @@ function main(args)
             x, y = get(fa, n, "missing"), get(fb, n, "missing")
             same = x == y && !startswith(x, "error")
             same || (differ += 1)
-            println(rpad(n, 40), same ? "same  " : "DIFFER", "  ", x, same ? "" : "  vs  $y")
+            println(
+                rpad(n, 40), same ? "same  " : "DIFFER", "  ", x, same ? "" : "  vs  $y"
+            )
         end
-        println(differ == 0 ? "all $(length(names)) fingerprints agree" : "$differ of $(length(names)) differ")
+        println(
+            if differ == 0
+                "all $(length(names)) fingerprints agree"
+            else
+                "$differ of $(length(names)) differ"
+            end
+        )
         return differ == 0
     finally
         auto && rm(b; recursive = true, force = true)   # the temporary archive copy
