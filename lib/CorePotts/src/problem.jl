@@ -1745,11 +1745,11 @@ end
 # is reduced into `stats.accepted_energy_change` (Float64; one counted copy on a device) and
 # zeroed. Nothing without a track or under `SequentialCPM` (with or without
 # `skip_interior`), which adds into the stats every step.
-_fold_track!(integ::PottsIntegrator, count_stats = _stats(integ)) =
-    _fold_track!(_stats(integ), integ.cache, count_stats)
-_fold_track!(stats, ::Nothing, count_stats = stats) = nothing
-_fold_track!(stats, ::BoundaryCache, count_stats = stats) = nothing
-function _fold_track!(stats, tk::NamedTuple, count_stats = stats)
+_fold_track!(integ, count_stats = _stats(integ)) =
+    _fold_track_cache!(_stats(integ), integ.cache, count_stats)
+_fold_track_cache!(stats, ::Nothing, count_stats = stats) = nothing
+_fold_track_cache!(stats, ::BoundaryCache, count_stats = stats) = nothing
+function _fold_track_cache!(stats, tk::NamedTuple, count_stats = stats)
     acc = tk.acc
     h = _ondevice(acc) ? to_host(count_stats, acc) : acc
     stats.accepted_energy_change += sum(Float64, h)
@@ -1757,12 +1757,12 @@ function _fold_track!(stats, tk::NamedTuple, count_stats = stats)
     return nothing
 end
 
-_fold_counts!(integ::PottsIntegrator, count_stats = _stats(integ)) =
-    _fold_counts!(_stats(integ), integ.cache, count_stats)
-_fold_counts!(stats, cache, count_stats = stats) = nothing
+_fold_counts!(integ, count_stats = _stats(integ)) =
+    _fold_counts_cache!(_stats(integ), integ.cache, count_stats)
+_fold_counts_cache!(stats, cache, count_stats = stats) = nothing
 
-_fold_deferred!(integ::PottsIntegrator, count_stats = _stats(integ)) =
-    _fold_deferred!(_stats(integ), integ.cache, count_stats)
+_fold_deferred!(integ, count_stats = _stats(integ)) =
+    _fold_deferred_cache!(_stats(integ), integ.cache, count_stats)
 
 # bring the device lifecycle's counts into `integ.stats` (synchronizes; only off the MCS
 # loop)

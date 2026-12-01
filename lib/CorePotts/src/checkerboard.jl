@@ -879,11 +879,11 @@ function checkerboard_mcs!(
     return launches
 end
 
-_fold_track!(stats, cache::CheckerboardCache, count_stats = stats) =
-    _fold_track!(stats, cache.track, count_stats)
+_fold_track_cache!(stats, cache::CheckerboardCache, count_stats = stats) =
+    _fold_track_cache!(stats, cache.track, count_stats)
 # Read point of the copy counts: the per-block counters are summed into `stats.accepted` and
 # `committed` (equal: a lockless copy commits when it is accepted) and zeroed.
-function _fold_counts!(stats, cache::CheckerboardCache, count_stats = stats)
+function _fold_counts_cache!(stats, cache::CheckerboardCache, count_stats = stats)
     a = cache.cnt
     h = _ondevice(a) ? to_host(count_stats, a) : a
     n = sum(Int, h)
@@ -895,11 +895,11 @@ end
 
 # Read point of the deferred-refusal counter: added into `stats.connectivity_deferred` and
 # zeroed (one counted copy on a device).
-_fold_deferred!(stats, cache, count_stats = stats) = nothing
-_fold_deferred!(stats, cache::CheckerboardCache, count_stats = stats) =
-    _fold_deferred!(stats, cache.serial, count_stats)
-_fold_deferred!(stats, ::Nothing, count_stats = stats) = nothing
-function _fold_deferred!(stats, sl::NamedTuple, count_stats = stats)
+_fold_deferred_cache!(stats, cache, count_stats = stats) = nothing
+_fold_deferred_cache!(stats, cache::CheckerboardCache, count_stats = stats) =
+    _fold_deferred_cache!(stats, cache.serial, count_stats)
+_fold_deferred_cache!(stats, ::Nothing, count_stats = stats) = nothing
+function _fold_deferred_cache!(stats, sl::NamedTuple, count_stats = stats)
     d = sl.deferred
     h = _ondevice(d) ? to_host(count_stats, d) : d
     stats.connectivity_deferred === nothing || (stats.connectivity_deferred += Int(h[1]))
