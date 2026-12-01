@@ -14,14 +14,15 @@ Conditions follow the rules of drives: `rand()` and `integral` are not allowed; 
 integral in a cell variable updated `@before_mcs` and read it as `s[new]`, `s[old]` (see
 [Drives](@ref manual-drive)).
 
-The connectivity rules read the target's neighbour shell, whatever the model's
-neighbourhood: the 8 surrounding sites on a square lattice, the 6 on a hexagonal one, the 26
+The connectivity rules read the target's neighbor shell, whatever the model's
+neighborhood: the 8 surrounding sites on a square lattice, the 6 on a hexagonal one, the 26
 on a cubic 3D one. They, their soft form (`@drive connectivity(k; rule, penalty)`), the
 Boolean `connected(old; rule)` and the shell folds `pieces` and `distinct` are described on
 the [Connectivity](@ref manual-connectivity) page, with a mapping from other frameworks.
 
 ```@example constraint
 using Potts
+using Potts.Layouts
 
 @potts_model Fragile begin
     @structural_parameters begin
@@ -31,7 +32,7 @@ using Potts
     @lattice Lattice((40, 40); neighborhood = Moore(1))
     @energy begin
         cells(cell) => 0.2 * (volume - 60.0)^2
-        contacts => 2.0 * (kind != kind′)
+        contacts => 2.0 * (kind != neighbor_kind)
     end
     if connected
         @constraint connectivity(cell)
@@ -39,7 +40,7 @@ using Potts
     @sweep Metropolis(; temperature = 30.0)
 end
 
-# number of pieces of cell 1, on 4-neighbour steps
+# number of pieces of cell 1, on 4-neighbor steps
 function npieces(σ, c)
     seen = falses(size(σ)); n = 0
     for x in CartesianIndices(σ)
@@ -57,8 +58,8 @@ function npieces(σ, c)
 end
 
 op = layout(Tiling((8, 8); region = (17:24, 17:24), kinds = [:cell]), Fragile(; name = :f))
-[npieces(solve(PottsProblem(Fragile(; name = :f, connected = c), op, (0, 100); seed = 1),
-              SequentialCPM()).u[end].σ, 1) for c in (true, false)]
+[npieces(ownership(solve(PottsProblem(Fragile(; name = :f, connected = c), op, (0, 100); seed = 1),
+              SequentialCPM(); save_everystep = false).u[end]), 1) for c in (true, false)]
 ```
 
 At this high temperature the unconstrained cell breaks into pieces; with

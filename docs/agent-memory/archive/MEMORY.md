@@ -1,0 +1,77 @@
+- [Migration 2026-10-20](migration-2026-10-20.md) — Mac→PC, now Orca agents; START HERE: _migration/RESUME-*.md, root AGENTS.md
+- [Potts rewrite plan](potts-rewrite-plan.md) — SciML-style monorepo rewrite; cut over to GitHub Potts.jl main 2026-10-01 (D-095)
+- [ReTestItems worker payload](retestitems-worker-payload.md) — test_end_expr/item payloads are serialized to workers; only literal code, never a function of the coordinator module (TS1a)
+- [Potts workflow pitfalls](potts-workflow-pitfalls.md) — second clone, stale local mains, SCDPotts env wiring
+- [Performance over exactness](performance-over-exactness.md) — drop costly guarantees (exact playback, bitwise parity); keep only free determinism
+- [Ordinary tests over parity](ordinary-tests-over-parity.md) — no legacy parity harness; spec-level tests, oracles, negative controls (D-048)
+- [Paper model list](paper-model-list.md) — 12 reference models + publications chosen with PI for the Potts.jl paper
+- [Reproduction tutorials goal](reproduction-tutorials-goal.md) — reverse-engineer unstated details first (screens, figures, code), then approach authors with near-complete reproductions for collaboration
+- [Models open mechanism families](models-open-mechanism-families.md) — each model unlocks its whole mechanism family via general public primitives; no model-named paths in core
+- [Packages at discretion](packages-at-discretion.md) — may add registered Julia packages without asking (AUTONOMY §4)
+- [Parallel items](parallel-items.md) — run independent ROADMAP items concurrently; serialize only Metal/gate and merges
+- [Docs paper fidelity](docs-paper-fidelity.md) — paper models in docs as close to the paper as possible; runs shown as videos, not stills
+- [Show media in chat](show-media-in-chat.md) — stills inline, videos via chat-media gallery in the browser pane, as they come
+- [UQ/inference direction](uq-inference-direction.md) — research-phase UQ + parameter inference on the counter RNG; SciML/Turing-integrated
+- [OpenVT monolayer benchmark](openvt-monolayer-benchmark.md) — join consortium lineup; follow manuscript; all sim figures + submission reqs, public in docs
+- [OpenVT inclusion](openvt-inclusion.md) — Potts.jl in OpenVT monolayer paper + future OpenVT work; treat as flagship reference case
+- [Full-run artifacts](full-run-artifacts.md) — FULL repro runs offline; data to reproductions/data/NN/; videos in a new immutable pre-release per batch (coordinator uploads)
+- [Paper rulings 2026-10-06](paper-rulings-2026-10-06.md) — ship provisional, PI sheet (Dr Jiang sends letters), FULL runs on Tailscale PC, scope per model, full MTK-native
+- [No cell outlines](no-cell-outlines.md) — never outlines, except OpenVT consortium figures (follow the paper)
+- [Paper-run policy](paper-run-policy.md) — ship provisional, this Mac only, calibrate unstated params, PI sheet; MTK-native claim conflict
+- [FULL-run PC](full-run-pc.md) — praneeth@100.107.82.114, Ryzen AI Max+ 395 + ROCm; ALL heavy compute goes here (D-157); also a CI runner
+- [Stop on MTK friction](stop-on-mtk-friction.md) — halt, report and ask on major MTK friction or major slowdown
+- [Keep the loop running](keep-loop-running.md) — never end a turn on a status report; launch next items immediately
+- [CI push cadence](ci-push-cadence.md) — each push restarts ~30 min CI on PC 0-11/16-27 (D-232); batch pushes, hold during A/Bs and peer screens
+- [OpenVT consortium clone](openvt-consortium-clone.md) — G scratch clone on PC only at ~/openvt/monolayergrowth (54f375f, no LFS)
+- [Per-cell colours](per-cell-colours.md) — videos: categorical colour per cell (or by phenotype), not area heatmaps
+- [Licence: MIT](licence-mit.md) — user ruling 2026-10-08 (D-181); LICENSE at root + each lib/ package
+- [Digestible model pages](model-pages-digestible.md) — code first, plots/data concise, detail collapsed
+- [Paper over code](paper-over-code.md) — paper/manuscript wins over authors' code (OpenVT manuscript over TST); code is research evidence only
+- [OpenVT checkerboard: docs only](openvt-checkerboard-entry.md) — NOT in the submission (D-225); kept as docs/paper characterisation
+- [Faithfulness, not policing](faithfulness-not-policing.md) — no questions about other frameworks benchmark practice; M-faithfulness is the bar (D-219)
+- [Faithfulness, not policing](faithfulness-not-policing.md) — never raise questions about other frameworks' benchmarks; only manuscript ambiguities that affect our reproduction
+- [Immutable releases](immutable-releases.md) — Potts.jl releases cannot be edited after publish; fixes need a new tag (OpenVT now at …-2026-10-12b)
+- [Fortuna P6.5d corrections](fortuna-p65d-corrections.md) — J_cyto–lam 20 (not sketch 10); conversion on actual V3; pass to P6.5d test author
+- [Reverse-engineering first](reverse-engineering-first.md) — infer unstated details via screens/arithmetic before author contact; no author holds (2026-10-13)
+- [Largest GPU CPM goal](largest-gpu-cpm-goal.md) — future: max ROCm PC RAM for record-size CPM run; 32-bit index caps tracked as ROADMAP P6.0cd
+- [Docs style: American](docs-style-american.md) — STYLE.md (STE rules, no dictionary); American spelling everywhere (2026-10-14)
+- [PC queue two lanes](pc-queue-two-lanes.md) — pueue suites/ab lanes (D-248); BIOS carve-out not approved
+- [Push on review](push-on-review.md) — standing OK to push to monorepo once review APPROVEs (not main/releases/frozen edits); still no push during A/B
+- [Re-freeze AUTO (D-250)](refreeze-auto-d250.md) — in effect: re-pins only (declared String pins); general analyser abandoned
+- [No shims before paper](no-shims-before-paper.md) — renames are plain renames: no depwarn/aliases/refactor bloat until the paper is out (2026-10-15)
+- [No back-compat shims](no-backcompat-shims.md) — remove deprecations/legacy forms/fixture models; breaking changes OK pre-paper if propagated; re-freezes still need OK
+- [P6.0ce @inline exception](inline-exception-p60ce.md) — user allows @inline on generated site wrapper; path choice still on hold (2026-10-15)
+- [Field IR experiments](field-ir-experiments.md) — 2026-10-15 ROCm: KA stencils 82–91% BW, CorePotts fields 2.5–3.4× slow, LBM at FluidX3D parity (recipe), Q1/MG/compile results
+- [Field compiler cutover](field-compiler-cutover.md) — breaking cutover on KA 0.9, MTK-native W-lite LA, LBM deferred; v3 design converged 2026-10-16
+- [Field compiler autonomous grant](field-compiler-autonomous-grant.md) — 10-16→17 23:00, extended overnight 10-17 for C9+C10; no push/merge; pending items OK'd 10-17; Catalyst ext dropped
+- [Models to LatticePDE](models-to-lattice-pde.md) — move paper models onto the new field library once C8–C10 gates pass (C11 series)
+- [PC lanes shared](pc-exclusive-pde.md) — exclusivity superseded 10-20: PDE suites/ab lanes + RPE own lane; quiet PC for A/Bs
+- [No Mac compute](no-mac-compute.md) — since 10-20 everything runs on the PC itself; Metal tests unavailable
+- [Generic number types](generic-number-types.md) — users pick number types per role; Duals/mixed precision flow through (SciML)
+- [RPE research thread](rpe-research-thread.md) — accurate RPE CPM for future drug sims; research/rpe-plastic-area; now PC, own pueue lane (2026-10-20)
+- [Conservative parallel agents](conservative-parallel-agents.md) — one agent at a time; serialize build→review; PC jobs can stay parallel
+- [Wait by PID](wait-by-pid.md) — never pgrep -f a script name from a shell naming it (self-match hung 10 h)
+- [Local() 3D bias](local-connectivity-3d-bias.md) — Local() irreversible: 3D surface lock + volume overshoot; use Simple()/Global() (2026-10-17)
+- [Killed A/B stale window](killed-ab-stale-window.md) — killed A/B left window open, blocked lp-pc 4.5 h; now pid-checked; check waits first
+- [No privileged paths](no-privileged-paths.md) — one symbolic compiler, every capability reachable from each front end; reviews must dig into usability pain points
+- [Fully featured PDE](fully-featured-pde.md) — polished full PDE library; replace missing-feature refusals; keep only invalid/unsafe/hw; audits in research/field-compiler/audit/
+- [PC kill policy](pc-kill-policy.md) — timeout -s KILL + 24G scoped cap is the rule; agents never kill PIDs (2026-10-19)
+- [Case-insensitive names](case-insensitive-names.md) — macOS paths differing only by case collide; name variants by words
+- [Julia release channel](julia-release-channel.md) — default juliaup channel is release (1.13.3) from 2026-11-12; everything runs on it
+- [Pins deleted now](pins-deleted-now.md) — user 2026-11-12: remove ALL pinning, option D, no replacement (supersedes replace-first)
+- [TS phase: SciML-quality harness](ts-phase-sciml-harness.md) — Phase TS-H PR A green (`lp/tsh` eaefe6a1, D-281: test_groups.toml, API docs/QA, docs.yml, non-gating cov +40.8% on Potts, compat-1.12.6, CONTRIBUTING); H5 after TS-2
+- [Checkerboard cell snapshot](checkerboard-cell-snapshot.md) — accept path read live cell totals across threads; per-phase snapshot of every cell column, lp/det1 (2026-11-12)
+- [Coarse fold and domain](coarse-fold-domain-intersection.md) - fold over free children that are also in-domain; mask and domain are separate exclusions (2026-11-12 ruling)
+- [Push det1 and Jiang bound](push-det1-and-jiang-bound.md) - merge lp/det1 into monorepo push; tighten F3-18 2-step vs 12-step tolerance to 1e-5 (2026-11-13 ruling)
+- [MERKS QuasiSteady needs ECM](merks-quasisteady-needs-ecm.md) - steady field test with V₀=100 on 12×12 box empties medium; 2026-11-13 ruling: pin `:V₀ => 9.0` in test/gpu.jl:49 (D-276), leave fields_implicit.jl untouched, full gate re-run before push
+- [Julia 1.13 JuliaSyntax MacroName](julia113-juliasyntax-macroname.md) - 1.13 removed K"MacroName" for macro_name node + Identifier; 2026-11-13 ruling: runtime _js_kind lookup in test/qa.jl (D-277) with @ parity across 1.12/1.13
+- [D-278 gpu_fc_op and F3-23 r1 lockless ROCm](d278-rocm-fcop-and-lockless-cellsums.md) - fix Main.fc_op collision via fcomp_op + gpu_fc_op, and align ROCm F3-23 r1 assertions with D-271 lockless checkerboard (recompute rtol 1e-5 + σ-conditional bitwise checks; CPU cell_sums.jl unchanged)
+- [D-279 p6_0bb_ab STUB let + skips](d279-julia113-baseskip-stub.md) - Julia 1.13 top-level if/else fails to shadow Base.skip; wrap STUB in let and rename skips (05dbab6b); Option A keeps 1733 g-parallel and re-runs g-bench..g-lpde-rocm
+- [Wave T1 ReTestItems and gates](wave-t1-retestitems-and-gates.md) - ReTestItems item/DeviceIR/passlog rules, PottsModels .git req, memrun exit trap, and Wave T1 timings (35b61d3a: 3491s -> 1101s on 4 workers)
+- [Wave T2 pins and properties](wave-t2-pins-and-properties.md) - D-282 Wave T2 (AllocCheck collapsed scheduler frames, TS1-10 non-git PottsModels, determinism-nightly prereqs, H5/U5/MakiePotts rulings)
+- [Wave T3 rulings](wave-t3-rulings.md) - /grill-me decisions (T3a/T3b split, SciML-aligned warn-only budgets and boundary refusals, Runic CI + CONTRIBUTING, GROUP=GPU, Multithreaded, Q7/U7, Paseo medium)
+- [Wave T3a completion](wave-t3a.md) - Merged/pushed monorepo D-283 (3af02433, lp/t3a e7c1e649): Main.PottsStats, offline GitRunic CI, H5 Multithreaded + TOST, pueue 1782/1783
+- [Wave T3B rulings](wave-t3b-rulings.md) - SciML-aligned T3B rulings (TS2-8 without eval factories, >700-line & setup splits, uncovered baseline + warn telemetry, two-tier @test_throws, TS-H 4.4 + wlite runtime test, TS3-final-audit.md)
+- [Wave T3b completion](wave-t3b.md) - lp/t3b (561a7624) passed Uncovered Gate 1 (1789), Covered Gate 1 (1790, 95.2% total cov), and Gate 2 (1791); TS3-final-audit.md written; awaiting D-284 + merge/push OK
+- [W1.8 rulings & completion (2026-12-01)](rulings-2026-11-30-w18-takeover.md) — GPU/ROCm-first, `_kind_bit` `v5`, Kaimon for Antigravity, W1.8 + `lp/lockless-cpu` merged to local `monorepo` at `fd6b28b6f` (remaining checks skipped by user permission; unpushed)
+- [Paseo Hub factory Option A & Tailscale Funnel](paseo-hub-factory-ruling.md) - Committed Option A (GitHub `main` + 1 Discord server + Hub), permanent work-type channels, constant-size SciML memory/QA refactor, GitHub OAuth + self-owned GitHub App, Tailscale Funnel on `rocm-pc`

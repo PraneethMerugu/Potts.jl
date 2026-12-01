@@ -1,0 +1,37 @@
+name: github-pr-comment
+on: github.pull_request_comment_created
+max_runtime: 2h
+filters:
+  connection: praneethmerugu-github
+  repo: "PraneethMerugu/Potts.jl"
+  contains: "@paseo"
+  from_users:
+    - "PraneethMerugu"
+steps:
+  - id: fix
+    environment: rocm-pr
+    max_runtime: 90m
+    idle_timeout: 15m
+    agent: coder
+    title: "PR comment handler · ${{ paseo.execution.id }}"
+    github:
+      connection: praneethmerugu-github
+      repositories:
+        - "PraneethMerugu/Potts.jl"
+      permissions:
+        contents: write
+        issues: write
+        pull_requests: write
+      duration: 1h
+    allow_outputs:
+      - type: github.reply
+        max: 2
+    auto_archive: true
+    prompt:
+      - include: partials/potts-safety.md
+      - include: partials/implementer-rules.md
+      - text: |
+          Check out the PR head branch in this worktree (`gh pr checkout <pr-number>`), read the review/comment request carefully, apply fixes strictly within scope, verify via Kaimon after final edits, commit and push back to the PR head branch, and reply concisely using `hub.reply` with exact verified results.
+
+          GitHub event context:
+          ${{ paseo.context }}

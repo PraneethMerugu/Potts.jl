@@ -1,4 +1,4 @@
-# The benchmark machine (D-157, P6.0bb): which machine this is, how timed processes are
+# The benchmark machine (D-157): which machine this is, how timed processes are
 # pinned on it, and the global Tuple type cache seeding of every timed process (D-145).
 #
 # Included by `gate.jl`, `ab.jl` and `ab_one.jl`. Uses the standard library only: `ab.jl`
@@ -23,9 +23,11 @@ using Printf: @sprintf
 
 const MACHINES = [
     (; key = "mac", cpu = r"^Apple M1 Pro", bench = Int[], work = "", memmax = ""),
-    (; key = "nucbox", cpu = r"RYZEN AI MAX\+ 395"i,
+    (;
+        key = "nucbox", cpu = r"RYZEN AI MAX\+ 395"i,
         bench = [12, 13, 14, 15], work = "0-11,16-27",
-        memmax = "8G")
+        memmax = "8G",
+    ),
 ]
 
 cpu_model() = strip(Sys.cpu_info()[1].model)
@@ -99,8 +101,10 @@ CI run fail (CI run 37721528049).
 """
 function mem_cmd(m; works = user_scope_works)
     cap = strip(get(ENV, "POTTS_BENCH_MEMMAX", m.memmax))
-    (isempty(cap) || cap == "0" || !Sys.islinux() ||
-     Sys.which("systemd-run") === nothing) && return ``
+    (
+        isempty(cap) || cap == "0" || !Sys.islinux() ||
+            Sys.which("systemd-run") === nothing
+    ) && return ``
     works() || return ``
     return `systemd-run --user --scope -q -p MemoryMax=$cap`
 end
@@ -115,13 +119,17 @@ the memory cap.
 function user_scope_works()
     USER_SCOPE[] === nothing || return USER_SCOPE[]
     ok = try
-        success(pipeline(`systemd-run --user --scope -q true`; stdout = devnull,
-            stderr = devnull))
+        success(
+            pipeline(
+                `systemd-run --user --scope -q true`; stdout = devnull,
+                stderr = devnull
+            )
+        )
     catch
         false
     end
     ok || @warn "systemd-run --user is unavailable here (no user service manager, e.g. " *
-                "inside a CI job): timed children run without the memory cap"
+        "inside a CI job): timed children run without the memory cap"
     USER_SCOPE[] = ok
     return ok
 end
@@ -135,6 +143,51 @@ pin_cmd(m, c) = pins(m) ? `taskset -c $c` : ``
 The prefix for untimed work (precompilation) on this machine (empty where it does not pin).
 """
 work_cmd(m) = pins(m) && !isempty(m.work) ? `taskset -c $(m.work)` : ``
+
+"""
+`n` distinct physical CPUs from `m.work` (never benchmark cores `bench` or their SMT
+siblings), for parallel A/B preparation. Empty where the machine does not pin.
+"""
+function compile_cpus(m, n; bench = m.bench, siblings = siblings)
+    pins(m) && !isempty(m.work) && n > 0 || return Int[]
+    excl = Set{Int}(bench)
+    for b in bench
+        union!(excl, siblings(b))
+    end
+    out = Int[]
+    seen = Set{Int}()
+    for c in sort(cpulist(m.work))
+        c in excl && continue
+        sibs = siblings(c)
+        phys = isempty(sibs) ? c : min(c, minimum(sibs))
+        phys in seen && continue
+        push!(seen, phys)
+        push!(out, c)
+        length(out) == n && return out
+    end
+    isempty(out) && return Int[]
+    k = length(out)
+    while length(out) < n
+        push!(out, out[mod1(length(out) + 1, k)])
+    end
+    return out
+end
+
+"""
+Move running process `pid` (all its threads) to logical CPU `c`. Returns `true` on success
+(or where re-pinning does not apply).
+"""
+function repin!(pid::Integer, c::Integer)
+    Sys.islinux() && c >= 0 || return true
+    Sys.which("taskset") === nothing && return false
+    p = run(
+        pipeline(
+            ignorestatus(`taskset -a -cp $c $pid`);
+            stdout = devnull, stderr = devnull
+        )
+    )
+    return success(p)
+end
 
 function _jiffies()
     d = Dict{Int, Tuple{Int, Int}}()
@@ -156,8 +209,10 @@ function cpu_busy(cpus; dt = 0.5)
     a = _jiffies()
     sleep(dt)
     b = _jiffies()
-    return Dict(c => (t = b[c][1] - a[c][1]; t == 0 ? 0.0 : 1 - (b[c][2] - a[c][2]) / t)
-    for c in cpus if haskey(a, c))
+    return Dict(
+        c => (t = b[c][1] - a[c][1]; t == 0 ? 0.0 : 1 - (b[c][2] - a[c][2]) / t)
+            for c in cpus if haskey(a, c)
+    )
 end
 
 """
@@ -198,45 +253,84 @@ function ancestors(pid = getpid())
     return out
 end
 
+function _default_gpu_exclude(extra = Int[])
+    ex = Int[getpid(), Int(ccall(:getppid, Cint, ()))]
+    append!(ex, extra)
+    return ex
+end
+
 """
-PIDs of processes holding the AMD GPU (ROCm KFD clients), other than `exclude`: this
-process and its parent (a gate that re-ran itself pinned holds the GPU in the parent).
+PIDs of processes holding the AMD GPU (ROCm KFD clients), other than `exclude`: by default,
+this process, its parent (a gate that re-ran itself pinned holds the GPU in the parent), and
+any `extra` PIDs passed in (such as live sibling A/B children from `GO`).
 """
-function gpu_users(; exclude = (getpid(), Int(ccall(:getppid, Cint, ()))))
-    d = "/sys/class/kfd/kfd/proc"
-    isdir(d) || return Int[]
-    return [parse(Int, p)
-            for p in readdir(d) if all(isdigit, p) && !(parse(Int, p) in exclude)]
+function gpu_users(; exclude = _default_gpu_exclude(), dir = "/sys/class/kfd/kfd/proc")
+    isdir(dir) || return Int[]
+    return [
+        parse(Int, p)
+            for p in readdir(dir) if all(isdigit, p) && !(parse(Int, p) in exclude)
+    ]
+end
+
+"""
+Wait up to `timeout` s for exiting KFD clients (whose `/proc/<pid>` is already gone) to
+finish kernel teardown before declaring the GPU busy.
+"""
+function wait_kfd_clear(;
+        exclude = _default_gpu_exclude(), timeout = 2.0,
+        dir = "/sys/class/kfd/kfd/proc"
+    )
+    Sys.islinux() || return true
+    t0 = time()
+    while true
+        u = gpu_users(; exclude, dir)
+        isempty(u) && return true
+        any(p -> isdir("/proc/$p"), u) && return false
+        time() - t0 >= timeout && return false
+        sleep(0.05)
+    end
+    return
 end
 
 """
 Wait until no CI job runs on this host (`ci`) and, with `gpu`, no other process holds the
 GPU, polling every `poll` s until `deadline` (a `time()` value). Returns `true` when the
 machine is idle, `false` when the deadline passed while it was still busy (the caller then
-times anyway and counts the run as disturbed). D-157: benchmarks on the NucBox run with the
+times anyway and counts the run as disturbed). Benchmarks on the NucBox run with the
 runner idle; a CI job's GPU group made a ROCm Graner–Glazier MCS read 2500 instead of
 47 ns/site (2026-10-07). Off Linux it returns at once.
 """
-function wait_idle(; gpu = false, ci = true, poll = 30, deadline = time() + 4 * 3600)
+function wait_idle(;
+        gpu = false, ci = true, poll = 30, deadline = time() + 4 * 3600,
+        exclude = Int[], on_wait = msg -> (println("WAIT ", msg); flush(stdout))
+    )
     Sys.islinux() || return true
     said = ""
     while true
-        why = busy_reasons(; gpu, ci)
+        why = busy_reasons(; gpu, ci, exclude)
         isempty(why) && return true
+        if gpu && length(why) == 1 && startswith(why[1], "other GPU clients ") &&
+                wait_kfd_clear(; exclude = _default_gpu_exclude(exclude))
+            continue
+        end
         msg = join(why, " and ")
-        msg == said || (println("WAIT ", msg); flush(stdout); said = msg)
+        msg == said || (on_wait(msg); said = msg)
         time() > deadline && return false
         sleep(poll)
     end
+    return
 end
 
 """
 Why the machine is not idle for a timed run: a CI job (`ci`), other GPU clients (`gpu`).
 """
-function busy_reasons(; gpu = false, ci = true)
+function busy_reasons(; gpu = false, ci = true, exclude = Int[])
     why = String[]
     ci && ci_job_running() && push!(why, "a CI job (Runner.Worker) is running")
-    gpu && (u = gpu_users(); isempty(u) || push!(why, "other GPU clients $(u)"))
+    if gpu
+        u = gpu_users(; exclude = _default_gpu_exclude(exclude))
+        isempty(u) || push!(why, "other GPU clients $(u)")
+    end
     return why
 end
 
@@ -245,9 +339,12 @@ What disturbs a timed run on logical CPU `c` right now: `busy_reasons`, plus a b
 sibling of `c` (over 5 %) or a busy other reserved CPU (over 50 %; a benchmark there shares
 the L3 and the power budget). Empty when nothing does.
 """
-function disturbances(c, reserved; gpu = false, ci = true, dt = 0.5,
+function disturbances(
+        c, reserved; gpu = false, ci = true, dt = 0.5,
         busy = cpus -> cpu_busy(cpus; dt), siblings = siblings,
-        linux = Sys.islinux(), reasons = () -> busy_reasons(; gpu, ci))
+        linux = Sys.islinux(), exclude = Int[],
+        reasons = () -> busy_reasons(; gpu, ci, exclude)
+    )
     why = reasons()
     linux && c >= 0 || return why
     sib = siblings(c)
@@ -270,7 +367,9 @@ reserved cores. Timed children are pinned explicitly.
 """
 function pin_self_to_work!(m)
     pins(m) && !isempty(m.work) || return false
-    p = run(pipeline(ignorestatus(`taskset -a -cp $(m.work) $(getpid())`); stdout = devnull))
+    p = run(
+        pipeline(ignorestatus(`taskset -a -cp $(m.work) $(getpid())`); stdout = devnull)
+    )
     return success(p)
 end
 
@@ -285,17 +384,21 @@ function pin_or_reexec(m, args)
     c = bench_cpu(m)
     allowed_cpus() == [c] && return nothing
     get(ENV, "POTTS_BENCH_PINNED", "") == "1" &&
-        (@warn "POTTS_BENCH_PINNED=1 but this process may run on $(allowed_cpus())";
-            return nothing)
+        (
+        @warn "POTTS_BENCH_PINNED=1 but this process may run on $(allowed_cpus())";
+        return nothing
+    )
     proj = Base.active_project()
-    cmd = `$(mem_cmd(m)) $(pin_cmd(m, c)) $(Base.julia_cmd()) --startup-file=no --project=$(dirname(proj)) $(abspath(PROGRAM_FILE)) $args`
-    println("pinning to logical CPU $c (machine $(m.key)); siblings $(siblings(c)) left idle")
+    cmd = `$(mem_cmd(m)) $(pin_cmd(m, c)) $(Base.julia_cmd()) --startup-file=no \
+        --project=$(dirname(proj)) $(abspath(PROGRAM_FILE)) $args`
+    println("pinning to logical CPU $c (machine $(m.key)); siblings $(siblings(c)) left \
+        idle")
     p = run(ignorestatus(setenv(cmd, merge(ENV, Dict("POTTS_BENCH_PINNED" => "1")))))
     return p.exitcode
 end
 
 # --------------------------------------------------------------------- Tuple type cache
-# Steady-state speed depends on the global Tuple type cache (D-145, P6.0bc): kernel launches
+# Steady-state speed depends on the global Tuple type cache (D-145): kernel launches
 # look up Tuple types, and a lookup in a nearly full hash table probes further. A session
 # that happens to have created more unrelated types reads up to ~10 % different (the Metal
 # OpenVT A/B read 1.07–1.115 unseeded, 0.996 seeded). Every timed process therefore first
@@ -313,7 +416,8 @@ end
 """
 function type_cache_stats()
     # read the field at run time: the cache vector is replaced when it grows, and a load
-    # from the constant `Tuple.name` may otherwise be folded to the vector seen at compile time
+    # from the constant `Tuple.name` may otherwise be folded to the vector seen at compile
+    # time
     c = getfield(Base.inferencebarrier(Tuple.name), :cache)
     c isa Core.SimpleVector || return (0, 0)
     n = 0

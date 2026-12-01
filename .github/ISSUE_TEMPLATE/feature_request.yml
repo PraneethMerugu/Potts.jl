@@ -1,0 +1,24 @@
+name: Feature / Engine Task
+description: Propose or specify an engine, compiler, or infrastructure task
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope & motivation
+      description: What capability is needed and which models/milestones it unlocks.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria (test-first)
+      description: Oracles, invariants, negative controls, and performance requirements.
+    validations:
+      required: true
+  - type: textarea
+    id: write_set
+    attributes:
+      label: Expected write set & prior art
+      description: Files/packages expected to change and any relevant `D-xxx` or `docs/agent-memory/` references.

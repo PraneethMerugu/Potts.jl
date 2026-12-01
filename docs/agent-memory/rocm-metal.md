@@ -1,0 +1,33 @@
+# ROCm, Metal & KA 0.10 Backend Notes
+
+Hardware details, backend workarounds, and KA 0.10 migration conditions.
+
+## 1. Current Hardware (`rocm-pc` vs Phase 5 `mac-studio`)
+
+- **`rocm-pc` (`praneeth-NucBox-EVO-X2`, `100.107.82.114`):** Ubuntu 24.04.4, AMD Ryzen AI Max+ 395 (16 cores / 32 threads), 128 GB unified memory (64 GiB BIOS VRAM carve-out, ~62 GiB OS RAM, ~31 GiB default GTT), Radeon 8060S iGPU (`gfx1151`), ROCm 7.2.1 (`/opt/rocm`). Hosts all CI, suites, A/Bs, and FULL runs (`D-157`, `D-232`).
+- **Metal (`mac-studio`, Phase 5):** Metal compute is unavailable on `rocm-pc` (no Apple GPU). Full Metal suite verification, Metal A/B (`P6.0bi`), buffer-residency check (`D-339`, `MTL_SHADER_VALIDATION=1`), and `128 GB` scale runs wait for Phase 5 on `mac-studio` (`no-mac-compute` updated for Phase 5). Until then, ROCm + the static no-`double` LLVM IR check (`DeviceIRScan`, `D-157`) stand in for Metal.
+
+## 2. ROCm / AMDGPU Specifics
+
+- **`ROCmDeviceLibs_jll` 7.0 `double` bug (`D-256` item 4):** Held at `~6.2.1` on KA 0.9 because 7.0 injects `double` into device IR. Resolved on `lp/ka010` (`AMDGPU 2.13.0`, no `ROCmDeviceLibs_jll`).
+- **`DeviceIRScan` (`test/shared/device_ir_scan.jl`):** Matches gensymmed ReTestItems modules `r"DeviceIR(?:#\d+\")?\.gpu_devir_"`. `device_coverage.jl` runs only when `POTTS_DEVICE_ONLY=true` and `POTTS_GPU=rocm` (`Wave T1`).
+- **ROCm `small-folds` miscompile (`W0.5`):** Guarded keep-first loop (`cnt == 0 || isless(...)`) miscompiled on ROCm; avoided with a branch-free step (`~/lpwork/small-folds/rocm_min.jl` reproducer—retest after KA 0.10 / AMDGPU upgrade).
+- **ROCm F3-23 r1 & MERKS `QuasiSteady` (`D-276`, `D-278`):** `F3-23 r1` aligns with lockless checkerboard (`recompute rtol 1e-5` + σ-conditional bitwise checks); small `12×12` MERKS `QuasiSteady` fixtures must pass `:V₀ => 9.0` (or use `≥ 24×24` lattice) so cells don't consume 100% of ECM sites and make `0 = r(c)` singular (`merks-quasisteady-needs-ecm`).
+- **SGPR / VGPR pressure (`W1.8`):** `gpu_block_kernel!` hit the 128-SGPR cap on ROCm when `_kind_bit` used throw-based bounds checks; `W1.8` uses `_kind_bit` `v5` (checked `UInt32(k)` once, `% Int32` out). On KA 0.10, pack/reduce `gpu_block_kernel!` arguments rather than relying on LLVM noreturn-branch splitting. 3D lifecycle pass 1 also spills (~192 VGPRs / ~1600 spills, `W1.1` follow-up).
+
+## 3. Metal Hard Limits (`D-007`, `D-253`, `D-339`, `D-340`, `D-342`)
+
+- **No `Float64`:** Metal has no hardware doubles—zero `Float64` literals, fields, or IR instructions in device code (`D-007`).
+- **No `Int64` atomics (`D-253`, `D-342`, `D-364`):** Lifecycle sums use paired 32-bit atomics everywhere (`_FORCE_PAIRED[]` tests the paired path on CPU/ROCm). Metal refuses `@convert` and varying masks above `2³¹ - 1` sites.
+- **Buffer residency (`D-339`, `D-340`):** Checkerboard converted-once `_LaunchArgs` residency on Metal is unverified. `D-340` withdrew the Metal-only residency hook: if `MTL_SHADER_VALIDATION=1` fails on `mac-studio`, the fix must be backend-neutral.
+
+## 4. KA 0.10 Migration Conditions (`lp/ka010`, `W1.8`, `D-338`)
+
+`lp/ka010@0d6981e4` (`KA 0.10.9`, `KernelInterface 0.4.7`, `AMDGPU 2.13.0`, `Metal 1.12.1`) passed review + ROCm gate/A/B, held only for `JumpProcesses` releasing PR #684. Accepted regressions: `wortel +13 ns/site` (`LoopFullUnrollPass`), `graner +5–6 ns/site`. Known PoCL bugs marked broken: `KernelAbstractions.jl#996` / `pocl#2418`, `llvm-project#246540` / `KernelAbstractions.jl#997`.
+
+**Logged conditions to satisfy at/after KA 0.10 merge (`ROADMAP.md`, `W1.8`):**
+1. Treat PoCL as multi-lane (`M > 1`, `_scan_lanes(backend, tile) = tile`, open workgroup + probe) in `AllocationScan`/`SiteWalk`.
+2. Drop static `Val(1)` `::CPU` lane kernels only if KA 0.10's `CPU()` stops heap-allocating open-workgroup launches/`@private` memory in `_walk_boxes!` (or PoCL replaces `CPU()`).
+3. Re-benchmark `_kind_bit` `v5` vs throw-free forms on KA 0.10 + AMDGPU/PoCL and pack `gpu_block_kernel!` arguments.
+4. Benchmark `workgroup = nothing` vs `BLOCK_GROUP` (`256`) at 1/4/8 PoCL threads; keep whichever is faster as the single path.
+5. Re-run `D-370` Tier-2 CPU kinetics check under PoCL scheduling, then replace `LatticeFields` Polyester host loops with KA.

@@ -1,513 +1,502 @@
-# Checkerboard dynamics (KernelAbstractions; CPU or GPU).
+# Checkerboard dynamics (KernelAbstractions; CPU or GPU): the lockless block scheme
+# (after Sultan et al., arXiv 2312.09317).
 #
-# Coloring. With stride s = read + write + 1 (`reach(footprint, proposal)`), a site's color is its
-# residue class along every axis. On a periodic axis whose length is not a multiple of s
-# the last (n mod s) columns form extra singleton classes, so no two same-color sites are
-# closer than s across the seam. Each color is enumerated by a per-axis (start, step,
-# count) triple.
+# Layout. Each axis of length L is cut into nb = max(1, L ÷ kb) blocks of k sub-regions each
+# (`parts`), the k·nb sub-regions of side `base` = L ÷ k·nb or base + 1 (the first L mod
+# k·nb), so a block is about kb wide and its k^d sub-regions are about b wide (`region`). A
+# phase activates the same sub-region (offset o ∈ {0, …, k - 1}^d) in every block, and one
+# work item per block makes its attempts there one after another: a uniform site of the
+# sub-region, a uniform direction, ΔH against the live state, the acceptance draw, and on
+# acceptance the write and `f.commit!` at once. Active sub-regions of two blocks are at
+# least (k - 1)·b + 1 apart (with two or more blocks on an axis, base ≥ b; across a periodic
+# seam too), so with (k - 1)·b ≥ read + write no two work items read or write each other's
+# sites. The read distance includes the window of a windowed `Global` search, so a search
+# sees no concurrent write inside its box.
+#
+# Per MCS: P = k^d · switches phases, each drawn uniformly from the k^d offsets (with
+# replacement). In a phase a work item makes n / switches attempts (n the active
+# sub-region's sites; a fractional part is rounded by a draw), each at a uniform site of the
+# sub-region, so every site is attempted once per MCS on average. Attempts are never
+# skipped: drawing over a common box and skipping sites past a smaller sub-region's end
+# bunches attempts on one site (a one-site sub-region in a 2 × 2 box got Binomial(4, 1/4)
+# attempts in a row), which slowed Akeeb invasion and the OpenVT chain relaxation
+# (docs/design/research/checkerboard-kinetics.md).
+#
+# Lockless cells. Nothing is claimed or checked, on any backend, and every phase is one KA
+# launch. Per-cell totals change by atomic adds. The context carries `lockless = true`, so
+# the commit hooks that would otherwise overwrite a cell value use atomic deltas: moments
+# accumulate atomically and re-center once per MCS (`recenter_kernel!`), pieces trackers add
+# their changes, and an `@on_copy` write that reads its own cell value adds the difference.
+#
+# Live reads. The spacing separates sites, not cells: two active sites of one phase lie in
+# one cell when the cell is wider than (k - 1)·region + 1, and a copy step can read cells
+# away from its own two (link partners, chain neighbors, referenced cells, folds over the
+# cells). Such a read sees the live value while another work item can be committing a copy
+# into that cell: the value before or after that copy, or, since a commit writes the
+# columns one after another, a mix of the two. So a decision can rest on a total that
+# another item is changing, and the accepted ΔH need not sum to the trajectory's energy
+# change. The tier-2 kinetics checks against `SequentialCPM` found no measurable effect of
+# this on the CPU (D-370).
+#
+# The CPU. A phase launches in workgroups of a fixed number of blocks (`BLOCK_GROUP`). KA's
+# CPU backend spreads them over at most one task per thread and runs each workgroup's items
+# one after another on one task, so a phase of one workgroup, or any phase on one Julia
+# thread, runs in block order. With more than one task the outcome depends on their timing,
+# as on a device (no determinism, user rulings 2026-11-04 and 2026-11-30).
+#
+# Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
+# their fast path, a `Global` without window whose local test fails) is not decided in the
+# phase: its work item lists it in its block's segment of the serial list, and one work
+# item runs the list after the phase (`serial_kernel!`), block after block and each block's
+# copies in draw order, against the state the phase left, with nothing in flight.
 
-struct Color{N}
-    start::NTuple{N, Int}
-    step::NTuple{N, Int}
-    count::NTuple{N, Int}
+struct BlockLayout{N}
+    k::Int                            # sub-regions per block along each axis
+    nblocks::NTuple{N, Int}
+    base::NTuple{N, Int}
+    rem::NTuple{N, Int}               # sub-regions of side base + 1 on the axis
+    box::NTuple{N, Int}
 end
 
-function _axis_classes(n::Int, s::Int, periodic::Bool)
-    s >= n && return [(k, 1, 1) for k in 1:n]           # every column its own class
-    if !periodic || n % s == 0
-        return [(a, s, cld(n - a + 1, s)) for a in 1:s]
+function BlockLayout(dims::NTuple{N, Int}, b::Int, k::Int = 2) where {N}
+    nb = ntuple(d -> max(1, dims[d] ÷ (k * b)), N)
+    base = ntuple(d -> dims[d] ÷ (k * nb[d]), N)
+    r = ntuple(d -> dims[d] - k * nb[d] * base[d], N)
+    return BlockLayout{N}(k, nb, base, r, ntuple(d -> base[d] + (r[d] > 0), N))
+end
+boxsize(l::BlockLayout) = prod(l.box)
+nblocks(l::BlockLayout) = prod(l.nblocks)
+
+# the offset of phase `ph` (1:k^N) per axis: the base-k digits of `ph - 1` (host)
+function phase_offset(l::BlockLayout{N}, ph::Int) where {N}
+    return ntuple(d -> rem(div(ph - 1, l.k^(d - 1)), l.k), Val(N))
+end
+
+# block number `blk` (1-based, first axis fastest) and its coordinates `bc` (0-based)
+@inline function block_index(l::BlockLayout{N}, bc::NTuple{N, Int}) where {N}
+    return 1 +
+        foldl((a, d) -> a * l.nblocks[d] + bc[d], ntuple(d -> N + 1 - d, Val(N)); init = 0)
+end
+block_coords(l::BlockLayout, blk::Int) = _coords(blk - 1, l.nblocks)
+# one `divrem` per axis but the last
+@inline _coords(r::Int, ::Tuple{Int}) = (r,)
+@inline function _coords(r::Int, nb::Tuple{Int, Int, Vararg{Int}})
+    q, c = divrem(r, first(nb))
+    return (c, _coords(q, Base.tail(nb))...)
+end
+
+# the active sub-region of the block at `bc` in a phase with offset `off`: its start
+# (0-based) and side per axis
+@inline function block_region(
+        l::BlockLayout{N}, bc::NTuple{N, Int}, off::NTuple{
+            N, Int,
+        }
+    ) where {N}
+    rs = ntuple(Val(N)) do d
+        j = l.k * bc[d] + off[d]                         # sub-region, 0-based
+        (j * l.base[d] + min(j, l.rem[d]), l.base[d] + (j < l.rem[d]))
     end
-    q = n ÷ s
-    main = [(a, s, q) for a in 1:s]
-    tail = [(s * q + t, 1, 1) for t in 1:(n - s * q)]
-    return vcat(main, tail)
+    return map(first, rs), map(last, rs)
+end
+function block_region(l::BlockLayout, blk::Int, ph::Int)
+    return block_region(l, block_coords(l, blk), phase_offset(l, ph))
 end
 
-function colors(l::Lattice{N}, s::Int) where {N}
-    per_axis = ntuple(d -> _axis_classes(l.dims[d], s, l.periodic[d]), N)
-    return [Color{N}(ntuple(d -> c[d][1], N), ntuple(d -> c[d][2], N),
-                ntuple(d -> c[d][3], N))
-            for c in Iterators.product(per_axis...)] |> vec
-end
-
-@inline function color_site(c::Color{N}, j::Int) where {N}
-    # no captured mutable state in the closure (it would be boxed)
+# the site of draw `r`, uniform over the sub-region with start `lo` and side `side` (a
+# one-site sub-region, region 1's usual case, needs no division)
+@inline function block_site(lo::NTuple{N, Int}, side::NTuple{N, Int}, r::UInt32) where {N}
+    n = prod(side)
+    n == 1 && return map(a -> a + 1, lo)
+    u = bounded(r, n)                                    # 0:n - 1
     return ntuple(Val(N)) do d
-        stride = prod(ntuple(e -> e < d ? c.count[e] : 1, Val(N)))
-        c.start[d] + rem(div(j - 1, stride), c.count[d]) * c.step[d]
+        s = prod(ntuple(e -> e < d ? side[e] : 1, Val(N)))
+        lo[d] + rem(div(u, s), side[d]) + 1
     end
 end
-ncolorsites(c::Color) = prod(c.count)
 
-@inline function _claim!(claim, c::Int32, won::UInt32)
-    c > 0 && @inbounds Atomix.@atomic claim[c] max won      # 0 < c ≤ capacity = length(claim)
+# attempts in one stay: n / s, the fractional part rounded up with probability rem(n, s) / s
+@inline _stay_attempts(n, s, r::UInt32) = div(n, s) + (bounded(r, s) < rem(n, s))
+
+# draw local index of attempt k (1:n; 0 draws the stay's length) in the MCS's phase number q
+# (1:P): both < 2^16 (checked)
+@inline _block_lid(q, k) = UInt32(q) << 16 | UInt32(k)
+
+# blk ≤ nblocks: one work item per block in a phase, and the serial pass runs alone
+@inline _count!(cnt, blk) = (@inbounds cnt[blk] += Int32(1); nothing)
+
+# The serial list (`nothing` without whole-cell connectivity): the deferred copies of a
+# phase, each block's draw indices in its own segment of `lid` (`cap` slots, in draw order)
+# with the block's count in `filled`, the phase's total in `count`, the refusals for want of
+# window (read into `stats.connectivity_deferred`), and whether a veto without window
+# defers its undecided copies (`exact`). A stay makes at most `cap` attempts and lists each
+# copy at most once, so filled[blk] ≤ cap.
+@inline function _push_serial!(sl, blk, lid)
+    # bounds: blk ≤ nblocks = length(filled); one work item per block in a phase writes it
+    i = @inbounds sl.filled[blk] += UInt32(1)
+    # bounds: i ≤ cap, so (blk - 1) * cap + i ≤ nblocks * cap = length(lid)
+    @inbounds sl.lid[(blk - 1) * sl.cap + i] = lid
+    Atomix.@atomic sl.count[1] += UInt32(1)              # count has one entry
     return nothing
 end
-@inline _won(claim, c::Int32, won::UInt32) = c <= 0 || @inbounds(claim[c]) == won
-# a shared read of `c` survives unless a higher-priority copy writes `c`
-@inline _unwritten(wclaim, c::Int32, won::UInt32) = c <= 0 || @inbounds(wclaim[c]) <= won
 
-# Claims. Every cell a copy touches (old, new, `f.claims`, `f.reads`) takes `claim[c] max won`;
-# the cells it writes (old, new, `f.claims`) also take `wclaim[c] max won`. A copy commits
-# if it has the top priority on every cell it writes and no higher-priority copy writes a
-# cell it reads, so two committed copies never write the same cell nor one read what the
-# other writes, while readers share. Without `f.reads`, `wclaim` is never touched.
-#
-# Track (D-140): `tk` is `nothing` (no track) or `(; track, dH, acc)`. An accepted proposal
-# writes its tracked value into `dH[j]`; a committing copy adds it into `acc[t]` (one target
-# per site per colour: no atomics, nothing zeroed per colour). The host reduces `acc` only at
-# read points (`_fold_track!`). Without a track the kernels are the untracked ones
-# (`propose_kernel!`, `commit_kernel!`): no `tk` argument at all, the same code as before the
-# track existed.
-
-@inline function propose_body!(j, prio, source, claim, wclaim, status, st, f, p, ctx, law, key,
-        mcs, color, idbits, tk = nothing)
+# One attempt. `SERIAL = false` in a phase (copies that need the floods are listed); `true`
+# in the serial pass (the floods run, a veto decides at once).
+@inline function block_attempt!(
+        blk, st, f, p, ctx, law, key, mcs, lo, side, lid, tk, cnt, status, sl,
+        ::Val{SERIAL}
+    ) where {SERIAL}
     lat = ctx.lattice
-    x = color_site(color, j)
+    rd, ra, rs, _ = draw(key, mcs, blk, STREAM_BLOCK, lid)
+    x = block_site(lo, side, rs)
     t = linear_index(lat, x)
-    rd, ra, rp, _ = draw(key, mcs, t, STREAM_PROPOSAL)
-    dir = bounded(rd, length(ctx.proposal)) + 1
+    dir = _source_dir(rd, st.ownership, ctx, t, x)
+    dir == 0 && return nothing
+    # bounds: dir ∈ 1:K, K = length(ctx.proposal)
     inside, y = shift(lat, x, @inbounds ctx.proposal.offsets[dir])
-    won = UInt32(0)
-    s = 0
-    if inside && is_mobile(ctx.mobility, t) && is_mobile(ctx.mobility, linear_index(lat, y))
-        s = linear_index(lat, y)
-        a = @inbounds st.σ[t]
-        b = @inbounds st.σ[s]
-        if a != b
-            prop = Proposal(t, s, x, dir, a, b)
-            if f.constraint(st, p, prop, ctx)
-                dH0 = f.delta_H(st, p, prop, ctx)
-                temperature = f.temperature(st, p, prop, ctx)
-                T = typeof(temperature)
-                dH = _effective_dH(f, dH0, temperature, st, p, prop, ctx)
-                if !isfinite(dH)
-                    @inbounds Atomix.@atomic status[1] |= STATUS_NONFINITE     # status has 1 entry
-                elseif accept(law, T(dH), temperature, uniform(T, ra))
-                    # random high bits | color-local index: unique and nonzero
-                    won = ((rp >> idbits) << idbits) | (j % UInt32)          # j ≤ ncolorsites < 2^idbits
-                    # j ≤ ncolorsites ≤ maxsites = length(tk.dH)
-                    tk === nothing || (@inbounds tk.dH[j] = tk.track(st, p, prop, ctx, dH0))
-                    _claim!(claim, a, won)
-                    _claim!(claim, b, won)
-                    writes = f.claims(st, p, prop, ctx)
-                    for c in writes
-                        _claim!(claim, Int32(c), won)
-                    end
-                    if has_reads(f)
-                        _claim!(wclaim, a, won)
-                        _claim!(wclaim, b, won)
-                        for c in writes
-                            _claim!(wclaim, Int32(c), won)
-                        end
-                        for c in f.reads(st, p, prop, ctx)
-                            _claim!(claim, Int32(c), won)
-                        end
-                    end
-                end
+    (inside && is_mobile(ctx.mobility, t)) || return nothing
+    s = linear_index(lat, y)
+    is_mobile(ctx.mobility, s) || return nothing
+    a = @inbounds st.ownership[t]
+    b = @inbounds st.ownership[s]
+    a == b && return nothing
+    prop = Proposal(t, s, x, dir, a, b)
+    if !SERIAL && has_defer(f) && _defer(f)(st, p, prop, ctx)
+        _push_serial!(sl, blk, lid)
+        return nothing
+    end
+    f.constraint(st, p, prop, ctx) || return nothing
+    dH0 = f.delta_H(st, p, prop, ctx)
+    temperature = f.temperature(st, p, prop, ctx)
+    T = typeof(temperature)
+    dH = _effective_dH(f, dH0, temperature, st, p, prop, ctx)
+    if !isfinite(dH)
+        @inbounds Atomix.@atomic status[1] |= STATUS_NONFINITE     # status has 1 entry
+        return nothing
+    end
+    _accept(law, st.ownership, ctx, prop, T(dH), temperature, uniform(T, ra)) ||
+        return nothing
+    # the whole-cell veto after the draw, as `SequentialCPM`
+    if has_post(f)
+        code = _post(f)(st, p, prop, ctx, SERIAL ? GlobalSearch() : GlobalLocal())
+        if !SERIAL && code == GLOBAL_WINDOW
+            # a veto without window: the serial pass decides
+            if sl.exact
+                _push_serial!(sl, blk, lid)
+                return nothing
             end
+            code = _post(f)(st, p, prop, ctx, GlobalSearch())
+        end
+        if code != GLOBAL_PASS
+            code == GLOBAL_WINDOW && Atomix.@atomic sl.deferred[1] += UInt32(1)
+            return nothing
         end
     end
-    @inbounds prio[j] = won
-    @inbounds source[j] = s
-end
-
-@inline function commit_body!(j, st, claim, next_claim, wclaim, next_wclaim, prio, source, f, p,
-        ctx, color, nclear, nthreads, tk = nothing)
-    c = j
-    while c <= nclear                     # clear the other claim buffers for the next color
-        @inbounds next_claim[c] = UInt32(0)
-        has_reads(f) && (@inbounds next_wclaim[c] = UInt32(0))
-        c += nthreads
-    end
-    won = @inbounds prio[j]
-    if won != 0
-        lat = ctx.lattice
-        x = color_site(color, j)
-        t = linear_index(lat, x)
-        s = @inbounds source[j]
-        a = @inbounds st.σ[t]
-        b = @inbounds st.σ[s]
-        prop = Proposal(t, s, x, 0, a, b)
-        ok = _won(claim, a, won) && _won(claim, b, won)
-        for extra in f.claims(st, p, prop, ctx)
-            ok &= _won(claim, Int32(extra), won)
-        end
-        if has_reads(f)
-            for r in f.reads(st, p, prop, ctx)
-                ok &= _unwritten(wclaim, Int32(r), won)
-            end
-        end
-        if ok
-            @inbounds st.σ[t] = b
-            f.commit!(st, p, prop, ctx)
-            # t ≤ nsites = length(tk.acc); dH[j] was written by this proposal (won ≠ 0)
-            tk === nothing || (@inbounds tk.acc[t] += tk.dH[j])
-        end
-    end
-end
-
-struct CheckerboardCache{N, P, S, C, W, B, TK, K1, K2, CO}
-    prio::P
-    source::S
-    claims::NTuple{2, C}
-    # write claims; `nothing` without `f.reads`, so the kernels get ghost (zero-size)
-    # arguments instead of dead buffers (P6.0b3: two dead buffer arguments cost 3 % on Metal)
-    wclaims::NTuple{2, W}
-    status::B
-    # track buffers (D-140): `nothing` without `f.track`, else `(; dH, acc)`: the per-colour
-    # scratch (maxsites) and the per-site accumulator (nsites), in the track's scalar type
-    track::TK
-    colors::Vector{Color{N}}
-    groupsize::Vector{Int}            # per color; 0 = let the backend choose
-    order::Vector{Int}
-    buffer::Base.RefValue{Int}        # claim buffer the next color uses (always cleared)
-    idbits::Int
-    propose!::K1
-    commit!::K2
-    # whole-cell connectivity (P6.9a): `nothing`, or the lists, counter and kernels of
-    # `ConnBuffers`; without it the colour loop is exactly the one above
-    conn::CO
-end
-
-# Dedicated kernels for the hot path (`@Const` marks read-only buffers for the device).
-@kernel function propose_kernel!(prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits)
-    j = @index(Global, Linear)
-    propose_body!(j, prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits)
-end
-@kernel function commit_kernel!(st, claim, next_claim, wclaim, next_wclaim, @Const(prio), @Const(source), f, p, ctx,
-        color, nclear, nthreads)
-    j = @index(Global, Linear)
-    commit_body!(j, st, claim, next_claim, wclaim, next_wclaim, prio, source, f, p, ctx, color, nclear, nthreads)
-end
-# the tracked kernels (D-140): the same bodies with the track buffers
-@kernel function propose_track_kernel!(prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits, tk)
-    j = @index(Global, Linear)
-    propose_body!(j, prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits, tk)
-end
-@kernel function commit_track_kernel!(st, claim, next_claim, wclaim, next_wclaim, @Const(prio), @Const(source), f, p, ctx,
-        color, nclear, nthreads, tk)
-    j = @index(Global, Linear)
-    commit_body!(j, st, claim, next_claim, wclaim, next_wclaim, prio, source, f, p, ctx, color, nclear, nthreads, tk)
-end
-
-function CheckerboardCache(backend, lat::Lattice{N}, f::CPMFunction, ncell::Int,
-        proposal = relation(VonNeumann(1), lat)) where {N}
-    r, w = reach(f.footprint, proposal)
-    s = r + w + 1
-    cs = colors(lat, s)
-    maxsites = maximum(ncolorsites, cs)
-    idbits = max(1, ceil(Int, log2(maxsites + 1)))
-    idbits <= 24 || throw(ArgumentError(
-        "a color class has $maxsites sites; 32-bit claim priorities support at most 2^24"))
-    zeros_u32(n) = KernelAbstractions.zeros(backend, UInt32, n)
-    return CheckerboardCache(zeros_u32(maxsites),
-        KernelAbstractions.zeros(backend, Int, maxsites),
-        (zeros_u32(max(ncell, 1)), zeros_u32(max(ncell, 1))),
-        has_reads(f) ? (zeros_u32(max(ncell, 1)), zeros_u32(max(ncell, 1))) : (nothing, nothing),
-        zeros_u32(1), _track_buffers(backend, f.track, maxsites, nsites(lat)), Vector{Color{N}}(cs), [_groupsize(backend, ncolorsites(c)) for c in cs],
-        collect(1:length(cs)), Ref(1), idbits, _kernels(backend, f.track)...,
-        _conn_buffers(backend, f.connectivity, maxsites))
-end
-
-_track_buffers(backend, ::Nothing, maxsites, n) = nothing
-function _track_buffers(backend, track, maxsites, n)
-    T = track_eltype(track)
-    return (; track, dH = KernelAbstractions.zeros(backend, T, maxsites), acc = KernelAbstractions.zeros(backend, T, n))
-end
-_kernels(backend, ::Nothing) = (propose_kernel!(backend), commit_kernel!(backend))
-_kernels(backend, track) = (propose_track_kernel!(backend), commit_track_kernel!(backend))
-# kernel arguments: the track buffers are appended only when tracking (type-level)
-_with_track(args, ::Nothing) = args
-_with_track(args, tk) = (args..., tk)
-
-# On the CPU backend every workgroup beyond the first is a spawned task. Small colors run
-# inline as one workgroup; large ones split into one workgroup per thread of at least
-# CPU_GRAIN sites. (Multithreaded launches of ~1000 sites were 6× slower than inline.)
-const CPU_GRAIN = 8192
-_groupsize(backend, n) = 0
-_groupsize(::KernelAbstractions.CPU, n) = max(cld(n, Threads.nthreads()), min(n, CPU_GRAIN))
-
-function checkerboard_mcs!(st, cache::CheckerboardCache, f::F, p, ctx, law::L,
-        key::RNGKey, mcs::Integer) where {F, L}
-    ncell = length(cache.claims[1])
-    order = _color_order!(cache.order, key, mcs)
-    buf = cache.buffer[]
-    for ci in order
-        color = cache.colors[ci]
-        n = ncolorsites(color)
-        claim, next_claim = cache.claims[buf], cache.claims[3 - buf]
-        wclaim, next_wclaim = cache.wclaims[buf], cache.wclaims[3 - buf]
-        g = cache.groupsize[ci]
-        pargs = _with_track((cache.prio, cache.source, claim, wclaim, cache.status, st, f, p, ctx, law, key, mcs,
-            color, cache.idbits), cache.track)
-        cargs = _with_track((st, claim, next_claim, wclaim, next_wclaim, cache.prio, cache.source, f, p, ctx, color, ncell, n),
-            cache.track)
-        if cache.conn !== nothing           # whole-cell connectivity (a type-level branch)
-            _conn_color!(cache.conn, g, n, (cache.prio, cache.source, claim, wclaim, cache.status, st, f, p, ctx, law,
-                key, mcs, color, cache.idbits, cache.track), (st, claim, next_claim, wclaim, next_wclaim, cache.prio,
-                cache.source, f, p, ctx, color, ncell, n, cache.track))
-        elseif g >= n                   # CPU, one workgroup: plain loops (see `_launch`)
-            for j in 1:n
-                propose_body!(j, pargs...)
-            end
-            for j in 1:n
-                commit_body!(j, cargs...)
-            end
-        else
-            workgroupsize = g == 0 ? nothing : g
-            cache.propose!(pargs...; ndrange = n, workgroupsize)
-            cache.commit!(cargs...; ndrange = n, workgroupsize)
-        end
-        buf = 3 - buf
-    end
-    # the next color's buffer was cleared by the last commit; with an odd number of colors
-    # that is not buffer 1, so the parity persists across MCS
-    cache.buffer[] = buf
-    return length(order) * _conn_launches(cache.conn)
-end
-
-function _color_order!(order, key::RNGKey, mcs::Integer)
-    n = length(order)
-    order .= 1:n
-    for i in n:-1:2
-        r, _, _, _ = draw(key, mcs, i, STREAM_COLOR_ORDER)
-        j = bounded(r, i) + 1
-        order[i], order[j] = order[j], order[i]
-    end
-    return order
-end
-
-# ---------------------------------------------------------------------------------------
-# Whole-cell connectivity on the checkerboard (P6.9a, D-075 Q6)
-#
-# Per colour, between the propose and commit kernels:
-#  - the copies that need the exact floods (`f.defer`: cell-scope `pieces`, an inline
-#    `Global` without window) are listed by the propose kernel and run in list order by one
-#    work item over the flood scratch (`serial_conn_kernel!`; a host loop on the CPU). They
-#    read only cells no other copy of the colour writes (the claims), so σ is as at propose;
-#  - the accepted copies whose `Global` local test fails are compacted into a list (an
-#    atomic counter) instead of claiming. The deferred kernel searches each one (in its
-#    window: an `MVector` stack and visited bits, no allocation), raises its claims if it
-#    passes, so the commit is unchanged, and counts a refusal for want of window in
-#    `deferred` (read into `stats.connectivity_deferred` at host read points). A veto
-#    without window searches exactly over the flood scratch: the list then runs in order
-#    on one work item (`global_serial_kernel!`).
-# The commit kernel resets both counters. Extra launches per colour: one per list the model
-# has (`_conn_launches`), so 4 per MCS in 2D (4 colours) for a `Global` veto.
-
-struct ConnBuffers{G, K1, K2, K3, K4, K5}
-    gl::G               # (; glist, gcount, slist, scount, deferred)
-    host::Bool          # the CPU backend: the lists run as host loops
-    post::Bool          # the model has a `Global` veto (the deferred list)
-    exact::Bool         # some veto has no window: the deferred list runs serially
-    defer::Bool         # the model defers copies to the serial floods (the serial list)
-    propose!::K1
-    serial!::K2
-    global!::K3
-    global_serial!::K4
-    commit!::K5
-end
-
-_conn_buffers(backend, ::Nothing, maxsites) = nothing
-function _conn_buffers(backend, h::ConnectivityHooks, maxsites)
-    z(T, n) = KernelAbstractions.zeros(backend, T, n)
-    gl = (; glist = z(Int32, maxsites), gcount = z(UInt32, 1), slist = z(Int32, maxsites), scount = z(UInt32, 1),
-        deferred = z(UInt32, 1))
-    return ConnBuffers(gl, backend isa KernelAbstractions.CPU, h.post !== nothing, h.exact_veto, h.defer !== nothing,
-        propose_conn_kernel!(backend), serial_conn_kernel!(backend), global_conn_kernel!(backend),
-        global_serial_kernel!(backend), commit_conn_kernel!(backend))
-end
-
-_conn_launches(::Nothing) = 2
-_conn_launches(c::ConnBuffers) = 2 + c.post + c.defer
-
-# the claims of an accepted copy (as `propose_body!`)
-@inline function _raise_claims!(claim, wclaim, st, f, p, prop, ctx, won)
-    a, b = prop.old, prop.new
-    _claim!(claim, a, won)
-    _claim!(claim, b, won)
-    writes = f.claims(st, p, prop, ctx)
-    for c in writes
-        _claim!(claim, Int32(c), won)
-    end
-    if has_reads(f)
-        _claim!(wclaim, a, won)
-        _claim!(wclaim, b, won)
-        for c in writes
-            _claim!(wclaim, Int32(c), won)
-        end
-        for c in f.reads(st, p, prop, ctx)
-            _claim!(claim, Int32(c), won)
-        end
-    end
+    # t ≤ nsites: the track has one writer per site at a time
+    tk === nothing || (@inbounds tk.acc[t] += tk.track(st, p, prop, ctx, dH0))
+    @inbounds st.ownership[t] = b
+    f.commit!(st, p, prop, ctx)
+    _count!(cnt, blk)
     return nothing
 end
 
-# append colour index `j` to a list (each j at most once per colour: count ≤ maxsites = length)
-@inline function _push_list!(list, count, j)
-    i = Atomix.@atomic count[1] += UInt32(1)        # count has one entry
-    @inbounds list[i] = Int32(j)
-    return nothing
-end
-
-# `propose_body!` with the connectivity hooks: `SERIAL = false` in the propose kernel (copies
-# that need the floods are listed, the veto runs its local test and lists undecided copies),
-# `true` in the serial kernel (the floods run, the veto decides at once)
-@inline function propose_conn_body!(j, prio, source, claim, wclaim, status, st, f, p, ctx, law, key,
-        mcs, color, idbits, tk, gl, ::Val{SERIAL}) where {SERIAL}
-    lat = ctx.lattice
-    x = color_site(color, j)
-    t = linear_index(lat, x)
-    rd, ra, rp, _ = draw(key, mcs, t, STREAM_PROPOSAL)
-    dir = bounded(rd, length(ctx.proposal)) + 1
-    inside, y = shift(lat, x, @inbounds ctx.proposal.offsets[dir])
-    won = UInt32(0)
-    s = 0
-    if inside && is_mobile(ctx.mobility, t) && is_mobile(ctx.mobility, linear_index(lat, y))
-        s = linear_index(lat, y)
-        a = @inbounds st.σ[t]
-        b = @inbounds st.σ[s]
-        if a != b
-            prop = Proposal(t, s, x, dir, a, b)
-            if !SERIAL && has_defer(f) && _defer(f)(st, p, prop, ctx)
-                _push_list!(gl.slist, gl.scount, j)                     # the serial kernel runs it
-            elseif f.constraint(st, p, prop, ctx)
-                dH0 = f.delta_H(st, p, prop, ctx)
-                temperature = f.temperature(st, p, prop, ctx)
-                T = typeof(temperature)
-                dH = _effective_dH(f, dH0, temperature, st, p, prop, ctx)
-                if !isfinite(dH)
-                    @inbounds Atomix.@atomic status[1] |= STATUS_NONFINITE     # status has 1 entry
-                elseif accept(law, T(dH), temperature, uniform(T, ra))
-                    won = ((rp >> idbits) << idbits) | (j % UInt32)          # as `propose_body!`
-                    code = has_post(f) ? _post(f)(st, p, prop, ctx, SERIAL ? GlobalSearch() : GlobalLocal()) : GLOBAL_PASS
-                    if code == GLOBAL_PASS || (code == GLOBAL_WINDOW && !SERIAL)
-                        # j ≤ ncolorsites ≤ maxsites = length(tk.dH)
-                        tk === nothing || (@inbounds tk.dH[j] = tk.track(st, p, prop, ctx, dH0))
-                        if code == GLOBAL_PASS
-                            _raise_claims!(claim, wclaim, st, f, p, prop, ctx, won)
-                        else
-                            _push_list!(gl.glist, gl.gcount, j)           # the deferred kernel decides
-                        end
-                    else
-                        code == GLOBAL_WINDOW && Atomix.@atomic gl.deferred[1] += UInt32(1)
-                        won = UInt32(0)
-                    end
-                end
-            end
-        end
-    end
-    @inbounds prio[j] = won
-    @inbounds source[j] = s
-end
-
-# the deferred `Global` search of list entry `i` (its copy was accepted with priority prio[j])
-@inline function global_deferred_body!(i, prio, source, claim, wclaim, st, f, p, ctx, color, gl)
-    j = Int(@inbounds gl.glist[i])                   # i ≤ gcount ≤ maxsites
-    won = @inbounds prio[j]
-    lat = ctx.lattice
-    x = color_site(color, j)
-    t = linear_index(lat, x)
-    s = @inbounds source[j]
-    prop = Proposal(t, s, x, 0, @inbounds(st.σ[t]), @inbounds(st.σ[s]))
-    code = _post(f)(st, p, prop, ctx, GlobalSearch())
-    if code == GLOBAL_PASS
-        _raise_claims!(claim, wclaim, st, f, p, prop, ctx, won)
+# one work item's stay (the block at `bc`) in phase number q (offset `off`): its attempts
+# one after another; with one switch a stay makes exactly n attempts (no draw)
+@inline function block_stay!(
+        bc, st, f, p, ctx, law, key, mcs, layout, off, s, q, tk, cnt, status, sl
+    )
+    blk = block_index(layout, bc)
+    lo, side = block_region(layout, bc, off)
+    n = prod(side)
+    m = if s == 1
+        n
     else
-        code == GLOBAL_WINDOW && Atomix.@atomic gl.deferred[1] += UInt32(1)
-        @inbounds prio[j] = UInt32(0)
+        _stay_attempts(n, s, first(draw(key, mcs, blk, STREAM_BLOCK, _block_lid(q, 0))))
+    end
+    for k in 1:m
+        block_attempt!(
+            blk, st, f, p, ctx, law, key, mcs, lo, side,
+            _block_lid(q, k), tk, cnt, status, sl, Val(false)
+        )
     end
     return nothing
 end
 
-@kernel function propose_conn_kernel!(prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits, tk, gl)
-    j = @index(Global, Linear)
-    propose_conn_body!(j, prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits, tk, gl, Val(false))
+# The arguments of a work item's stay (`block_stay!` after the block coordinates) from the
+# sweep's launch arguments `a` (a `_LaunchArgs`: the cache's run-constant `args` with the
+# round's `p`, `mcs`, `off` and `q`). The copy functions see the number of completed MCS as
+# `ctx.mcs` (`sweep_ctx`). The kernel unpacks them in its body, so a work item's loop reads
+# no field of `a`: a call per work item that unpacks them costs about 10% of a CPU sweep.
+function _stay_args(a)
+    return (
+        a.st, a.f, a.p, sweep_ctx(a.ctx, a.mcs), a.law, a.key, a.mcs, a.layout, a.off, a.s,
+        a.q, a.tk, a.cnt, a.status, a.sl,
+    )
 end
-# one work item: the listed copies in list order, over the flood scratch
-@kernel function serial_conn_kernel!(prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits, tk, gl)
-    _ = @index(Global, Linear)
-    for i in 1:Int(@inbounds gl.scount[1])
-        propose_conn_body!(Int(@inbounds gl.slist[i]), prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs,
-            color, idbits, tk, gl, Val(true))
-    end
-end
-@kernel function global_conn_kernel!(prio, @Const(source), claim, wclaim, st, f, p, ctx, color, gl)
+
+# one work item per block, the blocks in linear order (first axis fastest)
+@kernel function block_kernel!(a)
     i = @index(Global, Linear)
-    if i <= Int(@inbounds gl.gcount[1])
-        global_deferred_body!(i, prio, source, claim, wclaim, st, f, p, ctx, color, gl)
-    end
-end
-# one work item: the deferred list in order (a veto without window: the exact search)
-@kernel function global_serial_kernel!(prio, @Const(source), claim, wclaim, st, f, p, ctx, color, gl)
-    _ = @index(Global, Linear)
-    for i in 1:Int(@inbounds gl.gcount[1])
-        global_deferred_body!(i, prio, source, claim, wclaim, st, f, p, ctx, color, gl)
-    end
-end
-@kernel function commit_conn_kernel!(st, claim, next_claim, wclaim, next_wclaim, @Const(prio), @Const(source), f, p, ctx,
-        color, nclear, nthreads, tk, gl)
-    j = @index(Global, Linear)
-    commit_body!(j, st, claim, next_claim, wclaim, next_wclaim, prio, source, f, p, ctx, color, nclear, nthreads, tk)
-    if j == 1                                        # the lists were consumed: empty them
-        @inbounds gl.gcount[1] = UInt32(0)
-        @inbounds gl.scount[1] = UInt32(0)
-    end
+    block_stay!(block_coords(a.layout, i), _stay_args(a)...)
 end
 
-# One colour with the connectivity hooks: propose, the serial list, the deferred list, commit.
-function _conn_color!(c::ConnBuffers, g, n, pargs, cargs)
-    gl = c.gl
-    prio, source, claim, wclaim, status, st, f, p, ctx, law, key, mcs, color, idbits, tk = pargs
-    if g >= n
-        for j in 1:n
-            propose_conn_body!(j, pargs..., gl, Val(false))
+# the phase's listed copies, block after block in linear order and each block's in draw
+# order, then the list is emptied (one work item); the walk stops after the
+# last listed copy, so a phase with none reads one word
+function serial_pass!(st, f, p, ctx, law, key, mcs, layout, off, tk, cnt, status, sl)
+    left = Int(@inbounds sl.count[1])                    # count has one entry
+    for blk in 1:length(sl.filled)
+        left <= 0 && break
+        m = Int(@inbounds sl.filled[blk])                # bounds: blk ≤ length(filled)
+        m == 0 && continue
+        lo, side = block_region(layout, block_coords(layout, blk), off)
+        for i in 1:m
+            # bounds: i ≤ filled[blk] ≤ cap (see `_push_serial!`)
+            lid = @inbounds sl.lid[(blk - 1) * sl.cap + i]
+            block_attempt!(
+                blk, st, f, p, ctx, law, key, mcs, lo, side, lid, tk, cnt, status, sl,
+                Val(true)
+            )
         end
+        @inbounds sl.filled[blk] = UInt32(0)             # bounds: blk ≤ length(filled)
+        left -= m
+    end
+    @inbounds sl.count[1] = UInt32(0)                    # count has one entry
+    return nothing
+end
+# the serial pass with the sweep's launch arguments `a` (as `_stay_args`)
+function _serial_pass!(a)
+    return serial_pass!(
+        a.st, a.f, a.p, sweep_ctx(a.ctx, a.mcs), a.law, a.key, a.mcs, a.layout, a.off,
+        a.tk, a.cnt, a.status, a.sl
+    )
+end
+
+@kernel function serial_kernel!(a)
+    _ = @index(Global, Linear)
+    _serial_pass!(a)
+end
+
+# moments re-center once per MCS (the commits only accumulate, `lockless`); c ≤ capacity
+@kernel function recenter_kernel!(a)
+    c = @index(Global, Linear)
+    cell = a.st.cell
+    # bounds: launched over 1:capacity, the length of the cell columns
+    _recenter!(cell, a.ctx.lattice, c, @inbounds cell.volume[c])
+end
+
+mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, L, A}
+    const layout::BlockLayout{N}
+    const switches::Int               # a stay makes n / switches attempts (n sites)
+    const order::Vector{Int}          # the MCS's phase offsets (1:k^N), P of them
+    const status::B
+    const track::TK                   # `nothing`, or `(; track, acc)` (acc per site)
+    # committed copies per block (Int32), folded at the read points
+    const cnt::CN
+    const serial::SL                  # `nothing`, or the serial list (see `_push_serial!`)
+    # the lattice distance a copy reads and writes around its target
+    const reach::Int
+    const kernel::K1
+    const serial!::K2
+    const recenter!::K3
+    # The run-constant launch arguments: `launch`, the host objects (the state, the device
+    # functions, the context, the law, the key, the layout and the arrays above), and
+    # `args`, the same converted once (`_LaunchArgs`) in the task `task`. `p` is a round
+    # value, converted per launch, since a parameter write replaces it. `sync_launch!`
+    # converts them again when the integrator's objects are no longer the ones in `launch`,
+    # or when another task steps the integrator.
+    launch::L
+    args::A
+    task::Task
+end
+
+# the sweep's run-constant arguments: `launch` (`(; st, f, ctx, law, key)`, the
+# integrator's) with the cache's own layout and arrays
+function _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
+    return merge(launch, (; layout, s = switches, tk, cnt, status, sl))
+end
+function _sweep_launch(c::CheckerboardCache, launch)
+    return _sweep_launch(launch, c.layout, c.switches, c.track, c.cnt, c.status, c.serial)
+end
+
+# The converted arguments follow the integrator, as a field phase's binding does
+# (`FieldPhase`), by the identity check of `launch_args.jl`: before each MCS the host
+# objects they were converted from, and the task that converted them, are compared with
+# the integrator's current ones and the current task, and a difference converts them
+# again (cold, past an inference barrier) after an empty launch with the plain arguments.
+#
+# The state's and the context's arrays are written in place (`set_state!`, `reinit!`,
+# checkpoint restore, the frozen refresh), so a run in one task converts once.
+sync_launch!(cache, launch) = nothing
+function sync_launch!(c::CheckerboardCache, launch)
+    _launch_holds(c.launch, c.task, _sweep_launch(c, launch)) ||
+        Base.invokelatest(_relaunch!, c, launch)
+    return nothing
+end
+function _relaunch!(c::CheckerboardCache, launch)
+    full = _sweep_launch(c, launch)
+    _handoff!(KernelAbstractions.get_backend(c.status), full)
+    c.args = _launch_args(c.kernel, full)
+    c.launch = full
+    c.task = current_task()
+    return nothing
+end
+
+# fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
+const DEVICE_MIN_BLOCKS = 256
+# The workgroup size of a phase launch, in blocks, the same on every backend. KA's CPU
+# backend runs each workgroup whole on one task, with at most one task per thread, and a
+# launch of one workgroup on the calling task. With 256, the small 2D lattices (60 to 150
+# blocks per phase, about one attempt per block) run each phase on the calling task: tasks
+# spawned for them cost more than they saved (measured with 64 and with one workgroup per
+# thread). A large lattice still fills every thread, and 256 work items are a common GPU
+# workgroup. Each phase ends at a barrier, so a thread per busy core stalls on any other
+# process: leave the OS a spare CPU.
+const BLOCK_GROUP = 256
+
+"""
+The default `parts` of a `d`-dimensional lattice: about 64 phases per MCS (8 in 2D, 4 in
+3D), the density that matched `SequentialCPM` kinetics in 2D and 3D.
+"""
+default_parts(N::Int) = max(2, round(Int, 64^(1 / N)))
+
+# `launch`: the sweep's run-constant kernel arguments `(; st, f, ctx, law, key)` (the
+# integrator's state, device functions, context, law and key), converted once with the
+# cache's own into `args`
+function CheckerboardCache(
+        backend, lat::Lattice{N}, f::CPMFunction, proposal; region = nothing,
+        parts = nothing,
+        switches = 1, min_read = 0, launch
+    ) where {N}
+    r, w = reach(f.footprint, proposal)
+    r = max(r, min_read, _window(f.connectivity))
+    need = max(r + w, 1)
+    k = parts === nothing ? default_parts(N) : parts
+    k >= 2 || throw(ArgumentError("CheckerboardCPM(; parts = $k): use at least 2"))
+    b = region === nothing ? cld(need, k - 1) : region
+    b >= 1 && (k - 1) * b >= need || throw(
+        ArgumentError(
+            "CheckerboardCPM(; region = $b, parts = $k): the model's copy footprint needs \
+                (parts - 1) × region ≥ $need"
+        )
+    )
+    layout = BlockLayout(lat.dims, b, k)
+    nbox = boxsize(layout)
+    switches >= 1 ||
+        throw(ArgumentError("CheckerboardCPM(; switches = $switches): use at least 1"))
+    # `attempts = a` runs the phases of `a` MCS: each phase a fresh draw of its sub-region,
+    # and its attempts draws of their own (the phase number q is in their address)
+    P = k^N * switches * f.attempts
+    (nbox < 2^16 && P < 2^16) || throw(
+        ArgumentError(
+            "CheckerboardCPM(; region = $b, parts = $k, switches = $switches) with \
+                attempts = $(f.attempts): at most 2^16 - 1 sites per sub-region and \
+                phases per MCS"
+        )
+    )
+    z(T, n) = KernelAbstractions.zeros(backend, T, n)
+    tk = if f.track === nothing
+        nothing
     else
-        c.propose!(pargs..., gl; ndrange = n, workgroupsize = g == 0 ? nothing : g)
+        (; f.track, acc = z(track_eltype(f.track), nsites(lat)))
     end
-    if c.defer
-        if c.host
-            for i in 1:Int(gl.scount[1])
-                propose_conn_body!(Int(gl.slist[i]), pargs..., gl, Val(true))
-            end
-        else
-            c.serial!(pargs..., gl; ndrange = 1, workgroupsize = 1)
-        end
-    end
-    if c.post
-        if c.host
-            for i in 1:Int(gl.gcount[1])
-                global_deferred_body!(i, prio, source, claim, wclaim, st, f, p, ctx, color, gl)
-            end
-        elseif c.exact
-            c.global_serial!(prio, source, claim, wclaim, st, f, p, ctx, color, gl; ndrange = 1, workgroupsize = 1)
-        else
-            c.global!(prio, source, claim, wclaim, st, f, p, ctx, color, gl; ndrange = n)
-        end
-    end
-    if g >= n
-        for j in 1:n
-            commit_body!(j, cargs...)
-        end
-        gl.gcount[1] = UInt32(0)
-        gl.scount[1] = UInt32(0)
+    cnt = z(Int32, nblocks(layout))
+    sl = if f.connectivity === nothing
+        nothing
     else
-        c.commit!(cargs..., gl; ndrange = n, workgroupsize = g == 0 ? nothing : g)
+        (;
+            lid = z(UInt32, nblocks(layout) * cld(nbox, switches)),
+            filled = z(UInt32, nblocks(layout)), cap = cld(nbox, switches),
+            count = z(UInt32, 1), deferred = z(UInt32, 1),
+            exact = f.connectivity.exact_veto,
+        )
     end
+    n = nblocks(layout)
+    backend isa KernelAbstractions.CPU || n >= DEVICE_MIN_BLOCKS ||
+        @warn "CheckerboardCPM on a device: $n work items per phase \
+            (blocks $(layout.nblocks)) leave the GPU mostly idle; a lattice this small \
+                runs as fast or faster on the CPU" maxlog = 1
+    status = z(UInt32, 1)
+    kernel = block_kernel!(backend)
+    full = _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
+    c = CheckerboardCache(
+        layout, switches, zeros(Int, P), status, tk,
+        cnt, sl, need, kernel, serial_kernel!(backend), recenter_kernel!(backend),
+        full, _launch_args(kernel, full), current_task()
+    )
+    # fourteen positional fields are easy to permute (two defects of that shape once):
+    # read back the ones a swap would corrupt, once per `init`
+    @assert c.layout === layout && c.switches == switches && c.reach == need &&
+        c.serial === sl
+    return c
+end
+
+# the window of the model's windowed `Global` searches (0: none)
+_window(::Nothing) = 0
+_window(h::ConnectivityHooks) = h.window
+
+# whether the serial pass runs after each phase (a type-level choice: a model with copies to
+# defer)
+_serial_pass(::Nothing, f) = false
+_serial_pass(sl, f) = has_defer(f) || (has_post(f) && sl.exact)
+
+# The sweep of MCS `mcs + 1` with parameters `p`. `part = (j, n)`: pass `j` of `n` of a
+# sub-MCS `Repeat`, the phases `(j-1)·P÷n+1 : j·P÷n` of the MCS's `P` (the whole MCS is
+# `(1, 1)`); each pass ends with the moments re-centered. Every phase is one launch on every
+# backend, with the cache's converted `args` and the round values `p`, `mcs`, `off` and
+# `q`, followed by the serial pass when the model defers copies to it.
+function checkerboard_mcs!(
+        cache::CheckerboardCache{N}, p, mcs::Integer, part::NTuple{2, Int} = (1, 1)
+    ) where {N}
+    a0 = cache.args
+    order = cache.order
+    for q in eachindex(order)
+        r, _, _, _ = draw(a0.key, mcs, q, STREAM_COLOR_ORDER, 2)
+        order[q] = bounded(r, cache.layout.k^N) + 1
+    end
+    l = cache.layout
+    serial = _serial_pass(cache.serial, a0.f)
+    launches = 0
+    j, np = part
+    P = length(order)
+    for q in ((j - 1) * P ÷ np + 1):(j * P ÷ np)
+        ph = @inbounds order[q]                      # q ∈ 1:P (the range above)
+        a = _with_round(a0, (; p, mcs = Int(mcs), off = phase_offset(l, ph), q))
+        cache.kernel(a; ndrange = nblocks(l), workgroupsize = BLOCK_GROUP)
+        launches += 1
+        serial || continue
+        cache.serial!(a; ndrange = 1, workgroupsize = 1)
+        launches += 1
+    end
+    if hasproperty(a0.st.cell, :anchor)              # the moments re-center
+        cache.recenter!(a0; ndrange = length(a0.st.cell.volume))
+        launches += 1
+    end
+    return launches
+end
+
+_fold_track_cache!(stats, cache::CheckerboardCache, count_stats = stats) =
+    _fold_track_cache!(stats, cache.track, count_stats)
+# Read point of the copy counts: the per-block counters are summed into `stats.accepted` and
+# `committed` (equal: a lockless copy commits when it is accepted) and zeroed.
+function _fold_counts_cache!(stats, cache::CheckerboardCache, count_stats = stats)
+    a = cache.cnt
+    h = _ondevice(a) ? to_host(count_stats, a) : a
+    n = sum(Int, h)
+    fill!(a, Int32(0))
+    stats.accepted = max(stats.accepted, 0) + n
+    stats.committed = max(stats.committed, 0) + n
     return nothing
 end
 
 # Read point of the deferred-refusal counter: added into `stats.connectivity_deferred` and
 # zeroed (one counted copy on a device).
-_fold_deferred!(integ) = _fold_deferred!(integ.stats, integ.cache)
-_fold_deferred!(stats, cache) = nothing
-_fold_deferred!(stats, cache::CheckerboardCache) = _fold_deferred!(stats, cache.conn)
-_fold_deferred!(stats, ::Nothing) = nothing
-function _fold_deferred!(stats, c::ConnBuffers)
-    d = c.gl.deferred
-    h = _ondevice(d) ? _to_host(stats, d) : d
+_fold_deferred_cache!(stats, cache, count_stats = stats) = nothing
+_fold_deferred_cache!(stats, cache::CheckerboardCache, count_stats = stats) =
+    _fold_deferred_cache!(stats, cache.serial, count_stats)
+_fold_deferred_cache!(stats, ::Nothing, count_stats = stats) = nothing
+function _fold_deferred_cache!(stats, sl::NamedTuple, count_stats = stats)
+    d = sl.deferred
+    h = _ondevice(d) ? to_host(count_stats, d) : d
     stats.connectivity_deferred === nothing || (stats.connectivity_deferred += Int(h[1]))
     fill!(d, UInt32(0))
     return nothing

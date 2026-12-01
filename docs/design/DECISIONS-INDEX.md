@@ -1,0 +1,64 @@
+# Decision Index (`D-001`–`D-370`)
+
+Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
+
+## 1. Core Architecture, Scope & Codegen
+
+| IDs | Topic | Status & Key Notes |
+|---|---|---|
+| `D-001`–`D-004`, `D-024`, `D-040` | Monorepo rewrite, package split, `LocalMath` removal | **Active** (`D-002` branch superseded: `monorepo` reconciled to `main`; `D-040` removed `LocalMath`). |
+| `D-005`–`D-010`, `D-012`–`D-014` | Philox4x32 RNG, no `Float64` on Metal (`D-007`), `SequentialCPM`/`CheckerboardCPM`, `PottsState`, RGF codegen | **Active** (`D-008` claiming replaced by `D-271`/`D-370`; `D-009` `BoundarySiteCPM` → `skip_interior` `D-198`). |
+| `D-015`, `D-017`, `D-026`–`D-028`, `D-037`–`D-039`, `D-041`–`D-047` | MTKBase symbolic surface, lattice/neighborhoods, `DynamicQuantities`, update discrete semantics, `D-046` type rule, `D-047` latency | **Active** (`D-015`/`D-038`/`D-077` amended by `D-256`, `D-259`, `D-165`; `D-037` liveness amended by `D-066`). |
+| `D-016`, `D-105`, `D-107`, `D-118`, `D-121`–`D-124`, `D-130`, `D-132` | Deterministic codegen fingerprints & hash independence | **Active** for codegen determinism (`D-107`, `D-132`); **Retired** for hardcoded test-file pin literals (`D-274`, `D-275`). |
+| `D-025`, `D-095`, `D-181`, `D-297` | Maintainer gates, MIT license (`D-181`), early cut-over (`D-095`), no dev IDs in public docs (`D-297`) | **Active** (never force-push `D-025`; `monorepo` → `main` cut-over complete). |
+| `D-029`, `D-030`, `D-031`, `D-032` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment | **Active** foundational principles. |
+| `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active**. |
+| `D-287`, `D-290`, `D-293`, `D-294`, `D-298` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container). |
+
+## 2. Checkerboard, Read Layer & Kernels
+
+| IDs | Topic | Status & Key Notes |
+|---|---|---|
+| `D-008`, `D-033`, `D-036`, `D-058` | KA kernels, compartments as cluster IDs, multi-relationship claim sets | **Active** (`D-058` claims superseded on CPU by `D-370` lockless mode). |
+| `D-065`, `D-237`, `D-246`, `D-247`, `D-253` | 64-bit RNG entities (`D-237`), two-word picks (`D-247`), `Int64` site lists (`D-253`) | **Active** (`D-246` claiming priority word **Deleted** by `D-271`; `P6.0cd` audit open on lockless `_block_lid`). |
+| `D-271`, `D-343`, `D-354`, `D-359`, `D-363`, `D-368`, `D-370` | Lockless block checkerboard & read-layer trajectory | **`D-271` & `D-370` Active** (CPU+GPU lockless everywhere, scan/inline cutoff/cluster-root claims deleted); `D-363` (`lp/rl1`) & `D-368` (`lp/cb-components`) **Superseded/Parked** by `D-370`; `RL1`–`RL3` remain open for `Starruß`/`Zajac`. |
+| `D-335`, `D-338`, `D-339`, `D-340`, `D-369` | Legal stencil fusion (`D-335`), no `BigFloat` on PoCL (`D-338`), Metal residency (`D-339`/`D-340`), `Rational` refusal (`D-369`) | **Active** (`D-335` supersedes `cutover/DESIGN.md §5`; `D-340` withdrew Metal-only hook). |
+
+## 3. Lifecycle, Ownership, Connectivity & DSL Semantics
+
+| IDs | Topic | Status & Key Notes |
+|---|---|---|
+| `D-035`, `D-066`, `D-089`, `D-096`, `D-101`, `D-108`, `D-179`, `D-365` | Cell liveness (`alive ⇔ volume > 0`, `D-066`), device lifecycle, zero-sync quiet MCS (`D-101`, `D-179`, `D-365`) | **Active** (`D-035`/`D-089` old planner replaced by `D-351`/`D-352`/`D-365`; `D-315` grants coupled-steady dot-product sync exception). |
+| `D-055`, `D-070`, `D-079`, `D-083`, `D-231`, `D-233`, `D-245`, `D-342`, `D-344`–`D-361`, `D-364`, `D-366`, `D-367` | Staged lifecycle pipeline (`D-351`–`D-352`), paired 32-bit sums (`D-364`), `@convert` (`D-356`, `D-366`), clusters (`D-357`), `@transition` (`D-348`, `D-361`), `Pre(x,k)` (`D-355`), `@create` (`D-345`), retirement chains (`D-344`) | **Active** (`D-351` supersedes `D-332` planner, `D-333`, `D-337`; `D-364` amends `D-342` to paired 32-bit sums on every backend). |
+| `D-052`, `D-100`, `D-177`, `D-198`, `D-358` | Proposal laws (`UnlikeNeighbor`, `MetropolisHastings`, `attempts`, `skip_interior`) | **Active** (`D-198` supersedes `D-177` `BoundarySiteCPM`; `D-358` corrects `n/n′` on `skip_interior`). |
+| `D-056`, `D-057`, `D-062`, `D-073`, `D-091`, `D-094`, `D-138`, `D-141` | Layouts (`Scattered`, `Tiling`, `Frame`, `InsertUntil`, `Voronoi`, `Eden`, `paint!`) | **Active**. |
+| `D-074`, `D-099`, `D-189`, `D-191`–`D-194`, `D-201` | Connectivity vocabulary (`Local`, `Simple`, `Global`, Euler tracker) | **Active**. |
+| `D-061`, `D-075`, `D-076`, `D-080`–`D-088`, `D-092`, `D-093`, `D-102`–`D-140`, `D-329`, `D-330`, `D-334` | Target DSL (`api-synthesis` R3), `track = (:ΔH,)`, named kind tables (`D-334`), ordered chains/angles (`D-329`, `D-330`), `Potts.updates`/`ode_system`/`initialization_system` (`D-160`–`D-170`) | **Active** (`D-081`/`D-128` custom frozen hook removed by `D-360`; `D-112`–`D-117` computed params amended by `D-312`; `D-329` sequential-only angle constraint awaits `RL1`/`RL2` per `D-332`). |
+
+## 4. Field Compiler Cutover (`LatticeFields` / `LatticePDE`)
+
+| IDs | Topic | Status & Key Notes |
+|---|---|---|
+| `D-256`–`D-270`, `D-301`, `D-303`–`D-325` | Field-compiler cutover (`MTKBase` W-lite, `ExplicitEuler`/`BackwardEuler`/`CrankNicolson`/`BDF2`/`QuasiSteady`, `LinearSolve` PCG/MG/Chebyshev, coarse masks `D-324`, `F4-16` dropped `D-321`) | **Active** (`D-256`–`D-309` confirmed by `D-286`; `D-317` & `D-320` deleted front end A's `@equations`/`@boundary` field syntax; pin-table re-freezes `D-258`–`D-265`, `D-303`–`D-319` are **Historical** after `D-274`/`D-275`). |
+| `D-276`, `D-278`, `D-315` | `MERKS` `:V₀ => 9.0` steady fix, `gpu_fc_op` isolation, coupled steady dot-product sync | **Active**. |
+
+## 5. Testing, CI, Performance Gates & Autonomy
+
+| IDs | Topic | Status & Key Notes |
+|---|---|---|
+| `D-019`, `D-020`, `D-048`, `D-053`, `D-157`, `D-171`, `D-232`, `D-242`, `D-248`, `D-252`, `D-272`, `D-289`, `D-291`, `D-292`, `D-296`, `D-336` | Ordinary tests (`D-048`), `rocm-pc` CI & pueue lanes (`D-157`, `D-232`, `D-248`), paired `ab.jl` + `gate.jl` (`D-171`, `D-242`, `D-252`, `D-291`), unified `ReTestItems` runner (`D-281`–`D-284`, `D-296`, `D-336`), typed refusal assertions (`D-292`) | **Active** (`D-157` Metal checks deferred to Phase 5 `mac-studio`; `D-232` CI branch updated from `monorepo` to `main`). |
+| `D-021`, `D-022`, `D-054`, `D-059`, `D-060`, `D-072`, `D-131`, `D-134`, `D-136`, `D-250`, `D-274`, `D-275` | Legacy parity harness (`D-021`/`D-022`), frozen test pins, `frozen.toml`, `D-250` `AUTO` | **Superseded / Retired** (`D-048` replaced parity; `D-274`/`D-275` deleted all pins, `frozen.toml`, `frozen_diff.jl`, and `D-250` `AUTO`). |
+| `D-277`, `D-279`, `D-280`, `D-281`–`D-285` | Julia 1.13+ fixes (`_js_kind`, `let`-wrapped stubs), `Base.@nospecializeinfer`, `TS-H` / `Wave T1`–`T3b` / `ts-tidy` | **Active**. |
+
+## 6. Published Paper Models & OpenVT Benchmark
+
+| IDs | Topic | Status & Key Notes |
+|---|---|---|
+| `D-049`–`D-051`, `D-146`, `D-154`–`D-156`, `D-172`, `D-183`, `D-185`, `D-195`, `D-249`, `D-300`, `D-325`, `D-326`, `D-332`, `D-349` | 12 paper models scope, paper-over-code, deviations tables, ship provisional, no speed claims, per-cell colors, privacy (`D-183`, `D-195`), American spelling (`D-249`), `SciMLStyle` docstrings (`D-326`), parallel-first model plan (`D-332`, `D-349`) | **Active** (re-freeze clauses in early model entries are historical after `D-275`; `D-332` amended by `D-343`, `D-351`, `D-354`, `D-370`). |
+| `D-068`, `D-069`, `D-071`, `D-082`, `D-142`, `D-143`, `D-152`, `D-163`, `D-191`, `D-241` | **10 Akeeb 2026** (`InsertUntil`, `find_peaks`, `μ = 24`, FULL extras, CC3D 4.3.1 vs ≥ 4.7.0) | **Active / Shipped**. |
+| `D-063`, `D-106`, `D-144`, `D-151`, `D-166`, `D-239` | **09 Graner–Glazier** (`MARGIN = 60`, `V-PRE7`, late coarsening deviation) | **Active / Shipped**. |
+| `D-098`, `D-153`, `D-184`, `D-200`, `D-202`, `D-240` | **01 Merks 2006/2008** (`P6.3f` video clock overlays & `P6.3g-v` video re-render open) | **Active / Shipped Provisional**. |
+| `D-147`–`D-150`, `D-168`, `D-173`–`D-175`, `D-178`, `D-180`, `D-204`, `D-206`, `D-211`–`D-229`, `D-271` | **15 OpenVT Monolayer** (email submission package, 9 Oct manuscript, checkerboard entry docs-only `D-225`) | **Active / Shipped**. |
+| `D-186`–`D-190`, `D-203`, `D-205`, `D-210`, `D-230`, `D-236`, `D-238` | **04 Foam (Jiang 1999)** (analysis, `direction`, `κ_b` scan stopped for F1 shear gate) | **Active / Shipped Provisional**. |
+| `D-067`, `D-327`, `D-328`, `D-331`, `D-347`, `D-353` | **14 Fortuna / Thomas** (`14a`/`14b` merged; `W6.1` FULL runs wait for Waves 0–5 `D-353`) | **Active**. |
+| `D-234`, `D-235`, `D-346` | **05/07 Bauer**, **06 Jiang 2005**, **11a Jafari Nivlouei** reverse-engineered parameters | **Active** (awaiting Wave 2 builds). |

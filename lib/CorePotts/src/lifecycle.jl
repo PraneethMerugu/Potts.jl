@@ -1,155 +1,572 @@
 # Cell lifecycle: division, removal, kind transition, creation and id reuse
-# (ROADMAP M2.8, INTERNALS §1.7 as amended by D-035 and D-089).
+# (INTERNALS §1.7 as amended by D-089 and D-332).
 #
-# Two planners with the same semantics:
-# - On the CPU (the host path, D-035): per checked MCS one trigger kernel over cells writes
-#   an event code per cell and counts events; quiet MCS end there. Otherwise the host plans
-#   (allocates daughter ids lowest-first among free ids, defers on exhausted capacity), then
-#   kernels partition sites by plane, remove cells, set kinds and apply the daughter state
-#   rule, and the trackers are rebuilt exactly.
-# - On a device (`lifecycle_device.jl`, D-089): the same plan and updates run as device
-#   kernels every checked MCS, with no host decision and no read-back; the statistics are
-#   folded into `integ.stats` at host read points.
+# One pipeline (`lifecycle_pipeline.jl`) on every backend and for every algorithm: per
+# checked MCS the allocation scan reads an event code per cell and gives the daughters the
+# lowest free ids (deferral on exhausted capacity), then the site walk partitions sites by
+# plane, removes cells, sets kinds, applies the daughter state rules and updates the
+# trackers, with no host decision. A quiet MCS ends after the scan's probe; the statistics
+# are folded into `integ.stats` at host read points (on the CPU at once, on event rounds).
 #
 # Cell ids are `1:capacity`; an id is free when its volume is zero. Reusing an id increments
-# its generation, so cell-addressed randomness never replays (F2).
+# its generation, so cell-addressed randomness never replays.
 
+"""
+    EVENT_NONE
+
+The lifecycle trigger code `Int32(0)`: no lifecycle event for the cell.
+
+See also [`Lifecycle`](@ref).
+"""
 const EVENT_NONE = Int32(0)
-const EVENT_DIVIDE = Int32(1)
-const EVENT_REMOVE = Int32(2)
-const EVENT_TRANSITION = Int32(3)
-const EVENT_DIVIDE_CLUSTER = Int32(4)
-# internal: a cluster member that transitions and divides with its cluster in the same MCS
-const _EVENT_DIVIDE_CLUSTER_TRANSITION = Int32(5)
+"""
+    EVENT_DIVIDE
 
-@inline _divides_with_cluster(e) = e == EVENT_DIVIDE_CLUSTER || e == _EVENT_DIVIDE_CLUSTER_TRANSITION
+The lifecycle trigger code `Int32(1)`: the cell divides alone along `Lifecycle.normal`.
+
+See also [`Lifecycle`](@ref), [`transitioning`](@ref).
+"""
+const EVENT_DIVIDE = Int32(1)
+"""
+    EVENT_REMOVE
+
+The lifecycle trigger code `Int32(2)`: the cell is removed and its sites become medium.
+
+See also [`Lifecycle`](@ref).
+"""
+const EVENT_REMOVE = Int32(2)
+"""
+    EVENT_TRANSITION
+
+The lifecycle trigger code `Int32(3)`: the cell changes to the kind that
+`Lifecycle.kind` returns.
+
+See also [`Lifecycle`](@ref), [`transitioning`](@ref).
+"""
+const EVENT_TRANSITION = Int32(3)
+"""
+    EVENT_DIVIDE_CLUSTER
+
+The lifecycle trigger code `Int32(4)`: the cell's compartment cluster divides as a unit.
+Only the root's event counts.
+
+See also [`Lifecycle`](@ref).
+"""
+const EVENT_DIVIDE_CLUSTER = Int32(4)
+# A division that also transitions the dividing cell (A-17): the transition bit on
+# `EVENT_DIVIDE` or `EVENT_DIVIDE_CLUSTER` (`transitioning`). The transition is applied
+# before the division: the `kind` hook reads the cell before it divides, the daughter state
+# rules read the new kind, and both halves carry it (R8's priority "transition > divide").
+const _TRANSITIONING = Int32(0x10)
+# a cluster member that transitions and divides with its cluster in the same MCS
+const _EVENT_DIVIDE_CLUSTER_TRANSITION = EVENT_DIVIDE_CLUSTER | _TRANSITIONING
+
+"""
+    transitioning(event) -> Int32
+
+Return the trigger value for a cell that both transitions and has `event`.
+
+`event` is [`EVENT_DIVIDE`](@ref) (the cell divides alone) or
+[`EVENT_DIVIDE_CLUSTER`](@ref) (its cluster divides; the cell is the root). The cell
+transitions to `kind(st, p, ctx, key, mcs, c)`, as for [`EVENT_TRANSITION`](@ref). The
+transition is applied first: the `kind` hook sees the cell before the division, the
+daughter state rules see the new kind, and both halves carry it. A division that is
+deferred (no free slot) still transitions the cell. `stats.lifecycle.transitions` counts
+the cell once.
+
+It composes with [`ruled_event`](@ref): `ruled_event(transitioning(e), i)`. It runs
+inside the trigger kernel, so it does not check `event`. The lifecycle flags any other event
+and throws an `ArgumentError` at the MCS's read point.
+
+# Arguments
+- `event`: `EVENT_DIVIDE` or `EVENT_DIVIDE_CLUSTER`.
+
+# Returns
+- `Int32`: the event with its transition bit set.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> CorePotts.transitioning(EVENT_DIVIDE)
+17
+```
+"""
+@inline transitioning(event) = Int32(event) | _TRANSITIONING
+public transitioning
+
+# a trigger value whose transition bit is on an event other than a division
+@inline function _bad_transition(e)
+    return (e & _TRANSITIONING) != Int32(0) &&
+        !(_base_event(e) == EVENT_DIVIDE || _base_event(e) == EVENT_DIVIDE_CLUSTER)
+end
+function _bad_transition_error(n)
+    return ArgumentError(
+        "lifecycle: $n trigger value(s) with `transitioning(event)` on an event " *
+            "other than EVENT_DIVIDE or EVENT_DIVIDE_CLUSTER"
+    )
+end
+
+# the event without its transition bit, and whether the cell transitions
+@inline _base_event(e) = e & ~_TRANSITIONING
+@inline _transitions(e) = e == EVENT_TRANSITION || (e & _TRANSITIONING) != Int32(0)
+@inline _divides_with_cluster(e) = _base_event(e) == EVENT_DIVIDE_CLUSTER
+# a planned cell whose division did not happen (deferred, or its cluster's): a transition
+# stays
+@inline _undivided(e) = (e & _TRANSITIONING) != Int32(0) ? EVENT_TRANSITION : EVENT_NONE
 
 # Rule-carrying events (`Lifecycle(…; rules = true)`): the trigger returns
 # `ruled_event(event, i)`, the event in the low byte and the index `i ≥ 1` of the rule that
 # fired above it, so the daughter state rule of that rule alone runs.
 const _RULE_SHIFT = 8
 const _EVENT_MASK = Int32(0xff)
-"""`ruled_event(event, i)`: `event` fired by rule `i` (for a `Lifecycle(…; rules = true)` trigger).
-Return `EVENT_NONE` itself, not `ruled_event(EVENT_NONE, i)`, when no rule fires: a nonzero
-value counts as an event and forces a host plan."""
+"""
+    ruled_event(event, i) -> Int32
+
+Return `event` as fired by rule `i`, for the trigger of a `Lifecycle(…; rules = true)`.
+
+The event is in the low byte and the rule index `i ≥ 1` above it, so only that rule's
+daughter state rule runs. When no rule fires, return [`EVENT_NONE`](@ref) itself, not
+`ruled_event(EVENT_NONE, i)`: a nonzero value counts as an event.
+
+# Arguments
+- `event`: the trigger code.
+- `i`: the rule index, `≥ 1`.
+
+# Returns
+- `Int32`.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> CorePotts.ruled_event(EVENT_DIVIDE, 2)
+513
+```
+
+See also [`transitioning`](@ref), [`Lifecycle`](@ref).
+"""
 @inline ruled_event(event, i) = Int32(event) | (Int32(i) << _RULE_SHIFT)
 public ruled_event
 @inline _event(::Val{false}, raw) = raw
 @inline _event(::Val{true}, raw) = raw & _EVENT_MASK
 @inline _rule(raw) = raw >> _RULE_SHIFT
 # the daughter state rule: with rule-carrying events it also gets the index of the rule
-@inline _divide_rule!(::Val{false}, f::F, st, p, ctx, key, mcs, parent, daughter, raw) where {F} =
-    f(st, p, ctx, key, mcs, parent, daughter)
-@inline _divide_rule!(::Val{true}, f::F, st, p, ctx, key, mcs, parent, daughter, raw) where {F} =
-    f(st, p, ctx, key, mcs, parent, daughter, _rule(raw))
+@inline function _divide_rule!(
+        ::Val{false}, f::F, st, p, ctx, key, mcs, parent, daughter, raw
+    ) where {F}
+    return f(st, p, ctx, key, mcs, parent, daughter)
+end
+@inline function _divide_rule!(
+        ::Val{true}, f::F, st, p, ctx, key, mcs, parent, daughter, raw
+    ) where {F}
+    return f(st, p, ctx, key, mcs, parent, daughter, _rule(raw))
+end
+# the kind and the state rule of a transition: with rule-carrying events they also get the
+# index of the rule
+@inline _kind_of(::Val{false}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    f(st, p, ctx, key, mcs, c)
+@inline _kind_of(::Val{true}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    f(st, p, ctx, key, mcs, c, _rule(raw))
+@inline _transition_rule!(::Val{false}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    (f(st, p, ctx, key, mcs, c); nothing)
+@inline _transition_rule!(::Val{true}, f::F, st, p, ctx, key, mcs, c, raw) where {F} =
+    (f(st, p, ctx, key, mcs, c, _rule(raw)); nothing)
 
 """
-    Lifecycle(trigger; normal, kind, divide!, rebuild!, every = 1, rules = false,
-              cluster_normal = normal, cluster_divide! = divide!, before = nothing)
+    Lifecycle(trigger; normal = AlongMinorAxis(), kind, divide! = no_divide_rule,
+              sums = (), mins = (), every = 1,
+              cluster_normal = normal, cluster_divide! = divide!, rules = false,
+              before = nothing, release = nothing, owner_changed = nothing,
+              daughter_kind = parent_kind)
 
-The lifecycle of a model (generated from `@divide`, `@remove`, `@transition` rules, or
-hand-written):
+Construct the lifecycle of a model: cell division, removal and kind transition.
 
-- `trigger(st, p, ctx, key, mcs, c) -> Int32` — the event for live cell `c`: `EVENT_NONE`,
-  `EVENT_DIVIDE` (the cell divides alone), `EVENT_DIVIDE_CLUSTER` (its compartment cluster
-  divides as a unit), `EVENT_REMOVE` or `EVENT_TRANSITION` (priorities are resolved inside).
-- `normal(st, p, ctx, key, mcs, c) -> NTuple{N}` — division plane normal through the
-  centroid (`along_minor_axis`, `along_major_axis`, `random_plane`, or any vector).
-- `kind(st, p, ctx, key, mcs, c) -> Int32` — the destination kind of a transition.
-- `divide!(st, p, ctx, key, mcs, parent, daughter)` — daughter state rule, run after the
-  default `Copy` of every non-tracker cell quantity (e.g. halve extensive quantities).
-- `rebuild!(st, p, ctx, backend)` — host hook run after the built-in trackers are rebuilt
-  (a lifecycle event moves sites between cells). Model-specific trackers that the lifecycle
-  cannot know, e.g. `commit_site_sum!`/`commit_site_min!` arrays, **must** be recomputed
-  here (`recompute_site_sum`, `recompute_site_min!(…; all = true)`), or they go stale.
-  A host hook needs a host decision: on a device, a lifecycle with `rebuild!` (or a model
-  with a custom `remake_frozen` rule) is planned on the host as on the CPU, with one
-  synchronizing read-back per checked MCS; every other lifecycle runs entirely on
-  the device.
-- `every` — check triggers every `every` MCS.
-- `rules` — rule-carrying events. With `rules = true` the trigger returns
-  `ruled_event(event, i)`, naming the rule `i ≥ 1` that fired, and `divide!`/`cluster_divide!`
-  take an eighth argument, that index (a cluster member gets its root's), so only the firing
-  rule's daughter state rule runs. Needed only when two rules can fire for one cell.
-- `cluster_normal`, `cluster_divide!` — `normal` and `divide!` for cluster divisions.
-- `before(st, p, ctx, key, mcs, c)` — a cell update run for every cell `c` in
-  `1:ncells(st)` at the start of the lifecycle of every MCS (also the MCS it does not check),
-  as a `CellPhase` run just before it would. It must write only cell `c`'s own columns, and
-  the trigger of cell `c` may read a column `before` writes only at index `c` (other values
-  only if `before` does not write them). Then the device lifecycle runs `before` and the
-  trigger of each cell in one work item, one launch for both; the host
-  planner runs `before` as its own launch.
+Potts generates one from `@divide` rules. Removal and kind transition need a lifecycle
+written by hand. Division requires the moment trackers (`init_moments`) and a `commit!`
+that keeps them current ([`commit_moments!`](@ref)). The lifecycle updates every built-in
+tracker incrementally and does not recount it from `σ`. A hand-written model whose
+`commit!` does not maintain a tracker that the state holds (the moments above all) uses
+stale values for the whole run: its division planes pass through stale centroids. Potts
+adds `commit_moments!` whenever it adds the moment columns. The moment trackers stay exact
+only while every site of the cell lies within half a period of its anchor on each periodic
+axis. A cell that spreads further (for example a fragmented cell) corrupts its moments for
+the rest of the run, and its division planes are then wrong.
 
 Both kinds of division can happen in one MCS:
 
-- `EVENT_DIVIDE_CLUSTER` divides a compartment cluster as a unit (`st.cell.cluster`).
-  Only the root's event counts (members' `EVENT_DIVIDE_CLUSTER` are ignored).
+- [`EVENT_DIVIDE_CLUSTER`](@ref) divides a compartment cluster (`st.cell.cluster`) as a
+  unit. Only the root's event counts; members' `EVENT_DIVIDE_CLUSTER` events are ignored.
   `cluster_normal` is evaluated with the cluster's moments (`st.cell` then holds the
-  cluster's volume and moments at the root's index), and every live member splits along that plane
-  through the cluster centroid; `cluster_divide!` runs for each member. A portable
-  `cluster_normal` reads `st.cell.volume`, `anchor`, `m1`, `m2` only at the root's index,
-  any other cell column only as `generation`, `kind` or `cluster`, and not `st.σ`: the host
-  planner passes a cluster-labelled `σ` and cluster moments at every root, the device planner
-  the cell-labelled `σ`, the full cell columns, and the cluster's volume and moments
-  at every index. The daughters form
-  a new cluster. A dividing cluster takes precedence over its members' own `EVENT_DIVIDE`.
-- `EVENT_DIVIDE` divides the cell alone along `normal`; `divide!` runs. A compartment's
-  daughter (the parent shares its cluster with another live cell) stays in the parent's
-  cluster; a lone cell's daughter is a lone cell (its own cluster).
+  cluster's volume and moments at the root's index), and every live member splits along
+  that plane through the cluster centroid; `cluster_divide!` runs for each member. A
+  portable `cluster_normal` reads `st.cell.volume`, `anchor`, `m1` and `m2` only at the
+  root's index, any other cell column only as `generation`, `kind` or `cluster`, and not
+  `st.ownership`. The lifecycle passes a `σ` that holds cell numbers, the full cell columns,
+  and the cluster's volume and moments at every index. The daughters form a
+  new cluster. A dividing cluster takes precedence over its members' own `EVENT_DIVIDE`.
+- [`EVENT_DIVIDE`](@ref) divides the cell alone along `normal`; `divide!` runs. A
+  compartment's daughter (the parent shares its cluster with another live cell) stays in
+  the parent's cluster; a lone cell's daughter is a lone cell.
 
-Division requires the moment trackers (`init_moments`).
+Cell serials: when `st.cell` has a `birth` column (`Int64`, never copied to a daughter)
+and `st.model` has the counter [`NEXT_BIRTH`](@ref), every daughter takes the next serial,
+in increasing daughter-slot order (the allocation order), and the counter advances. A
+serial is never reused, and a checkpoint keeps the counter.
+
+Cell ids are `1:capacity`; an id is free when its volume is zero. Reusing an id increments
+its generation, so cell-addressed random draws never repeat.
+
+The order of the hooks depends on the model. Most models use the split order: `release`
+and the trigger per cell, then the split with its trackers, then `divide!`. Models with
+a conversion pass use the copy order, in which `release` runs in the copy stage of an
+event round and `divide!` runs before the trackers are set. Every model on Metal also uses
+the copy order.
+
+# Arguments
+- `trigger`: `trigger(st, p, ctx, key, mcs, c) -> Int32`, the event for live cell `c`:
+  `EVENT_NONE`, `EVENT_DIVIDE`, `EVENT_DIVIDE_CLUSTER`, `EVENT_REMOVE` or
+  `EVENT_TRANSITION` (the trigger resolves priorities itself).
+
+# Keywords
+- `normal = AlongMinorAxis()`: `normal(st, p, ctx, key, mcs, c) -> NTuple{N}`, the normal
+  of the division plane through the centroid: [`AlongMinorAxis()`](@ref AlongMinorAxis),
+  [`AlongMajorAxis()`](@ref AlongMajorAxis), [`RandomPlane()`](@ref RandomPlane), or any
+  function that returns a vector.
+- `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
+  The default keeps the cell's kind. With `rules = true` it takes the rule index as a
+  seventh argument.
+- `transition! = no_transition_rule`: `transition!(st, p, ctx, key, mcs, c)`, the state
+  rule of a transitioning cell `c`. It writes only cell `c`'s own columns (not the
+  trackers) and runs before a division of the same cell copies them, so both halves carry
+  its values. It must not read a column that the state rule of another cell writes. In
+  the split order every rule runs in a launch of its own, after the new owners are
+  written and before any cell column changes, so a rule reads another cell's kind,
+  generation and `birth` as they were before the round; in the copy order, in the copy
+  stage after `release`. [`no_transition_rule`](@ref) does
+  nothing. With `rules = true` it takes the rule index as a seventh argument.
+- `divide! = no_divide_rule`: `divide!(st, p, ctx, key, mcs, parent, daughter)`, the
+  daughter state rule, run after the default copy of every non-tracker cell quantity (for
+  example, to halve extensive quantities). [`no_divide_rule`](@ref) does nothing. It
+  does not set the daughter's kind (`daughter_kind` does). In the split order it runs
+  after the split's trackers are set, so it may read them.
+- `daughter_kind = parent_kind`: `daughter_kind(st, p, ctx, key, mcs, c, k) -> Int32`,
+  the kind of the daughter of dividing cell `c`, whose own kind is `k` (its new kind when
+  it also transitions). It reads the parent's state before the division. The default,
+  [`parent_kind`](@ref), returns `k`. With `rules = true` it takes the rule index as an
+  eighth argument.
+- `sums = ()`: the site sums that the model keeps with [`commit_site_sum!`](@ref), as a
+  tuple of [`SiteSum`](@ref). The lifecycle updates them through its events, so after an
+  event round every cell's sum equals [`recompute_site_sum`](@ref) of its sites. A site
+  sum that is not declared goes stale at the first event that moves sites.
+- `mins = ()`: the site minima that the model keeps with [`commit_site_min!`](@ref), as a
+  tuple of [`SiteMin`](@ref). After an event round, the minimum of every cell that an
+  event touched (its sites moved, or it received sites) is exact and not stale. The
+  lifecycle leaves the other cells' values and stale flags as they are.
+- `every::Integer = 1`: check the triggers every `every` MCS.
+- `cluster_normal = normal`, `cluster_divide! = divide!`: `normal` and `divide!` for
+  cluster divisions.
+- `rules::Bool = false`: rule-carrying events. With `true`, the trigger returns
+  [`ruled_event(event, i)`](@ref ruled_event), naming the rule `i ≥ 1` that fired, and
+  `divide!` and `cluster_divide!` take that index as an eighth argument (a cluster member
+  gets its root's), so only the firing rule's daughter state rule runs. It is needed only
+  when two rules can fire for one cell. `kind` and `transition!` then also take the
+  index (a cluster member's own: it transitions by its own rule while it divides by its
+  root's).
+- `before = nothing`: `before(st, p, ctx, key, mcs, c)`, a cell update run for every cell
+  `c` in `1:ncells(st)` at the start of the lifecycle of every MCS (also the MCS that the
+  lifecycle does not check), as a `CellPhase` that runs right before the lifecycle. It
+  must write only cell `c`'s own columns. The trigger of cell `c` may read a column that
+  `before` writes only at index `c`. The device lifecycle then runs `before` and the
+  trigger of each cell in one work item; on an MCS that the lifecycle does not check,
+  `before` runs as its own launch.
+- `release = nothing`: `release(st, c)`, the reset of a model's cell references. It runs
+  for every cell `c` of an event round in the copy stage: after the plan (ids, planes and
+  normals) and before the daughter column copies, while every volume is still the
+  pre-event one. It resets each reference of a live cell `c` whose referent is dead
+  (volume 0) to 0, so no reference points at the cell that reuses the slot, and
+  daughters copy the reset value. It writes only cell `c`'s own columns and reads
+  `volume`. A `normal` or `cluster_normal` that reads cell references sees them before
+  this reset. In the split order, `release` runs for every cell at every MCS the
+  lifecycle checks, with or without events, in the same work item as the trigger and
+  before it (after `before`): the trigger, the normals and the rules see the reset
+  references. The cells run concurrently, so in that round a trigger or a normal may read
+  only its own cell's references: another cell's may or may not be reset yet.
+- `owner_changed = nothing`: `owner_changed(st, i)`, the ownership hook, run at every site
+  `i` whose owner the lifecycle changes (a removed cell's sites, a daughter's sites), for
+  example to reset site variables declared `clear_on_ownership_change`. It writes only
+  site `i`'s own site values. Copy hooks (`@on_copy`) never run from the lifecycle.
+
+# Examples
+```julia
+divide_big(st, p, ctx, key, mcs, c) =
+    st.cell.volume[c] > 2 * p.target_volume ? EVENT_DIVIDE : EVENT_NONE
+lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
+```
+
+See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 """
-struct Lifecycle{TR, NO, CN, KI, DV, CD, RB, RU <: Val, BE}
+struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX}
     trigger::TR
     normal::NO
     cluster_normal::CN
     kind::KI
     divide!::DV
     cluster_divide!::CD
-    rebuild!::RB
+    trackers::TK                # the declared trackers, `(; sums, mins)`
     every::Int
     rules::RU                   # Val(true): rule-carrying events
     before::BE                  # a cell update fused with the trigger, or `nothing`
+    release::RL                 # the reference reset of an event round, or `nothing`
+    # the site hook at every site whose owner changes, or `nothing`
+    owner_changed::OC
+    daughter_kind::DK           # the kind of a division's daughter
+    transition!::TX             # the state rule of a transitioning cell
 end
-Lifecycle(trigger; normal = AlongMinorAxis{Float64}(), kind = keep_kind, divide! = no_divide_rule,
-    rebuild! = no_rebuild, every::Integer = 1, cluster_normal = normal, cluster_divide! = divide!,
-    rules::Bool = false, before = nothing) =
-    Lifecycle(trigger, normal, cluster_normal, kind, divide!, cluster_divide!, rebuild!, Int(every), Val(rules), before)
+function Lifecycle(
+        trigger; normal = AlongMinorAxis(), kind = keep_kind, divide! = no_divide_rule,
+        sums::Tuple = (), mins::Tuple = (), every::Integer = 1, cluster_normal = normal,
+        cluster_divide! = divide!,
+        rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
+        daughter_kind = parent_kind, transition! = no_transition_rule
+    )
+    all(x -> x isa SiteSum, sums) ||
+        throw(ArgumentError("`sums` must be a tuple of `SiteSum`"))
+    all(x -> x isa SiteMin, mins) ||
+        throw(ArgumentError("`mins` must be a tuple of `SiteMin`"))
+    return Lifecycle(
+        trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
+        (; sums, mins), Int(every), Val(rules), before,
+        release, owner_changed, daughter_kind, transition!
+    )
+end
 
-# `before` as its own launch (the host planner; MCS the lifecycle does not check)
+"""
+    SiteSum(sum::Symbol, values::Symbol)
+
+Declare a site sum to the [`Lifecycle`](@ref): the cell column `sum` holds, for every
+cell, the sum of the site field `values` over its sites, kept by
+[`commit_site_sum!`](@ref) in the model's `commit!`. The lifecycle then updates it
+through its events.
+
+# Arguments
+- `sum::Symbol`: the name of the cell column (`st.cell`).
+- `values::Symbol`: the name of the site field (`st.site`), shaped like the ownership.
+
+# Examples
+```julia
+st = initial_state(σ, kinds; cell = (; vsum = recompute_site_sum(σ, v, n)), site = (; v))
+lc = Lifecycle(trigger; sums = (SiteSum(:vsum, :v),))
+```
+
+See also [`SiteMin`](@ref), [`recompute_site_sum`](@ref).
+"""
+struct SiteSum{S, V} end
+SiteSum(sum::Symbol, values::Symbol) = SiteSum{sum, values}()
+
+"""
+    SiteMin(min::Symbol, stale::Symbol, values::Symbol)
+
+Declare a site minimum to the [`Lifecycle`](@ref): the cell column `min` holds, for
+every cell, the minimum of the site field `values` over its sites, and the `Bool` cell
+column `stale` its stale flags, both kept by [`commit_site_min!`](@ref) in the model's
+`commit!`. The lifecycle then makes the minimum of every cell that an event touches
+exact.
+
+# Arguments
+- `min::Symbol`: the name of the cell column of the minima (`st.cell`).
+- `stale::Symbol`: the name of the cell column of the stale flags.
+- `values::Symbol`: the name of the site field (`st.site`), shaped like the ownership.
+
+See also [`SiteSum`](@ref), [`recompute_site_min!`](@ref).
+"""
+struct SiteMin{M, S, V} end
+SiteMin(min::Symbol, stale::Symbol, values::Symbol) = SiteMin{min, stale, values}()
+
+# the arrays of a declared tracker in state `st` (`SiteWalk`'s `sums` and `mins`)
+_declared(::SiteSum{S, V}, st) where {S, V} =
+    (; sum = _declared_column(st, S), values = _declared_site(st, V))
+function _declared(::SiteMin{M, S, V}, st) where {M, S, V}
+    return (;
+        min = _declared_column(st, M), stale = _declared_column(st, S),
+        values = _declared_site(st, V),
+    )
+end
+function _declared_column(st, k::Symbol)
+    haskey(st.cell, k) ||
+        throw(ArgumentError("a declared tracker names the cell column `$k`, which the \
+        state does not hold"))
+    return getfield(st.cell, k)
+end
+function _declared_site(st, k::Symbol)
+    haskey(st.site, k) ||
+        throw(ArgumentError("a declared tracker names the site field `$k`, which the \
+        state does not hold"))
+    return getfield(st.site, k)
+end
+_declared_sums(lc::Lifecycle, st) = map(x -> _declared(x, st), lc.trackers.sums)
+_declared_mins(lc::Lifecycle, st) = map(x -> _declared(x, st), lc.trackers.mins)
+
+# the ownership hook at site `i` (`Lifecycle.owner_changed`)
+@inline _owner_changed!(::Nothing, st, i) = nothing
+@inline _owner_changed!(f::F, st, i) where {F} = (f(st, i); nothing)
+
+"""
+    NEXT_BIRTH
+
+The `st.model` key of the cell-serial counter, a 1-element `Int64` array that holds the
+serial the next daughter takes.
+
+A model state that has it and a `birth` cell column gets serials at every division (see
+[`Lifecycle`](@ref)).
+"""
+const NEXT_BIRTH = Symbol("#next_birth")
+
+@inline _release!(::Nothing, st, c) = nothing
+@inline _release!(f::F, st, c) where {F} = (f(st, c % Int32); nothing)
+
+# `before` as its own launch (MCS the lifecycle does not check)
 _run_before(::Nothing, st, p, ctx, key, mcs, backend) = 0
-_run_before(f::F, st, p, ctx, key, mcs, backend) where {F} = CellPhase(f)(st, p, ctx, key, mcs, backend)
+function _run_before(f::F, st, p, ctx, key, mcs, backend) where {F}
+    return CellPhase(f)(st, p, ctx, key, mcs, backend)
+end
 
-no_rebuild(st, p, ctx, backend) = nothing
-
+# bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
 @inline keep_kind(st, p, ctx, key, mcs, c) = @inbounds st.cell.kind[c]
+# bounds: as above
+@inline keep_kind(st, p, ctx, key, mcs, c, rule) = @inbounds st.cell.kind[c]
+"""
+    keep_kind(st, p, ctx, key, mcs, c) -> kind
+    keep_kind(st, p, ctx, key, mcs, c, rule) -> kind
+
+The default `kind` hook of a [`Lifecycle`](@ref): a transitioning cell `c` keeps its kind.
+
+# Arguments
+- `st`, `p`, `ctx`, `key`, `mcs`: the state, parameters, context, RNG key and MCS.
+- `c`: the transitioning cell.
+- `rule`: the index of the firing rule, with rule-carrying events.
+
+# Returns
+- The kind of `c` in `st`.
+"""
+keep_kind
+"""
+    parent_kind(st, p, ctx, key, mcs, c, k) -> Int32
+    parent_kind(st, p, ctx, key, mcs, c, k, rule) -> Int32
+
+The default daughter-kind rule of a [`Lifecycle`](@ref): the daughter of cell `c` takes
+the parent's kind `k` (its new kind when the parent also transitions).
+
+# Arguments
+- `st`, `p`, `ctx`, `key`, `mcs`: the state, parameters, context, RNG key and MCS.
+- `c`: the dividing cell.
+- `k`: the parent's kind.
+- `rule`: the index of the firing rule, with rule-carrying events.
+
+# Returns
+- `Int32`: `k`.
+"""
+@inline parent_kind(st, p, ctx, key, mcs, c, k) = k % Int32
+@inline parent_kind(st, p, ctx, key, mcs, c, k, rule) = k % Int32
+public parent_kind
+"""
+    no_divide_rule(st, p, ctx, key, mcs, parent, daughter) -> nothing
+    no_divide_rule(st, p, ctx, key, mcs, parent, daughter, rule) -> nothing
+
+The default daughter state rule of a [`Lifecycle`](@ref): it does nothing, so a daughter
+keeps the default copy of its parent's values.
+
+# Arguments
+- `st`, `p`, `ctx`, `key`, `mcs`: the state, parameters, context, RNG key and MCS.
+- `parent`, `daughter`: the cell numbers.
+- `rule`: the index of the firing rule, with rule-carrying events.
+
+# Returns
+- `nothing`.
+"""
 @inline no_divide_rule(st, p, ctx, key, mcs, parent, daughter) = nothing
 @inline no_divide_rule(st, p, ctx, key, mcs, parent, daughter, rule) = nothing
+
+"""
+    no_transition_rule(st, p, ctx, key, mcs, c) -> nothing
+    no_transition_rule(st, p, ctx, key, mcs, c, rule) -> nothing
+
+The default transition state rule of a [`Lifecycle`](@ref): it does nothing, so a
+transitioning cell keeps every column value.
+
+# Arguments
+- `st`, `p`, `ctx`, `key`, `mcs`: the state, parameters, context, RNG key and MCS.
+- `c`: the transitioning cell.
+- `rule`: the index of the firing rule, with rule-carrying events.
+"""
+@inline no_transition_rule(st, p, ctx, key, mcs, c) = nothing
+@inline no_transition_rule(st, p, ctx, key, mcs, c, rule) = nothing
 
 const STREAM_DIVISION_PLANE = stream_id("CorePotts.division_plane")
 
 """
-    AlongMinorAxis{T}(), AlongMajorAxis{T}(), RandomPlane{T}()
+    AlongMinorAxis()
+    AlongMinorAxis{T}()
 
-Division plane normals, computed in float type `T` (on a device, in the device's float type,
-`Float32`; a hand-written normal or state rule runs on the device and must be device code):
-`AlongMinorAxis` divides across the long axis (the plane contains the minor axis; normal =
-major axis), `AlongMajorAxis` divides along it, `RandomPlane` draws a uniform plane
-addressed by cell id and generation. `along_minor_axis` etc. are the `Float64` instances.
+A division plane functor that divides across the cell's long axis: the plane contains the
+minor axis, so the normal is the major principal axis.
+
+A [`Lifecycle`](@ref) evaluates it in the state's float type, whatever `T` it was given.
+
+# Arguments
+- `T`: the float type (`Float64` when not given).
+
+See also [`AlongMajorAxis`](@ref), [`RandomPlane`](@ref), [`principal_axis`](@ref).
 """
 struct AlongMinorAxis{T} end
-struct AlongMajorAxis{T} end
-struct RandomPlane{T} end
-const along_minor_axis = AlongMinorAxis{Float64}()
-const along_major_axis = AlongMajorAxis{Float64}()
-const random_plane = RandomPlane{Float64}()
+AlongMinorAxis() = AlongMinorAxis{Float64}()
 
-@inline (::AlongMinorAxis{T})(st, p, ctx, key, mcs, c) where {T} =
-    principal_axis(T, st.cell, ctx.lattice, c, 1)
-@inline (::AlongMajorAxis{T})(st, p, ctx, key, mcs, c) where {T} =
-    principal_axis(T, st.cell, ctx.lattice, c, ndims(ctx.lattice))
+"""
+    AlongMajorAxis()
+    AlongMajorAxis{T}()
+
+A division plane functor that divides along the cell's long axis: the normal is the
+minor principal axis.
+
+A [`Lifecycle`](@ref) evaluates it in the state's float type, whatever `T` it was given.
+
+# Arguments
+- `T`: the float type (`Float64` when not given).
+
+See also [`AlongMinorAxis`](@ref), [`RandomPlane`](@ref), [`principal_axis`](@ref).
+"""
+struct AlongMajorAxis{T} end
+AlongMajorAxis() = AlongMajorAxis{Float64}()
+
+"""
+    RandomPlane()
+    RandomPlane{T}()
+
+A division plane functor that draws a uniformly random unit normal, addressed by the cell
+number and generation.
+
+A [`Lifecycle`](@ref) evaluates it in the state's float type, whatever `T` it was given.
+
+# Arguments
+- `T`: the float type (`Float64` when not given).
+
+See also [`AlongMinorAxis`](@ref), [`AlongMajorAxis`](@ref).
+"""
+struct RandomPlane{T} end
+RandomPlane() = RandomPlane{Float64}()
+
+@inline function (::AlongMinorAxis{T})(st, p, ctx, key, mcs, c) where {T}
+    return principal_axis(T, st.cell, ctx.lattice, c, 1)
+end
+@inline function (::AlongMajorAxis{T})(st, p, ctx, key, mcs, c) where {T}
+    return principal_axis(T, st.cell, ctx.lattice, c, ndims(ctx.lattice))
+end
 @inline function (::RandomPlane{T})(st, p, ctx, key, mcs, c) where {T}
-    r = draw(key, mcs, cell_entity(c, @inbounds st.cell.generation[c]), STREAM_DIVISION_PLANE)
+    # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+    r = draw(
+        key, mcs, cell_entity(c, @inbounds st.cell.generation[c]),
+        STREAM_DIVISION_PLANE
+    )
     return _random_unit(T, r, Val(ndims(ctx.lattice)))
 end
 @inline function _random_unit(::Type{T}, r, ::Val{2}) where {T}
@@ -163,15 +580,53 @@ end
     return (s * cos(φ), s * sin(φ), z)
 end
 
-"""Unit eigenvector of cell `c`'s covariance for its `k`-th largest eigenvalue."""
+"""
+    principal_axis(T, cell, lattice, c, k) -> NTuple{N, T}
+
+Return the unit eigenvector of cell `c`'s site-coordinate covariance for its `k`-th
+largest eigenvalue, in float type `T`.
+
+On a 1D lattice the result is the axis itself. On a 2D lattice the covariance is taken in
+Cartesian (embedded) coordinates. If the eigenvector is not determined (an isotropic
+cell), a coordinate axis is returned.
+
+# Arguments
+- `T::Type`: the float type of the result.
+- `cell`: the cell state, with `volume` and the moment trackers.
+- `lattice::Lattice`: the lattice.
+- `c`: the cell number.
+- `k`: `1` for the largest eigenvalue, up to `N` for the smallest.
+
+# Returns
+- `NTuple{N, T}`: the unit vector.
+
+# Examples
+A bar of three sites along axis 1:
+```jldoctest
+julia> using CorePotts
+
+julia> l = Lattice((5, 5)); σ = zeros(Int32, 5, 5); σ[2:4, 3] .= 1;
+
+julia> cell = merge((; volume = Int32[3]), init_moments(σ, l, 1));
+
+julia> principal_axis(Float64, cell, l, 1, 1)
+(1.0, 0.0)
+```
+"""
+function principal_axis end
 # 1D: the axis itself (a division cuts the cell across its length, A-16)
 @inline principal_axis(::Type{T}, cell, l::Lattice{1}, c, k) where {T} = (one(T),)
 @inline function principal_axis(::Type{T}, cell, l::Lattice{2}, c, k) where {T}
     C = embed_covariance(l, covariance(T, cell, c, Val(2)))     # Cartesian axes
     λ = principal_moments(C)[k]
     a, b, d = C
-    v = abs(b) > eps(T) * (abs(a) + abs(d)) ? (λ - d, b) :
-        (a >= d) == (k == 1) ? (one(T), zero(T)) : (zero(T), one(T))
+    v = if abs(b) > eps(T) * (abs(a) + abs(d))
+        (λ - d, b)
+    elseif (a >= d) == (k == 1)
+        (one(T), zero(T))
+    else
+        (zero(T), one(T))
+    end
     n = sqrt(v[1]^2 + v[2]^2)
     return (v[1] / n, v[2] / n)
 end
@@ -179,16 +634,31 @@ end
     C = covariance(T, cell, c, Val(3))
     λ = principal_moments(C)[k]
     a, b, e, d, f, g = C[1], C[2], C[3], C[4], C[5], C[6]      # [a b e; b d f; e f g]
-    r1 = (a - λ, b, e); r2 = (b, d - λ, f); r3 = (e, f, g - λ)
-    cross(u, v) = (u[2] * v[3] - u[3] * v[2], u[3] * v[1] - u[1] * v[3], u[1] * v[2] - u[2] * v[1])
+    r1 = (a - λ, b, e)
+    r2 = (b, d - λ, f)
+    r3 = (e, f, g - λ)
+    function cross(u, v)
+        return (
+            u[2] * v[3] - u[3] * v[2], u[3] * v[1] - u[1] * v[3], u[1] * v[2] - u[2] * v[1],
+        )
+    end
     cands = (cross(r1, r2), cross(r1, r3), cross(r2, r3))
-    best = cands[1]; nb = sum(abs2, best)
+    best = cands[1]
+    nb = sum(abs2, best)
     for v in cands
         n = sum(abs2, v)
         n > nb && (best = v; nb = n)
     end
     o, z = one(T), zero(T)
-    nb < eps(T)^2 && return k == 1 ? (o, z, z) : k == 2 ? (z, o, z) : (z, z, o)
+    if nb < eps(T)^2
+        if k == 1
+            return (o, z, z)
+        elseif k == 2
+            return (z, o, z)
+        else
+            return (z, z, o)
+        end
+    end
     s = sqrt(nb)
     return (best[1] / s, best[2] / s, best[3] / s)
 end
@@ -196,91 +666,56 @@ end
 # ---------------------------------------------------------------------------------------
 # Kernels
 
-# `count[slot]` counts this round's events; item 1 zeroes the other slot, the next round's (its
-# value was read after the previous round), so no separate reset command is enqueued (T3)
-@inline function _trigger_body!(c, events, count, slot, trigger, st, p, ctx, key, mcs)
-    c == 1 && (@inbounds count[3 - slot] = Int32(0))     # count has 2 entries, slot ∈ (1, 2)
-    e = EVENT_NONE
-    if @inbounds(st.cell.volume[c]) > 0
-        e = trigger(st, p, ctx, key, mcs, c % Int32) % Int32
-    end
-    @inbounds events[c] = e
-    e != EVENT_NONE && @inbounds Atomix.@atomic count[slot] += Int32(1)     # slot ∈ (1, 2) = axes(count)
-end
-
-@inline function _normal_body!(c, normals, events, daughter, normal, st, p, ctx, key, mcs, ruled)
-    if _event(ruled, @inbounds(events[c])) == EVENT_DIVIDE && @inbounds(daughter[c]) > 0    # cell divisions only
-        n = normal(st, p, ctx, key, mcs, Int32(c))
-        for d in 1:length(n)
-            @inbounds normals[d, c] = n[d]
-        end
-    end
-end
-
-@inline function _partition_body!(i, σ, daughter, normals, bias, removed, cell, lat)
-    c = @inbounds σ[i]
-    if c > 0
-        if @inbounds(removed[c])
-            @inbounds σ[i] = Int32(0)
-        elseif @inbounds(daughter[c]) > 0
-            N = ndims(lat)
-            δ = min_image(lat, coordinates(lat, i), anchor(cell, c, Val(N)))
-            T = eltype(normals)
-            V = T(@inbounds cell.volume[c])
-            side = @inbounds bias[c]                     # 0 unless it divides with its cluster
-            offset = embed(lat, ntuple(d -> T(δ[d]) - T(@inbounds cell.m1[d, c]) / V, Val(N)))   # site − centroid
-            for d in 1:N
-                side += T(offset[d]) * @inbounds(normals[d, c])
-            end
-            side > 0 && (@inbounds σ[i] = daughter[c])
-        end
-    end
-end
-
-@inline function _cell_rule_body!(c, events, daughter, kindf, divide!, cluster_divide!, st, p, ctx, key, mcs, ruled)
+# A transition is applied before the division of the same cell (A-17, R8's "transition >
+# divide"): the `kind` hook reads the cell before the state rules run (its columns are the
+# parent's, the daughter holds their copy), both halves take the new kind, and the daughter
+# state rule reads it.
+@inline function _cell_rule!(
+        c, events, daughter, kindf, dkind, divide!, cluster_divide!, st, p, ctx, key, mcs,
+        ruled
+    )
+    # bounds: launched over c ∈ 1:capacity; daughters are cell ids ≤ capacity
     raw = @inbounds events[c]
     e = _event(ruled, raw)
-    if e == EVENT_TRANSITION
-        @inbounds st.cell.kind[c] = kindf(st, p, ctx, key, mcs, Int32(c))
-    elseif e == EVENT_DIVIDE && @inbounds(daughter[c]) > 0
-        _divide_rule!(ruled, divide!, st, p, ctx, key, mcs, Int32(c), @inbounds(daughter[c]), raw)
-    elseif _divides_with_cluster(e) && @inbounds(daughter[c]) > 0
-        d = @inbounds daughter[c]
-        _divide_rule!(ruled, cluster_divide!, st, p, ctx, key, mcs, Int32(c), d, raw)
-        if e == _EVENT_DIVIDE_CLUSTER_TRANSITION         # both halves take the new kind
-            k = kindf(st, p, ctx, key, mcs, Int32(c))
-            @inbounds st.cell.kind[c] = k
-            @inbounds st.cell.kind[d] = k
+    b = _base_event(e)
+    d = @inbounds daughter[c]
+    divides = d > 0 && (b == EVENT_DIVIDE || b == EVENT_DIVIDE_CLUSTER)
+    if _transitions(e)
+        k = _kind_of(ruled, kindf, st, p, ctx, key, mcs, Int32(c), raw)
+        @inbounds st.cell.kind[c] = k
+    end
+    # a cluster member divides by its root's rule (its own transition rule stays)
+    rd = b == EVENT_DIVIDE_CLUSTER ? @inbounds(events[_root_of(st.cell, c)]) : raw
+    if divides
+        k = @inbounds st.cell.kind[c]
+        @inbounds st.cell.kind[d] = _daughter_kind(
+            ruled, dkind, st, p, ctx, key, mcs, Int32(c), k, rd
+        )
+    end
+    return if divides
+        if b == EVENT_DIVIDE
+            _divide_rule!(ruled, divide!, st, p, ctx, key, mcs, Int32(c), d, raw)
+        else
+            _divide_rule!(ruled, cluster_divide!, st, p, ctx, key, mcs, Int32(c), d, rd)
         end
     end
 end
+# the root of cell `c`'s cluster (`c` without clusters); bounds: c ≤ capacity
+@inline _root_of(cell, c) = haskey(cell, :cluster) ? @inbounds(cell.cluster[c]) : c
 
 # ---------------------------------------------------------------------------------------
-# Host orchestration
+# Scratch
 
-"""Lifecycle scratch: device buffers sized by capacity, plus host mirrors; `device` is the
-device planner's state (`DeviceLifecycle`), or `nothing` for the host path."""
-struct LifecycleCache{E, C, D, R, NM, B, DL}
-    events::E
-    count::C            # the event counts of alternate rounds (host path; `_trigger_body!`)
-    host::Vector{Int32} # host copy of this round's count: one transfer per lifecycle MCS (host path)
-    round::Base.RefValue{Int}   # host-path rounds run (selects the slot of `count`)
-    daughter::D
-    removed::R
-    normals::NM
-    bias::B
+"""Lifecycle scratch: the pipeline (`LifecyclePipeline`), whose buffers are sized by the
+capacity on the state's backend."""
+struct LifecycleCache{DL}
     device::DL
 end
 
-function LifecycleCache(backend, N::Int, capacity::Int, st = nothing, device::Bool = false)
-    T = backend isa KernelAbstractions.CPU ? Float64 : Float32
-    return LifecycleCache(KernelAbstractions.zeros(backend, Int32, capacity),
-        KernelAbstractions.zeros(backend, Int32, 2), zeros(Int32, 1), Ref(0),
-        KernelAbstractions.zeros(backend, Int32, capacity),
-        KernelAbstractions.zeros(backend, Bool, capacity),
-        KernelAbstractions.zeros(backend, T, N, capacity),
-        KernelAbstractions.zeros(backend, T, capacity),
-        device ? DeviceLifecycle(backend, N, capacity, st) : nothing)
+# `q`: `(; lc, p, ctx, key, refresh)` of the model
+function LifecycleCache(backend, st, q)
+    D = LifecyclePipeline(backend, st, q.lc, q.p, q.ctx, q.key, q.refresh)
+    return LifecycleCache(D)
 end
 
 Base.@kwdef mutable struct LifecycleStats
@@ -289,203 +724,57 @@ Base.@kwdef mutable struct LifecycleStats
     transitions::Int = 0
     deferred::Int = 0
     empty_daughters::Int = 0
-end
-
-"""A division with no free cell slot waits for one; the first per run warns (silently fewer
-divisions otherwise skew any proliferation result)."""
-function _defer!(stats, cap)
-    stats.deferred == 0 && @warn "lifecycle: all $cap cell slots are in use; divisions are deferred until slots free up. Pass a larger `capacity`."
-    stats.deferred += 1
-    return nothing
+    # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, and
+    # the candidates that waited because the round's regions passed the site walk's bound
+    conversions_deferred::Int = 0
+    conversions_waited::Int = 0
 end
 
 """
-Run the lifecycle for MCS `mcs` with the host planner (the CPU path; on a device only for
-host hooks, see `Lifecycle`). Returns `(launches, events)`: the number of kernel launches,
-and whether any cell had an event (then kinds, owners and cell ids may have changed, and
-the integrator refreshes the frozen mask). Synchronizes once and reads back the 4-byte event
-count (counted on a device). Quiet MCS return after the trigger kernel.
-`pstats` is the integrator's `PottsStats` (lifecycle counts, host transfers). `before = false`:
-`lc.before` has already run this MCS (a device form that failed after launching it).
-"""
-function run_lifecycle!(lc::Lifecycle, cache::LifecycleCache, st, p, ctx, key, mcs, backend, pstats,
-        before::Bool = true)
-    nb = before ? _run_before(lc.before, st, p, ctx, key, mcs, backend) : 0
-    mcs % lc.every == 0 || return nb, false
-    stats = pstats.lifecycle
-    cap = length(st.cell.kind)
-    slot = Int32((cache.round[] += 1) % 2 + 1)
-    _launch(_trigger_body!, backend, cap, (cache.events, cache.count, slot, lc.trigger, st, p, ctx, key, mcs))
-    launches = 1 + nb
-    _sync!(pstats, backend)
-    _copy!(pstats, cache.host, 1, cache.count, slot, 1)
-    cache.host[1] == 0 && return launches, false
+    rebuild_trackers!(st, ctx, backend) -> st
 
-    # plan (host): daughter ids lowest-first among free ids; defer when capacity is exhausted
-    events = _to_host(pstats, cache.events)
-    # rule-carrying events: split off the firing rules (`rule[c]`), re-attached for the device
-    rule = lc.rules === Val(true) ? (r = events .>> _RULE_SHIFT; events .&= _EVENT_MASK; r) : nothing
-    volume = _to_host(pstats, st.cell.volume)
-    # a dead root still names its cluster while members live: never reuse its id
-    held = _has_clusters(st) ? _referenced_clusters(_to_host(pstats, st.cell.cluster), volume) : Set{Int32}()
-    free = [c for c in 1:cap if volume[c] == 0 && events[c] == EVENT_NONE && !(Int32(c) in held)]
-    daughter = zeros(Int32, cap)
-    removed = zeros(Bool, cap)          # not a BitVector: copies to device arrays
-    nextfree = 1
-    has_clusters = _has_clusters(st)
-    roots = Int32[]
-    if has_clusters
-        cl = _to_host(pstats, st.cell.cluster)
-        members = Dict{Int32, Vector{Int32}}()
-        for c in 1:cap
-            volume[c] > 0 && push!(get!(members, cl[c], Int32[]), Int32(c))
-        end
-        # pass 1: clusters divide as a unit, in root order; members follow their root and a
-        # dividing cluster takes precedence over its members' own events except removal
-        for c in 1:cap                                  # only the root's event counts
-            events[c] == EVENT_DIVIDE_CLUSTER && cl[c] != c && (events[c] = EVENT_NONE)
-        end
-        for c in 1:cap
-            events[c] == EVENT_DIVIDE_CLUSTER && cl[c] == c || continue
-            ms = filter(m -> events[m] != EVENT_REMOVE, members[Int32(c)])
-            if nextfree + length(ms) - 1 <= length(free)
-                for m in ms
-                    events[m] = events[m] == EVENT_TRANSITION ? _EVENT_DIVIDE_CLUSTER_TRANSITION :
-                                EVENT_DIVIDE_CLUSTER
-                    rule === nothing || (rule[m] = rule[c])      # members follow the root's rule
-                    daughter[m] = free[nextfree]
-                    nextfree += 1
-                end
-                push!(roots, Int32(c))
-                stats.divisions += length(ms)
-            else
-                events[c] = EVENT_NONE
-                _defer!(stats, cap)
-            end
-        end
-    elseif any(==(EVENT_DIVIDE_CLUSTER), events)
-        throw(ArgumentError("lifecycle: EVENT_DIVIDE_CLUSTER needs cluster state (`init_clusters`)"))
-    end
-    # pass 2: cells dividing alone, removals
-    for c in 1:cap
-        if events[c] == EVENT_DIVIDE && daughter[c] == 0
-            if nextfree <= length(free)
-                daughter[c] = free[nextfree]
-                nextfree += 1
-                stats.divisions += 1
-            else
-                _defer!(stats, cap)
-            end
-        elseif events[c] == EVENT_REMOVE
-            removed[c] = true
-            stats.removals += 1
-        end
-    end
-    stats.transitions += count(e -> e == EVENT_TRANSITION || e == _EVENT_DIVIDE_CLUSTER_TRANSITION, events)
-    _copy!(pstats, cache.daughter, daughter)
-    _copy!(pstats, cache.removed, removed)
-    _copy!(pstats, cache.events, rule === nothing ? events : events .| (rule .<< _RULE_SHIFT))
+Recompute the built-in trackers in `st.cell` exactly from `σ`, on the host.
 
-    if isempty(roots)
-        fill!(cache.bias, zero(eltype(cache.bias)))
-    else
-        _cluster_planes!(pstats, cache.normals, cache.bias, lc, st, p, ctx, key, mcs, roots, members)
-    end
-    if any(c -> daughter[c] > 0 && events[c] == EVENT_DIVIDE, 1:cap)    # after the host planes
-        _launch(_normal_body!, backend, cap, (cache.normals, cache.events, cache.daughter, lc.normal, st, p,
-            ctx, key, mcs, lc.rules))
-        launches += 1
-    end
-    n = length(st.σ)
-    _launch(_partition_body!, backend, n, (st.σ, cache.daughter, cache.normals, cache.bias, cache.removed,
-        st.cell, ctx.lattice))
-    launches += 1
-
-    # daughters: copy every non-tracker cell quantity from the parent, same kind, new generation
-    parents = findall(>(0), daughter)
-    if !isempty(parents)
-        ds = daughter[parents]
-        # `map` over (name, array) unrolls statically: no runtime dispatch per quantity
-        map(keys(st.cell), values(st.cell)) do name, a
-            (name in (:volume, :surface, :anchor, :m1, :m2, :generation) || _is_link_data(name)) ||
-                _copy_columns!(pstats, a, ds, parents)          # daughters start unlinked
-            nothing
-        end
-        gen = _to_host(pstats, st.cell.generation)
-        gen[ds] .+= Int32(1)
-        _copy!(pstats, st.cell.generation, gen)
-        if has_clusters
-            clh = _to_host(pstats, st.cell.cluster)
-            for m in parents
-                d = daughter[m]
-                if _divides_with_cluster(events[m])      # the root's daughter names the new cluster
-                    clh[d] = daughter[cl[m]]
-                elseif length(members[cl[m]]) == 1       # a lone cell's daughter is lone
-                    clh[d] = d
-                end                                      # else it stays in the parent's cluster
-            end
-            _copy!(pstats, st.cell.cluster, clh)
-        end
-    end
-    any(_is_adjacency, keys(st.cell)) && (any(removed) || !isempty(parents)) &&
-        _lifecycle_links!(pstats, st, findall(removed), daughter[parents])
-    _launch(_cell_rule_body!, backend, cap, (cache.events, cache.daughter, lc.kind, lc.divide!,
-        lc.cluster_divide!, st, p, ctx, key, mcs, lc.rules))
-    launches += 1
-
-    _has_clusters(st) && _fix_clusters!(pstats, st)
-    _rebuild_trackers!(pstats, st, ctx, backend)
-    lc.rebuild!(st, p, ctx, backend)
-    if !isempty(parents)
-        v = _to_host(pstats, st.cell.volume)
-        stats.empty_daughters += count(d -> v[d] == 0, daughter[parents])
-    end
-    return launches, true
-end
-
-function _copy_columns!(stats, a::AbstractVector, dst, src)
-    h = _to_host(stats, a)
-    h[dst] .= h[src]
-    _copy!(stats, a, h)
-end
-function _copy_columns!(stats, a::AbstractArray, dst, src)
-    h = _to_host(stats, a)
-    sel(x) = ntuple(d -> d == ndims(h) ? x : Colon(), ndims(h))
-    h[sel(dst)...] .= h[sel(src)...]
-    _copy!(stats, a, h)
-end
-
-"""
-    rebuild_trackers!(st, ctx, backend)
-
-Recompute the built-in trackers present in `st.cell` exactly from `σ`: `volume`, `surface`
-(over `ctx.surface`, if both exist), `euler` and `euler_full`, the `pieces` columns, moments (`anchor`, `m1`, `m2`), the cluster
+The trackers are `volume`, `surface` (over `ctx.surface`, if both exist), `euler` and
+`euler_full`, the `pieces` columns, the moments (`anchor`, `m1`, `m2`), the cluster
 trackers (`cluster_volume`, `cluster_surface`) and the contact counts named in
-`ctx.contact_counts` (`ContactCounts`). Host-side; used at
-lifecycle events and after host edits of `σ`.
+`ctx.contact_counts`. Use it after host edits of `σ`.
+
+# Arguments
+- `st`: the state.
+- `ctx`: the run context, with `lattice` and the relations.
+- `backend`: the KernelAbstractions backend of `st`.
+
+# Returns
+- `st`, with the trackers updated in place.
 """
 rebuild_trackers!(st, ctx, backend) = _rebuild_trackers!(nothing, st, ctx, backend)
 
 # `stats`: the integrator's `PottsStats` counting the host transfers (D-085), or `nothing`
 function _rebuild_trackers!(stats, st, ctx, backend)
-    _sync!(stats, backend)
-    σ = _to_host(stats, st.σ)
-    lat = _host_lattice(stats, ctx.lattice)
+    sync!(stats, backend)
+    σ = to_host(stats, st.ownership)
+    lat = host_lattice(stats, ctx.lattice)
     ctx = merge(ctx, (; lattice = lat))
     cap = length(st.cell.kind)
     volume = zeros(Int32, cap)
     for s in σ
         s > 0 && (volume[s] += Int32(1))
     end
-    _copy!(stats, st.cell.volume, volume)
+    counted_copy!(stats, st.cell.volume, volume)
     if haskey(st.cell, :surface) && haskey(ctx, :surface)
-        _copy!(stats, st.cell.surface, _recompute_surface(eltype(st.cell.surface), σ, lat, ctx.surface, cap))
+        T = eltype(st.cell.surface)
+        counted_copy!(
+            stats, st.cell.surface, _recompute_surface(T, σ, lat, ctx.surface, cap)
+        )
     end
     _rebuild_euler!(stats, st, σ, lat, cap)
     _rebuild_pieces!(stats, st, σ, lat, cap)
     if haskey(st.cell, :m1)
         m = init_moments(σ, lat, cap)
-        _copy!(stats, st.cell.anchor, m.anchor); _copy!(stats, st.cell.m1, m.m1); _copy!(stats, st.cell.m2, m.m2)
+        counted_copy!(stats, st.cell.anchor, m.anchor)
+        counted_copy!(stats, st.cell.m1, m.m1)
+        counted_copy!(stats, st.cell.m2, m.m2)
     end
     _has_clusters(st) && _rebuild_cluster_trackers!(stats, st, σ, ctx)
     _rebuild_contact_counts!(stats, st, σ, lat, _contact_counts(ctx))
@@ -493,40 +782,54 @@ function _rebuild_trackers!(stats, st, ctx, backend)
 end
 
 """
-    with_capacity(st, capacity)
+    with_capacity(st, capacity) -> CPMState
 
-A copy of host state `st` whose cell quantities have `capacity` slots (free slots have
-volume 0, kind 1, generation 0). History rings are not resized: build rings of cell
-quantities after `with_capacity` (a `HistoryPush` with a mismatched ring is an error). Lifecycle models preallocate capacity.
+Return a state like the host state `st` whose cell quantities have `capacity` slots.
+
+Free slots have volume 0, kind 1 and generation 0, and with a `cluster` column each free
+slot is its own cluster. The cell columns are new arrays; `ownership` and the site, model
+and history parts are shared with `st`. History rings are not resized: build rings of
+cell quantities after `with_capacity` (a `HistoryPush` with a mismatched ring is an
+error). Lifecycle models preallocate capacity this way.
+
+# Arguments
+- `st::CPMState`: the state, on the host.
+- `capacity::Integer`: the number of cell slots, at least the current number.
+
+# Returns
+- `CPMState`.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> st = with_capacity(initial_state(Int32[1 0; 2 2], [1, 2]), 4);
+
+julia> st.cell.kind, st.cell.volume
+(Int32[1, 2, 1, 1], Int32[1, 2, 0, 0])
+```
+
+See also [`Lifecycle`](@ref).
 """
 function with_capacity(st::CPMState, capacity::Integer)
     n = length(st.cell.kind)
     capacity >= n || throw(ArgumentError("capacity $capacity < $n existing cells"))
-    grow(a::AbstractVector) = (b = similar(a, capacity); fill!(b, zero(eltype(a))); b[1:n] .= a; b)
+    function grow(a::AbstractVector)
+        b = similar(a, capacity)
+        fill!(b, zero(eltype(a)))
+        b[1:n] .= a
+        return b
+    end
     function grow(a::AbstractArray)
-        b = similar(a, (size(a)[1:(end - 1)]..., capacity)); fill!(b, zero(eltype(a)))
-        b[ntuple(_ -> Colon(), ndims(a) - 1)..., 1:n] .= a; b
+        b = similar(a, (size(a)[1:(end - 1)]..., capacity))
+        fill!(b, zero(eltype(a)))
+        b[ntuple(_ -> Colon(), ndims(a) - 1)..., 1:n] .= a
+        return b
     end
     cell = map(grow, st.cell)
     cell.kind[(n + 1):end] .= Int32(1)
     haskey(cell, :cluster) && (cell.cluster[(n + 1):end] .= Int32.((n + 1):capacity))
-    return CPMState(st.σ, cell, st.site, st.model, st.history)
+    return CPMState(st.ownership, cell, st.site, st.model, st.history)
 end
 
 _is_link_data(name::Symbol) = _is_adjacency(name) || startswith(String(name), "link_")
-
-# RemoveIncident for removed cells; empty link rows for daughters (their ids may be reused),
-# in every relationship's adjacency. Payloads are left: `add_link!` rewrites a slot's.
-function _lifecycle_links!(stats, st, removed, daughters)
-    # `map` over (name, array) unrolls statically: each adjacency has its concrete type
-    map(keys(st.cell), values(st.cell)) do name, dev
-        _is_adjacency(name) || return nothing
-        host = (; links = _to_host(stats, dev))
-        for c in Iterators.flatten((removed, daughters))
-            remove_incident!(host, c)
-        end
-        _copy!(stats, dev, host.links)
-        return nothing
-    end
-    return nothing
-end

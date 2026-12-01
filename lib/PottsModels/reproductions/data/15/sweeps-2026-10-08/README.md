@@ -4,6 +4,8 @@ This is the offline record required by D-146. It was pre-registered by D-174, an
 
 `BoundarySiteCPM` is now `SequentialCPM(; skip_interior = true)` (D-198), with the same semantics; the provenance names it as run.
 
+> **Amendment (2026-10-13; paper audit).** Wherever this record says "M's nearest rule" (here and in `verdicts.tsv`), it means the nearer end of the first bracketing pair: the first adjacent pair of grid points whose mean times bracket the level τ_m, refined by the runner's bisection steps, and of its two final ends the one whose mean time is nearer τ_m. That is not always the globally nearest sample: at β 1.1× the rule gives 0.625, where the globally nearest sample would be 0.65. This is what `run_sweeps.jl` computed; only the wording is corrected. No value, threshold or verdict changes, and no file other than this README is edited.
+
 - **Run.** `run_sweeps.jl` at commit `41fb2ba6` on the PC (praneeth-NucBox-EVO-X2, AMD Ryzen AI Max+ 395, Julia 1.12.6).
   - **Threads.** 12 threads, pinned to `taskset -c 6-11,22-27`, under `systemd-run --user --scope -p MemoryMax=40G`. That is the coordinator's core plan for the night, which shares the PC with a Merks FULL run on 0–5 and 16–21. Cores 12–15 were left free.
   - **Time.** The run started at 15:53 and finished at 22:42, a wall time of 24,548 s (6.8 h). The 160 runs took 247,487 CPU-s (68.7 core-hours).
@@ -109,3 +111,7 @@ No G file was read or entered git. The only consortium content is the frozen con
   - At γ = 0.8 the run is capped (8876 cells at 271.4 cycles). At γ = 0.7625 it is 259.9 cycles.
   - The interiors are fully arrested: 95.7–98.7 % of cells are inhibited in the F7 panels, against TST's 96.1–99.0 %.
 - **Colony shape** (`fig7_cells.png`, information). At high γ the colonies become ragged and porous, as in TST's F7 row. Growth is confined to cells with free surface, so the rim roughens.
+
+## Reproducibility note (2026-10-14, D-237)
+
+From the D-237 merge onward, generated per-cell random draws (cell-scope `rand()`/`randn()`, daughter rule draws) are addressed by cell id **and generation**. Seeded trajectories of models with per-cell draws (here `OpenVTReferenceMonolayer`) therefore reproduce bit-for-bit only at a pre-D-237 commit: the commit in this record's `provenance.toml`, or monorepo `67e6e017`, the last commit before D-237. The record's statistics and verdicts are unaffected, and checkpoints written before D-237 are refused by fingerprint.

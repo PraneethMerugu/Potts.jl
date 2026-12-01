@@ -5,24 +5,32 @@
 # names are bound in the current mode and to what code; everything else follows the role
 # recorded in each symbol's metadata.
 
-using SymbolicUtils: iscall, operation, arguments, issym
-
 const CP = CorePotts
 
-const _FLOAT_OPS = (sqrt, cbrt, exp, exp2, exp10, expm1, log, log2, log10, log1p, sin, cos, tan,
-    sinh, cosh, tanh, asin, acos, atan, (/), inv, hypot)
+const _FLOAT_OPS = (
+    sqrt, cbrt, exp, exp2, exp10, expm1, log, log2, log10, log1p, sin, cos, tan,
+    sinh, cosh, tanh, asin, acos, atan, (/), inv, hypot,
+)
 
 struct LowerEnv
     T::Type                          # scalar type of the generated code
     mode::Symbol                     # :cell, :site, :contact, :proposal
     bind::Dict{Symbol, Any}          # built-in name (or :__site/:__cell) → code
     relname::Dict{Any, Symbol}       # gather relation spec → ctx field
-    keys::IdDict{Any, String}        # sort keys of the operand code lowered so far (`_code_key`)
+    # sort keys of the operand code lowered so far (`_code_key`)
+    keys::IdDict{Any, String}
 end
 LowerEnv(T, mode, bind, relname) = LowerEnv(T, mode, bind, relname, IdDict{Any, String}())
 
-const _MODE_NAMES = Dict(:cell => "a cell term (`cells(…) => …`)", :site => "a site term or site update",
-    :contact => "a contact term (`contacts => …`)", :model => "a model-scope expression (model update, observed)", :edge => "an edge term or link rule (`edges(rel) => …`, `@link`)", :edge_update => "an edge update (`@before_mcs`/`@after_mcs` writing an edge variable)", :proposal => "a copy-scoped expression (drive, constraint, on-copy update, temperature)")
+const _MODE_NAMES = Dict(
+    :cell => "a cell term (`cells(…) => …`)", :site => "a site term or site update",
+    :contact => "a contact term (`contacts => …`)",
+    :model => "a model-scope expression (model update, observed)",
+    :edge => "an edge term or link rule (`edges(rel) => …`, `@link`)",
+    :angle => "an angle term (`angles(rel) => …`)",
+    :edge_update => "an edge update (`@before_mcs`/`@after_mcs` writing an edge variable)",
+    :proposal => "a copy-scoped expression (drive, constraint, on-copy update, temperature)"
+)
 
 _unwrap(x) = Symbolics.unwrap(x)
 
@@ -85,8 +93,12 @@ function _symkey!(names, x)
     if i !== nothing
         i.role in (:bound, :bound_cell, :bound_site) || return string(i.role, ":", i.name)
         push!(names, string(nameof(x)))
-        return string(i.role, ":", i.name,
-            _canonical_checked(() -> "the bound variable `$(i.name)` (its relation or options)", i.options))
+        return string(
+            i.role, ":", i.name,
+            _canonical_checked(
+                () -> "the bound variable `$(i.name)` (its relation or options)", i.options
+            )
+        )
     end
     issym(x) && return string("sym:", nameof(x))
     op = operation(x)
@@ -94,9 +106,11 @@ function _symkey!(names, x)
     (SymbolicUtils.isadd(x) || SymbolicUtils.ismul(x)) && sort!(ks)
     return string(_symop_key(op), "(", join(ks, ","), ")")
 end
-_symop_key(op::Function) = string(nameof(parentmodule(op)), ".", nameof(op))
+_symop_key(op::F) where {F <: Function} =
+    string(nameof(parentmodule(op)), ".", nameof(op))
 _symop_key(op) = _canonical_checked(() -> "the operation `$(_key_string(op))`", op)
-# a constant in an expression, printed canonically (an `ArgumentError` naming it if too deep, D-130)
+# a constant in an expression, printed canonically (an `ArgumentError` naming it if too
+# deep, D-130)
 _symkey_value(v) = _canonical_checked(() -> "the symbolic constant `$(_key_string(v))`", v)
 
 """64-bit FNV-1a of a string: a content hash fixed by its definition (names, not order)."""
@@ -118,67 +132,200 @@ function lower(x, env::LowerEnv)
         return _lower_named(x, i, env)
     end
     if issym(x)
-        i === nothing && error("unknown symbol `$x` in $(_MODE_NAMES[env.mode]); declare it in @parameters or @variables")
+        i === nothing &&
+            throw(PottsCompileError("unknown symbol `$x` in $(_MODE_NAMES[env.mode]); \
+                declare it in @parameters or @variables"))
         return Symbol(nameof(x))                    # a gather's bound site
     end
     op = operation(x)
     args = arguments(x)
-    (op === at || op === at2) && return _lower_at(args, env)
+    op === value_at && return _lower_at(args, env)
+    op === ismember &&
+        return lower(
+        _ismember_or(Symbolics.wrap(args[1]), SymbolicUtils.unwrap_const(args[2])), env
+    )
     op === gather && return _lower_gather(args, env)
     op === _connected && return _lower_connected(args, env)
     op === population && return _lower_population(args, env)
-    op === Δ && return _lower_laplacian(args[1], env)
+    op === laplacian && throw(
+        PottsCompileError(
+            "`laplacian` is a field operator: the field compiler lowers it in a field's " *
+                "PDESystem (`@fields`, `Potts.couple`); it is not available \
+                    in $(_MODE_NAMES[env.mode])"
+        )
+    )
+    # cell references (R6, D-066 item 5): liveness, sources, the enclosing cell of a fold
+    op === cell_alive && return :(
+        Potts._alive_slot(
+            $(_ref_ctx()), $(_refst(env)).cell.volume, $(_copy_ref!(lower(args[1], env)))
+        )
+    )
+    if op === cluster_sibling
+        # the scan reads every cell's volume, which copies change
+        _copy_ref_all!()
+        cl, k = lower(args[1], env), lower(args[2], env)
+        ctr = _ref_counter(_SIBLING_LABEL)
+        ctr === nothing && return :(Potts._sibling(st.cell, $cl, Int32($k)))
+        return :(Potts._sibling_counted(st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])))
+    end
+    op === as_ref && return :(Potts._as_slot($(lower(args[1], env))))
+    op isa RelationshipQuery && return _lower_relationship_query(op, args, env)
+    if op === outer_value
+        haskey(env.bind, :__outer) ||
+            throw(PottsCompileError("`members(…)` is a fold domain: write `sum(… for m in \
+                members(cluster))`"))
+        return lower(args[1], env.bind[:__outer])
+    end
     if op === cell_centroid
-        haskey(env.bind, :__cell) || error("`centroid(k)` needs a cell: use it in cell updates, division conditions or observed quantities")
+        haskey(env.bind, :__cell) ||
+            throw(PottsCompileError("`centroid(k)` needs a cell: use it in cell updates, \
+                division conditions or observed quantities"))
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[1])))
-        return :(Potts._centroid_axis($(env.T), st.cell, ctx.lattice, $(env.bind[:__cell]), $k))
+        return :(
+            Potts._centroid_axis(
+                $(env.T), st.cell, ctx.lattice, $(env.bind[:__cell]), $k
+            )
+        )
     end
     if op === copy_displacement
-        env.mode === :proposal || error("`displacement(c, k)` is only available in drives and on-copy updates")
+        env.mode === :proposal ||
+            throw(PottsCompileError("`displacement(c, k)` is only available in drives and \
+                on-copy updates"))
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
-        return :(Potts._displacement_axis($(env.T), st.cell, ctx.lattice, prop, $(lower(args[1], env)), $k))
+        return :(
+            Potts._displacement_axis(
+                $(env.T), st.cell, ctx.lattice, prop, $(lower(args[1], env)), $k
+            )
+        )
     end
     if op === cell_integral
-        haskey(env.bind, :__cell) || error("`integral(x)` is per cell: use it in cell updates, division conditions or observed quantities")
+        haskey(env.bind, :__cell) ||
+            throw(PottsCompileError("`integral(x)` is per cell: use it in cell updates, \
+                division conditions or observed quantities"))
         return :(Potts._cellval(st.cell.$(_integral_name(args[1])), $(env.bind[:__cell])))
     end
-    if op === history_lag
-        (haskey(env.bind, :mcs) && env.mode !== :proposal) || error("`Pre(x, k)` needs the MCS clock: use it in updates, equations, division conditions or link rules (not in $(_MODE_NAMES[env.mode]))")
-        _walk(args[1]) do y
-            i = info(y)
-            i !== nothing && i.role === :cell &&
-                error("`Pre($(i.name), k)`: lags of cell variables are not tracked; chain lag variables instead (`$(i.name)_1 ~ Pre($(i.name))`, `$(i.name)_2 ~ Pre($(i.name)_1)`, …)")
-        end
+    # the E7 geometry helpers (D-243)
+    if op === cluster_integral_sum
+        haskey(env.bind, :__cell) || throw(
+            PottsCompileError(
+                "`integral(x; over = cluster)` is per cell (the sum over the cell's " *
+                    "cluster): use it in cell updates, division conditions or observed \
+                        quantities, not in $(_MODE_NAMES[env.mode])"
+            )
+        )
+        y = _unwrap(args[1])
+        return :(
+            Potts._over_cluster(
+                st.cell, st.cell.$(_integral_name(arguments(y)[1])),
+                $(env.bind[:__cell])
+            )
+        )
+    end
+    if op === ref_centroid || op === ref_separation
+        name = op === ref_centroid ? "centroid(c, k)" : "separation(a, b)"
+        # between sweeps (cell, model and site scope: updates, field equations, `@convert`
+        # decisions, @observed) and in drives, which read the centroids before the copy
+        # (D-330); energies are refused before lowering (`_check_energy_geometry`), and
+        # constraints, on-copy updates and the temperature in `mtkcompile`
+        # (`_check_copy_geometry`)
+        env.mode in (:cell, :model, :site, :proposal) || throw(
+            PottsCompileError(
+                "`$name` reads cell centroids, which a copy changes: it is available " *
+                    "between sweeps (cell and site updates, field equations, division \
+                        conditions and rules, @convert, \
+                        @observed) and in drives, not in $(_MODE_NAMES[env.mode])"
+            )
+        )
+        k = _literal_axis(op === ref_centroid ? "centroid" : "separation", args[end])
+        op === ref_centroid &&
+            return :(
+            Potts._ref_centroid_axis(
+                $(env.T), st.cell, ctx, $(_copy_ref!(lower(args[1], env))), $k
+            )
+        )
+        return :(
+            Potts._separation_axis(
+                $(env.T), st.cell, ctx,
+                $(_copy_ref!(lower(args[1], env))), $(_copy_ref!(lower(args[2], env))), $k
+            )
+        )
+    end
+    if op === axis_minimum_image
+        k = _literal_axis("minimum_image", args[2])
+        _PIECES_HEX[] && throw(PottsCompileError(_HEX_MINIMUM_IMAGE))
+        return :(
+            Potts._minimum_image_axis($(env.T), ctx.lattice, $(lower(args[1], env)), $k)
+        )
+    end
+    if _is_history_op(op)
+        (haskey(env.bind, :mcs) && env.mode !== :proposal) ||
+            throw(PottsCompileError("`Pre(x, k)` and `window_mean` need the MCS clock: use \
+                them in updates, equations, division conditions or link rules (not \
+                    in $(_MODE_NAMES[env.mode]))"))
+        names = _history_operand(args[1])
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
-        return _retarget_history(lower(args[1], env), env.bind[:mcs], k)
+        x, mcs = lower(args[1], env), env.bind[:mcs]
+        op === history_lag && return _retarget_history(x, mcs, k, names)
+        # `window_mean(x, 1)`: no lags (the operand and context checks above still run)
+        k == 0 && return :(zero($x))
+        # the sum of the lags 1:k, in the operand's own number type promoted by `+` (a Dual
+        # stays a Dual; a `Bool` sums in `Int`)
+        acc, j = gensym(:window), gensym(:lag)
+        return quote
+            $acc = Potts._window_start($(_retarget_history(x, mcs, 1, names)))
+            for $j in 2:$k
+                $acc += $(_retarget_history(x, mcs, j, names))
+            end
+            $acc
+        end
     end
     if op === random_uniform
-        haskey(env.bind, :__draw) || error("`rand()` is only available in updates, equations, division conditions and rules (not in $(_MODE_NAMES[env.mode]))")
+        haskey(env.bind, :__draw) ||
+            throw(PottsCompileError("`rand()` is only available in updates, equations, \
+                division conditions and rules (not in $(_MODE_NAMES[env.mode]))"))
         key, mcs, entity = env.bind[:__draw]
-        stream = CorePotts.stream_id("Potts.draw.$(SymbolicUtils.unwrap_const(_unwrap(args[1])))")
-        return :(CorePotts.uniform($(env.T), CorePotts.draw($key, $mcs, $entity, $stream)[1]))
+        stream = CorePotts.stream_id(
+            "Potts.draw.$(SymbolicUtils.unwrap_const(_unwrap(args[1])))"
+        )
+        return :(
+            CorePotts.uniform($(env.T), CorePotts.draw($key, $mcs, $entity, $stream)[1])
+        )
     end
-    (op === random_normal || op === random_normal_above) && return _lower_normal(op, args, env)
+    (op === random_normal || op === random_normal_above) &&
+        return _lower_normal(op, args, env)
     op isa ModelingToolkitBase.Pre && return lower(args[1], env)     # previous value
-    # `_nonzero(at(_nonzero(v), j))` (`grn.A[j]` of a Bool node): the read is already a Bool
+    # `_nonzero(value_at(_nonzero(v), j))` (`grn.A[j]` of a Bool node): the read is already
+    # a Bool
     op === _nonzero && _is_bool_node_read(args[1]) && return lower(args[1], env)
-    op === ifelse && return :($(lower(args[1], env)) ? $(lower(args[2], env)) : $(lower(args[3], env)))
+    op === ifelse &&
+        return :($(lower(args[1], env)) ? $(lower(args[2], env)) : $(lower(args[3], env)))
     if op === (^) && SymbolicUtils.isconst(_unwrap(args[2]))
         e = SymbolicUtils.unwrap_const(_unwrap(args[2]))
         if e isa Integer || (e isa Real && isinteger(e))
-            return Expr(:call, :^, lower(args[1], env), Int(e))   # literal_pow, no float exponent
+            # products (`LatticeFields.Compile.powi`), not `^`: Base's `Float32 ^ Int` and
+            # ROCm's `pow` compute in Float64; a negative power of an integer is in the
+            # model's float type
+            x = lower(args[1], env)
+            e < 0 && (x = :(Potts._tofloat($(env.T), $x)))
+            return :(Potts.LatticeFields.Compile.powi($x, $(Int(e))))
         end
     end
     # float-valued functions compute in the model's scalar type (no Float64 from Int args)
     if op in _FLOAT_OPS || op === (^)
-        return Expr(:call, op, map(a -> :(Potts._tofloat($(env.T), $(lower(a, env)))), args)...)
+        return Expr(
+            :call, op,
+            map(a -> :(Potts._tofloat($(env.T), $(lower(a, env)))), args)...
+        )
     end
     # `+`/`*` as left-associated binary calls: varargs calls above 32 arguments allocate
     # (bitwise the same result: n-ary `+` is itself a left fold), D-014; a scalar sum or
     # product folds its operands in canonical order (D-107)
     if (SymbolicUtils.isadd(x) || SymbolicUtils.ismul(x)) && length(args) >= 2
         codes = map(a -> lower(a, env), args)
-        return foldl((a, b) -> Expr(:call, op, a, b), codes[sortperm(map(c -> _code_key(c, env.keys), codes))])
+        return foldl(
+            (a, b) -> Expr(:call, op, a, b),
+            codes[sortperm(map(c -> _code_key(c, env.keys), codes))]
+        )
     end
     if (op === (+) || op === (*)) && length(args) > 2
         return foldl((a, b) -> Expr(:call, op, a, b), map(a -> lower(a, env), args))
@@ -191,61 +338,206 @@ function _literal(v, env)
     v isa Integer && return v
     v isa Real && return env.T(v)
     v isa Tuple && return Expr(:tuple, map(x -> _literal(x, env), v)...)
-    error("cannot lower constant $v")
+    throw(PottsCompileError("cannot lower constant $v"))
 end
 
-function _lower_named(x, i::Info, env::LowerEnv)
+# The read of site variable `i` at site `j`. A `Coarse(k)` field holds one value per node
+# of its grid: the site reads the node whose block holds it
+function _site_read(i::Entity, j)
+    L = get(i.options, :lattice_level, nothing)
+    return if L === nothing
+        # bounds: j is a site index ≤ nsites (compile accepts only site-valued indices)
+        :(@inbounds st.site.$(i.name)[$j])
+    else
+        :(
+            @inbounds st.site.$(i.name)[
+                Potts._coarse_site($j, size(st.ownership), $(trailing_zeros(L.k))),
+            ]
+        )
+    end
+end
+"""
+    _coarse_site(j, dims, s) -> Int
+
+The linear index, on the grid coarsened by `2^s` per axis, of the node whose block holds the
+site of linear index `j` of a lattice of size `dims` (an axis of size 1 is not coarsened).
+"""
+@inline function _coarse_site(j::Integer, dims::NTuple{N, Int}, s::Int) where {N}
+    r, out, stride = Int(j) - 1, 0, 1
+    for d in 1:N
+        n = dims[d]
+        c, r = r % n, r ÷ n
+        n == 1 && continue
+        out += (c >> s) * stride
+        stride *= n >> s
+    end
+    return out + 1
+end
+
+function _lower_named(x, i::Entity, env::LowerEnv)
     r = i.role
     r === :param && return :(p.$(i.name))
-    r === :kindtable && error("kind table `$(i.name)` must be indexed by kinds, e.g. `$(i.name)[kind, kind′]`")
+    r === :kindtable &&
+        throw(PottsCompileError("kind table `$(i.name)` must be indexed by kinds, e.g. \
+            `$(i.name)[kind, neighbor_kind]`"))
     if r === :builtin || r === :delta
         r === :builtin && i.name === :direction &&
-            error("`direction` is a vector: write its component `direction[k]` (k = 1, …, N)")
+            throw(PottsCompileError("`direction` is a vector: write its component \
+                `direction[k]` (k = 1, …, N)"))
         r === :builtin && i.name === :position && env.mode === :proposal &&
-            error("`position` in $(_MODE_NAMES[env.mode]) needs a site: write `position[target][k]` or `position[source][k]`")
+            throw(PottsCompileError("`position` in $(_MODE_NAMES[env.mode]) needs a site: \
+                write `position[target][k]` or `position[source][k]`"))
         key = r === :delta ? Symbol(:δ, i.name) : i.name
-        haskey(env.bind, key) || error("`$(i.name)` is not available in $(_MODE_NAMES[env.mode])")
+        haskey(env.bind, key) ||
+            throw(PottsCompileError("`$(i.name)` is not available \
+                in $(_MODE_NAMES[env.mode])"))
         return env.bind[key]
     end
     if r === :site || r === :field
-        haskey(env.bind, :__site) || error("site variable `$(i.name)` needs a site: write `$(i.name)[target]` or `$(i.name)[source]`")
-        return :(@inbounds st.site.$(i.name)[$(env.bind[:__site])])
+        haskey(env.bind, :__site) ||
+            throw(PottsCompileError("site variable `$(i.name)` needs a site: write \
+                `$(i.name)[target]` or `$(i.name)[source]`"))
+        return _site_read(i, env.bind[:__site])
     elseif r === :cell
-        haskey(env.bind, :__cell) || error("cell variable `$(i.name)` needs a cell: write `$(i.name)[new]` or `$(i.name)[owner[target]]`")
+        haskey(env.bind, :__cell) ||
+            throw(PottsCompileError("cell variable `$(i.name)` needs a cell: write \
+                `$(i.name)[new]` or `$(i.name)[owner[target]]`"))
         return :(Potts._cellval(st.cell.$(i.name), $(env.bind[:__cell])))
     elseif r === :model
+        # bounds: every model column has one entry
         return :(@inbounds st.model.$(i.name)[1])
     elseif r === :edge
-        haskey(env.bind, :__edge) || error("edge variable `$(i.name)` is only available in edge terms and link rules")
+        haskey(env.bind, :__edge) ||
+            throw(PottsCompileError("edge variable `$(i.name)` is only available in edge \
+                terms and link rules"))
         k, a = env.bind[:__edge]
         return :(@inbounds st.cell.$(Symbol(:link_, i.name))[$k, $a])
     elseif r === :contact_count          # a contact fold (D-150): its tracker column
-        haskey(env.bind, :__cell) || error("`count(… for _ in contacts)` is per cell: use it in cell updates, division conditions or observed quantities")
+        haskey(env.bind, :__cell) ||
+            throw(PottsCompileError("`count(… for _ in contacts)` is per cell: use it in \
+                cell updates, division conditions or observed quantities"))
         return :($(env.T)(Potts._cellval(st.cell.$(i.name), $(env.bind[:__cell]))))
     end
-    error("cannot lower `$x` (role $r)")
+    throw(PottsCompileError("cannot lower `$x` (role $r)"))
 end
 
-"""Site and model variable reads in `ex` → reads of their history ring `k` MCS back."""
-function _retarget_history(ex, mcs, k)
+"""
+The reads in `ex` of the site, cell and model variables `names` → reads of their history
+ring `k` MCS back (`k` a literal or the name of a loop variable). A cell variable's read
+also carries its birth stamp and the generations (`_CellLagView`).
+"""
+function _retarget_history(ex, mcs, k, names)
     ex isa Expr || return ex
-    if ex.head === :. && (ex.args[1] == :(st.site) || ex.args[1] == :(st.model))
+    if ex.head === :. && ex.args[2] isa QuoteNode && ex.args[2].value in names
         name = ex.args[2].value
-        return :(Potts._LagView(st.history.$name, $mcs, $k))
+        ring = :(st.history.$name)
+        if ex.args[1] == :(st.cell)
+            born = Expr(:., :(st.history), QuoteNode(_history_births(name)))
+            return :(
+                Potts._CellLagView(
+                    $ring, $born, st.cell.generation, st.cell.$name, $mcs, $k
+                )
+            )
+        elseif ex.args[1] == :(st.site) || ex.args[1] == :(st.model)
+            return :(Potts._LagView($ring, $mcs, $k))
+        end
     end
-    return Expr(ex.head, (_retarget_history(a, mcs, k) for a in ex.args)...)
+    return Expr(ex.head, (_retarget_history(a, mcs, k, names) for a in ex.args)...)
 end
 
-"""Read-only linear view of the ring-buffer slot holding a lag (`CorePotts.history_slot`)."""
+# A lag keeps the history of variables only. Its operand may read site, field, cell and
+# model variables (each gets a ring), parameters, constants and the index of an enclosing
+# fold, through arithmetic and Base functions. Any other read has no ring and is refused:
+# built-ins (`volume`, `mcs`, `centroid(…)`, …), edge variables, contact counts,
+# references, `integral(…)`, folds over cells and random draws. Returns the names lagged.
+const _HISTORY_ROLES = (:site, :field, :model, :cell)
+const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)
+# the operations defined here that only compute with their arguments and the lattice (`x[i]`
+# reads; its index is checked as a leaf: a reference or a built-in is refused there)
+function _pure_history_op(op)
+    return op === _nonzero || op === _intdiv || op === value_at ||
+        op === axis_minimum_image || op === ismember || op isa ModelingToolkitBase.Pre
+end
+# how a refused operation is written in a model
+function _history_op_text(op)
+    op === cell_centroid && return "`centroid(…)`"
+    (op === gather || op === population) && return "a fold over cells"
+    (op === random_uniform || op === random_normal || op === random_normal_above) &&
+        return "a random draw"
+    return "`$(nameof(op))`"
+end
+function _history_refusal(what)
+    return PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of site, \
+        field, cell and model variables; $what has none: store it in a variable updated \
+            @after_mcs and lag that")
+end
+function _history_operand(x)
+    names = Set{Symbol}()
+    _walk(x) do y
+        i = info(y)
+        if i !== nothing
+            if i.role === :cell && get(i.options, :reference, false) === true
+                throw(_history_refusal("the reference `$(i.name)`"))
+            elseif i.role in _HISTORY_ROLES
+                push!(names, i.name)
+            elseif !(i.role in _CONSTANT_ROLES)
+                throw(_history_refusal("`$(i.name)`"))
+            end
+        elseif iscall(y)
+            op = operation(y)
+            if op === cell_integral || op === cluster_integral_sum
+                throw(_history_refusal("`integral(…)`"))
+            elseif !_pure_history_op(op) && op isa Function &&
+                    parentmodule(op) in (@__MODULE__, LatticePDE, CorePotts)
+                throw(_history_refusal(_history_op_text(op)))
+            end
+        else
+            SymbolicUtils.isconst(y) || throw(_history_refusal("`$y`"))
+        end
+    end
+    return names
+end
+
+"""
+Read-only linear view of the ring-buffer slot holding a lag (`CorePotts.history_slot`).
+"""
 struct _LagView{R}
     ring::R
     offset::Int
 end
 @inline function _LagView(ring, mcs, k)
     depth = size(ring, ndims(ring))
-    return _LagView(ring, (CorePotts.history_slot(depth, Int(mcs), k) - 1) * (length(ring) ÷ depth))
+    return _LagView(
+        ring, (CorePotts.history_slot(depth, Int(mcs), k) - 1) *
+            (length(ring) ÷ depth)
+    )
 end
 Base.@propagate_inbounds Base.getindex(v::_LagView, i::Integer) = v.ring[i + v.offset]
+Base.eltype(::Type{_LagView{R}}) where {R} = eltype(R)
+
+"""
+The lag of a cell variable: its ring slot, except for a cell made since the last push (its
+generation differs from the ring's birth stamp), whose lags read its current value.
+"""
+struct _CellLagView{R, S, G, C}
+    ring::R
+    stamp::S
+    gen::G
+    now::C
+    offset::Int
+end
+@inline function _CellLagView(ring, stamp, gen, now, mcs, k)
+    return _CellLagView(ring, stamp, gen, now, _LagView(ring, mcs, k).offset)
+end
+# a Potts cell column has one entry per cell slot, so `i` is the slot: the caller's bounds
+# on `now` cover `stamp` and `gen` (same length, checked by `HistoryPush`) and the ring slot
+Base.@propagate_inbounds function Base.getindex(v::_CellLagView, i::Integer)
+    return v.stamp[i] == v.gen[i] ? v.ring[i + v.offset] : v.now[i]
+end
+Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
+
+# the first lag of a window sum, promoted as the sum's `+` promotes it
+@inline _window_start(x) = x + zero(x)
 
 """Distinct site expressions `x` of `integral(x)` in the model's statements, as stored
 (`_integral_operand`): those read by a statement other than `@observed`, and with
@@ -258,11 +550,21 @@ _integrals(sys::PottsSystem; observed = false) = first(_integrals_folds(sys; obs
 function _integrals_folds(sys::PottsSystem; observed = false)
     out = Any[]
     folds = Vector{Pair{Symbol, Any}}[]
-    head = Any[(u.eq.rhs for u in getfield(sys, :updates))..., (eq.rhs for eq in getfield(sys, :equations))...,
-        (d.when for d in getfield(sys, :divisions))..., (r for d in getfield(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
-        (r.when for r in getfield(sys, :link_rules))...]
-    tail = Any[getfield(sys, :sweep).temperature, (x for b in getfield(sys, :discrete) for x in b.next)...]
-    xs = Any[head..., (o.expr for o in getfield(sys, :observed))..., tail...]
+    head = Any[
+        (u.eq.rhs for u in _p(sys, :updates))..., (eq.rhs for eq in _p(sys, :equations))...,
+        (d.when for d in _p(sys, :divisions))..., (
+            r for d in _p(sys, :divisions)
+                for (_, r) in d.rules if !(r isa Split)
+        )...,
+        _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))...,
+    ]
+    tail = Any[
+        _p(sys, :sweep).temperature, (
+            x for b in _p(sys, :discrete)
+                for x in b.next
+        )...,
+    ]
+    xs = Any[head..., (o.rhs for o in _p(sys, :observed))..., tail...]
     # operands read by a statement other than `@observed`
     stored = Any[]
     for x in Any[head..., tail...]
@@ -278,9 +580,11 @@ function _integrals_folds(sys::PottsSystem; observed = false)
         _walk(x) do y
             iscall(y) && operation(y) === cell_integral || return
             a, fs = _integral_hoist(arguments(y)[1])
-            any(z -> isequal(z, a), out) || any(z -> isequal(z, a), new) || (push!(new, a); push!(newfolds, fs))
+            any(z -> isequal(z, a), out) || any(z -> isequal(z, a), new) ||
+                (push!(new, a); push!(newfolds, fs))
         end
-        perm = sortperm(map(_symkey, new))                 # canonical within a statement (D-107)
+        # canonical within a statement (D-107)
+        perm = sortperm(map(_symkey, new))
         append!(out, new[perm])
         append!(folds, newfolds[perm])
     end
@@ -289,23 +593,110 @@ function _integrals_folds(sys::PottsSystem; observed = false)
     return out[order], folds[order]
 end
 
-"""Largest lag `k` of `Pre(x, k)` per site/model variable name in the model's statements."""
-_history_depths(sys::PottsSystem) = _history_depths(Any[(u.eq.rhs for u in getfield(sys, :updates))..., (eq.rhs for eq in getfield(sys, :equations))...,
-    (d.when for d in getfield(sys, :divisions))..., (r for d in getfield(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
-    (r.when for r in getfield(sys, :link_rules))..., (x for b in getfield(sys, :discrete) for x in b.next)...])
+"""
+Largest lag `k` of `Pre(x, k)` (and `n - 1` of `window_mean(x, n)`) per site, cell or model
+variable name in the model's statements.
+"""
+function _history_depths(sys::PottsSystem)
+    return _history_depths(
+        Any[
+            (u.eq.rhs for u in _p(sys, :updates))...,
+            (eq.rhs for eq in _p(sys, :equations))...,
+            (d.when for d in _p(sys, :divisions))..., (
+                r for d in _p(sys, :divisions)
+                    for (_, r) in d.rules if !(r isa Split)
+            )...,
+            _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))..., (
+                x for b in _p(sys, :discrete)
+                    for x in b.next
+            )...,
+        ]
+    )
+end
+# the state part of the lagged variable `n` (`:site` for fields)
+function _history_scope(sys::PottsSystem, n::Symbol)
+    for x in _p(sys, :variables)
+        i = info(x)
+        i.name === n && i.role in (:model, :cell) && return i.role
+    end
+    return :site
+end
+# the birth stamp of a cell variable's ring (`CorePotts.HistoryPush`)
+_history_births(n::Symbol) = Symbol("#born_", n)
+
 function _history_depths(xs::Vector{Any})
     depths = Dict{Symbol, Int}()
     for x in xs
         _walk(x) do y
-            (iscall(y) && operation(y) === history_lag) || return
+            (iscall(y) && _is_history_op(operation(y))) || return
             k = Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[2])))
+            k >= 1 || return                     # `window_mean(x, 1)` reads no ring
             _walk(arguments(y)[1]) do z
                 i = info(z)
-                i !== nothing && i.role in (:site, :field, :model) && (depths[i.name] = max(get(depths, i.name, 0), k))
+                i !== nothing && i.role in (:site, :field, :model, :cell) &&
+                    (depths[i.name] = max(get(depths, i.name, 0), k))
             end
         end
     end
     return depths
+end
+
+# the axis `k` of a geometry helper: a literal integer, and an axis of the lattice of the
+# model being generated (`_check_geometry` refuses it when the model is built; this guards
+# every context that check may not reach, so no kernel indexes past the lattice's axes)
+function _literal_axis(name, x)
+    k = _unwrap(x)
+    k isa SymbolicUtils.BasicSymbolic && SymbolicUtils.isconst(k) &&
+        (k = SymbolicUtils.unwrap_const(k))
+    (k isa Real && !(k isa Bool) && isinteger(k)) ||
+        throw(PottsCompileError("`$name`: the axis is a literal axis of the lattice (1, \
+            2, …); got `$x`"))
+    N = length(_LATTICE_DIMS[])
+    N == 0 || 1 <= k <= N ||
+        throw(PottsCompileError("`$name`: axis `$k` is not an axis of the $(N)D lattice \
+            (a literal 1 to $N)"))
+    return Int(k)
+end
+const _HEX_MINIMUM_IMAGE = "`minimum_image` wraps one lattice axis, which is not a " *
+    "displacement on a hexagonal lattice (the nearest image may be a diagonal one); use \
+        `separation(a, b)`"
+
+"""Coordinate `k` of the centroid of referent `r` in `centroid(k)`'s convention (embedded,
+periodic axes wrapped); 0 when `r` is 0, out of range or dead."""
+@inline function _ref_centroid_axis(::Type{T}, cell, ctx, r, k) where {T}
+    _alive_slot(ctx, cell.volume, r) || return zero(T)
+    return CorePotts.centroid_position(T, cell, ctx.lattice, Int(r))[k]
+end
+
+"""Component `k` of the embedded minimum-image `centroid(a) − centroid(b)`; 0 unless both
+referents are alive."""
+@inline function _separation_axis(::Type{T}, cell, ctx, a, b, k) where {T}
+    (_alive_slot(ctx, cell.volume, a) && _alive_slot(ctx, cell.volume, b)) ||
+        return zero(T)
+    return CorePotts.centroid_separation(T, cell, ctx.lattice, Int(a), Int(b))[k]
+end
+
+"""`d` on axis `k`: on a periodic axis of length L, `d − L round(d / L)` (the image nearest
+0; a tie |d| = L/2 keeps `d`), on a closed axis `d`."""
+@inline function _minimum_image_axis(::Type{T}, lat, d, k) where {T}
+    x = _tofloat(T, d)
+    lat.periodic[k] || return x
+    L = T(lat.dims[k])
+    return x - L * round(x / L)
+end
+
+"""Column `col` (an integral) summed over the alive members of cell `c`'s compartment
+cluster (`c` alone in a model without clusters); 0 for the medium and a dead slot."""
+# O(capacity) per cell, so O(capacity²) per refresh; member lists could replace the scan.
+@inline function _over_cluster(cell, col, c)
+    s = zero(eltype(col))
+    _alive_slot(nothing, cell.volume, c) || return s  # (also checks 0 < c ≤ capacity)
+    haskey(cell, :cluster) || return col[c]
+    cl = cell.cluster[c]
+    for m in eachindex(col)
+        (cell.volume[m] > 0 && cell.cluster[m] == cl) && (s += col[m])
+    end
+    return s
 end
 
 """Centroid of cell `c` along axis `k` (0 for the medium and empty slots)."""
@@ -314,10 +705,17 @@ end
     return CorePotts.centroid_position(T, cell, lat, Int(c))[k]
 end
 
-"""Centroid displacement of cell `c` along axis `k` by copy `prop` (0 unless `c` is its old or new cell)."""
+"""
+Centroid displacement of cell `c` along axis `k` by copy `prop` (0 unless `c` is its old or
+new cell).
+"""
 @inline function _displacement_axis(::Type{T}, cell, lat, prop, c, k) where {T}
     (c == 0 || (c != prop.new && c != prop.old)) && return zero(T)
-    return CorePotts.embed(lat, CorePotts.centroid_shift(T, cell, lat, Int(c), prop.x, c == prop.new ? 1 : -1))[k]
+    return CorePotts.embed(
+        lat, CorePotts.centroid_shift(
+            T, cell, lat, Int(c), prop.x, c == prop.new ? 1 : -1
+        )
+    )[k]
 end
 
 """Integers (and `Bool`s) in the model's scalar type; other numbers (dual numbers of an
@@ -335,37 +733,446 @@ spacing (on a square lattice with unit spacing, the coordinates themselves).
 end
 
 """
-Source→target offset of a copy (P6.4a1, D-188): the coordinate difference of `t` and `s`,
+Source→target offset of a copy: the coordinate difference of `t` and `s`,
 the minimum image along periodic axes (a plain difference along closed ones), embedded and
 scaled as `_position`. A function of the two sites alone; the tie |d| = L/2 keeps `d`.
 """
 @inline function _direction(::Type{T}, ctx, s, t) where {T}
     lat = ctx.lattice
-    d = map(_min_image, CorePotts.coordinates(lat, t), CorePotts.coordinates(lat, s), lat.dims, lat.periodic)
+    d = map(
+        _min_image, CorePotts.coordinates(lat, t),
+        CorePotts.coordinates(lat, s), lat.dims, lat.periodic
+    )
     e = CorePotts.embed(lat, map(T, d))
     return haskey(ctx, :spacing) ? map((x, h) -> x * T(h), e, ctx.spacing) : e
 end
 @inline function _min_image(a::Int, b::Int, L::Int, periodic::Bool)
     v = a - b
     periodic || return v
-    return 2v > L ? v - L : 2v < -L ? v + L : v
+    if 2v > L
+        return v - L
+    elseif 2v < -L
+        return v + L
+    else
+        return v
+    end
 end
 
-"""The number of completed MCS during a sweep (the sweep's `ctx.mcs`, P6.4a1); 0 outside one
+"""The number of completed MCS during a sweep (the sweep's `ctx.mcs`); 0 outside one
 (the host hook)."""
 @inline _copy_mcs(ctx) = haskey(ctx, :mcs) ? ctx.mcs : 0
 
-# whether `x` is `at(position, s)`: the position of site `s` (indexed again by an axis)
+# whether `x` is `value_at(position, s)`: the position of site `s` (indexed again by an
+# axis)
 function _is_site_position(x)
-    (x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === at) || return false
+    (
+        x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === value_at &&
+            length(arguments(x)) == 2
+    ) || return false
     i = info(arguments(x)[1])
     return i !== nothing && i.role === :builtin && i.name === :position
 end
 
+# bounds: c ≠ 0 is a cell id from σ or a copy, ≤ capacity = length(a)
 """Value of a cell array at `c`, zero for the medium (`c == 0`)."""
 @inline _cellval(a, c) = c == 0 ? zero(eltype(a)) : @inbounds a[c]
+# bounds: c ≠ 0 is a cell id from σ or a copy, ≤ capacity
 """Kind of cell `c` (`0` for the medium)."""
 @inline _cellkind(st, c) = c == 0 ? Int32(0) : Int32(@inbounds st.cell.kind[c])
+
+# ---------------------------------------------------------------------------------------
+# Cell references (R6; D-066 item 5, D-231)
+
+"""Whether `x` is a cell variable declared `::CellRef`."""
+function _is_ref_var(x)
+    (
+        i = info(x);
+        i !== nothing && i.role === :cell && get(i.options, :reference, false) === true
+    )
+end
+# a stand-in for a reference's value (the on-copy value ΔH reads, `_oncopy_after`; a
+# previous-value snapshot `x__pre`)
+function _is_ref_standin(x)
+    (
+        i = info(x);
+        i !== nothing && i.role !== :cell && get(i.options, :reference, false) === true
+    )
+end
+
+"""
+Whether the cell expression `x` is a reference, read as a referent when it indexes a cell
+quantity: a `::CellRef` variable (bare, or read at a cell, as `partner[old]`, every hop of a
+chain), `sibling(…)` or `root(…)`. Any other cell index (`old`, `owner[s]`, a fold's bound
+cell) is read as it is.
+"""
+function _is_ref(x)
+    x = _unwrap(x)
+    x isa SymbolicUtils.BasicSymbolic || return false
+    _is_ref_var(x) && return true
+    _is_ref_standin(x) && return true
+    iscall(x) || return false
+    op = operation(x)
+    (op === cluster_sibling || op === as_ref) && return true
+    _is_relationship_query(op, (:prev, :next)) && return true
+    op isa ModelingToolkitBase.Pre && return _is_ref(arguments(x)[1])
+    # `ifelse(c, a, b)` with a reference in a branch: read as a reference (guarded),
+    # whichever branch is taken (a plain cell index such as `id` reads the same through the
+    # guard). The other branch must be a cell index too: a site index (`target`) would be
+    # read as a slot.
+    if op === ifelse
+        br = arguments(x)[2:3]
+        any(_is_ref, br) || return false
+        for b in br
+            _is_cell_index(b) || throw(
+                PottsCompileError(
+                    "`$(Symbolics.wrap(x))`: one branch of this `ifelse` is a " *
+                        "reference, so the other must be a cell too (a reference, `old`, " *
+                        "`new`, `id`, `owner[s]`, `cluster`, or 0 for none); got \
+                            `$(Symbolics.wrap(b))`"
+                )
+            )
+        end
+        return true
+    end
+    if op === value_at && length(arguments(x)) == 2
+        a = _unwrap(arguments(x)[1])
+        iscall(a) && operation(a) isa ModelingToolkitBase.Pre &&
+            (a = _unwrap(arguments(a)[1]))
+        return _is_ref_var(a)
+    end
+    return false
+end
+
+# A cell index: a reference, a cell-valued built-in (`old`, `new`, `id`, `owner`,
+# `neighbor_owner`, `cluster`), `owner[s]` or `cluster[c]`, a nested `ifelse` of cell
+# indices, or the integer 0 (none). Site indices (`target`, `source`, `site`) and numbers
+# other than 0 are not.
+const _CELL_INDEX_BUILTINS = (:old, :new, :id, :owner, :neighbor_owner, :cluster)
+function _is_cell_index(x)
+    x = _unwrap(x)
+    SymbolicUtils.isconst(x) && (x = SymbolicUtils.unwrap_const(x))
+    x isa Real && return !(x isa Bool) && iszero(x)
+    x isa SymbolicUtils.BasicSymbolic || return false
+    _is_ref(x) && return true
+    i = info(x)
+    i !== nothing && return i.role === :builtin && i.name in _CELL_INDEX_BUILTINS
+    iscall(x) || return false
+    op = operation(x)
+    op === ifelse && return all(_is_cell_index, arguments(x)[2:3])
+    if op === value_at && length(arguments(x)) == 2
+        a = info(_unwrap(arguments(x)[1]))
+        return a !== nothing && a.role === :builtin && a.name in (:owner, :cluster)
+    end
+    return false
+end
+
+"""The references in `x` that index a cell quantity or are tested with `alive` (each hop of
+a chain once), outermost first: the cells a copy's sweep functions read through
+references."""
+function _ref_reads(x)
+    out = Any[]
+    _ref_reads!(out, _unwrap(x))
+    return out
+end
+function _ref_reads!(out, y)
+    y isa SymbolicUtils.BasicSymbolic || return out
+    iscall(y) || return out
+    _is_quantity_call(info(y)) && return out
+    op = operation(y)
+    # a population fold reads every cell's referents, as a fold reads every cell (snapshot
+    # or not): its bound cells cannot be lowered outside it
+    op === population && return out
+    r = if op === value_at && length(arguments(y)) == 2 && _is_ref(arguments(y)[2])
+        arguments(y)[2]
+    elseif op === cell_alive
+        arguments(y)[1]
+    else
+        nothing
+    end
+    r === nothing || _push_ref!(out, r)
+    foreach(a -> _ref_reads!(out, _unwrap(a)), arguments(y))
+    return out
+end
+# `ifelse(c, a, b)`: each reference branch (both are read); others once
+function _push_ref!(out, r)
+    r = _unwrap(r)
+    if r isa SymbolicUtils.BasicSymbolic && iscall(r) && operation(r) === ifelse
+        foreach(b -> _is_ref(b) && _push_ref!(out, b), arguments(r)[2:3])
+        return out
+    end
+    any(z -> isequal(z, r), out) || push!(out, r)
+    return out
+end
+_reads_refs(x) = !isempty(_ref_reads(x))
+# whether `x` reads through a reference anywhere, folds included
+function _mentions_refs(x)
+    found = Ref(false)
+    _walk(x) do y
+        iscall(y) || return
+        op = operation(y)
+        (
+            (op === value_at && length(arguments(y)) == 2 && _is_ref(arguments(y)[2])) ||
+                op === cell_alive
+        ) && (found[] = true)
+    end
+    return found[]
+end
+
+# the state referents are read in: `st`, or the state bound as `:__refst` (the killing
+# credit reads the readers' referents before the copy, `_vacated_energy_expr`)
+_refst(env) = get(env.bind, :__refst, :st)
+
+# Reference diagnostics (E4, E5; `track = (:references,)`): while a tracked problem's code
+# is generated, `_REF_SLOTS` maps each term label to its slot of the state's counter
+# `st.model[REF_COUNTS]`, and `_REF_TERM` names the term being lowered. Untracked (the
+# default), both are `nothing` and the lowered code is unchanged.
+const REF_COUNTS = Symbol("#ref_counts")
+const _SIBLING_LABEL =
+    "sibling(k) found several alive members of kind k (the lowest birth is used)"
+const _REF_SLOTS = Base.ScopedValues.ScopedValue{Union{Nothing, Dict{String, Int}}}(nothing)
+
+# The referents that the copy-step code reads (the generated `reads` visits them): while the
+# copy-step functions are generated, every lowered referent expression is recorded with
+# the term being lowered.
+const _COPY_REFS = Base.ScopedValues.ScopedValue{Union{Nothing, Vector{Any}}}(nothing)
+function _copy_ref!(r)
+    log = _COPY_REFS[]
+    log === nothing || (r isa Integer && iszero(r)) || push!(log, (r, _REF_TERM[]))
+    return r
+end
+# The context that referents are read with: in the copy step, `ctx`, so the reads go through
+# `CorePotts.read_cell` (whose test log checks the read sets); elsewhere `nothing`
+_ref_ctx() = _COPY_REFS[] === nothing ? :nothing : :ctx
+# An on-copy value of a cell variable that the copy step reads (`v_oncopy_j`,
+# `_oncopy_after`) and the expression that computes it, and a value an on-copy update writes
+# to a cell variable (`_commit_expr`; `nothing` for a cell of the copy): recorded with the
+# referents (`_reads_function`)
+struct _OnCopyValue
+    name::Symbol
+    ex::Any
+end
+struct _WrittenRef
+    name::Symbol
+    ex::Any
+end
+function _copy_record!(x)
+    log = _COPY_REFS[]
+    log === nothing || push!(log, (x, _REF_TERM[]))
+    return nothing
+end
+# A fold over the cell population in copy-step code reads every cell's volume, which a copy
+# changes: it is recorded as the referent `_ALL_CELLS`
+const _ALL_CELLS = :ˍall_cells
+_copy_ref_all!() = (_copy_ref!(_ALL_CELLS); nothing)
+const _REF_TERM = Base.ScopedValues.ScopedValue{Union{Nothing, String}}(nothing)
+function _with_ref_term(f, label)
+    _REF_SLOTS[] === nothing && _COPY_REFS[] === nothing && return f()
+    return Base.ScopedValues.with(f, _REF_TERM => label)
+end
+# `(counter, slot)` for `label` (default: the term being lowered), or `nothing` (untracked)
+function _ref_counter(label = _REF_TERM[])
+    slots = _REF_SLOTS[]
+    (slots === nothing || label === nothing) && return nothing
+    j = get(slots, label, nothing)
+    j === nothing && return nothing
+    return (Expr(:., :(st.model), QuoteNode(REF_COUNTS)), j)
+end
+
+# `x[ref]` for a quantity `x` (Entity `i`) of the referent `ref`
+function _lower_deref(i::Entity, ref, env)
+    r = _copy_ref!(lower(ref, env))
+    rs = _refst(env)
+    ctr = _refst(env) === :st ? _ref_counter() : nothing
+    # tracked: a dereference of a dead referent (nonzero, not alive) is counted for its term
+    rc = _ref_ctx()
+    ctr === nothing ||
+        (r = :(Potts._count_dead($rc, $(ctr[1]), $(ctr[2]), $rs.cell.volume, $r)))
+    if i.role === :cell
+        return :(
+            Potts._deref(
+                $rc, $rs.cell.$(i.name), $rs.cell.volume, $r, $(_ref_default(i, env))
+            )
+        )
+    elseif i.role in (:site, :field)
+        throw(PottsCompileError("site variable `$(i.name)` indexed by a reference (a \
+            cell); a site variable is read at a site"))
+    elseif i.role === :builtin
+        n = i.name
+        n === :kind && return :(Potts._deref_kind($rc, $rs.cell, $r))
+        n === :volume && return :($(env.T)(Potts._deref_volume($rc, $rs.cell.volume, $r)))
+        n === :birth && return :(Potts._deref_birth($rc, $rs.cell, $r))
+        n === :cluster && return :(Potts._deref_cluster($rc, $rs.cell, $r))
+        n in (:surface, :generation) &&
+            return :(
+            Potts._deref(
+                $rc, $rs.cell.$n, $rs.cell.volume, $r, zero(eltype($rs.cell.$n))
+            )
+        )
+        if n in (:euler, :euler_full) || n in _PIECES_NAMES
+            col = n in _PIECES_NAMES ? _pieces_column(n) : _euler_column(n)
+            return :(
+                $(env.T)(
+                    Potts._deref(
+                        $rc, $rs.cell.$col, $rs.cell.volume, $r,
+                        zero(eltype($rs.cell.$col))
+                    )
+                )
+            )
+        end
+        throw(PottsCompileError("`$n[…]` cannot be read through a reference"))
+    end
+    throw(PottsCompileError("cannot index `$(i.name)` by a reference"))
+end
+
+# `x[e]` for a quantity `x` (Entity `i`) read as stored at slot `ref = as_ref(e)`: the
+# referent is recorded for the read sets, and the value is the plain read's, alive or dead
+function _lower_slot(i::Entity, ref, env)
+    r = _copy_ref!(lower(ref, env))
+    rc, cell = _ref_ctx(), :($(_refst(env)).cell)
+    i.role === :cell && return :(Potts._slot_read($rc, $cell.$(i.name), $r))
+    n = i.name
+    n === :birth && return :(Potts._slot_birth($rc, $cell, $r))
+    col = n in _PIECES_NAMES ? _pieces_column(n) :
+        n in (:euler, :euler_full) ? _euler_column(n) : n
+    v = :(Potts._slot_read($rc, $cell.$col, $r))
+    return n in (:surface, :generation, :cluster) ? v : :($(env.T)($v))
+end
+
+# whether index `x` is read plainly: 0, a cell of the copy or of the bound sites (`old`,
+# `new`, `id`, `owner[s]`, a bound cell), or an `ifelse` whose branches are only those
+function _plain_index(x)
+    x = _unwrap(x)
+    SymbolicUtils.isconst(x) && (x = SymbolicUtils.unwrap_const(x))
+    x isa Real && return !(x isa Bool) && iszero(x)
+    _sort(x) === :cell && return true
+    (x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === ifelse) ||
+        return false
+    return all(_plain_index, arguments(x)[2:3])
+end
+# whether `_lower_deref` reads quantity `i` of a referent
+_derefable(i::Entity) = i.role === :cell || i.role === :builtin && (
+    i.name in (:volume, :surface, :generation, :birth, :cluster, :euler, :euler_full) ||
+        i.name in _PIECES_NAMES
+)
+
+# the value a dead referent's cell variable reads as: its declared default (0 for a
+# reference)
+function _ref_default(i::Entity, env)
+    get(i.options, :reference, false) === true && return :(Int32(0))
+    v = i.default
+    v isa Bool && return env.T(v)
+    (v isa Real && !_is_symbolic(v)) && return env.T(v)       # a `Num` is a `Real`
+    (v isa Union{Num, SymbolicUtils.BasicSymbolic} && _param_only(v)) &&
+        return :($(env.T)($(lower(v, env))))
+    # kind-conditional (E1): the default for kind 0, the medium
+    if v isa Union{Num, SymbolicUtils.BasicSymbolic} && _param_only(v; kind = true)
+        kenv = LowerEnv(env.T, :cell, Dict{Symbol, Any}(:kind => :(Int32(0))), env.relname)
+        return :($(env.T)($(lower(v, kenv))))
+    end
+    throw(
+        PottsCompileError(
+            "cell variable `$(i.name)` is read through a reference, so a dead referent " *
+                "reads its declared default; give `$(i.name)` a scalar default (a number \
+                    or an expression of parameters)"
+        )
+    )
+end
+
+# The reads of a referent `r`: `ctx` is the copy step's context, whose reads of another
+# cell go through `CorePotts.read_cell`, or `nothing` outside the copy step. `read_cell`
+# loads without a bounds check: `_alive_slot` checks 0 < r ≤ length(vol) first, and every
+# cell column has the capacity's length.
+"""Whether slot `r` (a reference) holds an alive cell: `0 < r ≤ capacity` and
+`volume[r] > 0`."""
+@inline function _alive_slot(ctx, vol, r)
+    return (0 < r) & (r <= length(vol)) && CorePotts.read_cell(ctx, vol, r) > 0
+end
+"""Column `a` of referent `r`, or `d` (the medium's value) when `r` is 0 or dead."""
+@inline function _deref(ctx, a, vol, r, d)
+    return _alive_slot(ctx, vol, r) ? CorePotts.read_cell(ctx, a, r) : d
+end
+"""
+The cell slot that the number `x` names: `x` as an `Int32` when it is a whole number in
+`0:typemax(Int32)`, else 0 (the medium). Branch-free and without a throw, for kernels; the
+comparisons are in `x`'s own type.
+"""
+@inline function _as_slot(x::Real)
+    ok = isinteger(x) & (x >= zero(x)) & (x < -oftype(x, typemin(Int32)))
+    return ifelse(ok, unsafe_trunc(Int32, x), Int32(0))
+end
+@inline function _as_slot(x::Integer)
+    return ifelse((x >= zero(x)) & (x <= typemax(Int32)), x % Int32, Int32(0))
+end
+"""Column `a` of slot `r` as stored, alive or dead, or zero when `r` is 0 or outside the
+capacity: a plain read of a numbered cell, through `read_cell`."""
+@inline function _slot_read(ctx, a, r)
+    return (0 < r) & (r <= length(a)) ? CorePotts.read_cell(ctx, a, r) : zero(eltype(a))
+end
+"""The birth of slot `r` as stored (its slot number without a birth column), or 0 when `r`
+is 0 or outside the capacity."""
+@inline function _slot_birth(ctx, cell, r)
+    haskey(cell, :birth) && return _slot_read(ctx, cell.birth, r)
+    return (0 < r) & (r <= length(cell.volume)) ? Int32(r) : Int32(0)
+end
+@inline function _deref_volume(ctx, vol, r)
+    return _alive_slot(ctx, vol, r) ? CorePotts.read_cell(ctx, vol, r) : zero(eltype(vol))
+end
+@inline function _deref_kind(ctx, cell, r)
+    return if _alive_slot(ctx, cell.volume, r)
+        Int32(CorePotts.read_cell(ctx, cell.kind, r))
+    else
+        Int32(0)
+    end
+end
+@inline function _deref_cluster(ctx, cell, r)
+    return if _alive_slot(ctx, cell.volume, r)
+        CorePotts.read_cell(ctx, cell.cluster, r)
+    else
+        Int32(0)
+    end
+end
+"""`birth` of cell `c`: its serial with a lifecycle (`cell.birth`), else its slot."""
+# (`c` is a cell slot in 1:capacity: the env's cell, `_birth_at` with c ≠ 0, or a referent
+# `_alive_slot` checked; every column has the capacity's length)
+@inline _birth(cell, c) = haskey(cell, :birth) ? @inbounds(cell.birth[c]) : Int32(c)
+@inline _birth_at(cell, c) = c == 0 ? Int32(0) : _birth(cell, c)
+@inline function _deref_birth(ctx, cell, r)
+    return if _alive_slot(ctx, cell.volume, r)
+        haskey(cell, :birth) ? CorePotts.read_cell(ctx, cell.birth, r) : Int32(r)
+    else
+        Int32(0)
+    end
+end
+"""
+The alive member of kind `k` of cluster `cl`, or 0. With several, the one with the lowest
+`birth` (the oldest); `_sibling_scan` also says whether there were several.
+"""
+@inline _sibling(cell, cl, k) = first(_sibling_scan(cell, cl, k))
+@inline function _sibling_scan(cell, cl, k)
+    best, bb, dup = Int32(0), typemax(Int64), false
+    cl == 0 && return best, dup
+    for m in 1:length(cell.kind)          # m ∈ 1:capacity: every column has that length
+        # bounds: m ∈ 1:capacity, the length of every cell column
+        if @inbounds(cell.volume[m]) > 0 && @inbounds(cell.cluster[m]) == cl &&
+                @inbounds(cell.kind[m]) == k
+            dup |= best != 0
+            b = _birth(cell, m) % Int64
+            b < bb && ((best, bb) = (Int32(m), b))
+        end
+    end
+    return best, dup
+end
+# tracked: counts the scans that found several members
+@inline function _sibling_counted(cell, cl, k, cnt, j)
+    s, dup = _sibling_scan(cell, cl, k)
+    dup && CorePotts.bump!(cnt, j)
+    return s
+end
+# tracked (E4): `r`, counted in slot `j` when it names a dead cell (nonzero and not alive)
+@inline function _count_dead(ctx, cnt, j, vol, r)
+    (r != 0 && !_alive_slot(ctx, vol, r)) && CorePotts.bump!(cnt, j)
+    return r
+end
 
 # Sort of an index expression: :site or :cell.
 function _sort(x)
@@ -374,95 +1181,258 @@ function _sort(x)
     if i !== nothing
         i.role in (:bound, :bound_site) && return :site
         i.role === :bound_cell && return :cell
-        i.role === :builtin && return i.name in (:source, :target, :site, :site′) ? :site :
-               i.name in (:old, :new, :owner, :owner′, :id, :a, :b) ? :cell : :unknown
+        if i.role === :builtin
+            i.name in (:source, :target, :site, :neighbor_site) && return :site
+            i.name in (:old, :new, :owner, :neighbor_owner, :id, :a, :b, :pivot) &&
+                return :cell
+            return :unknown
+        end
     end
-    if x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === at
+    if x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === value_at &&
+            length(arguments(x)) == 2
         a = info(arguments(x)[1])
         a !== nothing && a.role === :builtin && a.name === :owner && return :cell
+    end
+    # a fold that picks a site (`argmax(c[n] for n in R(s))`, `only(s for s in sites if …)`)
+    if x isa SymbolicUtils.BasicSymbolic && iscall(x) &&
+            operation(x) in (gather, population)
+        a = arguments(x)
+        _element_kind(info(a[1]), a[1], a[end - 1]) === :site && return :site
     end
     return :unknown
 end
 
-# whether `x` is `at(_nonzero(v), …)` (or `at(Pre(_nonzero(v)), …)`): a Bool node read at an
-# index, which `_lower_at` lowers to a Bool already
+# `prev`, `next`, `rank` and `linked` read relationship `q.relationship`'s link store in
+# the state referents are read in (CorePotts `chains.jl`, `relationships.jl`); `mtkcompile`
+# checks the relationship exists and, but for `linked`, is ordered
+function _lower_relationship_query(q::RelationshipQuery, args, env)
+    store = :((; links = $(_refst(env)).cell.$(CorePotts.adjacency_name(q.relationship))))
+    c = map(a -> :(Potts._as_slot($(lower(a, env)))), args)
+    q.what === :prev && return :(CorePotts.chain_prev($store, $(c[1])))
+    q.what === :next && return :(CorePotts.chain_next($store, $(c[1])))
+    q.what === :rank && return :(CorePotts.chain_rank($store, $(c[1])))
+    q.what === :linked && return :(Potts._linked_slot($store, $(c[1]), $(c[2])))
+    throw(PottsCompileError("cannot lower `$q`"))
+end
+# `linked` of two cell ids (0 or out of range: false)
+@inline function _linked_slot(store, a, b)
+    n = size(store.links, 2)
+    return (0 < a <= n) & (0 < b <= n) && CorePotts.linked(store, a, b)
+end
+
+# whether `x` is `value_at(_nonzero(v), …)` (or `value_at(Pre(_nonzero(v)), …)`): a Bool
+# node read at an index, which `_lower_at` lowers to a Bool already
 function _is_bool_node_read(x)
     x = _unwrap(x)
-    (x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === at) || return false
+    (
+        x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === value_at &&
+            length(arguments(x)) == 2
+    ) || return false
     a = _unwrap(arguments(x)[1])
     iscall(a) && operation(a) isa ModelingToolkitBase.Pre && (a = _unwrap(arguments(a)[1]))
     return iscall(a) && operation(a) === _nonzero
 end
 
+# A field operator read in a model statement (`laplacian(c)[target]` under `using
+# Potts.Fields`): an operator is a term of the fields' PDESystem; the model reads its value
+# through an aux field
+function _operator_read_text(x)
+    o = _unwrap(arguments(x)[end])
+    n = info(o) === nothing ? "c" : string(info(o).name)
+    op = _nopkg(replace(_builtin_text(string(x)), r"\b(\w+)\(t\)" => s"\1"))
+    return string(
+        "`", op,
+        "` is a field operator, a term of the fields' PDESystem; a model statement reads \
+            a field, not an ",
+        "operator of it: give the PDESystem an aux field `L(t, x, y) ~ ", replace(
+            op, Regex("\\b" * n * "\\b") => "$n(t, x, y)"
+        ),
+        "` (with `L(t, x, y)` among its dependent variables), name it in `@fields $n, L = \
+            pdesys`, and read `L[target]`"
+    )
+end
+
 function _lower_at(args, env)
     x = _unwrap(args[1])
-    # `Pre(x[i])` arrives as `at(Pre(x), i)`: the previous value is the stored one
+    # `Pre(x[i])` arrives as `value_at(Pre(x), i)`: the previous value is the stored one
     iscall(x) && operation(x) isa ModelingToolkitBase.Pre && (x = _unwrap(arguments(x)[1]))
     # a Bool node of a discrete component (`grn.A[new]`): its slot there, read as a Bool
-    iscall(x) && operation(x) === _nonzero && return :(Potts._nonzero($(_lower_at(Any[arguments(x)[1], args[2:end]...], env))))
-    # `position[s][k]` (P6.4a1): component `k` of site `s`'s position
+    iscall(x) && operation(x) === _nonzero &&
+        return :(Potts._nonzero($(_lower_at(Any[arguments(x)[1], args[2:end]...], env))))
+    # `position[s][k]`: component `k` of site `s`'s position
     if _is_site_position(x)
-        length(args) == 2 || error("`position[s][k]` takes one axis")
-        return :(Potts._position($(env.T), ctx, $(lower(arguments(x)[2], env)))[$(lower(args[2], env))])
+        length(args) == 2 || throw(PottsCompileError("`position[s][k]` takes one axis"))
+        return :(
+            Potts._position(
+                $(env.T), ctx,
+                $(lower(arguments(x)[2], env))
+            )[$(lower(args[2], env))]
+        )
     end
     i = info(x)
-    i === nothing && error("cannot index `$(_standin_var(x))`")
+    i === nothing && iscall(x) && _spatial_op(operation(x)) &&
+        throw(PottsCompileError(_operator_read_text(x)))
+    i === nothing && throw(PottsCompileError("cannot index `$(_standin_var(x))`"))
+    # `x[ref]`: the referent's value, the medium's when it is dead or 0 (D-066 item 5)
+    i.role !== :kindtable && length(args) == 2 && _is_ref(args[2]) &&
+        return _lower_deref(i, args[2], env)
+    # `x[e]` with `e` no cell of the copy (a number, a numeric variable's value, a cluster):
+    # read as stored at slot `root(e)`, so that the copy step's read sets hold the cell `e`
+    # names. The value is a plain read's: a dead cell's stored value, or 0 (the medium's)
+    # for a value that names no cell (outside the capacity, or no whole number: `_as_slot`)
+    length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
+        !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
     if i.role === :kindtable
+        # bounds: kinds are in 0:nk - 1; the problem checks nk entries per kind-table axis
         return :(@inbounds p.$(i.name)[$(map(k -> :(Int($k) + 1), idx)...)])
     end
-    length(idx) == 1 || error("`$(i.name)` takes one index")
+    length(idx) == 1 || throw(PottsCompileError("`$(i.name)` takes one index"))
     j = only(idx)
     s = _sort(args[2])
     if i.role === :site || i.role === :field
-        s === :cell && error("site variable `$(i.name)` indexed by a cell")
-        return :(@inbounds st.site.$(i.name)[$j])
+        s === :cell &&
+            throw(PottsCompileError("site variable `$(i.name)` indexed by a cell"))
+        return _site_read(i, j)
     elseif i.role === :cell
-        s === :site && error("cell variable `$(i.name)` indexed by a site; use `$(i.name)[owner[s]]`")
+        s === :site &&
+            throw(PottsCompileError("cell variable `$(i.name)` indexed by a site; use \
+                `$(i.name)[owner[s]]`"))
         return :(Potts._cellval(st.cell.$(i.name), $j))
     elseif i.role === :builtin
-        i.name === :owner && return :(@inbounds st.σ[$j])
+        i.name === :owner && return :(@inbounds st.ownership[$j])
         if i.name === :position
-            s === :site && error("`position[$(args[2])]` is a vector: write its component `position[$(args[2])][k]`")
+            s === :site &&
+                throw(PottsCompileError("`position[$(args[2])]` is a vector: write its \
+                    component `position[$(args[2])][k]`"))
             if !haskey(env.bind, :position)
-                env.mode === :proposal && error("`position` in $(_MODE_NAMES[env.mode]) needs a site: " *
-                                                "write `position[target][k]` or `position[source][k]`")
-                error("`position` is not available in $(_MODE_NAMES[env.mode])")
+                env.mode === :proposal && throw(
+                    PottsCompileError(
+                        "`position` in $(_MODE_NAMES[env.mode]) needs a site: " *
+                            "write `position[target][k]` or `position[source][k]`"
+                    )
+                )
+                throw(
+                    PottsCompileError(
+                        "`position` is not available in $(_MODE_NAMES[env.mode])"
+                    )
+                )
             end
             return :($(env.bind[:position])[$j])
         end
         if i.name === :direction
-            haskey(env.bind, :direction) || error("`direction` is not available in $(_MODE_NAMES[env.mode]): it is the " *
-                                                  "copy's source→target offset, read in drives, constraints, on-copy updates and " *
-                                                  "the copy-scope @sweep temperature")
+            haskey(env.bind, :direction) || throw(
+                PottsCompileError(
+                    "`direction` is not available in $(_MODE_NAMES[env.mode]): it is the " *
+                        "copy's source→target offset, read in drives, constraints, " *
+                        "on-copy updates and the copy-scope @sweep temperature"
+                )
+            )
             return :($(env.bind[:direction])[$j])
         end
         if i.name === :kind
             s === :site && return :(CorePotts.owner_kind(st, $j))
-            if haskey(env.bind, :__kind_of)                   # `kind[old]`/`kind[new]`: bound once
+            # `kind[old]`/`kind[new]`: bound once
+            if haskey(env.bind, :__kind_of)
                 for (c, k) in env.bind[:__kind_of]
                     j === c && return k
                 end
             end
             s === :cell && return :(Potts._cellkind(st, $j))
-            error("`kind[…]` needs a site (`source`, `target`) or a cell (`new`, `owner[s]`)")
+            throw(PottsCompileError("`kind[…]` needs a site (`source`, `target`) or a \
+                cell (`new`, `owner[s]`)"))
         end
         i.name === :volume && return :($(env.T)(Potts._cellval(st.cell.volume, $j)))
         i.name in (:surface, :generation) && return :(Potts._cellval(st.cell.$(i.name), $j))
+        if i.name === :birth
+            s === :site &&
+                throw(PottsCompileError("`birth[…]` needs a cell (`old`, `new`, a \
+                    reference), not a site"))
+            return :(Potts._birth_at(st.cell, $j))
+        end
         if i.name in (:euler, :euler_full)
-            s === :site && error("`$(i.name)[…]` needs a cell (`old`, `new`, `owner[s]`), not a site")
+            s === :site &&
+                throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
+                    `owner[s]`), not a site"))
             return :($(env.T)(Potts._cellval(st.cell.$(_euler_column(i.name)), $j)))
         end
         if i.name in _PIECES_NAMES
-            s === :site && error("`$(i.name)[…]` needs a cell (`old`, `new`, `owner[s]`), not a site")
+            s === :site &&
+                throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
+                    `owner[s]`), not a site"))
             return :($(env.T)(Potts._cellval(st.cell.$(_pieces_column(i.name)), $j)))
         end
         if i.name === :cluster
-            s === :site && error("`cluster[…]` needs a cell; write `cluster[owner[s]]`")
+            s === :site &&
+                throw(PottsCompileError("`cluster[…]` needs a cell; write \
+                    `cluster[owner[s]]`"))
             return :(CorePotts.cluster_of(st.cell, $j))
         end
     end
-    error("cannot index `$(i.name)`")
+    throw(PottsCompileError("cannot index `$(i.name)`"))
+end
+
+"""
+What the fold of `body` over the bound variable `n` (Entity `ni`) yields when it picks an
+element: `:cell` (a cell id, read as a reference), `:site` (a site index), or `nothing` (a
+value). `argmax` yields the element of its domain; `only` the bound element itself or a
+cell index (`only(owner[n] for n in …)`), else its body's value.
+"""
+function _element_kind(ni, n, body)
+    op = get(ni.options, :op, nothing)
+    elem = op === :argmax || (op === :only && isequal(_unwrap(body), _unwrap(n)))
+    elem && return ni.role === :bound_cell ? :cell : :site
+    op === :only && _is_cell_index(body) && return :cell
+    return nothing
+end
+
+# The loop of the folds `argmax`, `only` and `var` (`init`, `step`, `fin` and the extra
+# `let` bindings), or `nothing`s for the other folds. `site0`: the gather's anchor site,
+# `nothing` over a population.
+#  - `argmax`: the first element whose value is largest under `isless` (Julia's `argmax`:
+#    ties go to the lowest cell id, site index or relation offset; NaN is largest).
+#  - `only`: the value of the one element. No element or several set the status bit
+#    `STATUS_FOLD_SIZE` and read 0; so does an `argmax` over nothing. A site fold then reads
+#    the gather's anchor (site 1 over `sites`), an index that stays in bounds.
+#  - `var`: Welford's update of the mean (`acc`) and the sum of squared deviations (`m2`);
+#    `NaN` for fewer than two values, or none with `corrected = false`, as `Statistics.var`.
+function _fold_steps(ni, n, body, T, nsym, acc, cnt, v, site0)
+    op = ni.options.op
+    none = (nothing, nothing, nothing, ())
+    op in (:argmax, :only, :var) || return none
+    best, m2, d = map(p -> Symbol(p, :_, nsym), (:best, :m2, :d))
+    if op === :var
+        corr = Int(ni.options.corrected)
+        step = quote
+            $d = $T($v) - $acc
+            $acc += $d / $T($cnt + 1)
+            $m2 += $d * ($T($v) - $acc)
+        end
+        fin = :($cnt <= $corr ? $T(NaN) : $m2 / $T($cnt - $corr))
+        return :(zero($T)), step, fin, (:($m2 = zero($T)),)
+    end
+    elem = _element_kind(ni, n, body)
+    # bounds: a site fold's failure value is a site in range (the anchor, or 1)
+    failed = elem === :site ? (site0 === nothing ? :(Int32(1)) : :($site0 % Int32)) :
+        elem === :cell ? :(Int32(0)) : :(zero($T))
+    raise = :(CorePotts.fold_failed!(st.model.$(CorePotts.MODEL_STATUS)))
+    # site and cell indices fit in `Int32` (the lattice and cell-capacity limits)
+    value = elem === nothing ? :($T($v)) : elem === :site ? :($nsym % Int32) :
+        _is_cell_index(body) && op === :only ? :($v % Int32) : :($nsym % Int32)
+    if op === :argmax
+        # branch-free: on ROCm (LLVM AMDGPU) the form `if cnt == 0 || isless(…)` inside the
+        # filter's branch kept the first element
+        take = Symbol(:take_, nsym)
+        step = quote
+            $take = ($cnt == 0) | isless($acc, $T($v))
+            $acc = ifelse($take, $T($v), $acc)
+            $best = ifelse($take, $value, $best)
+        end
+        fin = :($cnt == 0 ? ($raise; $failed) : $best)
+        return :(zero($T)), step, fin, (:($best = $failed),)
+    end
+    # `only`
+    return failed, :($acc = $value), :($cnt == 1 ? $acc : ($raise; $failed)), ()
 end
 
 # Fold over live cells (optionally of some kinds) or over all sites; the body sees the bound
@@ -474,43 +1444,85 @@ function _lower_population(args, env)
     nsym = Symbol(nameof(_unwrap(n)))
     acc, cnt, flag, v = map(p -> Symbol(p, :_, nsym), (:acc, :cnt, :zero, :v))
     bind = copy(env.bind)
+    _copy_ref_all!()                # every cell's volume, or every site's owner
     if ni.role === :bound_cell
-        merge!(bind, Dict{Symbol, Any}(:volume => :($T(@inbounds st.cell.volume[$nsym])),
-            :surface => :(@inbounds st.cell.surface[$nsym]), :kind => :(Potts._cellkind(st, $nsym)),
-            :id => nsym, :generation => :(@inbounds st.cell.generation[$nsym]), :__cell => nsym,
-            :euler => :($T(@inbounds st.cell.euler[$nsym])),
-            :euler_full => :($T(@inbounds st.cell.$(_euler_column(:euler_full))[$nsym])),
-            (n => :($T(@inbounds st.cell.$(_pieces_column(n))[$nsym])) for n in _PIECES_NAMES)...,
-            :cluster => :(CorePotts.cluster_of(st.cell, $nsym)),
-            :cluster_volume => :($T(Potts._cellval(st.cell.cluster_volume, CorePotts.cluster_of(st.cell, $nsym)))),
-            :cluster_surface => :(Potts._cellval(st.cell.cluster_surface, CorePotts.cluster_of(st.cell, $nsym)))))
+        # bounds: the bound cell is a cell id ≤ capacity
+        merge!(
+            bind, Dict{Symbol, Any}(
+                :volume => :($T(@inbounds st.cell.volume[$nsym])),
+                :surface => :(@inbounds st.cell.surface[$nsym]), :kind =>
+                    :(Potts._cellkind(st, $nsym)),
+                :id => nsym, :generation => :(@inbounds st.cell.generation[$nsym]),
+                :__cell =>
+                    nsym,
+                :birth => :(Potts._birth(st.cell, $nsym)),
+                :euler => :($T(@inbounds st.cell.euler[$nsym])),
+                :euler_full =>
+                    :($T(@inbounds st.cell.$(_euler_column(:euler_full))[$nsym])),
+                (
+                    n => :($T(@inbounds st.cell.$(_pieces_column(n))[$nsym]))
+                        for n in _PIECES_NAMES
+                )...,
+                :cluster => :(CorePotts.cluster_of(st.cell, $nsym)),
+                :cluster_volume =>
+                    :(
+                    $T(
+                        Potts._cellval(
+                            st.cell.cluster_volume,
+                            CorePotts.cluster_of(st.cell, $nsym)
+                        )
+                    )
+                ),
+                :cluster_surface =>
+                    :(
+                    Potts._cellval(
+                        st.cell.cluster_surface,
+                        CorePotts.cluster_of(st.cell, $nsym)
+                    )
+                )
+            )
+        )
         range = :(1:length(st.cell.kind))
-        skip = :((@inbounds st.cell.volume[$nsym]) > 0 && $(_kindtest(:(Potts._cellkind(st, $nsym)), ni.options.kinds)))
+        skip = :(
+            (@inbounds st.cell.volume[$nsym]) > 0 &&
+                $(_kindtest(:(Potts._cellkind(st, $nsym)), ni.options.kinds))
+        )
     else
-        merge!(bind, Dict{Symbol, Any}(:owner => :(@inbounds st.σ[$nsym]), :kind => :(CorePotts.owner_kind(st, $nsym)),
-            :__site => nsym, :position => :(Potts._position($T, ctx, $nsym)), :site => nsym))
-        range = :(1:length(st.σ))
+        merge!(
+            bind, Dict{Symbol, Any}(
+                :owner => :(@inbounds st.ownership[$nsym]), :kind =>
+                    :(CorePotts.owner_kind(st, $nsym)),
+                :__site => nsym, :position => :(Potts._position($T, ctx, $nsym)), :site =>
+                    nsym
+            )
+        )
+        range = :(1:length(st.ownership))
         skip = :(CorePotts.in_domain(ctx.lattice, $nsym))
     end
+    # `members(cluster)`: the enclosing cell's `cluster`
+    bind[:__outer] = env
     inner = LowerEnv(T, env.mode, bind, env.relname, env.keys)
     op = ni.options.op
-    init, step, fin = if op === :sum
-        :(zero($T)), :($acc += $v), acc
-    elseif op === :mean
-        :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
-    elseif op === :minimum
-        :(typemax($T)), :($acc = min($acc, $T($v))), acc
-    elseif op === :maximum
-        :(typemin($T)), :($acc = max($acc, $T($v))), acc
-    elseif op === :count
-        :(Int32(0)), :($acc += Int32($v)), acc
-    elseif op === :any
-        false, :($acc |= $v), acc
-    elseif op === :all
-        true, :($acc &= $v), acc
-    end
+    init, step, fin, extra = _fold_steps(ni, n, body, T, nsym, acc, cnt, v, nothing)
+    init === nothing && (
+        (init, step, fin) = if op === :sum
+            :(zero($T)), :($acc += $v), acc
+        elseif op === :mean
+            :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
+        elseif op === :minimum
+            :(typemax($T)), :($acc = min($acc, $T($v))), acc
+        elseif op === :maximum
+            :(typemin($T)), :($acc = max($acc, $T($v))), acc
+        elseif op === :count
+            :(Int32(0)), :($acc += Int32($v)), acc
+        elseif op === :any
+            false, :($acc |= $v), acc
+        elseif op === :all
+            true, :($acc &= $v), acc
+        end
+    )
     return quote
-        let $acc = $init, $cnt = 0
+        let $acc = $init, $cnt = 0, $(extra...)
             for $nsym in $range
                 if $skip && $(lower(cond, inner))
                     $v = $(lower(body, inner))
@@ -523,39 +1535,19 @@ function _lower_population(args, env)
     end
 end
 
-function _lower_laplacian(c, env)
-    i = info(c)
-    (i !== nothing && i.role === :field) || error("`Δ` applies to field variables")
-    haskey(env.bind, :__site) || error("`Δ($(i.name))` needs a site")
-    faces = get(env.bind, :__bc, _FACES[])
-    (faces === nothing || !haskey(faces, i.name)) &&
-        return :(CorePotts.laplacian(st.site.$(i.name), ctx, $(env.bind[:__site])))
-    return :(CorePotts.laplacian(st.site.$(i.name), ctx, $(env.bind[:__site]); bc = $(_bc_code(faces[i.name], env))))
-end
-
-# The `bc` of a field's `@boundary` faces (D-145): one `(low, high)` pair of `GhostFace`s per
-# axis (homogeneous, so kernels index it per axis without a union); an axis without an entry
-# is zero flux. Values are lowered here, so a parameter value is read from `p` (a `remake`
-# keeps the code).
-function _bc_code(axes, env)
-    T = env.T
-    side(::Nothing) = :(CorePotts.GhostFace(false, zero($T)))
-    side(::NoFlux) = side(nothing)
-    side(d::Dirichlet) = :(CorePotts.GhostFace(true, $T($(lower(d.value, env)))))
-    return Expr(:tuple, (Expr(:tuple, side(a === nothing ? nothing : a[1]), side(a === nothing ? nothing : a[2])) for a in axes)...)
-end
-
 function _lower_gather(args, env)
     n, anchor, body, cond = args
     _uses_builtin(anchor, :position) &&
-        error("a gather is anchored at a site: use `site` (the current site), `source` or `target`, not `position`")
+        throw(PottsCompileError("a gather is anchored at a site: use `site` (the current \
+            site), `source` or `target`, not `position`"))
     ni = info(n)
     spec = ni.options.relation
     T = env.T
-    # the target's shell (`shell(s)`, P6.3g) is a fixed offset table of the lattice, not a
+    # the target's shell (`shell(s)`) is a fixed offset table of the lattice, not a
     # context relation
     if spec isa ShellRelation
-        len, offs = :(length(CorePotts.shell_offsets(ctx.lattice))), :(CorePotts.shell_offsets(ctx.lattice))
+        len, offs = :(length(CorePotts.shell_offsets(ctx.lattice))),
+            :(CorePotts.shell_offsets(ctx.lattice))
     else
         rel = spec isa RelationRef ? spec.name : env.relname[spec]
         len, offs = :(length(ctx.$rel)), :(ctx.$rel.offsets)
@@ -563,34 +1555,46 @@ function _lower_gather(args, env)
     nsym = Symbol(nameof(_unwrap(n)))
     # names derived from the (unique) bound variable: deterministic, so rebuilding a problem
     # yields the same generated function and never recompiles
-    acc, cnt, flag, x0, y, k, v, ins = map(p -> Symbol(p, :_, nsym), (:acc, :cnt, :zero, :x0, :y, :k, :v, :in))
+    acc, cnt, flag, x0, y, k, v, ins, anchor_site = map(
+        p -> Symbol(p, :_, nsym), (
+            :acc, :cnt, :zero, :x0, :y, :k, :v, :in, :anchor,
+        )
+    )
     op = ni.options.op
-    init, step, fin = if op === :sum
-        :(zero($T)), :($acc += $v), acc
-    elseif op === :prod
-        :(one($T)), :($acc *= $v), acc
-    elseif op === :mean
-        :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
-    elseif op === :geomean
-        :(zero($T)), :(($v > 0 ? ($acc += log($T($v))) : ($flag = true))),
-        :(($cnt == 0 || $flag) ? zero($T) : exp($acc / $T($cnt)))
-    elseif op === :log1p_geomean
-        :(zero($T)), :($acc += log1p(max(zero($T), $T($v)))), :($cnt == 0 ? zero($T) : expm1($acc / $T($cnt)))
-    elseif op === :minimum
-        :(typemax($T)), :($acc = min($acc, $T($v))), acc
-    elseif op === :maximum
-        :(typemin($T)), :($acc = max($acc, $T($v))), acc
-    elseif op === :count
-        :(Int32(0)), :($acc += Int32($v)), acc
-    elseif op === :any
-        false, :($acc |= $v), acc
-    elseif op === :all
-        true, :($acc &= $v), acc
-    elseif op === :pieces             # a mask of the shell positions, then their pieces
-        :(UInt32(0)), :($acc |= UInt32(1) << ($k - 1)), :(CorePotts.shell_pieces(ctx.lattice, $acc, $(ni.options.full)))
-    elseif op === :distinct           # counted at its first occurrence: no earlier site gives it
-        nothing, nothing, acc
-    end
+    init, step, fin, extra = _fold_steps(ni, n, body, T, nsym, acc, cnt, v, anchor_site)
+    # the anchor is bound by name only for the folds that read it on failure
+    picks = init !== nothing
+    init === nothing && (
+        (init, step, fin) = if op === :sum
+            :(zero($T)), :($acc += $v), acc
+        elseif op === :prod
+            :(one($T)), :($acc *= $v), acc
+        elseif op === :mean
+            :(zero($T)), :($acc += $v), :($cnt == 0 ? zero($T) : $acc / $T($cnt))
+        elseif op === :geomean
+            :(zero($T)), :(($v > 0 ? ($acc += log($T($v))) : ($flag = true))),
+                :(($cnt == 0 || $flag) ? zero($T) : exp($acc / $T($cnt)))
+        elseif op === :log1p_geomean
+            :(zero($T)), :($acc += log1p(max(zero($T), $T($v)))),
+                :($cnt == 0 ? zero($T) : expm1($acc / $T($cnt)))
+        elseif op === :minimum
+            :(typemax($T)), :($acc = min($acc, $T($v))), acc
+        elseif op === :maximum
+            :(typemin($T)), :($acc = max($acc, $T($v))), acc
+        elseif op === :count
+            :(Int32(0)), :($acc += Int32($v)), acc
+        elseif op === :any
+            false, :($acc |= $v), acc
+        elseif op === :all
+            true, :($acc &= $v), acc
+        elseif op === :pieces             # a mask of the shell positions, then their pieces
+            :(UInt32(0)), :($acc |= UInt32(1) << ($k - 1)),
+                :(CorePotts.shell_pieces(ctx.lattice, $acc, $(ni.options.full)))
+            # counted at its first occurrence: no earlier site gives it
+        elseif op === :distinct
+            nothing, nothing, acc
+        end
+    )
     condc = lower(cond, env)
     bodyc = lower(body, env)
     if op === :distinct
@@ -599,17 +1603,24 @@ function _lower_gather(args, env)
         step = quote
             $dup = false
             for $k2 in 1:($k - 1)
+                # bounds: k2 < k ≤ length(offs)
                 $in2, $y2 = CorePotts.shift(ctx.lattice, $x0, @inbounds $offs[$k2])
-                $in2 && ($dup |= let $nsym = CorePotts.linear_index(ctx.lattice, $y2)
-                    $condc && ($bodyc == $v)
-                end)
+                $in2 && (
+                    $dup |= let $nsym = CorePotts.linear_index(ctx.lattice, $y2)
+                        $condc && ($bodyc == $v)
+                    end
+                )
             end
             $acc += Int32(!$dup)
         end
     end
+    site0 = picks ? anchor_site : lower(anchor, env)
     return quote
-        let $x0 = CorePotts.coordinates(ctx.lattice, $(lower(anchor, env))), $acc = $init, $cnt = 0, $flag = false
-            for $k in 1:$len
+        let $((picks ? (:($anchor_site = $(lower(anchor, env))),) : ())...),
+                $x0 = CorePotts.coordinates(ctx.lattice, $site0), $acc = $init,
+                $cnt = 0, $flag = false, $(extra...)
+
+            for $k in 1:($len)
                 $ins, $y = CorePotts.shift(ctx.lattice, $x0, @inbounds $offs[$k])
                 if $ins
                     $nsym = CorePotts.linear_index(ctx.lattice, $y)
@@ -625,23 +1636,40 @@ function _lower_gather(args, env)
     end
 end
 
-# `connected(c; rule)` (P6.3g): the rule's CorePotts kernel on the copy, for `old` or `new`
+# `connected(c; rule)`: the rule's CorePotts kernel on the copy, for `old` or `new`
 function _lower_connected(args, env)
-    env.mode === :proposal || error("`connected(…)` and `connectivity(…)` read a copy: use them in @constraint or @drive")
+    env.mode === :proposal ||
+        throw(PottsCompileError("`connected(…)` and `connectivity(…)` read a copy: use \
+            them in @constraint or @drive"))
     who = isequal(_unwrap(args[1]), _unwrap(B.old)) ? :old : :new
     code = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
     g = _global_rule(code)
     g === nothing || return _lower_global(who, g)
-    code <= 3 && return :(CorePotts.local_rule(st.σ, ctx, prop, $(isodd(code)), $(code >= 2)))
-    code == 4 && return :(CorePotts.arc_or_pair(st.σ, ctx, prop))
-    return :(CorePotts.simple_point(st.σ, ctx, prop, $who, $(code == 6)))
+    code <= 3 && return :(
+        CorePotts.local_rule(
+            st.ownership, ctx, prop, $(isodd(code)), $(code >= 2)
+        )
+    )
+    code == 4 && return :(CorePotts.arc_or_pair(st.ownership, ctx, prop))
+    return :(CorePotts.simple_point(st.ownership, ctx, prop, $who, $(code == 6)))
 end
 
-# `Global` (P6.9a) inline, in a drive or a constraint: exact on the host algorithms, in the
+# `Global` inline, in a drive or a constraint: exact on the host algorithms, in the
 # window on the checkerboard (an undecided copy reads `false`); the gaining side is local
-_lower_global(who, g) = who === :new ? :(CorePotts.global_gains(st.σ, ctx, prop, $(_global_adj(g)))) :
-                        :(CorePotts.global_keeps(st.σ, ctx, prop, $(_global_vals(g)...), CorePotts.GlobalSearch()) == Int32(0))
-# `Val(full)` (hex has one adjacency: `:face`), and with it `Val(window)`, `Val(box capacity)`
+function _lower_global(who, g)
+    if who === :new
+        return :(CorePotts.global_gains(st.ownership, ctx, prop, $(_global_adj(g))))
+    else
+        return :(
+            CorePotts.global_keeps(
+                st.ownership, ctx, prop, $(_global_vals(g)...), CorePotts.GlobalSearch()
+            ) ==
+                Int32(0)
+        )
+    end
+end
+# `Val(full)` (hex has one adjacency: `:face`), and with it `Val(window)`, `Val(box
+# capacity)`
 _global_adj(g) = :(Val($(g.adjacency === :full && !_PIECES_HEX[])))
 function _global_vals(g)
     W = g.window
@@ -657,7 +1685,7 @@ function _walk(f, x)
     x = _unwrap(x)
     x isa SymbolicUtils.BasicSymbolic || return
     f(x)
-    if iscall(x) && !(info(x) !== nothing && info(x).role in SCOPES)
+    if iscall(x) && !_is_quantity_call(info(x))
         foreach(a -> _walk(f, a), arguments(x))
     end
     return
@@ -678,12 +1706,27 @@ _uses_builtin(x, name) = (:builtin, name) in _uses(x)
 function _gathers(x)
     out = Any[]
     _walk(x) do y
-        iscall(y) && operation(y) === gather && push!(out, (info(arguments(y)[1]), arguments(y)[2]))
+        iscall(y) && operation(y) === gather &&
+            push!(out, (info(arguments(y)[1]), arguments(y)[2]))
     end
     return out
 end
 
-_has_op(x, op) = (found = Ref(false); _walk(y -> (iscall(y) && operation(y) === op && (found[] = true)), x); found[])
-# whether `x` reads `connected(…; rule = Global(…))` (P6.9a)
-_reads_global(x) = (found = Ref(false); _walk(y -> (iscall(y) && operation(y) === _connected &&
-    _global_rule(Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[2])))) !== nothing && (found[] = true)), x); found[])
+function _has_op(x, op)
+    (
+        found = Ref(false);
+        _walk(y -> (iscall(y) && operation(y) === op && (found[] = true)), x); found[]
+    )
+end
+# whether `x` reads `connected(…; rule = Global(…))`
+function _reads_global(x)
+    found = Ref(false)
+    _walk(
+        y -> (
+            iscall(y) && operation(y) === _connected &&
+                _global_rule(Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[2])))) !==
+                nothing && (found[] = true)
+        ), x
+    )
+    return found[]
+end

@@ -14,6 +14,10 @@ problem or an integrator.
 | `integ.ps[:λ]`, `integ.ps[:λ] = v` | read or write a parameter of a running integrator |
 | `setu(integ, :x)(integ, v)`, `setp(integ, :λ)(integ, v)` | setter functions |
 
+An integrator indexes states and `integ.ps` its parameters (SciML's convention).
+`integ[:λ]` and `integ[:λ] = v` of a parameter, a kind table included, are errors that give
+the route `integ.ps[:λ]`.
+
 The shape of a value follows the scope of the quantity: a vector over cells for cell
 quantities (dead cells and free slots included; filter with `volume > 0`), an array over
 the lattice for site and field quantities, and a number for model quantities.
@@ -32,6 +36,7 @@ model uses, such as `:surface`). Built-ins and observed quantities are read-only
 
 ```@example indexing
 using Potts
+using Potts.Layouts
 
 @potts_model Indexed begin
     @kinds medium cell
@@ -44,7 +49,7 @@ using Potts
     @lattice Lattice((30, 30); neighborhood = Moore(1))
     @energy begin
         cells(cell) => λ * (volume - 25.0)^2
-        contacts => 8.0 * (kind != kind′)
+        contacts => 8.0 * (kind != neighbor_kind)
     end
     @after_mcs begin
         age += 1

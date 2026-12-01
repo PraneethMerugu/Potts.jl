@@ -1,0 +1,42 @@
+name: github-pr-review
+on: github.pull_request_label_added
+max_runtime: 2h
+filters:
+  connection: praneethmerugu-github
+  repo: "PraneethMerugu/Potts.jl"
+  label: "needs-review"
+  from_users:
+    - "PraneethMerugu"
+steps:
+  - id: review
+    environment: rocm-pr
+    max_runtime: 90m
+    idle_timeout: 10m
+    agent: reviewer
+    title: "Adversarial PR review · ${{ paseo.execution.id }}"
+    github:
+      connection: praneethmerugu-github
+      repositories:
+        - "PraneethMerugu/Potts.jl"
+      permissions:
+        contents: read
+        issues: write
+        pull_requests: write
+      duration: 1h
+    tools:
+      discord:
+        connection: potts-jl-discord
+        actions:
+          - post
+        channels:
+          - "1577141311843209419"
+          - "1577141633785274449"
+    auto_archive: true
+    prompt:
+      - include: partials/potts-safety.md
+      - include: partials/reviewer-rules.md
+      - text: |
+          Perform a fresh adversarial review of the PR referenced below.
+
+          GitHub event context:
+          ${{ paseo.context }}

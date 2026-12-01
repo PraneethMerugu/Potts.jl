@@ -14,7 +14,7 @@
 # `[…](@ref model-merks)` reaches the paper's page in both builds.
 # `POTTS_FULL_REPRODUCTION=true` makes the reproduction pages run their full-size ensembles.
 using Documenter, Literate, TOML
-using Potts, CorePotts, PottsModels, MakiePotts
+using Potts, CorePotts, PottsModels, MakiePotts, LatticePDE, LatticeFields
 
 const SRC = joinpath(@__DIR__, "src")
 const REPRODUCTIONS = joinpath(dirname(@__DIR__), "lib", "PottsModels", "reproductions")
@@ -29,9 +29,10 @@ const WITH_PUBLISHED = get(ENV, "POTTS_DOCS_PUBLISHED", "false") == "true"
 # `models/<name>/`, and appears only in the published build.
 const PAPER_PAGES = [
     ("01_merks", "merks", "Vasculogenesis (Merks et al. 2006, 2008)"),
-    ("04_foam", "foam", "Foam rheology (Jiang et al. 1999)"),            # no model page (`docs/models/foam.jl`)
+    ("04_foam", "foam", "Foam rheology (Jiang et al. 1999)"),
     ("09_cell_sorting", "graner_glazier", "Cell sorting (Graner & Glazier 1992)"),
     ("10_akeeb", "akeeb", "Leader–follower invasion (Akeeb, Marcus & Jiang 2026)"),
+    ("14_fortuna", "fortuna", "Nucleus migration (Fortuna et al. 2020)"),
     ("15_openvt_monolayer", "openvt", "Growing monolayer (OpenVT benchmark)"),
 ]
 # model pages that are not reproductions of a paper's results
@@ -44,7 +45,8 @@ _model_id(name) = "model-" * replace(name, "_" => "-")
 function _with_model_id(src, name)
     lines = String.(split(src, '\n'))
     i = findfirst(l -> startswith(l, "# # "), lines)
-    (i === nothing || occursin("(@id ", lines[i])) && return src, occursin("(@id $(_model_id(name)))", src)
+    (i === nothing || occursin("(@id ", lines[i])) &&
+        return src, occursin("(@id $(_model_id(name)))", src)
     lines[i] = "# # [" * strip(lines[i][5:end]) * "](@id $(_model_id(name)))"
     return join(lines, '\n'), true
 end
@@ -60,23 +62,27 @@ if WITH_PUBLISHED
         endswith(f, ".jl") || continue
         stem = splitext(f)[1]
         k = findfirst(p -> p[1] == stem, PAPER_PAGES)
-        Literate.markdown(joinpath(REPRODUCTIONS, f), PUBLISHED; documenter = true, credit = false,
-            preprocess = s -> begin
-                k === nothing && return s
-                s, ok = _with_model_id(s, PAPER_PAGES[k][2])
-                ok && push!(has_model_id, stem)
-                s
-            end)
+        pre = s -> begin
+            k === nothing && return s
+            s, ok = _with_model_id(s, PAPER_PAGES[k][2])
+            ok && push!(has_model_id, stem)
+            s
+        end
+        kw = (; documenter = true, credit = false, preprocess = pre)
+        Literate.markdown(joinpath(REPRODUCTIONS, f), PUBLISHED; kw...)
         push!(published, joinpath("published", stem * ".md"))
     end
     # the old index page of the "Published models" section, now a page linking onward
-    write(joinpath(PUBLISHED, "index.md"), """
-    # [Published models (moved)](@id published-models)
+    write(
+        joinpath(PUBLISHED, "index.md"), """
+        # [Published models (moved)](@id published-models)
 
-    !!! note "This section has moved"
-        The reproduction pages are now in the **Paper models** section, one page per paper,
-        listed on [Paper models: status](../status.md). Their addresses are unchanged.
-    """)
+        !!! note "This section has moved"
+            The reproduction pages are now in the **Paper models** section, one page per \
+        paper,
+            listed on [Paper models: status](../status.md). Their addresses are unchanged.
+        """
+    )
 end
 
 # The model pages (`docs/models/render.jl`): a model whose reproduction page is built gets a
@@ -92,8 +98,10 @@ let built = Set(basename.(published))
         elseif !has_model_page
             continue
         elseif stem * ".md" in built
-            render_model_stub(name, joinpath("published", stem * ".md"), title;
-                id = stem in has_model_id ? nothing : _model_id(name))
+            render_model_stub(
+                name, joinpath("published", stem * ".md"), title;
+                id = stem in has_model_id ? nothing : _model_id(name)
+            )
             push!(paper_pages, title => joinpath("published", stem * ".md"))
         else
             append!(rendered, render_models(; names = [name]))
@@ -125,6 +133,82 @@ const MODEL_PAGE_NAMES = let names = Set{Symbol}()
 end
 on_model_page(x) = x isa Union{Function, Type} && nameof(x) in MODEL_PAGE_NAMES
 
+# CorePotts' interface for model compilers (`CorePotts.MODEL_COMPILER_INTERFACE`): public,
+# but listed apart from the modeling API on the API page
+function corepotts_interface(x)
+    return any(n -> getfield(CorePotts, n) === x, CorePotts.MODEL_COMPILER_INTERFACE)
+end
+
+# The sections of LatticePDE's names on the fields API page (`fields/api.md`): the exported
+# names by topic; the public, unexported names are the interface for front ends.
+const LATTICEPDE_VOCABULARY = [
+    :laplacian, :Δ, :Advect, :DivKGrad, :Upwind1, :AbstractAdvectionScheme, :masked,
+    :ismember, :value_at, :step_index, :Coarse, :LatticeSpacing, :LatticeStorage,
+    :LatticeLevel, :LatticePlacement, :LatticeInputName, :get_lattice_spacing,
+    :get_lattice_storage, :get_lattice_level, :get_lattice_placement,
+    :get_lattice_input_name, :check_vocabulary, :vocabulary_issues,
+]
+const LATTICEPDE_DISCRETIZATION = [
+    :LatticeDiscretization, :FiniteVolume, :lattice_domain, :parse_bcs, :linearity,
+    :CompiledField, :discretize, :symbolic_discretize,
+]
+const LATTICEPDE_REPORTS = [:stability_bound, :StabilityBound, :bound_parts]
+# the SciML names LatticePDE re-exports; the page names each in its "Re-exported names"
+const LATTICEPDE_REEXPORTS = [
+    :solve, :solve!, :init, :step!, :remake, :getp, :getu, :setp, :Interval,
+]
+
+function latticepde_section(x)
+    for n in names(LatticePDE)
+        isdefined(LatticePDE, n) && getfield(LatticePDE, n) === x || continue
+        n in LATTICEPDE_VOCABULARY && return :vocabulary
+        n in LATTICEPDE_DISCRETIZATION && return :discretization
+        n in LATTICEPDE_REPORTS && return :reports
+        return Base.isexported(LatticePDE, n) ? :unsorted : :interface
+    end
+    return :unsorted
+end
+
+# Every exported LatticePDE name must be on the fields API page: in a section list above
+# (shown by that section's `@autodocs`), in a `@docs` block of the page, or (a re-exported
+# SciML name) written as code on the page. A new export in none of these would drop out of
+# the page silently, so the build stops.
+function missing_from_fields_api(page::AbstractString)
+    listed = Set(
+        strip(line) for m in eachmatch(r"```@docs\s*\n(.*?)```"s, page)
+            for line in split(m[1], '\n')
+    )
+    sections = vcat(LATTICEPDE_VOCABULARY, LATTICEPDE_DISCRETIZATION, LATTICEPDE_REPORTS)
+    return filter(names(LatticePDE)) do n
+        Base.isexported(LatticePDE, n) && n !== :LatticePDE || return false
+        n in sections && return false
+        "LatticePDE.$n" in listed && return false
+        return !(n in LATTICEPDE_REEXPORTS && occursin("`$n`", page))
+    end
+end
+let page = read(joinpath(@__DIR__, "src", "fields", "api.md"), String)
+    missing = missing_from_fields_api(page)
+    isempty(missing) || error(
+        "fields/api.md: exported LatticePDE names not on the page: $(join(missing, ", ")); \
+        add each to a section list in make.jl or to a `@docs` block of the page"
+    )
+    # negative control: a page without one `@docs` entry is caught
+    cut = replace(page, "LatticePDE.field_report\n" => "")
+    missing_from_fields_api(cut) == [:field_report] ||
+        error("the fields API check missed a removed entry")
+    cut = replace(page, "`remake`" => "")
+    missing_from_fields_api(cut) == [:remake] ||
+        error("the fields API check missed a removed re-export")
+end
+
+# the LatticeFields names that LatticePDE re-exports, shown in its sections
+function shown_by_latticepde(x)
+    return any(names(LatticePDE)) do n
+        isdefined(LatticePDE, n) && getfield(LatticePDE, n) === x &&
+            Base.binding_module(LatticePDE, n) !== LatticePDE
+    end
+end
+
 const PAPER_RUNS = joinpath(SRC, "assets", "paper_runs")
 
 # The "Paper models: status" page, generated from the committed verdict records at build
@@ -144,13 +228,23 @@ note instead. Used by the tutorials as `Main.paper_run(…) # hide` in an `@exam
 """
 function paper_run(stem::AbstractString, prefix::AbstractString = "")
     video = joinpath(PAPER_RUNS, stem * ".mp4")
-    isfile(video) || return Base.Docs.HTML("<p><em>The full paper run of this model is being generated " *
-                                           "and will appear here.</em></p>")
+    isfile(video) || return Base.Docs.HTML(
+        "<p><em>The full paper run of this model is being generated " *
+            "and will appear here.</em></p>"
+    )
     side = joinpath(PAPER_RUNS, stem * ".toml")
     caption = isfile(side) ? strip(get(TOML.parsefile(side), "caption", "")) : ""
-    esc_html(s) = replace(String(s), "&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "*" => "&#42;", "_" => "&#95;")  # `*`/`_` would read as emphasis
-    return Base.Docs.HTML("""<figure><video src="$(prefix)assets/paper_runs/$stem.mp4" controls loop muted playsinline width="480"></video>""" *
-                          "<figcaption>$(esc_html(caption))</figcaption></figure>")
+    function esc_html(s)
+        return replace(
+            String(s), "&" => "&amp;", "<" => "&lt;",
+            ">" => "&gt;", "*" => "&#42;", "_" => "&#95;"
+        )
+    end  # `*`/`_` would read as emphasis
+    return Base.Docs.HTML(
+        """<figure><video src="$(prefix)assets/paper_runs/$stem.mp4" controls loop muted \
+        playsinline width="480"></video>""" *
+            "<figcaption>$(esc_html(caption))</figcaption></figure>"
+    )
 end
 
 tutorials = [
@@ -169,6 +263,7 @@ manual = [
     "manual/kinds.md",
     "manual/parameters.md",
     "manual/variables.md",
+    "manual/references.md",
     "manual/lattice.md",
     "manual/energy.md",
     "manual/drive.md",
@@ -180,6 +275,7 @@ manual = [
     "manual/relationships.md",
     "manual/sweep.md",
     "manual/problems.md",
+    "manual/derivatives.md",
     "manual/algorithms.md",
     "manual/indexing.md",
     "manual/observables.md",
@@ -189,8 +285,24 @@ manual = [
     "manual/plotting.md",
 ]
 
-# `models/index.md` and `published/index.md` (the old section index pages) are built at their
-# old URLs but are not in the navigation.
+# The fields section: LatticePDE on its own, in the order of a SciML package's docs
+fields = [
+    "Getting started" => "fields/getting_started.md",
+    "Boundary conditions" => "fields/boundaries.md",
+    "Solvers" => "fields/solvers.md",
+    "Grids" => "fields/grids.md",
+    "Number types" => "fields/types.md",
+    "Maps" => "fields/maps.md",
+    "SciML interop" => "fields/sciml.md",
+    "Coupling to a Potts model" => "fields/coupling.md",
+    "How it works" => "fields/how_it_works.md",
+    "Convergence" => "fields/convergence.md",
+    "API" => "fields/api.md",
+    "Developer reference" => "fields/developer.md",
+]
+
+# `models/index.md` and `published/index.md` (the old section index pages) are built at
+# their old URLs but are not in the navigation.
 pages = Any[
     "Home" => "index.md",
     "Getting started" => "getting_started.md",
@@ -198,20 +310,30 @@ pages = Any[
     "Paper models" => Any["Paper models: status" => STATUS_PAGE; paper_pages],
     "Workshop" => "workshop.md",
     "Manual" => manual,
+    "Fields (LatticePDE)" => fields,
 ]
-append!(pages, Any[
-    "Coming from CompuCell3D or Morpheus" => "coming_from.md",
-    "FAQ and common errors" => "faq.md",
-    "Relation to ModelingToolkit" => "modelingtoolkit.md",
-    "API" => "api.md",
-    "Roadmap" => "roadmap.md",
-])
+append!(
+    pages, Any[
+        "Coming from CompuCell3D or Morpheus" => "coming_from.md",
+        "FAQ and common errors" => "faq.md",
+        "Relation to ModelingToolkit" => "modelingtoolkit.md",
+        "API" => "api.md",
+        "Roadmap" => "roadmap.md",
+    ]
+)
 
 makedocs(;
     sitename = "Potts.jl",
-    modules = [Potts, CorePotts, PottsModels, PottsModels.Analysis, MakiePotts],
+    modules = [
+        Potts, CorePotts, LatticePDE, LatticeFields, PottsModels, PottsModels.Analysis,
+        MakiePotts,
+    ],
     remotes = nothing,
-    format = Documenter.HTML(; prettyurls = true, edit_link = nothing, repolink = nothing,
-        size_threshold = nothing, size_threshold_warn = nothing),
+    format = Documenter.HTML(;
+        prettyurls = true, edit_link = nothing, repolink = nothing,
+        size_threshold = nothing, size_threshold_warn = nothing
+    ),
     checkdocs = :exports,
-    pages)
+    doctest = true,
+    pages
+)

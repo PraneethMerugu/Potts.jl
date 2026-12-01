@@ -1,4 +1,4 @@
-# The Euler-characteristic tracker (P6.3j, D-192; design note
+# The Euler-characteristic tracker (D-192; design note
 # `docs/design/research/euler-tracker.md`). A cell's site set X is a cell complex whose
 # topology the adjacency names; its complement is read with the dual adjacency (the
 # Rosenfeld pairing):
@@ -18,19 +18,29 @@
 const _EULER_RING2 = _SQUARE_RING
 const _EULER_FACE4 = UInt32(0b10101010)
 # corner | face | face: x and the trio make one 2×2 block
-const _EULER_TRIOS2 = (UInt32(0b10000011), UInt32(0b00001110), UInt32(0b00111000), UInt32(0b11100000))
+const _EULER_TRIOS2 = (
+    UInt32(0b10000011), UInt32(0b00001110), UInt32(0b00111000), UInt32(0b11100000),
+)
 
 # Cubic shell: bit k-1 ↔ `_CUBIC_SHELL[k]`.
 _euler_bit3(o) = UInt32(1) << (findfirst(==(o), _CUBIC_SHELL) - 1)
 const _EULER_FACE6 = reduce(|, _euler_bit3(o) for o in _CUBIC_SHELL if count(!=(0), o) == 1)
-# an edge-diagonal neighbour with its two face neighbours: x and the trio make one 2×2 square
-const _EULER_TRIOS3 = Tuple(_euler_bit3(o) | _euler_bit3(ntuple(k -> k == a ? o[a] : 0, 3)) |
-                            _euler_bit3(ntuple(k -> k == b ? o[b] : 0, 3))
-                            for o in _CUBIC_SHELL if count(!=(0), o) == 2
-                            for (a, b) in ((findfirst(!=(0), o), findlast(!=(0), o)),))
+# an edge-diagonal neighbour with its two face neighbours: x and the trio make one 2×2
+# square
+const _EULER_TRIOS3 = Tuple(
+    _euler_bit3(o) | _euler_bit3(ntuple(k -> k == a ? o[a] : 0, 3)) |
+        _euler_bit3(ntuple(k -> k == b ? o[b] : 0, 3))
+        for o in _CUBIC_SHELL if count(!=(0), o) == 2
+        for (a, b) in ((findfirst(!=(0), o), findlast(!=(0), o)),)
+)
 # the 7 shell voxels of one 2×2×2 cube containing x
-const _EULER_OCTANTS = Tuple(reduce(|, _euler_bit3(o) for o in _CUBIC_SHELL if all(k -> o[k] == 0 || o[k] == s[k], 1:3))
-                             for s in Iterators.product((-1, 1), (-1, 1), (-1, 1)))
+const _EULER_OCTANTS = Tuple(
+    reduce(
+        |, _euler_bit3(o)
+            for o in _CUBIC_SHELL if all(k -> o[k] == 0 || o[k] == s[k], 1:3)
+    )
+        for s in Iterators.product((-1, 1), (-1, 1), (-1, 1))
+)
 const _EULER_ALL26 = UInt32(0x03ffffff)
 
 @inline _popcount32(m::UInt32) = count_ones(m) % Int32
@@ -44,61 +54,123 @@ const _EULER_ALL26 = UInt32(0x03ffffff)
 end
 
 # Δχ when the target joins a set with shell mask `m`
-@inline _euler_d4(m::UInt32) = Int32(1) - _popcount32(m & _EULER_FACE4) + _count_has(m, _EULER_TRIOS2)
+@inline function _euler_d4(m::UInt32)
+    return Int32(1) - _popcount32(m & _EULER_FACE4) +
+        _count_has(m, _EULER_TRIOS2)
+end
 @inline _euler_d8(m::UInt32) = _euler_d4(~m & UInt32(0xff))                 # 2D duality
-@inline _euler_dhex(m::UInt32) = Int32(1) - _popcount32(m) + _popcount32(m & ((m >> 1) | ((m & UInt32(1)) << 5)))
-@inline _euler_d6(m::UInt32) = Int32(1) - _popcount32(m & _EULER_FACE6) + _count_has(m, _EULER_TRIOS3) -
-                               _count_has(m, _EULER_OCTANTS)
-@inline _euler_d26(m::UInt32) = -_euler_d6(~m & _EULER_ALL26)              # 3D: χ(X) = χ(Xᶜ)
+@inline function _euler_dhex(m::UInt32)
+    return Int32(1) - _popcount32(m) +
+        _popcount32(m & ((m >> 1) | ((m & UInt32(1)) << 5)))
+end
+@inline function _euler_d6(m::UInt32)
+    return Int32(1) - _popcount32(m & _EULER_FACE6) + _count_has(m, _EULER_TRIOS3) -
+        _count_has(m, _EULER_OCTANTS)
+end
+# 3D: χ(X) = χ(Xᶜ)
+@inline _euler_d26(m::UInt32) = -_euler_d6(~m & _EULER_ALL26)
 
 """
     euler_change(σ, ctx, prop, Val(adjacency)) -> (δold::Int32, δnew::Int32)
 
-Exact change of the Euler characteristics of the old and new cells under `adjacency`
-(`:face` or `:full`; hexagonal lattices have one self-dual adjacency) when `prop`'s target
-changes owner. Reads the target's neighbour shell, which excludes the target on every axis
-of length ≥ 2, so the result is the same before and after the ownership write. On a
-periodic axis of length 1 the shell wraps onto the target and the change is wrong:
-[`recompute_euler`](@ref), which every problem reading `euler` calls when it is built,
-rejects such a lattice. The medium's side is zero.
+Compute the exact change of the Euler characteristics of the losing and the gaining cell
+when `prop`'s target changes owner.
+
+The change is read from the target's neighbor shell. The shell excludes the target on
+every axis of length ≥ 2, so the result is the same before and after the ownership write.
+On a periodic axis of length 1 the shell wraps onto the target and the change is wrong;
+[`recompute_euler`](@ref), which every problem that reads `euler` calls when it is built,
+rejects such a lattice.
+
+# Arguments
+- `σ`: the `ownership` array.
+- `ctx`: the kernel context; the function reads `ctx.lattice`.
+- `prop::Proposal`: the copy attempt.
+- `Val(adjacency)`: `Val(:face)` or `Val(:full)`. On the square and cubic lattices,
+  `:face` reads the cell with face adjacency and its complement with full adjacency;
+  `:full` reads the union of the closed unit pixels or voxels. A hexagonal lattice has
+  one self-dual adjacency, so both values give the same result.
+
+# Returns
+- `(δold, δnew)::NTuple{2, Int32}`: the changes for `prop.old` and `prop.new`. The entry
+  for the medium (`0`) is zero.
+
+See also [`commit_euler!`](@ref), [`recompute_euler`](@ref).
 """
-@inline euler_change(σ, ctx, prop::Proposal, adj::Val) = _euler_change(ctx.lattice, read_shell(σ, ctx, prop), prop, adj)
+@inline function euler_change(σ, ctx, prop::Proposal, adj::Val)
+    return _euler_change(
+        ctx.lattice, read_shell(σ, ctx, prop), prop, adj
+    )
+end
 
 # the masks come from the shared shell read (`shell.jl`): ring order (`_EULER_RING2`) on the
 # square lattice, `_HEX_RING` (= `_HEX_SHELL`) on the hexagonal one, `_CUBIC_SHELL` in 3D
-@inline function _euler_change(lat::Lattice{2, M, Hexagonal}, s::ShellRead, prop::Proposal{2}, ::Val) where {M}
+@inline function _euler_change(
+        lat::Lattice{2, M, Hexagonal}, s::ShellRead,
+        prop::Proposal{2}, ::Val
+    ) where {M}
     mo, mn = _masks2(s.owners, prop.old, prop.new, _ring_bits(lat))
     return _euler_sides(prop, _euler_dhex(mo), _euler_dhex(mn))
 end
-@inline function _euler_change(lat::Lattice{2}, s::ShellRead, prop::Proposal{2}, ::Val{A}) where {A}
+@inline function _euler_change(
+        lat::Lattice{2}, s::ShellRead, prop::Proposal{2},
+        ::Val{A}
+    ) where {A}
     mo, mn = _masks2(s.owners, prop.old, prop.new, _ring_bits(lat))
     A === :full && return _euler_sides(prop, _euler_d8(mo), _euler_d8(mn))
     return _euler_sides(prop, _euler_d4(mo), _euler_d4(mn))
 end
-@inline function _euler_change(lat::Lattice{3}, s::ShellRead, prop::Proposal{3}, ::Val{A}) where {A}
+@inline function _euler_change(
+        lat::Lattice{3}, s::ShellRead, prop::Proposal{3},
+        ::Val{A}
+    ) where {A}
     mo, mn = _masks2(s.owners, prop.old, prop.new, _ring_bits(lat))
     A === :full && return _euler_sides(prop, _euler_d26(mo), _euler_d26(mn))
     return _euler_sides(prop, _euler_d6(mo), _euler_d6(mn))
 end
 # the old cell loses the target, the new one gains it; the medium has no entry
-@inline _euler_sides(prop, dold::Int32, dnew::Int32) =
-    (ifelse(prop.old == 0, Int32(0), -dold), ifelse(prop.new == 0, Int32(0), dnew))
+@inline function _euler_sides(prop, dold::Int32, dnew::Int32)
+    return (ifelse(prop.old == 0, Int32(0), -dold), ifelse(prop.new == 0, Int32(0), dnew))
+end
 
-"""Apply `δ = euler_change(…)` to an Euler tracker (the old and new cells only)."""
+"""
+    commit_euler!(euler, prop, δ) -> nothing
+
+Add `δ = euler_change(…)` to the Euler tracker for the losing and the gaining cell.
+
+The medium (`0`) has no entry. The updates are atomic.
+
+# Arguments
+- `euler::AbstractVector{Int32}`: the tracker, one entry per cell.
+- `prop::Proposal`: the accepted copy.
+- `δ`: the pair `(δold, δnew)` from [`euler_change`](@ref).
+
+# Returns
+- `nothing`.
+
+See also [`recompute_euler`](@ref).
+"""
 @inline function commit_euler!(euler, prop, δ)
-    # bounds: a nonzero owner is a cell id in 1:capacity, the tracker's length (as `commit_surface!`)
-    prop.old != 0 && @inbounds(euler[prop.old] += δ[1])
-    prop.new != 0 && @inbounds(euler[prop.new] += δ[2])
+    # bounds: a nonzero owner is a cell id in 1:capacity, the tracker's length (as
+    # `commit_surface!`)
+    # atomic: as `commit_volume!`
+    prop.old != 0 && @inbounds(Atomix.@atomic euler[prop.old] += δ[1])
+    prop.new != 0 && @inbounds(Atomix.@atomic euler[prop.new] += δ[2])
     return nothing
 end
 
 # ---------------------------------------------------------------------------------------
 # From scratch: one anchor per vertex of the grid, `dims .+ 1` on a closed axis (the far
 # corners of the last sites), `dims` on a periodic one. Each anchor adds the signed counts
-# of the complex cells it anchors to their cells (atomically: the same body runs as a device
-# kernel, `_deuler_body!`), so the per-cell sums are exact integers in any order.
+# of the complex cells it anchors to their cells (atomically), so the per-cell sums are
+# exact integers in any order.
 
-@inline _euler_extent(lat::Lattice{N}) where {N} = ntuple(d -> lat.dims[d] + (lat.periodic[d] ? 0 : 1), Val(N))
+@inline function _euler_extent(lat::Lattice{N}) where {N}
+    return ntuple(
+        d -> lat.dims[d] +
+            (lat.periodic[d] ? 0 : 1), Val(N)
+    )
+end
 """Number of anchors of the rebuild (`_euler_window!`)."""
 @inline _euler_anchors(lat::Lattice) = prod(_euler_extent(lat))
 
@@ -113,9 +185,13 @@ end
 # the owner of index `j` (wrapped on periodic axes), −1 outside the lattice or its domain
 @inline function _euler_owner(lat::Lattice{N}, σ, j::NTuple{N, Int}) where {N}
     inside = all(ntuple(d -> lat.periodic[d] || 1 <= j[d] <= lat.dims[d], Val(N)))
-    w = ntuple(d -> lat.periodic[d] ? mod1(j[d], lat.dims[d]) : clamp(j[d], 1, lat.dims[d]), Val(N))
+    w = ntuple(
+        d -> lat.periodic[d] ? mod1(j[d], lat.dims[d]) : clamp(j[d], 1, lat.dims[d]),
+        Val(N)
+    )
     inside || return -one(eltype(σ))
-    i = linear_index(lat, w)           # w is wrapped or clamped into the lattice: i in 1:nsites
+    # w is wrapped or clamped into the lattice: i in 1:nsites
+    i = linear_index(lat, w)
     _euler_in_domain(lat.mask, i) || return -one(eltype(σ))
     return @inbounds σ[i]              # σ and the domain mask have the lattice's size
 end
@@ -125,23 +201,31 @@ end
 @inline _euler_add!(col, c, s) = (c > 0 && (Atomix.@atomic col[c] += s); nothing)
 
 # corner `v` plus the 0/1 pattern `e` (bit d-1 ↔ axis d), signed
-@inline _euler_offset(v::NTuple{N, Int}, e::Int, sgn::Int) where {N} = ntuple(d -> v[d] + sgn * ((e >> (d - 1)) & 1), Val(N))
+@inline function _euler_offset(v::NTuple{N, Int}, e::Int, sgn::Int) where {N}
+    return ntuple(
+        d -> v[d] + sgn * ((e >> (d - 1)) & 1), Val(N)
+    )
+end
 
 """
 Add the contributions of anchor `a` (`1:_euler_anchors(lat)`) to `col`, the Euler tracker
 under `adjacency`.
 """
-@inline function _euler_window!(col, σ, lat::Lattice{2, M, Hexagonal}, a::Int, ::Val) where {M}
+@inline function _euler_window!(
+        col, σ, lat::Lattice{2, M, Hexagonal}, a::Int, ::Val
+    ) where {M}
     v = _euler_anchor(lat, a)
     all(ntuple(d -> v[d] <= lat.dims[d], Val(2))) || return nothing
     c = _euler_owner(lat, σ, v)
     r = _euler_owner(lat, σ, (v[1] + 1, v[2]))
     u = _euler_owner(lat, σ, (v[1], v[2] + 1))
-    s = Int32(1) - Int32(r == c) - Int32(u == c) - Int32(_euler_owner(lat, σ, (v[1] - 1, v[2] + 1)) == c) +
+    s = Int32(1) - Int32(r == c) - Int32(u == c) -
+        Int32(_euler_owner(lat, σ, (v[1] - 1, v[2] + 1)) == c) +
         Int32(r == c && u == c)
     _euler_add!(col, c, s)
     # the triangle (v + (1, 0), v + (0, 1), v + (1, 1)), which v is not in
-    (r == u && _euler_owner(lat, σ, (v[1] + 1, v[2] + 1)) == r) && _euler_add!(col, r, Int32(1))
+    (r == u && _euler_owner(lat, σ, (v[1] + 1, v[2] + 1)) == r) &&
+        _euler_add!(col, r, Int32(1))
     return nothing
 end
 
@@ -181,7 +265,8 @@ end
             c = _euler_owner(lat, σ, _euler_offset(v, e, -1))
             c > 0 || continue
             seen = false
-            for f in 0:(e - 1)                  # owners of the earlier voxels round this face
+            # owners of the earlier voxels round this face
+            for f in 0:(e - 1)
                 (f & rest) == f || continue
                 _euler_owner(lat, σ, _euler_offset(v, f, -1)) == c && (seen = true)
             end
@@ -194,10 +279,37 @@ end
 """
     recompute_euler(σ, lattice, Val(adjacency), ncell) -> Vector{Int32}
 
-Euler characteristics of cells `1:ncell` under `adjacency` (`:face` or `:full`), from
-scratch (initialization, lifecycle events, host edits of σ). Throws an `ArgumentError` on
-a periodic axis of length 1, where the per-copy change is not local
-([`euler_change`](@ref)): the check runs here, on the host, when a problem is built.
+Compute the Euler characteristic of every cell `1:ncell` from scratch.
+
+Use it at initialization, after lifecycle events and after host edits of `σ`. Sites
+outside the domain belong to no cell. On a periodic axis, the result is the Euler
+characteristic of the cell's subcomplex of the torus.
+
+# Arguments
+- `σ`: the `ownership` array, on the host.
+- `lattice::Lattice`: the lattice of `σ`.
+- `Val(adjacency)`: `Val(:face)` or `Val(:full)`, as in [`euler_change`](@ref).
+- `ncell::Integer`: the number of cell slots.
+
+# Returns
+- `Vector{Int32}`: one Euler characteristic per cell slot.
+
+Throws an `ArgumentError` if a periodic axis has length 1, where the per-copy change is
+not local.
+
+# Examples
+On a closed lattice, two diagonal sites are two components under `:face` and one under
+`:full`:
+```jldoctest
+julia> using CorePotts
+
+julia> σ = Int32[1 0; 0 1]; l = Lattice((2, 2); boundary = Closed());
+
+julia> recompute_euler(σ, l, Val(:face), 1), recompute_euler(σ, l, Val(:full), 1)
+(Int32[2], Int32[1])
+```
+
+See also [`euler_change`](@ref), [`commit_euler!`](@ref).
 """
 function recompute_euler(σ, lat::Lattice, adj::Val, ncell::Integer)
     check_shell_lattice(lat, "euler")
@@ -210,32 +322,20 @@ end
 
 # the Euler columns present in a cell state: `(face, full)`, each a column or `nothing`;
 # `nothing` when there is none (no code runs)
-@inline _euler_columns(cell) = _euler_columns(haskey(cell, :euler) ? cell.euler : nothing,
-    haskey(cell, :euler_full) ? cell.euler_full : nothing)
+@inline function _euler_columns(cell)
+    return _euler_columns(
+        haskey(cell, :euler) ? cell.euler : nothing,
+        haskey(cell, :euler_full) ? cell.euler_full : nothing
+    )
+end
 @inline _euler_columns(::Nothing, ::Nothing) = nothing
 @inline _euler_columns(a, b) = (a, b)
 
 # host rebuild of every Euler column (`_rebuild_trackers!`)
 function _rebuild_euler!(stats, st, σ, lat, cap)
-    haskey(st.cell, :euler) && _copy!(stats, st.cell.euler, recompute_euler(σ, lat, Val(:face), cap))
-    haskey(st.cell, :euler_full) && _copy!(stats, st.cell.euler_full, recompute_euler(σ, lat, Val(:full), cap))
-    return nothing
-end
-
-# device rebuild (`lifecycle_device.jl`): zero every slot, then sum the windows
-@inline _ezero!(::Nothing, c) = nothing
-@inline _ezero!(col, c) = (@inbounds col[c] = Int32(0); nothing)   # c in 1:capacity (the launch range)
-@inline function _deuler_zero_body!(c, dv, par, cols)
-    _on(dv, par) || return nothing
-    _ezero!(cols[1], c)
-    _ezero!(cols[2], c)
-    return nothing
-end
-@inline _ewin!(::Nothing, σ, lat, a, adj) = nothing
-@inline _ewin!(col, σ, lat, a, adj) = _euler_window!(col, σ, lat, a, adj)
-@inline function _deuler_body!(a, dv, par, σ, cols, lat)
-    _on(dv, par) || return nothing
-    _ewin!(cols[1], σ, lat, a, Val(:face))
-    _ewin!(cols[2], σ, lat, a, Val(:full))
+    haskey(st.cell, :euler) &&
+        counted_copy!(stats, st.cell.euler, recompute_euler(σ, lat, Val(:face), cap))
+    haskey(st.cell, :euler_full) &&
+        counted_copy!(stats, st.cell.euler_full, recompute_euler(σ, lat, Val(:full), cap))
     return nothing
 end

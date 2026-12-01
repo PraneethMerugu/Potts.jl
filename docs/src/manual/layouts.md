@@ -1,18 +1,26 @@
 # [Layouts](@id manual-layouts)
 
 A layout builds an initial state from layers. [Tutorial 4](@ref tutorial-layouts) walks
-through them; this page is the reference.
+through them; this page is the reference. The names on this page come from
+`using Potts.Layouts`.
 
 ## Turning layers into an operating point
 
 - `layout(l, sys)` paints `l` on the lattice of model `sys` (its size, boundaries,
-  neighbourhood, domain and geometry) and returns `[ownership => σ, kind => kinds]`.
+  neighborhood, domain and geometry) and returns `[ownership => σ, kind => kinds]`. A
+  layout with a `Group` (or a custom layer calling `Potts.set_column!`) also returns
+  `cluster => ids` and any per-cell columns, in that order (see
+  [Compartment cells](@ref manual-layouts-groups)), then one `name => [(a, b), …]` per
+  relationship that a layer linked (see [Bars, rods, fibers and chains](@ref
+  manual-layouts-bands)).
 - `layout(l, dims)` paints on a closed square lattice of size `dims` with `Moore(1)`.
 - `layout(l, x; report = true)` also returns one row per layer, in paint order, with
   `type`, `requested`, `painted` (cells created), `dropped` (painted over completely),
   `misses` and `counted` (`InsertUntil`; for `Eden` and `Splits`, `misses` is the cells
-  requested but not painted), `clipped` (the points of a `Voronoi` or `Eden` region lost to
-  closed edges and the domain; 0 for the other built-in layers) and `splits` (cells this
+  requested but not painted), `clipped` (the points of a `Voronoi`, `Eden`, `Fill`,
+  `Objects` or `Chains` region lost to closed edges and the domain; 0 for the other built-in
+  layers) and
+  `splits` (cells this
   layer alone cut into disconnected pieces, and the cells `Splits` left in pieces).
 - Cells left without a site are dropped and the rest renumbered in order. `layout` warns
   when a cell ends up in disconnected pieces, unless every layer that cut it has
@@ -22,13 +30,19 @@ through them; this page is the reference.
 
 | Layer | Paints |
 |---|---|
-| `Tiling(size; spacing = 0, region, kinds, partial = :skip)` | boxes of `size` filling `region` (default: the lattice), `spacing` apart, in column-major order; `kinds` is cycled; `partial = :clip` keeps the part of a box that sticks out of the region |
+| `Tiling(size; spacing = 0, region, kinds, partial = :skip, jitter = 0, seed)` | boxes of `size` filling `region` (default: the lattice), `spacing` apart, in column-major order; `kinds` is cycled; `partial = :clip` keeps the part of a box that sticks out of the region; `jitter = j` moves each box by a random offset of at most `j` sites per axis (`2j ≤ spacing`, so boxes never overlap) |
 | `Scattered(n, size; region, kinds, seed, gap = 1)` | `n` boxes at random positions, at least `gap` sites apart; throws when they cannot be placed |
 | `Frame(kind; width = 1)` | one cell owning every site within `width` of a closed edge (or of the domain boundary) |
 | `InsertUntil(kind; into, number \| fraction, seed, region, misses = :retry)` | one-site cells of `kind` at random sites of cells of the kinds `into`, until `number` are made or `kind` is a `fraction` of all cells; `misses = :count` counts draws that miss |
+| `InsertUntil(shape; kinds, density \| number, angles, occupied = :all, collective = false, partial = :reject, seed, region)` | copies of a `Bar`, a `Rod` or a round shape at random anchors and directions, until they cover a `density` of the region's sites or `number` are placed; a copy that covers a blocking cell (`occupied`) is redrawn |
+| `Fibers(kind; length, width = 1, angles, density \| number, seed)` | straight bundles of `length` × `width` as one cell, crossing each other and painted over a background |
+| `Chains(paths; segments, width, kinds, link)` | one chain of `segments` cells along each polyline, painted over earlier layers; consecutive cells linked in the relationship `link` |
 | `Voronoi(points; region, lloyd = 0, kinds)` | one cell per generator, filling the region's medium sites (it never cuts an earlier layer): each site goes to the nearest generator; `lloyd = k` moves the generators to their cells' centroids k times; every cell is one piece |
 | `Eden(points; rounds, region, kinds, seed, neighborhood, shortfall = :error)` | a one-site cell at each point (coinciding points merge), grown by `rounds` rounds of synchronous random growth into the medium of the region (TST's `GrowInCells`); it never cuts an earlier layer |
 | `Splits(layer, k; shortfall = :error)` | `layer` with each of its cells cut in two across its long axis, `k` times over (TST's `DivideCells`, on the host before the run) |
+| `Fill(kind; region)` | one cell owning every in-domain site of `region` (a box, a shape, or the whole lattice), painted over earlier layers: planes, slabs, backgrounds |
+| `Objects(shape, points; kinds)` | one cell per copy of a round `shape`, translated to each of `points` (or the shape where it is), painted over earlier layers; within the layer the first copy wins |
+| `Group(layers...)` | the layers, painted as by `overlay`, with every cell they create in one cluster (a compartment cell) |
 | `overlay(layers...)` | the layers in order, later ones on top |
 
 `Eden` and `Splits` can paint fewer cells than they are asked for: seeds that coincide or
@@ -43,7 +57,7 @@ adding a layer never changes another layer's draws.
 
 ## Shapes and points
 
-`region` is a tuple of index ranges (a box) or, for `Voronoi`, `Eden` and `RandomPoints`, a round
+`region` is a tuple of index ranges (a box) or, for `Fill`, `Voronoi`, `Eden` and `RandomPoints`, a round
 shape: `Circle(Point(x, y), r)`, `Sphere(Point(x, y, z), r)` or `HyperSphere`. These are
 GeometryBasics' types, the same bindings Makie exports, so `using Potts, CairoMakie` is
 unambiguous.
@@ -53,7 +67,10 @@ unambiguous.
   hexagonal lattice too.
 - Membership is **closed**: a site belongs to `Circle(c, r)` when its embedded position is
   at distance `≤ r` from `c`, up to rounding (a relative `1e-12`, so a hexagonal disc of
-  radius 1 about a site holds the site and all 6 neighbours).
+  radius 1 about a site holds the site and all 6 neighbors).
+- `Interior(shape)` is the **strict** version: distance `< r`, with the mirrored tolerance,
+  so a site at exactly `r` is out. With the center on a site, `Interior(Circle(c, 2.0))` is
+  the 3 × 3 block (9 sites) where `Circle(c, 2.0)` has 13. It goes wherever a shape goes.
 - A shape **wraps** through a periodic edge and is **clipped** at a closed edge and at the
   domain; the report's `clipped` counts the lost points.
 
@@ -61,7 +78,7 @@ The point patterns are
 
 | Pattern | Points |
 |---|---|
-| `Center()` | the lattice centre, `embed((size .+ 1) ./ 2)` |
+| `Center()` | the lattice center, `embed((size .+ 1) ./ 2)` |
 | `RandomPoints(n; region, seed)` | `n` distinct in-domain sites of `region`, drawn uniformly with `Potts.layer_rng(seed)` |
 | `RandomPoints(n; region, replace = true, seed)` | `n` sites drawn the same way with replacement: points may coincide, and `n` may exceed the region |
 | `[Point(…), Center(), …]` | the given points |
@@ -80,6 +97,7 @@ the layout asks for `shortfall = :allow`; its report row says how many cells it 
 
 ```@example mlayouts
 using Potts
+using Potts.Layouts
 denovo = overlay(Frame(:border),
     Eden(RandomPoints(360; region = (2:199, 2:199), replace = true, seed = 1);
         rounds = 10, kinds = [:endothelial], seed = 1, shortfall = :allow))
@@ -87,7 +105,7 @@ op, report = layout(denovo, (200, 200); report = true)
 report[2]
 ```
 
-The sprout start grows one blob at the centre for 50 rounds and divides it 7 times, into
+The sprout start grows one blob at the center for 50 rounds and divides it 7 times, into
 128 cells. A few of the small cells are cut into two pieces, as in TST, so it passes
 `splits = :allow`:
 
@@ -97,10 +115,116 @@ op, report = layout(sprout, (200, 200); report = true)
 report[2]
 ```
 
+## [Bars, rods, fibers and chains](@id manual-layouts-bands)
+
+A `Bar(length, width)` is a straight band of sites, and a `Rod(n; length, width, link)` is
+`n` bars end to end, one cell each. `InsertUntil(shape; …)` places copies at random until
+they cover a site `density` of the region (a fraction of sites, where the host form's
+`fraction` counts cells). Each draw picks an anchor site and, for a bar or
+a rod, a direction: uniform, or drawn from `angles` (radians in 2D, direction vectors in
+3D). The bands are half-open, so an axis-aligned bar of integer size is exactly
+`length × width` sites (`length × width × width` in 3D). Copies wrap through periodic edges.
+
+| Keyword | Effect |
+|---|---|
+| `occupied = :all` | the cells a copy must not cover: `:all`, or a list of kinds (the copy paints over the others; `()` blocks nothing) |
+| `collective = false` | one cell per copy; `true` paints every copy into the same cell (a matrix of fibers as one cell), and with `occupied = :all` those copies do not cross |
+| `partial = :reject` | redraw a copy that leaves the lattice, the domain or the region; `:clip` cuts it there |
+
+The density stops on the first copy that reaches it, so the result is at least `density`
+and less than `density` plus one copy's share. After 10,000 rejected draws in a row the
+region is jammed, and `layout` throws.
+
+`Fibers` is the fiber-matrix case with its defaults: one cell, copies cross, clipped at the
+edges. A matrix of 2 × 6 fibers at eight angles on 40% of a fluid background is
+
+```@example mlayouts
+angles = deg2rad.([0, 30, -30, 45, -45, 60, -60, 90])
+ecm = overlay(Fill(:fluid), Fibers(:matrix; length = 6, width = 2, angles, density = 0.4, seed = 1, splits = :allow))
+op, report = layout(ecm, (100, 100); report = true)
+report[2]
+```
+
+`splits = :allow` accepts the pieces of fluid that the fibers enclose.
+
+`Chains(paths; segments, width, kinds, link)` lays one chain along each polyline, a vector
+of Cartesian `Point`s. Its sites are those within `width / 2` of the line, cut into
+`segments` cells of equal arc length from the first point, so cell 1 is the head. `kinds`
+is cycled over the segments from the head: `kinds = [:pinned; fill(:segment, s - 1)]` on
+chains of `s` cells pins each head. A rod in `InsertUntil` instead cycles `kinds` over the
+copies, so all its segments have one kind. Chains always paint over earlier layers; they
+have no `occupied` keyword.
+
+Rods and chains link consecutive cells in the relationship named by `link`. For an ordered
+relationship (`@relationship chain(cell, cell) ordered = true`) the head has rank 1. A
+link whose cell a later layer empties is dropped, with a warning.
+
+```@example mlayouts
+u = [Point(30.0, 10.5), Point(10.0, 10.5), Point(10.0, 22.5), Point(30.0, 22.5)]
+op = layout(Chains(u; segments = 12, width = 2, kinds = [:segment], link = :chain), (40, 40))
+op[3]
+```
+
+## Planes, balls and compartment cells
+
+There is no `Plane` or `Spheres` layer: `Fill` and `Objects` cover both. On a
+`(L, L, Lz)` lattice with `L = 120` and `Lz = 31`, the plane `z = Lz` is
+
+```julia
+Fill(:lid; region = (1:L, 1:L, Lz:Lz))
+```
+
+and balls of radius `r` at a list of centers are copies of one template at the origin:
+
+```julia
+Objects(Interior(Sphere(Point(0.0, 0.0, 0.0), r)), centers; kinds = [:cell])
+```
+
+`Interior` keeps the code's strict test `|x − c| < r`; write `Sphere(…)` for the closed rule.
+A ball tangent to a substrate must be strict: with its center at `z = r + 1` and its `x`
+and `y` on a site, the closed ball has one site on the plane `z = 1` (the point straight
+below the center, at distance exactly `r`). With `x` or `y` off a site, every site of `z = 1`
+is farther than `r`, so the two rules agree on that plane, though they can still differ
+elsewhere on the sphere.
+
+### [Compartment cells](@id manual-layouts-groups)
+
+A `Group` puts every cell its layers create into one cluster, for a model with
+compartments (a `cluster[owner] == cluster[neighbor_owner]` contact term). `layout` returns
+`cluster => ids` beside `ownership` and `kind`, and `PottsProblem` takes it as it is, so no
+cluster is written by hand. Fortuna et al.'s nucleus-migration start is a cytoplasm ball
+tangent to the substrate, a 6 × 6 × 6 nucleus at its center, and frozen substrate and lid
+planes:
+
+```julia
+R, L, Lz = 15, 120, 31
+c    = (L ÷ 2 + 1, L ÷ 2 + 1, R + 1)              # z = R + 1, so the ball's lowest layer is z = 2
+body = Group(Objects(Interior(Sphere(Point(Float64.(c)...), Float64(R))); kinds = [:cytoplasm]),
+             Fill(:nucleus; region = map(a -> (a - 3):(a + 2), c)))      # 6³, offsets −3…+2
+op   = layout(overlay(body, Fill(:substrate; region = (1:L, 1:L, 1:1)),
+                            Fill(:lid; region = (1:L, 1:L, Lz:Lz))), sys)
+```
+
+The cytoplasm is cell 1 (13781 sites), the nucleus cell 2 (216) and the planes cells 3 and 4;
+`cluster => [1, 1, 3, 4]`. Targets that depend on the kind are cell-variable defaults of the
+model (`V_target(cell) = ifelse(kind == nucleus, …, …)`), not layout columns. A small 2D
+version:
+
+```@example mlayouts
+using Potts
+cell = Group(Objects(Interior(Circle(Point(5.0, 5.0), 3.0)); kinds = [:cyto]), Fill(:nuc; region = (5:6, 5:6)))
+op = layout(overlay(cell, Fill(:wall; region = (1:10, 1:1))), (10, 10))
+op[3]
+```
+
+Many compartment cells are one `Group` per cell: `overlay((Group(…) for c in centers)...)`.
+A `Group` is the top-level layout or a member of a top-level `overlay`, never inside another
+`Group` or a `Splits`.
+
 !!! note "DomainSets"
     DomainSets (which ModelingToolkit loads) exports its own `Sphere` and `Point`. After
-    `using Potts, DomainSets` both names are ambiguous: write `Potts.Sphere` and
-    `Potts.Point`, or import the ones you need (`using Potts: Sphere, Point`).
+    `using Potts.Layouts, DomainSets` both names are ambiguous: write `Potts.Layouts.Sphere`
+    and `Potts.Layouts.Point`, or import the ones you need (`using Potts.Layouts: Sphere, Point`).
 
 ## Writing a layer
 
@@ -114,6 +238,8 @@ The paint state `op` is used only through:
 | `Potts.owner(op, x)` | the owner painted so far at site `x` (0 = medium) |
 | `Potts.kindof(op, id)`, `Potts.ncells(op)` | a painted cell's kind; the number of cells so far |
 | `Potts.record!(op; requested, painted, misses = 0, counted = painted, clipped = 0)` | the layer's report row |
+| `Potts.set_column!(op, name, id, value)` | a per-cell column: `:cluster` labels (equal labels form one cluster) or a model's cell variable such as `:V_target` (every surviving cell then needs a value) |
+| `Potts.link!(op, name, a, b)` | an initial link from cell `a` to cell `b` in the relationship `name` (in an ordered one, `b` follows `a`) |
 
 The lattice `lat` is read through `size(lat)`, `Potts.isperiodic(lat, d)`,
 `Potts.indomain(lat, x)` and `Potts.core_lattice(lat)` (for CorePotts' `shift`, `relation`

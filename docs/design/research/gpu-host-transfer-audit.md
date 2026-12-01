@@ -198,6 +198,7 @@ P6.0d recomputes the frozen-kind mobility mask after a lifecycle event.
   - Standard rule: a device fill, one kernel over all sites, then a blocking
     `copyto!(host, device)` of 8 B on every event MCS of a model with `[frozen]` kinds.
   - Custom rule: a full snapshot, a host `remake_frozen`, and the mask copied up.
+    (Amended by D-360: the custom `remake_frozen` hook is removed.)
 - **Final (ee2331b).**
   - The standard-rule kernel writes its two counts into entries 2–3 of the lifecycle's
     3-entry `count` (host mirror `LifecycleCache.host`).
@@ -401,7 +402,7 @@ Each removed launch saves about 20 µs per MCS on this machine.
 | F1 | lifecycle models: the `after_mcs` `CellPhase`, the `fill!(count)` and the trigger kernel into one per-cell kernel | 2 commands (OpenVT 11 → 9, Akeeb 15 → 13) | the trigger of cell `c` must read only cell-local values the phase writes, plus values it does not write. The compiler knows both. Otherwise keep them apart. | P6.0v3 |
 | F2 | `FieldStep` (`fields.jl:139`): replace Metal's waiting `copyto!(c, cn)` with a KA copy kernel (`_launch`), or ping-pong the field and its scratch | 2 hidden queue drains per substep (Merks: 6 per MCS). **Measured: Merks 306 → 60 ns/site/MCS with the kernel copy.** | exact (same values). A ping-pong also saves the copy kernel, but odd substep counts need a final copy. | **P6.0v3, first item** (small; can land alone) |
 | F3 | `CopyPhase` (`phases.jl:110-113`): the same kernel copy, or swap buffers | 2 hidden drains per published array per MCS | exact. A swap needs a parity-indexed pair, because generated code reads `x__next` by name. | P6.0v3 |
-| F4 | event MCS: normal + cell-rule kernels into one per-cell kernel before the partition | 1 launch per event MCS | `_cell_rule_body!` reads no σ-derived tracker that the partition changes (trackers are rebuilt afterwards) | P6.0v1 |
+| F4 | event MCS: normal + cell-rule kernels into one per-cell kernel before the partition | 1 launch per event MCS | `_cell_rule!` reads no σ-derived tracker that the partition changes (trackers are rebuilt afterwards) | P6.0v1 |
 | F5 | propose + commit of a color, or several colors, in one kernel | – | **not legal.** Commit needs every proposal of the color (claims). Metal has no grid-wide barrier, and persistent-thread spin barriers have no forward-progress guarantee. The footprint fixes the color count (Wortel: stride 4 → 16 colors). | unavoidable (justified) |
 | F6 | Wortel `act` decay `SitePhase` (every site, every MCS) | 1 launch | necessary under the model as written. A lazy decay (store the MCS of the last touch, decay on read) would remove the pass; that is a model reformulation, not a codegen fix. | not assigned (noted) |
 
@@ -485,7 +486,8 @@ With a kernel copy it runs at 60 ns/site (F2).
 
 ## 11. Status after P6.0v1 (D-089, D-096)
 
-The lifecycle runs on the device on every GPU backend (`lib/CorePotts/src/lifecycle_device.jl`);
+The lifecycle runs on the device on every GPU backend
+(`lib/CorePotts/src/lifecycle_planner.jl`);
 the CPU keeps the host plan of §6–7 unchanged.
 
 - **Quiet lifecycle MCS:** 0 syncs / 0 transfers / 0 B and no Metal wait (was 1 / 1 / 4 B
@@ -530,3 +532,5 @@ the CPU keeps the host plan of §6–7 unchanged.
   frozen kinds. The deferral warning is emitted there.
 - **Kept on the host:** a `Lifecycle` with a `rebuild!` hook (L16) or a custom
   `remake_frozen` rule (R4) is planned on the host as before, because the hook is host code.
+  (Amended: declared `SiteSum`/`SiteMin` replaced `rebuild!`, and D-360 removed the
+  custom `remake_frozen` hook.)

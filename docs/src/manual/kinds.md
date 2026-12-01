@@ -8,9 +8,33 @@
 - Inside the model each kind name is its number: `medium` is 0, `dark` 1, `light` 2, … So
   `kind == dark` tests a kind, and `cells(dark, light)` selects kinds.
 - Kind-indexed tables (`J[kind, kind]`, `V₀[kind]`) are indexed in this order, medium
-  first.
+  first. Write their entries by kind name, `J[dark, light] = 11`, so that the order does
+  not matter (see [Tables by kind name](@ref manual-parameters)).
 - In operating points, kinds are given by name (`kind => [:dark, :light]`) or number
-  (`kind => [1, 2]`); saved states store numbers (`sol[:kind]`).
+  (`kind => [1, 2]`). Saved states store numbers (`sol[:kind]`); `kind_names` reads them
+  as names (below).
+
+## Kinds in results
+
+`sol[:kind]` gives the kind number of every cell, one vector per saved state, as for every
+cell variable. [`kind_names`](@ref) gives the names: `kind_names(sol)` is the list of
+kinds in number order, medium first, and `kind_names(sol, k)` names the kind numbers `k`
+(a number, an array, or an array of arrays such as `sol[:kind]`):
+
+```julia
+kind_names(sol)                   # [:medium, :dark, :light]
+kind_names(sol, sol[:kind][end])  # [:dark, :light, :dark, …]
+count(==(:dark), kind_names(sol, sol[:kind][end]))
+```
+
+`kind_names` takes a model, a compiled model, a problem, an integrator or a solution. For a
+categorical vector, with every kind as a level even when no cell has it, use
+CategoricalArrays:
+
+```julia
+using CategoricalArrays
+categorical(kind_names(sol, sol[:kind][end]); levels = kind_names(sol))
+```
 
 ## Kind classes
 
@@ -39,7 +63,7 @@ A class goes wherever a list of kinds does, alone or mixed with kinds:
 @energy begin
     cells(endothelial) => 2.0 * (volume - 16)^2
     Surface(ecm; target = 40.0, strength = 0.1)
-    contacts => J[kind, kind′] + 3.0 * (kind ∈ endothelial) * (kind′ ∈ ecm)
+    contacts => J[kind, neighbor_kind] + 3.0 * (kind ∈ endothelial) * (neighbor_kind ∈ ecm)
 end
 @drive Chemotaxis(V; strength = 1.5, kinds = endothelial)
 @constraint connectivity(endothelial)
@@ -47,8 +71,11 @@ end
 @divide cells(endothelial) when = volume >= 30
 ```
 
-`kind[x] ∈ g` tests membership of a symbolic kind (`kind`, `kind′`, `kind[new]`,
-`kind[old]`, `kind[c]`, `kind[n]`), and `kind[x] ∉ g` its negation. It is the same as
+`kind[x] ∈ g` tests membership of a symbolic kind (`kind`, `neighbor_kind`, `kind[new]`,
+`kind[old]`, `kind[c]`, `kind[n]`), and `kind[x] ∉ g` its negation. In `@equations` (cell
+and model equations, which are ModelingToolkit equations) and in a binding of `@fields`, write
+the term `ismember(kind, g)` instead; there `∈` is an error that shows this form, because
+ModelingToolkit gives `∈` another meaning (`kind ∈ Set(…)` is `false` before any term exists). It is the same as
 writing the comparisons out, `(kind[x] == tip) || (kind[x] == stalk)`: the generated code
 compares against constant kind numbers, allocates nothing and runs on every backend. A model
 written with classes is the same model, with the same generated code, as one with the
@@ -60,8 +87,8 @@ Some things a class is not:
   (`kind => [:tip, :stalk]`, `Tiling(…; kinds = [:tip])`, `InsertUntil(:tip; into =
   [:stalk])`), never a class name. `kind == endothelial` is an error too: write
   `kind ∈ endothelial`.
-- **Not an index.** Kind tables are indexed by kind (`J[kind, kind′]`); `J[endothelial,
-  kind′]` is an error. Gate the term instead: `J[kind, kind′] * (kind ∈ endothelial)`.
+- **Not an index.** Kind tables are indexed by kind (`J[kind, neighbor_kind]`); `J[endothelial,
+  neighbor_kind]` is an error. Gate the term instead: `J[kind, neighbor_kind] * (kind ∈ endothelial)`.
 - **Not the medium.** The medium is not a cell kind and cannot be a member; write
   `kind[x] == medium || kind[x] ∈ g`.
 
@@ -74,10 +101,11 @@ Classes are stored on the model as [`Potts.KindClass`](@ref) values.
 ## Frozen kinds
 
 A kind marked `[frozen]` never moves: its sites never change owner and never copy into
-neighbours. Use it for walls, obstacles and substrates. The medium cannot be frozen.
+neighbors. Use it for walls, obstacles and substrates. The medium cannot be frozen.
 
 ```@example kinds
 using Potts, MakiePotts, CairoMakie
+using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 
 @potts_model Obstacles begin
@@ -94,7 +122,7 @@ end
 @named obstacles = Obstacles()
 op = layout(overlay(Tiling((5, 5); spacing = 2, kinds = [:cell]),
                     Tiling((4, 4); spacing = 10, region = (5:46, 5:46), kinds = [:pillar])), obstacles)
-sol = solve(PottsProblem(obstacles, op, (0, 100); seed = 1), SequentialCPM())
+sol = solve(PottsProblem(obstacles, op, (0, 100); seed = 1), SequentialCPM(); save_everystep = false)
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)

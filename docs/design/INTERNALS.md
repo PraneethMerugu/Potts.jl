@@ -97,19 +97,27 @@ produces the same type: zero compilation.
 ```
 key     = philox_hash(tag, seed::UInt64, replica::UInt32, repeat::UInt32)   # 2×UInt32
 counter = (mcs::UInt32,
-           entity::UInt32,          # site index, or (cell id << 8 | generation & 0xff)
+           entity % UInt32,         # low word of the 64-bit entity: site index, or (cell id << 8 | generation & 0xff)
            stream::UInt32,          # 32-bit hash of a namespaced operation key
            local::UInt32)           # round(8) | substep(8) | draw(8) | retry(8)
+key.k0 ⊻= (entity >> 32) * W1       # high word of the entity; 0 below 2³², so the key is unchanged there
 ```
+
+- The entity is 64-bit. Its high word is folded into the key, so site indices at or
+  above 2³² and cell ids at or above 2²⁴ never wrap onto smaller entities, and every
+  entity below 2³² draws exactly as a 32-bit entity did.
 
 - `stream` hashes a stable namespaced operation key, so editing one term never
   renumbers another. Collisions are rejected at compile time. Built-in streams
   (direction, acceptance, priority, color order, initialization) are reserved.
 - Cell-addressed draws include the generation, so a reused id never replays a dead
-  cell's randomness.
+  cell's randomness. This holds for generated cell-scope `rand()` too: its entity is
+  `cell_entity(c, generation[c])`, and a daughter's rule draws use her incremented generation.
 - Nothing depends on thread order or launch order. The same seed reproduces a run on
   a given backend; this is free, and not a published guarantee (D-029).
 - Bounded integer draws use Lemire multiply-shift. Uniforms are grid midpoints in (0,1).
+  Site picks over more than 2²⁴ sites (the sequential and boundary-site targets) multiply
+  two words (`bounded64`, bias ≤ n/2⁶⁴). Below that, one word keeps every existing draw (D-247).
 - The requested `tspan` must fit the 32-bit MCS field (checked at `init`).
 - 4x32 rather than the old 4x64: 32-bit multiplies are native on every GPU.
 
@@ -136,19 +144,23 @@ are counted null attempts); the fidelity reference.
 - **Per color, 2 launches:**
   1. `propose!`: draw a direction, build `prop`, check `constraint`, compute
      `delta_H`, then Metropolis accept. If accepted, claim every **finite** cell in the
-     claim set with `atomic max` of a unique priority (random high bits | canonical
-     color-local index). Medium and obstacle domains are never claimed.
+     claim set with `atomic max` of a unique priority. Up to 2²⁴ sites per colour it is
+     random high bits | canonical color-local index. Above, it is a keyed bijection
+     `fmix32(j ⊻ k)` of that index, with `k` drawn per (MCS, colour) (D-246). That allows up
+     to 2³² − 1 sites per colour. The regime is the type of the cache's `idbits` (an `Int` or
+     `PermutedPriority()`), so each compiles on its own. Medium and obstacle domains are never claimed.
   2. `commit!`: if the proposal won every claim, run the generated `commit!`. Also
      clear the alternate claim buffer.
 
-  Every kernel is an `@inline` body `body(i, args...)` under a thin `@kernel` wrapper: the
-  phases, field steps and lifecycle share `_each_kernel!`; propose and commit keep their own
-  wrappers with `@Const` read-only buffers (the generic wrapper cost 22% on Metal 576²,
-  958 → 750 MCS/s). On the CPU backend, a
-  launch that fits one workgroup (always single-threaded, and up to `CPU_GRAIN` sites
-  otherwise) runs the body as a plain loop (`_launch`). A KernelAbstractions CPU launch
-  allocates (argument tuple, boxed indices) even inline, and a warm MCS must allocate
-  nothing (AUTONOMY §5, gated in the QA group).
+  Every kernel is an `@inline` body `body(i, args...)`, run by `LatticeFields.Exec`. On a
+  device, the phases, field steps and lifecycle share Exec's one generic wrapper
+  (`unsafe_indices = true` with an `if i <= n` guard; KA 0.9 refuses `return` in a kernel);
+  propose and commit keep their own wrappers with `@Const` read-only buffers (the generic
+  wrapper cost 22% on Metal 576², 958 → 750 MCS/s). On the CPU every kernel, propose and
+  commit included, runs on Exec's host executor, never as a KernelAbstractions CPU launch
+  (PoCL on KA 0.10): a plain loop up to `Exec.HOST_GRAIN` sites or with one thread, else
+  threaded chunks of at least `HOST_GRAIN` sites. The loop allocates nothing, and a warm
+  MCS must allocate nothing (AUTONOMY §5, gated in the QA group).
 - **Why this is correct.** Claims guarantee each claimed cell changes at most once
   per color, and same-color targets lie outside each other's read/write footprints.
   So ΔH is exact for every term the footprint analysis can bound. Models with terms
@@ -184,8 +196,9 @@ for each MCS:
   boundary (`end_mcs`).
 
 - **No host synchronization inside the loop.** Everything is enqueued; the integrator
-  synchronizes only at save points, on `integrator.u` access, at the end, or when a
-  callback needs host state.
+  synchronizes only at save points, on a host read (`current_state(integrator)`), at the
+  end, or when a callback needs host state. `integrator.u` is the live state (on a device,
+  its device arrays) and does not synchronize.
 - A device `status` word (UInt32 bitflags) records non-finite ΔH, invariant
   violations and deferred creations. It is read at every synchronization; a nonzero status ends the solve with
   `ReturnCode.Failure` and the MCS index. Phases validate before they write, so a
@@ -195,18 +208,29 @@ for each MCS:
 
 Event-driven and validate-then-commit:
 
-1. `lifecycle.trigger(st, p, c)` (generated) marks candidate cells; a device counter
-   accumulates the count. All later kernels exit immediately when the count is zero, so
-   the pipeline costs a few launches on quiet MCS and never synchronizes (D-089; the CPU
-   keeps the D-035 host plan, whose one read of the count is free there).
-2. Plan (one workgroup, `lifecycle_device.jl`): daughter ids lowest-first among free ids
-   by prefix scans in slot order (deterministic), clusters first in root order with the
-   D-035 greedy deferral when capacity runs out, then cells dividing alone; cluster planes
-   from the members' exact moments; cell normals.
-3. Apply: partition by plane (the daughter's volume and moment sums accumulate in integer
-   scratch), daughter column copies, `generation += 1`, cluster ids, links, state rules,
-   then the trackers of parents, daughters and removed cells, cluster re-rooting and the
-   cluster trackers. Statistics stay on the device until a host read point.
+1. `lifecycle.trigger(st, p, c)` (generated) marks candidate cells. One pipeline
+   (`lifecycle_pipeline.jl`) runs on every backend and algorithm, with no host decision
+   (D-089, D-332): the allocation scan (`allocation_scan.jl`) counts the events per slot,
+   and its spine is the round's probe. The host waits for the probe and reads the 4-byte
+   event count (D-365); a round without events ends there.
+2. Allocate: compaction lists the events in slot order and gives daughter `k` the `k`-th
+   free slot (deterministic, lowest-first); the longest prefix of the divisions that fits
+   proceeds and the rest wait. A dividing cluster takes consecutive free slots, root
+   first. Cluster planes come from the members' exact moments.
+3. Apply (the site walk, `site_walk.jl`): the exact boxes of the listed cells, the event
+   records and regions, then two passes over the regions (the tracker deltas of the new
+   owners, then the new owners and the frozen mask), the transition rules, the pieces
+   labeling, and the fold (column copies, `generation += 1`, serials, links, the
+   trackers) and the cells launch (kinds, `divide!`, statistics). Cluster re-rooting
+   runs after the cells when a root died. Statistics stay on the device until a host read
+   point (the CPU folds them after every event round). Every tracker, the pieces
+   columns and the declared site sums and minima (`Lifecycle(; sums, mins)`) included,
+   is updated on the device and never recounted from σ on the host, so division needs
+   the moment trackers and a `commit!` that keeps them (`commit_moments!`; Potts adds it
+   with the moment columns). A hand-written model whose `commit!` does not maintain a
+   tracker it holds divides through stale values. `Lifecycle.release` runs in the count,
+   before compaction gives the slots, so a `normal` that reads cell references sees them
+   after the reset.
 
 All lifecycle vocabulary from the survival matrix maps onto (trigger, plan, apply) plus
 a small set of CorePotts primitives (partition by plane, place at stencil, retire id).
@@ -230,33 +254,33 @@ applied at the boundary.
   the host only, the mobile sites as `Int32` (Sequential draws targets from them; on a
   device `sites === nothing`). The integrator keeps the mobile count on the host
   (`integ.nmobile`, the attempts of an MCS, read before the sweep).
-  - Hooks on `f.sys`: `frozen_kinds(sys)` (a tuple of `Int32` kinds: the standard rule;
-    default `nothing`) and `frozen_varies(sys)` (default `frozen_kinds(sys) !== nothing`;
-    `false`: a static mask, never recomputed). The default `remake_frozen` applies the
-    standard rule when kinds are named, else returns `prob.frozen`; `PottsProblem` builds
-    the mask from the rule when kinds are named and rejects a different `frozen` (a user
-    mask cannot be combined with frozen kinds). **A custom rule overrides `remake_frozen`
-    and must also define `frozen_varies(sys) = true`**; otherwise the mask is static
-    (`init` warns once). Potts defines only `frozen_kinds` (`nothing` without `[frozen]`).
-  - On the host lifecycle path (the CPU; a device with a host hook), `run_lifecycle!`
-    returns `(launches, events)` and on an MCS with events `step!` refreshes at once. On
-    the device lifecycle path (D-089, `lifecycle_device.jl`) the refresh kernel is
-    enqueued with the lifecycle every lifecycle MCS and returns at once on quiet rounds.
-    `reinit!`, `set_state!` on `kind` and `u_modified!(integ, true)` refresh too
+  - One hook on `f.sys`: `frozen_kinds(sys)` (a tuple of `Int32` kinds: the standard rule;
+    default `nothing`). The mask has two forms (D-360): static (none, the domain, a user
+    `frozen`; never recomputed) when `frozen_kinds` is `nothing`, else it follows the
+    standard rule. `PottsProblem`, `remake` and checkpoint resume build the mask from the
+    rule when kinds are named, and `PottsProblem` rejects a different `frozen` (a user
+    mask cannot be combined with frozen kinds). Potts defines `frozen_kinds` (`nothing`
+    without `[frozen]`).
+  - The standard-rule refresh runs in the lifecycle's site walk (D-089,
+    `lifecycle_pipeline.jl`, pass 2 at every visited site), only on event rounds; the CPU
+    folds its counts
+    (mobile count, attempts, the `SequentialCPM` mobile-site list) after each event round.
+    `reinit!`, `set_state!` on `kind` and `derivative_discontinuity!(integ, true)` refresh too
     (immediately, reading the counts).
   - Standard rule: one `_frozen_body!` launch over the sites (frozen when outside the
     domain or the owner's kind is listed) rewrites `frozen` in place and counts, with
     atomics, the change of the mobile count and the number of changed sites (entries 2
-    and 3 of a 3-entry counter). A direct refresh and the host lifecycle path read the
-    counts at once (on the CPU the site list is rebuilt in place when a site changed). On
-    the device lifecycle path a one-item kernel folds each round's change `d` into
-    `mask = [Σ d, Σ d·mcs, refreshes]` (Int64, on the device); the host reads it only at
-    its read points (`_fold_lifecycle!`: `current_state`, so saves, `integ.u` and
-    `checkpoint`; the end of `solve!`; a direct refresh; `reinit!`) and corrects
-    `nmobile` and `stats.attempts` exactly (the MCS `m + 1 … t − 1` after a refresh at
-    MCS `m` ran with the old count). Nothing on the device needs the count
-    (CheckerboardCPM reads only the mask).
-  - Custom rule: a host copy of the state (`_snapshot` off the CPU), `frozen_sites`, copy
+    and 3 of a 3-entry counter). A direct refresh reads the counts at once (on the CPU the
+    site list is rebuilt in place when a site changed). In the lifecycle, one lane of
+    the cells launch folds each round's change `d` and its changed sites `n` into
+    `mask = [Σ d, Σ d·mcs, refreshes, Σ n]` (Int64). The host reads it at its read points
+    (`_fold_lifecycle!`: `current_state`, so saves, `integ.u` and `checkpoint`; the end of
+    `solve!`; a direct refresh; `reinit!`), and on the CPU also after every event round
+    (`now = t + 1`, so the attempts correction is zero). It corrects `nmobile` and
+    `stats.attempts` exactly (the MCS `m + 1 … t − 1` after a refresh at MCS `m` ran with
+    the old count) and rebuilds the `SequentialCPM` site list when `Σ n` changed.
+    Nothing on the device needs the count (CheckerboardCPM reads only the mask).
+  - Custom rule: a host copy of the state (`snapshot` off the CPU), `frozen_sites`, copy
     of the mask to the device.
   - `frozen_sites(prob, u)` is the same rule on a host state, with the domain complement;
     MakiePotts uses it per saved frame.
@@ -274,28 +298,45 @@ provide it errors rather than narrowing (F9).
 ## 2. Potts — symbolic layer
 
 Depends on ModelingToolkitBase, Symbolics, SymbolicIndexingInterface, DynamicQuantities,
-CorePotts. Full ModelingToolkit, MethodOfLines and Unitful are extensions.
+CorePotts. Full ModelingToolkit (AGPL) is not a dependency or an extension (D-256).
 
 ### 2.1 `PottsSystem <: ModelingToolkitBase.AbstractSystem`
 
-(P6.0o, D-137.) Potts fields: `name`, `kinds`, `frozen_kinds`, `kind_classes`, `lattice`,
-`parameters`, `variables` (scope in their metadata: cell, model, site, field, edge),
-`relations`, `energies::Vector{EnergyTerm}`, `drives`, `constraints`, `updates`,
-`equations`, `divisions`, `relationships`, `link_rules`, `observed::Vector{ObservedEq}`,
-`components` (`ComponentSpec`s), `discrete` (bound clocked components), `sweep`,
-`structural`, `sources` (source locations).
+(P6.0o, D-137; W-lite LA, v3 §7.1, C4.) Four fields: `name`, `inner` (a complete, flattened
+ModelingToolkitBase `System`: the declared parameters and variables, the `@equations`,
+`@initialization_equations`, `@observed` and `@components`; its parent is the unflattened
+hierarchy), `fields` (the field `PDESystem`, or `nothing` until the field compiler fills it)
+and `part::PottsPart`: `kinds`, `frozen_kinds`, `kind_classes`, `lattice`, `parameters` (MTK
+`@parameters`; kind tables are array parameters), `variables` (scope in their `potts_entity`
+metadata, `Potts.Entity`; built-ins are MTK inputs `volume(t)` with the entity
+`Builtin(:volume)`), `relations`, `energies`, `drives`, `constraints`, `updates`, `equations`,
+`initialization_eqs`, `divisions`, `converts`, `relationships`, `link_rules`,
+`observed::Vector{Equation}`, `components`, `discrete`, `sweep`, `bcs` (the conditions of
+the coupled PDESystems, stored and printed), `schedule`, `structural`, `sources`, `metadata` (Potts' build
+record, not MTK metadata) and `bindings` (`FieldBinding`s, `(path, name)`).
 
-MTK mirror fields, read by MTK's generic accessors: `eqs`, `unknowns`, `ps` (the same
-vectors as `equations`, `variables`, `parameters`), `systems` (the component systems, by
-component name), `metadata`, `namespacing`, `complete`. The constructor derives the four
-mirrors, so they cannot disagree with the Potts fields; `checks = false` (positional
-constructor) skips the construction checks. The `observed` field keeps the `ObservedEq`s,
-so `observed`, `getvar` (behind `sys.x`) and `propertynames` are Potts methods.
+`Potts.wrap(name, sys, fields, part)` builds one: it completes an uncompleted `sys`, refuses
+a complete system that still has subsystems and a name mismatch, and stores the
+`PottsSweepSpec` as the inner System's metadata. The keyword constructor builds the inner
+System from the part (`complete(…; allow_parameter_eqs = true)`: a component parameter bound
+in `@equations` is an equation with no unknowns). The compile pipeline's rewrites
+(`_replace`) change the part and keep the authored inner System. `extend` merges two
+parts and rebuilds; `compose` composes the inner Systems through `get_parent`. `Potts.component(name, sys, model)` wraps `sys` with a part that holds only the
+model's kinds, lattice and sweep (what a composed component may carry).
 
-`sys.x` is MTK's `getproperty`: the namespaced symbolic of a declared quantity or a
-component, an `ArgumentError` for anything else. Internal code therefore reads fields with
-`getfield` (or `Potts.lattice`, `Potts.parameters`, `Potts.variables`); the P6.0o
-acceptance file scans `src/` and `ext/` for property reads.
+Owned methods (listed by `test/wlite_tests.jl`): `getproperty`, `propertynames` and `show`
+(text/plain); MTK's accessors `equations`, `unknowns`, `parameters`, `observed`,
+`initial_conditions`, `bindings`, `guesses`, `inputs`, `outputs`, `independent_variable`,
+`get_systems`, `full_equations` and the metadata functions, all of the inner System;
+`iscomplete` (true) and `complete` (the model itself); MTK's operations `compose`, `extend`
+and `rename`; SII `symbolic_container`, `all_symbols`, `parameter_index` (2), `is_parameter`
+(`ParameterIndex`), `observed`, `parameter_observed`, and `getsym`/`getp`/`setsym`/`setp`,
+whose accessors look the symbol up in the problem they are applied to. Besides them:
+`mtkcompile` (the CPM compile entry) and the 48 generated problem-constructor refusals.
+`CompiledPottsSystem` is an MTK `AbstractSystem` too, with the same accessors (of the authored
+model) and refusals; `csys.x` is the model's quantity `x`, and Potts reads the compiled payload with `getfield`.
+`sys.x` is MTK's `getproperty` on the inner System. Internal code reads payload fields with
+`_p(sys, :f)` and the container with `getfield`; `test/wlite.jl` scans `src/` for property reads.
 
 Composition: `extend` (and `@extend`) between Potts models and `@components` for MTK
 systems. `complete`, `extend` and `show` are Potts'; `compose`, `ODEProblem`/`JumpProblem`

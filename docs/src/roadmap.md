@@ -7,13 +7,14 @@
 
 ## Lifecycle rules
 
-Today a cell dies by losing its sites, and kinds change only through callbacks. Planned:
+Today `@retire` gives a removed cell's sites to the medium, and `@transition` changes a
+cell's kind (see [Lifecycle](@ref manual-lifecycle)). Planned:
 
 ```julia
 # NOT YET AVAILABLE
-@retire cells(tumor) when = volume < 2               # remove a cell, its sites to the medium or neighbours
+@retire cells(tumor) when = volume < 2, sites => neighbors   # sites to the neighbors
+@transition cells(follower) => leader when = rand(Bernoulli(p))  # a Bernoulli draw
 @create medium when = rand() < p, kind = tumor        # seed new cells
-@transition cells(follower) => leader when = …        # change kind by a rule
 @terminate when = count(true for c in cells(tumor)) == 0
 ```
 
@@ -34,7 +35,7 @@ Vector-valued copy-scope names (`δcentroid[c]`, `normal`, `velocity[c]`) and li
 `DirectedMotion`, `PersistentMotion`. Today persistent motion is written with the scalar
 `displacement(c, k)` and `centroid(k)` (see [Drives](@ref manual-drive)).
 
-## Neighbour cells
+## Neighbor cells
 
 ```julia
 # NOT YET AVAILABLE
@@ -42,23 +43,18 @@ Vector-valued copy-scope names (`δcentroid[c]`, `normal`, `velocity[c]`) and li
 ```
 
 Iteration over the cells touching a cell, weighted by the shared interface length, for
-juxtacrine signalling and contact-dependent rules.
+juxtacrine signaling and contact-dependent rules.
 
 ## Fields
 
-- Kind-dependent diffusion in flux form, `∇⋅(Dc[kind] * ∇(c))`, with harmonic-mean faces.
 - Secretion and uptake helpers (`secrete`, `uptake`, at rims, contacts or centroids).
-- Per-face boundary conditions (`@boundary c begin … end`, Dirichlet and flux).
-- Quasi-steady fields (`0 ~ Do * Δ(o) - …`) solved by a linear solver each MCS.
 - Noise in cell and field equations (`@brownians`).
 
 ## Intracellular models
 
-Kind-scoped equation blocks with their own solver and time step, and stochastic per-cell
-components (`JumpSystem`, Catalyst reaction networks, SBML import).
+Stochastic per-cell components (`JumpSystem`).
 
 ## Initial states and I/O
 
-- More layouts: Eden growth, `BrickWall`, chains, spheres, fibres, planes, and layouts from
-  an image or mask.
+- More layouts: a staggered (brick-wall) tiling, and layouts from an image or a mask.
 - A MorpheusML importer, and live parameter steering in MakiePotts.

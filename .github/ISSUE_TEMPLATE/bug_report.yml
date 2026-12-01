@@ -1,0 +1,24 @@
+name: Bug Report
+description: Report a defect, CI failure, or numerical discrepancy in Potts.jl
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the failure, including exact error message or divergence.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproducer
+      description: Self-contained Julia snippet (`@potts_model` or `CorePotts` problem) and backend (`CPU`, `ROCm`, `Metal`).
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Julia 1.13.x, rocm-pc / macOS, commit SHA"

@@ -8,8 +8,8 @@ connectivity" below). The cell-scope values `pieces` and `largest_piece` let ene
 cell's connectivity directly (see "A cell's pieces in the energy" below).
 
 The **shell** of the target is the 8 sites of its 3×3 box on a square lattice, its 6
-neighbours on a hexagonal one, and the 26 sites of its 3×3×3 box in 3D, whatever the model's
-neighbourhood. A periodic axis wraps. A shell position off a closed face is out of the domain:
+neighbors on a hexagonal one, and the 26 sites of its 3×3×3 box in 3D, whatever the model's
+neighborhood. A periodic axis wraps. A shell position off a closed face is out of the domain:
 it is never the cell, never the medium, and the folds skip it.
 
 ## One helper, two statements
@@ -42,13 +42,13 @@ other statement.
 
 Details:
 
-- **`adjacency`.** `:face` joins shell sites that are face neighbours (4 in 2D, 6 hex, 6 in
-  3D). `:full` joins any neighbours (8 in 2D, 26 in 3D). A hexagonal lattice has one
+- **`adjacency`.** `:face` joins shell sites that are face neighbors (4 in 2D, 6 hex, 6 in
+  3D). `:full` joins any neighbors (8 in 2D, 26 in 3D). A hexagonal lattice has one
   adjacency, so there `:full` is `:face`.
 - **`Local()`'s full shell.** When every shell position is in the domain and owned by `old`,
   taking the target would make a one-site hole, so `Local()` refuses it, as CompuCell3D does.
   A shell that touches a closed face is never full.
-- **`Local()`'s gain test.** `new` (the medium included) must own a face neighbour of the
+- **`Local()`'s gain test.** `new` (the medium included) must own a face neighbor of the
   target, or under `:full` any shell site. With `VonNeumann(1)` copies the source is always
   such a site, so the test never fires. With `Moore(1)` or longer copies it refuses gains
   that touch the cell only at a corner, or not at all.
@@ -85,7 +85,7 @@ connected through this copy". `c` is `old`, or `new` under `Simple()` and `Globa
 (`shell(target)`, `shell(source)`) and takes no options: `shell(old)` and
 `shell(target; include_self = true)` are `ArgumentError`s.
 
-**Shadowing (D-195).** These names came after published models used some of them as
+**Shadowing.** These names came after published models used some of them as
 structural parameters (`WortelAct(; connected)`). A structural parameter may take the name
 `connected`, `shell`, `pieces`, `distinct`, `Local`, `ArcOrPair` or `Simple`; inside its own
 model it then shadows the helper, and that model cannot call the helper. For example, with
@@ -126,16 +126,16 @@ pieces. A cell that is already in pieces can still move, and its last site may b
 draw, then the search. The draw comes from the counter RNG, so the trajectory is the same
 as evaluating the rule first, and the search runs only for accepted copies whose shell
 test fails. One consequence: a refused copy whose ΔH is not finite now fails the run
-(`retcode = Failure`), where a constraint evaluated first would have skipped it. The search
+(`retcode = Unstable`), where a constraint evaluated first would have skipped it. The search
 floods the cell from one touching site and stops when it has reached the others.
 
 **`window`** is used by `CheckerboardCPM` only. `SequentialCPM`, with or without
 `skip_interior`, is exact and ignores it.
 
-- On the checkerboard, an accepted copy whose shell test fails is put on a list. A deferred
-  kernel searches each listed copy inside the box `|Δ| ≤ window` round the target, in index
-  space with the minimum image on periodic axes. If the copy passes, the kernel raises its
-  claims, so the commit step is unchanged.
+- On the checkerboard, an accepted copy whose shell test fails is searched inside the box
+  `|Δ| ≤ window` round the target, in index space with the minimum image on periodic axes,
+  before it commits. The checkerboard keeps copies in flight farther apart than the window,
+  so no other copy writes inside the box during the search.
 - A copy is refused for want of window when the touching pieces do not meet inside the box
   and every one of them leaves it. Such copies are counted in
   `sol.stats.connectivity_deferred`. The counter is `nothing` for a model without `Global`,
@@ -146,11 +146,13 @@ floods the cell from one touching site and stops when it has reached the others.
   4.25·CAP bytes per thread, so ≈ 1 KB at W = 7 in 2D but ≈ 14 KB at W = 7 in 3D. Large
   windows cost registers and private memory on a GPU; keep them small in 3D.
 - Without a window the checkerboard search is exact, on the CPU and on a device alike: it
-  runs over a scratch array one copy at a time (a serial kernel on a device).
+  runs over a scratch array one copy at a time (on a device, one work item after each
+  phase, with no other copy in flight).
+- A larger window spaces the checkerboard's copies farther apart, so fewer run at once.
 
-**Launches.** A `Global` veto adds one launch per colour on the checkerboard: 4 per MCS in
-2D with `Moore(1)` copies. Cell-scope `pieces` add another one per colour (below). Models
-that use neither generate exactly the code they did before.
+**Launches.** A `Global` veto without window adds one launch per checkerboard phase (the
+serial pass). A windowed veto adds none. Cell-scope `pieces` also use the serial pass
+(below). Models that use neither generate exactly the code they did before.
 
 **Inline.** `connected(c; rule = Global(…))` in a drive or constraint is exact on the host
 algorithms. On the checkerboard, a rule with a window searches inside it, and a copy it
@@ -172,30 +174,34 @@ cannot decide reads `false`. A rule without a window is exact there too.
 
 - These are exact trackers, like `euler`. A cell term sees the exact values after the copy,
   so ΔH equals the difference of the Hamiltonian. They take no window on any algorithm.
-- A bare `pieces` or `largest_piece` in a drive is an `ArgumentError`, as for `volume`: index
+- A bare `pieces` or `largest_piece` in a drive is a `PottsCompileError`, as for `volume`: index
   it (`pieces[old]`).
 - The shell fold `pieces(c, shell(target))` is a different value and is unchanged.
 - **Cost.** The after-values come from the shell when the cell is one piece and the shell
   test holds, or when the target is a piece of its own. Otherwise the cell is flooded.
-- **Checkerboard.** A copy that needs a flood runs in a serial kernel, one copy at a time, over
-  the same scratch. This adds one launch per colour.
-- **Lifecycles.** Divisions and removals rebuild the trackers on the host. A device
-  lifecycle does not maintain them, so that combination is an `ArgumentError`.
+- **Checkerboard.** A copy that needs a flood, or that adds a piece to the gaining cell, is
+  decided after its phase by one work item, one copy at a time, over the same scratch, with
+  no other copy in flight. This adds one launch per phase. Other copies change the trackers
+  by atomic adds.
+- **Lifecycles.** Divisions and removals keep the trackers exact. On a backend with
+  64-bit atomics (the CPU, ROCm), the lifecycle labels the sites of the dividing and
+  removed cells and of their daughters on the backend, in four extra launches per event
+  round; only a model with these trackers pays for them. On Metal, the host recounts them
+  after every event round. A model with `@convert` cannot read them.
 
-## Old names
+## Ring builtins
 
-| Old | New | Generated code |
+`ring_cells`, `ring_medium`, `ring_arcs` and `local_components` are named copy-scope
+builtins. They read the target's neighbor shell. Each one has the fold equivalent below,
+which explains its value.
+
+| Builtin | Fold equivalent | Generated code |
 |---|---|---|
-| `rule = :local` | `rule = Local()` (the default) | identical |
-| `rule = :arc_or_pair` | `rule = ArcOrPair()` | identical |
 | `ring_cells` | `distinct(owner[n] for n in shell(target) if owner[n] != 0)` | identical |
 | `ring_medium` | `count(owner[n] == 0 for n in shell(target))` | identical |
-| `ring_arcs`, `local_components` | `pieces(old, shell(target))` for a cell (0 for the medium) | the values are kept |
-| `components(old; scope = Global())` | removed with no alias; write `!connected(old; rule = Global())` | |
+| `ring_arcs`, `local_components` | `pieces(old, shell(target))` for a cell (0 for the medium) | same values |
 
-The symbols are aliases of the rule values, so their meaning changed with them. Since P6.3g,
-`rule = :local` also refuses a full shell and runs the gain test, and `rule = :arc_or_pair`
-counts the frame at a closed face.
+Like the folds, `ring_cells` reads an out-of-domain position as nothing.
 
 ## Coming from another framework
 
@@ -215,14 +221,14 @@ counts the frame at a closed face.
 and master. Apart from the penalty, its `changeEnergy` is the same in every version:
 
 - it returns 0 when the losing cell is the medium;
-- rule 1: the gaining cell, the medium included, must own a face neighbour of the target;
+- rule 1: the gaining cell, the medium included, must own a face neighbor of the target;
 - rule 2: the losing cell must form exactly one arc on the clockwise 8-ring, so a full ring
   is refused;
 - in 3D the plugin throws.
 
 `Local()` with its defaults is rules 1 and 2. The plugin is 2D only.
 
-**A source artefact we do not reproduce.** CompuCell3D initialises its ring positions to
+**A source artifact we do not reproduce.** CompuCell3D initializes its ring positions to
 pixel (0, 0, 0), and an off-lattice position (off a non-periodic face) keeps that value. At a
 closed edge it therefore reads the owner of pixel (0, 0, 0) for those positions, which can
 add or merge arcs for cells touching that edge. Potts.jl reads off-lattice positions as
