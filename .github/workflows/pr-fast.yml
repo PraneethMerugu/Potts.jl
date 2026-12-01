@@ -50,7 +50,7 @@ jobs:
           version: '1.13'
       - name: Instantiate and precompile workspace
         run: |
-          julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
+          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
           for p in test lib/CorePotts/test; do
             julia --project=$p -e 'using Pkg; Pkg.precompile()'
           done
@@ -70,6 +70,6 @@ jobs:
           version: '1.13'
       - name: Build docs and run doctests
         run: |
-          julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
+          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
           julia --project=docs -e 'using Pkg; Pkg.precompile()'
           julia --project=docs docs/make.jl
