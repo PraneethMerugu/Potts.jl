@@ -403,10 +403,11 @@ end
                 save_everystep = false, save_end = false
             )
             step!(integ)
-            c0 = (integ.stats.syncs, integ.stats.transfers)
+            s = CorePotts._stats(integ)
+            c0 = (s.syncs, s.transfers)
             step!(integ)
             step!(integ)
-            @test (integ.stats.syncs, integ.stats.transfers) == c0
+            @test (s.syncs, s.transfers) == c0
         end
     end
 end
