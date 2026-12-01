@@ -1,6 +1,15 @@
 name: discord-models
 on: discord.mention
 max_runtime: 2h
+inputs:
+  agent:
+    type: string
+    default: fast
+    choices:
+      - fast
+      - gemini-fast
+      - coder
+      - gemini-coder
 filters:
   connection: potts-jl-discord
   guild: "1577123755929505952"
@@ -13,7 +22,7 @@ steps:
     environment: rocm-qa
     max_runtime: 30m
     idle_timeout: 5m
-    agent: fast
+    agent: "${{ paseo.inputs.agent }}"
     title: "Model sweep dispatch · ${{ paseo.execution.id }}"
     github:
       connection: praneethmerugu-github

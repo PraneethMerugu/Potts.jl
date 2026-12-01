@@ -26,20 +26,40 @@ agents:
   fast:
     provider: claude
     model: claude-haiku-5-5
-    mode: acceptEdits
+    mode: auto
     thinkingOptionId: low
   planner:
     provider: claude
     model: claude-opus-5-5
-    mode: plan
+    mode: auto
     thinkingOptionId: high
   coder:
     provider: claude
     model: claude-opus-5-5
-    mode: acceptEdits
+    mode: auto
     thinkingOptionId: high
   reviewer:
-    provider: codex
-    model: gpt-5.6-terra
-    mode: auto-review
+    provider: claude
+    model: claude-opus-5-5
+    mode: auto
+    thinkingOptionId: high
+  gemini-fast:
+    provider: antigravity
+    model: gemini-4-hydrogen
+    mode: full-access
+    thinkingOptionId: low
+  gemini-planner:
+    provider: antigravity
+    model: gemini-4-hydrogen
+    mode: plan
+    thinkingOptionId: high
+  gemini-coder:
+    provider: antigravity
+    model: gemini-4-hydrogen
+    mode: full-access
+    thinkingOptionId: high
+  gemini-reviewer:
+    provider: antigravity
+    model: gemini-4-hydrogen
+    mode: full-access
     thinkingOptionId: high

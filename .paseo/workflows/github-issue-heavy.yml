@@ -1,6 +1,15 @@
 name: github-issue-heavy
 on: github.issue_label_added
 max_runtime: 1h
+inputs:
+  agent:
+    type: string
+    default: fast
+    choices:
+      - fast
+      - gemini-fast
+      - coder
+      - gemini-coder
 filters:
   connection: praneethmerugu-github
   repo: "PraneethMerugu/Potts.jl"
@@ -12,7 +21,7 @@ steps:
     environment: rocm-qa
     max_runtime: 30m
     idle_timeout: 5m
-    agent: fast
+    agent: "${{ paseo.inputs.agent }}"
     title: "Heavy model sweep · ${{ paseo.execution.id }}"
     github:
       connection: praneethmerugu-github
