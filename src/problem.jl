@@ -208,8 +208,10 @@ committed copy (energy plus every drive, as `prob.f.delta_H` returns it; not the
 law's offset) into `sol.stats.accepted_energy_change` (a `Float64`; `nothing` with the
 default `track = ()`). Under `SequentialCPM` it is exact after every step; under
 `CheckerboardCPM` it is brought up to date at the host read points (a save, `current_state`,
-`checkpoint`, the end of `solve!`). Tracking changes nothing else in the run; it is hashed
-into the fingerprint (only when on), and `remake(prob; track)` switches it.
+`checkpoint`, the end of `solve!`), and can differ slightly from the change of the energy,
+since copies of one cell can be in flight together (`CorePotts.TrackEnergyChange`).
+Tracking changes nothing else in the run; it is hashed into the fingerprint (only when on),
+and `remake(prob; track)` switches it.
 `track = (:references,)` is the debug mode of cell references (R6): every dereference of a
 dead referent (a nonzero reference to a cell that is not alive, which reads as the medium)
 is counted per term (cell energy group, drive, constraint, temperature, update, division),
@@ -639,13 +641,9 @@ function _problem_function(
                 # (last in the build order: a model without them keeps its fingerprint)
                 _check_read_sets(c, copy_step, refs)
                 reads = _reads_function(c, refs)
-                # a read of a changing column at another cell has no read set: the
-                # checkerboard then claims the whole box (`Footprint(; other_cells)`)
-                wrote = Set{Symbol}(r.name for (r, _) in refs if r isa _WrittenRef)
-                other_reads = _reads_other_cells(copy_step, _stable_columns(c, wrote))
                 (;
                     delta_H, commit!, constraint, temperature, phases,
-                    lifecycle, total, delta_E, connectivity, copy_step, reads, other_reads,
+                    lifecycle, total, delta_E, connectivity, copy_step, reads,
                 )
             end
         end
@@ -761,22 +759,13 @@ function _problem_function(
         fns.delta_H; fns.commit!, fns.constraint, fns.temperature,
         phases, lifecycle, acceptance = _acceptance(_p(sys, :sweep), T),
         attempts = _p(sys, :sweep).attempts,
-        footprint = _copy_footprint(getfield(c, :footprint), fns.other_reads),
+        footprint = getfield(c, :footprint),
         fingerprint = _code_hash(generated, h),
         sys = PottsModelInfo(
             c, T, fns.total, fns.delta_E, hctx, cache, spec, copy_relations, copy_fns
         ),
         track = :energy_change in track ? CorePotts.TrackEnergyChange{T}() : nothing,
         fns.connectivity, fns.reads
-    )
-end
-
-# The compiled footprint, with `other_cells` set also when the copy step reads a column
-# that copies change at another cell (`other_reads`)
-function _copy_footprint(fp::Footprint, other_reads::Bool)
-    return Footprint(;
-        fp.read, fp.write, fp.source_read, fp.source_write, fp.cluster_roots,
-        other_cells = fp.other_cells || other_reads,
     )
 end
 

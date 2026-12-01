@@ -239,35 +239,15 @@ struct Proposal{N}
 end
 
 """
-    Footprint(; read = 1, write = 0, source_read = -1, source_write = -1,
-              cluster_roots = false, other_cells = true)
+    Footprint(; read = 1, write = 0, source_read = -1, source_write = -1)
 
 The lattice distances that a model's copy-step functions read and write, which set the
-spacing of [`CheckerboardCPM`](@ref)'s blocks, whether they reach cluster totals, and
-whether they read or write cells beyond the copy's two cells.
+spacing of [`CheckerboardCPM`](@ref)'s blocks.
 
 The distances are Chebyshev distances in sites. Reads and writes anchored at the source
 reach [`radius`](@ref)`(proposal)` further from the target. The effective read distance is
 the largest of `read`, the proposal radius and the source read reach; the effective write
 distance is the larger of `write` and the source write reach.
-
-A cluster total lives at the cluster's root, which can be far from the copy. With
-`cluster_roots = true`, `CheckerboardCPM` on the CPU also checks that no two work items of
-a phase can change the totals of one cluster, or read the totals of a cluster that another
-item can change, and otherwise runs the phase one item after another. Set it when a
-copy-step function reads `cluster_volume` or `cluster_surface`, or when the commit adds
-non-integer values to them (a float `cluster_surface`). Integer adds alone, as
-[`commit_cluster_volume!`](@ref) makes, give the same totals in any order and do not need
-it. Symbolic models (`Potts.PottsProblem`) set it from their generated code.
-
-A copy step that writes the columns of other cells, such as a contact-count tracker that
-counts the target's neighbors' contacts, or reads columns that copies change at other
-cells, such as a drive that sums `volume[owner[n]]` near the target, makes
-`CheckerboardCPM` on the CPU treat every cell within the spacing of a target as written.
-With `other_cells = false`, only the cells of the copy zone (the active sites and their
-proposal neighbors) count as written, and fewer phases run one item after another.
-Symbolic models set it from their contact-count and Euler trackers, links and
-relationships, and from their generated copy step.
 
 # Keywords
 - `read = 1`: the largest distance from the target that the functions read.
@@ -276,12 +256,6 @@ relationships, and from their generated copy step.
 - `source_read = -1`: the largest distance from the source that they read, `-1` for none.
 - `source_write = -1`: the largest distance from the source that they write, `-1` for
   none.
-- `cluster_roots = false`: whether the functions read the cluster totals of a copy's cells
-  or add non-integer values to them. The state then needs a `cluster` cell column.
-- `other_cells = true`: whether the functions read or write cells beyond the copy's
-  `old` and `new` (and their cluster totals): writes of their columns, and reads of
-  columns that copies change, other than the reads that [`CPMFunction`](@ref)'s `reads`
-  lists.
 
 # Examples
 ```jldoctest
@@ -298,8 +272,6 @@ Base.@kwdef struct Footprint
     write::Int = 0
     source_read::Int = -1
     source_write::Int = -1
-    cluster_roots::Bool = false
-    other_cells::Bool = true
 end
 
 """
@@ -366,9 +338,9 @@ may narrow it to the relations that its generated copy-step functions read
   and cluster totals. Otherwise a callable `reads(st, p, c, ctx, visit, acc)` that folds
   `acc = visit(acc, d)` over every cell `d` whose state a copy-step function reads when
   `c` is the copy's `old` or `new` cell (a link partner, a chain neighbor, a referenced
-  cell), and returns `acc`. Ids outside `1:capacity` (0 for none) are skipped. On the
-  CPU, [`CheckerboardCPM`](@ref) runs a phase inline when a work item's read sets meet a
-  cell that another item can change. Without it such reads are not exact there.
+  cell), and returns `acc`. Ids outside `1:capacity` (0 for none) are skipped. No
+  algorithm acts on them: [`CheckerboardCPM`](@ref) reads these cells live, and tests use
+  them to check which cells a copy step reads.
 
 # Examples
 ```julia
@@ -428,10 +400,9 @@ after its volume. So the log names every other cell that the copy step reads. Th
 exceptions are folds over the population and sibling scans: they load every cell directly,
 and their read set is every cell.
 
-It is a plain load. On the CPU, [`CheckerboardCPM`](@ref) runs a phase inline when a cell in
-the read sets of one work item (the `reads` of [`CPMFunction`](@ref)) can be changed by
-another, so the load is exact there. When `ctx` has a `read_log` vector, `c` is also pushed
-onto it, so a test can check that the read sets cover every cell read.
+It is a plain load, live under [`CheckerboardCPM`](@ref). When `ctx` has a `read_log`
+vector, `c` is also pushed onto it, so a test can check that the read sets (the `reads` of
+[`CPMFunction`](@ref)) cover every cell read.
 
 # Arguments
 - `ctx`: the kernel context.
@@ -470,10 +441,11 @@ copy.
 Potts sets it for `track = (:energy_change,)`. `T` is the model's scalar type.
 [`CheckerboardCPM`](@ref) accumulates per site in `T`, on the device, between host read
 points, which reduce into the `Float64` `stats.accepted_energy_change`.
-[`SequentialCPM`](@ref) adds into a `Float64` directly. On the CPU the sum is the exact
-change of the energy. On a device, the checkerboard's copies of one cell can be in flight
-together, each with ΔH taken against the cell's totals before the other's commit, so the
-sum can differ slightly from the change of the energy.
+[`SequentialCPM`](@ref) adds into a `Float64` directly, and its sum is the exact change
+of the energy. Under the checkerboard, copies of one cell can be in flight together, each
+with ΔH taken against the cell's totals before the other's commit, so the sum can differ
+slightly from the change of the energy, on the CPU with more than one thread and on a
+device.
 
 # Examples
 ```jldoctest

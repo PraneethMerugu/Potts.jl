@@ -14,10 +14,10 @@ the model, and calibration fixes it. Fields and ODEs advance by `mcs_duration` p
 (default 1). Set `mcs_duration` in `@sweep`.
 
 **Are runs reproducible?**
-Yes, on the same machine, thread count and device: the same problem with the same `seed`
-gives the same run with the same algorithm. The exceptions are a `CheckerboardCPM` run on
-a device, which depends on the timing of the work items, and, on more than one thread, a
-model whose copy step reads another cell's state through an index.
+Yes, on the same machine and thread count: the same problem with the same `seed` gives the
+same run with the same algorithm. The exception is `CheckerboardCPM` on more than one Julia
+thread or on a device. Its work items read each other's cell totals as they change, so the
+outcome depends on their timing.
 An ensemble gives every replicate its own reproducible stream (`replica`).
 `SequentialCPM` and `CheckerboardCPM` sample the same model with different dynamics, so
 their runs differ.

@@ -362,9 +362,8 @@ end
 Add `δ = cluster_surface_change(…)` to `cell.cluster_surface` for an accepted copy.
 
 The updates are atomic. With a weighted relation in a float column, the adds of two
-copies into one cluster round in the order they happen, which a device checkerboard phase
-does not fix. On the CPU, a model whose [`Footprint`](@ref) sets `cluster_roots` never has
-two such copies in flight.
+copies into one cluster round in the order they happen, which a checkerboard phase does
+not fix.
 
 # Arguments
 - `cell`: the cell state, with `cluster` and `cluster_surface` columns.

@@ -1,10 +1,10 @@
-# CheckerboardCPM, the lockless block scheme: the
-# layout, the stays, the copy counts, the serial pass and the lockless trackers. On the CPU
-# the work items of a phase share no cell, nor a cluster whose totals they read, or they run
-# one after another, so ΔH and every tracker are exact there; the device tests (gpu.jl)
-# check the trackers after concurrent runs. The closeness to SequentialCPM is
-# measured by `benchmark/kinetics.jl` and `benchmark/kinetics/`, not here; these tests pin
-# correctness.
+# CheckerboardCPM, the lockless block scheme: the layout, the stays, the copy counts, the
+# serial pass and the lockless trackers. Every phase is one launch on every backend; its
+# work items read cell columns live, so the tracked energy change is exact only when the
+# items run in a fixed order (one Julia thread, or a phase of one workgroup) and is checked
+# within a tolerance otherwise. Counts and volumes equal a recount on every backend. The
+# closeness to SequentialCPM is measured by `benchmark/kinetics.jl` and
+# `benchmark/kinetics/`, not here.
 
 @testsetup module CP_checkerboard_passes
 using Test, CorePotts, StaticArrays, Statistics, Random
@@ -35,7 +35,8 @@ end
         H(u) = total_H(u, lat, prob.contact, gg_params())
         recount(u) = [count(==(c), u.ownership) for c in eachindex(kinds)]
 
-        @testset "exact ΔH on the CPU" begin
+        @testset "ΔH on the CPU" begin
+            # a 30² phase is one workgroup: its items run in order, so the sum is exact
             for kw in (
                         (;), (; region = 3), (; region = 4),
                         (; region = 5, switches = 5), (; region = 3, switches = 3),
@@ -53,10 +54,6 @@ end
                 @test abs(H(u) - H(u0)) > 100
                 @test u.cell.volume == recount(u)
             end
-            a = solve(remake(prob; seed = 4), CheckerboardCPM(; region = 3)).u[end]
-            b = solve(remake(prob; seed = 4), CheckerboardCPM(; region = 3)).u[end]
-            # the CPU is deterministic
-            @test a.ownership == b.ownership
         end
 
         @testset "defaults: about 64 phases per MCS" begin
@@ -282,8 +279,9 @@ end
         @testset "threaded CPU phases" begin
             # each coloring phase is one KA launch at any size, in workgroups of a fixed
             # number of blocks spread over the threads. On a lattice whose phases hold
-            # more blocks than one workgroup: trackers stay exact, a Global veto without
-            # window goes through the host serial pass, a launched phase runs every
+            # more blocks than one workgroup: counts and volumes equal a recount, the
+            # tracked energy change is close to the change of the energy, a Global veto
+            # without window goes through the serial pass, a launched phase runs every
             # block, and a threaded ensemble nests each trajectory's workgroups in its task
             bl = Lattice((400, 400))
             bσ, bk = blocks((400, 400), 5)
@@ -303,9 +301,12 @@ end
             @test u.cell.volume == brecount(u)
             @test integ.stats.committed == integ.stats.accepted > 0
             bH(u) = total_H(u, bl, bprob.contact, gg_params())
-            Threads.nthreads() == 1 &&
-                # one task: in order
-                @test integ.stats.accepted_energy_change ≈ bH(u) - bH(u0) atol = 1.0e-6
+            # one thread runs the items in order: exact; more threads read live columns,
+            # as a device does (the device tests use the same tolerance)
+            ΔE = bH(u) - bH(u0)
+            tol = Threads.nthreads() == 1 ? 1.0e-6 : 0.01 * abs(ΔE)
+            @test abs(ΔE) > 100
+            @test integ.stats.accepted_energy_change ≈ ΔE atol = tol
             fc = CPMFunction(
                 gg_delta_H; temperature = gg_temperature,
                 connectivity = vetoes[2][2]
@@ -339,15 +340,17 @@ end
             @test CorePotts.nblocks(c1.layout) > CorePotts.BLOCK_GROUP
             CorePotts.checkerboard_mcs!(c1, hot, 0, (1, length(c1.order)))  # one phase
             @test all(>(0), c1.cnt)
-            # the trajectories of a threaded ensemble are those of a serial one
+            # a threaded ensemble runs every trajectory, each with its own seed, and keeps
+            # each trajectory's columns equal to a recount
             eprob = EnsembleProblem(remake(bprob; tspan = (0, 2), seed = 5))
-            function finals(e)
-                sol = solve(eprob, alg, e; trajectories = 3, save_start = false)
-                return [r.u[end].ownership for r in sol.u]
-            end
-            serial = finals(EnsembleSerial())
-            @test finals(EnsembleThreads()) == serial
-            @test serial[1] != serial[2]                    # each trajectory its own seed
+            esol = solve(
+                eprob, alg, EnsembleThreads(); trajectories = 3, save_start = false
+            )
+            ends = [r.u[end] for r in esol.u]
+            @test all(r -> r.retcode == ReturnCode.Success, esol.u)
+            @test all(e -> e.cell.volume == brecount(e), ends)
+            @test all(e -> e.ownership != bσ, ends)
+            @test ends[1].ownership != ends[2].ownership
         end
 
         @testset "on-copy cell writes" begin
@@ -385,217 +388,6 @@ end
     end
 end
 
-@testitem "checkerboard: the phase check" setup = [
-    CP_checkerboard_passes,
-] tags = [:corepotts, :checkerboard_passes] begin
-    @testset "checkerboard: the phase check" begin
-        # 32² with sub-regions of side 4 and 2 parts: 4 × 4 blocks, 4 phases; in phase 1
-        # block (i, j) has the sub-region 8i + 1:8i + 4 × 8j + 1:8j + 4
-        dims = (32, 32)
-        lat = Lattice(dims)
-        layout = CorePotts.BlockLayout(dims, 4, 2)
-        nb = CorePotts.nblocks(layout)
-        cpu = CorePotts.KernelAbstractions.CPU()
-        # the von Neumann proposal offsets
-        vn = (; offsets = map(o -> Int32.(o), ((1, 0), (-1, 0), (0, 1), (0, -1))))
-        # a read-set fold from a table: `R[c]` the cells that a copy of cell c reads
-        table_reads(R) = (st, p, c, ctx, visit, acc) -> foldl(visit, R[c]; init = acc)
-        function state(sites)
-            σ = zeros(Int32, dims)
-            foreach(((c, x),) -> (σ[x...] = c), enumerate(sites))
-            return σ
-        end
-        # the sweep context of the check: every site mobile, or the frozen mask `frozen`
-        mobility(frozen) = frozen === nothing ? CorePotts.AllMobile() :
-            CorePotts.MaskMobility(frozen, nothing)
-        function columns(
-                σ; cluster = nothing, roots = false, box = false, R = nothing,
-                need = 1
-            )
-            n = max(1, maximum(σ))
-            cell = cluster === nothing ? (; volume = ones(Int32, n)) :
-                (; volume = ones(Int32, n), cluster = Int32.(cluster))
-            reads = R === nothing ? nothing : table_reads(R)
-            claim = CorePotts._claim_columns(
-                cpu, cell, lat, layout, vn, need; roots, box, reads
-            )
-            return claim, (; ownership = σ, cell)
-        end
-        # whether phase `ph` runs inline, and which items are not null (when it does not)
-        function check(σ, ph; frozen = nothing, kw...)
-            claim, st = columns(σ; kw...)
-            off = CorePotts.phase_offset(layout, ph)
-            ctx = (; mobility = mobility(frozen))
-            got = CorePotts._phase_conflict!(st, claim, lat, layout, off, nothing, ctx)
-            return got, copy(claim.live)
-        end
-        inline(σ, ph; kw...) = check(σ, ph; kw...)[1]
-        # Brute force: block i is live when a mobile site of its sub-region and a mobile
-        # neighbor of it hold two owners; it writes W (the owners of those mobile sites,
-        # and with `box` the box of radius `need` around every mobile site) and reads R
-        # (the read sets of the copy-zone cells). The phase runs inline when W of one live
-        # block meets W or R of another, in cells or in cluster roots (the roots of W
-        # cells, and of read-set cells).
-        function oracle(
-                σ, ph; cluster = nothing, roots = false, box = false,
-                R = nothing, need = 1, frozen = nothing
-            )
-            W, Rd = [Set{Int}() for _ in 1:nb], [Set{Int}() for _ in 1:nb]
-            WR, RR = [Set{Int}() for _ in 1:nb], [Set{Int}() for _ in 1:nb]
-            live = falses(nb)
-            at(x) = Int(σ[mod1.(x, dims)...])
-            mobile(x) = frozen === nothing || !frozen[mod1.(x, dims)...]
-            for i in 1:nb
-                lo, side = CorePotts.block_region(layout, i, ph)
-                zone = Int[]
-                inbox = Int[]
-                for I in CartesianIndices(side)
-                    x = lo .+ Tuple(I)
-                    mobile(x) || continue
-                    for o in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
-                        mobile(x .+ o) || continue
-                        c = at(x .+ o)
-                        c == at(x) || (live[i] = true)
-                        push!(zone, c)
-                    end
-                    for δ in CartesianIndices(((-need):need, (-need):need))
-                        push!(inbox, at(x .+ Tuple(δ)))
-                    end
-                end
-                live[i] || continue
-                union!(W[i], zone)
-                box && union!(W[i], inbox)
-                if R !== nothing
-                    for c in zone
-                        c == 0 && continue
-                        rs = filter(d -> 1 <= d <= length(R), R[c])
-                        union!(Rd[i], rs)
-                        roots && union!(RR[i], (cluster[d] for d in rs))
-                    end
-                end
-                roots && union!(WR[i], (cluster[c] for c in W[i] if c != 0))
-            end
-            foreach(x -> delete!(x, 0), W)
-            for i in 1:nb, j in 1:nb
-                i != j && live[i] && live[j] || continue
-                meet = !isempty(W[i] ∩ (W[j] ∪ Rd[j])) ||
-                    !isempty(WR[i] ∩ (WR[j] ∪ RR[j]))
-                meet && return true, live
-            end
-            return false, live
-        end
-
-        # cells in the phase-1 sub-regions of blocks (0, 0), (1, 0), (0, 1) and (2, 2)
-        sites = [(2, 2), (10, 2), (2, 10), (18, 18)]
-        σ = state(sites)
-        g, lv = check(σ, 1)
-        @test !g && count(lv) == 4
-        # one cell across blocks (0, 0) and (1, 0)
-        σ2 = copy(σ)
-        σ2[3:10, 2] .= 1
-        @test inline(σ2, 1)
-        # a cluster over two blocks makes the phase inline only when roots are claimed
-        @test inline(σ, 1; cluster = [1, 1, 3, 4], roots = true)
-        @test !inline(σ, 1; cluster = [1, 1, 3, 4], roots = false)
-        # a read of a cell another block writes, either way around
-        @test inline(σ, 1; R = [[2], Int[], Int[], Int[]])
-        @test inline(σ, 1; R = [Int[], [1], Int[], Int[]])
-        # reads of 0, of the item's own cell and of an id past the capacity
-        @test !inline(σ, 1; R = [[0, 1, 99], Int[], Int[], Int[]])
-        # a read of a cluster whose root another block writes
-        R3 = [[3], Int[], Int[], Int[]]
-        σ3 = state([(2, 2), (10, 2), (7, 7)])
-        @test inline(σ3, 1; R = R3[1:3], cluster = [1, 2, 2], roots = true)
-        @test !inline(σ3, 1; R = R3[1:3], cluster = [1, 2, 2], roots = false)
-        # null items: in phase 4 block (0, 0) has the sub-region 5:8 × 5:8, which with its
-        # neighbors lies in cell 1, so it claims nothing; block (1, 0) (13:16 × 5:8)
-        # reaches cell 1's edge at x = 12 and claims it alone
-        σn = zeros(Int32, dims)
-        σn[3:12, 3:10] .= 1
-        g, lv = check(σn, 4)
-        @test !g && !lv[1] && lv[2]
-        # control: a second owner in block (0, 0)'s sub-region makes it live, and the two
-        # blocks share cell 1
-        σn[6, 6] = 2
-        @test inline(σn, 4)
-        # the copy zone versus the box: cell 3 (x = 6:7) lies in the boxes of radius 2 of
-        # blocks (0, 0) and (1, 0) but in neither copy zone
-        σ4 = state([(2, 2), (10, 2)])
-        σ4[6:7, 2] .= 3
-        @test !inline(σ4, 1; need = 2, box = false)
-        @test inline(σ4, 1; need = 2, box = true)
-        # with the box, the roots of box cells are claimed too: cells 3 (x = 6) and 4
-        # (x = 7) lie each in one block's box and in neither copy zone, and share a cluster
-        σ7 = state([(2, 2), (10, 2)])
-        σ7[6, 2], σ7[7, 2] = 3, 4
-        cl7 = [1, 2, 3, 3]
-        @test inline(σ7, 1; need = 2, box = true, cluster = cl7, roots = true)
-        @test !inline(σ7, 1; need = 2, box = true, cluster = cl7, roots = false)
-        @test !inline(σ7, 1; need = 2, box = false, cluster = cl7, roots = true)
-        # a frozen frame: cell 3 on row 1 touches blocks (0, 0) and (1, 0), whose cells sit
-        # on row 2 next to it; frozen, it can be no copy's cell, but a copy step that reads
-        # or writes other cells (the box) still claims it
-        σ5 = state([(2, 2), (6, 2)])
-        σ5[:, 1] .= 3
-        σ5[3:5, 2] .= 1
-        σ5[7:10, 2] .= 2
-        fz = falses(dims)
-        fz[:, 1] .= true
-        @test inline(σ5, 1)
-        @test !inline(σ5, 1; frozen = fz)
-        @test inline(σ5, 1; frozen = fz, box = true)
-        # a block whose only other owner lies at frozen sites is null
-        σ6 = zeros(Int32, dims)
-        σ6[2:3, 1] .= 1
-        fz6 = falses(dims)
-        fz6[2:3, 1] .= true
-        @test check(σ6, 1)[2][1]
-        @test !check(σ6, 1; frozen = fz6)[2][1]
-
-        # random layouts against the brute force, in every phase
-        rng = Random.Xoshiro(11)
-        ninline = 0
-        for _ in 1:150
-            m = rand(rng, 2:7)
-            σr = zeros(Int32, dims)
-            for c in 1:m
-                x, y = rand(rng, 1:32), rand(rng, 1:32)
-                w, h = rand(rng, 1:9), rand(rng, 1:3)
-                σr[mod1.(x:(x + w), 32), mod1.(y:(y + h), 32)] .= c
-            end
-            n = max(1, maximum(σr))
-            kw = (;
-                cluster = rand(rng, 1:n, n), roots = rand(rng, Bool),
-                box = rand(rng, Bool), need = rand(rng, 1:3),
-                R = rand(rng, Bool) ?
-                    [unique(rand(rng, 0:(n + 1), rand(rng, 0:2))) for _ in 1:n] : nothing,
-                frozen = rand(rng, Bool) ? rand(rng, dims...) .< 0.3 : nothing,
-            )
-            for ph in 1:4
-                g, lv = check(σr, ph; kw...)
-                want, wlive = oracle(σr, ph; kw...)
-                @test g == want
-                g || @test lv == wlive
-                ninline += g
-            end
-        end
-        @test 0 < ninline < 600
-        # the check allocates nothing
-        cl0, st0 = columns(state(sites); R = fill([1, 2], 4))
-        ctx0 = (; mobility = mobility(nothing))
-        function conflict(s, c, x)
-            return CorePotts._phase_conflict!(s, c, lat, layout, (0, 0), nothing, x)
-        end
-        conflict(st0, cl0, ctx0)
-        @test (@allocated conflict(st0, cl0, ctx0)) == 0
-        # the cluster column is required for root claims
-        @test_throws ArgumentError CorePotts._claim_columns(
-            cpu, (; volume = ones(Int32, 2)), lat, layout, vn, 1;
-            roots = true, box = false, reads = nothing
-        )
-    end
-end
-
 @testitem "checkerboard: launch arguments follow the integrator" setup = [
     CP_checkerboard_passes,
 ] tags = [:corepotts, :checkerboard_passes] begin
@@ -603,7 +395,10 @@ end
         lat = Lattice((30, 30))
         σ, kinds = blocks((30, 30), 5)
         u0 = initial_state(σ, kinds)
-        prob = PottsProblem(GG, u0, lat, (0, 6), gg_params(); seed = 2)
+        # no volume term: the energy change reads no value another work item of the phase
+        # writes, so a run is reproducible in any order of the items
+        p0 = merge(gg_params(), (; λ = 0.0))
+        prob = PottsProblem(GG, u0, lat, (0, 6), p0; seed = 2)
         alg = CheckerboardCPM()
         run(integ, n) = (foreach(_ -> step!(integ), 1:n); copy(integ.state.ownership))
         # the converted arguments are the integrator's own state and context
@@ -614,7 +409,7 @@ end
         @test c.cache.args.st === c.state && c.cache.args.st !== integ.state
         @test run(c, 3) == run(init(prob, alg), 3)
         # a parameter write replaces `p`: the next sweep uses the new value
-        cold = merge(gg_params(), (; T = 0.5))
+        cold = merge(p0, (; T = 0.5))
         ref = run(init(remake(prob; p = cold), alg), 3)
         integ.p = cold
         @test run(integ, 3) == ref

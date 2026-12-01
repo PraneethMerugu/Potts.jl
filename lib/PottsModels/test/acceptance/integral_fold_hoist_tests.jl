@@ -115,7 +115,10 @@ end
     end
     @sweep Metropolis(; temperature = 2.0)
 end
-const ALGS = (SequentialCPM(), CheckerboardCPM())
+# `region = 2`: 13² blocks on 200², so a checkerboard phase is one workgroup, whose items
+# run in order on the calling task; the two models then make the same copies at any thread
+# count (with more workgroups, items on other threads read cell volumes live)
+const ALGS = (SequentialCPM(), CheckerboardCPM(; region = 2))
 """Ownership: an L × L lattice tiled by (L/10)² cells of 10 × 10."""
 function sigma(L)
     n = L ÷ 10

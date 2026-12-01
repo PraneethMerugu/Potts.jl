@@ -4,8 +4,9 @@
 #   counter = (mcs, entity, stream, local)
 #
 # Every draw is a pure function of its address, so results do not depend on thread or
-# launch order. The same seed reproduces a run on a given backend (a free debugging aid,
-# not a published guarantee; see DECISIONS D-029).
+# launch order. The same seed reproduces a run whose order of commits is fixed
+# (`SequentialCPM`, or `CheckerboardCPM` on one Julia thread; a free debugging aid, not a
+# published guarantee; see DECISIONS D-029 and D-370).
 
 const PHILOX_M0 = 0xD2511F53
 const PHILOX_M1 = 0xCD9E8D57

@@ -248,50 +248,28 @@ with [`SequentialCPM`](@ref).
 
 Cell trackers stay exact: moments add atomically and re-center once per MCS, pieces
 trackers add their changes, and an `@on_copy` write that reads its own cell value adds the
-difference. On a device, a float-valued column summed by concurrent commits can differ in
-its last bits from run to run; an integer column is exact. `stats.accepted` and
-`stats.committed` count the copies (they are equal) and are brought up to date at the host
-read points. A copy whose decision needs a whole-cell search (a `Global` veto without a
-window, or pieces off their local fast path) is decided after its phase by one work item,
-with no copy in flight.
+difference. A float-valued column summed by concurrent commits can differ in its last bits
+from run to run; an integer column is exact. `stats.accepted` and `stats.committed` count
+the copies (they are equal) and are brought up to date at the host read points. A copy
+whose decision needs a whole-cell search (a `Global` veto without a window, or pieces off
+their local fast path) is decided after its phase by one work item, with no copy in
+flight.
 
-On the CPU, every phase is checked before it runs. A phase where two work items can change
-one cell (possible when a cell is wider than `(parts - 1) · region + 1`) runs inline, one
-item after another. An item can change the cells of its copy zone: the owners of its
-mobile sites and of their mobile proposal neighbors. When the copy step reads or writes
-other cells too ([`Footprint`](@ref)`(; other_cells = true)`: contact-count and Euler
-trackers, links, relationships, or a drive that reads `volume[owner[n]]`), every cell
-within the spacing of a mobile site counts. An item
-whose copy zone lies in one cell can make only null copies and changes nothing. A phase
-where one item reads a cell that another item can change runs inline too: the copy step's
-read sets (the `reads` of [`CPMFunction`](@ref)) list the link partners of an edge energy,
-the chain neighbors two links deep of an angle term, referenced cells, and every cell for
-a fold over the cells in a drive, constraint or `@on_copy` update. Every other phase is a
-coloring: its items share no cell that a decision or commit touches, and read no cell that
-another item changes. It runs as one launch, and its whole-cell searches run after it, so
-its decisions do not depend on the order of its items. A phase that runs on one task
-anyway (at most 256 blocks, or one thread) is not checked: it runs inline, and decides its
-whole-cell searches in place. When a copy step
-reads a cluster total or adds non-integer values to one (compartments: the cluster volume
-and surface; [`Footprint`](@ref)`(; cluster_roots = true)`), the check also claims the
-cluster of every cell that an item's copies can change, so two items that can change one
-cluster's totals make the phase run inline. So on the CPU, every copy-time read is exact
-and the energy change of each copy is exact. A CPU run is reproducible from its seed on
-the same machine and thread count.
+Every phase is one launch on every backend. Nothing checks whether two work items touch
+one cell. A cell wider than `(parts - 1) · region + 1` can hold active sites of two items,
+and a copy step can read cells away from its own two (the link partners of an edge energy,
+the chain neighbors of an angle term, referenced cells, a fold over the cells). Such a read
+sees the cell as it is while another item may be changing it, so it and the energy change
+of the copy are not exact, and `stats.accepted_energy_change` can differ from the energy
+change of the run. In the project's kinetics checks against `SequentialCPM` this had no
+measurable effect on the CPU, with cells wider than the spacing and with linked chains.
 
-On a device, nothing is checked and every phase is one launch. A copy reads the cells of
-its read sets, and the cells it shares with another item, as they are while other items
-change them, so those reads, and the energy change, are not exact there. A device run
-depends on the timing of the work items and is not reproducible.
-Because these phases run inline, cells wider than the spacing, and models whose read sets
-span blocks, gain nothing from threads. How many phases run inline depends on the layout
-and the state. With the default 2D layout (spacing 8 sites), in measured Graner-Glazier
-tilings of a 240 × 240 lattice, square cells of side 10 or 5 ran every phase inline, and
-cells of side 3 with one medium site between them ran about 40 % of the phases inline.
-
-On the CPU, a coloring phase runs in workgroups of 256 blocks, spread over the Julia
-threads; a phase of at most 256 blocks runs on the calling task. In a threaded ensemble,
-the workgroups of each trajectory's phases share the threads with the other trajectories.
+On the CPU, a phase runs in workgroups of 256 blocks, spread over the Julia threads; the
+items of one workgroup run one after another on one task, so a phase of at most 256 blocks
+runs on the calling task. A run on one Julia thread is reproducible from its seed on the
+same machine. With more threads, as on a device, the outcome depends on the timing of the
+work items and is not reproducible. In a threaded ensemble, the workgroups of each
+trajectory's phases share the threads with the other trajectories.
 
 The kinetics match `SequentialCPM` within the statistical resolution of the project's
 checkerboard kinetics checks (foam, cell sorting, the OpenVT chain and monolayer, Akeeb

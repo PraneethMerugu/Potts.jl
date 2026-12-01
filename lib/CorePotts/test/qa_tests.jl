@@ -94,26 +94,12 @@ end
         # / `sync_end`). Verify the CorePotts per-phase and kernel helpers directly for zero
         # allocations, and verify every frame reported on `checkerboard_mcs!` is inside the
         # KA/Threads launch scheduler rather than `CorePotts` or unexpected `Base` calls.
-        @test isempty(
-            check_allocs(
-                CorePotts._phase_conflict!,
-                typeof.(
-                    (
-                        cinteg.state, cinteg.cache, cinteg.ctx.lattice,
-                        cinteg.cache.layout, (0, 0), cinteg.p,
-                        CorePotts.sweep_ctx(cinteg.ctx, 0),
-                    )
-                )
-            )
-        )
         # a work item's stay with the arguments unpacked from the launch arguments
         largs = CorePotts._with_round(
             cinteg.cache.args, (; cinteg.p, mcs = 0, off = (0, 0), q = 1)
         )
-        for serial_flag in (Val(true), Val(false))
-            bs_args = ((0, 0), CorePotts._stay_args(largs)..., serial_flag)
-            @test isempty(check_allocs(CorePotts.block_stay!, typeof.(bs_args)))
-        end
+        bs_args = ((0, 0), CorePotts._stay_args(largs)...)
+        @test isempty(check_allocs(CorePotts.block_stay!, typeof.(bs_args)))
         # `AllocCheck` collapses shared runtime callees (`sync_end`, `wait`, `enq_work`,
         # locks, channels) at `multiple call sites @ unknown`, so every reported allocation
         # must either pass through `KernelAbstractions` or stay inside Base's task-scheduler
