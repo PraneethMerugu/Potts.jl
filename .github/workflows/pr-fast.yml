@@ -29,6 +29,7 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
+      - uses: julia-actions/cache@v2
       - name: Check every .jl file with Runic
         run: |
           git ls-files -z -- '*.jl' ':!:lib/PottsModels/reproductions/data/**' ':!:docs/references/**' |
@@ -48,9 +49,10 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
-      - name: Instantiate and precompile workspace
+      - uses: julia-actions/cache@v2
+      - name: Instantiate workspace and precompile QA targets
         run: |
-          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
+          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()'
           for p in test lib/CorePotts/test; do
             julia --project=$p -e 'using Pkg; Pkg.precompile()'
           done
@@ -68,8 +70,9 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
+      - uses: julia-actions/cache@v2
       - name: Build docs and run doctests
         run: |
-          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
+          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()'
           julia --project=docs -e 'using Pkg; Pkg.precompile()'
           julia --project=docs docs/make.jl
