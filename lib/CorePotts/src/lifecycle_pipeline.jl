@@ -610,13 +610,15 @@ throwing: the old run's counts are dropped.
     return nothing
 end
 
-function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
-    _fold_converts!(integ; report)
+function _fold_lifecycle!(
+        integ; report::Bool = true, now::Int = integ.t, count_stats = _stats(integ)
+    )
+    _fold_converts!(integ; report, count_stats)
     lc = integ.lcache
     lc === nothing && return nothing
     D = lc.device
     stats = _stats(integ)
-    counted_copy!(stats, D.acc, D.dv.acc)
+    counted_copy!(count_stats, D.acc, D.dv.acc)
     δ(i) = Int(D.acc[i] - D.acc_seen[i])             # Int32 differences (wrap-safe)
     s = stats.lifecycle
     deferred = δ(_ACC_DEFERRED)
@@ -634,7 +636,7 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
     nomoments = δ(_ACC_NOMOMENTS)
     D.acc_seen .= D.acc
     if integ.mscratch !== nothing
-        counted_copy!(stats, D.mask, D.dv.mask)
+        counted_copy!(count_stats, D.mask, D.dv.mask)
         dD = D.mask[1] - D.mask_seen[1]
         dM = D.mask[2] - D.mask_seen[2]
         # the MCS after a refresh at MCS m (m + 1 … now − 1) ran with the old mobile count

@@ -1356,18 +1356,19 @@ end
 function _read_stats!(integ)
     Exec.ishost(getfield(integ, :backend)) ||
         _read_statuses!(_stats(integ), getfield(integ, :ctx))
-    _fold_all!(integ)
+    _fold_all!(integ, nothing)
     return nothing
 end
 # the host read point of the counts: a synchronization, then the lifecycle and conversion
 # statistics with the frozen-mask counts, the accepted energy change, the deferred
-# refusals and the copy counts folded into `integ.stats`
-function _fold_all!(integ)
-    sync!(_stats(integ), integ.backend)
-    _fold_lifecycle!(integ)
-    _fold_track!(integ)
-    _fold_deferred!(integ)
-    _fold_counts!(integ)
+# refusals and the copy counts folded into `integ.stats`. `count_stats` is the stats
+# object charged for device syncs and transfers (`nothing` when reading `integ.stats`).
+function _fold_all!(integ, count_stats = _stats(integ))
+    sync!(count_stats, integ.backend)
+    _fold_lifecycle!(integ; count_stats)
+    _fold_track!(integ, count_stats)
+    _fold_deferred!(integ, count_stats)
+    _fold_counts!(integ, count_stats)
     return nothing
 end
 function Base.propertynames(integ::PottsIntegrator)
@@ -1744,19 +1745,21 @@ end
 # is reduced into `stats.accepted_energy_change` (Float64; one counted copy on a device) and
 # zeroed. Nothing without a track or under `SequentialCPM` (with or without
 # `skip_interior`), which adds into the stats every step.
-_fold_track!(integ) = _fold_track!(_stats(integ), integ.cache)
-_fold_track!(stats, ::Nothing) = nothing
-_fold_track!(stats, ::BoundaryCache) = nothing
-function _fold_track!(stats, tk::NamedTuple)
+_fold_track!(integ, count_stats = _stats(integ)) =
+    _fold_track!(_stats(integ), integ.cache, count_stats)
+_fold_track!(stats, ::Nothing, count_stats = stats) = nothing
+_fold_track!(stats, ::BoundaryCache, count_stats = stats) = nothing
+function _fold_track!(stats, tk::NamedTuple, count_stats = stats)
     acc = tk.acc
-    h = _ondevice(acc) ? to_host(stats, acc) : acc
+    h = _ondevice(acc) ? to_host(count_stats, acc) : acc
     stats.accepted_energy_change += sum(Float64, h)
     fill!(acc, zero(eltype(acc)))
     return nothing
 end
 
-_fold_counts!(integ) = _fold_counts!(_stats(integ), integ.cache)
-_fold_counts!(stats, cache) = nothing
+_fold_counts!(integ, count_stats = _stats(integ)) =
+    _fold_counts!(_stats(integ), integ.cache, count_stats)
+_fold_counts!(stats, cache, count_stats = stats) = nothing
 
 # bring the device lifecycle's counts into `integ.stats` (synchronizes; only off the MCS
 # loop)

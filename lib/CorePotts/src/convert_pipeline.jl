@@ -876,15 +876,18 @@ end
 as `_fold_lifecycle!`): the pipelines' Int64 counts of deferred slot events and region
 waits; throws on a round whose scan or walk status was set. `report = false` throws
 nothing."""
-function _fold_converts!(integ; report::Bool = true)
+function _fold_converts!(integ; report::Bool = true, count_stats = _stats(integ))
     stats = _stats(integ)
     ctx = integ.ctx
     ctx isa NamedTuple && haskey(ctx, _CV_CTX) || return nothing
-    foreach(D -> _fold_convert!(stats, D, report), values(getfield(ctx, _CV_CTX).pipes))
+    foreach(
+        D -> _fold_convert!(stats, D, report, count_stats),
+        values(getfield(ctx, _CV_CTX).pipes)
+    )
     return nothing
 end
-function _fold_convert!(stats, D::ConvertPipeline, report)
-    counted_copy!(stats, D.acc, D.bufs.acc)
+function _fold_convert!(stats, D::ConvertPipeline, report, count_stats = stats)
+    counted_copy!(count_stats, D.acc, D.bufs.acc)
     δ(i) = Int(D.acc[i] - D.acc_seen[i])
     invalid = δ(_CVA_INVALID)
     stats.lifecycle.conversions_waited += δ(_CVA_REGIONS)
