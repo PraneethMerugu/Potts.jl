@@ -257,3 +257,13 @@ end
         qa_check_bounds_control()
     end
 end
+
+@testitem "QA: AST and type lints (CorePotts)" setup = [CP_qa] tags = [
+    :corepotts,
+    :qa,
+] begin
+    @testset "QA: AST and type lints (CorePotts)" begin
+        qa_code_lints(pkgdir(CorePotts))
+        qa_code_lints_control()
+    end
+end

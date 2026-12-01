@@ -1,44 +1,42 @@
-# Potts monorepo — working rules
+# Potts.jl — Working Rules
 
-Design lives in `docs/design/` (read `AUTONOMY.md` first; `PROGRESS.md` is the running log,
-`ROADMAP.md` the milestones, `DECISIONS.md` the settled questions — do not relitigate them).
+Design lives in `docs/design/` (read [AUTONOMY.md](docs/design/AUTONOMY.md) first; [ROADMAP.md](docs/design/ROADMAP.md) holds milestones; [DECISIONS-INDEX.md](docs/design/DECISIONS-INDEX.md) indexes `D-001`–`D-370` in [DECISIONS.md](docs/design/DECISIONS.md)). Active operational memory lives in [docs/agent-memory/MEMORY.md](docs/agent-memory/MEMORY.md).
 
-## Layout and environments
+## Layout and Environments
 
-One Julia ≥ 1.12 workspace: the root `Project.toml` lists every package and test project
-under `[workspace]`, and there is a single, gitignored `Manifest.toml`. Never add a
-Manifest or a nested `[workspace]` anywhere else.
+One Julia ≥ 1.13 workspace (`julia = "1.12 - 1.13"`): root [Project.toml](Project.toml) lists all workspace projects and one gitignored `Manifest.toml`. Never add a `Manifest.toml` or nested `[workspace]` elsewhere.
 
-- `src/` — `Potts` (symbolic layer: MTK-style `@potts_model`, compiler, codegen)
-- `lib/CorePotts` — numerical solvers, no Symbolics dependency
-- `lib/MakiePotts` — plotting (renders CorePotts states and solutions)
-- `lib/PottsModels` — published models as `@potts_model` sources
+- `src/` — `Potts` (`ModelingToolkitBase` W-lite symbolic layer, lowering, codegen)
+- `lib/CorePotts` — numerical solvers, lockless checkerboard, lifecycle pipeline (no Symbolics)
+- `lib/LatticeFields` — field grids, KA stencil executor, coarse folds
+- `lib/LatticePDE` — MTK `PDESystem` discretizer and explicit/implicit/steady solvers
+- `lib/MakiePotts` — plotting recipes
+- `lib/PottsModels` — published paper models (`using Potts` only)
 
-Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|MakiePotts|PottsModels|Potts` (and opt-in `GPU`)
-and the `POTTS_TEST_*` variables (`test/README.md`); a warm session is `test/runner/session.jl`,
-or run one group directly, e.g. `julia --project=lib/CorePotts/test lib/CorePotts/test/runtests.jl`.
+**Gitignored paths:** `rg` and `grep_code` skip `.gitignore`d files—read `docs/references/`, `docs/src/status.md`, and `docs/design/research/author-questions/` explicitly when needed.
 
-## Code rules (INTERNALS §5)
+## Compute, Pueue & Kaimon (`rocm-pc`)
 
-- No `@generated`, no recursion over heterogeneous tuples; models vary only through
-  generated functions (RuntimeGeneratedFunctions, always `drop_expr`'d).
-- CorePotts algorithm, lattice and kernel types must not encode model content (names,
-  counts, expressions). Per-model types are allowed (D-046): generated-function ids, the
-  parameter NamedTuple, `SMatrix` sizes and the state NamedTuples (D-013).
-- `@inline` only on leaf primitives; no `@inbounds` without an adjacent bounds argument.
-- No `throw` inside kernels; set the status word.
-- Every pass-through of a function argument is `::F where {F}` (else Julia will not specialize).
-- Closures passed to `ntuple` etc. must not reassign captured variables (they get boxed and
-  allocate on every call — this cost 150 KB per MCS once).
-- Device code must not touch `Float64` values (Metal has no doubles), including struct fields.
-- Runic style on changed code (git-runic diff check); ExplicitImports clean.
+- **40G scope + timeout:** Run fresh Julia processes through `~/potts-queue/julia-scoped.sh` (`MemoryMax=40G` systemd scope) wrapped in `timeout -s KILL <secs>`.
+- **Never kill processes manually:** Never use `kill`, `pkill`, or `pgrep -f`/`pkill -f` (self-match hazard). Poll saved PIDs (`kill -0 $pid`) or `pueue status`.
+- **Pueue lanes:** `suites` (`slots=1`, cores `0-11,16-27`), `ab` (`slots=1`, exclusive quiet machine), and `heavy-models`.
+- **Quiet A/B windows:** Check `pueue status --group ab` first. While an `ab` runs, **do not push to `main` (restarts ~30 min CI), run Kaimon `ex`, or start suites/screens**.
+- **Kaimon MCP (`http://localhost:2828/mcp`):**
+  - Register worktrees with `~/potts-queue/kaimon-register.sh add <wt>` (and `remove <wt>` before deleting).
+  - Iterate in a private warm session: `start_session(project_path=<wt>/test or <wt>/lib/<Pkg>/test, private=true)` → `include("<wt>/test/runner/session.jl")` → `run_tests(name="...")` via `ex`; shut down (`manage_repl shutdown`) when done.
+  - Verify fixes in a clean process via `run_tests(project_path=<wt>/lib/<Pkg> or <wt>, group="...", pattern="...")`. Never report `ex` timings as gates or A/Bs (`pueue`/shim only).
 
-## Docs prose
+## Code Rules (`INTERNALS §5` & `D-046`)
 
-Follow `docs/design/STYLE.md`: page tiers, sentence rules and the terminology glossary.
+- No `@generated`, no heterogeneous tuple recursion (`D-316` callback/group tuple exception only); models vary only via `RuntimeGeneratedFunctions` (`drop_expr`'d).
+- `CorePotts`/`LatticeFields`/`LatticePDE` types must not encode model content (`D-046` allows RGF ids, parameter `NamedTuple`, `SMatrix` sizes, state `NamedTuple`s).
+- `@inline` only on leaf primitives; no `@inbounds` without adjacent bounds proof; no `throw` inside kernels (set status word).
+- Every function argument pass-through is `::F where {F}`. Closures in `ntuple` etc. must never reassign captured variables.
+- Device code and device structs must never touch `Float64` (Metal has no doubles).
+- Warm `step!` allocates zero bytes (`AllocCheck` clean). No pre-paper back-compat shims or `depwarn`s (`D-254`).
+- **Runic style** (92 cols) checked on all `.jl` files by CI (`format` job, `.github/ci/runic`); `ExplicitImports` clean.
 
-## Git
+## Docs & Git
 
-The repository is `PraneethMerugu/Potts.jl` (early cut-over, D-095). Merged work reaches
-`main` through ordinary pushes or PRs; never force-push (D-025). Never commit `docs/references/`
-(copyrighted PDFs) or author letters. Work on branch `monorepo`; feature branches stay local.
+- Follow [STYLE.md](docs/design/STYLE.md) (American spelling, STE rules, glossary).
+- Repo is `PraneethMerugu/Potts.jl` targeting **`main`**. Never force-push (`D-025`). Never commit `docs/references/` or `docs/design/research/author-questions/`.

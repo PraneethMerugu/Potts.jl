@@ -190,3 +190,46 @@ end
     end
     @test occursin("cannot be written inline", argument_error(() -> inline(r"x"a)))
 end
+
+@testitem "test runner: group and device prefix in pattern argument" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    parse_spec = PottsTestRunner.parse_arg_spec
+    resolve = PottsTestRunner.resolve_cli_selection
+    @test parse_spec("") == (; group = nothing, gpu = nothing, pattern = nothing)
+    @test parse_spec("geometry") ==
+        (; group = nothing, gpu = nothing, pattern = "geometry")
+    @test parse_spec("group=qa") == (; group = "qa", gpu = nothing, pattern = nothing)
+    @test parse_spec("group=gpu,rocm") ==
+        (; group = "gpu", gpu = "rocm", pattern = nothing)
+    @test parse_spec("group=gpu,rocm::lockless|transfer") ==
+        (; group = "gpu", gpu = "rocm", pattern = "lockless|transfer")
+    @test parse_spec("group=Potts_qa::Aqua") ==
+        (; group = "Potts_qa", gpu = nothing, pattern = "Aqua")
+    @test occursin("empty group name", argument_error(() -> parse_spec("group=")))
+    @test occursin("rocm or metal", argument_error(() -> parse_spec("group=gpu,cuda")))
+    @test occursin("group=<group>", argument_error(() -> parse_spec("group=a,rocm,x")))
+
+    root_dir = TESTDIRS["Potts"]
+    core_dir = TESTDIRS["CorePotts"]
+    withenv("GROUP" => nothing, "POTTS_TEST_NAME" => nothing, "POTTS_GPU" => nothing) do
+        @test resolve(root_dir, ["group=gpu,rocm::device IR"]) ==
+            (; group = "GPU", gpu = "rocm", name = r"device IR")
+        @test resolve(core_dir, ["group=gpu,rocm::lockless"]) ==
+            (; group = "gpu", gpu = "rocm", name = r"lockless")
+        @test resolve(root_dir, ["group=Potts_qa"]) ==
+            (; group = "Potts_qa", gpu = nothing, name = nothing)
+    end
+    withenv("GROUP" => "Potts", "POTTS_TEST_NAME" => nothing, "POTTS_GPU" => nothing) do
+        @test occursin(
+            "set the group",
+            argument_error(() -> resolve(root_dir, ["group=Potts_qa"])),
+        )
+    end
+    withenv("GROUP" => nothing, "POTTS_TEST_NAME" => nothing, "POTTS_GPU" => "metal") do
+        @test occursin(
+            "different devices",
+            argument_error(() -> resolve(root_dir, ["group=gpu,rocm"])),
+        )
+    end
+end

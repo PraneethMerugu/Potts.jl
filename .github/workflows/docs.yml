@@ -5,7 +5,7 @@ name: Docs
 
 on:
   push:
-    branches: [monorepo]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:

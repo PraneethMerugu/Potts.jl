@@ -1,0 +1,49 @@
+name: nightly-bench
+enabled: true
+on:
+  schedule.tick:
+    recurrence:
+      start: "2026-12-01T03:00:00"
+      rule: "FREQ=DAILY;BYHOUR=3;BYMINUTE=0;BYSECOND=0"
+      timezone: America/New_York
+max_runtime: 4h
+run:
+  target:
+    daemon: praneeth-nucbox-evo-x2
+    cwd: /home/praneeth/PottsEcosystem/PottsMonorepo
+  agent:
+    provider: claude
+    model: claude-haiku-5-5
+    mode: acceptEdits
+    thinkingOptionId: low
+  continuation:
+    mode: new
+  title: "Nightly benchmark batch · ${{ paseo.execution.id }}"
+  max_runtime: 4h
+  idle_timeout: 30m
+  tools:
+    discord:
+      connection: potts-jl-discord
+      actions:
+        - post
+      channels:
+        - "1577141633785274449"
+  github:
+    connection: praneethmerugu-github
+    repositories:
+      - "PraneethMerugu/Potts.jl"
+    permissions:
+      contents: read
+      issues: write
+      pull_requests: read
+    duration: 1h
+  auto_archive: true
+  prompt: |
+    Run the 03:00 overnight paired benchmark batch (`benchmark/ab.jl` + `benchmark/graner.jl`) in `pueue -g ab`:
+    1. Read `~/potts-ci/last-benchmarked-main.txt` (default to `HEAD~1` if missing) and fetch `origin/main` cleanly.
+    2. If `origin/main` advanced past `<last-benchmarked-main>`, queue and wait for `~/potts-queue/ab.sh nightly-<sha> <base-wt> <head-wt> all cpu` (plus `rocm` if device/core files changed) and `benchmark/graner.jl` inside `pueue -g ab` / `~/potts-queue/julia-scoped.sh`.
+    3. Record the new benchmarked commit SHA in `~/potts-ci/last-benchmarked-main.txt` on pass.
+    4. Alert Discord `#bugs-ci` (`1577141633785274449`) ONLY on regressions past `1.05 - dev` or benchmark errors (keep message concise, < 1900 chars, no Markdown tables). Call `hub.finish_execution`.
+
+    Schedule context:
+    ${{ paseo.context }}

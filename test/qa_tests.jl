@@ -938,3 +938,10 @@ end
         qa_export_clash_control()
     end
 end
+
+@testitem "QA: AST and type lints (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
+    @testset "QA: AST and type lints (Potts)" begin
+        qa_code_lints(pkgdir(Potts))
+        qa_code_lints_control()
+    end
+end

@@ -1,0 +1,75 @@
+# Fast deterministic PR checks on GitHub-hosted runners (safe for all PRs).
+# Heavy CPU shards, ROCm GPU suites, and A/B benchmarks run on rocm-pc via Paseo Hub / CI.
+name: PR Fast Checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/design/**'
+      - 'docs/agent-memory/**'
+
+concurrency:
+  group: pr-fast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  JULIA_PKG_PRECOMPILE_AUTO: "0"
+
+jobs:
+  format:
+    name: Runic formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - name: Check every .jl file with Runic
+        run: |
+          git ls-files -z -- '*.jl' ':!:lib/PottsModels/reproductions/data/**' ':!:docs/references/**' |
+            xargs -0 -r julia --startup-file=no --project=.github/ci/runic -e '
+              using Pkg
+              Pkg.instantiate(; io = devnull)
+              using Runic
+              exit(Runic.main(["--check", "--diff", ARGS...]))
+            ' --
+
+  qa-fast:
+    name: Test runner & CorePotts QA
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - name: Instantiate and precompile workspace
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
+          for p in test lib/CorePotts/test; do
+            julia --project=$p -e 'using Pkg; Pkg.precompile()'
+          done
+      - name: Test runner checks
+        run: GROUP=Potts POTTS_TEST_NAME="test runner" POTTS_TEST_WORKERS=0 julia --project=test test/runtests.jl
+      - name: CorePotts QA (Aqua, ExplicitImports, JET, AllocCheck, AST lints)
+        run: GROUP=CorePotts_qa POTTS_TEST_WORKERS=0 julia --project=test test/runtests.jl
+
+  docs:
+    name: Docs build and doctests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - name: Build docs and run doctests
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
+          julia --project=docs -e 'using Pkg; Pkg.precompile()'
+          julia --project=docs docs/make.jl

@@ -3,4 +3,4 @@
 # POTTS_TEST_* variables choose what runs, and an argument, when given, is the item-name
 # pattern (test/README.md).
 include(joinpath(@__DIR__, "runner", "PottsTestRunner.jl"))
-PottsTestRunner.run_tests(@__DIR__; name = PottsTestRunner.name_pattern(ARGS))
+PottsTestRunner.run_tests(@__DIR__, ARGS)

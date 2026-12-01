@@ -1,0 +1,24 @@
+name: Paper Model Reproduction
+description: Track a published paper model reproduction or parameter sweep
+title: "[Model]: "
+labels: ["model"]
+body:
+  - type: input
+    id: citation
+    attributes:
+      label: Paper citation & model ID
+      placeholder: "e.g. Bauer et al. 2007 (Model 07)"
+    validations:
+      required: true
+  - type: textarea
+    id: targets
+    attributes:
+      label: V-targets & observables
+      description: Quantitative targets, lattice size, MCS count, and seed count.
+    validations:
+      required: true
+  - type: textarea
+    id: deviations
+    attributes:
+      label: Known assumptions / unstated parameters
+      description: Reverse-engineering screens or deviations to document.

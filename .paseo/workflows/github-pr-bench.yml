@@ -1,0 +1,43 @@
+name: github-pr-bench
+on: github.pull_request_label_added
+max_runtime: 4h
+filters:
+  connection: praneethmerugu-github
+  repo: "PraneethMerugu/Potts.jl"
+  label: "bench:ab"
+  from_users:
+    - "PraneethMerugu"
+steps:
+  - id: ab
+    environment: rocm-qa
+    max_runtime: 3h
+    idle_timeout: 30m
+    agent: fast
+    title: "Paired A/B benchmark · ${{ paseo.execution.id }}"
+    github:
+      connection: praneethmerugu-github
+      repositories:
+        - "PraneethMerugu/Potts.jl"
+      permissions:
+        contents: read
+        issues: write
+        pull_requests: write
+      duration: 1h
+    tools:
+      discord:
+        connection: potts-jl-discord
+        actions:
+          - post
+        channels:
+          - "1577141633785274449"
+    auto_archive: true
+    prompt:
+      - include: partials/potts-safety.md
+      - text: |
+          Run a paired A/B benchmark (`benchmark/ab.jl`) via the `ab` lane (`pueue add -p -g ab`) for this PR (`origin/main` vs PR head).
+          1. Check `~/potts-queue/lane-status.sh` and fetch refs cleanly into temporary detached worktrees (`~/potts-ci/`). Never run Julia outside `ab.sh` / `julia-scoped.sh`.
+          2. Queue via `~/potts-queue/ab.sh <item> <base-dir> <cand-dir> all cpu` (and `rocm` if GPU/kernel files changed) using `pueue -g ab` and wait for completion cleanly.
+          3. Comment the paired comparison table and verdict (`< 1.05` threshold) on the PR, remove `bench:ab`, and post to `#bugs-ci` (`1577141633785274449`) only if a regression is detected. Call `hub.finish_execution`.
+
+          GitHub event context:
+          ${{ paseo.context }}

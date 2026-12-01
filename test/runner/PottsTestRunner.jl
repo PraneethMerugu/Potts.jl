@@ -46,6 +46,44 @@ env_group() = (g = envstr("GROUP"); isempty(g) ? "All" : g)
 env_name() = (n = envstr("POTTS_TEST_NAME"); isempty(n) ? nothing : Regex(n))
 
 """
+    parse_arg_spec(arg::AbstractString) -> (; group, gpu, pattern)
+
+Parse the single command-line argument accepted by `runtests.jl`. Supports a plain item-name
+regex or a `group=<group>[,rocm|metal][::<regex>]` prefix (for Kaimon `run_tests`), so
+device and group suites can be selected through the single pattern argument.
+"""
+function parse_arg_spec(arg::AbstractString)
+    s = String(strip(arg))
+    isempty(s) && return (; group = nothing, gpu = nothing, pattern = nothing)
+    startswith(s, "group=") || return (; group = nothing, gpu = nothing, pattern = s)
+    rest = s[(length("group=") + 1):end]
+    parts = split(rest, "::"; limit = 2)
+    head = String(strip(parts[1]))
+    pat = length(parts) == 2 ? String(strip(parts[2])) : ""
+    head_parts = split(head, ',')
+    length(head_parts) in (1, 2) || throw(
+        ArgumentError(
+            "group argument must be `group=<group>[,rocm|metal][::<regex>]`; got \"$s\""
+        )
+    )
+    grp = String(strip(head_parts[1]))
+    isempty(grp) && throw(
+        ArgumentError(
+            "group argument has an empty group name; got \"$s\""
+        )
+    )
+    gpu = length(head_parts) == 2 ? lowercase(String(strip(head_parts[2]))) : nothing
+    if gpu !== nothing && !(gpu in ("rocm", "metal"))
+        throw(
+            ArgumentError(
+                "device in `group=<group>,<device>` must be rocm or metal; got \"$gpu\""
+            )
+        )
+    end
+    return (; group = grp, gpu, pattern = isempty(pat) ? nothing : pat)
+end
+
+"""
     name_pattern(args) -> Union{Regex, Nothing}
 
 The item-name pattern of a `runtests.jl` run: `POTTS_TEST_NAME`, or the one command-line
@@ -297,6 +335,66 @@ function run_tests(
         return run_items(t, Dict{String, Any}[], sel; paths = [path])
     end
     return run_group(t, String(group), sel)
+end
+
+function resolve_cli_selection(testdir::AbstractString, args)
+    length(args) <= 1 || throw(
+        ArgumentError(
+            "runtests.jl takes at most one argument; got $(length(args)): \
+            $(join(args, ' '))"
+        )
+    )
+    spec = isempty(args) ? parse_arg_spec("") : parse_arg_spec(only(args))
+    env_pat = envstr("POTTS_TEST_NAME")
+    (spec.pattern === nothing || isempty(env_pat)) || throw(
+        ArgumentError(
+            "both POTTS_TEST_NAME (\"$env_pat\") and the argument (\"$(only(args))\") \
+            set the item-name pattern; set one of them"
+        )
+    )
+    env_grp = envstr("GROUP")
+    (spec.group === nothing || isempty(env_grp)) || throw(
+        ArgumentError(
+            "both GROUP (\"$env_grp\") and the argument (\"$(only(args))\") set the \
+            group; set one of them"
+        )
+    )
+    env_gpu = lowercase(envstr("POTTS_GPU"))
+    (spec.gpu === nothing || isempty(env_gpu) || env_gpu == spec.gpu) || throw(
+        ArgumentError(
+            "both POTTS_GPU (\"$env_gpu\") and the argument (\"$(only(args))\") set \
+            different devices; set one of them"
+        )
+    )
+    group = if spec.group === nothing
+        env_group()
+    else
+        t = load_groups(testdir)
+        if !haskey(t.groups, spec.group) && lowercase(spec.group) == "gpu" &&
+                haskey(t.groups, "GPU")
+            "GPU"
+        else
+            spec.group
+        end
+    end
+    pat = spec.pattern === nothing ? (isempty(env_pat) ? nothing : env_pat) : spec.pattern
+    return (; group, gpu = spec.gpu, name = pat === nothing ? nothing : Regex(pat))
+end
+
+"""
+    run_tests(testdir::AbstractString, args::AbstractVector{<:AbstractString})
+
+Entry point for `runtests.jl`: accepts either a plain item-name pattern or
+`group=<group>[,rocm|metal][::<regex>]` in `args` alongside environment variables.
+"""
+function run_tests(testdir::AbstractString, args::AbstractVector{<:AbstractString})
+    sel = resolve_cli_selection(testdir, args)
+    if sel.gpu === nothing
+        return run_tests(testdir; group = sel.group, name = sel.name)
+    end
+    return withenv("POTTS_GPU" => sel.gpu) do
+        run_tests(testdir; group = sel.group, name = sel.name)
+    end
 end
 
 # the test files are included into `Main`, which must know the macros

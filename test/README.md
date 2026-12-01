@@ -70,26 +70,31 @@ A qa group is a group whose `tags` name `qa`. With `POTTS_TEST_QA=false`, `GROUP
 out the qa groups, and the other groups skip their `:qa` items. A qa group named in `GROUP`
 (`GROUP=qa`, `GROUP=PottsModels_qa`) runs its items whatever `POTTS_TEST_QA` says.
 
-A `runtests.jl` takes at most one command-line argument: an item-name pattern, the same as
-`POTTS_TEST_NAME`. This is the form in which `Pkg.test(; test_args)` and the Kaimon
-`run_tests` tool pass a pattern. `GROUP` and the other selections are environment variables
-only. When both the argument and `POTTS_TEST_NAME` are set, the run throws an
-`ArgumentError`. A selection that matches no item logs `0 test items match the selection`
-and passes.
+A `runtests.jl` takes at most one command-line argument: either an item-name pattern (the
+same as `POTTS_TEST_NAME`) or a `group=<group>[,rocm|metal][::<regex>]` selector. This is
+the form in which `Pkg.test(; test_args)` and the Kaimon `run_tests` tool pass selections.
+Setting the same field in both the argument and an environment variable (`GROUP`,
+`POTTS_TEST_NAME`, or a conflicting `POTTS_GPU`) throws an `ArgumentError`. At the root,
+`group=gpu,rocm` resolves to `GROUP=GPU` with `POTTS_GPU=rocm`. A selection that matches no
+item logs `0 test items match the selection` and passes.
 
 ```sh
 julia --project=lib/CorePotts/test lib/CorePotts/test/runtests.jl geometry
+julia --project=test test/runtests.jl "group=gpu,rocm::device IR"
 ```
 
 ### Kaimon's `run_tests`
 
 The Kaimon MCP tool `run_tests(project_path, pattern)` is a supported route. It runs
 `runtests.jl` of the package's test environment with the pattern as the argument;
-`project_path` is the package root (the repository root, or `lib/<Package>`). Its summary
+`project_path` is the package root (the repository root, or `lib/<Package>`). Pass
+`pattern = "group=gpu,rocm"` (or `"group=gpu,rocm::<regex>"`, `"group=Potts_qa"`, etc.) to
+run device or group suites through Kaimon without falling back to the shell shim. Its summary
 counts the results of the calling process only, so at the root (the default `GROUP=All`)
 it counts the Potts items, and a package's subprocess shows only as a failure of the run.
 On the PC, Kaimon starts Julia through `~/potts-queue/kaimon-julia.sh`, which waits while
-an A/B, a CI job or a gate runs, then runs on the gate cores in the 24G scope.
+an A/B, a CI job or a gate runs, then runs on the gate cores in the 40G scope
+(`potts-gates.slice`) with `HSA_OVERRIDE_GFX_VERSION` unset for test runs.
 
 A group of another package runs in a subprocess, in that package's test environment, with
 the same variables. The subprocess gets `--check-bounds=auto` unless the caller set

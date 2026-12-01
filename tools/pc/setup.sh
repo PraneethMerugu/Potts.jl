@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-time setup of the D-248 queue on the PC (idempotent): the pueued user service and the
-# two groups. pueue itself is a static release binary in ~/.local/bin (v4.0.4, checksums from
+# queue groups. pueue itself is a static release binary in ~/.local/bin (v4.0.4, checksums from
 # the GitHub release). Does not touch ~/actions-runner or any existing job.
 set -eu
 P=$HOME/.local/bin/pueue
@@ -26,5 +26,5 @@ systemctl --user daemon-reload
 systemctl --user enable pueued.service
 systemctl --user restart pueued.service
 sleep 1
-for g in suites ab; do "$P" group add "$g" 2>/dev/null || true; "$P" parallel 1 --group "$g"; done
+for g in suites ab heavy-models; do "$P" group add "$g" 2>/dev/null || true; "$P" parallel 1 --group "$g"; done
 "$P" group

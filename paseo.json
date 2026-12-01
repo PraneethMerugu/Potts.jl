@@ -1,0 +1,19 @@
+{
+  "worktree": {
+    "teardown": "if [ \"$(uname -s)\" = \"Linux\" ] && [ -x \"$HOME/potts-queue/kaimon-register.sh\" ] && [ -n \"${PASEO_WORKTREE_PATH:-}\" ]; then \"$HOME/potts-queue/kaimon-register.sh\" remove \"$PASEO_WORKTREE_PATH\" || true; fi"
+  },
+  "scripts": {
+    "test-cpu": {
+      "command": "GROUP=Potts timeout -s KILL 3600 \"$HOME/potts-queue/julia-scoped.sh\" --project=test test/runtests.jl"
+    },
+    "qa": {
+      "command": "timeout -s KILL 1800 \"$HOME/potts-queue/julia-scoped.sh\" --project=test -e 'include(\"test/runner/PottsTestRunner.jl\"); for g in (\"CorePotts_qa\", \"LatticeFields_qa\", \"LatticePDE_qa\", \"Potts_qa\", \"MakiePotts_qa\", \"PottsModels_qa\"); PottsTestRunner.run_tests(\"test\"; group = g); end'"
+    },
+    "gate": {
+      "command": "timeout -s KILL 1800 \"$HOME/potts-queue/julia-scoped.sh\" --project=benchmark benchmark/gate.jl rocm"
+    },
+    "pueue-status": {
+      "command": "\"$HOME/potts-queue/lane-status.sh\""
+    }
+  }
+}

@@ -272,7 +272,7 @@ _walk_statement(f, ::Number) = nothing
 _walk_statement(f, ::Symbol) = nothing
 _walk_statement(f, ::AbstractString) = nothing
 _walk_statement(f, ::Nothing) = nothing
-_walk_statement(f, ::Function) = nothing
+_walk_statement(f, ::F) where {F <: Function} = nothing
 _walk_statement(f, ::Module) = nothing
 _walk_statement(f, ::DataType) = nothing
 function _walk_statement(f, x)

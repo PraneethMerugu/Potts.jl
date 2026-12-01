@@ -77,6 +77,12 @@ end
 """The lines of `ir` that mention `double`."""
 doubles(ir) = filter(l -> occursin(DOUBLE, l), split(ir, '\n'))
 
+const RUNTIME_CALL =
+    r"\bcall\b.*@(?:i?jl_(?:alloc\w*|gc_(?:pool|big)_alloc\w*|apply_generic|throw))\b"
+
+"""The lines of `ir` calling runtime Julia allocation, dynamic dispatch, or throw."""
+runtime_calls(ir) = filter(l -> occursin(RUNTIME_CALL, l), split(ir, '\n'))
+
 # --- negative controls ----------------------------------------------------------------
 KA.@kernel function devir_f64_literal!(a)
     i = KA.@index(Global, Linear)
@@ -113,8 +119,28 @@ end
             # the hook saw the kernel
             @test length(irs) == 1
             @test any(!isempty ∘ doubles ∘ last, irs) == flagged
+            @test !any(!isempty ∘ runtime_calls ∘ last, irs)
             # and it ran
             @test Array(a)[1] ≈ (k === devir_f64_convert! ? 1.0f0 : 1.000000001f0)
         end
+    end
+end
+
+@testitem "device IR: runtime call scanner catches alloc, dispatch, throw" setup = [
+    DeviceIR,
+] tags = [
+    :potts, :device_ir, :gpu, :rocm, :device,
+] begin
+    @testset "device IR: runtime call scanner catches alloc, dispatch, throw" begin
+        bad_alloc = "  %1 = call ptr @ijl_alloc_array_1d(ptr null, i64 4)"
+        bad_gc = "  %2 = call ptr @jl_gc_pool_alloc(ptr null, i32 8, i32 16)"
+        bad_disp = "  %3 = call ptr @ijl_apply_generic(ptr null, ptr null, i32 1)"
+        bad_throw = "  call void @ijl_throw(ptr null)"
+        ok_sym = "@_Z16gpu_test_jl_sym_convert = external global ptr"
+        ok_trap = "  unreachable"
+        for line in (bad_alloc, bad_gc, bad_disp, bad_throw)
+            @test length(runtime_calls(line)) == 1
+        end
+        @test isempty(runtime_calls(ok_sym * "\n" * ok_trap))
     end
 end

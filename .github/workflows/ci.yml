@@ -1,17 +1,18 @@
-# CI on the maintainer's self-hosted ROCm PC (D-157).
-# Runs only on pushes to `monorepo` and on manual dispatch, never on pull requests: the
-# runner is a personal machine and the repository is public (fork PRs from outside
-# contributors also need approval before any workflow runs).
+# CI on the maintainer's self-hosted ROCm PC.
+# Runs only on pushes to `main` and on manual dispatch, never on pull requests: the
+# runner is a personal machine and the repository is public (PRs get fast checks on
+# ubuntu-latest via pr-fast.yml, while trusted lab PRs run ROCm gates via Paseo Hub).
 # Jobs are pinned to logical CPUs 0-11,16-27; cores 12-15 (28-31) are reserved for benchmarks.
 name: CI
 
 on:
   push:
-    branches: [monorepo]
-    # Design notes, decisions and research docs change no code or test: skip CI for
-    # pushes that touch only them (a push touching anything else still runs).
+    branches: [main]
+    # Design notes, decisions, agent memory and research docs change no code or test: skip CI
+    # for pushes that touch only them (a push touching anything else still runs).
     paths-ignore:
       - 'docs/design/**'
+      - 'docs/agent-memory/**'
   workflow_dispatch:
     inputs:
       update_deps:

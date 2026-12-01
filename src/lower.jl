@@ -106,7 +106,8 @@ function _symkey!(names, x)
     (SymbolicUtils.isadd(x) || SymbolicUtils.ismul(x)) && sort!(ks)
     return string(_symop_key(op), "(", join(ks, ","), ")")
 end
-_symop_key(op::Function) = string(nameof(parentmodule(op)), ".", nameof(op))
+_symop_key(op::F) where {F <: Function} =
+    string(nameof(parentmodule(op)), ".", nameof(op))
 _symop_key(op) = _canonical_checked(() -> "the operation `$(_key_string(op))`", op)
 # a constant in an expression, printed canonically (an `ArgumentError` naming it if too
 # deep, D-130)

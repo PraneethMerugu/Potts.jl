@@ -2,7 +2,7 @@
 
 # GROUP=All: these groups, in this order
 all = ["LatticeFields", "LatticePDE", "CorePotts", "MakiePotts", "Potts", "PottsModels"]
-# Workers share the 24G memory scope of the run: 4 workers of one thread each; a worker
+# Workers share the 40G memory scope of the run: 4 workers of one thread each; a worker
 # restarts after an item when the scope is above 80 % of its limit; an item that runs longer
 # than 20 min fails.
 workers = 4

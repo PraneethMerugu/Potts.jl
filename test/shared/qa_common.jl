@@ -1396,4 +1396,207 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
         Test.@test any(r -> occursin("add_tstop!", sprint(show, r)), bad)
         return nothing
     end
+
+    # ── AST & type lints (CLAUDE.md / INTERNALS §5) ───────────────────────────────
+    function _qa_strip_docs(ex)
+        ex isa Expr || return ex
+        if ex.head === :macrocall && length(ex.args) >= 4 &&
+                (
+                ex.args[1] === Symbol("@doc") ||
+                    ex.args[1] == GlobalRef(Core, Symbol("@doc"))
+            )
+            return _qa_strip_docs(ex.args[end])
+        end
+        return Expr(ex.head, map(_qa_strip_docs, ex.args)...)
+    end
+
+    function _qa_is_macro(ex, name::Symbol)
+        ex isa Expr && ex.head === :macrocall && !isempty(ex.args) || return false
+        head = ex.args[1]
+        head === name && return true
+        head isa GlobalRef && head.name === name && return true
+        head isa Expr && head.head === :. && length(head.args) == 2 &&
+            head.args[2] === QuoteNode(name) && return true
+        return false
+    end
+
+    function _qa_sig_params(sig)
+        sig isa Expr || return Any[]
+        if sig.head === :where || sig.head === :(::)
+            return _qa_sig_params(sig.args[1])
+        elseif sig.head === :call
+            out = Any[]
+            for a in sig.args[2:end]
+                if a isa Expr && a.head === :parameters
+                    append!(out, a.args)
+                else
+                    push!(out, a)
+                end
+            end
+            return out
+        elseif sig.head === :tuple
+            return collect(Any, sig.args)
+        end
+        return Any[]
+    end
+
+    function _qa_param_is_bare_function(p)
+        p isa Expr || return false
+        if p.head === :kw || p.head === :...
+            return _qa_param_is_bare_function(p.args[1])
+        elseif p.head === :(::)
+            ty = p.args[end]
+            return ty === :Function ||
+                (ty isa Expr && ty.head === :. && ty.args[end] === QuoteNode(:Function))
+        end
+        return false
+    end
+
+    function _qa_type_has_float64(ex)
+        (ex === :Float64 || ex === :ComplexF64) && return true
+        ex isa QuoteNode && (ex.value === :Float64 || ex.value === :ComplexF64) &&
+            return true
+        ex isa Expr || return false
+        return any(_qa_type_has_float64, ex.args)
+    end
+
+    function _qa_struct_name(ex)
+        ex isa Expr && ex.head === :struct || return nothing
+        hdr = ex.args[2]
+        while hdr isa Expr && (hdr.head === :<: || hdr.head === :curly)
+            hdr = hdr.args[1]
+        end
+        return hdr isa Symbol ? hdr : nothing
+    end
+
+    function _qa_collect_code_lints(pkg_root::AbstractString)
+        src_dir = joinpath(pkg_root, "src")
+        isdir(src_dir) || return String[]
+        files = String[]
+        for (d, _, fs) in walkdir(src_dir), f in fs
+            endswith(f, ".jl") && push!(files, joinpath(d, f))
+        end
+        sort!(files)
+
+        bad_generated = String[]
+        bad_function_arg = String[]
+        structs = Dict{Symbol, Tuple{String, Int, Vector{Any}}}()
+        adapted = Set{Symbol}()
+
+        for f in files
+            rel = relpath(f, pkg_root)
+            ast = _qa_strip_docs(Base.Meta.parseall(read(f, String); filename = f))
+            line = Ref(1)
+            function walk(node)
+                if node isa LineNumberNode
+                    node.line > 0 && (line[] = node.line)
+                    return
+                end
+                node isa Expr || return
+                if _qa_is_macro(node, Symbol("@generated"))
+                    push!(bad_generated, "$rel:$(line[])")
+                elseif _qa_is_macro(node, Symbol("@adapt_structure"))
+                    for a in node.args[2:end]
+                        a isa Symbol && push!(adapted, a)
+                    end
+                elseif node.head === :struct
+                    nm = _qa_struct_name(node)
+                    body = node.args[3]
+                    fields = body isa Expr ? body.args : Any[]
+                    nm === nothing || (structs[nm] = (rel, line[], fields))
+                elseif node.head === :function || node.head === :-> ||
+                        (
+                        node.head === :(=) && node.args[1] isa Expr &&
+                            node.args[1].head in (:call, :where)
+                    )
+                    sig = node.args[1]
+                    for p in _qa_sig_params(sig)
+                        _qa_param_is_bare_function(p) &&
+                            push!(bad_function_arg, "$rel:$(line[])")
+                    end
+                end
+                foreach(walk, node.args)
+                return
+            end
+            walk(ast)
+        end
+
+        bad_adapt_f64 = String[]
+        for nm in sort!(collect(adapted))
+            haskey(structs, nm) || continue
+            rel, ln, fields = structs[nm]
+            cur_line = ln
+            for fl in fields
+                if fl isa LineNumberNode
+                    fl.line > 0 && (cur_line = fl.line)
+                elseif fl isa Expr && fl.head === :(::) &&
+                        _qa_type_has_float64(fl.args[end])
+                    push!(bad_adapt_f64, "$rel:$cur_line ($nm)")
+                end
+            end
+        end
+        return vcat(
+            ["@generated: $x" for x in bad_generated],
+            ["unparameterized ::Function arg: $x" for x in bad_function_arg],
+            ["Float64 field in @adapt_structure: $x" for x in bad_adapt_f64],
+        )
+    end
+
+    """
+        qa_code_lints(pkg_root)
+
+    Check `src/` under `pkg_root` via AST scans for:
+    - `@generated` definitions,
+    - unparameterized `::Function` arguments (require `::F where {F}`),
+    - `Float64` / `ComplexF64` fields in `Adapt.@adapt_structure` structs.
+    """
+    function qa_code_lints(pkg_root::AbstractString)
+        Test = Base.require(_QA_TEST)
+        bad = _qa_collect_code_lints(pkg_root)
+        isempty(bad) || @error "AST/type lint failures in $pkg_root" bad
+        Test.@test isempty(bad)
+        return nothing
+    end
+
+    """
+        qa_code_lints_control()
+
+    Negative control for [`qa_code_lints`](@ref): a scratch directory containing planted
+    `@generated`, `::Function`, and `Float64` `@adapt_structure` violations triggers all
+    three checks, while valid `::F where {F}` and parametric `@adapt_structure` code passes.
+    """
+    function qa_code_lints_control()
+        Test = Base.require(_QA_TEST)
+        mktempdir() do tmp
+            mkdir(joinpath(tmp, "src"))
+            write(
+                joinpath(tmp, "src", "bad.jl"),
+                """
+                @generated gen_f(x) = :x
+                takes_fn(g::Function, x) = g(x)
+                struct BadDev
+                    dt::Float64
+                end
+                Adapt.@adapt_structure BadDev
+                """,
+            )
+            hits = _qa_collect_code_lints(tmp)
+            Test.@test any(h -> startswith(h, "@generated:"), hits)
+            Test.@test any(h -> startswith(h, "unparameterized ::Function"), hits)
+            Test.@test any(h -> startswith(h, "Float64 field in @adapt_structure:"), hits)
+
+            write(
+                joinpath(tmp, "src", "bad.jl"),
+                """
+                takes_fn(g::F, x) where {F} = g(x)
+                struct GoodDev{T}
+                    dt::T
+                end
+                Adapt.@adapt_structure GoodDev
+                """,
+            )
+            Test.@test isempty(_qa_collect_code_lints(tmp))
+        end
+        return nothing
+    end
 end

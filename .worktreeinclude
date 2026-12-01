@@ -1,0 +1,5 @@
+# Safe shared Julia workspace state copied into new Paseo worktrees before setup/agents.
+# Never include .env, secrets, or docs/references/.
+Manifest.toml
+Manifest-v*.toml
+LocalPreferences.toml

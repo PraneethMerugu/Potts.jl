@@ -1,10 +1,21 @@
 Manifest.toml
 !.github/ci/runic/Manifest.toml
 Manifest-v*.toml
+LocalPreferences.toml
 /docs/build/
 *.jl.cov
 *.jl.mem
+*.prof
+*.nsys-rep
+*.log
+*.tmp
 .DS_Store
+.env
+.env.*
+!.env.example
+.kaimon/
+.rocprofv3/
+.claude/settings.local.json
 
 # Reference papers (copyrighted PDFs; local only)
 docs/references/

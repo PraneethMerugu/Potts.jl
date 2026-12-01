@@ -43,10 +43,12 @@ include(joinpath(@__DIR__, "kernel_listing.jl"))
 
 # the LLVM type token `double`, not part of a name (`%double`, `@julia_double_1`, `.double`)
 const DOUBLE = r"(?<![%@.\w\"])double(?![\w.\"])"
+# runtime Julia allocation, dynamic dispatch, or throw calls inside device LLVM IR
+const RUNTIME_CALL = r"\bcall\b.*@(?:i?jl_(?:alloc\w*|gc_(?:pool|big)_alloc\w*|apply_generic|throw))\b"
 # a debug-info node (`!7 = !DIBasicType(...)`); `code_llvm` strips these, so the scan skips
 # them
 const DEBUG_NODE = r"^!\d+ = (?:distinct )?!DI"
-# what a verdict keeps of the lines that mention `double`
+# what a verdict keeps of the offending IR lines
 const MAX_LINES = 8
 const MAX_LINE_LENGTH = 300
 
@@ -55,14 +57,23 @@ function doubles(ir)
     return filter(l -> occursin(DOUBLE, l) && !occursin(DEBUG_NODE, l), split(ir, '\n'))
 end
 
+"""The lines of `ir` calling runtime Julia alloc, generic dispatch, or throw."""
+function runtime_calls(ir)
+    return filter(
+        l -> occursin(RUNTIME_CALL, l) && !occursin(DEBUG_NODE, l), split(ir, '\n')
+    )
+end
+
 """
-A kernel's check: its signature `Tuple{F, args...}`, the number of lines of its LLVM module
-that mention `double`, and copies of the first `MAX_LINES` of them.
+A kernel's check: its signature `Tuple{F, args...}`, counts of `double` and runtime-call
+lines in its LLVM module, and copies of the first `MAX_LINES` offending lines.
 """
 struct Verdict
     sig::String
     ndouble::Int
+    nruntime::Int
     lines::Vector{String}
+    runtime_lines::Vector{String}
 end
 
 # The verdicts by the kernel's `specTypes`, over all the configs it was built with. An
@@ -75,13 +86,23 @@ const CHECK_ERRORS = String[]
 
 function record!(job, mod)
     spec = job.source.specTypes
-    d = doubles(string(mod))
+    ir = string(mod)
+    d = doubles(ir)
+    r = runtime_calls(ir)
     lines = String[first(l, MAX_LINE_LENGTH) for l in first(d, MAX_LINES)]
+    rlines = String[first(l, MAX_LINE_LENGTH) for l in first(r, MAX_LINES)]
     lock(VERDICTS_LOCK) do
         BUILT[] += 1
         old = get(VERDICTS, spec, nothing)
-        if old === nothing || (old.ndouble == 0 && !isempty(d))
-            VERDICTS[spec] = Verdict(string(spec), length(d), lines)
+        if old === nothing ||
+                (old.ndouble == 0 && !isempty(d)) ||
+                (old.nruntime == 0 && !isempty(r))
+            nd = old === nothing ? length(d) : max(old.ndouble, length(d))
+            nr = old === nothing ? length(r) : max(old.nruntime, length(r))
+            keep_d = !isempty(lines) ? lines : (old === nothing ? lines : old.lines)
+            keep_r = !isempty(rlines) ? rlines :
+                (old === nothing ? rlines : old.runtime_lines)
+            VERDICTS[spec] = Verdict(string(spec), nd, nr, keep_d, keep_r)
         end
     end
     return nothing
@@ -139,26 +160,32 @@ function run_controls!()
 end
 
 """
-`[(signature, lines with double, checked at build)]` of every kernel in the kernel listing.
-A kernel with no verdict is rebuilt here and its `code_llvm` module scanned.
+`[(signature, lines with double, runtime call lines, checked at build)]` of every kernel
+in the kernel listing. A kernel with no verdict is rebuilt here and its `code_llvm` module
+scanned.
 """
 function verdicts()
     # rebuilt with the default compiler configuration; under KernelAbstractions 0.10 a
     # launch passes `maxthreads`, so the launched configuration (and its IR) may differ
     config = AMDGPU.Compiler.compiler_config(AMDGPU.device())
-    out = Tuple{String, Vector{String}, Bool}[]
+    out = Tuple{String, Vector{String}, Vector{String}, Bool}[]
     for (F, TT) in compiled_kernels(AMDGPU)
         mi = GPUCompiler.methodinstance(F, TT)
         v = lock(() -> get(VERDICTS, mi.specTypes, nothing), VERDICTS_LOCK)
         at_build = v !== nothing
-        lines = if at_build
-            v.lines
+        lines, rlines = if at_build
+            v.lines, v.runtime_lines
         else
             job = GPUCompiler.CompilerJob(mi, config)
             ir = sprint(io -> GPUCompiler.code_llvm(io, job; dump_module = true))
-            String[first(l, MAX_LINE_LENGTH) for l in first(doubles(ir), MAX_LINES)]
+            d_ir = doubles(ir)
+            r_ir = runtime_calls(ir)
+            (
+                String[first(l, MAX_LINE_LENGTH) for l in first(d_ir, MAX_LINES)],
+                String[first(l, MAX_LINE_LENGTH) for l in first(r_ir, MAX_LINES)],
+            )
         end
-        push!(out, (string(Tuple{F, TT.parameters...}), lines, at_build))
+        push!(out, (string(Tuple{F, TT.parameters...}), lines, rlines, at_build))
     end
     return out
 end
@@ -186,7 +213,7 @@ registered(sig) = (E = _exec(); E !== nothing && E.float64_registered(sig))
 """Run the controls, test every listed kernel's verdict; record the signatures for the
 coverage check."""
 function check(suite::AbstractString)
-    @testset "device IR: no `double` in any kernel this suite compiled ($suite)" begin
+    @testset "device IR: no `double` or runtime calls in compiled kernels ($suite)" begin
         run_controls!()
         res = verdicts()
         # the check itself raised no error while a kernel was built
@@ -197,10 +224,11 @@ function check(suite::AbstractString)
         # control: all three listed, and checked when they were built
         scan_ctl = filter(r -> occursin("DeviceIRScan.gpu_scan_", r[1]), ctl)
         @test length(scan_ctl) == 3
-        @test all(r -> r[3], scan_ctl)
+        @test all(r -> r[4], scan_ctl)
         @test count(r -> !isempty(r[2]), ctl) == count(r -> occursin("f64", r[1]), ctl) >= 2
-        # flagged ⇔ Float64
+        # flagged ⇔ Float64; controls must also emit zero runtime Julia calls
         @test all(r -> occursin("f64", r[1]) == !isempty(r[2]), ctl)
+        @test all(r -> isempty(r[3]), ctl)
         reg = filter(r -> !iscontrol(r[1]) && registered(r[1]), res)
         real = filter(r -> !iscontrol(r[1]) && !registered(r[1]), res)
         @test length(real) > 0
@@ -221,16 +249,21 @@ function check(suite::AbstractString)
                 r -> !isempty(r[2]), reg
             )
         end
-        for (sig, d, _) in real
+        for (sig, d, rt, _) in real
             @test isempty(d)
             isempty(d) ||
                 @error "device IR: `double` in a \
                     kernel" kernel = first(sig, 2000) lines = d
+            @test isempty(rt)
+            isempty(rt) ||
+                @error "device IR: runtime Julia call in a \
+                    kernel" kernel = first(sig, 2000) lines = rt
         end
         @info "device IR ($suite)" kernels = length(real) with_double = count(
             r -> !isempty(r[2]), real
-        ) checked_at_build = count(r -> r[3], res) rebuilt = count(r -> !r[3], res) builds =
-            BUILT[]
+        ) with_runtime = count(r -> !isempty(r[3]), real) checked_at_build = count(
+            r -> r[4], res
+        ) rebuilt = count(r -> !r[4], res) builds = BUILT[]
         dir = get(ENV, "POTTS_DEVICE_IR_DIR", "")
         isempty(dir) || write(joinpath(dir, "$suite.txt"), join((r[1] for r in real), '\n'))
     end

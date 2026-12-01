@@ -1,7 +1,7 @@
-# The Potts suite under --check-bounds=yes, weekly on the self-hosted runner (D-298). It takes
+# The Potts suite under --check-bounds=yes, weekly on the self-hosted runner. It takes
 # about 26 minutes, too long for every push; CorePotts and LatticeFields run under the flag in
-# the push CI. Scheduled workflows fire from the default branch, so the checkout names
-# `monorepo` explicitly. Run it by hand with workflow_dispatch.
+# the push CI. Scheduled workflows fire from the default branch (`main`). Run it by hand
+# with workflow_dispatch.
 name: Check bounds (Potts, weekly)
 
 on:
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: monorepo
+          ref: main
       - name: Julia on PATH
         run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
       - name: Resolve, instantiate and precompile from the last green CI Manifest
