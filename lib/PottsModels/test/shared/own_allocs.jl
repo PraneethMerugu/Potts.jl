@@ -18,9 +18,10 @@
 # It is the launch's, not ours. An allocation in a kernel body or in our host code has its
 # innermost frame elsewhere, so it still counts.
 #
-# The site walk's box pass (`_walk_boxes!`) also keeps `@localmem` and `@private` memory
-# across its barriers; with an open workgroup size, KernelAbstractions' CPU backend takes
-# that memory from the heap inside `cpu__walk_boxes!`, which is likewise excused.
+# The site walk's box pass (`_walk_boxes!`) and fold (`_walk_fold!`) also keep `@localmem`
+# and `@private` memory across their barriers; with an open workgroup size,
+# KernelAbstractions' CPU backend takes that memory from the heap inside `cpu__walk_boxes!`
+# and `cpu__walk_fold!`, which is likewise excused.
 using Profile: Profile
 
 function own_allocated(f::F) where {F}
@@ -38,7 +39,7 @@ function scheduler_alloc(a)
     for fr in a.stacktrace                                   # innermost frame first
         fr.from_c && continue
         name = string(fr.func)
-        name == "cpu__walk_boxes!" && return true
+        (name == "cpu__walk_boxes!" || name == "cpu__walk_fold!") && return true
         name == "__thread_run" && return false
         ka = occursin("KernelAbstractions", string(fr.file))
         launch |= ka && (innermost || name == "__run")
