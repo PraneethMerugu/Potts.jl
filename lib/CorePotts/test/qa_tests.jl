@@ -174,16 +174,11 @@ end
     end
 end
 
-# No `@generated` in CorePotts' source (repo rule); the run context's tangent switch
-# `tangent_on` is a plain method whose `Val` is still inferred, so a primal run compiles no
-# tangent path
-@testitem "QA: no @generated; tangent_on is inferred" setup = [CP_qa] tags = [
-    :corepotts,
-    :qa,
-] begin
-    @testset "QA: no @generated; tangent_on is inferred" begin
-        # (the `@generated` scan only)
-        qa_source_rules(pkgdir(CorePotts); banned_pattern = r"(?!)")
+# The run context's tangent switch `tangent_on` is a plain method whose `Val` is still
+# inferred, so a primal run compiles no tangent path. (`@generated` is refused by the AST
+# lints, "QA: AST and type lints (CorePotts)".)
+@testitem "QA: tangent_on is inferred" setup = [CP_qa] tags = [:corepotts, :qa] begin
+    @testset "QA: tangent_on is inferred" begin
         primal = (; a = 1, b = 2.0f0)
         @test @inferred(CorePotts.tangent_on(primal)) === Val(false)
         @test @inferred(CorePotts.tangent_on(merge(primal, (; __tangent = nothing)))) ===
