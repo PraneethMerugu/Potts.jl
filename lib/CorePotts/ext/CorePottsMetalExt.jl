@@ -17,7 +17,7 @@ core holds for it: that many threads in workgroups of `L`, times the GPU cores (
 `gpu-core-count`, `Metal.num_gpu_cores`). Untested: written without a Mac.
 """
 function CorePotts._concurrent_groups(::MetalBackend, obj, L, args...)
-    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, nothing)
+    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, L)
     ctx = KernelAbstractions.mkcontext(obj, ndrange, iterspace)
     k = Metal.@metal launch = false obj.f(ctx, args...)
     cores = Metal.num_gpu_cores()  # 0 when IOKit does not answer

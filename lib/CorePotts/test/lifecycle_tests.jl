@@ -212,7 +212,9 @@ end
                 return EVENT_NONE
             end
         end     # ignored: its cluster divides
-        seen = Dict{Int32, Int32}()
+        # the rule of each parent, by slot: the cells stage runs `divide!` on several
+        # threads, and each event writes its own entry
+        seen = zeros(Int32, 10)
         function rule!(st, p, ctx, key, mcs, parent, daughter, rule)
             seen[parent] = rule
             st.cell.x[daughter] = rule
@@ -226,7 +228,7 @@ end
         )
         sol = solve(PottsProblem(f, st, lat, (0, 1), gg_params()), SequentialCPM())
         @test sol.stats.lifecycle.divisions == 4
-        @test seen == Dict(Int32(1) => 2, Int32(2) => 1, Int32(3) => 5, Int32(4) => 5)
+        @test seen == [2, 1, 5, 5, 0, 0, 0, 0, 0, 0]
         u = sol.u[end]
         @test sort(u.cell.x[5:8]) == [1.0, 2.0, 5.0, 5.0]
         # the plain path: a 7-argument state rule, events without a rule

@@ -246,21 +246,24 @@ function LifecyclePipeline(
     events = z(Int32, cap)
     o = (; st, ctx, key, lc, refresh)
     host = _lc_host(o, events, rec, dv)
-    # the probes launch with the argument types of the rounds
-    k = _groupsize_probe!(backend)
-    round = (; p, mcs = 0)
-    scan = AllocationScan(
-        backend, cap; producer = (_lc_count, _with_round(_launch_args(k, host), round))
+    # The probes launch with the argument types of the rounds, so the kernels they compile
+    # are the rounds': the scan's and the walk's results are empty stand-ins of their
+    # types until both are built (kept alive here: converted arguments hold no reference)
+    stand = _lc_probe_args(backend, nsite)
+    a0 = _with_round(
+        _launch_args(_groupsize_probe!(backend), merge(host, stand)), (; p, mcs = 0)
     )
     hooks = _lc_hooks(rec.cl)
-    rule = (
-        _lc_record, _lc_owner,
-        _with_round(_launch_args(k, merge(host, _lc_scan_args(scan, nothing))), round),
-    )
-    walk = SiteWalk(
-        scan, ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, ctx, lc); rule,
-        hooks, items
-    )
+    scan, walk = GC.@preserve stand begin
+        scan = AllocationScan(
+            backend, cap; producer = (_lc_count, a0), compact = _lc_listed
+        )
+        walk = SiteWalk(
+            scan, ctx.lattice, st.ownership, st.cell.kind, _lc_trackers(st, ctx, lc);
+            rule = (_lc_record, _lc_owner, a0), hooks, items
+        )
+        scan, walk
+    end
     args = allocation_args(scan, merge(host, _lc_scan_args(scan, walk)))
     cells! = _lc_cells!(backend, walk.lanes)
     return LifecyclePipeline(
@@ -306,12 +309,8 @@ the records and the device statistics."""
 function _lc_host(o, events, rec, dv)
     st, lc = o.st, o.lc
     names = keys(st.cell)
-    cols = Tuple(
-        getfield(st.cell, k)
-            for k in names
-            if !(k in _LIFECYCLE_OWNED) && !_is_link_data(k) && !_is_scratch_column(k)
-    )
-    links = Tuple(getfield(st.cell, k) for k in names if _is_adjacency(k))
+    cols = values(NamedTuple{_lc_names(_lc_copied, names)}(st.cell))
+    links = values(NamedTuple{_lc_names(_is_adjacency, names)}(st.cell))
     return (;
         st, o.ctx, o.key, lat = o.ctx.lattice, events, rec, dv,
         before = lc.before, release = lc.release, trigger = lc.trigger, kind = lc.kind,
@@ -322,6 +321,21 @@ function _lc_host(o, events, rec, dv)
         links, births = _births(st), o.refresh,
         cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
     )
+end
+
+# a cell column that a daughter copies from its parent
+function _lc_copied(k::Symbol)
+    return !(k in _LIFECYCLE_OWNED) && !_is_link_data(k) && !_is_scratch_column(k)
+end
+
+# The names of `names` that satisfy `keep`, in order. Not specialized on the names: the
+# selection is compiled once, and not for every model's columns.
+function _lc_names(keep::F, @nospecialize(names::Tuple)) where {F}
+    kept = Symbol[]
+    for k in names
+        keep(k::Symbol) && push!(kept, k)
+    end
+    return Tuple(kept)
 end
 
 """The cluster arguments: the scratch, `cluster_normal`, `cluster_divide!` and the
@@ -405,14 +419,26 @@ function _relaunch!(D::LifecyclePipeline, o)
     return nothing
 end
 
-"""The scan's and the walk's results that the hooks read (the walk's status: `nothing`
-while the walk is built)."""
+"""The scan's and the walk's results that the hooks read."""
 function _lc_scan_args(scan, walk)
     return (;
         list = scan.list, first = scan.first, free = scan.free, stotals = scan.totals,
-        proceed = scan.proceed_words,
-        wtot = walk === nothing ? scan.totals : walk.buffers.wtot,
-        event_of = walk === nothing ? scan.list : walk.buffers.event_of,
+        proceed = scan.proceed_words, wtot = walk.buffers.wtot,
+        event_of = walk.buffers.event_of,
+    )
+end
+
+"""
+Stand-ins of `_lc_scan_args` for the probes of a pipeline over `nsite` sites, before its
+scan and its walk are built: empty buffers of the same types (no event, no tile), so a
+probe compiles a kernel for the argument types of the rounds. Keep the result alive while
+arguments converted from it are used.
+"""
+function _lc_probe_args(backend, nsite)
+    z(E, n) = KernelAbstractions.zeros(backend, E, n)
+    wtot = z(site_index_type(nsite), _WALK_TOTALS)
+    return _lc_scan_args(
+        _alloc_params(backend, 1, 1, 1), (; buffers = (; wtot, event_of = z(Int32, 1)))
     )
 end
 
