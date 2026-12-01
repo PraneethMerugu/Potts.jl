@@ -576,6 +576,14 @@ state without moment trackers and an invalid round. Every count, the errors incl
 reported once (`acc_seen`). `report = false` (`reinit!`) folds without warning or
 throwing: the old run's counts are dropped.
 """
+@noinline function _warn_capacity(n::Int)
+    @warn string(
+        "lifecycle: all $n cell slots are in use; ",
+        "divisions are deferred until slots free up. Pass a larger `capacity`.",
+    )
+    return nothing
+end
+
 function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
     _fold_converts!(integ; report)
     lc = integ.lcache
@@ -588,9 +596,7 @@ function _fold_lifecycle!(integ; report::Bool = true, now::Int = integ.t)
     deferred = δ(_ACC_DEFERRED)
     # of which because the round's regions did not fit (not a capacity limit)
     regions = δ(_ACC_REGIONS)
-    deferred > regions && s.deferred == 0 && report &&
-        @warn "lifecycle: all $(length(D.events)) cell slots are in use; " *
-        "divisions are deferred until slots free up. Pass a larger `capacity`."
+    deferred > regions && s.deferred == 0 && report && _warn_capacity(length(D.events))
     s.divisions += δ(_ACC_DIVISIONS)
     s.removals += δ(_ACC_REMOVALS)
     s.transitions += δ(_ACC_TRANSITIONS)
