@@ -8,6 +8,7 @@ enabled: true
       repo: PraneethMerugu/Potts.jl
       from_users:
         - PraneethMerugu
+        - 'paseo-potts-bot[bot]'
 inputs:
   agent:
     type: string
@@ -57,8 +58,12 @@ run:
     2. Verify code hygiene (`Runic` 92-col style, `ExplicitImports`, `Potts_qa`, `CorePotts_qa`, `DeviceIRScan` for kernel changes).
        Read the PR comment that starts with `<!-- potts-code-stats -->` (the `Code stats` workflow, `D-371`). No test enforces those counts: for every count that went up, find the reason in the PR or raise a finding (a rule break is a `blocker`, an unexplained increase is `should-fix`).
     3. Run targeted clean Kaimon `run_tests` (including `group=gpu,rocm` for GPU/kernel changes) and `~/potts-queue/julia-scoped.sh` `benchmark/gate.jl` when `src/` or `lib/CorePotts/src/` changed. Shut down any private REPL (`manage_repl(command="shutdown")`) and unregister (`~/potts-queue/kaimon-register.sh remove "$(pwd)"`) before finishing so auto-archive stays clean.
-    4. Never fabricate test counts or claim unverified checks. Post a structured review comment (`gh pr review`) with verdicts and exact observed numbers.
-    5. If clean, swap label `needs-review` -> `ready-for-human`. If fixes are needed, request changes via `gh pr review --request-changes` and notify `#bugs-ci` (`1577141633785274449`) if 2 review rounds fail (`needs-human`). Call `hub.finish_execution`.
+    4. Never fabricate test counts or claim unverified checks. Count prior `CHANGES_REQUESTED` reviews (`gh api repos/PraneethMerugu/Potts.jl/pulls/<number>/reviews --jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length'`).
+    5. Verdict handling:
+       - If clean (`APPROVE`): submit `gh pr review <number> --approve` with verified numbers and swap `needs-review` -> `ready-for-human` (never touch `main`).
+       - If fixes are needed (`CHANGES REQUIRED`) and prior `CHANGES_REQUESTED` reviews `< 2`: submit `gh pr review <number> --request-changes`, remove `needs-review` (`gh pr edit <number> --remove-label needs-review`), and post a PR conversation comment (`gh pr comment <number>`) starting with `@paseo fix review round <prior+1>/2 findings:` listing each `blocker` / `should-fix` with `file:line` and required fix so `github-pr-comment` auto-fixes and re-queues review.
+       - If fixes are needed and prior `CHANGES_REQUESTED` reviews `>= 2`: submit `gh pr review <number> --request-changes`, swap `needs-review` -> `needs-human`, alert `#bugs-ci` (`1577141633785274449`), and do NOT post `@paseo`.
+       Call `hub.finish_execution`.
 
     Perform a fresh adversarial review of the PR referenced below.
 
