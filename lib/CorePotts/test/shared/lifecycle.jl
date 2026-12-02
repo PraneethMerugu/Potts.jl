@@ -206,3 +206,56 @@ function pieces_recount_ok(cell, σ, lat)
     end
     return true
 end
+
+"""Run the lifecycle of `prob` alone for `rounds` MCS through a pipeline with an event log
+of `log_rows` rows (by default twice the capacity) and a walk bound of `items` (`nothing`:
+none), and check the log against the state (D-350, D-373). The daughters of a round are
+the slots whose serial is at least the counter before the round; each must be one record
+of that MCS, with a parent serial that was live before the round. Returns `(; complete,
+parents, contract, gaps, deferred, drains, lost, records, events)`: whether the records
+are exactly the daughters, whether every parent was live, whether every round took at
+most as many daughters as it had events (the contract `taken ≤ E`, `_lc_count`), the
+serials taken but not born (`Σ taken - born`: daughters allocated to events that were not
+walked, holes in the log; a negative round sets it to -1), the deferred events
+(`_ACC_DEFERRED`), the drains during the run (`_lc_log_bound!`), the lost records
+(`stats.lifecycle.log_lost`), the records and the events."""
+function log_rounds(
+        prob, rounds; log_rows = nothing, items = nothing, backend = CPU(),
+        alg = SequentialCPM()
+    )
+    integ = init(prob, alg; save_start = false, save_everystep = false, backend)
+    lc, ctx, p, key, st = integ.f.lifecycle, integ.ctx, integ.p, integ.key, integ.state
+    D = CorePotts.LifecyclePipeline(backend, st, lc, p, ctx, key, nothing; log_rows, items)
+    I = CorePotts
+    want = Set{Tuple{Int64, Int64}}()
+    live = Dict{Int64, Set{Int64}}()
+    contract, gaps, drains, events = true, 0, 0, 0
+    for mcs in 1:rounds
+        b0, v0 = Array(st.cell.birth), Array(st.cell.volume)
+        next0 = Array(st.model[I.NEXT_BIRTH])[1]
+        live[mcs] = Set(b0[v0 .> 0])
+        lb0 = D.logbound
+        I._run_pipeline!(D, lc, st, p, ctx, key, mcs, backend, nothing)
+        mcs % lc.every == 0 || continue
+        tot = Array(D.scan.totals)
+        E, taken = Int(tot[I._ALLOC_EVENTS]), Int(tot[I._ALLOC_TAKEN])
+        contract &= taken <= E
+        events += E
+        E > 0 && D.logbound != lb0 + E && (drains += 1)
+        b1 = Array(st.cell.birth)
+        born = filter(>=(next0), b1)
+        # a serial is never reused: the round's daughters are among its `taken` serials
+        gaps = (gaps < 0 || length(born) > taken) ? -1 : gaps + taken - length(born)
+        union!(want, ((mcs, b) for b in born))
+    end
+    I._drain_log!(D, nothing)
+    recs = copy(D.records)
+    got = [(r.mcs, r.daughter) for r in recs]
+    complete = length(got) == length(want) && Set(got) == want
+    parents = all(r -> r.kind == I._LOG_DIVISION && r.parent in live[r.mcs], recs)
+    acc = Array(D.dv.acc)
+    lost, deferred = Int(acc[I._ACC_LOG_LOST]), Int(acc[I._ACC_DEFERRED])
+    return (;
+        complete, parents, contract, gaps, deferred, drains, lost, records = recs, events,
+    )
+end

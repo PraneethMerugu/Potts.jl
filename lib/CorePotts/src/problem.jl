@@ -841,6 +841,8 @@ function _init_run(prob, alg, backend, checkpoint, callback, o)
         # a restored state is no fresh one: its at-init phases skip the field clamps (D-145)
         integ = _init(prob, alg, false, backend, _options(prob, o), callback)
         _restore_stats!(_stats(integ), checkpoint.stats)
+        # the event log read before the checkpoint (the same model: same serial layout)
+        (r = _log_records(integ)) === nothing || append!(r, checkpoint.log)
         return integ
     end
     return _init(prob, alg, true, backend, _options(prob, o), callback)
@@ -1366,6 +1368,7 @@ end
 function _fold_all!(integ, count_stats = _stats(integ))
     sync!(count_stats, integ.backend)
     _fold_lifecycle!(integ; count_stats)
+    _read_log!(integ, count_stats)
     _fold_track!(integ, count_stats)
     _fold_deferred!(integ, count_stats)
     _fold_counts!(integ, count_stats)
@@ -1768,6 +1771,35 @@ _fold_deferred!(integ, count_stats = _stats(integ)) =
 # loop)
 _flush_counts!(integ) = _fold_lifecycle!(integ)
 
+# The event log's records written since the last drain, to the host (`_drain_log!` of the
+# pipeline): at the host read points only, never in the MCS loop (a CPU event round folds
+# the counts, `_host_stage!`, but does not drain)
+function _read_log!(integ::PottsIntegrator, count_stats = _stats(integ); keep::Bool = true)
+    integ.lcache === nothing && return nothing
+    return _drain_log!(integ.lcache.device, count_stats; keep)
+end
+
+# the drained records of the event log: `nothing` without a log (no lifecycle, or no cell
+# serials)
+function _log_records(integ::PottsIntegrator)
+    integ.lcache === nothing && return nothing
+    D = integ.lcache.device
+    return D.log === nothing ? nothing : D.records
+end
+
+const _DivisionRecord = @NamedTuple{mcs::Int64, parent::Int64, daughter::Int64}
+
+# the division records of the drained log, by MCS and daughter serial
+function _division_records(integ::PottsIntegrator)
+    r = _log_records(integ)
+    r === nothing && return nothing
+    out = _DivisionRecord[
+        (; x.mcs, x.parent, x.daughter) for x in r if x.kind == _LOG_DIVISION
+    ]
+    return sort!(out; by = x -> (x.mcs, x.daughter))
+end
+
+
 """
     refresh_frozen!(integrator) -> integrator
 
@@ -1882,6 +1914,7 @@ function _finish!(integ::PottsIntegrator)
     integ.finished && return nothing
     integ.finished = true
     _flush_counts!(integ)                           # exact `stats` at the end (D-089)
+    _read_log!(integ)                               # the event log's last records
     _fold_track!(integ)
     _fold_deferred!(integ)
     _fold_counts!(integ)
@@ -2010,6 +2043,8 @@ refused. Read a quantity by name, `sol[x]` or `sol[x, i]`.
 - `retcode`: the `SciMLBase.ReturnCode`.
 - `stats`: the run's statistics.
 - `dense`: always `false`.
+- `divisions`: the division records of the run's event log, or `nothing` when the run
+  kept no cell serials. Read them with [`division_log`](@ref).
 
 # Examples
 ```julia
@@ -2028,15 +2063,86 @@ struct PottsSolution{S, P, A} <: SciMLBase.AbstractTimeseriesSolution{S, 1, Vect
     retcode::SciMLBase.ReturnCode.T
     stats::PottsStats
     dense::Bool
+    divisions::Union{Nothing, Vector{_DivisionRecord}}
 end
 
 function PottsSolution(integ::PottsIntegrator)
     S = isempty(integ.saved_u) ? Any : typeof(first(integ.saved_u))
     _record_fields!(integ)
+    # a read point of the event log (a no-op after the end of a run, which drains it)
+    _read_log!(integ)
     return PottsSolution(
         convert(Vector{S}, integ.saved_u), copy(integ.saved_t),
-        integ.prob, integ.alg, integ.retcode, _stats(integ), false
+        integ.prob, integ.alg, integ.retcode, _stats(integ), false,
+        _division_records(integ)
     )
+end
+
+"""
+    division_log(sol::PottsSolution)
+    division_log(integ::PottsIntegrator)
+
+Return the division records of a run: one `(; mcs, parent, daughter)` per division, with
+the MCS of the division and the `birth` serials of the parent and the daughter, sorted by
+MCS and daughter serial.
+
+The records come from the device event log: each division writes its record on the
+device, and the host reads the log only at its read points (a save, `current_state`,
+`checkpoint`, the end of the run) and before the log could fill. A quiet MCS reads
+nothing. The integrator form is a read point. A run continued from a [`checkpoint`](@ref)
+holds the records from the start of the checkpointed run.
+
+A cluster division gives one record per member that divides. A cell that never divides and
+was never a daughter has no record. Pass the records to `PottsModels.Analysis.lineage`
+for the lineage forest.
+
+Throws an `ArgumentError` when the run kept no cell serials: a model keeps them when it
+divides cells and reads `birth`. To keep them, declare `@observed bth(cell) ~ birth` in
+the model. Throws an `AssertionError` when records were lost
+(`stats.lifecycle.log_lost > 0`): the log is incomplete. The default log holds any round,
+so a loss is an internal error.
+
+# Arguments
+- `sol::PottsSolution`: a solution.
+- `integ::PottsIntegrator`: an integrator.
+
+# Returns
+- `Vector{@NamedTuple{mcs::Int64, parent::Int64, daughter::Int64}}`: the records.
+
+# Examples
+```julia
+sol = solve(prob, SequentialCPM())
+for r in division_log(sol)
+    println(r.mcs, ": ", r.parent, " => ", r.daughter)
+end
+```
+
+See also [`PottsSolution`](@ref), [`NEXT_BIRTH`](@ref).
+"""
+division_log(sol::PottsSolution) = _division_log(sol.divisions, sol.stats)
+function division_log(integ::PottsIntegrator)
+    _fold_all!(integ)
+    return _division_log(_division_records(integ), _stats(integ))
+end
+function _division_log(::Nothing, stats)
+    throw(
+        ArgumentError(
+            "division_log: the run kept no cell serials (`birth`), so it has no \
+            division log. A model keeps them when it divides cells and reads `birth`: \
+            declare `@observed bth(cell) ~ birth` in the model to record the divisions"
+        )
+    )
+end
+function _division_log(records, stats)
+    n = stats.lifecycle.log_lost
+    n > 0 && throw(
+        AssertionError(
+            "division_log: $n division record(s) were lost (`stats.lifecycle.log_lost`), \
+            so the log is incomplete and a lineage from it would be wrong \
+            (internal error: please report it)"
+        )
+    )
+    return copy(records)
 end
 # what the field report of the solution reads, at the end of the run (`FieldStats`): the
 # counts the groups used, their resolved implicit facts and the backend

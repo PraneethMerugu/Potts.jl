@@ -121,14 +121,22 @@ end
         integ = init(prob, SequentialCPM())
         step!(integ)
         ck = checkpoint(integ)
-        @test ck.format == CorePotts.CHECKPOINT_FORMAT == 2
+        @test ck.format == CorePotts.CHECKPOINT_FORMAT == 3
         # control: current format
         @test init(prob, SequentialCPM(); checkpoint = ck).t == 1
-        old = PottsCheckpoint(
-            ck.state, ck.t, ck.seed, ck.replica,
-            ck.repeat, ck.p, ck.fingerprint, ck.stats, 1
-        )
-        @test_throws ArgumentError init(prob, SequentialCPM(); checkpoint = old)
+        # formats 1 (before the field-compiler cutover) and 2 (before the event log)
+        for f in (1, 2)
+            old = PottsCheckpoint(
+                ck.state, ck.t, ck.seed, ck.replica,
+                ck.repeat, ck.p, ck.fingerprint, ck.stats, ck.log, f
+            )
+            err = try
+                init(prob, SequentialCPM(); checkpoint = old)
+            catch e
+                e
+            end
+            @test err isa ArgumentError && occursin("format $f", err.msg)
+        end
         # a file that does not deserialize to a checkpoint of this format: a named error
         path = tempname()
         write(path, "not a checkpoint")

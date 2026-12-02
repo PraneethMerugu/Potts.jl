@@ -5,7 +5,7 @@
 # (on the same backend and thread-independent algorithm).
 
 """
-    PottsCheckpoint(state, t, seed, replica, repeat, p, fingerprint, stats)
+    PottsCheckpoint(state, t, seed, replica, repeat, p, fingerprint, stats, log = [])
 
 A host copy of a run's state at MCS `t`, with everything needed to continue the run.
 
@@ -24,6 +24,9 @@ fingerprint, or one whose MCS is outside the problem's `tspan`.
   parameters can change at a restart; `p` records the old ones.
 - `fingerprint::UInt64`: the model fingerprint.
 - `stats::PottsStats`: the statistics, with an exact `accepted_energy_change`.
+- `log`: the records of the event log read so far (`kind`, `mcs`, `parent`, `daughter`;
+  kind 1 is a division), empty without cell serials. The continuation starts with them,
+  so [`division_log`](@ref) of the continued run holds the whole run.
 - `format::Int`: the checkpoint format, `CHECKPOINT_FORMAT` when written.
 
 See also [`save_checkpoint`](@ref), [`load_checkpoint`](@ref).
@@ -37,24 +40,28 @@ struct PottsCheckpoint{S, P}
     p::P
     fingerprint::UInt64
     stats::PottsStats
+    log::Vector{_LogRecord}
     format::Int
 end
-function PottsCheckpoint(state, t, seed, replica, repeat, p, fingerprint, stats)
+function PottsCheckpoint(
+        state, t, seed, replica, repeat, p, fingerprint, stats, log = _LogRecord[]
+    )
     return PottsCheckpoint(
-        state, t, seed, replica, repeat, p, fingerprint, stats, CHECKPOINT_FORMAT
+        state, t, seed, replica, repeat, p, fingerprint, stats, log, CHECKPOINT_FORMAT
     )
 end
 
 """
     CHECKPOINT_FORMAT
 
-The checkpoint format that this version writes and reads (`2`).
+The checkpoint format that this version writes and reads (`3`).
 
-A checkpoint of format 1 (it has no `format` field) cannot be continued.
+A checkpoint of format 1 (it has no `format` field) or 2 (it has no event log) cannot be
+continued.
 
 See also [`PottsCheckpoint`](@ref).
 """
-const CHECKPOINT_FORMAT = 2
+const CHECKPOINT_FORMAT = 3
 
 """
     checkpoint(integ) -> PottsCheckpoint
@@ -91,12 +98,14 @@ function checkpoint(integ::PottsIntegrator)
                 "the start, or checkpoint the primal run (`remake` with plain values)"
         )
     )
-    # `current_state` is the host read point that makes `stats` exact (D-089): it runs
-    # before the statistics are copied
+    # `current_state` is the host read point that makes `stats` exact (D-089) and drains
+    # the event log: it runs before the statistics and the records are copied
+    u = current_state(integ)
+    log = _log_records(integ)
     return PottsCheckpoint(
-        current_state(integ), integ.t, prob.seed, prob.replica,
+        u, integ.t, prob.seed, prob.replica,
         prob.repeat, adapt_host(_stats(integ), integ.p), prob.f.fingerprint,
-        deepcopy(_stats(integ))
+        deepcopy(_stats(integ)), log === nothing ? _LogRecord[] : copy(log)
     )
 end
 
@@ -146,9 +155,9 @@ function load_checkpoint(path::AbstractString)
             throw(
                 ArgumentError(
                     "$path is not a checkpoint of format $CHECKPOINT_FORMAT: a " *
-                        "checkpoint written before the field-compiler cutover (format 1) \
-                            or by other package versions cannot be read \
-                            ($(sprint(showerror, e)))"
+                        "checkpoint written before the field-compiler cutover (format 1), \
+                            before the event log (format 2) or by other package \
+                            versions cannot be read ($(sprint(showerror, e)))"
                 )
             )
         end
@@ -164,8 +173,9 @@ function _from_checkpoint(prob::PottsProblem, ck::PottsCheckpoint)
         ArgumentError(
             "checkpoint format $(ck.format) is not this version's " *
                 "format $CHECKPOINT_FORMAT: a checkpoint written before the \
-                    field-compiler cutover cannot be continued; finish that run \
-                    on the version that wrote it"
+                    field-compiler cutover (format 1) or before the event log \
+                    (format 2) cannot be continued; finish that run on the version \
+                    that wrote it"
         )
     )
     ck.fingerprint == prob.f.fingerprint || throw(
@@ -197,9 +207,10 @@ end
             reinit_callbacks = true, reinit_retcode = true)
 
 Reset the integrator in place to state `u0` at MCS `t0`, to run to MCS `tf` (`t0 ≤ tf`;
-arrays are reused, no device storage is allocated), clearing the statistics and the MCS
-count `iter`. By default the save times and stops are those given to `init`; `saveat` and
-`tstops` replace them for the new run (a number `saveat` is every that many MCS from `t0`).
+arrays are reused, no device storage is allocated), clearing the statistics, the event
+log ([`division_log`](@ref)) and the MCS count `iter`. By default the save times and stops
+are those given to `init`; `saveat` and `tstops` replace them for the new run (a number
+`saveat` is every that many MCS from `t0`).
 Only the stops `t0 < t ≤ tf` are kept. `erase_sol = false` keeps the saved states (the new
 run's saves follow them); `reinit_callbacks = false` does not run the callbacks'
 `initialize` again; `reinit_retcode = false` keeps the return code.
@@ -226,8 +237,11 @@ function SciMLBase.reinit!(
                 "($(_shape_difference(integ.state, u0))); use `remake` and `init`"
         )
     )
-    # device lifecycle counts of the old run: dropped
+    # device lifecycle counts and event log records of the old run: dropped (the log is
+    # zeroed on the device, not read)
     _fold_lifecycle!(integ; report = false)
+    _read_log!(integ; keep = false)
+    (r = _log_records(integ)) === nothing || empty!(r)
     _copy_state!(integ.state, u0)
     # the frozen mask of the new state (static masks: nothing to do)
     refresh_frozen!(integ)

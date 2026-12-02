@@ -330,7 +330,7 @@ slope = sum((sol.t[half] .- tm) .* log2.(ncells[half])) / sum(abs2, sol.t[half] 
 # general primitive `PottsModels.Analysis.concave_hull`. Its output line was identical to
 # `metrics.cpp` built with `-ffp-contract=off` on the consortium's 25 parameter-plane
 # colonies when that check ran (it read the consortium's data and was removed with
-# reproduction 15, D-372); the tests keep hand-built files and point sets. It departs from
+# reproduction 15); the tests keep hand-built files and point sets. It departs from
 # the reference on purpose in two
 # places where the reference's boundary depends on luck: the Graham order of points
 # collinear with the pivot, and an R-tree search that can miss candidates next to

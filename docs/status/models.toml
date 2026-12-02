@@ -1,7 +1,8 @@
 # The "Paper models: status" page (docs/status/render.jl) reads this file. One [[model]] per
 # paper model, in the paper list's order (spec numbers), then OpenVT.
 #
-# - `status` is "done", "partial" or "not started"; `status_note` qualifies it.
+# - `status` is "done", "partial", "not started" or "models only" (a model page that is not
+#   a reproduction); `status_note` qualifies it.
 # - `data` is the model's directory under lib/PottsModels/reproductions/data/. Its PASS /
 #   FAIL / PARKED counts are computed from the committed verdict TSVs at docs build time.
 # - `models_page` is the @id of the model's page (`docs/models/<name>.jl`); `published` is
@@ -140,10 +141,10 @@ deviations = [
 [[model]]
 spec = "15"
 name = "OpenVT monolayer benchmark (growing monolayer with contact inhibition)"
-status = "partial"
-status_note = "The models (OpenVTGrowingMonolayer, OpenVTReferenceMonolayer, OpenVTChain) and the analysis are kept and tested; the reproduction page, its records and the submission package were removed (D-372; the last versions are at commit 42937965f)"
+status = "models only"
+status_note = "The models (OpenVTGrowingMonolayer, OpenVTReferenceMonolayer, OpenVTChain) and the analysis are kept and tested; the reproduction page, its records and the submission package were removed (the last versions are at commit 42937965f)"
 models_page = "model-openvt"
 deviations = [
     "A cell divides on its actual area, as the manuscript states; the released TST OpenVT model divides on the target area (sbr-shakibi/Tissue-Simulation-Toolkit@7ae1636, src/models/openvt-monolayer-type1-tst.cpp:169).",
-    "The last records (FULL, before D-372) failed V1, V2.1.1x and V3b (Table 1, Figure 6) and V4.2, V4.3 and V4.5 (Figure 5). They were removed with the reproduction page and are not rerun.",
+    "The last records (FULL, before their removal) failed V1, V2.1.1x and V3b (Table 1, Figure 6) and V4.2, V4.3 and V4.5 (Figure 5). They were removed with the reproduction page and are not rerun.",
 ]

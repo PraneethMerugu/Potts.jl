@@ -1,5 +1,5 @@
 # Two-sample comparison of per-seed values: the Welch two-sample z of independent runs, for
-# example of two algorithms on one model (D-214, D-216, D-372).
+# example of two algorithms on one model (D-372).
 
 # sample mean and sd (n − 1) of finite values; a constant sample has its value as mean and
 # sd exactly 0

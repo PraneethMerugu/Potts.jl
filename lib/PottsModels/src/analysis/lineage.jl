@@ -17,35 +17,11 @@ different parents, or the records hold a cycle.
 
 # Recording births in a model
 The built-in `birth` of a cell is a serial that no other cell of the run shares; the
-initial cells take 1, 2, … and each daughter the next free serial. A division rule copies
-the parent's serial into a cell variable:
-
-```julia
-@variables mother(cell) = 0.0
-@divide cells(cell) when = …, mother => birth
-```
-
-A division rule sets its value in both daughters, and the parent keeps its cell number
-and its `birth`. After a division the parent therefore holds the self record
-`birth => birth`, and its true record is the one saved before. Read the records from
-saved states, and drop the self records:
-
-```julia
-recs = Pair{Int, Union{Int, Nothing}}[]
-for k in eachindex(sol.u), c in findall(sol[:volume][k] .> 0)
-    b, m = Int(sol[:birth][k][c]), Int(sol[:mother][k][c])
-    b == m || push!(recs, b => (m == 0 ? nothing : m))
-end
-lin = lineage(unique!(recs))
-```
-
-Each cell must be saved at least once between its birth and its first division, so save
-at least at every MCS where the rule can fire (the default `save_everystep = true` does
-it). If the rule fires every `n` MCS, `saveat = n` is enough and keeps memory low. Pass
-the `birth` of the living cells to [`clone_sizes`](@ref).
-
-A `Float64` `mother` holds every `birth` serial exactly. With `Float32` state (common on a
-GPU), serials above 2^24 (about 17 million births) are no longer exact.
+initial cells take 1, 2, … and each daughter the next free serial. A run that keeps the
+serials also keeps a division log, so `lineage(sol)` gives the forest of a solution
+without saved records. A model keeps the serials when it divides cells and reads `birth`;
+declare `@observed bth(cell) ~ birth` to keep them. Pass the `birth` of the living cells
+to [`clone_sizes`](@ref).
 
 For clone sizes alone, `lineage` is not needed: a cell variable that holds the founder's
 label is copied to every daughter (state without a division rule is copied). `lineage`
@@ -120,6 +96,49 @@ function lineage(records)
     end
     roots = sort!([x for x in nodes if !haskey(parent, x)])
     return (; parent, children, roots, founder, depth)
+end
+
+"""
+    lineage(sol::PottsSolution) -> (; parent, children, roots, founder, depth)
+
+Return the lineage forest of the divisions of solution `sol`, from its division log.
+
+The labels are `birth` serials. Each division record is the pair `daughter => parent`
+(see `division_log`). The founders are the live cells of the initial state `sol.prob.u0`:
+each is a root, also when it never divides. So every cell of the run is a node, except a
+cell that a cell conversion (`@convert`) made and that never divides (it has no record).
+The result is that of [`lineage(records)`](@ref lineage).
+
+Throws an `ArgumentError` when the run kept no cell serials (declare
+`@observed bth(cell) ~ birth` in the model), and an `AssertionError` when it lost records
+(`division_log`).
+
+# Arguments
+- `sol::PottsSolution`: a solution of a model that divides cells and keeps their serials.
+
+# Returns
+- The `NamedTuple` of [`lineage(records)`](@ref lineage), with `Int64` labels.
+
+# Examples
+```julia
+sol = solve(prob, SequentialCPM())
+lin = lineage(sol)
+clone_sizes(lin, sol[:bth][end][sol[:volume][end] .> 0])
+```
+
+See also [`clone_sizes`](@ref).
+"""
+function lineage(sol::PottsSolution)
+    log = division_log(sol)                     # throws without serials
+    daughters = Set{Int64}(r.daughter for r in log)
+    u0 = sol.prob.u0
+    birth, volume = Array(u0.cell.birth), Array(u0.cell.volume)
+    recs = Pair{Int64, Union{Nothing, Int64}}[
+        Int64(birth[c]) => nothing
+            for c in eachindex(volume) if volume[c] > 0 && !(birth[c] in daughters)
+    ]
+    append!(recs, (r.daughter => r.parent for r in log))
+    return lineage(recs)
 end
 
 """

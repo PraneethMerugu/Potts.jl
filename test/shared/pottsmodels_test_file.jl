@@ -3,6 +3,8 @@
 #
 #     PottsModelsTestFile.run_file(into, path)                 # setups, then every item
 #     PottsModelsTestFile.run_file(into, path; items = false)  # setups only
+#     PottsModelsTestFile.run_file(into, path; only = r"…")    # setups, then the items
+#                                                              # whose name matches
 #
 # Each `@testsetup module S … end` of the file is evaluated in the module `into` (so its
 # definitions are `into.S.name`), and each `@testitem` runs in a fresh module of `into` that
@@ -42,13 +44,17 @@ function _run_item(into::Module, ex)
     return nothing
 end
 
-function run_file(into::Module, path::AbstractString; items::Bool = true)
+function run_file(
+        into::Module, path::AbstractString; items::Bool = true,
+        only::Union{Nothing, Regex} = nothing
+    )
     file = Meta.parseall(read(path, String); filename = String(path))
     for ex in file.args
         m = _macro(ex)
         if m === Symbol("@testsetup")
             Core.eval(into, ex.args[end])
-        elseif m === Symbol("@testitem") && items
+        elseif m === Symbol("@testitem") && items &&
+                (only === nothing || occursin(only, ex.args[3]::String))
             _run_item(into, ex)
         end
     end

@@ -6794,7 +6794,59 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   OpenVT-specific and stays. D-147's goal of a
   consortium submission ends here; D-148's `OPENVT_MONOLAYER_REPO` rows and FULL tier are
   removed.
-- **After the merge (Q2).** The seven OpenVT GitHub releases listed in issue #143 and the
-  bulk directory `~/potts-ci/openvt-bulk` on the PC are deleted, each on the maintainer's
-  explicit go (the maintainer agreed on 2026-12-02 to delete them after the merge). No
-  archive tag is pushed.
+- **After the merge (Q2).** On 2026-12-02, on the maintainer's go, the seven OpenVT GitHub
+  releases and their tags were deleted: `openvt-monolayer-submission-2026-10-10`,
+  `openvt-monolayer-submission-2026-10-12`, `openvt-monolayer-submission-2026-10-12b`,
+  `reproductions-2026-10-07-openvt-f5`, `reproductions-2026-10-07-openvt-f5-cells`,
+  `reproductions-2026-10-07-openvt-f5-cells-v2` and
+  `reproductions-2026-10-08-openvt-f3f8`. The bulk directory `~/potts-ci/openvt-bulk` on
+  the PC was deleted on the same day. No archive tag was pushed. The repository now has no
+  "Latest" release.
+- **PC sync (2026-12-02).** `~/potts-queue/{ab,item,heavy-model,gate-parallel}.sh` are
+  copied from `tools/pc/` at `62a585ac3`; the only differences were the
+  `OPENVT_PACKAGE_BULK` lines. `tools/pc/kaimon-julia.sh`, which #144 had given the same
+  export in parallel, loses it and is copied too. `Pkg.resolve()` on the main checkout drops `SHA` and
+  `TOML` from the PottsModels dependencies, and `Makie`, `MakiePotts` and
+  `PottsModelsMakieExt` from its weak dependencies and extensions. The A/B base
+  (`PottsWorktrees/nightly-base`, at `37615f07f`, before this merge) resolves with no
+  change; it picks up the drop when it moves past `62a585ac3`.
+
+## D-373 The division log: rulings for the build (2026-12-02; user rulings on issue #96; W1.9, P6.13; amends D-350)
+
+- **Scope (Q1, option A).** The log exists exactly when the compiled model keeps cell
+  serials (it divides and reads `birth`). The opt-in is the existing recipe
+  `@observed bth(cell) ~ birth`. On any other model, `division_log` and `lineage(sol)`
+  throw an `ArgumentError` that gives this recipe. D-245 is unchanged. An explicit
+  model-level declaration is a separate follow-up.
+- **Counter (Q2).** The log has its own counter, separate from `NEXT_BIRTH`. The lane that
+  advances the serial counter advances it by the same count (`taken`), and each record
+  goes to the row at the serial's block offset. There is no extra atomic.
+- **Storage.** One `Int64` matrix of 4 rows `(kind, mcs, parent, daughter)` and, by
+  default, `2 × capacity` columns. Rows that a round bounds but does not write (events
+  without daughters) stay zero: a hole has `daughter == 0`, and the drain skips it.
+- **Drains.** The host reads the log only at the existing read points (`current_state`, a
+  save, `checkpoint`, the end of a run, `PottsSolution`) and before an event round whose
+  bound would pass the log's length. The bound adds the round's events `E`, which the
+  4 B probe already reads. A drain copies and zeroes only columns `1:logbound`. No drain
+  runs inside `_fold_lifecycle!`, so a CPU event round stays allocation free.
+- **Contract `taken ≤ E` (ruling 8).** A round's daughters are at most its events. A
+  non-cluster event wants 0 or 1 daughters. A dividing cluster's root wants `nmem`, its
+  non-removed live members, and each of the other members is an event that wants none.
+  The contract is stated at the allocation scan's totals and at `_lc_count`, and tested
+  with clusters. The 4 B probe stays (D-365 unchanged).
+- **Lost records (ruling 7).** A record past the log's end is counted in
+  `stats.lifecycle.log_lost`. `division_log` and `lineage(sol)` throw when it is above 0.
+  This replaces D-350's "flagged in the status word": the run continues, and only the log
+  is refused.
+- **Kind column (ruling 6).** Every record stores its event kind (`1`, a division, for
+  now), so removals, transitions and `@convert` can be added without a layout or
+  checkpoint change. `division_log` returns the division records.
+- **Names (Q5).** `division_log(sol | integ)` returns records `(mcs, parent, daughter)`
+  sorted by MCS and daughter serial. `PottsSolution.divisions` holds them (`nothing`
+  without serials). `lineage(sol)` in `PottsModels.Analysis` reads them.
+- **Checkpoints (Q3).** A checkpoint carries the drained records, not a log offset
+  (amends D-350). `CHECKPOINT_FORMAT = 3`; format 1 and format 2 checkpoints are refused
+  (D-254). `reinit!` clears the log.
+- **A/B budget (ruling 5).** The timed event round is at most 1.03 head/base, and the
+  quiet MCS stays within control deviation, on the CPU and on ROCm. An event-heavy logged
+  case reports its mid-run drain count; frequent drains are a new question.

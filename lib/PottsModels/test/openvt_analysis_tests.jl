@@ -104,7 +104,7 @@ const OVT_LATTICE37_HULL = [
     21, 28, 36, 35, 34, 33, 32, 31, 37,
 ]
 # `PottsModels.openvt_frame` (D-173): the O1 rows. Random tilings with ids touching the
-# lattice edges, dead and absent ids, against a brute-force neighbour scan
+# lattice edges, dead and absent ids, against a brute-force neighbor scan
 function ovt_frame_oracle(σ, c)
     s = Set{Int}()
     for I in CartesianIndices(σ)
@@ -306,12 +306,12 @@ end
     end
 end
 
-@testitem "OpenVT analysis: openvt_frame against a brute-force neighbour count" setup = [
+@testitem "OpenVT analysis: openvt_frame against a brute-force neighbor count" setup = [
     OpenVTAnalysisSetup,
 ] tags = [
     :pottsmodels, :core,
 ] begin
-    @testset "OpenVT analysis: openvt_frame against a brute-force neighbour count" begin
+    @testset "OpenVT analysis: openvt_frame against a brute-force neighbor count" begin
         rng = MersenneTwister(173)
         for trial in 1:20
             nx, ny = rand(rng, 3:25), rand(rng, 3:25)

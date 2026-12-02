@@ -30,7 +30,8 @@ profiles after a simulation, never inside a Monte Carlo step.
 - Clusters: percolation with [`spanning_cluster`](@ref) and [`percolates`](@ref), and the
   graph of a pairwise predicate [`pair_graph`](@ref) (clusters by [`components`](@ref)).
 - Sprouts: [`sprout_length`](@ref), [`width_profile`](@ref), [`sprout_thickness`](@ref).
-- Lineage trees from birth records: [`lineage`](@ref), [`clone_sizes`](@ref).
+- Lineage trees from birth records or a solution's division log: [`lineage`](@ref),
+  [`clone_sizes`](@ref).
 - Polarization (Thomas et al. 2022): the MSD slope [`furth_exponent`](@ref), its maximum
   [`optimal_interval`](@ref), the fit-free [`max_slope_interval`](@ref),
   [`mean_velocity`](@ref) and [`polarization_statistics`](@ref) (ξ, ε, σθ, u_∥).
@@ -41,8 +42,8 @@ module Analysis
 
 using FFTW: R2HC, r2r
 using LinearAlgebra: qr
-using Potts: Closed, Lattice, NeighborOrder, Periodic, VonNeumann, contact_graph,
-    contact_neighbors, relation
+using Potts: Closed, Lattice, NeighborOrder, Periodic, PottsSolution, VonNeumann,
+    contact_graph, contact_neighbors, division_log, relation
 
 export find_peaks, peak_prominences, peak_widths, merge_peaks, column_tops,
     trapezoid_integral, cell_graph, reachable,

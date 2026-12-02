@@ -71,15 +71,14 @@ Morphology helpers work on masks, such as `σ .> 0` or the sites of one kind:
 | `pair_graph(pred, n)` | the graph of a pairwise predicate on items `1:n`; `components` of it are the clusters under its transitive closure |
 | `sprout_length(mask; axis, from)`, `width_profile`, `sprout_thickness` | how far a mask reaches past a base slice, and its mean width per slice |
 | `lineage(records)`, `clone_sizes` | the lineage forest of `child => parent` birth records, with each cell's founder and depth |
+| `lineage(sol)` | the lineage forest of a solution's divisions, from its division log |
 
-To record births, copy the parent's built-in serial `birth` into a cell variable at
-division (`@variables mother(cell) = 0.0` and the rule `mother => birth`). The rule sets
-the value in both daughters, so the parent, which keeps its `birth`, then holds the self
-record `birth => birth`. Read `sol[:birth][k][c] => sol[:mother][k][c]` for the living
-cells of every saved state, drop the self records, and map `mother = 0` to `nothing`.
-Save at least at every MCS where the rule can fire, so that each cell is saved before its
-first division. The `lineage` docstring in the [API](@ref api) has the full loop. For clone
-sizes alone, a founder label in a cell variable is enough, because daughters copy it.
+A model that divides cells and reads the built-in serial `birth` keeps a division log: one
+record `(mcs, parent, daughter)` of `birth` serials per division, written on the device
+and read at the host read points. `division_log(sol)` returns the records and
+`lineage(sol)` the forest. To keep the serials in a model that does not read `birth`,
+declare `@observed bth(cell) ~ birth`. For clone sizes alone, a founder label in a cell
+variable is enough, because daughters copy it.
 
 ```@example observables
 using PottsModels.Analysis: skeletonize, skeleton_counts, percolates

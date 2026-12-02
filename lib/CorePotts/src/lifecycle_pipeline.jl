@@ -26,11 +26,11 @@
 #             piece of every walked cell and its daughter, by connected-component
 #             labeling of their sites (`site_walk.jl`); after the rules, which read the
 #             pieces columns before the round
-#   fold      per event: column copies, generation, serial and link cleanup of the cell
-#             and its daughter, then the trackers
+#   fold      per event: column copies, generation, serial, event log record and link
+#             cleanup of the cell and its daughter, then the trackers
 #   cells     per walked event: the kinds, `divide!` (after the fold: it reads the split's
-#             trackers), the statistics; one lane advances the serial counter and folds
-#             the round's counts
+#             trackers), the statistics; one lane advances the serial counter and the
+#             log counter and folds the round's counts
 #
 # The regions cannot fold into the scan (count, compact): a region is the exact box
 # of a cell whose event proceeds, so its size is known only after compaction has set the
@@ -85,8 +85,8 @@
 # capacity, the length of every cell column and of `events`; a list position `k` is ≤ the
 # listed events ≤ the capacity, the columns of the event records; a site `i` is ≤ the
 # sites, the length of the frozen mask; `acc` has `_NACC` entries, `mcnt` 3, `mask`
-# 4, the scan's totals 7 and the walk's `wtot` 3; `next` (the serial counter) and the
-# re-root `flag` have 1; a cluster label is a cell id. The cluster scratch
+# 4, the scan's totals 7 and the walk's `wtot` 3; `next` (the serial counter), the log's
+# `next` and the re-root `flag` have 1; a cluster label is a cell id. The cluster scratch
 # (`_lc_cluster_bufs`): `nlive`, `nmem`, `head`, `nxt`, `root_a`, `root_b` and `ok` have
 # the capacity (by cell or label), `bias`, `tgt` and `ser` the capacity too (by list
 # position), and `flag` 1.
@@ -107,7 +107,20 @@ const _ACC_INVALID = 8
 const _ACC_REGIONS = 9
 # divisions in a state without the moment trackers (an error, thrown on the host)
 const _ACC_NOMOMENTS = 10
-const _NACC = 10
+# event log records past the end of the log (lost; `stats.lifecycle.log_lost`)
+const _ACC_LOG_LOST = 11
+const _NACC = 11
+
+# The event log (D-350): an `Int64` matrix of `_LOG_FIELDS` rows by record. The kind of a
+# record is its event (only divisions are logged now); a zero `daughter` is a free row or a
+# hole (a daughter allocated but not walked: its serial is never used).
+const _LOG_KIND = 1
+const _LOG_MCS = 2
+const _LOG_PARENT = 3
+const _LOG_DAUGHTER = 4
+const _LOG_FIELDS = 4
+const _LOG_DIVISION = Int64(1)
+const _LogRecord = @NamedTuple{kind::Int64, mcs::Int64, parent::Int64, daughter::Int64}
 
 # Cell columns that the lifecycle maintains itself (never copied from parent to daughter)
 const _LIFECYCLE_OWNED = (
@@ -140,6 +153,35 @@ function _births(st)
     else
         return nothing
     end
+end
+
+"""The event log of a state with cell serials (`_births`), else `nothing`: `rows`, the
+records (`_LOG_FIELDS` by `n`, zero when free), and `next`, the rows the log has passed
+since the host last drained it (`_drain_log!`)."""
+function _lc_log(z, st, n)
+    _births(st) === nothing && return nothing
+    return (; rows = z(Int64, _LOG_FIELDS, n), next = z(Int64, 1))
+end
+
+# The record of a daughter (D-350): the daughter with serial offset `s` (0-based) writes
+# row `next + s + 1`, which no other daughter of the round takes, so no atomic is needed.
+# A row past the log is lost and counted. The host drains the log before a round can fill
+# it (`_lc_log_bound!`), so a loss means the contract `taken ≤ E` broke.
+@inline _lc_log!(::Nothing, b, acc, mcs, c, d, s) = nothing
+@inline function _lc_log!(log, b, acc, mcs, c, d, s)
+    # bounds: `next` has 1 entry
+    j = @inbounds(log.next[1]) + Int64(s) + Int64(1)
+    if j <= size(log.rows, 2)
+        # bounds: s ≥ 0 and next ≥ 0, so 1 ≤ j ≤ the records (checked); the rows are
+        # `_LOG_FIELDS`; c and d are cell ids ≤ the capacity, the length of `birth`
+        @inbounds log.rows[_LOG_KIND, j] = _LOG_DIVISION
+        @inbounds log.rows[_LOG_MCS, j] = Int64(mcs)
+        @inbounds log.rows[_LOG_PARENT, j] = b.col[c]
+        @inbounds log.rows[_LOG_DAUGHTER, j] = b.col[d]
+    else
+        Atomix.@atomic acc[_ACC_LOG_LOST] += Int32(1)
+    end
+    return nothing
 end
 
 # the event code `ev` with the rule bits of the raw trigger value `raw` (a ruled lifecycle)
@@ -200,13 +242,17 @@ fields `dv`, `acc`, `acc_seen`, `mask` and `mask_seen` are read by `_fold_lifecy
 `items` bounds the items of a round's walk (`SiteWalk`; tests pass smaller
 bounds).
 
+The event log (`log`, D-350; `nothing` without cell serials) has `log_rows` records
+(default twice the capacity). `logbound` bounds the rows written since the last drain,
+`logh` is the host copy a drain reads into, and `records` holds the drained records.
+
 The stages' arguments are converted once and follow the integrator (`sync_launch!`):
 `launch` holds the objects they were converted from, the integrator's `(; st, ctx, key,
 lc, refresh)` and `dv`, and `task` the task that converted them. A reconversion binds
 the scan, the walk and `args` again to the integrator's objects and the pipeline's own
 buffers (`scan`, `walk`, `events`, `rec`, `dv`).
 """
-mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, L}
+mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, G, L}
     scan::S
     walk::W
     const hooks::H
@@ -218,6 +264,10 @@ mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, L}
     const dv::DV
     const events::E     # the normalized event code per cell
     const rec::R        # the event records by list position
+    const log::G        # the event log (device), or nothing
+    logbound::Int       # rows of the log written since the last drain, at most
+    const logh::Matrix{Int64}
+    const records::Vector{_LogRecord}
     launch::L
     task::Task
     const acc::Vector{Int32}
@@ -228,7 +278,8 @@ mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, L}
 end
 
 function LifecyclePipeline(
-        backend, st, lc::Lifecycle, p, ctx, key, refresh; items = nothing
+        backend, st, lc::Lifecycle, p, ctx, key, refresh; items = nothing,
+        log_rows = nothing
     )
     N = ndims(ctx.lattice)
     cap = length(st.cell.kind)
@@ -244,8 +295,10 @@ function LifecyclePipeline(
         normal = z(T, N, cap), center = z(T, N, cap), cl = _lc_cluster_bufs(z, st, T, cap),
     )
     events = z(Int32, cap)
+    L = log_rows === nothing ? 2 * cap : Int(log_rows)
+    log = _lc_log(z, st, L)
     o = (; st, ctx, key, lc, refresh)
-    host = _lc_host(o, events, rec, dv)
+    host = _lc_host(o, events, rec, dv, log)
     # The probes launch with the argument types of the rounds, so the kernels they compile
     # are the rounds': the scan's and the walk's results are empty stand-ins of their
     # types until both are built (kept alive here: converted arguments hold no reference)
@@ -270,7 +323,8 @@ function LifecyclePipeline(
         scan, walk, hooks, args, cells!,
         _lc_rules_kernel(backend, walk.lanes, lc.transition!),
         _lc_slots!(backend, walk.lanes),
-        walk.chunks * walk.lanes, dv, events, rec,
+        walk.chunks * walk.lanes, dv, events, rec, log, 0,
+        zeros(Int64, _LOG_FIELDS, log === nothing ? 0 : L), _LogRecord[],
         merge(o, (; dv)), current_task(), zeros(Int32, _NACC),
         zeros(Int32, _NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
     )
@@ -305,8 +359,8 @@ end
 
 """The host form of every stage argument but the scan's and the walk's results and `p`
 and `mcs`: the integrator's objects `o = (; st, ctx, key, lc, refresh)`, the event codes,
-the records and the device statistics."""
-function _lc_host(o, events, rec, dv)
+the records, the device statistics and the event log."""
+function _lc_host(o, events, rec, dv, log)
     st, lc = o.st, o.lc
     names = keys(st.cell)
     cols = values(NamedTuple{_lc_names(_lc_copied, names)}(st.cell))
@@ -318,7 +372,7 @@ function _lc_host(o, events, rec, dv)
         divide! = lc.divide!, transition! = lc.transition!,
         owner_changed = lc.owner_changed, ruled = lc.rules, cols,
         moments = Val(haskey(st.cell, :m1)),
-        links, births = _births(st), o.refresh,
+        links, births = _births(st), log, o.refresh,
         cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
     )
 end
@@ -399,7 +453,7 @@ function sync_launch!(D::LifecyclePipeline, o)
     return nothing
 end
 function _relaunch!(D::LifecyclePipeline, o)
-    host = _lc_host(o, D.events, D.rec, D.dv)
+    host = _lc_host(o, D.events, D.rec, D.dv, D.log)
     scan = _reconvert(D.scan)
     st = o.st
     walk = _reconvert(
@@ -503,6 +557,7 @@ function _run_pipeline!(
     allocation_count!(D.scan, _lc_count, a)
     n += 1
     _events_on(stats, backend, D) || return n + _lc_quiet_reroot!(D, a, a.cl, stats)
+    _lc_log_bound!(D.log, D, stats)
     _alloc_compact_launch!(D.scan, _lc_listed, a)
     # the walk's launches as `site_walk!` makes them, with the rules between pass 2 and
     # the labeling; its check that the hooks' targets match the walk's holds by
@@ -573,6 +628,56 @@ function _scan_events(stats, backend, scan, flagh)
     return @inbounds(flagh[1]) != 0
 end
 
+"""
+The host bound of the event log before an event round, after its probe: the rows the round
+can write are at most its events `E` (`flagh[1]`), since its daughters are (the contract
+`taken ≤ E` of the allocation scan's producers, `_lc_count`). When the bound would pass
+the log's length, the log is drained first (`_drain_log!`; the probe has waited for the
+device). No round of at most `size(rows, 2)` events loses a record, and a quiet round reads
+nothing more.
+"""
+_lc_log_bound!(::Nothing, D, stats) = nothing
+function _lc_log_bound!(log, D, stats)
+    # bounds: the host flag has 1 entry
+    E = Int(@inbounds D.flagh[1])
+    D.logbound + E > size(log.rows, 2) && _drain_log!(D, stats)
+    D.logbound += E
+    return nothing
+end
+
+"""
+    _drain_log!(D::LifecyclePipeline, stats; keep = true)
+
+Read the event log's rows written since the last drain to the host (one transfer of
+`32 × logbound` bytes on a device, counted in `stats`; it waits for the device), append
+its records to `D.records`, and zero those rows and the log counter. With `keep = false`
+(`reinit!`), the rows are zeroed without a read. Nothing when the log is empty or absent.
+Called at the host read points (`_fold_all!`, the end of a run, `PottsSolution`) and
+before a round that could fill the log (`_lc_log_bound!`), never on a quiet round.
+"""
+function _drain_log!(D::LifecyclePipeline, stats; keep::Bool = true)
+    log = D.log
+    (log === nothing || D.logbound == 0) && return nothing
+    n = min(D.logbound, size(log.rows, 2))
+    if keep
+        h = D.logh
+        counted_copy!(stats, h, 1, log.rows, 1, _LOG_FIELDS * n)
+        for j in 1:n
+            h[_LOG_DAUGHTER, j] == 0 && continue
+            push!(
+                D.records, (;
+                    kind = h[_LOG_KIND, j], mcs = h[_LOG_MCS, j],
+                    parent = h[_LOG_PARENT, j], daughter = h[_LOG_DAUGHTER, j],
+                )
+            )
+        end
+    end
+    fill!(view(log.rows, :, 1:n), zero(Int64))
+    fill!(log.next, zero(Int64))
+    D.logbound = 0
+    return nothing
+end
+
 """Whether the last checked round had an event (`_scan_events`)."""
 function _events_on(stats, backend, D::LifecyclePipeline)
     return _scan_events(stats, backend, D.scan, D.flagh)
@@ -630,6 +735,7 @@ function _fold_lifecycle!(
     s.transitions += δ(_ACC_TRANSITIONS)
     s.deferred += deferred
     s.empty_daughters += δ(_ACC_EMPTY)
+    s.log_lost += δ(_ACC_LOG_LOST)
     nocluster = δ(_ACC_NOCLUSTER)
     badtrans = δ(_ACC_BADTRANS)
     invalid = δ(_ACC_INVALID)
@@ -677,7 +783,14 @@ cell; stores the normalized event code. Returns `(event, daughters, free, fallba
 With clusters the trigger has run (`_LcTrigger`): the producer reads the stored code, and
 a non-removed member of a dividing cluster other than its root stores the cluster's
 event (its own division yields; its transition and its rule stay). A dead slot is free
-when no live cell names it as its cluster."""
+when no live cell names it as its cluster.
+
+Contract (D-350): a round's daughters wanted are at most its events (`D ≤ E`, so
+`taken ≤ E`). A cell without clusters wants at most one daughter. A dividing cluster's
+root wants `nmem` daughters, its live members that are not removed (`_LcPrepare`; a dead
+slot is no member), the root included; every such member other than the root is an event
+that wants none (it stores the cluster's event here). The event log's host bound relies
+on it (`_lc_log_bound!`)."""
 @inline _lc_count(a, i) = _lc_count(a.cl, a, i)
 @inline function _lc_count(::Nothing, a, i)
     st = a.st
@@ -1047,15 +1160,18 @@ end
 
 """The fold hook, before event `k`'s trackers: the daughter `d` (with clusters: the record
 target) copies the cell's columns (after the rules launch: a transitioning cell's state
-rule has run), takes the next generation and its serial; a removed cell and the daughter
-lose their links (their partners drop them)."""
+rule has run), takes the next generation and its serial, and the event log takes the
+division's record (`_lc_log!`; the cell's serial does not change in the round); a removed
+cell and the daughter lose their links (their partners drop them)."""
 @inline function _lc_fold!(a, c, k, d0)
     st = a.st
     d = _lc_tgt(a.cl, k, d0)
     if d > 0
         map(_CopyColumn(c, d), a.cols)
         @inbounds st.cell.generation[d] += one(eltype(st.cell.generation))
-        _birth!(a.births, d, _lc_ser(a.cl, a, k))
+        s = _lc_ser(a.cl, a, k)
+        _birth!(a.births, d, s)
+        _lc_log!(a.log, a.births, a.dv.acc, a.mcs, c, d, s)
     end
     @inbounds(a.rec.removed[k]) && map(_Unlink(c % Int32), a.links)
     d > 0 && map(_Unlink(d % Int32), a.links)
@@ -1124,9 +1240,10 @@ then applies its walked events `j, j + n, …` of a valid round."""
 end
 
 """The counts of a round with `E` events, `m` of them walked: the events that wait (whose
-daughters or regions do not fit), the serial counter and the frozen mask's counts; an
-invalid round is counted. The serial counter advances by every daughter the scan
-allocated, so a daughter of an event that is not walked leaves a gap in the serials."""
+daughters or regions do not fit), the serial counter, the log counter and the frozen
+mask's counts; an invalid round is counted. The serial counter and the log counter
+advance by every daughter the scan allocated, so a daughter of an event that is not
+walked leaves a gap in the serials and a hole in the log."""
 @inline function _lc_round!(a, ok, E, m)
     acc = a.dv.acc
     if !ok
@@ -1136,12 +1253,18 @@ allocated, so a daughter of an event that is not walked leaves a gap in the seri
     Atomix.@atomic acc[_ACC_DEFERRED] += E - m % Int32
     listed = @inbounds a.stotals[_ALLOC_LISTED]
     listed > m && Atomix.@atomic acc[_ACC_REGIONS] += listed - m % Int32
-    _lc_advance!(a.births, @inbounds a.stotals[_ALLOC_TAKEN])
+    # bounds: the scan's totals have 7 entries
+    taken = @inbounds a.stotals[_ALLOC_TAKEN]
+    _lc_advance!(a.births, taken)
+    _lc_advance_log!(a.log, taken)
     _lc_mask_fold!(a.refresh, a.dv, a.mcs)
     return nothing
 end
 @inline _lc_advance!(::Nothing, taken) = nothing
 @inline _lc_advance!(b, taken) = (@inbounds b.next[1] += taken; nothing)
+@inline _lc_advance_log!(::Nothing, taken) = nothing
+# bounds: the log's `next` has 1 entry
+@inline _lc_advance_log!(log, taken) = (@inbounds log.next[1] += Int64(taken); nothing)
 @inline _lc_mask_fold!(::Nothing, dv, mcs) = nothing
 @inline function _lc_mask_fold!(r, dv, mcs)
     d = Int64(@inbounds dv.mcnt[2])

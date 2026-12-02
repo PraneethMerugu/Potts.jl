@@ -229,8 +229,11 @@ end
             occursin("_walk_tuple_set!", string(sf.func)),
         alloc.backtrace
     )
+    # the drain of a near-full event log appends to the host records (D-373): allowed, as
+    # in `lifecycle_pipeline_tests.jl`
+    drain(alloc) = any(sf -> sf.func === :_drain_log!, alloc.backtrace)
     function ours(alloc)
-        box_pass(alloc) && return false
+        (box_pass(alloc) || drain(alloc)) && return false
         for sf in alloc.backtrace
             file = string(sf.file)
             (sf.file === :unknown || startswith(file, "./")) && continue
@@ -289,6 +292,35 @@ end
         res = cl_compare(directed(root_low), 1)
         @test res.same && res.recount
         @test res.stats.divisions == 3 && res.cover.reroots == 1
+    end
+end
+
+@testitem "lifecycle clusters: the event log records every daughter" setup = [
+    CP_lifecycle_clusters,
+] tags = [:corepotts, :lifecycle] begin
+    # D-350, D-373: a dividing cluster's root wants a daughter for each of its live members
+    # (`nmem`), and each other member is an event without one, so a round's daughters are
+    # at most its events (`taken ≤ E`) with clusters too
+    rng = Xoshiro(2043)
+    r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
+    cases = ((Lattice((40, 40)), 30, 8, 10), (Lattice((14, 14, 12)), 18, 5, 6))
+    for (lat, n, ncl, spare) in cases, dead_root in (false, true)
+        prob = cl_problem(rng, lat; n, ncl, spare, r, dead_root)
+        res = log_rounds(prob, 12)
+        @test res.complete && res.parents && res.contract && res.lost == 0
+        @test !isempty(res.records) && res.gaps == 0
+    end
+    # every root of four sites or more divides its cluster and nothing else happens: each
+    # event is a member, so the daughters equal the events (the contract is tight)
+    for dead_root in (false, true)
+        prob = cl_problem(
+            Xoshiro(5), Lattice((40, 40)); n = 30, ncl = 8, spare = 40,
+            r = (0.0, 0.0, 0.0, 0.0, 1.0, 0.0), dead_root
+        )
+        res = log_rounds(prob, 1)
+        @test res.complete && res.parents && res.contract && res.lost == 0
+        @test !isempty(res.records) && res.gaps == 0
+        dead_root || @test length(res.records) == res.events
     end
 end
 

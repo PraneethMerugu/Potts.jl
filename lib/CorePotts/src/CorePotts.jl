@@ -64,7 +64,7 @@ export FieldPhase, owner_kind
 export Metropolis, Barker, MetropolisHastings, UnlikeNeighbor
 export SequentialCPM, CheckerboardCPM
 export PottsProblem, PottsIntegrator, PottsSolution, current_state, refresh_frozen!,
-    frozen_sites, StateIndex, getu, setu, getp, setp
+    frozen_sites, StateIndex, getu, setu, getp, setp, division_log
 export init, solve, solve!, step!, remake, CPU
 # SciML ensembles and callbacks, as solver packages re-export them
 export EnsembleProblem, EnsembleSerial, EnsembleThreads, DiscreteCallback, CallbackSet,
