@@ -520,12 +520,25 @@ end
         res = log_rounds(prob, 12)
         @test res.complete && res.parents && res.contract
         @test res.lost == 0 && !isempty(res.records)
+        # no walk bound: every daughter taken is walked, so no serial is skipped
+        @test res.gaps == 0
         # a log of `capacity` rows holds any round (E ≤ the cells) and drains before the
         # rounds that could fill it: the records are the same
         cap = length(prob.u0.cell.kind)
         small = log_rounds(prob, 12; log_rows = cap)
-        @test small.complete && small.contract && small.lost == 0
+        @test small.complete && small.contract && small.lost == 0 && small.gaps == 0
         @test small.drains > res.drains && small.records == res.records
+    end
+    # a walk bound of a few cells' regions: a listed division past the walked prefix waits
+    # with its daughter taken, so its serial is skipped and its row is a hole. The records
+    # are still exactly the walked daughters
+    for rich in (false, true), items in (150, 400)
+        prob = pl_problem(
+            rng, Lattice((36, 36)); n = 24, spare = 12, r = (0.05, 0.3, 0.05, 0.05), rich
+        )
+        res = log_rounds(prob, 12; items)
+        @test res.complete && res.parents && res.contract && res.lost == 0
+        @test res.deferred > 0 && res.gaps > 0
     end
     # events without daughters write no records
     prob = pl_problem(rng, Lattice((36, 36)); n = 24, spare = 8, r = (0.1, 0.0, 0.0, 0.2))
@@ -541,7 +554,8 @@ end
     catch e
         e
     end
-    @test err isa ArgumentError && occursin("lost", err.msg)
+    # an internal invariant (the default log holds any round): an `AssertionError`
+    @test err isa AssertionError && occursin("lost", err.msg)
 end
 
 @testitem "lifecycle pipeline: the event log on the device" setup = [
@@ -558,9 +572,9 @@ end
             )
             res = log_rounds(prob, 12; backend, alg)
             @test res.complete && res.parents && res.contract && res.lost == 0
-            @test !isempty(res.records)
+            @test !isempty(res.records) && res.gaps == 0
             small = log_rounds(prob, 12; log_rows = length(prob.u0.cell.kind), backend, alg)
-            @test small.complete && small.lost == 0 && small.drains > 0
+            @test small.complete && small.lost == 0 && small.drains > 0 && small.gaps == 0
             @test small.records == res.records
         end
         prob = pl_problem(

@@ -308,7 +308,7 @@ end
         prob = cl_problem(rng, lat; n, ncl, spare, r, dead_root)
         res = log_rounds(prob, 12)
         @test res.complete && res.parents && res.contract && res.lost == 0
-        @test !isempty(res.records)
+        @test !isempty(res.records) && res.gaps == 0
     end
     # every root of four sites or more divides its cluster and nothing else happens: each
     # event is a member, so the daughters equal the events (the contract is tight)
@@ -319,7 +319,7 @@ end
         )
         res = log_rounds(prob, 1)
         @test res.complete && res.parents && res.contract && res.lost == 0
-        @test !isempty(res.records)
+        @test !isempty(res.records) && res.gaps == 0
         dead_root || @test length(res.records) == res.events
     end
 end

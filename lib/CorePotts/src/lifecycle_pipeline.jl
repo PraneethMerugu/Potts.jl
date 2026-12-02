@@ -650,26 +650,24 @@ end
 
 Read the event log's rows written since the last drain to the host (one transfer of
 `32 × logbound` bytes on a device, counted in `stats`; it waits for the device), append
-its records to `D.records` (`keep = false`: drop them) and zero those rows and the log
-counter. Nothing when the log is empty or absent. Called at the host read points
-(`_fold_all!`, the end of a run, `PottsSolution`) and before a round that could fill the
-log (`_lc_log_bound!`), never on a quiet round.
+its records to `D.records`, and zero those rows and the log counter. With `keep = false`
+(`reinit!`), the rows are zeroed without a read. Nothing when the log is empty or absent.
+Called at the host read points (`_fold_all!`, the end of a run, `PottsSolution`) and
+before a round that could fill the log (`_lc_log_bound!`), never on a quiet round.
 """
 function _drain_log!(D::LifecyclePipeline, stats; keep::Bool = true)
     log = D.log
     (log === nothing || D.logbound == 0) && return nothing
     n = min(D.logbound, size(log.rows, 2))
-    h = D.logh
-    counted_copy!(stats, h, 1, log.rows, 1, _LOG_FIELDS * n)
     if keep
+        h = D.logh
+        counted_copy!(stats, h, 1, log.rows, 1, _LOG_FIELDS * n)
         for j in 1:n
-            # bounds: j ≤ n ≤ the records, the columns of h (as of rows)
-            @inbounds(h[_LOG_DAUGHTER, j]) == 0 && continue
+            h[_LOG_DAUGHTER, j] == 0 && continue
             push!(
                 D.records, (;
-                    kind = @inbounds(h[_LOG_KIND, j]), mcs = @inbounds(h[_LOG_MCS, j]),
-                    parent = @inbounds(h[_LOG_PARENT, j]),
-                    daughter = @inbounds(h[_LOG_DAUGHTER, j]),
+                    kind = h[_LOG_KIND, j], mcs = h[_LOG_MCS, j],
+                    parent = h[_LOG_PARENT, j], daughter = h[_LOG_DAUGHTER, j],
                 )
             )
         end

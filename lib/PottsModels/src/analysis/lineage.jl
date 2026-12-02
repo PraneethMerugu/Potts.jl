@@ -104,11 +104,14 @@ end
 Return the lineage forest of the divisions of solution `sol`, from its division log.
 
 The labels are `birth` serials. Each division record is the pair `daughter => parent`
-(see `division_log`). A founder is a root; a cell that never divides and was never a
-daughter is not a node. The result is that of [`lineage(records)`](@ref lineage).
+(see `division_log`). The founders are the live cells of the initial state `sol.prob.u0`:
+each is a root, also when it never divides. So every cell of the run is a node, except a
+cell that a cell conversion (`@convert`) made and that never divides (it has no record).
+The result is that of [`lineage(records)`](@ref lineage).
 
 Throws an `ArgumentError` when the run kept no cell serials (declare
-`@observed bth(cell) ~ birth` in the model) or lost records (`division_log`).
+`@observed bth(cell) ~ birth` in the model), and an `AssertionError` when it lost records
+(`division_log`).
 
 # Arguments
 - `sol::PottsSolution`: a solution of a model that divides cells and keeps their serials.
@@ -126,7 +129,16 @@ clone_sizes(lin, sol[:bth][end][sol[:volume][end] .> 0])
 See also [`clone_sizes`](@ref).
 """
 function lineage(sol::PottsSolution)
-    return lineage(Pair{Int64, Int64}[r.daughter => r.parent for r in division_log(sol)])
+    log = division_log(sol)                     # throws without serials
+    daughters = Set{Int64}(r.daughter for r in log)
+    u0 = sol.prob.u0
+    birth, volume = Array(u0.cell.birth), Array(u0.cell.volume)
+    recs = Pair{Int64, Union{Nothing, Int64}}[
+        Int64(birth[c]) => nothing
+            for c in eachindex(volume) if volume[c] > 0 && !(birth[c] in daughters)
+    ]
+    append!(recs, (r.daughter => r.parent for r in log))
+    return lineage(recs)
 end
 
 """

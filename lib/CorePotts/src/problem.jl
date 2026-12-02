@@ -2098,8 +2098,9 @@ for the lineage forest.
 
 Throws an `ArgumentError` when the run kept no cell serials: a model keeps them when it
 divides cells and reads `birth`. To keep them, declare `@observed bth(cell) ~ birth` in
-the model. Also throws an `ArgumentError` when records were lost
-(`stats.lifecycle.log_lost > 0`): the log is incomplete.
+the model. Throws an `AssertionError` when records were lost
+(`stats.lifecycle.log_lost > 0`): the log is incomplete. The default log holds any round,
+so a loss is an internal error.
 
 # Arguments
 - `sol::PottsSolution`: a solution.
@@ -2135,7 +2136,7 @@ end
 function _division_log(records, stats)
     n = stats.lifecycle.log_lost
     n > 0 && throw(
-        ArgumentError(
+        AssertionError(
             "division_log: $n division record(s) were lost (`stats.lifecycle.log_lost`), \
             so the log is incomplete and a lineage from it would be wrong \
             (internal error: please report it)"

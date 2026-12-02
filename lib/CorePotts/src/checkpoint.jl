@@ -155,9 +155,9 @@ function load_checkpoint(path::AbstractString)
             throw(
                 ArgumentError(
                     "$path is not a checkpoint of format $CHECKPOINT_FORMAT: a " *
-                        "checkpoint written before the field-compiler cutover (format 1) \
-                            or by other package versions cannot be read \
-                            ($(sprint(showerror, e)))"
+                        "checkpoint written before the field-compiler cutover (format 1), \
+                            before the event log (format 2) or by other package \
+                            versions cannot be read ($(sprint(showerror, e)))"
                 )
             )
         end
@@ -237,7 +237,8 @@ function SciMLBase.reinit!(
                 "($(_shape_difference(integ.state, u0))); use `remake` and `init`"
         )
     )
-    # device lifecycle counts and event log records of the old run: dropped
+    # device lifecycle counts and event log records of the old run: dropped (the log is
+    # zeroed on the device, not read)
     _fold_lifecycle!(integ; report = false)
     _read_log!(integ; keep = false)
     (r = _log_records(integ)) === nothing || empty!(r)
