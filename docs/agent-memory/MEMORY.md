@@ -25,7 +25,7 @@ In-repo memory for Potts.jl (`main`). Historical notes (77 files) are preserved 
 19. **[Gitignored Docs Rule](workflow-infra.md#3-kaimon-mcp-workflow-httplocalhost2828mcp-kaimon-best-practices)** — `rg` and `grep_code` skip `.gitignore`d files; explicitly read `docs/references/`, `docs/src/status.md`, and `docs/design/research/author-questions/` directly when needed.
 20. **[`AUTONOMY.md` §7 Protocol](workflow-infra.md#4-autonomymd-7-factory-discipline)** — Acceptance-first (`freeze: <item>`), disjoint write sets, `needs-human` science escalations, and 6 standing guardrails (denylist, ExplicitImports, bare-module, DSL docs, sibling, docs build).
 21. **[Workspace Manifest Sync](compiler-latency.md#3-retestitems--test-suite-discipline-d-281d-298-d-336)** — Single gitignored root `Manifest.toml`; run `Pkg.resolve()` in main and `ab-base` after any dependency change.
-22. **[Decision Index](../../docs/design/DECISIONS-INDEX.md)** — Thematic index of `D-001`–`D-371` separating active rulings from superseded entries in `docs/design/DECISIONS.md`.
+22. **[Decision Index](../../docs/design/DECISIONS-INDEX.md)** — Thematic index of `D-001`–`D-372` separating active rulings from superseded entries in `docs/design/DECISIONS.md`.
 
 ## Rejected Ideas & Hard Limits
 

@@ -44,6 +44,31 @@ function transfer_divide_problem(; T = Float64, tspan = (0, 4))
     )
 end
 
+# the division fixture with cell serials, so with the division log (D-372)
+@potts_model TransferLogged begin
+    @kinds medium A
+    @variables m(cell) = 1.0
+    @lattice Lattice((16, 8))
+    @energy cells => 100 * (volume - 8)^2
+    @divide cells(A) when = mcs == 0, along = (1.0, 0.0)
+    @observed bth(cell) ~ birth
+    @sweep Metropolis(; temperature = 0.0)
+end
+
+function transfer_logged_problem(; T = Float64, tspan = (0, 4))
+    σ = zeros(Int32, 16, 8)
+    σ[3:6, 2:3] .= 1
+    σ[10:13, 5:6] .= 2
+    return PottsProblem(
+        TransferLogged(; name = :transfer), [ownership => σ, kind => [:A, :A]], tspan;
+        T, capacity = 6
+    )
+end
+
+"""Hand count of the drain of the division log at a read point after `E` events since the
+last drain: one transfer of the `E` columns written, 4 `Int64` fields each."""
+transfer_log_counts(E) = (0, 1, 4 * E * sizeof(Int64))
+
 """Hand count of a checked MCS of a device lifecycle without clusters, quiet or with
 events: the pipeline's probe, one sync and one transfer of the 4-byte event count
 (`_events_on`)."""
@@ -376,6 +401,55 @@ end
             end
             # the body ran
             @test Array(integ.state.cell.y) == 3 .* Array(integ.state.cell.x)
+        else
+            @test_skip "device (POTTS_GPU=metal|rocm)"
+        end
+    end
+end
+
+@testitem "exact transfer counts of the division log (device)" setup = [
+    TransferCountsSetup,
+] tags = [
+    :potts, :transfer_counts, :division_log, :gpu, :device,
+] begin
+    @testset "exact transfer counts of the division log (device)" begin
+        if PottsDevices.on_device()
+            backend = PottsDevices.device_backend()
+            alg = CheckerboardCPM()
+            prob = transfer_logged_problem(; T = Float32)
+            integ = init(
+                prob, alg; backend, save_start = false,
+                save_everystep = false, save_end = false
+            )
+            @test integ.lcache.device.log !== nothing
+            nb, nacc = CorePotts.nblocks(integ.cache.layout), CorePotts._NACC
+            # the counts without a read point: a read of `integ.stats` is one, and drains
+            # the log uncounted
+            stats(i) = CorePotts._stats(i)
+            # MCS 0: both cells divide; the log adds nothing to the probe
+            c0 = transfer_counts(stats(integ))
+            step!(integ)
+            @test transfer_counts(stats(integ)) .- c0 == transfer_probe_counts()
+            # quiet MCS: the probe only
+            for _ in 1:2
+                c0 = transfer_counts(stats(integ))
+                step!(integ)
+                @test transfer_counts(stats(integ)) .- c0 == transfer_probe_counts()
+            end
+            # the read point drains the 2 records of MCS 0
+            c0 = transfer_counts(stats(integ))
+            current_state(integ)
+            @test transfer_counts(stats(integ)) .- c0 ==
+                transfer_read_counts(prob.u0, nb, nacc) .+ transfer_log_counts(2)
+            # a read with nothing to drain adds no transfer
+            c0 = transfer_counts(stats(integ))
+            current_state(integ)
+            @test transfer_counts(stats(integ)) .- c0 ==
+                transfer_read_counts(prob.u0, nb, nacc)
+            # control: the records
+            log = division_log(integ)
+            @test length(log) == 2 && all(r -> r.mcs == 0, log)
+            @test sort([r.parent for r in log]) == [1, 2]
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
         end

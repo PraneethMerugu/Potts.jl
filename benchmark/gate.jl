@@ -184,6 +184,47 @@ function divisions_state()
     return [ownership => σ, kind => fill(:A, 100)]
 end
 
+# The division log (D-372): `GateDivisions` with cell serials (`@observed … ~ birth`), so
+# the timed event round writes 400 records; and an event-heavy form whose cells also switch
+# kind (A ↔ B, each with probability 1/2 per MCS): events without daughters, which add to
+# the log's bound but write no record (`benchmark/division_log_drains.jl` counts its drains)
+@potts_model GateDivisionsLogged begin
+    @kinds medium A
+    @parameters begin
+        J[kind, kind] = [0 12; 12 8]
+        λ = 1.0
+        V₀ = 100.0
+        T = 10.0
+    end
+    @lattice Lattice((100, 100); neighborhood = Moore(1))
+    @energy begin
+        cells => λ * (volume - V₀)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    @divide cells(A) when = volume >= 20
+    @observed bth(cell) ~ birth
+    @sweep Metropolis(; temperature = T)
+end
+@potts_model GateEventsLogged begin
+    @kinds medium A B
+    @parameters begin
+        J[kind, kind] = [0 12 12; 12 8 8; 12 8 8]
+        λ = 1.0
+        V₀ = 100.0
+        T = 10.0
+    end
+    @lattice Lattice((100, 100); neighborhood = Moore(1))
+    @energy begin
+        cells => λ * (volume - V₀)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    @transition cells(A) => B when = rand() < 0.5
+    @transition cells(B) => A when = rand() < 0.5
+    @divide cells(A, B) when = volume >= 20
+    @observed bth(cell) ~ birth
+    @sweep Metropolis(; temperature = T)
+end
+
 function cases(T)
     gg = graner_glazier_state()
     return [
@@ -254,6 +295,16 @@ function cases(T)
         "divisions_100" =>
             () -> PottsProblem(
             GateDivisions(; name = :gd), divisions_state(), (0, 10^6); T, capacity = 1024
+        ),
+        "divisions_logged_100" =>
+            () -> PottsProblem(
+            GateDivisionsLogged(; name = :gl), divisions_state(), (0, 10^6); T,
+            capacity = 1024
+        ),
+        "events_logged_100" =>
+            () -> PottsProblem(
+            GateEventsLogged(; name = :ge), divisions_state(), (0, 10^6); T,
+            capacity = 1024
         ),
         # cluster models: compartments read their cluster totals in the copy step;
         # Fortuna (R = 10, φ_l = 0.05, 80 × 80 × 21) keeps cluster volumes by integer adds

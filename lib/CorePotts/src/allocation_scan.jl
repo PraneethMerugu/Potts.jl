@@ -128,6 +128,11 @@ const _ALLOC_STATUS = 6
 const _ALLOC_NO_DAUGHTERS = 7  # events without daughters (the list's first run)
 const _ALLOC_TOTALS = 7
 
+# The daughters taken are at most the daughters wanted (`taken ≤ min(F, D)`). The scan does
+# not bound them by the events: a producer whose events want at most as many daughters as
+# there are events (`D ≤ E`, so `taken ≤ E`) states it as its contract. The lifecycle's
+# producer does (`_lc_count`), and its event log relies on it (`_lc_log_bound!`).
+
 const _ALLOC_BITS = 32         # slots per word (the words are `UInt32`)
 
 """

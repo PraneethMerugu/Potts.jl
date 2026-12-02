@@ -322,3 +322,62 @@ end
     @test AN.lineage([1 => nothing, 2 => 1]).depth[2] == 1
     @test_throws ArgumentError AN.clone_sizes(lin, [8])
 end
+
+@testitem "Analysis: lineage of a solution (division log)" setup = [AnalysisSetup] tags = [
+    :pottsmodels, :core,
+] begin
+    # a model that keeps cell serials (`@observed … ~ birth`, D-372): `lineage(sol)` is the
+    # tree of its division log
+    @potts_model LineageBlobs begin
+        @kinds medium blob
+        @variables mother(cell) = 0.0
+        @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => 2.0 * (volume - 16)^2
+        @divide cells(blob) when = volume >= 14, along = RandomPlane(), mother => birth
+        @observed bth(cell) ~ birth
+        @sweep Metropolis(; temperature = 4.0)
+    end
+    σ = zeros(Int32, 24, 24)
+    σ[3:6, 3:6] .= 1
+    σ[12:15, 12:15] .= 2
+    σ[3:6, 16:19] .= 3
+    prob = PottsProblem(
+        LineageBlobs(; name = :l), [ownership => σ, kind => fill(:blob, 3)], (0, 30);
+        seed = 1, capacity = 64
+    )
+    sol = solve(prob, SequentialCPM(); save_everystep = false)
+    log = division_log(sol)
+    @test length(log) == sol.stats.lifecycle.divisions > 0
+    lin = AN.lineage(sol)
+    # oracle: the same tree from the records by hand
+    ref = AN.lineage([r.daughter => r.parent for r in log])
+    @test lin.roots == ref.roots == [1, 2, 3]
+    @test lin.depth == ref.depth && lin.founder == ref.founder
+    # every live cell's serial is in the tree, under one of the founders
+    u = sol.u[end]
+    live = Int64.(u.cell.birth[u.cell.volume .> 0])
+    @test all(s -> lin.founder[s] in (1, 2, 3), live)
+    # the founders' clones partition the live cells
+    @test sum(values(AN.clone_sizes(lin, live))) == length(live)
+    # negative control: a model without serials has no lineage, with the recipe
+    @potts_model LineagePlain begin
+        @kinds medium blob
+        @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => 2.0 * (volume - 16)^2
+        @divide cells(blob) when = volume >= 14, along = RandomPlane()
+        @sweep Metropolis(; temperature = 4.0)
+    end
+    plain = solve(
+        PottsProblem(
+            LineagePlain(; name = :p), [ownership => σ, kind => fill(:blob, 3)], (0, 5);
+            seed = 1, capacity = 64
+        ), SequentialCPM(); save_everystep = false
+    )
+    @test plain.stats.lifecycle.divisions > 0
+    err = try
+        AN.lineage(plain)
+    catch e
+        e
+    end
+    @test err isa ArgumentError && occursin("@observed", err.msg)
+end

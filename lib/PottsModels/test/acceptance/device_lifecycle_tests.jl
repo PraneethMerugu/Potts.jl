@@ -642,7 +642,7 @@ end
 function check_read_points(r, prob)
     lc0 = (;
         divisions = 0, removals = 0, transitions = 0, deferred = 0, empty_daughters = 0,
-        conversions_deferred = 0, conversions_waited = 0,
+        conversions_deferred = 0, conversions_waited = 0, log_lost = 0,
     )
     @test r.r1[1] == lc0
     @test r.ru[1] == r.rck[1] == r.r2[1] == r.rend[1] == r.ru3[1]

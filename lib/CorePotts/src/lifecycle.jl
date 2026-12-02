@@ -212,7 +212,9 @@ Both kinds of division can happen in one MCS:
 Cell serials: when `st.cell` has a `birth` column (`Int64`, never copied to a daughter)
 and `st.model` has the counter [`NEXT_BIRTH`](@ref), every daughter takes the next serial,
 in increasing daughter-slot order (the allocation order), and the counter advances. A
-serial is never reused, and a checkpoint keeps the counter.
+serial is never reused, and a checkpoint keeps the counter. Such a state also keeps the
+event log: every division writes the record `(mcs, parent serial, daughter serial)` on the
+device, and the host reads it at its read points ([`division_log`](@ref)).
 
 Cell ids are `1:capacity`; an id is free when its volume is zero. Reusing an id increments
 its generation, so cell-addressed random draws never repeat.
@@ -728,6 +730,9 @@ Base.@kwdef mutable struct LifecycleStats
     # the candidates that waited because the round's regions passed the site walk's bound
     conversions_deferred::Int = 0
     conversions_waited::Int = 0
+    # division records lost because the event log was full (an internal error;
+    # `division_log` refuses an incomplete log)
+    log_lost::Int = 0
 end
 
 """

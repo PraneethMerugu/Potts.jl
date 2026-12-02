@@ -6745,3 +6745,43 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   2. Docstrings for the 37 undocumented `Potts.DSL` names.
   3. The label `stats:review` must exist in the repository, and the Hub reads
      `.paseo/workflows/` from `main`, so `github-pr-stats` starts after the merge.
+
+## D-372 The division log: rulings for the build (2026-12-02; user rulings on issue #96; W1.9, P6.13; amends D-350)
+
+- **Scope (Q1, option A).** The log exists exactly when the compiled model keeps cell
+  serials (it divides and reads `birth`). The opt-in is the existing recipe
+  `@observed bth(cell) ~ birth`. On any other model, `division_log` and `lineage(sol)`
+  throw an `ArgumentError` that gives this recipe. D-245 is unchanged. An explicit
+  model-level declaration is a separate follow-up.
+- **Counter (Q2).** The log has its own counter, separate from `NEXT_BIRTH`. The lane that
+  advances the serial counter advances it by the same count (`taken`), and each record
+  goes to the row at the serial's block offset. There is no extra atomic.
+- **Storage.** One `Int64` matrix of 4 rows `(kind, mcs, parent, daughter)` and, by
+  default, `2 × capacity` columns. Rows that a round bounds but does not write (events
+  without daughters) stay zero: a hole has `daughter == 0`, and the drain skips it.
+- **Drains.** The host reads the log only at the existing read points (`current_state`, a
+  save, `checkpoint`, the end of a run, `PottsSolution`) and before an event round whose
+  bound would pass the log's length. The bound adds the round's events `E`, which the
+  4 B probe already reads. A drain copies and zeroes only columns `1:logbound`. No drain
+  runs inside `_fold_lifecycle!`, so a CPU event round stays allocation free.
+- **Contract `taken ≤ E` (ruling 8).** A round's daughters are at most its events. A
+  non-cluster event wants 0 or 1 daughters. A dividing cluster's root wants `nmem`, its
+  non-removed live members, and each of the other members is an event that wants none.
+  The contract is stated at the allocation scan's totals and at `_lc_count`, and tested
+  with clusters. The 4 B probe stays (D-365 unchanged).
+- **Lost records (ruling 7).** A record past the log's end is counted in
+  `stats.lifecycle.log_lost`. `division_log` and `lineage(sol)` throw when it is above 0.
+  This replaces D-350's "flagged in the status word": the run continues, and only the log
+  is refused.
+- **Kind column (ruling 6).** Every record stores its event kind (`1`, a division, for
+  now), so removals, transitions and `@convert` can be added without a layout or
+  checkpoint change. `division_log` returns the division records.
+- **Names (Q5).** `division_log(sol | integ)` returns records `(mcs, parent, daughter)`
+  sorted by MCS and daughter serial. `PottsSolution.divisions` holds them (`nothing`
+  without serials). `lineage(sol)` in `PottsModels.Analysis` reads them.
+- **Checkpoints (Q3).** A checkpoint carries the drained records, not a log offset
+  (amends D-350). `CHECKPOINT_FORMAT = 3`; format 1 and format 2 checkpoints are refused
+  (D-254). `reinit!` clears the log.
+- **A/B budget (ruling 5).** The timed event round is at most 1.03 head/base, and the
+  quiet MCS stays within control deviation, on the CPU and on ROCm. An event-heavy logged
+  case reports its mid-run drain count; frequent drains are a new question.

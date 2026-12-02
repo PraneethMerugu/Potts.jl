@@ -508,6 +508,72 @@ end
     end
 end
 
+@testitem "lifecycle pipeline: the event log records every daughter" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    # D-350, D-372: each daughter is one record of its MCS with a live parent's serial, and
+    # each round takes at most as many daughters as it has events (`taken ≤ E`). Removals
+    # and transitions are events without daughters: they count in the bound, not the log
+    rng = Xoshiro(2041)
+    for lat in (Lattice((36, 36)), Lattice((12, 12, 10))), rich in (false, true)
+        prob = pl_problem(rng, lat; n = 24, spare = 8, r = (0.05, 0.3, 0.05, 0.1), rich)
+        res = log_rounds(prob, 12)
+        @test res.complete && res.parents && res.contract
+        @test res.lost == 0 && !isempty(res.records)
+        # a log of `capacity` rows holds any round (E ≤ the cells) and drains before the
+        # rounds that could fill it: the records are the same
+        cap = length(prob.u0.cell.kind)
+        small = log_rounds(prob, 12; log_rows = cap)
+        @test small.complete && small.contract && small.lost == 0
+        @test small.drains > res.drains && small.records == res.records
+    end
+    # events without daughters write no records
+    prob = pl_problem(rng, Lattice((36, 36)); n = 24, spare = 8, r = (0.1, 0.0, 0.0, 0.2))
+    res = log_rounds(prob, 8)
+    @test res.events > 0 && isempty(res.records) && res.complete && res.lost == 0
+    # negative control: a log of one row loses the records past it, counts them, and the
+    # log of such a run is refused
+    prob = pl_problem(rng, Lattice((36, 36)); n = 24, spare = 8, r = (0.0, 0.5, 0.0, 0.0))
+    res = log_rounds(prob, 4; log_rows = 1)
+    @test res.lost > 0 && !res.complete && res.contract
+    err = try
+        CorePotts._division_log(res.records, (; lifecycle = (; log_lost = res.lost)))
+    catch e
+        e
+    end
+    @test err isa ArgumentError && occursin("lost", err.msg)
+end
+
+@testitem "lifecycle pipeline: the event log on the device" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        alg = CheckerboardCPM()
+        rng = Xoshiro(2042)
+        for rich in (false, true)
+            prob = pl_problem(
+                rng, Lattice((36, 36)); n = 24, spare = 8, r = (0.05, 0.3, 0.05, 0.1),
+                rich, T = Float32
+            )
+            res = log_rounds(prob, 12; backend, alg)
+            @test res.complete && res.parents && res.contract && res.lost == 0
+            @test !isempty(res.records)
+            small = log_rounds(prob, 12; log_rows = length(prob.u0.cell.kind), backend, alg)
+            @test small.complete && small.lost == 0 && small.drains > 0
+            @test small.records == res.records
+        end
+        prob = pl_problem(
+            rng, Lattice((36, 36)); n = 24, spare = 8, r = (0.0, 0.5, 0.0, 0.0),
+            T = Float32
+        )
+        res = log_rounds(prob, 4; log_rows = 1, backend, alg)
+        @test res.lost > 0 && !res.complete
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
 @testitem "lifecycle pipeline: the serial reference on the device" setup = [
     CP_lifecycle_pipeline,
 ] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
@@ -821,8 +887,13 @@ end
             occursin("_walk_tuple_set!", string(sf.func)),
         alloc.backtrace
     )
+    # The drain of a near-full event log (D-372) appends to the host record vector, which
+    # grows (amortized) on the rounds that drain: allowed, and measured at run time (the
+    # bound and a drain into records with room allocate nothing,
+    # `test/division_log_tests.jl`).
+    drain(alloc) = any(sf -> sf.func === :_drain_log!, alloc.backtrace)
     function ours(alloc)
-        box_pass(alloc) && return false
+        (box_pass(alloc) || drain(alloc)) && return false
         for sf in alloc.backtrace
             file = string(sf.file)
             (sf.file === :unknown || startswith(file, "./")) && continue
