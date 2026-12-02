@@ -1,0 +1,77 @@
+name: github-issue-plan
+enabled: true
+'on':
+  github.issue_label_added:
+    connection: praneethmerugu-github
+    filters:
+      label: plan:needed
+      repo: PraneethMerugu/Potts.jl
+      from_users:
+        - PraneethMerugu
+inputs:
+  agent:
+    type: string
+    default: planner
+    choices:
+      - planner
+      - gemini-planner
+max_runtime: 1h
+run:
+  continuation:
+    mode: new
+  target:
+    daemon: praneeth-nucbox-evo-x2
+    cwd: /home/praneeth/PottsEcosystem/PottsMonorepo
+  agent:
+    select: ${{ paseo.inputs.agent }}
+    choices:
+      planner:
+        provider: claude
+        model: claude-opus-5-5
+        mode: auto
+        thinkingOptionId: high
+      gemini-planner:
+        provider: antigravity
+        model: gemini-4-hydrogen
+        mode: full-access
+        thinkingOptionId: high
+  title: Plan issue · ${{ paseo.execution.id }}
+  prompt: |
+    Read `CLAUDE.md`, `AGENTS.md`, and `docs/agent-memory/MEMORY.md` before starting work.
+
+    Host rules on `rocm-pc`:
+    - Gitignored files (`docs/references/`, `docs/src/status.md`, `docs/design/research/author-questions/`) are skipped by `rg` and `grep_code`: read them directly when needed.
+    - This is a read-only planning run on the `main` checkout: do NOT modify or create any repository files, do NOT switch branches, and do NOT run `ex` during `ab` windows (`~/potts-queue/lane-status.sh`). Never run `pgrep -f` or `pkill -f`.
+
+    Produce a concrete, implementer-ready plan for this `plan:needed` issue:
+    1. Inspect the issue (`gh issue view <num> --comments` or via `gh api`), `docs/design/DECISIONS-INDEX.md`, `docs/design/DECISIONS.md` (including `D-371`: tests check behavior/structure, never prose/source-text regexes), `docs/design/ROADMAP.md`, `docs/agent-memory/MEMORY.md` (`Rejected Ideas & Hard Limits`), relevant parked branches (`git branch -a`), and the target source/test files.
+    2. Post ONE structured comment on the issue (`gh issue comment <num>`) titled `## Implementation Plan` covering:
+       - **Prior Art & Constraints**: relevant `D-xxx` decisions, rejected ideas to avoid, and whether any human/scientific ruling is missing.
+       - **Proposed Write Set**: exact files/packages expected to change.
+       - **Implementation Steps**: concise technical design following `INTERNALS §5`, `D-046`, and SciML-first (`D-254`).
+       - **Verification Plan**: concrete unit/integration tests, independent oracles, negative controls (`D-048`, `D-292`), and QA/Runic/GPU/`ab.jl` gates required.
+       - **Open Questions**: any ambiguity blocking `agent:build`.
+    3. Remove `plan:needed` (`gh issue edit <num> --remove-label plan:needed`). If blocked on a missing ruling or unclear requirement, also add `needs-human` and alert Discord `#engine` (`1577141311843209419`). NEVER add `agent:build` — wait for human approval. Call `hub.finish_execution`.
+
+    GitHub event context:
+    ${{ paseo.context }}
+  max_runtime: 30m
+  idle_timeout: 10m
+  tools:
+    discord:
+      connection: potts-jl-discord
+      actions:
+        - post
+      channels:
+        - '1577141311843209419'
+  github:
+    connection: praneethmerugu-github
+    repositories:
+      - PraneethMerugu/Potts.jl
+    permissions:
+      contents: read
+      issues: write
+      pull_requests: read
+    duration: 30m
+  auto_archive: true
+  background: false
