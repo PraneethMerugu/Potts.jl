@@ -68,7 +68,8 @@ kinetics study, `docs/design/research/checkerboard-kinetics.md`): foam coarsenin
 sorting on the CPU, the OpenVT chain relaxation time, the OpenVT monolayer cases (b) and
 (f), Akeeb invasion at three parameter points, a 3D RPE sheet, and the persistence of an
 Act cell. One deviation remains: an Act cell moves up to 6 % faster when its activity is
-weak (λ_act = 100), and about 1 % faster at λ_act = 300.
+weak (λ_act = 100), and about 1 % faster at λ_act = 300. The PottsModels tests repeat the
+OpenVT comparisons (the chain relaxation time and the growth of a monolayer) on every run.
 
 - **Fewer parts, faster, less close.** Fewer parts per axis put more copies in flight
   at once. Copies of one cell in flight together each read the cell's totals from before
@@ -129,8 +130,7 @@ Use it wherever you would use `SequentialCPM()` and much of the lattice is mediu
 interior: a colony growing from one cell, such as the OpenVT monolayer, a few cells
 migrating on a large lattice, or a dilute aggregate. The fewer boundary sites, the larger
 the speed-up. A reproduction defined on `SequentialCPM()` can switch to it without
-changing its targets, since the two are equal in law; the OpenVT threshold sweeps and the
-foam reproduction run this way.
+changing its targets, since the two are equal in law; the foam reproduction runs this way.
 
 ### Limits
 

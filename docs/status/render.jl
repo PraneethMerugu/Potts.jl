@@ -36,15 +36,9 @@ function _read_tsv(path)
     return head, [Dict(zip(head, String.(split(l, '\t')))) for l in lines[2:end]]
 end
 
-# the result a control row must show ("PASS" or "FAIL"), "" for an ordinary row, or
-# "none" for a control-arm row with no required outcome (information)
-function _required(r)
-    haskey(r, "required") && return strip(r["required"])
-    # records that predate the column (data/15, whose files are byte-pinned by frozen tests)
-    any(v -> occursin("control: must FAIL", v), values(r)) && return "FAIL"
-    "control" in strip.(split(get(r, "case", ""), ',')) || return ""
-    return occursin(r"control"i, _target(r)) ? "PASS" : "none"
-end
+# the result a control row must show ("PASS" or "FAIL"), or "" for an ordinary row (and
+# for a record without the `required` column)
+_required(r) = strip(get(r, "required", ""))
 _target(r) = get(r, "target", get(r, "criterion", ""))
 # a per-point line (`check` "point …", 01b) is judged inside its curve's row
 function _is_summary(r)
@@ -79,7 +73,7 @@ function _count(rows, all_rows)
         if req in ("PASS", "FAIL")
             c["controls"] += 1
             res == req && (c["controls_as_required"] += 1)
-        elseif req == "none" || get(r, "kind", "") == "info"
+        elseif get(r, "kind", "") == "info"
             c["info"] += 1
         elseif res == "PARKED"
             id = _target_id(r)
