@@ -25,7 +25,7 @@ Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|Lattice
 - **Kaimon MCP (`http://localhost:2828/mcp`):**
   - Register worktrees with `~/potts-queue/kaimon-register.sh add <wt>` (`remove <wt>` before cleanup).
   - Iterate in a private session: `start_session(project_path=<wt>/test or <wt>/lib/<Pkg>/test, private=true)` → `include("<wt>/test/runner/session.jl")` → `run_tests(name="...")` via `ex`; shut down (`manage_repl shutdown`) when finished.
-  - Verify fixes in a clean process with `run_tests(project_path=<wt>/lib/<Pkg> or <wt>, group="...", pattern="...")`. Gates and A/Bs run via `pueue`/shim only.
+  - Verify fixes in a clean process with **targeted** `run_tests(project_path=<wt>/lib/<Pkg> or <wt>, group="...", pattern="...")` (overlap local checks with its `~eta`; never tight-poll `check_tests`). Full multi-suite gates (including the full `GPU` group) run via `~/potts-queue/gate-parallel.sh` or `pueue`/shim only; A/Bs run only through the pueue `ab` lane. Use `pattern="group=gpu,rocm::<regex>"` for targeted Kaimon GPU runs. Never run full `PottsModels`, full `GPU`, or multiple heavy suites serially via Kaimon `run_tests`.
 
 ## Code Rules (`INTERNALS §5` & `D-046`)
 
