@@ -63,8 +63,8 @@ run:
     Follow `.paseo/prompts/implementer.md` end-to-end:
     1. Acceptance-first (`D-048`, `D-275`): keep frozen specs and negative controls intact; stick to your declared write set.
     2. Enforce code rules (`INTERNALS §5`, `D-046`): zero `@generated`, zero Float64 in device code/structs, `F where {F}` specialization, Runic style (`<= 92` cols via `.github/ci/runic`), `ExplicitImports` clean.
-    3. Verify via Kaimon `run_tests` after your final edit (`group=Potts`, `group=CorePotts_qa`, `group=Potts_qa`, plus `group=gpu,rocm` and `benchmark/gate.jl` whenever `src/` or `lib/CorePotts/src/` changes). Shut down any private REPL (`manage_repl(command="shutdown")`) when done.
-    4. Commit cleanly on your worktree branch, push, open a PR referencing `Closes #<issue>`, swap `agent:building` -> `needs-review`, post a short summary in `#engine` (`1577141311843209419`), and call `hub.finish_execution`.
+    3. Verify via Kaimon `run_tests` after your final edit (register this worktree first with `~/potts-queue/kaimon-register.sh add "$(pwd)"`; run `group=Potts`, `group=CorePotts_qa`, `group=Potts_qa`, plus `group=gpu,rocm` and `benchmark/gate.jl` whenever `src/` or `lib/CorePotts/src/` changes). Shut down any private REPL (`manage_repl(command="shutdown")`) when done.
+    4. Commit cleanly on your worktree branch, push, open a PR targeting `main` referencing `Closes #<issue>`, swap `agent:building` -> `needs-review`, post a short summary in `#engine` (`1577141311843209419`), and call `hub.finish_execution`.
     5. If still failing after 2 fix attempts, stop, swap to `needs-human`, comment the exact failure output on the issue, alert Discord `#bugs-ci` (`1577141633785274449`), and call `hub.finish_execution`.
 
     GitHub event context:
