@@ -41,6 +41,9 @@ run:
         thinkingOptionId: high
   title: Implement issue · ${{ paseo.execution.id }}
   prompt: |
+    First, read the issue `<num>` from the context below and label this Paseo agent and worktree (best effort):
+    `"${PASEO_CLI:-/opt/Paseo/resources/bin/paseo}" agent update "$PASEO_AGENT_ID" --name "Implement issue #<num>" && "${PASEO_CLI:-/opt/Paseo/resources/bin/paseo}" workspace rename "$PASEO_WORKSPACE_ID" "Implement issue #<num>"`
+
     Read `CLAUDE.md`, `AGENTS.md`, and `docs/agent-memory/MEMORY.md` before starting work.
 
     Host rules on `rocm-pc`:

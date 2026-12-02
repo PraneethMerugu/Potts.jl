@@ -37,6 +37,9 @@ run:
         thinkingOptionId: low
   title: Paired A/B benchmark · ${{ paseo.execution.id }}
   prompt: |
+    First, read the PR `<num>` from the context below and label this Paseo agent (best effort; do NOT rename the shared workspace):
+    `"${PASEO_CLI:-/opt/Paseo/resources/bin/paseo}" agent update "$PASEO_AGENT_ID" --name "A/B bench PR #<num>"`
+
     Read `CLAUDE.md`, `AGENTS.md`, and `docs/agent-memory/MEMORY.md` before starting work.
 
     Host rules on `rocm-pc`:
