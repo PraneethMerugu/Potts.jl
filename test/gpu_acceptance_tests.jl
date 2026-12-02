@@ -88,6 +88,24 @@ end
     end
 end
 
+# The OpenVT algorithm comparison on the device: CheckerboardCPM (Float32, on the device)
+# against SequentialCPM (CPU) on the reference monolayer's growth, with its negative control.
+# Only the device item: the file's CPU items run in the PottsModels suite.
+@testitem "openvt algorithms: the device comparison on the device" setup = [GpuSetup] tags = [
+    :potts, :gpu, :device,
+] begin
+    module OpenVTAlgorithmsOnDevice
+    include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
+    PottsModelsTestFile.run_file(
+        @__MODULE__,
+        joinpath(
+            @__DIR__, "..", "lib", "PottsModels", "test", "openvt_algorithms_tests.jl"
+        );
+        only = r"on the device"
+    )
+    end
+end
+
 # Launch fusion and no hidden GPU wait. The acceptance file's device
 # testsets run only where a device backend is loaded (here); on Metal it wraps
 # `Metal.wait_cmdbuf!` for its own wait count, and `transfer_counts.jl` below re-wraps it.
