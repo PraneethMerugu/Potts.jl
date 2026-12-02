@@ -1,0 +1,81 @@
+name: github-issue-comment
+enabled: true
+'on':
+  github.issue_comment_created:
+    connection: praneethmerugu-github
+    filters:
+      contains: '@paseo'
+      exclude_contains: '<!-- paseo-issue-reply -->'
+      repo: PraneethMerugu/Potts.jl
+      from_users:
+        - PraneethMerugu
+inputs:
+  agent:
+    type: string
+    default: planner
+    choices:
+      - planner
+      - gemini-planner
+      - fast
+      - gemini-fast
+max_runtime: 1h
+run:
+  continuation:
+    mode: new
+  target:
+    daemon: praneeth-nucbox-evo-x2
+    cwd: /home/praneeth/PottsEcosystem/PottsMonorepo
+  agent:
+    select: ${{ paseo.inputs.agent }}
+    choices:
+      planner:
+        provider: claude
+        model: claude-opus-5-5
+        mode: auto
+        thinkingOptionId: high
+      gemini-planner:
+        provider: antigravity
+        model: gemini-4-hydrogen
+        mode: full-access
+        thinkingOptionId: high
+      fast:
+        provider: claude
+        model: claude-haiku-5-5
+        mode: auto
+        thinkingOptionId: low
+      gemini-fast:
+        provider: antigravity
+        model: gemini-4-hydrogen
+        mode: full-access
+        thinkingOptionId: low
+  title: Issue discussion · ${{ paseo.execution.id }}
+  prompt: |
+    Read `CLAUDE.md`, `AGENTS.md`, and `docs/agent-memory/MEMORY.md` before starting work.
+
+    Host rules on `rocm-pc`:
+    - Gitignored files (`docs/references/`, `docs/src/status.md`, `docs/design/research/author-questions/`) are skipped by `rg` and `grep_code`: read them directly when needed.
+    - This is a read-only planning/Q&A run on the `main` checkout: do NOT modify repository files or switch branches. Never run `pgrep -f` or `pkill -f`.
+
+    Handle this `@paseo` comment on the GitHub issue:
+    1. Read the full issue and thread comments (`gh api repos/PraneethMerugu/Potts.jl/issues/<num>` and `.../comments`) plus relevant `docs/design/DECISIONS.md`, `MEMORY.md`, and source/test files.
+    2. Answer the question or revise the implementation plan / issue body (`gh issue edit <num> --body ...` if asked) cleanly and concisely, citing only observed files, lines, and decisions.
+    3. Reply in-thread via `hub.reply` (include `<!-- paseo-issue-reply -->` and NEVER include `@paseo` in your reply). Never add `agent:build`. Call `hub.finish_execution`.
+
+    GitHub event context:
+    ${{ paseo.context }}
+  max_runtime: 30m
+  idle_timeout: 10m
+  github:
+    connection: praneethmerugu-github
+    repositories:
+      - PraneethMerugu/Potts.jl
+    permissions:
+      contents: read
+      issues: write
+      pull_requests: read
+    duration: 30m
+  outputs:
+    github.reply:
+      max: 2
+  auto_archive: true
+  background: false
