@@ -326,7 +326,7 @@ end
 @testitem "Analysis: lineage of a solution (division log)" setup = [AnalysisSetup] tags = [
     :pottsmodels, :core,
 ] begin
-    # a model that keeps cell serials (`@observed … ~ birth`, D-372): `lineage(sol)` is the
+    # a model that keeps cell serials (`@observed … ~ birth`, D-373): `lineage(sol)` is the
     # tree of its division log
     @potts_model LineageBlobs begin
         @kinds medium blob

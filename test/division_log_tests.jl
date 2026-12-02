@@ -1,4 +1,4 @@
-# The division log (P6.13, D-350, D-372): a model that keeps cell serials (it reads
+# The division log (P6.13, D-350, D-373): a model that keeps cell serials (it reads
 # `birth`, here through `@observed bth(cell) ~ birth`) records each division as
 # `(mcs, parent, daughter)` serials, written on the device by the lifecycle pipeline and
 # read on the host at the read points (`current_state`, a save, `checkpoint`, the end of

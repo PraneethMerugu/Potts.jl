@@ -229,7 +229,7 @@ end
             occursin("_walk_tuple_set!", string(sf.func)),
         alloc.backtrace
     )
-    # the drain of a near-full event log appends to the host records (D-372): allowed, as
+    # the drain of a near-full event log appends to the host records (D-373): allowed, as
     # in `lifecycle_pipeline_tests.jl`
     drain(alloc) = any(sf -> sf.func === :_drain_log!, alloc.backtrace)
     function ours(alloc)
@@ -298,7 +298,7 @@ end
 @testitem "lifecycle clusters: the event log records every daughter" setup = [
     CP_lifecycle_clusters,
 ] tags = [:corepotts, :lifecycle] begin
-    # D-350, D-372: a dividing cluster's root wants a daughter for each of its live members
+    # D-350, D-373: a dividing cluster's root wants a daughter for each of its live members
     # (`nmem`), and each other member is an event without one, so a round's daughters are
     # at most its events (`taken ≤ E`) with clusters too
     rng = Xoshiro(2043)

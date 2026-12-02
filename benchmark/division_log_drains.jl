@@ -1,4 +1,4 @@
-# The drains of the division log during a run of the logged gate cases (D-372 ruling 8): a
+# The drains of the division log during a run of the logged gate cases (D-373 ruling 8): a
 # drain before an event round happens when the log's bound (the events since the last read
 # point) would pass its length, `2 × capacity` rows. Not a timing; prints one line per case.
 #

@@ -6799,7 +6799,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   explicit go (the maintainer agreed on 2026-12-02 to delete them after the merge). No
   archive tag is pushed.
 
-## D-372 The division log: rulings for the build (2026-12-02; user rulings on issue #96; W1.9, P6.13; amends D-350)
+## D-373 The division log: rulings for the build (2026-12-02; user rulings on issue #96; W1.9, P6.13; amends D-350)
 
 - **Scope (Q1, option A).** The log exists exactly when the compiled model keeps cell
   serials (it divides and reads `birth`). The opt-in is the existing recipe

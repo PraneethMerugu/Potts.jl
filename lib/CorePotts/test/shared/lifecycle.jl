@@ -209,7 +209,7 @@ end
 
 """Run the lifecycle of `prob` alone for `rounds` MCS through a pipeline with an event log
 of `log_rows` rows (by default twice the capacity) and a walk bound of `items` (`nothing`:
-none), and check the log against the state (D-350, D-372). The daughters of a round are
+none), and check the log against the state (D-350, D-373). The daughters of a round are
 the slots whose serial is at least the counter before the round; each must be one record
 of that MCS, with a parent serial that was live before the round. Returns `(; complete,
 parents, contract, gaps, deferred, drains, lost, records, events)`: whether the records

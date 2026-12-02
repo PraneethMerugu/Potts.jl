@@ -184,7 +184,7 @@ function divisions_state()
     return [ownership => σ, kind => fill(:A, 100)]
 end
 
-# The division log (D-372): `GateDivisions` with cell serials (`@observed … ~ birth`), so
+# The division log (D-373): `GateDivisions` with cell serials (`@observed … ~ birth`), so
 # the timed event round writes 400 records; and an event-heavy form whose cells also switch
 # kind (A ↔ B, each with probability 1/2 per MCS): events without daughters, which add to
 # the log's bound but write no record (`benchmark/division_log_drains.jl` counts its drains)

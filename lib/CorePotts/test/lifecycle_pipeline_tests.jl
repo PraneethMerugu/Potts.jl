@@ -511,7 +511,7 @@ end
 @testitem "lifecycle pipeline: the event log records every daughter" setup = [
     CP_lifecycle_pipeline,
 ] tags = [:corepotts, :lifecycle] begin
-    # D-350, D-372: each daughter is one record of its MCS with a live parent's serial, and
+    # D-350, D-373: each daughter is one record of its MCS with a live parent's serial, and
     # each round takes at most as many daughters as it has events (`taken ≤ E`). Removals
     # and transitions are events without daughters: they count in the bound, not the log
     rng = Xoshiro(2041)
@@ -901,7 +901,7 @@ end
             occursin("_walk_tuple_set!", string(sf.func)),
         alloc.backtrace
     )
-    # The drain of a near-full event log (D-372) appends to the host record vector, which
+    # The drain of a near-full event log (D-373) appends to the host record vector, which
     # grows (amortized) on the rounds that drain: allowed, and measured at run time (the
     # bound and a drain into records with room allocate nothing,
     # `test/division_log_tests.jl`).

@@ -44,7 +44,7 @@ function transfer_divide_problem(; T = Float64, tspan = (0, 4))
     )
 end
 
-# the division fixture with cell serials, so with the division log (D-372)
+# the division fixture with cell serials, so with the division log (D-373)
 @potts_model TransferLogged begin
     @kinds medium A
     @variables m(cell) = 1.0
