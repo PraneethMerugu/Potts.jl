@@ -516,7 +516,7 @@ function compare_report(base_root, head_root; max_chars = typemax(Int))
     if isempty(d)
         println(io, "\nNo file changed any count.")
     elseif position(io) + sizeof(d) > max_chars
-        println(io, "\nThe changes by file are too long for a comment: see the job summary.")
+        println(io, "\nThe changes by file do not fit in a comment: see the job summary.")
     else
         println(io, "\n### Changes by file")
         print(io, d)
