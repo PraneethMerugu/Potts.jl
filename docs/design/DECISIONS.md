@@ -6804,7 +6804,8 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   "Latest" release.
 - **PC sync (2026-12-02).** `~/potts-queue/{ab,item,heavy-model,gate-parallel}.sh` are
   copied from `tools/pc/` at `62a585ac3`; the only differences were the
-  `OPENVT_PACKAGE_BULK` lines. `Pkg.resolve()` on the main checkout drops `SHA` and
+  `OPENVT_PACKAGE_BULK` lines. `tools/pc/kaimon-julia.sh`, which #144 had given the same
+  export in parallel, loses it and is copied too. `Pkg.resolve()` on the main checkout drops `SHA` and
   `TOML` from the PottsModels dependencies, and `Makie`, `MakiePotts` and
   `PottsModelsMakieExt` from its weak dependencies and extensions. The A/B base
   (`PottsWorktrees/nightly-base`, at `37615f07f`, before this merge) resolves with no
