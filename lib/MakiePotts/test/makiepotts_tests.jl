@@ -324,7 +324,6 @@ end
     @testset "MakiePotts package quality" begin
         qa_aqua(MakiePotts)
         qa_api_docs(MakiePotts; docs_dir = joinpath(@__DIR__, "..", "..", "..", "docs"))
-        qa_error_rules(pkgdir(MakiePotts))
     end
 end
 

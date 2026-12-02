@@ -6657,60 +6657,91 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   without a volume term, so their order does not matter. Volume and surface columns are
   still checked against a recount after threaded runs.
 
-## D-371 Tests check behavior and structure, not prose or source text (2026-12-01; user request, issue #134; amends D-085, D-285, D-297 and D-299)
+## D-371 Tests check behavior, not prose or source text; source counts are review stats (2026-12-01; user request, issue #134, and user ruling 2026-12-01 "no hard limits and AST checks that fingerprint the code"; amends D-051 R0, D-085, D-285, D-297 and D-299)
 
 - **Rule.** A test checks what the code does: values, types, thrown errors, logs, symbolic
-  trees, parsed ASTs, IR, counters and allocations. A test does not match regexes against
-  Markdown prose or against the text of source files. Such a test fails when the wording
-  changes and passes when the behavior is wrong. Formatting is the job of the Runic check
-  in CI.
+  trees, IR, counters and allocations. No test matches regexes against Markdown prose, and
+  no test scans source files, as text or as syntax trees, against a limit or an allowlist.
+  Such a test fails when the wording or the count changes, and passes when the behavior is
+  wrong. Formatting is the job of the Runic check in CI.
+- **Code stats replace the source scans.** `.github/ci/code_stats.jl` counts the source
+  patterns the code rules care about, on the merge base and on the head of each pull
+  request. The GitHub workflow `code-stats.yml` writes the comparison to its job summary
+  and to one pull request comment (marker `<!-- potts-code-stats -->`) that it updates on
+  every push. Nothing fails on the numbers. Where a count goes up, the author states why,
+  and the reviewer judges.
+  - **Stats.** Lines over 92 columns (tracked `.jl` files outside `docs/design/`,
+    `docs/references/` and the reproduction records); raw host transfers (`copyto!`,
+    `unsafe_copyto!`, `synchronize`, `Array(…)`, `Vector(…)` without `undef`,
+    `convert(Array, …)`, `adapt(Array, …)`) in `src` of Potts, CorePotts, LatticeFields
+    and LatticePDE outside `lib/CorePotts/src/transfers.jl`; model or author names in the
+    code of the core packages (the D-051 word list, outside comments and docstrings);
+    `error` and `ErrorException` calls, bare `catch`, `"please report"` invariants and
+    those outside `AssertionError`, `@generated`, unparameterized `::Function` arguments,
+    `Float64` fields of adapted structs, `@inbounds`, and `@inbounds` with no comment on
+    its line or the line above, in `src` and `ext` of every package.
+  - **Changes by file.** Per stat, the files whose count changed, with each new hit's line
+    and source text. Hits match between trees by file and text, so a moved line is not
+    new.
+  - **Review.** The reviewer rules of the Paseo Hub (`partials/reviewer-rules.md`) read the
+    comment. The label `stats:review` starts the Hub workflow `github-pr-stats`, which
+    classifies each change as a rule break, explained, or in need of a reason, and posts
+    one comment.
+  - **At this commit** (whole tree): 822 long lines, 122 raw host transfers, 1 model name
+    (the `act[target]` example in a `src/compile.jl` error message), 0 `error` calls, 0
+    bare `catch`, 10 invariants (all `AssertionError`), 0 `@generated`, 1 unparameterized
+    `::Function` argument (`lib/MakiePotts/src/recording.jl`, which no lint scanned), 0
+    `Float64` fields in adapted structs, 957 `@inbounds`, 568 of them with no comment on
+    their line or the line above.
 - **D-297: the process-ID guard is removed.** `qa_phase_tokens`, `qa_decision_ids`,
-  `qa_no_phase_names`, the Potts QA item "no development-process IDs in names, titles,
-  comments or messages" and `test/phase_names_allow.txt` are deleted. The rule of D-297
-  stays: public names, docs pages, docstrings and error messages do not cite process IDs.
-  Review enforces it.
+  `qa_no_phase_names`, the Potts QA item and `test/phase_names_allow.txt` are deleted. The
+  rule stays: public names, docs pages, docstrings and error messages do not cite process
+  IDs. Review enforces it; the stats do not count process IDs.
 - **D-299: the line-length check is removed.** `qa_long_lines`, `qa_line_allowlist`, the
-  Potts QA item "lines fit in 92 columns" and `test/line_length_allow.txt` are deleted.
-  Runic, its CI check and the 92-column limit stay. Runic does not wrap long lines, so the
-  limit is now a review rule. The D-299 follow-up on the 01 and 15 page tables no longer
-  blocks anything: the whole-file allowlist entries are gone with the check.
+  Potts QA item and `test/line_length_allow.txt` are deleted. Runic, its CI check and the
+  92-column limit stay. Runic does not wrap long lines, so the limit is a review rule with
+  a stat. The D-299 follow-up on the 01 and 15 page tables no longer blocks anything.
 - **D-085: the raw-transfer QA guard is removed.** `RAW_TRANSFER`, `RAW_TRANSFER_ALLOW`,
-  `_raw_transfer_hits` and the Potts QA item "no raw host transfer outside the counted
-  helpers" are deleted. The counters, the counting helpers, the device targets of
-  `transfer_counters_tests.jl`, the exact counts and the Metal wait identity
-  (waits = `syncs + 2 × transfers`) in `test/transfer_counts_tests.jl` stay.
-  - **Gap.** The wait identity is Metal-only (ROCm skips it, D-157). On ROCm and the other
-    non-Metal devices, a raw copy that bypasses the helpers and writes into a buffer that
-    already exists is neither counted nor allocated, so no test fails. A raw copy that
-    allocates a host array fails a zero-allocation test only if one covers that path.
+  `_raw_transfer_hits` and the Potts QA item are deleted; the raw-transfer stat replaces
+  them and also covers LatticeFields and LatticePDE. The counters, the counting helpers,
+  the device targets of `transfer_counters_tests.jl`, the exact counts and the Metal wait
+  identity (waits = `syncs + 2 × transfers`) in `test/transfer_counts_tests.jl` stay.
+  - **Gap.** The wait identity is Metal-only (ROCm skips it, D-157). On ROCm, a raw copy
+    into a buffer that already exists is neither counted nor allocated, so no test fails;
+    the stat shows it to the reviewer.
+- **D-051 R0: the source scan is removed.** `_privileged_hits`, its JuliaSyntax kind
+  helpers and `test/privileged_allow.txt` are deleted; the model-name stat replaces them.
+  The Potts QA item "no model-named public names" stays: it checks the names a model or
+  hand-written problem can reach (`names(Potts)`, `names(CorePotts)`, `Potts.DSL`), not
+  source text.
+- **The error-form and code lints are removed.** `qa_error_rules` (no `error` calls, no
+  bare `catch`, invariants through `AssertionError`, and a per-package list of the files
+  that hold invariants) and `qa_code_lints` (`@generated`, `::Function` arguments,
+  `Float64` in adapted structs), with their negative controls, leave every package's QA
+  suite. Each is now a stat. The code rules in `CLAUDE.md` are unchanged.
 - **D-285: the testset "DSL vocabulary is documented" is removed.** It read
   `docs/src/manual` with regexes. A unit test replaces it for `connectivity`: an unknown
   rule throws an `ArgumentError` that names the rule and the four accepted rules, and each
   accepted rule builds. The surface of `Potts.DSL` is still reviewed in its diff.
-  - **Gap.** No test now requires each `Potts.DSL` name to be documented. 37 of the 62
-    names have no docstring bound to Potts's own name.
-- **Other text scans removed** (not tied to a numbered decision).
-  - `qa_source_rules` (a banned-name regex and a search for the string `"@generated"`).
-    The AST check of D-051 (`_privileged_hits`) now also scans `lib/LatticePDE/src`.
-    `qa_code_lints` (AST: `@generated`, unparameterized `::Function` arguments, `Float64`
-    fields in adapted structs) now also runs for LatticeFields and LatticePDE. CorePotts
-    already ran it.
-  - `_QA_STALE_FRONTEND_RE` and `allowed_bcs_files`. The AST checks of the error rules
-    stay. The `@bcs` refusal is tested by its error type and remedy text in
-    `test/fields_couple_checks_tests.jl`.
-  - The Markdown scans in the PottsModels acceptance files: sections W and N of
-    `modelingtoolkit_claims_tests.jl`, and one docs item each in
-    `initial_state_tests.jl`, `predicate_source_tests.jl` and
-    `mean_squared_displacement_tests.jl`. Claim C8 now walks the symbolic equations: `c`
-    has a rate equation in `Potts.fields(sys)` that applies `laplacian`, and no equation of
-    the system or its ODE systems names `c`.
+  - **Gap.** No test requires each `Potts.DSL` name to be documented. 37 of the 62 names
+    have no docstring bound to Potts's own name.
+- **Other text scans removed.** `qa_source_rules` (a banned-name regex and a search for
+  the string `"@generated"`); `_QA_STALE_FRONTEND_RE` and `allowed_bcs_files` (the `@bcs`
+  refusal is tested by its error type and remedy text in
+  `test/fields_couple_checks_tests.jl`); and the Markdown scans in the PottsModels
+  acceptance files: sections W and N of `modelingtoolkit_claims_tests.jl`, and one docs
+  item each in `initial_state_tests.jl`, `predicate_source_tests.jl` and
+  `mean_squared_displacement_tests.jl`. Claim C8 now walks the symbolic equations: `c` has
+  a rate equation in `Potts.fields(sys)` that applies `laplacian`, and no equation of the
+  system or its ODE systems names `c`.
 - **Kept.** `@test_logs` and `@test_throws` checks, LLVM IR checks, the release and page
-  privacy checks, Aqua, ExplicitImports, JET, AllocCheck, `qa_api_docs`, `qa_code_lints`,
+  privacy checks, Aqua, ExplicitImports, JET, AllocCheck, `qa_api_docs`,
   `qa_mtk_system_interface`, `qa_sciml_interface` and claims C1 to C9.
 - **Open.**
   1. The item "transfer counters: the host-transfer audit document" in
      `transfer_counters_tests.jl` still matches headings, model names and roadmap IDs in
      `docs/design/research/gpu-host-transfer-audit.md`. It breaks this rule and is left
      for a follow-up.
-  2. The ROCm raw-transfer gap above.
-  3. Docstrings for the 37 undocumented `Potts.DSL` names.
+  2. Docstrings for the 37 undocumented `Potts.DSL` names.
+  3. The label `stats:review` must exist in the repository, and the Hub reads
+     `.paseo/workflows/` from `main`, so `github-pr-stats` starts after the merge.

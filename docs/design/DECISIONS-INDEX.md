@@ -12,8 +12,8 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-016`, `D-105`, `D-107`, `D-118`, `D-121`–`D-124`, `D-130`, `D-132` | Deterministic codegen fingerprints & hash independence | **Active** for codegen determinism (`D-107`, `D-132`); **Retired** for hardcoded test-file pin literals (`D-274`, `D-275`). |
 | `D-025`, `D-095`, `D-181`, `D-297` | Maintainer gates, MIT license (`D-181`), early cut-over (`D-095`), no dev IDs in public docs (`D-297`) | **Active** (never force-push `D-025`; `monorepo` → `main` cut-over complete; `D-297` regex guard removed by `D-371`, the rule stays and review enforces it). |
 | `D-029`, `D-030`, `D-031`, `D-032` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment | **Active** foundational principles. |
-| `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active** (`D-299` line-length QA check removed by `D-371`; 92 columns is a review rule). |
-| `D-287`, `D-290`, `D-293`, `D-294`, `D-298`, `D-371` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards), behavior and structure tests over prose and source-text regexes (`D-371`) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container). |
+| `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active** (`D-299` line-length QA check removed by `D-371`; 92 columns is a review rule with a code stat). |
+| `D-287`, `D-290`, `D-293`, `D-294`, `D-298`, `D-371` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards), behavior tests, no prose or source scans, per-PR code stats (`D-371`) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container). |
 
 ## 2. Checkerboard, Read Layer & Kernels
 
@@ -54,7 +54,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 
 | IDs | Topic | Status & Key Notes |
 |---|---|---|
-| `D-049`–`D-051`, `D-146`, `D-154`–`D-156`, `D-172`, `D-183`, `D-185`, `D-195`, `D-249`, `D-300`, `D-325`, `D-326`, `D-332`, `D-349` | 12 paper models scope, paper-over-code, deviations tables, ship provisional, no speed claims, per-cell colors, privacy (`D-183`, `D-195`), American spelling (`D-249`), `SciMLStyle` docstrings (`D-326`), parallel-first model plan (`D-332`, `D-349`) | **Active** (re-freeze clauses in early model entries are historical after `D-275`; `D-332` amended by `D-343`, `D-351`, `D-354`, `D-370`). |
+| `D-049`–`D-051`, `D-146`, `D-154`–`D-156`, `D-172`, `D-183`, `D-185`, `D-195`, `D-249`, `D-300`, `D-325`, `D-326`, `D-332`, `D-349` | 12 paper models scope, paper-over-code, deviations tables, ship provisional, no speed claims, per-cell colors, privacy (`D-183`, `D-195`), American spelling (`D-249`), `SciMLStyle` docstrings (`D-326`), parallel-first model plan (`D-332`, `D-349`) | **Active** (re-freeze clauses in early model entries are historical after `D-275`; `D-051` R0 source scan is a code stat since `D-371`; `D-332` amended by `D-343`, `D-351`, `D-354`, `D-370`). |
 | `D-068`, `D-069`, `D-071`, `D-082`, `D-142`, `D-143`, `D-152`, `D-163`, `D-191`, `D-241` | **10 Akeeb 2026** (`InsertUntil`, `find_peaks`, `μ = 24`, FULL extras, CC3D 4.3.1 vs ≥ 4.7.0) | **Active / Shipped**. |
 | `D-063`, `D-106`, `D-144`, `D-151`, `D-166`, `D-239` | **09 Graner–Glazier** (`MARGIN = 60`, `V-PRE7`, late coarsening deviation) | **Active / Shipped**. |
 | `D-098`, `D-153`, `D-184`, `D-200`, `D-202`, `D-240` | **01 Merks 2006/2008** (`P6.3f` video clock overlays & `P6.3g-v` video re-render open) | **Active / Shipped Provisional**. |

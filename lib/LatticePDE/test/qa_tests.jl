@@ -34,11 +34,6 @@ end
             nonpublic_explicit = (:VarDomainPairing,),
             nonpublic_qualified = (:get_unit,)
         )
-        qa_code_lints(joinpath(@__DIR__, ".."))
-        qa_error_rules(
-            joinpath(@__DIR__, "..");
-            reviewed_invariants = ["src/lower.jl", "src/lower.jl", "src/problems.jl"]
-        )
     end
 end
 

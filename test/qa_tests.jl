@@ -107,9 +107,9 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
-# D-051 R0: no model- or author-named code in the core packages. Identifiers, macro names,
-# symbols and non-doc strings are scanned (comments and docstrings may cite sources);
-# identifiers are split on `_` and camel case. Exceptions live in `privileged_allow.txt`.
+# D-051 R0: no model- or author-named public names. Names are split on `_` and camel case.
+# Model or author names in the core packages' source are a code stat for review
+# (`.github/ci/code_stats.jl`, D-371), not a test.
 const _DENY = [
     "merks", "wortel", "niculescu", "graner", "glazier", "akeeb", "jiang", "bauer", "zajac",
     "starruss", "myxo", "fortuna", "osborne", "chaste", "artistoo",
@@ -132,51 +132,6 @@ function _denied(s)
             for d in _DENY
             if any(t -> t == d || (length(d) > 4 && occursin(d, t)), _tokens(s))
     ]
-end
-
-const JS = Base.JuliaSyntax
-# The kind names are resolved at run time: Julia 1.13 removed `K"MacroName"` and spells a
-# macro name as a `macro_name` node around a plain `Identifier` leaf (value `:name`), where
-# 1.12 and earlier have one `MacroName` leaf whose value is `Symbol("@name")`. A macro name
-# keeps the `@` its allowlist key has always had, either way (`_macro_text`), so both
-# versions report the same hits on the same lines.
-function _js_kind(name)
-    return try
-        JS.Kind(name)
-    catch
-        nothing
-    end
-end
-const _K_IDENT = _js_kind("Identifier")
-const _K_STRING = _js_kind("String")
-const _K_MACRO = _js_kind("MacroName")        # 1.12 and earlier
-const _K_MACRO_NODE = _js_kind("macro_name")  # 1.13 and later
-const _K_DOC = _js_kind("doc")
-_macro_text(s) = startswith(s, '@') ? s : "@" * s
-
-function _privileged_hits(file)
-    root = JS.parseall(JS.SyntaxNode, read(file, String); filename = file)
-    out = Tuple{Int, String}[]
-    function walk(n, indoc, inmacro)
-        k = JS.kind(n)
-        if k == _K_DOC
-            foreach(((i, c),) -> walk(c, i == 1, false), enumerate(JS.children(n)))
-            return
-        end
-        indoc && return
-        if JS.is_leaf(n)
-            if k == _K_IDENT || k == _K_STRING || (_K_MACRO !== nothing && k == _K_MACRO)
-                s = string(n.val)
-                inmacro && (s = _macro_text(s))
-                isempty(_denied(s)) || push!(out, (JS.source_location(n)[1], s))
-            end
-        else
-            m = inmacro || (_K_MACRO_NODE !== nothing && k == _K_MACRO_NODE)
-            foreach(c -> walk(c, false, m), JS.children(n))
-        end
-    end
-    walk(root, false, false)
-    return out
 end
 
 # ExplicitImports guardrails (CLAUDE.md code rules). Every name Potts uses is
@@ -537,33 +492,9 @@ end
     end
 end
 
-@testitem "QA: no model-named code in the core packages" setup = [QaSetup] tags = [
-    :potts,
-    :qa,
-] begin
-    @testset "QA: no model-named code in the core packages" begin
-        root = joinpath(@__DIR__, "..")
-        allow = Set(
-            strip(first(split(l, "   #")))
-                for l in eachline(joinpath(@__DIR__, "privileged_allow.txt"))
-                if !startswith(l, "#") && !isempty(strip(l))
-        )
-        bad = String[]
-        for d in (
-                    "src", "lib/CorePotts/src", "lib/LatticeFields/src",
-                    "lib/LatticePDE/src", "lib/MakiePotts/src",
-                ),
-                (dir, _, fs) in walkdir(joinpath(root, d)), f in fs
-
-            endswith(f, ".jl") || continue
-            rel = relpath(joinpath(dir, f), root)
-            for (line, s) in _privileged_hits(joinpath(dir, f))
-                "$rel:$s" in allow || push!(bad, "$rel:$line $s")
-            end
-        end
-        isempty(bad) || @error "model-named code in core packages" bad
-        @test isempty(bad)
-        # and none among the names a model or hand-written problem can reach
+@testitem "QA: no model-named public names" setup = [QaSetup] tags = [:potts, :qa] begin
+    @testset "QA: no model-named public names" begin
+        # none among the names a model or hand-written problem can reach
         for ns in (names(Potts), names(CorePotts), collect(keys(Potts.DSL)))
             @test all(n -> isempty(_denied(string(n))), ns)
         end
@@ -586,11 +517,6 @@ end
             Potts;
             submodules = (Potts.Fields,),
             docs_dir = joinpath(@__DIR__, "..", "docs")
-        )
-        qa_error_rules(
-            joinpath(@__DIR__, "..");
-            # the read-set check of the copy step's code (`src/codegen.jl`)
-            reviewed_invariants = ["src/codegen.jl"]
         )
         @test Base.get_extension(Potts, :PottsDynamicQuantitiesExt) !== nothing
         if PottsDevices.device_name() == "rocm"
@@ -738,12 +664,5 @@ end
         )
         @test isempty(Base.invokelatest(qa_export_clashes, ours, upstream))
         qa_export_clash_control()
-    end
-end
-
-@testitem "QA: AST and type lints (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
-    @testset "QA: AST and type lints (Potts)" begin
-        qa_code_lints(pkgdir(Potts))
-        qa_code_lints_control()
     end
 end

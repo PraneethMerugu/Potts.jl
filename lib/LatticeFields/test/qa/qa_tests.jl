@@ -127,18 +127,6 @@ end
     end
 end
 
-@testitem "source rules" setup = [LF_qa_qa] tags = [:latticefields, :qa] begin
-    @testset "source rules" begin
-        root = dirname(@__DIR__) |> dirname
-        qa_code_lints(root)
-        qa_error_rules(
-            root; reviewed_invariants = [
-                "src/compile/emit.jl", "src/problems/tangent.jl",
-            ]
-        )
-    end
-end
-
 # JET's error analysis of the whole package: undefined names and fields (D-298)
 @testitem "JET package analysis" setup = [LF_qa_qa] tags = [:latticefields, :qa] begin
     @testset "JET package analysis" begin
