@@ -36,9 +36,11 @@ the consortium repository), step for step:
    vertex, so points carved into the closing edge come first.
 
 The arithmetic follows the C++ operation for operation, without fused multiply-adds. The
-result is identical to the reference (`metrics.cpp` built with `-ffp-contract=off`) on the
-25 OpenVT parameter-plane colonies and on fuzzed clouds without ties
-(`test/acceptance/openvt_analysis_port_tests.jl`). It departs from the reference in two
+result is identical to the reference (`metrics.cpp` built with `-ffp-contract=off`) on
+hand-built point sets and on three jittered clouds without ties
+(`test/acceptance/openvt_analysis_port_tests.jl`). It was also
+identical on the 25 OpenVT parameter-plane colonies while that check ran; the check read
+the consortium's data and was removed. It departs from the reference in two
 places, both listed in `docs/design/research/model-specs/15_openvt_monolayer.md`. In both,
 the reference's result depends on chance, and this one is the correct hull:
 

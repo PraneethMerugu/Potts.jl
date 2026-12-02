@@ -36,9 +36,11 @@ are accepted (`metrics.cpp` would keep the `\\r` in the last header name). A fil
 Unlike `metrics.cpp`, an `n` column is not required.
 
 The sums run in `metrics.cpp`'s order with no fused multiply-adds. The output of
-[`openvt_metrics_line`](@ref) is identical to `metrics.cpp -ffp-contract=off` on the 25
-OpenVT parameter-plane colonies and on fuzzed clouds without ties
-(`test/acceptance/openvt_analysis_port_tests.jl`). It departs from the reference where the
+[`openvt_metrics_line`](@ref) is identical to `metrics.cpp -ffp-contract=off` on
+hand-built files and on three jittered clouds without ties
+(`test/acceptance/openvt_analysis_port_tests.jl`). It was also
+identical on the 25 OpenVT parameter-plane colonies while that check ran; the check read
+the consortium's data and was removed. It departs from the reference where the
 reference's boundary depends on chance: its Graham order for points collinear with the
 pivot, and its R-tree pruning next to near-parallel edges
 (`docs/design/research/model-specs/15_openvt_monolayer.md`). In both cases this boundary is
