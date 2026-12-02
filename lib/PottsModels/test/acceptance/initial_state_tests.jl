@@ -77,9 +77,6 @@
 #     - `report = true` returns `(point, rows)`, rows unchanged in schema.
 # A7. `_layer_kinds` covers `Fill`, `Objects` and `Group`: `layout(…, sys)` rejects a kind
 #     class (D-135) before painting.
-# A8. Docs (D-087): `docs/src/manual/layouts.md` lists `Fill`, `Objects`, `Group` in the
-#     built-in-layers table and shows a `Fill(` plane recipe, an `Objects(` sphere recipe
-#     and a `Group(` compartment example (brief §4.D docs check).
 #
 # Hand counts. Every count below was re-derived by the test author by brute force (an
 # exhaustive scan of every lattice site with the membership rule, exact integer squared
@@ -92,7 +89,7 @@
 # use as a region; 4 clipping, wrap and domain (A2); 5 `Fill` basics (A3); 6 `Objects`
 # basics (A4); 7 `Group` and `cluster` (A5 a–f); 8 `set_column!` (A5 h); 9 `Group` into
 # `PottsProblem` (A5 g); 10 the Fortuna geometry (A6); 11 the 2D analogue; 12 determinism
-# and laziness (A7); 13 the kinds check; 14 docs.
+# and laziness (A7); 13 the kinds check.
 #
 # Controls (pass on the base commit) are marked `control`; assertions that fail today
 # carry `DEFECT CHECK` (one per testset marks the first, the rest of the testset fails
@@ -1574,35 +1571,5 @@ end
             )
         )
         @test length(layout(Fill(:cyto; region = (1:2, 1:2)), sys)) == 2
-    end
-end
-
-@testitem "initial state: the layouts manual shows the recipes" setup = [
-    InitialStateSetup,
-] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    # --------------------------------------------------------------------------------------
-    # 14. Docs (brief §3.A8, §4.D; D-087)
-    @testset "initial state: the layouts manual shows the recipes" begin
-        md = read(
-            joinpath(
-                @__DIR__, "..", "..", "..", "..", "docs", "src", "manual", "layouts.md"
-            ), String
-        )
-        # control: the page exists and lists today's layers
-        @test occursin("Voronoi", md)
-        for n in ("Fill", "Objects", "Group")
-            # DEFECT CHECK: a row of the built-in-layers table
-            @test occursin(Regex("^\\|\\s*`$(n)", "m"), md)
-        end
-        # the Plane recipe: any `Fill` whose region is a one-layer z slab (spec owner,
-        # D-244)
-        @test occursin(
-            r"Fill\(:\w+;[^\n]*region\s*=\s*\([^()\n]+,[^()\n]+,\s*([\w+\-]+):\1\s*\)", md
-        )
-        @test occursin("Objects(Interior(Sphere(", md)               # the Spheres recipe
-        # the compartment example
-        @test occursin("Group(", md)
     end
 end

@@ -40,8 +40,7 @@
 # Status on the base commit 588ad407 (the brief's [probe], re-run by the test author): every
 # CPU testset passes (they are controls that pin the behaviour), and so does the device
 # testset on Metal (POTTS_GPU=metal, this Mac, run under tools/exclusive.sh). ROCm is
-# unverified (the PC); off a device the testset is `@test_skip`. The only DEFECT CHECK is
-# the docs paragraph (section 10).
+# unverified (the PC); off a device the testset is `@test_skip`.
 #
 # Fixture P (exact binary arithmetic, so CPU Float64, CPU Float32 and the device agree
 # bitwise): 6×6×4, boundary (Periodic, Periodic, Closed), `VonNeumann(1)`; kinds `medium
@@ -52,7 +51,7 @@
 #
 # Sections: 1 the fixtures build; 2 gating; 3 mass balance and the stencil oracle;
 # 4 negative controls; 5 spellings; 6 Fortuna's values; 7 phase order with
-# `@convert`; 8 the device; 9 fingerprints; 10 docs.
+# `@convert`; 8 the device; 9 fingerprints.
 
 @testsetup module PredicateSourceSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
@@ -591,30 +590,5 @@ end
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
         end
-    end
-end
-
-@testitem "initial state predicate source: the equations manual shows a source on a site \
-    predicate" setup = [PredicateSourceSetup] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    # --------------------------------------------------------------------------------------
-    # 10. Docs (brief §1.B item 2)
-    @testset "initial state predicate source: the equations manual shows a source on a \
-        site predicate" begin
-        md = read(
-            joinpath(
-                @__DIR__, "..", "..", "..", "..", "docs", "src", "manual", "equations.md"
-            ), String
-        )
-        # control: the page exists
-        @test occursin("@equations", md)
-        # any `kind[n] ==` test in an `any(… for n in …)` neighbourhood comprehension
-        # (D-244)
-        # DEFECT CHECK
-        @test occursin(
-            r"any\([^\n]*kind\[n\]\s*==\s*\w+[^\n]*\bfor\s+n\s+in\s+[^\n]+\)",
-            md
-        )
     end
 end

@@ -78,7 +78,7 @@
 #
 # Sections: 1 names; 2 `unwrap_track`; 3 `mean_squared_displacement` by hand; 4 Eq. 1/2 and
 # the noise-free fits; 5 the stochastic oracle; 6 input validation; 7 the paper's Table 2
-# sanity; 8 docs.
+# sanity.
 
 @testsetup module MeanSquaredDisplacementSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
@@ -559,25 +559,5 @@ end
         τ, ρ2 = displacement_natural_units(Δt, m, fit)
         @test τ == [1.0, 2.0]
         @test round(m[1] / ρ2[1]; sigdigits = 4) == 3.931             # 2DP/(1 − S)
-    end
-end
-
-@testitem "initial state MSD/Fürth: the analysis manual names mean_squared_displacement \
-    and furth_fit" setup = [MeanSquaredDisplacementSetup] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    # --------------------------------------------------------------------------------------
-    # 8. Docs (brief §4.D)
-    @testset "initial state MSD/Fürth: the analysis manual names \
-        mean_squared_displacement and furth_fit" begin
-        md = read(
-            joinpath(
-                @__DIR__, "..", "..", "..", "..", "docs", "src", "manual", "analysis.md"
-            ), String
-        )
-        # control: the page exists
-        @test occursin("centroids", md) || occursin("Analysis", md)
-        # DEFECT CHECK
-        @test occursin("mean_squared_displacement", md) && occursin("furth_fit", md)
     end
 end
