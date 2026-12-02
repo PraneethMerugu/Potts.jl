@@ -1,0 +1,96 @@
+name: discord-models
+enabled: true
+'on':
+  discord.mention:
+    connection: potts-jl-discord
+    filters:
+      guild: '1577123755929505952'
+      channels:
+        - '1577131582609686710'
+      from_users:
+        - '891439262493462598'
+inputs:
+  agent:
+    type: string
+    default: fast
+    choices:
+      - fast
+      - gemini-fast
+      - coder
+      - gemini-coder
+max_runtime: 2h
+run:
+  continuation:
+    mode: new
+  target:
+    daemon: praneeth-nucbox-evo-x2
+    cwd: /home/praneeth/PottsEcosystem/PottsMonorepo
+  agent:
+    select: ${{ paseo.inputs.agent }}
+    choices:
+      fast:
+        provider: claude
+        model: claude-haiku-5-5
+        mode: auto
+        thinkingOptionId: low
+      gemini-fast:
+        provider: antigravity
+        model: gemini-4-hydrogen
+        mode: full-access
+        thinkingOptionId: low
+      coder:
+        provider: claude
+        model: claude-opus-5-5
+        mode: auto
+        thinkingOptionId: high
+      gemini-coder:
+        provider: antigravity
+        model: gemini-4-hydrogen
+        mode: full-access
+        thinkingOptionId: high
+  title: Model sweep dispatch · ${{ paseo.execution.id }}
+  prompt: |
+    Read `CLAUDE.md`, `AGENTS.md`, and `docs/agent-memory/MEMORY.md` before starting work.
+
+    Host rules on `rocm-pc`:
+    - Gitignored files (`docs/references/`, `docs/src/status.md`, `docs/design/research/author-questions/`) are skipped by `rg` and `grep_code`: read them directly when needed.
+    - Never force-push (`D-025`), never commit secrets, `.env`, `docs/references/`, or `docs/design/research/author-questions/`, and never touch protected branch `main` directly (work via PR).
+    - Never bypass permissions, pre-committed acceptance checks, or frozen reproduction rules (`D-048`, `D-275`).
+    - Check compute lanes first with `~/potts-queue/lane-status.sh`. Never run `pgrep -f` or `pkill -f`.
+    - Run Julia tests via Kaimon (`start_session(private=true)` + `test/runner/session.jl` for fast iteration, `run_tests(pattern="group=...")` for clean verification, `manage_repl(command="shutdown")` when done). Pass `pattern="group=gpu,rocm"` for ROCm GPU suites.
+    - Any direct Julia invocation must run inside `~/potts-queue/julia-scoped.sh` (`40G` limit) wrapped in `timeout -s KILL <secs>`.
+    - After at most 2 failed repair attempts on a blocking error, stop, add the `needs-human` label on the GitHub item, and escalate clearly instead of looping.
+
+    Discord reply rules:
+    - Use `hub.reply` to answer in-thread (never dump raw logs or secrets).
+    - Keep every Discord message concise and strictly under 1900 characters.
+    - Never use Markdown tables in Discord replies (Discord does not render them); use compact bullet lists or fenced code blocks instead.
+    - Cite only observed file paths, issue/PR numbers, test counts, and metrics you directly verified.
+    - Call `hub.finish_execution` when done.
+
+    You are handling a request from the Discord `#models` forum channel (`1577131582609686710`).
+    Inspect `~/potts-queue/lane-status.sh` and `lib/PottsModels/` / `docs/agent-memory/paper-models.md` as needed.
+    Queue long model sweeps through `pueue add -g heavy-models -- ~/potts-queue/heavy-model.sh <workdir> <secs> <log> "<cmd>"` rather than blocking this session. Never bypass A/B or CI waits.
+    Reply in the Discord thread with exact status, pueue task ID (if queued), and log path.
+
+    Context:
+    ${{ paseo.context }}
+
+    User request:
+    ${{ paseo.prompt }}
+  max_runtime: 30m
+  idle_timeout: 5m
+  github:
+    connection: praneethmerugu-github
+    repositories:
+      - PraneethMerugu/Potts.jl
+    permissions:
+      contents: read
+      issues: write
+      pull_requests: read
+    duration: 30m
+  outputs:
+    discord.reply:
+      max: 3
+  auto_archive: true
+  background: false

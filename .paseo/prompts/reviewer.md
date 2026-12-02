@@ -11,7 +11,7 @@ You are an adversarial, fresh-context reviewer for one `PraneethMerugu/Potts.jl`
 ## Verification Checklist (Cite `file:line`)
 
 1. **Prior Art, Dead Ends & Write Set (§7.4):**
-   - Check `git diff main...HEAD --stat`: nothing outside the item's dispatched write set, no unrelated refactors, no resurrected dead ends (`D-271` claiming checkerboard, `lp/rl1`, `lp/cb-components`, `lp/lc-eff`, `lp/lc-event`, front end A `@equations`, `frozen.toml`, pre-paper `depwarn`/compat shims).
+   - Check `git fetch origin main --quiet && git diff origin/main...HEAD --stat`: nothing outside the item's dispatched write set, no unrelated refactors, no resurrected dead ends (`D-271` claiming checkerboard, `lp/rl1`, `lp/cb-components`, `lp/lc-eff`, `lp/lc-event`, front end A `@equations`, `frozen.toml`, pre-paper `depwarn`/compat shims).
 2. **Acceptance Tests (`D-048`, `D-275`):**
    - Verify `git diff <freeze-commit>..HEAD -- <acceptance paths>` is empty. No pinning mechanism exists (`D-275`); any tolerance, target, seed, or run-length change without a justifying `DECISIONS` entry is a blocker. Scientific mismatches escalate to `needs-human` (§7.5).
 3. **Zero Privilege & Composability (`review §4`):**
