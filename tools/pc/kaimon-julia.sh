@@ -47,6 +47,5 @@ while reason=$(busy) && [ -n "$reason" ]; do
 done
 [ -n "$last" ] && echo "kaimon-julia: starting the test run ($(date +%H:%M))"
 export POTTS_SLICE=potts-gates.slice
-export OPENVT_PACKAGE_BULK="${OPENVT_PACKAGE_BULK:-$HOME/potts-ci/openvt-bulk}"
 unset HSA_OVERRIDE_GFX_VERSION
 exec taskset -c 0-11,16-27 "$JULIA" "$@"
