@@ -95,6 +95,7 @@
 "acceptance/update_rules_tests.jl" = 7.0
 "acceptance/voronoi_shapes_tests.jl" = 13.0
 "akeeb_initial_state_tests.jl" = 9.0
+"analysis_compare_tests.jl" = 3.0
 "analysis_morphology_tests.jl" = 5.0
 "analysis_tests.jl" = 13.0
 "callback_set_heap_tests.jl" = 11.0
@@ -104,7 +105,9 @@
 "fortuna_sibling_tests.jl" = 8.0
 "guardrails_tests.jl" = 79.0
 "mechanisms_tests.jl" = 50.0
+"openvt_algorithms_tests.jl" = 20.0
 "openvt_analysis_tests.jl" = 4.0
+"openvt_chain_tests.jl" = 12.0
 "papers_tests.jl" = 60.0
 "published_models_tests.jl" = 20.0
 "qa_tests.jl" = 121.0
@@ -116,16 +119,5 @@
 "reproductions/09_cell_sorting_tests.jl" = 19.0
 "reproductions/10_akeeb_tests.jl" = 19.0
 "reproductions/14_fortuna_protocol_tests.jl" = 20.0
-"reproductions/15_openvt_calibration_tests.jl" = 4.0
-"reproductions/15_openvt_checkerboard_page_tests.jl" = 2.0
-"reproductions/15_openvt_checkerboard_tests.jl" = 8.0
-"reproductions/15_openvt_f1_f4_tests.jl" = 30.0
-"reproductions/15_openvt_f3_f8_tests.jl" = 29.0
-"reproductions/15_openvt_f5_tests.jl" = 35.0
-"reproductions/15_openvt_manuscript_draft_tests.jl" = 95.0
-"reproductions/15_openvt_package_delivery_tests.jl" = 8.0
-"reproductions/15_openvt_package_tests.jl" = 13.0
-"reproductions/15_openvt_page_tests.jl" = 5.0
-"reproductions/15_openvt_sweeps_tests.jl" = 13.0
 "siblings_tests.jl" = 40.0
 "tutorial_models_tests.jl" = 4.0

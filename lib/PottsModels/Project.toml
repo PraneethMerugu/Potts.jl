@@ -10,18 +10,13 @@ LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Potts = "e4c62a4c-8889-4cc8-ad3a-75efc86c53b9"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
-SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
-TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [weakdeps]
 AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
-Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
-MakiePotts = "95794c00-c762-4965-bf31-de18bcca2bc9"
 
 [extensions]
 PottsModelsAMDGPUExt = "AMDGPU"
-PottsModelsMakieExt = ["Makie", "MakiePotts"]
 
 [sources]
 Potts = {path = "../.."}
@@ -31,12 +26,8 @@ AMDGPU = "2"
 DelimitedFiles = "1"
 FFTW = "1"
 LinearAlgebra = "1"
-Makie = "0.24"
-MakiePotts = "0.4"
 Potts = "0.4"
 Printf = "1"
 PrecompileTools = "1"
-SHA = "0.7, 1"
 SciMLBase = "3"
-TOML = "1"
 julia = "1.12"

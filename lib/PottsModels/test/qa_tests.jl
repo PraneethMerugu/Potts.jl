@@ -4,8 +4,6 @@
 using Test, Potts, PottsModels
 using Potts: CorePotts
 using AllocCheck: AllocCheck
-using CairoMakie: CairoMakie
-using MakiePotts: MakiePotts
 using JET: @test_opt
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "qa_common.jl"))
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
@@ -17,8 +15,7 @@ end
             # `check_extras = false`: workspace test-only deps live in test/Project.toml.
             qa_aqua(PottsModels; deps_compat = (; check_extras = false))
             # the piracy check inside each loaded extension
-            exts = qa_extension_piracies(PottsModels)
-            @test Base.get_extension(PottsModels, :PottsModelsMakieExt) in exts
+            qa_extension_piracies(PottsModels)
         end
 
         @testset "ExplicitImports" begin
@@ -27,13 +24,12 @@ end
             qa_explicit_imports(PottsModels; nonpublic_explicit = (:R2HC, :r2r))
         end
 
-        @testset "API docs and extensions" begin
+        @testset "API docs" begin
             qa_api_docs(
                 PottsModels;
                 submodules = (PottsModels.Analysis,),
                 docs_dir = joinpath(@__DIR__, "..", "..", "..", "docs")
             )
-            @test Base.get_extension(PottsModels, :PottsModelsMakieExt) !== nothing
         end
 
         @testset "JET and AllocCheck" begin

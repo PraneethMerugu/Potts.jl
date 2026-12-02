@@ -103,10 +103,8 @@ const OVT_LATTICE37_HULL = [
     29, 30, 24, 23, 13, 9, 4, 1, 2, 6, 7, 3, 8, 14, 15, 16, 17, 18, 19, 20, 12, 22,
     21, 28, 36, 35, 34, 33, 32, 31, 37,
 ]
-# `PottsModels.openvt_frame` (D-173): the O1 rows.
-# `reproductions/15_openvt_f3_f8_tests.jl` checks a hand-built fixture; here random tilings
-# with ids touching the lattice edges, dead and absent ids, against a brute-force neighbour
-# scan
+# `PottsModels.openvt_frame` (D-173): the O1 rows. Random tilings with ids touching the
+# lattice edges, dead and absent ids, against a brute-force neighbour scan
 function ovt_frame_oracle(σ, c)
     s = Set{Int}()
     for I in CartesianIndices(σ)
@@ -283,49 +281,6 @@ end
         @test h == ovt_brute_hull(OVT_LATTICE37; concavity = 1.5)
         # the pruned C++ answer lacks point 23; it is a valid candidate here
         @test OVT_LATTICE37[23] in h
-    end
-end
-
-@testitem "OpenVT analysis: Artistoo frame 1656 (D12; OPENVT_MONOLAYER_REPO)" setup = [
-    OpenVTAnalysisSetup,
-] tags = [
-    :pottsmodels, :core,
-] begin
-    # ── D12 on a consortium frame (gated: OPENVT_MONOLAYER_REPO, never copied into git)
-    # ─────────
-    @testset "OpenVT analysis: Artistoo frame 1656 (D12; OPENVT_MONOLAYER_REPO)" begin
-        repo = get(ENV, "OPENVT_MONOLAYER_REPO", "")
-        zipf = joinpath(
-            repo, "results", "Artistoo", "Monolayer", "Type 1", "Centroid_data.zip"
-        )
-        if isempty(repo)
-            # D-204, D-206: the consortium data is external to git
-            @test_skip "OPENVT_MONOLAYER_REPO not set"
-        else
-            # a set repo must hold the data
-            @test isfile(zipf) && Sys.which("unzip") !== nothing
-            mktempdir() do tmp
-                run(`unzip -q -j $zipf Centroid_data/centroids_neighbors_mcs_1656.csv -d \
-                    $tmp`)
-                path = joinpath(tmp, "centroids_neighbors_mcs_1656.csv")
-                lines = filter(!isempty, readlines(path))
-                names = split(lines[1], ',')
-                # Artistoo's header is cell_id,x,y,active,neighbors: g is `active`
-                ix, iy, ia = (findlast(==(c), names) for c in ("x", "y", "active"))
-                rows = [split(l, ',') for l in lines[2:end]]
-                x, y = [parse(Float64, r[ix]) for r in rows],
-                    [parse(Float64, r[iy]) for r in rows]
-                g = [parse(Int, r[ia]) for r in rows]
-                pts = collect(zip(x, y))
-                # metrics.cpp (libc++) gives a 74-vertex convex hull; a stable sort with its
-                # comparator gave 85 and w_rel 0.44
-                @test length(OVT_AN.concave_hull(pts; concavity = Inf)) == 74
-                m = openvt_metrics(x, y, g)
-                @test m.w_rel ≈ 0.0155 atol = 1.0e-4
-                @test openvt_metrics_line(m) ==
-                    "10002,261.993,215834,1798.96,4.06557,0.203659,1.09234,0.0155179\n"
-            end
-        end
     end
 end
 

@@ -37,7 +37,6 @@ CI=$HOME/potts-ci D=$HOME/potts-ci/$ITEM
 S=$CI/$ITEM-status
 PIN="taskset -c 0-11,16-27"
 export PATH=$HOME/.juliaup/bin:$PATH
-export OPENVT_PACKAGE_BULK=$CI/openvt-bulk
 export JULIA=$HERE/julia-scoped.sh POTTS_CPUWEIGHT=${POTTS_CPUWEIGHT:-10}
 echo $$ > "$CI/$ITEM-run.pid"
 : > "$S"
