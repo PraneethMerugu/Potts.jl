@@ -10,7 +10,7 @@ Scientific fidelity, publication policy, and current status of the 12 Potts.jl p
 - **Ship provisional (`D-155`):** Unresolved author questions never block a model; ship provisional and log questions in `docs/design/research/author-questions/` (gitignored; sent only by the maintainer). Reverse-engineer unstated details via arithmetic/screens first (`D-234`, `D-235`).
 - **Visuals & docs style (`STYLE.md`, `D-172`, `D-183`, `D-185`, `D-249`):**
   - American spelling everywhere (`STYLE.md` STE rules).
-  - Categorical per-cell colors separating neighbors (`D-172`); **no cell outlines** except OpenVT consortium figures (`no-cell-outlines`).
+  - Categorical per-cell colors separating neighbors (`D-172`); **no cell outlines** (`no-cell-outlines`; the OpenVT consortium-figure exception went with `D-372`).
   - Runs shown as videos (stored as release assets, never edited after publish—immutable tags, `D-146`). FULL data goes under `lib/PottsModels/reproductions/data/<nn>/` with commit + Manifest.
   - Never name local paths, hostnames, IPs, `docs/references/`, or private sheets in public pages (`D-183`, `D-195`). Delete `published/.gitignore` and `models/.gitignore` before `gh-pages` deploys (`potts-workflow-pitfalls`).
 - **License (`D-181`):** MIT at root and in each `lib/` package.
@@ -31,4 +31,4 @@ Scientific fidelity, publication policy, and current status of the 12 Potts.jl p
 | 12 | **Zajac 2000/2003** | Not started (`P6.7`) | `RL1`–`RL3`, `W5.3` (`G4` moment tensors + `G6` `neighbors`/`contact`) |
 | 13 | **Starruß 2007** | Mechanisms merged on `SequentialCPM` (`D-329`, `D-330`) | Waiting on `RL1` (CPU) + `RL2` (device) per `D-332` one-path rule |
 | 14 | **Fortuna 2020 (14a) / Thomas 2022 (14b) / Dal-Castel 2025 (14c)** | `14a`/`14b` merged (`D-327`, `D-331`); `14c` not started | `14c` (`P6.7b`, needs callback/`G1d` `@terminate`); `W6.1` `14a`/`14b` FULL runs + page wait until Waves 0–5 finish (`D-353`, ~5–6.5 days on `full14`) |
-| 15 | **OpenVT Monolayer** | Shipped + email package (`D-213`–`D-229`, `D-271`) | Flagship benchmark; checkerboard entry in docs only, excluded from submission (`D-225`) |
+| 15 | **OpenVT Monolayer** | Models + analysis only (`D-148`–`D-150`, `D-372`) | Submission package, `OPENVT_PACKAGE_BULK`, reproduction page and `data/15` removed (`D-372`); `test/openvt_algorithms_tests.jl` compares `CheckerboardCPM` with `SequentialCPM` (Welch, `Analysis.welch_test_table`) |

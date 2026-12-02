@@ -4,8 +4,6 @@
 @testsetup module GuardrailsSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
 using ExplicitImports
-using CairoMakie: CairoMakie
-using MakiePotts: MakiePotts
 # The reproduction scripts are not modules, so ExplicitImports cannot see them: walk their
 # syntax instead. For the family modules `Potts`, `CorePotts` and `PottsModels`:
 # - every qualified access `M.x` must name a public binding, chains link by link
@@ -113,7 +111,6 @@ end
     @testset "PottsModels docs and extensions" begin
         @test isempty(Docs.undocumented_names(PottsModels; private = false))
         @test isempty(Docs.undocumented_names(PottsModels.Analysis; private = false))
-        @test Base.get_extension(PottsModels, :PottsModelsMakieExt) !== nothing
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.device_name() == "rocm"
             @test Base.get_extension(PottsModels, :PottsModelsAMDGPUExt) !== nothing
         end

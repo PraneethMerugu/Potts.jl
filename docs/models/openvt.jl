@@ -6,9 +6,7 @@
 # contact-inhibition rules, and the colonies are compared over time. The consortium's
 # manuscript (*Reference Model for the Simulation of a Growing Tissue Monolayer with Contact
 # Inhibition*, in preparation) fixes the parameters every framework uses in its Table S1.
-# PottsModels ships that model as `OpenVTReferenceMonolayer`, and this page is about it. The
-# full benchmark, figure by figure, is reproduction 15 (*OpenVT monolayer benchmark*), which
-# takes this page's place in the published docs.
+# PottsModels ships that model as `OpenVTReferenceMonolayer`, and this page is about it.
 #
 # **What you will learn**
 #
@@ -41,7 +39,7 @@
 #
 # ## The paper run
 #
-# `OpenVTReferenceMonolayer` with its Table S1 defaults, run as reproduction 15's case (b)
+# `OpenVTReferenceMonolayer` with its Table S1 defaults, run as the manuscript's case (b)
 # (β = γ = 0, stochastic X) from one cell to 10⁴ cells on a closed 1400 × 1400 lattice.
 # It is computed outside the docs build:
 #
@@ -329,9 +327,11 @@ slope = sum((sol.t[half] .- tm) .* log2.(ncells[half])) / sum(abs2, sol.t[half] 
 # boundary is a concave hull of the cell centroids, and from it come the mean radius `r`,
 # the area `A`, the perimeter `C`, the boundary roughness `w`, and the ratios
 # `C_rel = C/(2√(πA))` and `w_rel = w/r`. `openvt_metrics` ports that program, built on the
-# general primitive `PottsModels.Analysis.concave_hull`. Its output line is identical to
+# general primitive `PottsModels.Analysis.concave_hull`. Its output line was identical to
 # `metrics.cpp` built with `-ffp-contract=off` on the consortium's 25 parameter-plane
-# colonies and on fuzzed tie-free clouds. It departs from the reference on purpose in two
+# colonies when that check ran (it read the consortium's data and was removed with
+# reproduction 15, D-372); the tests keep hand-built files and point sets. It departs from
+# the reference on purpose in two
 # places where the reference's boundary depends on luck: the Graham order of points
 # collinear with the pivot, and an R-tree search that can miss candidates next to
 # near-parallel edges (spec defects D12 and D13). In both, the port's boundary is the

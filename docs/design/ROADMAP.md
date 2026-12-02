@@ -941,6 +941,12 @@ Every item's acceptance also includes the standing checks:
 
 ### Step 3b — OpenVT monolayer benchmark (parallel track; D-147, spec 15)
 
+**Closed (2026-12-02, D-372, issue #143).** The submission is not pursued. The packager,
+`OPENVT_PACKAGE_BULK`, the reproduction page, `reproductions/data/15/` and the frozen 15
+tests are removed; the items below are history and their files are at commit `42937965f`.
+The models (P6.15b, P6.15c), the analysis port (P6.15d) and a statistical
+`CheckerboardCPM`/`SequentialCPM` test stay.
+
 Goal (user, 2026-10-05): put Potts.jl in the OpenVT monolayer lineup.
 - Follow the manuscript wherever possible.
 - Recreate every simulation figure and meet every submission requirement.
