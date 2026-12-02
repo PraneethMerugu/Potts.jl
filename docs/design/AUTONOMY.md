@@ -4,6 +4,10 @@ Goal: the rewrite proceeds without maintainer input. This works because (1) deci
 are pre-made in `DECISIONS.md`, (2) every milestone has command-checkable acceptance,
 and (3) a standing authorization covers the actions needed.
 
+**Branch.** All work targets `main`. The rewrite branch `monorepo` was merged into `main`
+(D-095 cut-over) and is retired; it has no commits that `main` lacks. §4 and §5 record
+the rewrite-era authorization and cut-over, and keep `monorepo` as history.
+
 ## 1. Loop
 
 (Until Phase 5. From Phase 6 on, the agent-driven protocol in §7 replaces this loop.)
@@ -15,12 +19,12 @@ no remote and no CI, so "CI green" below means the local acceptance commands:
 ```
 each iteration:
   1. read ROADMAP.md; pick the first unchecked milestone whose dependencies are checked
-  2. branch  monorepo → feat/<milestone-id>
+  2. branch  main → feat/<milestone-id>
   3. implement; keep INTERNALS.md and DECISIONS.md current (append decisions)
   4. run the milestone's acceptance commands; run GROUP=Core,QA locally; GROUP=GPU when
      the milestone touches kernels
   5. spawn a code-review subagent on the diff; fix findings
-  6. commit, push, open PR against `monorepo`; wait for CI
+  6. commit, push, open PR against `main`; wait for CI
   7. CI green → merge; tick the milestone in ROADMAP.md with the commit hash and the
      benchmark numbers; append to PROGRESS.md
   8. CI red or acceptance failing after 3 focused attempts → write a blocker entry in
@@ -54,10 +58,11 @@ Everything else is decided and logged.
 
 ## 4. Standing authorization (granted by the maintainer, 2026-09-29)
 
-- **GitHub during the rewrite: none.** All work is local, on branch `monorepo` of the
-  local monorepo at `PottsEcosystem/PottsMonorepo`. No pushes, no PRs, no CI; every
-  acceptance gate runs locally. The loop replaces steps 6–7 above with: local
-  self-review, merge `feat/*` into `monorepo` locally, tick the milestone.
+- **GitHub during the rewrite: none** (history; it ended at the cut-over). All work was
+  local, on branch `monorepo` of the local monorepo at `PottsEcosystem/PottsMonorepo`.
+  No pushes, no PRs, no CI; every acceptance gate ran locally. The loop replaced steps
+  6–7 above with: local self-review, merge `feat/*` into `monorepo` locally, tick the
+  milestone.
 - **Phase 0 cleanup: authorized locally** (maintainer, 2026-09-29). Pruning stale
   worktrees, deleting local branches, and creating `archive/*` and `legacy/*` tags locally.
   A branch is deleted only after confirming it is merged or tagged; every removal is listed
@@ -83,6 +88,9 @@ Everything else is decided and logged.
   (no force push: `main` history stays reachable); other repos archived with a README
   pointer; packages registered from subdirs.
 
+Status (2026-12-02): the merge into `main` is done. D-095 moved it ahead of this checklist.
+`monorepo` is an ancestor of `main` and is retired.
+
 ## 6. Reporting
 
 `PROGRESS.md` gets one dated entry per merged milestone: what, numbers, decisions
@@ -99,12 +107,12 @@ diffs.
 ### 7.1 Roles
 
 - **Coordinator.** One session on this Mac, running a self-paced `/loop` with keep-awake on.
-  - It owns `ROADMAP.md`, `PROGRESS.md`, `DECISIONS.md` and every merge into `monorepo`.
+  - It owns `ROADMAP.md`, `PROGRESS.md`, `DECISIONS.md` and every merge into `main`.
   - It picks items, freezes their acceptance tests, dispatches implementers, runs the
     reviewer and merges.
   - It does not write feature code itself, except for merge fixes.
 - **Implementers.** Agents with `isolation: "worktree"`, each on branch `feat/<item>` cut
-  from the current `monorepo`.
+  from the current `main`.
   - Two or three run at a time, on items whose write sets are disjoint (§7.4).
   - They follow `.claude/agents/potts-implementer.md`.
 - **Reviewer.** A fresh-context agent (`.claude/agents/potts-reviewer.md`) that sees only
@@ -126,11 +134,11 @@ coordinator, each iteration:
      (a maintainer or author answer) is not open; fill free implementer slots with
      independent items
   2. FREEZE: create the worktree (`git worktree add ../PottsWorktrees/<item> -b feat/<item>
-     monorepo`); write the item's acceptance tests from its ROADMAP "Accept" line and, for
+     main`); write the item's acceptance tests from its ROADMAP "Accept" line and, for
      a model, the spec's V-targets, under lib/PottsModels/test/acceptance/; they fail on
      the current tree for the right reason; commit ("freeze: <item>") as the branch's FIRST
-     commit. Acceptance tests never land on monorepo before their implementation, so
-     monorepo stays green; the reviewer checks
+     commit. Acceptance tests never land on `main` before their implementation, so
+     `main` stays green; the reviewer checks
      `git diff <freeze-commit> feat/<item> -- <acceptance files>` is empty
      Before committing a freeze, check that the fixture can be satisfied on the current
      code, using the closest thing that already runs (for example the same fixture with one
@@ -143,7 +151,7 @@ coordinator, each iteration:
   3. DISPATCH an implementer in a worktree with: the item, the acceptance files, the
      write set, the acceptance commands
   4. implementer: implement → own suites green → perf gate (§7.3) → report
-  5. REVIEW: a fresh reviewer on `git diff monorepo...feat/<item>`; findings go back to the
+  5. REVIEW: a fresh reviewer on `git diff main...feat/<item>`; findings go back to the
      same implementer (SendMessage); at most 3 rounds, then a PROGRESS blocker
   6. MERGE locally (`git merge --no-ff feat/<item>`) once the reviewer approves AND every
      suite is green on the merged tree AND the perf gate passes; tick ROADMAP with the
@@ -226,7 +234,7 @@ must justify it in the diff: a name in `Potts.DSL`, a keyword in its constructor
     Julia process, then compare with the same run of the base commit;
   - the coordinator runs the final pre-merge gate itself, on the merged tree, with no
     agents running.
-  - Benchmarks run on the reserved cores 12–13 (14–15 for a second agent), never alongside a CI job. The coordinator holds pushes to `monorepo` during a benchmark window, because each push starts CI on the same PC.
+  - Benchmarks run on the reserved cores 12–13 (14–15 for a second agent), never alongside a CI job. The coordinator holds pushes to `main` during a benchmark window, because each push starts CI on the same PC.
 - **Docs build.** `julia --project=docs docs/make.jl` is a standing suite. P6.1a's docstrings
   cross-referenced undocumented names, and only the merged-tree build caught it.
 - **Suites** (all must pass on the merged tree):

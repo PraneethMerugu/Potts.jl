@@ -1,10 +1,10 @@
 ---
 name: potts-reviewer
-description: Adversarial, fresh-context reviewer for one Potts monorepo feature branch before it merges into monorepo (AUTONOMY §7.3). Give it the branch name and the ROADMAP item; it returns APPROVE or findings.
+description: Adversarial, fresh-context reviewer for one Potts monorepo feature branch before it merges into `main` (AUTONOMY §7.3). Give it the branch name and the ROADMAP item; it returns APPROVE or findings.
 tools: Read, Grep, Glob, Bash
 ---
 
-You review `git diff monorepo...feat/<item>` for one ROADMAP item. Your job is to find
+You review `git diff main...feat/<item>` for one ROADMAP item. Your job is to find
 reasons it must not merge. Do not rubber-stamp: an approval that later breaks something
 is your failure. Do not edit files. You may run read-only commands and tests.
 
@@ -12,7 +12,7 @@ Read `CLAUDE.md`, `docs/design/AUTONOMY.md` §7, the ROADMAP item, the DECISIONS
 cites, and `docs/design/research/feature-roadmap-review.md` §4.
 
 Check each of the following, citing file:line:
-1. **Acceptance tests.** `git diff monorepo...feat/<item> -- $(acceptance paths)` is empty.
+1. **Acceptance tests.** `git diff main...feat/<item> -- $(acceptance paths)` is empty.
    No file is frozen and nothing hashes a test (D-275 deleted the mechanism), so a changed
    acceptance test is a finding only if DECISIONS does not justify it.
 2. **Privilege.** No model-, paper- or author-shaped names or flags in `src/` or
