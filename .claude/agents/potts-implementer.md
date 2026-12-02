@@ -41,7 +41,7 @@ Rules:
   `tools/exclusive.sh`.
 - **Git.** Commit to `feat/<item>`. End every message with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never push, merge into
-  `monorepo`, rebase shared branches or force anything.
+  `main`, rebase shared branches or force anything.
 
 Done means all of the following:
 - the acceptance tests pass;

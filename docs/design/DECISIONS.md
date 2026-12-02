@@ -14,6 +14,8 @@ compiler/execution code.
 Decision: `Potts.jl` on GitHub becomes the monorepo (in place). During the rewrite all
 work lands on branch `monorepo`; `main` is untouched until cut-over. Legacy history
 reachable via `legacy/*` tags. Other repos archived read-only after cut-over.
+Status (2026-12-02): cut-over done (D-095). `monorepo` is an ancestor of `main` and is
+retired; all work targets `main`.
 
 ## D-003 Compatibility break
 Decision: pre-migration trajectories and checkpoints match statistically, not bitwise.
@@ -1738,6 +1740,7 @@ Amended by D-360: the custom `remake_frozen` hook, `frozen_varies` and `init`'s 
 - **User decisions** (2026-10-01), relayed verbatim by the peer session and confirmed by the user in the coordinator chat ("Yes, all of it (Recommended)"; "Now, at current monorepo (Recommended)"): "we should force pr merge to Potts.jl , renaming the folder names to have the .jl suffix and lining up with the names"; merge style "PR, merge commit (Recommended)"; rename "Neither, follow SciML"; old repos "Now"; lab audience "Mixed"; docs online: "we want them online".
 - **What happens.** The monorepo becomes `PraneethMerugu/Potts.jl` `main` through a PR merged at once with a merge commit (no CI wait, no force push; D-025 stands). The old `main` stays an ancestor (unrelated histories joined with `--allow-unrelated-histories`, keeping the monorepo tree). Package folders keep their names (`lib/CorePotts`, `lib/MakiePotts`, `lib/PottsModels`, SciML style); only the repository is Potts.jl. CorePotts.jl, MakiePotts.jl and PottsModels.jl are archived read-only with a README pointer, after every local branch was pushed as an `archive/*` or `legacy/*` tag.
 - **Consequences.** The ROADMAP is not complete and there is no CI yet: later merges land on `main` through ordinary pushes or PRs, never force pushes. `docs/references/` (copyrighted PDFs) and author letters stay untracked. The docs deploy to GitHub Pages.
+- **Status (2026-12-02).** Done. `monorepo` is an ancestor of `main` with no commits of its own, and is retired; all work, CI and pull requests target `main`.
 
 ## D-096 P6.0v1: the lifecycle on the device (2026-10-01, P6.0v1; coordinator; implements D-089)
 
@@ -2686,6 +2689,7 @@ Amended by D-342 (2026-11-27): every lifecycle stage on Metal uses the paired 32
     - The helper's Metal branch, the `device_package()`-based wait instrumentation and the staged-lifecycle testset.
     - Whether AMDGPU resolves on macOS in the shared Manifest.
   - **Open LOW (review note).** The coverage check enumerates CorePotts only. A future `@kernel` in Potts or an extension would be IR-scanned once launched, but its absence would go unnoticed; extend the enumeration if one is added.
+- **Status (2026-12-02).** `ci.yml` runs on pushes to `main` (and by hand), not `monorepo`; `monorepo` is retired (D-095).
 
 ## D-158 Recorded-value pins: our own code bitwise, upstream solvers to rtol 1e-12; CI resolves fresh (2026-10-07; coordinator, from the first P6.0bh CI run; under D-048, D-157)
 
@@ -5439,6 +5443,7 @@ Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any threa
 - **H4 (Non-gating CI coverage summary).** `.github/ci/parallel.sh` passes `--code-coverage=@$ROOT` when `POTTS_CI_COVERAGE=1` only for the fast/compile CPU groups (`Potts`, `LatticeFields`, `LatticePDE`, `CorePotts`, `MakiePotts`). `.github/ci/coverage_summary.jl` merges per-worker `*.jl.<pid>.cov` files per source line using Julia stdlib only, prints per-package totals, writes `$GITHUB_STEP_SUMMARY`, and cleans `.cov` files under `continue-on-error: true` in `.github/workflows/ci.yml`. `PottsModels` (`TS0-audit.md`: >9000 s under coverage) and `GPU` remain excluded.
 - **H6 & LTS decision (Julia 1.10 out of range; scoped `1.12` workflow).** Every workspace `Project.toml` declares `[compat] julia = "1.12"`, which places Julia 1.10 LTS explicitly out of range without widening compat. `.github/workflows/compat-1.12.yml` adds a scoped Julia `1.12` lane (`+1.12`, falling back to installed `+1.12.6`) triggered only on weekly `schedule` and `workflow_dispatch`, pinned to cores `0-11,16-27`, using separate manifest lock `$HOME/potts-ci/Manifest-1.12.toml`, and running `GROUP=Potts` plus `GROUP=PottsModels` (3 shards).
 - **Formatting audit & `CONTRIBUTING.md`.** A read-only `JuliaFormatter` (`2.14.0`, `style = "sciml"`) audit on `35b61d3a` found 595 of 644 `.jl` files unformatted and `JuliaFormatter` absent from workspace `Project.toml`s, so TS-H PR A adds no mass reformatting or gating formatter CI check. Root `CONTRIBUTING.md` documents `test_groups.toml`, `GROUP=<Sublib>_<group>`, `test/dev.jl`, QA checks, `--check-bounds`, `.JuliaFormatter.toml` for edited files, and `@test_broken` issue bookkeeping.
+- **Status (2026-12-02).** `docs.yml` runs on pushes to `main`; `monorepo` is retired (D-095).
 
 ## D-282 Wave T2: Post-Option-D pin replacements, property oracles, `TS1-*` cleanups, and nightly determinism (2026-11-14; user-approved `lp/t2` on top of `eaefe6a1`)
 
@@ -5729,6 +5734,7 @@ Each guard is a test with a negative control, a planted defect it must fail on; 
 - **Macro round trip.** Seven models that together use each `@potts_model` section are rebuilt from their payload by `PottsSystem(; name, <payload fields>...)` and must give the same fingerprint and the same state at every save. Controls: a dropped payload field and another seed. It does not show that each section can be written by hand with public constructors (a follow-up), and the `@description` and `@metadata` system metadata is not in the payload. 35 s.
 - **CorePotts workload.** A hand-written two-cell `CPMFunction`, 2 MCS with `SequentialCPM`. A user's first hand-written run in a fresh process: 4.1 s before, 0.36 s after; `using CorePotts` 0.98 s before, 1.00 s after.
 - **Coordinates in site updates.** `@after_mcs h ~ x` is refused today with a `PottsCompileError` that names `x`; the test is a `@test_broken` against the site-center oracle. The lowering is not in this change.
+- **Status (2026-12-02).** `monorepo` is retired (D-095). `check-bounds-weekly.yml` checks out `main`, and `compathelper.yml` opens pull requests against `main` (`master_branch = "main"`). Both files are on `main`.
 
 ## D-299 Style: Runic on every file, 92 columns, runtime closures and `@inbounds` (2026-11-20; ruling R2 of D-287)
 
