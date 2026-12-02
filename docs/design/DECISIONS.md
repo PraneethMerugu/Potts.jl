@@ -6794,10 +6794,21 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   OpenVT-specific and stays. D-147's goal of a
   consortium submission ends here; D-148's `OPENVT_MONOLAYER_REPO` rows and FULL tier are
   removed.
-- **After the merge (Q2).** The seven OpenVT GitHub releases listed in issue #143 and the
-  bulk directory `~/potts-ci/openvt-bulk` on the PC are deleted, each on the maintainer's
-  explicit go (the maintainer agreed on 2026-12-02 to delete them after the merge). No
-  archive tag is pushed.
+- **After the merge (Q2).** On 2026-12-02, on the maintainer's go, the seven OpenVT GitHub
+  releases and their tags were deleted: `openvt-monolayer-submission-2026-10-10`,
+  `openvt-monolayer-submission-2026-10-12`, `openvt-monolayer-submission-2026-10-12b`,
+  `reproductions-2026-10-07-openvt-f5`, `reproductions-2026-10-07-openvt-f5-cells`,
+  `reproductions-2026-10-07-openvt-f5-cells-v2` and
+  `reproductions-2026-10-08-openvt-f3f8`. The bulk directory `~/potts-ci/openvt-bulk` on
+  the PC was deleted on the same day. No archive tag was pushed. The repository now has no
+  "Latest" release.
+- **PC sync (2026-12-02).** `~/potts-queue/{ab,item,heavy-model,gate-parallel}.sh` are
+  copied from `tools/pc/` at `62a585ac3`; the only differences were the
+  `OPENVT_PACKAGE_BULK` lines. `Pkg.resolve()` on the main checkout drops `SHA` and
+  `TOML` from the PottsModels dependencies, and `Makie`, `MakiePotts` and
+  `PottsModelsMakieExt` from its weak dependencies and extensions. The A/B base
+  (`PottsWorktrees/nightly-base`, at `37615f07f`, before this merge) resolves with no
+  change; it picks up the drop when it moves past `62a585ac3`.
 
 ## D-373 The division log: rulings for the build (2026-12-02; user rulings on issue #96; W1.9, P6.13; amends D-350)
 
