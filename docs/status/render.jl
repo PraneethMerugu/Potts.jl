@@ -15,11 +15,7 @@
 #   (`info: …`, `reported`) is information, as is a row of `kind` `info` (record 04);
 # - a control row is one with a non-empty `required` column: the result (PASS or FAIL) the
 #   control must show. It is not a verdict on the model; controls are counted apart,
-#   as "N of M as required". Records without the column (the byte-pinned 15 records) are
-#   read by their own convention: a band saying "control: must FAIL" requires FAIL; a `case`
-#   `control` row whose target names the control's own verdict requires PASS; the other rows
-#   of a control arm (judged against the model's bands, with no required outcome) are
-#   information;
+#   as "N of M as required". A record without the column has no control rows;
 # - a summary row ("… (all rows)") restates other rows and is not counted, nor is a
 #   per-point line (`check` "point …") that its curve's row judges;
 # - a PARKED row is superseded, and not counted, when another record of the same model has a
@@ -151,14 +147,6 @@ const BUILD_ORDER = [
     (
         "Full runs on the PC",
         [
-            (
-                "OpenVT threshold sweeps",
-                "done",
-                "OpenVT Figure 6, Table 1 and Figure 7: the threshold sweeps (V1–V3b). \
-                    Estimated about 45 core-hours with \
-                        `SequentialCPM(; skip_interior = true)` (PC, AMD Ryzen AI Max+ \
-                            395, CPU; from the 2.83× case (a) speed-up).",
-            ),
             (
                 "Merks full run", "open",
                 "Merks: the FULL run and the digitised 01b figure targets.",
@@ -337,10 +325,11 @@ function render_status(; published::Bool = false)
     println(
         io, """
 
-        The section also has one model page that is **not a reproduction**: [Actin-driven
+        The section also has two model pages that are **not reproductions**: [Actin-driven
         migration (the Act model)](@ref model-wortel-act) builds the Act model of Niculescu
-        et al. (2015) and Wortel et al. (2021) as a tutorial, without comparing it with the
-        papers' results."""
+        et al. (2015) and Wortel et al. (2021) as a tutorial, and [the growing
+        monolayer](@ref model-openvt) builds the OpenVT benchmark models. Neither compares
+        its model with the papers' results."""
     )
     println(
         io, """
@@ -355,12 +344,8 @@ function render_status(; published::Bool = false)
           column gives the result it must show: FAIL when the row applies the model's target
           to a broken model (which the target must reject), PASS when the row states the
           control's own rule. The "Controls as required" columns count the control rows
-          whose result is the required one, "N of M". The frozen tests fix which rows are
-          controls and what each requires.
-        - The OpenVT records predate the `required` column and are pinned byte for byte:
-          there a band saying "control: must FAIL" requires FAIL, a control case's own
-          verdict row requires PASS, and the control case's other rows (the model's bands
-          applied to the control, with no required outcome) are information rows.
+          whose result is the required one, "N of M". A record without the `required`
+          column has no control rows.
         - A summary row ("… (all rows)") repeats other rows and is not counted. Nor is a
           per-point line (`check` "point …"): its curve's row is the verdict.
         - A PARKED row is "superseded" when another record of the same model measures the
