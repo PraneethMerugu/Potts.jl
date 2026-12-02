@@ -68,8 +68,9 @@ kinetics study, `docs/design/research/checkerboard-kinetics.md`): foam coarsenin
 sorting on the CPU, the OpenVT chain relaxation time, the OpenVT monolayer cases (b) and
 (f), Akeeb invasion at three parameter points, a 3D RPE sheet, and the persistence of an
 Act cell. One deviation remains: an Act cell moves up to 6 % faster when its activity is
-weak (λ_act = 100), and about 1 % faster at λ_act = 300. The PottsModels tests repeat the
-OpenVT comparisons (the chain relaxation time and the growth of a monolayer) on every run.
+weak (λ_act = 100), and about 1 % faster at λ_act = 300. The tests repeat two OpenVT
+comparisons at a small scale: the chain relaxation time, and the growth of a 128² reference
+monolayer at a faster division rate, on the CPU and on the device.
 
 - **Fewer parts, faster, less close.** Fewer parts per axis put more copies in flight
   at once. Copies of one cell in flight together each read the cell's totals from before
