@@ -24,7 +24,7 @@ One Julia ≥ 1.13 workspace (`julia = "1.12 - 1.13"`): root [Project.toml](Proj
 - **Kaimon MCP (`http://localhost:2828/mcp`):**
   - Register worktrees with `~/potts-queue/kaimon-register.sh add <wt>` (and `remove <wt>` before deleting).
   - Iterate in a private warm session: `start_session(project_path=<wt>/test or <wt>/lib/<Pkg>/test, private=true)` → `include("<wt>/test/runner/session.jl")` → `run_tests(name="...")` via `ex`; shut down (`manage_repl shutdown`) when done.
-  - Verify fixes in a clean process via `run_tests(project_path=<wt>/lib/<Pkg> or <wt>, group="...", pattern="...")`. Never report `ex` timings as gates or A/Bs (`pueue`/shim only).
+  - Verify fixes in a clean process via **targeted** `run_tests(project_path=<wt>/lib/<Pkg> or <wt>, group="...", pattern="...")` (overlap local checks with its `~eta`; never tight-poll `check_tests`). Full multi-suite gates and A/Bs run via `~/potts-queue/gate-parallel.sh` or `pueue`/shim only — never run full `PottsModels`, full `GPU`, or multiple heavy suites serially via Kaimon `run_tests`. Never report `ex` timings as gates or A/Bs.
 
 ## Code Rules (`INTERNALS §5` & `D-046`)
 
