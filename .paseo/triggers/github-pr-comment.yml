@@ -5,9 +5,11 @@ enabled: true
     connection: praneethmerugu-github
     filters:
       contains: '@paseo'
+      exclude_contains: '<!-- paseo-fixer-reply -->'
       repo: PraneethMerugu/Potts.jl
       from_users:
         - PraneethMerugu
+        - 'paseo-potts-bot[bot]'
 inputs:
   agent:
     type: string
@@ -57,7 +59,7 @@ run:
     2. Acceptance-first (`D-048`, `D-275`): keep frozen specs and negative controls intact; apply changes strictly within the PR's scope.
     3. Enforce code rules (`INTERNALS §5`, `D-046`): zero `@generated`, zero Float64 in device code/structs, `F where {F}` specialization, Runic style (`<= 92` cols via `.github/ci/runic`), `ExplicitImports` clean.
     4. Register this worktree (`~/potts-queue/kaimon-register.sh add "$(pwd)"`), check out the PR head branch (`gh pr checkout <pr-number>`), apply the requested fixes, verify via Kaimon `run_tests` after your final edit (`group=Potts`, `group=CorePotts_qa`, `group=Potts_qa`, plus `group=gpu,rocm` and `benchmark/gate.jl` whenever `src/` or `lib/CorePotts/src/` changes), then shut down any private REPL and unregister (`~/potts-queue/kaimon-register.sh remove "$(pwd)"`).
-    5. Commit and push cleanly back to the existing PR head branch (targeting `main`), and reply concisely using `hub.reply` with exact verified results (or add `needs-human` after 2 failed attempts). Call `hub.finish_execution`.
+    5. Commit and push cleanly back to the existing PR head branch (targeting `main`). If you pushed fixes for review/comment feedback (and the PR is not `ready-for-human` or `needs-human`), ensure `needs-review` is added (`gh pr edit <number> --add-label needs-review`) so `github-pr-review` automatically verifies the update. Reply concisely using `hub.reply` with exact verified results (include `<!-- paseo-fixer-reply -->` and never include `@paseo` in your reply); after 2 failed repair attempts, remove `needs-review` and add `needs-human`. Call `hub.finish_execution`.
 
     GitHub event context:
     ${{ paseo.context }}
