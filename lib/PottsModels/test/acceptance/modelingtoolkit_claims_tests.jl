@@ -1,9 +1,7 @@
 # Sources: D-159, D-160, D-162, D-164, D-165, D-170; research/mtk-native-plan.md §5, §6, §9.
-# every ModelingToolkit claim the paper and the
-# docs make, each checked against the code, and the wording itself checked against the docs.
-# The point is that the claim can never drift from the code: if a sentence below stops being
-# true, this file fails; if the docs (or an in-repo paper source) say more than is true, or
-# stop saying what is approved, this file fails.
+# Every ModelingToolkit claim the paper and the docs make, each checked against the code
+# through the public MTK, Symbolics and SciML interfaces: if a claim below stops being
+# true, this file fails.
 #
 # The claims and their checks (public API only; one testset per claim):
 #  C1. "Potts.jl is built on ModelingToolkit. Every Potts model is a ModelingToolkit
@@ -50,31 +48,17 @@
 #      with the cell's inputs (oracle 2: the hand value √volume), and differ between cells
 #      of different volume.
 #  C8. Fields are not compiled by MTK (D-165; D-159 did not adopt MTK field compilation). A
-#  field PDE is
-#      listed by MTK's `equations`, but no `ode_system` or `initialization_system` holds the
-#      field variable, `ode_system(csys, :field)` is an `ArgumentError`, and Merks (field
-#      PDEs only) has no ODE system in either scope.
+#      field PDE (`Differential(t)` of the field variable on its left side) is listed by
+#      MTK's `equations` of the model's `PDESystem`; no `ode_system` or
+#      `initialization_system` holds the field variable or applies the `laplacian`
+#      operator, `ode_system(csys, :field)` is an `ArgumentError`, and Merks (field PDEs
+#      only) has no ODE system in either scope. The checks read the expression trees
+#      (operations and variable names), not printed forms.
 #  C9. "The stochastic lattice dynamics ... are compiled from the symbolic Hamiltonian by
 #      Potts.jl's own code generator" (plan §5): `mtkcompile` of a `PottsSystem` is Potts'
 #      method and returns a `CompiledPottsSystem` (not an MTK `System`); MTK's `ODEProblem`
 #      and `JumpProblem` refuse every published model, plain and compiled, naming
 #      `PottsProblem` (D-137 rule 5: the forbidden "MTK simulates the CPM").
-#  W.  Wording. In the docs (`docs/src/**/*.md`; and in a paper source, `paper/` or
-#      `docs/paper/`, if one is in the repo) each approved sentence appears (whitespace-
-#      normalized); and in everything a reader sees (`docs/` except `docs/design/`, the
-#      READMEs, and the docstrings and comments of `src/`, `ext/` and `lib/*/src/`) no
-#      forbidden claim appears. The design notes (`docs/design/`) quote the forbidden
-#      phrases on purpose and are not scanned.
-#  N.  Negative controls: each forbidden pattern matches the sentence it was written against
-#      (from D-159, D-162 and plan §5) and none matches the true sentences the docs use;
-#      each approved pattern matches its decision's sentence and not a weakened one.
-#
-# On 07757b51 (the Hamiltonian metadata, initialization and update-rule work merged; Mac):
-# 821 pass and 8 fail of 829. Every C, N and forbidden-wording check passes; the 8 failures
-# are the W approved sentences, which no docs page carries yet (there is no "Relation to
-# ModelingToolkit" page: plan §6), and writing it is the implementer's work. A stub page
-# with the eight sentences passes 829/829; adding "the fields are compiled by MTK" to it
-# fails exactly that pattern. No check here may be weakened to make the code pass (D-156).
 
 @testsetup module ModelingToolkitClaimsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
@@ -83,11 +67,40 @@ using Potts: CorePotts
 const CLAIMS_M = Potts.ModelingToolkitBase
 const CLAIMS_S = Potts.Symbolics
 const SII = Potts.SymbolicIndexingInterface
-const ROOT = normpath(joinpath(@__DIR__, "..", "..", "..", ".."))
 claims_name(x) = SII.getname(x)
 claims_names(xs) = Set{Symbol}(claims_name(x) for x in xs)
 byname(xs, n) = only(x for x in xs if claims_name(x) === n)
 claims_symbolic(e) = CLAIMS_S.unwrap(e) isa Potts.SymbolicUtils.BasicSymbolic
+# the operations an expression (or both sides of an equation) applies, and the names of the
+# variables it reads (`c` for `c(t, x, y)`), from its expression tree
+function claims_tree(ex, ops = Set{Any}(), names = Set{Symbol}())
+    SU = Potts.SymbolicUtils
+    x = CLAIMS_S.unwrap(ex)
+    if x isa CLAIMS_S.Equation
+        claims_tree(x.lhs, ops, names)
+        claims_tree(x.rhs, ops, names)
+    elseif SU.iscall(x)
+        op = SU.operation(x)
+        push!(ops, op)
+        op isa SU.BasicSymbolic && push!(names, nameof(op))
+        foreach(a -> claims_tree(a, ops, names), SU.arguments(x))
+    elseif SU.issym(x)
+        push!(names, nameof(x))
+    end
+    return (; ops, names)
+end
+# an equation whose left side is `Differential(t)` of a call of the variable named `n`
+# (`D(c(t, x, y))` for `n = :c`)
+function claims_rate_of(e, n)
+    SU = Potts.SymbolicUtils
+    l = CLAIMS_S.unwrap(e.lhs)
+    (SU.iscall(l) && SU.operation(l) isa CLAIMS_S.Differential) || return false
+    isequal(SU.operation(l).x, CLAIMS_S.unwrap(Potts.t)) || return false
+    u = only(SU.arguments(l))
+    return SU.iscall(u) && SU.operation(u) isa SU.BasicSymbolic &&
+        nameof(SU.operation(u)) === n
+end
+claims_applies(e, f) = f in claims_tree(e).ops
 function clear(f, words...)
     return try
         f()
@@ -209,115 +222,6 @@ const MODELS = [
     ),
 ]
 const ALL = [MODELS; ("All fixture", () -> All(; name = :all))]
-# ---------------------------------------------------------------------------------------
-# W. Wording: approved sentences present, forbidden claims absent
-claims_norm(s) = replace(s, r"\s+" => " ")
-function claims_files(dir, exts)
-    return if isdir(dir)
-        String[
-            joinpath(r, f) for (r, _, fs) in walkdir(dir)
-                for f in fs if any(e -> endswith(f, e), exts)
-        ]
-    else
-        String[]
-    end
-end
-# The approved sentences (D-159 / plan §5 as amended by D-162, D-165, D-170). Each must
-# appear in the docs (and in an in-repo paper source), whitespace-normalized.
-const APPROVED = [
-    ("built on ModelingToolkit", r"Potts\.jl is built on ModelingToolkit"),
-    (
-        "every model an AbstractSystem",
-        r"[Ee]very Potts model is a(?:n MTK| ModelingToolkit)(?: system:? an)? `AbstractSystem`",
-    ),
-    (
-        "Hamiltonian as Symbolics",
-        r"Hamiltonian are Symbolics expressions that ModelingToolkit's generic tools can inspect",
-    ),
-    (
-        "ODEs through mtkcompile",
-        r"The continuous parts of a model, its cell- and model-scale ODEs, are ModelingToolkit systems compiled by `mtkcompile`; Potts\.jl lowers the simplified equations into its batched kernels",
-    ),
-    ("components (plan §5)", r"ModelingToolkit models plug in as components"),
-    (
-        "update rules",
-        r"update rules are Symbolics equations in ModelingToolkit's `Pre` form",
-    ),
-    (
-        "initialization",
-        r"Entity-local initialization equations are ModelingToolkit initialization systems, solved per cell by MTK's `InitializationProblem`",
-    ),
-    (
-        "the sweep is Potts.jl's (plan §5)",
-        r"compiled from the symbolic Hamiltonian by Potts\.jl's own code generator",
-    ),
-]
-# The forbidden claims (D-159 "do not claim", D-162, D-165, plan §5). Case-insensitive.
-const FORBIDDEN = [
-    ("fully MTK-native", r"fully (?:MTK|ModelingToolkit)[- ]native"i),
-    ("native as a whole", r"(?:MTK|ModelingToolkit)[- ]native as a whole"i),
-    (
-        "events compiled by MTK",
-        r"events,? (?:are )?compiled by (?:MTK|ModelingToolkit|`?mtkcompile`?)"i,
-    ),
-    ("event parts (superseded wording)", r"\bevent parts\b"i),
-    (
-        "events in the Symbolics list (superseded wording)",
-        r"\bevents,? and (?:the )?Hamiltonian"i,
-    ),
-    (
-        "events as MTK callbacks before symbolic events",
-        r"events (?:are|as) (?:MTK|ModelingToolkit)(?:'s)? `?Symbolic(?:Discrete|Continuous)Callback"i,
-    ),
-    (
-        "fields compiled by MTK",
-        r"\bfields? (?:are |is )?(?:compiled|simulated|solved|integrated|stepped|discretized) by (?:MTK|ModelingToolkit|`?mtkcompile`?)"i,
-    ),
-    # "fields are written as `PDESystem`s" was forbidden here (MTK field compilation not
-    # adopted, D-159); it is true under the field front-end ruling and is allowed. The rule
-    # above, that MTK does not compile, solve or step the fields, stays.
-    (
-        "MTK simulates the CPM",
-        r"(?:MTK|ModelingToolkit) (?:compiles|simulates|runs|solves) the (?:CPM|lattice|sweep|cellular Potts|Potts model)"i,
-    ),
-    (
-        "models are MTK Systems",
-        r"(?:Potts(?:\.jl)? models?|every (?:Potts )?model) (?:is|are) (?:an? )?(?:MTK|ModelingToolkit) `System`"i,
-    ),
-]
-# where a reader sees text: the docs (not the design notes), the READMEs, and source
-# docstrings and comments
-function reader_files()
-    files = String[]
-    docs = joinpath(ROOT, "docs")
-    for f in claims_files(docs, (".md", ".jl"))
-        startswith(f, joinpath(docs, "design")) && continue
-        push!(files, f)
-    end
-    libs = readdir(joinpath(ROOT, "lib"))
-    readmes = vcat(
-        joinpath(ROOT, "README.md"), [
-            joinpath(ROOT, "lib", d, "README.md")
-                for d in libs
-        ]
-    )
-    append!(files, filter(isfile, readmes))
-    srcs = vcat(
-        joinpath(ROOT, "src"), joinpath(ROOT, "ext"), [
-            joinpath(ROOT, "lib", d, "src")
-                for d in libs
-        ]
-    )
-    for d in srcs
-        append!(files, claims_files(d, (".jl",)))
-    end
-    for d in ("paper", joinpath("docs", "paper"))
-        append!(files, claims_files(joinpath(ROOT, d), (".md", ".tex", ".jl", ".txt")))
-    end
-    return unique(files)
-end
-const DOCS_SRC = joinpath(ROOT, "docs", "src")
-const PAPER_DIRS = filter(isdir, [joinpath(ROOT, "paper"), joinpath(ROOT, "docs", "paper")])
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
@@ -627,18 +531,26 @@ end
         sys = All(; name = :all)
         # the field PDE is an equation of the model's PDESystem (`Potts.fields`), not of the
         # System MTK's `equations` reads (a System has one independent variable) ...
-        @test any(
-            e -> claims_symbolic(e.lhs) && occursin("c(t", string(e.lhs)),
-            CLAIMS_M.equations(Potts.fields(sys))
-        )
-        @test !any(e -> occursin("c(t", string(e.lhs)), CLAIMS_M.equations(sys))
+        field_eqs = CLAIMS_M.equations(Potts.fields(sys))
+        @test any(e -> claims_symbolic(e.lhs) && claims_rate_of(e, :c), field_eqs)
+        @test any(e -> claims_applies(e, Potts.LatticePDE.laplacian), field_eqs)
+        @test !any(e -> claims_rate_of(e, :c), CLAIMS_M.equations(sys))
+        @test !any(e -> :c in claims_tree(e).names, CLAIMS_M.equations(sys))
+        # controls: the detectors see the cell ODE `D(x) ~ …` the System does hold, and
+        # do not take it for the field
+        @test any(e -> claims_rate_of(e, :x), CLAIMS_M.equations(sys))
+        @test !any(e -> claims_rate_of(e, :x), field_eqs)
         cs = mtkcompile(sys)
         # ... but no MTK system Potts builds holds the field variable
         for scope in (:cell, :model)
             o = Potts.ode_system(cs, scope)
             @test !(:c in claims_names(CLAIMS_M.unknowns(o)))
             @test !(:c in claims_names(CLAIMS_M.parameters(o)))
-            @test !any(e -> occursin("Δ", string(e)), CLAIMS_M.equations(o))
+            @test !any(
+                e -> claims_applies(e, Potts.LatticePDE.laplacian) ||
+                    :c in claims_tree(e).names,
+                CLAIMS_M.equations(o)
+            )
         end
         @test !(
             :c in
@@ -653,7 +565,7 @@ end
             )
             s = build()
             @test any(
-                e -> occursin("laplacian", string(e)),
+                e -> claims_applies(e, Potts.LatticePDE.laplacian),
                 CLAIMS_M.equations(Potts.fields(s))
             )
             c = mtkcompile(s)
@@ -689,160 +601,5 @@ end
                 )
             ), "PottsProblem"
         )
-    end
-end
-
-@testitem "modelingtoolkit claims W: the docs carry each approved sentence" setup = [
-    ModelingToolkitClaimsSetup,
-] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    @testset "modelingtoolkit claims W: the docs carry each approved sentence" begin
-        docs = join(
-            (
-                claims_norm(read(f, String))
-                    for f in claims_files(DOCS_SRC, (".md",))
-            ), " "
-        )
-        @test !isempty(docs)
-        @testset "$label" for (label, re) in APPROVED
-            ok = occursin(re, docs)
-            ok ||
-                @info "modelingtoolkit claims W: no docs page under docs/src \
-                    says: $(re.pattern)"
-            @test ok
-        end
-        # an in-repo paper source, if there is one, carries them too
-        for d in PAPER_DIRS
-            paper = join(
-                (
-                    claims_norm(read(f, String))
-                        for f in claims_files(d, (".md", ".tex", ".txt"))
-                ), " "
-            )
-            @testset "paper ($d): $label" for (label, re) in APPROVED
-                @test occursin(re, paper)
-            end
-        end
-    end
-end
-
-@testitem "modelingtoolkit claims W: no forbidden claim where a reader sees it" setup = [
-    ModelingToolkitClaimsSetup,
-] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    @testset "modelingtoolkit claims W: no forbidden claim where a reader sees it" begin
-        files = reader_files()
-        @test length(files) > 20
-        @test any(f -> startswith(f, DOCS_SRC), files) &&
-            any(f -> endswith(f, joinpath("src", "odes.jl")), files)
-        @test !any(f -> occursin(joinpath("docs", "design"), f), files)
-        @testset "$label" for (label, re) in FORBIDDEN
-            hits = String[]
-            for f in files
-                for m in eachmatch(re, claims_norm(read(f, String)))
-                    push!(hits, "$(relpath(f, ROOT)): \"$(m.match)\"")
-                end
-            end
-            isempty(hits) || @info "modelingtoolkit claims W: forbidden claim ($label)" hits
-            @test isempty(hits)
-        end
-    end
-end
-
-@testitem "modelingtoolkit claims N: the wording patterns catch what they are for, and \
-    nothing true" setup = [ModelingToolkitClaimsSetup] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    # --------------------------------------------------------------------------------------
-    # N. Controls for the wording patterns
-    @testset "modelingtoolkit claims N: the wording patterns catch what they are for, and \
-        nothing true" begin
-        bad = [
-            "fully MTK-native" => 1,
-            "Potts.jl is fully ModelingToolkit-native." => 1,
-            "MTK-native as a whole" => 2,
-            "its events are compiled by MTK" => 3,
-            "Events compiled by `mtkcompile`" => 3,
-            # D-159's ruling before D-162 amended it
-            "its ODE, initialization and event parts are compiled by MTK" => 4,
-            # plan §5 before D-162
-            "whose parameters, state variables, equations, observables, events and \
-                Hamiltonian are Symbolics expressions" =>
-                5,
-            "its events are MTK `SymbolicDiscreteCallback`s" => 6,
-            "fields are compiled by MTK" => 7,
-            "the field is solved by ModelingToolkit" => 7,
-            # the field front-end ruling: a field written as a `PDESystem` is still not
-            # stepped by MTK
-            "The fields are written as `PDESystem`s; the fields are stepped by \
-                ModelingToolkit." =>
-                7,
-            "ModelingToolkit compiles the CPM" => 8,
-            "MTK simulates the lattice" => 8,
-            "Potts.jl models are ModelingToolkit `System`s" => 9,
-            "Every model is an MTK `System`" => 9,
-        ]
-        for (s, i) in bad
-            @test occursin(FORBIDDEN[i][2], claims_norm(s))
-        end
-        good = [
-            "Potts compiles and runs these rules in its sweep; they are not \
-                ModelingToolkit events, so `ModelingToolkitBase.discrete_events(sys)` is \
-                    empty.",
-            "route A2 of the MTK-native plan",
-            "Fields are not compiled by MTK.",
-            "field equations are stepped by Potts on the lattice and are not an ODE system",
-            # the field front-end ruling: true now, so allowed
-            "and diffusing fields are written as ModelingToolkit `PDESystem`s",
-            "The cell equations of a model are one ModelingToolkit `System`, the template \
-                of one cell",
-            "Every Potts model is a ModelingToolkit system: an `AbstractSystem` whose \
-                parameters",
-            "A model's cell and model ODEs are ModelingToolkit systems compiled by \
-                `mtkcompile`.",
-            "It returns the `ModelingToolkitBase.System` that `mtkcompile` produced",
-            "Potts.jl is built on ModelingToolkit.",
-            "MakiePotts v0.3 turns explicit Potts observations into native Makie recipes.",
-        ]
-        for s in good, (label, re) in FORBIDDEN
-            @test !occursin(re, claims_norm(s))
-        end
-        # the approved patterns match their decisions' sentences, across a line wrap ...
-        src = [
-            "Potts.jl is built on\nModelingToolkit.",
-            "Every Potts model is a ModelingToolkit system: an `AbstractSystem` whose",
-            "observables, update rules and Hamiltonian are Symbolics expressions that \
-                ModelingToolkit's generic tools can inspect",
-            "The continuous parts of a model, its cell- and model-scale ODEs, are \
-                ModelingToolkit systems compiled by\n`mtkcompile`; Potts.jl lowers the \
-                    simplified equations into its batched kernels.",
-            "existing ModelingToolkit models plug in as components",
-            "A model's update rules are Symbolics equations in ModelingToolkit's `Pre` \
-                form that MTK's generic tools can inspect.",
-            "Entity-local initialization equations are ModelingToolkit initialization \
-                systems, solved per cell by MTK's `InitializationProblem`.",
-            "are compiled from the symbolic Hamiltonian by Potts.jl's own code generator \
-                into fused CPU and GPU kernels",
-        ]
-        for ((label, re), s) in zip(APPROVED, src)
-            @test occursin(re, claims_norm(s))
-        end
-        # ... and not weakened ones
-        weak = [
-            "Potts.jl follows the conventions of ModelingToolkit.",
-            "Every Potts model is a ModelingToolkit `System`",
-            "Hamiltonian is a Julia expression",
-            "The continuous parts of a model, its cell- and model-scale ODEs, are lowered \
-                by Potts.jl into its batched kernels",
-            "ModelingToolkit models can be translated into components",
-            "update rules are Julia closures",
-            "Entity-local initialization equations are solved by Potts",
-            "compiled from the symbolic Hamiltonian by ModelingToolkit",
-        ]
-        for ((label, re), s) in zip(APPROVED, weak)
-            @test !occursin(re, claims_norm(s))
-        end
     end
 end

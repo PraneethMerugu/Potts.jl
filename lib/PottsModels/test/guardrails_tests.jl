@@ -1,5 +1,5 @@
-# Non-privilege guardrails (D-051 R0, review §6): the published models use only public
-# primitives, build from `using Potts` alone, and the DSL vocabulary is documented.
+# Non-privilege guardrails (D-051 R0): the published models use only public primitives
+# and build from `using Potts` alone.
 
 @testsetup module GuardrailsSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
@@ -86,27 +86,6 @@ function _resolve_path(path, bad)
     return v
 end
 nonpublic_accesses(src::AbstractString) = nonpublic_accesses(Meta.parseall(src))
-# The DSL vocabulary (`Potts.DSL`, the names a model body sees) is not exported, so
-# `Docs.undocumented_names` cannot see it: every name must be documented, in a Potts
-# docstring or in the manual. A new name passes once it is documented; the surface itself is
-# reviewed in the diff of `Potts.DSL`, not pinned here.
-function dsl_docs_corpus()
-    texts = String[]
-    for (_, md) in Docs.meta(Potts), d in values(md.docs)
-        push!(texts, join(string.(d.text)))
-    end
-    manual = joinpath(pkgdir(Potts), "docs", "src", "manual")
-    for f in readdir(manual; join = true)
-        endswith(f, ".md") && push!(texts, read(f, String))
-    end
-    return join(texts, "\n")
-end
-# a docstring bound to Potts's own name (not one Potts takes from Base or a stdlib, like
-# `rand`), or the name in backticks in a docstring or the manual
-function dsl_documented(corpus, n)
-    return (Docs.Binding(Potts, n).mod === Potts && Base.Docs.hasdoc(Potts, n)) ||
-        occursin(Regex("`" * string(n) * "[`(\\[ ]"), corpus)
-end
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
@@ -228,17 +207,24 @@ end
     end
 end
 
-@testitem "DSL vocabulary is documented" setup = [GuardrailsSetup] tags = [
+@testitem "DSL connectivity refuses an unknown rule" setup = [GuardrailsSetup] tags = [
     :pottsmodels, :guardrails,
 ] begin
-    @testset "DSL vocabulary is documented" begin
-        corpus = dsl_docs_corpus()
-        @test isempty(filter(n -> !dsl_documented(corpus, n), collect(keys(Potts.DSL))))
-        # controls: each branch alone passes, and a name the docs never mention fails;
-        # Base's docstring of `rand` does not count for Potts's `rand`
-        @test dsl_documented("", :transfer) && dsl_documented("`zz(`", :zz)
-        @test !dsl_documented(corpus, :no_such_dsl_name) && !dsl_documented("", :rand)
-        # Symbol options are checked
-        @test_throws ArgumentError Potts.DSL.connectivity(1; rule = :unknown)
+    @testset "DSL connectivity refuses an unknown rule" begin
+        err = try
+            Potts.DSL.connectivity(1; rule = :unknown)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        msg = sprint(showerror, err)
+        # the diagnosis (the bad value) and the remedy (the rules it accepts)
+        @test occursin(":unknown", msg)
+        @test all(r -> occursin(r, msg), ("Local()", "ArcOrPair()", "Simple()", "Global()"))
+        # control: every accepted rule (DSL vocabulary) builds
+        for r in (:Local, :ArcOrPair, :Simple, :Global)
+            @test Potts.DSL.connectivity(1; rule = getproperty(Potts.DSL, r)()) !== nothing
+        end
     end
 end

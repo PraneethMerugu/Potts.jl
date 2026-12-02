@@ -1,0 +1,59 @@
+# Code stats for review (D-371): counts of the source patterns the project's rules care
+# about (raw host transfers, model names in core code, error forms, `@generated`,
+# `::Function` arguments, `Float64` in adapted structs, `@inbounds`, long lines), on the
+# merge base and on the pull request's head. Nothing fails on the numbers: the job writes
+# the comparison to its summary and to one pull request comment that it updates on every
+# push. The Paseo Hub workflow `github-pr-stats` reviews the changes on request.
+name: Code stats
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: code-stats-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  stats:
+    name: Code stats
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - name: Compare the merge base with the head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
+          julia --startup-file=no .github/ci/code_stats.jl \
+            --base "$RUNNER_TEMP/base" . | tee code-stats-full.md >> "$GITHUB_STEP_SUMMARY"
+          julia --startup-file=no .github/ci/code_stats.jl --max-chars 60000 \
+            --base "$RUNNER_TEMP/base" . > code-stats.md
+      - name: Post or update the pull request comment
+        # A fork's token cannot comment; the job summary still has the report.
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            -q '.[] | select(.body | startswith("<!-- potts-code-stats -->")) | .id' |
+            head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@code-stats.md > /dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@code-stats.md > /dev/null
+          fi

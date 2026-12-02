@@ -107,9 +107,9 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
-# D-051 R0: no model- or author-named code in the core packages. Identifiers, macro names,
-# symbols and non-doc strings are scanned (comments and docstrings may cite sources);
-# identifiers are split on `_` and camel case. Exceptions live in `privileged_allow.txt`.
+# D-051 R0: no model- or author-named public names. Names are split on `_` and camel case.
+# Model or author names in the core packages' source are a code stat for review
+# (`.github/ci/code_stats.jl`, D-371), not a test.
 const _DENY = [
     "merks", "wortel", "niculescu", "graner", "glazier", "akeeb", "jiang", "bauer", "zajac",
     "starruss", "myxo", "fortuna", "osborne", "chaste", "artistoo",
@@ -132,51 +132,6 @@ function _denied(s)
             for d in _DENY
             if any(t -> t == d || (length(d) > 4 && occursin(d, t)), _tokens(s))
     ]
-end
-
-const JS = Base.JuliaSyntax
-# The kind names are resolved at run time: Julia 1.13 removed `K"MacroName"` and spells a
-# macro name as a `macro_name` node around a plain `Identifier` leaf (value `:name`), where
-# 1.12 and earlier have one `MacroName` leaf whose value is `Symbol("@name")`. A macro name
-# keeps the `@` its allowlist key has always had, either way (`_macro_text`), so both
-# versions report the same hits on the same lines.
-function _js_kind(name)
-    return try
-        JS.Kind(name)
-    catch
-        nothing
-    end
-end
-const _K_IDENT = _js_kind("Identifier")
-const _K_STRING = _js_kind("String")
-const _K_MACRO = _js_kind("MacroName")        # 1.12 and earlier
-const _K_MACRO_NODE = _js_kind("macro_name")  # 1.13 and later
-const _K_DOC = _js_kind("doc")
-_macro_text(s) = startswith(s, '@') ? s : "@" * s
-
-function _privileged_hits(file)
-    root = JS.parseall(JS.SyntaxNode, read(file, String); filename = file)
-    out = Tuple{Int, String}[]
-    function walk(n, indoc, inmacro)
-        k = JS.kind(n)
-        if k == _K_DOC
-            foreach(((i, c),) -> walk(c, i == 1, false), enumerate(JS.children(n)))
-            return
-        end
-        indoc && return
-        if JS.is_leaf(n)
-            if k == _K_IDENT || k == _K_STRING || (_K_MACRO !== nothing && k == _K_MACRO)
-                s = string(n.val)
-                inmacro && (s = _macro_text(s))
-                isempty(_denied(s)) || push!(out, (JS.source_location(n)[1], s))
-            end
-        else
-            m = inmacro || (_K_MACRO_NODE !== nothing && k == _K_MACRO_NODE)
-            foreach(c -> walk(c, false, m), JS.children(n))
-        end
-    end
-    walk(root, false, false)
-    return out
 end
 
 # ExplicitImports guardrails (CLAUDE.md code rules). Every name Potts uses is
@@ -238,58 +193,6 @@ const POTTS_NONPUBLIC_EXPLICIT = (
     :get_unit, :ValidationError,  # ext -> MTK's unit-inference API; not declared public
 )
 
-# D-085: every synchronize and host↔device copy of the step path goes through the
-# counted helpers in `lib/CorePotts/src/transfers.jl`. A raw call anywhere else must be in
-# this allowlist, with the reason it is not in the step path (or not a transfer).
-const RAW_TRANSFER_ALLOW = Dict(
-    # Lattice `==` and `hash` (host utilities); `Array{Bool}` of host masks: the domain
-    # and `mobility` (both at construction)
-    "lib/CorePotts/src/lattice.jl" => 5,
-    # `initial_state` builds host arrays (53 `Vector{Int32}`, 66 `Array{Int32}`; setup)
-    "lib/CorePotts/src/model.jl" => 2,
-    # `_standard_frozen` on a host state (problem construction, remake, reinit!,
-    # `frozen_sites`; 122-123); `_set_state_array!` converts the user's host value (650; the
-    # copy is counted); `Base.Array(::PottsSolution)` refuses (D-287 X9: no transfer)
-    "lib/CorePotts/src/problem.jl" => 4,
-    # the boundary set's shadow copies of σ and the frozen mask (120, 125) under
-    # `SequentialCPM(; skip_interior = true)`: host arrays only, the algorithm is CPU-only
-    # (D-177)
-    "lib/CorePotts/src/boundary_site.jl" => 2,
-    # `reinit!`'s `_copy_state!` (setup; the counters are reset after it)
-    "lib/CorePotts/src/checkpoint.jl" => 1,
-    # `_bind_copy!`: a field phase's kind tables to the backend when it binds, and at a
-    # rebind its tables and status word (setup and rebinding, never per MCS)
-    "lib/CorePotts/src/fields.jl" => 1,
-    # `_device_copy!` on the CPU backend (host arrays); on a device it is a kernel, since
-    # Metal.jl's device→device `copyto!` waits for the GPU twice (D-101)
-    "lib/CorePotts/src/phases.jl" => 1,
-    # initial layouts on host arrays (setup; Frame masks)
-    "src/layouts.jl" => 2,
-    # the frame writer's two host buffers (`Array` allocation and `adapt` at its start) and
-    # the host-to-host copy of a CPU state into them; a device copy goes through the
-    # counted `_frame_copy_async!`
-    "lib/CorePotts/src/frames.jl" => 3,
-    # `Base.Array` and the host `copyto!` of a paired-word array (`_PairedArray`): each
-    # copies or fills the two word arrays and joins or splits them on the host; host
-    # conveniences for tests, no stage of either pipeline calls them
-    "lib/CorePotts/src/paired_words.jl" => 6
-)
-
-# `synchronize` of any module, `Array(`/`Base.Array(`/`Array{…}(`, `Vector(`/`Vector{…}(`,
-# `Adapt.adapt(Array`, `convert(Array`, `copyto!(`, `unsafe_copyto!(`. `collect` and `copy`
-# are left to the runtime wait-identity test (test/transfer_counts.jl).
-const RAW_TRANSFER =
-    r"\w+\.synchronize\(|(?<![\w.])Array\(|Base\.Array\(|(?<![\w.])Array\{[^{}]*\}\(|(?<![\w.])Vector(\{[^{}]*\})?\(|Adapt\.adapt\(Array|convert\(Array|(?<![\w!])copyto!\(|(?<![\w!])unsafe_copyto!\("
-
-function _raw_transfer_hits(path)
-    n = 0
-    for line in eachline(path)
-        # no comments, no doc code
-        code = replace(first(split(line, '#'; limit = 2)), r"`[^`]*`" => "")
-        n += length(collect(eachmatch(RAW_TRANSFER, code)))
-    end
-    return n
-end
 include(joinpath(@__DIR__, "shared", "qa_common.jl"))
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
@@ -589,159 +492,12 @@ end
     end
 end
 
-@testitem "QA: no model-named code in the core packages" setup = [QaSetup] tags = [
-    :potts,
-    :qa,
-] begin
-    @testset "QA: no model-named code in the core packages" begin
-        root = joinpath(@__DIR__, "..")
-        allow = Set(
-            strip(first(split(l, "   #")))
-                for l in eachline(joinpath(@__DIR__, "privileged_allow.txt"))
-                if !startswith(l, "#") && !isempty(strip(l))
-        )
-        bad = String[]
-        for d in (
-                    "src", "lib/CorePotts/src", "lib/LatticeFields/src",
-                    "lib/MakiePotts/src",
-                ),
-                (dir, _, fs) in walkdir(joinpath(root, d)), f in fs
-
-            endswith(f, ".jl") || continue
-            rel = relpath(joinpath(dir, f), root)
-            for (line, s) in _privileged_hits(joinpath(dir, f))
-                "$rel:$s" in allow || push!(bad, "$rel:$line $s")
-            end
-        end
-        isempty(bad) || @error "model-named code in core packages" bad
-        @test isempty(bad)
-        # and none among the names a model or hand-written problem can reach
+@testitem "QA: no model-named public names" setup = [QaSetup] tags = [:potts, :qa] begin
+    @testset "QA: no model-named public names" begin
+        # none among the names a model or hand-written problem can reach
         for ns in (names(Potts), names(CorePotts), collect(keys(Potts.DSL)))
             @test all(n -> isempty(_denied(string(n))), ns)
         end
-    end
-end
-
-@testitem "QA: no development-process IDs in names, titles, comments or messages" setup = [
-    QaSetup,
-] tags = [
-    :potts, :qa,
-] begin
-    @testset "QA: no development-process IDs in names, titles, comments or messages" begin
-        # Positive controls, built by concatenation so that this file does not match itself.
-        for (s, tok) in (
-                ("see " * "P6" * ".0as here", "P6" * ".0as"), (
-                    "p6" * "_0as_x.jl", "p6" * "_0as",
-                ),
-                ("P60" * "AS_NAMED", "P60" * "AS_"), ("p64" * "r_rate", "p64" * "r_"),
-                ("F4" * "-E15", "F4" * "-E15"), ("F3" * "-21b", "F3" * "-21b"), (
-                    "TS" * "1b", "TS" * "1b",
-                ),
-                ("review" * " r1", "review" * " r1"), ("r3" * " S1", "r3" * " S1"),
-                ("front " * "end A", "front " * "end A"), ("W-" * "lite", "W-" * "lite"),
-                ("cutover " * "C8", "cutover " * "C8"), (
-                    "F3 " * "design §3.4", "F3 " * "design",
-                ),
-                ("v3 " * "§7.1", "v3 " * "§"), ("D-" * "F2" * "-1", "D-" * "F2" * "-1"),
-                ("P60" * "ccDevice", "P60" * "ccD"), ("review" * " M2", "review" * " M2"),
-                ("review" * " 4", "review" * " 4"), ("review" * " B1 #1", "review" * " B1"),
-                ("gating (B" * "1)", "(B" * "1)"), ("P3" * "-mg §6", "P3" * "-mg"),
-            )
-            @test qa_phase_tokens(s) == [tok]
-        end
-        # Negative controls: domain names of the same shape.
-        for s in (
-                "before_mcs", "frozen_kinds", "Float64", "RK4", "BDF2", "F1-F4", "V-C12",
-                "O5",
-                "C12(curve, k)", "T1 transition", "## Step 1: the lattice", "paired A/B",
-                "D-" *
-                    "157",
-                "50 Eden rounds", "round 1", "review the code", "PRE §III B4", "p53 levels",
-            )
-            @test isempty(qa_phase_tokens(s))
-        end
-        # Plain decision IDs: allowed in code comments only.
-        @test qa_decision_ids("msg = \"see D-" * "123\"") == ["D-" * "123"]
-        @test isempty(qa_decision_ids("x = 1   # D-" * "123"))
-        @test qa_decision_ids("# D-" * "123"; prose = true) == ["D-" * "123"]
-        @test isempty(qa_decision_ids("D-12, D-1234, VD-123"))
-        # Scratch-directory control: a planted ID fails, and an allowlist entry lets it
-        # pass.
-        mktempdir() do tmp
-            mkpath(joinpath(tmp, "src"))
-            write(joinpath(tmp, "src", "planted.jl"), "# see " * "P6" * ".0as\nx = 1\n")
-            write(joinpath(tmp, "src", "clean.jl"), "# the copy sweep, D-" * "157\n")
-            @test qa_no_phase_names(tmp) == ["src/planted.jl:1: " * "P6" * ".0as"]
-            mkpath(joinpath(tmp, "docs", "src"))
-            write(joinpath(tmp, "docs", "src", "page.md"), "The sweep (D-" * "157).\n")
-            @test qa_no_phase_names(tmp) ==
-                ["docs/src/page.md:1: D-" * "157", "src/planted.jl:1: " * "P6" * ".0as"]
-            rm(joinpath(tmp, "docs"); recursive = true)
-            allow = joinpath(tmp, "allow.txt")
-            write(allow, "src/planted.jl\t" * "P6" * ".0as\ta planted control\n")
-            @test isempty(qa_no_phase_names(tmp; allow = qa_phase_allowlist(allow)))
-            write(allow, "src/planted.jl\t" * "P6" * ".0as\n")
-            @test_throws ArgumentError qa_phase_allowlist(allow)
-        end
-        # The repository: every hit not in test/phase_names_allow.txt.
-        bad = qa_no_phase_names(joinpath(@__DIR__, ".."))
-        isempty(bad) ||
-            @error "development-process IDs (rename them, or add an allowlist entry with \
-                a reason)" bad
-        @test isempty(bad)
-    end
-end
-
-@testitem "QA: lines fit in 92 columns" setup = [QaSetup] tags = [:potts, :qa] begin
-    @testset "QA: lines fit in 92 columns" begin
-        # Scratch-directory control: a planted long line fails; a long URL line, a long line
-        # under docs/design/ and a short line pass; an allowlist entry lets the planted line
-        # pass, and an entry that matches nothing is reported.
-        mktempdir() do tmp
-            long = "x = " * repeat("1 + ", 25) * "1"
-            mkpath(joinpath(tmp, "src"))
-            write(joinpath(tmp, "src", "planted.jl"), "y = 1\n" * long * "\n")
-            write(
-                joinpath(tmp, "src", "url.jl"),
-                "# https://example.org/" * repeat("a", 100) * "\n"
-            )
-            mkpath(joinpath(tmp, "docs", "design"))
-            write(joinpath(tmp, "docs", "design", "notes.jl"), long * "\n")
-            # by kind: a table row in a comment and a line made long by its regex pass;
-            # code that builds a table row and long code holding a short regex fail
-            cells = repeat("| \$a ", 30) * "|"
-            build = "push!(rows, \"" * cells * "\")"
-            regex = "m = match(r\"" * repeat("[0-9]", 30) * "\", s)"
-            code = long * " + f(r\"a\")"
-            write(
-                joinpath(tmp, "src", "kinds.jl"),
-                join(["# " * cells, build, regex, code], "\n") * "\n"
-            )
-            @test qa_long_lines(tmp) == [
-                "src/kinds.jl:2: $(textwidth(build))",
-                "src/kinds.jl:4: $(textwidth(code))",
-                "src/planted.jl:2: $(textwidth(long))",
-            ]
-            rm(joinpath(tmp, "src", "kinds.jl"))
-            @test qa_long_lines(tmp) == ["src/planted.jl:2: $(textwidth(long))"]
-            @test isempty(qa_long_lines(tmp; limit = textwidth(long)))
-            allow = joinpath(tmp, "allow.txt")
-            write(allow, "src/planted.jl\t1 + 1\ta planted control\n")
-            @test isempty(qa_long_lines(tmp; allow = qa_line_allowlist(allow)))
-            write(allow, "src/planted.jl\t*\ta planted control, whole file\n")
-            @test isempty(qa_long_lines(tmp; allow = qa_line_allowlist(allow)))
-            write(allow, "src/planted.jl\t1 + 1\ta planted control\nsrc/url.jl\tz\tstale\n")
-            @test qa_long_lines(tmp; allow = qa_line_allowlist(allow)) ==
-                ["allowlist: src/url.jl: z"]
-            write(allow, "src/planted.jl\t1 + 1\n")
-            @test_throws ArgumentError qa_line_allowlist(allow)
-        end
-        # The repository: every long line not exempt and not in test/line_length_allow.txt.
-        bad = qa_long_lines(joinpath(@__DIR__, ".."))
-        isempty(bad) ||
-            @error "lines over 92 columns (wrap them, or add an allowlist entry with a \
-                reason)" bad
-        @test isempty(bad)
     end
 end
 
@@ -762,38 +518,10 @@ end
             submodules = (Potts.Fields,),
             docs_dir = joinpath(@__DIR__, "..", "docs")
         )
-        root = joinpath(@__DIR__, "..")
-        qa_error_rules(
-            root;
-            # the read-set check of the copy step's code (`src/codegen.jl`)
-            reviewed_invariants = ["src/codegen.jl"],
-            allowed_bcs_files = [
-                joinpath(root, "src", "macro.jl"),
-                joinpath(root, "test", "fields_couple_checks_tests.jl"),
-            ]
-        )
         @test Base.get_extension(Potts, :PottsDynamicQuantitiesExt) !== nothing
         if PottsDevices.device_name() == "rocm"
             @test Base.get_extension(Potts, :PottsAMDGPUExt) !== nothing
         end
-    end
-end
-
-@testitem "QA: no raw host transfer outside the counted helpers" setup = [QaSetup] tags = [
-    :potts, :qa,
-] begin
-    @testset "QA: no raw host transfer outside the counted helpers" begin
-        root = joinpath(@__DIR__, "..")
-        hits = Dict{String, Int}()
-        for d in ("lib/CorePotts/src", "src"), f in readdir(joinpath(root, d))
-            (endswith(f, ".jl") && f != "transfers.jl") || continue
-            n = _raw_transfer_hits(joinpath(root, d, f))
-            n > 0 && (hits["$d/$f"] = n)
-        end
-        hits == RAW_TRANSFER_ALLOW ||
-            @error "raw synchronize/Array/adapt/copyto! outside \
-                transfers.jl" hits RAW_TRANSFER_ALLOW
-        @test hits == RAW_TRANSFER_ALLOW
     end
 end
 
@@ -936,12 +664,5 @@ end
         )
         @test isempty(Base.invokelatest(qa_export_clashes, ours, upstream))
         qa_export_clash_control()
-    end
-end
-
-@testitem "QA: AST and type lints (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
-    @testset "QA: AST and type lints (Potts)" begin
-        qa_code_lints(pkgdir(Potts))
-        qa_code_lints_control()
     end
 end

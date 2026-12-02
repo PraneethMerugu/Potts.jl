@@ -104,7 +104,8 @@ Follow [docs/design/STYLE.md](docs/design/STYLE.md) for prose, docstrings, and t
 
 ## CI workflows
 
-- `.github/workflows/pr-fast.yml`: runs on pull requests to `main` on `ubuntu-latest` for `Runic` formatting, test-runner checks, `CorePotts` QA (`Aqua`, `ExplicitImports`, `JET`, `AllocCheck`, AST lints), and the documentation build.
+- `.github/workflows/pr-fast.yml`: runs on pull requests to `main` on `ubuntu-latest` for `Runic` formatting, test-runner checks, `CorePotts` QA (`Aqua`, `ExplicitImports`, `JET`, `AllocCheck`), and the documentation build.
+- `.github/workflows/code-stats.yml`: runs on pull requests to `main` and posts one comment with source counts on the merge base and the head (raw host transfers, model names in core code, error forms, `@generated`, `::Function` arguments, `Float64` in adapted structs, `@inbounds`, lines over 92 columns), from `.github/ci/code_stats.jl`. No count fails the build: the reviewer asks for a reason where a count goes up. The label `stats:review` starts the Paseo Hub workflow `github-pr-stats`, which classifies each change.
 - `.github/workflows/ci.yml`: runs on pushes to `main` (ignoring `docs/design/**` and `docs/agent-memory/**`) using the self-hosted ROCm runner, including parallel CPU suites (`PottsModels` in 3 shards, `Potts`, `LatticeFields`, `LatticePDE`, `CorePotts`, `MakiePotts`), the ROCm `GPU` suite, benchmark tooling tests, `LatticeFields` and `CorePotts` under `--check-bounds=yes`, and a non-gating coverage summary (`.github/ci/coverage_summary.jl`).
 - `.github/workflows/docs.yml`: builds documentation and runs doctests (`doctest = true`) on pushes to `main` in its own concurrency group so docs failures never mask test failures.
 - `.github/workflows/compat-1.12.yml`: runs `GROUP=Potts` and `GROUP=PottsModels` on Julia 1.12 on a weekly schedule and manual dispatch. Julia 1.10 LTS is out of range because `Project.toml` sets `compat julia = "1.12"`.

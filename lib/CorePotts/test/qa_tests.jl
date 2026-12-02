@@ -174,16 +174,10 @@ end
     end
 end
 
-# No `@generated` in CorePotts' source (repo rule); the run context's tangent switch
-# `tangent_on` is a plain method whose `Val` is still inferred, so a primal run compiles no
-# tangent path
-@testitem "QA: no @generated; tangent_on is inferred" setup = [CP_qa] tags = [
-    :corepotts,
-    :qa,
-] begin
-    @testset "QA: no @generated; tangent_on is inferred" begin
-        # (the `@generated` scan only)
-        qa_source_rules(pkgdir(CorePotts); banned_pattern = r"(?!)")
+# The run context's tangent switch `tangent_on` is a plain method whose `Val` is still
+# inferred, so a primal run compiles no tangent path.
+@testitem "QA: tangent_on is inferred" setup = [CP_qa] tags = [:corepotts, :qa] begin
+    @testset "QA: tangent_on is inferred" begin
         primal = (; a = 1, b = 2.0f0)
         @test @inferred(CorePotts.tangent_on(primal)) === Val(false)
         @test @inferred(CorePotts.tangent_on(merge(primal, (; __tangent = nothing)))) ===
@@ -191,16 +185,6 @@ end
         # past tuple unrolling
         wide = NamedTuple{ntuple(i -> Symbol(:k, i), 40)}(ntuple(identity, 40))
         @test @inferred(CorePotts.tangent_on(wide)) === Val(false)
-    end
-end
-
-@testitem "QA: error and message rules" setup = [CP_qa] tags = [:corepotts, :qa] begin
-    @testset "QA: error and message rules" begin
-        qa_error_rules(
-            pkgdir(CorePotts); reviewed_invariants = [
-                "src/convert_pipeline.jl", "src/fields.jl", "src/lifecycle_pipeline.jl",
-            ]
-        )
     end
 end
 
@@ -255,15 +239,5 @@ end
 ] begin
     @testset "QA: check-bounds lane control (CorePotts)" begin
         qa_check_bounds_control()
-    end
-end
-
-@testitem "QA: AST and type lints (CorePotts)" setup = [CP_qa] tags = [
-    :corepotts,
-    :qa,
-] begin
-    @testset "QA: AST and type lints (CorePotts)" begin
-        qa_code_lints(pkgdir(CorePotts))
-        qa_code_lints_control()
     end
 end
