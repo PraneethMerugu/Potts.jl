@@ -21,7 +21,6 @@ mkdir -p "$LOGS"; rm -f "$LOGS"/*.exit "$LOGS"/summary.txt
 cd "$WT"
 export POTTS_SLICE=potts-gates.slice
 JULIA="$HOME/potts-queue/julia-scoped.sh"
-BULK="$HOME/potts-ci/openvt-bulk"
 T=${GATE_TIMEOUT:-5400}
 
 # never during an A/B window: wait while a task of the pueue group `ab` is running
@@ -68,7 +67,7 @@ for g in "${ordered[@]}"; do
             for k in 1 2 3; do
                 cpus=$(( 2 * (k - 1) ))-$(( 2 * k - 1 )),$(( 2 * (k - 1) + 16 ))-$(( 2 * k + 15 ))
                 # POTTS_TEST_SHARD: the one test runner (2026-11-23); POTTSMODELS_SHARD: branches cut before it
-                launch "PottsModels-$k-of-3" "$cpus" env OPENVT_PACKAGE_BULK="$BULK" POTTS_TEST_SHARD="$k/3" POTTSMODELS_SHARD="$k/3" GROUP=PottsModels \
+                launch "PottsModels-$k-of-3" "$cpus" env POTTS_TEST_SHARD="$k/3" POTTSMODELS_SHARD="$k/3" GROUP=PottsModels \
                     timeout -s KILL "$T" "$JULIA" -t 4 --project=test test/runtests.jl
             done ;;
         GPU)

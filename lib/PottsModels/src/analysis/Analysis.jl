@@ -12,6 +12,8 @@ profiles after a simulation, never inside a Monte Carlo step.
   [`centroids`](@ref) (with periodic axes).
 - Chains and relaxation curves: [`chain_centroids`](@ref), [`chain_width`](@ref),
   [`crossing_time`](@ref), [`relaxation_mse`](@ref).
+- Two-sample comparison of per-seed values: [`welch_test`](@ref),
+  [`welch_test_table`](@ref).
 - Point clouds: [`concave_hull`](@ref) (the OpenVT benchmark's Graham scan + concaveman).
 - Edge guard: [`near_edge`](@ref).
 - Foam observables (Jiang et al. 1999): [`stored_energy`](@ref) (φ, Eq. 8),
@@ -48,6 +50,7 @@ export find_peaks, peak_prominences, peak_widths, merge_peaks, column_tops,
     components, centroids, chain_centroids, chain_width, crossing_time, relaxation_mse,
     near_edge
 export concave_hull
+export welch_test, welch_test_table
 export stored_energy, side_counts, contact_changes, t1_events, topology_distribution,
     central_moment,
     topology_moments, power_spectrum, spectral_exponent, mean_t1, yield_strain
@@ -64,6 +67,7 @@ include("peaks.jl")
 include("profiles.jl")
 include("graphs.jl")
 include("chains.jl")
+include("compare.jl")
 include("concave_hull.jl")
 include("edges.jl")
 include("foam.jl")

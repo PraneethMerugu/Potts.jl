@@ -84,14 +84,11 @@ jobs:
       - name: Test suites in parallel (PottsModels ×3, GPU, Potts, LatticeFields + CorePotts + MakiePotts)
         # .github/ci/parallel.sh: one process per disjoint physical-core pair (with its SMT
         # siblings) on 0-11/16-27; each log is printed in its own group with its wall time and
-        # exit code, and any failure fails this step. OPENVT_PACKAGE_BULK: the OpenVT package's
-        # bulk inputs (the O1 archives and O2 files, ~320 MB, outside git; D-204, D-206), kept on
-        # the runner under its home directory. The package test
-        # (reproductions/15_openvt_package.jl) is red without them, by design.
+        # exit code, and any failure fails this step.
         env:
           POTTS_CI_LOGS: ${{ runner.temp }}/potts-ci-logs
           POTTS_CI_COVERAGE: "1"
-        run: OPENVT_PACKAGE_BULK="$HOME/potts-ci/openvt-bulk" bash .github/ci/parallel.sh
+        run: bash .github/ci/parallel.sh
       - name: Coverage summary (non-gating, H4)
         if: ${{ !cancelled() }}
         continue-on-error: true

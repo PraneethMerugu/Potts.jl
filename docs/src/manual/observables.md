@@ -58,7 +58,8 @@ cell (`periodic = (true, …)` takes each cell's minimum image on periodic axes)
 adjacency graph `cell_graph(σ)` with `components` and `reachable`, profile helpers
 `column_tops` and `trapezoid_integral`, peak finding (`find_peaks`, `peak_prominences`, `peak_widths`),
 and chains of cells along a periodic axis with their relaxation curves (`chain_centroids`,
-`chain_width`, `crossing_time`, `relaxation_mse`). See the [API](@ref api).
+`chain_width`, `crossing_time`, `relaxation_mse`), and a two-sample comparison of
+per-seed values (`welch_test`, `welch_test_table`). See the [API](@ref api).
 
 Morphology helpers work on masks, such as `σ .> 0` or the sites of one kind:
 

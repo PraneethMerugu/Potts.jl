@@ -27,14 +27,8 @@
 #     default does, in 2D and 3D, periodic and closed, with a frozen mask, with a lifecycle
 #     (divisions), and with each proposal neighbourhood in use (the problem's, a Moore(1),
 #     VonNeumann(1) or NeighborOrder(4) relation) and both acceptance laws.
-#  4. The SMOKE verdicts of reproductions 04 and 15 (D-198 "the same verdicts"). They are
-#     the files' own (`test/reproductions/04_foam_tests.jl` `ALG`,
-#     `test/reproductions/15_openvt_sweeps_tests.jl` `INHIBITION_ALG`), which run in this
-#     suite; they are not repeated here. This file checks only that both constants are the
-#     renamed algorithm. On the base, with `BoundarySiteCPM`, the files gave (Mac, default
-#     tier = always + SMOKE + FULL record): 04_foam_tests.jl 682 pass, 24 broken;
-#     15_openvt_sweeps_tests.jl 1117 pass, 4 broken. After the rename they must give the
-#     same counts.
+#  4. Removed by D-372: it read the source text of the 04 and 15 reproduction tests
+#     (a D-371 source-text check), and the 15 sweeps are deleted.
 #  5. CheckerboardCPM (D-271, replacing D-198 item 3): its `skip_interior` keyword is
 #     removed, so `CheckerboardCPM(; skip_interior = true)` is a `MethodError`.
 #  D-198 item 4 for proposal laws: "the skip composes with any proposal law" is covered
@@ -285,26 +279,6 @@ end
             step!(integ)
         end
         @test integ.stats.accepted == got.accepted && integ.stats.attempts == got.attempts
-    end
-end
-
-@testitem "skip interior: reproductions 04 and 15 name SequentialCPM(; skip_interior = \
-    true)" setup = [SkipInteriorSetup] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    # --------------------------------------------------------------------------------------
-    # 4. The 04 and 15 SMOKE tiers run the renamed algorithm (their verdicts are their own)
-    @testset "skip interior: reproductions 04 and 15 name SequentialCPM(; skip_interior = \
-        true)" begin
-        dir = joinpath(@__DIR__, "..", "shared")
-        s04 = read(joinpath(dir, "foam.jl"), String)
-        s15 = read(joinpath(dir, "openvt_sweeps.jl"), String)
-        @test occursin("\nconst ALG = SequentialCPM(; skip_interior = true)\n", s04)
-        @test occursin(
-            "\nconst INHIBITION_ALG = SequentialCPM(; skip_interior = true, proposal = \
-                Moore(1))\n",
-            s15
-        )
     end
 end
 

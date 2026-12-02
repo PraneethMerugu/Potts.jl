@@ -16,7 +16,6 @@ P=${PUEUE:-$HOME/.local/bin/pueue}
 CI=$HOME/potts-ci S=$HOME/potts-ci/$ITEM-status
 mkdir -p "$CI"
 export PATH=$HOME/.juliaup/bin:$PATH
-export OPENVT_PACKAGE_BULK=$CI/openvt-bulk
 echo $$ > "$CI/$ITEM-ab-$BACKEND.pid"
 
 count() { # count <group> <state>: tasks of that group in that state; exits if pueue fails

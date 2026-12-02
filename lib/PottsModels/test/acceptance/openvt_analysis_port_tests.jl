@@ -89,14 +89,8 @@
 #     collinear, duplicates, all-duplicates, single point, two points) and hand-derived
 #     metrics (square, triangle, notch, degenerate B ≤ 2); every expected value was also
 #     reproduced by the reference builds below (clang and gcc agree on all of them).
-#   - The headline (gated on ENV["OPENVT_MONOLAYER_REPO"], the consortium repo G at 54f375f;
-#     never copied into git): the 25 Morpheus parameter-plane centroid files
-#     (`results/Morpheus/Monolayer/Parameter_Plane_Centroid_Data/Parameter_Plane_Morpheus_Centroids.zip`,
-#     unzipped to a temp dir with the `unzip` tool) give the committed `metrics.csv` byte
-#     for byte: header `file,N,r,A,C,w,g`, then `<file>,` and the first six fields of the
-#     metrics line, files in byte order (the committed file was made by the older 6-field
-#     binary, run_metrics.sh in that directory). The two trailing fields (C_rel, w_rel) are
-#     checked against TAIL, recorded from the reference build.
+#   - The headline (the consortium repo's 25 parameter-plane centroid files against its
+#     committed `metrics.csv`, byte for byte) read external data and was removed by D-372.
 #   - FMA guard (ungated): three jittered point clouds generated here from an integer LCG
 #     (no floating-point in the generator, so every platform writes the same bytes) must
 #     give the `-ffp-contract=off` reference lines. On all three, the default-contraction
@@ -111,7 +105,7 @@
 #
 # ── Reference build (2026-10-05, this Mac, arm64; scratch only)
 #
-#   G=$OPENVT_MONOLAYER_REPO/results/postprocessing
+#   G=<consortium repo at 54f375f>/results/postprocessing
 #   # Apple clang 17.0.0
 #   c++ -std=c++17 -O2 -ffp-contract=off -I$G -o metrics_off $G/metrics.cpp
 #   # GCC 15.2.0
@@ -155,15 +149,6 @@ function cloud(seed::Integer, ρ::Integer, jit::Integer)
     end
     return join(rows, "\n") * "\n"
 end
-# an independent minimal reader for the headline negative control (x, y, g by name)
-function xyg(path)
-    lines = filter(!isempty, readlines(path))
-    names = [replace(s, '"' => "", '\'' => "") for s in split(lines[1], ',')]
-    ix, iy, ig = (findlast(==(c), names) for c in ("x", "y", "g"))
-    rows = [split(l, ',') for l in lines[2:end]]
-    return [parse(Float64, r[ix]) for r in rows], [parse(Float64, r[iy]) for r in rows],
-        [parse(Int, r[ig]) for r in rows]
-end
 hull(pts; kw...) = HULL_AN.concave_hull(NTuple{2, Float64}[Float64.(p) for p in pts]; kw...)
 # ── FMA guard
 # ───────────────────────────────────────────────────────────────────────────────
@@ -187,35 +172,6 @@ const CLOUDS = [
         "355,8.5659,285.366,103.202,2.39258,0.253521,1.72338,0.279315\n",
     ),
 ]
-# ── headline: the committed parameter-plane metrics.csv, byte for byte
-# ──────────────────────
-const TAIL = Dict(   # C_rel,w_rel from the -ffp-contract=off reference build
-    "Centroids_Morpheus_beta0.0_gamma0.0_replicate4458.csv" => "1.18433,0.0112518",
-    "Centroids_Morpheus_beta0.0_gamma0.3_replicate4422.csv" => "1.38554,0.0486836",
-    "Centroids_Morpheus_beta0.0_gamma0.45_replicate4439.csv" => "1.83003,0.079426",
-    "Centroids_Morpheus_beta0.0_gamma0.4_replicate4428.csv" => "1.69033,0.0666557",
-    "Centroids_Morpheus_beta0.0_gamma0.5_replicate4432.csv" => "1.87944,0.0883471",
-    "Centroids_Morpheus_beta0.95_gamma0.0_replicate4461.csv" => "1.11034,0.0127057",
-    "Centroids_Morpheus_beta0.95_gamma0.3_replicate4462.csv" => "1.39213,0.0503537",
-    "Centroids_Morpheus_beta0.95_gamma0.45_replicate4472.csv" => "1.95053,0.106196",
-    "Centroids_Morpheus_beta0.95_gamma0.4_replicate4463.csv" => "1.67041,0.084226",
-    "Centroids_Morpheus_beta0.95_gamma0.5_replicate4465.csv" => "2.04335,0.129278",
-    "Centroids_Morpheus_beta0.99_gamma0.0_replicate4466.csv" => "1.09639,0.00854003",
-    "Centroids_Morpheus_beta0.99_gamma0.3_replicate4467.csv" => "1.31746,0.0396452",
-    "Centroids_Morpheus_beta0.99_gamma0.45_replicate4469.csv" => "1.87656,0.0815215",
-    "Centroids_Morpheus_beta0.99_gamma0.4_replicate4473.csv" => "1.5951,0.0723294",
-    "Centroids_Morpheus_beta0.99_gamma0.5_replicate4470.csv" => "1.99814,0.143274",
-    "Centroids_Morpheus_beta0.9_gamma0.0_replicate4443.csv" => "1.10229,0.0121672",
-    "Centroids_Morpheus_beta0.9_gamma0.3_replicate4444.csv" => "1.42478,0.0386743",
-    "Centroids_Morpheus_beta0.9_gamma0.45_replicate4446.csv" => "1.94072,0.0828633",
-    "Centroids_Morpheus_beta0.9_gamma0.4_replicate4445.csv" => "1.74246,0.063203",
-    "Centroids_Morpheus_beta0.9_gamma0.5_replicate4447.csv" => "1.92214,0.137531",
-    "Centroids_Morpheus_beta1.0_gamma0.0_replicate4421.csv" => "1.11058,0.00628749",
-    "Centroids_Morpheus_beta1.0_gamma0.3_replicate4426.csv" => "1.28956,0.0565742",
-    "Centroids_Morpheus_beta1.0_gamma0.45_replicate4448.csv" => "1.59477,0.103692",
-    "Centroids_Morpheus_beta1.0_gamma0.4_replicate4431.csv" => "1.56256,0.104281",
-    "Centroids_Morpheus_beta1.0_gamma0.5_replicate4481.csv" => "2.07075,0.290948"
-)
 # ── O1–O6 writers
 # ───────────────────────────────────────────────────────────────────────────
 function hull_text(fmt, data)
@@ -504,77 +460,6 @@ end
             code = replace(code, r"#[^\n]*" => "")                   # line comments
             @test !occursin(bad, code)
             occursin(bad, code) && @info "openvt analysis port: fused arithmetic in" f
-        end
-    end
-end
-
-@testitem "openvt analysis port: consortium parameter-plane metrics.csv, byte for byte \
-    (OPENVT_MONOLAYER_REPO)" setup = [OpenVTAnalysisPortSetup] tags = [
-    :pottsmodels, :acceptance,
-] begin
-    @testset "openvt analysis port: consortium parameter-plane metrics.csv, byte for byte \
-        (OPENVT_MONOLAYER_REPO)" begin
-        repo = get(ENV, "OPENVT_MONOLAYER_REPO", "")
-        dir = joinpath(
-            repo, "results", "Morpheus", "Monolayer", "Parameter_Plane_Centroid_Data"
-        )
-        zipf = joinpath(dir, "Parameter_Plane_Morpheus_Centroids.zip")
-        if isempty(repo)
-            @test_skip "OPENVT_MONOLAYER_REPO not set"
-        else
-            # a set repo must hold the data
-            @test isfile(zipf) && Sys.which("unzip") !== nothing
-            committed = read(joinpath(dir, "metrics.csv"), String)
-            mktempdir() do tmp
-                run(`unzip -q $zipf -d $tmp`)
-                files = sort(filter(endswith(".csv"), readdir(tmp)))
-                @test length(files) == 25 && Set(files) == Set(keys(TAIL))
-                io = IOBuffer()
-                print(io, "file,N,r,A,C,w,g\n")
-                rows = Dict{String, String}()
-                for f in files
-                    line = Models.openvt_metrics_line(
-                        Models.openvt_metrics(joinpath(tmp, f))
-                    )
-                    fields = split(chomp(line), ',')
-                    @test endswith(line, "\n") && length(fields) == 8
-                    @test join(fields[7:8], ",") == TAIL[f]
-                    rows[f] = string(f, ",", join(fields[1:6], ","))
-                    print(io, rows[f], "\n")
-                end
-                ours = String(take!(io))
-                @test ours == committed
-                if ours != committed   # per-row diagnostics
-                    want = Dict(
-                        split(l, ',')[1] => l
-                            for l in split(chomp(committed), '\n')[2:end]
-                    )
-                    for f in files
-                        rows[f] == get(want, f, "") ||
-                            @info "openvt analysis port metrics.csv row \
-                                differs" f ours = rows[f] committed = get(
-                            want, f, ""
-                        )
-                    end
-                end
-
-                # negative control: move the right-most cell of the most ragged colony 1 R
-                # outward; same N and g, a different boundary, a different row
-                f = "Centroids_Morpheus_beta1.0_gamma0.5_replicate4481.csv"
-                x, y, g = xyg(joinpath(tmp, f))
-                m0 = Models.openvt_metrics(x, y, g)
-                @test m0 == Models.openvt_metrics(joinpath(tmp, f))
-                k = argmax(x)
-                x[k] += 1.0
-                m1 = Models.openvt_metrics(x, y, g)
-                @test m1.N == m0.N && m1.g == m0.g
-                @test m1.r != m0.r && m1.A != m0.A && m1.C != m0.C
-                @test string(
-                    f, ",",
-                    join(split(chomp(Models.openvt_metrics_line(m1)), ',')[1:6], ",")
-                ) !=
-                    rows[f]
-            end
         end
     end
 end

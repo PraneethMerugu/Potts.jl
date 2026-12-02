@@ -23,7 +23,6 @@ cd "$ROOT"
 LOGS=${POTTS_CI_LOGS:-${RUNNER_TEMP:-/tmp}/potts-ci-logs}
 rm -rf "$LOGS"; mkdir -p "$LOGS"
 JULIA=${JULIA:-julia}
-BULK=${OPENVT_PACKAGE_BULK:-}
 COV_FLAG=""
 if [ "${POTTS_CI_COVERAGE:-0}" = "1" ]; then
     find src ext lib test -name '*.cov' -delete 2>/dev/null || true
@@ -44,7 +43,7 @@ launch() { # name cpus command...
 
 for k in 1 2 3; do
     cpus=$(( 2 * (k - 1) ))-$(( 2 * k - 1 )),$(( 2 * (k - 1) + 16 ))-$(( 2 * k + 15 ))
-    launch "PottsModels-$k-of-3" "$cpus" env OPENVT_PACKAGE_BULK="$BULK" POTTS_TEST_SHARD="$k/3" GROUP=PottsModels \
+    launch "PottsModels-$k-of-3" "$cpus" env POTTS_TEST_SHARD="$k/3" GROUP=PottsModels \
         "$JULIA" -t 4 --project=test test/runtests.jl
 done
 launch GPU 6-7,22-23 env GROUP=GPU POTTS_GPU=rocm "$JULIA" --project=test test/runtests.jl

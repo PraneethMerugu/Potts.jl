@@ -6746,6 +6746,59 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   3. The label `stats:review` must exist in the repository, and the Hub reads
      `.paseo/workflows/` from `main`, so `github-pr-stats` starts after the merge.
 
+## D-372 OpenVT: the submission packager, the bulk tier and reproduction 15 are removed; the models stay as ordinary tests (2026-12-02; user rulings on issue #143, Q1–Q8; amends D-147 and D-148; supersedes the packaging and page entries listed below)
+
+- **Ruling.** The OpenVT submission is not pursued. The packager, its bulk tier
+  (`OPENVT_PACKAGE_BULK`), the reproduction page and records of spec 15, and every test
+  that read a manuscript, a page, a package or the consortium's data are deleted. The
+  models, the analysis and an algorithm comparison stay as ordinary tests. Every deleted
+  file can be recovered from commit `42937965f`.
+- **Deleted.**
+  - `src/benchmarks/openvt_package.jl` (`openvt_submission_package`) and the SHA and TOML
+    dependencies it alone used.
+  - `ext/PottsModelsMakieExt.jl` (`openvt_f1_figure`, `openvt_f4_figure`,
+    `openvt_colony_panel!`) with the Makie and MakiePotts weak dependencies (Q3).
+  - `reproductions/15_openvt_monolayer.jl`, all of `reproductions/data/15/`, the 11
+    `test/reproductions/15_openvt_*_tests.jl` files and `test/shared/openvt_sweeps.jl`
+    (Q1 (a)).
+  - `OPENVT_PACKAGE_BULK` in `.github/ci/parallel.sh`, both CI workflows and the
+    `tools/pc` scripts.
+  - The items that read `OPENVT_MONOLAYER_REPO` (the consortium's `metrics.csv` byte for
+    byte, and the Artistoo frame 1656), which ran only on the maintainer's machine (Q8).
+  - The `skip_interior` item that read the source of the 04 and 15 reproduction tests (a
+    D-371 source-text check; Q5).
+  - `benchmark/kinetics/{monolayer_cases,chain_relaxation,ensemble}.jl`, which loaded the
+    deleted sweeps (Q7 (B)). A follow-up issue adds `monolayer` and `chain` cases to
+    `benchmark/kinetics.jl`.
+- **Renamed, no alias (D-254; Q4).** `openvt_spread_compare` and `openvt_spread_table`
+  become `Analysis.welch_test` and `Analysis.welch_test_table`
+  (`src/analysis/compare.jl`): the Welch two-sample z of per-seed values against a given
+  critical value. Tests: `test/analysis_compare_tests.jl`.
+- **Kept.** D-148 (the chain API: `OpenVTChain`, `openvt_chain`, `openvt_release`,
+  `spring_dashpot_width`, the chain helpers), D-149 (the analysis port, without its
+  consortium-data item) and D-150 (the Table S1 model). The chain checks of the deleted
+  calibration test move to `test/openvt_chain_tests.jl`, with a matrix-exponential oracle
+  for `spring_dashpot_width` and a SMOKE run with a no-release control. D-213 (the
+  division trigger follows the manuscript) stays as a model ruling.
+- **The algorithm comparison (Q6).** `test/openvt_algorithms_tests.jl` compares
+  `CheckerboardCPM` with `SequentialCPM` statistically (D-029): the reference monolayer's
+  growth curves on the CPU and on the device, and the 11-chain's relaxation time. Each
+  verdict is a `welch_test_table` with a family false-alarm budget of 1e-3 and a
+  Student-t critical value at ν = n − 1, with a positive control (SequentialCPM against
+  itself on disjoint seeds) and a negative control (a shifted parameter). The old
+  checkerboard test's assertion of 4 colors is dropped: the lockless checkerboard has
+  about 64 phases per MCS (D-370).
+- **Superseded.** D-168, D-173 to D-175, D-178, D-180, D-204, D-206, D-211, D-212,
+  D-214 to D-227 and D-229: the records, the frozen reproduction, page and package tests,
+  and the checkerboard entry they govern no longer exist. D-228 (callback dispatch) is not
+  OpenVT-specific and stays. D-147's goal of a
+  consortium submission ends here; D-148's `OPENVT_MONOLAYER_REPO` rows and FULL tier are
+  removed.
+- **After the merge (Q2).** The seven OpenVT GitHub releases listed in issue #143 and the
+  bulk directory `~/potts-ci/openvt-bulk` on the PC are deleted, each on the maintainer's
+  explicit go (the maintainer agreed on 2026-12-02 to delete them after the merge). No
+  archive tag is pushed.
+
 ## D-372 The division log: rulings for the build (2026-12-02; user rulings on issue #96; W1.9, P6.13; amends D-350)
 
 - **Scope (Q1, option A).** The log exists exactly when the compiled model keeps cell

@@ -141,14 +141,9 @@ deviations = [
 spec = "15"
 name = "OpenVT monolayer benchmark (growing monolayer with contact inhibition)"
 status = "partial"
-status_note = "Every figure and table of the benchmark has a FULL record (Figures 1–8, Tables 1, S1, S5); open: the submission package (prepared, not yet submitted) and Q10 on our open question list"
-data = "15"
+status_note = "The models (OpenVTGrowingMonolayer, OpenVTReferenceMonolayer, OpenVTChain) and the analysis are kept and tested; the reproduction page, its records and the submission package were removed (D-372; the last versions are at commit 42937965f)"
 models_page = "model-openvt"
-published = "15_openvt_monolayer"
 deviations = [
-    "V4.2, V4.3 and V4.5 FAIL (Figure 5: the rim cells' free-surface fraction is too high; a few young daughters are squeezed). Leading candidate: TST departs from the manuscript: divides on target area (the released TST OpenVT model, sbr-shakibi/Tissue-Simulation-Toolkit@7ae1636, src/models/openvt-monolayer-type1-tst.cpp:169); we follow the manuscript's actual area (C13).",
-    "V1 FAIL (Table 1): 14.945 cycles to 10⁴ cells uninhibited, 0.12 % above the band's upper edge 14.927 (+10.1 % on 13.57). Leading candidate: TST departs from the manuscript: divides on target area (the released TST OpenVT model, sbr-shakibi/Tissue-Simulation-Toolkit@7ae1636, src/models/openvt-monolayer-type1-tst.cpp:169); we follow the manuscript's actual area (C13, our open question list Q20).",
-    "V2.1.1x FAIL (Figure 6): β threshold 0.625 at 1.1× against 0.667–0.724; it follows from V1, since the 1.1× target falls on our flat low-β plateau.",
-    "V3b FAIL (Table 1): 58.755 cycles at γ = 10⁻⁴ against [61, 70]; cause unverified; candidate as for V1, TST departs from the manuscript: divides on target area (the released TST OpenVT model, sbr-shakibi/Tissue-Simulation-Toolkit@7ae1636, src/models/openvt-monolayer-type1-tst.cpp:169); we follow the manuscript's actual area (C13; a weaker fit here).",
-    "C1–C17: readings taken where the manuscript and the consortium's other sources differ (the page's differences table).",
+    "A cell divides on its actual area, as the manuscript states; the released TST OpenVT model divides on the target area (sbr-shakibi/Tissue-Simulation-Toolkit@7ae1636, src/models/openvt-monolayer-type1-tst.cpp:169).",
+    "The last records (FULL, before D-372) failed V1, V2.1.1x and V3b (Table 1, Figure 6) and V4.2, V4.3 and V4.5 (Figure 5). They were removed with the reproduction page and are not rerun.",
 ]

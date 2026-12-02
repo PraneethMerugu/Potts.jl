@@ -24,7 +24,6 @@ export POTTS_SLICE=potts-models.slice
 export POTTS_CPUWEIGHT=${POTTS_CPUWEIGHT:-25}
 export POTTS_MEMMAX=${POTTS_MEMMAX:-40G}
 export POTTS_JULIA_BIN=${POTTS_JULIA_BIN:-$HOME/.juliaup/bin/julia}
-export OPENVT_PACKAGE_BULK=${OPENVT_PACKAGE_BULK:-$CI/openvt-bulk}
 
 . "$HERE/ci-busy.sh"
 ab_running() {

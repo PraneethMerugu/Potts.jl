@@ -1,11 +1,11 @@
 # Paper run: the OpenVT monolayer reference model of the consortium manuscript (Table S1),
-# `OpenVTReferenceMonolayer`, case (b) of reproduction 15: β = γ = 0 (no contact
+# `OpenVTReferenceMonolayer`, the manuscript's case (b): β = γ = 0 (no contact
 # inhibition), stochastic division threshold X ~ N(2, 0.4), one disc-shaped cell of area
 # A*(0) = 50 at the center of a closed 1400² lattice, grown until the end of the first MCS
-# with N ≥ 10⁴ cells. Reproduction 15 runs case (b) to 10³ cells (Figures 3 and 5) and the
-# same parameters to 10⁴ as case (a); this video follows the 10⁴ stop. The problem is the
-# reproduction's (as in `video_f3_f8.jl` in `data/15/f3-f8-2026-10-08/`): SequentialCPM(;
-# proposal = Moore(1)), `edge_guard(5; terminate = true)`, run seed 15001 (case (b), run 1).
+# with N ≥ 10⁴ cells. The manuscript runs case (b) to 10³ cells (Figures 3 and 5) and the
+# same parameters to 10⁴ as case (a); this video follows the 10⁴ stop. The problem is
+# SequentialCPM(; proposal = Moore(1)), `edge_guard(5; terminate = true)`, run seed 15001
+# (case (b), run 1), as in the former reproduction 15 (removed by D-372).
 # Frames are recorded during the run (no states kept), one every 39 MCS (≈ 1/20 cycle) and
 # at the stop; the view zooms out with the colony.
 #
@@ -101,15 +101,15 @@ merge!(
         "stop_rule" => "end of the first MCS with N ≥ $N_STOP (stop_at_cells), \
             edge_guard(5; terminate = true)",
         "paper" => "OpenVT consortium, Reference Model for the Simulation of a Growing \
-            Tissue Monolayer with Contact Inhibition (in preparation), §2.1 and Table S1; \
-                reproduction 15, case (b)",
+            Tissue Monolayer with Contact Inhibition (in preparation), §2.1 and Table S1, \
+                case (b)",
         "deviations" => "None in the model (Table S1). The unbounded plane is a closed \
-            1400² lattice the colony never reaches (edge guard). The full list is on \
-                reproduction page 15.",
+            1400² lattice the colony never reaches (edge guard). The model's readings \
+                are on its model page.",
         "caption" =>
             "Paper run — OpenVTReferenceMonolayer (the manuscript's Table S1: A*(0) = " *
             "50, λ = 2, T = 20, α = 50/775 per MCS, J_cc = 20, J_cM = 10, X ~ N(2, " *
-            "0.4)), case (b) of reproduction 15 (β = γ = 0, no contact inhibition): one " *
+            "0.4)), the manuscript's case (b) (β = γ = 0, no contact inhibition): one " *
             "cell to N = $N cells at MCS $T_STOP ($(round(T_STOP / CYCLE; digits = 2)) " *
             "cell cycles of 775 MCS) on a closed $(L)×$(L) lattice, seed $SEED, \
                 SequentialCPM(; proposal = Moore(1)), one frame every $EVERY MCS. Each \

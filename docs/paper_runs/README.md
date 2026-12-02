@@ -8,7 +8,7 @@ a video for the docs:
 |---|---|---|
 | `graner_glazier.jl` | `GranerGlazier` | Graner & Glazier (1992, 1993): reproduction 09's 1000-cell FULL aggregate, relaxed 400 paper MCS as one type (PRE §II D3), 10⁴ paper MCS (160 000 MCS); frames annealed at T = 0 for display |
 | `wortel_act.jl` | `WortelAct` | Niculescu et al. (2015): one amoeboid cell, 200×200 torus, 30 000 MCS; cell and Act field |
-| `openvt_monolayer.jl` | `OpenVTReferenceMonolayer` | OpenVT monolayer manuscript (Table S1), case (b) of reproduction 15: one cell grown to 10⁴ cells on 1400² |
+| `openvt_monolayer.jl` | `OpenVTReferenceMonolayer` | OpenVT monolayer manuscript (Table S1), case (b): one cell grown to 10⁴ cells on 1400² |
 | `akeeb_invasion.jl` | `AkeebInvasion` | Akeeb, Marcus & Jiang (2026): multimodal sample (J_LF = 2, default μ = 24, PP = 0.5), 500×300, 701 MCS |
 | `merks_vasculogenesis.jl` | `Merks2006` | Merks et al. (2006): 282 cells on 500×500 (`merks2006_layout`), 6000 MCS (50 h) |
 

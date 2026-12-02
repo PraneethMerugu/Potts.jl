@@ -19,20 +19,14 @@ row(; kw...) = Dict{String, String}(string(k) => v for (k, v) in kw)
         row(id = "C2", result = "FAIL", required = "PASS"),
         # control, model's band
         row(row = "NC1", check = "x", result = "FAIL", required = "FAIL"),
-        # legacy encodings (records without the column, data/15)
-        row(target = "NC2 V1 rule", band = "≤ 1 (control: must FAIL)", result = "FAIL"),
-        row(target = "V4.1 f", case = "control", band = "[0, 1]", result = "PASS"),
-        row(target = "V4 negative control fails", case = "control", result = "PASS"),
-        row(
-            target = "Controls fail as pre-registered", case = "control, b",
-            result = "PASS"
-        ),
-        row(target = "V4 (all rows)", case = "b", result = "FAIL"),           # summary
+        # no `required` column: an ordinary row, even when it names a control
+        row(target = "V4 negative control", result = "PASS"),
+        row(target = "V4 (all rows)", result = "FAIL"),                       # summary
     ]
     c = _count(rows, rows)
-    @test (c["PASS"], c["FAIL"], c["info"]) == (1, 1, 2)
-    @test (c["controls"], c["controls_as_required"]) == (6, 5)
-    @test _controls(c) == "5 of 6" && _controls(nothing) == "—"
+    @test (c["PASS"], c["FAIL"], c["info"]) == (2, 1, 1)
+    @test (c["controls"], c["controls_as_required"]) == (3, 2)
+    @test _controls(c) == "2 of 3" && _controls(nothing) == "—"
 
     # the committed records
     rec(nn, name) = only(r for r in _records(nn) if r.name == name)

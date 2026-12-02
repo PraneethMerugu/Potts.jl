@@ -28,7 +28,9 @@ dirs = ["reproductions"]
 [guardrails]
 files = ["guardrails_tests.jl"]
 
-# the acceptance files' device testsets on the device
+# the device testsets of the acceptance files and of the algorithms integration test, on
+# the device
 [gpu]
 dirs = ["acceptance"]
+files = ["openvt_algorithms_tests.jl"]
 device = true
