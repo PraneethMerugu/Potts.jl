@@ -1,9 +1,9 @@
 algorithm = "SequentialCPM{Nothing, Moore}(nothing, Moore(1, false))"
 backend = "CPU"
-caption = "Paper run — OpenVTReferenceMonolayer (the manuscript's Table S1: A*(0) = 50, λ = 2, T = 20, α = 50/775 per MCS, J_cc = 20, J_cM = 10, X ~ N(2, 0.4)), case (b) of reproduction 15 (β = γ = 0, no contact inhibition): one cell to N = 10007 cells at MCS 11446 (14.77 cell cycles of 775 MCS) on a closed 1400×1400 lattice, seed 15001, SequentialCPM(; proposal = Moore(1)), one frame every 39 MCS. Each cell has its own color. Rendered on AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, CPU backend, one thread, commit cda818379."
+caption = "Paper run — OpenVTReferenceMonolayer (the manuscript's Table S1: A*(0) = 50, λ = 2, T = 20, α = 50/775 per MCS, J_cc = 20, J_cM = 10, X ~ N(2, 0.4)), the manuscript's case (b) (β = γ = 0, no contact inhibition): one cell to N = 10007 cells at MCS 11446 (14.77 cell cycles of 775 MCS) on a closed 1400×1400 lattice, seed 15001, SequentialCPM(; proposal = Moore(1)), one frame every 39 MCS. Each cell has its own color. Rendered on AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, CPU backend, one thread, commit cda818379."
 cpu = "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S"
 date = "2026-10-08T16:41:49.177"
-deviations = "None in the model (Table S1). The unbounded plane is a closed 1400² lattice the colony never reaches (edge guard). The full list is on reproduction page 15."
+deviations = "None in the model (Table S1). The unbounded plane is a closed 1400² lattice the colony never reaches (edge guard). The model's readings are on its model page."
 final_cells = 10007
 final_cycles = 14.77
 final_mcs = 11446
@@ -15,7 +15,7 @@ julia = "1.12.6"
 lattice = [1400, 1400]
 machine = "x86_64-linux-gnu"
 model = "OpenVTReferenceMonolayer"
-paper = "OpenVT consortium, Reference Model for the Simulation of a Growing Tissue Monolayer with Contact Inhibition (in preparation), §2.1 and Table S1; reproduction 15, case (b)"
+paper = "OpenVT consortium, Reference Model for the Simulation of a Growing Tissue Monolayer with Contact Inhibition (in preparation), §2.1 and Table S1, case (b)"
 parameters = "Table S1 defaults: A*(0) = 50, λ = 2, T = 20, α = 50/775, J_cc = 20, J_cM = 10, μ_X = 2, σ_X = 0.4; β = γ = 0"
 record_wall_s = 191.8
 recorded_mcs = [0, 11446]
