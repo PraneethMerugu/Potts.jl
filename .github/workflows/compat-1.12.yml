@@ -30,7 +30,7 @@ jobs:
     runs-on: [self-hosted, Linux, X64, rocm]
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Julia on PATH
         run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
       - name: Select Julia 1.12 toolchain

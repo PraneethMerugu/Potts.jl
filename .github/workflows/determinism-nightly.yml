@@ -20,7 +20,7 @@ jobs:
     runs-on: [self-hosted, Linux, X64, rocm]
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Julia on PATH
         run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
       - name: Resolve, instantiate, and compare fingerprints from a fresh primary depot
