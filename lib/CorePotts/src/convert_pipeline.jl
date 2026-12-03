@@ -14,8 +14,8 @@
 #   count     (the scan's tiles) the candidate of every `from`: an add event with a live
 #             `to`, else a slot event (only with a `fresh` kind); with pieces, an aimed
 #             cell that is no candidate as a target-only entry; no slots; the last
-#             workgroup runs the spine, the scan's totals (a round without candidates
-#             ends here)
+#             workgroup runs the spine, the scan's totals (on the CPU, a round without
+#             candidates ends here: the totals are host memory)
 #   compact   the candidate list
 #   boxes     the exact boxes of the listed cells
 #   regions   the region offsets (the regions past the walk's bound wait)
@@ -48,8 +48,9 @@
 #   fold      the event cells' and the slots' trackers; join: the live targets' trackers
 #   cells     the round's counts and the serial counter; the write sums of the touched
 #             slots, added once; the boxes of the deferred events emptied
-#   clusters  (slots, three launches, only after a round that converted) re-rooting, as
-#             the lifecycle's: a new root takes the dead root's cluster volume and surface
+#   clusters  (slots, three launches, with clusters) re-rooting, as the lifecycle's: a
+#             new root takes the dead root's cluster volume and surface (mark and root
+#             return at once when no slot converted; tail resets the root scratch)
 #
 # A slot event takes a slot only when it converts a site, so no slot or serial is spent on
 # an event that converts nothing. The pipeline lives in the run context (`_CV_CTX`), one
@@ -138,7 +139,7 @@ mutable struct ConvertPipeline{S, W, H, A, K, B, L}
     stamp::Int32
     const acc::Vector{Int64}
     const acc_seen::Vector{Int64}
-    const flagh::Vector{Int32}      # the host copy of a probe's count (`_scan_events`)
+    const flagh::Vector{Int32}      # the CPU probe's count (`_cv_candidates`)
 end
 
 function ConvertPipeline(
@@ -310,19 +311,19 @@ end
 
 """
 Enqueue pass `ph` of MCS `mcs` through its pipeline `D`, whose stage arguments hold state
-`st` (`sync_launch!`). Returns the number of launches. The first count is the round's
-probe (its last workgroup runs the spine): the host waits for it and reads the
-candidates' count (`_scan_events`, counted in `stats`), so a round without candidates ends
-after it (two launches). Every later launch
-has a size fixed by the pipeline, and the events of the second count are a subset of the
-candidates (a candidate that converts a site, or a target-only entry that the first count
-listed), so a round with candidates runs all of its launches without a second probe; with
-no event left, they find empty lists and change nothing. The compound writes take three
-launches per
-float part of the written columns (`_cv_nparts`), less one: the last part's sums are added
-by the cells stage. A round that converts enqueues the cluster launches of a model with
-clusters; their work items return at once when their gate is not set. Site indices of 64
-bits add one launch after the decide stage (`_cv_low_launch!`).
+`st` (`sync_launch!`). Returns the number of launches. On the CPU the first count is the
+round's probe (its last workgroup runs the spine): the scan's totals are host memory, so
+a round without candidates ends after it (two launches, `_cv_candidates`). A device
+enqueues every launch with no host wait or read (D-233: 0 syncs, 0 transfers, 0 B per
+MCS). Every later launch has a size fixed by the pipeline, and the events of the second
+count are a subset of the candidates (a candidate that converts a site, or a target-only
+entry that the first count listed), so with no candidate or no event they find empty
+lists and change nothing. The compound writes take three launches per float part of the
+written columns (`_cv_nparts`), less one: the last part's sums are added by the cells
+stage. Every round that reaches them enqueues the three cluster launches of a model with
+clusters: the work items of `mark` and `root` return at once when their gate is not set,
+and `tail` writes the reset values of the root scratch again. Site indices of 64 bits add
+one launch after the decide stage (`_cv_low_launch!`).
 """
 function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend, stats)
     D.stamp = D.stamp == typemax(Int32) ? Int32(1) : D.stamp + Int32(1)
@@ -330,7 +331,7 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend,
     kn, cap, items, scan = D.kernels, D.scan.capacity, D.items, D.scan
     kn.prepare!(a; ndrange = cap)
     allocation_count!(scan, _cv_count, a)
-    _scan_events(stats, backend, scan, D.flagh) || return 2
+    _cv_candidates(stats, backend, scan, D.flagh) || return 2
     _alloc_compact_launch!(scan, _cv_listed, a)
     w, h = D.walk, D.hooks
     _walk_regions_launch!(w, h.decide, a)
@@ -362,6 +363,16 @@ function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend,
         n += 3
     end
     return n
+end
+
+# Whether the round may have a candidate (`_run_convert!`). On the CPU the probe
+# (`_scan_events`) reads the scan's totals, which are host memory (the launches before have
+# completed): free, and a round without candidates ends there. A device does not wait or
+# read (D-233; D-365's lifecycle probe does not apply to `@convert`): its later launches
+# find empty lists.
+_cv_candidates(stats, backend, scan, flagh) = true
+function _cv_candidates(stats, backend::CPU, scan, flagh)
+    return _scan_events(stats, backend, scan, flagh)
 end
 
 # the number of float parts of the compound writes: the most parts of a written column (an
