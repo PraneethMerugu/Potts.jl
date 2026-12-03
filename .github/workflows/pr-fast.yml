@@ -29,7 +29,7 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Check every .jl file with Runic
         run: |
           git ls-files -z -- '*.jl' ':!:lib/PottsModels/reproductions/data/**' ':!:docs/references/**' |
@@ -49,7 +49,7 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Instantiate workspace and precompile QA targets
         run: |
           julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()'
@@ -70,7 +70,7 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
       - name: Build docs and run doctests
         run: |
           julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()'
