@@ -355,14 +355,15 @@ end
     t = PottsTestRunner.load_groups(TESTDIRS["Potts"])
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     models = ["PottsModels-$k-of-3" for k in 1:3]
-    @test [l.name for l in lanes] == ["GPU", "Libs", "Potts", models...]
+    libs = ["CorePotts", "LatticeFields", "MakiePotts", "Multithreaded"]
+    # longest first: a free core set takes the next lane, so the short ones fill the tail
+    @test [l.name for l in lanes] == ["GPU", "Potts", "LatticePDE", models..., libs...]
     @test [l.set for l in lanes] == [
-        "GPU", "Libs", "Potts", "PottsModels", "PottsModels",
-        "PottsModels",
+        "GPU", "Potts", "Libs", "PottsModels", "PottsModels", "PottsModels",
+        "Libs", "Libs", "Libs", "Libs",
     ]
-    libs = lanes[2]
-    @test libs.groups ==
-        ["LatticeFields", "LatticePDE", "CorePotts", "MakiePotts", "Multithreaded"]
+    # one group per lane: each library group gets its own lane and process
+    @test all(l -> l.groups == [l.name], lanes[[1:3; 7:10]])
     @test [l.shard for l in lanes[4:6]] == ["1/3", "2/3", "3/3"]
     @test all(l -> l.threads == 4, lanes[4:6])
     @test !lanes[1].default && all(l -> l.default, lanes[2:end])
@@ -403,9 +404,11 @@ end
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     pick(p) = [l.name for l in PottsTestRunner.select_lanes(lanes, p)]
     models = ["PottsModels-$k-of-3" for k in 1:3]
-    @test pick(nothing) == ["Libs", "Potts", models...]          # the default lanes
+    libs = ["CorePotts", "LatticeFields", "MakiePotts", "Multithreaded"]
+    @test pick(nothing) == ["Potts", "LatticePDE", models..., libs...]  # the default lanes
     @test pick(r"GPU") == ["GPU"]
-    @test pick(r"Potts|Libs") == ["Libs", "Potts"]               # a full match: no shards
+    @test pick(r"Potts|Libs") == ["Potts", "LatticePDE", libs...]  # a full match: no shards
+    @test pick(r"Libs") == ["LatticePDE", libs...]
     @test pick(r"PottsModels") == models
     @test pick(r"gpu"i) == ["GPU"]
     @test pick(r"GPU|Potts|Libs|PottsModels") == [l.name for l in lanes]
@@ -424,7 +427,7 @@ end
     log, logs = joinpath(dir, "stub.log"), joinpath(dir, "logs")
     env = (
         "POTTS_LANE_JULIA" => stub, "STUB_LOG" => log, "POTTS_GATE_LOGS" => logs,
-        "POTTS_LANE_CPUS" => "c1;c2;c3;c4;c5", "POTTS_LANE_GRACE" => "0",
+        "POTTS_LANE_CPUS" => "c1;c2;c3", "POTTS_LANE_GRACE" => "0",
         "KAIMON_TEST_RUN_ID" => "99", "KAIMON_TEST_PROFILE" => "Gate",
         "POTTS_TEST_NAME" => nothing, "GROUP" => "Gate",
     )
@@ -448,9 +451,16 @@ end
     starts = [e for e in ev if e[1] == "start"]
     # the variables of the Kaimon run do not reach a lane; shard and cores do
     @test all(e -> occursin("run_id= profile=", e[5]), starts)
+    cpu(e) = match(r"cpu=(\S*)", e[5])[1]
     l5 = only(e for e in starts if e[2] == "L5")
-    @test occursin("shard=2/3", l5[5]) && occursin("cpu=c5", l5[5])
+    @test occursin("shard=2/3", l5[5])
     @test occursin("shard=1/1 cpu=c1", only(e for e in starts if e[2] == "L1")[5])
+    # the core sets are slots: max_lanes of them (c3 is spare), every process gets one,
+    # and a lane that starts later takes the set a finished lane freed
+    @test Set(cpu.(starts)) == Set(["c1", "c2"])
+    @test cpu(l5) in ("c1", "c2")
+    lanes_on(c) = unique(e[2] for e in starts if cpu(e) == c)
+    @test length(lanes_on("c1")) >= 2 && length(lanes_on("c2")) >= 2
     # a lane of groups stops at its first failure
     @test [e[3] for e in starts if e[2] == "L3"] == ["a", "fail"]
     # at most max_lanes processes at once, and the cap was reached
@@ -459,6 +469,10 @@ end
     overlap(x) = count(s -> s[1] <= x < s[2], spans)
     peak = maximum(overlap(s[1]) for s in spans)
     @test peak == 2
+    # two processes that run at once never share a core set (a killed process: 2 s at least)
+    held = [(cpu(e), e[4], get(ends, (e[2], e[3]), e[4] + 2.0)) for e in starts]
+    clash(x, y) = x !== y && x[1] == y[1] && x[2] < y[3] && y[2] < x[3]
+    @test !any(clash(x, y) for x in held for y in held)
     # the slow lane never ended by itself, and the summary names it a timeout
     @test !haskey(ends, ("L4", "slow"))
     summary = readlines(joinpath(logs, "summary.txt"))
@@ -471,4 +485,54 @@ end
     @test !any(l -> startswith(l, "b "), summary)
     # each lane has its own log
     @test all(n -> isfile(joinpath(logs, n * ".log")), ("L1", "L2", "L3", "L4", "L5"))
+end
+
+@testitem "test runner: the gate runs no more lanes at once than it has core sets" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner, :subprocess] begin
+    Sys.isunix() || return                   # the stub is a shell script
+    fixture = """
+    all = ["a"]
+    [a]
+    tags = ["a"]
+    [b]
+    tags = ["b"]
+    [Gate]
+    max_lanes = 3
+    lane_timeout = 3
+    [[Gate.lanes]]
+    name = "X1"
+    group = "a"
+    [[Gate.lanes]]
+    name = "X2"
+    group = "b"
+    [[Gate.lanes]]
+    name = "X3"
+    group = "a"
+    shard = "2/2"
+    """
+    dir = table_dir(fixture)
+    stub = joinpath(dir, "lane-stub.sh")
+    write(stub, STUB)
+    chmod(stub, 0o755)
+    log, logs = joinpath(dir, "stub.log"), joinpath(dir, "logs")
+    env = (
+        "POTTS_LANE_JULIA" => stub, "STUB_LOG" => log, "POTTS_GATE_LOGS" => logs,
+        "POTTS_LANE_CPUS" => "c9", "POTTS_LANE_GRACE" => "0", "GROUP" => "Gate",
+        "POTTS_TEST_NAME" => nothing, "KAIMON_TEST_RUN_ID" => nothing,
+    )
+    ts = withenv(env...) do
+        @testset Collect "probe" begin
+            PottsTestRunner.run_tests(dir, String[])
+        end
+    end
+    gate = only(ts.results)
+    @test all(r -> all(x -> x isa Test.Pass, r.results), gate.results)
+    ev = stub_events(log)
+    starts = [e for e in ev if e[1] == "start"]
+    # one core set: every process is pinned to it, and the lanes run one after another
+    @test length(starts) == 3 && all(e -> occursin("cpu=c9", e[5]), starts)
+    ends = Dict(e[2] => e[4] for e in ev if e[1] == "end")
+    order = sort(starts; by = e -> e[4])
+    @test all(order[i + 1][4] >= ends[order[i][2]] for i in 1:2)
 end
