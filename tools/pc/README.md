@@ -20,7 +20,8 @@ $P add -g ab -l q8-cpu --after $s -- ~/potts-queue/ab.sh q8 ~/potts-ci/<base> ~/
 $P add -g heavy-models -l sweep1 -- ~/potts-queue/heavy-model.sh "$PWD" 7200 - "julia --project=. script.jl"
 ```
 
-- **Kaimon test routing:** `kaimon-register.sh add <worktree>` registers the checkout and test environments in `~/.config/kaimon/projects.json` using `kaimon-julia.sh` (waits for `ab`, `ci_busy`, `suites`, and `gate-parallel.sh`, runs inside `potts-gates.slice` with `HSA_OVERRIDE_GFX_VERSION` unset for ROCm test runs).
+- **Kaimon test routing:** `kaimon-register.sh add <worktree>` registers the checkout and test environments in `~/.config/kaimon/projects.json` using `kaimon-julia.sh`. A test run (Kaimon sets `KAIMON_TEST_RUN_ID` and `KAIMON_TEST_PROFILE`) waits for `ab`, `ci_busy` and `suites` (`potts-wait.sh`), takes `gate.lock` (shared; exclusive for `profile="Gate"`), and runs inside `potts-gates.slice` with `HSA_OVERRIDE_GFX_VERSION` unset.
+- **The gate:** `gate.sh <worktree> ['<lanes>']` runs `GROUP=Gate` (test/README.md) by hand or as a pueue `suites` task: the same waits, `gate.lock` exclusively, logs in `/tmp/gate-<worktree>`. Each lane runs through `lane-julia.sh`: pinned to its cores (`POTTS_GATE_CPUS`, in lane order), in its own 40G scope bound to the gate's scope (`BindsTo=`), with `timeout -s KILL` inside the scope. Cancelling or killing the gate's Julia stops its lanes.
 - **Holding lanes by hand:** `pueue pause --group suites --wait && pueue pause --group heavy-models --wait`, touch `~/potts-ci/lane-s.hold`, and remove it + `pueue start --group suites && pueue start --group heavy-models` when done.
 
 ## Setup

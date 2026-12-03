@@ -23,7 +23,7 @@ Execution, queue management, Kaimon REPL usage, and Paseo Hub factory topology o
 
 - **Worktree registration:** Run `~/potts-queue/kaimon-register.sh add <worktree>` on creation and `remove <worktree>` before deleting it.
 - **Warm iteration (`ex`):** `start_session(project_path=<wt>/test or <wt>/lib/<Pkg>/test, private=true)` → `include("<wt>/test/runner/session.jl")` → iterate with `run_tests(name="...")` inside `ex`. Revise reloads `src/`, `ext/`, structs, `const`s, and test files; restart on `Project.toml` or `__init__` changes. Shut down (`manage_repl shutdown`) when done.
-- **Verification (`run_tests`):** Always verify fixes with a fresh `run_tests(project_path=<wt> or <wt>/lib/<Pkg>, group=..., pattern=...)` (never report warm `ex` runs or Kaimon timings as gates/A/Bs; gates and A/Bs must run via `pueue` / scoped shim).
+- **Verification (`run_tests`):** Always verify fixes with a fresh `run_tests(project_path=<wt> or <wt>/lib/<Pkg>, profile="<group>", pattern=...)`; the profile is the test group (`kaimon.toml`, generated from `test_groups.toml`). Never report warm `ex` runs or Kaimon timings as gates or A/Bs: the gate is `GROUP=Gate` via `~/potts-queue/gate.sh` (or a pueue `suites` task), and A/Bs run via the pueue `ab` lane (`.paseo/prompts/kaimon.md`).
 - **Kaimon limits:** Never run `ex` during an A/B window. `pkg_add`/`pkg_rm` are disabled. Semantic `search_code` is off—use `grep_code` or plain grep, and **explicitly read gitignored files** (`docs/references/`, `docs/src/status.md`, `docs/design/research/author-questions/`) directly since `rg`/`grep_code` skip `.gitignore`d paths.
 
 ## 4. `AUTONOMY.md` §7 Factory Discipline

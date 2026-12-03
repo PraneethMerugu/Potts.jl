@@ -275,9 +275,11 @@ end
         for arg in ("group=gpu,rocm::lockless", "group=Potts_qa", " group=qa")
             msg = argument_error(() -> PottsTestRunner.name_pattern([arg]))
             @test occursin("use `profile=`", msg)
-            @test occursin("use `profile=`", argument_error(
-                () -> PottsTestRunner.run_tests(TESTDIRS["CorePotts"], [arg])
-            ))
+            @test occursin(
+                "use `profile=`", argument_error(
+                    () -> PottsTestRunner.run_tests(TESTDIRS["CorePotts"], [arg])
+                )
+            )
         end
         @test PottsTestRunner.name_pattern(["groups of"]) == r"groups of"
     end
@@ -289,7 +291,10 @@ end
     check = PottsTestRunner.check_kaimon_rule
     root = PottsTestRunner.load_groups(TESTDIRS["Potts"])
     models = PottsTestRunner.load_groups(TESTDIRS["PottsModels"])
-    heavy = ((root, "GPU"), (root, "PottsModels"), (root, "All"), (models, "core"), (models, "All"))
+    heavy = (
+        (root, "GPU"), (root, "PottsModels"), (root, "All"), (models, "core"),
+        (models, "All"),
+    )
     withenv("KAIMON_TEST_RUN_ID" => "7") do
         for (t, g) in heavy
             msg = argument_error(() -> check(t, g, nothing))
@@ -300,7 +305,8 @@ end
         @test check(root, "Gate", nothing) === nothing
         # the entry point of runtests.jl refuses before anything runs
         withenv("GROUP" => "GPU", "POTTS_TEST_NAME" => nothing) do
-            msg = argument_error(() -> PottsTestRunner.run_tests(TESTDIRS["Potts"], String[]))
+            run() = PottsTestRunner.run_tests(TESTDIRS["Potts"], String[])
+            msg = argument_error(run)
             @test occursin("profile = \"Gate\"", msg)
         end
     end
@@ -350,8 +356,10 @@ end
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     models = ["PottsModels-$k-of-3" for k in 1:3]
     @test [l.name for l in lanes] == ["GPU", "Libs", "Potts", models...]
-    @test [l.set for l in lanes] == ["GPU", "Libs", "Potts", "PottsModels", "PottsModels",
-        "PottsModels"]
+    @test [l.set for l in lanes] == [
+        "GPU", "Libs", "Potts", "PottsModels", "PottsModels",
+        "PottsModels",
+    ]
     libs = lanes[2]
     @test libs.groups ==
         ["LatticeFields", "LatticePDE", "CorePotts", "MakiePotts", "Multithreaded"]
@@ -373,7 +381,8 @@ end
     base = "all = [\"a\"]\n[a]\ntags = [\"x\"]\n[b]\ntags = [\"y\"]\n[Gate]\n"
     lane(body) = "[[Gate.lanes]]\nname = \"x\"\n" * body
     load(toml) = argument_error(() -> PottsTestRunner.load_groups(table_dir(base * toml)))
-    @test occursin("both `group` and `groups`", load(lane("group = \"a\"\ngroups = [\"b\"]\n")))
+    both = lane("group = \"a\"\ngroups = [\"b\"]\n")
+    @test occursin("both `group` and `groups`", load(both))
     @test occursin("`group` or `groups`", load(lane("threads = 2\n")))
     @test occursin("unknown group \"zz\"", load(lane("group = \"zz\"\n")))
     @test occursin("unknown group \"zz\"", load(lane("groups = [\"a\", \"zz\"]\n")))
@@ -407,7 +416,7 @@ end
 @testitem "test runner: the gate runs its lanes in parallel and reports each" setup = [
     TestRunnerSetup,
 ] tags = [:potts, :test_runner, :subprocess] begin
-    Sys.isunix() || return                                       # the stub is a shell script
+    Sys.isunix() || return                   # the stub is a shell script
     dir = table_dir(GATE_FIXTURE)
     stub = joinpath(dir, "lane-stub.sh")
     write(stub, STUB)
@@ -417,7 +426,7 @@ end
         "POTTS_LANE_JULIA" => stub, "STUB_LOG" => log, "POTTS_GATE_LOGS" => logs,
         "POTTS_LANE_CPUS" => "c1;c2;c3;c4;c5", "POTTS_LANE_GRACE" => "0",
         "KAIMON_TEST_RUN_ID" => "99", "KAIMON_TEST_PROFILE" => "Gate",
-        "POTTS_TEST_NAME" => "L.*", "GROUP" => "Gate",
+        "POTTS_TEST_NAME" => nothing, "GROUP" => "Gate",
     )
     t0 = time()
     ts = withenv(env...) do

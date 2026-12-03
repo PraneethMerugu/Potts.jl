@@ -5533,6 +5533,7 @@ Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any threa
 
 - **The budget.** Test gates may use up to 55G of RAM in total (raised from 45G by user ruling 2026-11-18 after a 6-lane gate hit 45G and the slice stopped one `PottsModels` shard) and about 70% of the cores (20 threads, 24 with the GPU group). Each Julia process keeps its own 24G scope (D-248). The 55G cap is the user systemd slice `potts-gates.slice` (`MemoryMax=55G`, no swap); `~/potts-queue/julia-scoped.sh` puts a scope in it when `POTTS_SLICE` is set. If a gate still hits 55G, gates run 5 lanes at once instead of 6.
 - **The runner.** `~/potts-queue/gate-parallel.sh <worktree> <logdir> [group...]` runs CI's lanes (`.github/ci/parallel.sh`): PottsModels as three shards, Potts, and LatticeFields, LatticePDE, CorePotts, MakiePotts and Multithreaded in one lane, with GPU optional. It precompiles once first and writes one log, one exit file per lane and a summary. A full round takes about 25 to 30 minutes instead of about 1.5 hours one suite at a time.
+  Amended by #158 (2026-12-03): the runner is `GROUP=Gate` of `test/test_groups.toml`: the `[Gate]` lane table, run by `PottsTestRunner.run_gate`. It starts from `~/potts-queue/gate.sh <worktree> [lanes]` (by hand or as a pueue `suites` task) or from Kaimon `run_tests(profile = "Gate")`. The lanes and their cores are those of `gate-parallel.sh`, at most 5 at once, 5400 s per process. Each lane's scope is bound to the gate's scope, so cancelling the gate stops its lanes. `~/potts-queue/gate.lock` keeps a gate (exclusive) and Kaimon test runs (shared) apart. `gate-parallel.sh` is deleted.
 - **Limits.** No gate runs during an A/B window or alongside a CI run (both use cores 0-11/16-27). Cores 12-15/28-31 stay free. Small fixups still rerun only the affected suites or files.
 
 ## D-290 Solver composition, first pass: the lattice solvers are LinearSolve algorithms (2026-11-17; user rulings 2026-11-17 in `research/conformance/SUMMARY.md`, "Solver composition rulings")
@@ -6821,6 +6822,10 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   `PottsModelsMakieExt` from its weak dependencies and extensions. The A/B base
   (`PottsWorktrees/nightly-base`, at `37615f07f`, before this merge) resolves with no
   change; it picks up the drop when it moves past `62a585ac3`.
+  Amended by #158 (2026-12-03): `gate-parallel.sh` is deleted from `tools/pc/`. The first
+  sync after that merge, at 0 Kaimon sessions, deletes it from `~/potts-queue` and copies
+  `gate.sh`, `lane-julia.sh`, `potts-wait.sh`, `julia-scoped.sh`, `kaimon-julia.sh` and
+  `ci-busy.sh`.
 
 ## D-373 The division log: rulings for the build (2026-12-02; user rulings on issue #96; W1.9, P6.13; amends D-350)
 

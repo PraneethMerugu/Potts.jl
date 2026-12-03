@@ -19,9 +19,12 @@ test/
   runner/
     PottsTestRunner.jl   # the runner of every package
     session.jl           # a warm REPL session: Revise and the runner
+    kaimon_profiles.jl   # writes every kaimon.toml from its test_groups.toml
   shared/                # fixtures that the items of test/ share
   *_tests.jl             # the items of Potts
   device_coverage.jl     # the ROCm check at the end of GROUP=GPU
+kaimon.toml              # Kaimon's test profiles of the root (generated)
+lib/<Package>/kaimon.toml  # Kaimon's test profiles of the package (generated)
 lib/<Package>/test/
   runtests.jl            # calls the same runner with this directory
   test_groups.toml       # the groups of this package
@@ -37,6 +40,7 @@ GROUP=Potts julia --project=test test/runtests.jl                      # the Pot
 GROUP=CorePotts_qa julia --project=test test/runtests.jl               # one group of a package
 GROUP=qa julia --project=lib/CorePotts/test lib/CorePotts/test/runtests.jl   # the same group
 POTTS_TEST_NAME="coarse field" GROUP=Potts julia --project=test test/runtests.jl
+GROUP=Gate julia --project=test test/runtests.jl "GPU|Libs|Potts|PottsModels"  # the gate
 ```
 
 The environment variables choose what runs. Every package reads the same names.
@@ -70,31 +74,78 @@ A qa group is a group whose `tags` name `qa`. With `POTTS_TEST_QA=false`, `GROUP
 out the qa groups, and the other groups skip their `:qa` items. A qa group named in `GROUP`
 (`GROUP=qa`, `GROUP=PottsModels_qa`) runs its items whatever `POTTS_TEST_QA` says.
 
-A `runtests.jl` takes at most one command-line argument: either an item-name pattern (the
-same as `POTTS_TEST_NAME`) or a `group=<group>[,rocm|metal][::<regex>]` selector. This is
-the form in which `Pkg.test(; test_args)` and the Kaimon `run_tests` tool pass selections.
-Setting the same field in both the argument and an environment variable (`GROUP`,
-`POTTS_TEST_NAME`, or a conflicting `POTTS_GPU`) throws an `ArgumentError`. At the root,
-`group=gpu,rocm` resolves to `GROUP=GPU` with `POTTS_GPU=rocm`. A selection that matches no
-item logs `0 test items match the selection` and passes.
+A `runtests.jl` takes at most one command-line argument: an item-name pattern, the same as
+`POTTS_TEST_NAME`. This is the form in which `Pkg.test(; test_args)` and the Kaimon
+`run_tests` tool pass a pattern. Setting both the argument and `POTTS_TEST_NAME` throws an
+`ArgumentError`. A pattern that starts with `group=` throws too: the old selector syntax is
+gone, and a group comes from `GROUP` (Kaimon: its profile). A selection that matches no item
+logs `0 test items match the selection` and passes.
 
 ```sh
 julia --project=lib/CorePotts/test lib/CorePotts/test/runtests.jl geometry
-julia --project=test test/runtests.jl "group=gpu,rocm::device IR"
 ```
 
 ### Kaimon's `run_tests`
 
-The Kaimon MCP tool `run_tests(project_path, pattern)` is a supported route. It runs
-`runtests.jl` of the package's test environment with the pattern as the argument;
-`project_path` is the package root (the repository root, or `lib/<Package>`). Pass
-`pattern = "group=gpu,rocm"` (or `"group=gpu,rocm::<regex>"`, `"group=Potts_qa"`, etc.) to
-run device or group suites through Kaimon without falling back to the shell shim. Its summary
-counts the results of the calling process only, so at the root (the default `GROUP=All`)
-it counts the Potts items, and a package's subprocess shows only as a failure of the run.
-On the PC, Kaimon starts Julia through `~/potts-queue/kaimon-julia.sh`, which waits while
-an A/B, a CI job or a gate runs, then runs on the gate cores in the 40G scope
-(`potts-gates.slice`) with `HSA_OVERRIDE_GFX_VERSION` unset for test runs.
+The Kaimon MCP tool `run_tests(project_path, profile, pattern)` is a supported route.
+`project_path` is the package root (the repository root, or `lib/<Package>`). `profile` is
+the test group: the package's `kaimon.toml` has one profile per group of its
+`test_groups.toml` and `All`, each setting `GROUP`, and `threads` from the group's
+`min_threads`. Without a profile a run gets the `kaimon_default` group of the table: `Potts_core`
+at the root, `core` in a package that has one. `pattern` is the argument.
+
+```
+run_tests(project_path = "<wt>/lib/CorePotts", profile = "qa")
+run_tests(project_path = "<wt>", profile = "GPU", pattern = "device IR")
+run_tests(project_path = "<wt>", profile = "Gate", pattern = "GPU")
+```
+
+The `kaimon.toml` files are generated: after editing a `test_groups.toml`, run
+`julia --project=test test/runner/kaimon_profiles.jl`. A test fails while a file differs
+from the generator's output.
+
+A heavy suite (a group marked `kaimon = "pattern"`, or `All` when the setting is) runs under
+Kaimon (`KAIMON_TEST_RUN_ID` set) only with a pattern. Without one the runner throws and
+names `profile = "Gate"`, which runs the whole suite as a gate lane. The heavy suites are
+`All`, `GPU` and `PottsModels` at the root, and `All` and `core` of `lib/PottsModels`.
+
+Kaimon's summary counts the results of the calling process only, so a package's subprocess
+shows only as a failure of the run. On the PC, Kaimon starts Julia through
+`~/potts-queue/kaimon-julia.sh`, which waits while an A/B or a CI job runs, takes the gate
+lock (shared; exclusive for `profile = "Gate"`), then runs on the gate cores in a 40G scope
+in `potts-gates.slice` with `HSA_OVERRIDE_GFX_VERSION` unset.
+
+### The gate: `GROUP=Gate`
+
+`GROUP=Gate` at the root runs whole suites in parallel lanes, one Julia process per group,
+as the `[Gate]` table of `test/test_groups.toml` sets out:
+
+| Lane | Runs | Default |
+|---|---|---|
+| `GPU` | `GPU` | no |
+| `Libs` | `LatticeFields`, `LatticePDE`, `CorePotts`, `MakiePotts`, `Multithreaded` in turn, stopping at the first failure | yes |
+| `Potts` | `Potts` | yes |
+| `PottsModels-k-of-3` (set `PottsModels`) | shard k of 3 of `PottsModels`, 4 threads | yes |
+
+The pattern selects lanes by their set, a full match: `"GPU"`, `"Potts|Libs"`,
+`"GPU|Libs|Potts|PottsModels"` (all). With no pattern the default lanes run; a pattern that
+matches no set throws. The test environments compile first. At most `max_lanes` processes
+run at once, in table order (longest first), and each ends after `lane_timeout` seconds.
+
+The run records one testset per lane, with `@test exitcode == 0`; a failed lane prints the
+end of its log. The logs go to `POTTS_GATE_LOGS` (default `<tempdir>/gate-<worktree name>`):
+`<lane>.log`, `precompile.log`, and `summary.txt`, one line per lane and per group of the
+`Libs` lane. A lane runs without `KAIMON_TEST_RUN_ID`, `KAIMON_TEST_PROFILE` and the
+selection variables of the gate run.
+
+A lane process is `POTTS_LANE_JULIA` with Julia's arguments, or this Julia when it is not
+set. It gets `POTTS_LANE_CPU` (its entry of the `;` list `POTTS_LANE_CPUS`, in table order),
+`POTTS_LANE_TIMEOUT` and `POTTS_LANE_NAME`. The runner kills a process
+`lane_timeout + POTTS_LANE_GRACE` seconds after it starts (grace: 60 with a launcher, 0
+without). On the PC, the launcher is `tools/pc/lane-julia.sh` (pinned cores, its own 40G
+scope bound to the gate's, `timeout` inside the scope), set by `kaimon-julia.sh` for
+`profile = "Gate"` and by `~/potts-queue/gate.sh <worktree> [lane regex]` (by hand or as a
+pueue `suites` task).
 
 A group of another package runs in a subprocess, in that package's test environment, with
 the same variables. The subprocess gets `--check-bounds=auto` unless the caller set
@@ -111,6 +162,7 @@ the same variables. The subprocess gets `--check-bounds=auto` unless the caller 
 | `Potts_gpu` | the items of `Potts` that name a device (`:device`) and the device files' items (`:gpu`), on one device |
 | `Multithreaded` | the `:multithreaded` items, in the calling process; run with `julia -t 4` |
 | `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `Potts_gpu` on one device (`POTTS_GPU`, else the platform's), without the `:qa` items; on ROCm, then `device_coverage.jl` |
+| `Gate` | the gate: suites in parallel lanes (see above); not part of `All` |
 | `<Package>` | the `All` group of `lib/<Package>/test` |
 | `<Package>_<group>` | one group of `lib/<Package>/test` |
 
@@ -166,8 +218,11 @@ The settings at the top of the file apply to every group of the package:
 | `testitem_timeout` | seconds before an item fails (default 3600) |
 | `memory_threshold` | the memory fraction above which a worker restarts after an item |
 | `logs` | the ReTestItems `logs` mode |
+| `kaimon_default` | the group of a Kaimon run without a profile (`[test]` of `kaimon.toml`) |
+| `kaimon` | `"pattern"`: under Kaimon, `All` runs only with an item-name pattern |
 
-Each table is a group. A group has one of three forms.
+Each table is a group. A group has one of four forms. Any group can set `kaimon = "pattern"`:
+under Kaimon it runs only with an item-name pattern.
 
 - A group of items. It selects with `tags` (items with any of these tags; every item when
   absent; a group whose `tags` name `qa` is a qa group), `exclude_tags`, and the file rules `dirs` (the files under these directories),
@@ -179,6 +234,12 @@ Each table is a group. A group has one of three forms.
 - `groups = [...]`: these groups in turn. With `device = true` they share one device; with
   `qa = false` they skip the `:qa` items; `rocm_check` names a script that runs last, on
   ROCm only.
+- The gate: `max_lanes` (default 5), `lane_timeout` (seconds, default 5400) and one
+  `[[<name>.lanes]]` table per lane. A lane has a `name`; `group` (one group) or `groups`
+  (groups in turn, stopping at the first failure); `set`, the name the pattern matches
+  (default: the name); `shard` (`"k/n"`, default `"1/1"`); `threads` (default 1; a group's
+  `min_threads` raises it); and `default` (default true: the lane runs without a pattern).
+  `all` cannot name the gate.
 
 A runner checks every key and throws an `ArgumentError` on one it does not know.
 

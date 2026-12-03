@@ -1,0 +1,56 @@
+# Kaimon test profiles: run_tests(profile = "<group>") runs
+# GROUP=<group> of test/test_groups.toml. Generated from that table by
+# test/runner/kaimon_profiles.jl: edit the table, then run the script.
+
+[test]
+# a run without a profile
+env = { GROUP = "Potts_core" }
+
+[test.profiles.All]
+# heavy: under Kaimon it needs a pattern; the gate runs it whole
+env = { GROUP = "All" }
+
+[test.profiles.CorePotts]
+env = { GROUP = "CorePotts" }
+
+[test.profiles.GPU]
+# heavy: under Kaimon it needs a pattern; the gate runs it whole
+env = { GROUP = "GPU" }
+
+[test.profiles.Gate]
+env = { GROUP = "Gate" }
+
+[test.profiles.LatticeFields]
+env = { GROUP = "LatticeFields" }
+
+[test.profiles.LatticePDE]
+env = { GROUP = "LatticePDE" }
+
+[test.profiles.MakiePotts]
+env = { GROUP = "MakiePotts" }
+
+[test.profiles.Multithreaded]
+env = { GROUP = "Multithreaded" }
+threads = "4"
+
+[test.profiles.Potts]
+env = { GROUP = "Potts" }
+
+[test.profiles.PottsModels]
+# heavy: under Kaimon it needs a pattern; the gate runs it whole
+env = { GROUP = "PottsModels" }
+
+[test.profiles.Potts_core]
+env = { GROUP = "Potts_core" }
+
+[test.profiles.Potts_fields]
+env = { GROUP = "Potts_fields" }
+
+[test.profiles.Potts_gpu]
+env = { GROUP = "Potts_gpu" }
+
+[test.profiles.Potts_qa]
+env = { GROUP = "Potts_qa" }
+
+[test.profiles.Potts_symbolic]
+env = { GROUP = "Potts_symbolic" }

@@ -1,4 +1,4 @@
-# Sourced by gate-parallel.sh and kaimon-julia.sh (2026-11-23). ci_busy succeeds while CI needs
+# Sourced by potts-wait.sh (kaimon-julia.sh, gate.sh). ci_busy succeeds while CI needs
 # this PC: a job runs on its runner (Runner.Worker exists), or a run of the repo is queued or in
 # progress on GitHub. The second check covers the gap between two jobs of one run, when no
 # Runner.Worker exists for a minute. Only self-hosted rocm-pc workflows count here; cloud
