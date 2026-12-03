@@ -90,10 +90,12 @@ rocm_check = "device_coverage.jl"
 kaimon = "pattern"
 
 # The full gate: whole suites in parallel lanes, one Julia process per group, at most
-# `max_lanes` at once, each killed after `lane_timeout` seconds; the lanes start in this
-# order (longest first). The pattern of a run selects lanes by their `set` (a full match):
-# none runs the lanes whose `default` is true. On the PC, tools/pc/kaimon-julia.sh and
-# gate.sh give each lane its cores and memory scope (test/README.md).
+# `max_lanes` at once, each killed after `lane_timeout` seconds. The lanes start in this
+# order, longest first (times of the 2026-12-03 gate), and each takes the first free slot,
+# so the short lanes fill the cores that the long ones leave. The pattern of a run selects
+# lanes by their `set` (a full match): none runs the lanes whose `default` is true. On the
+# PC, tools/pc/kaimon-julia.sh and gate.sh give each slot its cores, and each lane process
+# its memory scope (test/README.md).
 [Gate]
 max_lanes = 5
 lane_timeout = 5400
@@ -104,12 +106,13 @@ group = "GPU"
 default = false
 
 [[Gate.lanes]]
-name = "Libs"
-groups = ["LatticeFields", "LatticePDE", "CorePotts", "MakiePotts", "Multithreaded"]
-
-[[Gate.lanes]]
 name = "Potts"
 group = "Potts"
+
+[[Gate.lanes]]
+name = "LatticePDE"
+set = "Libs"
+group = "LatticePDE"
 
 [[Gate.lanes]]
 name = "PottsModels-1-of-3"
@@ -131,3 +134,23 @@ set = "PottsModels"
 group = "PottsModels"
 shard = "3/3"
 threads = 4
+
+[[Gate.lanes]]
+name = "CorePotts"
+set = "Libs"
+group = "CorePotts"
+
+[[Gate.lanes]]
+name = "LatticeFields"
+set = "Libs"
+group = "LatticeFields"
+
+[[Gate.lanes]]
+name = "MakiePotts"
+set = "Libs"
+group = "MakiePotts"
+
+[[Gate.lanes]]
+name = "Multithreaded"
+set = "Libs"
+group = "Multithreaded"

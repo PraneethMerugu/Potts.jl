@@ -123,23 +123,28 @@ as the `[Gate]` table of `test/test_groups.toml` sets out:
 | Lane | Runs | Default |
 |---|---|---|
 | `GPU` | `GPU` | no |
-| `Libs` | `LatticeFields`, `LatticePDE`, `CorePotts`, `MakiePotts`, `Multithreaded` in turn, stopping at the first failure | yes |
 | `Potts` | `Potts` | yes |
+| `LatticePDE` (set `Libs`) | `LatticePDE` | yes |
 | `PottsModels-k-of-3` (set `PottsModels`) | shard k of 3 of `PottsModels`, 4 threads | yes |
+| `CorePotts`, `LatticeFields`, `MakiePotts`, `Multithreaded` (set `Libs`) | that group | yes |
 
 The pattern selects lanes by their set, a full match: `"GPU"`, `"Potts|Libs"`,
 `"GPU|Libs|Potts|PottsModels"` (all). With no pattern the default lanes run; a pattern that
-matches no set throws. The test environments compile first. At most `max_lanes` processes
-run at once, in table order (longest first), and each ends after `lane_timeout` seconds.
+matches no set throws. The test environments compile first. The lanes start in table order
+(longest first), each in the first free slot, at most `max_lanes` at once; a lane frees its
+slot when it ends, so the short lanes fill the cores the long ones leave. Each process ends
+after `lane_timeout` seconds. A lane may also list `groups`, run in turn in one slot and
+stopping at the first failure; the table has none.
 
 The run records one testset per lane, with `@test exitcode == 0`; a failed lane prints the
 end of its log. The logs go to `POTTS_GATE_LOGS` (default `<tempdir>/gate-<worktree name>`):
-`<lane>.log`, `precompile.log`, and `summary.txt`, one line per lane and per group of the
-`Libs` lane. A lane runs without `KAIMON_TEST_RUN_ID`, `KAIMON_TEST_PROFILE` and the
+`<lane>.log`, `precompile.log`, and `summary.txt`, one line per lane and per group of a
+`groups` lane. A lane runs without `KAIMON_TEST_RUN_ID`, `KAIMON_TEST_PROFILE` and the
 selection variables of the gate run.
 
 A lane process is `POTTS_LANE_JULIA` with Julia's arguments, or this Julia when it is not
-set. It gets `POTTS_LANE_CPU` (its entry of the `;` list `POTTS_LANE_CPUS`, in table order),
+set. It gets `POTTS_LANE_CPU` (its slot: the first `max_lanes` entries of the `;` list
+`POTTS_LANE_CPUS` are the slots, and fewer entries run fewer lanes at once),
 `POTTS_LANE_TIMEOUT` and `POTTS_LANE_NAME`. The runner kills a process
 `lane_timeout + POTTS_LANE_GRACE` seconds after it starts (grace: 60 with a launcher, 0
 without). On the PC, the launcher is `tools/pc/lane-julia.sh` (pinned cores, its own 40G

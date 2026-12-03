@@ -7,9 +7,9 @@
 #   gate never starts beside a test run and no test run starts beside a gate. The lock is
 #   inherited across `exec` and by every child, and ends when the last of them ends.
 #
-# POTTS_GATE_CPUS: the cores of the gate's lanes, in the order of [[Gate.lanes]] in
-# test/test_groups.toml (GPU, Libs, Potts, PottsModels 1-3 of 3): one physical-core pair and
-# its SMT siblings each, as gate-parallel.sh had them. Cores 12-15/28-31 stay free.
+# POTTS_GATE_CPUS: the gate's slots, one physical-core pair and its SMT siblings each. The
+# first `max_lanes` (5) of them are used; a lane takes the first free one and frees it when
+# it ends (test/README.md). Cores 12-15/28-31 stay free.
 POTTS_PUEUE="$HOME/.local/bin/pueue"
 POTTS_GATE_CPUS=${POTTS_GATE_CPUS:-"6-7,22-23;10-11,26-27;8-9,24-25;0-1,16-17;2-3,18-19;4-5,20-21"}
 . "$(dirname "${BASH_SOURCE[0]}")/ci-busy.sh"

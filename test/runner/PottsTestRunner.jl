@@ -745,13 +745,15 @@ end
 
 `GROUP=Gate`: the lanes of the `[Gate]` table that `sel.name` selects (see
 [`select_lanes`](@ref)), each lane in its own Julia processes, at most `max_lanes` at once,
-longest first (table order). The test environments compile first. Each lane's output goes to
-`<logs>/<lane>.log` (`POTTS_GATE_LOGS`, else `<tempdir>/gate-<worktree>`), and
-`<logs>/summary.txt` gets one line per lane and per group of a `groups` lane.
+longest first (table order): a lane takes the first free slot and frees it when it ends.
+The test environments compile first. Each lane's output goes to `<logs>/<lane>.log`
+(`POTTS_GATE_LOGS`, else `<tempdir>/gate-<worktree>`), and `<logs>/summary.txt` gets one
+line per lane and per group of a `groups` lane.
 
 The run records one testset per lane, with `@test exitcode == 0`; a failed lane prints the
 end of its log. A lane process is `POTTS_LANE_JULIA` (else this Julia) with
-`POTTS_LANE_CPU` (the lane's entry of the `;` list `POTTS_LANE_CPUS`, in table order),
+`POTTS_LANE_CPU` (its slot: one core set of the `;` list `POTTS_LANE_CPUS`, whose first
+`max_lanes` entries are the slots; fewer entries run fewer lanes at once),
 `POTTS_LANE_TIMEOUT` and `POTTS_LANE_NAME` set, and without the variables of a Kaimon run.
 The runner kills a process `lane_timeout` seconds after it starts (plus
 `POTTS_LANE_GRACE`, 60 s with a launcher, which enforces the timeout itself).
@@ -764,14 +766,10 @@ function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
     limit = Float64(get(opts, "lane_timeout", 5400))
     julia, launcher = lane_launcher()
     grace = lane_grace(launcher)
-    cpus = split(envstr("POTTS_LANE_CPUS"), ';')
-    function cpu(l)
-        i = findfirst(x -> x.name == l.name, every)
-        return i <= length(cpus) ? String(strip(cpus[i])) : ""
-    end
+    slots = lane_slots(cap)
     logs = mkpath(gate_logs(t))
     rm(joinpath(logs, "summary.txt"); force = true)
-    @info "GROUP=$gate: $(length(lanes)) lanes, at most $cap at once" lanes =
+    @info "GROUP=$gate: $(length(lanes)) lanes, at most $(length(slots)) at once" lanes =
         [l.name for l in lanes] logs
     summary = String[]
     @testset "$gate" begin
@@ -784,7 +782,7 @@ function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
                 @test exitcode == 0
             end
         else
-            start(l) = run_lane(t, l, julia, cpu(l), limit, grace, logs)
+            start(l, cpu) = run_lane(t, l, julia, cpu, limit, grace, logs)
             function record(r)
                 @testset "$(r.lane.name)" begin
                     exitcode = r.code
@@ -793,7 +791,7 @@ function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
                 end
                 return nothing
             end
-            results = run_lanes(start, record, lanes, cap)
+            results = run_lanes(start, record, lanes, slots)
             for l in lanes
                 r = results[l.name]
                 push!(summary, summary_line(l.name, r.code, r.secs, r.timeout))
@@ -809,21 +807,30 @@ function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
     return nothing
 end
 
-# `f(lane)` for each lane, at most `cap` at once, in order; `record(result)` runs in this
-# task as each lane ends (testsets are task-local). A lane whose `f` throws ends with code
-# -1 and its error logged.
-function run_lanes(f::F, record::R, lanes, cap) where {F, R}
-    sem = Base.Semaphore(cap)
+# The slots of a gate run: the core sets of `POTTS_LANE_CPUS` (a `;` list), at most `cap`
+# of them; without the variable, `cap` slots with no cores.
+function lane_slots(cap::Integer)
+    cpus = filter!(!isempty, String.(strip.(split(envstr("POTTS_LANE_CPUS"), ';'))))
+    return isempty(cpus) ? fill("", cap) : first(cpus, cap)
+end
+
+# `f(lane, slot)` for each lane, in order, as many at once as there are slots: a lane
+# takes the first free slot (its core set) and frees it when it ends. `record(result)` runs
+# in this task as each lane ends (testsets are task-local). A lane whose `f` throws ends
+# with code -1 and its error logged.
+function run_lanes(f::F, record::R, lanes, slots) where {F, R}
+    free = Channel{String}(length(slots))
+    foreach(s -> put!(free, s), slots)
     done = Channel{Any}(length(lanes))
     feeder = @async for l in lanes
-        Base.acquire(sem)
+        slot = take!(free)
         @async try
-            put!(done, f(l))
+            put!(done, f(l, slot))
         catch e
             @error "lane $(l.name) failed to run" exception = (e, catch_backtrace())
             put!(done, (; lane = l, code = -1, secs = 0.0, timeout = false, subs = []))
         finally
-            Base.release(sem)
+            put!(free, slot)
         end
     end
     results = Dict{String, Any}()
