@@ -48,8 +48,9 @@
 #   fold      the event cells' and the slots' trackers; join: the live targets' trackers
 #   cells     the round's counts and the serial counter; the write sums of the touched
 #             slots, added once; the boxes of the deferred events emptied
-#   clusters  (slots, three launches, only after a round that converted) re-rooting, as
-#             the lifecycle's: a new root takes the dead root's cluster volume and surface
+#   clusters  (slots, three launches, with clusters) re-rooting, as the lifecycle's: a
+#             new root takes the dead root's cluster volume and surface (mark and root
+#             return at once when no slot converted; tail resets the root scratch)
 #
 # A slot event takes a slot only when it converts a site, so no slot or serial is spent on
 # an event that converts nothing. The pipeline lives in the run context (`_CV_CTX`), one
@@ -319,9 +320,10 @@ count are a subset of the candidates (a candidate that converts a site, or a tar
 entry that the first count listed), so with no candidate or no event they find empty
 lists and change nothing. The compound writes take three launches per float part of the
 written columns (`_cv_nparts`), less one: the last part's sums are added by the cells
-stage. A round that converts enqueues the cluster launches of a model with
-clusters; their work items return at once when their gate is not set. Site indices of 64
-bits add one launch after the decide stage (`_cv_low_launch!`).
+stage. Every round that reaches them enqueues the three cluster launches of a model with
+clusters: the work items of `mark` and `root` return at once when their gate is not set,
+and `tail` writes the reset values of the root scratch again. Site indices of 64 bits add
+one launch after the decide stage (`_cv_low_launch!`).
 """
 function _run_convert!(D::ConvertPipeline, ph::ConvertPass, st, p, mcs, backend, stats)
     D.stamp = D.stamp == typemax(Int32) ? Int32(1) : D.stamp + Int32(1)

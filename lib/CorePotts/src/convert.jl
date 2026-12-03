@@ -369,7 +369,8 @@ end
 function (ph::ConvertPass)(st, p, ctx, key, mcs, backend)
     return run_phase(ph, st, p, ctx, key, mcs, backend, nothing)
 end
-# `stats` counts the pipeline probes' waits and reads (`_run_convert!`)
+# `stats`: the CPU probe's wait and read go through it and count nothing; a device round
+# has no wait or read (`_run_convert!`)
 function run_phase(ph::ConvertPass{K}, st, p, ctx, key, mcs, backend, stats) where {K}
     D = _cv_pipeline(ctx, Val(K))
     D === nothing && throw(
