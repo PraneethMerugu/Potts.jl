@@ -28,7 +28,8 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   `Libs`, `Potts` and `PottsModels` (a full match); without it, `Libs`, `Potts` and
   `PottsModels` run. The logs and `summary.txt` are in `/tmp/gate-$(basename "$(pwd)")`; the
   exit code is non-zero when a lane failed. To queue it: `pueue add -g suites --
-  ~/potts-queue/gate.sh "$(pwd)" '<lanes>'`. Kaimon `run_tests(project_path=<wt>,
+  ~/potts-queue/gate.sh "$(pwd)" "'<lanes>'"` (pueue runs the command through `sh -c`, so
+  the lanes need both quotes, or `|` becomes a pipe). Kaimon `run_tests(project_path=<wt>,
   profile="Gate", pattern="<lanes>")` runs the same gate, but its end does not wake an idle
   agent, so Hub runs use `gate.sh`. A gate waits for A/B windows and CI and holds
   `gate.lock` exclusively; Kaimon test runs share the lock, so the two never overlap.
