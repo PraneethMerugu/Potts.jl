@@ -33,6 +33,80 @@ function argument_error(f)
     return error("no ArgumentError was thrown")
 end
 
+# A testset that keeps its results and records itself only into a parent of its own kind:
+# the lane testsets of a gate run land here, and a failing lane does not fail the item.
+mutable struct Collect <: Test.AbstractTestSet
+    description::String
+    results::Vector{Any}
+end
+Collect(description; kw...) = Collect(description, Any[])
+Test.record(ts::Collect, t) = (push!(ts.results, t); t)
+function Test.finish(ts::Collect; kw...)
+    if Test.get_testset_depth() > 0
+        parent = Test.get_testset()
+        parent isa Collect && Test.record(parent, ts)
+    end
+    return ts
+end
+
+# A lane launcher for the gate tests: it logs one line when a process starts and one when
+# it ends (lane, group, time, the variables a lane must and must not see), then sleeps and
+# exits as its GROUP says: `fail` exits 3, `slow` sleeps 30 s, any other group sleeps 1 s.
+const STUB = raw"""
+#!/bin/bash
+case " $* " in *Pkg.precompile*) echo "precompile" >> "$STUB_LOG"; exit 0 ;; esac
+now() { date +%s.%N; }
+echo "start $POTTS_LANE_NAME $GROUP $(now) shard=$POTTS_TEST_SHARD cpu=$POTTS_LANE_CPU \
+run_id=${KAIMON_TEST_RUN_ID:-} profile=${KAIMON_TEST_PROFILE:-}" >> "$STUB_LOG"
+case $GROUP in fail) s=0.5; code=3 ;; slow) s=30; code=0 ;; *) s=1; code=0 ;; esac
+sleep "$s"
+echo "end $POTTS_LANE_NAME $GROUP $(now)" >> "$STUB_LOG"
+exit "$code"
+"""
+
+# a gate table with five lanes, at most two at once, three seconds per process
+const GATE_FIXTURE = """
+all = ["a"]
+[a]
+tags = ["a"]
+[b]
+tags = ["b"]
+[fail]
+tags = ["fail"]
+[slow]
+tags = ["slow"]
+[Gate]
+max_lanes = 2
+lane_timeout = 3
+[[Gate.lanes]]
+name = "L1"
+group = "a"
+[[Gate.lanes]]
+name = "L2"
+group = "fail"
+[[Gate.lanes]]
+name = "L3"
+groups = ["a", "fail", "b"]
+[[Gate.lanes]]
+name = "L4"
+group = "slow"
+[[Gate.lanes]]
+name = "L5"
+group = "b"
+shard = "2/3"
+"""
+
+# the stub's log as (event, lane, group, time, fields) tuples
+function stub_events(log)
+    out = []
+    for line in readlines(log)
+        line == "precompile" && continue
+        w = split(line)
+        push!(out, (w[1], w[2], w[3], parse(Float64, w[4]), join(w[5:end], ' ')))
+    end
+    return out
+end
+
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
@@ -191,45 +265,201 @@ end
     @test occursin("cannot be written inline", argument_error(() -> inline(r"x"a)))
 end
 
-@testitem "test runner: group and device prefix in pattern argument" setup = [
+
+@testitem "test runner: a group= pattern throws and names profile=" setup = [
     TestRunnerSetup,
 ] tags = [:potts, :test_runner] begin
-    parse_spec = PottsTestRunner.parse_arg_spec
-    resolve = PottsTestRunner.resolve_cli_selection
-    @test parse_spec("") == (; group = nothing, gpu = nothing, pattern = nothing)
-    @test parse_spec("geometry") ==
-        (; group = nothing, gpu = nothing, pattern = "geometry")
-    @test parse_spec("group=qa") == (; group = "qa", gpu = nothing, pattern = nothing)
-    @test parse_spec("group=gpu,rocm") ==
-        (; group = "gpu", gpu = "rocm", pattern = nothing)
-    @test parse_spec("group=gpu,rocm::lockless|transfer") ==
-        (; group = "gpu", gpu = "rocm", pattern = "lockless|transfer")
-    @test parse_spec("group=Potts_qa::Aqua") ==
-        (; group = "Potts_qa", gpu = nothing, pattern = "Aqua")
-    @test occursin("empty group name", argument_error(() -> parse_spec("group=")))
-    @test occursin("rocm or metal", argument_error(() -> parse_spec("group=gpu,cuda")))
-    @test occursin("group=<group>", argument_error(() -> parse_spec("group=a,rocm,x")))
+    # the selector syntax is gone (D-254): a group comes from Kaimon's profile, so an old
+    # pattern cannot match no item and pass
+    withenv("POTTS_TEST_NAME" => nothing, "GROUP" => nothing) do
+        for arg in ("group=gpu,rocm::lockless", "group=Potts_qa", " group=qa")
+            msg = argument_error(() -> PottsTestRunner.name_pattern([arg]))
+            @test occursin("use `profile=`", msg)
+            @test occursin("use `profile=`", argument_error(
+                () -> PottsTestRunner.run_tests(TESTDIRS["CorePotts"], [arg])
+            ))
+        end
+        @test PottsTestRunner.name_pattern(["groups of"]) == r"groups of"
+    end
+end
 
-    root_dir = TESTDIRS["Potts"]
-    core_dir = TESTDIRS["CorePotts"]
-    withenv("GROUP" => nothing, "POTTS_TEST_NAME" => nothing, "POTTS_GPU" => nothing) do
-        @test resolve(root_dir, ["group=gpu,rocm::device IR"]) ==
-            (; group = "GPU", gpu = "rocm", name = r"device IR")
-        @test resolve(core_dir, ["group=gpu,rocm::lockless"]) ==
-            (; group = "gpu", gpu = "rocm", name = r"lockless")
-        @test resolve(root_dir, ["group=Potts_qa"]) ==
-            (; group = "Potts_qa", gpu = nothing, name = nothing)
+@testitem "test runner: under Kaimon a heavy group needs a pattern" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    check = PottsTestRunner.check_kaimon_rule
+    root = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    models = PottsTestRunner.load_groups(TESTDIRS["PottsModels"])
+    heavy = ((root, "GPU"), (root, "PottsModels"), (root, "All"), (models, "core"), (models, "All"))
+    withenv("KAIMON_TEST_RUN_ID" => "7") do
+        for (t, g) in heavy
+            msg = argument_error(() -> check(t, g, nothing))
+            @test occursin("GROUP=$g", msg) && occursin("profile = \"Gate\"", msg)
+            @test check(t, g, r"lockless") === nothing          # with a pattern it runs
+        end
+        @test check(root, "Potts_core", nothing) === nothing    # not a heavy group
+        @test check(root, "Gate", nothing) === nothing
+        # the entry point of runtests.jl refuses before anything runs
+        withenv("GROUP" => "GPU", "POTTS_TEST_NAME" => nothing) do
+            msg = argument_error(() -> PottsTestRunner.run_tests(TESTDIRS["Potts"], String[]))
+            @test occursin("profile = \"Gate\"", msg)
+        end
     end
-    withenv("GROUP" => "Potts", "POTTS_TEST_NAME" => nothing, "POTTS_GPU" => nothing) do
-        @test occursin(
-            "set the group",
-            argument_error(() -> resolve(root_dir, ["group=Potts_qa"])),
-        )
+    withenv("KAIMON_TEST_RUN_ID" => nothing) do
+        for (t, g) in heavy
+            @test check(t, g, nothing) === nothing              # outside Kaimon it runs
+        end
     end
-    withenv("GROUP" => nothing, "POTTS_TEST_NAME" => nothing, "POTTS_GPU" => "metal") do
-        @test occursin(
-            "different devices",
-            argument_error(() -> resolve(root_dir, ["group=gpu,rocm"])),
-        )
+    load(toml) = argument_error(() -> PottsTestRunner.load_groups(table_dir(toml)))
+    @test occursin("kaimon", load("all = [\"a\"]\n[a]\nkaimon = \"always\"\n"))
+    @test occursin("kaimon", load("all = [\"a\"]\nkaimon = \"nope\"\n[a]\n"))
+end
+
+@testitem "test runner: every kaimon.toml is the generator's output" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    TOML = PottsTestRunner.TOML
+    for (pkg, dir) in TESTDIRS
+        path = joinpath(dirname(dir), "kaimon.toml")
+        @test isfile(path)
+        # regenerate with: julia test/runner/kaimon_profiles.jl
+        @test isfile(path) && read(path, String) == PottsTestRunner.kaimon_toml(dir)
+        # one profile per group (and All), each setting GROUP to its own name
+        t = PottsTestRunner.load_groups(dir)
+        profiles = TOML.parse(PottsTestRunner.kaimon_toml(dir))["test"]["profiles"]
+        @test sort!(collect(keys(profiles))) == sort!(["All"; collect(keys(t.groups))])
+        @test all(p -> p.second["env"]["GROUP"] == p.first, profiles)
     end
+    test_table(pkg) = TOML.parse(PottsTestRunner.kaimon_toml(TESTDIRS[pkg]))["test"]
+    @test test_table("Potts")["env"]["GROUP"] == "Potts_core"
+    for pkg in ("CorePotts", "LatticePDE", "MakiePotts", "PottsModels")
+        @test test_table(pkg)["env"]["GROUP"] == "core"
+    end
+    @test !haskey(test_table("LatticeFields"), "env")            # it has no core group
+    root = test_table("Potts")["profiles"]
+    @test root["Multithreaded"]["threads"] == "4"                # min_threads
+    @test !haskey(root["Potts"], "threads")
+    @test haskey(root, "Gate")
+    # no device variable: a device group finds the platform's device itself
+    @test !any(p -> haskey(p["env"], "POTTS_GPU"), values(root))
+end
+
+@testitem "test runner: the gate table loads and its errors throw" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    t = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    lanes = PottsTestRunner.gate_lanes(t, "Gate")
+    models = ["PottsModels-$k-of-3" for k in 1:3]
+    @test [l.name for l in lanes] == ["GPU", "Libs", "Potts", models...]
+    @test [l.set for l in lanes] == ["GPU", "Libs", "Potts", "PottsModels", "PottsModels",
+        "PottsModels"]
+    libs = lanes[2]
+    @test libs.groups ==
+        ["LatticeFields", "LatticePDE", "CorePotts", "MakiePotts", "Multithreaded"]
+    @test [l.shard for l in lanes[4:6]] == ["1/3", "2/3", "3/3"]
+    @test all(l -> l.threads == 4, lanes[4:6])
+    @test !lanes[1].default && all(l -> l.default, lanes[2:end])
+    @test t.groups["Gate"]["max_lanes"] == 5 && t.groups["Gate"]["lane_timeout"] == 5400
+    # the gate is not a group of items, and All does not run it
+    @test !PottsTestRunner.is_item_group(t.groups["Gate"])
+    @test !("Gate" in t.settings["all"])
+    # the test environments to compile first: the root's and each package that a lane runs
+    envs = PottsTestRunner.precompile_envs(t, lanes)
+    @test envs[1] == t.testdir
+    @test Set(envs[2:end]) == Set(
+        PottsTestRunner.package_dir(t, p) for p in
+            ("CorePotts", "LatticeFields", "LatticePDE", "MakiePotts", "PottsModels")
+    )
+
+    base = "all = [\"a\"]\n[a]\ntags = [\"x\"]\n[b]\ntags = [\"y\"]\n[Gate]\n"
+    lane(body) = "[[Gate.lanes]]\nname = \"x\"\n" * body
+    load(toml) = argument_error(() -> PottsTestRunner.load_groups(table_dir(base * toml)))
+    @test occursin("both `group` and `groups`", load(lane("group = \"a\"\ngroups = [\"b\"]\n")))
+    @test occursin("`group` or `groups`", load(lane("threads = 2\n")))
+    @test occursin("unknown group \"zz\"", load(lane("group = \"zz\"\n")))
+    @test occursin("unknown group \"zz\"", load(lane("groups = [\"a\", \"zz\"]\n")))
+    @test occursin("shard", load(lane("group = \"a\"\nshard = \"2/1\"\n")))
+    @test occursin("shard", load(lane("group = \"a\"\nshard = \"one\"\n")))
+    @test occursin("\"x\" twice", load(lane("group = \"a\"\n") * lane("group = \"b\"\n")))
+    @test occursin("unknown key \"grp\"", load(lane("grp = \"a\"\n")))
+    @test occursin("threads", load(lane("group = \"a\"\nthreads = 0\n")))
+    @test occursin("max_lanes", load("max_lanes = 0\n" * lane("group = \"a\"\n")))
+    @test occursin("lane_timeout", load("lane_timeout = -1\n" * lane("group = \"a\"\n")))
+    @test occursin("no lanes", load("max_lanes = 2\n"))
+end
+
+@testitem "test runner: the gate's pattern selects lanes by their set" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    t = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    lanes = PottsTestRunner.gate_lanes(t, "Gate")
+    pick(p) = [l.name for l in PottsTestRunner.select_lanes(lanes, p)]
+    models = ["PottsModels-$k-of-3" for k in 1:3]
+    @test pick(nothing) == ["Libs", "Potts", models...]          # the default lanes
+    @test pick(r"GPU") == ["GPU"]
+    @test pick(r"Potts|Libs") == ["Libs", "Potts"]               # a full match: no shards
+    @test pick(r"PottsModels") == models
+    @test pick(r"gpu"i) == ["GPU"]
+    @test pick(r"GPU|Potts|Libs|PottsModels") == [l.name for l in lanes]
+    msg = argument_error(() -> pick(r"Pott"))
+    @test occursin("no lane", msg) && occursin("PottsModels", msg)
+end
+
+@testitem "test runner: the gate runs its lanes in parallel and reports each" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner, :subprocess] begin
+    Sys.isunix() || return                                       # the stub is a shell script
+    dir = table_dir(GATE_FIXTURE)
+    stub = joinpath(dir, "lane-stub.sh")
+    write(stub, STUB)
+    chmod(stub, 0o755)
+    log, logs = joinpath(dir, "stub.log"), joinpath(dir, "logs")
+    env = (
+        "POTTS_LANE_JULIA" => stub, "STUB_LOG" => log, "POTTS_GATE_LOGS" => logs,
+        "POTTS_LANE_CPUS" => "c1;c2;c3;c4;c5", "POTTS_LANE_GRACE" => "0",
+        "KAIMON_TEST_RUN_ID" => "99", "KAIMON_TEST_PROFILE" => "Gate",
+        "POTTS_TEST_NAME" => "L.*", "GROUP" => "Gate",
+    )
+    t0 = time()
+    ts = withenv(env...) do
+        @testset Collect "probe" begin
+            PottsTestRunner.run_tests(dir, ["L.*"])
+        end
+    end
+    @test time() - t0 < 25                    # the slow lane was stopped at its timeout
+
+    # one testset per lane, under one gate testset; a lane passes when its exit code is 0
+    gate = only(ts.results)
+    byname = Dict(r.description => r for r in gate.results)
+    @test sort!(collect(keys(byname))) == ["L1", "L2", "L3", "L4", "L5"]
+    passed(name) = all(r -> r isa Test.Pass, byname[name].results)
+    @test passed("L1") && passed("L5")
+    @test !passed("L2") && !passed("L3") && !passed("L4")
+
+    ev = stub_events(log)
+    starts = [e for e in ev if e[1] == "start"]
+    # the variables of the Kaimon run do not reach a lane; shard and cores do
+    @test all(e -> occursin("run_id= profile=", e[5]), starts)
+    l5 = only(e for e in starts if e[2] == "L5")
+    @test occursin("shard=2/3", l5[5]) && occursin("cpu=c5", l5[5])
+    @test occursin("shard=1/1 cpu=c1", only(e for e in starts if e[2] == "L1")[5])
+    # a lane of groups stops at its first failure
+    @test [e[3] for e in starts if e[2] == "L3"] == ["a", "fail"]
+    # at most max_lanes processes at once, and the cap was reached
+    ends = Dict((e[2], e[3]) => e[4] for e in ev if e[1] == "end")
+    spans = [(e[4], get(ends, (e[2], e[3]), e[4] + 3.0)) for e in starts]
+    overlap(x) = count(s -> s[1] <= x < s[2], spans)
+    peak = maximum(overlap(s[1]) for s in spans)
+    @test peak == 2
+    # the slow lane never ended by itself, and the summary names it a timeout
+    @test !haskey(ends, ("L4", "slow"))
+    summary = readlines(joinpath(logs, "summary.txt"))
+    line(name) = only(l for l in summary if startswith(l, name * " "))
+    @test occursin("exit 0", line("L1")) && occursin("exit 3", line("L2"))
+    @test occursin("timeout", line("L4")) && !occursin("timeout", line("L2"))
+    @test occursin("exit 3", line("L3"))
+    # a lane of groups lists each group it ran, as the old gate script did
+    @test count(l -> startswith(l, "fail "), summary) == 1
+    @test !any(l -> startswith(l, "b "), summary)
+    # each lane has its own log
+    @test all(n -> isfile(joinpath(logs, n * ".log")), ("L1", "L2", "L3", "L4", "L5"))
 end
