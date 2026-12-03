@@ -6308,6 +6308,11 @@ Amended by D-370 (2026-11-30): a CPU checkerboard run on more than one thread no
   the Metal-only wait checks (`device_lifecycle_tests.jl` (v), `launch_fusion_tests.jl`
   (1)) expect the probe's 3 waits per lifecycle MCS. The Metal checks are not run on this
   machine.
+- **Test edit (2026-12-02, standing OK, #153).** The quiet-MCS check in
+  `predicate_source_tests.jl` (a model without a lifecycle) read `(1, 10, 2912)` per MCS on
+  ROCm because its `init` saved every MCS (`save_everystep` defaults to
+  `isempty(saveat)`). It now passes `save_everystep = false`, as the `@convert` check does,
+  and expects 0 / 0 / 0 as before. No assertion changed.
 
 ## D-366 `@convert` on the pipeline: pieces, cluster surfaces, weighted counts and exact write types (2026-11-28; user ruling on the planner removal plan)
 

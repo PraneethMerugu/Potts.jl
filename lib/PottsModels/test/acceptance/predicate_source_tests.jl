@@ -561,11 +561,12 @@ end
             )
             @test cpu == predicate_oracle(sources(sigma()), 5; D = 0.0625, T = Float32)
             # no host round trip in a quiet MCS (the field kernel gathers `kind` on the
-            # device)
+            # device); no save per MCS, as a save is a host copy
             integ = init(
                 problem(; T = Float32, tspan = (0, 8), p = (:D_F => 0.0625,)), alg; backend,
                 save_start = false,
-                save_end = false
+                save_end = false,
+                save_everystep = false
             )
             step!(integ)
             counts = NTuple{3, Int}[]
