@@ -933,7 +933,10 @@ function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G
             q, () -> _walk_fold!(b)(_WalkCall(V, a, nothing, nothing, args, h); ndrange = M)
         ),
         q.tg === nothing ? M : _walk_probe(
-                q, () -> _walk_join!(b)(_WalkCall(a, nothing, nothing, args, h); ndrange = M)
+                q,
+                () -> _walk_join!(b)(
+                    _WalkCall(a, nothing, nothing, args, h); ndrange = M
+                ),
             ),
         isempty(q.pieces) ? M : _walk_probe(
                 q,
@@ -961,7 +964,9 @@ function _walk_groupsize(
         w,
         _walk_probe(
             q,
-            () -> _walk_regions!(b)(_WalkCall(V, a, nothing, nothing, args, h); ndrange = M),
+            () -> _walk_regions!(b)(
+                _WalkCall(V, a, nothing, nothing, args, h); ndrange = M
+            ),
         ),
     )
 end
@@ -3117,6 +3122,7 @@ end
 end
 
 @inline function _walk_fold_deep_max!(deep, idx, v, ::Val{1})
+    # bounds: idx ∈ 1:2, deep has 2 words (the caller passes `b % 2 + 1`, `b ≥ 0`)
     @inbounds deep[idx] = max(@inbounds(deep[idx]), v)
     return nothing
 end
@@ -3146,6 +3152,7 @@ lanes clear the events' partial slots instead, so the next round does not read t
     # bounds: 2 words
     t == 1 && (@inbounds deep[1] = Int32(0))
     @synchronize
+    # bounds: wtot has 3 entries
     S = @uniform Int(@inbounds c.p.wtot[_WALK_ITEMS])
     m = @uniform ifelse(S > 0, _walk_walked(c.p), 0)
     Q = @uniform ifelse(S > 0, cld(S, max(c.p.G, 1)), 1)

@@ -405,7 +405,10 @@ slot of the capacity.
 """
 function allocation_count!(a::AllocationScan, f::F, args) where {F}
     n = _alloc_tiles(a) * a.count_lanes
-    a.count!(_ScanCall(a.params, f, args, a.bound); ndrange = n, workgroupsize = a.count_lanes)
+    a.count!(
+        _ScanCall(a.params, f, args, a.bound);
+        ndrange = n, workgroupsize = a.count_lanes
+    )
     return nothing
 end
 
