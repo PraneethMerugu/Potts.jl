@@ -17,6 +17,14 @@ env = { GROUP = "CorePotts" }
 # heavy: under Kaimon it needs a pattern; the gate runs it whole
 env = { GROUP = "GPU" }
 
+[test.profiles.GPU_corepde]
+# heavy: under Kaimon it needs a pattern; the gate runs it whole
+env = { GROUP = "GPU_corepde" }
+
+[test.profiles.GPU_potts]
+# heavy: under Kaimon it needs a pattern; the gate runs it whole
+env = { GROUP = "GPU_potts" }
+
 [test.profiles.Gate]
 env = { GROUP = "Gate" }
 

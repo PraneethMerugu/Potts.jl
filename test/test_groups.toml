@@ -89,20 +89,39 @@ qa = false
 rocm_check = "device_coverage.jl"
 kaimon = "pattern"
 
+# GPU in two halves, one per gate lane (GPU-CorePDE, GPU-Potts): each holds one of the two
+# suites that write a device IR scan, so the gate runs device_coverage.jl once, after both
+# (its `rocm_check`). Together they run the members of GPU, each once.
+[GPU_corepde]
+groups = ["CorePotts_gpu", "LatticePDE_gpu"]
+device = true
+qa = false
+kaimon = "pattern"
+
+[GPU_potts]
+groups = ["Potts_gpu", "LatticeFields_gpu"]
+device = true
+qa = false
+kaimon = "pattern"
+
 # The full gate: whole suites in parallel lanes, one Julia process per group, at most
 # `max_lanes` at once, each killed after `lane_timeout` seconds. The lanes start in this
 # order, longest first (times of the 2026-12-03 gate), and each takes the first free slot,
 # so the short lanes fill the cores that the long ones leave. The pattern of a run selects
-# lanes by their `set` (a full match): none runs the lanes whose `default` is true. On the
-# PC, tools/pc/kaimon-julia.sh and gate.sh give each slot its cores, and each lane process
-# its memory scope (test/README.md).
+# lanes by their `set` (a full match): none runs the lanes whose `default` is true. On ROCm,
+# when every selected lane of `rocm_check_set` passed, `rocm_check` runs once on the device
+# IR that those lanes wrote to <logs>/device-ir. On the PC, tools/pc/kaimon-julia.sh and
+# gate.sh give each slot its cores, and each lane process its memory scope (test/README.md).
 [Gate]
-max_lanes = 5
+max_lanes = 6
 lane_timeout = 5400
+rocm_check = "device_coverage.jl"
+rocm_check_set = "GPU"
 
 [[Gate.lanes]]
-name = "GPU"
-group = "GPU"
+name = "GPU-CorePDE"
+set = "GPU"
+group = "GPU_corepde"
 default = false
 
 [[Gate.lanes]]
@@ -110,9 +129,20 @@ name = "Potts"
 group = "Potts"
 
 [[Gate.lanes]]
+name = "GPU-Potts"
+set = "GPU"
+group = "GPU_potts"
+default = false
+
+[[Gate.lanes]]
 name = "LatticePDE"
 set = "Libs"
 group = "LatticePDE"
+
+[[Gate.lanes]]
+name = "CorePotts"
+set = "Libs"
+group = "CorePotts"
 
 [[Gate.lanes]]
 name = "PottsModels-1-of-3"
@@ -134,11 +164,6 @@ set = "PottsModels"
 group = "PottsModels"
 shard = "3/3"
 threads = 4
-
-[[Gate.lanes]]
-name = "CorePotts"
-set = "Libs"
-group = "CorePotts"
 
 [[Gate.lanes]]
 name = "LatticeFields"
