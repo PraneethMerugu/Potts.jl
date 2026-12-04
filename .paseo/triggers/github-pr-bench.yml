@@ -8,6 +8,8 @@ enabled: true
       repo: PraneethMerugu/Potts.jl
       from_users:
         - PraneethMerugu
+        - 'paseo-potts-bot[bot]'
+        - 'github-actions[bot]'
 inputs:
   agent:
     type: string
@@ -15,7 +17,7 @@ inputs:
     choices:
       - fast
       - gemini-fast
-max_runtime: 4h
+max_runtime: 55m
 run:
   continuation:
     mode: new
@@ -51,21 +53,26 @@ run:
     - Any direct Julia invocation must run inside `~/potts-queue/julia-scoped.sh` (`40G` limit) wrapped in `timeout -s KILL <secs>`.
     - After at most 2 failed repair attempts on a blocking error, stop, add the `needs-human` label on the GitHub item, and escalate clearly instead of looping.
 
-    Run a paired A/B benchmark (`benchmark/ab.jl`) via the `ab` lane (`pueue add -p -g ab`) for this PR (`origin/main` vs PR head).
-    1. Check `~/potts-queue/lane-status.sh` and fetch refs cleanly into temporary detached worktrees (`~/potts-ci/`). Never run Julia outside `ab.sh` / `julia-scoped.sh`.
-    2. Queue via `~/potts-queue/ab.sh <item> <base-dir> <cand-dir> all cpu` (and `rocm` if GPU/kernel files changed) using `pueue -g ab` and wait for completion cleanly.
-    3. Comment the paired comparison table and verdict (`< 1.05` threshold) on the PR, remove `bench:ab`, and post to `#bugs-ci` (`1577141633785274449`) only if a regression is detected. Call `hub.finish_execution`.
+    Run ONLY the CPU paired A/B benchmark (`benchmark/ab.jl`) via the `ab` lane (`pueue -g ab`) for this PR (`origin/main` vs PR head) so execution finishes well inside the 1h GitHub token window (ROCm A/B runs separately under `bench:ab-rocm`).
+    1. Check `~/potts-queue/lane-status.sh`, fetch refs, create temporary detached worktrees (`~/potts-ci/pr<num>-base` and `~/potts-ci/pr<num>-head`), and always remove them before finishing. Never run Julia outside `ab.sh` / `julia-scoped.sh`.
+    2. Queue via `~/potts-queue/ab.sh <item> <base-dir> <cand-dir> all cpu` using `pueue -g ab` and wait cleanly for completion.
+    3. Comment `<!-- paseo-ab-cpu -->` + the paired CPU comparison table and verdict (`< 1.05` threshold) on the PR and remove `bench:ab`.
+    4. Inspect `git diff --name-only origin/main...HEAD` for the PR:
+       - On pass: if `src/` or `lib/CorePotts/src/` or `lib/LatticeFields/src/` changed, add `bench:ab-rocm`; else if `manual-merge` label is present, add `ready-for-human` and alert `#engine` (`1577141311843209419`) tagging `<@891439262493462598>`; else add `ready-to-merge`.
+       - On regression or failure: add `needs-human` and alert `#bugs-ci` (`1577141633785274449`) tagging `<@891439262493462598>` with the PR URL and ratio table.
+    Call `hub.finish_execution`.
 
     GitHub event context:
     ${{ paseo.context }}
-  max_runtime: 3h
-  idle_timeout: 30m
+  max_runtime: 50m
+  idle_timeout: 20m
   tools:
     discord:
       connection: potts-jl-discord
       actions:
         - post
       channels:
+        - '1577141311843209419'
         - '1577141633785274449'
   github:
     connection: praneethmerugu-github

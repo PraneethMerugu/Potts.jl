@@ -106,11 +106,13 @@ diffs.
 
 ### 7.1 Roles
 
-- **Coordinator.** One session on this Mac, running a self-paced `/loop` with keep-awake on.
-  - It owns `ROADMAP.md`, `PROGRESS.md`, `DECISIONS.md` and every merge into `main`.
-  - It picks items, freezes their acceptance tests, dispatches implementers, runs the
-    reviewer and merges.
-  - It does not write feature code itself, except for merge fixes.
+- **Coordinator / Hub Orchestration.** One coordinator session and event-driven Paseo Hub
+  triggers (`.paseo/triggers/*.yml`, `D-374`).
+  - Owns `ROADMAP.md`, `PROGRESS.md`, `DECISIONS.md`, and merge orchestration into `main`.
+  - Dispatches or chains planning, build, decoupled CPU/GPU gates, adversarial review,
+    paired CPU/ROCm A/Bs, and auto-merge (`ready-to-merge`, or `ready-for-human` when
+    `manual-merge` is set).
+  - Does not write feature code itself, except for merge fixes.
 - **Implementers.** Agents with `isolation: "worktree"`, each on branch `feat/<item>` cut
   from the current `main`.
   - Two or three run at a time, on items whose write sets are disjoint (§7.4).
@@ -153,9 +155,11 @@ coordinator, each iteration:
   4. implementer: implement → own suites green → perf gate (§7.3) → report
   5. REVIEW: a fresh reviewer on `git diff main...feat/<item>`; findings go back to the
      same implementer (SendMessage); at most 3 rounds, then a PROGRESS blocker
-  6. MERGE locally (`git merge --no-ff feat/<item>`) once the reviewer approves AND every
-     suite is green on the merged tree AND the perf gate passes; tick ROADMAP with the
-     hash and the gate numbers; PROGRESS entry; delete the branch and worktree
+  6. MERGE: on a Hub-orchestrated PR (`D-374`), decoupled `needs-gate`, `needs-gpu-gate`,
+     `needs-review`, and (when required) `bench:ab` / `bench:ab-rocm` advance cleanly under
+     the 1h Hub token cap to `ready-to-merge` -> `.github/workflows/pr-auto-merge.yml` (or
+     `ready-for-human` with `manual-merge`); locally, `git merge --no-ff feat/<item>` once
+     the reviewer approves AND suites/gates pass; tick ROADMAP, log PROGRESS, delete worktree
   7. at a phase end, or on a science question (§7.5): stop and ask; continue other items
      meanwhile when they do not depend on the answer
 ```
@@ -232,8 +236,10 @@ must justify it in the diff: a name in `Potts.DSL`, a keyword in its constructor
   if it reproduces:
   - rerun it under `tools/exclusive.sh` while `pgrep -fl julia` shows no other busy
     Julia process, then compare with the same run of the base commit;
-  - the coordinator runs the final pre-merge gate itself, on the merged tree, with no
-    agents running.
+  - the Hub coordinator or decoupled gate triggers run pre-merge CPU gates plus targeted ROCm
+    verification (`github-pr-gate-gpu.yml`, `D-374`) so every stage finishes strictly within
+    the 1h Hub token cap; full `GROUP=Gate` ROCm `GPU` runs on `main` post-merge CI (`ci.yml`),
+    while manual or coordinator local merges still verify the full merged tree;
   - Benchmarks run on the reserved cores 12–13 (14–15 for a second agent), never alongside a CI job. The coordinator holds pushes to `main` during a benchmark window, because each push starts CI on the same PC.
 - **Docs build.** `julia --project=docs docs/make.jl` is a standing suite. P6.1a's docstrings
   cross-referenced undocumented names, and only the merged-tree build caught it.

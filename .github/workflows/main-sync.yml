@@ -1,0 +1,44 @@
+name: Sync Hub & Queue on Main
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.paseo/triggers/**'
+      - 'tools/pc/**'
+
+concurrency:
+  group: main-host-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: [self-hosted, Linux, X64, rocm]
+    steps:
+      - name: Fast-forward primary checkout & sync queue/triggers
+        run: |
+          set -euo pipefail
+          REPO_DIR="/home/praneeth/PottsEcosystem/PottsMonorepo"
+          QUEUE_DIR="$HOME/potts-queue"
+
+          git -C "$REPO_DIR" fetch origin main
+          branch=$(git -C "$REPO_DIR" symbolic-ref --short HEAD 2>/dev/null || echo "")
+          if [ "$branch" != "main" ] || [ -n "$(git -C "$REPO_DIR" status --porcelain)" ]; then
+            echo "::warning::Skipping ff-only sync in $REPO_DIR (branch=$branch, worktree not clean main)"
+            exit 0
+          fi
+          git -C "$REPO_DIR" merge --ff-only origin/main
+
+          mkdir -p "$QUEUE_DIR"
+          for f in "$REPO_DIR"/tools/pc/*.sh "$REPO_DIR"/tools/pc/README.md; do
+            [ -e "$f" ] || continue
+            base=$(basename "$f")
+            [ "$base" = "setup.sh" ] && continue
+            install -m 755 "$f" "$QUEUE_DIR/$base"
+          done
+          chmod 644 "$QUEUE_DIR/README.md" 2>/dev/null || true
+
+          if [ -x /opt/Paseo/resources/bin/paseo ]; then
+            cd "$REPO_DIR"
+            /opt/Paseo/resources/bin/paseo hub deploy
+          fi

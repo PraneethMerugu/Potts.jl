@@ -6867,3 +6867,36 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
 - **A/B budget (ruling 5).** The timed event round is at most 1.03 head/base, and the
   quiet MCS stays within control deviation, on the CPU and on ROCm. An event-heavy logged
   case reports its mid-run drain count; frequent drains are a new question.
+
+## D-374 Software factory automation: decoupled Hub triggers under the 1h token cap, pre-merge GPU scope, and PR auto-merge (2026-12-04; amends AUTONOMY.md §7 and D-232)
+
+- **1h Hub GitHub-token ceiling.** The Paseo Hub server hard-caps `github.duration` at 1h.
+  Monolithic 2h–4h build, gate, review, and paired A/B executions risk mid-run token
+  expiry (`Invalid username or token`) on push, review, and label steps. Every `.paseo/triggers/*.yml`
+  execution therefore runs inside a strict `< 55m` (`<= 50m` working budget) stage chained
+  via GitHub labels: `plan:needed` (+ optional `auto:build` / `blocked`) -> `agent:build`
+  (`github-issue-build.yml`, targeted checks only) -> `needs-gate` (`github-pr-gate.yml`,
+  CPU lanes + `benchmark/gate.jl cpu`) -> `needs-gpu-gate` (`github-pr-gate-gpu.yml`,
+  targeted ROCm suites + `benchmark/gate.jl rocm`) -> `needs-review`
+  (`github-pr-review.yml`) -> `bench:ab` (`github-pr-bench.yml`, CPU paired A/B) ->
+  `bench:ab-rocm` (`github-pr-bench-rocm.yml`, ROCm paired A/B) -> `ready-to-merge` (or
+  `ready-for-human` when `manual-merge` is set).
+- **Pre-merge vs post-merge ROCm gate (amends D-232 / AUTONOMY.md §7.4).** Because the
+  unsharded Gate `GPU` lane takes >1h on `rocm-pc`, `github-pr-gate-gpu.yml` runs clean
+  package/targeted ROCm Kaimon verification for touched packages (plus `benchmark/gate.jl rocm`
+  when `src/` or `lib/CorePotts/src/` changes) inside 50m, while post-merge `ci.yml` on
+  `main` continues to execute the full `GROUP=Gate` ROCm `GPU` suite. Infra wait timeouts
+  (waiting behind CI, A/B, or `gate.lock`) re-queue without counting as fix rounds.
+- **PR auto-merge & upstream unblocking (amends AUTONOMY.md §7.1–§7.2).** Clean PRs that
+  pass all required gates, code-stats audit (`D-371`), adversarial `APPROVED` review
+  tied strictly to `head.sha`, and any required paired CPU/ROCm A/Bs receive
+  `ready-to-merge` and squash-merge automatically via `.github/workflows/pr-auto-merge.yml`
+  unless `manual-merge`, `needs-human`, `blocked`, or pending stage labels are present.
+  `synchronize` strips stale `ready-to-merge`, and `.github/workflows/issue-unblock.yml`
+  unblocks `blocked` issues when all `Blocked by #N` / `Depends on #N` references close
+  (auto-promoting `auto:build` -> `agent:build`). Maintainer human attention is paged via
+  Discord user mentions (`needs-human`, `ready-for-human`, benchmark regressions, and
+  workflow failures via `.github/workflows/ci-notify.yml`).
+- **Automated host sync.** Pushes to `main` touching `.paseo/triggers/**` or `tools/pc/**`
+  sync queue scripts and deploy Hub triggers through `.github/workflows/main-sync.yml` on
+  the self-hosted ROCm runner only when the primary checkout is clean on branch `main`.

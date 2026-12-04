@@ -1,0 +1,62 @@
+name: Auto-Unblock Issues
+
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  unblock:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check blocked issues referencing #${{ github.event.issue.number }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOSED_NUM: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          blocked=$(gh api "repos/${{ github.repository }}/issues?state=open&labels=blocked&per_page=100")
+          echo "$blocked" | jq -c '.[] | select(.pull_request == null)' | while read -r issue; do
+            num=$(echo "$issue" | jq -r '.number')
+            body=$(echo "$issue" | jq -r '.body // ""')
+            comments=$(gh api "repos/${{ github.repository }}/issues/$num/comments" --jq '[.[].body] | join("\n")')
+            text="$body"$'\n'"$comments"
+
+            deps=$(echo "$text" | grep -ioE '(blocked by|depends on)[[:space:]]+#[0-9]+' | grep -oE '[0-9]+' | sort -u || true)
+            if [ -z "$deps" ]; then
+              continue
+            fi
+            if ! echo "$deps" | grep -qx "$CLOSED_NUM"; then
+              continue
+            fi
+
+            still_open=""
+            for dep in $deps; do
+              state=$(gh api "repos/${{ github.repository }}/issues/$dep" --jq '.state')
+              if [ "$state" != "closed" ]; then
+                still_open="$still_open #$dep"
+              fi
+            done
+
+            if [ -n "$still_open" ]; then
+              echo "Issue #$num still blocked by:$still_open"
+              continue
+            fi
+
+            labels=$(echo "$issue" | jq -r '[.labels[].name]')
+            has_auto=$(echo "$labels" | jq -r 'index("auto:build") != null')
+            has_plan=$(echo "$comments" | grep -c '^## Implementation Plan' || true)
+
+            gh issue edit "$num" --repo "${{ github.repository }}" --remove-label blocked
+            if [ "$has_auto" = "true" ]; then
+              gh issue edit "$num" --repo "${{ github.repository }}" --remove-label auto:build --add-label agent:build
+              gh issue comment "$num" --repo "${{ github.repository }}" --body "All upstream blockers are closed (#${CLOSED_NUM} closed). Promoted auto:build -> agent:build."
+            elif [ "$has_plan" -eq 0 ]; then
+              gh issue edit "$num" --repo "${{ github.repository }}" --add-label plan:needed
+              gh issue comment "$num" --repo "${{ github.repository }}" --body "All upstream blockers are closed (#${CLOSED_NUM} closed). Added plan:needed."
+            else
+              gh issue comment "$num" --repo "${{ github.repository }}" --body "All upstream blockers are closed (#${CLOSED_NUM} closed). Ready for agent:build or @paseo build."
+            fi
+          done
