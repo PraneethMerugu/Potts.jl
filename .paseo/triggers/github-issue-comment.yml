@@ -62,8 +62,7 @@ run:
     Handle this `@paseo` comment on the GitHub issue:
     1. Read the full issue and thread comments (`gh api repos/PraneethMerugu/Potts.jl/issues/<num>` and `.../comments`) plus relevant `docs/design/DECISIONS.md`, `MEMORY.md`, and source/test files.
     2. Answer the question or revise the implementation plan / issue body (`gh issue edit <num> --body ...` if asked) cleanly and concisely, citing only observed files, lines, and decisions.
-    3. If the comment author is `PraneethMerugu` and explicitly asks `@paseo build` (or `@paseo implement`) and no unresolved `blocked` / open ruling remains, swap `plan:needed`/`needs-human`/`blocked` -> `agent:build` (`gh issue edit <num>`). Otherwise never add `agent:build`.
-    4. Reply in-thread via `hub.reply` (include `<!-- paseo-issue-reply -->` and NEVER include `@paseo` in your reply). Call `hub.finish_execution`.
+    3. Reply in-thread via `hub.reply` (include `<!-- paseo-issue-reply -->` and NEVER include `@paseo` in your reply). Never add `agent:build`. Call `hub.finish_execution`.
 
     GitHub event context:
     ${{ paseo.context }}

@@ -58,7 +58,7 @@ run:
     1. Read `~/potts-ci/last-benchmarked-main.txt` (default to `HEAD~1` if missing) and fetch `origin/main` cleanly.
     2. If `origin/main` advanced past `<last-benchmarked-main>`, queue and wait for `~/potts-queue/ab.sh nightly-<sha> <base-wt> <head-wt> all cpu` (plus `rocm` if device/core files changed) and `benchmark/graner.jl` inside `pueue -g ab` / `~/potts-queue/julia-scoped.sh`.
     3. Record the new benchmarked commit SHA in `~/potts-ci/last-benchmarked-main.txt` on pass.
-    4. Alert Discord `#bugs-ci` (`1577141633785274449`) tagging `<@891439262493462598>` ONLY on regressions past `1.05 - dev` or benchmark errors (keep message concise, < 1900 chars, no Markdown tables). Call `hub.finish_execution`.
+    4. Alert Discord `#bugs-ci` (`1577141633785274449`) ONLY on regressions past `1.05 - dev` or benchmark errors (keep message concise, < 1900 chars, no Markdown tables). Call `hub.finish_execution`.
 
     Schedule context:
     ${{ paseo.context }}
