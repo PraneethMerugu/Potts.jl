@@ -624,7 +624,8 @@ function precompile_envs(t::GroupTable, lanes)
 end
 
 # The variables of a Kaimon run, and the selection of the gate run itself, do not reach a
-# lane: a lane runs its whole group.
+# lane: a lane runs its whole group. POTTS_TEST_QA, POTTS_TEST_WORKERS and
+# POTTS_TEST_PASSLOG pass through on purpose (a pass log is one file per process).
 const LANE_UNSET = (
     "KAIMON_TEST_RUN_ID", "KAIMON_TEST_PROFILE", "POTTS_TEST_NAME", "POTTS_TEST_TAGS",
     "POTTS_TEST_SHARD", "POTTS_LANE_CPUS", "POTTS_LANE_CPU", "GROUP",

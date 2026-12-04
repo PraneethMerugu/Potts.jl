@@ -10,7 +10,8 @@
 #   KAIMON_TEST_PROFILE, the profile of kaimon.toml, which names the test group). A run waits
 #   while an A/B window is open, while CI needs this PC and while a pueue `suites` task runs
 #   (potts-wait.sh). Then it takes gate.lock: shared for a test run, exclusive for the gate
-#   (profile Gate), so a gate and other test runs never overlap. It runs on the gate cores
+#   (profile Gate), so a gate and other test runs never overlap. It never waits while it
+#   holds the lock (wait_and_lock). It runs on the gate cores
 #   (0-11/16-27) in potts-gates.slice, in its own 40G scope. A gate's lanes each get their
 #   own cores and scope (lane-julia.sh, POTTS_LANE_CPUS).
 #
@@ -28,9 +29,7 @@ profile=${KAIMON_TEST_PROFILE:-}
 echo "kaimon-julia: test run $KAIMON_TEST_RUN_ID, profile ${profile:-(the [test] default)}"
 mode=shared
 [ "$profile" = Gate ] && mode=exclusive
-wait_quiet kaimon-julia suites
-gate_lock "$mode" kaimon-julia
-wait_quiet kaimon-julia suites
+wait_and_lock "$mode" kaimon-julia suites
 if [ "$profile" = Gate ]; then
     export POTTS_LANE_JULIA="$HERE/lane-julia.sh" POTTS_LANE_CPUS="$POTTS_GATE_CPUS"
 fi

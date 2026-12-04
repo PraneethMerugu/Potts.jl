@@ -11,8 +11,9 @@
 # code is non-zero when a lane failed.
 #
 # It waits for an A/B window and for CI (potts-wait.sh), and for a pueue `suites` task unless
-# it is one; then it takes gate.lock exclusively, so no Kaimon test run starts beside it. Each
-# lane gets its cores and its own 40G scope in potts-gates.slice (lane-julia.sh).
+# it is one; then it takes gate.lock exclusively, so no Kaimon test run starts beside it. It
+# never waits while it holds the lock (wait_and_lock). Each lane gets its cores and its own
+# 40G scope in potts-gates.slice (lane-julia.sh).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 1 ] || { echo "usage: gate.sh <worktree> [lane regex]" >&2; exit 2; }
@@ -21,9 +22,7 @@ shift
 . "$HERE/potts-wait.sh"
 suites=suites
 [ "${PUEUE_GROUP:-}" = suites ] && suites=""         # a suites task: not its own lane
-wait_quiet gate $suites
-gate_lock exclusive gate
-wait_quiet gate $suites
+wait_and_lock exclusive gate "$suites"
 export GROUP=Gate POTTS_SLICE=potts-gates.slice
 export POTTS_LANE_JULIA="$HERE/lane-julia.sh" POTTS_LANE_CPUS="$POTTS_GATE_CPUS"
 export POTTS_GATE_LOGS=${POTTS_GATE_LOGS:-/tmp/gate-$(basename "$WT")}
