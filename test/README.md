@@ -22,7 +22,7 @@ test/
     kaimon_profiles.jl   # writes every kaimon.toml from its test_groups.toml
   shared/                # fixtures that the items of test/ share
   *_tests.jl             # the items of Potts
-  device_coverage.jl     # the ROCm check at the end of GROUP=GPU
+  device_coverage.jl     # the ROCm check at the end of GROUP=GPU and of the gate's GPU lanes
 kaimon.toml              # Kaimon's test profiles of the root (generated)
 lib/<Package>/kaimon.toml  # Kaimon's test profiles of the package (generated)
 lib/<Package>/test/
@@ -62,7 +62,7 @@ These variables are for tools and logs:
 | `POTTS_TEST_ORDER` | the order of the test files: `default`, `reverse`, or `random[:seed]` |
 | `POTTS_TEST_PASSLOG` | a file that gets one line per top-level testset of each item: item, testset, and the counts of pass, fail, error and broken results |
 | `POTTS_TEST_END_EXPR_FILE` | a file with one Julia expression that runs after every item |
-| `POTTS_DEVICE_IR_DIR` | the directory of the device code that GROUP=GPU scans (a temporary directory when not set) |
+| `POTTS_DEVICE_IR_DIR` | the directory of the device code that GROUP=GPU scans (a temporary directory when not set); the gate sets it for its GPU lanes (`<logs>/device-ir`) |
 
 Each runner takes one form of group name. A package's runner (`lib/<Package>/test`) takes
 the plain names of its own table, for example `GROUP=qa`. The root runner takes its own
@@ -107,7 +107,8 @@ from the generator's output.
 A heavy suite (a group marked `kaimon = "pattern"`, or `All` when the setting is) runs under
 Kaimon (`KAIMON_TEST_RUN_ID` set) only with a pattern. Without one the runner throws and
 names `profile = "Gate"`, which runs the whole suite as a gate lane. The heavy suites are
-`All`, `GPU` and `PottsModels` at the root, and `All` and `core` of `lib/PottsModels`.
+`All`, `GPU`, `GPU_corepde`, `GPU_potts` and `PottsModels` at the root, and `All` and
+`core` of `lib/PottsModels`.
 
 Kaimon's summary counts the results of the calling process only, so a package's subprocess
 shows only as a failure of the run. On the PC, Kaimon starts Julia through
@@ -122,11 +123,12 @@ as the `[Gate]` table of `test/test_groups.toml` sets out:
 
 | Lane | Runs | Default |
 |---|---|---|
-| `GPU` | `GPU` | no |
+| `GPU-CorePDE` (set `GPU`) | `GPU_corepde` | no |
 | `Potts` | `Potts` | yes |
-| `LatticePDE` (set `Libs`) | `LatticePDE` | yes |
+| `GPU-Potts` (set `GPU`) | `GPU_potts` | no |
+| `LatticePDE`, `CorePotts` (set `Libs`) | that group | yes |
 | `PottsModels-k-of-3` (set `PottsModels`) | shard k of 3 of `PottsModels`, 4 threads | yes |
-| `CorePotts`, `LatticeFields`, `MakiePotts`, `Multithreaded` (set `Libs`) | that group | yes |
+| `LatticeFields`, `MakiePotts`, `Multithreaded` (set `Libs`) | that group | yes |
 
 The pattern selects lanes by their set, a full match: `"GPU"`, `"Potts|Libs"`,
 `"GPU|Libs|Potts|PottsModels"` (all). With no pattern the default lanes run; a pattern that
@@ -136,10 +138,24 @@ slot when it ends, so the short lanes fill the cores the long ones leave. Each p
 after `lane_timeout` seconds. A lane may also list `groups`, run in turn in one slot and
 stopping at the first failure; the table has none.
 
+The two GPU lanes together run the members of `GROUP=GPU`, each once. Each lane holds one
+of the two suites that write a device IR scan (`CorePotts_gpu` writes `CorePotts.txt`,
+`Potts_gpu` writes `Potts.txt`), so the gate runs `device_coverage.jl` itself, once, after
+both. The `[Gate]` keys `rocm_check` (the script) and `rocm_check_set` (the lane set, here
+`GPU`) set this up. When a lane of that set is selected, the gate empties
+`<logs>/device-ir` and passes it as `POTTS_DEVICE_IR_DIR` to the lanes of the set only;
+every other lane runs without the variable. After the lanes, on ROCm (`POTTS_GPU`, else the
+platform's device), when every selected lane of the set passed, the script runs once on
+that directory through the lane launcher, in the first slot, with a 900 s limit. It records
+the testset `device-coverage` and writes `<logs>/device-coverage.log`. When a lane of the
+set failed, or the device is not ROCm, the check does not run and its summary line says
+why. Two GPU lanes can run at once: two KFD contexts on the one device. This is accepted
+for correctness runs, not for timed runs (`D-291`, `D-375`).
+
 The run records one testset per lane, with `@test exitcode == 0`; a failed lane prints the
 end of its log. The logs go to `POTTS_GATE_LOGS` (default `<tempdir>/gate-<worktree name>`):
-`<lane>.log`, `precompile.log`, and `summary.txt`, one line per lane and per group of a
-`groups` lane. A lane runs without `KAIMON_TEST_RUN_ID`, `KAIMON_TEST_PROFILE` and the
+`<lane>.log`, `precompile.log`, `device-coverage.log`, `device-ir/`, and `summary.txt`, one
+line per lane, per group of a `groups` lane, and for the device check. A lane runs without `KAIMON_TEST_RUN_ID`, `KAIMON_TEST_PROFILE` and the
 selection variables of the gate run (`GROUP`, `POTTS_TEST_NAME`, `POTTS_TEST_TAGS`,
 `POTTS_TEST_SHARD`). `POTTS_TEST_QA`, `POTTS_TEST_WORKERS` and `POTTS_TEST_PASSLOG` pass to
 every lane on purpose; each process writes its own `<file>.<pid>` pass log.
@@ -169,6 +185,7 @@ the same variables. The subprocess gets `--check-bounds=auto` unless the caller 
 | `Potts_gpu` | the items of `Potts` that name a device (`:device`) and the device files' items (`:gpu`), on one device |
 | `Multithreaded` | the `:multithreaded` items, in the calling process; run with `julia -t 4` |
 | `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `Potts_gpu` on one device (`POTTS_GPU`, else the platform's), without the `:qa` items; on ROCm, then `device_coverage.jl` |
+| `GPU_corepde`, `GPU_potts` | the two halves of `GPU` (`CorePotts_gpu` and `LatticePDE_gpu`; `Potts_gpu` and `LatticeFields_gpu`), as `GPU` runs them but without `device_coverage.jl`; the gate's GPU lanes |
 | `Gate` | the gate: suites in parallel lanes (see above); not part of `All` |
 | `<Package>` | the `All` group of `lib/<Package>/test` |
 | `<Package>_<group>` | one group of `lib/<Package>/test` |
@@ -241,7 +258,9 @@ under Kaimon it runs only with an item-name pattern.
 - `groups = [...]`: these groups in turn. With `device = true` they share one device; with
   `qa = false` they skip the `:qa` items; `rocm_check` names a script that runs last, on
   ROCm only.
-- The gate: `max_lanes` (default 5), `lane_timeout` (seconds, default 5400) and one
+- The gate: `max_lanes` (default 5; the root table sets 6), `lane_timeout` (seconds,
+  default 5400), optionally `rocm_check` with `rocm_check_set` (the device check above; the
+  two go together, the set must be a lane set, and the script must exist), and one
   `[[<name>.lanes]]` table per lane. A lane has a `name`; `group` (one group) or `groups`
   (groups in turn, stopping at the first failure); `set`, the name the pattern matches
   (default: the name); `shard` (`"k/n"`, default `"1/1"`); `threads` (default 1; a group's

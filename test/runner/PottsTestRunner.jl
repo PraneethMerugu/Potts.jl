@@ -178,7 +178,7 @@ const SETTING_KEYS = (
 const GROUP_KEYS = (
     "tags", "exclude_tags", "dirs", "files", "exclude_files", "package", "groups",
     "device", "workers", "min_threads", "qa", "rocm_check", "kaimon",
-    "lanes", "max_lanes", "lane_timeout",
+    "lanes", "max_lanes", "lane_timeout", "rocm_check_set",
 )
 const LANE_KEYS = ("name", "set", "group", "groups", "shard", "threads", "default")
 
@@ -250,7 +250,7 @@ is_item_group(opts) = !haskey(opts, "package") && !haskey(opts, "groups") && !is
 
 # the gate: a group of lanes (GROUP=Gate)
 is_gate(opts) = haskey(opts, "lanes") || haskey(opts, "max_lanes") ||
-    haskey(opts, "lane_timeout")
+    haskey(opts, "lane_timeout") || haskey(opts, "rocm_check_set")
 
 # a group whose tags name `qa`: its `:qa` items run whatever `qa` says when it is named
 is_qa_group(opts) = "qa" in get(opts, "tags", String[])
@@ -563,7 +563,34 @@ function parse_lanes(path, groups, gate, opts)
         set = string(get(l, "set", name))
         push!(lanes, Lane(name, set, members, many, shard, Int(threads), default))
     end
+    check_gate_check(at, dirname(path), opts, lanes)
     return lanes
+end
+
+# The gate's `rocm_check` (a script of the test directory) and `rocm_check_set` (the lane
+# set whose lanes write the device IR it reads) go together; an error throws an
+# ArgumentError.
+function check_gate_check(at, testdir, opts, lanes)
+    check = get(opts, "rocm_check", nothing)
+    set = get(opts, "rocm_check_set", nothing)
+    check === nothing && set === nothing && return nothing
+    (check isa AbstractString && set isa AbstractString) || throw(
+        ArgumentError(
+            "$at: rocm_check and rocm_check_set go together (the script, and the lane \
+            set whose lanes write the device IR it reads); got rocm_check = \
+            $(repr(check)), rocm_check_set = $(repr(set))"
+        )
+    )
+    any(l -> l.set == set, lanes) || throw(
+        ArgumentError(
+            "$at: rocm_check_set = $(repr(set)) names no lane set; the lane sets: \
+            $(join(unique(l.set for l in lanes), ", "))"
+        )
+    )
+    file = joinpath(testdir, check)
+    isfile(file) ||
+        throw(ArgumentError("$at: rocm_check = $(repr(check)): no file $file"))
+    return nothing
 end
 
 """
@@ -681,7 +708,9 @@ function gate_logs(t::GroupTable)
 end
 
 # One lane: its groups in turn, all into `<logs>/<lane>.log`, stopping at the first failure.
-function run_lane(t::GroupTable, l::Lane, julia, cpu, limit, grace, logs)
+# `irdir` is the lane's POTTS_DEVICE_IR_DIR: the gate's IR directory for a lane of the
+# check set, else "" (the variable is unset, so the lane cannot write a scan there).
+function run_lane(t::GroupTable, l::Lane, julia, cpu, limit, grace, logs, irdir)
     script = joinpath(t.testdir, "runtests.jl")
     subs = []
     open(joinpath(logs, l.name * ".log"), "w") do io
@@ -689,7 +718,7 @@ function run_lane(t::GroupTable, l::Lane, julia, cpu, limit, grace, logs)
             threads = max(l.threads, get(t.groups[g], "min_threads", 1))
             env = lane_env(
                 "GROUP" => g, "POTTS_TEST_SHARD" => l.shard, "POTTS_LANE_CPU" => cpu,
-                "POTTS_LANE_NAME" => l.name,
+                "POTTS_LANE_NAME" => l.name, "POTTS_DEVICE_IR_DIR" => irdir,
                 "POTTS_LANE_TIMEOUT" => string(round(Int, limit)),
             )
             project = t.testdir
@@ -741,6 +770,47 @@ function print_tail(path, n = 40)
     return nothing
 end
 
+# The gate's IR directory: `<logs>/device-ir`, emptied, when a selected lane is in the check
+# set; else "" (no lane gets one). Emptied so that a scan of an earlier run never counts.
+function gate_irdir(opts, lanes, logs)
+    set = get(opts, "rocm_check_set", nothing)
+    (set !== nothing && any(l -> l.set == set, lanes)) || return ""
+    dir = joinpath(logs, "device-ir")
+    rm(dir; recursive = true, force = true)
+    return mkpath(dir)
+end
+
+# The gate's `rocm_check`, after the lanes: on ROCm, when every selected lane of the check
+# set passed, the script runs once on the IR directory, through the lane launcher, into
+# `<logs>/device-coverage.log`. Returns `ran`, the run's result fields when it ran, and
+# `line`, its summary line (the reason when it did not run; `nothing` without a check).
+function run_gate_check(t::GroupTable, opts, lanes, results, julia, cpu, grace, logs, irdir)
+    isempty(irdir) && return (; ran = false, line = nothing)
+    name = "device-coverage"
+    gpu = requested_device()
+    isempty(gpu) && (gpu = platform_device())
+    gpu == "rocm" ||
+        return (; ran = false, line = rpad(name, 22) * " not run (device $gpu, not rocm)")
+    set = opts["rocm_check_set"]
+    failed = [l.name for l in lanes if l.set == set && results[l.name].code != 0]
+    isempty(failed) || return (;
+        ran = false, line = rpad(name, 22) * " not run (failed: $(join(failed, ", ")))",
+    )
+    script = joinpath(t.testdir, opts["rocm_check"])
+    limit = 900
+    env = lane_env(
+        "POTTS_DEVICE_IR_DIR" => irdir, "POTTS_LANE_NAME" => name,
+        "POTTS_LANE_CPU" => cpu, "POTTS_LANE_TIMEOUT" => string(limit),
+    )
+    cmd = `$julia --startup-file=no --project=$(t.testdir) $script`
+    r = open(joinpath(logs, name * ".log"), "w") do io
+        println(io, "== $script on $irdir ($(join(readdir(irdir), ", ")))")
+        flush(io)
+        run_limited(setenv(cmd, env; dir = dirname(t.testdir)), io, limit, grace)
+    end
+    return (; ran = true, r..., line = summary_line(name, r.code, r.secs, r.timeout))
+end
+
 """
     run_gate(t, gate, sel)
 
@@ -750,6 +820,13 @@ longest first (table order): a lane takes the first free slot and frees it when 
 The test environments compile first. Each lane's output goes to `<logs>/<lane>.log`
 (`POTTS_GATE_LOGS`, else `<tempdir>/gate-<worktree>`), and `<logs>/summary.txt` gets one
 line per lane and per group of a `groups` lane.
+
+With `rocm_check` and `rocm_check_set` set and a lane of that set selected, the lanes of
+the set get `POTTS_DEVICE_IR_DIR = <logs>/device-ir` (emptied first) and every other lane
+runs without it. After the lanes, on ROCm (`POTTS_GPU`, else the platform's device), when
+every selected lane of the set passed, the `rocm_check` script runs once on that directory
+(testset and summary line `device-coverage`, log `<logs>/device-coverage.log`); otherwise
+the summary says why it did not run.
 
 The run records one testset per lane, with `@test exitcode == 0`; a failed lane prints the
 end of its log. A lane process is `POTTS_LANE_JULIA` (else this Julia) with
@@ -786,7 +863,12 @@ function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
                 @test exitcode == 0
             end
         else
-            start(l, cpu) = run_lane(t, l, julia, cpu, limit, grace, logs)
+            irdir = gate_irdir(opts, lanes, logs)
+            set = get(opts, "rocm_check_set", nothing)
+            function start(l, cpu)
+                dir = l.set == set ? irdir : ""
+                return run_lane(t, l, julia, cpu, limit, grace, logs, dir)
+            end
             function record(r)
                 @testset "$(r.lane.name)" begin
                     exitcode = r.code
@@ -802,6 +884,16 @@ function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
             end
             for l in lanes, s in (l.composite ? results[l.name].subs : ())
                 push!(summary, summary_line(s.group, s.code, s.secs, s.timeout))
+            end
+            cpu = isempty(slots) ? "" : first(slots)
+            c = run_gate_check(t, opts, lanes, results, julia, cpu, grace, logs, irdir)
+            c.line === nothing || push!(summary, c.line)
+            if c.ran
+                @testset "device-coverage" begin
+                    exitcode = c.code
+                    exitcode == 0 || print_tail(joinpath(logs, "device-coverage.log"))
+                    @test exitcode == 0
+                end
             end
         end
         write(joinpath(logs, "summary.txt"), join(summary, '\n') * '\n')
