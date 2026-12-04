@@ -1074,6 +1074,7 @@ the region sizes and their offsets, in one workgroup); also timed alone by the b
 function _walk_regions_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     p = w.params
     n, L = w.chunks * w.lanes, w.lanes
+    # `_walk_boxes!` takes `Val(N)` in the `f` slot of `_WalkCall`
     w.boxes!(
         _WalkCall(w.bound, p, Val(ndims(p.lat)), nothing, nothing, nothing);
         ndrange = n, workgroupsize = L,
@@ -3123,7 +3124,7 @@ end
 
 @inline function _walk_fold_deep_max!(deep, idx, v, ::Val{1})
     # bounds: idx ∈ 1:2, deep has 2 words (the caller passes `b % 2 + 1`, `b ≥ 0`)
-    @inbounds deep[idx] = max(@inbounds(deep[idx]), v)
+    @inbounds deep[idx] = max(deep[idx], v)
     return nothing
 end
 @inline function _walk_fold_deep_max!(deep, idx, v, ::Val)
