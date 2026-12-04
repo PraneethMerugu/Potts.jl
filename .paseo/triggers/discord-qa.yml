@@ -81,7 +81,7 @@ run:
     User request:
     ${{ paseo.prompt }}
   max_runtime: 25m
-  idle_timeout: 5m
+  idle_timeout: 25m
   github:
     connection: praneethmerugu-github
     repositories:

@@ -65,7 +65,7 @@ run:
     GitHub event context:
     ${{ paseo.context }}
   max_runtime: 50m
-  idle_timeout: 20m
+  idle_timeout: 50m
   tools:
     discord:
       connection: potts-jl-discord

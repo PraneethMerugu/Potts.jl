@@ -68,7 +68,7 @@ run:
     GitHub event context:
     ${{ paseo.context }}
   max_runtime: 30m
-  idle_timeout: 10m
+  idle_timeout: 30m
   github:
     connection: praneethmerugu-github
     repositories:

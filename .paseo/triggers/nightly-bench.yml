@@ -35,7 +35,7 @@ run:
     mode: new
   title: "Nightly benchmark batch · ${{ paseo.execution.id }}"
   max_runtime: 4h
-  idle_timeout: 30m
+  idle_timeout: 4h
   tools:
     discord:
       connection: potts-jl-discord
