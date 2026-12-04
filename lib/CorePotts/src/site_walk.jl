@@ -415,10 +415,12 @@ function SiteWalk(
         throw(ArgumentError("a join hook needs a target hook"))
     b = scan.backend
     targets = _walk_targets(hooks)
-    # No kernel type holds the workgroup size (each launch gives it), so the kernels the
-    # probes compiled are the rounds' (`_walk_groupsize`). On KernelAbstractions' CPU
-    # backend the box pass then takes its per-item memory from the heap.
-    k0, k1 = _walk_boxes!(b), _walk_regions!(b)
+    # On KernelAbstractions' CPU backend, a dynamic workgroup size makes `@private`
+    # (`ScratchArray`) lose its size type parameter and fall back to runtime dispatch in
+    # `_walk_tuple_set!`; pin the static CPU workgroup size `L` while leaving device probes
+    # dynamic (`_walk_groupsize`).
+    k0 = b isa KernelAbstractions.CPU ? _walk_boxes!(b, L) : _walk_boxes!(b)
+    k1 = _walk_regions!(b)
     k2, k3, k4 = _walk_pass1!(b), _walk_pass2!(b), _walk_fold!(b)
     G = if isnothing(groups)
         _walk_concurrent(b, k2, L, scan, lat, σ, kind, trackers, rule, targets)
@@ -438,7 +440,7 @@ rule (the keep rule without one)."""
 function _walk_concurrent(b, k, L, scan, lat, σ, kind, trackers, rule, targets)
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
     p = _walk_params(scan, lat, σ, kind, trackers, L, 1; targets)
-    return _concurrent_groups(b, k, L, _launch_args(k, p), f, g, args)
+    return _concurrent_groups(b, k, L, _WalkCall(_launch_args(k, p), f, g, args, nothing))
 end
 
 function _walk_check(scan, lat::Lattice{N}, σ, kind, trackers) where {N}
@@ -874,6 +876,32 @@ function _walk_fill(b, v, dims...)
     return a
 end
 
+"""Single packed argument for `SiteWalk` kernels so KernelAbstractions' varargs CPU
+launcher specializes `Kernel{CPU}(c)` without heap-allocating `arg_tuple`."""
+struct _WalkCall{M, P, F, G, A, H}
+    p::P
+    f::F
+    g::G
+    args::A
+    h::H
+end
+function _WalkCall(::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G, H}
+    return _WalkCall{M, typeof(p), F, G, typeof(args), H}(p, f, g, args, h)
+end
+function _WalkCall(p, f::F, g::G, args, h::H) where {F, G, H}
+    return _WalkCall(Val(0), p, f, g, args, h)
+end
+function Adapt.adapt_structure(to, c::_WalkCall{M}) where {M}
+    return _WalkCall(
+        Val(M),
+        Adapt.adapt(to, c.p),
+        Adapt.adapt(to, c.f),
+        Adapt.adapt(to, c.g),
+        Adapt.adapt(to, c.args),
+        Adapt.adapt(to, c.h),
+    )
+end
+
 """
     _walk_groupsize(backend, Val(M), params, f, g, args, hooks) -> Int
 
@@ -890,15 +918,31 @@ _walk_groupsize(b, ::Val{1}, p, f::F, g::G, args, h::H) where {F, G, H} = 1
 function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G, H}
     q, a = _walk_probe_args(b, p)
     return min(
-        _walk_probe(q, () -> _walk_boxes!(b)(a, V, Val(ndims(q.lat)); ndrange = M)),
-        _walk_probe(q, () -> _walk_pass1!(b)(a, f, g, args; ndrange = M)),
+        _walk_probe(
+            q,
+            () -> _walk_boxes!(b)(
+                _WalkCall(V, a, Val(ndims(q.lat)), nothing, nothing, nothing);
+                ndrange = M,
+            ),
+        ),
+        _walk_probe(
+            q, () -> _walk_pass1!(b)(_WalkCall(a, f, g, args, nothing); ndrange = M)
+        ),
         _walk_groupsize(b, V, p, f, g, args, h, Val(true)),
-        _walk_probe(q, () -> _walk_fold!(b)(a, V, h, args; ndrange = M)),
-        q.tg === nothing ? M :
-            _walk_probe(q, () -> _walk_join!(b)(a, h, args; ndrange = M)),
-        isempty(q.pieces) ? M :
-            _walk_probe(
-                q, () -> _walk_label!(b)(a, _LabelHook(), h, args; ndrange = M)
+        _walk_probe(
+            q, () -> _walk_fold!(b)(_WalkCall(V, a, nothing, nothing, args, h); ndrange = M)
+        ),
+        q.tg === nothing ? M : _walk_probe(
+                q,
+                () -> _walk_join!(b)(
+                    _WalkCall(a, nothing, nothing, args, h); ndrange = M
+                ),
+            ),
+        isempty(q.pieces) ? M : _walk_probe(
+                q,
+                () -> _walk_label!(b)(
+                    _WalkCall(a, _LabelHook(), nothing, args, h); ndrange = M
+                ),
             ),
     )
 end
@@ -914,9 +958,17 @@ function _walk_groupsize(
         b, V::Val{M}, p, f::F, g::G, args, h::H, ::Val{R}
     ) where {M, F, G, H, R}
     q, a = _walk_probe_args(b, p)
-    w = _walk_probe(q, () -> _walk_pass2!(b)(a, f, g, args, h; ndrange = M))
+    w = _walk_probe(q, () -> _walk_pass2!(b)(_WalkCall(a, f, g, args, h); ndrange = M))
     R || return w
-    return min(w, _walk_probe(q, () -> _walk_regions!(b)(a, V, h, args; ndrange = M)))
+    return min(
+        w,
+        _walk_probe(
+            q,
+            () -> _walk_regions!(b)(
+                _WalkCall(V, a, nothing, nothing, args, h); ndrange = M
+            ),
+        ),
+    )
 end
 
 # the probes' parameters: `p` with empty totals of its own (no event, no tile), and their
@@ -1022,7 +1074,11 @@ the region sizes and their offsets, in one workgroup); also timed alone by the b
 function _walk_regions_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     p = w.params
     n, L = w.chunks * w.lanes, w.lanes
-    w.boxes!(p, w.bound, Val(ndims(p.lat)); ndrange = n, workgroupsize = L)
+    # `_walk_boxes!` takes `Val(N)` in the `f` slot of `_WalkCall`
+    w.boxes!(
+        _WalkCall(w.bound, p, Val(ndims(p.lat)), nothing, nothing, nothing);
+        ndrange = n, workgroupsize = L,
+    )
     _walk_relist_launch!(w, h, args)
     return nothing
 end
@@ -1034,14 +1090,15 @@ Its regions then fit as that prefix did. A cell of the first list that the secon
 list keeps its box: its owner empties it (`_walk_box_clear!`) before the next round.
 """
 function _walk_relist_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
-    w.regions!(w.params, w.bound, h, args; ndrange = w.lanes, workgroupsize = w.lanes)
+    c = _WalkCall(w.bound, w.params, nothing, nothing, args, h)
+    w.regions!(c; ndrange = w.lanes, workgroupsize = w.lanes)
     return nothing
 end
 
 """Pass 1 of the walk alone (the benchmark times it)."""
 function _walk_pass1_launch!(w::SiteWalk, f::F, g::G, args) where {F, G}
     n, L = w.chunks * w.lanes, w.lanes
-    w.pass1!(w.params, f, g, args; ndrange = n, workgroupsize = L)
+    w.pass1!(_WalkCall(w.params, f, g, args, nothing); ndrange = n, workgroupsize = L)
     return nothing
 end
 
@@ -1050,7 +1107,7 @@ function _walk_pass2_launch!(
         w::SiteWalk, f::F, g::G, args, h::H = WalkHooks()
     ) where {F, G, H}
     n, L = w.chunks * w.lanes, w.lanes
-    w.pass2!(w.params, f, g, args, h; ndrange = n, workgroupsize = L)
+    w.pass2!(_WalkCall(w.params, f, g, args, h); ndrange = n, workgroupsize = L)
     return nothing
 end
 
@@ -1060,10 +1117,10 @@ function _walk_label_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) wh
     p = w.params
     isempty(p.pieces) && return nothing
     n, L = w.chunks * w.lanes, w.lanes
-    w.label!(p, _LabelInit(), h, args; ndrange = n, workgroupsize = L)
-    w.label!(p, _LabelHook(), h, args; ndrange = n, workgroupsize = L)
-    w.label!(p, _LabelCount(), h, args; ndrange = n, workgroupsize = L)
-    w.label!(p, _LabelRoots(), h, args; ndrange = n, workgroupsize = L)
+    w.label!(_WalkCall(p, _LabelInit(), nothing, args, h); ndrange = n, workgroupsize = L)
+    w.label!(_WalkCall(p, _LabelHook(), nothing, args, h); ndrange = n, workgroupsize = L)
+    w.label!(_WalkCall(p, _LabelCount(), nothing, args, h); ndrange = n, workgroupsize = L)
+    w.label!(_WalkCall(p, _LabelRoots(), nothing, args, h); ndrange = n, workgroupsize = L)
     return nothing
 end
 
@@ -1073,7 +1130,8 @@ _walk_label_launches(w::SiteWalk) = isempty(w.params.pieces) ? 0 : 4
 """The fold alone (the benchmark times it)."""
 function _walk_fold_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     n, L = w.chunks * w.lanes, w.lanes
-    w.fold!(w.params, w.bound, h, args; ndrange = n, workgroupsize = L)
+    c = _WalkCall(w.bound, w.params, nothing, nothing, args, h)
+    w.fold!(c; ndrange = n, workgroupsize = L)
     return nothing
 end
 
@@ -1081,7 +1139,7 @@ end
 function _walk_join_launch!(w::SiteWalk, h::H = WalkHooks(), args = nothing) where {H}
     w.buffers.tg === nothing && return nothing
     n, L = w.chunks * w.lanes, w.lanes
-    w.join!(w.params, h, args; ndrange = n, workgroupsize = L)
+    w.join!(_WalkCall(w.params, nothing, nothing, args, h); ndrange = n, workgroupsize = L)
     return nothing
 end
 
@@ -1391,22 +1449,22 @@ the event hook, the region sizes, their inclusive scan (the first item of every 
 events) and the status (the scan's status); then the walked events' record targets, and
 after a barrier their pushes onto their targets' lists.
 """
-@kernel function _walk_regions!(p, ::Val{M}, h::H, args) where {M, H}
-    lds = @localmem eltype(p.off) (M, 1, 2)
+@kernel function _walk_regions!(c::_WalkCall{M}) where {M}
+    lds = @localmem eltype(c.p.off) (M, 1, 2)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, @index(Group, Linear), t, prod(@groupsize()))
-    _lds_set!(lds, t, 1, (_walk_lane_sizes!(p, h, args, t),))
+    _groupsize_set!(c.p.gsz, @index(Group, Linear), t, prod(@groupsize()))
+    _lds_set!(lds, t, 1, (_walk_lane_sizes!(c.p, c.h, c.args, t),))
     @synchronize
-    for k in 1:p.steps
+    for k in 1:c.p.steps
         tk = @index(Local, Linear)
         _lane_scan_step!(lds, tk, k, Val(1))
         @synchronize
     end
-    _walk_lane_offsets!(p, lds, @index(Local, Linear))
+    _walk_lane_offsets!(c.p, lds, @index(Local, Linear))
     @synchronize
-    _walk_lane_codes!(p.tg, p, h, args, @index(Local, Linear))
+    _walk_lane_codes!(c.p.tg, c.p, c.h, c.args, @index(Local, Linear))
     @synchronize
-    _walk_lane_push!(p.tg, p, _walk_origins(h), @index(Local, Linear))
+    _walk_lane_push!(c.p.tg, c.p, _walk_origins(c.h), @index(Local, Linear))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -1569,15 +1627,15 @@ second round. A level's decision reads only cells that no earlier level cleared 
 lanes are even multiples of every earlier level's step), so both rounds merge the same
 lanes. In a round without events every lane walks no site and nothing is written.
 """
-@kernel function _walk_boxes!(p, ::Val{M}, ::Val{N}) where {M, N}
+@kernel function _walk_boxes!(c::_WalkCall{M, P, Val{N}}) where {M, P, N}
     ids = @localmem Int32 (M,)
-    lds = @localmem eltype(p.boxes.lo) (M, 2N, 1)
+    lds = @localmem eltype(c.p.boxes.lo) (M, 2N, 1)
     cell = @private Int32 (1,)
-    high = @private eltype(p.boxes.hi) (2N,)
+    high = @private eltype(c.p.boxes.hi) (2N,)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    c0, b0 = _walk_lane_boxes(p, wg, t, Val(N))
+    _groupsize_set!(c.p.gsz, wg, t, prod(@groupsize()))
+    c0, b0 = _walk_lane_boxes(c.p, wg, t, Val(N))
     # bounds: one entry of cell, 2N of high
     @inbounds cell[1] = c0
     _walk_tuple_set!(high, b0[2])
@@ -1585,26 +1643,26 @@ lanes. In a round without events every lane walks no site and nothing is written
     @inbounds ids[t] = c0
     _lds_set!(lds, t, 1, b0[1])
     @synchronize
-    for k in 1:p.steps
+    for k in 1:c.p.steps
         tk = @index(Local, Linear)
         _box_merge_step!(ids, lds, tk, k, Val(2N), min)
         @synchronize
     end
     tz = @index(Local, Linear)
-    _walk_box_tail!(p.boxes.lo, ids, lds, tz, Val(2N), min)
+    _walk_box_tail!(c.p.boxes.lo, ids, lds, tz, Val(2N), min)
     @synchronize
     th = @index(Local, Linear)
     # bounds: as above
     @inbounds ids[th] = cell[1]
     _lds_set!(lds, th, 1, ntuple(j -> @inbounds(high[j]), Val(2N)))
     @synchronize
-    for k in 1:p.steps
+    for k in 1:c.p.steps
         tk = @index(Local, Linear)
         _box_merge_step!(ids, lds, tk, k, Val(2N), max)
         @synchronize
     end
     te = @index(Local, Linear)
-    _walk_box_tail!(p.boxes.hi, ids, lds, te, Val(2N), max)
+    _walk_box_tail!(c.p.boxes.hi, ids, lds, te, Val(2N), max)
 end
 
 """The entries of tuple `v` stored into `a` (a lane's private bounds)."""
@@ -2527,20 +2585,20 @@ end
 Pass 1, `G` workgroups of `W` lanes: each lane's items read the unmodified ownership and
 add the round's exact deltas (see the file header).
 """
-@kernel function _walk_pass1!(p, f::F, g::G, args) where {F, G}
+@kernel function _walk_pass1!(c::_WalkCall)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    _walk_chunk!(_Pass1(), p, f, g, args, nothing, wg, t)
+    _groupsize_set!(c.p.gsz, wg, t, prod(@groupsize()))
+    _walk_chunk!(_Pass1(), c.p, c.f, c.g, c.args, nothing, wg, t)
 end
 
 """Pass 2, the same items as pass 1: the new owners, written when the round is valid,
 and the site hook at each of them."""
-@kernel function _walk_pass2!(p, f::F, g::G, args, h::H) where {F, G, H}
+@kernel function _walk_pass2!(c::_WalkCall)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    _walk_chunk!(_Pass2(), p, f, g, args, h, wg, t)
+    _groupsize_set!(c.p.gsz, wg, t, prod(@groupsize()))
+    _walk_chunk!(_Pass2(), c.p, c.f, c.g, c.args, c.h, wg, t)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -3064,6 +3122,16 @@ end
     return nothing
 end
 
+@inline function _walk_fold_deep_max!(deep, idx, v, ::Val{1})
+    # bounds: idx ∈ 1:2, deep has 2 words (the caller passes `b % 2 + 1`, `b ≥ 0`)
+    @inbounds deep[idx] = max(deep[idx], v)
+    return nothing
+end
+@inline function _walk_fold_deep_max!(deep, idx, v, ::Val)
+    Atomix.@atomic deep[idx] max v
+    return nothing
+end
+
 """
 The fold, `G` workgroups of `W` lanes over the listed events, in batches of `W` events
 per workgroup (events `kb + 1, …, kb + W`, `kb = (wg - 1)·W, (wg - 1 + G)·W, …`): the
@@ -3073,7 +3141,7 @@ workgroup memory, `deep`), then lane `t` folds event `kb + t` into its cell's an
 daughter's trackers. In a round that pass 1 made invalid (it walked items: `S > 0`), the
 lanes clear the events' partial slots instead, so the next round does not read them.
 """
-@kernel function _walk_fold!(p, ::Val{M}, h::H, args) where {M, H}
+@kernel function _walk_fold!(c::_WalkCall{M}) where {M}
     slots = @localmem Int32 (M, 2)
     # the largest slot count of a batch, word `b % 2 + 1` for batch `b`: lane 1 clears the
     # next batch's word before the batch's first barrier, after its last read (the barrier
@@ -3081,26 +3149,27 @@ lanes clear the events' partial slots instead, so the next round does not read t
     deep = @localmem Int32 (2,)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
+    _groupsize_set!(c.p.gsz, wg, t, prod(@groupsize()))
     # bounds: 2 words
     t == 1 && (@inbounds deep[1] = Int32(0))
     @synchronize
-    S = @uniform Int(@inbounds p.wtot[_WALK_ITEMS])
-    m = @uniform ifelse(S > 0, _walk_walked(p), 0)
-    Q = @uniform ifelse(S > 0, cld(S, max(p.G, 1)), 1)
+    # bounds: wtot has 3 entries
+    S = @uniform Int(@inbounds c.p.wtot[_WALK_ITEMS])
+    m = @uniform ifelse(S > 0, _walk_walked(c.p), 0)
+    Q = @uniform ifelse(S > 0, cld(S, max(c.p.G, 1)), 1)
     # the same count of batches in every workgroup (uniform), so a workgroup may run a
     # last batch without events
-    batches = @uniform cld(m, p.G * p.W)
+    batches = @uniform cld(m, c.p.G * c.p.W)
     for b in 0:(batches - 1)
         wb = @index(Group, Linear)
         tb = @index(Local, Linear)
-        kb = (wb - 1 + b * p.G) * p.W
-        k, j0, n = _walk_fold_event_slots(p, kb, tb, m, Q, _walk_valid(p))
+        kb = (wb - 1 + b * c.p.G) * c.p.W
+        k, j0, n = _walk_fold_event_slots(c.p, kb, tb, m, Q, _walk_valid(c.p))
         # bounds: tb ≤ W ≤ M, the rows of slots; 2 columns
         @inbounds slots[tb, 1] = n % Int32
         @inbounds slots[tb, 2] = j0 % Int32
         # bounds: 2 words
-        n > 1 && Atomix.@atomic deep[b % 2 + 1] max n % Int32
+        n > 1 && _walk_fold_deep_max!(deep, b % 2 + 1, n % Int32, Val(M))
         tb == 1 && (@inbounds deep[(b + 1) % 2 + 1] = Int32(0))
         @synchronize
         # bounds: 2 words
@@ -3108,27 +3177,27 @@ lanes clear the events' partial slots instead, so the next round does not read t
         for lv in 1:levels
             wl = @index(Group, Linear)
             tl = @index(Local, Linear)
-            nb = _walk_fold_batch(_walk_valid(p), m, wl, b, p.G, p.W)
-            _walk_fold_level!(p, slots, 1 << (lv - 1), tl, p.W, nb)
+            nb = _walk_fold_batch(_walk_valid(c.p), m, wl, b, c.p.G, c.p.W)
+            _walk_fold_level!(c.p, slots, 1 << (lv - 1), tl, c.p.W, nb)
             @synchronize
         end
         we = @index(Group, Linear)
         te = @index(Local, Linear)
-        ke = (we - 1 + b * p.G) * p.W + te
+        ke = (we - 1 + b * c.p.G) * c.p.W + te
         if ke <= m
             # bounds: te ≤ W ≤ M, the rows of slots
             ne, je = Int(@inbounds slots[te, 1]), Int(@inbounds slots[te, 2])
-            if _walk_valid(p)
-                _walk_fold_event_finish!(p, h, args, ke, je, ne)
+            if _walk_valid(c.p)
+                _walk_fold_event_finish!(c.p, c.h, c.args, ke, je, ne)
             else
-                _walk_event_clear!(p, ke, Q)
+                _walk_event_clear!(c.p, ke, Q)
             end
         end
         @synchronize
     end
     wt = @index(Group, Linear)
     tt = @index(Local, Linear)
-    _walk_fold_tail!(p, wt, tt)
+    _walk_fold_tail!(c.p, wt, tt)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -3258,11 +3327,11 @@ The join, `G` workgroups of `W` lanes over the walked events, launched only in a
 with record targets: each add target's events, in list order, into its trackers, then
 the join hook (see [`WalkHooks`](@ref)).
 """
-@kernel function _walk_join!(p, h::H, args) where {H}
+@kernel function _walk_join!(c::_WalkCall)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    _walk_join_lane!(p, p.tg, h, args, wg, t)
+    _groupsize_set!(c.p.gsz, wg, t, prod(@groupsize()))
+    _walk_join_lane!(c.p, c.p.tg, c.h, c.args, wg, t)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -3285,11 +3354,11 @@ Labeling launch `op` over the walk's items (`_walk_chunk!`, a valid round only):
 hook, count or roots (see the section's comment), with hooks `h` (their `origin`) and the
 round's `args`.
 """
-@kernel function _walk_label!(p, op::O, h::H, args) where {O, H}
+@kernel function _walk_label!(c::_WalkCall)
     wg = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, wg, t, prod(@groupsize()))
-    _walk_chunk!(op, p, nothing, nothing, args, h, wg, t)
+    _groupsize_set!(c.p.gsz, wg, t, prod(@groupsize()))
+    _walk_chunk!(c.f, c.p, nothing, nothing, c.args, c.h, wg, t)
 end
 
 """Items `r0` to `r1 - 1` of event `k`'s region in labeling launch `op`: every site whose

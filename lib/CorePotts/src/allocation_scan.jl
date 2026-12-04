@@ -365,6 +365,22 @@ function _check_daughters(d)
     return nothing
 end
 
+"""Single packed argument for `_alloc_count!` and `_alloc_compact!` so KernelAbstractions'
+varargs CPU launcher specializes `Kernel{CPU}(c)` without heap-allocating `arg_tuple`."""
+struct _ScanCall{M, P, F, A}
+    p::P
+    f::F
+    args::A
+end
+function _ScanCall(p, f::F, args, ::Val{M}) where {F, M}
+    return _ScanCall{M, typeof(p), F, typeof(args)}(p, f, args)
+end
+function Adapt.adapt_structure(to, c::_ScanCall{M}) where {M}
+    return _ScanCall(
+        Adapt.adapt(to, c.p), Adapt.adapt(to, c.f), Adapt.adapt(to, c.args), Val(M)
+    )
+end
+
 """
     allocation_count!(a::AllocationScan, f, args)
     allocation_count!(a::AllocationScan, events, daughters, free)
@@ -389,7 +405,10 @@ slot of the capacity.
 """
 function allocation_count!(a::AllocationScan, f::F, args) where {F}
     n = _alloc_tiles(a) * a.count_lanes
-    a.count!(a.params, f, args, a.bound; ndrange = n, workgroupsize = a.count_lanes)
+    a.count!(
+        _ScanCall(a.params, f, args, a.bound);
+        ndrange = n, workgroupsize = a.count_lanes
+    )
     return nothing
 end
 
@@ -476,7 +495,7 @@ end
 """The compaction launch of `allocation_allocate!` (also timed alone by the benchmark)."""
 function _alloc_compact_launch!(a::AllocationScan, f::F, args) where {F}
     n = _alloc_tiles(a) * a.lanes
-    a.compact!(a.params, f, args, a.bound; ndrange = n, workgroupsize = a.lanes)
+    a.compact!(_ScanCall(a.params, f, args, a.bound); ndrange = n, workgroupsize = a.lanes)
     return nothing
 end
 
@@ -748,24 +767,24 @@ end
 The producer, one workgroup of `Lc` lanes per tile: every tile's event and free words and
 counts, from `f(args, i)` at every slot.
 """
-@kernel function _alloc_count!(p, f::F, args, ::Val{M}) where {F, M}
+@kernel function _alloc_count!(c::_ScanCall{M}) where {M}
     lds = @localmem Int32 (M, 4, 2)
     g = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, g, t, prod(@groupsize()))
-    _lds_set!(lds, t, 1, _alloc_lane_events!(p, lds, f, args, g, t))
+    _groupsize_set!(c.p.gsz, g, t, prod(@groupsize()))
+    _lds_set!(lds, t, 1, _alloc_lane_events!(c.p, lds, c.f, c.args, g, t))
     @synchronize
-    _alloc_merge_words!(p, lds, @index(Group, Linear), @index(Local, Linear))
+    _alloc_merge_words!(c.p, lds, @index(Group, Linear), @index(Local, Linear))
     @synchronize
-    for k in 1:p.csteps
+    for k in 1:c.p.csteps
         tk = @index(Local, Linear)
         _lane_scan_step!(lds, tk, k, Val(4))
         @synchronize
     end
     gc = @index(Group, Linear)
     tc = @index(Local, Linear)
-    _alloc_tile_counts!(p, lds, gc, tc)
-    tc == 1 && _alloc_tile_done!(p, lds)
+    _alloc_tile_counts!(c.p, lds, gc, tc)
+    tc == 1 && _alloc_tile_done!(c.p, lds)
     @synchronize
     # the last workgroup to finish runs the spine (`_alloc_spine!`'s body) over every
     # tile's counts, in the same order as its own launch
@@ -773,16 +792,16 @@ counts, from `f(args, i)` at every slot.
     spines = @uniform Int(@inbounds lds[1, 1, 2])
     for _ in 1:spines
         ts = @index(Local, Linear)
-        _spine_reduce!(lds, p, ts)
+        _spine_reduce!(lds, c.p, ts)
         @synchronize
-        for k in 1:p.steps
+        for k in 1:c.p.steps
             tk = @index(Local, Linear)
             _lane_scan_step!(lds, tk, k, Val(4))
             @synchronize
         end
         tz = @index(Local, Linear)
-        _spine_store!(p, lds, tz)
-        tz == 1 && _totals_set!(p, _lane_total(lds, p.steps, p.L, Val(4)))
+        _spine_store!(c.p, lds, tz)
+        tz == 1 && _totals_set!(c.p, _lane_total(lds, c.p.steps, c.p.L, Val(4)))
     end
 end
 
@@ -851,9 +870,9 @@ function _kernel_groupsize(b, V::Val{M}, f::F, args, c::C = f) where {M, F, C}
     )
     probe(g::G) where {G} = (fill!(p.gsz, Int32(0)); g(); Int(only(_host_copy(p.gsz))))
     a = _launch_args(_groupsize_probe!(b), p)     # the scan's argument type
-    w0 = probe(() -> _alloc_count!(b)(a, f, args, V; ndrange = M))
+    w0 = probe(() -> _alloc_count!(b)(_ScanCall(a, f, args, V); ndrange = M))
     w1 = probe(() -> _alloc_spine!(b)(a, V; ndrange = M))
-    w2 = probe(() -> _alloc_compact!(b)(a, c, args, V; ndrange = M))
+    w2 = probe(() -> _alloc_compact!(b)(_ScanCall(a, c, args, V); ndrange = M))
     return min(w0, w1, w2)
 end
 
@@ -1184,27 +1203,27 @@ status and writes nothing). Any other workgroup reads no word and skips the lane
 steps: the trip count comes from lane 1's first counter in buffer 1 (`_visit_steps`), the
 same for every lane of the workgroup.
 """
-@kernel function _alloc_compact!(p, f::F, args, ::Val{M}) where {F, M}
+@kernel function _alloc_compact!(c::_ScanCall{M}) where {M}
     lds = @localmem Int32 (M, 4, 2)
     g = @index(Group, Linear)
     t = @index(Local, Linear)
-    _groupsize_set!(p.gsz, g, t, prod(@groupsize()))
-    _lane_reduce!(lds, p, f, args, g, t, _visit_words(p, g))
+    _groupsize_set!(c.p.gsz, g, t, prod(@groupsize()))
+    _lane_reduce!(lds, c.p, c.f, c.args, g, t, _visit_words(c.p, g))
     @synchronize
-    for k in 1:_visit_steps(lds, p.steps)
+    for k in 1:_visit_steps(lds, c.p.steps)
         tk = @index(Local, Linear)
         _lane_scan_step!(lds, tk, k, Val(4))
         @synchronize
     end
     gz = @index(Group, Linear)
     tz = @index(Local, Linear)
-    Kz = _visit_words(p, gz)
+    Kz = _visit_words(c.p, gz)
     if Kz > 0
-        if _tile_matches(p, _lane_total(lds, p.steps, p.L, Val(4)), gz)
-            _lane_compact!(p, f, args, lds, gz, tz, Kz)
+        if _tile_matches(c.p, _lane_total(lds, c.p.steps, c.p.L, Val(4)), gz)
+            _lane_compact!(c.p, c.f, c.args, lds, gz, tz, Kz)
         elseif tz == 1
             # bounds: totals has 7 entries
-            @inbounds p.totals[_ALLOC_STATUS] = Int32(1)
+            @inbounds c.p.totals[_ALLOC_STATUS] = Int32(1)
         end
     end
 end
