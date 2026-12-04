@@ -42,8 +42,10 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   `pueue wait <id>` from Bash with `run_in_background: true` and `timeout: 7200000`, and
   start the wait again if it times out (the task goes on). When it ends, read
   `/tmp/gate-$(basename "$(pwd)")/summary.txt` and `pueue status`.
-- **Which lanes** before a PR (the Hub builder is the pre-merge ROCm gate: PR CI runs only
-  `pr-fast.yml`): when `src/` or `lib/*/src/` changes, `Libs|Potts`; add `PottsModels` when
-  `src/` or `lib/PottsModels` changes, and `GPU` when device or kernel code changes.
+- **Which lanes** before a PR (`pr-fast.yml` runs on PRs; `ci.yml` runs post-merge on `main`):
+  Under Hub triggers (`D-374`, 1h token cap), `github-pr-gate.yml` runs CPU `gate.sh` lanes
+  and `github-pr-gate-gpu.yml` runs package/targeted ROCm suites; for local/manual gates,
+  when `src/` or `lib/*/src/` changes run `Libs|Potts`, add `PottsModels` when `src/` or
+  `lib/PottsModels` changes, and add `GPU` when device or kernel code changes.
 - Direct Julia runs go through `~/potts-queue/julia-scoped.sh` inside `timeout -s KILL
   <secs>`. Never use `kill`, `pkill`, `pgrep -f` or `pkill -f`.

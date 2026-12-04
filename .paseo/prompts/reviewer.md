@@ -24,7 +24,7 @@ You are an adversarial, fresh-context reviewer for one `PraneethMerugu/Potts.jl`
    - Parameters and schedules match spec/`DECISIONS`; deviations are documented in the 4-column table; paper over code; American spelling; no local paths/hostnames/IPs in public docs (`D-183`).
 6. **Performance, Kernels & Guardrails (`CLAUDE.md`, `INTERNALS §5`):**
    - Zero warm-step allocations (`AllocCheck` / `gate.jl`), `::F where {F}` pass-throughs, no `Float64` in device code/structs (`D-007`), paired 32-bit lifecycle sums (`D-364`), no `@generated` (`D-316`), Runic 92-col clean, `ExplicitImports` clean, `docs/make.jl` clean.
-   - If device/sweep/kernel speed can change, paired `benchmark/ab.jl` (`all cpu`, plus `rocm` for device code) on a quiet machine (`pueue status --group ab` clear; two same-commit controls) is required before merge.
+   - If device/sweep/kernel speed can change (`src/`, `lib/CorePotts/src/`, or `lib/LatticeFields/src/`), paired `benchmark/ab.jl` (`all cpu`, plus `rocm` for device code via `bench:ab` / `bench:ab-rocm` under `D-374`) on a quiet machine (`pueue status --group ab` clear; two same-commit controls) is required before merge.
 
 ## Execution Rules on `rocm-pc`
 

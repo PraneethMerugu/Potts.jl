@@ -8,6 +8,8 @@ enabled: true
       repo: PraneethMerugu/Potts.jl
       from_users:
         - PraneethMerugu
+        - 'paseo-potts-bot[bot]'
+        - 'github-actions[bot]'
 inputs:
   agent:
     type: string
@@ -54,7 +56,11 @@ run:
        - **Implementation Steps**: concise technical design following `INTERNALS §5`, `D-046`, and SciML-first (`D-254`).
        - **Verification Plan**: concrete unit/integration tests, independent oracles, negative controls (`D-048`, `D-292`), and QA/Runic/GPU/`ab.jl` gates required.
        - **Open Questions**: any ambiguity blocking `agent:build`.
-    3. Remove `plan:needed` (`gh issue edit <num> --remove-label plan:needed`). If blocked on a missing ruling or unclear requirement, also add `needs-human` and alert Discord `#engine` (`1577141311843209419`). NEVER add `agent:build` — wait for human approval. Call `hub.finish_execution`.
+    3. Check open dependencies (`Blocked by #N` / `Depends on #N`) via `gh issue view` and whether the issue carries `auto:build`.
+       - If any referenced dependency `#N` is still open: swap `plan:needed` -> `blocked` (preserve `auto:build` so auto-unblock can promote it later), comment which open `#N` blockers must close first, and call `hub.finish_execution`.
+       - If blocked on a missing ruling or unclear requirement: remove `plan:needed` and `auto:build`, add `needs-human`, alert Discord `#engine` (`1577141311843209419`) tagging `<@891439262493462598>` with the exact question and issue URL, and call `hub.finish_execution`.
+       - If clean (no open questions or missing rulings) and `auto:build` is present: swap `plan:needed` -> `agent:build` (and remove `auto:build`) so implementation starts automatically.
+       - Otherwise: remove `plan:needed` (`gh issue edit <num> --remove-label plan:needed`) and call `hub.finish_execution` (wait for maintainer approval).
 
     GitHub event context:
     ${{ paseo.context }}
