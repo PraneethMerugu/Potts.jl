@@ -35,8 +35,9 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   so the two never overlap. Kaimon `run_tests(project_path=<wt>, profile="Gate",
   pattern="<lanes>")` runs the same gate, but its end does not wake an idle agent, so Hub
   runs use `gate.sh`.
-- **A gate that can pass 2 h** (`GPU` in the lanes, which alone took 64 min, or an A/B
-  window or CI run in progress) runs as a pueue `suites` task: `pueue add -p -g suites --
+- **A gate that can pass 2 h** (`GPU` in the lanes: its two lanes took 40 and 48 min,
+  and the whole gate 50 min, on 2026-12-04 (`D-375`); or an A/B window or CI run in
+  progress) runs as a pueue `suites` task: `pueue add -p -g suites --
   ~/potts-queue/gate.sh "$(pwd)" "'<lanes>'"` (`-p` prints the task id; pueue runs the
   command through `sh -c`, so the lanes need both quotes, or `|` becomes a pipe). Wait with
   `pueue wait <id>` from Bash with `run_in_background: true` and `timeout: 7200000`, and

@@ -6928,8 +6928,21 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   slots; cores 12–15/28–31 stay free. The lane order is longest first: `GPU-CorePDE`,
   `Potts`, `GPU-Potts`, `LatticePDE`, `CorePotts`, `PottsModels-1..3-of-3`,
   `LatticeFields`, `MakiePotts`, `Multithreaded`. The packing bound is ~212 lane-min / 6
-  ≈ 35 min; the list-scheduling estimate is ~39 min, down from 67 min.
+  ≈ 35 min; the list-scheduling estimate was ~39 min, down from 67 min.
+- **Measured (2026-12-04 gate of `GPU|Libs|Potts|PottsModels`, every lane exit 0).** Wall
+  time 49m50s, down from 66m57s. `GPU-Potts` 48m21s, `Potts` 44m01s, `GPU-CorePDE` 39m46s,
+  `LatticePDE` 26m52s, `CorePotts` 24m06s, `PottsModels` shards 17m54s–21m53s,
+  `device-coverage` 2 s (`defined = scanned = 44`). Counts equal those of the 2026-12-03
+  gate. Two lanes are still above 40 min. `Potts_gpu` took 45.5 min beside
+  `GPU-CorePDE` (28.7 min alone on 2026-12-03), consistent with D-291 contention, and the
+  CPU `Potts` lane was 34 % slower with six lanes. The estimate above did not account for
+  either.
+- **Memory risk, accepted (user answer on #162).** With six lanes, `potts-gates.slice`
+  peaked at 52.9 GB of its 55 GiB cap and host `MemAvailable` fell to 8.7 GB. `max_lanes`
+  stays 6. A gate lane killed by the slice's OOM is the signal to go back to 5.
 - **Not in this decision.** `ci.yml` / `.github/ci/parallel.sh` still run `GROUP=GPU` as one
   process (~63 min) beside a serial library chain (~71 min). Splitting them is a follow-up
   issue under D-232. D-374's note that the gate `GPU` lane takes more than 1 h no longer
-  holds for the gate; its pre-merge ROCm scope does not change here.
+  holds for the gate; its pre-merge ROCm scope does not change here. The remaining
+  per-lane target of #162 (every lane ≤ 40 min, mainly `Potts_gpu` under contention) is
+  open in the same follow-up.
