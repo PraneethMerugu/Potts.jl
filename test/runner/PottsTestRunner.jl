@@ -757,7 +757,10 @@ end of its log. A lane process is `POTTS_LANE_JULIA` (else this Julia) with
 `max_lanes` entries are the slots; fewer entries run fewer lanes at once),
 `POTTS_LANE_TIMEOUT` and `POTTS_LANE_NAME` set, and without the variables of a Kaimon run.
 The runner kills a process `lane_timeout` seconds after it starts (plus
-`POTTS_LANE_GRACE`, 60 s with a launcher, which enforces the timeout itself).
+`POTTS_LANE_GRACE`, 60 s with a launcher, which enforces the timeout itself). With a
+launcher, this backup kill reaches only the process the runner started (on the PC, the
+`timeout` inside the lane's scope), not Julia. The in-scope `timeout -s KILL` has ended
+Julia by then; a Julia that outlives it stops when the gate's scope ends (`BindsTo=`).
 """
 function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
     opts = t.groups[gate]
@@ -1144,8 +1147,8 @@ function end_expr()
 end
 
 # POTTS_TEST_PASSLOG=<file>: after each item, one line per top-level testset of the item
-# (item, testset, pass, fail, error, broken). Each process writes `<file>.<pid>`; the gate
-# script concatenates them into `<file>`.
+# (item, testset, pass, fail, error, broken). Each process writes `<file>.<pid>`; nothing
+# merges them, so a reader concatenates `<file>.*`.
 #
 # The expression is evaluated in the item's module in a *worker process*, and ReTestItems
 # serializes it there: it must be code with only literals in it. Interpolating a function
