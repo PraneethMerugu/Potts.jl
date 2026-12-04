@@ -10,6 +10,8 @@ all = [
 workers = 2
 testitem_timeout = 3600
 logs = "batched"
+# Kaimon (kaimon.toml): a run without a profile runs core
+kaimon_default = "core"
 
 [core]
 tags = ["core"]

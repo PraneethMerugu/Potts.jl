@@ -1,0 +1,19 @@
+# Kaimon test profiles: run_tests(profile = "<group>") runs
+# GROUP=<group> of test/test_groups.toml. Generated from that table by
+# test/runner/kaimon_profiles.jl: edit the table, then run the script.
+
+[test]
+# a run without a profile
+env = { GROUP = "core" }
+
+[test.profiles.All]
+env = { GROUP = "All" }
+
+[test.profiles.core]
+env = { GROUP = "core" }
+
+[test.profiles.gpu]
+env = { GROUP = "gpu" }
+
+[test.profiles.qa]
+env = { GROUP = "qa" }

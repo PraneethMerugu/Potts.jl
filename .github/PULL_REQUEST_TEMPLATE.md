@@ -8,7 +8,7 @@
 
 ## Verification (Fresh Process / `pueue` / Kaimon `run_tests`)
 - [ ] Formatting (`Runic`) & QA (`CorePotts_qa`, `Potts_qa`, etc.)
-- [ ] CPU tests (`group=` / `pueue`)
+- [ ] CPU tests (Kaimon `profile=` runs / the gate, `GROUP=Gate`: paste `summary.txt`)
 - [ ] ROCm GPU + `DeviceIRScan` (`GROUP=GPU` when touching `src/`, `lib/CorePotts/src/`, `lib/LatticeFields/src/`, or `ext/`)
 - [ ] Performance (`benchmark/gate.jl`, or `benchmark/ab.jl` if `bench:ab`)
 - [ ] Docs build (`julia --project=docs docs/make.jl` if docs/docstrings changed)

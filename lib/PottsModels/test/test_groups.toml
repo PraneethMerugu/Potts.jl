@@ -9,10 +9,16 @@ all = ["core", "qa"]
 workers = 0
 testitem_timeout = 7200
 logs = "batched"
+# Kaimon (kaimon.toml): a run without a profile runs core
+kaimon_default = "core"
+# under Kaimon, All and core run only with an item-name pattern (GROUP=Gate at the
+# root runs the suite whole)
+kaimon = "pattern"
 
 # every file but the QA file
 [core]
 exclude_files = ["qa_tests.jl"]
+kaimon = "pattern"
 
 # the QA file; a qa group (its tags name `qa`), so POTTS_TEST_QA=false drops it from All
 [qa]

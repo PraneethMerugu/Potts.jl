@@ -24,8 +24,10 @@ the test files), `POTTS_TEST_PASSLOG` (a file that gets one line per top-level t
 `GROUP` takes the groups of the package's own table. At the root it also takes
 `<Package>_<group>`, a group of a package that the root runs; a package's runner does not.
 
-Kaimon's `run_tests` tool is a supported route: it runs `runtests.jl` with the pattern as
-the argument (test/README.md).
+Kaimon's `run_tests` tool is a supported route: its `profile` is the group (one profile
+per group in the package's generated `kaimon.toml`, see [`kaimon_toml`](@ref)) and its
+pattern is the argument (test/README.md). `GROUP=Gate` at the root runs the full gate in
+parallel lanes (see [`run_gate`](@ref)).
 
 test/README.md describes the `test_groups.toml` schema and the rules below in full.
 """
@@ -34,6 +36,7 @@ module PottsTestRunner
 using ReTestItems: ReTestItems
 using Pkg: Pkg
 using TOML: TOML
+using Test: Test, @test, @testset
 
 export run_tests
 
@@ -44,44 +47,6 @@ envstr(key) = String(strip(get(ENV, key, "")))
 
 env_group() = (g = envstr("GROUP"); isempty(g) ? "All" : g)
 env_name() = (n = envstr("POTTS_TEST_NAME"); isempty(n) ? nothing : Regex(n))
-
-"""
-    parse_arg_spec(arg::AbstractString) -> (; group, gpu, pattern)
-
-Parse the single command-line argument accepted by `runtests.jl`. Supports a plain item-name
-regex or a `group=<group>[,rocm|metal][::<regex>]` prefix (for Kaimon `run_tests`), so
-device and group suites can be selected through the single pattern argument.
-"""
-function parse_arg_spec(arg::AbstractString)
-    s = String(strip(arg))
-    isempty(s) && return (; group = nothing, gpu = nothing, pattern = nothing)
-    startswith(s, "group=") || return (; group = nothing, gpu = nothing, pattern = s)
-    rest = s[(length("group=") + 1):end]
-    parts = split(rest, "::"; limit = 2)
-    head = String(strip(parts[1]))
-    pat = length(parts) == 2 ? String(strip(parts[2])) : ""
-    head_parts = split(head, ',')
-    length(head_parts) in (1, 2) || throw(
-        ArgumentError(
-            "group argument must be `group=<group>[,rocm|metal][::<regex>]`; got \"$s\""
-        )
-    )
-    grp = String(strip(head_parts[1]))
-    isempty(grp) && throw(
-        ArgumentError(
-            "group argument has an empty group name; got \"$s\""
-        )
-    )
-    gpu = length(head_parts) == 2 ? lowercase(String(strip(head_parts[2]))) : nothing
-    if gpu !== nothing && !(gpu in ("rocm", "metal"))
-        throw(
-            ArgumentError(
-                "device in `group=<group>,<device>` must be rocm or metal; got \"$gpu\""
-            )
-        )
-    end
-    return (; group = grp, gpu, pattern = isempty(pat) ? nothing : pat)
-end
 
 """
     name_pattern(args) -> Union{Regex, Nothing}
@@ -109,6 +74,13 @@ function name_pattern(args)
         )
     )
     pattern = isempty(arg) ? env : arg
+    startswith(pattern, "group=") && throw(
+        ArgumentError(
+            "the pattern \"$pattern\" selects a group, which a pattern no longer does: use \
+            `profile=` in Kaimon's run_tests (one profile per group, kaimon.toml) or set \
+            GROUP (test/README.md)"
+        )
+    )
     return isempty(pattern) ? nothing : Regex(pattern)
 end
 env_tags() = Symbol.(filter!(!isempty, strip.(split(envstr("POTTS_TEST_TAGS"), ','))))
@@ -201,11 +173,14 @@ end
 
 const SETTING_KEYS = (
     "all", "workers", "worker_threads", "testitem_timeout", "memory_threshold", "logs",
+    "kaimon", "kaimon_default",
 )
 const GROUP_KEYS = (
     "tags", "exclude_tags", "dirs", "files", "exclude_files", "package", "groups",
-    "device", "workers", "min_threads", "qa", "rocm_check",
+    "device", "workers", "min_threads", "qa", "rocm_check", "kaimon",
+    "lanes", "max_lanes", "lane_timeout",
 )
+const LANE_KEYS = ("name", "set", "group", "groups", "shard", "threads", "default")
 
 """
     load_groups(testdir) -> GroupTable
@@ -234,8 +209,25 @@ function load_groups(testdir::AbstractString)
     haskey(settings, "all") || throw(ArgumentError("$path: missing the `all` list"))
     for g in settings["all"]
         haskey(groups, g) || throw(ArgumentError("$path: `all` names unknown group \"$g\""))
+        is_gate(groups[g]) && throw(ArgumentError("$path: `all` names the gate \"$g\""))
+    end
+    check_kaimon_mark(path, "the setting", get(settings, "kaimon", nothing))
+    default = get(settings, "kaimon_default", nothing)
+    (default === nothing || haskey(groups, default)) || throw(
+        ArgumentError("$path: kaimon_default names unknown group $(repr(default))")
+    )
+    for (name, opts) in groups
+        check_kaimon_mark(path, "group \"$name\"", get(opts, "kaimon", nothing))
+        is_gate(opts) && parse_lanes(path, groups, name, opts)
     end
     return GroupTable(abspath(testdir), settings, groups)
+end
+
+# `kaimon = "pattern"`: under Kaimon the group runs only with a pattern (check_kaimon_rule)
+function check_kaimon_mark(path, where, mark)
+    (mark === nothing || mark == "pattern") && return nothing
+    msg = "$path: $where has kaimon = $(repr(mark)); the one value is \"pattern\""
+    throw(ArgumentError(msg))
 end
 
 function valid_groups(t::GroupTable)
@@ -252,8 +244,13 @@ function session_group(testdir::AbstractString)
     return "All"
 end
 
-# a group of this package's items (not another package's suite, not a group of groups)
-is_item_group(opts) = !haskey(opts, "package") && !haskey(opts, "groups")
+# a group of this package's items (not another package's suite, not a group of groups, not
+# the gate)
+is_item_group(opts) = !haskey(opts, "package") && !haskey(opts, "groups") && !is_gate(opts)
+
+# the gate: a group of lanes (GROUP=Gate)
+is_gate(opts) = haskey(opts, "lanes") || haskey(opts, "max_lanes") ||
+    haskey(opts, "lane_timeout")
 
 # a group whose tags name `qa`: its `:qa` items run whatever `qa` says when it is named
 is_qa_group(opts) = "qa" in get(opts, "tags", String[])
@@ -315,8 +312,8 @@ agent differ only in the variables they set.
 - `shard`: a tuple `(k, n)` of integers, 1 ≤ k ≤ n: only the k-th of n shards of the test
   files.
 
-Kaimon's `run_tests` tool runs `runtests.jl` with its pattern as the one argument (see
-[`name_pattern`](@ref)), so it is a supported route too.
+Kaimon's `run_tests` tool runs `runtests.jl` with its profile's `GROUP` and its pattern as
+the one argument (see [`name_pattern`](@ref)), so it is a supported route too.
 """
 function run_tests(
         testdir::AbstractString = dirname(Base.active_project());
@@ -337,64 +334,46 @@ function run_tests(
     return run_group(t, String(group), sel)
 end
 
-function resolve_cli_selection(testdir::AbstractString, args)
-    length(args) <= 1 || throw(
-        ArgumentError(
-            "runtests.jl takes at most one argument; got $(length(args)): \
-            $(join(args, ' '))"
-        )
-    )
-    spec = isempty(args) ? parse_arg_spec("") : parse_arg_spec(only(args))
-    env_pat = envstr("POTTS_TEST_NAME")
-    (spec.pattern === nothing || isempty(env_pat)) || throw(
-        ArgumentError(
-            "both POTTS_TEST_NAME (\"$env_pat\") and the argument (\"$(only(args))\") \
-            set the item-name pattern; set one of them"
-        )
-    )
-    env_grp = envstr("GROUP")
-    (spec.group === nothing || isempty(env_grp)) || throw(
-        ArgumentError(
-            "both GROUP (\"$env_grp\") and the argument (\"$(only(args))\") set the \
-            group; set one of them"
-        )
-    )
-    env_gpu = lowercase(envstr("POTTS_GPU"))
-    (spec.gpu === nothing || isempty(env_gpu) || env_gpu == spec.gpu) || throw(
-        ArgumentError(
-            "both POTTS_GPU (\"$env_gpu\") and the argument (\"$(only(args))\") set \
-            different devices; set one of them"
-        )
-    )
-    group = if spec.group === nothing
-        env_group()
-    else
-        t = load_groups(testdir)
-        if !haskey(t.groups, spec.group) && lowercase(spec.group) == "gpu" &&
-                haskey(t.groups, "GPU")
-            "GPU"
-        else
-            spec.group
-        end
-    end
-    pat = spec.pattern === nothing ? (isempty(env_pat) ? nothing : env_pat) : spec.pattern
-    return (; group, gpu = spec.gpu, name = pat === nothing ? nothing : Regex(pat))
-end
-
 """
     run_tests(testdir::AbstractString, args::AbstractVector{<:AbstractString})
 
-Entry point for `runtests.jl`: accepts either a plain item-name pattern or
-`group=<group>[,rocm|metal][::<regex>]` in `args` alongside environment variables.
+The entry point of `runtests.jl`: `args` is at most one item-name pattern (see
+[`name_pattern`](@ref)); `GROUP` and the other selections come from the environment. Under
+Kaimon, a group marked `kaimon = "pattern"` needs a pattern (see
+[`check_kaimon_rule`](@ref)).
 """
 function run_tests(testdir::AbstractString, args::AbstractVector{<:AbstractString})
-    sel = resolve_cli_selection(testdir, args)
-    if sel.gpu === nothing
-        return run_tests(testdir; group = sel.group, name = sel.name)
+    name = name_pattern(args)
+    group = env_group()
+    check_kaimon_rule(load_groups(testdir), group, name)
+    return run_tests(testdir; group, name)
+end
+
+"""
+    check_kaimon_rule(t, group, name)
+
+Under Kaimon (`KAIMON_TEST_RUN_ID` set), a group that `test_groups.toml` marks
+`kaimon = "pattern"` (a heavy suite: the setting marks `All`) runs only with an item-name
+pattern. Without one this throws an `ArgumentError` that names the gate: a whole heavy suite
+runs as a lane of `GROUP=Gate` (Kaimon's `profile = "Gate"`).
+"""
+function check_kaimon_rule(t::GroupTable, group::AbstractString, name)
+    isempty(envstr("KAIMON_TEST_RUN_ID")) && return nothing
+    name === nothing || return nothing
+    mark = if group == "All"
+        get(t.settings, "kaimon", nothing)
+    else
+        get(get(t.groups, group, Dict{String, Any}()), "kaimon", nothing)
     end
-    return withenv("POTTS_GPU" => sel.gpu) do
-        run_tests(testdir; group = sel.group, name = sel.name)
-    end
+    mark == "pattern" || return nothing
+    throw(
+        ArgumentError(
+            "GROUP=$group in $(t.testdir) is a heavy suite: under Kaimon it runs only with \
+            an item-name pattern. Run the whole suite as a gate lane: Kaimon's run_tests \
+            with project_path = <worktree>, profile = \"Gate\" and pattern = <lane set> \
+            (test/README.md), or ~/potts-queue/gate.sh <worktree> <lane set>"
+        )
+    )
 end
 
 # the test files are included into `Main`, which must know the macros
@@ -408,6 +387,7 @@ function run_group(t::GroupTable, name::String, sel::Selection)
     if name == "All"
         return run_sequence(t, all_groups(t, sel.qa), sel)
     elseif haskey(t.groups, name)
+        is_gate(t.groups[name]) && return run_gate(t, name, sel)
         return run_sequence(t, [name], sel)
     end
     split = split_package_group(t, name)
@@ -503,6 +483,401 @@ function selection_env(sel::Selection)
     ]
     sel.workers === nothing || push!(env, "POTTS_TEST_WORKERS" => string(sel.workers))
     return env
+end
+
+# ---------------------------------------------------------------------------------------
+# The gate (GROUP=Gate): whole suites in parallel lanes, one Julia process per group
+
+"""
+One lane of the gate: the groups it runs in turn, one process each, stopping at the first
+failure. `set` is the name the gate's pattern matches; a lane with `default = false` runs
+only when a pattern selects it.
+"""
+struct Lane
+    name::String
+    set::String
+    groups::Vector{String}
+    composite::Bool                  # given as `groups`: the summary lists each group
+    shard::String
+    threads::Int
+    default::Bool
+end
+
+function lane_shard(s)
+    s isa AbstractString || return nothing
+    parts = split(s, '/')
+    length(parts) == 2 || return nothing
+    k, n = tryparse.(Int, parts)
+    (k === nothing || n === nothing || !(1 <= k <= n)) && return nothing
+    return (k, n)
+end
+
+# The lanes of the gate `gate` of a table, checked; an error throws an ArgumentError.
+function parse_lanes(path, groups, gate, opts)
+    at = "$path: group \"$gate\""
+    cap = get(opts, "max_lanes", 5)
+    (cap isa Integer && cap >= 1) ||
+        throw(ArgumentError("$at: max_lanes must be an integer ≥ 1; got $(repr(cap))"))
+    limit = get(opts, "lane_timeout", 5400)
+    (limit isa Real && limit > 0) ||
+        throw(ArgumentError("$at: lane_timeout must be seconds > 0; got $(repr(limit))"))
+    raw = get(opts, "lanes", Any[])
+    (raw isa AbstractVector && !isempty(raw)) ||
+        throw(ArgumentError("$at has no lanes ([[$gate.lanes]] tables)"))
+    lanes = Lane[]
+    for l in raw
+        l isa AbstractDict || throw(ArgumentError("$at: a lane must be a table"))
+        for k in keys(l)
+            k in LANE_KEYS || throw(ArgumentError("$at: unknown key \"$k\" in a lane"))
+        end
+        name = get(l, "name", "")
+        (name isa AbstractString && !isempty(name)) ||
+            throw(ArgumentError("$at: every lane needs a `name`"))
+        any(x -> x.name == name, lanes) &&
+            throw(ArgumentError("$at names the lane \"$name\" twice"))
+        single, many = haskey(l, "group"), haskey(l, "groups")
+        single && many &&
+            throw(ArgumentError("$at: lane \"$name\" sets both `group` and `groups`"))
+        single || many ||
+            throw(ArgumentError("$at: lane \"$name\" needs `group` or `groups`"))
+        members = single ? [string(l["group"])] : [string(g) for g in l["groups"]]
+        isempty(members) && throw(ArgumentError("$at: lane \"$name\" has no groups"))
+        for g in members
+            (haskey(groups, g) && !is_gate(groups[g])) ||
+                throw(ArgumentError("$at: lane \"$name\" names unknown group \"$g\""))
+        end
+        shard = get(l, "shard", "1/1")
+        lane_shard(shard) === nothing && throw(
+            ArgumentError(
+                "$at: lane \"$name\" has shard = $(repr(shard)); need \"k/n\" with \
+                integers 1 ≤ k ≤ n"
+            )
+        )
+        threads = get(l, "threads", 1)
+        (threads isa Integer && threads >= 1) || throw(
+            ArgumentError("$at: lane \"$name\": threads must be an integer ≥ 1")
+        )
+        default = get(l, "default", true)
+        default isa Bool ||
+            throw(ArgumentError("$at: lane \"$name\": default must be true or false"))
+        set = string(get(l, "set", name))
+        push!(lanes, Lane(name, set, members, many, shard, Int(threads), default))
+    end
+    return lanes
+end
+
+"""
+    gate_lanes(t, gate) -> Vector{Lane}
+
+The lanes of the gate group `gate` of `t`, in table order (the order they start in).
+"""
+function gate_lanes(t::GroupTable, gate::AbstractString)
+    path = joinpath(t.testdir, "test_groups.toml")
+    return parse_lanes(path, t.groups, gate, t.groups[gate])
+end
+
+"""
+    select_lanes(lanes, pattern) -> Vector{Lane}
+
+The lanes a gate run starts: with no pattern, the lanes whose `default` is true; else the
+lanes whose `set` the pattern matches in full. A pattern that matches no set throws an
+`ArgumentError` that lists the sets.
+"""
+function select_lanes(lanes, pattern::Union{Regex, Nothing})
+    pattern === nothing && return filter(l -> l.default, lanes)
+    full = Regex("\\A(?:" * inline_pattern(pattern) * ")\\z")
+    picked = filter(l -> occursin(full, l.set), lanes)
+    isempty(picked) && throw(
+        ArgumentError(
+            "no lane of the gate matches $(repr(pattern)) (a pattern matches a lane set \
+            in full); the lane sets: $(join(unique(l.set for l in lanes), ", "))"
+        )
+    )
+    return picked
+end
+
+"""
+    precompile_envs(t, lanes) -> Vector{String}
+
+The test environments that the processes of `lanes` load: the root's first, then each
+package's that a lane's groups run (through a package group, a group of groups, or a
+`<Package>_<group>` member). The gate compiles them before any lane starts.
+"""
+function precompile_envs(t::GroupTable, lanes)
+    envs = [t.testdir]
+    add(dir) = (dir in envs || push!(envs, dir); nothing)
+    function visit(g)
+        if haskey(t.groups, g)
+            opts = t.groups[g]
+            haskey(opts, "package") && add(package_dir(t, opts["package"]))
+            haskey(opts, "groups") && foreach(visit, opts["groups"])
+        else
+            split = split_package_group(t, g)
+            split === nothing || add(package_dir(t, split[1]))
+        end
+        return nothing
+    end
+    for l in lanes
+        foreach(visit, l.groups)
+    end
+    return envs
+end
+
+# The variables of a Kaimon run, and the selection of the gate run itself, do not reach a
+# lane: a lane runs its whole group. POTTS_TEST_QA, POTTS_TEST_WORKERS and
+# POTTS_TEST_PASSLOG pass through on purpose (a pass log is one file per process).
+const LANE_UNSET = (
+    "KAIMON_TEST_RUN_ID", "KAIMON_TEST_PROFILE", "POTTS_TEST_NAME", "POTTS_TEST_TAGS",
+    "POTTS_TEST_SHARD", "POTTS_LANE_CPUS", "POTTS_LANE_CPU", "GROUP",
+)
+
+function lane_env(vars::Pair...)
+    env = Dict{String, String}(ENV)
+    foreach(k -> delete!(env, k), LANE_UNSET)
+    for (k, v) in vars
+        isempty(v) ? delete!(env, k) : (env[k] = v)
+    end
+    return env
+end
+
+# Run `cmd` with its output in `io`, and kill it `limit + grace` seconds after it starts.
+# The code of a process ended by a signal is 128 + the signal, as in a shell. A run is a
+# timeout when this kill fired, or when it failed after `limit` seconds (the launcher's own
+# `timeout` killed it).
+function run_limited(cmd, io, limit, grace)
+    t0 = time()
+    proc = run(pipeline(cmd; stdout = io, stderr = io); wait = false)
+    fired = Ref(false)
+    timer = Timer(limit + grace) do _
+        fired[] = true
+        try
+            process_running(proc) && kill(proc, 9)
+        catch
+        end
+    end
+    wait(proc)
+    close(timer)
+    secs = time() - t0
+    code = proc.termsignal != 0 ? 128 + Int(proc.termsignal) : Int(proc.exitcode)
+    return (; code, secs, timeout = fired[] || (code != 0 && secs >= limit))
+end
+
+# The launcher of the lanes' processes: POTTS_LANE_JULIA (a script that takes Julia's
+# arguments: on the PC, tools/pc/lane-julia.sh pins the lane's cores and runs it in its own
+# memory scope under `timeout`), else this Julia.
+function lane_launcher()
+    l = envstr("POTTS_LANE_JULIA")
+    return isempty(l) ? (Base.julia_cmd(), false) : (Cmd([l]), true)
+end
+
+function lane_grace(launcher::Bool)
+    g = envstr("POTTS_LANE_GRACE")
+    return isempty(g) ? (launcher ? 60.0 : 0.0) : parse(Float64, g)
+end
+
+function gate_logs(t::GroupTable)
+    d = envstr("POTTS_GATE_LOGS")
+    return isempty(d) ? joinpath(tempdir(), "gate-" * basename(dirname(t.testdir))) : d
+end
+
+# One lane: its groups in turn, all into `<logs>/<lane>.log`, stopping at the first failure.
+function run_lane(t::GroupTable, l::Lane, julia, cpu, limit, grace, logs)
+    script = joinpath(t.testdir, "runtests.jl")
+    subs = []
+    open(joinpath(logs, l.name * ".log"), "w") do io
+        for g in l.groups
+            threads = max(l.threads, get(t.groups[g], "min_threads", 1))
+            env = lane_env(
+                "GROUP" => g, "POTTS_TEST_SHARD" => l.shard, "POTTS_LANE_CPU" => cpu,
+                "POTTS_LANE_NAME" => l.name,
+                "POTTS_LANE_TIMEOUT" => string(round(Int, limit)),
+            )
+            project = t.testdir
+            cmd = `$julia --startup-file=no --threads=$threads --project=$project $script`
+            println(io, "== GROUP=$g shard $(l.shard), $threads threads, cores $cpu")
+            flush(io)
+            r = run_limited(setenv(cmd, env; dir = dirname(t.testdir)), io, limit, grace)
+            push!(subs, (; group = g, r...))
+            r.code == 0 || break
+        end
+    end
+    return (;
+        lane = l, code = last(subs).code, secs = sum(s.secs for s in subs),
+        timeout = any(s.timeout for s in subs), subs,
+    )
+end
+
+function precompile_gate(t::GroupTable, lanes, julia, grace, logs)
+    path = joinpath(logs, "precompile.log")
+    return open(path, "w") do io
+        for env in precompile_envs(t, lanes)
+            vars = lane_env(
+                "POTTS_LANE_NAME" => "precompile", "POTTS_LANE_TIMEOUT" => "1800"
+            )
+            cmd = `$julia --startup-file=no --project=$env -e "using Pkg; Pkg.precompile()"`
+            println(io, "== precompile $env")
+            flush(io)
+            r = run_limited(setenv(cmd, vars; dir = dirname(t.testdir)), io, 1800, grace)
+            r.code == 0 || return (; r..., env)
+        end
+        return (; code = 0, secs = 0.0, timeout = false, env = "")
+    end
+end
+
+# A line of summary.txt, in the format of the gate script it replaces
+function summary_line(name, code, secs, timeout)
+    s = round(Int, secs)
+    return rpad(name, 22) * " exit " * rpad(string(code), 3) * " " *
+        lpad(string(div(s, 60)), 3) * " min " * lpad(string(rem(s, 60)), 2, '0') * " s" *
+        (timeout ? " timeout" : "")
+end
+
+function print_tail(path, n = 40)
+    isfile(path) || return nothing
+    lines = readlines(path)
+    println("---- the last $(min(n, length(lines))) lines of $path")
+    foreach(println, lines[max(1, end - n + 1):end])
+    println("----")
+    return nothing
+end
+
+"""
+    run_gate(t, gate, sel)
+
+`GROUP=Gate`: the lanes of the `[Gate]` table that `sel.name` selects (see
+[`select_lanes`](@ref)), each lane in its own Julia processes, at most `max_lanes` at once,
+longest first (table order): a lane takes the first free slot and frees it when it ends.
+The test environments compile first. Each lane's output goes to `<logs>/<lane>.log`
+(`POTTS_GATE_LOGS`, else `<tempdir>/gate-<worktree>`), and `<logs>/summary.txt` gets one
+line per lane and per group of a `groups` lane.
+
+The run records one testset per lane, with `@test exitcode == 0`; a failed lane prints the
+end of its log. A lane process is `POTTS_LANE_JULIA` (else this Julia) with
+`POTTS_LANE_CPU` (its slot: one core set of the `;` list `POTTS_LANE_CPUS`, whose first
+`max_lanes` entries are the slots; fewer entries run fewer lanes at once),
+`POTTS_LANE_TIMEOUT` and `POTTS_LANE_NAME` set, and without the variables of a Kaimon run.
+The runner kills a process `lane_timeout` seconds after it starts (plus
+`POTTS_LANE_GRACE`, 60 s with a launcher, which enforces the timeout itself). With a
+launcher, this backup kill reaches only the process the runner started (on the PC, the
+`timeout` inside the lane's scope), not Julia. The in-scope `timeout -s KILL` has ended
+Julia by then; a Julia that outlives it stops when the gate's scope ends (`BindsTo=`).
+"""
+function run_gate(t::GroupTable, gate::AbstractString, sel::Selection)
+    opts = t.groups[gate]
+    every = gate_lanes(t, gate)
+    lanes = select_lanes(every, sel.name)
+    cap = Int(get(opts, "max_lanes", 5))
+    limit = Float64(get(opts, "lane_timeout", 5400))
+    julia, launcher = lane_launcher()
+    grace = lane_grace(launcher)
+    slots = lane_slots(cap)
+    logs = mkpath(gate_logs(t))
+    rm(joinpath(logs, "summary.txt"); force = true)
+    @info "GROUP=$gate: $(length(lanes)) lanes, at most $(length(slots)) at once" lanes =
+        [l.name for l in lanes] logs
+    summary = String[]
+    @testset "$gate" begin
+        pre = precompile_gate(t, lanes, julia, grace, logs)
+        if pre.code != 0
+            print_tail(joinpath(logs, "precompile.log"))
+            push!(summary, summary_line("precompile", pre.code, pre.secs, pre.timeout))
+            @testset "precompile" begin
+                exitcode = pre.code
+                @test exitcode == 0
+            end
+        else
+            start(l, cpu) = run_lane(t, l, julia, cpu, limit, grace, logs)
+            function record(r)
+                @testset "$(r.lane.name)" begin
+                    exitcode = r.code
+                    exitcode == 0 || print_tail(joinpath(logs, r.lane.name * ".log"))
+                    @test exitcode == 0
+                end
+                return nothing
+            end
+            results = run_lanes(start, record, lanes, slots)
+            for l in lanes
+                r = results[l.name]
+                push!(summary, summary_line(l.name, r.code, r.secs, r.timeout))
+            end
+            for l in lanes, s in (l.composite ? results[l.name].subs : ())
+                push!(summary, summary_line(s.group, s.code, s.secs, s.timeout))
+            end
+        end
+        write(joinpath(logs, "summary.txt"), join(summary, '\n') * '\n')
+        println("GROUP=$gate summary ($logs):")
+        foreach(println, summary)
+    end
+    return nothing
+end
+
+# The slots of a gate run: the core sets of `POTTS_LANE_CPUS` (a `;` list), at most `cap`
+# of them; without the variable, `cap` slots with no cores.
+function lane_slots(cap::Integer)
+    cpus = filter!(!isempty, String.(strip.(split(envstr("POTTS_LANE_CPUS"), ';'))))
+    return isempty(cpus) ? fill("", cap) : first(cpus, cap)
+end
+
+# `f(lane, slot)` for each lane, in order, as many at once as there are slots: a lane
+# takes the first free slot (its core set) and frees it when it ends. `record(result)` runs
+# in this task as each lane ends (testsets are task-local). A lane whose `f` throws ends
+# with code -1 and its error logged.
+function run_lanes(f::F, record::R, lanes, slots) where {F, R}
+    free = Channel{String}(length(slots))
+    foreach(s -> put!(free, s), slots)
+    done = Channel{Any}(length(lanes))
+    feeder = @async for l in lanes
+        slot = take!(free)
+        @async try
+            put!(done, f(l, slot))
+        catch e
+            @error "lane $(l.name) failed to run" exception = (e, catch_backtrace())
+            put!(done, (; lane = l, code = -1, secs = 0.0, timeout = false, subs = []))
+        finally
+            put!(free, slot)
+        end
+    end
+    results = Dict{String, Any}()
+    for _ in lanes
+        r = take!(done)
+        results[r.lane.name] = r
+        record(r)
+    end
+    wait(feeder)
+    return results
+end
+
+"""
+    kaimon_toml(testdir) -> String
+
+The `kaimon.toml` of the package whose test directory is `testdir` (written next to that
+directory by `test/runner/kaimon_profiles.jl`): one Kaimon test profile per group of its
+`test_groups.toml` and `All`, each setting `GROUP`, with `threads` from the group's
+`min_threads`. `[test]` sets the group of a run without a profile, `kaimon_default`.
+"""
+function kaimon_toml(testdir::AbstractString)
+    t = load_groups(testdir)
+    io = IOBuffer()
+    println(io, "# Kaimon test profiles: run_tests(profile = \"<group>\") runs")
+    println(io, "# GROUP=<group> of test/test_groups.toml. Generated from that table by")
+    println(io, "# test/runner/kaimon_profiles.jl: edit the table, then run the script.")
+    println(io)
+    println(io, "[test]")
+    default = get(t.settings, "kaimon_default", nothing)
+    if default !== nothing
+        println(io, "# a run without a profile")
+        println(io, "env = { GROUP = \"$default\" }")
+    end
+    for name in ["All"; sort!(collect(keys(t.groups)))]
+        opts = name == "All" ? t.settings : t.groups[name]
+        println(io)
+        println(io, "[test.profiles.$name]")
+        get(opts, "kaimon", nothing) == "pattern" &&
+            println(io, "# heavy: under Kaimon it needs a pattern; the gate runs it whole")
+        println(io, "env = { GROUP = \"$name\" }")
+        haskey(opts, "min_threads") && println(io, "threads = \"$(opts["min_threads"])\"")
+    end
+    return String(take!(io))
 end
 
 # ---------------------------------------------------------------------------------------
@@ -772,8 +1147,8 @@ function end_expr()
 end
 
 # POTTS_TEST_PASSLOG=<file>: after each item, one line per top-level testset of the item
-# (item, testset, pass, fail, error, broken). Each process writes `<file>.<pid>`; the gate
-# script concatenates them into `<file>`.
+# (item, testset, pass, fail, error, broken). Each process writes `<file>.<pid>`; nothing
+# merges them, so a reader concatenates `<file>.*`.
 #
 # The expression is evaluated in the item's module in a *worker process*, and ReTestItems
 # serializes it there: it must be code with only literals in it. Interpolating a function
