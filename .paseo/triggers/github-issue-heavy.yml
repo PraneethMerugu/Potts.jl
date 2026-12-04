@@ -64,7 +64,9 @@ run:
     - After at most 2 failed repair attempts on a blocking error, stop, add the `needs-human` label on the GitHub item, and escalate clearly instead of looping.
 
     Queue the requested heavy model / benchmark sweep onto `pueue -g heavy-models` via `~/potts-queue/heavy-model.sh <workdir> <secs> <log> "<cmd>"`.
-    Check `~/potts-queue/lane-status.sh` first, report the pueue task ID and log path on the issue (`gh issue comment`) and in `#models` (`1577131582609686710`), and remove `run:heavy`. Call `hub.finish_execution`.
+    Check `~/potts-queue/lane-status.sh` first, report the pueue task ID and log path on the issue (`gh issue comment`) and in `#models` (`1577131582609686710`), and remove `run:heavy`.
+    If queuing fails or hits a blocker after 2 attempts, add `needs-human`, post in `#models` (`1577131582609686710`) tagging `<@891439262493462598>` with the error and issue URL, and call `hub.finish_execution`.
+    Call `hub.finish_execution`.
 
     GitHub event context:
     ${{ paseo.context }}

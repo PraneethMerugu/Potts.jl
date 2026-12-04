@@ -9,6 +9,7 @@ enabled: true
       from_users:
         - PraneethMerugu
         - 'paseo-potts-bot[bot]'
+        - 'github-actions[bot]'
 inputs:
   agent:
     type: string
@@ -16,7 +17,7 @@ inputs:
     choices:
       - reviewer
       - gemini-reviewer
-max_runtime: 2h
+max_runtime: 50m
 run:
   continuation:
     mode: new
@@ -56,23 +57,28 @@ run:
     - Any direct Julia invocation must run inside `~/potts-queue/julia-scoped.sh` (`40G` limit) wrapped in `timeout -s KILL <secs>`.
     - After at most 2 failed repair attempts on a blocking error, stop, add the `needs-human` label on the GitHub item, and escalate clearly instead of looping.
 
-    Follow `.paseo/prompts/reviewer.md` end-to-end:
+    Follow `.paseo/prompts/reviewer.md` end-to-end within the 45m review budget:
     1. Register this worktree (`~/potts-queue/kaimon-register.sh add "$(pwd)"`), fetch `origin/main`, check out the PR branch (`gh pr checkout <number>`), and inspect the full diff (`git diff origin/main...HEAD`) against the linked issue and `docs/design/DECISIONS.md`.
-    2. Verify code hygiene (`Runic` 92-col style, `ExplicitImports`, Kaimon `run_tests(project_path=<wt>, profile="Potts_qa")` and `run_tests(project_path=<wt>/lib/CorePotts, profile="qa")`, `DeviceIRScan` for kernel changes).
+    2. Check PR gate status comments (`<!-- paseo-gate-cpu -->`, `<!-- paseo-gate-gpu -->`): if `.jl` or `Project.toml` files changed and no `<!-- paseo-gate-cpu -->` pass comment exists for current HEAD, swap `needs-review` -> `needs-gate` cleanly and call `hub.finish_execution`.
+    3. Verify code hygiene (`Runic` 92-col style, `ExplicitImports`, Kaimon `run_tests(project_path=<wt>, profile="Potts_qa")` and `run_tests(project_path=<wt>/lib/CorePotts, profile="qa")`, `DeviceIRScan` for kernel changes).
        Read the PR comment that starts with `<!-- potts-code-stats -->` (the `Code stats` workflow, `D-371`). No test enforces those counts: for every count that went up, find the reason in the PR or raise a finding (a rule break is a `blocker`, an unexplained increase is `should-fix`).
-    3. Run targeted clean Kaimon `run_tests` (a package's `profile="gpu", pattern="<regex>"` for GPU/kernel changes; the full `GPU` group only as the gate, queued as a pueue `suites` task because it can pass 2 h: `pueue add -p -g suites -- ~/potts-queue/gate.sh "$(pwd)" GPU`, then `pueue wait <id>` and `summary.txt` as in `.paseo/prompts/kaimon.md`) and `~/potts-queue/julia-scoped.sh` `benchmark/gate.jl` when `src/` or `lib/CorePotts/src/` changed. Shut down any private REPL (`manage_repl(command="shutdown")`) and unregister (`~/potts-queue/kaimon-register.sh remove "$(pwd)"`) before finishing so auto-archive stays clean.
-    4. Never fabricate test counts or claim unverified checks. Count prior `CHANGES_REQUESTED` reviews (`gh api repos/PraneethMerugu/Potts.jl/pulls/<number>/reviews --jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length'`).
-    5. Verdict handling:
-       - If clean (`APPROVE`): submit `gh pr review <number> --approve` with verified numbers and swap `needs-review` -> `ready-for-human` (never touch `main`).
-       - If fixes are needed (`CHANGES REQUIRED`) and prior `CHANGES_REQUESTED` reviews `< 2`: submit `gh pr review <number> --request-changes`, remove `needs-review` (`gh pr edit <number> --remove-label needs-review`), and post a PR conversation comment (`gh pr comment <number>`) starting with `@paseo fix review round <prior+1>/2 findings:` listing each `blocker` / `should-fix` with `file:line` and required fix so `github-pr-comment` auto-fixes and re-queues review.
-       - If fixes are needed and prior `CHANGES_REQUESTED` reviews `>= 2`: submit `gh pr review <number> --request-changes`, swap `needs-review` -> `needs-human`, alert `#bugs-ci` (`1577141633785274449`), and do NOT post `@paseo`.
+    4. Shut down any private REPL (`manage_repl(command="shutdown")`) and unregister (`~/potts-queue/kaimon-register.sh remove "$(pwd)"`) before finishing so auto-archive stays clean.
+    5. Never fabricate test counts or claim unverified checks. Count prior `CHANGES_REQUESTED` reviews (`gh api repos/PraneethMerugu/Potts.jl/pulls/<number>/reviews --jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length'`).
+    6. Verdict handling:
+       - If clean (`APPROVE`):
+         - Submit `gh pr review <number> --approve` with verified numbers and remove `needs-review`.
+         - Inspect `git diff --name-only origin/main...HEAD`: if `src/` or `lib/CorePotts/src/` changed AND no `<!-- paseo-ab-cpu -->` pass comment exists for current HEAD, add `bench:ab` (A/B pipeline will hand off to merge).
+         - Else if the PR carries `manual-merge`: add `ready-for-human` and alert Discord `#engine` (`1577141311843209419`) tagging `<@891439262493462598>` with the PR URL and summary.
+         - Else: add `ready-to-merge` (`.github/workflows/pr-auto-merge.yml` merges once CI checks pass).
+       - If fixes are needed (`CHANGES REQUIRED`) and prior `CHANGES_REQUESTED` reviews `< 2`: submit `gh pr review <number> --request-changes`, remove `needs-review` (`gh pr edit <number> --remove-label needs-review`), and post a PR conversation comment (`gh pr comment <number>`) starting with `@paseo fix review round <prior+1>/2 findings:` listing each `blocker` / `should-fix` with `file:line` and required fix so `github-pr-comment` auto-fixes and re-queues verification.
+       - If fixes are needed and prior `CHANGES_REQUESTED` reviews `>= 2`: submit `gh pr review <number> --request-changes`, swap `needs-review` -> `needs-human`, alert `#bugs-ci` (`1577141633785274449`) tagging `<@891439262493462598>` with the PR URL and remaining blockers, and do NOT post `@paseo`.
        Call `hub.finish_execution`.
 
     Perform a fresh adversarial review of the PR referenced below.
 
     GitHub event context:
     ${{ paseo.context }}
-  max_runtime: 90m
+  max_runtime: 45m
   idle_timeout: 10m
   tools:
     discord:

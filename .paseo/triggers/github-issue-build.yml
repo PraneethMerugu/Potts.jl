@@ -8,6 +8,8 @@ enabled: true
       repo: PraneethMerugu/Potts.jl
       from_users:
         - PraneethMerugu
+        - 'paseo-potts-bot[bot]'
+        - 'github-actions[bot]'
 inputs:
   agent:
     type: string
@@ -15,7 +17,7 @@ inputs:
     choices:
       - coder
       - gemini-coder
-max_runtime: 3h
+max_runtime: 55m
 run:
   continuation:
     mode: new
@@ -51,28 +53,28 @@ run:
     - Never force-push (`D-025`), never commit secrets, `.env`, `docs/references/`, or `docs/design/research/author-questions/`, and never touch protected branch `main` directly (work via PR).
     - Never bypass permissions, pre-committed acceptance checks, or frozen reproduction rules (`D-048`, `D-275`).
     - Check compute lanes first with `~/potts-queue/lane-status.sh`. Never run `pgrep -f` or `pkill -f`.
-    - Julia test runs follow `.paseo/prompts/kaimon.md`: Kaimon for iteration and for targeted `run_tests(profile="<group>", pattern="<regex>")` checks (one `check_tests` per run), and whole or several suites only through the gate, `~/potts-queue/gate.sh "$(pwd)" '<lanes>'` from Bash with `run_in_background: true` and `timeout: 7200000` (the A/B, CI and lock waits count against the 2 h; a gate that can pass 2 h, with `GPU` in the lanes or behind an A/B window or CI run, runs as a pueue `suites` task, see `.paseo/prompts/kaimon.md`), never serially via Kaimon.
+    - Julia test runs follow `.paseo/prompts/kaimon.md`: Kaimon for iteration and for targeted `run_tests(profile="<group>", pattern="<regex>")` checks (one `check_tests` per run); full multi-lane CPU/GPU gates run asynchronously after PR creation (`needs-gate` / `needs-gpu-gate`) so every build finishes well inside the 1h GitHub token window.
     - Any direct Julia invocation must run inside `~/potts-queue/julia-scoped.sh` (`40G` limit) wrapped in `timeout -s KILL <secs>`.
-    - After at most 2 failed repair attempts on a blocking error, stop, add the `needs-human` label on the GitHub item, and escalate clearly instead of looping.
+    - After at most 2 failed repair attempts on a blocking error, stop, add `needs-human`, post in `#bugs-ci` tagging `<@891439262493462598>`, and escalate clearly instead of looping.
 
     ## Phase 1 — Read-only Prior Art & Feasibility Preflight
     Before modifying any repository files or changing issue labels:
     1. Read `docs/design/DECISIONS-INDEX.md`, `docs/design/DECISIONS.md`, `docs/agent-memory/MEMORY.md` (`Rejected Ideas & Hard Limits`), relevant parked branches (`git branch -a` / `git log`), and gitignored design docs directly if needed.
-    2. Verify whether the request conflicts with rejected approaches, requires missing hardware/human rulings, or is unclear.
-    3. If blocked or conflicting: post the exact prior-art/ruling conflict on the issue (`gh issue comment`), swap labels (`--remove-label agent:build --add-label needs-human`), alert Discord `#engine` (`1577141311843209419`), call `hub.finish_execution`, and STOP.
+    2. Check if the issue lists open dependencies (`Blocked by #N` / `Depends on #N`) via `gh issue view`: if any referenced `#N` is still open, swap `agent:build` -> `blocked`, remove `auto:build`, comment which `#N` blockers remain open, call `hub.finish_execution`, and STOP.
+    3. Verify whether the request conflicts with rejected approaches, requires missing hardware/human rulings, or is unclear. If blocked or conflicting: post the exact prior-art/ruling conflict on the issue (`gh issue comment`), swap labels (`--remove-label agent:build --add-label needs-human`), alert Discord `#engine` (`1577141311843209419`) tagging `<@891439262493462598>`, call `hub.finish_execution`, and STOP.
     4. If safe to proceed: post a concise "Prior Art & Write Set" comment on the issue (`gh issue comment`), swap `agent:build` -> `agent:building`, and continue to Phase 2.
 
-    ## Phase 2 — Implement & Verify
-    Follow `.paseo/prompts/implementer.md` end-to-end:
+    ## Phase 2 — Implement & Verify (< 45m budget)
+    Follow `.paseo/prompts/implementer.md` end-to-end within the 50m build budget:
     1. Acceptance-first (`D-048`, `D-275`): keep frozen specs and negative controls intact; stick to your declared write set.
     2. Enforce code rules (`INTERNALS §5`, `D-046`): zero `@generated`, zero Float64 in device code/structs, `F where {F}` specialization, Runic style (`<= 92` cols via `.github/ci/runic`), `ExplicitImports` clean.
-    3. Register this worktree (`~/potts-queue/kaimon-register.sh add "$(pwd)"`) and verify after your final edit: run targeted Kaimon `run_tests` for the touched packages and patterns (`project_path=<wt>/lib/CorePotts, profile="qa"`, `project_path=<wt>, profile="Potts_qa"`, a package's `profile="gpu", pattern="<regex>"` for ROCm), and `benchmark/gate.jl` whenever `src/` or `lib/CorePotts/src/` changes. The Hub builder is the pre-merge ROCm gate (PR CI runs only `pr-fast.yml`; `ci.yml` runs after merge to `main`), so whenever `src/` or `lib/*/src/` changes, run the gate `~/potts-queue/gate.sh "$(pwd)" 'Libs|Potts'` from Bash with `run_in_background: true` and `timeout: 7200000` (the A/B, CI and lock waits count against the 2 h; a gate that can pass 2 h, with `GPU` in the lanes or behind an A/B window or CI run, runs as a pueue `suites` task, see `.paseo/prompts/kaimon.md`), adding `PottsModels` to the lanes when `src/` or `lib/PottsModels` changes and `GPU` when device or kernel code changes (`.paseo/prompts/kaimon.md`). Shut down any private REPL (`manage_repl(command="shutdown")`) when done.
-    4. Commit cleanly on your worktree branch, push, open a PR targeting `main` referencing `Closes #<issue>`, swap `agent:building` -> `needs-review`, post a short summary in `#engine` (`1577141311843209419`), and call `hub.finish_execution`.
-    5. If still failing after 2 fix attempts, stop, swap to `needs-human`, comment the exact failure output on the issue, alert Discord `#bugs-ci` (`1577141633785274449`), and call `hub.finish_execution`.
+    3. Register this worktree (`~/potts-queue/kaimon-register.sh add "$(pwd)"`) and verify after your final edit: run Runic, targeted Kaimon `run_tests` for touched packages/patterns (`profile="qa"`, `profile="Potts_qa"`, targeted unit patterns, and targeted `profile="gpu", pattern="<regex>"` if device/kernel code changed). Do NOT run multi-lane `gate.sh` here — the decoupled `needs-gate` / `needs-gpu-gate` triggers run full CPU/GPU gates next. Shut down any private REPL (`manage_repl(command="shutdown")`) and unregister (`~/potts-queue/kaimon-register.sh remove "$(pwd)"`) before finishing.
+    4. Commit cleanly on your worktree branch, push, open a PR targeting `main` referencing `Closes #<issue>`, remove `agent:building` from the issue, add **`needs-gate`** to the PR (or **`needs-review`** directly if only `.github/`, `.paseo/`, or `docs/` changed with no `.jl`/`Project.toml` edits), post a short summary in `#engine` (`1577141311843209419`), and call `hub.finish_execution`.
+    5. If still failing after 2 fix attempts, stop, swap `agent:building` -> `needs-human`, comment the exact failure output on the issue, alert Discord `#bugs-ci` (`1577141633785274449`) tagging `<@891439262493462598>` with the issue URL, and call `hub.finish_execution`.
 
     GitHub event context:
     ${{ paseo.context }}
-  max_runtime: 150m
+  max_runtime: 50m
   idle_timeout: 15m
   tools:
     discord:
@@ -91,5 +93,5 @@ run:
       issues: write
       pull_requests: write
     duration: 1h
-  auto_archive: false
+  auto_archive: true
   background: false
