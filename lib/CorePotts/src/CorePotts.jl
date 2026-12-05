@@ -84,7 +84,7 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
-    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS
+    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo
 
 # The interface the symbolic layer (Potts) builds problems and generates code against: hooks
 # it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the
@@ -98,6 +98,7 @@ const MODEL_COMPILER_INTERFACE = (
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :fold_failed!, :bump!, :atomic_add!, :cv_write!,
     :to_host, :report_run, :no_bias, :no_divide_rule, :no_transition_rule, :keep_kind,
+    :no_retire_value, :no_retire_add,
     :remake_function, :remake_parameters, :remake_state,
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,

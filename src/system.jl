@@ -221,7 +221,7 @@ function _event_rule_exprs(sys)
     return Any[
         (r.when for r in _p(sys, :transitions))...,
         (v for r in _p(sys, :transitions) for (_, v) in r.rules)...,
-        (r.when for r in _p(sys, :retirements))...,
+        (x for r in _p(sys, :retirements) for x in _retire_exprs(r))...,
     ]
 end
 # whether the model has a lifecycle rule (`@divide`, `@transition`, `@retire`)
@@ -2228,7 +2228,9 @@ function Base.show(io::IO, ::MIME"text/plain", sys::PottsSystem)
     for r in _p(sys, :retirements)
         println(
             io, "  retire  ", _domain_string(r.domain, _p(sys, :kinds)),
-            _cadence_string(r.every), " when ", r.when
+            _cadence_string(r.every), " when ", r.when,
+            _retire_ref(r) ? ", sites => $(r.to)" : "",
+            join(", $x += $v" for (x, v) in r.writes)
         )
     end
     for v in _p(sys, :converts)

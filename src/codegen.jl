@@ -2008,7 +2008,7 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
-        lc.daughter_kind, lc.transition!
+        lc.daughter_kind, lc.transition!, lc.retire
     )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
@@ -3113,7 +3113,10 @@ end
 _rule_base(c::CompiledPottsSystem) =
     isempty(_p(getfield(c, :sys), :transitions)) ? 0 : length(getfield(c, :divisions)) + 1
 _ruled(c::CompiledPottsSystem) =
-    _rule_base(c) > 0 || _overlapping_rules(getfield(c, :divisions))
+    _rule_base(c) > 0 || _overlapping_rules(getfield(c, :divisions)) || _ref_retire(c)
+# whether a retirement hands its sites to a cell (`sites => ref`): its removals then name
+# the rule that fired (`CorePotts.ruled_event(EVENT_REMOVE, j)`), read by the destination
+_ref_retire(c::CompiledPottsSystem) = any(_retire_ref, _p(getfield(c, :sys), :retirements))
 # the test that division rule `i` fired, in a function of the rule index `rule`
 _division_fired(i, M) = M == 0 ? :(rule == $i) : :(rule % $M == $i)
 
@@ -3128,13 +3131,13 @@ function _trigger_expr(c::CompiledPottsSystem, T)
     ruled = _ruled(c)
     M = _rule_base(c)
     kindtest(d) = _kindtest(:(Potts._cellkind(st, c)), d.kinds)
-    retires = map(_p(s, :retirements)) do r
+    refs = _ref_retire(c)
+    retires = map(enumerate(_p(s, :retirements))) do (j, r)
+        e = refs ? :(CorePotts.ruled_event(CorePotts.EVENT_REMOVE, Int32($j))) :
+            :(CorePotts.EVENT_REMOVE)
         _gated(
             _cadence_gate(r.every, g),
-            :(
-                $(kindtest(r.domain)) && $(lower(r.when, env)) &&
-                    return CorePotts.EVENT_REMOVE
-            )
+            :($(kindtest(r.domain)) && $(lower(r.when, env)) && return $e)
         )
     end
     transitions = map(enumerate(_p(s, :transitions))) do (j, r)
@@ -3215,7 +3218,49 @@ function _lifecycle(c::CompiledPottsSystem, T)
         every = g, rules = ruled, release = _release(c),
         owner_changed = _ownership_hook(c, T),
         daughter_kind = _daughter_kind_rule(c, T, ruled), kind = _transition_kind(c),
-        transition! = _transition_rules(c, T)
+        transition! = _transition_rules(c, T), retire = _retire_to(c, T)
+    )
+end
+
+# `@retire … sites => ref` (D-332 P1, P2): the destination of a removed cell `c` by the
+# retirement rule `j` that fired (`rule`; 0, the medium, for `sites => medium`), the
+# values of its updates (`value!`, into row `k` of the buffers `vals`, read at `c` before
+# the lifecycle) and the updates of the destination `t` (`add!`, in cell order)
+function _retire_to(c::CompiledPottsSystem, T)
+    _ref_retire(c) || return nothing
+    rn = getfield(c, :gather_names)
+    env = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
+    rs = _p(getfield(c, :sys), :retirements)
+    names = unique(Symbol[info(arguments(_unwrap(x))[1]).name for r in rs for (x, _) in r.writes])
+    to = Any[]
+    vals = Any[]
+    adds = Any[]
+    for (j, r) in enumerate(rs)
+        _retire_ref(r) || continue
+        push!(to, :(rule == $j && return Int32($(lower(r.to, env)))))
+        isempty(r.writes) && continue
+        vs = Any[]
+        as = Any[]
+        for (x, v) in r.writes
+            n = info(arguments(_unwrap(x))[1]).name
+            # bounds: k ≤ the buffers' length, the capacity (the walk's event rows); t is a
+            # live cell id ≤ capacity (the pipeline's destination check)
+            push!(
+                vs, :(@inbounds vals.$n[k] = convert(eltype(vals.$n), $(lower(v, env))))
+            )
+            push!(as, :(@inbounds st.cell.$n[t] = st.cell.$n[t] + vals.$n[k]))
+        end
+        push!(vals, :(rule == $j && return $(Expr(:block, vs..., nothing))))
+        push!(adds, :(rule == $j && return $(Expr(:block, as..., nothing))))
+    end
+    fn(args, b) = isempty(b) ? nothing : _rgf(:($args -> $(Expr(:block, b..., nothing))))
+    value! = fn(:((st, p, ctx, key, mcs, c, vals, k, rule)), vals)
+    add! = fn(:((st, p, ctx, key, mcs, t, vals, k, rule)), adds)
+    dest = Expr(:block, to..., :(return Int32(0)))
+    return CorePotts.RetireTo(
+        _rgf(:((st, p, ctx, key, mcs, c, rule) -> $dest));
+        value! = something(value!, CorePotts.no_retire_value),
+        add! = something(add!, CorePotts.no_retire_add), columns = Tuple(names)
     )
 end
 

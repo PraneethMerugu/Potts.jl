@@ -98,7 +98,14 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
             )
         )
     end
-    fr(r::RetireRule) = keep(r, RetireRule(r.domain, f(r.when), r.every))
+    function fr(r::RetireRule)
+        return keep(
+            r, RetireRule(
+                r.domain, f(r.when), r.every, _retire_ref(r) ? f(r.to) : r.to,
+                Pair{Any, Any}[f(x) => f(v) for (x, v) in r.writes]
+            )
+        )
+    end
     fl(r::LinkRule) = keep(r, LinkRule(r.relationship, r.action, f(r.when), r.every))
     fo(o::Equation) = keep(o, Equation(o.lhs, _unwrap(f(o.rhs))))
     function fb(b::DiscreteBlock)

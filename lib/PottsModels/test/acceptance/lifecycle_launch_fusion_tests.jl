@@ -103,7 +103,7 @@ function unfuse(prob; extra = ())
     lc0 = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, nothing, nothing, nothing, lc.daughter_kind,
-        lc.transition!
+        lc.transition!, lc.retire
     )
     ph = f.phases
     ph0 = CorePotts.Phases(

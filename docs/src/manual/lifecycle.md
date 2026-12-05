@@ -144,8 +144,7 @@ transition value such as `c.x => 0.0` replaces them.
 
 A removal rule takes a cell out of the model at the end of the MCS. Its sites become
 medium, and its volume and moments become 0. The rule reads `@retire cells(k…) [Every(n)]
-when = condition`. The option `sites => medium` states the default; the medium is the
-only destination.
+when = condition`. The option `sites => medium` states the default.
 
 ```@example lifecycle
 @potts_model Clearance begin
@@ -167,6 +166,40 @@ sol = solve(PottsProblem(clearance, op, (0, 40); seed = 1), SequentialCPM(); sav
 
 The rule fires in MCS 20, which ends at time 21 (MCS are numbered from 0). So the saved
 states at times 0, 20 and 40 hold 4, 4 and 2 cells.
+
+### Retirement into a cell: `sites => ref`
+
+With `sites => ref`, the sites of a removed cell join the cell that the reference `ref`
+names, such as a `CellRef` variable of the removed cell. The receiving cell keeps its
+kind, and its volume, moments and other trackers gain the sites. A rule can also add
+values to cell variables of the receiving cell, written `x[ref] += value` (or `-=`):
+
+```julia
+@variables begin
+    core(cell)::CellRef
+    V_target(cell) = 25.0
+end
+@retire cells(viable) when = dying, sites => core, V_target[core] += volume
+```
+
+These rules apply:
+
+- A `ref` that is 0, names a dead cell or names the removed cell itself sends the sites to
+  the medium. Then the updates do not apply.
+- If `ref` is also removed in the same MCS, the sites go on to the destination of `ref`.
+  A chain is followed over at most 16 links. The sites of a cell left in a cycle or a
+  longer chain go to the medium, and `sol.stats.lifecycle.retire_unresolved` counts these
+  cells. The result does not depend on cell numbers.
+- A value is read from the removed cell's state before the rules of the MCS. The updates
+  of all cells that join one cell are added in increasing number of the removed cell, so a
+  float sum gives the same result in every run, on every algorithm and backend.
+- If the receiving cell divides or transitions in the same MCS, it does so after the sites
+  join it and the updates apply. Its division plane uses the joined sites, and its
+  transition values read the joined state.
+- `ref` must be a reference of the removed cell read at that cell. A read at another cell
+  (`core[core]`) and a random draw are refused. Each update names `ref` itself, and a rule
+  updates each variable once.
+- A model that reads cell-scope `pieces` or `largest_piece` cannot use `sites => ref`.
 
 ## Death by shrinking
 

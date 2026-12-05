@@ -1034,6 +1034,18 @@ function _compile_bound(
                     `@convert` cannot read them"
         )
     )
+    ref_retire = findfirst(_retire_ref, _p(sys, :retirements))
+    if (uses_pieces || uses_pieces_full) && ref_retire !== nothing
+        _located(sys, _p(sys, :retirements)[ref_retire]) do
+            throw(
+                PottsCompileError(
+                    "@retire: cell-scope `pieces`/`largest_piece` trackers are not \
+                        maintained when a retiring cell's sites join another cell; a \
+                        model with `sites => ref` cannot read them"
+                )
+            )
+        end
+    end
     uses_clusters = cluster_division || uses_cluster_surface ||
         any(v -> v.domain isa ClusterDomain, converts) || any(
         x -> _uses_builtin(x, :cluster) ||
@@ -1756,6 +1768,7 @@ function _check_event_rules(sys::PottsSystem)
             _check_names(
                 r.when, _CELL_BUILTINS, "a retirement condition"; between_copies = true
             )
+            _check_retire_target(r)
         end
     end
     isempty(_p(sys, :transitions)) && return nothing
@@ -1808,6 +1821,71 @@ function _check_event_rules(sys::PottsSystem)
                 _check_transition_reads(i.name, v, written)
             end
         end
+    end
+    return nothing
+end
+
+# `@retire … sites => ref`: `ref` is a reference of the retiring cell, read at that cell
+# (the count evaluates it while `release` resets the references of other cells), with no
+# draw. Each update adds to a cell variable at `ref` itself, a variable that is not a
+# reference; a rule updates each variable once, and a value is a cell-scope expression of
+# the retiring cell.
+function _check_retire_target(r::RetireRule)
+    _retire_ref(r) || return nothing
+    _check_names(r.to, _CELL_BUILTINS, "`sites => …` of @retire"; between_copies = true)
+    _is_ref(r.to) || throw(
+        PottsCompileError(
+            "@retire: `sites => …` names the medium (`medium`) or a reference of the \
+                retiring cell (a `CellRef` variable, `sibling(k)`, `root(…)`); got \
+                `$(r.to)`"
+        )
+    )
+    hop = Ref(false)
+    _walk(y -> (hop[] |= iscall(y) && operation(y) === value_at), r.to)
+    hop[] && throw(
+        PottsCompileError(
+            "@retire: `sites => $(r.to)` reads another cell; the destination is a \
+                reference of the retiring cell itself, read at that cell"
+        )
+    )
+    (
+        _has_op(r.to, random_uniform) || _has_op(r.to, random_normal) ||
+            _has_op(r.to, random_normal_above)
+    ) && throw(
+        PottsCompileError(
+            "@retire: `sites => $(r.to)` draws a random number; the destination is a \
+                reference"
+        )
+    )
+    seen = Set{Symbol}()
+    for (lhs, v) in r.writes
+        lhs = _unwrap(lhs)
+        ok = iscall(lhs) && operation(lhs) === value_at && length(arguments(lhs)) == 2
+        xi = ok ? info(arguments(lhs)[1]) : nothing
+        (
+            xi !== nothing && xi.role === :cell &&
+                get(xi.options, :reference, false) !== true
+        ) || throw(
+            PottsCompileError(
+                "@retire: an update adds to a cell variable of the destination, \
+                    `x[$(r.to)] += …`, of a variable `x` that is not a reference; got \
+                    `$(_indexed_string(lhs))`"
+            )
+        )
+        isequal(_unwrap(arguments(lhs)[2]), _unwrap(r.to)) || throw(
+            PottsCompileError(
+                "@retire: an update adds to the destination, `$(xi.name)[$(r.to)] += …`; \
+                    got `$(_indexed_string(lhs))`"
+            )
+        )
+        xi.name in seen && throw(
+            PottsCompileError(
+                "@retire: `$(xi.name)[$(r.to)]` is updated twice in one rule; add the \
+                    values in one update"
+            )
+        )
+        push!(seen, xi.name)
+        _check_names(v, _CELL_BUILTINS, "an update of @retire"; between_copies = true)
     end
     return nothing
 end
@@ -2198,8 +2276,9 @@ function _describe_text(r::TransitionRule, kinds = nothing)
         $(_kind_list((r.to,), kinds))$(_cadence_string(r.every)) when = $(r.when)"
 end
 function _describe_text(r::RetireRule, kinds = nothing)
+    to = _retire_ref(r) ? ", sites => $(r.to)" : ""
     return "@retire $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
-        = $(r.when)"
+        = $(r.when)$to"
 end
 _cadence_string(n) = n == 1 ? "" : " Every($n)"
 _describe_text(x, ::Any) = _describe_text(x)
@@ -2326,7 +2405,11 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
         end
     end
     for r in _p(sys, :retirements)
-        _located(() -> lower(r.when, cellenv), sys, r)
+        _located(sys, r) do
+            lower(r.when, cellenv)
+            _retire_ref(r) && lower(r.to, cellenv)
+            foreach(((_, v),) -> lower(v, cellenv), r.writes)
+        end
     end
     for r in _p(sys, :link_rules)
         _located(
@@ -2363,7 +2446,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (r -> r.when, _p(sys, :retirements)),
+            (_retire_exprs, _p(sys, :retirements)),
             (_convert_exprs, _p(sys, :converts)), (r -> r.when, _p(sys, :link_rules)),
         )
         foreach(
@@ -2390,7 +2473,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (r -> r.when, _p(sys, :retirements)),
+            (_retire_exprs, _p(sys, :retirements)),
             (r -> r.when, _p(sys, :link_rules)), (b -> b.next, _p(sys, :discrete)), (
                 o -> o.rhs, _p(sys, :observed),
             ),

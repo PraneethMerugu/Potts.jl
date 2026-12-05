@@ -178,7 +178,7 @@ end
               sums = (), mins = (), every = 1,
               cluster_normal = normal, cluster_divide! = divide!, rules = false,
               before = nothing, release = nothing, owner_changed = nothing,
-              daughter_kind = parent_kind)
+              daughter_kind = parent_kind, retire = nothing)
 
 Construct the lifecycle of a model: cell division, removal and kind transition.
 
@@ -298,6 +298,9 @@ the copy order.
   `i` whose owner the lifecycle changes (a removed cell's sites, a daughter's sites), for
   example to reset site variables declared `clear_on_ownership_change`. It writes only
   site `i`'s own site values. Copy hooks (`@on_copy`) never run from the lifecycle.
+- `retire = nothing`: a [`RetireTo`](@ref), the destination of a removed cell's sites
+  and the updates of that destination's columns. Without it, the sites of every removed
+  cell go to the medium.
 
 # Examples
 ```julia
@@ -308,7 +311,7 @@ lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
 
 See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 """
-struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX}
+struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE}
     trigger::TR
     normal::NO
     cluster_normal::CN
@@ -324,24 +327,99 @@ struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX}
     owner_changed::OC
     daughter_kind::DK           # the kind of a division's daughter
     transition!::TX             # the state rule of a transitioning cell
+    retire::RE                  # the destination of a removed cell's sites, or `nothing`
 end
 function Lifecycle(
         trigger; normal = AlongMinorAxis(), kind = keep_kind, divide! = no_divide_rule,
         sums::Tuple = (), mins::Tuple = (), every::Integer = 1, cluster_normal = normal,
         cluster_divide! = divide!,
         rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
-        daughter_kind = parent_kind, transition! = no_transition_rule
+        daughter_kind = parent_kind, transition! = no_transition_rule, retire = nothing
     )
     all(x -> x isa SiteSum, sums) ||
         throw(ArgumentError("`sums` must be a tuple of `SiteSum`"))
     all(x -> x isa SiteMin, mins) ||
         throw(ArgumentError("`mins` must be a tuple of `SiteMin`"))
+    retire === nothing || retire isa RetireTo ||
+        throw(ArgumentError("`retire` must be a `RetireTo` or `nothing`"))
     return Lifecycle(
         trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
         (; sums, mins), Int(every), Val(rules), before,
-        release, owner_changed, daughter_kind, transition!
+        release, owner_changed, daughter_kind, transition!, retire
     )
 end
+
+"""
+    RetireTo(to; value! = no_retire_value, add! = no_retire_add, columns = ())
+
+The destination of the sites of a removed cell, for `Lifecycle(…; retire)`, and the
+updates of that destination's columns (`@retire … sites => ref, x[ref] += value`).
+
+In each checked MCS, `to` gives the destination `t` of every cell `c` whose event is
+[`EVENT_REMOVE`](@ref), from the state before the round. The sites of `c` go to `t`,
+which keeps its kind and adds them to its trackers. The medium (0), an id outside
+`1:capacity`, `c` itself and a dead cell send the sites to the medium.
+
+Chains resolve at once: when `t` is also removed in the round, the sites go on to `t`'s
+destination. The lifecycle follows at most 16 links to the first cell that is not removed.
+When the 16th link still ends at a removed cell (a cycle, or a longer chain), the sites go
+to the medium, and `stats.lifecycle.retire_unresolved` counts the cell. The result does
+not depend on cell numbers or on the schedule.
+
+The updates are applied in cell order. `value!` stores the increments of `c` (from its
+state before the round) by list position `k`. After the sites of every removed cell have
+joined `t`, `add!` adds the increments of each such cell to `t`'s columns, one cell at a
+time in increasing id order, so float and generic sums repeat. A destination that
+divides or transitions in the same MCS does so after the sites have joined it and after
+the updates (D-332 P1, D-344), in a second round of the same MCS: its division plane
+uses the joined moments.
+
+# Arguments
+- `to`: `to(st, p, ctx, key, mcs, c, rule) -> Int32`, the destination of removed cell `c`.
+  `rule` is the rule index of `c`'s event (0 without rule-carrying events).
+
+# Keywords
+- `value! = no_retire_value`: `value!(st, p, ctx, key, mcs, c, vals, k, rule)`, writes
+  the increments of removed cell `c` at list position `k` into the buffers `vals` (a
+  `NamedTuple` by column name, with the column's element type).
+- `add! = no_retire_add`: `add!(st, p, ctx, key, mcs, t, vals, k, rule)`, adds the
+  increments at list position `k` to destination `t`'s columns. It writes only cell `t`'s
+  columns.
+- `columns = ()`: the names of the cell columns that the updates write (one buffer each).
+
+# Returns
+- A `RetireTo`.
+
+A model with the `pieces` trackers cannot use a `RetireTo`: the site walk labels only the
+destinations that are themselves walked (an `ArgumentError` when the pipeline is built).
+
+See also [`Lifecycle`](@ref), [`EVENT_REMOVE`](@ref).
+"""
+struct RetireTo{TO, VA, AD, C <: Tuple}
+    to::TO
+    value!::VA
+    add!::AD
+    columns::C
+end
+function RetireTo(to; value! = no_retire_value, add! = no_retire_add, columns::Tuple = ())
+    all(x -> x isa Symbol, columns) ||
+        throw(ArgumentError("`columns` must be a tuple of cell column names"))
+    allunique(columns) || throw(ArgumentError("`columns` names a column twice"))
+    return RetireTo(to, value!, add!, columns)
+end
+
+"""
+    no_retire_value(st, p, ctx, key, mcs, c, vals, k, rule)
+
+The default `value!` of a [`RetireTo`](@ref): no increments.
+"""
+@inline no_retire_value(st, p, ctx, key, mcs, c, vals, k, rule) = nothing
+"""
+    no_retire_add(st, p, ctx, key, mcs, t, vals, k, rule)
+
+The default `add!` of a [`RetireTo`](@ref): no update.
+"""
+@inline no_retire_add(st, p, ctx, key, mcs, t, vals, k, rule) = nothing
 
 """
     SiteSum(sum::Symbol, values::Symbol)
@@ -733,6 +811,9 @@ Base.@kwdef mutable struct LifecycleStats
     # division records lost because the event log was full (an internal error;
     # `division_log` refuses an incomplete log)
     log_lost::Int = 0
+    # removed cells whose destination chain (`RetireTo`) did not end within 16 links (a
+    # cycle or a longer chain): their sites went to the medium
+    retire_unresolved::Int = 0
 end
 
 """
