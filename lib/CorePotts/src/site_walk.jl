@@ -1382,8 +1382,12 @@ event cell: the fold takes its own deltas, the join then adds its events' (see
         prev = Atomix.@atomicswap tg.top[u] = k % Int32
         @inbounds tg.next[k] = prev
         @inbounds tg.lead[k] = prev == Int32(0)
-        # bounds: an entry pushed before is a walked entry, ≤ m
-        bad |= (prev != Int32(0)) & ((code > Int32(0)) | (@inbounds(tg.code[prev]) > 0))
+        # a second event on the target: both must add. `prev == 0` (the first push) is
+        # no entry, so code is read only behind the branch
+        if prev != Int32(0)
+            # bounds: prev ≠ 0 is an entry pushed before, a walked entry in 1:m
+            bad |= (code > Int32(0)) | (@inbounds(tg.code[prev]) > Int32(0))
+        end
         # bounds: u ≤ the capacity, the length of the volume
         V = @inbounds p.volume[u]
         bad |= (code < Int32(0)) && V <= 0
