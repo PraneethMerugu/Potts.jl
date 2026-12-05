@@ -143,7 +143,7 @@ end
 @testitem "FBDF matrix-free on the device with LatticeMultigrid" setup = [
     LP_precond,
 ] tags = [
-    :latticepde, :precond, :device,
+    :latticepde, :precond, :device, :gpu_only,
 ] begin
     if lowercase(get(ENV, "POTTS_GPU", "")) == "rocm"
         using AMDGPU: AMDGPU

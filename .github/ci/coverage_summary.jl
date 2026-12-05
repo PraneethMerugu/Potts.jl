@@ -1,10 +1,17 @@
 # Summarize Julia `--code-coverage` `.cov` files across the workspace (non-gating).
 # Usage: julia --startup-file=no .github/ci/coverage_summary.jl [--clean] [--root=DIR]
+#            [--roots DIR...]
 #
 # Merges per-worker `*.jl.<pid>.cov` (and `*.jl.cov`) files per source line without external
 # dependencies. Writes a plain-text table to stdout and appends a Markdown table to
 # `$GITHUB_STEP_SUMMARY` when set. `PottsModels` and `GPU` are excluded by design
 # (`PottsModels` exceeds 9000 s under `--code-coverage`).
+#
+# The source files are those of `--root` (default: this checkout). By default the `.cov`
+# files sit next to them. `--roots` names other trees that hold `.cov` files at the same
+# relative paths, for example one downloaded artifact per CI job (`--roots cov/*`); the
+# counts of a line are summed over all of them. `DIR/*` names every directory in DIR, for
+# a shell that does not expand it. `--clean` deletes the `.cov` files of every tree read.
 using Printf: @sprintf
 
 const PACKAGES = [
@@ -15,9 +22,9 @@ const PACKAGES = [
     ("MakiePotts", ["lib/MakiePotts/src"]),
 ]
 
-function find_cov_files(jl_path::AbstractString)
-    dir = dirname(jl_path)
-    base = basename(jl_path)
+# the `.cov` files of the source file `base` in `dir`, which need not exist
+function find_cov_files(dir::AbstractString, base::AbstractString)
+    isdir(dir) || return String[]
     prefix = base * "."
     out = String[]
     for f in readdir(dir)
@@ -57,7 +64,9 @@ function merge_cov(cov_paths::Vector{String})
     return n_covered, n_tracked
 end
 
-function collect_package(root::AbstractString, rel_dirs::Vector{String})
+function collect_package(
+        root::AbstractString, rel_dirs::Vector{String}; cov_roots = [root]
+    )
     covered, tracked = 0, 0
     files_cov, files_total = 0, 0
     for rel in rel_dirs
@@ -66,7 +75,8 @@ function collect_package(root::AbstractString, rel_dirs::Vector{String})
         for (cur, _, fs) in walkdir(d), f in fs
             endswith(f, ".jl") || continue
             files_total += 1
-            covs = find_cov_files(joinpath(cur, f))
+            reldir = relpath(cur, root)
+            covs = reduce(vcat, (find_cov_files(joinpath(r, reldir), f) for r in cov_roots))
             isempty(covs) && continue
             files_cov += 1
             c, t = merge_cov(covs)
@@ -93,20 +103,43 @@ end
 
 fmt_pct(c::Int, t::Int) = t == 0 ? "-" : @sprintf("%.1f%%", 100.0 * c / t)
 
+# `DIR/*` is every directory in DIR; any other path is itself
+function expand_root(a::AbstractString)
+    if endswith(a, "/*")
+        d = a[1:(end - 2)]
+        isdir(d) || error("No directory $d for --roots $a")
+        return sort!(filter(isdir, readdir(abspath(d); join = true)))
+    end
+    isdir(a) || error("No directory $a for --roots")
+    return [abspath(a)]
+end
+
 function main(args)
     clean = false
     root = abspath(joinpath(@__DIR__, "..", ".."))
+    cov_roots = String[]
+    in_roots = false
     for a in args
         if a == "--clean"
-            clean = true
+            clean, in_roots = true, false
         elseif startswith(a, "--root=")
-            root = abspath(chop(a; head = 7, tail = 0))
+            root, in_roots = abspath(chop(a; head = 7, tail = 0)), false
+        elseif a == "--roots"
+            in_roots = true
+        elseif startswith(a, "--roots=")
+            foreach(r -> append!(cov_roots, expand_root(r)), split(a[9:end], ','))
+        elseif in_roots && !startswith(a, "--")
+            append!(cov_roots, expand_root(a))
         else
             error("Unknown argument: $a")
         end
     end
+    isempty(cov_roots) && push!(cov_roots, root)
+    length(cov_roots) > 1 && println("Merging .cov files of $(length(cov_roots)) trees")
 
-    rows = [(name, collect_package(root, dirs)) for (name, dirs) in PACKAGES]
+    rows = [
+        (name, collect_package(root, dirs; cov_roots)) for (name, dirs) in PACKAGES
+    ]
     tot_cov = sum(r -> r[2].covered, rows)
     tot_trk = sum(r -> r[2].tracked, rows)
     tot_fcov = sum(r -> r[2].files_cov, rows)
@@ -165,9 +198,9 @@ function main(args)
     end
 
     return if clean
-        n = clean_cov(root)
+        n = sum(clean_cov, cov_roots)
         println("Cleaned $n .cov file(s).")
     end
 end
 
-main(ARGS)
+abspath(PROGRAM_FILE) == @__FILE__() && main(ARGS)

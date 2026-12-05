@@ -3,7 +3,8 @@
 # the kernels the GPU group compiled on ROCm (the union of the CorePotts and Potts suites'
 # scans, `test/shared/device_ir_scan.jl`), or be on the allowlist below with its reason. A
 # new kernel or body that the GPU group never compiles fails here.
-# Run by `GROUP=GPU` on ROCm after both suites, with `POTTS_DEVICE_IR_DIR` set.
+# Runs on ROCm after both suites, with `POTTS_DEVICE_IR_DIR` set: in `GROUP=GPU`, and once
+# in the gate after its two GPU lanes (`rocm_check` in test/test_groups.toml, `D-375`).
 using Test
 using CorePotts: CorePotts
 
