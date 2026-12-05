@@ -155,10 +155,11 @@ for correctness runs, not for timed runs (`D-291`, `D-375`).
 The run records one testset per lane, with `@test exitcode == 0`; a failed lane prints the
 end of its log. The logs go to `POTTS_GATE_LOGS` (default `<tempdir>/gate-<worktree name>`):
 `<lane>.log`, `precompile.log`, `device-coverage.log`, `device-ir/`, and `summary.txt`, one
-line per lane, per group of a `groups` lane, and for the device check. A lane runs without `KAIMON_TEST_RUN_ID`, `KAIMON_TEST_PROFILE` and the
-selection variables of the gate run (`GROUP`, `POTTS_TEST_NAME`, `POTTS_TEST_TAGS`,
-`POTTS_TEST_SHARD`). `POTTS_TEST_QA`, `POTTS_TEST_WORKERS` and `POTTS_TEST_PASSLOG` pass to
-every lane on purpose; each process writes its own `<file>.<pid>` pass log.
+line per lane, per group of a `groups` lane, and for the device check. A lane runs without
+`KAIMON_TEST_RUN_ID`, `KAIMON_TEST_PROFILE` and the selection variables of the gate run
+(`GROUP`, `POTTS_TEST_NAME`, `POTTS_TEST_TAGS`, `POTTS_TEST_SHARD`). `POTTS_TEST_QA`,
+`POTTS_TEST_WORKERS` and `POTTS_TEST_PASSLOG` pass to every lane on purpose; each process
+writes its own `<file>.<pid>` pass log.
 
 A lane process is `POTTS_LANE_JULIA` with Julia's arguments, or this Julia when it is not
 set. It gets `POTTS_LANE_CPU` (its slot: the first `max_lanes` entries of the `;` list

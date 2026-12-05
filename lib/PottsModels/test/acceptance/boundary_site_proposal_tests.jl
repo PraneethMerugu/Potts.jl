@@ -1344,7 +1344,7 @@ end
 
 @testitem "boundary site proposal: speed-up on a mostly-medium lattice (400², 169 cells \
     of 7×7, 5.2 % cover)" setup = [BoundarySiteProposalSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :timing,
 ] begin
     @testset "boundary site proposal: speed-up on a mostly-medium lattice (400², 169 \
         cells of 7×7, 5.2 % cover)" begin

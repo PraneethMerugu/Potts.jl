@@ -13,7 +13,7 @@
 #   waits for `suites` to end waits for that gate, and the gate waits for its lock.
 #
 # POTTS_GATE_CPUS: the gate's slots, one physical-core pair and its SMT siblings each. The
-# first `max_lanes` (5) of them are used; a lane takes the first free one and frees it when
+# first `max_lanes` (6) of them are used; a lane takes the first free one and frees it when
 # it ends (test/README.md). Cores 12-15/28-31 stay free.
 POTTS_PUEUE="$HOME/.local/bin/pueue"
 POTTS_GATE_CPUS=${POTTS_GATE_CPUS:-"6-7,22-23;10-11,26-27;8-9,24-25;0-1,16-17;2-3,18-19;4-5,20-21"}
