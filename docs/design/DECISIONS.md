@@ -6900,3 +6900,49 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
 - **Automated host sync.** Pushes to `main` touching `.paseo/triggers/**` or `tools/pc/**`
   sync queue scripts and deploy Hub triggers through `.github/workflows/main-sync.yml` on
   the self-hosted ROCm runner only when the primary checkout is clean on branch `main`.
+
+## D-375 The gate runs GPU in two lanes, checks device IR coverage once, and runs 6 lanes at once (2026-12-04; issue #162 and user answers on it; amends D-232 for the gate only)
+
+- **Two GPU lanes.** The `[Gate]` lane `GPU` (67 min on the 2026-12-03 gate, 2× every
+  other lane) becomes `GPU-CorePDE` (`GPU_corepde` = `CorePotts_gpu`, `LatticePDE_gpu`) and
+  `GPU-Potts` (`GPU_potts` = `Potts_gpu`, `LatticeFields_gpu`). Both lanes have the set
+  `GPU`, so every existing pattern (`"GPU"`, `"GPU|Libs|Potts|PottsModels"`) selects both.
+  The split puts the two suites that write a device IR scan (`CorePotts.txt`, `Potts.txt`)
+  in different lanes and balances the halves (estimate ~37 and ~32 min). `[GPU]` does not
+  change: `GROUP=GPU`, Kaimon's `profile = "GPU"` and `ci.yml` run the same four members and
+  `device_coverage.jl` as before. A table test checks that the leaves of the two halves are
+  disjoint and that their union is the leaves of `GPU`.
+- **The coverage check moves to the gate (D-157).** `device_coverage.jl` needs both scans in
+  one directory. The gate keys `rocm_check` and `rocm_check_set` make the gate empty
+  `<logs>/device-ir`, pass it as `POTTS_DEVICE_IR_DIR` to the lanes of the set only, and run
+  the script once after the lanes, on ROCm, when every selected lane of the set passed. Its
+  testset and summary line are `device-coverage`. The directory is emptied so that a scan of
+  an earlier run never satisfies `length(files) == 2`. A lane outside the set runs without
+  the variable, so it cannot write or replace a scan. Stub negative controls cover a lane of
+  the set that fails, one that writes no scan, a stale scan, a host lane, a non-ROCm device
+  and a run without the set.
+- **At most two KFD contexts at once, for correctness runs only.** The two GPU lanes can run
+  together. D-291 still holds for timed runs: A/Bs, `benchmark/gate.jl` and anything that
+  reports device time run alone on the device.
+- **`max_lanes = 6`** (user answer on #162). `POTTS_GATE_CPUS` already lists 6 core-pair
+  slots; cores 12–15/28–31 stay free. The lane order is longest first: `GPU-CorePDE`,
+  `Potts`, `GPU-Potts`, `LatticePDE`, `CorePotts`, `PottsModels-1..3-of-3`,
+  `LatticeFields`, `MakiePotts`, `Multithreaded`. The packing bound is ~212 lane-min / 6
+  ≈ 35 min; the list-scheduling estimate was ~39 min, down from 67 min.
+- **Measured (2026-12-04 gate of `GPU|Libs|Potts|PottsModels`, every lane exit 0).** Wall
+  time 49m50s, down from 66m57s. `GPU-Potts` 48m21s, `Potts` 44m01s, `GPU-CorePDE` 39m46s,
+  `LatticePDE` 26m52s, `CorePotts` 24m06s, `PottsModels` shards 17m54s–21m53s,
+  `device-coverage` 2 s (`defined = scanned = 44`). Counts equal those of the 2026-12-03
+  gate. Two lanes are still above 40 min. `Potts_gpu` took 45.5 min beside
+  `GPU-CorePDE` (28.7 min alone on 2026-12-03), consistent with D-291 contention, and the
+  CPU `Potts` lane was 34 % slower with six lanes. The estimate above did not account for
+  either.
+- **Memory risk, accepted (user answer on #162).** With six lanes, `potts-gates.slice`
+  peaked at 52.9 GB of its 55 GiB cap and host `MemAvailable` fell to 8.7 GB. `max_lanes`
+  stays 6. A gate lane killed by the slice's OOM is the signal to go back to 5.
+- **Not in this decision.** `ci.yml` / `.github/ci/parallel.sh` still run `GROUP=GPU` as one
+  process (~63 min) beside a serial library chain (~71 min). Splitting them is a follow-up
+  issue under D-232. D-374's note that the gate `GPU` lane takes more than 1 h no longer
+  holds for the gate; its pre-merge ROCm scope does not change here. The remaining
+  per-lane target of #162 (every lane ≤ 40 min, mainly `Potts_gpu` under contention) is
+  open in the same follow-up.

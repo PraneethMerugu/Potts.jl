@@ -50,18 +50,62 @@ function Test.finish(ts::Collect; kw...)
 end
 
 # A lane launcher for the gate tests: it logs one line when a process starts and one when
-# it ends (lane, group, time, the variables a lane must and must not see), then sleeps and
-# exits as its GROUP says: `fail` exits 3, `slow` sleeps 30 s, any other group sleeps 1 s.
+# it ends (lane, group (`-` for none), time, the variables a lane must and must not see),
+# then sleeps and exits as its GROUP says: `fail` exits 3, `slow` sleeps 30 s, any other
+# group sleeps 1 s. The groups `g1` and `g2` write `<group>.txt` into POTTS_DEVICE_IR_DIR,
+# as the two device suites write their scans. Run on `check.jl` (the gate's device check),
+# it exits 0 when that directory holds exactly two `.txt` files, else 4.
 const STUB = raw"""
 #!/bin/bash
 case " $* " in *Pkg.precompile*) echo "precompile" >> "$STUB_LOG"; exit 0 ;; esac
 now() { date +%s.%N; }
-echo "start $POTTS_LANE_NAME $GROUP $(now) shard=$POTTS_TEST_SHARD cpu=$POTTS_LANE_CPU \
-run_id=${KAIMON_TEST_RUN_ID:-} profile=${KAIMON_TEST_PROFILE:-}" >> "$STUB_LOG"
-case $GROUP in fail) s=0.5; code=3 ;; slow) s=30; code=0 ;; *) s=1; code=0 ;; esac
+g=${GROUP:--}
+echo "start $POTTS_LANE_NAME $g $(now) shard=${POTTS_TEST_SHARD:-} \
+cpu=${POTTS_LANE_CPU:-} run_id=${KAIMON_TEST_RUN_ID:-} profile=${KAIMON_TEST_PROFILE:-} \
+ir=${POTTS_DEVICE_IR_DIR:-}" >> "$STUB_LOG"
+case $g in fail) s=0.5; code=3 ;; slow) s=30; code=0 ;; *) s=1; code=0 ;; esac
+case $g in g1|g2) echo "scan of $g" > "$POTTS_DEVICE_IR_DIR/$g.txt" ;; esac
+case " $* " in *check.jl*)
+    n=$(find "$POTTS_DEVICE_IR_DIR" -maxdepth 1 -name '*.txt' | wc -l)
+    s=0.2; [ "$n" -eq 2 ] && code=0 || code=4 ;;
+esac
 sleep "$s"
-echo "end $POTTS_LANE_NAME $GROUP $(now)" >> "$STUB_LOG"
+echo "end $POTTS_LANE_NAME $g $(now)" >> "$STUB_LOG"
 exit "$code"
+"""
+
+# a gate table with a device check: two lanes of the set DEV that write the IR scans (only
+# when a pattern selects them) and one host lane, all at once
+const CHECK_FIXTURE = """
+all = ["a"]
+[a]
+tags = ["a"]
+[g1]
+tags = ["g1"]
+[g2]
+tags = ["g2"]
+[g_nowrite]
+tags = ["g_nowrite"]
+[fail]
+tags = ["fail"]
+[Gate]
+max_lanes = 3
+lane_timeout = 5
+rocm_check = "check.jl"
+rocm_check_set = "DEV"
+[[Gate.lanes]]
+name = "D1"
+set = "DEV"
+group = "g1"
+default = false
+[[Gate.lanes]]
+name = "D2"
+set = "DEV"
+group = "g2"
+default = false
+[[Gate.lanes]]
+name = "H1"
+group = "a"
 """
 
 # a gate table with five lanes, at most two at once, three seconds per process
@@ -292,8 +336,8 @@ end
     root = PottsTestRunner.load_groups(TESTDIRS["Potts"])
     models = PottsTestRunner.load_groups(TESTDIRS["PottsModels"])
     heavy = (
-        (root, "GPU"), (root, "PottsModels"), (root, "All"), (models, "core"),
-        (models, "All"),
+        (root, "GPU"), (root, "GPU_corepde"), (root, "GPU_potts"), (root, "PottsModels"),
+        (root, "All"), (models, "core"), (models, "All"),
     )
     withenv("KAIMON_TEST_RUN_ID" => "7") do
         for (t, g) in heavy
@@ -355,19 +399,49 @@ end
     t = PottsTestRunner.load_groups(TESTDIRS["Potts"])
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     models = ["PottsModels-$k-of-3" for k in 1:3]
-    libs = ["CorePotts", "LatticeFields", "MakiePotts", "Multithreaded"]
+    tail = ["LatticeFields", "MakiePotts", "Multithreaded"]
     # longest first: a free core set takes the next lane, so the short ones fill the tail
-    @test [l.name for l in lanes] == ["GPU", "Potts", "LatticePDE", models..., libs...]
+    @test [l.name for l in lanes] == [
+        "GPU-CorePDE", "Potts", "GPU-Potts", "LatticePDE", "CorePotts", models..., tail...,
+    ]
     @test [l.set for l in lanes] == [
-        "GPU", "Potts", "Libs", "PottsModels", "PottsModels", "PottsModels",
-        "Libs", "Libs", "Libs", "Libs",
+        "GPU", "Potts", "GPU", "Libs", "Libs", "PottsModels", "PottsModels", "PottsModels",
+        "Libs", "Libs", "Libs",
     ]
     # one group per lane: each library group gets its own lane and process
-    @test all(l -> l.groups == [l.name], lanes[[1:3; 7:10]])
-    @test [l.shard for l in lanes[4:6]] == ["1/3", "2/3", "3/3"]
-    @test all(l -> l.threads == 4, lanes[4:6])
-    @test !lanes[1].default && all(l -> l.default, lanes[2:end])
-    @test t.groups["Gate"]["max_lanes"] == 5 && t.groups["Gate"]["lane_timeout"] == 5400
+    @test all(l -> l.groups == [l.name], lanes[[2; 4:5; 9:11]])
+    @test lanes[1].groups == ["GPU_corepde"] && lanes[3].groups == ["GPU_potts"]
+    @test [l.shard for l in lanes[6:8]] == ["1/3", "2/3", "3/3"]
+    @test all(l -> l.threads == 4, lanes[6:8])
+    # the GPU lanes run only when a pattern selects them
+    @test all(l -> l.default == (l.set != "GPU"), lanes)
+    gate = t.groups["Gate"]
+    @test gate["max_lanes"] == 6 && gate["lane_timeout"] == 5400
+    # no test dropped: the GPU lanes run the members of GROUP=GPU, each exactly once
+    # a `<Package>_<group>` member is not a key of the root table: it is a leaf
+    function leaves(g)
+        members = get(get(t.groups, g, Dict{String, Any}()), "groups", nothing)
+        return members === nothing ? [g] : reduce(vcat, leaves.(members))
+    end
+    gpu_lanes = [g for l in lanes if l.set == "GPU" for g in l.groups]
+    lane_leaves = reduce(vcat, leaves.(gpu_lanes))
+    @test sort(lane_leaves) == sort(leaves("GPU"))
+    @test allunique(lane_leaves)
+    @test Set(leaves("GPU")) ==
+        Set(["LatticeFields_gpu", "LatticePDE_gpu", "CorePotts_gpu", "Potts_gpu"])
+    # the halves run as GROUP=GPU does: on the device, without the :qa items
+    for g in gpu_lanes
+        @test t.groups[g]["device"] == true && t.groups[g]["qa"] == false
+        @test !haskey(t.groups[g], "rocm_check")   # each half holds one of the two scans
+    end
+    # the two suites that write a device IR scan run in lanes of the check set, apart
+    @test gate["rocm_check"] == t.groups["GPU"]["rocm_check"] == "device_coverage.jl"
+    @test gate["rocm_check_set"] == "GPU"
+    scans = ("CorePotts_gpu", "Potts_gpu")
+    @test [count(l -> s in reduce(vcat, leaves.(l.groups)), lanes) for s in scans] == [1, 1]
+    lane_of(s) = only(l for l in lanes if s in reduce(vcat, leaves.(l.groups)))
+    @test all(s -> lane_of(s).set == gate["rocm_check_set"], scans)
+    @test lane_of(scans[1]) !== lane_of(scans[2])
     # the gate is not a group of items, and All does not run it
     @test !PottsTestRunner.is_item_group(t.groups["Gate"])
     @test !("Gate" in t.settings["all"])
@@ -395,6 +469,27 @@ end
     @test occursin("max_lanes", load("max_lanes = 0\n" * lane("group = \"a\"\n")))
     @test occursin("lane_timeout", load("lane_timeout = -1\n" * lane("group = \"a\"\n")))
     @test occursin("no lanes", load("max_lanes = 2\n"))
+    # the device check: both keys, a lane set, and a script of the test directory
+    function load_check(toml)
+        dir = table_dir(base * toml)
+        write(joinpath(dir, "check.jl"), "")
+        return argument_error(() -> PottsTestRunner.load_groups(dir))
+    end
+    a_lane = lane("group = \"a\"\n")
+    msg = load_check("rocm_check = \"check.jl\"\nrocm_check_set = \"nope\"\n" * a_lane)
+    @test occursin("rocm_check_set = \"nope\" names no lane set", msg)
+    @test occursin("the lane sets: x", msg)
+    msg = load_check("rocm_check = \"gone.jl\"\nrocm_check_set = \"x\"\n" * a_lane)
+    @test occursin("rocm_check = \"gone.jl\": no file", msg)
+    msg = load_check("rocm_check_set = \"x\"\n" * a_lane)
+    @test occursin("go together", msg) && occursin("rocm_check = nothing", msg)
+    msg = load_check("rocm_check = \"check.jl\"\n" * a_lane)
+    @test occursin("go together", msg) && occursin("rocm_check_set = nothing", msg)
+    # control: the same table with both keys right loads
+    dir = table_dir(base * "rocm_check = \"check.jl\"\nrocm_check_set = \"x\"\n" * a_lane)
+    write(joinpath(dir, "check.jl"), "")
+    @test only(PottsTestRunner.gate_lanes(PottsTestRunner.load_groups(dir), "Gate")).set ==
+        "x"
 end
 
 @testitem "test runner: the gate's pattern selects lanes by their set" setup = [
@@ -404,13 +499,14 @@ end
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     pick(p) = [l.name for l in PottsTestRunner.select_lanes(lanes, p)]
     models = ["PottsModels-$k-of-3" for k in 1:3]
-    libs = ["CorePotts", "LatticeFields", "MakiePotts", "Multithreaded"]
-    @test pick(nothing) == ["Potts", "LatticePDE", models..., libs...]  # the default lanes
-    @test pick(r"GPU") == ["GPU"]
-    @test pick(r"Potts|Libs") == ["Potts", "LatticePDE", libs...]  # a full match: no shards
-    @test pick(r"Libs") == ["LatticePDE", libs...]
+    tail = ["LatticeFields", "MakiePotts", "Multithreaded"]
+    libs = ["LatticePDE", "CorePotts", tail...]
+    @test pick(nothing) == ["Potts", "LatticePDE", "CorePotts", models..., tail...]
+    @test pick(r"GPU") == ["GPU-CorePDE", "GPU-Potts"]
+    @test pick(r"Potts|Libs") == ["Potts", libs...]  # a full match: no shards
+    @test pick(r"Libs") == libs
     @test pick(r"PottsModels") == models
-    @test pick(r"gpu"i) == ["GPU"]
+    @test pick(r"gpu"i) == ["GPU-CorePDE", "GPU-Potts"]
     @test pick(r"GPU|Potts|Libs|PottsModels") == [l.name for l in lanes]
     msg = argument_error(() -> pick(r"Pott"))
     @test occursin("no lane", msg) && occursin("PottsModels", msg)
@@ -485,6 +581,90 @@ end
     @test !any(l -> startswith(l, "b "), summary)
     # each lane has its own log
     @test all(n -> isfile(joinpath(logs, n * ".log")), ("L1", "L2", "L3", "L4", "L5"))
+end
+
+@testitem "test runner: the gate checks the device IR once, after its lanes" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner, :subprocess] begin
+    Sys.isunix() || return                   # the stub is a shell script
+    # One gate run of CHECK_FIXTURE (with `swap` applied to the table) on the device `gpu`,
+    # with a stale scan of an earlier run in <logs>/device-ir. The gate's own environment
+    # sets POTTS_DEVICE_IR_DIR, which a lane outside the check set must not see.
+    function gate_run(; pattern = ["DEV|H1"], gpu = "rocm", swap = nothing)
+        dir = table_dir(swap === nothing ? CHECK_FIXTURE : replace(CHECK_FIXTURE, swap))
+        write(joinpath(dir, "check.jl"), "")
+        stub = joinpath(dir, "lane-stub.sh")
+        write(stub, STUB)
+        chmod(stub, 0o755)
+        log, logs = joinpath(dir, "stub.log"), joinpath(dir, "logs")
+        irdir = mkpath(joinpath(logs, "device-ir"))
+        write(joinpath(irdir, "old.txt"), "a scan of an earlier run")
+        env = (
+            "POTTS_LANE_JULIA" => stub, "STUB_LOG" => log, "POTTS_GATE_LOGS" => logs,
+            "POTTS_LANE_CPUS" => "c1;c2;c3", "POTTS_LANE_GRACE" => "0", "GROUP" => "Gate",
+            "POTTS_GPU" => gpu, "POTTS_DEVICE_IR_DIR" => joinpath(dir, "outer-ir"),
+            "POTTS_TEST_NAME" => nothing, "KAIMON_TEST_RUN_ID" => nothing,
+        )
+        ts = withenv(env...) do
+            @testset Collect "probe" begin
+                PottsTestRunner.run_tests(dir, pattern)
+            end
+        end
+        gate = only(ts.results)
+        ev = stub_events(log)
+        return (;
+            byname = Dict(r.description => r for r in gate.results), irdir, ev,
+            starts = Dict(e[2] => e for e in ev if e[1] == "start"),
+            ends = Dict(e[2] => e[4] for e in ev if e[1] == "end"),
+            summary = readlines(joinpath(logs, "summary.txt")),
+        )
+    end
+    passed(r, name) = all(x -> x isa Test.Pass, r.byname[name].results)
+    ir(e) = match(r"\bir=(\S*)", e[5])[1]
+    line(r) = only(l for l in r.summary if startswith(l, "device-coverage "))
+    check_runs(r) = count(e -> e[1] == "start" && e[2] == "device-coverage", r.ev)
+
+    # both lanes of the set write their scan: the check runs once, after both, and passes
+    ok = gate_run()
+    @test sort!(collect(keys(ok.byname))) == ["D1", "D2", "H1", "device-coverage"]
+    @test all(n -> passed(ok, n), keys(ok.byname))
+    @test check_runs(ok) == 1
+    @test ok.starts["device-coverage"][4] >= max(ok.ends["D1"], ok.ends["D2"])
+    @test ir(ok.starts["D1"]) == ir(ok.starts["D2"]) == ok.irdir
+    @test ir(ok.starts["device-coverage"]) == ok.irdir
+    @test occursin("cpu=c1", ok.starts["device-coverage"][5])
+    @test ir(ok.starts["H1"]) == ""          # a host lane gets no IR directory
+    @test sort!(readdir(ok.irdir)) == ["g1.txt", "g2.txt"]   # the stale scan is gone
+    @test occursin("exit 0", line(ok))
+
+    # negative control: a lane of the set exits 0 without its scan; the check fails (the
+    # stale scan would have made two files)
+    nowrite = gate_run(; swap = "group = \"g2\"" => "group = \"g_nowrite\"")
+    @test passed(nowrite, "D1") && passed(nowrite, "D2") && passed(nowrite, "H1")
+    @test !passed(nowrite, "device-coverage")
+    @test readdir(nowrite.irdir) == ["g1.txt"]
+    @test occursin("exit 4", line(nowrite))
+
+    # a lane of the set fails: the check does not run, the gate fails through that lane
+    failed = gate_run(; swap = "group = \"g2\"" => "group = \"fail\"")
+    @test sort!(collect(keys(failed.byname))) == ["D1", "D2", "H1"]
+    @test !passed(failed, "D2") && passed(failed, "D1")
+    @test check_runs(failed) == 0
+    @test occursin("not run (failed: D2)", line(failed))
+
+    # not on ROCm: the check is skipped and the summary says so
+    metal = gate_run(; gpu = "metal")
+    @test sort!(collect(keys(metal.byname))) == ["D1", "D2", "H1"]
+    @test all(n -> passed(metal, n), keys(metal.byname))
+    @test check_runs(metal) == 0
+    @test occursin("not run (device metal, not rocm)", line(metal))
+
+    # no lane of the set selected: no IR directory, no check, no summary line
+    host = gate_run(; pattern = String[])
+    @test collect(keys(host.byname)) == ["H1"]
+    @test ir(host.starts["H1"]) == "" && check_runs(host) == 0
+    @test !any(l -> startswith(l, "device-coverage "), host.summary)
+    @test readdir(host.irdir) == ["old.txt"]
 end
 
 @testitem "test runner: the gate runs no more lanes at once than it has core sets" setup = [
