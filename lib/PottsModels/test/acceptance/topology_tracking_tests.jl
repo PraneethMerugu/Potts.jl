@@ -981,7 +981,7 @@ end
 @testitem "topology tracking: track on the device (CheckerboardCPM, Float32)" setup = [
     TopologyTrackingSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "topology tracking: track on the device (CheckerboardCPM, Float32)" begin
         if ON_DEVICE
