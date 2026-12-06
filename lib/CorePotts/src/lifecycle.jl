@@ -234,7 +234,10 @@ the copy order.
 - `normal = AlongMinorAxis()`: `normal(st, p, ctx, key, mcs, c) -> NTuple{N}`, the normal
   of the division plane through the centroid: [`AlongMinorAxis()`](@ref AlongMinorAxis),
   [`AlongMajorAxis()`](@ref AlongMajorAxis), [`RandomPlane()`](@ref RandomPlane), or any
-  function that returns a vector.
+  function that returns a vector. The daughter takes the sites on the side that the
+  normal points to, and the sites on the plane stay with the cell (see
+  [`CanonicalSide`](@ref)). Wrap a normal in [`SidedPlane`](@ref) with
+  [`RandomSide()`](@ref RandomSide) to give the daughter a random side.
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
   The default keeps the cell's kind. With `rules = true` it takes the rule index as a
   seventh argument.
@@ -649,6 +652,77 @@ end
     )
     return _random_unit(T, r, Val(ndims(ctx.lattice)))
 end
+const STREAM_DIVISION_SIDE = stream_id("CorePotts.division_side")
+
+"""
+    CanonicalSide()
+
+The division side that a plane's normal fixes: the daughter takes the sites on the side
+that the normal points to. Sites on the plane stay with the dividing cell. A site is on
+the plane when its offset from the centroid along the normal is within a few rounding
+errors of zero, so the result does not depend on the rounding of the normal.
+
+This is the side of a bare normal. `SidedPlane(normal, CanonicalSide())` is the same as
+`normal`.
+
+See also [`RandomSide`](@ref), [`SidedPlane`](@ref).
+"""
+struct CanonicalSide end
+
+"""
+    RandomSide()
+
+A division side drawn at random: a fair coin flips the plane's normal before the split, so
+each half of the cell goes to the daughter with probability 1/2. Sites on the plane stay
+with the dividing cell, as with [`CanonicalSide`](@ref). The coin is addressed by the
+seed, the MCS and the cell number and generation, so it is the same on every backend.
+
+See also [`SidedPlane`](@ref).
+"""
+struct RandomSide end
+
+"""
+    SidedPlane(normal, side)
+
+A division plane functor: the plane of `normal` (a functor such as
+[`AlongMinorAxis()`](@ref AlongMinorAxis), or any function
+`normal(st, p, ctx, key, mcs, c) -> NTuple{N}`) with the side rule `side`
+([`RandomSide()`](@ref RandomSide) or [`CanonicalSide()`](@ref CanonicalSide)), for the
+`normal` and `cluster_normal` of a [`Lifecycle`](@ref).
+
+# Arguments
+- `normal`: the plane normal.
+- `side`: the side rule.
+
+# Examples
+```julia
+lc = Lifecycle(divide_big; normal = SidedPlane(AlongMinorAxis(), RandomSide()))
+```
+"""
+struct SidedPlane{NO, S}
+    normal::NO
+    side::S
+    function SidedPlane(normal::NO, side::S) where {NO, S}
+        side isa Union{RandomSide, CanonicalSide} ||
+            throw(ArgumentError("SidedPlane: `side` is `RandomSide()` or \
+                `CanonicalSide()`, got $(repr(side))"))
+        return new{NO, S}(normal, side)
+    end
+end
+
+@inline function (s::SidedPlane{NO, CanonicalSide})(st, p, ctx, key, mcs, c) where {NO}
+    return s.normal(st, p, ctx, key, mcs, c)
+end
+@inline function (s::SidedPlane{NO, RandomSide})(st, p, ctx, key, mcs, c) where {NO}
+    n = s.normal(st, p, ctx, key, mcs, c)
+    # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+    r = draw(
+        key, mcs, cell_entity(c, @inbounds st.cell.generation[c]),
+        STREAM_DIVISION_SIDE
+    )
+    return isodd(r[1]) ? map(-, n) : n
+end
+
 @inline function _random_unit(::Type{T}, r, ::Val{2}) where {T}
     θ = 2T(π) * uniform(T, r[1])
     return (cos(θ), sin(θ))

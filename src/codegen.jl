@@ -3209,8 +3209,8 @@ function _lifecycle(c::CompiledPottsSystem, T)
     cellids = filter(i -> getfield(c, :divisions)[i].domain isa CellDomain, ids)
     clusterids = filter(i -> getfield(c, :divisions)[i].domain isa ClusterDomain, ids)
     return CorePotts.Lifecycle(
-        trigger; normal = _division_normal(getfield(c, :divisions)[cellids], T),
-        cluster_normal = _division_normal(getfield(c, :divisions)[clusterids], T),
+        trigger; normal = _division_normal(c, getfield(c, :divisions)[cellids], T),
+        cluster_normal = _division_normal(c, getfield(c, :divisions)[clusterids], T),
         divide! = _division_rules(c, cellids, T, :parent, ruled),
         cluster_divide! = _division_rules(
             c, clusterids, T, :(CorePotts.cluster_of(st.cell, parent)), ruled
@@ -3637,28 +3637,65 @@ function _release(c::CompiledPottsSystem)
     )
 end
 
-# the plane of one domain's divisions (the rules of a domain share it)
-function _division_normal(divisions, T)
+# the plane of one domain's divisions (the rules of a domain share it), and its side: a
+# `RandomSide()` plane is wrapped in `CorePotts.SidedPlane` (a `CanonicalSide()` one is the
+# normal itself)
+function _division_normal(c::CompiledPottsSystem, divisions, T)
     isempty(divisions) && return CorePotts.AlongMinorAxis{T}()
-    alongs = unique(
-        d -> d.along isa Tuple ? ("tuple", d.along) : typeof(d.along),
+    planes = unique(
+        d -> (d.along isa Tuple ? ("tuple", d.along) : typeof(d.along), d.side),
         divisions
     )
-    length(alongs) == 1 ||
-        throw(ArgumentError("divisions of one domain with different planes are not \
-            supported yet"))
-    along = divisions[1].along
-    if along isa AlongMinor
-        return CorePotts.AlongMinorAxis{T}()
-    elseif along isa AlongMajor
-        return CorePotts.AlongMajorAxis{T}()
-    elseif along isa AlongRandom
-        return CorePotts.RandomPlane{T}()
-    else
+    length(planes) == 1 ||
+        throw(ArgumentError("divisions of one domain with different planes or sides are \
+            not supported yet"))
+    normal = _division_plane(c, divisions[1].along, T)
+    divisions[1].side isa CorePotts.RandomSide || return normal
+    return CorePotts.SidedPlane(normal, CorePotts.RandomSide())
+end
+_division_plane(c, ::AlongMinor, T) = CorePotts.AlongMinorAxis{T}()
+_division_plane(c, ::AlongMajor, T) = CorePotts.AlongMajorAxis{T}()
+_division_plane(c, ::AlongRandom, T) = CorePotts.RandomPlane{T}()
+# a normal vector: numbers (as written), or cell-scope expressions of the dividing cell
+# (the root, for a cluster division) before the division
+function _division_plane(c, along::Tuple, T)
+    if all(v -> v isa Real && !(v isa Num), along)
         return _rgf(
             :((st, p, ctx, key, mcs, c) -> $(Expr(:tuple, map(v -> T(v), along)...)))
         )
     end
+    env = _cell_env(T, :c, getfield(c, :gather_names); mcs = :mcs, key = :key)
+    comps = map(v -> :($T($(lower(v, env)))), along)
+    return _rgf(:((st, p, ctx, key, mcs, c) -> $(Expr(:tuple, comps...))))
+end
+
+# A division state rule's environment: the parent's, with `daughter` (1) bound
+_division_env(T, rn) = _cell_env(
+    T, :parent, rn; mcs = :mcs, key = :key, extra = (:daughter => :(Int32(1)),)
+)
+# The two values of a division state rule evaluated for each cell. A rule reading `daughter`
+# reads each cell's own state (its trackers, id and draws; `daughter` is 1 for the cell
+# that keeps the parent's id, 2 for the new cell). Otherwise a drawing rule (D-150) reads
+# the parent, and only its draws are keyed by each cell's id and generation (the new
+# cell's generation is already incremented).
+function _division_values(r, T, rn)
+    vp = lower(r, _division_env(T, rn))
+    vd = if _uses_builtin(r, :daughter)
+        lower(
+            r, _cell_env(
+                T, :daughter, rn; mcs = :mcs, key = :key,
+                extra = (:daughter => :(Int32(2)),)
+            )
+        )
+    else
+        lower(
+            r, _cell_env(
+                T, :parent, rn; mcs = :mcs, key = :key,
+                extra = (:__draw => (:key, :mcs, _cell_entity(:daughter)),)
+            )
+        )
+    end
+    return vp, vd
 end
 
 # daughter state rules of one domain (the rules `ids` of the model). Each runs for the rule
@@ -3683,25 +3720,15 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
                     block, :(@inbounds st.cell.$name[parent] /= 2),
                     :(@inbounds st.cell.$name[daughter] = st.cell.$name[parent])
                 )
-            elseif _has_draw(r)
-                # a drawing rule is evaluated for each daughter (D-150): the parent's draws
-                # are keyed by its id and generation, the daughter's by hers (her generation
-                # is already incremented); everything else reads the parent
-                vp = lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key))
-                vd = lower(
-                    r,
-                    _cell_env(
-                        T, :parent, rn; mcs = :mcs, key = :key,
-                        extra = (:__draw => (:key, :mcs, _cell_entity(:daughter)),)
-                    )
-                )
+            elseif _uses_builtin(r, :daughter) || _has_draw(r)
+                vp, vd = _division_values(r, T, rn)
                 push!(
                     block, :(vp = $vp), :(vd = $vd),
                     :(@inbounds st.cell.$name[parent] = vp),
                     :(@inbounds st.cell.$name[daughter] = vd)
                 )
             else
-                v = lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key))
+                v = lower(r, _division_env(T, rn))
                 push!(
                     block, :(v = $v), :(@inbounds st.cell.$name[parent] = v),
                     :(@inbounds st.cell.$name[daughter] = v)

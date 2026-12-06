@@ -85,7 +85,7 @@ const BUILTIN_NAMES = (
     :major_length, :local_components, :ring_arcs,
     :ring_cells, :ring_medium, :direction, :euler, :euler_full, :pieces, :pieces_full,
     :largest_piece,
-    :largest_piece_full, :birth, :pivot, :angle, :curvature,
+    :largest_piece_full, :birth, :pivot, :angle, :curvature, :daughter,
 )
 
 # A built-in is an MTK input `name(t)`: the CPM supplies its value wherever it is read.
@@ -2356,17 +2356,22 @@ function update(phase::Symbol, e::Every, eqs::AbstractVector{<:Equation})
 end
 
 """
-    @divide cells(kinds) [Every(n)] when = cond, along = normal, x => rule, …
-    @divide clusters(kinds) [Every(n)] when = cond, along = normal, x => rule, …
+    @divide cells(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
+    @divide clusters(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
 
 A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`,
 `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), `RandomPlane()`, or a
-vector expression), daughter state rules `x => value` (applied to both parent and daughter)
-or `x => Split()`, and at most one `kind => k`: the daughter's kind (a kind or an
-expression of the parent's variables, such as `ifelse(rand() < q, stem, progenitor)`; by
-default the parent's kind). The parent keeps its kind. `when`, `along` and `kind` read
-the parent before the division; the state rules run after the split, when the volume and
-the other trackers of parent and daughter are their own. With `clusters`,
+vector expression such as `(cos(θ), sin(θ))` or `rand(((1, 0), (0, 1)))`, a plane drawn
+from a set), `side` (`CanonicalSide()`, the default: the daughter takes the side the normal
+points to; `RandomSide()`: a fair coin per division), daughter state rules `x => value`
+(applied to both parent and daughter) or `x => Split()`, and at most one `kind => k`: the
+daughter's kind (a kind or an expression of the parent's variables, such as
+`ifelse(rand() < q, stem, progenitor)`; by default the parent's kind). The parent keeps its
+kind. `when`, `along` and `kind` read the parent before the division; the state rules run
+after the split, when the volume and the other trackers of parent and daughter are their
+own. A state rule value that reads `daughter` is evaluated once for each cell, with its own
+trackers and draws: `daughter` is 1 for the cell that keeps the parent's id and 2 for the
+new cell. With `clusters`,
 a compartment cluster whose root is of `kinds` divides as a unit when `when` holds at the
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
 cluster centroid and the state rules apply to every member.
@@ -2379,6 +2384,7 @@ struct DivideRule
     domain::Union{CellDomain, ClusterDomain}
     when::Any
     along::Any
+    side::Union{CorePotts.RandomSide, CorePotts.CanonicalSide}
     rules::Vector{Pair{Any, Any}}
     every::Int
 end
@@ -2425,7 +2431,7 @@ end
 
 """
     Potts.divide(domain, [Every(n)], x => rule, …; when, along = principal_axis(),
-        every = nothing)
+        side = CanonicalSide(), every = nothing)
 
 The division rule of `@divide`, for models built without the macro.
 
@@ -2434,7 +2440,9 @@ The division rule of `@divide`, for models built without the macro.
 - `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
 - `x => rule`: the daughter state rules (`Split()`, a value, or `kind => k`).
 - `when`: the condition, a cell-scope expression. It is required.
-- `along`: the division plane.
+- `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple of
+  numbers or cell-scope expressions, one per lattice axis.
+- `side`: which side of the plane the daughter takes, `CanonicalSide()` or `RandomSide()`.
 
 # Returns
 - A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
@@ -2443,11 +2451,37 @@ See also [`Potts.transition`](@ref), [`Potts.retire`](@ref).
 """
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
-        when = nothing, along = AlongMinor(), every = nothing
+        when = nothing, along = AlongMinor(), side = CorePotts.CanonicalSide(),
+        every = nothing
     )
     when === nothing && throw(_missing_when("@divide", "cells(a)"))
+    side isa Union{CorePotts.RandomSide, CorePotts.CanonicalSide} ||
+        throw(ArgumentError("@divide: `side` is `RandomSide()` or `CanonicalSide()`; \
+            got $(repr(side))"))
     n, rest = _rule_cadence("@divide", args, every)
-    return DivideRule(d, when, along, _state_rules("@divide", rest), n)
+    return DivideRule(d, when, _as_along(along), side, _state_rules("@divide", rest), n)
+end
+
+# a division plane `along`: an axis marker or `RandomPlane()` (also the CorePotts types),
+# or the normal as a tuple of numbers or model expressions (a vector quantity converts)
+_as_along(a::Union{AlongMinor, AlongMajor, AlongRandom}) = a
+_as_along(::CorePotts.AlongMinorAxis) = AlongMinor()
+_as_along(::CorePotts.AlongMajorAxis) = AlongMajor()
+_as_along(::CorePotts.RandomPlane) = AlongRandom()
+_as_along(a::AbstractVector) = _as_along(Tuple(a))
+function _as_along(a)
+    a isa Tuple && !isempty(a) && all(_is_scalar_item, a) && return a
+    throw(ArgumentError("@divide: `along` is `principal_axis()`, `major_axis()`, \
+        `minor_axis()`, `RandomPlane()` or a normal vector, a tuple of numbers or model \
+            expressions such as `(cos(θ), sin(θ))`; got $(repr(a))"))
+end
+# a model expression, not a plain number
+_is_expr_item(x) = !(x isa Real) || x isa Num
+"""The model expressions of a division plane: its normal's components that are not
+numbers."""
+function _along_exprs(d::DivideRule)
+    d.along isa Tuple || return Any[]
+    return Any[x for x in d.along if _is_expr_item(x)]
 end
 
 # the state rules `x => value` of a lifecycle rule; vector quantities component-wise (a
@@ -3560,7 +3594,8 @@ const DSL = (;
     pieces = PIECES, distinct = DISTINCT,
     Volume, Surface, Adhesion, Chemotaxis, saturating, saturating_linear,
     principal_axis = _principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
-    RandomPlane = _random_plane, Split, ExplicitEuler, RK4, Adaptive, Every,
+    RandomPlane = _random_plane, RandomSide = CorePotts.RandomSide,
+    CanonicalSide = CorePotts.CanonicalSide, Split, ExplicitEuler, RK4, Adaptive, Every,
     rand = _rand, randn = _randn, count = _Count(),
     centroid = _centroid, displacement = _displacement, integral = _integral,
     dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,

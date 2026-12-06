@@ -3,23 +3,29 @@
 ## Division: `@divide`
 
 A division rule reads `@divide cells(k₁, k₂, …) [Every(n)] when = condition, along = plane,
-x => rule, …`:
+side = s, x => rule, …`:
 
 | Part | Meaning |
 |---|---|
 | `cells(k…)` | the kinds that divide by this rule (`cells`: every kind) |
 | `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
 | `when` | a cell-scope condition: `volume`, cell variables, component variables, `mcs`, `rand()` |
-| `along` | the division plane: `RandomPlane()` (uniformly random), `principal_axis()` (across the long axis, the default), `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), or a fixed normal `(1.0, 0.0)` |
-| `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter |
+| `along` | the division plane: `RandomPlane()` (uniformly random), `principal_axis()` (across the long axis, the default), `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), or a normal vector, one component per lattice axis: fixed `(1.0, 0.0)`, an expression of the cell `(cos(θ), sin(θ))`, or drawn from a set `rand(((1, 0), (0, 1)))` |
+| `side` | which side of the plane the daughter takes: `CanonicalSide()` (the side the normal points to, the default) or `RandomSide()` (a fair coin for each division) |
+| `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `rand(set)`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter; a value that reads `daughter` is evaluated for each daughter with its own state (`daughter` is 1 for the cell that keeps the number, 2 for the new cell) |
 | `x => Split()` | halve the parent's `x` between the daughters |
 | `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
 
 Rules run at the end of the MCS. The daughter takes a new cell number and its sites are
-on one side of the plane through the centroid; state without a rule is copied. The `when`
-condition, the plane and `kind =>` read the parent before the division. The `x => …`
-rules run after the split, when the volume, moments and contacts of the parent and the
-daughter are already their own: `volume` in a rule's value is the parent's new volume.
+on one side of the plane through the centroid; state without a rule is copied. Sites on
+the plane stay with the parent. A plane expression reads the cell's variables, built-ins,
+parameters, `mcs`, `centroid` and `rand()`; it cannot read folds, integrals, histories or
+references. If its value is the zero vector, no site moves and no daughter is born. The
+rule `clock => ifelse(daughter == 1, 0.0, rand())` sets the parent's clock to 0 and draws
+the new cell's. The `when` condition, the plane and `kind =>` read the parent before the
+division. The `x => …` rules run after the split, when the volume, moments and contacts
+of the parent and the daughter are already their own: `volume` in a rule's value is the
+parent's new volume (the new cell's in a rule that reads `daughter`).
 Several rules are tried in order and the first that fires for a cell wins. A problem
 reserves `capacity` cell slots (by default twice the initial cells plus 64); pass a larger
 `capacity` for long growth runs. When the slots run out, divisions wait and a warning says

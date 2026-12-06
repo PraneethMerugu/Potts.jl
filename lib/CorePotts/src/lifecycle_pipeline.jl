@@ -250,6 +250,7 @@ end
 _plane(::AlongMinorAxis, ::Type{T}) where {T} = AlongMinorAxis{T}()
 _plane(::AlongMajorAxis, ::Type{T}) where {T} = AlongMajorAxis{T}()
 _plane(::RandomPlane, ::Type{T}) where {T} = RandomPlane{T}()
+_plane(s::SidedPlane, ::Type{T}) where {T} = SidedPlane(_plane(s.normal, T), s.side)
 _plane(normal, ::Type) = normal
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
@@ -1316,16 +1317,35 @@ _walk_replays(::typeof(_lc_owner)) = Val(true)
 (anchor `a`); without the moment trackers (`a = nothing`) there is no division."""
 @inline _lc_side(::Nothing, e, x) = false
 @inline function _lc_side(a, e, x)
-    N = ndims(e.lat)
-    T = eltype(e.normal)
-    δ = min_image(e.lat, x, a)
-    offset = embed(e.lat, ntuple(q -> T(δ[q]) - e.center[q], Val(N)))
-    side = e.bias
-    for q in 1:N
-        side += T(offset[q]) * e.normal[q]
-    end
-    return side > 0
+    return _daughter_side(e.lat, min_image(e.lat, x, a), e.center, e.normal, e.bias)
 end
+"""
+Whether the site at offset `δ` from the anchor lies on the daughter's side of the plane
+through `center` (relative to the anchor) with `normal` and offset `bias`. A site on the
+plane stays with the cell (`CanonicalSide`): the offset along the normal must exceed its
+rounding bound, `_SIDE_ULPS` units of `eps(T)` times `(‖δ‖₁ + ‖center‖₁) max|nᵢ| + |bias|`,
+so that rounding (of the centroid, the embedding or the normal, whose components carry
+errors relative to its largest one: `cos(π/2) ≠ 0`) does not move a site that lies on the
+plane in exact arithmetic.
+"""
+@inline function _daughter_side(lat, δ, center, normal, bias)
+    N = ndims(lat)
+    T = eltype(normal)
+    offset = embed(lat, ntuple(q -> T(δ[q]) - center[q], Val(N)))
+    side = bias
+    reach = zero(T)
+    big = zero(T)
+    for q in 1:N
+        side += T(offset[q]) * normal[q]
+        reach += abs(T(δ[q])) + abs(center[q])
+        big = max(big, abs(normal[q]))
+    end
+    return side > T(_SIDE_ULPS) * eps(T) * (reach * big + abs(bias))
+end
+# the rounding bound of `_daughter_side` in units of eps: the offset sums at most 3 axes,
+# each a subtraction, an embedding (coefficients of size ≤ 1) and a product, on a centroid
+# and a normal that carry a few rounding errors of their own
+const _SIDE_ULPS = 32
 
 """
 The target hook (regions, after the walked prefix is known): the record target of walked

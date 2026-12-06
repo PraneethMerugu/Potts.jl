@@ -81,10 +81,13 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
     end
     fu(u::Update) = keep(u, Update(u.phase, f(u.eq.lhs) ~ f(u.eq.rhs), u.every))
     fq(eq::Equation) = keep(eq, f(eq.lhs) ~ f(eq.rhs))
+    # a plane's components: a number stays one (a numeric plane's code is unchanged)
+    fa(x) = x isa Real && !(x isa Num) ? x : f(x)
     function fv(d::DivideRule)
         return keep(
             d, DivideRule(
-                d.domain, f(d.when), d.along,
+                d.domain, f(d.when), d.along isa Tuple ? map(fa, d.along) : d.along,
+                d.side,
                 Pair{Any, Any}[f(k) => (r isa Split ? r : f(r)) for (k, r) in d.rules],
                 d.every
             )

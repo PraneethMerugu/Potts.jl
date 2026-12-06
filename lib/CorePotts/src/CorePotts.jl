@@ -51,7 +51,7 @@ export is_boundary_site, count_neighbors, CellReduce, ContactGraph, contact_grap
 export Lifecycle, SiteSum, SiteMin, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER,
     EVENT_REMOVE,
     EVENT_TRANSITION, AlongMinorAxis,
-    AlongMajorAxis, RandomPlane,
+    AlongMajorAxis, RandomPlane, RandomSide, CanonicalSide, SidedPlane,
     principal_axis, rebuild_trackers!, with_capacity
 export empty_links, linked, link_count, link_slot, add_link!, remove_link!,
     remove_incident!,

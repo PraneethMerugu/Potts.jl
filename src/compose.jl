@@ -463,6 +463,7 @@ function _random_exprs(s::PottsSystem)
             r for d in _p(s, :divisions)
                 for (_, r) in d.rules
         )...,
+        (x for d in _p(s, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(s)..., (r.when for r in _p(s, :link_rules))...,
         (x for b in _p(s, :discrete) for x in b.next)...,
     ]

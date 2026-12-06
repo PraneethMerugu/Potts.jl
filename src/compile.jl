@@ -809,11 +809,19 @@ function _compile_bound(
                 d.when, _CELL_BUILTINS, "a division condition";
                 between_copies = true
             )
+            _check_along(d, length(_p(sys, :lattice).dims))
             kinds = count(((x, _),) -> _is_kind_target(x), d.rules)
             kinds <= 1 || throw(
                 PottsCompileError("@divide: one `kind => …` per rule; got $kinds")
             )
             for (x, r) in d.rules
+                _is_kind_target(x) && !(r isa Split) && _uses_builtin(r, :daughter) &&
+                    throw(
+                    PottsCompileError(
+                        "@divide: `kind => …` reads `daughter`; the daughter's kind is " *
+                            "the new cell's (the parent keeps its kind)"
+                    )
+                )
                 _is_kind_target(x) && r isa Split && throw(
                     PottsCompileError(
                         "@divide: `kind => Split()`; the daughter's kind is a kind, " *
@@ -971,6 +979,7 @@ function _compile_bound(
     scanned = Any[
         all_exprs..., (d.when for d in _p(sys, :divisions))...,
         (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., last.(edge_terms)...,
         (u.eq.lhs for u in _p(sys, :updates) if u.phase === :on_copy)..., (
@@ -1021,10 +1030,7 @@ function _compile_bound(
                     for d in _p(sys, :drives)
             )...,
             (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
-            (
-                x for d in _p(sys, :divisions)
-                    for x in (d.along isa Tuple ? d.along : (d.along,))
-            )...,
+            (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         ]
     )
     (uses_pieces || uses_pieces_full) && !isempty(converts) && throw(
@@ -1761,6 +1767,60 @@ end
 # integer (0: none), or a choice between them
 # `@transition` and `@retire`: cell-scope conditions; a transition's target is a kind of
 # the model and its state rules set distinct cell variables
+# What a division plane may not read: it is evaluated for each dividing cell inside the
+# lifecycle, which maintains no gathers, folds, integrals, histories, bounded draws or cell
+# references for it
+const _ALONG_REFUSED = Any[
+    gather, population, cell_integral, cluster_integral_sum, history_lag, history_window,
+    random_normal_above, cell_alive, cluster_sibling, as_ref, ref_centroid, ref_separation,
+]
+"""
+A division plane `along = (n₁, …)`: one component per lattice axis, not the zero vector,
+each a number or a cell-scope expression of the dividing cell (its variables, built-ins,
+parameters, `mcs`, `centroid` and `rand()`).
+"""
+function _check_along(d::DivideRule, N)
+    d.along isa Tuple || return nothing
+    length(d.along) == N || throw(
+        PottsCompileError(
+            "@divide: `along` has $(length(d.along)) components; the lattice has $N axes"
+        )
+    )
+    all(v -> v isa Real && !(v isa Num) && iszero(v), d.along) && throw(
+        PottsCompileError(
+            "@divide: `along = $(d.along)` is the zero vector; a plane needs a normal"
+        )
+    )
+    for v in d.along
+        v isa Real && !(v isa Num) && continue
+        _check_names(
+            v, _CELL_BUILTINS, "a division plane (`along`)"; between_copies = true
+        )
+        found = Ref{Any}(nothing)
+        _walk(_unwrap(v)) do y
+            iscall(y) || return
+            op = operation(y)
+            (_is_one_of(op, _ALONG_REFUSED) || op isa RelationshipQuery) &&
+                (found[] = op)
+        end
+        found[] === nothing || throw(
+            PottsCompileError(
+                "@divide: `along` reads " *
+                    (found[] isa Function ? "`$(nameof(found[]))`" : "a relationship") *
+                    "; a division plane is an expression of the dividing cell's own \
+                    variables, built-ins, parameters, `mcs`, `centroid` and `rand()`"
+            )
+        )
+        any(((r, _),) -> r === :contact_count, _uses(v)) && throw(
+            PottsCompileError(
+                "@divide: `along` reads `count(… for _ in contacts)`; a division plane \
+                    does not read contact folds"
+            )
+        )
+    end
+    return nothing
+end
+
 function _check_event_rules(sys::PottsSystem)
     nk = length(_p(sys, :kinds)) - 1
     for r in _p(sys, :retirements)
@@ -2389,9 +2449,9 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     for d in _p(sys, :divisions)
         _located(sys, d) do
             lower(d.when, cellenv)
+            foreach(x -> lower(x, cellenv), _along_exprs(d))
             foreach(
-                ((x, r),) -> r isa Split ||
-                    lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key)),
+                ((x, r),) -> r isa Split || _division_values(r, T, rn),
                 d.rules
             )
         end
@@ -2442,7 +2502,9 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             ),
             (u -> u.eq.rhs, _p(sys, :updates)), (eq -> eq.rhs, _p(sys, :equations)),
             (
-                d -> [d.when; [r for (_, r) in d.rules if !(r isa Split)]],
+                d -> [
+                    d.when; _along_exprs(d); [r for (_, r) in d.rules if !(r isa Split)]
+                ],
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
