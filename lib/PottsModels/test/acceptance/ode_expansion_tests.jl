@@ -509,7 +509,7 @@ end
 
 @testitem "ode expansion: every shape compiles and runs on the device, equal to the CPU \
     Float32 run" setup = [ODEExpansionSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     # --------------------------------------------------------------------------------------
     # Metal
@@ -550,7 +550,7 @@ end
 
 @testitem "ode expansion: a gather-ODE model and a plain control on the device (bitwise \
     to the CPU Float32 run)" setup = [ODEExpansionSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "ode expansion: a gather-ODE model and a plain control on the device \
         (bitwise to the CPU Float32 run)" begin

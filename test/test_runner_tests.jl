@@ -1,6 +1,7 @@
 # The test runner itself (test/runner/PottsTestRunner.jl): its group tables and their
 # errors, the qa rule, shards, the item-name pattern and its flags. Nothing here runs test
-# items: every check stops before ReTestItems runs.
+# items through ReTestItems: every check stops before ReTestItems runs. The PottsModels
+# file runner (shared/pottsmodels_test_file.jl) runs the items of a fixture file.
 
 @testsetup module TestRunnerSetup
 using Test
@@ -238,6 +239,52 @@ end
     @test selected(g, [:device])                   # names a device, runs on the CPU too
     @test !selected(g, [:x, :multithreaded])       # only in a group that names it
     @test selected(g, [:a, :b]; tags = [:b]) && !selected(g, [:a]; tags = [:b])
+end
+
+# shared/pottsmodels_test_file.jl, the runner of PottsModels files inside other suites
+# (test/gpu_acceptance_tests.jl): its `only` and `tags` filters and the count it returns
+@testitem "test runner: run_file runs and counts the items its filters select" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
+    file = joinpath(mktempdir(), "fixture_tests.jl")
+    write(
+        file, raw"""
+        @testsetup module RunFileSetup
+        const RAN = String[]
+        export RAN
+        end
+        @testitem "host one" setup = [RunFileSetup] tags = [:a] begin
+            push!(RAN, "host one")
+        end
+        @testitem "device one" setup = [RunFileSetup] tags = [:a, :device] begin
+            push!(RAN, "device one")
+        end
+        @testitem "device two on the device" setup = [RunFileSetup] tags = [
+            :a, :device,
+        ] begin
+            push!(RAN, "device two")
+        end
+        @testitem "untagged" setup = [RunFileSetup] begin
+            push!(RAN, "untagged")
+        end
+        """
+    )
+    # (count returned, items that ran) for a fresh module
+    function ran(; kw...)
+        into = Module()
+        n = PottsModelsTestFile.run_file(into, file; kw...)
+        setup = invokelatest(getglobal, into, :RunFileSetup)
+        return n, copy(invokelatest(getglobal, setup, :RAN))
+    end
+    @test ran() == (4, ["host one", "device one", "device two", "untagged"])
+    @test ran(; tags = [:device]) == (2, ["device one", "device two"])
+    @test ran(; tags = [:a]) == (3, ["host one", "device one", "device two"])
+    # control: a tag no item carries runs nothing, and the count says so
+    @test ran(; tags = [:devcie]) == (0, String[])
+    @test ran(; only = r"on the device") == (1, ["device two"])
+    @test ran(; only = r"one", tags = [:device]) == (1, ["device one"])
+    @test ran(; items = false) == (0, String[])
 end
 
 @testitem "test runner: shards deal every file exactly once" setup = [

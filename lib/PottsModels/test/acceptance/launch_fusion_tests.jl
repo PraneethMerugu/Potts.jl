@@ -454,7 +454,7 @@ end
 @testitem "launch fusion: the wait wrapper is installed (Metal.jl 1.10.0)" setup = [
     LaunchFusionSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     # ======================================================================================
     # Metal
@@ -473,7 +473,7 @@ end
 
 @testitem "(1): a quiet MCS of every gate model makes no sync, transfer or GPU wait but \
     the lifecycle probe on Metal" setup = [LaunchFusionSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "(1): a quiet MCS of every gate model makes no sync, transfer or GPU wait \
         but the lifecycle probe on Metal" begin
@@ -502,7 +502,7 @@ end
 @testitem "(2): device→device copies make no GPU wait, whatever the substep count" setup = [
     LaunchFusionSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "(2): device→device copies make no GPU wait, whatever the substep count" begin
         if WAITS_ON
@@ -549,7 +549,7 @@ end
 
 @testitem "launch fusion (3): launches per quiet MCS of the gate models on the \
     device" setup = [LaunchFusionSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "launch fusion (3): launches per quiet MCS of the gate models on the \
         device" begin
@@ -575,7 +575,7 @@ end
 
 @testitem "launch fusion (4): two consecutive adaptive-ODE host phases sync once on the \
     device" setup = [LaunchFusionSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "launch fusion (4): two consecutive adaptive-ODE host phases sync once on \
         the device" begin
@@ -609,7 +609,7 @@ end
 end
 
 @testitem "launch fusion (5): exactness on the device" setup = [LaunchFusionSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "launch fusion (5): exactness on the device" begin
         if ON_DEVICE
@@ -648,7 +648,7 @@ end
 @testitem "launch fusion (6): no Float64 reaches a device kernel (gate models)" setup = [
     LaunchFusionSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "launch fusion (6): no Float64 reaches a device kernel (gate models)" begin
         if ON_DEVICE

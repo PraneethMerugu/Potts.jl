@@ -1387,7 +1387,7 @@ end
 @testitem "kind classes: on the device (Float32), class gates equal the CPU run" setup = [
     KindClassesSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "kind classes: on the device (Float32), class gates equal the CPU run" begin
         if ON_DEVICE

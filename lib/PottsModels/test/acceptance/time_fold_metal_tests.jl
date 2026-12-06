@@ -282,7 +282,7 @@ end
 @testitem "time fold metal: on the device (Float32), each fold" setup = [
     TimeFoldMetalSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "time fold metal: on the device (Float32), each fold ($name)" for (
             model, name,

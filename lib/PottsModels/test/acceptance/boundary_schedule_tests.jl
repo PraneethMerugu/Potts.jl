@@ -1098,7 +1098,7 @@ end
 
 @testitem "boundary schedule: boundaries and the schedule on the device (CheckerboardCPM, \
     Float32)" setup = [BoundaryScheduleSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "boundary schedule: boundaries and the schedule on the device \
         (CheckerboardCPM, Float32)" begin

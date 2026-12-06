@@ -219,7 +219,7 @@ end
 @testitem "transfer counters: on the device (quiet-MCS targets, invariants)" setup = [
     TransferCountersSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "transfer counters: on the device (quiet-MCS targets, invariants)" begin
         if ON_DEVICE

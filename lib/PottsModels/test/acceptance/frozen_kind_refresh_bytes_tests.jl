@@ -132,7 +132,7 @@ end
 
 @testitem "frozen kind refresh bytes: refresh on the device (twin-invariant)" setup = [
     FrozenKindRefreshBytesSetup,
-] tags = [:pottsmodels, :acceptance] begin
+] tags = [:pottsmodels, :acceptance, :device] begin
     @testset "frozen kind refresh bytes: refresh on the device (twin-invariant)" begin
         if ON_DEVICE
             backend = PottsDevices.device_backend()

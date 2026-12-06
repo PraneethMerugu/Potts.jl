@@ -424,7 +424,7 @@ end
 @testitem "killing copy energy: a partner killed during a device run" setup = [
     KillingCopyEnergySetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "killing copy energy: a partner killed during a device run" begin
         if PottsDevices.on_device()

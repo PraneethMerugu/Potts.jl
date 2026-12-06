@@ -1303,7 +1303,7 @@ end
 
 @testitem "openvt table s1 device: G1 exact, per-daughter draws, the model's f \
     (CheckerboardCPM, Float32)" setup = [OpenVTTableS1Setup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     # --------------------------------------------------------------------------------------
     # Metal

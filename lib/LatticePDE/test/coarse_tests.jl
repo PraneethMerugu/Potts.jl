@@ -147,6 +147,36 @@ end
                 rtol = 1.0e-5
             )
         end
+        # Float32 under CN, BDF2, the steady start and QuasiSteady, with the mask moved
+        # (device_tests.jl checks the device against this host form)
+        for steady in (false, true)
+            algs = if steady
+                (QuasiSteady(),)
+            else
+                (CrankNicolson(), BDF2(), BackwardEuler(; init = :steady))
+            end
+            pc, ph, (c, ch, q, g) = ctwins(; steady, T = Float32)
+            for alg in algs
+                ic, ih = init(pc, alg; dt = 0.05), init(ph, alg; dt = 0.05)
+                for n in 1:6
+                    if n == 4
+                        # (the twin's mask input holds the predicate on whole blocks only,
+                        # and its folded inputs are the free means)
+                        ic[q(t, x, y)] = CQ2
+                        ih[q(t, x, y)] = cwhole(CQ2)
+                        ih[g(t, x, y)] = cfree(CG, CQ2 .== 3)
+                        foreach(((v, a),) -> ih[v] = a, chand(CQ2))
+                    end
+                    step!(ic)
+                    step!(ih)
+                end
+                a, b = ic[c(t, x, y)], ih[ch(t, x, y)]
+                # stepped, not finished
+                @test ic.retcode == ih.retcode == SciMLBase.ReturnCode.Default
+                @test eltype(a) == Float32
+                @test maximum(abs, a .- b) / maximum(abs, b) <= 1.0e-5
+            end
+        end
         # a declared storage on the owned path
         pc, ph, (c, ch, _...) = ctwins(; storage = Float32)
         for alg in (ExplicitEuler(), BackwardEuler())

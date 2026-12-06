@@ -1185,13 +1185,13 @@ end
 
 """
 Negative controls of the Euler deltas: a rule that drops the elements of extent 2 on
-every axis (a wrong element rule) and one that credits an element at every site of the
-cell (no first-site rule) each fail the recount of every random case that `keep` accepts,
-while the other trackers still match.
+every axis (a wrong element rule, control 1) and one that credits an element at every site
+of the cell (no first-site rule, control 2) each fail the recount of every random case that
+`keep` accepts, while the other trackers still match. `ctls` selects the controls.
 """
-function euler_controls(backend, todev; keep = Returns(true))
+function euler_controls(backend, todev; keep = Returns(true), ctls = (1, 2))
     cases = filter(keep, map(with_extra, random_cases(Xoshiro(2024))))
-    for ctl in (1, 2)
+    for ctl in ctls
         CorePotts._WALK_EULER_CONTROL[] = ctl
         try
             for case in cases
@@ -1260,15 +1260,15 @@ function expected_frozen(case, r)
     end
 end
 
-"""The frozen rule in pass 2 on the random and record target cases that `keep` accepts,
-with the extra trackers."""
-function frozen_suite(backend, todev; keep = Returns(true))
+"""The frozen rule in pass 2 on the random and record target cases that `keep` accepts
+(the first `n` of each), with the extra trackers."""
+function frozen_suite(backend, todev; keep = Returns(true), n = typemax(Int))
     rng = Xoshiro(606)
-    for case in filter(keep, map(with_extra, random_cases(rng)))
+    for case in first(filter(keep, map(with_extra, random_cases(rng))), n)
         r = run_round(backend, todev, case; site = frozen_site)
         @test round_ok(case, r) == ALL_OK && r.frozen == expected_frozen(case, r)
     end
-    for case in filter(keep, map(with_extra, target_cases(rng)))
+    for case in first(filter(keep, map(with_extra, target_cases(rng))), n)
         r = run_round(backend, todev, case; targets = true, site = frozen_site)
         @test round_ok(case, r) == ALL_OK && r.frozen == expected_frozen(case, r)
     end
@@ -1628,9 +1628,8 @@ end
 ] begin
     if PottsDevices.on_device()
         backend = PottsDevices.device_backend()
-        pieces_suite(
-            backend, PottsDevices.device_array; lanes = (nothing, 64), groups = (nothing, 7)
-        )
+        # at the probed width (multi-wave workgroups); the CPU item runs fixed widths
+        pieces_suite(backend, PottsDevices.device_array; groups = (nothing, 7))
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end
@@ -1655,9 +1654,11 @@ end
         short = short_cases(rng)
         walk_suite(backend, todev; groups, cases = short[[4, 1]])
         flat(case) = ndims(case.lat) == 2
-        euler_controls(backend, todev; keep = flat)
+        # one Euler control and the frozen hook on one case without and one with record
+        # targets (the CPU item runs both controls and every case)
+        euler_controls(backend, todev; keep = flat, ctls = (1,))
         weighted_controls(backend, todev)
-        frozen_suite(backend, todev; keep = flat)
+        frozen_suite(backend, todev; keep = flat, n = 1)
         extra_refusals(backend, todev)
         # the counts (the float ones from exact unit sums), the Euler columns and the
         # minima repeat exactly
