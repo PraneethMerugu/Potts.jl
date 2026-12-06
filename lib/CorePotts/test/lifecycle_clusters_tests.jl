@@ -116,7 +116,8 @@ end
         rng = Xoshiro(2029)
         r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
         rel = Weighted(Moore(1), o -> sum(abs, o) == 1 ? 1.0 : 0.5)
-        for lat in (Lattice((40, 40)), Lattice((14, 14, 12)))
+        # in 3D only (the CPU item runs 2D and 3D)
+        let lat = Lattice((14, 14, 12))
             prob = cl_problem(
                 rng, lat; n = 24, ncl = 6, spare = 6, r, S = Float32, rel, T = Float32
             )
@@ -346,10 +347,8 @@ end
         backend = PottsDevices.device_backend()
         rng = Xoshiro(2035)
         r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
-        cases = (
-            (Lattice((40, 40)), 30, 8, 10, Float32),
-            (Lattice((14, 14, 12)), 18, 5, 6, Int32),
-        )
+        # in 3D only (the CPU item runs 2D and 3D)
+        cases = ((Lattice((14, 14, 12)), 18, 5, 6, Int32),)
         wide_sites() do
             for (lat, n, ncl, spare, S) in cases
                 prob = cl_problem(

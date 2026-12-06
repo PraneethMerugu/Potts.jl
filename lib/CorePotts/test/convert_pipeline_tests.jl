@@ -685,12 +685,13 @@ end
     if PottsDevices.on_device()
         backend = PottsDevices.device_backend()
         rng = Xoshiro(2037)
+        # 2D without clusters, 3D with clusters (the CPU item runs each on both)
         cases = (
-            (Lattice((36, 36)), 24, 6),
-            (Lattice((12, 12, 10); boundary = Closed()), 16, 3),
+            (Lattice((36, 36)), 24, 6, false),
+            (Lattice((12, 12, 10); boundary = Closed()), 16, 3, true),
         )
         wide_sites() do
-            for (lat, n, spare) in cases, clusters in (false, true)
+            for (lat, n, spare, clusters) in cases
                 prob = cv_problem(rng, lat; n, spare, clusters, T = Float32)
                 res = cv_compare(prob, 12; alg = CheckerboardCPM(), backend)
                 @test wide_walk(CorePotts._cv_pipeline(res.integ.ctx, Val(:cvpass)).walk)

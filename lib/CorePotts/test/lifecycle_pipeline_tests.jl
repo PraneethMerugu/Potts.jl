@@ -595,11 +595,14 @@ end
     if PottsDevices.on_device()
         backend = PottsDevices.device_backend()
         rng = Xoshiro(2025)
+        a = (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05))
+        b = (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05))
+        # frozen and rich each on and off in 2D and in 3D (the CPU items take the product)
         cases = (
-            (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05)),
-            (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05)),
+            (a..., false, false), (a..., true, true),
+            (b..., true, false), (b..., false, true),
         )
-        for (lat, n, spare, r) in cases, frozen in (false, true), rich in (false, true)
+        for (lat, n, spare, r, frozen, rich) in cases
             prob = pl_problem(rng, lat; n, spare, r, frozen, rich, T = Float32)
             res = pl_compare(prob, 12; alg = CheckerboardCPM(), backend)
             @test res.same
@@ -663,15 +666,18 @@ end
         backend = PottsDevices.device_backend()
         rng = Xoshiro(32)
         w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
-        variants = (
-            (; S = Float32, srel = w, crel = w, C = Float32),
-            (; S = Int32, srel = Moore(1), crel = w, C = Int32),
-        )
+        # one lattice per variant (the CPU item runs each variant on both)
         cases = (
-            (Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05)),
-            (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05)),
+            (
+                Lattice((36, 36)), 24, 6, (0.03, 0.2, 0.05, 0.05),
+                (; S = Float32, srel = w, crel = w, C = Float32),
+            ),
+            (
+                Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05),
+                (; S = Int32, srel = Moore(1), crel = w, C = Int32),
+            ),
         )
-        for (lat, n, spare, r) in cases, v in variants
+        for (lat, n, spare, r, v) in cases
             prob = pl_problem(rng, lat; n, spare, r, euler = true, T = Float32, v...)
             res = pl_compare(prob, 12; alg = CheckerboardCPM(), backend)
             @test res.same
@@ -837,13 +843,16 @@ end
         backend = PottsDevices.device_backend()
         rng = Xoshiro(2033)
         r = (0.04, 0.25, 0.05, 0.05)
+        # frozen in 2D, pieces in 3D (the CPU item runs each on both)
         cases = (
-            (Lattice((36, 36)), 24, 6),
-            (Lattice((12, 12, 10); boundary = Periodic()), 16, 3),
+            (Lattice((36, 36)), 24, 6, true, (;)),
+            (
+                Lattice((12, 12, 10); boundary = Periodic()), 16, 3, false,
+                (; pieces = (:face, :full), scatter = 0.05),
+            ),
         )
-        variants = ((true, (;)), (false, (; pieces = (:face, :full), scatter = 0.05)))
         wide_sites() do
-            for (lat, n, spare) in cases, (frozen, kw) in variants
+            for (lat, n, spare, frozen, kw) in cases
                 prob = pl_problem(rng, lat; n, spare, r, frozen, T = Float32, kw...)
                 res = pl_compare(prob, 12; alg = CheckerboardCPM(), backend)
                 @test wide_walk(res.integ.lcache.device.walk)
