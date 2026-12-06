@@ -199,8 +199,11 @@ function ctiekinds(; seed = 31)
 end
 const CQT = ctiekinds()
 
-# the coarse problem and its hand-coarsened twin (a 4×4 grid with the folded inputs)
-function ctwins(; steady = false, T = Float64, storage = nothing, backend = nothing)
+# the coarse problem and its hand-coarsened twin (a 4×4 grid with the folded inputs); with
+# `twin = false` the twin is `nothing` (not built)
+function ctwins(
+        ; steady = false, T = Float64, storage = nothing, backend = nothing, twin = true
+    )
     nm = Symbol(:ctw, steady ? :s : :r, T, storage === nothing ? "" : storage)
     c = Symbolics.variable(nm; T = SymbolicUtils.FnType{Tuple, Real, Nothing})
     c = Symbolics.wrap(
@@ -225,6 +228,7 @@ function ctwins(; steady = false, T = Float64, storage = nothing, backend = noth
         csys(c, q, g; steady), CDIMS; T,
         ins = [q(t, x, y) => CQB1, g(t, x, y) => CG], kw...
     )
+    twin || return pc, nothing, (c, ch, q, g)
     ph = cown(
         csys(ch, q, g; steady, hand = true), CDIMS .÷ CK; T,
         ins = vcat(
