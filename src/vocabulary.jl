@@ -2513,19 +2513,53 @@ end
 
 """
     @retire cells(kinds) [Every(n)] when = cond [, sites => medium]
+    @retire cells(kinds) [Every(n)] when = cond, sites => ref [, x[ref] += value, …]
 
 A retirement rule: a live cell of `kinds` for which `when` holds leaves the lattice. Its
-sites go to the medium, its volume and other trackers drop to zero and its number becomes
-free. `when` is a cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or
-`every = n`) checks the rule only at MCS where `mcs % n == 0`; the default is every MCS.
+volume and other trackers drop to zero and its number becomes free. `when` is a
+cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or `every = n`) checks
+the rule only at MCS where `mcs % n == 0`; the default is every MCS.
 
-Retirement comes before transitions and divisions: a cell that retires does neither.
+By default the sites go to the medium. With `sites => ref`, a cell reference of the
+retiring cell (such as a `CellRef` variable), they join the cell `ref` names, which keeps
+its kind and adds them to its volume and other trackers. A `ref` that is 0 or names a
+dead cell sends the sites to the medium. When `ref` retires in the same MCS, the sites go
+on with it to its destination; a chain is followed over at most 16 links, and the sites
+of a cell left in a cycle or a longer chain go to the medium and are counted in
+`stats.lifecycle.retire_unresolved` (D-332 P1).
+
+The updates `x[ref] += value` (or `-=`) add the retiring cell's `value`, read from its
+state before the MCS's lifecycle, to the cell variable `x` of `ref`'s destination. The
+updates of all the cells that join one destination are applied in increasing cell
+number, so a float sum repeats exactly (D-332 P2). Each update names `ref` itself, and a
+rule updates each variable at most once.
+
+Retirement comes before transitions and divisions: a cell that retires does neither. A
+destination that transitions or divides in the same MCS does so after the sites have
+joined it and the updates are applied, so its division plane uses the joined sites
+(D-344).
 """
 struct RetireRule
     domain::CellDomain
     when::Any
     every::Int
+    # the destination of the sites: 0 (the medium) or a cell reference of the retiring cell
+    to::Any
+    # the updates `x[to] => increment` of the destination
+    writes::Vector{Pair{Any, Any}}
 end
+RetireRule(d::CellDomain, when, every::Integer) =
+    RetireRule(d, when, Int(every), 0, Pair{Any, Any}[])
+
+# the expressions of a retirement rule: its condition, its destination and its updates
+function _retire_exprs(r::RetireRule)
+    return Any[
+        r.when; _retire_ref(r) ? Any[r.to] : Any[]; [x for (x, _) in r.writes];
+        [v for (_, v) in r.writes]
+    ]
+end
+# whether the rule hands its sites to a cell (`sites => ref`)
+_retire_ref(r::RetireRule) = !(r.to isa Integer && r.to == 0)
 
 """
     Potts.transition(cells(kinds…) => kind, [Every(n)], x => value, …; when,
@@ -2593,23 +2627,26 @@ function transition(d, args...; kw...)
 end
 
 """
-    Potts.retire(cells(kinds…), [Every(n)], [sites => 0]; when, every = nothing)
+    Potts.retire(cells(kinds…), [Every(n)], [sites => 0 | sites => ref];
+        when, every = nothing, writes = [])
 
-The removal rule of `@retire`, for models built without the macro. The sites of a removed
-cell go to the medium.
+The removal rule of `@retire`, for models built without the macro.
 
 # Arguments
 - `cells(kinds…)`: the kinds whose cells the rule removes.
 - `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
-- `sites => 0`: the destination of the sites, the medium (the default).
+- `sites => 0`: the destination of the sites, the medium (the default); `sites => ref`,
+  the cell that a cell reference `ref` of the removed cell names.
 - `when`: the condition, a cell-scope expression. It is required.
+- `writes`: the updates `x[ref] => increment` of the destination (`x[ref] += increment`
+  in `@retire`); they need `sites => ref`.
 
 # Returns
 - A `RetireRule`, for the `retirements` of a [`PottsSystem`](@ref).
 
 See also [`Potts.transition`](@ref), [`Potts.divide`](@ref).
 """
-function retire(d, args...; when = nothing, every = nothing)
+function retire(d, args...; when = nothing, every = nothing, writes = Any[])
     when === nothing && throw(_missing_when("@retire", "cells(a)"))
     d isa typeof(cells) && (d = _domain(d))
     d isa CellDomain || throw(
@@ -2618,24 +2655,44 @@ function retire(d, args...; when = nothing, every = nothing)
         )
     )
     n, rest = _rule_cadence("@retire", args, every)
+    to = nothing
     for a in rest
-        a isa Pair && a.first isa SiteDomain && a.second isa Integer && a.second == 0 &&
-            continue
-        a isa Pair && a.first isa SiteDomain && throw(
-            ArgumentError(
-                "@retire: the sites of a retiring cell go to the medium " *
-                    "(`sites => medium`); handing them to other cells is not available; " *
-                    "got `sites => $(a.second)`"
+        if a isa Pair && a.first isa SiteDomain
+            to === nothing || throw(
+                ArgumentError("@retire: `sites => …` is given twice")
             )
-        )
+            to = a.second
+            to isa Integer && to != 0 && throw(
+                ArgumentError(
+                    "@retire: the sites go to the medium (`sites => medium`) or to the \
+                        cell a reference names (`sites => ref`); got `sites => $to`"
+                )
+            )
+            continue
+        end
         throw(
             ArgumentError(
-                "@retire: `$a` is neither a cadence `Every(n)` nor `sites => medium`; " *
-                    "a retiring cell has no state rules"
+                "@retire: `$a` is neither a cadence `Every(n)` nor `sites => …`; a \
+                    retiring cell has no state rules (its destination takes updates \
+                    `x[ref] += value`)"
             )
         )
     end
-    return RetireRule(d, when, n)
+    to === nothing && (to = 0)
+    ws = Pair{Any, Any}[]
+    for w in writes
+        w isa Pair || throw(
+            ArgumentError("@retire: an update is `x[ref] => increment`; got `$w`")
+        )
+        push!(ws, w)
+    end
+    !isempty(ws) && to isa Integer && throw(
+        ArgumentError(
+            "@retire: the updates `x[ref] += …` change the cell that receives the sites; \
+                give it with `sites => ref`"
+        )
+    )
+    return RetireRule(d, when, n, to, ws)
 end
 
 # a lifecycle rule without its condition

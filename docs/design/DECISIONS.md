@@ -6946,3 +6946,48 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   holds for the gate; its pre-merge ROCm scope does not change here. The remaining
   per-lane target of #162 (every lane ≤ 40 min, mainly `Potts_gpu` under contention) is
   open in the same follow-up.
+
+## D-376 Retirement into a cell: a held second round in the same MCS carries out D-344; chains by one lane per chain (2026-12-05; user ruling on issue #99 (W2.1, G1b) confirming the held-round mechanism; amends D-344 under D-332 P1 and P2)
+
+- **Front end.** `@retire cells(k…) when = c, sites => ref, x[ref] += v, …` (or `-=`).
+  `ref` is a reference of the retiring cell read at that cell: a `CellRef` variable,
+  `sibling(k)`, `root(…)`, or an `ifelse` of these. A hop to another cell (`core[core]`) and
+  a draw are refused, because the count evaluates `ref` while `release` resets other cells'
+  references. Each update names `ref` itself and a cell variable that is not a reference;
+  a rule updates each variable once. A model that reads cell-scope `pieces` cannot use
+  `sites => ref` (the site walk labels only walked cells). All refusals are typed
+  `PottsCompileError`s, or `ArgumentError`s at construction (D-292). `sites => k` with a
+  nonzero kind number stays refused.
+- **CorePotts.** `Lifecycle(…; retire = RetireTo(to; value!, add!, columns))`. The count
+  stores each removed cell's destination (`to`; 0, an id outside the capacity, the cell
+  itself or a dead cell give the medium). The site walk's event hook follows the chain
+  through the stored destinations to the first cell that is not removed, over at most 16
+  links. This is the "one lane per chain of up to 16 links" option of the ROADMAP item, not
+  four pointer-doubling launches; both give the same result and neither depends on cell
+  numbers. A cell left in a cycle or a longer chain gives its sites to the medium and is
+  counted in `stats.lifecycle.retire_unresolved`. The destination is the walk's add
+  target: it keeps its kind, and the walk adds the sites to its trackers.
+- **Ordered updates (D-332 P2).** The event hook evaluates the update values on the state
+  before the round into per-event buffers of the column's element type. The walk's join
+  applies them in list order (increasing id of the removed cell) after it recenters the
+  destination's moments. Float sums therefore repeat exactly on every backend and
+  algorithm, and generic number types work. No float atomics are used.
+- **D-344 mechanism (confirmed amendment to D-344's "How").** D-344 names an
+  order-free moment pre-stage before the division plane. The build instead holds the
+  destination's own event (a division, a transition, or a cluster division through its
+  root) in the round where sites join it: its daughter is declined and its kind, rule and
+  statistics wait. When a round had events, a second round of the same MCS runs. Its count
+  replays only the held codes (no trigger or `before`; `release` runs again, since the
+  first round freed the removed cells' slots and a daughter may take one), and the walk
+  then divides or transitions the joined cell with its joined sites and moments. D-344's
+  rule holds: the sites join first, and the division is not deferred to another MCS. The cost
+  is one more count, probe and walk on event rounds of models with `sites => ref` only;
+  quiet rounds and every other model run as before. Accepted consequences: the
+  destination's trigger reads the state before the join, but its transition values and
+  division rules read the joined state; a held division's daughter slot is left free in
+  the first round, so serials can have a gap (as for declined daughters today). The first
+  round keeps the count order of every lifecycle (`before`, then `release`, then the
+  trigger), so a fused `before` sees what the unfused phase sees (D-101).
+- **Coverage.** The joins, chains, cycles and ordered updates are tested on the square,
+  hexagonal and 3D lattices by `SequentialCPM` and `CheckerboardCPM`, and on the device;
+  the held round of a destination in a dividing cluster on the square lattice.

@@ -1471,8 +1471,22 @@ function _section!(parts, sec, args, ln = nothing)
             )
         )
         domain = args[1]
-        opts, rules = _options(args[2:end])
+        opts, rules = _options(map(_lift_compound, args[2:end]))
         kw = [Expr(:kw, k, rewrite(v)) for (k, v) in opts]
+        # the updates `x[ref] += value` of `@retire` (`writes`)
+        writes = Any[]
+        for r in filter(_is_compound_write, rules)
+            sec === Symbol("@retire") || throw(
+                ArgumentError(
+                    "$sec: `$r` is a compound write; a transition sets a value with \
+                        `x => value`"
+                )
+            )
+            d = rewrite(r.args[2])
+            push!(writes, :($(rewrite(r.args[1])) => $(r.head === :+= ? d : :(-($d)))))
+        end
+        rules = filter(!_is_compound_write, rules)
+        isempty(writes) || push!(kw, Expr(:kw, :writes, :(Any[$(writes...)])))
         list, f = sec === Symbol("@retire") ? (:__retirements, :retire) :
             (:__transitions, :transition)
         push!(
@@ -1659,6 +1673,28 @@ function _replace_copy(ex)
     end
 end
 
+# a compound write `x += v` or `x -= v` (the updates of `@retire`)
+_is_compound_write(x) = x isa Expr && x.head in (:+=, :-=) && length(x.args) == 2
+
+# `when = c, sites => r, x[r] += v` parses as `when = ((c, sites => r, x[r]) += v)`: an
+# assignment binds looser than the comma, and `+=` is one. Lift each compound write out to
+# the item list, `when = (c, sites => r, x[r] += v)`, so `_options` reads it as a rule. A
+# second write after it sits in the first one's value: `x[r] += v, y[r] += w` parses as
+# `x[r] += ((v, y[r]) += w)`.
+function _lift_compound(e)
+    e isa Expr || return e
+    if _is_compound_write(e)
+        l, r = e.args[1], _lift_compound(e.args[2])
+        ls = l isa Expr && l.head === :tuple ? l.args : Any[l]
+        rs = r isa Expr && r.head === :tuple ? r.args : Any[r]
+        (isempty(ls) || isempty(rs)) && return e
+        return Expr(:tuple, ls[1:(end - 1)]..., Expr(e.head, ls[end], rs[1]), rs[2:end]...)
+    elseif e.head === :(=) && length(e.args) == 2
+        return Expr(:(=), e.args[1], _lift_compound(e.args[2]))
+    end
+    return e
+end
+
 # `when = a, along = b, x => 1` arrives as nested `=`/tuple chains; flatten to options +
 # rules.
 function _options(args)
@@ -1666,7 +1702,10 @@ function _options(args)
     # `k = v, rule` parses as `k = (v, rule)`; with no rule after a tuple value, `k = (1.0,
     # 0.0)` parses identically: the leading elements that are not rules/options form the
     # value
-    isrule(x) = x isa Expr && (x.head === :(=) || (x.head === :call && x.args[1] === :(=>)))
+    isrule(x) = x isa Expr && (
+        x.head === :(=) || _is_compound_write(x) ||
+            (x.head === :call && x.args[1] === :(=>))
+    )
     function flatvalue(v)
         v isa Expr && v.head === :tuple || return flatitems(v)
         i = something(findfirst(isrule, v.args), length(v.args) + 1)

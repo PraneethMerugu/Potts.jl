@@ -308,7 +308,7 @@ user permission).
 
 | Item | What | Needs | Unlocks | Size, risk |
 |---|---|---|---|---|
-| W2.1 G1b | `@retire … sites => ref`, chains (four pointer-doubling steps, or one lane per chain of up to 16 links), longer chains and cycles to the medium and counted; collective targets in cell order (P2); the moment pre-stage (D-344) | W1.1, W1' | Jiang 2005 | 1-2 build cycles, 1 A/B. Risk: the ordered target reduction. |
+| W2.1 G1b | `@retire … sites => ref`, chains (four pointer-doubling steps, or one lane per chain of up to 16 links), longer chains and cycles to the medium and counted; collective targets in cell order (P2); the moment pre-stage (D-344) | W1.1, W1' | Jiang 2005 | 1-2 build cycles, 1 A/B. Risk: the ordered target reduction. Built on `feat/w2-1-g1b-retire-collective` (2026-12-05, D-376): one lane per chain, a held second round for D-344 (user confirmed). |
 | W2.2 G1c | `@create` from owners not in an event, its own round after retire and divide (D-345); producer entries in the scan; donor deltas | W1.8, W1' | Bauer 2009 | 1-2 build cycles, 1 A/B. Risk: donor volume bookkeeping. |
 | W2.3 G11b | Division plane from a set, `RandomSide`, `CanonicalSide`, a `daughter` index. Verified 2026-11-27, read: neither side type exists; a plane drawn from a set is not verified. | W1.8 | Bauer 2007, FBCA | 1 build cycle. |
 | Models | Jiang 2005 (06), Bauer 2009 (05), Bauer 2007 (07), item 11 (11a): each a model branch with its page, tests and FULL record | their gaps; item 11 needs only G1a and the count trackers (D-346) | shipped models | 2-3 build cycles each. Risk: calibration of unstated parameters. |
