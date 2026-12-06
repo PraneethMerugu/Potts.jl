@@ -229,7 +229,7 @@ end
 
 @testitem "integral fold hoist: an integral of a fold costs what the factored form \
     costs" setup = [IntegralFoldHoistSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :timing,
 ] begin
     @testset "integral fold hoist: an integral of a fold costs what the factored form \
         costs" begin

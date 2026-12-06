@@ -585,7 +585,7 @@ end
 
 @testitem "openvt table s1 G1: the fold is incremental (cost ≤ 1.5× the `surface` \
     tracker)" setup = [OpenVTTableS1Setup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :timing,
 ] begin
     @testset "openvt table s1 G1: the fold is incremental (cost ≤ 1.5× the `surface` \
         tracker)" begin

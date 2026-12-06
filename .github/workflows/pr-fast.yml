@@ -1,5 +1,8 @@
 # Fast deterministic PR checks on GitHub-hosted runners (safe for all PRs).
 # Heavy CPU shards, ROCm GPU suites, and A/B benchmarks run on rocm-pc via Paseo Hub / CI.
+# The jobs restore the dependency lock and the depot that cache-warm.yml saves on `main`
+# (.github/actions/julia-depot) and save nothing. pr-auto-merge.yml requires the job names
+# "Runic formatting" and "Test runner & CorePotts QA": keep them.
 name: PR Fast Checks
 
 on:
@@ -29,7 +32,6 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v3
       - name: Check every .jl file with Runic
         run: |
           git ls-files -z -- '*.jl' ':!:lib/PottsModels/reproductions/data/**' ':!:docs/references/**' |
@@ -46,16 +48,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: '1.13'
-      - uses: julia-actions/cache@v3
-      - name: Instantiate workspace and precompile QA targets
-        run: |
-          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()'
-          for p in test lib/CorePotts/test; do
-            julia --project=$p -e 'using Pkg; Pkg.precompile()'
-          done
+      - name: Restore the lock and the main depot, resolve and instantiate
+        uses: ./.github/actions/julia-depot
+      - name: Precompile QA targets (without the GPU packages)
+        run: julia --startup-file=no .github/ci/precompile.jl test lib/CorePotts/test
       - name: Test runner checks
         run: GROUP=Potts POTTS_TEST_NAME="test runner" POTTS_TEST_WORKERS=0 julia --project=test test/runtests.jl
       - name: CorePotts QA (Aqua, ExplicitImports, JET, AllocCheck)
@@ -67,12 +63,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: '1.13'
-      - uses: julia-actions/cache@v3
+      - name: Restore the lock and the main depot, resolve and instantiate
+        uses: ./.github/actions/julia-depot
       - name: Build docs and run doctests
         run: |
-          julia --project=. -e 'using Pkg; isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General"); Pkg.resolve(); Pkg.instantiate()'
-          julia --project=docs -e 'using Pkg; Pkg.precompile()'
+          julia --startup-file=no .github/ci/precompile.jl docs
           julia --project=docs docs/make.jl

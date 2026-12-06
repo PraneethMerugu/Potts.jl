@@ -257,7 +257,7 @@ include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
 @testitem "scattered mask Scattered occupancy mask" setup = [ScatteredMaskSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :timing,
 ] begin
     @testset "scattered mask Scattered occupancy mask" begin
         @testset "the acceptance predicate on hand cases" begin
