@@ -6947,7 +6947,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   per-lane target of #162 (every lane ≤ 40 min, mainly `Potts_gpu` under contention) is
   open in the same follow-up.
 
-## D-376 Retirement into a cell: a held second round in the same MCS carries out D-344; chains by one lane per chain (2026-12-05; implementer design under issue #99 (W2.1, G1b), D-332 P1 and P2, and D-344; awaits user confirmation of the D-344 mechanism)
+## D-376 Retirement into a cell: a held second round in the same MCS carries out D-344; chains by one lane per chain (2026-12-05; user ruling on issue #99 (W2.1, G1b) confirming the held-round mechanism; amends D-344 under D-332 P1 and P2)
 
 - **Front end.** `@retire cells(k…) when = c, sites => ref, x[ref] += v, …` (or `-=`).
   `ref` is a reference of the retiring cell read at that cell: a `CellRef` variable,
@@ -6972,7 +6972,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   applies them in list order (increasing id of the removed cell) after it recenters the
   destination's moments. Float sums therefore repeat exactly on every backend and
   algorithm, and generic number types work. No float atomics are used.
-- **D-344 mechanism (deviation from its "How", for confirmation).** D-344 names an
+- **D-344 mechanism (confirmed amendment to D-344's "How").** D-344 names an
   order-free moment pre-stage before the division plane. The build instead holds the
   destination's own event (a division, a transition, or a cluster division through its
   root) in the round where sites join it: its daughter is declined and its kind, rule and
@@ -6982,7 +6982,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   then divides or transitions the joined cell with its joined sites and moments. D-344's
   rule holds: the sites join first, and the division is not deferred to another MCS. The cost
   is one more count, probe and walk on event rounds of models with `sites => ref` only;
-  quiet rounds and every other model run as before. Consequences to confirm: the
+  quiet rounds and every other model run as before. Accepted consequences: the
   destination's trigger reads the state before the join, but its transition values and
   division rules read the joined state; a held division's daughter slot is left free in
   the first round, so serials can have a gap (as for declined daughters today).
