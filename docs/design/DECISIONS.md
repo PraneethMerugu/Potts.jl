@@ -6985,4 +6985,9 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   quiet rounds and every other model run as before. Accepted consequences: the
   destination's trigger reads the state before the join, but its transition values and
   division rules read the joined state; a held division's daughter slot is left free in
-  the first round, so serials can have a gap (as for declined daughters today).
+  the first round, so serials can have a gap (as for declined daughters today). The first
+  round keeps the count order of every lifecycle (`before`, then `release`, then the
+  trigger), so a fused `before` sees what the unfused phase sees (D-101).
+- **Coverage.** The joins, chains, cycles and ordered updates are tested on the square,
+  hexagonal and 3D lattices by `SequentialCPM` and `CheckerboardCPM`, and on the device;
+  the held round of a destination in a dividing cluster on the square lattice.

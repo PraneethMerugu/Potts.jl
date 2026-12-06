@@ -149,7 +149,8 @@ given to a random cell; `moments`: the moment trackers."""
 function pl_problem(
         rng, lat; n, spare, r, frozen = false, normal = AlongMinorAxis(), T = Float64,
         rich = false, S = Int32, srel = Moore(1), crel = Moore(1), C = Int32, euler = false,
-        O = Int32, E = Int32, pieces = (), scatter = 0.0, moments = true
+        O = Int32, E = Int32, pieces = (), scatter = 0.0, moments = true,
+        retire = nothing
     )
     σ = pl_ownership(rng, lat, n, 0.15; scatter)
     used = sort!(unique(filter(>(0), vec(σ))))
@@ -201,7 +202,7 @@ function pl_problem(
     else
         Lifecycle(
             pl_trigger(r); kind = pl_kind, daughter_kind = pl_daughter_kind,
-            divide! = pl_divide!, normal
+            divide! = pl_divide!, normal, retire
         )
     end
     f = CPMFunction(

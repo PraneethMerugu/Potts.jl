@@ -10,6 +10,13 @@ using Potts: CorePotts
 # the lifecycle alone changes the state. A destination's target volume `vt` gains the
 # volume of each cell that joins it, so the joined cell is at rest too.
 @potts_model RIInto begin
+    # the contact weight `jc` is low enough that a corner site of a cube of the 3D Moore
+    # neighborhood stays (26 neighbors)
+    @structural_parameters begin
+        dims = (24, 24)
+        geometry = Square()
+        jc = 4.0
+    end
     @kinds medium A B
     @variables begin
         core(cell)::CellRef
@@ -18,10 +25,10 @@ using Potts: CorePotts
         r(cell) = 0.0
         go(cell) = 0.0
     end
-    @lattice Lattice((24, 24))
+    @lattice Lattice(dims; geometry)
     @energy begin
         cells => 20.0 * (volume - vt)^2
-        contacts => 4.0 * (kind != neighbor_kind)
+        contacts => jc * (kind != neighbor_kind)
     end
     @retire cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core,
         vt[core] += volume, acc[core] += r
@@ -67,6 +74,37 @@ end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
+# a cluster of a cytoplasm (C, the root) and a nucleus (N) that divides in the MCS that a
+# cell of kind X joins the nucleus
+@potts_model RICluster begin
+    @kinds medium C N X
+    @variables begin
+        core(cell)::CellRef
+        vt(cell) = 15.0
+    end
+    @lattice Lattice((24, 24))
+    @energy begin
+        cells => 20.0 * (volume - vt)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+        clusters(C) => 1.0e-3 * (cluster_volume - 60.0)^2
+    end
+    @retire cells(X) when = mcs == 2, sites => core, vt[core] += volume
+    @divide clusters(C) when = mcs == 2, along = (1.0, 0.0), vt => Split()
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+"""
+The ownership of `RICluster`'s three cells: the cytoplasm 1 (`i` in 2:11, 30 sites), the
+nucleus 2 (`i` in 2:6, 15 sites) and cell 3 (`i` in 7:11, 15 sites) under the nucleus.
+"""
+function ri_cluster_blocks()
+    σ = zeros(Int32, 24, 24)
+    σ[2:11, 2:4] .= 1
+    σ[2:6, 6:8] .= 2
+    σ[7:11, 6:8] .= 3
+    return σ
+end
+
 """18 square cells of 3 × 3 sites on a 40 × 40 lattice, cell `c` numbered `c`."""
 function ri_chain_blocks()
     σ = zeros(Int32, 40, 40)
@@ -87,18 +125,33 @@ function ri_blocks(n)
     return σ
 end
 
+"""`n` cubic cells of 3 × 3 × 3 sites on a 14 × 14 × 6 lattice, cell `c` numbered
+`c`."""
+function ri_cubes(n)
+    σ = zeros(Int32, 14, 14, 6)
+    for c in 1:n
+        i0, j0 = 2 + 4 * ((c - 1) % 3), 2 + 4 * ((c - 1) ÷ 3)
+        σ[i0:(i0 + 2), j0:(j0 + 2), 2:4] .= c
+    end
+    return σ
+end
+
 """
-The problem of `RIInto` with nine cells: 2, 3 and 4 retire into 1; 5 into 6, which
-retires into 7 (a chain); 8 and 9 into each other (a cycle). `r` is 0.1 c for cell `c`.
+The problem of `RIInto` (`sys`, on ownership `σ`) with nine cells: 2, 3 and 4 retire
+into 1; 5 into 6, which retires into 7 (a chain); 8 and 9 into each other (a cycle). `r`
+is 0.1 c for cell `c`; the target volume `vt` of each cell is its volume.
 """
-function ri_problem(; T = Float64, core = [0, 1, 1, 1, 6, 7, 0, 9, 8])
-    σ = ri_blocks(9)
+function ri_problem(;
+        T = Float64, core = [0, 1, 1, 1, 6, 7, 0, 9, 8], sys = RIInto(; name = :ri),
+        σ = ri_blocks(9)
+    )
     go = [c in (2, 3, 4, 5, 6, 8, 9) ? 1.0 : 0.0 for c in 1:9]
+    vt = [Float64(count(==(c), σ)) for c in 1:9]
     return PottsProblem(
-        RIInto(; name = :ri),
+        sys,
         [
             ownership => σ, kind => fill(:A, 9), :core => core, :go => go,
-            :r => 0.1 .* (1:9),
+            :r => 0.1 .* (1:9), :vt => vt,
         ], (0, 4); T, capacity = 16
     )
 end
@@ -132,8 +185,40 @@ function ri_warm_allocated(prob, alg)
     return bytes, integ
 end
 
-export RIInto, RIEvents, RIChain, ri_blocks, ri_chain_blocks, ri_problem, ri_owners,
-    ri_solve, ri_warm_allocated
+"""
+The checks of `ri_problem` (ownership `σ`) solved by `alg`: the joins, the chain, the
+cycle, the ordered updates and the moment trackers.
+"""
+function ri_check(prob, σ, alg)
+    sol = ri_solve(prob, alg)
+    u = sol.u
+    V = count(==(Int32(1)), σ)
+    # the state at time 3 holds the events of MCS 2; nothing moves after
+    v = u[4]
+    @test u[3].ownership == σ
+    # 2, 3 and 4 join 1; 5 and 6 join 7 (the chain); 8 and 9 go to the medium
+    @test v.ownership == ri_owners(σ)
+    @test v.cell.volume[1:9] == [4V, 0, 0, 0, 0, 0, 3V, 0, 0]
+    @test v.cell.kind[[1, 7]] == [1, 1]
+    # the updates: in increasing cell number, so the float sums repeat exactly
+    @test v.cell.vt[[1, 7]] == [4V, 3V]
+    r = 0.1 .* (1:9)
+    @test v.cell.acc[1] === ((0.0 + r[2]) + r[3]) + r[4]
+    @test v.cell.acc[7] === (0.0 + r[5]) + r[6]
+    @test all(iszero, v.cell.acc[[2, 3, 4, 5, 6, 8, 9]])
+    # the moment trackers of the joined cells
+    for c in (1, 7)
+        is = findall(==(Int32(c)), v.ownership)
+        @test v.cell.volume[c] == length(is)
+    end
+    @test sol.stats.lifecycle.removals == 7
+    @test sol.stats.lifecycle.retire_unresolved == 2
+    @test u[end].ownership == v.ownership
+    return nothing
+end
+
+export RIInto, RIEvents, RIChain, RICluster, ri_blocks, ri_cubes, ri_chain_blocks,
+    ri_cluster_blocks, ri_problem, ri_owners, ri_solve, ri_check, ri_warm_allocated
 end
 
 @testitem "@retire sites => ref: chains, cycles and ordered updates" setup = [
@@ -141,33 +226,26 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     σ = ri_blocks(9)
-    prob = ri_problem()
+    prob = ri_problem(; σ)
     @testset "$(nameof(typeof(alg)))" for alg in (
             SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
         )
-        sol = ri_solve(prob, alg)
-        u = sol.u
-        # the state at time 3 holds the events of MCS 2; nothing moves after
-        v = u[4]
-        @test u[3].ownership == σ
-        # 2, 3 and 4 join 1; 5 and 6 join 7 (the chain); 8 and 9 go to the medium
-        @test v.ownership == ri_owners(σ)
-        @test v.cell.volume[1:9] == [100, 0, 0, 0, 0, 0, 75, 0, 0]
-        @test v.cell.kind[[1, 7]] == [1, 1]
-        # the updates: in increasing cell number, so the float sums repeat exactly
-        @test v.cell.vt[[1, 7]] == [100.0, 75.0]
-        r = 0.1 .* (1:9)
-        @test v.cell.acc[1] === ((0.0 + r[2]) + r[3]) + r[4]
-        @test v.cell.acc[7] === (0.0 + r[5]) + r[6]
-        @test all(iszero, v.cell.acc[[2, 3, 4, 5, 6, 8, 9]])
-        # the moment trackers of the joined cells
-        for c in (1, 7)
-            is = findall(==(Int32(c)), v.ownership)
-            @test v.cell.volume[c] == length(is)
-        end
-        @test sol.stats.lifecycle.removals == 7
-        @test sol.stats.lifecycle.retire_unresolved == 2
-        @test u[end].ownership == v.ownership
+        ri_check(prob, σ, alg)
+    end
+end
+
+@testitem "@retire sites => ref: chains, cycles and ordered updates (hex, 3D)" setup = [
+    RetireIntoSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    hex = RIInto(; name = :ri, geometry = Hexagonal())
+    cubes = RIInto(; name = :ri, dims = (14, 14, 6), jc = 0.5)
+    @testset "$lat, $(nameof(typeof(alg)))" for (lat, sys, σ) in (
+                ("hex", hex, ri_blocks(9)), ("3D", cubes, ri_cubes(9)),
+            ),
+            alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
+
+        ri_check(ri_problem(; sys, σ), σ, alg)
     end
 end
 
@@ -214,9 +292,8 @@ end
     @test sol.stats.lifecycle.retire_unresolved == 0
 end
 
-@testitem "@retire sites => ref: a destination that divides or transitions (D-344)" setup = [
-    RetireIntoSetup,
-] tags = [:potts, :symbolic] begin
+@testitem "@retire sites => ref: a destination that divides or transitions \
+    (D-344)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
     using Potts
     σ = ri_blocks(5)
     # 2 joins 1, which divides; 4 joins 3, which transitions; 5 names 2 and stays
@@ -250,6 +327,52 @@ end
         @test sol.stats.lifecycle.divisions == 1
         @test sol.stats.lifecycle.transitions == 1
         @test sol.stats.lifecycle.removals == 2
+    end
+end
+
+@testitem "@retire sites => ref: a destination in a dividing cluster (D-376)" setup = [
+    RetireIntoSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    σ = ri_cluster_blocks()
+    # 3 joins the nucleus 2, a member of the cluster of 1 that divides in the same MCS.
+    # Without the join the plane would go through the cluster centroid i = 17 / 3; with
+    # it, through i = 6.5, so each member splits in half: 1 by its rows, 2 into its own
+    # sites and 3's
+    prob = PottsProblem(
+        RICluster(; name = :cl),
+        [
+            ownership => σ, kind => [:C, :N, :X], cluster => [1, 1, 3],
+            :core => [0, 2, 2], :vt => [30.0, 15.0, 15.0],
+        ], (0, 4); capacity = 8
+    )
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        sol = ri_solve(prob, alg)
+        v = sol.u[4]
+        @test sol.u[3].ownership == σ
+        d1 = v.ownership[7, 2]
+        d2 = v.ownership[7, 6]
+        @test d1 != d2 && !(d1 in (0, 1, 2)) && !(d2 in (0, 1, 2))
+        # rows 2:6 of the cytoplasm stay, rows 7:11 go to its daughter
+        @test all(==(Int32(1)), v.ownership[2:6, 2:4])
+        @test all(==(d1), v.ownership[7:11, 2:4])
+        @test all(==(Int32(2)), v.ownership[σ .== 2])
+        @test all(==(d2), v.ownership[σ .== 3])
+        @test v.cell.volume[[1, 2, d1, d2]] == [15, 15, 15, 15]
+        @test v.cell.vt[[1, 2, d1, d2]] == [15.0, 15.0, 15.0, 15.0]
+        @test v.cell.kind[[1, 2, d1, d2]] == [1, 2, 1, 2]
+        # the daughters form one new cluster
+        cl = v.cell.cluster
+        @test cl[[1, 2]] == [1, 1] && cl[d1] == cl[d2] && cl[d1] in (d1, d2)
+        @test v.cell.cluster_volume ==
+            CorePotts.recompute_cluster_volume(Array(v.ownership), cl)
+        # one cluster division in the same MCS: a division for each of its two members
+        s = sol.stats.lifecycle
+        @test s.divisions == 2 && s.removals == 1 && s.deferred == 0
+        @test sol.u[end].ownership == v.ownership
     end
 end
 
@@ -346,13 +469,13 @@ end
     @test_throws "pieces" mtkcompile(RIPieces(; name = :e))
 end
 
-@testitem "@retire sites => ref: warm MCSs allocate as with the medium; step! is stable" setup = [
-    RetireIntoSetup,
-] tags = [:potts, :qa] begin
+@testitem "@retire sites => ref: warm MCSs allocate as with the medium; step! is \
+    stable" setup = [RetireIntoSetup] tags = [:potts, :qa] begin
     using Potts, JET
     using Potts: CorePotts
     @testset "$(nameof(typeof(alg))) ($T)" for alg in (
-                SequentialCPM(; proposal = Moore(1)), CheckerboardCPM(; proposal = Moore(1)),
+                SequentialCPM(; proposal = Moore(1)),
+                CheckerboardCPM(; proposal = Moore(1)),
             ),
             T in (Float64, Float32)
 

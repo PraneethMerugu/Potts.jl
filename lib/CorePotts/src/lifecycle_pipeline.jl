@@ -90,8 +90,9 @@
 # statistics), and a second round in the same MCS (`phase = 2`) replays the held events
 # alone (`_lc_replay!`: no trigger or `before`; `release` runs again, as the first round's
 # removals free slots the second round's daughters can take), so the division plane reads
-# the joined sites and moments. A cluster division is held whole through its root. A model with
-# `pieces` columns is refused (the labeling covers the walked cells, not a destination).
+# the joined sites and moments. A cluster division is held whole through its root. A
+# model with `pieces` columns is refused (the labeling covers the walked cells, not a
+# destination).
 #
 # A quiet device MCS runs the same launches; their work items return at once. The
 # statistics accumulate on the device (`dv.acc`) and are folded at the host read
@@ -885,9 +886,10 @@ on it (`_lc_log_bound!`)."""
 @inline function _lc_count(::Nothing, a, i)
     st = a.st
     c = i % Int32
+    replay = _lc_replay(a.rt, a)
+    replay || _before!(a.before, c, st, a.p, a.ctx, a.key, a.mcs)
     _release!(a.release, st, c)
-    _lc_replay(a.rt, a) && return _lc_replay_count!(a.rt, a, c)
-    _before!(a.before, c, st, a.p, a.ctx, a.key, a.mcs)
+    replay && return _lc_replay_count!(a.rt, a, c)
     v = @inbounds st.cell.volume[c]
     e = EVENT_NONE
     if v > 0
@@ -920,7 +922,8 @@ held in the first round (and it is live), else none; the hold is cleared. No tri
     b = rt.b
     # bounds: c is a cell id ≤ the capacity, the length of held and events
     h = @inbounds b.held[c]
-    @inbounds b.held[c] = Int32(0)
+    @inbounds b.held[c] = Int32(0)  # bounds: c ≤ the capacity (above)
+    # bounds: c ≤ the capacity, the length of events
     e = ifelse((h != Int32(0)) & (v > 0), @inbounds(a.events[c]), EVENT_NONE)
     @inbounds a.events[c] = e
     return e
@@ -943,6 +946,7 @@ writes no volume, so the read of another cell's volume sees the state before the
     ok = (t >= Int32(1)) & (t <= length(b.dest)) & (t != c)
     # bounds: 1 ≤ t ≤ the capacity when ok, the length of the volume
     ok = ok && @inbounds(st.cell.volume[t]) > 0
+    # bounds: c is a cell id ≤ the capacity, the length of dest
     @inbounds b.dest[c] = ifelse(ok, t, Int32(0))
     return nothing
 end
@@ -959,9 +963,11 @@ The result depends only on the chain, not on cell numbers or the schedule.
     # the length of dest and events
     t = @inbounds b.dest[c]
     for n in 1:_RETIRE_LINKS
+        # bounds: t ≠ 0 here, so 1 ≤ t ≤ the capacity (`_lc_dest!`)
         (t == Int32(0) || _event(a.ruled, @inbounds a.events[t]) != EVENT_REMOVE) &&
             return (t, false)
         n == _RETIRE_LINKS && break
+        # bounds: t ≠ 0 (above), a cell id ≤ the capacity, the length of dest
         t = @inbounds b.dest[t]
     end
     return (Int32(0), true)
@@ -986,9 +992,11 @@ dividing cluster, its root's too, so the cluster waits whole for the second roun
     st = a.st
     # bounds: t is a cell id ≤ the capacity (`_lc_resolve`)
     kt = @inbounds(st.cell.kind[t]) % Int32
+    # bounds: k ≤ the listed events ≤ the capacity, the length of the records
     @inbounds a.rec.kn[k] = kt
-    @inbounds a.rec.kd[k] = kt
+    @inbounds a.rec.kd[k] = kt  # bounds: as for kn
     rt.value!(st, a.p, a.ctx, a.key, a.mcs, c, b.vals, k, _rule(raw))
+    # bounds: t is a cell id ≤ the capacity (`_lc_resolve`), the length of events
     et = _event(a.ruled, @inbounds a.events[t])
     if et != EVENT_NONE && _alloc_proceeds(a.proceed, t)
         Atomix.@atomic b.held[t] max Int32(1)
@@ -1018,6 +1026,7 @@ target (`tgt`) for the record and the fold.
 """
 @inline function _lc_retire_target(a, c, k, d)
     b = a.rt.b
+    # bounds: c is a walked cell id ≤ the capacity, the length of events
     e = _event(a.ruled, @inbounds a.events[c])
     if e == EVENT_REMOVE
         _lc_base_target(a.cl, a, c, k, Int32(0))
@@ -1028,12 +1037,12 @@ target (`tgt`) for the record and the fold.
     if _lc_held(a.rt, c)
         # bounds: c is a cell id ≤ the capacity; k ≤ the capacity, the records' length
         @inbounds a.rec.kn[k] = @inbounds(a.st.cell.kind[c]) % Int32
-        @inbounds b.tgt[k] = Int32(0)
+        @inbounds b.tgt[k] = Int32(0)  # bounds: k ≤ the capacity, the length of tgt
         _lc_decline!(a.cl, k)
         return (Int32(0), false)
     end
     t, add = _lc_base_target(a.cl, a, c, k, d)
-    @inbounds b.tgt[k] = t
+    @inbounds b.tgt[k] = t  # bounds: k ≤ the capacity, the length of tgt
     return (t, add)
 end
 @inline _lc_base_target(::Nothing, a, c, k, d) = (d, false)
@@ -1047,6 +1056,7 @@ increments to its destination `t`'s columns (`add!`). The walk calls it for the 
 that join `t` in list order, increasing id, after `t`'s trackers took them all."""
 @inline function _lc_join!(a, c, k, t)
     rt = a.rt
+    # bounds: c is a walked cell id ≤ the capacity, the length of events
     raw = @inbounds a.events[c]
     rt.add!(a.st, a.p, a.ctx, a.key, a.mcs, t, rt.b.vals, k, _rule(raw))
     return nothing
@@ -1264,6 +1274,7 @@ daughter is the record target (`_lc_target`)."""
     rec = a.rec
     T = eltype(rec.normal)
     return (;
+        # bounds: k ≤ the listed events ≤ the capacity, the length of the records
         c = c % Int32, d = _lc_tgt(a, k, d) % Int32, kn = @inbounds(rec.kn[k]),
         kd = @inbounds(rec.kd[k]), removed = @inbounds(rec.removed[k]), lat = a.lat,
         normal = ntuple(q -> @inbounds(rec.normal[q, k]), Val(N)),
@@ -1279,7 +1290,9 @@ end
 # add target (the medium: 0); for any other event it is a daughter or 0.
 @inline _lc_tgt(a, k, d) = _lc_tgt(a.rt, a.cl, k, d)
 @inline _lc_tgt(::Nothing, ::Nothing, k, d) = d
+# bounds: k ≤ the listed events ≤ the capacity, the length of tgt
 @inline _lc_tgt(::Nothing, cl, k, d) = @inbounds cl.b.tgt[k]
+# bounds: as above
 @inline _lc_tgt(rt, cl, k, d) = @inbounds rt.b.tgt[k]
 @inline _lc_bias(::Nothing, k, ::Type{T}) where {T} = zero(T)
 @inline _lc_bias(cl, k, ::Type{T}) where {T} = @inbounds cl.b.bias[k]
@@ -1341,6 +1354,7 @@ surface.
     # bounds (when go): j < nmem[r], the root's daughters, so rank + j + 1 ≤ rank + nmem
     # ≤ the daughters taken ≤ the free slots listed ≤ the capacity, the length of free
     t = go ? @inbounds(a.free[rank + j + Int32(1)]) : Int32(0)
+    # bounds: k ≤ the listed events ≤ the capacity, the length of tgt and ser
     @inbounds b.tgt[k] = t
     @inbounds b.ser[k] = rank + j
     # the root's daughter names the new cluster; bounds: t > 0 only when go, and
@@ -1541,8 +1555,10 @@ at its root)."""
     c = @inbounds a.list[k]
     # a held event changes nothing in this round (it replays in the second)
     _lc_held(a.rt, c) && return nothing
+    # bounds: k ≤ the walked events ≤ the capacity, the length of the records
     removed = @inbounds a.rec.removed[k]
     d = removed ? Int32(0) : _lc_tgt(a, k, _lc_daughter(a, k))
+    # bounds: c = list[k] is a cell id ≤ the capacity, the length of events
     raw = @inbounds a.events[c]
     e = _event(a.ruled, raw)
     acc = a.dv.acc
@@ -1676,15 +1692,18 @@ the held event of `c`."""
 @inline function _lc_slot!(::_LcTrigger, a, c)
     st = a.st
     b = a.cl.b
+    replay = _lc_replay(a.rt, a)
+    replay || _before!(a.before, c, st, a.p, a.ctx, a.key, a.mcs)
     _release!(a.release, st, c)
-    if _lc_replay(a.rt, a)
+    if replay
+        # bounds: c is a cell id ≤ the capacity, the length of the volume
         _lc_replay!(a.rt, a, c, @inbounds st.cell.volume[c])
     else
-        _before!(a.before, c, st, a.p, a.ctx, a.key, a.mcs)
         e = EVENT_NONE
         if @inbounds(st.cell.volume[c]) > 0
             e = _lc_normalize(a, c, a.trigger(st, a.p, a.ctx, a.key, a.mcs, c) % Int32)
         end
+        # bounds: c is a slot ≤ the capacity, the length of events
         @inbounds a.events[c] = e
         _lc_dest!(a.rt, a, c, e)
     end

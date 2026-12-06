@@ -3231,7 +3231,9 @@ function _retire_to(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
     env = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
     rs = _p(getfield(c, :sys), :retirements)
-    names = unique(Symbol[info(arguments(_unwrap(x))[1]).name for r in rs for (x, _) in r.writes])
+    names = unique(
+        Symbol[info(arguments(_unwrap(x))[1]).name for r in rs for (x, _) in r.writes]
+    )
     to = Any[]
     vals = Any[]
     adds = Any[]
@@ -3243,12 +3245,12 @@ function _retire_to(c::CompiledPottsSystem, T)
         as = Any[]
         for (x, v) in r.writes
             n = info(arguments(_unwrap(x))[1]).name
-            # bounds: k ≤ the buffers' length, the capacity (the walk's event rows); t is a
-            # live cell id ≤ capacity (the pipeline's destination check)
-            push!(
-                vs, :(@inbounds vals.$n[k] = convert(eltype(vals.$n), $(lower(v, env))))
-            )
-            push!(as, :(@inbounds st.cell.$n[t] = st.cell.$n[t] + vals.$n[k]))
+            # bounds: k ≤ the buffers' length, the capacity (the walk's event rows)
+            set = :(@inbounds vals.$n[k] = convert(eltype(vals.$n), $(lower(v, env))))
+            # bounds: t is a live cell id ≤ capacity (the pipeline's destination check)
+            add = :(@inbounds st.cell.$n[t] = st.cell.$n[t] + vals.$n[k])
+            push!(vs, set)
+            push!(as, add)
         end
         push!(vals, :(rule == $j && return $(Expr(:block, vs..., nothing))))
         push!(adds, :(rule == $j && return $(Expr(:block, as..., nothing))))
