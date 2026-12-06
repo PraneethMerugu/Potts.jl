@@ -1,5 +1,6 @@
-# PottsModels acceptance files on device backends (each file's items, through
-# shared/pottsmodels_test_file.jl) and standalone ROCm device IR scan (D-157).
+# PottsModels acceptance files on device backends (each file's `:device` items, through
+# shared/pottsmodels_test_file.jl) and standalone ROCm device IR scan (D-157). The host
+# items of these files run in the PottsModels suite; here they would only repeat that work.
 
 # The Boolean-network acceptance file (its device testset runs only where a
 # device backend is loaded: here), then discrete components with couplings and model scope
@@ -9,14 +10,17 @@
 ] begin
     module BooleanNetworkOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "boolean_network_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test BooleanNetworkOnDevice.N_ITEMS >= 1
 end
 
 # The transfer-counter acceptance file, whose device testset runs only where
@@ -26,14 +30,17 @@ end
 ] begin
     module TransferCountersOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "transfer_counters_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test TransferCountersOnDevice.N_ITEMS >= 1
 end
 
 # The column-copy acceptance file (device testsets run only here)
@@ -42,14 +49,17 @@ end
 ] begin
     module ColumnCopiesOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "column_copies_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test ColumnCopiesOnDevice.N_ITEMS >= 1
 end
 
 # The custom-rule refresh acceptance file (device testsets run only here)
@@ -60,14 +70,17 @@ end
 ] begin
     module FrozenKindRefreshBytesOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "frozen_kind_refresh_bytes_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test FrozenKindRefreshBytesOnDevice.N_ITEMS >= 1
 end
 
 # The device-lifecycle acceptance file, whose device testsets run only where
@@ -78,14 +91,17 @@ end
 ] begin
     module DeviceLifecycleOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "device_lifecycle_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test DeviceLifecycleOnDevice.N_ITEMS >= 1
 end
 
 # The OpenVT algorithm comparison on the device: CheckerboardCPM (Float32, on the device)
@@ -96,7 +112,7 @@ end
 ] begin
     module OpenVTAlgorithmsOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test", "openvt_algorithms_tests.jl"
@@ -104,6 +120,8 @@ end
         only = r"on the device"
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test OpenVTAlgorithmsOnDevice.N_ITEMS >= 1
 end
 
 # Launch fusion and no hidden GPU wait. The acceptance file's device
@@ -114,14 +132,17 @@ end
 ] begin
     module LaunchFusionOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "launch_fusion_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test LaunchFusionOnDevice.N_ITEMS >= 1
 end
 
 # The library's device wait (D-179). The acceptance file's device testsets (the
@@ -132,14 +153,17 @@ end
 ] begin
     module DeviceWaitOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "device_wait_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test DeviceWaitOnDevice.N_ITEMS >= 1
 end
 
 # The ODE-expansion acceptance file; its device testsets run only where a device backend is
@@ -149,14 +173,17 @@ end
 ] begin
     module ODEExpansionOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "ode_expansion_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test ODEExpansionOnDevice.N_ITEMS >= 1
 end
 
 # The staged-form handover after the fused `before` ran (D-108); device testsets here
@@ -167,14 +194,17 @@ end
 ] begin
     module LifecycleLaunchFusionOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "lifecycle_launch_fusion_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test LifecycleLaunchFusionOnDevice.N_ITEMS >= 1
 end
 
 # A population fold reading `time` inside a cell ODE (unhoisted) on the device (D-119);
@@ -184,14 +214,17 @@ end
 ] begin
     module TimeFoldMetalOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "time_fold_metal_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test TimeFoldMetalOnDevice.N_ITEMS >= 1
 end
 
 # Kind classes lower to constant kind comparisons, so the class gates compile for
@@ -201,14 +234,17 @@ end
 ] begin
     module KindClassesOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "kind_classes_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test KindClassesOnDevice.N_ITEMS >= 1
 end
 
 # The topology/track acceptance file; its device testset (the ΔH track in
@@ -218,14 +254,17 @@ end
 ] begin
     module TopologyTrackingOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "topology_tracking_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test TopologyTrackingOnDevice.N_ITEMS >= 1
 end
 
 # The OpenVT Table S1 file; its device testset (contact counts exact, draws per
@@ -236,14 +275,17 @@ end
 ] begin
     module OpenVTTableS1OnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "openvt_table_s1_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test OpenVTTableS1OnDevice.N_ITEMS >= 1
 end
 
 # Acceptance files whose device testsets (a cell ODE across cells,
@@ -254,14 +296,17 @@ end
 ] begin
     module CellODEJacobiOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "cell_ode_jacobi_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test CellODEJacobiOnDevice.N_ITEMS >= 1
 end
 
 @testitem "killing copy energy: the acceptance file on the device" setup = [
@@ -271,14 +316,17 @@ end
 ] begin
     module KillingCopyEnergyOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "killing_copy_energy_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test KillingCopyEnergyOnDevice.N_ITEMS >= 1
 end
 
 @testitem "boundary schedule: the acceptance file on the device" setup = [GpuSetup] tags = [
@@ -286,14 +334,17 @@ end
 ] begin
     module BoundaryScheduleOnDevice
     include(joinpath(@__DIR__, "shared", "pottsmodels_test_file.jl"))
-    PottsModelsTestFile.run_file(
+    const N_ITEMS = PottsModelsTestFile.run_file(
         @__MODULE__,
         joinpath(
             @__DIR__, "..", "lib", "PottsModels", "test",
             "acceptance", "boundary_schedule_tests.jl"
-        )
+        );
+        tags = [:device]
     )
     end
+    # the filter selected at least one item: a typo cannot make this item vacuous
+    @test BoundaryScheduleOnDevice.N_ITEMS >= 1
 end
 
 # D-157, ROCm: no `double` in any kernel this suite compiled (each kernel is checked when

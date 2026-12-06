@@ -376,7 +376,7 @@ end
 @testitem "column copies: adaptive-ODE column-only copies on the device" setup = [
     ColumnCopiesSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "column copies: adaptive-ODE column-only copies on the device" begin
         if ON_DEVICE
@@ -413,7 +413,7 @@ end
 @testitem "column copies: HostPhase column-only copies on the device" setup = [
     ColumnCopiesSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "column copies: HostPhase column-only copies on the device" begin
         if ON_DEVICE
@@ -473,7 +473,7 @@ end
 @testitem "column copies: @link column-only copies on the device" setup = [
     ColumnCopiesSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "column copies: @link column-only copies on the device" begin
         if ON_DEVICE

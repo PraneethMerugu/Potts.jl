@@ -505,8 +505,7 @@ end
 # row met the tolerance (the later iterations' residuals are zeroed, so their solves are
 # done at setup and the update adds 0): the device's field is the host's early-stop form,
 # and the gated iterations cost launches only. The advection case of R1 (a site-varying
-# velocity, `newton` from rule 2). Base f5641ce1: no gate, the device ran every iteration
-# (measured below).
+# velocity, `newton` from rule 2). Base f5641ce1: no gate, the device ran every iteration.
 @testitem "(R1): the device stops correcting once every row converged (pgpu)" setup = [
     LP_device,
 ] tags = [
@@ -548,20 +547,6 @@ end
         foreach(_ -> (step!(igd); step!(igh)), 1:2)
         @test LatticeFields.Problems.field_stats(igd).solves ==
             LatticeFields.Problems.field_stats(igh).solves > 0
-        # the time of two windows at 128² with the gate (automatic vs explicit `max_iter =
-        # k`)
-        p = mk(PDEV, 128)
-        function run(a)
-            solve(p, a; dt = 0.05)
-            KernelAbstractions.synchronize(PDEV)
-            return @elapsed (solve(p, a; dt = 0.05); KernelAbstractions.synchronize(PDEV))
-        end
-        k = only(init(p, alg; dt = 0.05).runtimes).cache.newton
-        tg, tk = minimum(_ -> run(alg), 1:3),
-            minimum(_ -> run(BackwardEuler(; nlsolve = LatticeNewton(; max_iter = k))), 1:3)
-        @info "R1 at 128² ($pgpu), $(init(p, alg; dt = 0.05).substeps) substeps per \
-            window: the gated run $(round(tg; digits = 3)) s, every iteration \
-                ($k) $(round(tk; digits = 3)) s"
     end
 end
 
@@ -637,7 +622,8 @@ end
 end
 
 # CrankNicolson, BDF2, BackwardEuler(init = :steady) and QuasiSteady on a coarse field
-# on the device equal the host form and the hand-coarsened twin (Float32); and
+# on the device equal the host form (Float32; the host form equals the hand-coarsened twin
+# in coarse_tests.jl); and
 # the block mean of a kind expression on the device (it replaced the plurality owner)
 @testitem "coarse fields under CN, BDF2, QS and the kind fold on pgpu" setup = [
     LP_device,
@@ -653,30 +639,25 @@ end
                 (CrankNicolson(), BDF2(), BackwardEuler(; init = :steady))
             end
             for alg in algs
+                # (the coarse field against its hand-coarsened twin in Float32 is checked on
+                # the host, in coarse_tests.jl; here the device equals the host form)
                 out = map((PDEV, KernelAbstractions.CPU())) do be
-                    pc, ph, (c, ch, q, g) = ctwins(; steady, T = Float32, backend = be)
-                    ic, ih = init(pc, alg; dt = 0.05), init(ph, alg; dt = 0.05)
+                    pc, _, (c, _, q, _) = ctwins(;
+                        steady, T = Float32, backend = be, twin = false
+                    )
+                    ic = init(pc, alg; dt = 0.05)
                     for n in 1:6
-                        if n == 4
-                            # (the twin's mask input holds the predicate on whole blocks
-                            # only, and its folded inputs are the free means)
-                            ic[q(t, x, y)] = CQ2
-                            ih[q(t, x, y)] = cwhole(CQ2)
-                            ih[g(t, x, y)] = cfree(CG, CQ2 .== 3)
-                            foreach(((v, a),) -> ih[v] = a, chand(CQ2))
-                        end
+                        n == 4 && (ic[q(t, x, y)] = CQ2)
                         step!(ic)
-                        step!(ih)
                     end
-                    (Array(ic[c(t, x, y)]), Array(ih[ch(t, x, y)]), ic.retcode)
+                    (Array(ic[c(t, x, y)]), ic.retcode)
                 end
-                (d, dh, rd), (h, hh, rh) = out
+                (d, rd), (h, rh) = out
                 @info "$(nameof(typeof(alg))) on $pgpu: max |device − \
-                    host| $(maximum(abs, d .- h)), |device − twin| $(maximum(abs, d .- dh))"
+                    host| $(maximum(abs, d .- h))"
                 # stepped, not finished
                 @test rd == rh == SciMLBase.ReturnCode.Default
-                @test maximum(abs, d .- dh) / maximum(abs, dh) <= 1.0e-5 &&
-                    maximum(abs, d .- h) / maximum(abs, h) <= 1.0e-6
+                @test maximum(abs, d .- h) / maximum(abs, h) <= 1.0e-6
             end
         end
         function lv(n)
@@ -814,8 +795,9 @@ end
             [ca(0, x, y) ~ 0.0, cb(0, x, y) ~ 0.0], bdom(0.3), [t, x, y], [cae, cbe], Any[];
             name = :nldev
         )
+        # (the linear coupled steady rows are checked on the device on a hexagonal lattice,
+        # in the item below: "coupled QuasiSteady")
         for (lab, s, mkalg) in (
-                ("q1 QS", q1(0.1, 5.0; steady = true), _ -> QuasiSteady()),
                 ("nonlinear QS", nl, _ -> QuasiSteady()),
                 # (Float32 takes κ = 1e-2: at κ = 1e-4 and the default tolerances its Newton
                 # iteration diverges in window 3 after 14 solves, on the device and the host
@@ -872,8 +854,10 @@ end
     @testset "implicit algorithms on a hexagonal lattice on $pgpu equal the host form" begin
         # the six faces in the generated kernels, the bottom and the hex coarse build on the
         # device: BackwardEuler (numeric with a mask, a field row), CrankNicolson, BDF2,
-        # QuasiSteady and the coupled steady solve, Float32 and Float64, against the host
-        # executor
+        # QuasiSteady and the coupled steady solve in Float32, against the host executor.
+        # Float64 runs for BackwardEuler (numeric), BDF2 (a field row) and the coupled
+        # steady solve: with the Dual item below (CrankNicolson in Dual{Float64} on a
+        # square lattice), every implicit solver also runs in Float64 on the device
         loop = PDESystem(
             [
                 0 ~ 0.1 * laplacian(cae) - 1.0 * cae + 2.0 * cbe + x,
@@ -893,16 +877,16 @@ end
             ], [bk]; T = 0.3
         )
         kind = Int32[(i + 2j) % 3 for i in 1:40, j in 1:40]
+        F32, F64 = (Float32,), (Float32, Float64)
         cases = [
-            ("BackwardEuler", num, BackwardEuler()), (
-                "BackwardEuler, field row", fld, BackwardEuler(),
-            ),
-            ("CrankNicolson", num, CrankNicolson()), ("BDF2", fld, BDF2()),
-            ("QuasiSteady", num, QuasiSteady()), (
-                "coupled QuasiSteady", loop, QuasiSteady(),
-            ),
+            ("BackwardEuler", num, BackwardEuler(), F64),
+            ("BackwardEuler, field row", fld, BackwardEuler(), F32),
+            ("CrankNicolson", num, CrankNicolson(), F32),
+            ("BDF2", fld, BDF2(), F64),
+            ("QuasiSteady", num, QuasiSteady(), F32),
+            ("coupled QuasiSteady", loop, QuasiSteady(), F64),
         ]
-        for (name, sys, alg) in cases, T in (Float32, Float64)
+        for (name, sys, alg, Ts) in cases, T in Ts
             k = name == "coupled QuasiSteady" ? (cae, cbe) : (bce,)
             function mk(be)
                 return discretize(
@@ -1282,8 +1266,8 @@ end
 
 # Many masked fields with the same mask predicate: the mask launch clamps each field
 # (`_mask_fuse`), two arrays per field, so at 64 fields the fused mask launch passes the
-# device's kernel-argument budget and the bound mask plan splits it. The run equals the
-# host.
+# device's kernel-argument budget and the bound mask plan splits it. The run equals a
+# one-field host reference (the fields differ only in the masked value).
 @testitem "masked fields past the kernel-argument budget on pgpu equal the host" setup = [
     LP_device,
 ] tags = [
@@ -1305,18 +1289,35 @@ end
             [t ∈ Interval(0.0, 1.0), x ∈ Interval(0.0, 1.0), y ∈ Interval(0.0, 1.0)],
             [t, x, y], vcat(ce, [bq(t, x, y)]), Num[]; name = :bm
         )
+        # the host reference: one field of the same law (field k is field 1 off the mask,
+        # and holds k on it)
+        sys1 = PDESystem(
+            [D(ce[1]) ~ -0.2 * ce[1]],
+            [cs[1](0, x, y) ~ x * y, ce[1] ~ masked(bq(t, x, y) == 2, 1.0)],
+            [t ∈ Interval(0.0, 1.0), x ∈ Interval(0.0, 1.0), y ∈ Interval(0.0, 1.0)],
+            [t, x, y], [ce[1], bq(t, x, y)], Num[]; name = :bm1
+        )
         Q = Int32[(i + j) % 3 for i in 1:16, j in 1:16]
-        function mk(be)
+        function mk(s, be)
             d = LatticeDiscretization(Grid((16, 16)); T = Float32, backend = be)
-            return LFP.field_problem(discretize(sys, d; inputs = [bq(t, x, y) => Q]))
+            return LFP.field_problem(discretize(s, d; inputs = [bq(t, x, y) => Q]))
         end
-        igd = init(mk(PDEV), ExplicitEuler(); dt = 0.05)
-        igh = init(mk(KernelAbstractions.CPU()), ExplicitEuler(); dt = 0.05)
+        igd = init(mk(sys, PDEV), ExplicitEuler(); dt = 0.05)
+        igh = init(mk(sys1, KernelAbstractions.CPU()), ExplicitEuler(); dt = 0.05)
         for _ in 1:3
             step!(igd)
             step!(igh)
         end
-        @test isapprox(Array(igd.u), igh.u; rtol = 1.0e-6)
+        # the same substeps as the reference
+        @test LatticePDE.substep_counts(igd) == LatticePDE.substep_counts(igh)
+        on = Q .== 2
+        @test any(on) && !all(on)
+        d1, h1 = Array(igd[ce[1]]), igh[ce[1]]
+        @test isapprox(d1, h1; rtol = 1.0e-6) && all(d1[on] .== 1)
+        @test all(1:K) do k
+            dk = Array(igd[ce[k]])
+            return dk[.!on] == d1[.!on] && all(dk[on] .== k)
+        end
         # the mask launches as bound: split at the budget, each within it
         rt = only(igd.runtimes)
         budget = Exec.kernel_argument_bytes(PDEV)

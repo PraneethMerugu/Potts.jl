@@ -263,9 +263,7 @@ end
 # with the same seed are bitwise equal (σ and the averages), and a device average equals
 # the host's bitwise when both read the same site values. Models: test/cell_sums_models.jl.
 # Negative control: `CorePotts._FLOAT_ATOMICS` (the float atomics of the code before the
-# fixed-point sums); the host and
-# the device then differ, and two device runs may differ (logged: an order race is not
-# certain to show in one pair of runs).
+# fixed-point sums); the host and the device then differ.
 @testitem "cell averages on ROCm are bitwise reproducible and equal the host" setup = [
     GpuSetup,
 ] tags = [
@@ -307,13 +305,17 @@ end
             end
             # copies on the device checkerboard are not reproducible (live reads), so two
             # runs can end in different states; the fixed-point cell sums are, so equal
-            # states give bitwise-equal averages
-            a, b = merks(), merks()
+            # states give bitwise-equal averages. Some pair of four runs must end in one
+            # state, or the check is vacuous (on a quiet gfx1151 every run does).
+            runs = [merks() for _ in 1:4]
             # the cells moved
-            @test Array(a.ownership) != cs_threshold_op()[1][2]
-            if Array(a.ownership) == Array(b.ownership)
-                @test bits(a.cell.cavg) == bits(b.cell.cavg)
-            end
+            @test Array(runs[1].ownership) != cs_threshold_op()[1][2]
+            same = [
+                (x, y) for (k, x) in enumerate(runs) for y in runs[(k + 1):end]
+                    if Array(x.ownership) == Array(y.ownership)
+            ]
+            @test !isempty(same)
+            @test all(((x, y),) -> bits(x.cell.cavg) == bits(y.cell.cavg), same)
             ja, jb = jiang(), jiang()
             @test bits(ja.cell.ocell) == bits(jb.cell.ocell) &&
                 bits(ja.site.o) == bits(jb.site.o)
@@ -323,13 +325,6 @@ end
             try
                 host0 = site(CPU())
                 @test bits(site(backend).cell.havg) != bits(host0.cell.havg)
-                a0, b0 = merks(), merks()
-                ja0, jb0 = jiang(), jiang()
-                @info "negative control (float atomics): two ROCm runs" merks_cavg_equal =
-                    bits(a0.cell.cavg) ==
-                    bits(b0.cell.cavg) merks_σ_equal = Array(a0.ownership) ==
-                    Array(b0.ownership) jiang_ocell_equal = bits(ja0.cell.ocell) ==
-                    bits(jb0.cell.ocell)
             finally
                 CorePotts._FLOAT_ATOMICS[] = false
             end
@@ -351,8 +346,8 @@ end
 # and the trackers are checked unconditionally against a recount from `σ` (as
 # cell_sums_tests.jl does on the host). The full unconditional bitwise checks, at 1, 4 and 8
 # threads, stay on the CPU in cell_sums_tests.jl. Negative control:
-# `CorePotts._FLOAT_ATOMICS`, the float atomics of the earlier code; logged (an order race
-# is not certain to show in a few runs), and its sums differ from the fixed-point ones.
+# `CorePotts._FLOAT_ATOMICS`, the float atomics of the earlier code: its sums differ from
+# the fixed-point ones.
 @testitem "weighted surfaces and @convert writes on ROCm agree with a recount" setup = [
     GpuSetup,
 ] tags = [
@@ -362,20 +357,14 @@ end
         isdefined(@__MODULE__, :CsWSurf)||include(joinpath(@__DIR__, "cell_sums_models.jl"))
         @testset "weighted surfaces and @convert writes on ROCm agree with a recount" begin
             backend = PottsDevices.device_backend()
-            a, (nw, nc) = cs_site_sum_digests(backend)
+            a, (nw, nc), (sw_w, sc_w) = cs_site_sum_digests(backend)
             b, _ = cs_site_sum_digests(backend)
             @test nw > 100 && nc > 10
             # the weighted surface against a recount from `σ`, on the run `a[2]` comes from
             # (CsWSurf, 80 MCS): copies add the float weights
             # and divisions their integer units, so the tracker and the recount differ in
             # the last bits
-            pw_w = PottsProblem(
-                CsWSurf(; name = :w), cs_wsurf_op(), (0, 80);
-                T = Float32, seed = 7, capacity = 2000
-            )
-            sw_w = solve(pw_w, CheckerboardCPM(); backend, save_start = false)
-            w_end = sw_w.u[end]
-            @test sw_w.stats.lifecycle.divisions > 100
+            pw_w, w_end = sw_w.prob, sw_w.u[end]
             @test Array(w_end.cell.surface) ≈
                 CorePotts.recompute_surface(
                 Array(w_end.ownership), pw_w.lattice,
@@ -400,12 +389,9 @@ end
                 @info "the five ROCm @convert runs left σ (lockless order)" σ =
                 first.(conv)
             same_conv_σ && @test allequal(conv)
-            # the compartments' cluster surface against a recount from `σ`
-            pc_w = PottsProblem(
-                CsWComp(; name = :c), cs_wcomp_op(), (0, 40);
-                T = Float32, seed = 7, capacity = 2000
-            )
-            c_end = solve(pc_w, CheckerboardCPM(); backend, save_start = false).u[end]
+            # the compartments' cluster surface against a recount from `σ`, on the run
+            # `a[4]` comes from (CsWComp, 40 MCS)
+            pc_w, c_end = sc_w.prob, sc_w.u[end]
             @test Array(c_end.cell.cluster_surface) ≈
                 CorePotts.recompute_cluster_surface(
                 Array(c_end.ownership), Array(c_end.cell.cluster), pc_w.lattice, CS_W
@@ -420,17 +406,7 @@ end
             CorePotts._FLOAT_ATOMICS[] = true
             try
                 a0, _ = cs_site_sum_digests(backend; ctl = true)
-                b0, _ = cs_site_sum_digests(backend; ctl = true)
-                conv0 = [cs_conv_digests(backend; ctl = true) for _ in 1:5]
                 @test a0[[2, 4, 6, 7]] != a[[2, 4, 6, 7]]
-                @info "negative control (float atomics): two ROCm runs" surface_equal = a0[
-                    2,
-                ] == b0[2] cluster_surface_equal = a0[4] ==
-                    b0[4] conv_distinct_tot = length(
-                    unique(
-                        c -> c[2], conv0
-                    )
-                ) conv_distinct_Vt = length(unique(c -> c[3], conv0))
             finally
                 CorePotts._FLOAT_ATOMICS[] = false
             end

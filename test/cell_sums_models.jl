@@ -199,7 +199,7 @@ cs_bits(x) = string(hash(reinterpret(UInt32, Float32.(vec(Array(x))))); base = 1
 # [w σ, w surface, comp σ, comp cluster surface, conv σ, conv tot, conv V_target]
 # in Float32 with CheckerboardCPM on `backend` (the lifecycle pipeline); `ctl = true`
 # restores the float atomics (negative control). Also returns the division counts (checked >
-# 0).
+# 0) and the solutions of the weighted-surface and compartment runs.
 function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs = 80)
     CorePotts._FLOAT_ATOMICS[] = ctl
     try
@@ -219,7 +219,7 @@ function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs =
             cs_digest(c.ownership), cs_bits(c.cell.cluster_surface),
             cs_digest(v.ownership), cs_bits(v.model.tot), cs_bits(v.cell.V_target),
         ]
-        return d, (sw.stats.lifecycle.divisions, sc.stats.lifecycle.divisions)
+        return d, (sw.stats.lifecycle.divisions, sc.stats.lifecycle.divisions), (sw, sc)
     finally
         CorePotts._FLOAT_ATOMICS[] = false
     end

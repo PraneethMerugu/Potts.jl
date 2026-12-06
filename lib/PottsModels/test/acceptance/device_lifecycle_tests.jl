@@ -726,7 +726,7 @@ end
 
 @testitem "device lifecycle (i): a quiet lifecycle MCS costs one 4-byte probe read on the \
     device" setup = [DeviceLifecycleSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "device lifecycle (i): a quiet lifecycle MCS costs one 4-byte probe read on \
         the device" begin
@@ -823,7 +823,7 @@ end
 
 @testitem "device lifecycle (ii): event-MCS host traffic is independent of lattice size, \
     quantities and capacity on the device" setup = [DeviceLifecycleSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "device lifecycle (ii): event-MCS host traffic is independent of lattice \
         size, quantities and capacity on the device" begin
@@ -893,7 +893,7 @@ end
 
 @testitem "device lifecycle (iii): the device runs the deterministic fixtures' events at \
     the same MCS, with the CPU's result" setup = [DeviceLifecycleSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "device lifecycle (iii): the device runs the deterministic fixtures' events \
         at the same MCS, with the CPU's result" begin
@@ -937,7 +937,7 @@ end
 
 @testitem "device lifecycle (iii): OpenVT divisions in law, CPU against the device" setup =
     [DeviceLifecycleSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "device lifecycle (iii): OpenVT divisions in law, CPU against the device" begin
         if ON_DEVICE
@@ -1002,7 +1002,7 @@ end
 
 @testitem "device lifecycle (iv): stats.lifecycle and the mask counts are exact at host \
     read points on the device" setup = [DeviceLifecycleSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "device lifecycle (iv): stats.lifecycle and the mask counts are exact at \
         host read points on the device" begin
@@ -1037,7 +1037,7 @@ end
 
 @testitem "device lifecycle (v): no hidden GPU wait in a quiet lifecycle MCS on Metal \
     (OpenVT, Akeeb)" setup = [DeviceLifecycleSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     # at top level: the testset must see the new methods
     @testset "device lifecycle (v): no hidden GPU wait in a quiet lifecycle MCS on Metal \

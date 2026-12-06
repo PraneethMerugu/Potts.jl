@@ -465,7 +465,7 @@ end
 end
 
 @testitem "cell ode jacobi: on the device" setup = [CellODEJacobiSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "cell ode jacobi: on the device" begin
         if PottsDevices.on_device()

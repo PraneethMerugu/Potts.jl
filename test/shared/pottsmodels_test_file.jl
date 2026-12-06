@@ -5,6 +5,11 @@
 #     PottsModelsTestFile.run_file(into, path; items = false)  # setups only
 #     PottsModelsTestFile.run_file(into, path; only = r"…")    # setups, then the items
 #                                                              # whose name matches
+#     PottsModelsTestFile.run_file(into, path; tags = [:device])  # setups, then the items
+#                                                              # with any of these tags
+#
+# `run_file` returns the number of items it ran, so that a caller can assert that its
+# filter selected at least one item.
 #
 # Each `@testsetup module S … end` of the file is evaluated in the module `into` (so its
 # definitions are `into.S.name`), and each `@testitem` runs in a fresh module of `into` that
@@ -22,6 +27,15 @@ function _setups(ex)
     for a in ex.args
         a isa Expr && a.head === :(=) && a.args[1] === :setup &&
             return Symbol[a.args[2].args...]
+    end
+    return Symbol[]
+end
+
+"""The tags of a `@testitem` expression (its `tags = [...]` keyword)."""
+function _tags(ex)
+    for a in ex.args
+        a isa Expr && a.head === :(=) && a.args[1] === :tags &&
+            return Symbol[t isa QuoteNode ? t.value : t for t in a.args[2].args]
     end
     return Symbol[]
 end
@@ -44,21 +58,33 @@ function _run_item(into::Module, ex)
     return nothing
 end
 
+"""
+    run_file(into, path; items = true, only = nothing, tags = nothing) -> Int
+
+Evaluate the `@testsetup` modules of the file at `path` in `into`, then run its
+`@testitem`s: all of them, or none when `items` is false. `only` keeps the items whose name
+matches it, and `tags` the items that carry any of these tags. Returns the number of items
+run.
+"""
 function run_file(
         into::Module, path::AbstractString; items::Bool = true,
-        only::Union{Nothing, Regex} = nothing
+        only::Union{Nothing, Regex} = nothing,
+        tags::Union{Nothing, AbstractVector{Symbol}} = nothing
     )
     file = Meta.parseall(read(path, String); filename = String(path))
+    n = 0
     for ex in file.args
         m = _macro(ex)
         if m === Symbol("@testsetup")
             Core.eval(into, ex.args[end])
         elseif m === Symbol("@testitem") && items &&
-                (only === nothing || occursin(only, ex.args[3]::String))
+                (only === nothing || occursin(only, ex.args[3]::String)) &&
+                (tags === nothing || any(in(tags), _tags(ex)))
             _run_item(into, ex)
+            n += 1
         end
     end
-    return into
+    return n
 end
 
 end

@@ -196,7 +196,7 @@ end
 end
 
 @testitem "boolean network: on the device" setup = [BooleanNetworkSetup] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :device,
 ] begin
     @testset "boolean network: on the device" begin
         if PottsDevices.on_device()

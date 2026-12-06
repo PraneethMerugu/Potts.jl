@@ -268,12 +268,11 @@ end
     @testset "@convert passes on the device (PottsDevices)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
+            # (the host run equals CV_EXPECTED in "@convert: every stage on the CPU")
             prob = cv_device_problem()
-            cpu = cv_device_summary(solve(prob, CheckerboardCPM()).u[end])
-            @test cpu == CV_EXPECTED
             sol = solve(prob, CheckerboardCPM(); backend)
             @test Symbol(sol.retcode) === :Success
-            @test cv_device_summary(sol.u[end]) == cpu
+            @test cv_device_summary(sol.u[end]) == CV_EXPECTED
             # D-253: the Int64 width on the device, or its refusal without 64-bit atomics
             # (Metal)
             wprob = (
@@ -285,7 +284,7 @@ end
             )
             if CorePotts._atomic64(backend)
                 @test cv_device_summary(solve(wprob, CheckerboardCPM(); backend).u[end]) ==
-                    cpu
+                    CV_EXPECTED
             else
                 @test_throws ArgumentError init(wprob, CheckerboardCPM(); backend)
             end
