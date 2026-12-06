@@ -85,30 +85,8 @@
             @test v.cell.volume ==
                 [count(==(c), v.ownership) for c in eachindex(v.cell.volume)]
         end
-        # Merks with `BackwardEuler` on the device (the implicit runtime's launches, the
-        # status word read at the saves), 20 MCS
-        sb = solve(
-            PottsProblem(
-                MERKS, [ownership => merks_state(), kind => [1, 1]], (0, 20); T = Float32,
-                field_solver = BackwardEuler(lower_bound = 0.0)
-            ), CheckerboardCPM(; proposal = Moore(1)); backend
-        )
-        cb = Array(sb.u[end].site.c)
-        @test sb.retcode == Potts.SciMLBase.ReturnCode.Success && all(isfinite, cb) &&
-            minimum(cb) >= 0 && maximum(cb) > 0
-        # Crank–Nicolson and BDF2 (their right-side and history launches), 20 MCS
-        for fs in (CrankNicolson(lower_bound = 0.0), BDF2(lower_bound = 0.0))
-            sx = solve(
-                PottsProblem(
-                    MERKS, [ownership => merks_state(), kind => [1, 1]], (0, 20);
-                    T = Float32,
-                    field_solver = fs
-                ), CheckerboardCPM(; proposal = Moore(1)); backend
-            )
-            cx = Array(sx.u[end].site.c)
-            @test sx.retcode == Potts.SciMLBase.ReturnCode.Success && all(isfinite, cx) &&
-                minimum(cx) >= 0 && maximum(cx) > 0
-        end
+        # (Merks under BackwardEuler, CrankNicolson and BDF2 on the device: against the
+        # host in gpu_fields_tests.jl, "the implicit kernels compile in the pending task")
         # QuasiSteady (the steady stage, its status checks), 20 MCS; no clip: the steady
         # solve's nonnegativity holds to the solver's tolerance. V₀ = 9.0 is the port's
         # value (test/ports/models.jl:40): the model's V₀ = 100.0 puts the two cells' target
