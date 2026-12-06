@@ -402,6 +402,26 @@ end
     end
     @test_throws Potts.PottsCompileError mtkcompile(RIHop(; name = :e))
     @test_throws "reads another cell" mtkcompile(RIHop(; name = :e))
+    # a draw in the destination: `_is_ref` accepts an `ifelse` with a reference branch
+    @potts_model RIDraw begin
+        @kinds medium A
+        @variables c1(cell)::CellRef
+        @lattice Lattice((8, 8))
+        @retire cells(A) when = volume < 2, sites => ifelse(rand() < 0.5, c1, 0)
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    @test_throws Potts.PottsCompileError mtkcompile(RIDraw(; name = :e))
+    @test_throws "draws a random number" mtkcompile(RIDraw(; name = :e))
+    # `sites => …` twice, and a nonzero integer destination
+    (; cells, sites) = Potts.DSL
+    @test_throws ArgumentError Potts.retire(
+        cells(1), sites => 0, sites => 0; when = true
+    )
+    @test_throws "given twice" Potts.retire(
+        cells(1), sites => 0, sites => 0; when = true
+    )
+    @test_throws ArgumentError Potts.retire(cells(1), sites => 2; when = true)
+    @test_throws "got `sites => 2`" Potts.retire(cells(1), sites => 2; when = true)
     @potts_model RIOther begin
         @kinds medium A
         @variables begin
