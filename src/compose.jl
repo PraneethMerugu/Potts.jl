@@ -133,6 +133,7 @@ function ModelingToolkitBase.extend(
         divisions = [_p(base, :divisions); _p(sys, :divisions)],
         transitions = [_p(base, :transitions); _p(sys, :transitions)],
         retirements = [_p(base, :retirements); _p(sys, :retirements)],
+        creates = [_p(base, :creates); _p(sys, :creates)],
         converts = _merged_converts(_p(base, :converts), _p(sys, :converts)),
         relationships = unique(
             r -> r.name, [
@@ -463,6 +464,7 @@ function _random_exprs(s::PottsSystem)
             r for d in _p(s, :divisions)
                 for (_, r) in d.rules
         )...,
+        (x for d in _p(s, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(s)..., (r.when for r in _p(s, :link_rules))...,
         (x for b in _p(s, :discrete) for x in b.next)...,
     ]
