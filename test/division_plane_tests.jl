@@ -301,6 +301,8 @@ end
     @test_throws "empty" Potts.DSL.rand(())
     @test_throws "one length" Potts.DSL.rand(((1.0, 0.0), (1.0, 0.0, 0.0)))
     @test_throws "rand(set)" Potts.DSL.rand(((1.0, "a"),))
+    # a range is not a set: Base's `rand(1:6)` stays refused by name (D-150 ruling 5)
+    @test_throws "`rand(1:6)` is not available" Potts.DSL.rand(1:6)
     # two rules of one domain on different sides
     @potts_model DPTwoSides begin
         @kinds medium A B

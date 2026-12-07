@@ -65,6 +65,7 @@ and per cell (or site), from one `rand()` draw. `set` is a tuple or vector of nu
 model expressions (such as kinds, `rand((stem, progenitor))`), or of vectors of one length
 (such as division planes, `along = rand(((1, 0), (0, 1)))`); the vectors' components share
 the draw. A set of one element is that element, with no draw. Available where `rand()` is.
+A range (`rand(1:6)`) is not a set: it stays the error that names the call (D-150 ruling 5).
 """
 function _rand(set::Union{Tuple, AbstractVector})
     isempty(set) && throw(ArgumentError("`rand(set)`: the set is empty"))
@@ -85,6 +86,7 @@ function _rand(set::Union{Tuple, AbstractVector})
     m == 0 && return pick(items)
     return ntuple(q -> pick([v[q] for v in items]), m)
 end
+_rand(r::AbstractRange) = _rng_error(:rand, (r,), (;))
 # a number or a model expression (a `Num`, or a raw symbolic term such as an `ifelse`)
 _is_scalar_item(x) = x isa Real || x isa SymbolicUtils.BasicSymbolic
 function _set_item(set, v)
