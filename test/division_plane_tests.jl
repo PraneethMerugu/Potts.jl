@@ -291,7 +291,9 @@ end
         @test_throws Potts.PottsCompileError mtkcompile(sys)
         @test_throws token mtkcompile(sys)
     end
-    # construction: the side, the plane and the set
+    # construction: the side (`RandomSide()` by default, as in CompuCell3D), the plane and
+    # the set
+    @test Potts.divide(Potts.DSL.cells; when = true).side isa RandomSide
     @test_throws ArgumentError Potts.divide(Potts.DSL.cells; when = true, side = :left)
     @test_throws "side" Potts.divide(Potts.DSL.cells; when = true, side = 1)
     @test_throws "along" Potts.divide(Potts.DSL.cells; when = true, along = "x")
@@ -305,7 +307,7 @@ end
         @lattice Lattice((12, 12))
         @energy cells => (volume - 9.0)^2
         @divide cells(A) when = mcs == 1, along = (1.0, 0.0)
-        @divide cells(B) when = mcs == 1, along = (1.0, 0.0), side = RandomSide()
+        @divide cells(B) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
         @sweep Metropolis(; temperature = 1.0)
     end
     σ = zeros(Int32, 12, 12)

@@ -11,7 +11,7 @@ side = s, x => rule, …`:
 | `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
 | `when` | a cell-scope condition: `volume`, cell variables, component variables, `mcs`, `rand()` |
 | `along` | the division plane: `RandomPlane()` (uniformly random), `principal_axis()` (across the long axis, the default), `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), or a normal vector, one component per lattice axis: fixed `(1.0, 0.0)`, an expression of the cell `(cos(θ), sin(θ))`, or drawn from a set `rand(((1, 0), (0, 1)))` |
-| `side` | which side of the plane the daughter takes: `CanonicalSide()` (the side the normal points to, the default) or `RandomSide()` (a fair coin for each division) |
+| `side` | which side of the plane the daughter takes: `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to) |
 | `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `rand(set)`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter; a value that reads `daughter` is evaluated for each daughter with its own state (`daughter` is 1 for the cell that keeps the number, 2 for the new cell) |
 | `x => Split()` | halve the parent's `x` between the daughters |
 | `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |

@@ -2362,8 +2362,9 @@ end
 A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`,
 `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), `RandomPlane()`, or a
 vector expression such as `(cos(θ), sin(θ))` or `rand(((1, 0), (0, 1)))`, a plane drawn
-from a set), `side` (`CanonicalSide()`, the default: the daughter takes the side the normal
-points to; `RandomSide()`: a fair coin per division), daughter state rules `x => value`
+from a set), `side` (`RandomSide()`, the default as in CompuCell3D: a fair coin per
+division picks the half the daughter takes; `CanonicalSide()`: the daughter takes the side
+the normal points to), daughter state rules `x => value`
 (applied to both parent and daughter) or `x => Split()`, and at most one `kind => k`: the
 daughter's kind (a kind or an expression of the parent's variables, such as
 `ifelse(rand() < q, stem, progenitor)`; by default the parent's kind). The parent keeps its
@@ -2431,7 +2432,7 @@ end
 
 """
     Potts.divide(domain, [Every(n)], x => rule, …; when, along = principal_axis(),
-        side = CanonicalSide(), every = nothing)
+        side = RandomSide(), every = nothing)
 
 The division rule of `@divide`, for models built without the macro.
 
@@ -2442,7 +2443,8 @@ The division rule of `@divide`, for models built without the macro.
 - `when`: the condition, a cell-scope expression. It is required.
 - `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple of
   numbers or cell-scope expressions, one per lattice axis.
-- `side`: which side of the plane the daughter takes, `CanonicalSide()` or `RandomSide()`.
+- `side`: which side of the plane the daughter takes: `RandomSide()` (the default, a fair
+  coin for each division) or `CanonicalSide()` (the side the normal points to).
 
 # Returns
 - A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
@@ -2451,7 +2453,7 @@ See also [`Potts.transition`](@ref), [`Potts.retire`](@ref).
 """
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
-        when = nothing, along = AlongMinor(), side = CorePotts.CanonicalSide(),
+        when = nothing, along = AlongMinor(), side = CorePotts.RandomSide(),
         every = nothing
     )
     when === nothing && throw(_missing_when("@divide", "cells(a)"))

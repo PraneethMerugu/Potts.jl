@@ -95,8 +95,9 @@ for Q in (1, 8)
         @variables $vars
         @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
         @energy cells => 100 * (volume - V_target)^2 + 0.01 * surface
+        # the parent keeps the low-x half: the fixed side, not the RandomSide default
         @divide cells(A) when = mcs == $DEVICE_LIFECYCLE_S, along = (1.0, 0.0),
-            V_target => Split()
+            side = CanonicalSide(), V_target => Split()
         @sweep Metropolis(; temperature = 0.0)
     end
 end
@@ -134,8 +135,11 @@ end
         contacts => ifelse(cluster[owner] == cluster[neighbor_owner], 0.01, 0.02)
         clusters(cyto) => 0.001 * cluster_volume
     end
-    @divide clusters(cyto) when = mcs == 1, along = (1.0, 0.0), V_target => Split()
-    @divide cells(free) when = mcs == 1, along = (0.0, 1.0), V_target => Split()
+    # the parents keep the low halves: the fixed side, not the RandomSide default
+    @divide clusters(cyto) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide(),
+        V_target => Split()
+    @divide cells(free) when = mcs == 1, along = (0.0, 1.0), side = CanonicalSide(),
+        V_target => Split()
     @sweep Metropolis(; temperature = 0.0)
 end
 function cluster_problem(; T = Float64, lattice = (16, 16))

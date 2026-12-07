@@ -3715,8 +3715,8 @@ function _release(c::CompiledPottsSystem)
 end
 
 # the plane of one domain's divisions (the rules of a domain share it), and its side: a
-# `RandomSide()` plane is wrapped in `CorePotts.SidedPlane` (a `CanonicalSide()` one is the
-# normal itself)
+# `RandomSide()` plane (the default) is wrapped in `CorePotts.SidedPlane` (a
+# `CanonicalSide()` one is the normal itself)
 function _division_normal(c::CompiledPottsSystem, divisions, T)
     isempty(divisions) && return CorePotts.AlongMinorAxis{T}()
     planes = unique(

@@ -18,8 +18,8 @@ changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 @terminate when = count(true for c in cells(tumor)) == 0
 ```
 
-Division options planned: `side = RandomSide()` / `CanonicalSide()`, a plane from cell
-state (`along = normal(orientation)`), and a `daughter` index in state rules.
+Division options planned: a plane from a cell vector (`along = normal(orientation)`), and
+rules of one domain with different planes or sides.
 
 ## Energies and acceptance
 
