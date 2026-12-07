@@ -2403,7 +2403,7 @@ Amended by D-320: `@boundary`, `Dirichlet` and `NoFlux` are removed; field condi
      - Models that do not read the fold must not regress: the gate and its fingerprints check this.
      - At merge the new model gets a gate case on a small lattice; the coordinator sets its baseline.
      - `stop_at_cells` and `edge_guard` take `every = k` (default 1). On Metal, each check is one host read per k MCS, declared as a host pass under D-145's budget.
-  5. **Base RNG calls.** The DSL rejects any Base RNG call it does not implement (`randexp`, `rand(range)`, `randn(dims…)`, …) with an error naming it. A Base RNG call never silently becomes a build-time constant again. The implementer adds a guard test (not frozen).
+  5. **Base RNG calls.** The DSL rejects any Base RNG call it does not implement (`randexp`, `rand(dims…)`, `randn(dims…)`, …; amended by W2.3 / PR #182: `AbstractRange` sets such as `rand(1:6)` are accepted as `rand(set)`, with arithmetic `floor` lowering tracked in `#183`) with an error naming it. A Base RNG call never silently becomes a build-time constant again. The implementer adds a guard test (not frozen).
   6. **The O2 round-trip row** stays `@test_broken` until P6.15d merges. It runs afterwards; the coordinator checks this at the later merge.
   7. **The implementer also adds** a sibling in `siblings.jl`, a `runtests.jl` entry, the `test/gpu.jl` include, and the gate case.
 - **Applied (P6.15c implementation).**
@@ -2418,7 +2418,7 @@ Amended by D-320: `@boundary`, `Dirichlet` and `NoFlux` are removed; field condi
     - `randn(μ, σ; lower)` accepts `x > lower` and tries at most 64 times, at local indices 0–63 of one address. On exhaustion it returns `NaN` and sets `STATUS_DRAW_EXHAUSTED` in a model status word.
     - The status word is `st.model[Symbol("#status")]`, a 1-element `UInt32` array present only in models with a bounded draw. `_check_status!` reads it at saves and at the end of the solve, and fails the run with `ReturnCode.Failure`.
     - A division rule whose value draws is evaluated twice, once in the parent's environment and once in the daughter's (`entity = daughter`). Rules without draws are unchanged.
-  - **Ruling 5.** `rand(…)` with arguments, `randn(dims…)`, `randexp`, `shuffle`, … and `Random.`/`Base.`-qualified forms are rewritten at macro time into an error that names the call ("`rand(1:6)` is not available in a model"). The guard test is `test/draws_folds.jl`.
+  - **Ruling 5.** `rand(…)` with non-set arguments (`rand(Int32)`, `rand(2)`), `randn(dims…)`, `randexp`, `shuffle`, … and `Random.`/`Base.`-qualified forms are rewritten at macro time into an error that names the call (originally "`rand(1:6)` is not available in a model"; amended by W2.3 / PR #182 so `rand(set)` accepts ranges as `AbstractVector` sets, with large-range floor lowering in `#183`). The guard test is `test/draws_folds_tests.jl`.
     - `DSL_NAMES` gains `count`, Base's `count` except over `contacts`, and `randn`. `DSL_KEYWORDS` gains `randn => [:lower]`.
   - **PottsModels.**
     - `OpenVTReferenceMonolayer`, `openvt_reference_state` (exported), and `openvt_snapshot`, `stop_at_cells`, `edge_guard` (public).
