@@ -2024,6 +2024,9 @@ function rewrite(ex)
     elseif h === :call && ex.args[1] === :euler
         # `euler(c; adjacency)`
         return Expr(:call, :($P._euler), map(rewrite, ex.args[2:end])...)
+    elseif h === :call && ex.args[1] === :surface
+        # `surface(c; per_length)`
+        return Expr(:call, :($P._surface), map(rewrite, ex.args[2:end])...)
     elseif h === :call && ex.args[1] === :largest_piece
         # `largest_piece(c; adjacency)`
         return Expr(:call, :($P._largest_piece), map(rewrite, ex.args[2:end])...)
@@ -2136,4 +2139,6 @@ struct RelationRef
     name::Symbol
 end
 ContactDomain(r::RelationRef) = ContactDomain(r.name)
-(d::ContactDomain)(r::RelationRef) = ContactDomain(r.name)
+function (d::ContactDomain)(r::RelationRef; per_length::Bool = false)
+    return ContactDomain(r.name, per_length)
+end

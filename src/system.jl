@@ -2298,7 +2298,9 @@ function _kind_list(ks, names)
     )
 end
 function _domain_string(d::ContactDomain)
-    return d.relation === :contact ? "contacts" : "contacts($(d.relation))"
+    pl = d.per_length ? "; per_length = true" : ""
+    d.relation === :contact && return d.per_length ? "contacts($pl)" : "contacts"
+    return "contacts($(d.relation)$pl)"
 end
 _domain_string(::SiteDomain) = "sites"
 _domain_string(d::EdgeDomain) = "edges($(d.relationship))"

@@ -956,6 +956,13 @@ end
 
 - `per_length = true` divides by the lattice/neighborhood constant so energies are per unit
   boundary length (square orders 1–4: 1.273, 3.074, 5.620, 11.31; computed for any relation).
+  The constant is `CorePotts.per_length_scale(spec, lattice)`: the mean number of unordered
+  pairs that cross a unit length (2D) or unit area (3D) of a straight interface,
+  `ρ ⟨|cos θ|⟩ Σₒ ‖o‖ / 2`, with `⟨|cos θ|⟩ = 2/π` in 2D and `1/2` in 3D and site density
+  `ρ` (1 square and cubic, `2/√3` hex). Compilation folds `1/c` into the term as a number.
+  `contacts(r; per_length = true)` uses relation `r`; `surface(; per_length = true)` and
+  `surface(c; per_length = true)` use the surface relation. A `Weighted` or asymmetric
+  relation and a 1D lattice are compile errors.
 - Temperature may be a scalar, `T[kind]`, or cell state; the copy uses
   `combine(T_source, T_target)` (default `min`), and medium never contributes.
 - At `T ≤ 0`: accept if `ΔH < offset`, reject if `>`, accept with probability ½ at equality
@@ -1379,8 +1386,10 @@ unlike-owner pair once and applies no lattice factor, to contacts or to `surface
   surface target by it (and scale its λ) when porting. Its hex value, and whether
   CC3D applies a hex factor to contact energies too, are **unverified** (no CC3D source
   in the repo; `research/cc3d-connectivity-source-check.md` does not cover it).
-- `per_length = true` (§12.1) is the planned Potts form of the Morpheus normalisation;
-  it is not implemented yet.
+- `per_length = true` (§12.1) is the Potts form of the Morpheus normalization. Its
+  closed form reproduces the square table above. The hex and cubic values follow from the
+  same formula but are **unverified** against Morpheus's own tables (`core/cpm_shape.cpp`
+  was not reachable when it was implemented, issue #176).
 
 ### 12.10 Deliberately skipped
 

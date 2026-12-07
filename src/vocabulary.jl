@@ -134,6 +134,27 @@ function _euler_builtin(adjacency)
     )
     return adjacency === :face ? B.euler : B.euler_full
 end
+# `surface(; per_length = true)` and `surface(c; per_length = true)` (AUTHORING §12.1):
+# `@potts_model` rewrites a call of `surface` to this. The surface count is divided by a
+# marker that compilation replaces with the per-length constant of the surface relation
+# (`CorePotts.per_length_scale`), so the value is in units of boundary length.
+const PER_LENGTH_SURFACE = _tag(
+    _sym(:per_length_surface), Entity(:per_length, :surface, nothing, (;))
+)
+_per_length_surface(x, per_length::Bool) = per_length ? x / PER_LENGTH_SURFACE : x
+_surface(; per_length::Bool = false) = _per_length_surface(B.surface, per_length)
+function _surface(c; per_length::Bool = false)
+    return _per_length_surface(_index(B.surface, c), per_length)
+end
+function _surface(args...; kwargs...)
+    throw(
+        ArgumentError(
+            "`surface` takes at most one cell (`surface(old; per_length)`) and only the \
+                keyword `per_length`"
+        )
+    )
+end
+
 _euler(; adjacency = :face) = _euler_builtin(adjacency)
 _euler(c; adjacency = :face) = _index(_euler_builtin(adjacency), c)
 function _euler(args...; kwargs...)
@@ -1593,7 +1614,11 @@ end
 struct ContactDomain
     # a named relation (`:contact` = the lattice neighborhood)
     relation::Symbol
+    # `contacts(…; per_length = true)`: the term is divided by the relation's per-length
+    # constant at compile time (AUTHORING §12.1)
+    per_length::Bool
 end
+ContactDomain(relation::Symbol) = ContactDomain(relation, false)
 struct SiteDomain end
 struct CopyDomain end
 """
@@ -1605,7 +1630,10 @@ end
 
 cells(kinds::_KindArg...) = CellDomain(_flat_kinds(kinds))
 clusters(kinds::_KindArg...) = ClusterDomain(_flat_kinds(kinds))
-(d::ContactDomain)(relation::Symbol) = ContactDomain(relation)
+function (d::ContactDomain)(relation::Symbol; per_length::Bool = false)
+    return ContactDomain(relation, per_length)
+end
+(d::ContactDomain)(; per_length::Bool = false) = ContactDomain(d.relation, per_length)
 const CONTACTS = ContactDomain(:contact)
 const SITES = SiteDomain()
 """The copy-attempt domain of `@drive copy => expr`."""
