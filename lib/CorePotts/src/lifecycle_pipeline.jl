@@ -1294,13 +1294,18 @@ daughter is the record target (`_lc_target`)."""
     N = ndims(a.lat)
     rec = a.rec
     T = eltype(rec.normal)
+    # bounds: k ≤ the listed events ≤ the capacity, the length of the records
+    normal = ntuple(q -> @inbounds(rec.normal[q, k]), Val(N))
+    # bounds: as above
+    center = ntuple(q -> @inbounds(rec.center[q, k]), Val(N))
+    bias = _lc_bias(a.cl, k, T)
+    eps_big, base_tol = _side_bounds(center, normal, bias)
     return (;
         # bounds: k ≤ the listed events ≤ the capacity, the length of the records
         c = c % Int32, d = _lc_tgt(a, k, d) % Int32, kn = @inbounds(rec.kn[k]),
         kd = @inbounds(rec.kd[k]), removed = @inbounds(rec.removed[k]), lat = a.lat,
-        normal = ntuple(q -> @inbounds(rec.normal[q, k]), Val(N)),
-        center = ntuple(q -> @inbounds(rec.center[q, k]), Val(N)),
-        anchor = _lc_anchor(a.moments, a.st.cell, c, Val(N)), bias = _lc_bias(a.cl, k, T),
+        normal, center, anchor = _lc_anchor(a.moments, a.st.cell, c, Val(N)), bias,
+        eps_big, base_tol,
     )
 end
 # the anchor of cell `c`; `nothing` without the moment trackers (no division reads it)
@@ -1337,7 +1342,26 @@ _walk_replays(::typeof(_lc_owner)) = Val(true)
 (anchor `a`); without the moment trackers (`a = nothing`) there is no division."""
 @inline _lc_side(::Nothing, e, x) = false
 @inline function _lc_side(a, e, x)
-    return _daughter_side(e.lat, min_image(e.lat, x, a), e.center, e.normal, e.bias)
+    return _daughter_side(
+        e.lat, min_image(e.lat, x, a), e.center, e.normal, e.bias, e.eps_big, e.base_tol
+    )
+end
+"""
+Rounding bound factors of `_daughter_side` that stay constant over a division event:
+`eps_big = _SIDE_ULPS * eps(T) * max|nᵢ|` and
+`base_tol = _SIDE_ULPS * eps(T) * (‖center‖₁ max|nᵢ| + |bias|)`.
+"""
+@inline function _side_bounds(
+        center::NTuple{N, T}, normal::NTuple{N, T}, bias::T
+    ) where {N, T}
+    big = zero(T)
+    csum = zero(T)
+    for q in 1:N
+        big = max(big, abs(normal[q]))
+        csum += abs(center[q])
+    end
+    tol = T(_SIDE_ULPS) * eps(T)
+    return tol * big, tol * (csum * big + abs(bias))
 end
 """
 Whether the site at offset `δ` from the anchor lies on the daughter's side of the plane
@@ -1349,18 +1373,20 @@ errors relative to its largest one: `cos(π/2) ≠ 0`) does not move a site that
 plane in exact arithmetic.
 """
 @inline function _daughter_side(lat, δ, center, normal, bias)
+    eps_big, base_tol = _side_bounds(center, normal, bias)
+    return _daughter_side(lat, δ, center, normal, bias, eps_big, base_tol)
+end
+@inline function _daughter_side(lat, δ, center, normal, bias, eps_big, base_tol)
     N = ndims(lat)
     T = eltype(normal)
     offset = embed(lat, ntuple(q -> T(δ[q]) - center[q], Val(N)))
     side = bias
     reach = zero(T)
-    big = zero(T)
     for q in 1:N
         side += T(offset[q]) * normal[q]
-        reach += abs(T(δ[q])) + abs(center[q])
-        big = max(big, abs(normal[q]))
+        reach += abs(T(δ[q]))
     end
-    return side > T(_SIDE_ULPS) * eps(T) * (reach * big + abs(bias))
+    return side > reach * eps_big + base_tol
 end
 # the rounding bound of `_daughter_side` in units of eps: the offset sums at most 3 axes,
 # each a subtraction, an embedding (coefficients of size ≤ 1) and a product, on a centroid

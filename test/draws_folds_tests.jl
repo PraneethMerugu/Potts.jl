@@ -121,7 +121,8 @@ end
                 )
             )
         )
-        # a Base-RNG form inside a compound expression is rejected too (not a build constant)
+        # a Base-RNG form inside a compound expression is rejected too (not a build constant
+        # either)
         @test occursin("rand", _df_msg(() -> _df_build(:(@after_mcs x ~ q * rand(2)))))
         # not a model quantity where draws are not allowed
         @test occursin(

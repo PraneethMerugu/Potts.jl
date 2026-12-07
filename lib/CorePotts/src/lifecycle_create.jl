@@ -139,6 +139,7 @@ end
         skip_frozen = @inbounds cr.skip_frozen[j]
         # bounds: d is a cell id ≤ the capacity (`_lcc_slot`)
         k0 = @inbounds cell.kind[d]
+        # bounds: as above
         @inbounds cell.kind[d] = convert(eltype(cell.kind), k)
         @inbounds cell.generation[d] += one(eltype(cell.generation))  # bounds: as above
         map(_Unlink(d), a.links)
@@ -184,6 +185,7 @@ with `skip_frozen`, because the site is frozen (`ctx.mobility`).
     T = eltype(b.geo)
     # bounds: q ≤ N + 1, the rows of geo; j ≤ the rules, its columns
     c = ntuple(q -> @inbounds(b.geo[q, j]), Val(N))
+    # bounds: N + 1 rows, j ≤ the rules, as above
     r = @inbounds b.geo[N + 1, j]
     moved = Int32(0)
     skipped = Int32(0)
@@ -263,9 +265,9 @@ end
 clips it to `1:L`; a periodic axis keeps at most one period, around the center."""
 @inline function _lcc_range(x::T, w::T, L::Int, periodic::Bool) where {T}
     if periodic
-        # x lies in [1, L + 1): every bound below is finite and within a few periods
+        # x lies in [1, L + 1): every offset from x in lo:(lo + L - 1) lies in (-L/2, L/2]
         if 2 * w + 1 >= L
-            lo = unsafe_trunc(Int, floor(x)) - L ÷ 2
+            lo = unsafe_trunc(Int, floor(x - T(L) / 2)) + 1
             return lo:(lo + L - 1)
         end
         return unsafe_trunc(Int, floor(x - w)):unsafe_trunc(Int, ceil(x + w))

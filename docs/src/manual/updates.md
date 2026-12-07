@@ -79,8 +79,8 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   example `ifelse(mcs < 100, x0, window_mean(x, 100))`.
 - **Randomness.** `rand()` is a uniform number in (0, 1), drawn fresh for every cell or site
   and every MCS from the problem's seed; the draws are the same on any backend. `rand(set)`
-  picks an element uniformly from a tuple, vector, or range (`rand((a, b))`, `rand(1:6)`)
-  using one `rand()` draw; `randn()` is a standard normal number with the same contract,
+  picks an element uniformly from a small discrete tuple, vector, or range (`rand((a, b))`,
+  `rand(1:6)`) using one `rand()` draw (cost grows with set length); `randn()` is a standard normal number with the same contract,
   `randn(μ, σ)` is `μ + σ * randn()`, and `randn(μ, σ; lower_bound)` is redrawn while it
   is `≤ lower_bound` (a truncated normal; after 64 draws all `≤ lower_bound` the value is
   NaN and the run fails with `ReturnCode.Failure`, which for a bound below `μ + 2σ` does

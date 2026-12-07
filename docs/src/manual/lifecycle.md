@@ -216,7 +216,7 @@ by state rules `x => value`:
 ```julia
 @parameters r0 = 3.0
 @variables V_target(cell) = 25.0
-@create cell when = mcs == 100, at = Sphere((20.0, 20.0), r0), V_target => volume
+@create B when = mcs == 100, at = Sphere((20.0, 20.0), r0), V_target => volume
 ```
 
 These rules apply:
@@ -231,7 +231,9 @@ These rules apply:
   order.
 - The new cell takes the sites of the medium and of the cells that are not in an event of
   the MCS. A cell that divides, transitions or is removed in the MCS, and a daughter, keep
-  their sites. `sol.stats.lifecycle.create_skipped` counts the sites they keep.
+  their sites; a cell that only receives retired sites (`sites => ref`) is not held, so a
+  creation can take its sites in the same MCS. `sol.stats.lifecycle.create_skipped` counts
+  the kept sites.
 - `frozen` sets what happens to the frozen sites in the ball, the sites of `[frozen]`
   kinds. With `frozen = :skip` (the default), they keep
   their owner and `create_skipped` counts them. With `frozen = :overwrite`, the new cell

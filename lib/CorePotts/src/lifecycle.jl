@@ -827,6 +827,7 @@ end
     n = s.normal(st, p, ctx, key, mcs, c)
     # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
     r = draw(
+        # bounds: as above
         key, mcs, cell_entity(c, @inbounds st.cell.generation[c]),
         STREAM_DIVISION_SIDE
     )

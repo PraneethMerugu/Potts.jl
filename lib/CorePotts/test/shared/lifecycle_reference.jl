@@ -204,7 +204,7 @@ function reference_round!(
             x = coordinates(lat, i)
             a = ntuple(q -> Int(anchor0[q, c]), N)
             δ = min_image(lat, x, a)
-            # the pipeline's side rule (a site on the plane stays)
+            # shared tie rule (`_SIDE_ULPS`, unit-tested in `division_plane_tests.jl`)
             CorePotts._daughter_side(lat, δ, center[c], normal[c], zero(T)) &&
                 (σ[i] = daughter[c])
         end

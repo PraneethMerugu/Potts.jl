@@ -216,7 +216,7 @@ function reference_cluster_round!(
         elseif target[c] > 0
             a = ntuple(q -> Int(pre.anchor[q, c]), N)
             δ = min_image(lat, coordinates(lat, i), a)
-            # the pipeline's side rule (a site on the plane stays)
+            # shared tie rule (`_SIDE_ULPS`, unit-tested in `division_plane_tests.jl`)
             _RC._daughter_side(lat, δ, center[c], normal[c], bias[c]) &&
                 (σ[i] = target[c])
         end

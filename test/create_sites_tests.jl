@@ -102,13 +102,14 @@ function cs_run(prob, alg)
 end
 
 """The trackers of the integrator's state against a recount from `σ`: the volumes and
-surfaces exactly, the centroids of the live cells to rounding."""
-function cs_trackers(integ)
+surfaces exactly, and when `moments` is set, the centroids of live cells to rounding."""
+function cs_trackers(integ; moments = true)
     st = integ.state
     w = deepcopy(st)
     CorePotts.rebuild_trackers!(w, integ.ctx, integ.backend)
     @test w.cell.volume == st.cell.volume
     @test w.cell.surface == st.cell.surface
+    moments || return nothing
     lat = integ.ctx.lattice
     for c in findall(>(0), st.cell.volume)
         a = CorePotts.centroid_position(Float64, st.cell, lat, c)
@@ -124,7 +125,7 @@ The checks of a creation (a ball of radius `r` at `center`) on `cs_problem`'s st
 slot 4; it takes the ball's sites of the medium and of cells 1 and 2, which keep their
 targets.
 """
-function cs_check(prob, σ, alg, center, r)
+function cs_check(prob, σ, alg, center, r; moments = true)
     integ, σ2, gen = cs_run(prob, alg)
     st = integ.state
     ball = cs_ball(integ.ctx.lattice, center, r)
@@ -144,7 +145,7 @@ function cs_check(prob, σ, alg, center, r)
     s = integ.stats.lifecycle
     @test (s.creations, s.removals, s.create_skipped, s.create_empty) == (1, 1, 0, 0)
     @test s.create_deferred == 0
-    cs_trackers(integ)
+    cs_trackers(integ; moments)
     return nothing
 end
 
@@ -180,8 +181,24 @@ function cf_problem(mode; T = Float64)
     return prob, σ, mode === :skip ? ball .& (σ .!= 2) : ball, ball
 end
 
+@potts_model CSOverlap begin
+    @kinds medium A B
+    @variables begin
+        vt(cell) = 25.0
+        tag(cell) = 0.0
+    end
+    @lattice Lattice((24, 24))
+    @energy begin
+        cells => 20.0 * (volume - vt)^2 + 1.0e-3 * surface
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @create B when = mcs == 2, at = Sphere((12.0, 12.0), 2.5), vt => volume, tag => 1.0
+    @create A when = mcs == 2, at = Sphere((14.0, 12.0), 2.5), vt => volume, tag => 2.0
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
 export CSBall, cs_blocks, cs_ball, cs_problem, cs_run, cs_trackers, cs_check, CS_ALGS
-export CSFrozen, cf_problem
+export CSFrozen, cf_problem, CSOverlap
 end
 
 @testitem "@create: a ball of the medium and of free cells (square, hex, 3D)" setup = [
@@ -216,6 +233,51 @@ end
     @testset "$(nameof(typeof(alg)))" for alg in CS_ALGS
         prob, σ = cs_problem(; sys)
         cs_check(prob, σ, alg, (1.0, 12.0), 3.0)
+    end
+    # fractional centers near a full-period width (2w + 1 >= L, r < L/2) keep min-image
+    # sites
+    slab1 = CSBall(; name = :cs1, dims = (8, 12), center = (4.5, 6.0), rad = 3.6)
+    slab2 = CSBall(; name = :cs2, dims = (10, 14), center = (2.7, 7.0), rad = 4.6)
+    @testset "thin slab $(dims), $(nameof(typeof(alg)))" for (s, dims, m, c, r) in (
+                (slab1, (8, 12), 4, (4.5, 6.0), 3.6),
+                (slab2, (10, 14), 5, (2.7, 7.0), 4.6),
+            ),
+            alg in CS_ALGS
+
+        prob, σ = cs_problem(; sys = s, dims, m)
+        # full-period balls span > L/2 along axis 1, so only volume/surface trackers apply
+        cs_check(prob, σ, alg, c, r; moments = false)
+    end
+end
+
+@testitem "@create: overlapping rules keep order and skip the first cell's sites" setup = [
+    CreateSitesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    σ = zeros(Int32, 24, 24)
+    σ[2:4, 2:4] .= 1
+    sys = CSOverlap(; name = :cso)
+    @testset "$(nameof(typeof(alg)))" for alg in CS_ALGS
+        prob = PottsProblem(
+            sys, [ownership => σ, kind => [:A], :vt => [9.0]], (0, 4); capacity = 8
+        )
+        integ, _, _ = cs_run(prob, alg)
+        st = integ.state
+        lat = integ.ctx.lattice
+        b1 = cs_ball(lat, (12.0, 12.0), 2.5)
+        b2 = cs_ball(lat, (14.0, 12.0), 2.5)
+        overlap = b1 .& b2
+        take2 = b2 .& .!b1
+        @test any(overlap) && any(take2)
+        @test all(==(2), st.ownership[b1])
+        @test all(==(3), st.ownership[take2])
+        @test st.cell.kind[2:3] == [2, 1]
+        @test st.cell.tag[2:3] == [1.0, 2.0]
+        @test st.cell.vt[2:3] == [Float64(count(b1)), Float64(count(take2))]
+        @test st.cell.volume[2:3] == [count(b1), count(take2)]
+        s = integ.stats.lifecycle
+        @test (s.creations, s.create_skipped, s.create_empty) == (2, count(overlap), 0)
+        cs_trackers(integ; moments = false)
     end
 end
 
