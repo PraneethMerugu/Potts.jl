@@ -210,8 +210,8 @@ These rules apply:
 ## Creation: `@create`
 
 A creation rule makes a new cell of kind `k` from the sites of a ball. The rule reads
-`@create k [Every(n)] when = condition, at = Sphere(center, r)`, followed by state rules
-`x => value`:
+`@create k [Every(n)] when = condition, at = Sphere(center, r), frozen = :skip`, followed
+by state rules `x => value`:
 
 ```julia
 @parameters r0 = 3.0
@@ -232,13 +232,18 @@ These rules apply:
 - The new cell takes the sites of the medium and of the cells that are not in an event of
   the MCS. A cell that divides, transitions or is removed in the MCS, and a daughter, keep
   their sites. `sol.stats.lifecycle.create_skipped` counts the sites they keep.
+- `frozen` sets what happens to the frozen sites in the ball, the sites of `[frozen]`
+  kinds. With `frozen = :skip` (the default), they keep
+  their owner and `create_skipped` counts them. With `frozen = :overwrite`, the new cell
+  takes them too, for example to paint a cell over a matrix.
 - A cell that gives sites loses volume and keeps its target and its other variables. Its
   trackers (volume, surface, moments, contact counts) stay exact.
 - The new cell takes the lowest free cell number that no event of the MCS used. Its
   variables start at their defaults for kind `k`. Then the state rules apply. They read
   the new cell after it took its sites, so `V_target => volume` puts it at rest.
 - `@on_copy` rules do not run for the sites that a creation takes.
-- A creation that takes no site makes no cell (`create_empty`). A creation that finds no
+- A creation that takes no site makes no cell (`create_empty`), and its cell number keeps
+  its kind and generation. A creation that finds no
   free cell number waits (`create_deferred`): raise `capacity`. `creations` counts the
   new cells.
 - `k` is one cell kind, not the medium or a kind class. A state rule sets a cell variable

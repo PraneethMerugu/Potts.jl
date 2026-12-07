@@ -3285,7 +3285,8 @@ function _create_cells(c::CompiledPottsSystem, T)
         _rgf(:((st, p, ctx, key, mcs, d, j) -> $(Expr(:block, sets..., nothing))))
     end
     return CorePotts.CreateCells(
-        trigger; kinds = Tuple(kinds), init!, set!,
+        trigger; kinds = Tuple(kinds),
+        skip_frozen = Tuple(r.frozen === :skip for r in rs), init!, set!,
         commit! = _rgf(_commit_expr(c, T; copy = false))
     )
 end

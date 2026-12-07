@@ -365,7 +365,8 @@ function Lifecycle(
 end
 
 """
-    CreateCells(trigger; kinds, init! = no_create_init, set! = no_create_set, commit!)
+    CreateCells(trigger; kinds, skip_frozen = ntuple(_ -> true, length(kinds)),
+        init! = no_create_init, set! = no_create_set, commit!)
 
 The cells that a lifecycle creates at site sets, for `Lifecycle(…; create)` (`@create k
 when = cond, at = Sphere(center, r), x => value`, D-345).
@@ -384,10 +385,13 @@ the MCS used:
    a collective or the medium) loses the site and keeps its other columns, its target
    volume too. The sites of a cell in an event of the MCS (a cell that transitions,
    divides or is removed, a daughter, or a cell created before) are skipped and counted
-   (`stats.lifecycle.create_skipped`);
-3. a cell that took no site is not born (D-066): its slot stays free and
-   `stats.lifecycle.create_empty` counts it. Else it takes the next cell serial (with
-   `birth` columns), its rule values (`set!`) and counts in `stats.lifecycle.creations`.
+   (`stats.lifecycle.create_skipped`). With `skip_frozen[j]` (the default), so are the
+   frozen sites of a [`MaskMobility`](@ref) (a static mask or frozen kinds): they keep
+   their owner. Without it, rule `j` takes them too;
+3. a cell that took no site is not born (D-066): its slot stays free, keeps its kind and
+   generation, and `stats.lifecycle.create_empty` counts it. Else it takes the next cell
+   serial (with `birth` columns), its rule values (`set!`) and counts in
+   `stats.lifecycle.creations`.
 
 A rule that finds no free slot creates nothing and counts in
 `stats.lifecycle.create_deferred`. The ownership hook (`owner_changed`) and the frozen
@@ -409,6 +413,8 @@ with declared `sums` and `mins` (an `ArgumentError`).
 
 # Keywords
 - `kinds`: an `NTuple` of the kinds (`Int32`) of the rules' cells, one per rule.
+- `skip_frozen = ntuple(_ -> true, length(kinds))`: an `NTuple` of `Bool`, one per rule:
+  whether the rule skips the frozen sites (`true`) or takes them (`false`).
 - `init! = no_create_init`: `init!(st, p, ctx, key, mcs, d, k)`, writes the defaults of
   the cell columns of new cell `d` of kind `k` (not the trackers), before its sites move.
 - `set! = no_create_set`: `set!(st, p, ctx, key, mcs, d, j)`, the rule values of new cell
@@ -421,20 +427,26 @@ with declared `sums` and `mins` (an `ArgumentError`).
 
 See also [`Lifecycle`](@ref), [`RetireTo`](@ref).
 """
-struct CreateCells{K <: Tuple, TR, IN, SE, CO}
+struct CreateCells{K <: Tuple, F <: Tuple, TR, IN, SE, CO}
     kinds::K
+    skip_frozen::F
     trigger::TR
     init!::IN
     set!::SE
     commit!::CO
 end
 function CreateCells(
-        trigger; kinds::Tuple, init! = no_create_init, set! = no_create_set, commit!
+        trigger; kinds::Tuple, skip_frozen::Tuple = ntuple(_ -> true, length(kinds)),
+        init! = no_create_init, set! = no_create_set, commit!
     )
     isempty(kinds) && throw(ArgumentError("`kinds` must name at least one kind"))
     all(k -> k isa Integer && k > 0, kinds) ||
         throw(ArgumentError("`kinds` must be a tuple of cell kinds (integers ≥ 1)"))
-    return CreateCells(map(Int32, kinds), trigger, init!, set!, commit!)
+    (length(skip_frozen) == length(kinds) && all(f -> f isa Bool, skip_frozen)) ||
+        throw(ArgumentError("`skip_frozen` must be a tuple of `Bool`, one per kind"))
+    return CreateCells(
+        map(Int32, kinds), map(Bool, skip_frozen), trigger, init!, set!, commit!
+    )
 end
 
 """

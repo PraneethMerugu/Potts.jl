@@ -7,8 +7,8 @@
 #   apply     after the last round: each rule that fires, in rule order, takes the
 #             lowest free slot that no event of the MCS used, moves the sites of its
 #             ball to it one at a time through the model's commit (the trackers stay
-#             exact), skips the sites of the cells in an event of the MCS, and folds
-#             the frozen mask's counts
+#             exact), skips the sites of the cells in an event of the MCS (and, by
+#             default, the frozen sites), and folds the frozen mask's counts
 #
 # A cell is in an event of the MCS when the site walk folded it (a cell that transitions,
 # divides or is removed, or a daughter, in either round), or when a rule created it. The
@@ -37,7 +37,7 @@ end
 """The `CreateCells` arguments of the stages: the buffers and the hooks."""
 _lcc_args(::Nothing, ::Nothing) = nothing
 function _lcc_args(b, cr::CreateCells)
-    return (; b, cr.kinds, cr.trigger, cr.init!, cr.set!, cr.commit!)
+    return (; b, cr.kinds, cr.skip_frozen, cr.trigger, cr.init!, cr.set!, cr.commit!)
 end
 
 """The stages' kernel (one work item), or `nothing` without a `CreateCells`."""
@@ -135,17 +135,22 @@ end
             continue
         end
         k = @inbounds cr.kinds[j]  # bounds: j ≤ the rules, the length of kinds
+        # bounds: j ≤ the rules, the length of skip_frozen
+        skip_frozen = @inbounds cr.skip_frozen[j]
         # bounds: d is a cell id ≤ the capacity (`_lcc_slot`)
+        k0 = @inbounds cell.kind[d]
         @inbounds cell.kind[d] = convert(eltype(cell.kind), k)
         @inbounds cell.generation[d] += one(eltype(cell.generation))  # bounds: as above
         map(_Unlink(d), a.links)
         cr.init!(st, a.p, a.ctx, a.key, a.mcs, d, k)
         @inbounds b.busy[d] = stamp  # bounds: d ≤ the capacity, the length of busy
-        moved, skipped = _lcc_paint!(a, b, d, k, j, stamp)
+        moved, skipped = _lcc_paint!(a, b, d, k, j, stamp, skip_frozen)
         @inbounds acc[_ACC_CREATE_SKIPPED] += skipped  # bounds: _NACC entries
         painted |= moved > Int32(0)
         if moved == Int32(0)
-            # not born (D-066): the slot stays free
+            # not born (D-066): the slot stays free with its kind and generation
+            @inbounds cell.kind[d] = k0  # bounds: d ≤ the capacity, as above
+            @inbounds cell.generation[d] -= one(eltype(cell.generation))  # bounds: as above
             @inbounds acc[_ACC_CREATE_EMPTY] += Int32(1)  # bounds: _NACC entries
             continue
         end
@@ -170,9 +175,10 @@ end
 """
 Move the sites of rule `j`'s ball to new cell `d` of kind `k`, one site at a time through
 the commit, in lattice order of the ball's box. Returns `(moved, skipped)`: the sites
-moved, and those skipped because their owner is in an event of the MCS (`stamp`).
+moved, and those skipped because their owner is in an event of the MCS (`stamp`) or,
+with `skip_frozen`, because the site is frozen (`ctx.mobility`).
 """
-@inline function _lcc_paint!(a, b, d, k, j, stamp)
+@inline function _lcc_paint!(a, b, d, k, j, stamp, skip_frozen)
     lat = a.lat
     N = ndims(lat)
     T = eltype(b.geo)
@@ -208,7 +214,8 @@ moved, and those skipped because their owner is in an event of the MCS (`stamp`)
         o = @inbounds σ[i]  # bounds: i ≤ the sites (y within the lattice)
         o == d && continue
         # bounds: an owner o ≠ 0 is a cell id ≤ the capacity, the length of busy
-        if (o != 0) && (@inbounds(b.busy[o]) == stamp)
+        if ((o != 0) && (@inbounds(b.busy[o]) == stamp)) ||
+                (skip_frozen && _lcc_frozen(a.ctx, i))
             skipped += Int32(1)
             continue
         end
@@ -219,6 +226,13 @@ moved, and those skipped because their owner is in an event of the MCS (`stamp`)
         moved += Int32(1)
     end
     return (moved, skipped)
+end
+
+"""Whether site `i` is frozen: `!is_mobile` under the context's mobility (a static mask
+or frozen kinds, `MaskMobility`); no site is frozen without one."""
+@inline function _lcc_frozen(ctx, i)
+    haskey(ctx, :mobility) || return false
+    return !is_mobile(ctx.mobility, i)
 end
 
 """The lattice spacing per axis (`ctx.spacing`, else 1) in type `T`."""

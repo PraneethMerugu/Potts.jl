@@ -150,7 +150,38 @@ end
 
 const CS_ALGS = (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
+# a free cell 1 (kind A) below the medium row 8 and a `[frozen]` wall, cell 2 (kind W),
+# above it; the ball at (8, 8) covers both. `frozen = mode` (`:skip` or `:overwrite`).
+@potts_model CSFrozen begin
+    @structural_parameters mode = :skip
+    @kinds medium A W[frozen]
+    @variables vt(cell) = 25.0
+    @lattice Lattice((16, 16))
+    @energy begin
+        cells => 20.0 * (volume - vt)^2 + 1.0e-3 * surface
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @create A when = mcs == 2, at = Sphere((8.0, 8.0), 2.5), frozen = mode, vt => volume
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
+"""The problem of `CSFrozen` (`frozen = mode`): its state `σ` and the sites the creation
+takes: the ball, without the wall's sites under `:skip`; and the ball."""
+function cf_problem(mode; T = Float64)
+    σ = zeros(Int32, 16, 16)
+    σ[2:7, 2:15] .= 1
+    σ[9:15, 2:15] .= 2
+    vt = [Float64(count(==(c), σ)) for c in 1:2]
+    prob = PottsProblem(
+        CSFrozen(; name = :cf, mode), [ownership => σ, kind => [:A, :W], :vt => vt],
+        (0, 4); T, capacity = 6
+    )
+    ball = [(i - 8)^2 + (j - 8)^2 <= 2.5^2 for i in 1:16, j in 1:16]
+    return prob, σ, mode === :skip ? ball .& (σ .!= 2) : ball, ball
+end
+
 export CSBall, cs_blocks, cs_ball, cs_problem, cs_run, cs_trackers, cs_check, CS_ALGS
+export CSFrozen, cf_problem
 end
 
 @testitem "@create: a ball of the medium and of free cells (square, hex, 3D)" setup = [
@@ -240,6 +271,34 @@ end
     end
 end
 
+@testitem "@create: frozen sites, skipped by default or overwritten" setup = [
+    CreateSitesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    @testset "$mode, $(nameof(typeof(alg)))" for mode in (:skip, :overwrite), alg in CS_ALGS
+        prob, σ, takes, ball = cf_problem(mode)
+        integ, σ2, _ = cs_run(prob, alg)
+        st = integ.state
+        want = copy(σ)
+        want[takes] .= 3
+        @test σ2 == σ
+        @test st.ownership == want
+        @test st.cell.volume[1:3] == [count(==(c), want) for c in 1:3]
+        @test st.cell.vt[3] == count(takes)
+        # the wall keeps its target and, under `:skip`, every site
+        @test st.cell.vt[2] == count(==(2), σ)
+        s = integ.stats.lifecycle
+        @test (s.creations, s.create_skipped) ==
+            (1, mode === :skip ? count(ball .& (σ .== 2)) : 0)
+        # the trackers (no moments: the model has no division) against a recount
+        w = deepcopy(st)
+        Potts.CorePotts.rebuild_trackers!(w, integ.ctx, integ.backend)
+        @test w.cell.volume == st.cell.volume && w.cell.surface == st.cell.surface
+    end
+    ball = Potts._create_sphere((4.0, 4.0), 1.0)
+    @test Potts.create(1; when = true, at = ball).frozen === :skip
+end
+
 @testitem "@create: invalid rules (D-292)" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
@@ -256,6 +315,12 @@ end
     @test_throws "is a ball" Potts.create(1; when = true, at = 3.0)
     @test_throws ArgumentError Potts._create_sphere(4.0, 1.0)
     @test_throws "one coordinate" Potts._create_sphere(4.0, 1.0)
+    for bad in (:keep, true, "skip")
+        @test_throws ArgumentError Potts.create(1; when = true, at = ball, frozen = bad)
+        @test_throws "`frozen` is `:skip`" Potts.create(
+            1; when = true, at = ball, frozen = bad
+        )
+    end
     @potts_model CSSplit begin
         @kinds medium A
         @variables x(cell) = 0.0
@@ -360,6 +425,20 @@ end
         Base.JLOptions().check_bounds == 1 || @test bytes[[1, 2, 4]] == zeros(Int, 3)
         @info "@create: bytes of the warm MCSs" alg T bytes
         @test_opt target_modules = (CorePotts, Potts) step!(integ)
+        # a `[frozen]` kind: the creation skips its sites (`frozen = :skip`)
+        prob, _, takes, _ = cf_problem(:skip; T)
+        w = init(prob, alg; kw...)
+        for _ in 1:4
+            step!(w)
+        end
+        integ = init(prob, alg; kw...)
+        for k in 1:4
+            bytes[k] = @allocated step!(integ)
+        end
+        @test integ.stats.lifecycle.creations == 1
+        @test integ.state.cell.volume[3] == count(takes)
+        Base.JLOptions().check_bounds == 1 || @test bytes[[1, 2, 4]] == zeros(Int, 3)
+        @test_opt target_modules = (CorePotts, Potts) step!(integ)
     end
 end
 
@@ -385,4 +464,16 @@ end
     @test Array(v.cell.kind)[4] == 2
     s = sol.stats.lifecycle
     @test (s.creations, s.removals, s.create_skipped) == (1, 1, 0)
+    # a `[frozen]` wall: skipped by default, overwritten with `frozen = :overwrite`
+    for mode in (:skip, :overwrite)
+        prob, σ, takes, ball = cf_problem(mode; T = Float32)
+        sol = solve(prob, CheckerboardCPM(; proposal = Moore(1)); backend, saveat = 1)
+        want = copy(σ)
+        want[takes] .= 3
+        @test Array(sol.u[3].ownership) == σ
+        @test Array(sol.u[4].ownership) == want
+        @test Array(sol.u[4].cell.volume)[3] == count(takes)
+        @test sol.stats.lifecycle.create_skipped ==
+            (mode === :skip ? count(ball .& (σ .== 2)) : 0)
+    end
 end

@@ -2425,8 +2425,9 @@ function _describe_text(r::RetireRule, kinds = nothing)
         = $(r.when)$to"
 end
 function _describe_text(r::CreateRule, kinds = nothing)
+    fz = r.frozen === :skip ? "" : ", frozen = :$(r.frozen)"
     return "@create $(_kind_list((r.kind,), kinds))$(_cadence_string(r.every)) when = \
-        $(r.when), at = Sphere(($(join(r.center, ", "))), $(r.radius))"
+        $(r.when), at = Sphere(($(join(r.center, ", "))), $(r.radius))$fz"
 end
 _cadence_string(n) = n == 1 ? "" : " Every($n)"
 _describe_text(x, ::Any) = _describe_text(x)

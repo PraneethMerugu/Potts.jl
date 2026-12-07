@@ -40,6 +40,34 @@ function cc_solve(lc; kw...)
     )
 end
 
+"""Solve 3 MCSs of `cc_blocks` (kinds 1) with the lifecycle `lc` and a frozen mask: the
+static mask `frozen`, or the sites of the cells of frozen kinds (`sys`, `FrozenKind`)."""
+function cc_frozen_solve(
+        lc; frozen = nothing, sys = nothing, alg = SequentialCPM(), p = gg_params(),
+        backend = CPU()
+    )
+    lat = Lattice((16, 16))
+    st = lc_state(cc_blocks(), Int32[1, 1], lat; capacity = 6, cell = cc_cells())
+    f = CPMFunction(
+        gg_delta_H; commit! = gg_commit!, temperature = gg_temperature,
+        constraint = frozen_dynamics, lifecycle = lc, sys
+    )
+    return solve(PottsProblem(f, st, lat, (0, 3), p; frozen), alg; backend)
+end
+function cc_create(r, skip_frozen::Bool)
+    return CreateCells(
+        cc_trigger(r); kinds = (2,), skip_frozen = (skip_frozen,), set! = cc_set!,
+        commit! = gg_commit!
+    )
+end
+# a static mask: row 8 (the medium between the cells) and column 8
+function cc_mask()
+    m = falses(16, 16)
+    m[8, :] .= true
+    m[:, 8] .= true
+    return m
+end
+
 """The centroid of the sites of `c` in `σ` (no cell wraps)."""
 function cc_centroid(σ, c)
     is = findall(==(Int32(c)), σ)
@@ -58,6 +86,14 @@ end
     err = @test_throws ArgumentError CreateCells(tr; kinds = (0,), commit! = gg_commit!)
     @test occursin("integers ≥ 1", err.value.msg)
     @test CreateCells(tr; kinds = (2, 1), commit! = gg_commit!).kinds === Int32.((2, 1))
+    @test CreateCells(tr; kinds = (2, 1), commit! = gg_commit!).skip_frozen ===
+        (true, true)
+    for bad in ((true,), (true, 1), (:skip, :skip))
+        err = @test_throws ArgumentError CreateCells(
+            tr; kinds = (2, 1), skip_frozen = bad, commit! = gg_commit!
+        )
+        @test occursin("`skip_frozen`", err.value.msg)
+    end
     err = @test_throws ArgumentError Lifecycle(cc_none; create = tr)
     @test occursin("`create`", err.value.msg) && occursin("`CreateCells`", err.value.msg)
     err = @test_throws ArgumentError Lifecycle(
@@ -125,15 +161,74 @@ end
     @test count(==(Int32(5)), u.ownership) == count(free) == u.cell.volume[5]
     s = sol.stats.lifecycle
     @test (s.divisions, s.creations, s.create_skipped) == (2, 1, count(ball) - count(free))
-    # a negative radius takes no site: the cell is not born (D-066)
+    # a negative radius takes no site: the cell is not born (D-066), and its slot keeps
+    # its kind and generation
     sol = cc_solve(Lifecycle(cc_none; create = cc_create(-1.0)))
     @test sol.u[end].ownership == σ && sol.u[end].cell.volume[3] == 0
+    @test sol.u[end].cell.kind[3] == sol.u[1].cell.kind[3]
+    @test sol.u[end].cell.generation[3] == sol.u[1].cell.generation[3]
     s = sol.stats.lifecycle
     @test (s.creations, s.create_empty) == (0, 1)
     # no free slot: the creation waits
     sol = cc_solve(Lifecycle(cc_none; create = cc_create(2.5)); capacity = 2)
     @test sol.u[end].ownership == σ
     @test sol.stats.lifecycle.create_deferred == 1
+end
+
+@testitem "CreateCells: frozen sites, skipped or overwritten" setup = [
+    CP_create,
+] tags = [:corepotts, :lifecycle] begin
+    σ = cc_blocks()
+    ball = cc_ball(2.5)
+    mask = cc_mask()
+    @testset "$(nameof(typeof(alg)))" for alg in (SequentialCPM(), CheckerboardCPM())
+        # a static mask: by default the frozen sites keep their owner and are counted
+        sol = cc_frozen_solve(
+            Lifecycle(cc_none; create = cc_create(2.5)); frozen = mask, alg
+        )
+        u = sol.u[end]
+        want = copy(σ)
+        want[ball .& .!mask] .= 3
+        @test u.ownership == want
+        @test u.cell.volume[3] == count(ball .& .!mask)
+        @test u.cell.volume[1:2] == [count(==(c), want) for c in 1:2]
+        s = sol.stats.lifecycle
+        @test (s.creations, s.create_skipped) == (1, count(ball .& mask))
+        # `skip_frozen = (false,)`: the new cell takes them too
+        sol = cc_frozen_solve(
+            Lifecycle(cc_none; create = cc_create(2.5, false)); frozen = mask, alg
+        )
+        want = copy(σ)
+        want[ball] .= 3
+        @test sol.u[end].ownership == want
+        @test (sol.stats.lifecycle.creations, sol.stats.lifecycle.create_skipped) == (1, 0)
+        # frozen kinds (kind 1: both cells): the new cell takes the medium only
+        sol = cc_frozen_solve(
+            Lifecycle(cc_none; create = cc_create(2.5)); sys = FrozenKind(1), alg
+        )
+        u = sol.u[end]
+        want = copy(σ)
+        want[ball .& (σ .== 0)] .= 3
+        @test u.ownership == want
+        @test sol.stats.lifecycle.create_skipped == count(ball .& (σ .!= 0))
+        sol = cc_frozen_solve(
+            Lifecycle(cc_none; create = cc_create(2.5, false)); sys = FrozenKind(1), alg
+        )
+        want = copy(σ)
+        want[ball] .= 3
+        @test sol.u[end].ownership == want
+        # every site of the ball frozen and skipped: the cell is not born, its slot is
+        # unchanged
+        sol = cc_frozen_solve(
+            Lifecycle(cc_none; create = cc_create(2.5)); frozen = ball, alg
+        )
+        u = sol.u[end]
+        @test u.ownership == σ && u.cell.volume[3] == 0
+        @test u.cell.kind[3] == sol.u[1].cell.kind[3]
+        @test u.cell.generation[3] == sol.u[1].cell.generation[3]
+        s = sol.stats.lifecycle
+        @test (s.creations, s.create_empty, s.create_skipped) == (0, 1, count(ball))
+    end
 end
 
 @testitem "CreateCells on the device" setup = [
@@ -154,5 +249,22 @@ end
         @test Array(u.cell.volume)[3] == count(ball)
         @test Array(u.cell.tag)[3] == 11
         @test sol.stats.lifecycle.creations == 1
+        # frozen sites on the device: a static mask and frozen kinds, skipped by default
+        mask = cc_mask()
+        for (kw, keep) in (
+                ((; frozen = mask), mask), ((; sys = FrozenKind(1)), σ .!= 0),
+            )
+            for skip in (true, false)
+                sol = cc_frozen_solve(
+                    Lifecycle(cc_none; create = cc_create(2.5f0, skip));
+                    alg = CheckerboardCPM(), p = gg_params(Float32), backend, kw...
+                )
+                want = copy(σ)
+                want[skip ? (ball .& .!keep) : ball] .= 3
+                @test Array(sol.u[end].ownership) == want
+                @test sol.stats.lifecycle.create_skipped ==
+                    (skip ? count(ball .& keep) : 0)
+            end
+        end
     end
 end

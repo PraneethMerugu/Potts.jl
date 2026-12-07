@@ -2732,7 +2732,8 @@ function retire(d, args...; when = nothing, every = nothing, writes = Any[])
 end
 
 """
-    @create kind [Every(n)] when = cond, at = Sphere(center, r), x => value, …
+    @create kind [Every(n)] when = cond, at = Sphere(center, r), frozen = :skip,
+        x => value, …
 
 A creation rule (D-345): when the model-scope condition `when` holds, one new cell of kind
 `kind` takes every site of the lattice domain whose position lies in the closed ball
@@ -2750,7 +2751,10 @@ sites move to it one at a time, and the trackers of the new cell and of each don
 exact. A donor (a cell, a collective or the medium) loses volume and keeps everything
 else, its target volume too. The sites of a cell in an event of the MCS (a cell that
 transitions, divides or retires, a daughter, or a cell created before) are skipped and
-counted in `stats.lifecycle.create_skipped`.
+counted in `stats.lifecycle.create_skipped`. `frozen` sets what happens to the frozen
+sites in the ball (the sites of `[frozen]` kinds): `frozen = :skip` (the default) keeps
+them with their owner and counts them in `create_skipped`; `frozen = :overwrite` gives
+them to the new cell too.
 
 After its sites have moved, the new cell takes the state rules `x => value`: cell-scope
 expressions of the new cell (so `volume` is its new volume). A cell that took no site is
@@ -2769,6 +2773,8 @@ struct CreateRule
     radius::Any
     rules::Vector{Pair{Any, Any}}
     every::Int
+    # the frozen sites in the ball: `:skip` (they keep their owner) or `:overwrite`
+    frozen::Symbol
 end
 
 """The ball of `@create … at = Sphere(center, r)` with symbolic parts (the macro's form of
@@ -2798,7 +2804,8 @@ function _create_ball(at)
 end
 
 """
-    Potts.create(kind, [Every(n)], x => value, …; when, at, every = nothing)
+    Potts.create(kind, [Every(n)], x => value, …; when, at, frozen = :skip,
+        every = nothing)
 
 The creation rule of `@create`, for models built without the macro.
 
@@ -2809,13 +2816,23 @@ The creation rule of `@create`, for models built without the macro.
 - `x => value`: the values of the new cell's variables after its sites have moved.
 - `when`: the condition, a model-scope expression. It is required.
 - `at`: the site set, a `HyperSphere` (`Sphere(Point(…), r)`). It is required.
+- `frozen`: the frozen sites in the ball: `:skip` (the default) keeps them with their
+  owner, `:overwrite` gives them to the new cell.
 
 # Returns
 - A `CreateRule`, for the `creates` of a [`PottsSystem`](@ref).
 
 See also [`Potts.retire`](@ref), [`Potts.transition`](@ref).
 """
-function create(k, args...; when = nothing, at = nothing, every = nothing)
+function create(
+        k, args...; when = nothing, at = nothing, frozen = :skip, every = nothing
+    )
+    (frozen === :skip || frozen === :overwrite) || throw(
+        ArgumentError(
+            "@create: `frozen` is `:skip` (the default) or `:overwrite`; got \
+                `$(repr(frozen))`"
+        )
+    )
     when === nothing && throw(
         ArgumentError(
             "@create: a rule needs its condition `when = …`, such as \
@@ -2851,7 +2868,7 @@ function create(k, args...; when = nothing, at = nothing, every = nothing)
         )
     end
     return CreateRule(
-        k isa Symbol ? k : Int(k), when, ball.center, ball.radius, rules, n
+        k isa Symbol ? k : Int(k), when, ball.center, ball.radius, rules, n, frozen
     )
 end
 
