@@ -2729,6 +2729,133 @@ function retire(d, args...; when = nothing, every = nothing, writes = Any[])
     return RetireRule(d, when, n, to, ws)
 end
 
+"""
+    @create kind [Every(n)] when = cond, at = Sphere(center, r), x => value, …
+
+A creation rule (D-345): when the model-scope condition `when` holds, one new cell of kind
+`kind` takes every site of the lattice domain whose position lies in the closed ball
+`Sphere(center, r)` (`Circle` and `HyperSphere` too). `center` (one coordinate per lattice
+axis) and `r` are model-scope expressions in the coordinates of `position`: the embedded
+lattice coordinates times the lattice spacing. The ball wraps through periodic edges and
+is clipped at closed edges. `Every(n)` (or `every = n`) checks the rule only at MCS where
+`mcs % n == 0`; the default is every MCS.
+
+The condition and the ball read the state before the MCS's lifecycle. The creations run
+in their own round, after the removals, transitions and divisions of the MCS (D-332 P1):
+each rule that fires, in declaration order, takes the lowest free cell number that no
+event of the MCS used. Its cell variables start at their defaults for `kind`; then the
+sites move to it one at a time, and the trackers of the new cell and of each donor stay
+exact. A donor (a cell, a collective or the medium) loses volume and keeps everything
+else, its target volume too. The sites of a cell in an event of the MCS (a cell that
+transitions, divides or retires, a daughter, or a cell created before) are skipped and
+counted in `stats.lifecycle.create_skipped`.
+
+After its sites have moved, the new cell takes the state rules `x => value`: cell-scope
+expressions of the new cell (so `volume` is its new volume). A cell that took no site is
+not born (D-066): `stats.lifecycle.create_empty` counts it. A rule that finds no free cell
+number creates nothing and counts in `stats.lifecycle.create_deferred`; the others count in
+`stats.lifecycle.creations`.
+
+A model with `@create` cannot have compartment clusters or the `pieces` trackers.
+"""
+struct CreateRule
+    # a kind number, or a kind name resolved against `@kinds` when the model is compiled
+    kind::Union{Int, Symbol}
+    when::Any
+    # the ball: its center, one expression per lattice axis, and its radius
+    center::Vector{Any}
+    radius::Any
+    rules::Vector{Pair{Any, Any}}
+    every::Int
+end
+
+"""The ball of `@create … at = Sphere(center, r)` with symbolic parts (the macro's form of
+`Sphere`, `Circle` and `HyperSphere`)."""
+struct _CreateBall
+    center::Vector{Any}
+    radius::Any
+end
+# `Sphere(center, r)` in `@create … at = …` (the macro's rewrite)
+_create_sphere(center::Union{Tuple, AbstractVector}, r) = _CreateBall(Any[center...], r)
+function _create_sphere(center, r)
+    throw(
+        ArgumentError(
+            "@create: the center of `Sphere(center, r)` is a tuple with one coordinate \
+                per lattice axis, such as `(x, y)`; got `$center`"
+        )
+    )
+end
+_create_ball(b::_CreateBall) = b
+_create_ball(s::HyperSphere) = _CreateBall(Any[s.center...], s.r)
+function _create_ball(at)
+    throw(
+        ArgumentError(
+            "@create: the site set `at` is a ball, `at = Sphere(center, r)`; got `$at`"
+        )
+    )
+end
+
+"""
+    Potts.create(kind, [Every(n)], x => value, …; when, at, every = nothing)
+
+The creation rule of `@create`, for models built without the macro.
+
+# Arguments
+- `kind`: the kind of the new cell, a kind number or a kind name (`:b`), resolved against
+  the model's `@kinds` when the model is compiled.
+- `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
+- `x => value`: the values of the new cell's variables after its sites have moved.
+- `when`: the condition, a model-scope expression. It is required.
+- `at`: the site set, a `HyperSphere` (`Sphere(Point(…), r)`). It is required.
+
+# Returns
+- A `CreateRule`, for the `creates` of a [`PottsSystem`](@ref).
+
+See also [`Potts.retire`](@ref), [`Potts.transition`](@ref).
+"""
+function create(k, args...; when = nothing, at = nothing, every = nothing)
+    when === nothing && throw(
+        ArgumentError(
+            "@create: a rule needs its condition `when = …`, such as \
+                `@create b when = mcs == 100, at = Sphere((10.0, 10.0), 3.0)`"
+        )
+    )
+    at === nothing && throw(
+        ArgumentError(
+            "@create: a rule needs its site set `at = Sphere(center, r)`, such as \
+                `@create b when = mcs == 100, at = Sphere((10.0, 10.0), 3.0)`"
+        )
+    )
+    k isa KindClass && throw(
+        ArgumentError(
+            "@create: the kind `$(k.name)` is a kind class; a creation takes one kind"
+        )
+    )
+    k isa Union{Integer, Symbol} || throw(
+        ArgumentError("@create: the kind is one kind, such as `@create b …`; got `$k`")
+    )
+    k isa Integer && k <= 0 && throw(
+        ArgumentError("@create: the kind is the medium; a creation takes a cell kind")
+    )
+    ball = _create_ball(at)
+    n, rest = _rule_cadence("@create", args, every)
+    rules = _state_rules("@create", rest)
+    for (x, r) in rules
+        r isa Split && throw(
+            ArgumentError(
+                "@create: `$x => Split()` splits between daughters; a creation sets a \
+                    value, such as `$x => 0.0`"
+            )
+        )
+    end
+    return CreateRule(
+        k isa Symbol ? k : Int(k), when, ball.center, ball.radius, rules, n
+    )
+end
+
+# the expressions of a creation rule: its condition, its ball and its values
+_create_exprs(r::CreateRule) = Any[r.when; r.center; r.radius; [v for (_, v) in r.rules]]
+
 # a lifecycle rule without its condition
 function _missing_when(what, domain)
     return ArgumentError(

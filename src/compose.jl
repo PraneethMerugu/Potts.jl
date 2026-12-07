@@ -133,6 +133,7 @@ function ModelingToolkitBase.extend(
         divisions = [_p(base, :divisions); _p(sys, :divisions)],
         transitions = [_p(base, :transitions); _p(sys, :transitions)],
         retirements = [_p(base, :retirements); _p(sys, :retirements)],
+        creates = [_p(base, :creates); _p(sys, :creates)],
         converts = _merged_converts(_p(base, :converts), _p(sys, :converts)),
         relationships = unique(
             r -> r.name, [

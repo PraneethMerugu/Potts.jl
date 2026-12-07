@@ -1691,7 +1691,8 @@ event count is host memory, so an event round folds the pipeline's counts at onc
 of `stats.lifecycle` is current). A device folds them at its host read points only.
 """
 function _host_stage!(integ, D, backend::CPU)
-    _events_on(_stats(integ), backend, D) || return nothing
+    # a round with an event, or a creation (`CreateCells`; `fire` is host memory here)
+    (_events_on(_stats(integ), backend, D) || _lcc_fired(D.rec.cr)) || return nothing
     _fold_lifecycle!(integ; now = integ.t + 1)
     return nothing
 end

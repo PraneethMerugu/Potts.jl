@@ -178,9 +178,9 @@ end
               sums = (), mins = (), every = 1,
               cluster_normal = normal, cluster_divide! = divide!, rules = false,
               before = nothing, release = nothing, owner_changed = nothing,
-              daughter_kind = parent_kind, retire = nothing)
+              daughter_kind = parent_kind, retire = nothing, create = nothing)
 
-Construct the lifecycle of a model: cell division, removal and kind transition.
+Construct the lifecycle of a model: cell division, removal, kind transition and creation.
 
 Potts generates one from `@divide` rules. Removal and kind transition need a lifecycle
 written by hand. Division requires the moment trackers (`init_moments`) and a `commit!`
@@ -304,6 +304,8 @@ the copy order.
 - `retire = nothing`: a [`RetireTo`](@ref), the destination of a removed cell's sites
   and the updates of that destination's columns. Without it, the sites of every removed
   cell go to the medium.
+- `create = nothing`: a [`CreateCells`](@ref), the cells created at site sets in their own
+  round of each checked MCS, after the removals, transitions and divisions.
 
 # Examples
 ```julia
@@ -314,7 +316,7 @@ lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
 
 See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 """
-struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE}
+struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE, CR}
     trigger::TR
     normal::NO
     cluster_normal::CN
@@ -331,13 +333,15 @@ struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE}
     daughter_kind::DK           # the kind of a division's daughter
     transition!::TX             # the state rule of a transitioning cell
     retire::RE                  # the destination of a removed cell's sites, or `nothing`
+    create::CR                  # the cells created at site sets, or `nothing`
 end
 function Lifecycle(
         trigger; normal = AlongMinorAxis(), kind = keep_kind, divide! = no_divide_rule,
         sums::Tuple = (), mins::Tuple = (), every::Integer = 1, cluster_normal = normal,
         cluster_divide! = divide!,
         rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
-        daughter_kind = parent_kind, transition! = no_transition_rule, retire = nothing
+        daughter_kind = parent_kind, transition! = no_transition_rule, retire = nothing,
+        create = nothing
     )
     all(x -> x isa SiteSum, sums) ||
         throw(ArgumentError("`sums` must be a tuple of `SiteSum`"))
@@ -345,12 +349,106 @@ function Lifecycle(
         throw(ArgumentError("`mins` must be a tuple of `SiteMin`"))
     retire === nothing || retire isa RetireTo ||
         throw(ArgumentError("`retire` must be a `RetireTo` or `nothing`"))
+    create === nothing || create isa CreateCells ||
+        throw(ArgumentError("`create` must be a `CreateCells` or `nothing`"))
+    create === nothing || (isempty(sums) && isempty(mins)) || throw(
+        ArgumentError(
+            "lifecycle: a `CreateCells` cannot keep declared `sums` or `mins`: its \
+            `commit!` keeps the trackers"
+        )
+    )
     return Lifecycle(
         trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
         (; sums, mins), Int(every), Val(rules), before,
-        release, owner_changed, daughter_kind, transition!, retire
+        release, owner_changed, daughter_kind, transition!, retire, create
     )
 end
+
+"""
+    CreateCells(trigger; kinds, init! = no_create_init, set! = no_create_set, commit!)
+
+The cells that a lifecycle creates at site sets, for `Lifecycle(…; create)` (`@create k
+when = cond, at = Sphere(center, r), x => value`, D-345).
+
+A `CreateCells` holds `n = length(kinds)` rules. In each checked MCS, `trigger` evaluates
+every rule `j` on the state before the round (after `before`, as the triggers of the
+cells), and gives whether it fires and its ball (center and radius). After the removals,
+transitions and divisions of the MCS (D-332 P1), each rule that fires, in increasing `j`,
+creates one cell of kind `kinds[j]` in the lowest free slot (volume 0) that no event of
+the MCS used:
+
+1. the slot takes the kind, the next generation and the cell defaults (`init!`), and
+   loses its links;
+2. every lattice site of the domain whose position lies in the ball moves to the new cell,
+   one site at a time through `commit!`, so the trackers stay exact. A donor (a live cell,
+   a collective or the medium) loses the site and keeps its other columns, its target
+   volume too. The sites of a cell in an event of the MCS (a cell that transitions,
+   divides or is removed, a daughter, or a cell created before) are skipped and counted
+   (`stats.lifecycle.create_skipped`);
+3. a cell that took no site is not born (D-066): its slot stays free and
+   `stats.lifecycle.create_empty` counts it. Else it takes the next cell serial (with
+   `birth` columns), its rule values (`set!`) and counts in `stats.lifecycle.creations`.
+
+A rule that finds no free slot creates nothing and counts in
+`stats.lifecycle.create_deferred`. The ownership hook (`owner_changed`) and the frozen
+mask (standard rule) follow every moved site. Copy hooks never run.
+
+The ball is closed and uses the positions of the sites (`embed` of the lattice coordinates
+times `ctx.spacing`, the coordinates of a center). It wraps through periodic edges and is
+clipped at closed edges and at the domain. On a periodic axis that the ball spans more
+than once, it covers one period around its center. A center or a radius that is not finite,
+or a negative radius, gives no site.
+
+A `CreateCells` cannot be used with compartment clusters, with the `pieces` trackers or
+with declared `sums` and `mins` (an `ArgumentError`).
+
+# Arguments
+- `trigger`: `trigger(st, p, ctx, key, mcs, j) -> (fires, center, radius)`, rule `j`'s
+  decision: `fires::Bool`, `center::NTuple{N}` and `radius`, in the float type of the
+  backend.
+
+# Keywords
+- `kinds`: an `NTuple` of the kinds (`Int32`) of the rules' cells, one per rule.
+- `init! = no_create_init`: `init!(st, p, ctx, key, mcs, d, k)`, writes the defaults of
+  the cell columns of new cell `d` of kind `k` (not the trackers), before its sites move.
+- `set! = no_create_set`: `set!(st, p, ctx, key, mcs, d, j)`, the rule values of new cell
+  `d`, after its sites moved (it may read its trackers).
+- `commit!`: `commit!(st, p, prop, ctx)`, the tracker commit of one site's new owner: the
+  model's commit without its copy hooks. The lifecycle writes `σ` before it.
+
+# Returns
+- A `CreateCells`.
+
+See also [`Lifecycle`](@ref), [`RetireTo`](@ref).
+"""
+struct CreateCells{K <: Tuple, TR, IN, SE, CO}
+    kinds::K
+    trigger::TR
+    init!::IN
+    set!::SE
+    commit!::CO
+end
+function CreateCells(
+        trigger; kinds::Tuple, init! = no_create_init, set! = no_create_set, commit!
+    )
+    isempty(kinds) && throw(ArgumentError("`kinds` must name at least one kind"))
+    all(k -> k isa Integer && k > 0, kinds) ||
+        throw(ArgumentError("`kinds` must be a tuple of cell kinds (integers ≥ 1)"))
+    return CreateCells(map(Int32, kinds), trigger, init!, set!, commit!)
+end
+
+"""
+    no_create_init(st, p, ctx, key, mcs, d, k)
+
+The default `init!` of a [`CreateCells`](@ref): no cell default is written.
+"""
+@inline no_create_init(st, p, ctx, key, mcs, d, k) = nothing
+"""
+    no_create_set(st, p, ctx, key, mcs, d, j)
+
+The default `set!` of a [`CreateCells`](@ref): no rule value.
+"""
+@inline no_create_set(st, p, ctx, key, mcs, d, j) = nothing
 
 """
     RetireTo(to; value! = no_retire_value, add! = no_retire_add, columns = ())
@@ -888,6 +986,13 @@ Base.@kwdef mutable struct LifecycleStats
     # removed cells whose destination chain (`RetireTo`) did not end within 16 links (a
     # cycle or a longer chain): their sites went to the medium
     retire_unresolved::Int = 0
+    # `CreateCells` (`@create`): the cells created; the sites a creation skipped because
+    # their owner was in an event of the MCS; the creations that took no site (not born,
+    # D-066); and the creations that found no free slot
+    creations::Int = 0
+    create_skipped::Int = 0
+    create_empty::Int = 0
+    create_deferred::Int = 0
 end
 
 """

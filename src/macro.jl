@@ -10,7 +10,7 @@ const SECTIONS = (
     Symbol("@variables"), Symbol("@lattice"), Symbol("@relations"), Symbol("@energy"),
     Symbol("@drive"), Symbol("@constraint"), Symbol("@on_copy"), Symbol("@after_mcs"),
     Symbol("@before_mcs"), Symbol("@equations"), Symbol("@divide"), Symbol("@transition"),
-    Symbol("@retire"), Symbol("@sweep"),
+    Symbol("@retire"), Symbol("@create"), Symbol("@sweep"),
     Symbol("@relationship"), Symbol("@link"), Symbol("@unlink"), Symbol("@observed"),
     Symbol("@extend"), Symbol("@components"), Symbol("@schedule"),
     Symbol("@initialization_equations"), Symbol("@convert"), Symbol("@fields"),
@@ -437,6 +437,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
     # likewise `@transition` and `@retire`
     trans = _has_section(body, Symbol("@transition"))
     retires = _has_section(body, Symbol("@retire"))
+    creates = _has_section(body, Symbol("@create"))
     # likewise `@fields` (a plain PDESystem's fields; its conditions are stored, printed and
     # classified by the field compiler)
     coupled = _has_section(body, Symbol("@fields"))
@@ -489,6 +490,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
         $(convs ? :(__converts = $P.ConvertSpec[]) : nothing)
         $(trans ? :(__transitions = $P.TransitionRule[]) : nothing)
         $(retires ? :(__retirements = $P.RetireRule[]) : nothing)
+        $(creates ? :(__creates = $P.CreateRule[]) : nothing)
         $(described ? :(__description = nothing; __metadata = Pair{Any, Any}[]) : nothing)
         $(
             coupled ? :(
@@ -531,6 +533,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
             $((convs ? (Expr(:kw, :converts, :__converts),) : ())...),
             $((trans ? (Expr(:kw, :transitions, :__transitions),) : ())...),
             $((retires ? (Expr(:kw, :retirements, :__retirements),) : ())...),
+            $((creates ? (Expr(:kw, :creates, :__creates),) : ())...),
             $((coupled ? (Expr(:kw, :bcs, :__bcs),) : ())...),
             structural = $structural, metadata = $(
                 coupled ?
@@ -1493,6 +1496,22 @@ function _section!(parts, sec, args, ln = nothing)
             code,
             _located_push(list, :($P.$f($domain, $(map(rewrite, rules)...); $(kw...))), ln)
         )
+    elseif sec === Symbol("@create")
+        isempty(args) && throw(
+            ArgumentError(
+                "@create takes a kind, `when = condition` and `at = Sphere(center, r)`, \
+                    such as `@create b when = mcs == 100, at = Sphere((10.0, 10.0), 3.0)`"
+            )
+        )
+        opts, rules = _options(args[2:end])
+        kw = [Expr(:kw, k, k === :at ? _create_at(v) : rewrite(v)) for (k, v) in opts]
+        push!(
+            code,
+            _located_push(
+                :__creates, :($P.create($(args[1]), $(map(rewrite, rules)...); $(kw...))),
+                ln
+            )
+        )
     elseif sec === Symbol("@schedule")
         # `@schedule fields, sweep`: the phases of one MCS in order (D-145), checked here
         names = if length(args) == 1 && args[1] isa Expr && args[1].head === :tuple
@@ -1693,6 +1712,15 @@ function _lift_compound(e)
         return Expr(:(=), e.args[1], _lift_compound(e.args[2]))
     end
     return e
+end
+
+# The site set of `@create … at = Sphere(center, r)` (or `Circle`, `HyperSphere`): its
+# center and radius as symbolic expressions (`Potts._create_sphere`), since a
+# GeometryBasics sphere holds numbers only
+function _create_at(v)
+    v isa Expr && v.head === :call && v.args[1] in (:Sphere, :Circle, :HyperSphere) &&
+        length(v.args) == 3 || return rewrite(v)
+    return :(Potts._create_sphere($(rewrite(v.args[2])), $(rewrite(v.args[3]))))
 end
 
 # `when = a, along = b, x => 1` arrives as nested `=`/tuple chains; flatten to options +

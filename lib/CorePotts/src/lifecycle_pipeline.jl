@@ -131,7 +131,13 @@ const _ACC_LOG_LOST = 11
 # removed cells whose destination chain (`RetireTo`) did not end within `_RETIRE_LINKS`
 # links: their sites went to the medium (`stats.lifecycle.retire_unresolved`)
 const _ACC_UNRESOLVED = 12
-const _NACC = 12
+# `CreateCells`: the cells created, the sites skipped (their owner was in an event), the
+# creations without a site (not born) and those without a free slot
+const _ACC_CREATED = 13
+const _ACC_CREATE_SKIPPED = 14
+const _ACC_CREATE_EMPTY = 15
+const _ACC_CREATE_DEFERRED = 16
+const _NACC = 16
 
 # the longest destination chain of a removed cell (D-332 P1: four pointer-doubling steps)
 const _RETIRE_LINKS = 16
@@ -278,7 +284,7 @@ lc, refresh)` and `dv`, and `task` the task that converted them. A reconversion 
 the scan, the walk and `args` again to the integrator's objects and the pipeline's own
 buffers (`scan`, `walk`, `events`, `rec`, `dv`).
 """
-mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, G, L}
+mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, C, DV, E, R, G, L}
     scan::S
     walk::W
     const hooks::H
@@ -286,6 +292,7 @@ mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, G, L}
     const cells!::K
     const rules!::X     # the transition rules (`nothing` without a rule)
     const slots!::Q     # the launches over the slots of a model with clusters
+    const create!::C    # the creation stages (`lifecycle_create.jl`), or nothing
     const items::Int    # work items of the cells kernel (the walk's grid)
     const dv::DV
     const events::E     # the normalized event code per cell
@@ -316,6 +323,7 @@ function LifecyclePipeline(
         acc = z(Int32, _NACC), mask = z(Int64, 4),
         mcnt = _sum_zeros(backend, site_index_type(nsite), 3),
     )
+    _lcc_check(lc.create, st)
     lc.retire === nothing || isempty(_lc_pieces(st.cell)) || throw(
         ArgumentError(
             "lifecycle: a `RetireTo` (`@retire … sites => ref`) cannot keep the `pieces` \
@@ -326,6 +334,7 @@ function LifecyclePipeline(
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),
         normal = z(T, N, cap), center = z(T, N, cap), cl = _lc_cluster_bufs(z, st, T, cap),
         rt = _lc_retire_bufs(z, st, lc.retire, cap),
+        cr = _lcc_bufs(z, lc.create, T, N, cap),
     )
     events = z(Int32, cap)
     L = log_rows === nothing ? 2 * cap : Int(log_rows)
@@ -356,7 +365,7 @@ function LifecyclePipeline(
     return LifecyclePipeline(
         scan, walk, hooks, args, cells!,
         _lc_rules_kernel(backend, walk.lanes, lc.transition!),
-        _lc_slots!(backend, walk.lanes),
+        _lc_slots!(backend, walk.lanes), _lcc_kernel(backend, lc.create),
         walk.chunks * walk.lanes, dv, events, rec, log, 0,
         zeros(Int64, _LOG_FIELDS, log === nothing ? 0 : L), _LogRecord[],
         merge(o, (; dv)), current_task(), zeros(Int32, _NACC),
@@ -450,6 +459,7 @@ function _lc_host(o, events, rec, dv, log)
         links, births = _births(st), log, o.refresh,
         cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
         rt = _lc_retire_args(rec.rt, lc.retire),
+        cr = _lcc_args(rec.cr, lc.create),
     )
 end
 
@@ -635,8 +645,12 @@ function _run_pipeline!(
     )
     mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
     n, ev = _lc_run_round!(D, p, mcs, 1, backend, stats)
-    (ev && D.rec.rt !== nothing) || return n
-    return n + first(_lc_run_round!(D, p, mcs, 2, backend, stats))
+    if ev && D.rec.rt !== nothing
+        n += first(_lc_run_round!(D, p, mcs, 2, backend, stats))
+    end
+    # the creations (`CreateCells`), their own round after the events (D-332 P1, D-345)
+    a = _with_round(D.args, _lc_round(D.rec.rt, p, mcs, 1))
+    return n + _lcc_apply!(D.create!, D, a, backend)
 end
 
 """Enqueue round `phase` of MCS `mcs` (`_run_pipeline!`). Returns the number of launches
@@ -646,6 +660,8 @@ function _lc_run_round!(D::LifecyclePipeline, p, mcs, phase, backend, stats)
     n = _lc_prepare!(D, a, a.cl)
     allocation_count!(D.scan, _lc_count, a)
     n += 1
+    # the creation triggers read the state before the round, after `before`
+    phase == 1 && (n += _lcc_trigger!(D.create!, a))
     _events_on(stats, backend, D) ||
         return (n + _lc_quiet_reroot!(D, a, a.cl, stats), false)
     _lc_log_bound!(D.log, D, stats)
@@ -828,6 +844,10 @@ function _fold_lifecycle!(
     s.empty_daughters += δ(_ACC_EMPTY)
     s.log_lost += δ(_ACC_LOG_LOST)
     s.retire_unresolved += δ(_ACC_UNRESOLVED)
+    s.creations += δ(_ACC_CREATED)
+    s.create_skipped += δ(_ACC_CREATE_SKIPPED)
+    s.create_empty += δ(_ACC_CREATE_EMPTY)
+    s.create_deferred += δ(_ACC_CREATE_DEFERRED)
     nocluster = δ(_ACC_NOCLUSTER)
     badtrans = δ(_ACC_BADTRANS)
     invalid = δ(_ACC_INVALID)
@@ -1455,6 +1475,9 @@ cell and the daughter lose their links (their partners drop them)."""
     st = a.st
     # a removal's target is no daughter: it adds the sites and keeps its columns and links
     d = @inbounds(a.rec.removed[k]) ? Int32(0) : _lc_tgt(a, k, d0)
+    # the cell and its daughter are in an event of the MCS: a creation skips their sites
+    _lcc_busy!(a.cr, c, a.mcs)
+    d > 0 && _lcc_busy!(a.cr, d, a.mcs)
     if d > 0
         map(_CopyColumn(c, d), a.cols)
         @inbounds st.cell.generation[d] += one(eltype(st.cell.generation))

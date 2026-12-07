@@ -1217,13 +1217,16 @@ end
 # ---------------------------------------------------------------------------------------
 # commit!, constraint, temperature
 
-function _commit_expr(c::CompiledPottsSystem, T)
+# `copy = false`: the trackers' commits and the resets alone, without the `@on_copy`
+# writes (a site that `@create` moves is not a copy)
+function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     rn = getfield(c, :gather_names)
     env = _proposal_env(T, rn)
     body = Any[_PROP_LOCALS]
     vals = Any[]
     writes = Any[]
-    for (j, u) in enumerate(get(getfield(c, :updates), (:on_copy, :proposal), Update[]))
+    us = copy ? get(getfield(c, :updates), (:on_copy, :proposal), Update[]) : Update[]
+    for (j, u) in enumerate(us)
         # the commit may run in parallel (checkerboard): no whole-cell search there
         _reads_global(u.eq.rhs) &&
             throw(ArgumentError("@on_copy: `connected(…; rule = Global())` reads the \
@@ -2008,7 +2011,7 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
-        lc.daughter_kind, lc.transition!, lc.retire
+        lc.daughter_kind, lc.transition!, lc.retire, lc.create
     )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
@@ -3082,7 +3085,7 @@ end
 # (`Lifecycle.every`: the other MCS skip the trigger kernel and its host sync), and a rule
 # whose `n` is not `g` is gated inside the trigger by `_cadence_gate`. A model whose rules
 # share one cadence (the default `Every(1)` included) generates no modulo gate at all.
-# `@transition` and `@retire` rules take the same path (`_lifecycle_rules`).
+# `@transition`, `@retire` and `@create` rules take the same path (`_lifecycle_rules`).
 _lifecycle_every(rules) = isempty(rules) ? 1 : gcd((r.every for r in rules)...)
 _cadence_gate(n, g) = n == g ? nothing : :(mcs % $n == 0)
 _gated(gate, test) = gate === nothing ? test : :($gate && $test)
@@ -3100,10 +3103,13 @@ function _overlapping_rules(divisions)
     return false
 end
 
-# The lifecycle rules of a model, each with its cadence: retirements, transitions, divisions
+# The lifecycle rules of a model, each with its cadence: retirements, transitions,
+# divisions, creations
 function _lifecycle_rules(c::CompiledPottsSystem)
     s = getfield(c, :sys)
-    return Any[_p(s, :retirements); _p(s, :transitions); getfield(c, :divisions)]
+    return Any[
+        _p(s, :retirements); _p(s, :transitions); getfield(c, :divisions); _p(s, :creates)
+    ]
 end
 
 # Rule indices. With `@transition` rules every event names its rules (`ruled_event`): the
@@ -3218,7 +3224,69 @@ function _lifecycle(c::CompiledPottsSystem, T)
         every = g, rules = ruled, release = _release(c),
         owner_changed = _ownership_hook(c, T),
         daughter_kind = _daughter_kind_rule(c, T, ruled), kind = _transition_kind(c),
-        transition! = _transition_rules(c, T), retire = _retire_to(c, T)
+        transition! = _transition_rules(c, T), retire = _retire_to(c, T),
+        create = _create_cells(c, T)
+    )
+end
+
+# `@create` (D-345): the `CorePotts.CreateCells` of the model's creation rules, else
+# `nothing`. Per rule `j`: the trigger's decision and ball (model scope, on the state
+# before the round), the cell defaults of a new cell of kind `k` (`init!`), its rule values
+# (`set!`, in the new cell's scope, after its sites moved; every value is computed before
+# any is written) and the commit of one moved site (the model's commit without `@on_copy`)
+function _create_cells(c::CompiledPottsSystem, T)
+    sys = getfield(c, :sys)
+    rs = _p(sys, :creates)
+    isempty(rs) && return nothing
+    rn = getfield(c, :gather_names)
+    g = _lifecycle_every(_lifecycle_rules(c))
+    menv = _model_env(T, rn; key = :key)
+    N = length(_p(sys, :lattice).dims)
+    zc = Expr(:tuple, (:(zero($T)) for _ in 1:N)...)
+    fires = Any[]
+    sets = Any[]
+    kinds = Int32[]
+    for (j, r) in enumerate(rs)
+        k = _create_kind(sys, r)
+        push!(kinds, Int32(k))
+        center = Expr(:tuple, (:($T($(lower(x, menv)))) for x in r.center)...)
+        test = _gated(_cadence_gate(r.every, g), lower(r.when, menv))
+        radius = :($T($(lower(r.radius, menv))))
+        push!(fires, :(j == $j && $test && return (true, $center, $radius)))
+        isempty(r.rules) && continue
+        env = _cell_env(T, :d, rn; kind = :(Int32($k)), mcs = :mcs, key = :key)
+        vals = Any[]
+        writes = Any[]
+        for (q, (x, v)) in enumerate(r.rules)
+            tmp = Symbol(:v, q)
+            push!(vals, :($tmp = $(lower(v, env))))
+            # bounds: d is a cell id ≤ capacity (the lifecycle's free slot)
+            push!(writes, :(@inbounds st.cell.$(info(x).name)[d] = $tmp))
+        end
+        push!(sets, :(j == $j && $(Expr(:block, vals..., writes..., :(return nothing)))))
+    end
+    trigger = _rgf(
+        :(
+            (st, p, ctx, key, mcs, j) -> begin
+                $(fires...)
+                return (false, $zc, zero($T))
+            end
+        )
+    )
+    inits = _cell_default_inits(c, T)
+    init! = if isempty(inits)
+        CorePotts.no_create_init
+    else
+        _rgf(:((st, p, ctx, key, mcs, d, k) -> $(Expr(:block, inits..., nothing))))
+    end
+    set! = if isempty(sets)
+        CorePotts.no_create_set
+    else
+        _rgf(:((st, p, ctx, key, mcs, d, j) -> $(Expr(:block, sets..., nothing))))
+    end
+    return CorePotts.CreateCells(
+        trigger; kinds = Tuple(kinds), init!, set!,
+        commit! = _rgf(_commit_expr(c, T; copy = false))
     )
 end
 
@@ -3358,6 +3426,51 @@ function _convert_pass(c::CompiledPottsSystem, T, v::ConvertSpec)
     return _with_ref_term(() -> _convert_pass_fns(c, T, v), _convert_label(v))
 end
 
+# The cell variables of a new slot `d` of kind `k` at their declared defaults (E1), and
+# so its previous-value snapshot (`x__pre`) and its tick scratch (`x__tick`) where it has
+# them: statements of a function of `st`, `d` and `k` (`@convert`, `@create`)
+function _cell_default_inits(c::CompiledPottsSystem, T)
+    rn = getfield(c, :gather_names)
+    kenv = LowerEnv(T, :cell, Dict{Symbol, Any}(:kind => :k), rn)
+    pre = Set{Symbol}(
+        n
+            for (scope, n) in Iterators.flatten(values(getfield(c, :pre_snapshots)))
+            if scope === :cell
+    )
+    tick = if _tick_scratch(c)
+        Set{Symbol}(
+            info(x).name for b in getfield(c, :discrete) if b.scope === :cell
+                for x in b.slots
+        )
+    else
+        Set{Symbol}()
+    end
+    inits = Any[]
+    for x in _p(getfield(c, :sys), :variables)
+        i = info(x)
+        i.role === :cell || continue
+        val = if get(i.options, :reference, false) === true
+            :(Int32($(Int(i.default))))
+        elseif i.default isa Real && !_is_symbolic(i.default)
+            T(i.default)
+        else
+            :($T($(lower(i.default, kenv))))
+        end
+        cols = Symbol[i.name]
+        i.name in pre && push!(cols, Symbol(i.name, :__pre))
+        i.name in tick && push!(cols, _tick_scratch_name(i.name))
+        if length(cols) == 1
+            # d ∈ 1:capacity (a free slot)
+            push!(inits, :(@inbounds st.cell.$(i.name)[d] = $val))
+        else
+            v0 = Symbol(:init_, i.name)
+            # d ∈ 1:capacity
+            push!(inits, :($v0 = $val), (:(@inbounds st.cell.$n[d] = $v0) for n in cols)...)
+        end
+    end
+    return inits
+end
+
 function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
     rn = getfield(c, :gather_names)
     # the entity (a live cell): its `from` and `to` in its own (cell) scope
@@ -3398,45 +3511,8 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
         )
     )
     # a slot the pass allocates for kind `k`: every cell variable at its declared default
-    # for that kind (E1; nothing is copied from the slot's dead predecessor), and so its
-    # previous-value snapshot (`x__pre`) and its tick scratch (`x__tick`) where it has them
-    kenv = LowerEnv(T, :cell, Dict{Symbol, Any}(:kind => :k), rn)
-    pre = Set{Symbol}(
-        n
-            for (scope, n) in Iterators.flatten(values(getfield(c, :pre_snapshots)))
-            if scope === :cell
-    )
-    tick = if _tick_scratch(c)
-        Set{Symbol}(
-            info(x).name for b in getfield(c, :discrete) if b.scope === :cell
-                for x in b.slots
-        )
-    else
-        Set{Symbol}()
-    end
-    inits = Any[]
-    for x in _p(getfield(c, :sys), :variables)
-        i = info(x)
-        i.role === :cell || continue
-        val = if get(i.options, :reference, false) === true
-            :(Int32($(Int(i.default))))
-        elseif i.default isa Real && !_is_symbolic(i.default)
-            T(i.default)
-        else
-            :($T($(lower(i.default, kenv))))
-        end
-        cols = Symbol[i.name]
-        i.name in pre && push!(cols, Symbol(i.name, :__pre))
-        i.name in tick && push!(cols, _tick_scratch_name(i.name))
-        if length(cols) == 1
-            # d ∈ 1:capacity (a free slot)
-            push!(inits, :(@inbounds st.cell.$(i.name)[d] = $val))
-        else
-            v0 = Symbol(:init_, i.name)
-            # d ∈ 1:capacity
-            push!(inits, :($v0 = $val), (:(@inbounds st.cell.$n[d] = $v0) for n in cols)...)
-        end
-    end
+    # for that kind (E1; nothing is copied from the slot's dead predecessor)
+    inits = _cell_default_inits(c, T)
     init! = _rgf(
         :(
             (st, p, ctx, key, mcs, d, k) -> begin
@@ -3597,6 +3673,7 @@ function _lifecycle_label(sys::PottsSystem)
     secs = String[]
     isempty(_p(sys, :retirements)) || push!(secs, "@retire")
     isempty(_p(sys, :transitions)) || push!(secs, "@transition")
+    isempty(_p(sys, :creates)) || push!(secs, "@create")
     (isempty(secs) || !isempty(_p(sys, :divisions))) && push!(secs, "@divide")
     return join(secs, " or ")
 end

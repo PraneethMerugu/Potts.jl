@@ -84,7 +84,8 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
-    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo
+    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo,
+    CreateCells, no_create_init, no_create_set
 
 # The interface the symbolic layer (Potts) builds problems and generates code against: hooks
 # it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the
@@ -130,6 +131,7 @@ include("lifecycle.jl")
 include("allocation_scan.jl")
 include("site_walk.jl")
 include("lifecycle_pipeline.jl")
+include("lifecycle_create.jl")
 include("convert.jl")
 include("convert_pipeline.jl")
 include("trackers.jl")

@@ -1058,6 +1058,19 @@ function _compile_bound(
             _uses_builtin(x, :cluster_volume) ||
             _has_op(x, cluster_integral_sum), scanned
     )
+    # `@create` (D-345): its sites move through the model's commit, which has no
+    # connectivity check and keeps no cluster root
+    if !isempty(_p(sys, :creates)) && (uses_pieces || uses_pieces_full || uses_clusters)
+        _located(sys, first(_p(sys, :creates))) do
+            throw(
+                PottsCompileError(
+                    "@create: a model with `@create` cannot read the cell-scope " *
+                        "`pieces`/`largest_piece` trackers or use compartment clusters; " *
+                        "a created cell's sites move without them"
+                )
+            )
+        end
+    end
     (uses_surface || uses_cluster_surface) && !haskey(relations, :surface) &&
         (relations[:surface] = _p(sys, :lattice).neighborhood)
     radius_read = 1
@@ -1831,6 +1844,7 @@ function _check_event_rules(sys::PottsSystem)
             _check_retire_target(r)
         end
     end
+    _check_create_rules(sys)
     isempty(_p(sys, :transitions)) && return nothing
     # the columns that a transition writes: another cell's transition may write them while
     # this one runs (a division's rules and the new kinds are written in a later launch)
@@ -1883,6 +1897,76 @@ function _check_event_rules(sys::PottsSystem)
         end
     end
     return nothing
+end
+
+# `@create` (D-345): a model-scope condition and ball, the ball's center with one
+# coordinate per lattice axis, a cell kind of the model, and state rules that set distinct
+# cell variables (not a kind)
+function _check_create_rules(sys::PottsSystem)
+    nk = length(_p(sys, :kinds)) - 1
+    N = length(_p(sys, :lattice).dims)
+    for r in _p(sys, :creates)
+        _located(sys, r) do
+            _check_names(r.when, (:mcs,), "a creation condition"; between_copies = true)
+            foreach(
+                x -> _check_names(x, (:mcs,), "the ball of @create"; between_copies = true),
+                [r.center; r.radius]
+            )
+            length(r.center) == N || throw(
+                PottsCompileError(
+                    "@create: the center of `Sphere(center, r)` has \
+                        $(length(r.center)) coordinate(s); the lattice has $N axes"
+                )
+            )
+            k = _create_kind(sys, r)
+            1 <= k <= nk || throw(
+                PottsCompileError(
+                    "@create: the kind $k is not a cell kind of the model (kinds 1 to $nk)"
+                )
+            )
+            seen = Set{Symbol}()
+            for (x, v) in r.rules
+                _is_kind_target(x) && throw(
+                    PottsCompileError(
+                        "@create: `kind => …`; the new cell's kind is the rule's kind, \
+                            `@create b …`"
+                    )
+                )
+                i = info(x)
+                (i !== nothing && i.role === :cell) || throw(
+                    PottsCompileError(
+                        "@create: a state rule sets a cell variable; `$x` is " *
+                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                    )
+                )
+                i.name in seen && throw(
+                    PottsCompileError("@create: `$(i.name)` is set twice in one rule")
+                )
+                push!(seen, i.name)
+                _is_ref_var(x) && _check_ref_value(i.name, v)
+                _check_names(v, _CELL_BUILTINS, "a creation value"; between_copies = true)
+            end
+        end
+    end
+    return nothing
+end
+
+# the kind number of a creation rule (a kind name resolved against `@kinds`)
+function _create_kind(sys::PottsSystem, r::CreateRule)
+    r.kind isa Integer && return Int(r.kind)
+    j = findfirst(==(r.kind), _p(sys, :kinds))
+    j === nothing || return j - 1
+    any(g -> g.name === r.kind, _p(sys, :kind_classes)) && throw(
+        PottsCompileError(
+            "@create: the kind `$(r.kind)` is a kind class; a creation takes one kind"
+        )
+    )
+    throw(
+        PottsCompileError(
+            "@create: the kind `$(r.kind)` is not a kind of the model; the kinds are " *
+                join(("`$k`" for k in _p(sys, :kinds)[2:end]), ", ")
+        )
+    )
 end
 
 # `@retire … sites => ref`: `ref` is a reference of the retiring cell, read at that cell
@@ -2340,6 +2424,10 @@ function _describe_text(r::RetireRule, kinds = nothing)
     return "@retire $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
         = $(r.when)$to"
 end
+function _describe_text(r::CreateRule, kinds = nothing)
+    return "@create $(_kind_list((r.kind,), kinds))$(_cadence_string(r.every)) when = \
+        $(r.when), at = Sphere(($(join(r.center, ", "))), $(r.radius))"
+end
 _cadence_string(n) = n == 1 ? "" : " Every($n)"
 _describe_text(x, ::Any) = _describe_text(x)
 function _describe_text(r::LinkRule)
@@ -2471,6 +2559,15 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             foreach(((_, v),) -> lower(v, cellenv), r.writes)
         end
     end
+    for r in _p(sys, :creates)
+        _located(sys, r) do
+            menv = _model_env(T, rn; key = :key)
+            foreach(x -> lower(x, menv), [r.when; r.center; r.radius])
+            k = _create_kind(sys, r)
+            env = _cell_env(T, :d, rn; kind = :(Int32($k)), mcs = :mcs, key = :key)
+            foreach(((_, v),) -> lower(v, env), r.rules)
+        end
+    end
     for r in _p(sys, :link_rules)
         _located(
             () -> lower(r.when, _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs)), sys,
@@ -2508,7 +2605,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)),
+            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
             (_convert_exprs, _p(sys, :converts)), (r -> r.when, _p(sys, :link_rules)),
         )
         foreach(
@@ -2535,7 +2632,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)),
+            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
             (r -> r.when, _p(sys, :link_rules)), (b -> b.next, _p(sys, :discrete)), (
                 o -> o.rhs, _p(sys, :observed),
             ),

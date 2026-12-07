@@ -1,4 +1,4 @@
-# [Lifecycle: division, transition and removal](@id manual-lifecycle)
+# [Lifecycle: division, transition, removal and creation](@id manual-lifecycle)
 
 ## Division: `@divide`
 
@@ -206,6 +206,45 @@ These rules apply:
   (`core[core]`) and a random draw are refused. Each update names `ref` itself, and a rule
   updates each variable once.
 - A model that reads cell-scope `pieces` or `largest_piece` cannot use `sites => ref`.
+
+## Creation: `@create`
+
+A creation rule makes a new cell of kind `k` from the sites of a ball. The rule reads
+`@create k [Every(n)] when = condition, at = Sphere(center, r)`, followed by state rules
+`x => value`:
+
+```julia
+@parameters r0 = 3.0
+@variables V_target(cell) = 25.0
+@create cell when = mcs == 100, at = Sphere((20.0, 20.0), r0), V_target => volume
+```
+
+These rules apply:
+
+- `when`, `center` and `r` are model-scope expressions. They read the state before the
+  lifecycle of the MCS. `center` has one coordinate per lattice axis, in the coordinates
+  of a site's `position` (the lattice spacing included). `Circle` and `HyperSphere` are
+  the same as `Sphere`.
+- The ball holds the sites within `r` of `center`. On a periodic axis the ball wraps. A
+  ball wider than the period covers one period.
+- The creations come after the removals, transitions and divisions of the MCS, in rule
+  order.
+- The new cell takes the sites of the medium and of the cells that are not in an event of
+  the MCS. A cell that divides, transitions or is removed in the MCS, and a daughter, keep
+  their sites. `sol.stats.lifecycle.create_skipped` counts the sites they keep.
+- A cell that gives sites loses volume and keeps its target and its other variables. Its
+  trackers (volume, surface, moments, contact counts) stay exact.
+- The new cell takes the lowest free cell number that no event of the MCS used. Its
+  variables start at their defaults for kind `k`. Then the state rules apply. They read
+  the new cell after it took its sites, so `V_target => volume` puts it at rest.
+- `@on_copy` rules do not run for the sites that a creation takes.
+- A creation that takes no site makes no cell (`create_empty`). A creation that finds no
+  free cell number waits (`create_deferred`): raise `capacity`. `creations` counts the
+  new cells.
+- `k` is one cell kind, not the medium or a kind class. A state rule sets a cell variable
+  once and cannot set `kind`.
+- A model that reads cell-scope `pieces` or `largest_piece`, or that has compartment
+  clusters, cannot use `@create`.
 
 ## Death by shrinking
 
