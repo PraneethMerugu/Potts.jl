@@ -35,6 +35,8 @@ export CPMState, ownership, cell_kinds, cell_generations, volumes, initial_state
 export euler_change, commit_euler!, recompute_euler
 export recompute_pieces
 export ContactCount, ContactCounts, commit_contact_count!, recompute_contact_count
+export ContactPairs, contact_pair_state, commit_contact_pairs!, pair_slot, pair_contacts,
+    pair_point
 export init_moments, commit_moments!, centroid, centroid_shift, covariance,
     principal_moments, cell_shape, major_length, major_length_after, min_image
 export commit_site_sum!, recompute_site_sum, commit_site_min!, recompute_site_min!
@@ -84,7 +86,8 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
-    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo
+    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo,
+    PAIR_STATUS
 
 # The interface the symbolic layer (Potts) builds problems and generates code against: hooks
 # it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the
@@ -116,6 +119,7 @@ include("model.jl")
 include("geometry.jl")
 include("phases.jl")
 include("contact_counts.jl")
+include("contact_pairs.jl")
 include("transfers.jl")
 include("fields.jl")
 include("drives.jl")

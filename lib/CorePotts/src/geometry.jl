@@ -156,6 +156,7 @@ end
     # round(mean)
     shift = ntuple(d -> Int(fld(2 * @inbounds(cell.m1[d, c]) + V, 2V)), Val(N))
     any(s -> abs(s) >= RECENTER, shift) || return nothing
+    _shift_pair_sums!(cell, c, shift)      # the contact-point sums are about the anchor
     for d in 1:N                           # Σ(δ−s)(δ−s)ᵀ = m2 − s m1ᵀ − m1 sᵀ + V s sᵀ
         for e in d:N
             p = _pair(N, d, e)
