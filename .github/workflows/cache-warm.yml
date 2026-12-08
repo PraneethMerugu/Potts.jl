@@ -10,7 +10,8 @@
 # resolves afresh. This workflow saves no lock (D-272: only a green run does): ci.yml saves
 # `potts-lock-ci-<sha>-<run>` when its GPU group and the CI (CPU) run of the commit passed with
 # the same Manifest (plan §2.5).
-# The workflow is not named "CI", so tools/pc/ci-busy.sh ignores it.
+# tools/pc/ci-busy.sh counts a run of this workflow only while its rocm-pc job (seed-lock)
+# runs.
 name: Cache warm
 
 on:
