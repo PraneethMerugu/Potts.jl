@@ -147,6 +147,47 @@ function _euler_builtin(adjacency)
     )
     return adjacency === :face ? B.euler : B.euler_full
 end
+# `surface(; per_length = true)` and `surface(c; per_length = true)` (AUTHORING §12.1):
+# `@potts_model` rewrites a call of `surface` to this. The surface count is divided by a
+# marker that compilation replaces with the per-length constant of the surface relation
+# (`CorePotts.per_length_scale`), so the value is in units of boundary length. The marker
+# prints as `per_length_scale(surface)`, so a message that shows an unfolded expression
+# reads in the user's terms.
+const PER_LENGTH_SURFACE = _tag(
+    _sym(Symbol("per_length_scale(surface)")), Entity(:per_length, :surface, nothing, (;))
+)
+_per_length_surface(x, per_length::Bool) = per_length ? x / PER_LENGTH_SURFACE : x
+_surface(; kws...) = _per_length_surface(B.surface, _per_length_kw("surface", kws))
+function _surface(c; kws...)
+    return _per_length_surface(_index(B.surface, c), _per_length_kw("surface", kws))
+end
+function _surface(args...; kws...)
+    throw(
+        ArgumentError(
+            "`surface` takes at most one cell, got $(length(args)) arguments; write \
+                `surface`, `surface(; per_length = true)` or `surface(old; per_length)`"
+        )
+    )
+end
+# The keywords of `surface(…)` and `contacts(…)`: only `per_length`, a literal `Bool`
+function _per_length_kw(what, kws)
+    for k in keys(kws)
+        k === :per_length || throw(
+            ArgumentError(
+                "`$what` takes only the keyword `per_length`, got `$k`; remove `$k`"
+            )
+        )
+    end
+    v = get(kws, :per_length, false)
+    v isa Bool || throw(
+        ArgumentError(
+            "`$what(…; per_length = $v)`: `per_length` is a literal `true` or `false`; \
+                to scale by a parameter, multiply the term by it"
+        )
+    )
+    return v
+end
+
 _euler(; adjacency = :face) = _euler_builtin(adjacency)
 _euler(c; adjacency = :face) = _index(_euler_builtin(adjacency), c)
 function _euler(args...; kwargs...)
@@ -1606,7 +1647,11 @@ end
 struct ContactDomain
     # a named relation (`:contact` = the lattice neighborhood)
     relation::Symbol
+    # `contacts(…; per_length = true)`: the term is divided by the relation's per-length
+    # constant at compile time (AUTHORING §12.1)
+    per_length::Bool
 end
+ContactDomain(relation::Symbol) = ContactDomain(relation, false)
 struct SiteDomain end
 struct CopyDomain end
 """
@@ -1618,7 +1663,10 @@ end
 
 cells(kinds::_KindArg...) = CellDomain(_flat_kinds(kinds))
 clusters(kinds::_KindArg...) = ClusterDomain(_flat_kinds(kinds))
-(d::ContactDomain)(relation::Symbol) = ContactDomain(relation)
+function (d::ContactDomain)(relation::Symbol; kws...)
+    return ContactDomain(relation, _per_length_kw("contacts", kws))
+end
+(d::ContactDomain)(; kws...) = ContactDomain(d.relation, _per_length_kw("contacts", kws))
 const CONTACTS = ContactDomain(:contact)
 const SITES = SiteDomain()
 """The copy-attempt domain of `@drive copy => expr`."""
