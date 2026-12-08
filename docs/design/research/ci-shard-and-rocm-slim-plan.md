@@ -867,14 +867,23 @@ test directory.
    `pr-tests.yml`.
 5. **The lock.** `cache-warm.yml` no longer saves a lock, so only a green `ci.yml` saves one
    (§2.5). The wait for "CI (CPU)" and the save run in `ci.yml`'s `lock` job on
-   `ubuntu-latest`, not on `rocm-pc`; the next `ci.yml` run refreshes the PC's mirror
-   `~/potts-ci/Manifest.toml` from the saved entry. `tools/pc/ci-busy.sh` counts a run only
-   while one of its self-hosted jobs has not completed, and queries each `rocm-pc` workflow
-   on its own.
+   `ubuntu-latest`, not on `rocm-pc`. It saves `potts-lock-ci-<sha>-<run>`; the next
+   `ci.yml` run refreshes the PC's mirror `~/potts-ci/Manifest.toml` only from such an
+   entry, not from an older one of `cache-warm.yml`. `tools/pc/ci-busy.sh` counts a run only
+   while one of its self-hosted jobs has not completed. It makes three REST calls per check
+   (`in_progress`, `queued`, the newest 50 runs) and one jobs call per `rocm-pc` run.
 6. **`timeinputs_tests.jl`** takes the least of three blocks of four warm steps, not one
    step.
 
-### 8.4 Decision entry
+### 8.4 Merge steps
+
+1. Install `tools/pc/ci-busy.sh` as `~/potts-queue/ci-busy.sh` on `rocm-pc` (a host change,
+   for the maintainer to approve). It also works with the `ci.yml` on `main` before this PR,
+   so it can go in before the merge.
+2. Watch the first `ci.yml` run on `main` after the merge, including its `lock` job: the
+   GPU group, the wait for CI (CPU), the Manifest comparison and the `potts-lock-ci-` save.
+
+### 8.5 Decision entry
 
 The decision is `D-XXX` in `docs/design/DECISIONS.md` (the maintainer assigns the number at
 merge), with amendment notes on D-157, D-232, D-272 and D-374.
