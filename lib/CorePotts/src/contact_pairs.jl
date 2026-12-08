@@ -522,7 +522,7 @@ function _rebuild_contact_pairs!(stats, st, σ, lat, cp::ContactPairs)
     _has_pair_sums(cell) && counted_copy!(stats, cell.pair_sum, h.pair_sum)
     # the store is exact again: a full row recorded before the rebuild no longer applies
     m = st.model
-    m isa NamedTuple && haskey(m, PAIR_STATUS) && fill!(getfield(m, PAIR_STATUS), 0x0)
+    m isa NamedTuple && haskey(m, PAIR_STATUS) && fill!(getfield(m, PAIR_STATUS), 0x00)
     return nothing
 end
 
