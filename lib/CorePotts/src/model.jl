@@ -245,9 +245,11 @@ The lattice distances that a model's copy-step functions read and write, which s
 spacing of [`CheckerboardCPM`](@ref)'s blocks.
 
 The distances are Chebyshev distances in sites. Reads and writes anchored at the source
-reach [`radius`](@ref)`(proposal)` further from the target. The effective read distance is
-the largest of `read`, the proposal radius and the source read reach; the effective write
-distance is the larger of `write` and the source write reach.
+reach [`radius`](@ref)`(proposal)` further from the target. The effective write distance is
+the larger of `write` and the source write reach. The effective read distance is the largest
+of `read`, the proposal radius, the source read reach and the effective write distance: a
+site that is written also counts as read, so the checkerboard keeps the write regions of two
+work items apart too.
 
 # Keywords
 - `read = 1`: the largest distance from the target that the functions read.
@@ -279,8 +281,10 @@ Effective `(read, write)` distances from the target under proposal relation `pro
 """
 function reach(fp::Footprint, proposal)
     rp = radius(proposal)
-    read = max(fp.read, rp, fp.source_read >= 0 ? rp + fp.source_read : 0)
     write = max(fp.write, fp.source_write >= 0 ? rp + fp.source_write : 0)
+    # a written site counts as read: with read ≥ write, a spacing of read + write keeps
+    # two work items' write regions apart as well as one's writes from another's reads
+    read = max(fp.read, rp, fp.source_read >= 0 ? rp + fp.source_read : 0, write)
     return read, write
 end
 

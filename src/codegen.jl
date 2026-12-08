@@ -1224,6 +1224,7 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     env = _proposal_env(T, rn)
     body = Any[_PROP_LOCALS]
     vals = Any[]
+    neighbors = Any[]
     writes = Any[]
     us = copy ? get(getfield(c, :updates), (:on_copy, :proposal), Update[]) : Update[]
     for (j, u) in enumerate(us)
@@ -1231,6 +1232,11 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
         _reads_global(u.eq.rhs) &&
             throw(ArgumentError("@on_copy: `connected(…; rule = Global())` reads the \
                 whole cell; use it in @constraint or @drive"))
+        if _neighbor_write(u) !== nothing
+            commit = _with_ref_term(() -> _neighbor_commit(u, env), _update_label(u))
+            push!(neighbors, commit)
+            continue
+        end
         v = Symbol(:v_, j)
         ex = _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
         push!(vals, :($v = $ex))
@@ -1254,6 +1260,9 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
         end
     end
     append!(body, vals)
+    # neighbor writes, before any other write: each reads the state before the copy's
+    # writes (mtkcompile checks the reads, `_check_neighbor_writes`)
+    append!(body, neighbors)
     getfield(c, :uses_surface) &&
         push!(
         body,
@@ -1345,6 +1354,33 @@ function _write(lhs, v, env)
         return :(@inbounds $a[$j] = convert(eltype($a), $v))
     end
     throw(PottsCompileError("@on_copy can assign site or cell variables, not `$(xi.name)`"))
+end
+
+# A neighbor write `x[n] ~ rhs for n in R(target) if cond` (D-051 Q7): a loop over the
+# relation's offsets from the target that writes `x` at each site of the lattice where
+# `cond` holds. The checkerboard's spacing counts the relation's radius as the write distance
+# (`Footprint(; write)`), so no other work item reads or writes these sites meanwhile.
+function _neighbor_commit(u, env)
+    w = _neighbor_write(u)
+    nsym = Symbol(nameof(_unwrap(w.n)))
+    len, offs = _gather_offsets(w.relation, env)
+    x0, y, k, ins = map(p -> Symbol(p, :_, nsym), (:x0, :y, :k, :in))
+    a = :(st.site.$(info(w.x).name))
+    condc = lower(w.cond, env)
+    rhs = lower(u.eq.rhs, env)
+    return quote
+        let $x0 = CorePotts.coordinates(ctx.lattice, $(lower(w.anchor, env)))
+            for $k in 1:($len)
+                # bounds: k ≤ the length of the offset table
+                $ins, $y = CorePotts.shift(ctx.lattice, $x0, @inbounds $offs[$k])
+                if $ins
+                    $nsym = CorePotts.linear_index(ctx.lattice, $y)
+                    # bounds: `shift` returned a site inside the lattice
+                    $condc && (@inbounds $a[$nsym] = convert(eltype($a), $rhs))
+                end
+            end
+        end
+    end
 end
 
 function _constraint_expr(c::CompiledPottsSystem, T)

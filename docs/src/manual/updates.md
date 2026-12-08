@@ -7,7 +7,7 @@ is the variable's new value, `Pre(x)` its value before the update.
 |---|---|---|
 | `@before_mcs` | at the start of every MCS | site, field, cell, model or edge variables |
 | `@after_mcs` | at the end of every MCS, after the copy attempts | site, field, cell, model or edge variables |
-| `@on_copy` | after every accepted copy | `x[target]` of a site variable |
+| `@on_copy` | after every accepted copy | `x[target]` of a site variable, `x[new]`/`x[old]` of a cell variable, or a neighbor write `(x[n] ~ … for n in R(target))` |
 
 A bare variable on the left updates every site, every live cell, the model, or every link
 of a relationship (see [Relationships](@ref manual-relationships)), depending on its scope.
@@ -216,3 +216,12 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   It runs inside the sweep, while `integral(x)` is refreshed only between sweeps, so an
   `integral` in an `@on_copy` right-hand side is an error at build; keep it in a cell
   variable updated `@before_mcs` (`s ~ integral(x)`) and read `s[new]`, `s[old]`.
+- **`@on_copy` neighbor writes** set a site or field variable at the sites of a relation
+  around the target, where an optional filter holds:
+  `(O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)`.
+  Every value is computed from the state before the copy's writes, so the line may read a
+  neighbor-written variable only at `target`, or its own variable at its own `n`. A
+  variable has one neighbor write and otherwise only a write at the target, the relation
+  must not include the target, and no energy may read the variable. Both `SequentialCPM`
+  and `CheckerboardCPM` run the writes exactly: the checkerboard widens its spacing by the
+  relation's radius.
