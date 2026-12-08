@@ -78,15 +78,16 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   gate on `mcs` (or on an age variable) to use another value until the window is full, for
   example `ifelse(mcs < 100, x0, window_mean(x, 100))`.
 - **Randomness.** `rand()` is a uniform number in (0, 1), drawn fresh for every cell or site
-  and every MCS from the problem's seed; the draws are the same on any backend. `randn()`
-  is a standard normal number with the same contract, `randn(μ, σ)` is `μ + σ * randn()`,
-  and `randn(μ, σ; lower_bound)` is redrawn while it is `≤ lower_bound` (a truncated normal; after 64
-  draws all `≤ lower_bound` the value is NaN and the run fails with `ReturnCode.Failure`, which
-  for a bound below `μ + 2σ` does not happen in practice). Each draw depends only on the
-  seed, the MCS, the cell or site and the draw's place in the model. Other random functions
-  (`rand(1:6)`, `randn(3)`, `randexp()`, `shuffle(v)`, `Base.rand(…)` with arguments)
-  are an error when the model is built: they would run once, at build time, and become
-  constants.
+  and every MCS from the problem's seed; the draws are the same on any backend. `rand(set)`
+  picks an element uniformly from a small discrete tuple, vector, or range (`rand((a, b))`,
+  `rand(1:6)`) using one `rand()` draw (cost grows with set length); `randn()` is a standard normal number with the same contract,
+  `randn(μ, σ)` is `μ + σ * randn()`, and `randn(μ, σ; lower_bound)` is redrawn while it
+  is `≤ lower_bound` (a truncated normal; after 64 draws all `≤ lower_bound` the value is
+  NaN and the run fails with `ReturnCode.Failure`, which for a bound below `μ + 2σ` does
+  not happen in practice). Each draw depends only on the seed, the MCS, the cell or site
+  and the draw's place in the model. Other random functions (`rand(Int32)`, `rand(2)`,
+  `randn(3)`, `randexp()`, `shuffle(v)`, `Base.rand(…)` with non-set arguments) are an
+  error when the model is built: they would run once, at build time, and become constants.
 - **Folds.** Updates can fold over the cells (`count(true for c in cells(k))`,
   `sum(volume for c in cells)`, `mean`, `var`, `minimum`, `maximum`, `argmax`, `only`,
   `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a relation around a

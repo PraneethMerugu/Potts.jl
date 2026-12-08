@@ -54,10 +54,46 @@ function _randn(args...; lower_bound = nothing)
 end
 
 """
-`rand()` inside a model (`_rand()`, vocabulary.jl); any other form of `rand` is an error
-naming the call.
+`rand()` inside a model (`_rand()`, vocabulary.jl) and `rand(set)`; any other form of `rand`
+is an error naming the call.
 """
 _rand(args...) = _rng_error(:rand, args, (;))
+
+"""
+`rand(set)` inside a model: an element of `set` drawn with equal probability, fresh per MCS
+and per cell (or site), from one `rand()` draw. `set` is a tuple or vector of numbers or
+model expressions (such as kinds, `rand((stem, progenitor))`), or of vectors of one length
+(such as division planes, `along = rand(((1, 0), (0, 1)))`); the vectors' components share
+the draw. A set of one element is that element, with no draw. Available where `rand()` is.
+"""
+function _rand(set::Union{Tuple, AbstractVector})
+    isempty(set) && throw(ArgumentError("`rand(set)`: the set is empty"))
+    items = Any[_set_item(set, v) for v in set]
+    lengths = unique(map(v -> v isa Tuple ? length(v) : 0, items))
+    length(lengths) == 1 ||
+        throw(ArgumentError("`rand(set)`: the elements are all numbers or all vectors of \
+            one length; got $(repr(set))"))
+    length(items) == 1 && return only(items)
+    u = _rand()
+    n = length(items)
+    # element k for u ∈ [(k - 1)/n, k/n)
+    pick(vs) = foldr(
+        ((k, v), rest) -> ifelse(n * u < k, v, rest), collect(enumerate(vs))[1:(n - 1)];
+        init = vs[n]
+    )
+    m = only(lengths)
+    m == 0 && return pick(items)
+    return ntuple(q -> pick([v[q] for v in items]), m)
+end
+# a number or a model expression (a `Num`, or a raw symbolic term such as an `ifelse`)
+_is_scalar_item(x) = x isa Real || x isa SymbolicUtils.BasicSymbolic
+function _set_item(set, v)
+    _is_scalar_item(v) && return v
+    v isa Union{Tuple, AbstractVector} && !isempty(v) && all(_is_scalar_item, v) &&
+        return Tuple(v)
+    throw(ArgumentError("`rand(set)`: an element is a number, a model expression or a \
+        vector of them; got $(repr(v)) in $(repr(set))"))
+end
 
 # What a model's construction built (D-150): every contact fold, bounded draw and fold that
 # can fail (`argmax`, `only`) bumps a counter, and the constructor records whether its own
@@ -100,7 +136,8 @@ function _rng_error(name, args, kws)
     throw(
         ArgumentError(
             "`$name($shown)` is not available in a model: the model's random draws are " *
-                "`rand()` (uniform on (0, 1)), `randn()` and `randn(μ, σ; lower_bound)`, " *
+                "`rand()` (uniform on (0, 1)), `rand(set)`, `randn()` and " *
+                "`randn(μ, σ; lower_bound)`, " *
                 "each fresh per MCS and per cell or site. A Base RNG call would run once, \
                     when the model is built"
         )

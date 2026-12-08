@@ -86,7 +86,7 @@ const BUILTIN_NAMES = (
     :local_components, :ring_arcs, :ring_cells, :ring_medium, :direction, :euler,
     :euler_full, :pieces, :pieces_full,
     :largest_piece,
-    :largest_piece_full, :birth, :pivot, :angle, :curvature,
+    :largest_piece_full, :birth, :pivot, :angle, :curvature, :daughter,
 )
 
 # A built-in is an MTK input `name(t)`: the CPM supplies its value wherever it is read.
@@ -2369,17 +2369,23 @@ function update(phase::Symbol, e::Every, eqs::AbstractVector{<:Equation})
 end
 
 """
-    @divide cells(kinds) [Every(n)] when = cond, along = normal, x => rule, …
-    @divide clusters(kinds) [Every(n)] when = cond, along = normal, x => rule, …
+    @divide cells(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
+    @divide clusters(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
 
 A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`,
 `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), `RandomPlane()`, or a
-vector expression), daughter state rules `x => value` (applied to both parent and daughter)
-or `x => Split()`, and at most one `kind => k`: the daughter's kind (a kind or an
-expression of the parent's variables, such as `ifelse(rand() < q, stem, progenitor)`; by
-default the parent's kind). The parent keeps its kind. `when`, `along` and `kind` read
-the parent before the division; the state rules run after the split, when the volume and
-the other trackers of parent and daughter are their own. With `clusters`,
+vector expression such as `(cos(θ), sin(θ))` or `rand(((1, 0), (0, 1)))`, a plane drawn
+from a set), `side` (`RandomSide()`, the default as in CompuCell3D: a fair coin per
+division picks the half the daughter takes; `CanonicalSide()`: the daughter takes the side
+the normal points to), daughter state rules `x => value`
+(applied to both parent and daughter) or `x => Split()`, and at most one `kind => k`: the
+daughter's kind (a kind or an expression of the parent's variables, such as
+`ifelse(rand() < q, stem, progenitor)`; by default the parent's kind). The parent keeps its
+kind. `when`, `along` and `kind` read the parent before the division; the state rules run
+after the split, when the volume and the other trackers of parent and daughter are their
+own. A state rule value that reads `daughter` is evaluated once for each cell, with its own
+trackers and draws: `daughter` is 1 for the cell that keeps the parent's id and 2 for the
+new cell. With `clusters`,
 a compartment cluster whose root is of `kinds` divides as a unit when `when` holds at the
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
 cluster centroid and the state rules apply to every member.
@@ -2392,6 +2398,7 @@ struct DivideRule
     domain::Union{CellDomain, ClusterDomain}
     when::Any
     along::Any
+    side::Union{CorePotts.RandomSide, CorePotts.CanonicalSide}
     rules::Vector{Pair{Any, Any}}
     every::Int
 end
@@ -2438,7 +2445,7 @@ end
 
 """
     Potts.divide(domain, [Every(n)], x => rule, …; when, along = principal_axis(),
-        every = nothing)
+        side = RandomSide(), every = nothing)
 
 The division rule of `@divide`, for models built without the macro.
 
@@ -2447,7 +2454,10 @@ The division rule of `@divide`, for models built without the macro.
 - `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
 - `x => rule`: the daughter state rules (`Split()`, a value, or `kind => k`).
 - `when`: the condition, a cell-scope expression. It is required.
-- `along`: the division plane.
+- `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple of
+  numbers or cell-scope expressions, one per lattice axis.
+- `side`: which side of the plane the daughter takes: `RandomSide()` (the default, a fair
+  coin for each division) or `CanonicalSide()` (the side the normal points to).
 
 # Returns
 - A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
@@ -2456,11 +2466,37 @@ See also [`Potts.transition`](@ref), [`Potts.retire`](@ref).
 """
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
-        when = nothing, along = AlongMinor(), every = nothing
+        when = nothing, along = AlongMinor(), side = CorePotts.RandomSide(),
+        every = nothing
     )
     when === nothing && throw(_missing_when("@divide", "cells(a)"))
+    side isa Union{CorePotts.RandomSide, CorePotts.CanonicalSide} ||
+        throw(ArgumentError("@divide: `side` is `RandomSide()` or `CanonicalSide()`; \
+            got $(repr(side))"))
     n, rest = _rule_cadence("@divide", args, every)
-    return DivideRule(d, when, along, _state_rules("@divide", rest), n)
+    return DivideRule(d, when, _as_along(along), side, _state_rules("@divide", rest), n)
+end
+
+# a division plane `along`: an axis marker or `RandomPlane()` (also the CorePotts types),
+# or the normal as a tuple of numbers or model expressions (a vector quantity converts)
+_as_along(a::Union{AlongMinor, AlongMajor, AlongRandom}) = a
+_as_along(::CorePotts.AlongMinorAxis) = AlongMinor()
+_as_along(::CorePotts.AlongMajorAxis) = AlongMajor()
+_as_along(::CorePotts.RandomPlane) = AlongRandom()
+_as_along(a::AbstractVector) = _as_along(Tuple(a))
+function _as_along(a)
+    a isa Tuple && !isempty(a) && all(_is_scalar_item, a) && return a
+    throw(ArgumentError("@divide: `along` is `principal_axis()`, `major_axis()`, \
+        `minor_axis()`, `RandomPlane()` or a normal vector, a tuple of numbers or model \
+            expressions such as `(cos(θ), sin(θ))`; got $(repr(a))"))
+end
+# a model expression, not a plain number
+_is_expr_item(x) = !(x isa Real) || x isa Num
+"""The model expressions of a division plane: its normal's components that are not
+numbers."""
+function _along_exprs(d::DivideRule)
+    d.along isa Tuple || return Any[]
+    return Any[x for x in d.along if _is_expr_item(x)]
 end
 
 # the state rules `x => value` of a lifecycle rule; vector quantities component-wise (a
@@ -2707,6 +2743,150 @@ function retire(d, args...; when = nothing, every = nothing, writes = Any[])
     )
     return RetireRule(d, when, n, to, ws)
 end
+
+"""
+    @create kind [Every(n)] when = cond, at = Sphere(center, r), frozen = :skip,
+        x => value, …
+
+A creation rule (D-345): when the model-scope condition `when` holds, one new cell of kind
+`kind` takes every site of the lattice domain whose position lies in the closed ball
+`Sphere(center, r)` (`Circle` and `HyperSphere` too). `center` (one coordinate per lattice
+axis) and `r` are model-scope expressions in the coordinates of `position`: the embedded
+lattice coordinates times the lattice spacing. The ball wraps through periodic edges and
+is clipped at closed edges. `Every(n)` (or `every = n`) checks the rule only at MCS where
+`mcs % n == 0`; the default is every MCS.
+
+The condition and the ball read the state before the MCS's lifecycle. The creations run
+in their own round, after the removals, transitions and divisions of the MCS (D-332 P1):
+each rule that fires, in declaration order, takes the lowest free cell number that no
+event of the MCS used. Its cell variables start at their defaults for `kind`; then the
+sites move to it one at a time, and the trackers of the new cell and of each donor stay
+exact. A donor (a cell, a collective or the medium) loses volume and keeps everything
+else, its target volume too. The sites of a cell in an event of the MCS (a cell that
+transitions, divides or retires, a daughter, or a cell created before) are skipped and
+counted in `stats.lifecycle.create_skipped`. `frozen` sets what happens to the frozen
+sites in the ball (the sites of `[frozen]` kinds): `frozen = :skip` (the default) keeps
+them with their owner and counts them in `create_skipped`; `frozen = :overwrite` gives
+them to the new cell too.
+
+After its sites have moved, the new cell takes the state rules `x => value`: cell-scope
+expressions of the new cell (so `volume` is its new volume). A cell that took no site is
+not born (D-066): `stats.lifecycle.create_empty` counts it. A rule that finds no free cell
+number creates nothing and counts in `stats.lifecycle.create_deferred`; the others count in
+`stats.lifecycle.creations`.
+
+A model with `@create` cannot have compartment clusters or the `pieces` trackers.
+"""
+struct CreateRule
+    # a kind number, or a kind name resolved against `@kinds` when the model is compiled
+    kind::Union{Int, Symbol}
+    when::Any
+    # the ball: its center, one expression per lattice axis, and its radius
+    center::Vector{Any}
+    radius::Any
+    rules::Vector{Pair{Any, Any}}
+    every::Int
+    # the frozen sites in the ball: `:skip` (they keep their owner) or `:overwrite`
+    frozen::Symbol
+end
+
+"""The ball of `@create … at = Sphere(center, r)` with symbolic parts (the macro's form of
+`Sphere`, `Circle` and `HyperSphere`)."""
+struct _CreateBall
+    center::Vector{Any}
+    radius::Any
+end
+# `Sphere(center, r)` in `@create … at = …` (the macro's rewrite)
+_create_sphere(center::Union{Tuple, AbstractVector}, r) = _CreateBall(Any[center...], r)
+function _create_sphere(center, r)
+    throw(
+        ArgumentError(
+            "@create: the center of `Sphere(center, r)` is a tuple with one coordinate \
+                per lattice axis, such as `(x, y)`; got `$center`"
+        )
+    )
+end
+_create_ball(b::_CreateBall) = b
+_create_ball(s::HyperSphere) = _CreateBall(Any[s.center...], s.r)
+function _create_ball(at)
+    throw(
+        ArgumentError(
+            "@create: the site set `at` is a ball, `at = Sphere(center, r)`; got `$at`"
+        )
+    )
+end
+
+"""
+    Potts.create(kind, [Every(n)], x => value, …; when, at, frozen = :skip,
+        every = nothing)
+
+The creation rule of `@create`, for models built without the macro.
+
+# Arguments
+- `kind`: the kind of the new cell, a kind number or a kind name (`:b`), resolved against
+  the model's `@kinds` when the model is compiled.
+- `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
+- `x => value`: the values of the new cell's variables after its sites have moved.
+- `when`: the condition, a model-scope expression. It is required.
+- `at`: the site set, a `HyperSphere` (`Sphere(Point(…), r)`). It is required.
+- `frozen`: the frozen sites in the ball: `:skip` (the default) keeps them with their
+  owner, `:overwrite` gives them to the new cell.
+
+# Returns
+- A `CreateRule`, for the `creates` of a [`PottsSystem`](@ref).
+
+See also [`Potts.retire`](@ref), [`Potts.transition`](@ref).
+"""
+function create(
+        k, args...; when = nothing, at = nothing, frozen = :skip, every = nothing
+    )
+    (frozen === :skip || frozen === :overwrite) || throw(
+        ArgumentError(
+            "@create: `frozen` is `:skip` (the default) or `:overwrite`; got \
+                `$(repr(frozen))`"
+        )
+    )
+    when === nothing && throw(
+        ArgumentError(
+            "@create: a rule needs its condition `when = …`, such as \
+                `@create b when = mcs == 100, at = Sphere((10.0, 10.0), 3.0)`"
+        )
+    )
+    at === nothing && throw(
+        ArgumentError(
+            "@create: a rule needs its site set `at = Sphere(center, r)`, such as \
+                `@create b when = mcs == 100, at = Sphere((10.0, 10.0), 3.0)`"
+        )
+    )
+    k isa KindClass && throw(
+        ArgumentError(
+            "@create: the kind `$(k.name)` is a kind class; a creation takes one kind"
+        )
+    )
+    k isa Union{Integer, Symbol} || throw(
+        ArgumentError("@create: the kind is one kind, such as `@create b …`; got `$k`")
+    )
+    k isa Integer && k <= 0 && throw(
+        ArgumentError("@create: the kind is the medium; a creation takes a cell kind")
+    )
+    ball = _create_ball(at)
+    n, rest = _rule_cadence("@create", args, every)
+    rules = _state_rules("@create", rest)
+    for (x, r) in rules
+        r isa Split && throw(
+            ArgumentError(
+                "@create: `$x => Split()` splits between daughters; a creation sets a \
+                    value, such as `$x => 0.0`"
+            )
+        )
+    end
+    return CreateRule(
+        k isa Symbol ? k : Int(k), when, ball.center, ball.radius, rules, n, frozen
+    )
+end
+
+# the expressions of a creation rule: its condition, its ball and its values
+_create_exprs(r::CreateRule) = Any[r.when; r.center; r.radius; [v for (_, v) in r.rules]]
 
 # a lifecycle rule without its condition
 function _missing_when(what, domain)
@@ -3573,7 +3753,8 @@ const DSL = (;
     pieces = PIECES, distinct = DISTINCT,
     Volume, Surface, Adhesion, Chemotaxis, saturating, saturating_linear,
     principal_axis = _principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
-    RandomPlane = _random_plane, Split, ExplicitEuler, RK4, Adaptive, Every,
+    RandomPlane = _random_plane, RandomSide = CorePotts.RandomSide,
+    CanonicalSide = CorePotts.CanonicalSide, Split, ExplicitEuler, RK4, Adaptive, Every,
     rand = _rand, randn = _randn, count = _Count(),
     centroid = _centroid, displacement = _displacement, integral = _integral,
     dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,
