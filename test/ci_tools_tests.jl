@@ -1,13 +1,16 @@
 # The CI tools: tools/shard_weights.jl (shard weights from ReTestItems logs) and the
-# committed shard_weights.toml files it wrote, and the `--roots` merge of
-# .github/ci/coverage_summary.jl (the coverage of many CI jobs). Each script is loaded
-# into its own module; its `main` runs only as a script.
+# committed shard_weights.toml files it wrote, the `--roots` merge of
+# .github/ci/coverage_summary.jl (the coverage of many CI jobs), and the CPU jobs that a
+# change selects (.github/ci/affected.jl). Each script is loaded into its own module; its
+# `main` runs only as a script.
 
 @testsetup module CIToolsSetup
 const SW = Module(:ShardWeights)
 Base.include(SW, joinpath(dirname(@__DIR__), "tools", "shard_weights.jl"))
 const COV = Module(:CoverageSummary)
 Base.include(COV, joinpath(dirname(@__DIR__), ".github", "ci", "coverage_summary.jl"))
+const AFF = Module(:Affected)
+Base.include(AFF, joinpath(dirname(@__DIR__), ".github", "ci", "affected.jl"))
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
@@ -121,4 +124,60 @@ end
     touch(joinpath(jobs, "file"))
     @test COV.expand_root("$jobs/*") == joinpath.(jobs, ["cov-a", "cov-b"])
     @test_throws ErrorException COV.expand_root(joinpath(jobs, "none"))
+end
+
+@testitem "test runner: the CPU jobs that a change selects" setup = [
+    CIToolsSetup,
+] tags = [:potts, :test_runner] begin
+    root = dirname(@__DIR__)
+    sel(path) = AFF.affected(root, path)[1]
+    every = Set(
+        [
+            "Potts", "Multithreaded", "PottsModels", "LatticePDE", "CorePotts",
+            "LatticeFields", "MakiePotts",
+        ]
+    )
+    @test AFF.ALL == every
+    # no tests read these
+    for p in (
+            "docs/design/DECISIONS.md", "docs/agent-memory/MEMORY.md", ".paseo/x.yml",
+            "README.md", "lib/CorePotts/README.md", "benchmark/gate.jl",
+        )
+        @test isempty(sel(p))
+    end
+    # the runner, an environment, the CI tools, and paths without a rule: every job
+    for p in (
+            "test/runner/PottsTestRunner.jl", "test/shared/devices.jl",
+            "lib/LatticePDE/test/test_groups.toml", "lib/CorePotts/Project.toml",
+            "Project.toml", ".github/ci/affected.jl", ".github/workflows/pr-tests.yml",
+            "docs/src/index.md", "docs/models/src/merks.md", "tools/x.sh",
+        )
+        @test sel(p) == every
+    end
+    # sources: the jobs whose test environment loads the package
+    @test sel("lib/LatticeFields/src/x.jl") == every
+    @test sel("lib/LatticePDE/src/x.jl") ==
+        Set(["LatticePDE", "MakiePotts", "Potts", "PottsModels", "Multithreaded"])
+    @test sel("lib/CorePotts/ext/x.jl") ==
+        Set(["CorePotts", "MakiePotts", "Potts", "PottsModels", "Multithreaded"])
+    @test sel("lib/MakiePotts/src/x.jl") == Set(["MakiePotts"])
+    @test sel("src/x.jl") == sel("ext/x.jl") ==
+        Set(["Potts", "PottsModels", "Multithreaded"])
+    @test sel("lib/PottsModels/src/x.jl") == Set(["Potts", "PottsModels", "Multithreaded"])
+    # tests: their own package, and the test directories that name the file
+    @test sel("lib/CorePotts/test/no_such_file_tests.jl") == Set(["CorePotts"])
+    @test sel("test/no_such_file_tests.jl") == Set(["Potts", "Multithreaded"])
+    @test sel("lib/PottsModels/test/acceptance/transfer_counters_tests.jl") ⊇
+        Set(["PottsModels", "Potts", "Multithreaded"])
+    @test sel("lib/CorePotts/test/oracle_core.jl") ⊇ Set(["CorePotts", "Potts"])
+    @test sel("benchmark/models.jl") == Set(["Potts", "Multithreaded"])
+    # the job table: 20 jobs, unique ids, coverage only with `cov`
+    @test length(AFF.JOBS) == 20
+    @test allunique(j.id for j in AFF.JOBS)
+    @test all(j -> j.pkg in every, AFF.JOBS)
+    @test count(j -> haskey(j, :cov), AFF.jobs(every)) == 0
+    @test count(j -> haskey(j, :cov), AFF.jobs(every; cov = true)) == 13
+    @test [j.id for j in AFF.jobs(Set(["LatticeFields"]))] ==
+        ["latticefields", "latticefields-cb"]
+    @test AFF.json([(; a = "x", b = true)]) == "[{\"a\":\"x\",\"b\":true}]"
 end

@@ -1,5 +1,6 @@
 # Fast deterministic PR checks on GitHub-hosted runners (safe for all PRs).
-# Heavy CPU shards, ROCm GPU suites, and A/B benchmarks run on rocm-pc via Paseo Hub / CI.
+# The CPU suites run in pr-tests.yml (the check "CPU tests"); ROCm GPU suites and A/B
+# benchmarks run on rocm-pc via Paseo Hub / CI.
 # The jobs restore the dependency lock and the depot that cache-warm.yml saves on `main`
 # (.github/actions/julia-depot) and save nothing. pr-auto-merge.yml requires the job names
 # "Runic formatting" and "Test runner & CorePotts QA": keep them.

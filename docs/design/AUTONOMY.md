@@ -155,9 +155,10 @@ coordinator, each iteration:
   4. implementer: implement → own suites green → perf gate (§7.3) → report
   5. REVIEW: a fresh reviewer on `git diff main...feat/<item>`; findings go back to the
      same implementer (SendMessage); at most 3 rounds, then a PROGRESS blocker
-  6. MERGE: on a Hub-orchestrated PR (`D-374`), decoupled `needs-gate`, `needs-gpu-gate`,
-     `needs-review`, and (when required) `bench:ab` / `bench:ab-rocm` advance cleanly under
-     the 1h Hub token cap to `ready-to-merge` -> `.github/workflows/pr-auto-merge.yml` (or
+  6. MERGE: on a Hub-orchestrated PR (`D-374`), the GitHub check "CPU tests"
+     (`pr-tests.yml`) and the decoupled `needs-gpu-gate`, `needs-review`, and (when
+     required) `bench:ab` / `bench:ab-rocm` advance cleanly under the 1h Hub token cap to
+     `ready-to-merge` -> `.github/workflows/pr-auto-merge.yml` (or
      `ready-for-human` with `manual-merge`); locally, `git merge --no-ff feat/<item>` once
      the reviewer approves AND suites/gates pass; tick ROADMAP, log PROGRESS, delete worktree
   7. at a phase end, or on a science question (§7.5): stop and ask; continue other items
@@ -236,8 +237,9 @@ must justify it in the diff: a name in `Potts.DSL`, a keyword in its constructor
   if it reproduces:
   - rerun it under `tools/exclusive.sh` while `pgrep -fl julia` shows no other busy
     Julia process, then compare with the same run of the base commit;
-  - the Hub coordinator or decoupled gate triggers run pre-merge CPU gates plus targeted ROCm
-    verification (`github-pr-gate-gpu.yml`, `D-374`) so every stage finishes strictly within
+  - the pre-merge CPU suites run on GitHub-hosted runners (`pr-tests.yml`, the check "CPU
+    tests"), and a decoupled trigger runs targeted ROCm verification
+    (`github-pr-gate-gpu.yml`, `D-374`), so every stage finishes strictly within
     the 1h Hub token cap; full `GROUP=Gate` ROCm `GPU` runs on `main` post-merge CI (`ci.yml`),
     while manual or coordinator local merges still verify the full merged tree;
   - Benchmarks run on the reserved cores 12–13 (14–15 for a second agent), never alongside a CI job. The coordinator holds pushes to `main` during a benchmark window, because each push starts CI on the same PC.

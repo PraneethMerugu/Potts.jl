@@ -1,0 +1,120 @@
+# The CPU suites of a pull request on GitHub-hosted runners
+# (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.8, §2.9, §4 Phase 2).
+#
+# The `matrix` job selects the jobs that the change affects (.github/ci/affected.jl: the
+# one table of CPU jobs, and its path rules); each selected job runs one shard of one group
+# without coverage, and LatticeFields and CorePotts also run under --check-bounds=yes when
+# selected (plan §7.3). The "CPU tests" job is the one check that the rest of the flow reads:
+# pr-auto-merge.yml requires it, and the Hub review trigger waits for it on the PR's HEAD. It
+# succeeds when every selected job succeeded, or when the change selected none.
+#
+# The workflow has no `paths-ignore`, so "CPU tests" exists on every PR. The jobs restore
+# the lock and the depot that cache-warm.yml saves on `main` and save nothing (plan §7.4).
+# ci-cpu.yml runs every job, with coverage, on `main`.
+name: PR CPU Tests
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  JULIA_PKG_PRECOMPILE_AUTO: "0"
+
+jobs:
+  matrix:
+    name: Affected CPU jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.affected.outputs.matrix }}
+      count: ${{ steps.affected.outputs.count }}
+    steps:
+      # the merge commit and its first parent, the base: `affected.jl` diffs HEAD^1..HEAD
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - id: affected
+        name: Select the jobs of the changed paths
+        run: julia --startup-file=no .github/ci/affected.jl >> "$GITHUB_OUTPUT"
+
+  test:
+    name: ${{ matrix.name }}
+    needs: matrix
+    if: needs.matrix.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: depot
+        name: Restore the lock and the main depot, resolve and instantiate
+        uses: ./.github/actions/julia-depot
+      - name: Precompile ${{ matrix.envdir }}
+        env:
+          CB: ${{ matrix.cb }}
+          ENV_DIR: ${{ matrix.envdir }}
+        run: |
+          if [ -n "$CB" ]; then bounds=--check-bounds=yes; else bounds=; fi
+          julia --startup-file=no $bounds .github/ci/precompile.jl "$ENV_DIR"
+      - name: Test
+        env:
+          OUT: ${{ runner.temp }}/out
+          NAME: ${{ matrix.name }}
+          GROUP_NAME: ${{ matrix.group }}
+          CB: ${{ matrix.cb }}
+          SHARD: ${{ matrix.shard }}
+          WORKERS: ${{ matrix.workers }}
+          THREADS: ${{ matrix.threads }}
+          QA: ${{ matrix.qa }}
+          DEPOT_KEY: ${{ steps.depot.outputs.depot-matched-key }}
+        run: bash .github/ci/cpu_job.sh
+      - name: Upload the log, pass log and result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cpu-${{ matrix.id }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  cpu-tests:
+    name: CPU tests
+    needs: [matrix, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every selected job passed
+        env:
+          MATRIX: ${{ needs.matrix.result }}
+          TEST: ${{ needs.test.result }}
+          COUNT: ${{ needs.matrix.outputs.count }}
+        run: |
+          echo "matrix: $MATRIX; $COUNT jobs: $TEST"
+          if [ "$MATRIX" != success ]; then
+            echo "::error::The job selection failed ($MATRIX)"
+            exit 1
+          fi
+          case "$TEST" in
+            success) ;;
+            skipped)
+              if [ "$COUNT" != 0 ]; then
+                echo "::error::The CPU jobs were skipped"
+                exit 1
+              fi
+              echo "The change selects no CPU job." ;;
+            *)
+              echo "::error::A CPU job did not pass ($TEST)"
+              exit 1 ;;
+          esac
