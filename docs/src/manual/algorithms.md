@@ -54,8 +54,8 @@ constraints, `@on_copy` updates and the temperature read, and the window of a wi
 `Global` rule, so a wider read widens the default `region`. An `@on_copy` neighbor write
 (`(x[n] ~ … for n in R(target))`, see [Updates](@ref manual-updates)) adds the radius of
 `R` as the write distance. A written site also counts as read, so the spacing covers the
-read plus the write distance, at least twice the write distance, and the writes stay
-exact. A `contacts(r)` fold widens it wherever the fold is read, since its counts are kept
+read plus the write distance, at least twice the write distance: no two work items read or
+write each other's sites (exact per copy). A `contacts(r)` fold widens it wherever the fold is read, since its counts are kept
 up to date on every copy. A relation read only at the MCS boundary (division and link
 rules, `@before_mcs`/`@after_mcs` updates, cell ODEs, `@observed` quantities) does not
 count, whatever its radius. A `region` you pass that is too small for the model is an

@@ -214,9 +214,12 @@ end
         # site `n` reads 2 + 1 from the target
         far = nw_system(:((cue[n] ~ 1.0 for n in VonNeumann(2)(target))))
         farprob = PottsProblem(far, nw_state(StableRNG(1)), (0, 1))
-        @test farprob.f.footprint.write == 2
-        # the written sites count as read (CorePotts.reach): a spacing of 2 + 2 keeps two
-        # work items' write balls apart
+        # the lhs `x[gather(n, target, …)]` is itself a read over `R`, so a Potts footprint
+        # already has read ≥ write; `CorePotts.reach` (a written site counts as read) is
+        # defense in depth here and the safeguard for a hand-written `CorePotts.Footprint`
+        # (lib/CorePotts/test/neighbor_writes_tests.jl). A spacing of 2 + 2 keeps two work
+        # items' write balls apart.
+        @test farprob.f.footprint.write == 2 && farprob.f.footprint.read == 2
         @test init(farprob, CheckerboardCPM()).cache.reach == 4
         beyond = nw_system(
             :((cue[n] ~ count(owner[m] == 0 for m in Moore(1)(n)) for n in Moore(1)(target)))
@@ -277,7 +280,8 @@ end
                     1.0e-12, :(Moore(1)),
                 ),
                 ("checkerboard Float32", Float32, CheckerboardCPM(), 1.0e-5, :(Moore(1))),
-                # a write past the energy's read (VonNeumann(2): 2 > 1)
+                # a write past the energy's read (VonNeumann(2): 2 > 1); the lhs read over
+                # `R` gives read = write = 2, so `CorePotts.reach` does not change this case
                 (
                     "checkerboard VonNeumann(2)", Float64, CheckerboardCPM(), 1.0e-12,
                     :(VonNeumann(2)),
@@ -301,23 +305,82 @@ end
     end
 end
 
+# D-332 tier 2 on a minimal case: the shift moves O2 off the copied sites, and a drive
+# toward higher O2 couples it back into the copies. The observable is the fraction of O2 on
+# cell sites after 10 MCS; seeds are disjoint between arms.
+@testitem "neighbor writes: checkerboard kinetics match sequential (tier 2)" setup = [
+    NeighborWritesSetup,
+] tags = [:potts, :neighbor_writes] begin
+    using Statistics: mean
+    lattice = :(Lattice((40, 40); boundary = Periodic(), neighborhood = Moore(1)))
+    energy = :(
+        begin
+            cells(A) => 2.0 * (volume - 16)^2
+            contacts => 4.0 * (owner != neighbor_owner)
+        end
+    )
+    extra = :(@drive copy => -6.0 * (O2[target] - O2[source]))
+    # negative control, a known bias: the target keeps half its O2 and the neighbors share
+    # the other half
+    R1 = :(Moore(1))
+    half = quote
+        (
+            O2[n] += O2[target] / (2 * max(count(owner[m] == 0 for m in $R1(target)), 1))
+                for n in $R1(target) if owner[n] == 0
+        )
+        O2[target] ~ ifelse(
+            count(owner[m] == 0 for m in $R1(target)) > 0, O2[target] / 2, O2[target]
+        )
+    end
+    function state(rng)
+        σ = zeros(Int32, 40, 40)
+        for (i, c) in enumerate(CartesianIndices((3:10:36, 3:10:36)))
+            σ[c[1]:(c[1] + 3), c[2]:(c[2] + 3)] .= i
+        end
+        return [ownership => σ, kind => fill(:A, 16), :O2 => rand(rng, 40, 40)]
+    end
+    function arm(oncopy, alg, seeds)
+        sys = nw_system(oncopy; lattice, energy, extra)
+        return mean(seeds) do s
+            prob = PottsProblem(sys, state(StableRNG(1000 + s)), (0, 10))
+            u = solve(prob, alg; seed = s, save_everystep = false).u[end]
+            sum(u.site.O2[u.ownership .> 0]) / sum(u.site.O2)
+        end
+    end
+    @testset "tier 2: O2 on cell sites, CheckerboardCPM against SequentialCPM" begin
+        seq = arm(nw_shift(), SequentialCPM(), 1:64)
+        effect = arm(:(cue[target] ~ 0.0), SequentialCPM(), 65:128) - seq
+        @test effect > 0.05                     # the shift's own effect (about 0.076)
+        # positive control: SequentialCPM on other seeds
+        @test abs(arm(nw_shift(), SequentialCPM(), 129:192) - seq) <= 0.2 * effect
+        @test abs(arm(nw_shift(), CheckerboardCPM(), 193:256) - seq) <= 0.2 * effect
+        @test abs(arm(nw_shift(), CheckerboardCPM(; parts = 2), 257:320) - seq) <=
+            0.2 * effect
+        # negative control: the half shift misses by about half the effect
+        @test abs(arm(half, CheckerboardCPM(), 321:384) - seq) > 0.2 * effect
+    end
+end
+
 @testitem "neighbor writes: refusals" setup = [NeighborWritesSetup] tags = [
     :potts, :neighbor_writes,
 ] begin
     @testset "neighbor writes: refusals" begin
         refused(ex; kw...) = nw_error(() -> nw_system(ex; kw...))
-        function says(e, words...)
+        # one identifying token per refusal (D-292)
+        function says(e, word)
             return e isa Union{ArgumentError, Potts.PottsCompileError} &&
-                all(w -> occursin(w, sprint(showerror, e)), words)
+                occursin(word, sprint(showerror, e))
         end
         # a cell variable
-        @test says(refused(:((tag[n] ~ 1.0 for n in Moore(1)(target)))), "neighbor write", "cell")
+        @test says(
+            refused(:((tag[n] ~ 1.0 for n in Moore(1)(target)))), "is a cell variable"
+        )
         # anchored at the source
         @test says(refused(:((cue[n] ~ 1.0 for n in Moore(1)(source)))), "R(target)")
         # the relation holds the target
         @test says(
             refused(:((cue[n] ~ 1.0 for n in Moore(1; include_self = true)(target)))),
-            "include_self", "cue[target]"
+            "include_self"
         )
         # two neighbor writes of one variable
         @test says(
@@ -335,7 +398,7 @@ end
                     (cue[n] ~ 1.0 for n in Moore(1)(target))
                     (cue[n] ~ 2.0 for n in Moore(1)(target) if owner[n] == 0)
                 end
-            ), "already"
+            ), "is already written @on_copy"
         )
         # a write at the source besides
         @test says(
@@ -344,12 +407,12 @@ end
                     (cue[n] ~ 1.0 for n in Moore(1)(target))
                     cue[source] ~ 0.0
                 end
-            ), "cue[source]", "target only"
+            ), "at the target only"
         )
         # a read of a neighbor-written variable at another neighbor
         @test says(
             refused(:((O2[n] ~ sum(O2[m] for m in Moore(1)(target)) for n in Moore(1)(target)))),
-            "reads", "neighbor write"
+            "which a neighbor write sets"
         )
         @test says(
             refused(
@@ -357,7 +420,7 @@ end
                     (O2[n] ~ cue[n] + 1 for n in Moore(1)(target))
                     (cue[n] ~ O2[n] for n in Moore(1)(target))
                 end
-            ), "reads", "O2"
+            ), "which a neighbor write sets"
         )
         # in the filter too
         @test says(
@@ -369,21 +432,24 @@ end
                     )
                 )
             ),
-            "reads"
+            "which a neighbor write sets"
         )
         # an energy that reads the variable
         @test says(
             refused(
                 :((cue[n] ~ 1.0 for n in Moore(1)(target)));
                 energy = :(sites => 0.1 * cue)
-            ), "neighbor write", "ΔH"
+            ), "ΔH does not apply neighbor writes"
         )
+        # a relation that aliases on a periodic axis shorter than 2w + 1 (here 4 < 5)
+        thin = :(Lattice((4, 24); boundary = Periodic(), neighborhood = Moore(1)))
+        @test says(refused(nw_shift(; R = :(VonNeumann(2))); lattice = thin), "alias")
         # other phases
         @test says(
             refused(
                 :(O2[target] ~ 0.0);
                 extra = :(@after_mcs (cue[n] ~ 1.0 for n in Moore(1)(site)))
-            ), "@on_copy"
+            ), "use it in @on_copy"
         )
         # what is still fine: own reads at `n`, reads at the target, a target write
         sys = nw_system(

@@ -422,10 +422,11 @@ end
   - Only site and field variables can be written: not cell or model variables, and not
     `lattice_level` fields. The relation must not include the target (`include_self`).
   - No energy may read a neighbor-written variable, because ΔH does not apply the write.
-  - `SequentialCPM` and `CheckerboardCPM` both run neighbor writes exactly. The relation's
-    radius is the footprint's write distance, and a written site also counts as read, so
-    the checkerboard spaces its active sub-regions by the read plus the write distance. No
-    two work items then read or write the same sites (`CorePotts.Footprint`).
+  - `SequentialCPM` runs neighbor writes exactly. The relation's radius is the
+    footprint's write distance, and a written site also counts as read, so
+    `CheckerboardCPM` spaces its active sub-regions by the read plus the write distance:
+    no two work items read or write each other's sites (exact per copy,
+    `CorePotts.Footprint`). A minimal multi-seed case passes D-332 tier 2.
 - Neighbourhood expressions are generator comprehensions over a relation, in any scope:
   ```julia
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])

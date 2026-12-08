@@ -1358,8 +1358,11 @@ end
 
 # A neighbor write `x[n] ~ rhs for n in R(target) if cond` (D-051 Q7): a loop over the
 # relation's offsets from the target that writes `x` at each site of the lattice where
-# `cond` holds. The checkerboard's spacing counts the relation's radius as the write distance
-# (`Footprint(; write)`), so no other work item reads or writes these sites meanwhile.
+# `cond` holds. The checkerboard's spacing counts the relation's radius as the write
+# distance (`Footprint(; write)`), so no other work item reads or writes these sites
+# meanwhile. The offsets reach distinct sites, none of them the target: `CorePotts.relation`
+# refuses a relation that aliases on a short periodic axis (shorter than 2w + 1) at build.
+# `rhs` is evaluated once per written site, its parts that do not read `n` included.
 function _neighbor_commit(u, env)
     w = _neighbor_write(u)
     nsym = Symbol(nameof(_unwrap(w.n)))
