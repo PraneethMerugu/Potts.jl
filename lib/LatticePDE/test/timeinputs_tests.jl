@@ -68,18 +68,20 @@ function tiref(sys, alg; kw...)
     )
 end
 tifn(sys, alg; kw...) = solve(discretize(sys, tidisc(); inputs = [tiqe => tiQ]), alg; kw...)
-# The bytes of four warm steps: the least of three blocks of four steps, after two steps (a
-# function barrier). An allocation of the step, also one in every second, third or fourth
-# step, shows in every block; one by another task of the process during a block (the
-# ReTestItems worker's, on a slow shared runner) does not show in all three.
+# The bytes per warm step: the least of three blocks of four steps, after two steps (a
+# function barrier), divided by four and rounded up. An allocation of the step, also one in
+# every second, third or fourth step, shows in every block; one by another task of the
+# process during a block (the ReTestItems worker's, on a slow shared runner) does not show
+# in all three.
 function tiwarm(ig)
     step!(ig)
     step!(ig)
-    return minimum(1:3) do _
+    block = minimum(1:3) do _
         @allocated for _ in 1:4
             step!(ig)
         end
     end
+    return cld(block, 4)
 end
 function tiode(prob)
     return tiwarm(
