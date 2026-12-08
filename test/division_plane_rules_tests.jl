@@ -67,8 +67,10 @@ end
 end
 
 # rules of one kind (so the rule that fired picks the plane): `f == 1` fires rules 1 and 2
-# and takes rule 1's plane; `transitions` adds a transition that never fires, so the rule
-# index also names a transition (`rule % M`); `mode = :single`: one rule, rule 3's plane
+# and takes rule 1's plane; `transitions` adds a transition A => B that fires in the
+# division MCS of the cells with `f == 2`, so their rule index `2 + M j` names the
+# transition `j = 1` too and only `rule % M` gives the division rule; `mode = :single`: one
+# rule, rule 3's plane
 @potts_model DRRules begin
     @structural_parameters begin
         mode = :rules
@@ -86,7 +88,7 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
     end
     if transitions
-        @transition cells(A) => B when = mcs == 100
+        @transition cells(A) => B when = (mcs == 1) && (f == 2)
     end
     if mode === :rules
         @divide cells(A) when = (mcs == 1) && (f == 1), along = (1.0, 0.0),
@@ -101,7 +103,9 @@ end
 end
 
 # compartment clusters (a cytoplasm root of kind P or Q, a nucleus N) that divide on the
-# plane of the root's rule: P on (1, 0), Q on (0, 1)
+# plane of the root's rule: P on (1, 0), Q on (0, 1); `transitions`: every Q root turns P in
+# its division MCS (the root's rule index `2 + M j` with `j = 1`), and still divides on Q's
+# plane
 @potts_model DRClusters begin
     @structural_parameters transitions = false
     @kinds medium P Q N
@@ -111,7 +115,7 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
     end
     if transitions
-        @transition cells(N) => P when = mcs == 100
+        @transition cells(Q) => P when = mcs == 1
     end
     @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
     @divide clusters(Q) when = mcs == 1, along = normal((0.0, 1.0)), side = CanonicalSide()
@@ -229,6 +233,39 @@ end
     end
 end
 
+@testitem "division plane: normal(v) on a hex lattice, in Cartesian coordinates" setup = [
+    DivisionPlaneSetup, DivisionRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    n = 36
+    σ = dp_blocks((40, 40), n)
+    # odd cells: e₁, whose plane in the embedded (Cartesian) coordinates is not an axial
+    # plane i = const; even cells: an oblique normal
+    θ = 0.3
+    nrm(c) = isodd(c) ? (1.0, 0.0) : (cos(θ), sin(θ))
+    u0 = (:o_1 => [nrm(c)[1] for c in 1:n], :o_2 => [nrm(c)[2] for c in 1:n])
+    sys = DRNormal(; name = :dr, geometry = Hexagonal())
+    # the oracle: site (i, j) of cell c goes to the daughter when its offset from the
+    # centroid, embedded as (a + b / 2, b √3 / 2), points along the normal (CanonicalSide)
+    function daughter_side(c, is, x)
+        ī, j̄ = sum(i -> i[1], is) / length(is), sum(i -> i[2], is) / length(is)
+        a, b = x[1] - ī, x[2] - j̄
+        return (a + b / 2) * nrm(c)[1] + (b * sqrt(3) / 2) * nrm(c)[2] > 1.0e-9
+    end
+    @testset "$(nameof(typeof(alg)))" for alg in DR_ALGS
+        u = dr_split(dr_problem(sys, σ, fill(:A, n); u = u0), σ, n, alg)[1]
+        own = Array(u.ownership)
+        for c in 1:n
+            is = findall(==(c), σ)
+            moved = [own[i] != c for i in is]
+            @test moved == [daughter_side(c, is, i) for i in is]
+            @test length(unique(own[is][moved])) == 1
+            # e₁ in Cartesian coordinates: 11 of the 25 sites (an axial split takes 10)
+            isodd(c) && @test count(moved) == 11
+        end
+    end
+end
+
 @testitem "division plane: normal(v) of the centroid; zero and tiny normals" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
@@ -332,9 +369,15 @@ end
                 @test abs(o[k]) > 0.5 && abs(o[3 - k]) < 1.0e-12
                 f(c) == 0 ? push!(flips, o[1] < 0) : @test o[k] > 0
             end
-            # the daughter state rules of the rule that fired
+            # the daughter state rules of the rule that fired, also for the cells that
+            # transition in the division MCS (f = 2: the rule index 2 + M)
             tag = Array(u.cell.tag)
             @test tag[1:n] == [(3.0, 1.0, 2.0, 2.0)[f(c) + 1] for c in 1:n]
+            # with transitions, the cells with f = 2 and their daughters are of kind B
+            kd = Array(u.cell.kind)
+            moved = [c for c in 1:n if tr && f(c) == 2]
+            @test kd[1:n] == [c in moved ? 2 : 1 for c in 1:n]
+            @test count(==(2), kd[1:(2n)]) == 2 * length(moved)
             # oracle: rule 3's cells as in the model of its rule alone (the same coin)
             single = DRRules(; name = :dr, transitions = tr, mode = :single)
             w = dr_split(dr_problem(single, σ, fill(:A, n); u = st, seed), σ, n, alg)[1]
@@ -368,6 +411,10 @@ end
             k = isodd(r) ? 1 : 2
             @test o[k] > 0 && abs(o[3 - k]) < 1.0e-12
         end
+        # with transitions every Q root turned P (both halves), yet split on Q's plane
+        kd = Array(u.cell.kind)
+        @test count(==(1), kd) == (tr ? 2n : n) && count(==(2), kd) == (tr ? 0 : n)
+        @test count(==(3), kd) == 2n
     end
 end
 
@@ -486,6 +533,23 @@ end
         @test count(>(0), vol) == 2n && sum(vol) == 25n
         hasproperty(cpu.cell, :tag) && @test Array(gpu.cell.tag) == Array(cpu.cell.tag)
     end
+    # zero and tiny normals (o₁ = 0, 1e-20, 1 by c % 3): a zero normal moves no site (an
+    # empty daughter) and a tiny one splits as the unit one, on the device as on the CPU
+    o₁ = Float32[c % 3 == 0 ? 0 : c % 3 == 1 ? 1.0f-20 : 1 for c in 1:n]
+    prob = dr_problem(
+        DRNormal(; name = :dr), σ, As; T, u = (:o_1 => o₁, :o_2 => zeros(Float32, n))
+    )
+    ends = map((backend, nothing)) do b
+        integ = b === nothing ? init(prob, alg; save_start = false) :
+            init(prob, alg; backend = b, save_start = false)
+        step!(integ)
+        step!(integ)
+        return current_state(integ), integ.stats.lifecycle.empty_daughters
+    end
+    (gpu, empty_gpu), (cpu, empty_cpu) = ends
+    @test empty_gpu == empty_cpu == count(c -> c % 3 == 0, 1:n)
+    @test Array(gpu.ownership) == Array(cpu.ownership)
+    @test Array(gpu.cell.volume) == Array(cpu.cell.volume)
     # cluster rules on two planes
     σc, kc, cl = dr_cluster_blocks(16)
     for tr in (false, true)

@@ -945,7 +945,7 @@ end
                 PolarGrowth(; name = :g), [ownership => σ, kind => [:A, :B]], (0, 120);
                 capacity = 64, seed
             )
-            return p, solve(p, SequentialCPM(); saveat = 120, save_start = false)
+            return p, solve(p, SequentialCPM(); saveat = 60, save_start = false)
         end
         p, sol = run(1)
         @test selfcheck(p) < 1.0e-9
@@ -954,6 +954,11 @@ end
         # both kinds divided (the daughters keep their parent's kind)
         @test count(c -> u.cell.kind[c] == 1, live) >= 2
         @test count(c -> u.cell.kind[c] == 2, live) >= 2
+        # B also divided after MCS 60, by its second rule (`normal((1.0, 0.0))`)
+        nB(v) = count(
+            c -> v.cell.kind[c] == 2 && v.cell.volume[c] > 0, eachindex(v.cell.kind)
+        )
+        @test length(sol.u) == 2 && nB(sol.u[2]) > nB(sol.u[1])
         @test sol.stats.lifecycle.empty_daughters == 0
         # seed determinism
         @test run(1)[2].u[end].ownership == u.ownership

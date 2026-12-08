@@ -2362,7 +2362,8 @@ end
 A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`,
 `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), `RandomPlane()`, or a
 normal vector: `normal(v)` of a cell-scope vector `v` such as `normal(o)` for
-`@variables o(cell)[1:2]`, a vector expression such as `(cos(θ), sin(θ))`, or
+`@variables o(cell)[1:2]` (only the direction counts, so `normal(o)` needs no
+`normalize(o)`), a vector expression such as `(cos(θ), sin(θ))`, or
 `rand(((1, 0), (0, 1)))`, a plane drawn from a set), `side` (`RandomSide()`, the default
 as in CompuCell3D: a fair coin per division picks the half the daughter takes;
 `CanonicalSide()`: the daughter takes the side the normal points to), daughter state

@@ -1201,7 +1201,7 @@ end
 
 ```julia
 @divide cells(tumor) when = clock >= τ,
-    along = normal(orientation[c]),                 # plane oriented from cell state
+    along = normal(o),                       # plane from a cell vector o(cell)[1:2]
     clock => (daughter == 1 ? 0.0 : rand(Uniform(0, 1)))   # `daughter` index; parent via Pre
 @create tumor at = density(ρ(position)), when = rand(Bernoulli(p))
 @retire cells(tumor) when = volume < 2, sites => neighbors    # planned; => medium works
@@ -1209,7 +1209,9 @@ end
 ```
 
 `side = RandomSide()` (default, CompuCell3D) or `CanonicalSide()`; `along =
-minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`.
+minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`, with `v` a cell-scope
+vector expression (`normal(o)`, `normal(centroid() .- c₀)`; not normalized). Each
+`@divide` rule has its own plane and side, also among rules of one kind (W2.4).
 
 ### 12.7a Compartments (D-036, implemented)
 

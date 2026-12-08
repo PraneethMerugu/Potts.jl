@@ -193,7 +193,7 @@ function reference_cluster_round!(
         if clus
             view = ref_cluster_view(σ0, pre, lat, cl, r)
             stK = (; ownership = σ0, cell = view)
-            n = Tuple(_RC._plane_of(cplane, stK, p, ctx, key, mcs, Int32(r), raw[r]))
+            n = Tuple(ref_plane(cplane, stK, p, ctx, key, mcs, Int32(r), raw[r]))
             cK = _RC.centroid(T, view, lat, r)
             cm = _RC.centroid(T, pre, lat, c)
             δ = _RC._min_image(T, lat, ntuple(q -> cm[q] - cK[q], N))
@@ -203,7 +203,7 @@ function reference_cluster_round!(
             end
             normal[c], bias[c] = map(T, n), s
         else
-            n = _RC._plane_of(plane, st, p, ctx, key, mcs, Int32(c), raw[c])
+            n = ref_plane(plane, st, p, ctx, key, mcs, Int32(c), raw[c])
             normal[c] = map(T, Tuple(n))
             bias[c] = zero(T)
         end

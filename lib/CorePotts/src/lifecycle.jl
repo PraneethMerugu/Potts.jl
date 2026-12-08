@@ -866,10 +866,12 @@ public random_side
     RuledPlane(f)
 
 A division plane that depends on the rule that fired: `f(st, p, ctx, key, mcs, c, rule)
--> NTuple{N}` gets the index `rule` of the event (see [`ruled_event`](@ref)), so the
-rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `f` applies
-the side itself (for example with [`random_side`](@ref)). A cluster division evaluates it
-at the root with the root's rule.
+-> NTuple{N, T}` gets the index `rule` of the event (see [`ruled_event`](@ref)), so the
+rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `T` is the
+state's float type (`Float32` on a device without doubles). The normal need not be a unit
+vector: only its direction counts, and a zero normal moves no site. `f` applies the side
+itself (for example with [`random_side`](@ref)). A cluster division evaluates it at the
+root with the root's rule.
 
 It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or
 `cluster_normal` needs `rules = true`.
@@ -879,8 +881,11 @@ It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or
 
 # Examples
 ```julia
-plane(st, p, ctx, key, mcs, c, rule) = rule == 1 ? (1.0, 0.0) : (0.0, 1.0)
-lc = Lifecycle(trigger; normal = RuledPlane(plane), rules = true)
+struct TwoPlanes{T} end
+function (::TwoPlanes{T})(st, p, ctx, key, mcs, c, rule) where {T}
+    return rule == 1 ? (one(T), zero(T)) : (zero(T), one(T))
+end
+lc = Lifecycle(trigger; normal = RuledPlane(TwoPlanes{Float32}()), rules = true)
 ```
 """
 struct RuledPlane{F}
