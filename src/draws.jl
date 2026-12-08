@@ -64,7 +64,8 @@ _rand(args...) = _rng_error(:rand, args, (;))
 and per cell (or site), from one `rand()` draw. `set` is a tuple or vector of numbers or
 model expressions (such as kinds, `rand((stem, progenitor))`), or of vectors of one length
 (such as division planes, `along = rand(((1, 0), (0, 1)))`); the vectors' components share
-the draw. A set of one element is that element, with no draw. Available where `rand()` is.
+the draw. A set of one element is that element, with no draw. A range of numbers lowers to
+arithmetic on the draw (below). Available where `rand()` is.
 """
 function _rand(set::Union{Tuple, AbstractVector})
     isempty(set) && throw(ArgumentError("`rand(set)`: the set is empty"))
@@ -85,6 +86,39 @@ function _rand(set::Union{Tuple, AbstractVector})
     m == 0 && return pick(items)
     return ntuple(q -> pick([v[q] for v in items]), m)
 end
+"""
+`rand(r)` for a range of numbers `r` (`1:6`, `-3:5`, `Base.OneTo(n)`, `10:-2:0`,
+`0.0:0.25:1.0`): `first(r) + step(r) * k` with `k = floor(n * u)` for one `rand()` draw `u`
+and `n = length(r)`, the element `rand(collect(r))` picks for the same draw, as an
+expression of constant size in `n` (#183). On a float range, the value is computed in the
+model's number type and can differ from `r[k + 1]` by rounding. `n` is at most 2²³ (a
+`Float32` model's draw has 2²³ values); the draw's resolution biases an element by at most
+`n / 2²³` (`n / 2³²` in a `Float64` model).
+"""
+function _rand(r::AbstractRange{<:Real})
+    isempty(r) && throw(ArgumentError("`rand(set)`: the set is empty"))
+    n = length(r)
+    n == 1 && return first(r)
+    n <= _RANGE_MAX || throw(
+        ArgumentError("`rand(r)`: the range has $n elements, more than 2^23: a model's \
+            `rand()` draw has 2^23 values in Float32, so some elements could not be drawn; \
+            draw from a shorter range")
+    )
+    return first(r) + step(r) * _range_index(n * _rand(), n)
+end
+const _RANGE_MAX = 2^23
+"""
+`_range_index(x, n)`: `floor(x)` for `x = n u`, `u` in (0, 1), as an `Int32` clamped to
+`0:(n - 1)` (branch-free and without a throw, for kernels; `n ≤ 2²³`).
+"""
+@inline function _range_index(x, n)        # untyped: `Num` methods are registered
+    # in x's own type, then trunc (floor for x ≥ 0); the Int32 clamp catches a NaN
+    k = unsafe_trunc(Int32, clamp(x, zero(x), oftype(x, n - 1)))
+    return clamp(k, Int32(0), (n % Int32) - Int32(1))
+end
+Symbolics.@register_symbolic _range_index(x, n)
+# piecewise constant: zero derivative (as `floor`)
+Symbolics.@register_derivative _range_index(x, n) I Symbolics.unwrap(Num(0))
 # a number or a model expression (a `Num`, or a raw symbolic term such as an `ifelse`)
 _is_scalar_item(x) = x isa Real || x isa SymbolicUtils.BasicSymbolic
 function _set_item(set, v)
