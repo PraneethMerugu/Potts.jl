@@ -2,7 +2,7 @@
 
 Status: Phases 0 and 1 merged in #168, Phase 4 in #170; Phases 2 and 3 implemented in CI
 PR 3 (#198, branch `feat/ci-phase2-3-cpu-cutover`, 2026-12-08), not merged. §8 records the
-Phase 1 measurements and the changes against this plan; the decision is `D-XXX` in
+Phase 1 measurements and the changes against this plan; the decision is D-382 in
 DECISIONS.md. The proposal text below is from 2026-12-04 and builds on PR #165 (D-375: `GPU_corepde` and `GPU_potts` groups,
 the `GPU-CorePDE` and `GPU-Potts` gate lanes, `rocm_check_set`).
 
@@ -885,8 +885,8 @@ test directory.
 
 ### 8.5 Decision entry
 
-The decision is `D-XXX` in `docs/design/DECISIONS.md` (the maintainer assigns the number at
-merge), with amendment notes on D-157, D-232, D-272 and D-374.
+The decision is D-382 in `docs/design/DECISIONS.md`, with amendment notes on D-157, D-232,
+D-272 and D-374.
 
 ## Appendix A. Per-file item-seconds for shard weights (PR #165 gate, contended) [M]
 
