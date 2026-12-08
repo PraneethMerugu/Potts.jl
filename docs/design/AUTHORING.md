@@ -1110,6 +1110,37 @@ trackers. In an energy its ΔH is exact: `CorePotts.major_length_after` evaluate
 with the target site added or removed. The length constraint is
 `cells(k) => λ_L * (major_length - L)^2`.
 
+**Implemented (W5.3a):** `minor_length`, `eccentricity`, `orientation` and `polar_moment` are
+cell built-ins like `major_length`. All five come from the same integer moment sums, in
+Cartesian coordinates on a hexagonal lattice, with `λ₁ ≥ … ≥ λ_min` the eigenvalues of the
+covariance:
+
+- `minor_length`: `4√λ_min` in 2D, `2√(5λ_min)` in 3D.
+- `eccentricity`: `√(1 − λ_min/λ₁)`, 0 for a round cell or a single site. It is defined
+  on the covariance only. In 2D the in-plane inertia tensor has the same two eigenvalues
+  (its axes exchanged), so the value is the same. In 3D the inertia tensor has the
+  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio.
+- `orientation`: the angle of the major axis to the x axis, `atan(2C_xy, C_xx − C_yy)/2`, in
+  `(−π/2, π/2]`. An axis has no sign, so the angle jumps at ±π/2; write terms in `2θ`
+  (`ε cos(2(orientation − θ₀))`) to be continuous. It is 0 when the axis is undefined. 2D
+  only: a model on a 3D lattice that reads it is refused at `mtkcompile`, and a query
+  `sol[orientation]` is refused too.
+- `polar_moment`: `Σ |x − x̄|²` over the cell's sites (each site counts once), the moment of
+  inertia about the axis normal to the plane through the centroid in 2D. For a filled
+  ellipse with semi-axes `a`, `b` it is about `A(a² + b²)/4`, `A = πab`. Its numerator is
+  an exact integer.
+
+The four descriptors form `V m2 − m1 m1ᵀ` in `Int64`. It holds a compact cell of up to
+about 4·10⁶ sites in 2D and 2·10⁷ in 3D, and a one-site-wide rod up to about 10⁵ sites
+long. A larger cell overflows without a warning (a kernel cannot throw).
+
+Each is exact per copy in a cell energy (`CorePotts.<name>_after`, the target site added to
+`new` and removed from `old`). In the copy scope (drives, constraints, on-copy updates),
+`orientation[new]`, `eccentricity[old]`, `major_length[owner[target]]`, … read a cell's
+descriptor before the copy, 0 for the medium. A reference (`x[partner]`) cannot read them;
+keep the value in a cell variable between sweeps. A query of a descriptor on a model that
+reads none (so keeps no moment trackers) is refused with that remedy.
+
 ### 12.5 Fields
 
 A model's fields are a plain MTK `PDESystem`, written with `using Potts.Fields` and coupled

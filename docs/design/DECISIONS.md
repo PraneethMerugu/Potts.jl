@@ -7038,6 +7038,22 @@ Amended by D-XXX (CI plan PR 3): `needs-gate` leaves the flow. The review reads 
 - **New refusal.** `length(r) > 2^23` is an `ArgumentError` at build time: a `Float32` `rand()` has 2^23 values, so some elements could never be drawn. Before, such a range built 2^23 `ifelse` nodes and could not be used in practice. The draw's resolution biases an element by at most `n / 2^23` in Float32 (`n / 2^32` in Float64), the same bias as the tuple form.
 - **Open.** `length(r)` overflow for `BigInt`/`Int128` ranges is not handled specially.
 
+## D-381 Moment-tensor descriptors as cell built-ins: definitions, exact integer sums, copy semantics, refusals (2026-12-08; W5.3a G4a, issue #112, PR #193; splits ROADMAP G4 into G4a (this) and G4b `interfaces(k, k)` (W5.3d, #173))
+
+- **Definitions.** `orientation`, `eccentricity`, `minor_length` and `polar_moment` are cell built-ins, computed from the integer moment sums, in Cartesian coordinates on hex lattices (`embed_covariance`), with covariance eigenvalues `λ₁ ≥ … ≥ λ_min`:
+  - `minor_length = 4√λ_min` in 2D and `2√(5λ_min)` in 3D;
+  - `eccentricity = √(1 − λ_min/λ₁)`, defined on the covariance, not on the inertia tensor (in 3D the two differ: the inertia eigenvalues are `(λ₂+λ₃, λ₁+λ₃, λ₁+λ₂)`);
+  - `orientation = atan(2C_xy, C_xx − C_yy)/2` in `(−π/2, π/2]`, 2D only;
+  - `polar_moment = Σ|x − x̄|²` (each site counts once; a moment of inertia only in 2D).
+- **Degenerate values.** An empty cell, a single site, or a copy that empties a cell gives 0. An undefined axis gives `orientation = 0`. Negative eigenvalues from rounding are clamped to 0.
+- **Exactness.** `V·m2 − m1·m1ᵀ` is formed in `Int64` and converted to the model's float type once (`parallel-mechanisms.md` §5.7); the `polar_moment` numerator is an exact integer. It overflows only for very large cells: compact cells up to about 4·10⁶ sites in 2D and 2·10⁷ in 3D, a one-site-wide rod up to about 10⁵ sites. The bound is documented at `_scaled_covariance`, in the docstrings and in AUTHORING; no runtime check runs, because a kernel cannot throw.
+- **Copy semantics.** In a cell energy, ΔH is exact per copy through `CorePotts.<name>_after`, for both cells. In the copy scope (drives, constraints, `@on_copy`), `<name>[c]` reads the value before the copy and is 0 for the medium. Folds (`sum(name for n in cells)`) and `@observed`/`sol[...]` queries bind the names.
+- **Typed refusals (D-292),** each with a remedy: `orientation` on a 3D lattice (`PottsCompileError` in a model, `ArgumentError` in a query); a descriptor indexed by a site; a read through a reference (remedy: an `@after_mcs` cell variable); a query on a model that keeps no moment trackers (remedy: an `@observed`).
+- **API.** The eight CorePotts functions are `public`, not exported, because Potts re-exports every CorePotts export.
+- **No A/B.** Existing models generate the same sweep code (`_shape_call(:major_length, …)` and `δmajor_length` unchanged; the new names are lowered only when a model reads them), so per AUTONOMY §7.3 no `bench:ab` ran; warm-step allocations come from the gate.
+- **Deferred.** `elongation` and a 3D orientation (`docs/src/roadmap.md`); `interfaces(k, k)` is G4b (W5.3d, #173). Known gap, #197: a descriptor read only in an `@on_copy` neighbor-write condition is not seen by the tracker scan, and the model fails on a missing column with no typed error.
+- **Numbering note.** Issue #112 cites "D-377" for the W5.3 split; D-377 is the `@create` ruling. This entry records the split.
+
 ## D-XXX The CPU suites run on GitHub-hosted runners; `ci.yml` runs the ROCm GPU group (2026-12-08; CI plan PR 3, PR #198, `docs/design/research/ci-shard-and-rocm-slim-plan.md` §7 and §8; maintainer approval of the plan, 2026-12-08; amends D-157, D-232, D-272 and D-374; builds on D-375)
 
 - **Pre-merge.** Every PR to `main` runs `pr-tests.yml`: the CPU jobs that the change affects (`.github/ci/affected.jl`), without coverage. LatticeFields and CorePotts also run under `--check-bounds=yes`. A path selects the jobs whose test environment loads the changed package, the jobs of its test directory, and the jobs of every test directory with a file that names it, to any include depth. A change to the selector or to `pr-tests.yml` runs every job. One check, "CPU tests", passes when every selected job passed or none was selected, and `pr-auto-merge.yml` requires it.

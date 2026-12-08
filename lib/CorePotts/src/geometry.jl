@@ -620,3 +620,270 @@ See also [`major_length`](@ref).
     end
     return _major_length(l, C)
 end
+
+# ---------------------------------------------------------------------------------------
+# Moment-tensor descriptors: exact before and after a copy, from the integer sums
+
+# The volume and moment sums of cell `c`, as `Int`s
+@inline function _moments(cell, c, ::Val{N}) where {N}
+    # bounds: c is a cell id ≤ capacity; d ≤ N and p ≤ npairs(N), the rows of m1 and m2
+    V = Int(@inbounds cell.volume[c])
+    m1 = ntuple(d -> Int(@inbounds cell.m1[d, c]), Val(N))
+    m2 = ntuple(p -> Int(@inbounds cell.m2[p, c]), Val(npairs(N)))
+    return V, m1, m2
+end
+
+# The volume and moment sums of cell `c` if site `x` is added (`s = +1`) or removed
+# (`s = -1`), as in `major_length_after`: a cell that gains its first site takes it as
+# anchor
+@inline function _moments_after(
+        cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
+    ) where {N}
+    V0, a1, a2 = _moments(cell, c, Val(N))
+    V = V0 + s
+    δ = V == 1 && s > 0 ? ntuple(_ -> 0, Val(N)) : min_image(l, x, anchor(cell, c, Val(N)))
+    m1 = ntuple(d -> a1[d] + s * δ[d], Val(N))
+    m2 = ntuple(Val(npairs(N))) do p
+        d, e = _unpair(N, p)
+        a2[p] + s * δ[d] * δ[e]
+    end
+    return V, m1, m2
+end
+
+# V² times the covariance upper triangle, exactly: V m2 − m1 m1ᵀ, in integers.
+# Overflow bound: each product must stay below 2^63 ≈ 9.2·10¹⁸. The anchor follows the
+# centroid (the mean offset m1 / V stays within about RECENTER per axis), so m1_d m1_e is
+# small and V m2 ≈ V² ⟨δ_d δ_e⟩ dominates: a compact 2D cell (a disk, ⟨δ_x²⟩ = V / 4π)
+# reaches 2^63 at about 4·10⁶ sites and a 3D ball at about 2·10⁷. An elongated cell
+# reaches it sooner (a rod of length L, one site wide: V m2 ≈ L⁴ / 12, at L ≈ 10⁵). No
+# check runs here, because a kernel leaf cannot throw; the limits are far above the cell
+# sizes of CPM models (10² to 10⁴ sites). The docstrings of the descriptors state them.
+@inline function _scaled_covariance(V::Int, m1::NTuple{N, Int}, m2) where {N}
+    return ntuple(Val(npairs(N))) do p
+        d, e = _unpair(N, p)
+        V * m2[p] - m1[d] * m1[e]
+    end
+end
+
+# The covariance in Cartesian coordinates (`embed_covariance`), in `T`, of a non-empty cell
+@inline function _cartesian_covariance(::Type{T}, l::Lattice, V::Int, m1, m2) where {T}
+    W = T(V * V)
+    return embed_covariance(l, map(v -> T(v) / W, _scaled_covariance(V, m1, m2)))
+end
+
+# The trace of the Cartesian embedding of an integer upper triangle `S`: integer on every
+# lattice (hexagonal: |(q + r/2, r√3/2)|² = q² + qr + r²)
+@inline _embedded_trace(::Lattice{2, M, Square}, S) where {M} = S[1] + S[3]
+@inline _embedded_trace(::Lattice{2, M, Hexagonal}, S) where {M} = S[1] + S[2] + S[3]
+@inline _embedded_trace(::Lattice{3, M, Square}, S) where {M} = S[1] + S[4] + S[6]
+
+# The smallest and the largest eigenvalue of the Cartesian covariance, clamped to ≥ 0
+@inline function _extreme_moments(::Type{T}, l::Lattice{2}, V, m1, m2) where {T}
+    λ = principal_moments(_cartesian_covariance(T, l, V, m1, m2))
+    return max(λ[1], zero(T)), max(λ[2], zero(T))
+end
+@inline function _extreme_moments(::Type{T}, l::Lattice{3}, V, m1, m2) where {T}
+    λ = principal_moments(_cartesian_covariance(T, l, V, m1, m2))
+    return max(λ[1], zero(T)), max(λ[3], zero(T))
+end
+
+@inline function _minor_length(::Type{T}, l::Lattice{N}, V, m1, m2) where {T, N}
+    V > 0 || return zero(T)
+    λmin = last(_extreme_moments(T, l, V, m1, m2))
+    return N == 2 ? 4sqrt(λmin) : 2sqrt(5λmin)
+end
+@inline function _eccentricity(::Type{T}, l::Lattice, V, m1, m2) where {T}
+    V > 0 || return zero(T)
+    λmax, λmin = _extreme_moments(T, l, V, m1, m2)
+    return λmax > 0 ? sqrt(max(1 - λmin / λmax, zero(T))) : zero(T)
+end
+@inline function _orientation(::Type{T}, l::Lattice{2}, V, m1, m2) where {T}
+    V > 0 || return zero(T)
+    C = _cartesian_covariance(T, l, V, m1, m2)
+    return atan(2C[2], C[1] - C[3]) / 2
+end
+@inline function _polar_moment(::Type{T}, l::Lattice, V, m1, m2) where {T}
+    V > 0 || return zero(T)
+    return T(_embedded_trace(l, _scaled_covariance(V, m1, m2))) / T(V)
+end
+
+"""
+    minor_length(T, cell, lattice, c) -> T
+
+Return the minor length of cell `c`: `cell_shape(T, cell, lattice, c).minor_length`
+alone.
+
+It is `4√λ_min` of the covariance of the cell's sites in 2D and `2√(5λ_min)` in 3D, with
+`λ_min` its smallest eigenvalue (clamped to 0), in Cartesian coordinates on a hexagonal
+lattice. The covariance comes from the exact integer moment sums. An empty cell returns
+zero.
+
+The descriptors form `V m2 − m1 m1ᵀ` in `Int64`, which holds a compact cell of up to
+about 4·10⁶ sites in 2D and 2·10⁷ in 3D, and a one-site-wide rod up to about 10⁵ sites
+long. A larger cell overflows without a warning.
+
+# Arguments
+- `T`: the float type of the result.
+- `cell`: the cell columns, with `volume`, `m1` and `m2`.
+- `lattice::Lattice`: a 2D or 3D lattice.
+- `c`: the cell number.
+
+# Returns
+- `T`: the minor length, in lattice units.
+
+See also `CorePotts.minor_length_after`, [`major_length`](@ref), [`cell_shape`](@ref).
+"""
+@inline function minor_length(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
+    return _minor_length(T, l, _moments(cell, c, Val(N))...)
+end
+
+"""
+    minor_length_after(T, cell, lattice, c, x, s) -> T
+
+Return `CorePotts.minor_length` of cell `c` if site `x` is added (`s = +1`) or removed
+(`s = -1`), without changing the trackers. A copy that would leave the cell empty returns
+zero.
+
+# Arguments
+- `T`: the float type of the result.
+- `cell`: the cell columns, with `volume`, `anchor`, `m1` and `m2`.
+- `lattice::Lattice{N}`: a 2D or 3D lattice.
+- `c`: the cell number.
+- `x::NTuple{N, Int}`: the site's coordinates.
+- `s::Int`: `+1` to add the site, `-1` to remove it.
+
+# Returns
+- `T`: the minor length after the change.
+
+See also [`major_length_after`](@ref).
+"""
+@inline function minor_length_after(
+        ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
+    ) where {T, N}
+    return _minor_length(T, l, _moments_after(cell, l, c, x, s)...)
+end
+
+"""
+    eccentricity(T, cell, lattice, c) -> T
+
+Return the eccentricity of cell `c`: `cell_shape(T, cell, lattice, c).eccentricity`
+alone.
+
+It is `√(1 − λ_min/λ_max)` of the eigenvalues of the covariance of the cell's sites (in
+Cartesian coordinates on a hexagonal lattice): 0 for a round cell, towards 1 for a long
+one. It is 0 when `λ_max = 0` (a single site) and for an empty cell. The cell size is
+limited as for `CorePotts.minor_length`.
+
+# Arguments
+- `T`: the float type of the result.
+- `cell`: the cell columns, with `volume`, `m1` and `m2`.
+- `lattice::Lattice`: a 2D or 3D lattice.
+- `c`: the cell number.
+
+# Returns
+- `T`: the eccentricity, in `[0, 1)`.
+
+See also `CorePotts.eccentricity_after`, [`cell_shape`](@ref).
+"""
+@inline function eccentricity(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
+    return _eccentricity(T, l, _moments(cell, c, Val(N))...)
+end
+
+"""
+    eccentricity_after(T, cell, lattice, c, x, s) -> T
+
+Return `CorePotts.eccentricity` of cell `c` if site `x` is added (`s = +1`) or removed
+(`s = -1`), without changing the trackers. A copy that would leave the cell empty returns
+zero.
+
+The arguments are those of `CorePotts.minor_length_after`.
+"""
+@inline function eccentricity_after(
+        ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
+    ) where {T, N}
+    return _eccentricity(T, l, _moments_after(cell, l, c, x, s)...)
+end
+
+"""
+    orientation(T, cell, lattice, c) -> T
+
+Return the angle of the major axis of cell `c` to the x axis, in radians:
+`cell_shape(T, cell, lattice, c).orientation` alone. 2D lattices only.
+
+The angle is `atan(2C_xy, C_xx − C_yy) / 2` of the covariance `C` of the cell's sites, in
+Cartesian coordinates on a hexagonal lattice, and lies in `(−π/2, π/2]`. An axis has no
+sign, so `θ` and `θ ± π` are the same axis: the angle jumps from `π/2` to near `−π/2` as the
+axis turns through the y axis. Functions of `2θ` (`cos(2θ)`, `sin(2θ)`) are continuous.
+The angle is 0 when the axis is undefined (a round cell, a single site) and for an empty
+cell. The cell size is limited as for `CorePotts.minor_length`.
+
+# Arguments
+- `T`: the float type of the result.
+- `cell`: the cell columns, with `volume`, `m1` and `m2`.
+- `lattice::Lattice{2}`: a 2D lattice.
+- `c`: the cell number.
+
+# Returns
+- `T`: the angle, in `(−π/2, π/2]`.
+
+See also `CorePotts.orientation_after`, [`cell_shape`](@ref).
+"""
+@inline function orientation(::Type{T}, cell, l::Lattice{2}, c) where {T}
+    return _orientation(T, l, _moments(cell, c, Val(2))...)
+end
+
+"""
+    orientation_after(T, cell, lattice, c, x, s) -> T
+
+Return `CorePotts.orientation` of cell `c` if site `x` is added (`s = +1`) or removed
+(`s = -1`), without changing the trackers. A copy that would leave the cell empty returns
+zero. 2D lattices only.
+
+The arguments are those of `CorePotts.minor_length_after`, on a `Lattice{2}`.
+"""
+@inline function orientation_after(
+        ::Type{T}, cell, l::Lattice{2}, c, x::NTuple{2, Int}, s::Int
+    ) where {T}
+    return _orientation(T, l, _moments_after(cell, l, c, x, s)...)
+end
+
+"""
+    polar_moment(T, cell, lattice, c) -> T
+
+Return the polar moment of cell `c`: `Σ |x − x̄|²` over its sites, with `x̄` its centroid.
+
+It is the trace of the second central moment sums, `V · tr(C)` of the covariance `C`, in
+Cartesian coordinates on a hexagonal lattice, so each site counts once whatever its area.
+In 2D it is the moment of inertia about the axis through the centroid normal to the plane.
+The numerator is an exact integer, `tr(V m2 − m1 m1ᵀ)`; one division by `V` rounds it. An
+empty cell returns zero. The cell size is limited as for `CorePotts.minor_length`.
+
+# Arguments
+- `T`: the float type of the result.
+- `cell`: the cell columns, with `volume`, `m1` and `m2`.
+- `lattice::Lattice`: a 2D or 3D lattice.
+- `c`: the cell number.
+
+# Returns
+- `T`: the polar moment, in squared lattice units.
+
+See also `CorePotts.polar_moment_after`, [`covariance`](@ref).
+"""
+@inline function polar_moment(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
+    return _polar_moment(T, l, _moments(cell, c, Val(N))...)
+end
+
+"""
+    polar_moment_after(T, cell, lattice, c, x, s) -> T
+
+Return `CorePotts.polar_moment` of cell `c` if site `x` is added (`s = +1`) or removed
+(`s = -1`), without changing the trackers. A copy that would leave the cell empty returns
+zero.
+
+The arguments are those of `CorePotts.minor_length_after`.
+"""
+@inline function polar_moment_after(
+        ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
+    ) where {T, N}
+    return _polar_moment(T, l, _moments_after(cell, l, c, x, s)...)
+end
