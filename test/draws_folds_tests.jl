@@ -287,6 +287,7 @@ end
     :potts, :draws_folds,
 ] begin
     using Potts: Symbolics, SymbolicUtils
+    using Random: Xoshiro
     R = Potts.DSL.rand
     # the number of nodes of a symbolic expression
     nodes(x) = (
@@ -320,7 +321,7 @@ end
         n = length(r)
         for u in (
                 Float32(0x1p-24), 0.5f0 / n, 1.0f0 / n, prevfloat(1.0f0 / n), 0.5f0,
-                prevfloat(1.0f0), 1.0e-9, 0.999999999, rand(Float32, 20)...,
+                prevfloat(1.0f0), 1.0e-9, 0.999999999, rand(Xoshiro(183), Float32, 20)...,
             )
             v = at(x, u)
             k = findfirst(k -> n * u < k, 1:n)
@@ -347,7 +348,8 @@ end
         end
         @test_throws ArgumentError R(1:(2^23 + 1))
         @test_throws "shorter range" R(0:(2^24))
-        @test_throws "rand(set)" R('a':'c')       # not numbers
+        @test_throws ArgumentError R('a':'c')     # not numbers
+        @test_throws "rand(set)" R('a':'c')
     end
 end
 
@@ -356,8 +358,13 @@ end
 ] tags = [
     :potts, :draws_folds,
 ] begin
-    c = _df_build(:(@after_mcs y ~ rand(1:6)), :(@after_mcs x ~ rand(1:10_000)))
+    c = _df_build(
+        :(@after_mcs y ~ rand(1:6)), :(@after_mcs x ~ rand(1:10_000)),
+        :(@after_mcs z ~ rand(-1.0:0.1:1.0))
+    )
     big = _df_build(:(@after_mcs y ~ rand(10:-2:-10)), :(@after_mcs x ~ rand(1:10_000)))
+    # a float range: `first + step * k` in T, within a few ulps of an element of the range
+    near(v, r) = minimum(e -> abs(v - e), r) <= 4 * eps(typeof(v))
     n = 400
     @testset "$(nameof(typeof(alg))) ($T)" for alg in (SequentialCPM(), CheckerboardCPM()),
             T in (Float64, Float32)
@@ -377,6 +384,9 @@ end
         # (1200 draws of 10⁴ values: about 70 repeats)
         @test length(unique(xs)) > 0.8 * length(xs)
         @test minimum(xs) < 500 && maximum(xs) > 9500
+        zs = [only(Array(u.model.z)) for u in sol.u[2:end]]
+        @test eltype(zs) === T && all(v -> near(v, -1.0:0.1:1.0), zs)
+        @test length(unique(zs)) == 21      # 400 draws: P(an element is missing) < 1e-7
         sb = solve(PottsProblem(big, _df_state(), (0, 20); seed = 7, T), alg)
         @test all(in(10:-2:-10), Array(sb.u[end].site.y))
         # warm `step!` allocates nothing
@@ -384,6 +394,23 @@ end
         step!(integ)
         @test (@allocated step!(integ)) == 0
     end
+    # a lag of a range draw is refused as a draw (D-292), like `rand()`'s
+    for ex in (:(window_mean(rand(1:6), 10)), :(Pre(rand(1:6), 1)))
+        e = try
+            _df_build(:(@after_mcs x ~ $ex))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+        @test e isa Potts.PottsCompileError
+        @test occursin("random draw", sprint(showerror, e))
+    end
+    # an ODE whose rate draws from a range (once per MCS) integrates
+    o = PottsProblem(
+        _df_build(:(@equations D(x) ~ rand(1:4) - x)), _df_state(), (0, 3); seed = 2
+    )
+    xo = Array(solve(o, SequentialCPM()).u[end].cell.x)[1:3]
+    @test all(isfinite, xo) && any(!iszero, xo)
 end
 
 @testitem "rand(range) on the device (Float32)" setup = [DrawsFoldsSetup] tags = [
@@ -393,7 +420,8 @@ end
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
             c = _df_build(
-                :(@after_mcs y ~ rand(10:-2:-10)), :(@after_mcs x ~ rand(1:10_000))
+                :(@after_mcs y ~ rand(10:-2:-10)), :(@after_mcs x ~ rand(1:10_000)),
+                :(@after_mcs z ~ rand(-1.0:0.1:1.0))
             )
             prob = PottsProblem(c, _df_state(), (0, 5); seed = 3, T = Float32)
             alg = CheckerboardCPM()
@@ -403,6 +431,11 @@ end
             @test Array(gpu.cell.x) == Array(cpu.cell.x)
             @test all(in(10:-2:-10), Array(gpu.site.y)) &&
                 all(in(1:10_000), Array(gpu.cell.x)[1:3])
+            # the float range in Float32 on the device (its kernels are scanned for double)
+            zg = only(Array(gpu.model.z))
+            @test zg isa Float32 &&
+                minimum(e -> abs(zg - e), -1.0:0.1:1.0) <= 4 * eps(Float32)
+            @test abs(zg - only(Array(cpu.model.z))) <= 4 * eps(Float32)
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
         end
