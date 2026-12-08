@@ -650,7 +650,14 @@ end
     return V, m1, m2
 end
 
-# V² times the covariance upper triangle, exactly: V m2 − m1 m1ᵀ, in integers
+# V² times the covariance upper triangle, exactly: V m2 − m1 m1ᵀ, in integers.
+# Overflow bound: each product must stay below 2^63 ≈ 9.2·10¹⁸. The anchor follows the
+# centroid (the mean offset m1 / V stays within about RECENTER per axis), so m1_d m1_e is
+# small and V m2 ≈ V² ⟨δ_d δ_e⟩ dominates: a compact 2D cell (a disk, ⟨δ_x²⟩ = V / 4π)
+# reaches 2^63 at about 4·10⁶ sites and a 3D ball at about 2·10⁷. An elongated cell
+# reaches it sooner (a rod of length L, one site wide: V m2 ≈ L⁴ / 12, at L ≈ 10⁵). No
+# check runs here, because a kernel leaf cannot throw; the limits are far above the cell
+# sizes of CPM models (10² to 10⁴ sites). The docstrings of the descriptors state them.
 @inline function _scaled_covariance(V::Int, m1::NTuple{N, Int}, m2) where {N}
     return ntuple(Val(npairs(N))) do p
         d, e = _unpair(N, p)
@@ -711,6 +718,10 @@ It is `4√λ_min` of the covariance of the cell's sites in 2D and `2√(5λ_min
 lattice. The covariance comes from the exact integer moment sums. An empty cell returns
 zero.
 
+The descriptors form `V m2 − m1 m1ᵀ` in `Int64`, which holds a compact cell of up to
+about 4·10⁶ sites in 2D and 2·10⁷ in 3D, and a one-site-wide rod up to about 10⁵ sites
+long. A larger cell overflows without a warning.
+
 # Arguments
 - `T`: the float type of the result.
 - `cell`: the cell columns, with `volume`, `m1` and `m2`.
@@ -760,7 +771,8 @@ alone.
 
 It is `√(1 − λ_min/λ_max)` of the eigenvalues of the covariance of the cell's sites (in
 Cartesian coordinates on a hexagonal lattice): 0 for a round cell, towards 1 for a long
-one. It is 0 when `λ_max = 0` (a single site) and for an empty cell.
+one. It is 0 when `λ_max = 0` (a single site) and for an empty cell. The cell size is
+limited as for `CorePotts.minor_length`.
 
 # Arguments
 - `T`: the float type of the result.
@@ -803,7 +815,7 @@ Cartesian coordinates on a hexagonal lattice, and lies in `(−π/2, π/2]`. An 
 sign, so `θ` and `θ ± π` are the same axis: the angle jumps from `π/2` to near `−π/2` as the
 axis turns through the y axis. Functions of `2θ` (`cos(2θ)`, `sin(2θ)`) are continuous.
 The angle is 0 when the axis is undefined (a round cell, a single site) and for an empty
-cell.
+cell. The cell size is limited as for `CorePotts.minor_length`.
 
 # Arguments
 - `T`: the float type of the result.
@@ -844,7 +856,7 @@ It is the trace of the second central moment sums, `V · tr(C)` of the covarianc
 Cartesian coordinates on a hexagonal lattice, so each site counts once whatever its area.
 In 2D it is the moment of inertia about the axis through the centroid normal to the plane.
 The numerator is an exact integer, `tr(V m2 − m1 m1ᵀ)`; one division by `V` rounds it. An
-empty cell returns zero.
+empty cell returns zero. The cell size is limited as for `CorePotts.minor_length`.
 
 # Arguments
 - `T`: the float type of the result.

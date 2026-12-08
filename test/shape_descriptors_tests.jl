@@ -108,10 +108,13 @@ end
 
 # a drive reading every descriptor of the two cells of the copy, before the copy
 @potts_model ShapeDrive begin
-    @structural_parameters lattice = (16, 16)
+    @structural_parameters begin
+        lattice = (16, 16)
+        geometry = Square()
+    end
     @kinds medium A
     @parameters μ = 1.0
-    @lattice Lattice(lattice)
+    @lattice Lattice(lattice; geometry)
     @energy begin
         cells(A) => (volume - 12)^2
         contacts => 1.0 * (kind != neighbor_kind)
@@ -219,7 +222,8 @@ end
             u = sol.u[end]
             for c in 1:2
                 θ = sol[:ori][end][c]
-                @test θ ≈ CorePotts.cell_shape(u.cell, p.lattice, c).orientation atol = 1.0e-12
+                θs = CorePotts.cell_shape(u.cell, p.lattice, c).orientation
+                @test θ ≈ θs atol = 1.0e-12
                 @test θ ≈ brute_shape(Array(u.ownership), p.lattice, c).orientation atol =
                     1.0e-12
             end
@@ -233,30 +237,39 @@ end
 ] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "shape descriptors in drives: values before the copy" begin
-        p = shape_problem(ShapeDrive, (16, 16))
-        p0 = remake(p; p = [:μ => 0.0])
-        lat = p.lattice
-        ctx = ctx_of(p)
-        at(f, u, c) = c == 0 ? 0.0 : f(Float64, u.cell, lat, c)
-        worst, n, total = 0.0, 0, 0
-        for (u, prop) in proposal_states(p; mcs = (0, 10), n = 200)
-            # ΔH with drives (`f.delta_H`); `energy_change` is the energy alone
-            drive = p.f.delta_H(u, p.p, prop, ctx) - p0.f.delta_H(u, p0.p, prop, ctx)
-            @test energy_change(p, u, prop) == energy_change(p0, u, prop)
-            oracle = at(CorePotts.eccentricity, u, prop.new) +
-                2 * at(CorePotts.orientation, u, prop.old) +
-                0.1 * at(CorePotts.polar_moment, u, prop.new) -
-                at(CorePotts.minor_length, u, prop.old) +
-                0.5 * at(CorePotts.major_length, u, prop.new)
-            worst = max(worst, abs(drive - oracle))
-            n += oracle != 0
-            total += 1
+    for geometry in (Square(), Hexagonal())
+        @testset "shape descriptors in drives: values before the copy ($geometry)" begin
+            p = shape_problem(ShapeDrive, (16, 16); geometry)
+            p0 = remake(p; p = [:μ => 0.0])
+            ctx = ctx_of(p)
+            at(f, u, lat, c) = c == 0 ? 0.0 : f(Float64, u.cell, lat, c)
+            function oracle(u, prop, lat)
+                return at(CorePotts.eccentricity, u, lat, prop.new) +
+                    2 * at(CorePotts.orientation, u, lat, prop.old) +
+                    0.1 * at(CorePotts.polar_moment, u, lat, prop.new) -
+                    at(CorePotts.minor_length, u, lat, prop.old) +
+                    0.5 * at(CorePotts.major_length, u, lat, prop.new)
+            end
+            # the oracle on a square lattice of the same size: on hex it must disagree
+            sq = CorePotts.Lattice((16, 16))
+            worst, off, n, total = 0.0, 0.0, 0, 0
+            for (u, prop) in proposal_states(p; mcs = (0, 10), n = 200)
+                # ΔH with drives (`f.delta_H`); `energy_change` is the energy alone
+                drive = p.f.delta_H(u, p.p, prop, ctx) - p0.f.delta_H(u, p0.p, prop, ctx)
+                @test energy_change(p, u, prop) == energy_change(p0, u, prop)
+                want = oracle(u, prop, p.lattice)
+                worst = max(worst, abs(drive - want))
+                off = max(off, abs(drive - oracle(u, prop, sq)))
+                n += want != 0
+                total += 1
+            end
+            @test worst < 1.0e-9
+            # negative controls: the drive is not zero on the sampled copies, and on hex it
+            # reads the Cartesian (hexagonal) moments, not the square ones
+            @test total > 20 && n == total
+            geometry isa Hexagonal && @test off > 1.0e-3
+            @test selfcheck(p0) < 1.0e-9
         end
-        @test worst < 1.0e-9
-        # negative control: the drive is not zero on the sampled copies
-        @test total > 20 && n == total
-        @test selfcheck(p0) < 1.0e-9
     end
 end
 

@@ -799,41 +799,56 @@ end
     :potts, :gpu,
     :device,
 ] begin
-    @testset "moment-tensor descriptors on the device (Float32)" begin
+    # Run `M` on the device and compare its after-MCS columns `cols` (column => descriptor)
+    # with the host's values, from moments recomputed from the final ownership (the tracked
+    # sums are not read there); then compare the device trackers with the recomputed ones.
+    function check_device(M, σ, ncell, cols; rtol)
+        prob = PottsProblem(
+            M, [ownership => σ, kind => fill(:A, ncell)], (0, 6); seed = 1, T = Float32
+        )
+        backend = PottsDevices.device_backend()
+        u = solve(prob, CheckerboardCPM(); backend).u[end]
+        lat = prob.lattice
+        own = Array(u.ownership)
+        @test own != σ                                          # the cells moved
+        fresh = merge(
+            CorePotts.init_moments(own, lat, ncell),
+            (; volume = Int32[count(==(c), own) for c in 1:ncell])
+        )
+        for (col, f) in cols
+            got = Array(getfield(u.cell, col))[1:ncell]
+            @test eltype(got) === Float32
+            @test got ≈ [f(Float64, fresh, lat, c) for c in 1:ncell] rtol = rtol
+        end
+        host = (;
+            volume = Array(u.cell.volume), m1 = Array(u.cell.m1), m2 = Array(u.cell.m2),
+        )
+        @test [CorePotts.polar_moment(Float64, host, lat, c) for c in 1:ncell] ≈
+            [CorePotts.polar_moment(Float64, fresh, lat, c) for c in 1:ncell]
+        return nothing
+    end
+    @testset "2D (square, hex)" begin
         σ = zeros(Int32, 24, 24)
         σ[3:7, 4:7] .= 1
         σ[12:18, 10:12] .= 2
         σ[20:23, 20:24] .= 3
+        cols = (
+            :e => CorePotts.eccentricity, :o => CorePotts.orientation,
+            :m => CorePotts.minor_length, :pm => CorePotts.polar_moment,
+        )
         for geometry in (Square(), Hexagonal())
-            prob = PottsProblem(
-                MetalShape(; name = :s, geometry), [ownership => σ, kind => fill(:A, 3)],
-                (0, 6); seed = 1, T = Float32
-            )
-            backend = PottsDevices.device_backend()
-            u = solve(prob, CheckerboardCPM(); backend).u[end]
-            lat = prob.lattice
-            own = Array(u.ownership)
-            @test own != σ                                      # the cells moved
-            # the device's after-MCS values equal the host's, from moments recomputed from
-            # the final ownership (the tracked sums are not read here)
-            fresh = merge(
-                CorePotts.init_moments(own, lat, 3),
-                (; volume = Int32[count(==(c), own) for c in 1:3])
-            )
-            for (col, f) in (
-                    (:e, CorePotts.eccentricity), (:o, CorePotts.orientation),
-                    (:m, CorePotts.minor_length), (:pm, CorePotts.polar_moment),
-                )
-                got = Array(getfield(u.cell, col))[1:3]
-                @test eltype(got) === Float32
-                @test got ≈ [f(Float64, fresh, lat, c) for c in 1:3] rtol = 1.0e-4
-            end
-            # the device trackers equal the recomputed ones in every descriptor
-            host = (;
-                volume = Array(u.cell.volume), m1 = Array(u.cell.m1), m2 = Array(u.cell.m2),
-            )
-            @test [CorePotts.polar_moment(Float64, host, lat, c) for c in 1:3] ≈
-                [CorePotts.polar_moment(Float64, fresh, lat, c) for c in 1:3]
+            check_device(MetalShape(; name = :s, geometry), σ, 3, cols; rtol = 1.0e-4)
         end
+    end
+    @testset "3D: the 3×3 eigensolver in Float32" begin
+        σ = zeros(Int32, 16, 16, 16)
+        σ[3:6, 3:6, 3:5] .= 1
+        σ[9:12, 10:13, 8:10] .= 2
+        cols = (
+            :e => CorePotts.eccentricity, :m => CorePotts.minor_length,
+            :pm => CorePotts.polar_moment,
+        )
+        # the trigonometric eigensolver loses a little more in Float32 than the 2×2 one
+        check_device(MetalShape3(; name = :s3), σ, 2, cols; rtol = 1.0e-3)
     end
 end

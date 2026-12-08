@@ -538,9 +538,9 @@ end
     @sweep Metropolis(; temperature = T)
 end
 # The moment-tensor descriptors (W5.3a) before a published model uses them: a nematic
-# alignment energy −μ·e·cos(2(θ − θ₀)) (`eccentricity`, `orientation`) on a hexagonal lattice, and a
-# polar-moment target λ_P (P − P₀)² that stretches face-connected cells on a cubic 3D
-# lattice
+# alignment energy −μ·e·cos(2(θ − θ₀)) (`eccentricity`, `orientation`) on a hexagonal
+# lattice, and a polar-moment target λ_P (P − P₀)² that stretches face-connected cells on
+# a cubic 3D lattice
 @potts_model AlignedCells begin
     @kinds medium cell
     @parameters begin

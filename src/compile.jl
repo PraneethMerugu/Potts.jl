@@ -227,9 +227,10 @@ function _check_orientation_dims(x, ndims::Int, E::Type{<:Exception} = PottsComp
     throw(
         E(
             "`orientation` is the angle of a cell's major axis to the x axis, defined on \
-                2D lattices only, but `$(_builtin_text(string(Symbolics.wrap(x))))` reads it \
-                on a 3D lattice, where a single angle cannot give an axis; read \
-                `eccentricity`, `major_length`, `minor_length` or `polar_moment` instead"
+                2D lattices only, but \
+                `$(_builtin_text(string(Symbolics.wrap(x))))` reads it on a 3D lattice, \
+                where a single angle cannot give an axis; read `eccentricity`, \
+                `major_length`, `minor_length` or `polar_moment` instead"
         )
     )
 end
