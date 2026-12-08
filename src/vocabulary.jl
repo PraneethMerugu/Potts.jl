@@ -82,8 +82,9 @@ const BUILTIN_NAMES = (
     :volume, :surface, :kind, :neighbor_kind, :owner, :neighbor_owner, :id, :generation,
     :weight, :source, :target, :old, :new, :mcs, :position, :a, :b, :distance, :cluster,
     :cluster_volume, :cluster_surface, :time, :site, :neighbor_site,
-    :major_length, :local_components, :ring_arcs,
-    :ring_cells, :ring_medium, :direction, :euler, :euler_full, :pieces, :pieces_full,
+    :major_length, :minor_length, :eccentricity, :orientation, :polar_moment,
+    :local_components, :ring_arcs, :ring_cells, :ring_medium, :direction, :euler,
+    :euler_full, :pieces, :pieces_full,
     :largest_piece,
     :largest_piece_full, :birth, :pivot, :angle, :curvature, :daughter,
 )
@@ -108,8 +109,20 @@ const DCSURFACE = _tag(
     _sym(:δcluster_surface),
     Entity(:delta, :cluster_surface, nothing, (;))
 )
-# not a delta: the cell's major length after the copy (not additive)
+# not deltas: the cell's moment-tensor descriptors after the copy (not additive)
 const DMAJOR = _tag(_sym(:δmajor_length), Entity(:delta, :major_length, nothing, (;)))
+const DMINOR = _tag(_sym(:δminor_length), Entity(:delta, :minor_length, nothing, (;)))
+const DECCENTRICITY = _tag(
+    _sym(:δeccentricity),
+    Entity(:delta, :eccentricity, nothing, (;))
+)
+const DORIENTATION = _tag(_sym(:δorientation), Entity(:delta, :orientation, nothing, (;)))
+const DPOLAR = _tag(_sym(:δpolar_moment), Entity(:delta, :polar_moment, nothing, (;)))
+# The cell built-ins computed from the moment trackers (`m1`, `m2`), each by the CorePotts
+# function of its name, and exact after a copy by `<name>_after`
+const _SHAPE_NAMES = (
+    :major_length, :minor_length, :eccentricity, :orientation, :polar_moment,
+)
 const DEULER = _tag(_sym(:δeuler), Entity(:delta, :euler, nothing, (;)))
 const DEULER_FULL = _tag(_sym(:δeuler_full), Entity(:delta, :euler_full, nothing, (;)))
 # not deltas: a cell's pieces and largest piece after the copy
@@ -134,6 +147,47 @@ function _euler_builtin(adjacency)
     )
     return adjacency === :face ? B.euler : B.euler_full
 end
+# `surface(; per_length = true)` and `surface(c; per_length = true)` (AUTHORING §12.1):
+# `@potts_model` rewrites a call of `surface` to this. The surface count is divided by a
+# marker that compilation replaces with the per-length constant of the surface relation
+# (`CorePotts.per_length_scale`), so the value is in units of boundary length. The marker
+# prints as `per_length_scale(surface)`, so a message that shows an unfolded expression
+# reads in the user's terms.
+const PER_LENGTH_SURFACE = _tag(
+    _sym(Symbol("per_length_scale(surface)")), Entity(:per_length, :surface, nothing, (;))
+)
+_per_length_surface(x, per_length::Bool) = per_length ? x / PER_LENGTH_SURFACE : x
+_surface(; kws...) = _per_length_surface(B.surface, _per_length_kw("surface", kws))
+function _surface(c; kws...)
+    return _per_length_surface(_index(B.surface, c), _per_length_kw("surface", kws))
+end
+function _surface(args...; kws...)
+    throw(
+        ArgumentError(
+            "`surface` takes at most one cell, got $(length(args)) arguments; write \
+                `surface`, `surface(; per_length = true)` or `surface(old; per_length)`"
+        )
+    )
+end
+# The keywords of `surface(…)` and `contacts(…)`: only `per_length`, a literal `Bool`
+function _per_length_kw(what, kws)
+    for k in keys(kws)
+        k === :per_length || throw(
+            ArgumentError(
+                "`$what` takes only the keyword `per_length`, got `$k`; remove `$k`"
+            )
+        )
+    end
+    v = get(kws, :per_length, false)
+    v isa Bool || throw(
+        ArgumentError(
+            "`$what(…; per_length = $v)`: `per_length` is a literal `true` or `false`; \
+                to scale by a parameter, multiply the term by it"
+        )
+    )
+    return v
+end
+
 _euler(; adjacency = :face) = _euler_builtin(adjacency)
 _euler(c; adjacency = :face) = _index(_euler_builtin(adjacency), c)
 function _euler(args...; kwargs...)
@@ -1593,7 +1647,11 @@ end
 struct ContactDomain
     # a named relation (`:contact` = the lattice neighborhood)
     relation::Symbol
+    # `contacts(…; per_length = true)`: the term is divided by the relation's per-length
+    # constant at compile time (AUTHORING §12.1)
+    per_length::Bool
 end
+ContactDomain(relation::Symbol) = ContactDomain(relation, false)
 struct SiteDomain end
 struct CopyDomain end
 """
@@ -1605,7 +1663,10 @@ end
 
 cells(kinds::_KindArg...) = CellDomain(_flat_kinds(kinds))
 clusters(kinds::_KindArg...) = ClusterDomain(_flat_kinds(kinds))
-(d::ContactDomain)(relation::Symbol) = ContactDomain(relation)
+function (d::ContactDomain)(relation::Symbol; kws...)
+    return ContactDomain(relation, _per_length_kw("contacts", kws))
+end
+(d::ContactDomain)(; kws...) = ContactDomain(d.relation, _per_length_kw("contacts", kws))
 const CONTACTS = ContactDomain(:contact)
 const SITES = SiteDomain()
 """The copy-attempt domain of `@drive copy => expr`."""

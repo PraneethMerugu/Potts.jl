@@ -123,7 +123,8 @@ const _BOUND_BUILTINS = (
     :weight,
     :source, :target, :old, :new, :mcs, :position, :distance,
     :cluster, :cluster_volume, :cluster_surface,
-    :time, :site, :major_length, :local_components, :ring_arcs,
+    :time, :site, :major_length, :minor_length, :eccentricity, :orientation,
+    :polar_moment, :local_components, :ring_arcs,
     :ring_cells, :ring_medium, :direction, :euler,
     :largest_piece, :birth, :pivot, :angle, :curvature, :daughter,
 )
@@ -2100,6 +2101,9 @@ function rewrite(ex)
     elseif h === :call && ex.args[1] === :euler
         # `euler(c; adjacency)`
         return Expr(:call, :($P._euler), map(rewrite, ex.args[2:end])...)
+    elseif h === :call && ex.args[1] === :surface
+        # `surface(c; per_length)`
+        return Expr(:call, :($P._surface), map(rewrite, ex.args[2:end])...)
     elseif h === :call && ex.args[1] === :largest_piece
         # `largest_piece(c; adjacency)`
         return Expr(:call, :($P._largest_piece), map(rewrite, ex.args[2:end])...)
@@ -2192,8 +2196,9 @@ function _rewrite_gather(fold, gen, params = nothing)
     n isa Symbol || return plain
     condf = cond === nothing ? :nothing : :($n -> $(rewrite(cond)))
     # `R(s)` may be a relation at a site (a gather), `cells(k)`, or an ordinary call; other
-    # iterators may be a population (`sites`, `cells(a, b)`): decided at run time
-    (iter isa Expr && iter.head === :call && length(iter.args) == 2) ||
+    # iterators may be a population (`sites`, `cells(a, b)`): decided at run time. A call
+    # with keywords only (`contacts(; per_length = true)`) is not `R(s)`.
+    _relation_call(iter) ||
         return :(
         $P._fold_iter(
             $(kws...), $fold, $n -> $(rewrite(body)), $(rewrite(iter)), $condf
@@ -2212,4 +2217,6 @@ struct RelationRef
     name::Symbol
 end
 ContactDomain(r::RelationRef) = ContactDomain(r.name)
-(d::ContactDomain)(r::RelationRef) = ContactDomain(r.name)
+function (d::ContactDomain)(r::RelationRef; kws...)
+    return ContactDomain(r.name, _per_length_kw("contacts", kws))
+end

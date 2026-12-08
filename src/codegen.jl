@@ -89,7 +89,7 @@ function _cell_env(
             :surface => :(@inbounds st.cell.surface[$c]), :kind => kind, :id => c,
             :generation => :(@inbounds st.cell.generation[$c]), :__cell => c,
             :birth => :(Potts._birth(st.cell, $c)),
-            :major_length => :(CorePotts.major_length($T, st.cell, ctx.lattice, $c)),
+            (n => _shape_call(n, T, c) for n in _SHAPE_NAMES)...,
             :euler => :($T(@inbounds st.cell.euler[$c])), :euler_full =>
                 :($T(@inbounds st.cell.$(_EULER_FULL[])[$c])),
             (
@@ -117,6 +117,13 @@ function _cell_env(
         ),
         relname
     )
+end
+
+# Shape descriptor `n` (`_SHAPE_NAMES`) of cell `c`, a nonzero cell id: as stored, or with
+# site `x` added (`dv = +1`) or removed (`dv = -1`)
+_shape_call(n, T, c) = :(CorePotts.$n($T, st.cell, ctx.lattice, $c))
+function _shape_call(n, T, c, x, dv)
+    return :(CorePotts.$(Symbol(n, :_after))($T, st.cell, ctx.lattice, $c, $x, $dv))
 end
 
 # A cluster named by its root `r` (cluster terms): its trackers, the root's kind and
@@ -904,11 +911,10 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                 extra = (
                     :δsurface => δs, :δeuler => :($T($δe)),
                     :δeuler_full => :($T($(getfield(c, :uses_euler_full) ? δf : δe))),
-                    :δmajor_length => :(
-                        CorePotts.major_length_after(
-                            $T, st.cell, ctx.lattice, $side, prop.x, $dv
-                        )
-                    ),
+                    (
+                        Symbol(:δ, n) => _shape_call(n, T, side, :(prop.x), dv)
+                            for n in _SHAPE_NAMES
+                    )...,
                     _pieces_binds(c, T, side)..., oc_binds...,
                 )
             )
@@ -2268,8 +2274,8 @@ const _CELL_HELPER_READS = Dict{String, Tuple{Vararg{Symbol}}}(
         (:volume, :anchor, :m1),
     "CorePotts.centroid_position" => (:volume, :anchor, :m1), "Potts._centroid_axis" =>
         (:volume, :anchor, :m1),
-    "Potts._displacement_axis" => (:volume, :anchor, :m1), "CorePotts.major_length" =>
-        (:volume, :m1, :m2),
+    "Potts._displacement_axis" => (:volume, :anchor, :m1),
+    ("CorePotts.$n" => (:volume, :m1, :m2) for n in _SHAPE_NAMES)...,
     "CorePotts.cluster_of" => (:cluster,)
 )
 # (the reference helpers `Potts._deref_*`, `_sibling`, `_birth` are not listed: code calling

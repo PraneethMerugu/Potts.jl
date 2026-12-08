@@ -12,6 +12,7 @@ written in the **copy scope**:
 | `x[target]`, `x[new]` | a site variable at a site, a cell variable of a cell |
 | `owner[s]`, `volume[owner[s]]` | the owner of a site, its volume |
 | `displacement(c, k)` | how far the copy would move cell `c`'s centroid along axis `k` (`c` is `new` or `old`) |
+| `major_length[c]`, `minor_length[c]`, `eccentricity[c]`, `orientation[c]`, `polar_moment[c]` | cell `c`'s shape descriptors before the copy (`c` is `new`, `old` or `owner[s]`; 0 for the medium). In a cell energy the same names are exact after the copy |
 | `local_components`, `ring_arcs`, `ring_cells`, `ring_medium` | connectivity of the losing cell around the target: its pieces on the target's neighbor shell (8 sites in square 2D, 6 hexagonal, 26 in 3D), the cells and the medium sites there ([Constraints](@ref manual-constraint)) |
 | `direction[k]` | component `k` of the copy's offset ``x_\text{target} − x_\text{source}``: the minimum image along periodic axes, the plain difference along closed ones, in the units of `position` |
 | `position[target][k]`, `position[source][k]` | component `k` of a site's position (lattice coordinates times the `spacing`) |

@@ -56,6 +56,12 @@ predicate may read `neighbor_kind` and constants; the result is the cell quantit
 tracker.
 """
 function _contact_fold(fold, body, d::ContactDomain, cond)
+    d.per_length && throw(
+        ArgumentError(
+            "`count(… for _ in contacts(…; per_length = true))`: a pair count has no \
+                per-length form; `per_length` applies to `contacts => …` energy terms"
+        )
+    )
     nameof(fold) === :count || throw(
         ArgumentError(
             "`$(nameof(fold))(… for _ in contacts)`: over a cell's contact pairs only " *

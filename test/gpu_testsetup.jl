@@ -72,6 +72,66 @@ end
     @sweep Metropolis(; temperature = 10.0)
 end
 
+# The moment-tensor descriptors (W5.3a) on the device: in a cell energy (exact after-copy
+# values), in a drive (values before the copy) and in an after-MCS update
+@potts_model MetalShape begin
+    @structural_parameters geometry = Square()
+    @kinds medium A
+    @parameters begin
+        μ = 2.0
+        χ = 0.5
+    end
+    @variables begin
+        e(cell) = 0.0
+        o(cell) = 0.0
+        m(cell) = 0.0
+        pm(cell) = 0.0
+    end
+    @lattice Lattice((24, 24); geometry)
+    @energy begin
+        cells(A) => (volume - 20)^2 + 0.5 * (minor_length - 4)^2 + 0.02 * polar_moment -
+            μ * eccentricity * cos(2 * orientation) + major_length
+        contacts => 2.0 * (kind != neighbor_kind)
+    end
+    @drive copy => χ * (eccentricity[new] - orientation[old] + 0.01 * polar_moment[new])
+    @after_mcs begin
+        e ~ eccentricity
+        o ~ orientation
+        m ~ minor_length
+        pm ~ polar_moment
+    end
+    @sweep Metropolis(; temperature = 6.0)
+end
+
+# The same on a 3D lattice, where the descriptors take the 3×3 eigensolver (`orientation`
+# is 2D only). A low temperature and a stiff volume keep the cells compact, so their
+# minimum images stay unambiguous for the host recompute.
+@potts_model MetalShape3 begin
+    @kinds medium A
+    @parameters begin
+        μ = 2.0
+        χ = 0.5
+    end
+    @variables begin
+        e(cell) = 0.0
+        m(cell) = 0.0
+        pm(cell) = 0.0
+    end
+    @lattice Lattice((16, 16, 16))
+    @energy begin
+        cells(A) => 4 * (volume - 48)^2 + 0.5 * (minor_length - 3)^2 +
+            0.005 * polar_moment + μ * eccentricity + major_length
+        contacts => 2.0 * (kind != neighbor_kind)
+    end
+    @drive copy => χ * (eccentricity[new] - minor_length[old] + 0.01 * polar_moment[new])
+    @after_mcs begin
+        e ~ eccentricity
+        m ~ minor_length
+        pm ~ polar_moment
+    end
+    @sweep Metropolis(; temperature = 2.0)
+end
+
 # Exact host-transfer counts of the current device paths: transfer_counts_tests.jl
 
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
