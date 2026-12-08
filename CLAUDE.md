@@ -1,6 +1,6 @@
 # Potts.jl — Working Rules
 
-Design lives in `docs/design/` (read [AUTONOMY.md](docs/design/AUTONOMY.md) first; [ROADMAP.md](docs/design/ROADMAP.md) holds milestones; [DECISIONS-INDEX.md](docs/design/DECISIONS-INDEX.md) indexes `D-001`–`D-379` in [DECISIONS.md](docs/design/DECISIONS.md)). Active operational memory lives in [docs/agent-memory/MEMORY.md](docs/agent-memory/MEMORY.md).
+Design lives in `docs/design/` (read [AUTONOMY.md](docs/design/AUTONOMY.md) first; [ROADMAP.md](docs/design/ROADMAP.md) holds milestones; [DECISIONS-INDEX.md](docs/design/DECISIONS-INDEX.md) indexes `D-001`–`D-380` in [DECISIONS.md](docs/design/DECISIONS.md)). Active operational memory lives in [docs/agent-memory/MEMORY.md](docs/agent-memory/MEMORY.md).
 
 ## Layout and Environments
 
