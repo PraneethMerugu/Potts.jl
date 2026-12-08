@@ -464,11 +464,73 @@ function ModelingToolkitBase.mtkcompile(authored::PottsSystem; kw...)
     initialization = _compile_initialization(routed)
     return _via_algebraic(
         () -> _compile_bound(
-            authored, _bind_components(routed), ode_systems,
+            authored, _fold_per_length(_bind_components(routed)), ode_systems,
             initialization
         ),
         routed,
         origin
+    )
+end
+
+# `contacts(…; per_length = true)` and `surface(; per_length = true)` (AUTHORING §12.1):
+# each term is divided by the per-length constant of its relation on the model's lattice
+# (`CorePotts.per_length_scale`), folded in as a number, so energies are per unit boundary
+# length (Morpheus `boundaryLengthScaling`). The length is in lattice units, as `surface`
+# and contact counts are: an isotropic `@lattice spacing` does not enter. Anisotropic
+# spacing is refused, since a lattice-unit length then mixes axes of different lengths.
+function _fold_per_length(sys::PottsSystem)
+    lat = _p(sys, :lattice)
+    rels = _p(sys, :relations)
+    function scale(r, what)
+        h = lat.spacing
+        (h === nothing || allequal(h)) || throw(
+            PottsCompileError(
+                "$what: `per_length` needs isotropic `@lattice spacing`, got $h. Use one \
+                    spacing on all axes, or drop `per_length` and scale the energy by hand"
+            )
+        )
+        spec = if r === :contact || r === :surface
+            get(rels, r, lat.neighborhood)
+        elseif haskey(rels, r)
+            rels[r]
+        else
+            throw(
+                PottsCompileError(
+                    "$what: relation `$r` is not declared in @relations"
+                )
+            )
+        end
+        return try
+            CP.per_length_scale(spec, core_lattice(lat))
+        catch err
+            err isa ArgumentError || rethrow()
+            throw(PottsCompileError("$what (relation `$r`): $(err.msg)"))
+        end
+    end
+    marker = _unwrap(PER_LENGTH_SURFACE)
+    surface_scale = Ref{Union{Nothing, Float64}}(nothing)
+    found = Ref(false)
+    function fold(x)
+        (:per_length, :surface) in _uses(x) || return x
+        found[] = true
+        surface_scale[] === nothing &&
+            (surface_scale[] = scale(:surface, "surface(; per_length = true)"))
+        sub = Dict{Any, Any}(marker => surface_scale[])
+        return Symbolics.substitute(x, sub; fold = Val(false))
+    end
+    m = _map_statements(fold, sys)
+    found[] || any(e -> e.domain isa ContactDomain && e.domain.per_length, m.energies) ||
+        return sys
+    energies = map(m.energies) do e
+        d = e.domain
+        d isa ContactDomain && d.per_length || return e
+        c = scale(d.relation, _domain_string(d))
+        new = EnergyTerm(ContactDomain(d.relation), e.expr / c)
+        haskey(m.sources, e) && (m.sources[new] = m.sources[e])
+        return new
+    end
+    return _replace(
+        sys; merge(m, (; energies, sources = merge(_p(sys, :sources), m.sources)))...
     )
 end
 
