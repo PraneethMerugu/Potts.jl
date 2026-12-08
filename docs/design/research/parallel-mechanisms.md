@@ -167,8 +167,9 @@ Four mechanisms keep concurrent items apart.
   `need` = max(r + w, 1). w is the footprint's write distance. r is the largest of the
   footprint's read distance, the proposal radius, the `Global` window and
   `_copy_step_reach`, which covers the contact radius and the relations the copy step reads
-  (`checkerboard.jl:461-463`, `lib/CorePotts/src/problem.jl:1395-1400`). No item reads or
-  writes a site that another item writes.
+  (`checkerboard.jl:461-463`, `lib/CorePotts/src/problem.jl:1395-1400`). With a per-pair
+  contact store (5.9), `_copy_step_reach` also covers the radius of the store's relation.
+  No item reads or writes a site that another item writes.
 - **Cell stamps, CPU only.** Before each phase, `_phase_conflict!`
   (`checkerboard.jl:387-437`) stamps every cell that owns a site in the box of radius
   `need` around each item's sub-region. It is a serial host loop. A phase in which two
@@ -187,7 +188,9 @@ Four mechanisms keep concurrent items apart.
   `lockless = true` (`lib/CorePotts/src/problem.jl:1197`; `oncopy_cell!`,
   `lib/CorePotts/src/model.jl:524-535`; `commit_moments!`,
   `lib/CorePotts/src/geometry.jl:225-265`). On a device, items that share a cell read its
-  totals while the other item commits (D-271).
+  totals while the other item commits (D-271). The per-pair contact store (5.9) writes its
+  rows the same way, on the CPU and on a device: a compare-and-swap inserts a slot, and
+  atomic adds change the counts and sums.
 
 So on the CPU a phase is exact for the state of the cells in each item's box. A CPU run is
 reproducible from its seed at any thread count, except for the models of the table below
@@ -662,12 +665,19 @@ built.
 
 ### 5.9 Per-pair contact store (RL3)
 
-Contact read sets, `neighbors(c)` and `contact(c, n)` need each cell's neighbor list. Today
-only per-cell counts by kind mask exist (`lib/CorePotts/src/contact_counts.jl`). RL3 builds
-the store; RL1 does not need it.
+Contact read sets, `neighbors(c)` and `contact(c, n)` need each cell's neighbor list. Before
+RL3 only per-cell counts by kind mask existed (`lib/CorePotts/src/contact_counts.jl`). RL3
+builds the store; RL1 does not need it.
 
-- Each cell has a fixed maximum degree of (neighbor id, contact count) slots. Overflow sets
-  the status word, which raises a typed error at the next sync.
+**Amendment (W5.3c G6b, #111).** RL3 no longer depends on RL1: the store is built on the
+lockless checkerboard (`lib/CorePotts/src/contact_pairs.jl`). The overflow rule below
+replaces the plan's "typed error at the next sync". A decision is recorded at merge.
+
+- Each cell has a fixed maximum degree of (neighbor id, contact count) slots. Overflow
+  records the cell in the status word `PAIR_STATUS`. At the next host read point the
+  integrator fails the run with `ReturnCode.Failure` and a warning that names `degree`.
+  It does not throw. A run that already has a code (for example `Unstable`) keeps it.
+  `rebuild_trackers!` clears the status word.
 - A commit adds the count changes for the target's neighbor cells, which are in W. Counts
   change by atomic add.
 - A slot is found or inserted in a fixed probe order. The writer scans for its neighbor's
@@ -677,6 +687,14 @@ the store; RL1 does not need it.
 - A slot whose count reaches 0 keeps its id until a compaction between sweeps, so slot
   reuse never races with an insert.
 - The store is allocated only for models whose terms read contact neighbors.
+- Compaction runs between sweeps: on the checkerboard in the per-cell re-centering kernel,
+  on `SequentialCPM` in a host loop after the sweep.
+- Reads in the copy step are monotonic atomic loads. A read can see a slot of count 0, a
+  count and sums from different moments, and slots in insert order. `pair_point` reads the
+  count once and gives the zero offset for a count of 0, so a ΔH stays finite.
+- The checkerboard spacing covers the radius of the store's relation (5.1).
+- A model with a `Lifecycle` or a `ConvertPass` cannot keep a store yet: neither rebuilds
+  it, so `init` refuses the combination.
 
 ### 5.10 `skip_interior` and the Hastings ratio (D-332 Q5, settled by D-354)
 
