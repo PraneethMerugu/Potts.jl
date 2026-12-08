@@ -10,7 +10,7 @@ const SECTIONS = (
     Symbol("@variables"), Symbol("@lattice"), Symbol("@relations"), Symbol("@energy"),
     Symbol("@drive"), Symbol("@constraint"), Symbol("@on_copy"), Symbol("@after_mcs"),
     Symbol("@before_mcs"), Symbol("@equations"), Symbol("@divide"), Symbol("@transition"),
-    Symbol("@retire"), Symbol("@sweep"),
+    Symbol("@retire"), Symbol("@create"), Symbol("@sweep"),
     Symbol("@relationship"), Symbol("@link"), Symbol("@unlink"), Symbol("@observed"),
     Symbol("@extend"), Symbol("@components"), Symbol("@schedule"),
     Symbol("@initialization_equations"), Symbol("@convert"), Symbol("@fields"),
@@ -125,7 +125,7 @@ const _BOUND_BUILTINS = (
     :cluster, :cluster_volume, :cluster_surface,
     :time, :site, :major_length, :local_components, :ring_arcs,
     :ring_cells, :ring_medium, :direction, :euler,
-    :largest_piece, :birth, :pivot, :angle, :curvature,
+    :largest_piece, :birth, :pivot, :angle, :curvature, :daughter,
 )
 # Primed spellings of `neighbor_kind` and `neighbor_owner`, bound as aliases in model bodies
 const _PRIMED_ALIASES = (
@@ -437,6 +437,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
     # likewise `@transition` and `@retire`
     trans = _has_section(body, Symbol("@transition"))
     retires = _has_section(body, Symbol("@retire"))
+    creates = _has_section(body, Symbol("@create"))
     # likewise `@fields` (a plain PDESystem's fields; its conditions are stored, printed and
     # classified by the field compiler)
     coupled = _has_section(body, Symbol("@fields"))
@@ -489,6 +490,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
         $(convs ? :(__converts = $P.ConvertSpec[]) : nothing)
         $(trans ? :(__transitions = $P.TransitionRule[]) : nothing)
         $(retires ? :(__retirements = $P.RetireRule[]) : nothing)
+        $(creates ? :(__creates = $P.CreateRule[]) : nothing)
         $(described ? :(__description = nothing; __metadata = Pair{Any, Any}[]) : nothing)
         $(
             coupled ? :(
@@ -531,6 +533,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
             $((convs ? (Expr(:kw, :converts, :__converts),) : ())...),
             $((trans ? (Expr(:kw, :transitions, :__transitions),) : ())...),
             $((retires ? (Expr(:kw, :retirements, :__retirements),) : ())...),
+            $((creates ? (Expr(:kw, :creates, :__creates),) : ())...),
             $((coupled ? (Expr(:kw, :bcs, :__bcs),) : ())...),
             structural = $structural, metadata = $(
                 coupled ?
@@ -954,6 +957,43 @@ function _combine_compound(lines)
     end
     return out
 end
+"""
+`(x[n] ~ rhs for n in R(target) if cond)` (or `x[n] += e`, …) in an update block: the
+neighbor write `Potts._neighbor_update`, which writes `x` at each site `n` of `R` around
+the target where `cond` holds (D-051 Q7). Compound writes read the previous value,
+`x[n] ~ Pre(x[n]) + e`.
+"""
+function _neighbor_gen(l, phase)
+    form = "a neighbor write is `(x[n] ~ … for n in R(target) if …)`"
+    length(l.args) == 2 ||
+        throw(ArgumentError("$form, over one relation; got `$l`"))
+    body, spec = l.args
+    cond = nothing
+    if spec isa Expr && spec.head === :filter
+        length(spec.args) == 2 ||
+            throw(ArgumentError("$form, over one relation; got `$l`"))
+        cond, spec = spec.args[1], spec.args[2]
+    end
+    (spec isa Expr && spec.head === :(=) && spec.args[1] isa Symbol) ||
+        throw(ArgumentError("$form; got `$l`"))
+    n, iter = spec.args
+    (iter isa Expr && iter.head === :call && length(iter.args) == 2) ||
+        throw(ArgumentError("$form: `n` runs over a relation at the target; got `$iter`"))
+    body isa Expr && body.head in _COMPOUND &&
+        (body = first(only(_combine_compound([(body, nothing)]))))
+    isassign = body isa Expr && body.head === :call && body.args[1] === :~ &&
+        length(body.args) == 3
+    isassign || throw(
+        ArgumentError("$form: its body assigns `x[n] ~ …` or `x[n] += …`; got `$body`")
+    )
+    condf = cond === nothing ? :nothing : :($n -> $(rewrite(cond)))
+    return :(
+        Potts._neighbor_update(
+            $phase, $n -> $(_rewrite_eq(body)), $(rewrite(iter.args[1])),
+            $(rewrite(iter.args[2])), $condf
+        )
+    )
+end
 function _strip(ex)
     return if ex isa Expr && ex.head === :block
         only(filter(a -> !(a isa LineNumberNode), ex.args))
@@ -1325,6 +1365,17 @@ function _section!(parts, sec, args, ln = nothing)
         phase = QuoteNode(Symbol(String(sec)[2:end]))
         every = length(args) == 2 ? args[1] : nothing
         for (l, lln) in _combine_compound(_lines_ln(args[end:end], ln))
+            # `(x[n] ~ … for n in R(target) if …)`: a neighbor write (D-051 Q7)
+            if l isa Expr && l.head === :generator
+                every === nothing || throw(
+                    ArgumentError(
+                        "`Every` does not apply to a neighbor write: it runs at every \
+                            accepted copy, in @on_copy"
+                    )
+                )
+                push!(code, _located_push(:__updates, _neighbor_gen(l, phase), lln))
+                continue
+            end
             l = _rewrite_eq(l)
             # `a`, `b` are bound for edge updates (D-169); in any other update
             # `_check_names` rejects them, as it does every name outside the update's scope
@@ -1492,6 +1543,22 @@ function _section!(parts, sec, args, ln = nothing)
         push!(
             code,
             _located_push(list, :($P.$f($domain, $(map(rewrite, rules)...); $(kw...))), ln)
+        )
+    elseif sec === Symbol("@create")
+        isempty(args) && throw(
+            ArgumentError(
+                "@create takes a kind, `when = condition` and `at = Sphere(center, r)`, \
+                    such as `@create b when = mcs == 100, at = Sphere((10.0, 10.0), 3.0)`"
+            )
+        )
+        opts, rules = _options(args[2:end])
+        kw = [Expr(:kw, k, k === :at ? _create_at(v) : rewrite(v)) for (k, v) in opts]
+        push!(
+            code,
+            _located_push(
+                :__creates, :($P.create($(args[1]), $(map(rewrite, rules)...); $(kw...))),
+                ln
+            )
         )
     elseif sec === Symbol("@schedule")
         # `@schedule fields, sweep`: the phases of one MCS in order (D-145), checked here
@@ -1693,6 +1760,15 @@ function _lift_compound(e)
         return Expr(:(=), e.args[1], _lift_compound(e.args[2]))
     end
     return e
+end
+
+# The site set of `@create … at = Sphere(center, r)` (or `Circle`, `HyperSphere`): its
+# center and radius as symbolic expressions (`Potts._create_sphere`), since a
+# GeometryBasics sphere holds numbers only
+function _create_at(v)
+    v isa Expr && v.head === :call && v.args[1] in (:Sphere, :Circle, :HyperSphere) &&
+        length(v.args) == 3 || return rewrite(v)
+    return :(Potts._create_sphere($(rewrite(v.args[2])), $(rewrite(v.args[3]))))
 end
 
 # `when = a, along = b, x => 1` arrives as nested `=`/tuple chains; flatten to options +

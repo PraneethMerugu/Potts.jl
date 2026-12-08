@@ -559,10 +559,12 @@ end
 # Counts of the standard-rule refresh (D-081) run by `refresh_frozen!` and on the host
 # lifecycle path: `device` = [unused, mobile-count change, changed sites], read into `host`
 # at once. The device lifecycle (D-089) keeps its own counts on the device
-# (`_fold_lifecycle!`).
-struct MobileCounters{D, I}
+# (`_fold_lifecycle!`). `kinds` is `frozen_kinds(sys)`, read once: the model's call returns
+# a tuple whose length its type does not hold, so a warm MCS must not call it.
+struct MobileCounters{D, I, K <: Tuple}
     device::D
     host::Vector{I}             # I: `site_index_type` of the lattice (D-253)
+    kinds::K
 end
 
 # a total that is `nothing` when either part is not counted
@@ -1670,11 +1672,15 @@ function _run_entry!(integ::PottsIntegrator, ::LifecyclePhase)
     return nothing
 end
 
+# `_lc_refresh` of a warm MCS, type-stable: the frozen kinds that `_mobility_scratch` read
+# once
+_warm_refresh(m::MaskMobility, sc::MobileCounters) = (; m.frozen, sc.kinds)
+_warm_refresh(m, sc) = nothing
+
 # The lifecycle pipeline (D-089, D-332): enqueued, with the standard-rule mask refresh;
 # then, on the CPU, the fold of an event round (`_host_stage!`)
 function _step_lifecycle!(integ)
-    refresh = integ.mscratch === nothing ? nothing :
-        _lc_refresh(integ.f.sys, integ.ctx.mobility)
+    refresh = _warm_refresh(integ.ctx.mobility, integ.mscratch)
     lc = integ.f.lifecycle
     _stats(integ).launches += run_lifecycle!(
         lc, integ.lcache, integ.state, integ.p, integ.ctx, integ.key, integ.t,
@@ -1691,7 +1697,8 @@ event count is host memory, so an event round folds the pipeline's counts at onc
 of `stats.lifecycle` is current). A device folds them at its host read points only.
 """
 function _host_stage!(integ, D, backend::CPU)
-    _events_on(_stats(integ), backend, D) || return nothing
+    # a round with an event, or a creation (`CreateCells`; `fire` is host memory here)
+    (_events_on(_stats(integ), backend, D) || _lcc_fired(D.rec.cr)) || return nothing
     _fold_lifecycle!(integ; now = integ.t + 1)
     return nothing
 end
@@ -1702,7 +1709,8 @@ _has_pieces(st) = haskey(st.cell, :pieces) || haskey(st.cell, :pieces_full)
 # counters for the standard-rule refresh: only when the mask can change by the standard rule
 _mobility_scratch(backend, prob, ::AllMobile) = nothing
 function _mobility_scratch(backend, prob, ::MaskMobility)
-    frozen_kinds(prob.f.sys) === nothing && return nothing
+    kinds = frozen_kinds(prob.f.sys)
+    kinds === nothing && return nothing
     I = site_index_type(nsites(prob.lattice))
     I <: Int64 && !_atomic64(backend) && throw(
         ArgumentError(
@@ -1712,7 +1720,7 @@ function _mobility_scratch(backend, prob, ::MaskMobility)
                     ROCm or CUDA"
         )
     )
-    return MobileCounters(KernelAbstractions.zeros(backend, I, 3), zeros(I, 3))
+    return MobileCounters(KernelAbstractions.zeros(backend, I, 3), zeros(I, 3), kinds)
 end
 
 # A conversion pass on 2³¹ − 1 sites or more keeps its site indices in Int64 (D-253): the
