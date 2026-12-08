@@ -26,8 +26,8 @@ rules of one domain with different planes or sides.
 - Contact and surface energies per unit boundary length: `contacts(; per_length = true)`.
 - Library terms for adhesion molecules (`Homophilic`, `Heterophilic`), `Aspherity`,
   `ExternalPotential` in CompuCell3D's exact form, `Haptotaxis`.
-- Shape descriptors beyond `major_length`: `minor_length`, `elongation`, `orientation`,
-  `eccentricity` as built-ins.
+- `elongation` (`major_length / minor_length`) as a built-in, and an `orientation` for 3D
+  cells.
 
 ## Motility
 

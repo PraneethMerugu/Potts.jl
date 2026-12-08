@@ -537,6 +537,46 @@ end
     end
     @sweep Metropolis(; temperature = T)
 end
+# The moment-tensor descriptors (W5.3a) before a published model uses them: a nematic
+# alignment energy −μ·e·cos(2(θ − θ₀)) (`eccentricity`, `orientation`) on a hexagonal
+# lattice, and a polar-moment target λ_P (P − P₀)² that stretches face-connected cells on
+# a cubic 3D lattice
+@potts_model AlignedCells begin
+    @kinds medium cell
+    @parameters begin
+        T = 4.0
+        V₀ = 40.0
+        μ = 400.0
+        θ₀ = π / 2
+        J[kind, kind] = [0.0 4.0; 4.0 8.0]
+    end
+    @lattice Lattice((36, 36); geometry = Hexagonal(), neighborhood = Hex(1))
+    @energy begin
+        cells(cell) => (volume - V₀)^2 - μ * eccentricity * cos(2 * (orientation - θ₀))
+        contacts => J[kind, neighbor_kind]
+    end
+    @observed align(cell) ~ eccentricity * cos(2 * (orientation - θ₀))
+    @sweep Metropolis(; temperature = T)
+end
+@potts_model SpreadCells begin
+    @kinds medium cell
+    @parameters begin
+        T = 4.0
+        λ = 10.0
+        λ_P = 0.5
+        P₀ = 100.0
+        J[kind, kind] = [0.0 1.0; 1.0 2.0]
+    end
+    @lattice Lattice((12, 12, 12); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells(cell) => λ * (volume - 27.0)^2 + λ_P * (polar_moment - P₀)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    # in one piece: the target is reached by stretching, not by budding off fragments
+    @constraint connected(old) | (volume[old] == 1)
+    @observed pm(cell) ~ polar_moment
+    @sweep Metropolis(; temperature = T)
+end
 """
 Components of `mask` under `offs` adjacency (closed edges), and how many touch the edge.
 """
@@ -898,5 +938,59 @@ end
         ) < 1.0e-9
         @test split3(true) == 0
         @test split3(false) > 0                                          # control
+    end
+end
+
+@testitem "moment-tensor descriptors: alignment and polar-moment siblings" setup = [
+    SiblingsSetup,
+] tags = [
+    :pottsmodels, :core,
+] begin
+    @testset "moment-tensor descriptors: alignment and polar-moment siblings" begin
+        # four 6 × 6 cells on the hexagonal lattice: the alignment term turns them to θ₀
+        σ = zeros(Int32, 36, 36)
+        for (k, (i, j)) in enumerate(((5, 5), (5, 22), (22, 5), (22, 22)))
+            σ[i:(i + 5), j:(j + 5)] .= k
+        end
+        u0 = [ownership => σ, kind => fill(:cell, 4)]
+        p = PottsProblem(AlignedCells(; name = :a), u0, (0, 1))
+        @test selfcheck(p) < 1.0e-9
+        function alignment(μ)
+            return mean(1:2) do seed
+                sol = solve(
+                    remake(p; tspan = (0, 100), p = [:μ => μ], seed),
+                    SequentialCPM(); saveat = 60:20:100
+                )
+                mean(mean, sol[:align][2:end])
+            end
+        end
+        aligned, free = alignment(400.0), alignment(0.0)
+        @test aligned > 0.5
+        # control: without the term the axes are not along θ₀
+        @test aligned > free + 0.3
+        # 3D: the polar-moment target stretches 27-site cells (a 3 × 3 × 3 cube has
+        # P = 54); face-connected gains need VonNeumann(1) copies (`Local()` connectivity)
+        face3 = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
+        σ3 = zeros(Int32, 12, 12, 12)
+        σ3[2:4, 2:4, 2:4] .= 1
+        σ3[8:10, 7:9, 6:8] .= 2
+        q = PottsProblem(
+            SpreadCells(; name = :s), [ownership => σ3, kind => fill(:cell, 2)], (0, 1)
+        )
+        @test selfcheck(q) < 1.0e-9
+        function spread(λ_P)
+            sol = solve(
+                remake(q; tspan = (0, 60), p = [:λ_P => λ_P], seed = 1),
+                SequentialCPM(; proposal = VonNeumann(1)); saveat = 40:10:60
+            )
+            # every cell stays in one face-connected piece
+            @test all(
+                u -> all(c -> sib_comps(u.ownership .== c, face3)[1] == 1, 1:2), sol.u
+            )
+            return mean(mean, sol[:pm][2:end])
+        end
+        wide, compact = spread(0.5), spread(0.0)
+        @test abs(wide - 100) < 5
+        @test wide > compact + 25                                          # control
     end
 end
