@@ -2369,6 +2369,81 @@ function update(phase::Symbol, e::Every, eqs::AbstractVector{<:Equation})
 end
 
 """
+    _neighbor_update(phase, eq, R, s, cond)
+
+The on-copy neighbor write `@on_copy (x[n] ~ rhs for n in R(target) if cond)`: one
+update that writes `x` at every site `n` of the relation `R` around `s` (the target) where
+`cond` holds. `eq(n)` gives the equation `x[n] ~ rhs` for the bound site `n`, `cond(n)`
+the filter, or `nothing` for none.
+
+The update's left side is `x[gather(n, s, n, cond)]`, with `n` a bound site whose metadata
+holds the relation and `op = :neighbors`; its right side reads `n` bare. `mtkcompile`
+checks the rest (D-051 Q7; `_check_neighbor_write`).
+"""
+function _neighbor_update(phase, eq::F, R, s, cond::C) where {F, C}
+    phase === :on_copy || throw(
+        ArgumentError(
+            "`(x[n] ~ … for n in R(target) if …)` writes neighbor sites at an accepted \
+                copy: use it in @on_copy, not in @$phase"
+        )
+    )
+    R isa Union{CorePotts.AbstractRelationSpec, RelationRef, ShellRelation} || throw(
+        ArgumentError(
+            "@on_copy: `for n in $R($s)` does not iterate a relation; a neighbor write " *
+                "loops over a relation at the target, e.g. `for n in Moore(1)(target)`"
+        )
+    )
+    n = _tag(
+        _sym(Symbol(:n_, _next_number!())),
+        Entity(:bound, :n, nothing, (; relation = R, op = :neighbors))
+    )
+    e = eq(n)
+    e isa Equation || throw(
+        ArgumentError(
+            "@on_copy: a neighbor write assigns one scalar site variable, " *
+                "`(x[n] ~ … for n in R(target))`; got `$e`"
+        )
+    )
+    lhs = _unwrap(e.lhs)
+    (
+        iscall(lhs) && operation(lhs) === value_at && length(arguments(lhs)) == 2 &&
+            isequal(_unwrap(arguments(lhs)[2]), _unwrap(n))
+    ) || throw(
+        ArgumentError(
+            "@on_copy: the left side of a neighbor write is the variable at the bound \
+                site, `x[n] ~ … for n in R(target)`; got `$(e.lhs)`"
+        )
+    )
+    c = cond === nothing ? true : cond(n)
+    at = gather(n, _unwrap(s), n, _unwrap(c))
+    return Update(phase, value_at(arguments(lhs)[1], at) ~ e.rhs, 1)
+end
+
+"""
+The neighbor write of an update (`_neighbor_update`) as `(; x, n, anchor, cond, relation)`:
+the variable, the bound site, the anchor, the filter and the relation; `nothing` for any
+other update.
+"""
+function _neighbor_write(u)
+    lhs = _unwrap(u.eq.lhs)
+    (iscall(lhs) && operation(lhs) === value_at && length(arguments(lhs)) == 2) ||
+        return nothing
+    x, idx = arguments(lhs)
+    idx = _unwrap(idx)
+    (iscall(idx) && operation(idx) === gather) || return nothing
+    n, anchor, _, cond = arguments(idx)
+    ni = info(n)
+    (ni !== nothing && get(ni.options, :op, nothing) === :neighbors) || return nothing
+    return (; x, n, anchor, cond, relation = ni.options.relation)
+end
+"""The left side of a neighbor write as written: `x[n for n in R(target)]`."""
+function _neighbor_lhs_string(w)
+    R = w.relation
+    r = R isa RelationRef ? R.name : R isa ShellRelation ? :shell : R
+    return "$(info(w.x).name)[n for n in $r($(w.anchor))]"
+end
+
+"""
     @divide cells(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
     @divide clusters(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
 

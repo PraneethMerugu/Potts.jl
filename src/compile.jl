@@ -631,6 +631,15 @@ function _compile_bound(
             ]
         end
         any(E -> any(==((i.role, i.name)), _uses(E)), readers) && _located(sys, u) do
+            _neighbor_write(u) === nothing || throw(
+                PottsCompileError(
+                    "an energy reads `$(i.name)`, which the on-copy neighbor write " *
+                        "`$(_neighbor_lhs_string(_neighbor_write(u)))` sets around the \
+                            target; ΔH does not apply neighbor writes, so no energy may \
+                            read a neighbor-written variable (read a copy of it, kept in \
+                            an @after_mcs update)"
+                )
+            )
             throw(
                 PottsCompileError(
                     "an energy reads `$(i.name)`, which this on-copy update writes; ΔH " *
@@ -916,7 +925,7 @@ function _compile_bound(
         haskey(writers, k) && _located(sys, u) do
             throw(
                 PottsCompileError(
-                    "`$(u.eq.lhs)` is already written " *
+                    "`$(_target_key(u)[2])` is already written " *
                         "@$(u.phase)$(u.every == 1 ? "" : " Every($(u.every))") by \
                             `$(writers[k].eq)`; combine contributions with `+=` or in one \
                             equation"
@@ -1134,6 +1143,17 @@ function _compile_bound(
     source_read = -1
     source_write = -1
     oncopy = get(updates, (:on_copy, :proposal), Update[])
+    relrad(spec) = spec isa ShellRelation ? 1 :
+        rad(spec isa RelationRef ? _p(sys, :relations)[spec.name] : spec)
+    # neighbor writes (D-051 Q7): the commit writes up to `write_radius` from the target,
+    # and a read anchored at a written neighbor `n` reaches that much further
+    _check_neighbor_writes(sys, oncopy, lat)
+    neighbor_radius = Dict{Any, Int}()
+    for u in oncopy
+        w = _neighbor_write(u)
+        w === nothing || (neighbor_radius[_unwrap(w.n)] = relrad(w.relation))
+    end
+    write_radius = maximum(values(neighbor_radius); init = 0)
     for x in Any[
             (drive === nothing ? () : (drive,))..., (
                 c.expr
@@ -1143,23 +1163,21 @@ function _compile_bound(
             _p(sys, :sweep).temperature,
         ]
         for (ni, anchor) in _gathers(x)
-            spec = ni.options.relation
-            r = if spec isa ShellRelation
-                1
-            else
-                rad(spec isa RelationRef ? _p(sys, :relations)[spec.name] : spec)
-            end
+            r = relrad(ni.options.relation)
+            beyond = Ref(0)
+            _walk(y -> (beyond[] = max(beyond[], get(neighbor_radius, y, 0))), anchor)
             if _uses_builtin(anchor, :source)
                 source_read = max(source_read, r)
             else
-                radius_read = max(radius_read, r)
+                radius_read = max(radius_read, r + beyond[])
             end
         end
     end
     # `act[source] ~ …` writes at the source
     for u in oncopy
         idx = arguments(_unwrap(u.eq.lhs))[2]
-        _uses_builtin(idx, :source) && (source_write = max(source_write, 0))
+        _neighbor_write(u) === nothing && _uses_builtin(idx, :source) &&
+            (source_write = max(source_write, 0))
     end
 
     # fields step double-buffered; synchronous updates read previous values from snapshots
@@ -1240,7 +1258,7 @@ function _compile_bound(
         uses_euler_full,
         euler_full_column, cluster_division,
         needs_moments, relations, contact_spec, proposal_spec, gather_names,
-        Footprint(; read = radius_read, source_read, source_write),
+        Footprint(; read = radius_read, write = write_radius, source_read, source_write),
         scratch, schedule, pre_snapshots, update_pops, energy_snapshots,
         cell_ode_pops, discrete, discrete_pops,
         contact_trackers, authored, ode_systems, initialization, uses_pieces,
@@ -2519,8 +2537,12 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                     (u.eq.lhs, u.eq.rhs)
                 )
                 env = _proposal_env(T, rn)
-                lower(u.eq.rhs, env)
-                _write(_unwrap(u.eq.lhs), :v, env)
+                if _neighbor_write(u) === nothing
+                    lower(u.eq.rhs, env)
+                    _write(_unwrap(u.eq.lhs), :v, env)
+                else
+                    _neighbor_commit(u, env)
+                end
             else
                 r = info(_unwrap(u.eq.lhs)).role
                 renv = if r === :cell
@@ -2726,6 +2748,128 @@ function _energy_centroid_error(name)
             "reads and that shift is not part of ΔH; read it in cell " *
             "updates or @observed, or use `displacement(c, k)` in a @drive"
     )
+end
+
+"""
+Neighbor writes (D-051 Q7, `_neighbor_update`): `x[n] ~ … for n in R(target)` sets a site
+variable or field at the sites of a relation around the target. The commit computes every
+value from the state before its writes, so a neighbor write reads a neighbor-written
+variable only at the target or, its own variable, at its own site `n`. A variable has one
+neighbor write, and besides it only a write at the target. `lat` is the core lattice.
+"""
+function _check_neighbor_writes(sys, oncopy, lat)
+    written = Dict{Symbol, Any}()                 # name => the bound site of its write
+    for u in oncopy
+        w = _neighbor_write(u)
+        w === nothing && continue
+        lhs = _neighbor_lhs_string(w)
+        i = info(w.x)
+        _located(sys, u) do
+            i.role in (:site, :field) || throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: a neighbor write sets a site variable or field at \
+                        the sites around the target; `$(i.name)` is a $(i.role) variable \
+                        (write a cell variable at `new` or `old`)"
+                )
+            )
+            haskey(i.options, :lattice_level) && throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: `$(i.name)` has `lattice_level = \
+                        $(i.options.lattice_level)`, and a node of its grid holds a block \
+                        of sites; a neighbor write sets a site-level variable or field"
+                )
+            )
+            isequal(_unwrap(w.anchor), _unwrap(B.target)) || throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: a neighbor write runs over a relation at the \
+                        target, `for n in R(target)`; the spacing of the checkerboard is \
+                        counted from the target"
+                )
+            )
+            if !(w.relation isa ShellRelation)
+                spec = w.relation isa RelationRef ? _p(sys, :relations)[w.relation.name] :
+                    w.relation
+                any(o -> all(iszero, o), CP.relation(spec, lat).offsets) && throw(
+                    PottsCompileError(
+                        "@on_copy `$lhs`: the relation includes the target itself \
+                            (`include_self = true`); write the target with `$(i.name)\
+                            [target] ~ …` and the neighbors over a relation without it"
+                    )
+                )
+            end
+            haskey(written, i.name) && throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: `$(i.name)` already has a neighbor write; write it \
+                        over one relation, in one equation"
+                )
+            )
+        end
+        written[i.name] = _unwrap(w.n)
+    end
+    isempty(written) && return nothing
+    for u in oncopy
+        _neighbor_write(u) === nothing || continue
+        x, idx = arguments(_unwrap(u.eq.lhs))
+        i = info(x)
+        (
+            i !== nothing && haskey(written, i.name) &&
+                !isequal(_unwrap(idx), _unwrap(B.target))
+        ) || continue
+        _located(sys, u) do
+            throw(
+                PottsCompileError(
+                    "@on_copy writes `$(_indexed_string(_unwrap(u.eq.lhs)))` and a \
+                        neighbor write of `$(i.name)`; besides its neighbor write, a \
+                        variable is written at the target only (`$(i.name)[target] ~ …`)"
+                )
+            )
+        end
+    end
+    for u in oncopy
+        w = _neighbor_write(u)
+        w === nothing && continue
+        own = (info(w.x).name, _unwrap(w.n))
+        for x in (u.eq.rhs, w.cond)
+            bad = _neighbor_read(x, written, own)
+            bad === nothing || _located(sys, u) do
+                throw(
+                    PottsCompileError(
+                        "@on_copy `$(_neighbor_lhs_string(w))` reads `$bad`, which a \
+                            neighbor write sets: the copy's writes land one neighbor \
+                            after another, so a neighbor write reads a neighbor-written \
+                            variable at the target, or its own variable at its own site \
+                            `n`; snapshot other reads in an aux variable at @before_mcs"
+                    )
+                )
+            end
+        end
+    end
+    return nothing
+end
+# the first read in `x` of a neighbor-written variable (`written`) other than at the target
+# or, for the write's own variable `own[1]`, at its bound site `own[2]`; `nothing` if none
+function _neighbor_read(x, written, own)
+    x = _unwrap(x)
+    x isa SymbolicUtils.BasicSymbolic || return nothing
+    if iscall(x) && operation(x) === value_at && length(arguments(x)) == 2
+        v, idx = map(_unwrap, arguments(x))
+        iscall(v) && operation(v) isa ModelingToolkitBase.Pre &&
+            (v = _unwrap(arguments(v)[1]))
+        i = info(v)
+        if i !== nothing && haskey(written, i.name)
+            isequal(idx, _unwrap(B.target)) && return nothing
+            i.name === own[1] && isequal(idx, own[2]) && return nothing
+            return x
+        end
+    end
+    i = info(x)
+    i !== nothing && i.role in (:site, :field) && haskey(written, i.name) && return x
+    (iscall(x) && !_is_quantity_call(i)) || return nothing
+    for a in arguments(x)
+        bad = _neighbor_read(a, written, own)
+        bad === nothing || return bad
+    end
+    return nothing
 end
 
 # `centroid(c, k)` and `separation` in copy scope: drives read them before the copy

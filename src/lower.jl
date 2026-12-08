@@ -1555,6 +1555,15 @@ function _lower_population(args, env)
     end
 end
 
+# a gather's offsets: `(length, table)` expressions; the target's shell (`shell(s)`) is a
+# fixed offset table of the lattice, not a context relation
+function _gather_offsets(spec, env)
+    spec isa ShellRelation && return :(length(CorePotts.shell_offsets(ctx.lattice))),
+        :(CorePotts.shell_offsets(ctx.lattice))
+    rel = spec isa RelationRef ? spec.name : env.relname[spec]
+    return :(length(ctx.$rel)), :(ctx.$rel.offsets)
+end
+
 function _lower_gather(args, env)
     n, anchor, body, cond = args
     _uses_builtin(anchor, :position) &&
@@ -1563,15 +1572,7 @@ function _lower_gather(args, env)
     ni = info(n)
     spec = ni.options.relation
     T = env.T
-    # the target's shell (`shell(s)`) is a fixed offset table of the lattice, not a
-    # context relation
-    if spec isa ShellRelation
-        len, offs = :(length(CorePotts.shell_offsets(ctx.lattice))),
-            :(CorePotts.shell_offsets(ctx.lattice))
-    else
-        rel = spec isa RelationRef ? spec.name : env.relname[spec]
-        len, offs = :(length(ctx.$rel)), :(ctx.$rel.offsets)
-    end
+    len, offs = _gather_offsets(spec, env)
     nsym = Symbol(nameof(_unwrap(n)))
     # names derived from the (unique) bound variable: deterministic, so rebuilding a problem
     # yields the same generated function and never recompiles
