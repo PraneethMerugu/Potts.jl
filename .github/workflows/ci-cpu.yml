@@ -13,17 +13,19 @@
 # dependency lock only when this run succeeded and its Manifest equals ci.yml's (D-272,
 # plan §2.5), so a dispatch with `update_deps` must go to both workflows.
 #
+# A push that changes only files no test reads (design notes, agent memory) runs no job;
+# every other push runs all 20 (affected.jl `--any`).
+#
 # Named "CI (CPU)", not "CI": tools/pc/ci-busy.sh counts only rocm-pc workflows, so gates on
 # the PC do not wait for these cloud jobs. The jobs restore the depot that cache-warm.yml
 # saves and save nothing.
 name: CI (CPU)
 
 on:
+  # Every push to `main`: the matrix job decides. No `paths-ignore`, because tests read some
+  # files under docs/design (affected.jl's readers).
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/design/**'
-      - 'docs/agent-memory/**'
   workflow_dispatch:
     inputs:
       update_deps:
@@ -48,18 +50,34 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.jobs.outputs.matrix }}
+      count: ${{ steps.jobs.outputs.count }}
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.13'
       - id: jobs
-        name: Every job of .github/ci/affected.jl, with coverage
-        run: julia --startup-file=no .github/ci/affected.jl --all --cov >> "$GITHUB_OUTPUT"
+        name: Every job of .github/ci/affected.jl, with coverage, when the push affects one
+        # A push selects every job when any of its paths selects a job (`--any`), and none
+        # when it changes only files that no test reads (design notes, agent memory). A
+        # dispatch, or a push whose base is not at hand, runs every job.
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] &&
+            [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+            git fetch --quiet --depth=1 origin "$BEFORE"; then
+            julia --startup-file=no .github/ci/affected.jl --any --cov --base="$BEFORE" \
+              >> "$GITHUB_OUTPUT"
+          else
+            julia --startup-file=no .github/ci/affected.jl --all --cov >> "$GITHUB_OUTPUT"
+          fi
 
   test:
     name: ${{ matrix.name }}
     needs: matrix
+    if: needs.matrix.outputs.count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -120,8 +138,8 @@ jobs:
 
   summary:
     name: Summary (results, coverage, Manifest, weights)
-    needs: test
-    if: ${{ !cancelled() }}
+    needs: [matrix, test]
+    if: ${{ !cancelled() && needs.matrix.outputs.count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -173,9 +191,11 @@ jobs:
           path: manifest/Manifest.toml
           retention-days: 30
       - name: Coverage summary across all jobs (non-gating, H4)
+        continue-on-error: true
         if: ${{ hashFiles('cov/**/coverage-root.txt') != '' }}
         run: julia --startup-file=no .github/ci/coverage_summary.jl --roots cov/*
       - name: Shard weights from these runs
+        continue-on-error: true
         # the per-file seconds of this run's jobs, as each test directory's
         # shard_weights.toml (refresh by hand when a shard drifts, plan §2.3)
         run: |
