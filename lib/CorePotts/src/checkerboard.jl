@@ -281,12 +281,12 @@ end
 # count 0 (`_compact_pairs!`); c ≤ capacity
 @kernel function recenter_kernel!(a)
     c = @index(Global, Linear)
-    _between_sweeps!(a.st.cell, a.ctx.lattice, c)
+    _between_sweeps!(a.st.cell, a.ctx, c)
 end
-@inline function _between_sweeps!(cell, lat, c)
-    _has_pairs(cell) && _compact_pairs!(cell, c)
+@inline function _between_sweeps!(cell, ctx, c)
+    _contact_pairs(ctx) === nothing || _compact_pairs!(cell, c)
     # bounds: launched over 1:capacity, the length of the cell columns
-    _has_anchor(cell) && _recenter!(cell, lat, c, @inbounds cell.volume[c])
+    _has_anchor(cell) && _recenter!(cell, ctx.lattice, c, @inbounds cell.volume[c])
     return nothing
 end
 @inline _has_anchor(::NamedTuple{K}) where {K} = :anchor in K
@@ -475,7 +475,7 @@ function checkerboard_mcs!(
         launches += 1
     end
     # the moments re-center, the contact pair rows compact
-    if _has_anchor(a0.st.cell) || _has_pairs(a0.st.cell)
+    if _has_anchor(a0.st.cell) || _contact_pairs(a0.ctx) !== nothing
         cache.recenter!(a0; ndrange = length(a0.st.cell.volume))
         launches += 1
     end

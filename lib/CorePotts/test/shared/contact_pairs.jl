@@ -126,15 +126,21 @@ end
 
 function cp_problem(
         st, lat, rel; tmax = 20, commit! = cp_commit!, T = Float64, seed = 3, V0 = 25,
-        proposal = Moore(1)
+        proposal = Moore(1), pairs = rel, sys = nothing
     )
-    f = CPMFunction(gg_delta_H; commit!, temperature = gg_temperature)
+    f = CPMFunction(gg_delta_H; commit!, temperature = gg_temperature, sys)
     p = merge(gg_params(T), (; V0 = T(V0), T = T(12)))
     return PottsProblem(
         f, st, lat, (0, tmax), p; contact = rel, proposal,
-        relations = (; contact_pairs = ContactPairs(rel)), seed
+        relations = (; contact_pairs = ContactPairs(pairs)), seed
     )
 end
+
+# A model description that declares that the copy step reads no named relation, as a
+# symbolic layer may: the checkerboard spacing then covers the store only through its own
+# term (`_copy_step_reach`)
+struct CPDeclared end
+CorePotts.copy_step_relations(::CPDeclared, f) = ()
 
 # a saved state with host arrays (a device run)
 cp_host(u) = (; ownership = Array(u.ownership), cell = map(Array, u.cell))

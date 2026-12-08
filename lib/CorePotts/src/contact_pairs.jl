@@ -81,7 +81,21 @@ end
 # resolved without the weights: each link counts once
 relation(c::ContactPairs, l::Lattice) = ContactPairs(_pairs(relation(c.relation, l)))
 radius(c::ContactPairs) = radius(c.relation)
-_contact_pairs(ctx) = haskey(ctx, :contact_pairs) ? ctx.contact_pairs : nothing
+# the store of a context: a `ContactPairs` under the name `contact_pairs`, else `nothing`
+_contact_pairs(ctx) = haskey(ctx, :contact_pairs) ? _as_pairs(ctx.contact_pairs) : nothing
+_as_pairs(c::ContactPairs) = c
+_as_pairs(c) = nothing
+# `PottsProblem`: the relation name `contact_pairs` takes only a store
+function _check_pairs_name(relations)
+    haskey(relations, :contact_pairs) || return nothing
+    relations[:contact_pairs] isa ContactPairs || throw(
+        ArgumentError(
+            "the relation name `contact_pairs` is reserved for the per-pair contact store: \
+                pass `ContactPairs(relation)`, or give the relation another name"
+        )
+    )
+    return nothing
+end
 
 # whether the cell columns hold a store, and the contact-point sums (type-level)
 @inline _has_pairs(::NamedTuple{K}) where {K} = :pair_cell in K
@@ -156,7 +170,7 @@ function contact_pair_state(
     if anchor !== nothing
         cell = merge(cell, (; pair_sum = zeros(Int32, N * degree, ncell)))
     end
-    _fill_pairs!(cell, σ, lat, rel, anchor)
+    _fill_pairs!(cell, σ, lat, rel, anchor, "contact_pair_state: pass a larger `degree`")
     return (; cell, model = NamedTuple{(PAIR_STATUS,)}((zeros(UInt32, 1),)))
 end
 
@@ -178,8 +192,8 @@ end
 
 # The links of σ into the zeroed host columns `cell`, each row in increasing partner
 # number; the sums relative to `anchor` (a `N × ncell` matrix) when the columns have them.
-# Throws when a row has fewer slots than partners.
-function _fill_pairs!(cell, σ, lat::Lattice{N}, rel, anchor) where {N}
+# Throws when a row has fewer slots than partners, with the caller's `hint`.
+function _fill_pairs!(cell, σ, lat::Lattice{N}, rel, anchor, hint::String) where {N}
     pairs = Dict{Tuple{Int32, Int32}, Tuple{Int32, NTuple{N, Int}}}()
     for i in 1:nsites(lat)
         c = Int32(σ[i])
@@ -203,8 +217,8 @@ function _fill_pairs!(cell, σ, lat::Lattice{N}, rel, anchor) where {N}
         j = filled[c] += 1
         j <= D || throw(
             ArgumentError(
-                "contact_pair_state: cell $c touches $(count(k -> k[1] == c, keys(pairs))) \
-                    cells, more than `degree = $D` slots; pass a larger `degree`"
+                "cell $c touches $(count(k -> k[1] == c, keys(pairs))) cells, more than \
+                    `degree = $D` slots of the contact pair store; $hint"
             )
         )
         cell.pair_cell[j, c] = q
@@ -284,7 +298,11 @@ end
     _has_pair_sums(cell) || return nothing
     δ = min_image(lat, x, anchor(cell, c, Val(N)))
     for e in 1:N
-        # unchecked: |2δ + d| ≤ 2 × the lattice side + the relation radius < 2^31
+        # unchecked: |δ| ≤ the lattice side (the minimum image), so |2δ + d| ≤ 2 × the side
+        # + the relation radius fits Int32. The slot's sum adds one such value per link and
+        # stays within count × (2 × the cell's extent about its anchor + the radius), which
+        # fits Int32 while that product is below 2^31 (for example 10^5 links of a cell
+        # 10^4 sites across).
         v = (2 * δ[e] + d[e]) % Int32
         Atomix.@atomic cell.pair_sum[(j - 1) * N + e, c] += s * v
     end
@@ -296,8 +314,9 @@ end
 @inline function _pair_slot!(ids, status, c, q)
     q32 = q % Int32                              # a cell number fits Int32 (σ's type)
     for j in 1:size(ids, 1)
-        # bounds: j over the rows of ids; c is a cell number ≤ capacity, its columns
-        cur = @inbounds ids[j, c]
+        # bounds: j over the rows of ids; c is a cell number ≤ capacity, its columns. An
+        # atomic load: another work item may be inserting into this slot.
+        cur = @inbounds Atomix.@atomic :monotonic ids[j, c]
         cur == q32 && return j
         if cur == Int32(0)
             old, ok = Atomix.@atomicreplace ids[j, c] Int32(0) => q32
@@ -367,7 +386,8 @@ end
 end
 
 # every row after a host sweep (`SequentialCPM`); no code without a store
-_compact_pairs_host!(cell) = _has_pairs(cell) ? _compact_rows!(cell) : nothing
+_compact_pairs_host!(cell, ::Nothing) = nothing
+_compact_pairs_host!(cell, ::ContactPairs) = _compact_rows!(cell)
 function _compact_rows!(cell)
     for c in axes(cell.pair_cell, 2)
         _compact_pairs!(cell, c)
@@ -381,6 +401,14 @@ end
 Return the slot of cell `n` in cell `c`'s row of the per-pair contact store, or `0` if `n`
 is not there. The slot may hold a count of 0 until the compaction after the sweep. It works
 on the device and on the host.
+
+# Reads during a sweep
+Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
+A slot may hold a count of 0 until the compaction after the sweep. On `CheckerboardCPM`,
+another work item may change a slot while it is read: each count and each sum is read
+atomically, but a count and its sums are not read together. The slot order follows the
+order of the inserts, so it can differ between runs and backends; look partners up by
+number, not by slot. Between sweeps the rows are compacted and exact.
 
 # Arguments
 - `cell`: the cell state, with the columns of [`contact_pair_state`](@ref).
@@ -408,6 +436,14 @@ end
 Return the number of links between cells `c` and `n` in the per-pair contact store (0 if
 they do not touch, or if `n` is the medium). It works on the device and on the host.
 
+# Reads during a sweep
+Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
+A slot may hold a count of 0 until the compaction after the sweep. On `CheckerboardCPM`,
+another work item may change a slot while it is read: each count and each sum is read
+atomically, but a count and its sums are not read together. The slot order follows the
+order of the inserts, so it can differ between runs and backends; look partners up by
+number, not by slot. Between sweeps the rows are compacted and exact.
+
 # Arguments
 - `cell`: the cell state, with the columns of [`contact_pair_state`](@ref).
 - `c`, `n`: cell numbers.
@@ -431,8 +467,14 @@ relative to the centroid of `c`.
 
 The point and the centroid are both formed from integer sums about `c`'s anchor, so the
 difference is exact up to the one division in `T`. It works on the device and on the host.
-The slot's count must not be 0, and the cell must keep the moment trackers and the
-contact-point sums.
+The cell must keep the moment trackers and the contact-point sums.
+
+The slot's count must be positive: with a count of 0 the result is not finite, which fails
+the run as a non-finite energy change. During a sweep a slot can hold a count of 0, so
+check [`pair_contacts`](@ref) (or the count) first; the other caveats of reads during a
+sweep are those of [`pair_contacts`](@ref). The offset is in the lattice's index
+coordinates, as the moment trackers; on a hexagonal lattice these are not Cartesian
+(compare [`embed`](@ref)).
 
 # Arguments
 - `T`: the float type of the result.
@@ -471,15 +513,32 @@ function _rebuild_contact_pairs!(stats, st, σ, lat, cp::ContactPairs)
         h = merge(h, (; pair_sum = zeros(Int32, size(cell.pair_sum))))
         anchor = to_host(stats, cell.anchor)
     end
-    _fill_pairs!(h, σ, lat, cp.relation, anchor)
+    _fill_pairs!(
+        h, σ, lat, cp.relation, anchor,
+        "rebuild_trackers!: build the state with a larger `degree` (`contact_pair_state`)"
+    )
     counted_copy!(stats, cell.pair_cell, h.pair_cell)
     counted_copy!(stats, cell.pair_count, h.pair_count)
     _has_pair_sums(cell) && counted_copy!(stats, cell.pair_sum, h.pair_sum)
+    # the store is exact again: a full row recorded before the rebuild no longer applies
+    m = st.model
+    m isa NamedTuple && haskey(m, PAIR_STATUS) && fill!(getfield(m, PAIR_STATUS), 0x0)
     return nothing
 end
 
 # `init`'s checks of a problem with a store (`_preflight`)
-_check_contact_pairs(prob, ::Nothing) = nothing
+function _check_contact_pairs(prob, ::Nothing)
+    cell = prob.u0.cell
+    (_has_pairs(cell) || _has_pair_sums(cell)) && throw(
+        ArgumentError(
+            "the state has the columns of a per-pair contact store (`pair_cell`, \
+                `pair_sum`) and the problem has no store: pass \
+                `relations = (; contact_pairs = ContactPairs(relation))`, or rename the \
+                columns"
+        )
+    )
+    return nothing
+end
 function _check_contact_pairs(prob, cp::ContactPairs)
     cell = prob.u0.cell
     model = prob.u0.model
@@ -493,10 +552,29 @@ function _check_contact_pairs(prob, cp::ContactPairs)
                 into the state"
         )
     )
-    size(cell.pair_cell) == size(cell.pair_count) || throw(
+    D, ncell = size(cell.pair_cell)
+    size(cell.pair_count) == (D, ncell) || throw(
         ArgumentError(
             "the contact pair store: `pair_cell` and `pair_count` differ in size; build \
                 both with `contact_pair_state`"
+        )
+    )
+    # the slots are found by an Int32 compare-and-swap; the sums are indexed per slot
+    N = ndims(prob.lattice)
+    (
+        eltype(cell.pair_cell) == Int32 && eltype(cell.pair_count) == Int32 &&
+            (!_has_pair_sums(cell) || eltype(cell.pair_sum) == Int32)
+    ) || throw(
+        ArgumentError(
+            "the contact pair store needs `Int32` columns; build them with \
+                `contact_pair_state`"
+        )
+    )
+    _has_pair_sums(cell) && size(cell.pair_sum) != (N * D, ncell) && throw(
+        ArgumentError(
+            "the contact pair store: `pair_sum` has size $(size(cell.pair_sum)), not \
+                $((N * D, ncell)) (N × degree rows, one column per cell); build it with \
+                `contact_pair_state`"
         )
     )
     _has_pair_sums(cell) && !haskey(cell, :anchor) && throw(
@@ -539,13 +617,12 @@ function _check_pair_status!(integ, model::NamedTuple)
     haskey(model, PAIR_STATUS) || return nothing
     s = _readback(_stats(integ), getfield(model, PAIR_STATUS))
     s == 0 && return nothing
-    code = SciMLBase.ReturnCode.Failure
-    if integ.retcode != code
-        D = size(integ.state.cell.pair_cell, 1)
-        @warn "the run failed at MCS $(integ.t): the contact pair row of cell $(Int(s)) \
-            had no free slot of its $D (a cell touched more cells in one MCS); build the \
-            state with a larger `degree` (`contact_pair_state`)"
-    end
-    integ.retcode = code
+    # an earlier failure (for example `Unstable`) keeps its code
+    integ.retcode == SciMLBase.ReturnCode.Default || return nothing
+    D = size(integ.state.cell.pair_cell, 1)
+    @warn "the run failed: the contact pair row of cell $(Int(s)) had no free slot of its \
+        $D (a cell touched more cells in one MCS), detected at MCS $(integ.t); build the \
+        state with a larger `degree` (`contact_pair_state`)"
+    integ.retcode = SciMLBase.ReturnCode.Failure
     return nothing
 end

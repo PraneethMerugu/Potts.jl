@@ -38,7 +38,8 @@ the state, and a different `frozen` mask is an `ArgumentError`.
   without one (`SequentialCPM()`).
 - `relations = (;)`: named relations (for example `(; surface = Moore(1))`), resolved on
   `lattice` and exposed as `ctx.surface`, …. The names `contact`, `proposal`, `lattice`,
-  `mobility`, `mcs` and `spacing` are reserved.
+  `mobility`, `mcs` and `spacing` are reserved, and the name `contact_pairs` takes only a
+  [`ContactPairs`](@ref).
 - `spacing = nothing`: the lattice spacing per axis, exposed as `ctx.spacing` to field
   primitives; `ndims(lattice)` positive numbers in the model's float type (`Float32` for
   Metal). `nothing`: spacing 1 on every axis (`ctx.spacing` is not set).
@@ -120,6 +121,7 @@ Base.@nospecializeinfer function _problem(
     any(in((:contact, :proposal, :lattice, :mobility, :mcs, :spacing)), keys(relations)) &&
         throw(ArgumentError("relation names `contact`, `proposal`, `lattice`, `mobility`, \
             `mcs`, `spacing` are reserved"))
+    _check_pairs_name(relations)
     rs = map(r -> relation(r, lattice), NamedTuple(relations))
     h = spacing === nothing ? nothing : Tuple(spacing)
     h === nothing || (length(h) == ndims(lattice) && all(x -> x > 0, h)) ||
@@ -1590,7 +1592,7 @@ function _sequential_sweep!(integ::PottsIntegrator, ctx, part::NTuple{2, Int})
         )
     end
     # the per-pair contact store drops its slots of count 0 after the sweep
-    _compact_pairs_host!(integ.state.cell)
+    _compact_pairs_host!(integ.state.cell, _contact_pairs(ctx))
     _stats(integ).accepted = max(_stats(integ).accepted, 0) + acc
     tracked === nothing || (_stats(integ).accepted_energy_change += tracked)
     status != 0 && (integ.retcode = _status_code(status))

@@ -83,34 +83,67 @@ end
     @testset "refusals" begin
         σ = Int32[1 1 2 2; 1 1 2 2; 0 0 3 3; 0 0 3 3]
         lat = Lattice((4, 4); boundary = Closed())
-        @test_throws "degree = 0" contact_pair_state(σ, lat, VonNeumann(1), 3; degree = 0)
-        @test_throws "more than `degree = 1`" contact_pair_state(
+        err = @test_throws ArgumentError contact_pair_state(
+            σ, lat, VonNeumann(1), 3; degree = 0
+        )
+        @test occursin("degree", err.value.msg)
+        err = @test_throws ArgumentError contact_pair_state(
             σ, lat, VonNeumann(1), 3; degree = 1
         )
-        @test_throws "origin" contact_pair_state(σ, lat, Moore(1, true), 3; degree = 2)
-        @test_throws "symmetric" contact_pair_state(
+        @test occursin("degree", err.value.msg)
+        err = @test_throws ArgumentError contact_pair_state(
+            σ, lat, Moore(1, true), 3; degree = 2
+        )
+        @test occursin("origin", err.value.msg)
+        err = @test_throws ArgumentError contact_pair_state(
             σ, lat, CorePotts.Relation{2, 2}((Int32.((1, 0)), Int32.((0, 1)))), 3;
             degree = 2
         )
+        @test occursin("symmetric", err.value.msg)
         st, lat = cp_state((30, 24), 5, Moore(1); degree = 16)
         prob = cp_problem(st, lat, Moore(1))
         # the columns, the status word, the moments with the sums
         bare = initial_state(
             st.ownership, st.cell.kind; cell = (; st.cell.anchor, st.cell.m1, st.cell.m2)
         )
-        @test_throws "contact_pair_state" init(remake(prob; u0 = bare), SequentialCPM())
+        err = @test_throws ArgumentError init(remake(prob; u0 = bare), SequentialCPM())
+        @test occursin("contact_pair_state", err.value.msg)
         nosums = initial_state(
             st.ownership, st.cell.kind;
             cell = (; st.cell.pair_cell, st.cell.pair_count, st.cell.pair_sum),
             model = st.model
         )
-        @test_throws "init_moments" init(remake(prob; u0 = nosums), SequentialCPM())
+        err = @test_throws ArgumentError init(remake(prob; u0 = nosums), SequentialCPM())
+        @test occursin("init_moments", err.value.msg)
+        # columns of the wrong size or type
+        short = initial_state(
+            st.ownership, st.cell.kind;
+            cell = merge(st.cell, (; pair_sum = st.cell.pair_sum[1:(end - 1), :])),
+            model = st.model
+        )
+        err = @test_throws ArgumentError init(remake(prob; u0 = short), CheckerboardCPM())
+        @test occursin("pair_sum", err.value.msg)
+        wide = initial_state(
+            st.ownership, st.cell.kind;
+            cell = merge(st.cell, (; pair_cell = Int64.(st.cell.pair_cell))),
+            model = st.model
+        )
+        err = @test_throws ArgumentError init(remake(prob; u0 = wide), SequentialCPM())
+        @test occursin("Int32", err.value.msg)
+        # the columns without a store
+        nostore = PottsProblem(
+            CPMFunction(gg_delta_H; commit! = cp_commit!, temperature = gg_temperature),
+            st, lat, (0, 1), prob.p; contact = Moore(1)
+        )
+        err = @test_throws ArgumentError init(nostore, SequentialCPM())
+        @test occursin("ContactPairs", err.value.msg)
         # a lifecycle and a conversion pass do not rebuild the store yet
         lc = Lifecycle((st, p, ctx, key, mcs, c) -> EVENT_NONE)
         f = CPMFunction(
             gg_delta_H; commit! = cp_commit!, temperature = gg_temperature, lifecycle = lc
         )
-        @test_throws "lifecycle" init(remake(prob; f), SequentialCPM())
+        err = @test_throws ArgumentError init(remake(prob; f), SequentialCPM())
+        @test occursin("Lifecycle", err.value.msg)
         pass = CorePotts.ConvertPass(
             (st, p, ctx, key, mcs, i) -> Int32(0), (args...) -> false;
             init! = (args...) -> nothing
@@ -119,9 +152,27 @@ end
             gg_delta_H; commit! = cp_commit!, temperature = gg_temperature,
             phases = Phases(; after_mcs = (pass,))
         )
-        @test_throws "conversion pass" init(remake(prob; f), CheckerboardCPM())
+        err = @test_throws ArgumentError init(remake(prob; f), CheckerboardCPM())
+        @test occursin("ConvertPass", err.value.msg)
         # control: the problem itself is accepted
         @test init(prob, SequentialCPM()) isa SciMLBase.DEIntegrator
+    end
+    @testset "the relation name contact_pairs takes only a store" begin
+        st, lat = cp_state((30, 24), 5, Moore(1); degree = 16)
+        plain = initial_state(st.ownership, st.cell.kind)
+        err = @test_throws ArgumentError PottsProblem(
+            GG, plain, lat, (0, 1), gg_params(); relations = (; contact_pairs = Moore(1))
+        )
+        @test occursin("contact_pairs", err.value.msg)
+        # a hand-built context with another relation under the name holds no store
+        ctx = (; lattice = lat, contact = relation(Moore(1), lat), contact_pairs = Moore(1))
+        @test CorePotts._contact_pairs(ctx) === nothing
+        @test rebuild_trackers!(deepcopy(plain), ctx, CPU()) isa CPMState
+        # control: a store under the name is accepted
+        @test PottsProblem(
+            GG, st, lat, (0, 1), gg_params();
+            relations = (; contact_pairs = ContactPairs(Moore(1)))
+        ) isa PottsProblem
     end
 end
 
@@ -147,6 +198,23 @@ end
         )
         @test !cp_matches(stale.u[end], lat, rel)
     end
+    @testset "a store wider than the contact widens the checkerboard spacing" begin
+        st, lat = cp_state((30, 24), 5, Moore(2); degree = 24)
+        rel = relation(Moore(2), lat)
+        # the model declares no relation read, so only the store's term covers Moore(2)
+        prob = cp_problem(st, lat, VonNeumann(1); pairs = Moore(2), sys = CPDeclared())
+        integ = init(prob, CheckerboardCPM())
+        r, w = CorePotts.reach(prob.f.footprint, integ.ctx.proposal)
+        @test CorePotts.radius(integ.ctx.contact) == 1
+        @test integ.cache.reach == 2 + w
+        # control: the contact and the footprint alone would allow a narrower spacing
+        @test max(r, 1) + w < integ.cache.reach
+        sol = solve(prob, CheckerboardCPM(); saveat = 1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end].ownership != st.ownership
+        @test all(u -> cp_matches(u, lat, rel), sol.u)
+        @test all(u -> cp_rows_ok(u.cell), sol.u)
+    end
     @testset "the anchors move inside a sweep on SequentialCPM" begin
         st, lat = cp_state((30, 24), 5, Moore(1); degree = 16, off = 4)
         integ = init(cp_problem(st, lat, Moore(1); tmax = 1), SequentialCPM())
@@ -167,7 +235,9 @@ end
         st.ownership[st.ownership .== 5] .= 4
         ctx = (; lattice = lat, contact = prob.contact, prob.relations...)
         @test !cp_matches(st, lat, relation(Moore(1), lat))
+        st.model[CorePotts.PAIR_STATUS][1] = 7
         rebuild_trackers!(st, ctx, CPU())
+        @test st.model[CorePotts.PAIR_STATUS] == UInt32[0]
         @test cp_matches(st, lat, relation(Moore(1), lat))
         @test cp_rows_ok(st.cell)
         fresh = contact_pair_state(
@@ -177,6 +247,18 @@ end
         @test st.cell.pair_cell == fresh.cell.pair_cell
         @test st.cell.pair_count == fresh.cell.pair_count
         @test st.cell.pair_sum == fresh.cell.pair_sum
+        # a host edit that gives a cell more partners than the row holds
+        lat4 = Lattice((4, 4); boundary = Closed())
+        σ = Int32[1 1 2 2; 1 1 2 2; 4 4 3 3; 4 4 3 3]
+        s = contact_pair_state(σ, lat4, VonNeumann(1), 4; degree = 2)
+        st4 = initial_state(σ, Int32[1, 2, 1, 2]; cell = s.cell, model = s.model)
+        st4.ownership[2, 2] = 3                  # cell 3 now touches cells 1, 2 and 4
+        ctx4 = (;
+            lattice = lat4, contact = relation(VonNeumann(1), lat4),
+            contact_pairs = relation(ContactPairs(VonNeumann(1)), lat4),
+        )
+        err = @test_throws ArgumentError rebuild_trackers!(st4, ctx4, CPU())
+        @test occursin("rebuild_trackers!", err.value.msg)
     end
     @testset "3D, Moore(1), $(nameof(typeof(alg)))" for alg in (
             SequentialCPM(), CheckerboardCPM(),
@@ -289,6 +371,16 @@ end
             st, lat = cp_state((64, 48), 6, Moore(1); degree = 16, sums)
             prob = cp_problem(st, lat, Moore(1); tmax = 20, T = Float32, V0 = 36)
             sol = solve(prob, CheckerboardCPM(); backend, saveat = 5)
+            @test sol.retcode == ReturnCode.Success
+            us = map(cp_host, sol.u)
+            @test us[end].ownership != Array(st.ownership)
+            @test all(u -> cp_matches(u, lat, relation(Moore(1), lat)), us)
+            @test all(u -> cp_rows_ok(u.cell), us)
+        end
+        @testset "CheckerboardCPM, 3D" begin
+            st, lat = cp_state((24, 24, 16), 4, Moore(1); degree = 32, off = 2)
+            prob = cp_problem(st, lat, Moore(1); tmax = 5, T = Float32, V0 = 50)
+            sol = solve(prob, CheckerboardCPM(); backend, saveat = 1)
             @test sol.retcode == ReturnCode.Success
             us = map(cp_host, sol.u)
             @test us[end].ownership != Array(st.ownership)
