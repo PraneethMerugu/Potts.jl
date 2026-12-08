@@ -1201,7 +1201,8 @@ rule, and its centroid's offset along the plane; any other event's offset is 0."
     @inbounds rec.kd[k] = _daughter_kind(
         a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, raw
     ) % Int32
-    _lc_plane!(rec, st.cell, k, c, a.normal(st, a.p, a.ctx, a.key, a.mcs, c))
+    n = _plane_of(a.normal, st, a.p, a.ctx, a.key, a.mcs, c, raw)
+    _lc_plane!(rec, st.cell, k, c, n)
     return nothing
 end
 @inline function _lc_split!(cl, a, c, k, d, raw, kn)
@@ -1216,7 +1217,7 @@ end
     @inbounds a.rec.kd[k] = _daughter_kind(
         a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, rr
     ) % Int32
-    n, s = _lc_cluster_plane(cl, a, r, c)
+    n, s = _lc_cluster_plane(cl, a, r, c, rr)
     _lc_plane!(a.rec, st.cell, k, c, n)
     @inbounds cl.b.bias[k] = s
     return nothing
@@ -1234,10 +1235,11 @@ end
 """
 The plane of cluster `r`'s division at its member `c`: `cluster_normal` evaluated on the
 cluster's moments, summed exactly in `Int64` about the root's anchor over its live
-members (the removed ones too), and the offset of `c`'s centroid from the
-cluster centroid along the normal. Returns `(normal, offset)`.
+members (the removed ones too), with the root's event code `rr` (its rule), and the
+offset of `c`'s centroid from the cluster centroid along the normal. Returns
+`(normal, offset)`.
 """
-@inline function _lc_cluster_plane(cl, a, r, c)
+@inline function _lc_cluster_plane(cl, a, r, c, rr)
     st = a.st
     cell = st.cell
     lat = a.lat
@@ -1263,7 +1265,8 @@ cluster centroid along the normal. Returns `(normal, offset)`.
             m1 = _OneColumn(m1K), m2 = _OneColumn(m2K),
         )
     )
-    n = cl.cnormal((; ownership = st.ownership, cell = cellK), a.p, a.ctx, a.key, a.mcs, r)
+    stK = (; ownership = st.ownership, cell = cellK)
+    n = _plane_of(cl.cnormal, stK, a.p, a.ctx, a.key, a.mcs, r, rr)
     cK = centroid(T, cellK, lat, r)
     cm = centroid(T, cell, lat, c)
     δ = _min_image(T, lat, ntuple(q -> cm[q] - cK[q], Val(N)))

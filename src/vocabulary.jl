@@ -2361,10 +2361,12 @@ end
 
 A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`,
 `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), `RandomPlane()`, or a
-vector expression such as `(cos(θ), sin(θ))` or `rand(((1, 0), (0, 1)))`, a plane drawn
-from a set), `side` (`RandomSide()`, the default as in CompuCell3D: a fair coin per
-division picks the half the daughter takes; `CanonicalSide()`: the daughter takes the side
-the normal points to), daughter state rules `x => value`
+normal vector: `normal(v)` of a cell-scope vector `v` such as `normal(o)` for
+`@variables o(cell)[1:2]`, a vector expression such as `(cos(θ), sin(θ))`, or
+`rand(((1, 0), (0, 1)))`, a plane drawn from a set), `side` (`RandomSide()`, the default
+as in CompuCell3D: a fair coin per division picks the half the daughter takes;
+`CanonicalSide()`: the daughter takes the side the normal points to), daughter state
+rules `x => value`
 (applied to both parent and daughter) or `x => Split()`, and at most one `kind => k`: the
 daughter's kind (a kind or an expression of the parent's variables, such as
 `ifelse(rand() < q, stem, progenitor)`; by default the parent's kind). The parent keeps its
@@ -2375,7 +2377,9 @@ trackers and draws: `daughter` is 1 for the cell that keeps the parent's id and 
 new cell. With `clusters`,
 a compartment cluster whose root is of `kinds` divides as a unit when `when` holds at the
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
-cluster centroid and the state rules apply to every member.
+cluster centroid and the state rules apply to every member. Each rule has its own plane
+and side, also among the rules of one domain. A normal that is the zero vector moves no
+site, so no daughter is born.
 
 `Every(n)` (or `every = n`) checks the rule only at MCS where `mcs % n == 0` (MCS are
 numbered from 0, as for updates); the default is `Every(1)`, every MCS. Each rule of a model
@@ -2441,8 +2445,9 @@ The division rule of `@divide`, for models built without the macro.
 - `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
 - `x => rule`: the daughter state rules (`Split()`, a value, or `kind => k`).
 - `when`: the condition, a cell-scope expression. It is required.
-- `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple of
-  numbers or cell-scope expressions, one per lattice axis.
+- `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple or
+  vector of numbers or cell-scope expressions, one per lattice axis (`@divide`'s
+  `along = normal(v)` passes `v`).
 - `side`: which side of the plane the daughter takes: `RandomSide()` (the default, a fair
   coin for each division) or `CanonicalSide()` (the side the normal points to).
 
@@ -2476,6 +2481,18 @@ function _as_along(a)
     throw(ArgumentError("@divide: `along` is `principal_axis()`, `major_axis()`, \
         `minor_axis()`, `RandomPlane()` or a normal vector, a tuple of numbers or model \
             expressions such as `(cos(θ), sin(θ))`; got $(repr(a))"))
+end
+# `along = normal(v)` (`@divide`): the plane with normal `v`, a vector of numbers or
+# cell-scope expressions, one per lattice axis (not normalized: the side needs only the
+# direction)
+function _along_normal(args...)
+    v = length(args) == 1 ? only(args) : nothing
+    v isa Union{Tuple, AbstractVector} && !isempty(v) && all(_is_scalar_item, v) &&
+        return _as_along(Tuple(v))
+    throw(ArgumentError("@divide: `along = normal(v)` takes one vector `v`, a tuple or \
+        vector quantity of numbers or cell-scope expressions such as `normal(o)` for \
+        `@variables o(cell)[1:2]` or `normal((cos(θ), sin(θ)))`; got \
+        `normal($(join(map(repr, args), ", ")))`"))
 end
 # a model expression, not a plain number
 _is_expr_item(x) = !(x isa Real) || x isa Num

@@ -190,7 +190,9 @@ function reference_round!(
                 lc.rules, lc.daughter_kind, st, p, ctx, key, mcs, Int32(c), kn[c], raw[c]
             )
         )
-        normal[c] = Tuple(plane(st, p, ctx, key, mcs, Int32(c)))
+        normal[c] = Tuple(
+            CorePotts._plane_of(plane, st, p, ctx, key, mcs, Int32(c), raw[c])
+        )
         center[c] = ntuple(q -> T(m10[q, c]) / T(vol0[c]), N)
     end
     σ = st.ownership

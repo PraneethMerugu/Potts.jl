@@ -237,7 +237,8 @@ the copy order.
   function that returns a vector. The daughter takes the sites on the side that the
   normal points to, and the sites on the plane stay with the cell (see
   [`CanonicalSide`](@ref)). Wrap a normal in [`SidedPlane`](@ref) with
-  [`RandomSide()`](@ref RandomSide) to give the daughter a random side.
+  [`RandomSide()`](@ref RandomSide) to give the daughter a random side, or pass a
+  [`RuledPlane`](@ref) (with `rules = true`) to give each rule its own plane and side.
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
   The default keeps the cell's kind. With `rules = true` it takes the rule index as a
   seventh argument.
@@ -351,6 +352,12 @@ function Lifecycle(
         throw(ArgumentError("`retire` must be a `RetireTo` or `nothing`"))
     create === nothing || create isa CreateCells ||
         throw(ArgumentError("`create` must be a `CreateCells` or `nothing`"))
+    rules || !(normal isa RuledPlane || cluster_normal isa RuledPlane) || throw(
+        ArgumentError(
+            "lifecycle: a `RuledPlane` normal reads the rule of an event, so it needs \
+            `rules = true` (rule-carrying events)"
+        )
+    )
     create === nothing || (isempty(sums) && isempty(mins)) || throw(
         ArgumentError(
             "lifecycle: a `CreateCells` cannot keep declared `sums` or `mins`: its \
@@ -824,14 +831,70 @@ end
     return s.normal(st, p, ctx, key, mcs, c)
 end
 @inline function (s::SidedPlane{NO, RandomSide})(st, p, ctx, key, mcs, c) where {NO}
-    n = s.normal(st, p, ctx, key, mcs, c)
-    # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+    return random_side(s.normal(st, p, ctx, key, mcs, c), st, key, mcs, c)
+end
+
+"""
+    random_side(n, st, key, mcs, c) -> NTuple{N}
+
+The normal `n` of cell `c`'s division plane after the coin of [`RandomSide()`](@ref
+RandomSide): `n` or `-n`, each with probability 1/2. The coin is the low bit of the first
+word of the draw at the seed `key`, the MCS `mcs` and the cell number and generation of
+`c` (stream `"CorePotts.division_side"`), so every rule that divides `c` in one MCS sees
+the same coin, on every backend.
+
+`SidedPlane(normal, RandomSide())` calls it. A [`RuledPlane`](@ref) calls it for the rules
+whose side is random.
+
+# Arguments
+- `n`: the plane's normal, a tuple.
+- `st`: the state (it reads `st.cell.generation[c]`).
+- `key`, `mcs`: the seed's key and the MCS.
+- `c`: the dividing cell (the cluster root, for a cluster division).
+"""
+@inline function random_side(n, st, key, mcs, c)
     r = draw(
-        # bounds: as above
+        # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
         key, mcs, cell_entity(c, @inbounds st.cell.generation[c]),
         STREAM_DIVISION_SIDE
     )
     return isodd(r[1]) ? map(-, n) : n
+end
+public random_side
+
+"""
+    RuledPlane(f)
+
+A division plane that depends on the rule that fired: `f(st, p, ctx, key, mcs, c, rule)
+-> NTuple{N}` gets the index `rule` of the event (see [`ruled_event`](@ref)), so the
+rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `f` applies
+the side itself (for example with [`random_side`](@ref)). A cluster division evaluates it
+at the root with the root's rule.
+
+It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or
+`cluster_normal` needs `rules = true`.
+
+# Arguments
+- `f`: the plane of each rule.
+
+# Examples
+```julia
+plane(st, p, ctx, key, mcs, c, rule) = rule == 1 ? (1.0, 0.0) : (0.0, 1.0)
+lc = Lifecycle(trigger; normal = RuledPlane(plane), rules = true)
+```
+"""
+struct RuledPlane{F}
+    f::F
+end
+public RuledPlane
+
+# The normal of a division plane `n` at cell `c` of event code `raw`: a `RuledPlane` gets
+# the event's rule, any other normal is called without it
+@inline function _plane_of(n::F, st, p, ctx, key, mcs, c, raw) where {F}
+    return n(st, p, ctx, key, mcs, c)
+end
+@inline function _plane_of(n::RuledPlane, st, p, ctx, key, mcs, c, raw)
+    return n.f(st, p, ctx, key, mcs, c, _rule(raw))
 end
 
 @inline function _random_unit(::Type{T}, r, ::Val{2}) where {T}

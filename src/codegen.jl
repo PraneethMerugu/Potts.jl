@@ -3215,8 +3215,8 @@ function _lifecycle(c::CompiledPottsSystem, T)
     cellids = filter(i -> getfield(c, :divisions)[i].domain isa CellDomain, ids)
     clusterids = filter(i -> getfield(c, :divisions)[i].domain isa ClusterDomain, ids)
     return CorePotts.Lifecycle(
-        trigger; normal = _division_normal(c, getfield(c, :divisions)[cellids], T),
-        cluster_normal = _division_normal(c, getfield(c, :divisions)[clusterids], T),
+        trigger; normal = _division_normal(c, cellids, T, ruled),
+        cluster_normal = _division_normal(c, clusterids, T, ruled),
         divide! = _division_rules(c, cellids, T, :parent, ruled),
         cluster_divide! = _division_rules(
             c, clusterids, T, :(CorePotts.cluster_of(st.cell, parent)), ruled
@@ -3715,36 +3715,60 @@ function _release(c::CompiledPottsSystem)
     )
 end
 
-# the plane of one domain's divisions (the rules of a domain share it), and its side: a
-# `RandomSide()` plane (the default) is wrapped in `CorePotts.SidedPlane` (a
-# `CanonicalSide()` one is the normal itself)
-function _division_normal(c::CompiledPottsSystem, divisions, T)
+# The plane and side of one domain's divisions (the rules `ids` of the model). Rules that
+# share one plane and side give that plane: a CorePotts functor or a function of the cell,
+# wrapped in `CorePotts.SidedPlane` for `RandomSide()` (the default). Otherwise one function
+# branches on the rule that fired, in declaration order: on its kinds, which identify it
+# when no two rules of a domain share a kind (the root's kind, for a cluster division), else
+# (`ruled`) on the rule index (a `CorePotts.RuledPlane`). A `RandomSide()` rule draws the
+# coin of `SidedPlane` (`CorePotts.random_side`).
+function _division_normal(c::CompiledPottsSystem, ids, T, ruled)
+    divisions = getfield(c, :divisions)[ids]
     isempty(divisions) && return CorePotts.AlongMinorAxis{T}()
-    planes = unique(
-        d -> (d.along isa Tuple ? ("tuple", d.along) : typeof(d.along), d.side),
-        divisions
-    )
-    length(planes) == 1 ||
-        throw(ArgumentError("divisions of one domain with different planes or sides are \
-            not supported yet"))
-    normal = _division_plane(c, divisions[1].along, T)
-    divisions[1].side isa CorePotts.RandomSide || return normal
-    return CorePotts.SidedPlane(normal, CorePotts.RandomSide())
+    if length(unique(_plane_key, divisions)) == 1
+        normal = _division_plane(c, divisions[1].along, T)
+        divisions[1].side isa CorePotts.RandomSide || return normal
+        return CorePotts.SidedPlane(normal, CorePotts.RandomSide())
+    end
+    branches = map(ids) do i
+        d = getfield(c, :divisions)[i]
+        n = _plane_expr(c, d.along, T)
+        v = d.side isa CorePotts.RandomSide ?
+            :(CorePotts.random_side($n, st, key, mcs, c)) : n
+        test = if ruled
+            _division_fired(i, _rule_base(c))
+        else
+            _kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)
+        end
+        return test, v
+    end
+    # the last rule is the fallback (a division event names one of the rules), so every
+    # path returns the same tuple type
+    body = last(branches)[2]
+    for (test, v) in reverse(branches[1:(end - 1)])
+        body = Expr(:if, test, v, body)
+    end
+    ruled || return _rgf(:((st, p, ctx, key, mcs, c) -> $body))
+    return CorePotts.RuledPlane(_rgf(:((st, p, ctx, key, mcs, c, rule) -> $body)))
 end
+# rules of one key divide on the same plane and side
+_plane_key(d) = (d.along isa Tuple ? ("tuple", d.along) : typeof(d.along), d.side)
 _division_plane(c, ::AlongMinor, T) = CorePotts.AlongMinorAxis{T}()
 _division_plane(c, ::AlongMajor, T) = CorePotts.AlongMajorAxis{T}()
 _division_plane(c, ::AlongRandom, T) = CorePotts.RandomPlane{T}()
-# a normal vector: numbers (as written), or cell-scope expressions of the dividing cell
-# (the root, for a cluster division) before the division
-function _division_plane(c, along::Tuple, T)
-    if all(v -> v isa Real && !(v isa Num), along)
-        return _rgf(
-            :((st, p, ctx, key, mcs, c) -> $(Expr(:tuple, map(v -> T(v), along)...)))
-        )
-    end
+_division_plane(c, along::Tuple, T) =
+    _rgf(:((st, p, ctx, key, mcs, c) -> $(_plane_expr(c, along, T))))
+# The normal of a plane in a function of `(st, p, ctx, key, mcs, c)`: a CorePotts functor's
+# call; or a normal vector: numbers (as written), or cell-scope expressions of the dividing
+# cell (the root, for a cluster division) before the division
+_plane_expr(c, ::AlongMinor, T) = :(CorePotts.AlongMinorAxis{$T}()(st, p, ctx, key, mcs, c))
+_plane_expr(c, ::AlongMajor, T) = :(CorePotts.AlongMajorAxis{$T}()(st, p, ctx, key, mcs, c))
+_plane_expr(c, ::AlongRandom, T) = :(CorePotts.RandomPlane{$T}()(st, p, ctx, key, mcs, c))
+function _plane_expr(c, along::Tuple, T)
+    all(v -> v isa Real && !(v isa Num), along) &&
+        return Expr(:tuple, map(v -> T(v), along)...)
     env = _cell_env(T, :c, getfield(c, :gather_names); mcs = :mcs, key = :key)
-    comps = map(v -> :($T($(lower(v, env)))), along)
-    return _rgf(:((st, p, ctx, key, mcs, c) -> $(Expr(:tuple, comps...))))
+    return Expr(:tuple, map(v -> :($T($(lower(v, env)))), along)...)
 end
 
 # A division state rule's environment: the parent's, with `daughter` (1) bound
