@@ -329,7 +329,8 @@ function run_tests(
     if sel.file !== nothing
         path = joinpath(t.testdir, sel.file)
         isfile(path) || throw(ArgumentError("no test file $path"))
-        return run_items(t, Dict{String, Any}[], sel; paths = [path])
+        paths, skip = with_setup_files(t.testdir, [sel.file])
+        return run_items(t, Dict{String, Any}[], sel; paths, skip)
     end
     return run_group(t, String(group), sel)
 end
@@ -411,7 +412,10 @@ function run_sequence(t::GroupTable, names, sel::Selection)
     shard = shard_files(t, names, sel)
     batch = Dict{String, Any}[]
     function flush()
-        isempty(batch) || run_items(t, batch, sel; paths = run_paths(t, batch, shard))
+        if !isempty(batch)
+            paths, skip = run_paths(t, batch, shard)
+            run_items(t, batch, sel; paths, skip)
+        end
         return empty!(batch)
     end
     for n in names
@@ -1017,7 +1021,13 @@ function is_test_file(f)
         endswith(f, "-tests.jl") || endswith(f, "-test.jl")
 end
 
-"""Deal `files` to `n` shards, longest first by the weights of `shard_weights.toml`."""
+"""
+    shards(testdir, files, n) -> Vector{Vector{String}}
+
+Deal `files` (relative to `testdir`) to `n` shards, longest first by the weights of
+`shard_weights.toml`. A file and the files whose items use a `@testsetup` it defines are
+dealt as one unit (see [`setup_units`](@ref)), so every item's setups are in its shard.
+"""
 function shards(testdir, files, n)
     p = joinpath(testdir, "shard_weights.toml")
     weights = if isfile(p)
@@ -1028,24 +1038,29 @@ function shards(testdir, files, n)
     known = [weights[f] for f in files if haskey(weights, f)]
     fallback = isempty(known) ? 1.0 : sort(known)[cld(length(known), 2)]
     w(f) = get(weights, f, fallback)
+    units = setup_units(testdir, files)
+    wu(u) = sum(w, u; init = 0.0)
     load = zeros(n)
     shard = Dict{String, Int}()
-    for f in sort(files; by = f -> (-w(f), f))                # longest first, ties by name
+    for u in sort(units; by = u -> (-wu(u), first(u)))        # longest first, ties by name
         j = argmin(load)
-        shard[f] = j
-        load[j] += w(f)
+        for f in u
+            shard[f] = j
+        end
+        load[j] += wu(u)
     end
     return [[f for f in files if shard[f] == j] for j in 1:n]
 end
 
-# the paths of a run: the test directory, or its files when a group picks files or the
-# files are sharded
+# The paths of a run, and the names of the items not to run: the test directory, or its
+# files when a group picks files or the files are sharded. A run of files also loads the
+# files that define the setups of their items (`with_setup_files`).
 function run_paths(t::GroupTable, batch, shard)
-    (shard === nothing && !any(has_file_rules, batch)) && return [t.testdir]
+    (shard === nothing && !any(has_file_rules, batch)) && return [t.testdir], Set{String}()
     in_batch(f) = any(g -> file_in_group(g, f), batch)
     in_shard(f) = shard === nothing || f in shard
     files = filter(f -> in_batch(f) && in_shard(f), test_files(t.testdir))
-    return [joinpath(t.testdir, f) for f in files]
+    return with_setup_files(t.testdir, files)
 end
 
 # The files of this shard (`nothing` when the run is not sharded). The files of all the item
@@ -1060,7 +1075,146 @@ function shard_files(t::GroupTable, names, sel::Selection)
     return Set(mine)
 end
 
-function run_items(t::GroupTable, batch, sel::Selection; paths)
+# ---------------------------------------------------------------------------------------
+# Test setups across files
+#
+# ReTestItems loads every `*_testsetup.jl` / `*_testsetups.jl` file of the project, but it
+# reads a `@testsetup` that a `*_tests.jl` file defines only when that file is among the
+# paths of the run. An item whose setup is missing does not fail the scan: it errors when it
+# runs, with an `UndefVarError` for the setup module. A run of a subset of the files (a
+# shard, a group with file rules, a `file` run) must therefore bring the defining files.
+
+_macro(ex) = ex isa Expr && ex.head === :macrocall ? ex.args[1] : nothing
+
+# the value of the keyword `key = [...]` of a `@testitem` expression, as symbols
+function _item_list(ex, key)
+    for a in ex.args
+        a isa Expr && a.head === :(=) && a.args[1] === key && a.args[2] isa Expr &&
+            return Symbol[s for s in a.args[2].args if s isa Symbol]
+    end
+    return Symbol[]
+end
+
+"""
+    file_setups(path) -> (defines, uses, items)
+
+The `@testsetup` modules that the test file `path` defines, the setups that its items use,
+and the names of its items. Only top-level macro calls count, as in ReTestItems. A file that
+is missing or does not parse gives nothing (ReTestItems reports the parse error).
+"""
+function file_setups(path)
+    defines, uses, items = Symbol[], Symbol[], String[]
+    isfile(path) || return defines, uses, items
+    top = try
+        Meta.parseall(read(path, String); filename = path)
+    catch
+        return defines, uses, items
+    end
+    for ex in top.args
+        m = _macro(ex)
+        if m === Symbol("@testsetup")
+            mod = ex.args[end]
+            mod isa Expr && mod.head === :module && push!(defines, mod.args[2])
+        elseif m === Symbol("@testitem")
+            name = findfirst(a -> a isa String, ex.args)
+            name === nothing || push!(items, ex.args[name])
+            append!(uses, _item_list(ex, :setup))
+        end
+    end
+    return defines, unique!(uses), items
+end
+
+const NO_SETUPS = (Symbol[], Symbol[], String[])
+
+"""
+    setup_index(testdir) -> Dict{String, Tuple}
+
+[`file_setups`](@ref) of every test file of `testdir`, by its path relative to `testdir`.
+"""
+function setup_index(testdir)
+    return Dict(f => file_setups(joinpath(testdir, f)) for f in test_files(testdir))
+end
+
+# setup name => the test files that define it (the setup files, which ReTestItems always
+# loads, are not test files)
+function setup_definers(index)
+    out = Dict{Symbol, Vector{String}}()
+    for f in sort!(collect(keys(index))), s in index[f][1]
+        push!(get!(out, s, String[]), f)
+    end
+    return out
+end
+
+"""
+    setup_units(testdir, files; index = setup_index(testdir)) -> Vector{Vector{String}}
+
+`files` partitioned into units: two files are in one unit when one of them uses a
+`@testsetup` that the other defines (and so on, transitively). Each unit keeps the order of
+`files`.
+"""
+function setup_units(testdir, files; index = setup_index(testdir))
+    pos = Dict(f => i for (i, f) in enumerate(files))
+    parent = collect(eachindex(files))
+    root(i) = parent[i] == i ? i : (parent[i] = root(parent[i]))
+    defs = setup_definers(index)
+    for (i, f) in enumerate(files), s in get(index, f, NO_SETUPS)[2]
+        for d in get(defs, s, String[])
+            j = get(pos, d, 0)
+            j == 0 || (parent[root(j)] = root(i))
+        end
+    end
+    units = Dict{Int, Vector{String}}()
+    for (i, f) in enumerate(files)
+        push!(get!(units, root(i), String[]), f)
+    end
+    return sort!(collect(values(units)); by = u -> pos[first(u)])
+end
+
+"""
+    with_setup_files(testdir, files; index = setup_index(testdir)) -> (paths, skip)
+
+The paths of a run of `files` (relative to `testdir`): `files`, plus the other test files
+that define a `@testsetup` their items use (transitively). The items of those added files
+must not run, so `skip` holds their names. An item name in both an added file and a file of
+the run cannot be told apart by a ReTestItems filter (it sees names, not files), so it
+throws an `ArgumentError` that names the setup to move.
+"""
+function with_setup_files(testdir, files; index = setup_index(testdir))
+    defs = setup_definers(index)
+    have = Set{String}(files)
+    added = String[]
+    todo = collect(String, files)
+    while !isempty(todo)
+        f = pop!(todo)
+        for s in get(index, f, NO_SETUPS)[2], d in get(defs, s, String[])
+            d in have && continue
+            push!(have, d)
+            push!(added, d)
+            push!(todo, d)
+        end
+    end
+    paths = [joinpath(testdir, f) for f in files]
+    skip = Set{String}()
+    isempty(added) && return paths, skip
+    run_names = Set{String}(n for f in files for n in get(index, f, NO_SETUPS)[3])
+    for d in sort!(added)
+        for n in index[d][3]
+            n in run_names && throw(
+                ArgumentError(
+                    "$d defines a @testsetup that this run needs, and its item \"$n\" \
+                    has the name of an item of the run: move the setup to a \
+                    *_testsetup.jl file in $testdir"
+                )
+            )
+            push!(skip, n)
+        end
+        push!(paths, joinpath(testdir, d))
+    end
+    @info "Loading the setups of $(length(added)) more files (their items do not run)" added
+    return paths, skip
+end
+
+function run_items(t::GroupTable, batch, sel::Selection; paths, skip = Set{String}())
     isempty(paths) && return nothing
     names = [g["name"] for g in batch]
     device = any(g -> get(g, "device", false) == true, batch)
@@ -1081,7 +1235,10 @@ function run_items(t::GroupTable, batch, sel::Selection; paths)
     else
         something(sel.workers, get(t.settings, "workers", 0))
     end
-    keep(ti) = selected(batch, ti.tags; qa = sel.qa, tags = sel.tags, gpu)
+    function keep(ti)
+        ti.name in skip && return false
+        return selected(batch, ti.tags; qa = sel.qa, tags = sel.tags, gpu)
+    end
     on_device(ti) = !isempty(gpu) && device_item(ti.tags)
     isempty(names) ||
         @info "Running $(join(names, ", ")) in $(t.testdir)" device = gpu workers
