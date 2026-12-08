@@ -7,8 +7,8 @@
 # mode: save (cache-warm.yml only): save the depot under `key`.
 #
 # Keys: `potts-depot-v1-<os>-<julia minor>-<Manifest hash>-<sha>` and
-# `potts-lock-<sha>-<run id>`. The lock lives at `.potts-lock/Manifest.toml` in the
-# checkout: actions/cache stores paths relative to the workspace, so a path in the
+# `potts-lock-ci-<sha>-<run id>` (ci.yml's `lock` job; the restore matches every
+# `potts-lock-` entry). The lock lives at `.potts-lock/Manifest.toml` in the checkout: actions/cache stores paths relative to the workspace, so a path in the
 # checkout restores to the same place on every runner. The two path lists below must stay
 # identical, or a save and a restore do not match.
 name: Julia depot

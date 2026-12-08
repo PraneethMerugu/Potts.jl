@@ -8,7 +8,7 @@
 # and on dispatch. A dispatch with `seed_lock_from_pc` first saves rocm-pc's last green
 # Manifest (~/potts-ci/Manifest.toml, D-272) as the lock. Without a lock the depot job
 # resolves afresh. This workflow saves no lock (D-272: only a green run does): ci.yml saves
-# `potts-lock-<sha>-<run>` when its GPU group and the CI (CPU) run of the commit passed with
+# `potts-lock-ci-<sha>-<run>` when its GPU group and the CI (CPU) run of the commit passed with
 # the same Manifest (plan §2.5).
 # The workflow is not named "CI", so tools/pc/ci-busy.sh ignores it.
 name: Cache warm

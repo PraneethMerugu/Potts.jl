@@ -71,8 +71,9 @@ jobs:
       - id: lock
         name: Restore the dependency lock
         # The newest `potts-lock-` entry, the lock that ci-cpu.yml and every PR job restore
-        # too (plan §2.5), which also refreshes the runner's mirror ~/potts-ci/Manifest.toml;
-        # the mirror when there is no entry or GitHub's cache cannot be reached.
+        # too (plan §2.5). A `potts-lock-ci-` entry (saved by the `lock` job) also refreshes
+        # the runner's mirror ~/potts-ci/Manifest.toml; the mirror is the lock when there is
+        # no entry or GitHub's cache cannot be reached.
         uses: actions/cache/restore@v6
         with:
           path: .potts-lock/Manifest.toml
@@ -96,8 +97,9 @@ jobs:
           else
             echo "The lock: ${LOCK_KEY:-none}"
           fi
-          if [ -n "$LOCK_KEY" ]; then
-            # the mirror for tools on the PC: the lock that the last green run saved
+          if [[ "$LOCK_KEY" == potts-lock-ci-* ]]; then
+            # the mirror for tools on the PC: a lock that a green run's `lock` job saved
+            # (not an older entry of cache-warm.yml, which checked only a precompile)
             mkdir -p "$HOME/potts-ci" && cp "$LOCK" "$HOME/potts-ci/Manifest.toml"
           fi
           if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then cp "$LOCK" Manifest.toml; fi
@@ -208,4 +210,6 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .potts-lock/Manifest.toml
-          key: potts-lock-${{ github.sha }}-${{ github.run_id }}
+          # `potts-lock-ci-`: a lock of this job, the only kind the next run mirrors; every
+          # `potts-lock-` restore (PR jobs, ci-cpu.yml) matches it too
+          key: potts-lock-ci-${{ github.sha }}-${{ github.run_id }}
