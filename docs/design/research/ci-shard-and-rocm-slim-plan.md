@@ -1,9 +1,9 @@
 # CPU suites on GitHub-hosted runners, and a slimmer ROCm GPU group: plan
 
 Status: Phases 0 and 1 merged in #168, Phase 4 in #170; Phases 2 and 3 implemented in CI
-PR 3 (branch `feat/ci-phase2-3-cpu-cutover`, 2026-12-08), not merged. §8 records the Phase 1
-measurements, the changes against this plan, and the draft decision entry. The proposal text
-below is from 2026-12-04 and builds on PR #165 (D-375: `GPU_corepde` and `GPU_potts` groups,
+PR 3 (#198, branch `feat/ci-phase2-3-cpu-cutover`, 2026-12-08), not merged. §8 records the
+Phase 1 measurements and the changes against this plan; the decision is `D-XXX` in
+DECISIONS.md. The proposal text below is from 2026-12-04 and builds on PR #165 (D-375: `GPU_corepde` and `GPU_potts` groups,
 the `GPU-CorePDE` and `GPU-Potts` gate lanes, `rocm_check_set`).
 
 Evidence labels used below:
@@ -840,54 +840,44 @@ test directory.
    job's test environment, not from the package graph alone. So LatticePDE also selects
    MakiePotts (its test environment loads LatticePDE), and PottsModels sources also select
    Potts and Multithreaded (the root test environment loads PottsModels).
-   - A test or benchmark path also selects every test directory with a `.jl` file that names
-     the file in a string. The root tests include `lib/PottsModels/test/fixtures.jl`,
-     `lib/CorePotts/test/oracle_core.jl` and `benchmark/models.jl`, and run
-     `lib/PottsModels/test/acceptance/transfer_counters_tests.jl`.
-   - Markdown selects nothing only outside `docs/`, because the QA items read `docs/src` and
-     `docs/models`.
+   - A path also selects its readers: every test directory with a `.jl` file that names the
+     file in a string, and so on through the files that name such a file. The root tests
+     include `lib/PottsModels/test/fixtures.jl`, `lib/CorePotts/test/oracle_core.jl`,
+     `lib/CorePotts/test/shared/lifecycle_clusters.jl` (which includes further files) and
+     `benchmark/models.jl`, and run
+     `lib/PottsModels/test/acceptance/transfer_counters_tests.jl`, which reads
+     `docs/design/research/gpu-host-transfer-audit.md`.
+   - Design notes, agent memory, `.paseo/**`, benchmarks and Markdown outside `docs/` select
+     only their readers. The QA items read `docs/src` and `docs/models`, so those select
+     every job. A change to `affected.jl` or `pr-tests.yml` runs every job.
+   - On `main`, `ci-cpu.yml` has no `paths-ignore`: a push runs all 20 jobs when any of its
+     paths selects one (`--any`), and none when no test reads what it changed.
 2. **`needs-gate` (§7.2).** No new PR gets `needs-gate`. `github-pr-gate.yml` stays as a
    poller of "CPU tests" for PRs that still carry the label. The review reads the check in
-   Phase 2 (§2.9 had planned this for Phase 4). `benchmark/gate.jl cpu` moves to
-   `github-pr-gate-gpu.yml`, which every `src/` and `lib/CorePotts/src/` change reaches.
+   Phase 2 (§2.9 had planned this for Phase 4); its wait retries count per head SHA. A
+   build or fix turn adds `needs-review` only when "CPU tests" of the pushed head completed;
+   otherwise it posts a wait marker, and `pr-cpu-review.yml` adds `needs-review` when that
+   run ends. `benchmark/gate.jl cpu` moves to `github-pr-gate-gpu.yml`, which every `src/`
+   and `lib/CorePotts/src/` change reaches.
 3. **`pr-auto-merge.yml`** reads the check runs with `per_page=100`. A PR head now has more
-   than the API's default 30 check runs, so "CPU tests" could be on page 2.
+   than the API's default 30 check runs, so "CPU tests" could be on page 2. It merges with
+   `--match-head-commit`.
 4. **`ci-cpu.yml`** wrote no `result.tsv` for a failed job: the default `bash -e` shell
    stopped at the failing pipe. The step is now `.github/ci/cpu_job.sh`, shared with
    `pr-tests.yml`.
 5. **The lock.** `cache-warm.yml` no longer saves a lock, so only a green `ci.yml` saves one
-   (§2.5). The wait for "CI (CPU)" runs on `rocm-pc`, so `ci_busy` stays true until that run
-   ends. The two usually end within minutes of each other [I].
-6. **`timeinputs_tests.jl`** takes the least of three warm steps, not one.
+   (§2.5). The wait for "CI (CPU)" and the save run in `ci.yml`'s `lock` job on
+   `ubuntu-latest`, not on `rocm-pc`; the next `ci.yml` run refreshes the PC's mirror
+   `~/potts-ci/Manifest.toml` from the saved entry. `tools/pc/ci-busy.sh` counts a run only
+   while one of its self-hosted jobs has not completed, and queries each `rocm-pc` workflow
+   on its own.
+6. **`timeinputs_tests.jl`** takes the least of three blocks of four warm steps, not one
+   step.
 
-### 8.4 Draft decision entry (the maintainer assigns the number at merge)
+### 8.4 Decision entry
 
-> **D-NNN: The CPU suites run on GitHub-hosted runners; `ci.yml` runs the ROCm GPU group (CI
-> plan PR 3, 2026-12-08).** Amends D-157, D-232, D-272 and D-374; builds on D-375.
->
-> - **Pre-merge.** Every PR to `main` runs `pr-tests.yml`: the CPU jobs that the change
->   affects (`.github/ci/affected.jl`), without coverage. LatticeFields and CorePotts also run
->   under `--check-bounds=yes`. One check, "CPU tests", passes when every selected job passed
->   or none was selected, and `pr-auto-merge.yml` requires it.
-> - **Hub flow (amends D-374).** `needs-gate` leaves the flow. Build and fix turns add
->   `needs-gpu-gate` for device paths, else `needs-review`. The review approves only a HEAD
->   whose "CPU tests" passed; a failure is a gate fix round. `benchmark/gate.jl cpu` runs in
->   the GPU gate. `gate.sh` and Kaimon `profile="Gate"` stay for runs by hand.
-> - **Post-merge (amends D-157 and D-232).** `ci-cpu.yml` ("CI (CPU)", `ubuntu-latest`) runs
->   all 20 CPU jobs with coverage and the check-bounds jobs. `ci.yml` ("CI", `rocm-pc`) runs
->   `GROUP=Gate 'GPU'` and the benchmark tooling tests. `main` is green when both are green on
->   the SHA. Every test still runs on every push to `main`; a PR runs the affected subset.
-> - **Lock (amends D-272).** `ci.yml` saves the lock only when its own steps passed, the
->   CI (CPU) run of the SHA succeeded, and both resolved the same Manifest. It saves the
->   `potts-lock-<sha>-<run>` cache entry, the source of truth, and the mirror
->   `~/potts-ci/Manifest.toml`. `cache-warm.yml` saves depots only.
-> - **Shards.** A file shard keeps the files of a cross-file `@testsetup` together, and a run
->   includes the files that define its items' setups.
-> - **Consequences.** CPU and GPU tests run on different hardware: reproduce a failure seen
->   only on GitHub with `gate.sh` on `rocm-pc`. Total compute rises, because 20 jobs compile
->   separately; `rocm-pc` is free for GPU work and A/Bs during the day. A failed "CI (CPU)"
->   run alerts `#bugs-ci` (`ci-notify.yml`).
-> - **Evidence.** The 7 shadow runs and the item counts of §8.1, and the PR 3 runs.
+The decision is `D-XXX` in `docs/design/DECISIONS.md` (the maintainer assigns the number at
+merge), with amendment notes on D-157, D-232, D-272 and D-374.
 
 ## Appendix A. Per-file item-seconds for shard weights (PR #165 gate, contended) [M]
 
