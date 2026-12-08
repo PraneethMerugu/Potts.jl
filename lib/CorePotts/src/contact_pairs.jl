@@ -266,9 +266,10 @@ end
     o, n = prop.old, prop.new
     x = prop.x
     for k in 1:length(rel)
-        # bounds: k ≤ length(rel); inside sites have linear indices ≤ nsites
+        # bounds: k ≤ length(rel), the number of offsets
         inside, y = shift(lat, x, @inbounds rel.offsets[k])
         inside || continue
+        # bounds: y is inside the lattice, so its linear index ≤ nsites = length(σ)
         q = @inbounds σ[linear_index(lat, y)]
         q == 0 && continue                       # the medium is no partner
         d = min_image(lat, y, x)
@@ -339,19 +340,19 @@ end
         id = @inbounds ids[j, c]
         id == Int32(0) && break
         filled = j
-        n = @inbounds cnt[j, c]
+        n = @inbounds cnt[j, c]                # bounds: cnt has the size of ids
         n == Int32(0) && continue
         w += 1
         if w != j
-            @inbounds ids[w, c] = id
-            @inbounds cnt[w, c] = n
+            @inbounds ids[w, c] = id           # bounds: w < j, a row of ids
+            @inbounds cnt[w, c] = n            # bounds: w < j, a row of cnt
             _move_pair_sum!(cell, c, w, j)
         end
     end
     for j in (w + 1):filled
         # bounds: w < j ≤ filled ≤ the rows
         @inbounds ids[j, c] = Int32(0)
-        @inbounds cnt[j, c] = Int32(0)
+        @inbounds cnt[j, c] = Int32(0)         # bounds: cnt has the size of ids
         _move_pair_sum!(cell, c, j, 0)
     end
     return nothing
@@ -376,7 +377,7 @@ end
     for j in 1:size(cell.pair_cell, 1)
         # bounds: j over the slots; c ≤ capacity, the columns
         @inbounds(cell.pair_cell[j, c]) == Int32(0) && break
-        n = Int(@inbounds cell.pair_count[j, c])
+        n = Int(@inbounds cell.pair_count[j, c])   # bounds: pair_count is as pair_cell
         for e in 1:N
             # unchecked: the shifted sum is again a sum of in-range contact points
             @inbounds cell.pair_sum[(j - 1) * N + e, c] -= (2 * n * shift[e]) % Int32
@@ -491,12 +492,13 @@ coordinates, as the moment trackers; on a hexagonal lattice these are not Cartes
 See also [`pair_slot`](@ref), [`centroid`](@ref).
 """
 @inline function pair_point(::Type{T}, cell, ::Lattice{N}, c, j) where {T, N}
-    # bounds: c ≤ capacity; j ≤ the slots; e ≤ N, the rows of m1
+    # bounds: the caller's c is a cell id ≤ capacity and j a slot ≤ degree (`pair_slot`)
     n = Int64(@inbounds cell.pair_count[j, c])
-    V = Int64(@inbounds cell.volume[c])
+    V = Int64(@inbounds cell.volume[c])        # bounds: c ≤ capacity, the cells
     return ntuple(Val(N)) do e
+        # bounds: e ≤ N, so (j - 1)·N + e ≤ N × degree, the rows of pair_sum (preflight)
         s = Int64(@inbounds cell.pair_sum[(j - 1) * N + e, c])
-        m = Int64(@inbounds cell.m1[e, c])
+        m = Int64(@inbounds cell.m1[e, c])     # bounds: e ≤ N, the rows of m1
         # Σ/(2n) − m1/V over one denominator, in integers
         T(V * s - 2 * n * m) / T(2 * n * V)
     end
