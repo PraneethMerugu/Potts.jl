@@ -94,7 +94,7 @@ The gaps and the items that carry them. State lives in the items below.
 | G5 | Ordered relationships: `prev`, `next`, `rank`, three-member angle terms, linked-centroid reads in drives | 13 | P6.6 | closed on `SequentialCPM` (4c9f8264, D-329, D-330); the checkerboard form is RL1/RL2 |
 | G6 | `neighbors(c)` with the interface length `contact(c, n)`, and its lag | 12 (observables); the Andasari conformance test. Not 11a (D-346). | P6.7 (R11a), P6.4a | W5.3 |
 | G7 | `Pre(x, k)` on cell variables, and windowed means | 14c | P6.7b (R12) | W0.3 |
-| G8 | Copy-time writes into neighbor sites (an `@on_copy` neighbor-target form), the sequential and checkerboard forms in one item; the Eq 6 averaging as an aux-field map (not verified) | 08b | P6.12 | W3.2 |
+| G8 | Copy-time writes into neighbor sites (an `@on_copy` neighbor-target form), the sequential and checkerboard forms in one item; the Eq 6 averaging as an aux-field map (verified with existing vocabulary, D-378) | 08b | P6.12 | W3.2 |
 | G9 | Layouts: fibers, rods and chains with links, the shape form of `InsertUntil` to a density, jittered `Tiling` | 05, 07, 13 | P6.4d, P6.6, P6.8 | closed: f3b22176 2026-11-22 (`Bar`, `Rod`, `Fibers`, `Chains`, `InsertUntil(shape; density, occupied, collective)`, `Tiling(; jitter)`). A staggered `Tiling` (P6.4d) is off path; no model here needs it. |
 | G10 | Analysis: skeleton branches and loops, percolation, a cluster graph on a pair predicate, sprout length and thickness, lineage trees | 05, 07, 08, 13 | P6.4d, P6.9 (R16) | closed: f3b22176 2026-11-22 (`skeleton_counts`, `percolates`, `pair_graph`, `sprout_length`, `sprout_thickness`, `lineage`, `clone_sizes` in `PottsModels.Analysis`). The device division log is W1.9 (`lineage(sol)`, D-373). |
 | G11a | Small folds: `argmax`, `only`, `var` | 07, 14c | P6.4a | W0.5 |
@@ -324,7 +324,7 @@ substeps. Findings: `~/lpwork/item11-re/README.md` on the PC; summary at the top
 | Item | What | Needs | Size, risk |
 |---|---|---|---|
 | W3.1 G2 | Per-cell operators in the `operators` phase (empty today, `docs/src/manual/sweep.md:59`; no per-cell operator or `uptake` in `src/` or CorePotts); `uptake`, `secrete`; the FBA operator as a COBREXA/JuMP extension; random-order FBA with write-back in priority rounds (D-332). FBA solves stay on the host; D-332 Q2 (host FBA for device runs) is open. | none | 2 build cycles, 1 A/B. Risk: Q2. |
-| W3.2 G8 | Copy-time writes into neighbor sites, sequential and checkerboard forms in one item. The parallel form widens `region` by the write radius (`parallel-mechanisms.md:726`); it does not need the read layer. | W3.1 for the full 08b loop | 1-2 build cycles, 1 A/B. |
+| W3.2 G8 | Copy-time writes into neighbor sites, sequential and checkerboard forms in one item. The parallel form widens `region` by the write radius (`parallel-mechanisms.md:726`); it does not need the read layer. | W3.1 for the full 08b loop | 1-2 build cycles, 1 A/B. Merged in PR #192 (`D-378`): one relation at `target`; spacing `r + w` with `reach` `read >= write`; tier 2 minimal case passes (`CheckerboardCPM()` and `parts = 2` within 20%, half-shift control fails); CPU A/B passes (0.9911–1.0056, margin ≤ 1.0314), ROCm A/B 12/13 pass (`graner_glazier_72.rocm` UNREADABLE 1.0368 within bimodal control range [0.9690, 1.0581], fastest medians 76.26 vs 76.66). The full 08b loop still waits on W3.1. |
 | Model | FBCA 08a, then 08b | G1a, W3.1, W3.2, W0.4, W2.3 | 2-3 build cycles. |
 
 ### Waves 4 and 5: the read layer, Starruß and Zajac
@@ -1239,7 +1239,7 @@ A first line in each item gives its state.
   - R15 FBA `CellOperator` (COBREXA/JuMP extension, warm start);
   - the Eq 6 averaging operator;
   - division plane by draw;
-  - copy-time field writes: the `@on_copy` neighbour-target form, sequential first with the
+  - (done in PR #192, D-378; device tier 2 not run) copy-time field writes: the `@on_copy` neighbour-target form, sequential first with the
     08b conservation test, and the checkerboard form (`region` widened by the write radius,
     D-332) in the same item, with tier 0–2 checks and an A/B. The item is not done until
     both land. Gate: X5.

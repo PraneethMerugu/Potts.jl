@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-377`)
+# Decision Index (`D-001`–`D-378`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -21,7 +21,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 |---|---|---|
 | `D-008`, `D-033`, `D-036`, `D-058` | KA kernels, compartments as cluster IDs, multi-relationship claim sets | **Active** (`D-058` claims superseded on CPU by `D-370` lockless mode). |
 | `D-065`, `D-237`, `D-246`, `D-247`, `D-253` | 64-bit RNG entities (`D-237`), two-word picks (`D-247`), `Int64` site lists (`D-253`) | **Active** (`D-246` claiming priority word **Deleted** by `D-271`; `P6.0cd` audit open on lockless `_block_lid`). |
-| `D-271`, `D-343`, `D-354`, `D-359`, `D-363`, `D-368`, `D-370` | Lockless block checkerboard & read-layer trajectory | **`D-271` & `D-370` Active** (CPU+GPU lockless everywhere, scan/inline cutoff/cluster-root claims deleted); `D-363` (`lp/rl1`) & `D-368` (`lp/cb-components`) **Superseded/Parked** by `D-370`; `RL1`–`RL3` remain open for `Starruß`/`Zajac`. |
+| `D-271`, `D-343`, `D-354`, `D-359`, `D-363`, `D-368`, `D-370`, `D-378` | Lockless block checkerboard & read-layer trajectory | **`D-271` & `D-370` Active** (CPU+GPU lockless everywhere, scan/inline cutoff/cluster-root claims deleted); `D-363` (`lp/rl1`) & `D-368` (`lp/cb-components`) **Superseded/Parked** by `D-370`; `D-378` (neighbor writes: write radius widens the spacing; `reach` counts a written site as read) **Active**; `RL1`–`RL3` remain open for `Starruß`/`Zajac`. |
 | `D-335`, `D-338`, `D-339`, `D-340`, `D-369` | Legal stencil fusion (`D-335`), no `BigFloat` on PoCL (`D-338`), Metal residency (`D-339`/`D-340`), `Rational` refusal (`D-369`) | **Active** (`D-335` supersedes `cutover/DESIGN.md §5`; `D-340` withdrew Metal-only hook). |
 
 ## 3. Lifecycle, Ownership, Connectivity & DSL Semantics
