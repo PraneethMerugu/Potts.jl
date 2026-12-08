@@ -49,8 +49,9 @@ jobs:
         # shell, not by the changed selector (its own rules say the same).
         run: |
           set -euo pipefail
-          if git diff --name-only --no-renames HEAD^1 HEAD |
-            grep -qxE '\.github/ci/affected\.jl|\.github/workflows/pr-tests\.yml'; then
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if grep -xE '\.github/ci/affected\.jl|\.github/workflows/pr-tests\.yml' \
+            <<< "$changed" > /dev/null; then
             echo "The selector or this workflow changed: every job"
             julia --startup-file=no .github/ci/affected.jl --all >> "$GITHUB_OUTPUT"
           else

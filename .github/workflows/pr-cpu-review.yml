@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           marker="<!-- paseo-await-cpu sha=$SHA -->"
-          busy='["needs-review","needs-gpu-gate","needs-gate","needs-human","ready-for-human","ready-to-merge"]'
+          busy='["needs-review","needs-gpu-gate","needs-gate","needs-human","ready-for-human","ready-to-merge","bench:ab","bench:ab-rocm","blocked","manual-merge"]'
           for num in $(gh api "repos/$R/commits/$SHA/pulls" --jq '.[] | select(.state == "open") | .number'); do
             pr=$(gh api "repos/$R/pulls/$num")
             if [ "$(jq -r .head.sha <<< "$pr")" != "$SHA" ]; then
