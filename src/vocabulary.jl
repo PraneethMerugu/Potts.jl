@@ -82,8 +82,9 @@ const BUILTIN_NAMES = (
     :volume, :surface, :kind, :neighbor_kind, :owner, :neighbor_owner, :id, :generation,
     :weight, :source, :target, :old, :new, :mcs, :position, :a, :b, :distance, :cluster,
     :cluster_volume, :cluster_surface, :time, :site, :neighbor_site,
-    :major_length, :local_components, :ring_arcs,
-    :ring_cells, :ring_medium, :direction, :euler, :euler_full, :pieces, :pieces_full,
+    :major_length, :minor_length, :eccentricity, :orientation, :polar_moment,
+    :local_components, :ring_arcs, :ring_cells, :ring_medium, :direction, :euler,
+    :euler_full, :pieces, :pieces_full,
     :largest_piece,
     :largest_piece_full, :birth, :pivot, :angle, :curvature,
 )
@@ -108,8 +109,20 @@ const DCSURFACE = _tag(
     _sym(:δcluster_surface),
     Entity(:delta, :cluster_surface, nothing, (;))
 )
-# not a delta: the cell's major length after the copy (not additive)
+# not deltas: the cell's moment-tensor descriptors after the copy (not additive)
 const DMAJOR = _tag(_sym(:δmajor_length), Entity(:delta, :major_length, nothing, (;)))
+const DMINOR = _tag(_sym(:δminor_length), Entity(:delta, :minor_length, nothing, (;)))
+const DECCENTRICITY = _tag(
+    _sym(:δeccentricity),
+    Entity(:delta, :eccentricity, nothing, (;))
+)
+const DORIENTATION = _tag(_sym(:δorientation), Entity(:delta, :orientation, nothing, (;)))
+const DPOLAR = _tag(_sym(:δpolar_moment), Entity(:delta, :polar_moment, nothing, (;)))
+# The cell built-ins computed from the moment trackers (`m1`, `m2`), each by the CorePotts
+# function of its name, and exact after a copy by `<name>_after`
+const _SHAPE_NAMES = (
+    :major_length, :minor_length, :eccentricity, :orientation, :polar_moment,
+)
 const DEULER = _tag(_sym(:δeuler), Entity(:delta, :euler, nothing, (;)))
 const DEULER_FULL = _tag(_sym(:δeuler_full), Entity(:delta, :euler_full, nothing, (;)))
 # not deltas: a cell's pieces and largest piece after the copy

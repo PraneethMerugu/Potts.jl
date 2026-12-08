@@ -72,6 +72,37 @@ end
     @sweep Metropolis(; temperature = 10.0)
 end
 
+# The moment-tensor descriptors (W5.3a) on the device: in a cell energy (exact after-copy
+# values), in a drive (values before the copy) and in an after-MCS update
+@potts_model MetalShape begin
+    @structural_parameters geometry = Square()
+    @kinds medium A
+    @parameters begin
+        μ = 2.0
+        χ = 0.5
+    end
+    @variables begin
+        e(cell) = 0.0
+        o(cell) = 0.0
+        m(cell) = 0.0
+        pm(cell) = 0.0
+    end
+    @lattice Lattice((24, 24); geometry)
+    @energy begin
+        cells(A) => (volume - 20)^2 + 0.5 * (minor_length - 4)^2 + 0.02 * polar_moment -
+            μ * eccentricity * cos(2 * orientation) + major_length
+        contacts => 2.0 * (kind != neighbor_kind)
+    end
+    @drive copy => χ * (eccentricity[new] - orientation[old] + 0.01 * polar_moment[new])
+    @after_mcs begin
+        e ~ eccentricity
+        o ~ orientation
+        m ~ minor_length
+        pm ~ polar_moment
+    end
+    @sweep Metropolis(; temperature = 6.0)
+end
+
 # Exact host-transfer counts of the current device paths: transfer_counts_tests.jl
 
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))

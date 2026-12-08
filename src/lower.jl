@@ -1019,6 +1019,13 @@ function _lower_deref(i::Entity, ref, env)
                 )
             )
         end
+        n in _SHAPE_NAMES && throw(
+            PottsCompileError(
+                "`$n[…]` cannot be read through a reference: a shape descriptor is \
+                    computed from a live cell's moments, not stored; keep it in a cell \
+                    variable (`@after_mcs s ~ $n`) and read `s[…]` through the reference"
+            )
+        )
         throw(PottsCompileError("`$n[…]` cannot be read through a reference"))
     end
     throw(PottsCompileError("cannot index `$(i.name)` by a reference"))
@@ -1368,6 +1375,18 @@ function _lower_at(args, env)
                     `cluster[owner[s]]`"))
             return :(CorePotts.cluster_of(st.cell, $j))
         end
+        if i.name in _SHAPE_NAMES
+            (s === :cell || _is_cell_index(args[2])) ||
+                throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
+                    `owner[s]`, `id`), not `$(args[2])`: a shape descriptor is read \
+                    from the moments of a cell of the state"))
+            # the medium (0) has no shape: 0
+            return :(
+                let ˍc = $j
+                    ˍc == 0 ? zero($(env.T)) : $(_shape_call(i.name, env.T, :ˍc))
+                end
+            )
+        end
     end
     throw(PottsCompileError("cannot index `$(i.name)`"))
 end
@@ -1456,6 +1475,7 @@ function _lower_population(args, env)
                 :__cell =>
                     nsym,
                 :birth => :(Potts._birth(st.cell, $nsym)),
+                (n => _shape_call(n, T, nsym) for n in _SHAPE_NAMES)...,
                 :euler => :($T(@inbounds st.cell.euler[$nsym])),
                 :euler_full =>
                     :($T(@inbounds st.cell.$(_euler_column(:euler_full))[$nsym])),

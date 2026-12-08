@@ -85,6 +85,10 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
     ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo
+# The moment-tensor descriptors of a cell, and their values after a copy (generic names, so
+# public and not exported: Potts re-exports every CorePotts export)
+public minor_length, minor_length_after, eccentricity, eccentricity_after, orientation,
+    orientation_after, polar_moment, polar_moment_after
 
 # The interface the symbolic layer (Potts) builds problems and generates code against: hooks
 # it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the

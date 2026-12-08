@@ -248,7 +248,10 @@ These names are always available where they make sense:
 |---|---|---|
 | `volume`, `surface` | sites of the cell; bonds to other owners | cell |
 | `kind`, `id`, `generation` | kind, number and generation of the cell | cell |
-| `major_length` | length of the cell's long axis | cell, energies |
+| `major_length`, `minor_length` | length of the cell's long and short axes, from its moment tensor (`4√λ` in 2D, `2√(5λ)` in 3D) | cell, energies; `major_length[c]` in drives |
+| `eccentricity` | `√(1 − λ_min/λ_max)` of the moment tensor: 0 round, towards 1 long | cell, energies; `eccentricity[c]` in drives |
+| `orientation` | angle of the long axis to the x axis, in `(−π/2, π/2]` (2D only; write terms in `2θ`) | cell, energies; `orientation[c]` in drives |
+| `polar_moment` | `Σ \|x − x̄\|²` over the cell's sites, the moment of inertia about the centroid | cell, energies; `polar_moment[c]` in drives |
 | `euler`, `euler(; adjacency = :full)` | Euler characteristic of the cell (see [below](@ref "Euler characteristic")) | cell; `euler[c]`, `euler(c; adjacency)` in drives |
 | `centroid(k)` | coordinate `k` of the centroid | cell (not energies) |
 | `integral(x)` | sum of the site expression `x` over the cell's sites | cell (not energies, drives, constraints or on-copy updates) |

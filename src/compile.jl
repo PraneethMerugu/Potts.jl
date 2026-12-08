@@ -190,7 +190,7 @@ function Base.show(io::IO, ::MIME"text/plain", c::CompiledPottsSystem)
 end
 
 const _CELL_ENERGY_BUILTINS = (
-    :volume, :surface, :kind, :id, :generation, :cluster, :major_length, :euler,
+    :volume, :surface, :kind, :id, :generation, :cluster, _SHAPE_NAMES..., :euler,
     :euler_full,
     :pieces, :pieces_full, :largest_piece, :largest_piece_full, :birth,
 )
@@ -215,6 +215,25 @@ const _ANGLE_BUILTINS = (:a, :b, :pivot, :angle, :curvature)
 const _LINK_BUILTINS = (:a, :b, :distance, :mcs)
 # bound only in an angle term
 const _ANGLE_ONLY = (:pivot, :angle, :curvature)
+# Whether `x` reads the moment trackers (`m1`, `m2`): a centroid or a shape descriptor
+function _reads_moments(x)
+    return _has_op(x, cell_centroid) || any(n -> _uses_builtin(x, n), _SHAPE_NAMES) ||
+        _has_op(x, ref_centroid) || _has_op(x, ref_separation)
+end
+
+# `orientation` is the angle of a 2D cell's major axis: refused on a 3D lattice
+function _check_orientation_dims(x, ndims::Int, E::Type{<:Exception} = PottsCompileError)
+    (ndims == 3 && _uses_builtin(x, :orientation)) || return nothing
+    throw(
+        E(
+            "`orientation` is the angle of a cell's major axis to the x axis, defined on \
+                2D lattices only, but `$(_builtin_text(string(Symbolics.wrap(x))))` reads it \
+                on a 3D lattice, where a single angle cannot give an axis; read \
+                `eccentricity`, `major_length`, `minor_length` or `polar_moment` instead"
+        )
+    )
+end
+
 function _angle_only_error(n, what)
     return PottsCompileError(
         "`$n` is bound only in angle terms (`angles(rel) => …`), not in $what"
@@ -248,7 +267,7 @@ end
 
 const _INDEXABLE = (
     :owner, :kind, :volume, :surface, :generation, :cluster,
-    :euler, :euler_full, _PIECES_NAMES..., :birth,
+    :euler, :euler_full, _PIECES_NAMES..., :birth, _SHAPE_NAMES...,
 )
 
 # names a user can write (`neighbor_site` only arises from `x′`)
@@ -897,11 +916,7 @@ function _compile_bound(
         end
         writers[k] = u
     end
-    function geometric(x)
-        return _has_op(x, cell_centroid) || _has_op(x, copy_displacement) ||
-            _uses_builtin(x, :major_length) ||
-            _has_op(x, ref_centroid) || _has_op(x, ref_separation)
-    end
+    geometric(x) = _reads_moments(x) || _has_op(x, copy_displacement)
     needs_moments = !isempty(_p(sys, :divisions)) || !isempty(relationships) ||
         !isempty(converts) || any(
         geometric, Any[
@@ -982,6 +997,7 @@ function _compile_bound(
     for x in scanned, n in _ANGLE_ONLY
         _uses_builtin(x, n) && throw(_angle_only_error(n, "`$(Symbolics.wrap(x))`"))
     end
+    foreach(x -> _check_orientation_dims(x, length(_p(sys, :lattice).dims)), scanned)
     append!(scanned, last.(angle_terms))
     _check_relationship_queries(scanned, relationships)
     uses_surface = any(x -> _uses_builtin(x, :surface), scanned)
@@ -2090,8 +2106,9 @@ function _cell_delta(E, dv::Int; after = Dict{Any, Any}())
         _unwrap(B.volume) => B.volume + dv, _unwrap(B.surface) => B.surface + DSURFACE,
         _unwrap(B.cluster_volume) => B.cluster_volume + dv,
         _unwrap(B.cluster_surface) => B.cluster_surface + DCSURFACE,
-        _unwrap(B.major_length) =>
-            DMAJOR,
+        _unwrap(B.major_length) => DMAJOR, _unwrap(B.minor_length) => DMINOR,
+        _unwrap(B.eccentricity) => DECCENTRICITY, _unwrap(B.orientation) => DORIENTATION,
+        _unwrap(B.polar_moment) => DPOLAR,
         _unwrap(B.euler) => B.euler + DEULER, _unwrap(B.euler_full) =>
             B.euler_full + DEULER_FULL,
         # not deltas: the exact after-values of the copy

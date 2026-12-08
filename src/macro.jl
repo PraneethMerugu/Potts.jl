@@ -123,7 +123,8 @@ const _BOUND_BUILTINS = (
     :weight,
     :source, :target, :old, :new, :mcs, :position, :distance,
     :cluster, :cluster_volume, :cluster_surface,
-    :time, :site, :major_length, :local_components, :ring_arcs,
+    :time, :site, :major_length, :minor_length, :eccentricity, :orientation,
+    :polar_moment, :local_components, :ring_arcs,
     :ring_cells, :ring_medium, :direction, :euler,
     :largest_piece, :birth, :pivot, :angle, :curvature,
 )
