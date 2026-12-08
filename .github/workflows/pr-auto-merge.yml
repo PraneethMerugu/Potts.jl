@@ -100,7 +100,11 @@ jobs:
               continue
             fi
 
-            gh pr merge "$num" --repo "${{ github.repository }}" --squash --delete-branch
+            gh pr merge "$num" --repo "${{ github.repository }}" --squash --delete-branch \
+              --match-head-commit "$head_sha" || {
+              echo "PR #$num: not merged (its head is no longer $head_sha, or the merge failed)."
+              continue
+            }
             gh api -X DELETE "repos/${{ github.repository }}/issues/$num/labels/ready-to-merge" >/dev/null 2>&1 || true
             echo "Merged PR #$num."
           done

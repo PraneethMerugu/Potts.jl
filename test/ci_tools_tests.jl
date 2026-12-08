@@ -138,13 +138,44 @@ end
         ]
     )
     @test AFF.ALL == every
-    # no tests read these
+    # documents, agent files and benchmarks select only the tests that read them
     for p in (
             "docs/design/DECISIONS.md", "docs/agent-memory/MEMORY.md", ".paseo/x.yml",
-            "README.md", "lib/CorePotts/README.md", "benchmark/gate.jl",
+            "lib/MakiePotts/NOTES.md", "benchmark/gate.jl",
         )
         @test isempty(sel(p))
+        @test isempty(AFF.selection(root, [p]; any = true, io = devnull))
     end
+    # lib/PottsModels/test/acceptance/transfer_counters_tests.jl reads the audit, and the
+    # root tests run that file
+    @test sel("docs/design/research/gpu-host-transfer-audit.md") ⊇
+        Set(["PottsModels", "Potts"])
+    # a test directory's own Markdown is a test file of its package
+    @test "PottsModels" in sel("lib/PottsModels/test/reproductions/data/01b/README.md")
+    # nested includes: test/lifecycle_clusters_threads_tests.jl includes
+    # lib/CorePotts/test/shared/lifecycle_clusters.jl, which includes gg_model.jl
+    @test sel("lib/CorePotts/test/shared/gg_model.jl") ⊇
+        Set(["CorePotts", "Potts", "Multithreaded"])
+    tree = mktempdir()
+    files = (
+        "test/a_tests.jl" => """include(joinpath("lib", "CorePotts", "test", "mid.jl"))""",
+        "lib/CorePotts/test/mid.jl" =>
+            """include(joinpath(@__DIR__, "shared", "leaf.jl"))""",
+        "lib/CorePotts/test/shared/leaf.jl" => "x = 1",
+        "lib/LatticePDE/test/other.jl" => "y = \"leaf.jl\"[1]",
+        "lib/MakiePotts/test/no.jl" => "z = \"leaf.jl.bak\"",
+    )
+    for (f, text) in files
+        mkpath(dirname(joinpath(tree, f)))
+        write(joinpath(tree, f), text)
+    end
+    @test AFF.readers(tree, "lib/CorePotts/test/shared/leaf.jl") ==
+        Set(["CorePotts", "LatticePDE", "Potts", "Multithreaded"])
+    @test AFF.readers(tree, "lib/CorePotts/test/mid.jl") == Set(["Potts", "Multithreaded"])
+    @test isempty(AFF.readers(tree, "test/a_tests.jl"))
+    # with `any` (a push to `main`), one selected job selects every job
+    @test every ==
+        AFF.selection(root, ["lib/MakiePotts/src/x.jl"]; any = true, io = devnull)
     # the runner, an environment, the CI tools, and paths without a rule: every job
     for p in (
             "test/runner/PottsTestRunner.jl", "test/shared/devices.jl",
@@ -175,6 +206,13 @@ end
     @test length(AFF.JOBS) == 20
     @test allunique(j.id for j in AFF.JOBS)
     @test all(j -> j.pkg in every, AFF.JOBS)
+    # each group (and each check-bounds package) is shards 1/n … n/n, or one job
+    for key in (:group, :cb), v in unique(get(j, key, "") for j in AFF.JOBS)
+        isempty(v) && continue
+        shards = [get(j, :shard, "") for j in AFF.JOBS if get(j, key, "") == v]
+        n = length(shards)
+        @test shards == (n == 1 ? [""] : ["$k/$n" for k in 1:n])
+    end
     @test count(j -> haskey(j, :cov), AFF.jobs(every)) == 0
     @test count(j -> haskey(j, :cov), AFF.jobs(every; cov = true)) == 13
     @test [j.id for j in AFF.jobs(Set(["LatticeFields"]))] ==

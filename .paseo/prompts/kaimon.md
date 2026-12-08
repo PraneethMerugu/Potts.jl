@@ -47,8 +47,8 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   change affects, run on PRs on GitHub-hosted runners; post-merge on `main`, `ci-cpu.yml`
   runs every CPU suite on GitHub and `ci.yml` the ROCm `GPU` group on this PC):
   Under Hub triggers (`D-374`, 1h token cap), no trigger runs CPU `gate.sh` lanes: the review
-  waits for the PR's "CPU tests" check, and `github-pr-gate-gpu.yml` runs package/targeted
-  ROCm suites. A local CPU gate is optional; for local/manual gates,
+  starts when the PR's "CPU tests" check ends (`pr-cpu-review.yml` adds `needs-review`) and
+  reads it, and `github-pr-gate-gpu.yml` runs package/targeted ROCm suites. A local CPU gate is optional; for local/manual gates,
   when `src/` or `lib/*/src/` changes run `Libs|Potts`, add `PottsModels` when `src/` or
   `lib/PottsModels` changes, and add `GPU` when device or kernel code changes.
 - Direct Julia runs go through `~/potts-queue/julia-scoped.sh` inside `timeout -s KILL
