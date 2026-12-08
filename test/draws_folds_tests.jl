@@ -76,7 +76,7 @@ end
 ] begin
     @testset "Base RNG calls in a model are rejected by name" begin
         for (call, shown) in (
-                (:(rand(1:3)), "rand(1:3)"), (:(rand(2)), "rand(2)"),
+                (:(rand(Int32)), "rand(Int32)"), (:(rand(2)), "rand(2)"),
                 (:(randn(3)), "randn(3)"),
                 (:(randn(Float32)), "randn(Float32)"), (:(randexp()), "randexp()"), (
                     :(Base.rand()), nothing,
@@ -102,9 +102,9 @@ end
                 @test occursin("`$shown`", msg)
             end
         end
-        # the model's own forms build and draw
+        # the model's own forms build and draw (`rand(set)` accepts ranges as vectors)
         for call in (
-                :(rand()), :(randn()), :(randn(1.0, 2.0)),
+                :(rand()), :(rand(1:3)), :(q * rand(1:6)), :(randn()), :(randn(1.0, 2.0)),
                 :(randn(q, 2.0; lower_bound = 0.0)),
             )
             c = _df_build(:(@after_mcs x ~ $call))
@@ -121,9 +121,9 @@ end
                 )
             )
         )
-        # a plain helper computing a constant from Base's RNG is rejected too (it would be
-        # fixed at build)
-        @test occursin("rand", _df_msg(() -> _df_build(:(@after_mcs x ~ q * rand(1:6)))))
+        # a Base-RNG form inside a compound expression is rejected too (not a build constant
+        # either)
+        @test occursin("rand", _df_msg(() -> _df_build(:(@after_mcs x ~ q * rand(2)))))
         # not a model quantity where draws are not allowed
         @test occursin(
             "randn",

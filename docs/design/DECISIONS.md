@@ -2435,6 +2435,7 @@ Amended by D-320: `@boundary`, `Dirichlet` and `NoFlux` are removed; field condi
     - After the fix, to_first_mcs is 0.98–1.02 on every case, and `problem` is 1.02–1.04 except Akeeb Float32 at 1.13.
     - mtkcompile ratios (up to 1.18) are within noise. A six-pair cold `mtkcompile` A/B on Akeeb is equal: base 0.245–0.283 s, this 0.257–0.272 s.
 - **Merged (coordinator, 2026-10-06).** The `openvt_reference_100` baseline is set from the merged tree: sequential 19.55, checkerboard 19.20, Metal 72.03 ns/site. The SciMLBase dependency is in; other worktrees need `Pkg.resolve()`. The reference model joins the PottsModels compile workload (D-047). The latency residuals are accepted as reported. The merge checks are in PROGRESS; the Akeeb CPU paired A/B and latency run on the PC (D-157).
+- **Amended by D-377** (`rand(set)` accepts `AbstractRange` as an `AbstractVector` set).
 
 ## D-151 Reproduction 09: V-PRE5's one-cluster clause is kept as frozen; late-stage coarsening is an open deviation (2026-10-05; coordinator, from the peer spec-owner ruling, spec 09 §9.5)
 
@@ -6991,3 +6992,13 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
 - **Coverage.** The joins, chains, cycles and ordered updates are tested on the square,
   hexagonal and 3D lattices by `SequentialCPM` and `CheckerboardCPM`, and on the device;
   the held round of a destination in a dividing cluster on the square lattice.
+
+## D-377 `@create` at site sets, division planes/sides with `RandomSide` default, and `rand(::AbstractRange)` (2026-12-07; W2.2 #100, W2.3 #101; maintainer ruling on PR #182; amends D-150 ruling 5)
+
+- **Division default (`side = RandomSide()`).** `@divide` defaults to `side = RandomSide()`, choosing between `n` and `-n` with an independent per-cell/MCS counter stream (`STREAM_DIVISION_SIDE`) so unbiased `@divide` models no longer orient daughters systematically along `+axis`. `side = CanonicalSide()` keeps the positive half-space (`daughter_fraction` remains the cell's fraction on the parent's half). Existing acceptance fixtures in `lib/PottsModels/test/acceptance/device_lifecycle_tests.jl` and `lifecycle_launch_fusion_tests.jl` opt into `side = CanonicalSide()` to preserve their pre-registered trajectories without weakening tolerances (`AUTONOMY §7.3`).
+- **Plane tie rule (`_SIDE_ULPS = 32`).** `_daughter_side` requires `offset ⋅ normal + bias > 32 * eps(T) * ((‖δ‖₁ + ‖center‖₁) * max|nᵢ| + |bias|)` so sites lying on an oblique or rotated plane in exact arithmetic stay on the parent under rounding (`CanonicalSide`). Applied across `CorePotts` and shared by its serial test references (`division_plane_tests.jl` tests `_daughter_side` directly).
+- **Lifecycle creation (`@create`).**
+  - `frozen = :skip` is the default (skipping `[frozen]` sites and counting them in `create_skipped`); `frozen = :overwrite` takes frozen sites too. `Potts.create` is declared `public`.
+  - Runs as a single-work-item serial device stage (`_LccApply` / `_lcc_paint!`, after removals, transitions, and divisions, in declaration order) rather than per-site scan producer entries / donor deltas (`ROADMAP` W2.2 note), keeping zero warm allocations on non-creating MCSs and exact moment/surface/contact trackers without float atomics.
+  - Destinations of `@retire … sites => ref` joins are not stamped busy (`b.busy[d]`), so `@create` in the same MCS may take sites newly merged into a live destination cell.
+- **`rand(set)` on `AbstractRange` (Option 1 ruling amending D-150 ruling 5).** `_rand(set::Union{Tuple, AbstractVector})` accepts `AbstractRange` (such as `rand(1:3)`, `rand(1:6)`) as fresh per-MCS draws rather than rejecting ranges as unsupported Base RNG calls. Current lowering builds `ifelse` branches (`length - 1` steps); arithmetic `floor` lowering for arbitrary ranges is tracked in `#183`.

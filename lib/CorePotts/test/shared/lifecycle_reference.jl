@@ -204,12 +204,9 @@ function reference_round!(
             x = coordinates(lat, i)
             a = ntuple(q -> Int(anchor0[q, c]), N)
             δ = min_image(lat, x, a)
-            off = CorePotts.embed(lat, ntuple(q -> T(δ[q]) - center[c][q], N))
-            side = zero(T)
-            for q in 1:N
-                side += T(off[q]) * normal[c][q]
-            end
-            side > 0 && (σ[i] = daughter[c])
+            # shared tie rule (`_SIDE_ULPS`, unit-tested in `division_plane_tests.jl`)
+            CorePotts._daughter_side(lat, δ, center[c], normal[c], zero(T)) &&
+                (σ[i] = daughter[c])
         end
     end
     cell.kind .= kn
