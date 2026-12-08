@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-378`)
+# Decision Index (`D-001`–`D-379`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -11,7 +11,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-015`, `D-017`, `D-026`–`D-028`, `D-037`–`D-039`, `D-041`–`D-047` | MTKBase symbolic surface, lattice/neighborhoods, `DynamicQuantities`, update discrete semantics, `D-046` type rule, `D-047` latency | **Active** (`D-015`/`D-038`/`D-077` amended by `D-256`, `D-259`, `D-165`; `D-037` liveness amended by `D-066`). |
 | `D-016`, `D-105`, `D-107`, `D-118`, `D-121`–`D-124`, `D-130`, `D-132` | Deterministic codegen fingerprints & hash independence | **Active** for codegen determinism (`D-107`, `D-132`); **Retired** for hardcoded test-file pin literals (`D-274`, `D-275`). |
 | `D-025`, `D-095`, `D-181`, `D-297` | Maintainer gates, MIT license (`D-181`), early cut-over (`D-095`), no dev IDs in public docs (`D-297`) | **Active** (never force-push `D-025`; `monorepo` → `main` cut-over complete, `monorepo` branch retired 2026-12-02; `D-297` regex guard removed by `D-371`, the rule stays and review enforces it). |
-| `D-029`, `D-030`, `D-031`, `D-032` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment | **Active** foundational principles. |
+| `D-029`, `D-030`, `D-031`, `D-032`, `D-379` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment, `per_length` normalization (`D-379`) | **Active** foundational principles (`D-379` records the Magno closed form, lattice-unit convention, and refusals). |
 | `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active** (`D-299` line-length QA check removed by `D-371`; 92 columns is a review rule with a code stat). |
 | `D-287`, `D-290`, `D-293`, `D-294`, `D-298`, `D-371` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards), behavior tests, no prose or source scans, per-PR code stats (`D-371`) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container; `D-298` check-bounds and CompatHelper workflows target `main`). |
 

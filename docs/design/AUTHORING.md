@@ -1430,8 +1430,8 @@ unlike-owner pair once and applies no lattice factor, to contacts or to `surface
   in the repo; `research/cc3d-connectivity-source-check.md` does not cover it).
 - `per_length = true` (§12.1) is the Potts form of the Morpheus normalization. Its
   closed form is within 0.05 % of every entry of the three tables above (largest
-  difference 0.042 %; `test/per_length_tests.jl`, issue #176). Morpheus also has a 1D table (order `k` →
-  `k`); Potts refuses `per_length` in 1D.
+  difference 0.042 %; `test/per_length_tests.jl`, issue #176). Morpheus also has a 1D table
+  (order `k` → `k`); Potts refuses `per_length` in 1D.
 
 ### 12.10 Deliberately skipped
 

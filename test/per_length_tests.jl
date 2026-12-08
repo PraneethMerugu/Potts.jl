@@ -321,8 +321,7 @@ end
         end
         @test_throws Potts.PottsCompileError mtkcompile(PLLine(; name = :l))
         @test_throws ArgumentError Potts._surface(1, 2)
-        # a pair count has no per-length form, keyword-only or with a relation (review
-        # finding 1: the bare form reached the macro as a malformed call)
+        # a pair count has no per-length form, keyword-only or with a relation
         for iter in (:(contacts(; per_length = true)), :(contacts(vn; per_length = true)))
             for body in (
                     :(@after_mcs x ~ count(true for _ in $iter)),
