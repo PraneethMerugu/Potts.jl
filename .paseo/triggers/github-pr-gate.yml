@@ -56,25 +56,27 @@ run:
 
     Host rules on `rocm-pc`:
     - Never force-push (`D-025`), never commit secrets, `.env`, `docs/references/`, or `docs/design/research/author-questions/`, and never touch `main`.
-    - Check compute lanes first with `~/potts-queue/lane-status.sh`. Never run `pgrep -f` or `pkill -f`.
-    - Run CPU suites only through `~/potts-queue/gate.sh "$(pwd)" '<lanes>'` with `run_in_background: true` and `timeout: 2700000` (45m cap so this trigger finishes strictly inside the 1h GitHub token window). Any direct Julia invocation uses `~/potts-queue/julia-scoped.sh` (`40G` limit) wrapped in `timeout -s KILL <secs>`.
+    - Never run `pgrep -f` or `pkill -f`. This trigger runs no Julia: the CPU suites of a PR run on GitHub-hosted runners (`.github/workflows/pr-tests.yml`, the check "CPU tests"). New PRs no longer get `needs-gate`; this trigger only serves a PR that still carries it (labeled before the change, or by hand). A human or agent who wants a local CPU run uses `~/potts-queue/gate.sh` by hand (`.paseo/prompts/kaimon.md`).
+    - Finish within 45m so this trigger ends inside the 1h GitHub token window.
 
-    Run the pre-merge CPU gate for PR `<num>`:
-    1. Fetch `origin/main` and check out the PR branch (`gh pr checkout <num>`).
-    2. Inspect `git diff --name-only origin/main...HEAD`:
-       - Select lanes: `Libs|Potts` when `.jl` or `Project.toml` changed (add `PottsModels` if `src/`, `lib/PottsModels/`, or `Project.toml` changed). If ONLY `.github/`, `.paseo/`, `docs/`, or `*.md` files changed, skip `gate.sh` and advance directly to `needs-review`.
-       - Whenever `src/` or `lib/CorePotts/src/` changed, also run `timeout -s KILL 600 ~/potts-queue/julia-scoped.sh --project=benchmark benchmark/gate.jl cpu`.
-    3. Verdict handling:
-       - If all lanes (and `benchmark/gate.jl cpu`, if run) pass:
-         - Comment `<!-- paseo-gate-cpu -->` on PR `<num>` with verified lane pass counts and timings, and remove `needs-gate`.
-         - If device/kernel/GPU files changed (`src/`, `lib/CorePotts/src/`, `lib/LatticeFields/src/`, `lib/LatticePDE/src/`, `lib/MakiePotts/src/`, `test/device*`, `test/shared/device*`, `*_gpu*`), add **`needs-gpu-gate`**; otherwise add **`needs-review`**.
-       - If the gate timed out (45m cap) or `/tmp/gate-$(basename "$(pwd)")/summary.txt` was NOT written (meaning CI, A/B, or `gate.lock` wait consumed the window, NOT a test failure):
-         - Count prior `<!-- paseo-gate-infra-retry -->` comments on PR `<num>`: if `< 2`, post `<!-- paseo-gate-infra-retry -->` noting the infra/lock timeout, cycle `needs-gate` (`gh pr edit <num> --remove-label needs-gate && gh pr edit <num> --add-label needs-gate`), and call `hub.finish_execution` (do NOT post `@paseo fix` or count a fix round).
+    Wait for the CPU tests of PR `<num>` and route it:
+    1. Read the check "CPU tests" on the PR's HEAD:
+       `sha=$(gh pr view <num> --json headRefOid -q .headRefOid)`, then
+       `gh api "repos/PraneethMerugu/Potts.jl/commits/$sha/check-runs?check_name=CPU%20tests" --jq '.check_runs[0] | [.status, .conclusion, .html_url] | @tsv'`.
+       The run is `gh run list -R PraneethMerugu/Potts.jl --workflow "PR CPU Tests" --commit "$sha" --json databaseId,status,conclusion,url`.
+       If it is not `completed`, wait for it: `timeout -s KILL 2400 gh run watch <run id> -R PraneethMerugu/Potts.jl --interval 60 > /dev/null` (Bash `run_in_background: true`), then read the check again. If no run exists yet, read again every few minutes, up to 40m in total.
+    2. Verdict handling:
+       - Check `completed` with `success`:
+         - Comment `<!-- paseo-gate-cpu -->` on PR `<num>` with the run URL and the jobs it ran (`gh run view <run id> -R PraneethMerugu/Potts.jl --json jobs --jq '.jobs[] | [.name, .conclusion] | @tsv'`), and remove `needs-gate`.
+         - If device/kernel/GPU files changed (`git diff --name-only origin/main...HEAD` after `gh pr checkout <num>`: `src/`, `lib/CorePotts/src/`, `lib/LatticeFields/src/`, `lib/LatticePDE/src/`, `lib/MakiePotts/src/`, `test/device*`, `test/shared/device*`, `*_gpu*`), add **`needs-gpu-gate`**; otherwise add **`needs-review`**.
+       - Check missing or not `completed` after 40m (a GitHub queue or outage, NOT a test failure; a PR with merge conflicts runs no workflow):
+         - Count prior `<!-- paseo-gate-infra-retry -->` comments on PR `<num>`: if `< 2`, post `<!-- paseo-gate-infra-retry -->` noting the wait, cycle `needs-gate` (`gh pr edit <num> --remove-label needs-gate && gh pr edit <num> --add-label needs-gate`), and call `hub.finish_execution` (do NOT post `@paseo fix` or count a fix round).
          - If `>= 2` consecutive infra timeouts: swap `needs-gate` -> `needs-human`, alert `#bugs-ci` (`1577141633785274449`) tagging `<@891439262493462598>` with the PR URL, and call `hub.finish_execution`.
-       - If `summary.txt` (or `benchmark/gate.jl cpu`) completed with an actual test/allocation failure:
+       - Check `completed` with any other conclusion (a test failure):
          - Remove `needs-gate`.
-         - Count prior `<!-- paseo-gate-fail-round -->` comments on PR `<num>`: if `< 2`, post a PR conversation comment starting with `@paseo fix gate round <prior+1>/2 findings:` containing `<!-- paseo-gate-fail-round -->`, exact failing test names/lines, and summary output so `github-pr-comment` auto-fixes it. If `>= 2`, add `needs-human`, alert Discord `#bugs-ci` (`1577141633785274449`) tagging `<@891439262493462598>` with PR URL and failure summary, and do NOT post `@paseo`.
-    4. Call `hub.finish_execution`.
+         - Find the failed jobs and their failing items: `gh run view <run id> -R PraneethMerugu/Potts.jl --log-failed` (and the `cpu-<job>` artifact's `test.log`).
+         - Count prior `<!-- paseo-gate-fail-round -->` comments on PR `<num>`: if `< 2`, post a PR conversation comment starting with `@paseo fix gate round <prior+1>/2 findings:` containing `<!-- paseo-gate-fail-round -->`, the failed jobs, exact failing test names/lines, and their output so `github-pr-comment` auto-fixes it. If `>= 2`, add `needs-human`, alert Discord `#bugs-ci` (`1577141633785274449`) tagging `<@891439262493462598>` with PR URL and failure summary, and do NOT post `@paseo`.
+    3. Call `hub.finish_execution`.
 
     GitHub event context:
     ${{ paseo.context }}

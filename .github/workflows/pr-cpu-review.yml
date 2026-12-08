@@ -1,0 +1,58 @@
+# Hands a pull request to the Hub review when its "CPU tests" check ends
+# (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.9, §8.3).
+#
+# A Hub build or fix turn that pushes a change without device paths, while "CPU tests" of
+# the new head has not completed, posts `<!-- paseo-await-cpu sha=<head sha> -->` instead
+# of adding `needs-review`. When the PR CPU Tests run of that head completes (and was not
+# cancelled by a newer push), this workflow adds `needs-review`; the review reads the check,
+# then approves or starts a fix round. Changes with device paths go through
+# `needs-gpu-gate`, whose trigger adds `needs-review` itself.
+#
+# It reads only PR metadata and comments, and acts only on markers that the maintainer or
+# the Hub bot posted.
+name: PR CPU review handoff
+
+on:
+  workflow_run:
+    workflows: [PR CPU Tests]
+    types: [completed]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  handoff:
+    name: Add needs-review for a waiting head
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Add needs-review to the open PRs whose head waits for this run
+        run: |
+          set -euo pipefail
+          marker="<!-- paseo-await-cpu sha=$SHA -->"
+          busy='["needs-review","needs-gpu-gate","needs-gate","needs-human","ready-for-human","ready-to-merge","bench:ab","bench:ab-rocm","blocked","manual-merge"]'
+          for num in $(gh api "repos/$R/commits/$SHA/pulls" --jq '.[] | select(.state == "open") | .number'); do
+            pr=$(gh api "repos/$R/pulls/$num")
+            if [ "$(jq -r .head.sha <<< "$pr")" != "$SHA" ]; then
+              echo "PR #$num: its head moved on"; continue
+            fi
+            if [ "$(jq --argjson b "$busy" '[.labels[].name | select(IN($b[]))] | length' <<< "$pr")" -gt 0 ]; then
+              echo "PR #$num: already labeled for a stage"; continue
+            fi
+            n=$(gh api --paginate "repos/$R/issues/$num/comments?per_page=100" --jq \
+              "[.[] | select(.user.login == \"PraneethMerugu\" or .user.login == \"paseo-potts-bot[bot]\")
+                | select(.body | contains(\"$marker\"))] | length" | awk '{ s += $1 } END { print s + 0 }')
+            if [ "$n" -eq 0 ]; then
+              echo "PR #$num: no wait marker for $SHA"; continue
+            fi
+            gh api -X POST "repos/$R/issues/$num/labels" -f 'labels[]=needs-review' > /dev/null
+            echo "PR #$num: CPU tests of $SHA ended (${{ github.event.workflow_run.conclusion }}): added needs-review"
+          done

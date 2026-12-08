@@ -1,13 +1,16 @@
 # The CI tools: tools/shard_weights.jl (shard weights from ReTestItems logs) and the
-# committed shard_weights.toml files it wrote, and the `--roots` merge of
-# .github/ci/coverage_summary.jl (the coverage of many CI jobs). Each script is loaded
-# into its own module; its `main` runs only as a script.
+# committed shard_weights.toml files it wrote, the `--roots` merge of
+# .github/ci/coverage_summary.jl (the coverage of many CI jobs), and the CPU jobs that a
+# change selects (.github/ci/affected.jl). Each script is loaded into its own module; its
+# `main` runs only as a script.
 
 @testsetup module CIToolsSetup
 const SW = Module(:ShardWeights)
 Base.include(SW, joinpath(dirname(@__DIR__), "tools", "shard_weights.jl"))
 const COV = Module(:CoverageSummary)
 Base.include(COV, joinpath(dirname(@__DIR__), ".github", "ci", "coverage_summary.jl"))
+const AFF = Module(:Affected)
+Base.include(AFF, joinpath(dirname(@__DIR__), ".github", "ci", "affected.jl"))
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
@@ -121,4 +124,98 @@ end
     touch(joinpath(jobs, "file"))
     @test COV.expand_root("$jobs/*") == joinpath.(jobs, ["cov-a", "cov-b"])
     @test_throws ErrorException COV.expand_root(joinpath(jobs, "none"))
+end
+
+@testitem "test runner: the CPU jobs that a change selects" setup = [
+    CIToolsSetup,
+] tags = [:potts, :test_runner] begin
+    root = dirname(@__DIR__)
+    sel(path) = AFF.affected(root, path)[1]
+    every = Set(
+        [
+            "Potts", "Multithreaded", "PottsModels", "LatticePDE", "CorePotts",
+            "LatticeFields", "MakiePotts",
+        ]
+    )
+    @test AFF.ALL == every
+    # documents, agent files and benchmarks select only the tests that read them
+    for p in (
+            "docs/design/DECISIONS.md", "docs/agent-memory/MEMORY.md", ".paseo/x.yml",
+            "lib/MakiePotts/NOTES.md", "benchmark/gate.jl",
+        )
+        @test isempty(sel(p))
+        @test isempty(AFF.selection(root, [p]; any = true, io = devnull))
+    end
+    # lib/PottsModels/test/acceptance/transfer_counters_tests.jl reads the audit, and the
+    # root tests run that file
+    @test sel("docs/design/research/gpu-host-transfer-audit.md") ⊇
+        Set(["PottsModels", "Potts"])
+    # a test directory's own Markdown is a test file of its package
+    @test "PottsModels" in sel("lib/PottsModels/test/reproductions/data/01b/README.md")
+    # nested includes: test/lifecycle_clusters_threads_tests.jl includes
+    # lib/CorePotts/test/shared/lifecycle_clusters.jl, which includes gg_model.jl
+    @test sel("lib/CorePotts/test/shared/gg_model.jl") ⊇
+        Set(["CorePotts", "Potts", "Multithreaded"])
+    tree = mktempdir()
+    files = (
+        "test/a_tests.jl" => """include(joinpath("lib", "CorePotts", "test", "mid.jl"))""",
+        "lib/CorePotts/test/mid.jl" =>
+            """include(joinpath(@__DIR__, "shared", "leaf.jl"))""",
+        "lib/CorePotts/test/shared/leaf.jl" => "x = 1",
+        "lib/LatticePDE/test/other.jl" => "y = \"leaf.jl\"[1]",
+        "lib/MakiePotts/test/no.jl" => "z = \"leaf.jl.bak\"",
+    )
+    for (f, text) in files
+        mkpath(dirname(joinpath(tree, f)))
+        write(joinpath(tree, f), text)
+    end
+    @test AFF.readers(tree, "lib/CorePotts/test/shared/leaf.jl") ==
+        Set(["CorePotts", "LatticePDE", "Potts", "Multithreaded"])
+    @test AFF.readers(tree, "lib/CorePotts/test/mid.jl") == Set(["Potts", "Multithreaded"])
+    @test isempty(AFF.readers(tree, "test/a_tests.jl"))
+    # with `any` (a push to `main`), one selected job selects every job
+    @test every ==
+        AFF.selection(root, ["lib/MakiePotts/src/x.jl"]; any = true, io = devnull)
+    # the runner, an environment, the CI tools, and paths without a rule: every job
+    for p in (
+            "test/runner/PottsTestRunner.jl", "test/shared/devices.jl",
+            "lib/LatticePDE/test/test_groups.toml", "lib/CorePotts/Project.toml",
+            "Project.toml", ".github/ci/affected.jl", ".github/workflows/pr-tests.yml",
+            "docs/src/index.md", "docs/models/src/merks.md", "tools/x.sh",
+        )
+        @test sel(p) == every
+    end
+    # sources: the jobs whose test environment loads the package
+    @test sel("lib/LatticeFields/src/x.jl") == every
+    @test sel("lib/LatticePDE/src/x.jl") ==
+        Set(["LatticePDE", "MakiePotts", "Potts", "PottsModels", "Multithreaded"])
+    @test sel("lib/CorePotts/ext/x.jl") ==
+        Set(["CorePotts", "MakiePotts", "Potts", "PottsModels", "Multithreaded"])
+    @test sel("lib/MakiePotts/src/x.jl") == Set(["MakiePotts"])
+    @test sel("src/x.jl") == sel("ext/x.jl") ==
+        Set(["Potts", "PottsModels", "Multithreaded"])
+    @test sel("lib/PottsModels/src/x.jl") == Set(["Potts", "PottsModels", "Multithreaded"])
+    # tests: their own package, and the test directories that name the file
+    @test sel("lib/CorePotts/test/no_such_file_tests.jl") == Set(["CorePotts"])
+    @test sel("test/no_such_file_tests.jl") == Set(["Potts", "Multithreaded"])
+    @test sel("lib/PottsModels/test/acceptance/transfer_counters_tests.jl") ⊇
+        Set(["PottsModels", "Potts", "Multithreaded"])
+    @test sel("lib/CorePotts/test/oracle_core.jl") ⊇ Set(["CorePotts", "Potts"])
+    @test sel("benchmark/models.jl") == Set(["Potts", "Multithreaded"])
+    # the job table: 20 jobs, unique ids, coverage only with `cov`
+    @test length(AFF.JOBS) == 20
+    @test allunique(j.id for j in AFF.JOBS)
+    @test all(j -> j.pkg in every, AFF.JOBS)
+    # each group (and each check-bounds package) is shards 1/n … n/n, or one job
+    for key in (:group, :cb), v in unique(get(j, key, "") for j in AFF.JOBS)
+        isempty(v) && continue
+        shards = [get(j, :shard, "") for j in AFF.JOBS if get(j, key, "") == v]
+        n = length(shards)
+        @test shards == (n == 1 ? [""] : ["$k/$n" for k in 1:n])
+    end
+    @test count(j -> haskey(j, :cov), AFF.jobs(every)) == 0
+    @test count(j -> haskey(j, :cov), AFF.jobs(every; cov = true)) == 13
+    @test [j.id for j in AFF.jobs(Set(["LatticeFields"]))] ==
+        ["latticefields", "latticefields-cb"]
+    @test AFF.json([(; a = "x", b = true)]) == "[{\"a\":\"x\",\"b\":true}]"
 end
