@@ -128,7 +128,7 @@ No `double` appears in the Float32 LLVM of any generated function.
 | A-6A LOW | `compile.jl:394` | `volume[id]` in a cell term gives "cannot index `-1 + volume`". | Better message. |
 | A-6B LOW | `lower.jl:286,340` | `minimum`/`maximum` over an empty gather or population return ±Inf. | Document it. |
 
-Hex in codegen: `centroid`, `displacement`, `distance`/`centroid_distance`, division `along`, the partition, `Ball`/`NeighborOrder` and the 6-point Δ/∇ all embed correctly. `_auto_substeps` uses the square CFL bound, which is conservative on hex. `per_length` (issue #176) uses the hex site density `2/√3`. The raw-coordinate leaks are A-01, A-02 and A-05.
+Hex in codegen: `centroid`, `displacement`, `distance`/`centroid_distance`, division `along`, the partition, `Ball`/`NeighborOrder` and the 6-point Δ/∇ all embed correctly. `_auto_substeps` uses the square CFL bound, which is conservative on hex. `per_length` (issue #176) uses the hex site density `2/√3` and matches Morpheus's hexagonal table for orders 1–8 (`core/cpm_shape.cpp` on branch `main`, AUTHORING §12.9). The raw-coordinate leaks are A-01, A-02 and A-05.
 
 ---
 

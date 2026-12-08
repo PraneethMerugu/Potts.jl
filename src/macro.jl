@@ -2119,8 +2119,9 @@ function _rewrite_gather(fold, gen, params = nothing)
     n isa Symbol || return plain
     condf = cond === nothing ? :nothing : :($n -> $(rewrite(cond)))
     # `R(s)` may be a relation at a site (a gather), `cells(k)`, or an ordinary call; other
-    # iterators may be a population (`sites`, `cells(a, b)`): decided at run time
-    (iter isa Expr && iter.head === :call && length(iter.args) == 2) ||
+    # iterators may be a population (`sites`, `cells(a, b)`): decided at run time. A call
+    # with keywords only (`contacts(; per_length = true)`) is not `R(s)`.
+    _relation_call(iter) ||
         return :(
         $P._fold_iter(
             $(kws...), $fold, $n -> $(rewrite(body)), $(rewrite(iter)), $condf
@@ -2139,6 +2140,6 @@ struct RelationRef
     name::Symbol
 end
 ContactDomain(r::RelationRef) = ContactDomain(r.name)
-function (d::ContactDomain)(r::RelationRef; per_length::Bool = false)
-    return ContactDomain(r.name, per_length)
+function (d::ContactDomain)(r::RelationRef; kws...)
+    return ContactDomain(r.name, _per_length_kw("contacts", kws))
 end

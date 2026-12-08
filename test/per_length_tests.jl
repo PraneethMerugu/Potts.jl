@@ -62,12 +62,12 @@ end
 
 pl_problem(M, σ) = PottsProblem(M(; name = :m), [ownership => σ], (0, 1))
 
-# every NeighborOrder(1) copy of state `u` (target t takes source s's owner)
+# every first-shell copy of state `u` (target t takes source s's owner)
 function pl_props(prob, u)
     lat = prob.lattice
     vn = CorePotts.relation(VonNeumann(1), lat)
     σ = Array(u.ownership)
-    out = CorePotts.Proposal{2}[]
+    out = CorePotts.Proposal{ndims(σ)}[]
     for t in eachindex(σ)
         x = CorePotts.coordinates(lat, t)
         for kk in 1:length(vn)
@@ -79,6 +79,122 @@ function pl_props(prob, u)
         end
     end
     return out
+end
+# H agrees with the hand-scaled problem, and so does ΔH of every first-shell copy
+function pl_agree(pn, ph)
+    u = pn.u0
+    props = pl_props(pn, u)
+    isempty(props) && return false
+    isapprox(total_energy(pn), total_energy(ph); rtol = 1.0e-12) || return false
+    return maximum(
+        abs(energy_change(pn, u, p) - energy_change(ph, ph.u0, p)) for p in props
+    ) < 1.0e-9
+end
+
+# hexagonal, order 1: (2/√3)(2/π)·3 = 4√3/π (Morpheus 2.206)
+const H1 = 4 * sqrt(3) / π
+
+@potts_model PLHex begin
+    @kinds medium A
+    @lattice Lattice(
+        (12, 12); boundary = Closed(), geometry = Hexagonal(),
+        neighborhood = NeighborOrder(1)
+    )
+    @energy begin
+        contacts(; per_length = true) => 2.0
+        cells(A) => 0.3 * (surface(; per_length = true) - 6.0)^2
+        cells(A) => (volume - 9.0)^2
+    end
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+@potts_model PLHexByHand begin
+    @kinds medium A
+    @lattice Lattice(
+        (12, 12); boundary = Closed(), geometry = Hexagonal(),
+        neighborhood = NeighborOrder(1)
+    )
+    @energy begin
+        contacts => 2.0 / H1
+        cells(A) => 0.3 * (surface / H1 - 6.0)^2
+        cells(A) => (volume - 9.0)^2
+    end
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+# cubic: order 1 is 3/2 pairs per unit area, order 2 adds 12 · √2 / 4
+const K1 = 1.5
+const K2 = 1.5 + 3 * sqrt(2)
+
+@potts_model PL3D begin
+    @kinds medium A
+    @lattice Lattice((7, 7, 7); boundary = Closed(), neighborhood = NeighborOrder(2))
+    @relations near = NeighborOrder(1)
+    @energy begin
+        contacts(; per_length = true) => 2.0
+        contacts(near; per_length = true) => 0.5
+        cells(A) => 0.3 * (surface(; per_length = true) - 12.0)^2
+        cells(A) => (volume - 8.0)^2
+    end
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+@potts_model PL3DByHand begin
+    @kinds medium A
+    @lattice Lattice((7, 7, 7); boundary = Closed(), neighborhood = NeighborOrder(2))
+    @relations near = NeighborOrder(1)
+    @energy begin
+        contacts => 2.0 / K2
+        contacts(near) => 0.5 / K1
+        cells(A) => 0.3 * (surface / K2 - 12.0)^2
+        cells(A) => (volume - 8.0)^2
+    end
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+function pl_state3()
+    σ = zeros(Int32, 7, 7, 7)
+    σ[2:3, 2:3, 2:3] .= 1
+    σ[2:3, 4:5, 2:3] .= 2
+    σ[5:6, 3:4, 4:6] .= 3
+    return σ
+end
+
+# the problem of a model whose sections are `body`, in a fresh module; `spacing` is
+# spliced into the lattice
+function pl_eval_model(body::Expr; spacing = nothing)
+    m = Module()
+    Core.eval(m, :(using Potts))
+    sp = spacing === nothing ? () : (Expr(:kw, :spacing, spacing),)
+    lat = :(
+        Lattice((12, 12); boundary = Closed(), neighborhood = NeighborOrder(2), $(sp...))
+    )
+    return Core.eval(
+        m, quote
+            @potts_model PLE begin
+                @kinds medium A
+                @variables x(cell) = 0.0
+                @relations vn = VonNeumann(1)
+                @lattice $lat
+                $body
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            PLE(; name = :e)
+        end
+    )
+end
+
+# the error that `f()` throws, unwrapping `LoadError`s
+function pl_error(f)
+    try
+        f()
+    catch e
+        while e isa LoadError
+            e = e.error
+        end
+        return e
+    end
+    return nothing
 end
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
@@ -105,12 +221,50 @@ end
         # a resolved relation gives the same value as its spec
         @test CorePotts.per_length_scale(relation(NeighborOrder(3), sq), sq) ≈
             s(NeighborOrder(3))
-        # refusals: a weighted relation, an asymmetric one, a 1D lattice
+        # refusals: a weighted relation, an asymmetric one, a 1D lattice (D-292: the
+        # type and one token)
         w = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
-        @test_throws ArgumentError s(w)
-        @test_throws ArgumentError CorePotts.per_length_scale(relation(w, sq), sq)
-        @test_throws ArgumentError s(Stencil([(1, 0)]))
-        @test_throws ArgumentError s(VonNeumann(1), Lattice((16,)))
+        msg(f) = try
+            f()
+            ""
+        catch e
+            e isa ArgumentError ? e.msg : "not an ArgumentError: $e"
+        end
+        @test occursin("unweighted", msg(() -> s(w)))
+        @test occursin(
+            "unweighted", msg(() -> CorePotts.per_length_scale(relation(w, sq), sq))
+        )
+        @test occursin("symmetric", msg(() -> s(Stencil([(1, 0)]))))
+        @test occursin("1D", msg(() -> s(VonNeumann(1), Lattice((16,)))))
+    end
+end
+
+@testitem "per_length scale: Morpheus's tables, orders 1–8" tags = [
+    :potts, :per_length,
+] begin
+    using Potts
+    using Potts: CorePotts
+    @testset "per_length scale: Morpheus's tables, orders 1–8" begin
+        # `CPMShape::BoundaryLengthScaling`, Morpheus core/cpm_shape.cpp on branch `main`
+        # (AUTHORING §12.9); printed to 4 significant figures, matched within 0.042 %
+        tables = (
+            (
+                Lattice((24, 24)),
+                [1.273, 3.074, 5.62, 11.31, 14.92, 18.74, 26.79, 35.97],
+            ),
+            (
+                Lattice((24, 24); geometry = Hexagonal()),
+                [2.206, 6.025, 10.44, 22.11, 28.72, 36.36, 52.26, 61.09],
+            ),
+            (
+                Lattice((12, 12, 12)),
+                [1.5, 5.742, 9.206, 12.21, 25.62, 40.32, 48.8, 71.3],
+            ),
+        )
+        for (lat, want) in tables
+            got = [CorePotts.per_length_scale(NeighborOrder(k), lat) for k in 1:8]
+            @test all(isapprox.(got, want; rtol = 5.0e-4))
+        end
     end
 end
 
@@ -167,5 +321,81 @@ end
         end
         @test_throws Potts.PottsCompileError mtkcompile(PLLine(; name = :l))
         @test_throws ArgumentError Potts._surface(1, 2)
+        # a pair count has no per-length form, keyword-only or with a relation (review
+        # finding 1: the bare form reached the macro as a malformed call)
+        for iter in (:(contacts(; per_length = true)), :(contacts(vn; per_length = true)))
+            for body in (
+                    :(@after_mcs x ~ count(true for _ in $iter)),
+                    :(@energy cells(A) => count(true for _ in $iter)),
+                )
+                err = pl_error(() -> pl_eval_model(body))
+                @test err isa ArgumentError
+                @test occursin("per_length", sprint(showerror, err))
+            end
+        end
+        # an unknown keyword or a non-literal `per_length`
+        for body in (
+                :(@energy contacts(; per_lenght = true) => 1.0),
+                :(@energy contacts(vn; per_length = 1) => 1.0),
+                :(@energy cells(A) => surface(; scale = true)),
+                :(@energy cells(A) => surface(; per_length = :yes)),
+            )
+            err = pl_error(() -> pl_eval_model(body))
+            @test err isa ArgumentError
+            @test occursin("per_length", sprint(showerror, err))
+        end
+    end
+end
+
+@testitem "per_length = true on hexagonal and 3D lattices" setup = [PerLengthSetup] tags = [
+    :potts, :per_length,
+] begin
+    @testset "per_length = true on hexagonal and 3D lattices" begin
+        σ = zeros(Int32, 12, 12)
+        σ[3:5, 3:5] .= 1
+        σ[3:5, 7:9] .= 2
+        σ[8:10, 4:6] .= 3
+        @test pl_agree(pl_problem(PLHex, σ), pl_problem(PLHexByHand, σ))
+        σ3 = pl_state3()
+        @test pl_agree(pl_problem(PL3D, σ3), pl_problem(PL3DByHand, σ3))
+    end
+end
+
+@testitem "per_length = true under CheckerboardCPM in Float32" setup = [
+    PerLengthSetup,
+] tags = [:potts, :per_length] begin
+    @testset "per_length = true under CheckerboardCPM in Float32" begin
+        σ = pl_state()
+        probs = [
+            PottsProblem(M(; name = :m), [ownership => σ], (0, 20); T = Float32, seed = 3)
+                for M in (PLNormalized, PLByHand)
+        ]
+        @test all(p -> total_energy(p) isa Float32, probs)
+        @test isapprox(total_energy(probs[1]), total_energy(probs[2]); rtol = 1.0e-5)
+        sols = [solve(p, CheckerboardCPM()) for p in probs]
+        @test all(Potts.SciMLBase.successful_retcode, sols)
+        # the constants fold to the same Float32 model: one seed, one trajectory
+        @test Array(sols[1].u[end].ownership) == Array(sols[2].u[end].ownership)
+    end
+end
+
+@testitem "per_length = true and @lattice spacing" setup = [PerLengthSetup] tags = [
+    :potts, :per_length,
+] begin
+    @testset "per_length = true and @lattice spacing" begin
+        body = :(
+            @energy begin
+                contacts(; per_length = true) => 2.0
+                cells(A) => 0.3 * (surface(; per_length = true) - 6.0)^2
+            end
+        )
+        # isotropic spacing: lengths stay in lattice units, as `surface` counts pairs
+        σ = pl_state()
+        H(m) = total_energy(PottsProblem(m, [ownership => σ], (0, 1)))
+        @test H(pl_eval_model(body; spacing = :((2.0, 2.0)))) ≈ H(pl_eval_model(body))
+        # anisotropic spacing has no single lattice-unit length: refused (D-292)
+        err = pl_error(() -> mtkcompile(pl_eval_model(body; spacing = :((1.0, 3.0)))))
+        @test err isa Potts.PottsCompileError
+        @test occursin("isotropic", sprint(showerror, err))
     end
 end

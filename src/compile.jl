@@ -475,11 +475,20 @@ end
 # `contacts(…; per_length = true)` and `surface(; per_length = true)` (AUTHORING §12.1):
 # each term is divided by the per-length constant of its relation on the model's lattice
 # (`CorePotts.per_length_scale`), folded in as a number, so energies are per unit boundary
-# length (Morpheus `boundaryLengthScaling`).
+# length (Morpheus `boundaryLengthScaling`). The length is in lattice units, as `surface`
+# and contact counts are: an isotropic `@lattice spacing` does not enter. Anisotropic
+# spacing is refused, since a lattice-unit length then mixes axes of different lengths.
 function _fold_per_length(sys::PottsSystem)
     lat = _p(sys, :lattice)
     rels = _p(sys, :relations)
     function scale(r, what)
+        h = lat.spacing
+        (h === nothing || allequal(h)) || throw(
+            PottsCompileError(
+                "$what: `per_length` needs isotropic `@lattice spacing`, got $h. Use one \
+                    spacing on all axes, or drop `per_length` and scale the energy by hand"
+            )
+        )
         spec = if r === :contact || r === :surface
             get(rels, r, lat.neighborhood)
         elseif haskey(rels, r)
