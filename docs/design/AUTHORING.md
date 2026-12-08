@@ -403,6 +403,30 @@ end
   cadence is an error that suggests `+=`. In `extend`, an extension's update of a target
   replaces the base's, and its equation or observed quantity of the same name replaces the
   base's. Structural replacement is therefore explicit: redeclare the target.
+- **Neighbor writes at a copy (implemented, D-051 Q7).** An `@on_copy` line can write a site
+  or field variable at the sites of a relation around the target:
+  ```julia
+  @on_copy begin
+      (O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)
+      O2[target] ~ ifelse(nfree > 0, 0, O2[target])
+  end
+  ```
+  - The form is a parenthesized generator over one relation at `target`, with an optional
+    `if` filter. The body is `x[n] ~ e` or a compound write (`x[n] += e`, read as
+    `x[n] ~ Pre(x[n]) + e`).
+  - The commit computes every value from the state before its writes. So a neighbor
+    write reads a neighbor-written variable only at the target, or its own variable at
+    its own site `n`. A read elsewhere, such as a fold of `x` around `n`, is an error.
+  - A variable has one neighbor write. Besides that write it may be written only at the
+    target (`x[target] ~ …`), not at the source.
+  - Only site and field variables can be written: not cell or model variables, and not
+    `lattice_level` fields. The relation must not include the target (`include_self`).
+  - No energy may read a neighbor-written variable, because ΔH does not apply the write.
+  - `SequentialCPM` runs neighbor writes exactly. The relation's radius is the
+    footprint's write distance, and a written site also counts as read, so
+    `CheckerboardCPM` spaces its active sub-regions by the read plus the write distance:
+    no two work items read or write each other's sites (exact per copy,
+    `CorePotts.Footprint`). A minimal multi-seed case passes D-332 tier 2.
 - Neighbourhood expressions are generator comprehensions over a relation, in any scope:
   ```julia
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])

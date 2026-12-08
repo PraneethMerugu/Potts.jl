@@ -105,6 +105,7 @@
 "fortuna_sibling_tests.jl" = 8.0
 "guardrails_tests.jl" = 79.0
 "mechanisms_tests.jl" = 50.0
+"neighbor_write_sibling_tests.jl" = 8.0
 "openvt_algorithms_tests.jl" = 20.0
 "openvt_analysis_tests.jl" = 4.0
 "openvt_chain_tests.jl" = 12.0

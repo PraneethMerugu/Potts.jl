@@ -10,8 +10,9 @@
 # acceptance the write and `f.commit!` at once. Active sub-regions of two blocks are at
 # least (k - 1)·b + 1 apart (with two or more blocks on an axis, base ≥ b; across a periodic
 # seam too), so with (k - 1)·b ≥ read + write no two work items read or write each other's
-# sites. The read distance includes the window of a windowed `Global` search, so a search
-# sees no concurrent write inside its box.
+# sites (`reach` counts a written site as read, so read ≥ write and two write regions are
+# apart too). The read distance includes the window of a windowed `Global` search, so a
+# search sees no concurrent write inside its box.
 #
 # Per MCS: P = k^d · switches phases, each drawn uniformly from the k^d offsets (with
 # replacement). In a phase a work item makes n / switches attempts (n the active
