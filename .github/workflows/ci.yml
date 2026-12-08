@@ -1,8 +1,12 @@
-# CI on the maintainer's self-hosted ROCm PC.
+# CI on the maintainer's self-hosted ROCm PC: the ROCm GPU group, the benchmark tooling tests
+# and the dependency lock (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.5, §2.10,
+# §4 Phase 3). The CPU suites run on GitHub-hosted runners: ci-cpu.yml ("CI (CPU)") on
+# `main`, pr-tests.yml on PRs.
 # Runs only on pushes to `main` and on manual dispatch, never on pull requests: the
-# runner is a personal machine and the repository is public (PRs get fast checks on
-# ubuntu-latest via pr-fast.yml, while trusted lab PRs run ROCm gates via Paseo Hub).
+# runner is a personal machine and the repository is public (PRs get their checks on
+# ubuntu-latest, while trusted lab PRs run ROCm gates via Paseo Hub).
 # Jobs are pinned to logical CPUs 0-11,16-27; cores 12-15 (28-31) are reserved for benchmarks.
+# The name "CI" is what tools/pc/ci-busy.sh waits for: keep it.
 name: CI
 
 on:
@@ -26,6 +30,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read # the CI (CPU) run of the commit and its Manifest artifact
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
@@ -54,68 +59,129 @@ jobs:
             ' --
 
   test:
-    name: CPU suites and ROCm GPU group
+    name: ROCm GPU group
     runs-on: [self-hosted, Linux, X64, rocm]
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
       - name: Julia on PATH
         run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
-      - name: Resolve, instantiate and precompile the workspace
-        # Dependencies start from the last green run's Manifest (D-272): `Pkg.resolve` changes
-        # only what the Projects require, so a new release of a dependency cannot break CI by
-        # itself. Dispatch with `update_deps` to resolve afresh; the changes are printed.
-        # Precompiled once, before the parallel step, so the parallel processes only read the
-        # shared depot's compile cache (no concurrent precompilation of the same package).
+      - id: lock
+        name: Restore the dependency lock
+        # The newest `potts-lock-` entry, the lock that ci-cpu.yml and every PR job restore
+        # too (plan §2.5); the runner's mirror ~/potts-ci/Manifest.toml when there is none
+        # or GitHub's cache cannot be reached.
+        uses: actions/cache/restore@v6
+        with:
+          path: .potts-lock/Manifest.toml
+          key: potts-lock-${{ github.sha }}
+          restore-keys: potts-lock-
+      - name: Resolve, instantiate and precompile the GPU test environments
+        # Dependencies start from the lock (D-272): `Pkg.resolve` changes only what the
+        # Projects require, so a new release of a dependency cannot break CI by itself.
+        # Dispatch with `update_deps` to resolve afresh; the changes are printed. The
+        # environments of the GPU lanes compile here, before the gate's lanes start (the
+        # gate checks them again), and the benchmark environment for its tooling tests.
         env:
           UPDATE_DEPS: ${{ inputs.update_deps }}
+          LOCK_KEY: ${{ steps.lock.outputs.cache-matched-key }}
         run: |
           julia --version
-          LOCK="$HOME/potts-ci/Manifest.toml"   # the last green run's Manifest on this runner
+          LOCK=.potts-lock/Manifest.toml
+          if [ ! -f "$LOCK" ] && [ -f "$HOME/potts-ci/Manifest.toml" ]; then
+            echo "::notice::No potts-lock- cache entry: starting from ~/potts-ci/Manifest.toml"
+            mkdir -p .potts-lock && cp "$HOME/potts-ci/Manifest.toml" "$LOCK"
+          else
+            echo "The lock: ${LOCK_KEY:-none}"
+          fi
           if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then cp "$LOCK" Manifest.toml; fi
-          julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
+          julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
           if [ -f "$LOCK" ]; then
-            echo "Dependency changes against the last green run:"
+            echo "Dependency changes against the lock:"
             julia .github/ci/manifest_diff.jl "$LOCK" Manifest.toml
           fi
-          for p in test lib/LatticeFields/test lib/LatticePDE/test lib/CorePotts/test lib/MakiePotts/test lib/PottsModels/test benchmark docs; do
+          for p in test lib/LatticeFields/test lib/LatticePDE/test lib/CorePotts/test benchmark; do
             $PIN julia --project=$p -e 'using Pkg; Pkg.precompile()'
           done
-      - name: Test suites in parallel (PottsModels ×3, GPU, Potts, LatticeFields + CorePotts + MakiePotts)
-        # .github/ci/parallel.sh: one process per disjoint physical-core pair (with its SMT
-        # siblings) on 0-11/16-27; each log is printed in its own group with its wall time and
-        # exit code, and any failure fails this step.
+      - name: ROCm GPU group (GPU-CorePDE and GPU-Potts at once, then device_coverage.jl)
+        # GROUP=Gate 'GPU' (D-375): the two lanes of the GPU set as two concurrent processes
+        # on the pinned cores (plan §2.10: two KFD contexts are allowed for correctness
+        # runs; the D-291 rule is for timed runs), then device_coverage.jl once on the IR
+        # scans of both. Without POTTS_LANE_JULIA the lanes are this Julia, unpinned within
+        # the step's cores; the runner stops a lane after `lane_timeout` (test_groups.toml).
         env:
-          POTTS_CI_LOGS: ${{ runner.temp }}/potts-ci-logs
-          POTTS_CI_COVERAGE: "1"
-        run: bash .github/ci/parallel.sh
-      - name: Coverage summary (non-gating, H4)
+          GROUP: Gate
+          POTTS_GPU: rocm
+          POTTS_GATE_LOGS: ${{ runner.temp }}/gate
+        run: |
+          unset HSA_OVERRIDE_GFX_VERSION
+          $PIN julia --startup-file=no --project=test test/runtests.jl 'GPU'
+      - name: Lane logs
         if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: $PIN julia --startup-file=no .github/ci/coverage_summary.jl --clean
+        run: |
+          for f in "$RUNNER_TEMP"/gate/*.log; do
+            [ -f "$f" ] || continue
+            echo "::group::$(basename "$f")"
+            cat "$f"
+            echo "::endgroup::"
+          done
+          cat "$RUNNER_TEMP/gate/summary.txt" 2> /dev/null || echo "no summary.txt"
       - name: Benchmark tooling tests (machine lock, exclusive.sh transition)
-        # after the parallel step, alone on the cores: the A/B harness test times runs
+        # after the GPU lanes, alone on the cores: the A/B harness test times runs
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
           for f in benchmark/test/*.jl; do
             $PIN julia --project=benchmark "$f"
           done
-      - name: LatticeFields under --check-bounds=yes
-        # Our tree had not been tested under --check-bounds, while eight installed SciML
-        # workflows run --check-bounds=yes and OrdinaryDiffEq's passes `check-bounds: auto`.
-        # It is the cheapest real defect detector available and needs no test edits.
-        # Measured on 1.13.3 at the pin-free head: the LatticeFields group is 1588/1588 in
-        # 9m53s under the flag (exit status 0), so the pass costs one cheap group. Add groups
-        # here as each one is measured clean under the flag; do not add a group that has not
-        # been.
-        run: $PIN julia --check-bounds=yes --project=lib/LatticeFields/test lib/LatticeFields/test/runtests.jl
-      - name: CorePotts under --check-bounds=yes
-        # Measured on 1.13.4 on the PC (D-298): 262 s, exit status 0. The lane's control item
-        # requires the flag when POTTS_CHECK_BOUNDS_LANE is set, and an out-of-bounds read
-        # under `@inbounds` to throw. Potts under the flag takes about 26 min, so it runs
-        # weekly instead (check-bounds-weekly.yml).
-        run: POTTS_CHECK_BOUNDS_LANE=true $PIN julia --check-bounds=yes --project=lib/CorePotts/test lib/CorePotts/test/runtests.jl
+      - id: cpu
+        name: Wait for CI (CPU) on this commit and compare its Manifest
+        # D-272 across the two workflows (plan §2.5): the lock is saved only when every step
+        # above passed, the CI (CPU) run of this commit succeeded, and both resolved the same
+        # Manifest (its `Manifest` artifact). Otherwise nothing is saved and this step says
+        # why; the next green run saves.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          R=$GITHUB_REPOSITORY
+          start=$(date +%s)
+          nosave() { echo "::warning::The lock is not saved: $1"; echo "save=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          while :; do
+            line=$(gh run list -R "$R" --workflow ci-cpu.yml --commit "$GITHUB_SHA" --limit 1 \
+              --json databaseId,status,conclusion \
+              --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"' 2> /dev/null) || line=
+            read -r id status conclusion <<< "$line"
+            waited=$(( $(date +%s) - start ))
+            if [ -z "${id:-}" ] || [ "$id" = null ]; then
+              [ "$waited" -gt 900 ] && nosave "no CI (CPU) run for $GITHUB_SHA after 15 min"
+            elif [ "$status" = completed ]; then
+              break
+            elif [ "$waited" -gt 7200 ]; then
+              nosave "CI (CPU) run $id still $status after 2 h"
+            fi
+            sleep 60
+          done
+          echo "CI (CPU) run $id: $conclusion"
+          [ "$conclusion" = success ] || nosave "CI (CPU) run $id ended $conclusion"
+          D="$RUNNER_TEMP/cpu-manifest"
+          rm -rf "$D"
+          gh run download "$id" -R "$R" -n Manifest -D "$D" ||
+            nosave "CI (CPU) run $id has no Manifest artifact (its jobs resolved different Manifests?)"
+          echo "Dependency changes of this run against CI (CPU):"
+          julia .github/ci/manifest_diff.jl "$D/Manifest.toml" Manifest.toml
+          cmp -s "$D/Manifest.toml" Manifest.toml ||
+            nosave "this run and CI (CPU) run $id resolved different Manifests"
+          echo "save=true" >> "$GITHUB_OUTPUT"
       - name: Keep this Manifest as the dependency lock
-        # only reached when every step above passed
-        run: mkdir -p "$HOME/potts-ci" && cp Manifest.toml "$HOME/potts-ci/Manifest.toml"
+        if: steps.cpu.outputs.save == 'true'
+        run: |
+          mkdir -p "$HOME/potts-ci" .potts-lock
+          cp Manifest.toml "$HOME/potts-ci/Manifest.toml"
+          cp Manifest.toml .potts-lock/Manifest.toml
+      - name: Save the lock for the GitHub-hosted jobs
+        if: steps.cpu.outputs.save == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .potts-lock/Manifest.toml
+          key: potts-lock-${{ github.sha }}-${{ github.run_id }}

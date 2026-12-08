@@ -44,7 +44,8 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   start the wait again if it times out (the task goes on). When it ends, read
   `/tmp/gate-$(basename "$(pwd)")/summary.txt` and `pueue status`.
 - **Which lanes** before a PR (`pr-fast.yml`, and `pr-tests.yml` with the CPU suites that the
-  change affects, run on PRs on GitHub-hosted runners; `ci.yml` runs post-merge on `main`):
+  change affects, run on PRs on GitHub-hosted runners; post-merge on `main`, `ci-cpu.yml`
+  runs every CPU suite on GitHub and `ci.yml` the ROCm `GPU` group on this PC):
   Under Hub triggers (`D-374`, 1h token cap), no trigger runs CPU `gate.sh` lanes: the review
   waits for the PR's "CPU tests" check, and `github-pr-gate-gpu.yml` runs package/targeted
   ROCm suites. A local CPU gate is optional; for local/manual gates,

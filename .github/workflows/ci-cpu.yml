@@ -1,16 +1,17 @@
-# Phase 1 shadow of the CPU suites on GitHub-hosted runners
-# (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.2, §2.6, §4 Phase 1).
+# The CPU suites of `main` on GitHub-hosted runners
+# (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.2, §2.5, §2.6, §4 Phase 3).
 #
-# Non-blocking: every test job has `continue-on-error`, nothing waits on this workflow, and
-# ci.yml on rocm-pc stays the authority for `main`. It runs the 20 jobs of plan §2.2, the
-# table in .github/ci/affected.jl that pr-tests.yml filters: the CPU groups in file shards
-# (POTTS_TEST_SHARD, weights in each test directory's shard_weights.toml), plus
-# LatticeFields and CorePotts under --check-bounds=yes, as in ci.yml. Coverage runs on the
-# groups that ci.yml covers (not PottsModels, not the check-bounds jobs). Each job
-# (.github/ci/cpu_job.sh) uploads its log, pass log (POTTS_TEST_PASSLOG), Manifest and
-# a result line; the summary job tabulates them, merges the coverage of all jobs
-# (coverage_summary.jl --roots), checks that every job resolved the same Manifest, and
-# derives shard weights from these runs (tools/shard_weights.jl).
+# The authority for the CPU suites of `main` (ci.yml on rocm-pc runs the ROCm GPU group). It
+# runs the 20 jobs of plan §2.2, the table in .github/ci/affected.jl that pr-tests.yml
+# filters: the CPU groups in file shards (POTTS_TEST_SHARD, weights in each test
+# directory's shard_weights.toml), plus LatticeFields and CorePotts under
+# --check-bounds=yes. Coverage runs on the groups that rocm-pc covered before (not
+# PottsModels, not the check-bounds jobs). Each job (.github/ci/cpu_job.sh) uploads its log,
+# pass log (POTTS_TEST_PASSLOG), Manifest and a result line; the summary job tabulates
+# them, merges the coverage of all jobs (coverage_summary.jl --roots, non-gating), and
+# uploads the `Manifest` artifact when every job resolved the same one. ci.yml saves the
+# dependency lock only when this run succeeded and its Manifest equals ci.yml's (D-272,
+# plan §2.5), so a dispatch with `update_deps` must go to both workflows.
 #
 # Named "CI (CPU)", not "CI": tools/pc/ci-busy.sh counts only rocm-pc workflows, so gates on
 # the PC do not wait for these cloud jobs. The jobs restore the depot that cache-warm.yml
@@ -24,6 +25,11 @@ on:
       - 'docs/design/**'
       - 'docs/agent-memory/**'
   workflow_dispatch:
+    inputs:
+      update_deps:
+        description: Resolve the dependencies afresh, not from the lock (dispatch ci.yml too)
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-cpu-${{ github.ref }}
@@ -55,7 +61,6 @@ jobs:
     name: ${{ matrix.name }}
     needs: matrix
     runs-on: ubuntu-latest
-    continue-on-error: true # shadow (Phase 1): a failure here blocks nothing
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -65,6 +70,8 @@ jobs:
       - id: depot
         name: Restore the lock and the main depot, resolve and instantiate
         uses: ./.github/actions/julia-depot
+        with:
+          update-deps: ${{ inputs.update_deps == true && 'true' || 'false' }}
       - name: Precompile ${{ matrix.envdir }}
         env:
           CB: ${{ matrix.cb }}
@@ -112,7 +119,7 @@ jobs:
           retention-days: 14
 
   summary:
-    name: Shadow summary (results, coverage, Manifest, weights)
+    name: Summary (results, coverage, Manifest, weights)
     needs: test
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -133,7 +140,7 @@ jobs:
       - name: Results
         run: |
           {
-            echo "### CI (CPU) shadow: jobs"
+            echo "### CI (CPU): jobs"
             echo
             echo "| Job | Exit | Wall | Peak memory (MB) | Depot restored |"
             echo "| --- | ---: | ---: | ---: | --- |"
@@ -146,15 +153,21 @@ jobs:
             echo
             echo "$n of 20 jobs uploaded a result."
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Every job resolved the same Manifest
+      - id: manifest
+        name: Every job resolved the same Manifest
+        # the `Manifest` artifact, which ci.yml compares before it saves the lock, exists
+        # only when they did
         run: |
           sha256sum out/*/Manifest.toml | awk '{print $1}' | sort | uniq -c
           n=$(sha256sum out/*/Manifest.toml | awk '{print $1}' | sort -u | wc -l)
           if [ "$n" -ne 1 ]; then
-            echo "::warning::The jobs resolved $n different Manifests"
+            echo "::warning::The jobs resolved $n different Manifests: no Manifest artifact"
+            exit 0
           fi
           mkdir -p manifest && cp "$(ls out/*/Manifest.toml | head -1)" manifest/Manifest.toml
-      - uses: actions/upload-artifact@v7
+          echo "same=true" >> "$GITHUB_OUTPUT"
+      - if: steps.manifest.outputs.same == 'true'
+        uses: actions/upload-artifact@v7
         with:
           name: Manifest
           path: manifest/Manifest.toml
