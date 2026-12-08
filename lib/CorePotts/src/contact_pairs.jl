@@ -379,7 +379,9 @@ end
         @inbounds(cell.pair_cell[j, c]) == Int32(0) && break
         n = Int(@inbounds cell.pair_count[j, c])   # bounds: pair_count is as pair_cell
         for e in 1:N
-            # unchecked: the shifted sum is again a sum of in-range contact points
+            # bounds: e ≤ N and j ≤ degree, so (j - 1)·N + e ≤ N × degree, the rows of
+            # pair_sum (preflight). Unchecked overflow: the shifted sum is again a sum of
+            # in-range contact points
             @inbounds cell.pair_sum[(j - 1) * N + e, c] -= (2 * n * shift[e]) % Int32
         end
     end
@@ -400,8 +402,8 @@ end
     pair_slot(cell, c, n) -> Int
 
 Return the slot of cell `n` in cell `c`'s row of the per-pair contact store, or `0` if `n`
-is not there. The slot may hold a count of 0 until the compaction after the sweep. It works
-on the device and on the host.
+is not there or if `c` or `n` is the medium. The slot may hold a count of 0 until the
+compaction after the sweep. It works on the device and on the host.
 
 # Reads during a sweep
 Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
@@ -421,10 +423,12 @@ number, not by slot. Between sweeps the rows are compacted and exact.
 See also [`pair_contacts`](@ref), [`pair_point`](@ref).
 """
 @inline function pair_slot(cell, c, n)
-    n == 0 && return 0
-    for j in 1:size(cell.pair_cell, 1)
-        # bounds: j over the slots; c ≤ capacity, the columns
-        id = @inbounds cell.pair_cell[j, c]
+    ((c == 0) | (n == 0)) && return 0              # the medium has no row and no slot
+    ids = cell.pair_cell
+    for j in 1:size(ids, 1)
+        # bounds: j over the slots; c ≠ 0 is a cell id ≤ capacity, the columns. An atomic
+        # load: another work item may be inserting into this slot.
+        id = @inbounds Atomix.@atomic :monotonic ids[j, c]
         id == n && return j
         id == Int32(0) && return 0
     end
@@ -435,7 +439,7 @@ end
     pair_contacts(cell, c, n) -> Int32
 
 Return the number of links between cells `c` and `n` in the per-pair contact store (0 if
-they do not touch, or if `n` is the medium). It works on the device and on the host.
+they do not touch, or if `c` or `n` is the medium). It works on the device and on the host.
 
 # Reads during a sweep
 Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
@@ -456,8 +460,11 @@ See also [`pair_slot`](@ref), [`pair_point`](@ref).
 """
 @inline function pair_contacts(cell, c, n)
     j = pair_slot(cell, c, n)
-    # bounds: 0 < j ≤ the slots (`pair_slot`); c ≤ capacity
-    return j == 0 ? Int32(0) : @inbounds cell.pair_count[j, c]
+    j == 0 && return Int32(0)
+    cnt = cell.pair_count
+    # bounds: 0 < j ≤ the slots and c ≠ 0 (`pair_slot`); pair_count has the size of
+    # pair_cell (preflight). An atomic load: another work item may change the count.
+    return @inbounds Atomix.@atomic :monotonic cnt[j, c]
 end
 
 """
@@ -470,12 +477,15 @@ The point and the centroid are both formed from integer sums about `c`'s anchor,
 difference is exact up to the one division in `T`. It works on the device and on the host.
 The cell must keep the moment trackers and the contact-point sums.
 
-The slot's count must be positive: with a count of 0 the result is not finite, which fails
-the run as a non-finite energy change. During a sweep a slot can hold a count of 0, so
-check [`pair_contacts`](@ref) (or the count) first; the other caveats of reads during a
-sweep are those of [`pair_contacts`](@ref). The offset is in the lattice's index
-coordinates, as the moment trackers; on a hexagonal lattice these are not Cartesian
-(compare [`embed`](@ref)).
+The result is always finite. A slot with no contact point gives the zero offset (the
+centroid itself): `c` or `j` below 1 (the medium, or a partner [`pair_slot`](@ref) did not
+find), a count of 0 or less, or a cell with no sites. `pair_point` reads the count once,
+itself: during a sweep on `CheckerboardCPM`, another work item can drop a count to 0
+after the caller read it with [`pair_contacts`](@ref), and the zero offset is then the
+result. Weight the point by the count when a term must vanish with the contact. The other
+caveats of reads during a sweep are those of [`pair_contacts`](@ref). The offset is in the
+lattice's index coordinates, as the moment trackers; on a hexagonal lattice these are not
+Cartesian (compare [`embed`](@ref)).
 
 # Arguments
 - `T`: the float type of the result.
@@ -483,23 +493,29 @@ coordinates, as the moment trackers; on a hexagonal lattice these are not Cartes
   [`contact_pair_state`](@ref) with `anchor`.
 - `lattice::Lattice{N}`: the lattice.
 - `c`: the cell number.
-- `j`: the slot, from [`pair_slot`](@ref) or a scan of the row.
+- `j`: the slot, from [`pair_slot`](@ref) or a scan of the row (`0`: no slot).
 
 # Returns
 - `NTuple{N, T}`: the offset of the mean contact point from the centroid, in lattice
-  coordinates.
+  coordinates; the zero offset for a slot with no contact point.
 
 See also [`pair_slot`](@ref), [`centroid`](@ref).
 """
 @inline function pair_point(::Type{T}, cell, ::Lattice{N}, c, j) where {T, N}
-    # bounds: the caller's c is a cell id ≤ capacity and j a slot ≤ degree (`pair_slot`)
-    n = Int64(@inbounds cell.pair_count[j, c])
-    V = Int64(@inbounds cell.volume[c])        # bounds: c ≤ capacity, the cells
+    none = ntuple(_ -> zero(T), Val(N))
+    ((c < 1) | (j < 1)) && return none
+    cnt = cell.pair_count
+    S = cell.pair_sum
+    # bounds: 1 ≤ c ≤ capacity, a cell id, and 1 ≤ j ≤ degree, a slot (`pair_slot`). One
+    # atomic load of the count: another work item may change it (it is checked here).
+    n = Int64(@inbounds Atomix.@atomic :monotonic cnt[j, c])
+    V = Int64(@inbounds cell.volume[c])        # bounds: 1 ≤ c ≤ capacity, the cells
+    ((n <= 0) | (V <= 0)) && return none
     return ntuple(Val(N)) do e
         # bounds: e ≤ N, so (j - 1)·N + e ≤ N × degree, the rows of pair_sum (preflight)
-        s = Int64(@inbounds cell.pair_sum[(j - 1) * N + e, c])
+        s = Int64(@inbounds Atomix.@atomic :monotonic S[(j - 1) * N + e, c])
         m = Int64(@inbounds cell.m1[e, c])     # bounds: e ≤ N, the rows of m1
-        # Σ/(2n) − m1/V over one denominator, in integers
+        # Σ/(2n) − m1/V over one denominator, in integers; n, V > 0
         T(V * s - 2 * n * m) / T(2 * n * V)
     end
 end
@@ -515,8 +531,11 @@ function _rebuild_contact_pairs!(stats, st, σ, lat, cp::ContactPairs)
         h = merge(h, (; pair_sum = zeros(Int32, size(cell.pair_sum))))
         anchor = to_host(stats, cell.anchor)
     end
+    # resolved as in `contact_pair_state`: a hand-built context may hold an unresolved
+    # `ContactPairs(Moore(1))`
+    rel = _pairs(relation(cp.relation, lat))
     _fill_pairs!(
-        h, σ, lat, cp.relation, anchor,
+        h, σ, lat, rel, anchor,
         "rebuild_trackers!: build the state with a larger `degree` (`contact_pair_state`)"
     )
     counted_copy!(stats, cell.pair_cell, h.pair_cell)

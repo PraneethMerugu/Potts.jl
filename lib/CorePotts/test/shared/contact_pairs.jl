@@ -126,14 +126,29 @@ end
 
 function cp_problem(
         st, lat, rel; tmax = 20, commit! = cp_commit!, T = Float64, seed = 3, V0 = 25,
-        proposal = Moore(1), pairs = rel, sys = nothing
+        proposal = Moore(1), pairs = rel, sys = nothing, delta_H = gg_delta_H
     )
-    f = CPMFunction(gg_delta_H; commit!, temperature = gg_temperature, sys)
+    f = CPMFunction(delta_H; commit!, temperature = gg_temperature, sys)
     p = merge(gg_params(T), (; V0 = T(V0), T = T(12)))
     return PottsProblem(
         f, st, lat, (0, tmax), p; contact = rel, proposal,
         relations = (; contact_pairs = ContactPairs(pairs)), seed
     )
+end
+
+# The Graner–Glazier ΔH plus a small term that reads the store in the copy step: the
+# count of (old, new) and the contact point of `old` in `new`'s row (either may be the
+# medium, and the slot may be missing or hold a count of 0)
+function cp_reads_delta_H(st, p, prop, ctx)
+    T = typeof(p.λ)
+    n = pair_contacts(st.cell, prop.old, prop.new)
+    x = if haskey(st.cell, :pair_sum)
+        j = pair_slot(st.cell, prop.new, prop.old)
+        pair_point(T, st.cell, ctx.lattice, prop.new, j)
+    else
+        ntuple(_ -> zero(T), Val(ndims(ctx.lattice)))
+    end
+    return gg_delta_H(st, p, prop, ctx) + T(0.01) * (T(n) + sum(x))
 end
 
 # A model description that declares that the copy step reads no named relation, as a

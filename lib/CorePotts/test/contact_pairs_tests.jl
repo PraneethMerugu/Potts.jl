@@ -34,6 +34,10 @@ end
             @test issorted(ids) && !(0 in ids)
         end
         @test pair_slot(st.cell, 1, 0) == 0 && pair_contacts(st.cell, 1, 0) == 0
+        # the medium has no row: old or new of a copy may be 0
+        n = st.cell.pair_cell[1, 1]
+        @test pair_slot(st.cell, 0, n) == 0 && pair_contacts(st.cell, 0, n) == 0
+        @test pair_slot(st.cell, 0, 0) == 0 && pair_contacts(st.cell, 0, 0) == 0
         # a cell removed (cell 3) has an empty row and is in no row
         @test all(==(0), st.cell.pair_cell[:, 3]) && !any(==(3), st.cell.pair_cell)
     end
@@ -70,6 +74,17 @@ end
             j -> any(!iszero, pair_point(Float64, st.cell, lat, 1, j)),
             1:count(!=(0), st.cell.pair_cell[:, 1])
         )
+        # no contact point: the zero offset, never a non-finite value
+        zero2 = (0.0, 0.0)
+        @test pair_point(Float64, st.cell, lat, 1, 0) === zero2       # a missing slot
+        @test pair_point(Float64, st.cell, lat, 0, 1) === zero2       # the medium
+        @test pair_slot(st.cell, 1, 3) == 0                            # cell 3 is removed
+        @test pair_point(Float64, st.cell, lat, 1, pair_slot(st.cell, 1, 3)) === zero2
+        # a count dropped to 0 in a sweep (by another work item, after the caller's check)
+        cnt = copy(st.cell.pair_count)
+        cnt[1, 1] = 0
+        @test pair_point(Float32, merge(st.cell, (; pair_count = cnt)), lat, 1, 1) ===
+            (0.0f0, 0.0f0)
     end
     @testset "a worked example" begin
         σ = Int32[1 1 2 2; 1 1 2 2; 0 0 3 3; 0 0 3 3]
@@ -130,6 +145,26 @@ end
         )
         err = @test_throws ArgumentError init(remake(prob; u0 = wide), SequentialCPM())
         @test occursin("Int32", err.value.msg)
+        for col in (:pair_count, :pair_sum)
+            u = initial_state(
+                st.ownership, st.cell.kind;
+                cell = merge(st.cell, NamedTuple{(col,)}((Int64.(st.cell[col]),))),
+                model = st.model
+            )
+            err = @test_throws ArgumentError init(remake(prob; u0 = u), SequentialCPM())
+            @test occursin("Int32", err.value.msg)
+        end
+        short = initial_state(
+            st.ownership, st.cell.kind;
+            cell = merge(st.cell, (; pair_count = st.cell.pair_count[1:(end - 1), :])),
+            model = st.model
+        )
+        err = @test_throws ArgumentError init(remake(prob; u0 = short), SequentialCPM())
+        @test occursin("pair_count", err.value.msg)
+        # the columns without the status word
+        noword = initial_state(st.ownership, st.cell.kind; cell = st.cell)
+        err = @test_throws ArgumentError init(remake(prob; u0 = noword), SequentialCPM())
+        @test occursin("status word", err.value.msg)
         # the columns without a store
         nostore = PottsProblem(
             CPMFunction(gg_delta_H; commit! = cp_commit!, temperature = gg_temperature),
@@ -215,6 +250,16 @@ end
         @test all(u -> cp_matches(u, lat, rel), sol.u)
         @test all(u -> cp_rows_ok(u.cell), sol.u)
     end
+    @testset "a ΔH that reads the store: $(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(),
+        )
+        st, lat = cp_state((30, 24), 5, Moore(1); degree = 16)
+        prob = cp_problem(st, lat, Moore(1); delta_H = cp_reads_delta_H)
+        sol = solve(prob, alg; saveat = 1)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u[end].ownership != st.ownership
+        @test all(u -> cp_matches(u, lat, relation(Moore(1), lat)), sol.u)
+    end
     @testset "the anchors move inside a sweep on SequentialCPM" begin
         st, lat = cp_state((30, 24), 5, Moore(1); degree = 16, off = 4)
         integ = init(cp_problem(st, lat, Moore(1); tmax = 1), SequentialCPM())
@@ -247,6 +292,16 @@ end
         @test st.cell.pair_cell == fresh.cell.pair_cell
         @test st.cell.pair_count == fresh.cell.pair_count
         @test st.cell.pair_sum == fresh.cell.pair_sum
+        # a hand-built context with the store's relation unresolved
+        st2 = deepcopy(st)
+        st2.ownership[st2.ownership .== 6] .= 7
+        ctx2 = (;
+            lattice = lat, contact = relation(Moore(1), lat),
+            contact_pairs = ContactPairs(Moore(1)),
+        )
+        rebuild_trackers!(st2, ctx2, CPU())
+        @test cp_matches(st2, lat, relation(Moore(1), lat))
+        @test cp_rows_ok(st2.cell)
         # a host edit that gives a cell more partners than the row holds
         lat4 = Lattice((4, 4); boundary = Closed())
         σ = Int32[1 1 2 2; 1 1 2 2; 4 4 3 3; 4 4 3 3]
@@ -300,14 +355,19 @@ end
     @testset "contention on the CPU backend: $n items, $m partners" for (n, m) in (
             (4096, 7), (1024, 16),
         )
-        ids = zeros(Int32, 16, 1)
-        cnt = zeros(Int32, 16, 1)
-        status = zeros(UInt32, 1)
-        cp_insert_kernel!(CPU(), 64)(ids, cnt, status, m; ndrange = n)
-        CorePotts.KernelAbstractions.synchronize(CPU())
-        @test status == UInt32[0]
-        @test sort(ids[1:m, 1]) == 1:m && all(==(0), ids[(m + 1):end, 1])
-        @test all(j -> cnt[j, 1] == count(i -> rem(i, m) + 1 == ids[j, 1], 1:n), 1:m)
+        # one thread runs the work items one after another: no contention to test
+        if Threads.nthreads() == 1
+            @test_skip "contention needs more than one thread"
+        else
+            ids = zeros(Int32, 16, 1)
+            cnt = zeros(Int32, 16, 1)
+            status = zeros(UInt32, 1)
+            cp_insert_kernel!(CPU(), 64)(ids, cnt, status, m; ndrange = n)
+            CorePotts.KernelAbstractions.synchronize(CPU())
+            @test status == UInt32[0]
+            @test sort(ids[1:m, 1]) == 1:m && all(==(0), ids[(m + 1):end, 1])
+            @test all(j -> cnt[j, 1] == count(i -> rem(i, m) + 1 == ids[j, 1], 1:n), 1:m)
+        end
     end
     @testset "a full row fails the run: $(nameof(typeof(alg)))" for alg in (
             SequentialCPM(), CheckerboardCPM(),
@@ -331,16 +391,31 @@ end
         @test solve(cp_problem(st, lat, Moore(1); tmax = 30), alg).retcode ==
             ReturnCode.Success
     end
+    @testset "a full row fails only a run without a code" begin
+        st, lat = cp_state((30, 24), 5, Moore(1); degree = 16)
+        prob = cp_problem(st, lat, Moore(1); tmax = 2)
+        # an earlier failure keeps its code, without the warning
+        integ = init(prob, SequentialCPM())
+        integ.state.model[CorePotts.PAIR_STATUS][1] = 4
+        integ.retcode = ReturnCode.Unstable
+        @test_logs CorePotts._check_pair_status!(integ)
+        @test integ.retcode == ReturnCode.Unstable
+        # control: from `Default`, the full row fails the run
+        integ = init(prob, SequentialCPM())
+        integ.state.model[CorePotts.PAIR_STATUS][1] = 4
+        @test_logs (:warn, r"degree") CorePotts._check_pair_status!(integ)
+        @test integ.retcode == ReturnCode.Failure
+    end
 end
 
 @testitem "contact pairs: a warm step allocates nothing" setup = [CP_contact_pairs] tags = [
     :corepotts, :contact_pairs, :alloc,
 ] begin
-    @testset "$(nameof(typeof(alg))), sums $sums" for alg in (
+    @testset "$(nameof(typeof(alg))), sums $sums, $dH" for alg in (
                 SequentialCPM(), CheckerboardCPM(),
-            ), sums in (true, false)
+            ), sums in (true, false), dH in (gg_delta_H, cp_reads_delta_H)
         st, lat = cp_state((30, 24), 5, Moore(1); degree = 16, sums)
-        prob = cp_problem(st, lat, Moore(1); tmax = 100)
+        prob = cp_problem(st, lat, Moore(1); tmax = 100, delta_H = dH)
         integ = init(prob, alg; save_start = false, save_everystep = false)
         step!(integ)
         step!(integ)
@@ -376,6 +451,17 @@ end
             @test us[end].ownership != Array(st.ownership)
             @test all(u -> cp_matches(u, lat, relation(Moore(1), lat)), us)
             @test all(u -> cp_rows_ok(u.cell), us)
+        end
+        @testset "CheckerboardCPM, a ΔH that reads the store" begin
+            st, lat = cp_state((64, 48), 6, Moore(1); degree = 16)
+            prob = cp_problem(
+                st, lat, Moore(1); tmax = 20, T = Float32, V0 = 36,
+                delta_H = cp_reads_delta_H
+            )
+            sol = solve(prob, CheckerboardCPM(); backend, saveat = 5)
+            @test sol.retcode == ReturnCode.Success
+            us = map(cp_host, sol.u)
+            @test all(u -> cp_matches(u, lat, relation(Moore(1), lat)), us)
         end
         @testset "CheckerboardCPM, 3D" begin
             st, lat = cp_state((24, 24, 16), 4, Moore(1); degree = 32, off = 2)
