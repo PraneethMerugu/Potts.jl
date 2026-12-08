@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-377`)
+# Decision Index (`D-001`–`D-379`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -11,7 +11,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-015`, `D-017`, `D-026`–`D-028`, `D-037`–`D-039`, `D-041`–`D-047` | MTKBase symbolic surface, lattice/neighborhoods, `DynamicQuantities`, update discrete semantics, `D-046` type rule, `D-047` latency | **Active** (`D-015`/`D-038`/`D-077` amended by `D-256`, `D-259`, `D-165`; `D-037` liveness amended by `D-066`). |
 | `D-016`, `D-105`, `D-107`, `D-118`, `D-121`–`D-124`, `D-130`, `D-132` | Deterministic codegen fingerprints & hash independence | **Active** for codegen determinism (`D-107`, `D-132`); **Retired** for hardcoded test-file pin literals (`D-274`, `D-275`). |
 | `D-025`, `D-095`, `D-181`, `D-297` | Maintainer gates, MIT license (`D-181`), early cut-over (`D-095`), no dev IDs in public docs (`D-297`) | **Active** (never force-push `D-025`; `monorepo` → `main` cut-over complete, `monorepo` branch retired 2026-12-02; `D-297` regex guard removed by `D-371`, the rule stays and review enforces it). |
-| `D-029`, `D-030`, `D-031`, `D-032` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment | **Active** foundational principles. |
+| `D-029`, `D-030`, `D-031`, `D-032`, `D-379` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment, `per_length` normalization (`D-379`) | **Active** foundational principles (`D-379` records the Magno closed form, lattice-unit convention, and refusals). |
 | `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active** (`D-299` line-length QA check removed by `D-371`; 92 columns is a review rule with a code stat). |
 | `D-287`, `D-290`, `D-293`, `D-294`, `D-298`, `D-371` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards), behavior tests, no prose or source scans, per-PR code stats (`D-371`) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container; `D-298` check-bounds and CompatHelper workflows target `main`). |
 
@@ -21,7 +21,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 |---|---|---|
 | `D-008`, `D-033`, `D-036`, `D-058` | KA kernels, compartments as cluster IDs, multi-relationship claim sets | **Active** (`D-058` claims superseded on CPU by `D-370` lockless mode). |
 | `D-065`, `D-237`, `D-246`, `D-247`, `D-253` | 64-bit RNG entities (`D-237`), two-word picks (`D-247`), `Int64` site lists (`D-253`) | **Active** (`D-246` claiming priority word **Deleted** by `D-271`; `P6.0cd` audit open on lockless `_block_lid`). |
-| `D-271`, `D-343`, `D-354`, `D-359`, `D-363`, `D-368`, `D-370` | Lockless block checkerboard & read-layer trajectory | **`D-271` & `D-370` Active** (CPU+GPU lockless everywhere, scan/inline cutoff/cluster-root claims deleted); `D-363` (`lp/rl1`) & `D-368` (`lp/cb-components`) **Superseded/Parked** by `D-370`; `RL1`–`RL3` remain open for `Starruß`/`Zajac`. |
+| `D-271`, `D-343`, `D-354`, `D-359`, `D-363`, `D-368`, `D-370`, `D-378` | Lockless block checkerboard & read-layer trajectory | **`D-271` & `D-370` Active** (CPU+GPU lockless everywhere, scan/inline cutoff/cluster-root claims deleted); `D-363` (`lp/rl1`) & `D-368` (`lp/cb-components`) **Superseded/Parked** by `D-370`; `D-378` (neighbor writes: write radius widens the spacing; `reach` counts a written site as read) **Active**; `RL1`–`RL3` remain open for `Starruß`/`Zajac`. |
 | `D-335`, `D-338`, `D-339`, `D-340`, `D-369` | Legal stencil fusion (`D-335`), no `BigFloat` on PoCL (`D-338`), Metal residency (`D-339`/`D-340`), `Rational` refusal (`D-369`) | **Active** (`D-335` supersedes `cutover/DESIGN.md §5`; `D-340` withdrew Metal-only hook). |
 
 ## 3. Lifecycle, Ownership, Connectivity & DSL Semantics

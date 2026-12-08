@@ -440,8 +440,12 @@ function _unreplaced(base, new, key)
     (keys = Set(key(x) for x in new); filter(x -> !(key(x) in keys), base))
 end
 """What an update writes: its phase and target (`x`, `act[target]`, …). An extension's
-update replaces the base's whatever their cadences."""
-_target_key(u::Update) = (u.phase, string(u.eq.lhs))
+update replaces the base's whatever their cadences. A neighbor write is keyed by its
+variable and relation, not by its numbered bound site."""
+function _target_key(u::Update)
+    w = _neighbor_write(u)
+    return (u.phase, w === nothing ? string(u.eq.lhs) : _neighbor_lhs_string(w))
+end
 
 # Draws are numbered per model (`random_uniform(k)`); two separately built models both start
 # at 1, so the extension's draws move past the base's to keep their streams independent.
