@@ -707,15 +707,24 @@ replaces the plan's "typed error at the next sync". A decision is recorded at me
   step. A change belongs to all tracker reads at once. The result stays finite with the
   plain loads: the volume is loaded once and checked before it divides, and `m1` enters
   only the numerator. For the copy's `old` and `new` the volume is at least 1 during the
-  copy, because no other item writes the target or its source (5.1).
+  copy, because no other item writes the target or its source (5.1). "Loaded once" holds
+  in practice, not under LLVM's formal memory model, where a racing plain load is
+  undefined and may be repeated. `_centroid` makes the same assumption.
 - The checkerboard spacing covers the radius of the store's relation (5.1).
 - A model with a `Lifecycle` or a `ConvertPass` cannot keep a store yet: neither rebuilds
   it, so `init` refuses the combination.
-- `init` checks the store of `u0` against its σ, once, on the host (a device state is
-  copied): it rebuilds the store from σ and compares each row's filled slots as a set,
+- `init`, and `reinit!` with a new state, check the store of `u0` against its σ, once, on
+  the host: they rebuild the store from σ and compare each row's filled slots as a set,
   since a run keeps them in insert order. A stale store, or a status word that records a
-  full row, is refused with an `ArgumentError` that names `rebuild_trackers!` (#200). A
-  model without a store runs no check.
+  full row, is refused with an `ArgumentError` that names `rebuild_trackers!` (#200). The
+  error also names the store's limit: with contact-point sums, a cell that reached half the
+  length of a periodic axis no longer has valid sums. A model without a store runs no
+  check.
+- The check costs about one `SequentialCPM` MCS per call: one pass over the sites and the
+  store's relation, through a `Dict` (1.1 × a Graner–Glazier `SequentialCPM` MCS on 256²
+  and 64³, warm-session timing). It runs for each `init`, so for each trajectory of an
+  ensemble, and a state on a device is first copied to the host (σ, the store's columns
+  and the anchors).
 
 ### 5.10 `skip_interior` and the Hastings ratio (D-332 Q5, settled by D-354)
 

@@ -518,7 +518,8 @@ See also [`pair_slot`](@ref), [`centroid`](@ref).
     # belongs to all tracker reads (parallel-mechanisms §5.8). The result stays finite: V
     # is loaded once and checked before it divides, and m1 enters only the numerator. For
     # c = `old` or `new`, V ≥ 1 during the copy, since nothing else writes the target or
-    # its source.
+    # its source. "Loaded once" holds in practice, not under LLVM's formal memory model
+    # (a racing plain load may be repeated); `_centroid` makes the same assumption.
     V = Int64(@inbounds cell.volume[c])        # bounds: 1 ≤ c ≤ capacity, the cells
     ((n <= 0) | (V <= 0)) && return none
     return ntuple(Val(N)) do e
@@ -637,10 +638,12 @@ function _check_contact_pairs(prob, cp::ContactPairs)
     return nothing
 end
 
-# `init`: the store of `u0` must be the store of its σ, as a copy step keeps it. A `remake`
-# with an edited σ and the old columns would run with a wrong store. Once per `init`, on
-# the host (a device state is copied): the store is rebuilt from σ and compared row by row.
-# A row's filled slots are compared as a set, since a run keeps them in insert order.
+# `init` and `reinit!` with a new state: the store of `u0` must be the store of its σ, as
+# a copy step keeps it. A `remake` with an edited σ and the old columns would run with a
+# wrong store. Once per call, on the host (a device state is copied): the store is rebuilt
+# from σ and compared row by row. A row's filled slots are compared as a set, since a run
+# keeps them in insert order.
+_check_pair_store(u0, lat, ::Nothing) = nothing
 function _check_pair_store(u0, lat, cp::ContactPairs)
     cell = u0.cell
     word = _readback(nothing, getfield(u0.model, PAIR_STATUS))
@@ -654,8 +657,16 @@ function _check_pair_store(u0, lat, cp::ContactPairs)
     S = sums ? _host_array(cell.pair_sum) : nothing
     c = _stale_pair_row(_host_array(cell.pair_cell), _host_array(cell.pair_count), S, h)
     (c == 0 && word == 0) && return nothing
-    what = c == 0 ? "its status word records a full row (cell $(Int(word)))" :
-        "the row of cell $c differs from the store of σ"
+    what = if c == 0
+        "its status word records a full row (cell $(Int(word)))"
+    elseif sums
+        "the row of cell $c differs from the store of σ (σ was edited after the store \
+            was built, or a cell reached half the length of a periodic axis, where the \
+            contact-point sums no longer hold)"
+    else
+        "the row of cell $c differs from the store of σ (σ was edited after the store \
+            was built)"
+    end
     throw(
         ArgumentError(
             "the per-pair contact store of the initial state is stale: $what. Rebuild \

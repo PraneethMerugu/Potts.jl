@@ -268,6 +268,28 @@ end
             @test init(with_u0(u), alg) isa SciMLBase.DEIntegrator
         end
     end
+    @testset "reinit! refuses a stale store: $(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(),
+        )
+        st, lat = cp_state((30, 24), 5, Moore(1); degree = 16)
+        prob = cp_problem(st, lat, Moore(1); tmax = 4)
+        integ = init(prob, alg)
+        step!(integ)
+        before = copy(integ.state.ownership)
+        u = deepcopy(prob.u0)
+        u.ownership[u.ownership .== 5] .= 4
+        err = @test_throws ArgumentError reinit!(integ, u)
+        @test occursin("rebuild_trackers!", err.value.msg)
+        # refused before the state changed
+        @test integ.state.ownership == before
+        # control: the end state of a run is accepted, and the run goes on exact
+        v = solve(prob, alg; save_everystep = false).u[end]
+        reinit!(integ, v)
+        @test integ.state.ownership == v.ownership
+        step!(integ)
+        @test integ.retcode == ReturnCode.Default
+        @test cp_matches(integ.state, lat, relation(Moore(1), lat))
+    end
     @testset "init refuses a σ over the store's degree" begin
         lat = Lattice((4, 4); boundary = Closed())
         σ = Int32[1 1 2 2; 1 1 2 2; 4 4 3 3; 4 4 3 3]
@@ -412,11 +434,14 @@ end
             SequentialCPM(), CheckerboardCPM(),
         )
         st, lat = cp_state((15, 12, 12), 4, Moore(1); degree = 32, off = 2)
-        sol = solve(cp_problem(st, lat, Moore(1); tmax = 4, V0 = 50), alg; saveat = 1)
+        prob = cp_problem(st, lat, Moore(1); tmax = 4, V0 = 50)
+        sol = solve(prob, alg; saveat = 1)
         @test sol.retcode == ReturnCode.Success
         @test sol.u[end].ownership != st.ownership
         @test all(u -> cp_matches(u, lat, relation(Moore(1), lat)), sol.u)
         @test all(u -> cp_rows_ok(u.cell), sol.u)
+        # the end state passes `init`'s store check (free slots and sums zeroed)
+        @test init(remake(prob; u0 = sol.u[end]), alg) isa SciMLBase.DEIntegrator
     end
     @testset "hexagonal, Hex(1), $(nameof(typeof(alg)))" for alg in (
             SequentialCPM(), CheckerboardCPM(),
@@ -424,13 +449,14 @@ end
         st, lat = cp_state(
             (30, 24), 5, Hex(1); degree = 16, geometry = Hexagonal()
         )
-        sol = solve(
-            cp_problem(st, lat, Hex(1); proposal = Hex(1), tmax = 10), alg; saveat = 1
-        )
+        prob = cp_problem(st, lat, Hex(1); proposal = Hex(1), tmax = 10)
+        sol = solve(prob, alg; saveat = 1)
         @test sol.retcode == ReturnCode.Success
         @test sol.u[end].ownership != st.ownership
         @test all(u -> cp_matches(u, lat, relation(Hex(1), lat)), sol.u)
         @test all(u -> cp_rows_ok(u.cell), sol.u)
+        # the end state passes `init`'s store check (free slots and sums zeroed)
+        @test init(remake(prob; u0 = sol.u[end]), alg) isa SciMLBase.DEIntegrator
     end
 end
 
@@ -580,6 +606,17 @@ end
             @test !(integ.u.ownership isa Array)
             @test init(remake(prob; u0 = integ.u), CheckerboardCPM(); backend) isa
                 SciMLBase.DEIntegrator
+            # `reinit!` of a device run: a stale state refused before the state changes,
+            # the end state of a run accepted
+            u = deepcopy(st)
+            u.ownership[u.ownership .== 5] .= 4
+            before = Array(integ.state.ownership)
+            err = @test_throws ArgumentError reinit!(integ, u)
+            @test occursin("rebuild_trackers!", err.value.msg)
+            @test Array(integ.state.ownership) == before
+            v = solve(prob, CheckerboardCPM(); backend).u[end]
+            reinit!(integ, v)
+            @test Array(integ.state.ownership) == Array(v.ownership)
         end
         @testset "CheckerboardCPM, 3D" begin
             st, lat = cp_state((24, 24, 16), 4, Moore(1); degree = 32, off = 2)
