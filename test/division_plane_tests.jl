@@ -301,20 +301,27 @@ end
     @test_throws "empty" Potts.DSL.rand(())
     @test_throws "one length" Potts.DSL.rand(((1.0, 0.0), (1.0, 0.0, 0.0)))
     @test_throws "rand(set)" Potts.DSL.rand(((1.0, "a"),))
-    # two rules of one domain on different sides
+    # two rules of one domain on different sides (refused before W2.4; now each rule has
+    # its own side: `division_plane_rules_tests.jl`)
     @potts_model DPTwoSides begin
         @kinds medium A B
         @lattice Lattice((12, 12))
         @energy cells => (volume - 9.0)^2
         @divide cells(A) when = mcs == 1, along = (1.0, 0.0)
         @divide cells(B) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
-        @sweep Metropolis(; temperature = 1.0)
+        # the cells start at the target volume, so every copy costs energy: they hold still
+        @sweep Metropolis(; temperature = 1.0e-9)
     end
     σ = zeros(Int32, 12, 12)
     σ[2:4, 2:4] .= 1
-    @test_throws "sides" PottsProblem(
-        DPTwoSides(; name = :t), [ownership => σ, kind => [:A]], (0, 2)
+    σ[7:9, 7:9] .= 2
+    prob = PottsProblem(
+        DPTwoSides(; name = :t), [ownership => σ, kind => [:A, :B]], (0, 2); capacity = 4
     )
+    own = Array(solve(prob, SequentialCPM(); saveat = 1).u[end].ownership)
+    # B's daughter 4 takes the side of (1, 0): the column i = 9
+    @test findall(==(Int32(4)), own) == vec(CartesianIndices((9:9, 7:9)))
+    @test count(==(Int32(3)), own) == 3
 end
 
 @testitem "division plane and side: warm MCSs allocate nothing more; step! is \

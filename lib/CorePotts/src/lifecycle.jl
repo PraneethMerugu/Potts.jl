@@ -237,7 +237,8 @@ the copy order.
   function that returns a vector. The daughter takes the sites on the side that the
   normal points to, and the sites on the plane stay with the cell (see
   [`CanonicalSide`](@ref)). Wrap a normal in [`SidedPlane`](@ref) with
-  [`RandomSide()`](@ref RandomSide) to give the daughter a random side.
+  [`RandomSide()`](@ref RandomSide) to give the daughter a random side, or pass a
+  [`RuledPlane`](@ref) (with `rules = true`) to give each rule its own plane and side.
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
   The default keeps the cell's kind. With `rules = true` it takes the rule index as a
   seventh argument.
@@ -351,6 +352,12 @@ function Lifecycle(
         throw(ArgumentError("`retire` must be a `RetireTo` or `nothing`"))
     create === nothing || create isa CreateCells ||
         throw(ArgumentError("`create` must be a `CreateCells` or `nothing`"))
+    rules || !(normal isa RuledPlane || cluster_normal isa RuledPlane) || throw(
+        ArgumentError(
+            "lifecycle: a `RuledPlane` normal reads the rule of an event, so it needs \
+            `rules = true` (rule-carrying events)"
+        )
+    )
     create === nothing || (isempty(sums) && isempty(mins)) || throw(
         ArgumentError(
             "lifecycle: a `CreateCells` cannot keep declared `sums` or `mins`: its \
@@ -816,6 +823,10 @@ struct SidedPlane{NO, S}
         side isa Union{RandomSide, CanonicalSide} ||
             throw(ArgumentError("SidedPlane: `side` is `RandomSide()` or \
                 `CanonicalSide()`, got $(repr(side))"))
+        # a `RuledPlane` takes the rule index, which `SidedPlane` does not pass on
+        normal isa RuledPlane &&
+            throw(ArgumentError("SidedPlane: the normal is a `RuledPlane`; give each \
+                rule's side inside its function (`random_side`) instead"))
         return new{NO, S}(normal, side)
     end
 end
@@ -824,14 +835,76 @@ end
     return s.normal(st, p, ctx, key, mcs, c)
 end
 @inline function (s::SidedPlane{NO, RandomSide})(st, p, ctx, key, mcs, c) where {NO}
-    n = s.normal(st, p, ctx, key, mcs, c)
-    # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+    return random_side(s.normal(st, p, ctx, key, mcs, c), st, key, mcs, c)
+end
+
+"""
+    random_side(n, st, key, mcs, c) -> NTuple{N}
+
+The normal `n` of cell `c`'s division plane after the coin of [`RandomSide()`](@ref
+RandomSide): `n` or `-n`, each with probability 1/2. The coin is the low bit of the first
+word of the draw at the seed `key`, the MCS `mcs` and the cell number and generation of
+`c` (stream `"CorePotts.division_side"`), so every rule that divides `c` in one MCS sees
+the same coin, on every backend.
+
+`SidedPlane(normal, RandomSide())` calls it. A [`RuledPlane`](@ref) calls it for the rules
+whose side is random.
+
+# Arguments
+- `n`: the plane's normal, a tuple.
+- `st`: the state (it reads `st.cell.generation[c]`).
+- `key`, `mcs`: the seed's key and the MCS.
+- `c`: the dividing cell (the cluster root, for a cluster division).
+"""
+@inline function random_side(n, st, key, mcs, c)
     r = draw(
-        # bounds: as above
+        # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
         key, mcs, cell_entity(c, @inbounds st.cell.generation[c]),
         STREAM_DIVISION_SIDE
     )
     return isodd(r[1]) ? map(-, n) : n
+end
+public random_side
+
+"""
+    RuledPlane(f)
+
+A division plane that depends on the rule that fired: `f(st, p, ctx, key, mcs, c, rule)
+-> NTuple{N, T}` gets the index `rule` of the event (see [`ruled_event`](@ref)), so the
+rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `T` is the
+state's float type (`Float32` on a device without doubles). The normal need not be a unit
+vector: only its direction counts, and a zero normal moves no site. `f` applies the side
+itself (for example with [`random_side`](@ref)); [`SidedPlane`](@ref) refuses a
+`RuledPlane`. A cluster division evaluates it at the
+root with the root's rule.
+
+It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or
+`cluster_normal` needs `rules = true`.
+
+# Arguments
+- `f`: the plane of each rule.
+
+# Examples
+```julia
+struct TwoPlanes{T} end
+function (::TwoPlanes{T})(st, p, ctx, key, mcs, c, rule) where {T}
+    return rule == 1 ? (one(T), zero(T)) : (zero(T), one(T))
+end
+lc = Lifecycle(trigger; normal = RuledPlane(TwoPlanes{Float32}()), rules = true)
+```
+"""
+struct RuledPlane{F}
+    f::F
+end
+public RuledPlane
+
+# The normal of a division plane `n` at cell `c` of event code `raw`: a `RuledPlane` gets
+# the event's rule, any other normal is called without it
+@inline function _plane_of(n::F, st, p, ctx, key, mcs, c, raw) where {F}
+    return n(st, p, ctx, key, mcs, c)
+end
+@inline function _plane_of(n::RuledPlane, st, p, ctx, key, mcs, c, raw)
+    return n.f(st, p, ctx, key, mcs, c, _rule(raw))
 end
 
 @inline function _random_unit(::Type{T}, r, ::Val{2}) where {T}
@@ -1015,8 +1088,9 @@ Recompute the built-in trackers in `st.cell` exactly from `σ`, on the host.
 
 The trackers are `volume`, `surface` (over `ctx.surface`, if both exist), `euler` and
 `euler_full`, the `pieces` columns, the moments (`anchor`, `m1`, `m2`), the cluster
-trackers (`cluster_volume`, `cluster_surface`) and the contact counts named in
-`ctx.contact_counts`. Use it after host edits of `σ`.
+trackers (`cluster_volume`, `cluster_surface`), the contact counts named in
+`ctx.contact_counts` and the per-pair contact store of `ctx.contact_pairs` (its rows in
+increasing partner number). Use it after host edits of `σ`.
 
 # Arguments
 - `st`: the state.
@@ -1056,6 +1130,8 @@ function _rebuild_trackers!(stats, st, ctx, backend)
     end
     _has_clusters(st) && _rebuild_cluster_trackers!(stats, st, σ, ctx)
     _rebuild_contact_counts!(stats, st, σ, lat, _contact_counts(ctx))
+    # after the moments: the contact-point sums are about the anchors
+    _rebuild_contact_pairs!(stats, st, σ, lat, _contact_pairs(ctx))
     return st
 end
 

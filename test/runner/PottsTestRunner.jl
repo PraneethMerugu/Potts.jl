@@ -19,7 +19,9 @@ item-name pattern (see [`name_pattern`](@ref)).
 
 Tooling variables: `POTTS_TEST_ORDER` (`default`, `reverse` or `random[:seed]`, the order of
 the test files), `POTTS_TEST_PASSLOG` (a file that gets one line per top-level testset) and
-`POTTS_TEST_END_EXPR_FILE` (a file whose expression runs after every item).
+`POTTS_TEST_END_EXPR_FILE` (a file whose expression runs after every item). The runner
+sets `POTTS_TEST_FILTERED` (`true` when a name pattern, tags, a file or a shard narrows the
+items) for the items it runs.
 
 `GROUP` takes the groups of the package's own table. At the root it also takes
 `<Package>_<group>`, a group of a package that the root runs; a package's runner does not.
@@ -436,7 +438,41 @@ function run_sequence(t::GroupTable, names, sel::Selection)
     return nothing
 end
 
-# A group of groups (GROUP=GPU): its members run in turn, on one device, then its check.
+"""
+    selection_filters(sel) -> Vector{String}
+
+The parts of the selection `sel` that narrow the items of a group: a name pattern, tags, a
+file or a shard, one line each (empty for a whole group). A filtered run compiles only the
+kernels of the items it selects, so the device IR checks that need every kernel of a suite
+do not apply to it (see [`rocm_check_skip`](@ref) and `POTTS_TEST_FILTERED`).
+"""
+function selection_filters(sel::Selection)
+    filters = String[]
+    sel.name === nothing || push!(filters, "name $(repr(sel.name))")
+    isempty(sel.tags) || push!(filters, "tags $(join(sel.tags, ','))")
+    sel.file === nothing || push!(filters, "file $(sel.file)")
+    sel.shard == (1, 1) || push!(filters, "shard $(sel.shard[1])/$(sel.shard[2])")
+    return filters
+end
+
+"""
+    rocm_check_skip(gpu, sel) -> Union{String, Nothing}
+
+Why a group of groups does not run its `rocm_check` on the device `gpu` for the selection
+`sel`, or `nothing` when it runs it. The check reads the device IR scans of the whole
+group, so it runs only on ROCm and only when no name pattern, tags, file or shard narrows
+the items (see [`selection_filters`](@ref)): a filtered run compiles only some kernels,
+and the check would fail.
+"""
+function rocm_check_skip(gpu, sel::Selection)
+    gpu == "rocm" || return "device $(isempty(gpu) ? "none" : gpu), not rocm"
+    filters = selection_filters(sel)
+    isempty(filters) && return nothing
+    return "filtered run ($(join(filters, "; "))): only some kernels compiled"
+end
+
+# A group of groups (GROUP=GPU): its members run in turn, on one device, then its check
+# (see `rocm_check_skip`).
 function run_composite(t::GroupTable, name, opts, sel::Selection)
     device = get(opts, "device", false) == true
     gpu = requested_device()
@@ -451,7 +487,10 @@ function run_composite(t::GroupTable, name, opts, sel::Selection)
             run_group(t, member, sub)
         end
         check = get(opts, "rocm_check", nothing)
-        if check !== nothing && gpu == "rocm"
+        skip = check === nothing ? nothing : rocm_check_skip(gpu, sel)
+        if skip !== nothing
+            @info "GROUP=$name: $check not run ($skip)"
+        elseif check !== nothing
             run_julia(t.testdir, joinpath(t.testdir, check), sub)
         end
     end
@@ -1242,9 +1281,19 @@ function run_items(t::GroupTable, batch, sel::Selection; paths, skip = Set{Strin
     on_device(ti) = !isempty(gpu) && device_item(ti.tags)
     isempty(names) ||
         @info "Running $(join(names, ", ")) in $(t.testdir)" device = gpu workers
-    return withenv("POTTS_GPU" => (isempty(gpu) ? nothing : gpu)) do
+    return withenv(items_env(gpu, sel)...) do
         run_passes(t, keep, on_device, workers, paths, sel)
     end
+end
+
+# The environment of the items of one run: the device (`nothing` unsets POTTS_GPU), and
+# POTTS_TEST_FILTERED, which tells the device IR scan (test/shared/device_ir_scan.jl) that
+# the items may compile none of the suite's kernels
+function items_env(gpu, sel::Selection)
+    return (
+        "POTTS_GPU" => (isempty(gpu) ? nothing : gpu),
+        "POTTS_TEST_FILTERED" => string(!isempty(selection_filters(sel))),
+    )
 end
 
 # an item that uses the device when one is selected

@@ -495,8 +495,8 @@ The link between `old` and `new` counts once, from `old`. A dead partner is skip
 - `T::Type`: the float type of the distances.
 - `fr`: the frame.
 - `cell`: the cell state, with `volume` and the moment trackers.
-- `ctx`: the kernel context; the function reads `ctx.lattice`. The partner's state is
-  read through [`read_cell`](@ref).
+- `ctx`: the kernel context; the function reads `ctx.lattice`. The partner's volume is
+  read through [`read_cell`](@ref); its moments are loaded directly.
 - `store`: the link store.
 - `side::Int`: `1` for `old`, `2` for `new`.
 - `k::Int`: the slot.

@@ -3,8 +3,18 @@
 Status: design record, 2026-11-22, revised the same day after the design review
 (`~/lpwork/d332-review/review.md`). Decision: D-332. User rulings of 2026-11-22. Section 5,
 the read layer, was restated on 2026-11-27 under D-343; its rulings of the same day are
-D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f. The
-read layer has no code yet; its cluster-root rule is built on an unmerged branch (5.1).
+D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f.
+
+**Retired by D-389 (2026-12-09, #174).** `CheckerboardCPM` reads other cells live on the
+CPU and on a device (D-370), and the priority-round read layer (RL1, RL2) will not be
+built. Section 5 is kept as the record of that design, except 5.7 (running sums, which
+exist), 5.9 (the per-pair contact store, RL3) and 5.10 (Hastings with `skip_interior`),
+which stay live. Section 9's read-layer step and Q3 of section 10 are retired with it.
+Section 7 (kinetic checks in tiers) stays live.
+
+Maintainer rulings of 2026-12-09: the FBA parts (sections 4 and 6) are deferred with
+FBCA (D-387, #202), D-332 Q1 is ruled (section 10), and the Zajac mean contact point is
+the provisional default (section 6, D-386).
 
 ## 1. Scope and rule
 
@@ -18,14 +28,14 @@ The rule (user, 2026-11-22):
   every algorithm. No mechanism is refused on any algorithm.
 - Every mechanism runs on `SequentialCPM` (CPU only, as today) and on `CheckerboardCPM`, on
   the CPU and on a device.
-- How a copy reads other cells' state is decided by the algorithm, not by the model. The
-  read layer has one policy, `:exact`, the default for every model (section 5, D-343).
+- How a copy reads other cells' state is decided by the algorithm, not by the model.
+  `CheckerboardCPM` reads them live on every backend (D-370, D-389).
 - Lifecycle rules and per-cell operators run on the device.
 
 This reverses the earlier rulings of 2026-11-22 that allowed sequential-only forms for the
-Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. RL1 lifts
-D-329's refusal of non-sequential algorithms for angle terms on every backend. The CPU then
-runs them exactly; a device runs them close-to-exact until RL2 (5.6, D-354).
+Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's
+refusal of non-sequential algorithms for angle terms was removed in 1d0951196 (D-363);
+angle terms run on the lockless `CheckerboardCPM`, CPU and device (D-370).
 
 ## 2. What exists today
 
@@ -33,7 +43,7 @@ runs them exactly; a device runs them close-to-exact until RL2 (5.6, D-354).
 |---|---|---|
 | Lifecycle planner | `lib/CorePotts/src/lifecycle_planner.jl`, D-089, D-332 | one KernelAbstractions planner for every backend and algorithm. CPU: staged form; a quiet MCS runs only the trigger kernel; statistics fold at each event round. Device: fused or staged form; a quiet MCS has 0 syncs and 0 transfers. `PLAN_WG` is fitted to the backend by halving. Host hooks run as a stage after the planner |
 | Footprint spacing | `lib/CorePotts/src/checkerboard.jl:461-466`, `docs/src/manual/algorithms.md` | the spacing between active sub-regions covers every copy-time read of sites; a wider read widens `region` |
-| Cell stamps (CPU) | `_phase_conflict!`, `checkerboard.jl:387-437` | one stamp per cell over a lattice box of radius `need` around each work item's sub-region; a phase whose work items share a cell runs inline in block order, which is exact. It is a serial host loop. On a device it returns false. Branch `lp/cb-cluster-roots` (not merged) also stamps cluster roots (5.1). RL1 replaces it (5.5) |
+| Cell stamps (CPU) | `_phase_conflict!`, `checkerboard.jl:387-437` | one stamp per cell over a lattice box of radius `need` around each work item's sub-region; a phase whose work items share a cell runs inline in block order, which is exact. It is a serial host loop. On a device it returns false. Branch `lp/cb-cluster-roots` (not merged) also stamps cluster roots (5.1). Removed by D-370 (every CPU phase is one launch with live reads); RL1, which was to replace it (5.5), is retired (D-389) |
 | One launch per phase | `BLOCK_GROUP`, `checkerboard.jl:445`, `568`; D-343 | every other phase is one launch in workgroups of 256 blocks on every backend. No `threads` keyword and no inline cutoff (W0.2, merged in 399d56c3) |
 | Serial list | `_push_serial!`, `serial_pass!`, `serial_kernel!`, `checkerboard.jl:137-144`, `247-271` | a copy that needs a whole-cell connectivity decision is deferred and decided after the phase, on the CPU by the host and on a device by one work item, in list order. It is allocated only for models with whole-cell connectivity |
 | Lockless device cells | `checkerboard.jl:25-29`, D-271 | on a device, cell totals change by atomic adds and copies read them live; no cell guarantee |
@@ -60,8 +70,10 @@ a device, for every algorithm, `SequentialCPM` included. `@transition`, `@retire
     the new kind from the next copy.
   - **Discrete events.** The trigger kernel sets device flags. The update kernel applies
     them.
-- `@terminate` needs a host decision. The device writes a flag. The host reads it at the
-  existing sync points (save, end of `solve!`, checkpoint). See open question Q1.
+- `@terminate` needs a host decision. The device writes a flag. Q1 is ruled (D-387,
+  section 10): by default the host reads the flag once per MCS, only for models that
+  declare `@terminate`, so the stop is exact to the MCS; an optional keyword (working name
+  `check_every = k`) reads it every k MCS.
 - Lifecycle rules run between sweeps, so they do not change what a copy reads. They need no
   checkerboard work.
 
@@ -141,14 +153,19 @@ api-synthesis §5.2, and no hidden rule changes a target.
 - **Conservative uptake and secretion.** Each cell sums its demand over its sites. An
   atomic per-cell total caps it. A second pass spreads the result over the sites. A
   conservation test runs on both backends.
-- **Random-order operators with write-back** (FBCA impermeable case): see section 6,
-  "Random-order operators".
-- **FBA solves stay on the host.** The LP solver (JuMP with a COBREXA model) runs on the
-  CPU. On a device run this costs one read of the per-cell bounds and one write of the
-  per-cell fluxes per MCS. A batched GPU LP solver is not planned. Whether a maintained
-  one supports ROCm is not checked. See open question Q2.
+- **Random-order operators with write-back** (FBCA impermeable case): deferred with FBCA
+  (D-387, #202). See section 6, "Random-order operators".
+- **FBA: deferred (D-387, #202).** FBA solves move to a separate dynamic-FBA library,
+  coupled through a Potts package extension; COBREXA or AbstractFBCModels is used for model
+  I/O only. Q2 (host FBA on device runs) is deferred with it. The survey on #202 found no
+  maintained GPU LP solver that supports ROCm; every one found is CUDA-only. The earlier
+  plan: the LP solver (JuMP with a COBREXA model) runs on the CPU, and a device run costs
+  one read of the per-cell bounds and one write of the per-cell fluxes per MCS.
 
 ## 5. Copy-time reads: the read layer
+
+**Retired by D-389 (#174), except 5.7, 5.9 and 5.10.** The text below is the design record
+of RL1 and RL2. It is not a plan.
 
 This section is the build specification of the read layer for RL1 (CPU) and RL2 (device).
 It restates D-332 as amended by D-343 and D-354. The read layer has one policy, `:exact`,
@@ -167,8 +184,9 @@ Four mechanisms keep concurrent items apart.
   `need` = max(r + w, 1). w is the footprint's write distance. r is the largest of the
   footprint's read distance, the proposal radius, the `Global` window and
   `_copy_step_reach`, which covers the contact radius and the relations the copy step reads
-  (`checkerboard.jl:461-463`, `lib/CorePotts/src/problem.jl:1395-1400`). No item reads or
-  writes a site that another item writes.
+  (`checkerboard.jl:461-463`, `lib/CorePotts/src/problem.jl:1395-1400`). With a per-pair
+  contact store (5.9), `_copy_step_reach` also covers the radius of the store's relation.
+  No item reads or writes a site that another item writes.
 - **Cell stamps, CPU only.** Before each phase, `_phase_conflict!`
   (`checkerboard.jl:387-437`) stamps every cell that owns a site in the box of radius
   `need` around each item's sub-region. It is a serial host loop. A phase in which two
@@ -187,7 +205,9 @@ Four mechanisms keep concurrent items apart.
   `lockless = true` (`lib/CorePotts/src/problem.jl:1197`; `oncopy_cell!`,
   `lib/CorePotts/src/model.jl:524-535`; `commit_moments!`,
   `lib/CorePotts/src/geometry.jl:225-265`). On a device, items that share a cell read its
-  totals while the other item commits (D-271).
+  totals while the other item commits (D-271). The per-pair contact store (5.9) writes its
+  rows the same way, on the CPU and on a device: a compare-and-swap inserts a slot, and
+  atomic adds change the counts and sums.
 
 So on the CPU a phase is exact for the state of the cells in each item's box. A CPU run is
 reproducible from its seed at any thread count, except for the models of the table below
@@ -662,12 +682,19 @@ built.
 
 ### 5.9 Per-pair contact store (RL3)
 
-Contact read sets, `neighbors(c)` and `contact(c, n)` need each cell's neighbor list. Today
-only per-cell counts by kind mask exist (`lib/CorePotts/src/contact_counts.jl`). RL3 builds
-the store; RL1 does not need it.
+Contact read sets, `neighbors(c)` and `contact(c, n)` need each cell's neighbor list. Before
+RL3 only per-cell counts by kind mask existed (`lib/CorePotts/src/contact_counts.jl`). RL3
+builds the store; RL1 does not need it.
 
-- Each cell has a fixed maximum degree of (neighbor id, contact count) slots. Overflow sets
-  the status word, which raises a typed error at the next sync.
+**Amendment (W5.3c G6b, #111).** RL3 no longer depends on RL1: the store is built on the
+lockless checkerboard (`lib/CorePotts/src/contact_pairs.jl`). The overflow rule below
+replaces the plan's "typed error at the next sync". A decision is recorded at merge.
+
+- Each cell has a fixed maximum degree of (neighbor id, contact count) slots. Overflow
+  records the cell in the status word `PAIR_STATUS`. At the next host read point the
+  integrator fails the run with `ReturnCode.Failure` and a warning that names `degree`.
+  It does not throw. A run that already has a code (for example `Unstable`) keeps it.
+  `rebuild_trackers!` clears the status word.
 - A commit adds the count changes for the target's neighbor cells, which are in W. Counts
   change by atomic add.
 - A slot is found or inserted in a fixed probe order. The writer scans for its neighbor's
@@ -677,6 +704,37 @@ the store; RL1 does not need it.
 - A slot whose count reaches 0 keeps its id until a compaction between sweeps, so slot
   reuse never races with an insert.
 - The store is allocated only for models whose terms read contact neighbors.
+- Compaction runs between sweeps: on the checkerboard in the per-cell re-centering kernel,
+  on `SequentialCPM` in a host loop after the sweep.
+- Reads of the store's columns in the copy step are monotonic atomic loads. A read can see
+  a slot of count 0, a count and sums from different moments, and slots in insert order.
+  `pair_point` reads the count once and gives the zero offset for a count of 0, so a ΔH
+  stays finite.
+- `pair_point` reads the cell's `volume` and `m1` with plain loads (#200). Every copy-step
+  read of the cell trackers is a plain load: `centroid`, `centroid_shift`, `read_cell`
+  (5.8) and the volume term of a ΔH. The ΔH that calls `pair_point` reads the same columns
+  plainly, so atomic loads in `pair_point` alone would not remove the race of the copy
+  step. A change belongs to all tracker reads at once. The result stays finite with the
+  plain loads: the volume is loaded once and checked before it divides, and `m1` enters
+  only the numerator. For the copy's `old` and `new` the volume is at least 1 during the
+  copy, because no other item writes the target or its source (5.1). "Loaded once" holds
+  in practice, not under LLVM's formal memory model, where a racing plain load is
+  undefined and may be repeated. `_centroid` makes the same assumption.
+- The checkerboard spacing covers the radius of the store's relation (5.1).
+- A model with a `Lifecycle` or a `ConvertPass` cannot keep a store yet: neither rebuilds
+  it, so `init` refuses the combination.
+- `init`, and `reinit!` with a new state, check the store of `u0` against its σ, once, on
+  the host: they rebuild the store from σ and compare each row's filled slots as a set,
+  since a run keeps them in insert order. A stale store, or a status word that records a
+  full row, is refused with an `ArgumentError` that names `rebuild_trackers!` (#200). The
+  error also names the store's limit: with contact-point sums, a cell that reached half the
+  length of a periodic axis no longer has valid sums. A model without a store runs no
+  check.
+- The check costs about one `SequentialCPM` MCS per call: one pass over the sites and the
+  store's relation, through a `Dict` (1.1 × a Graner–Glazier `SequentialCPM` MCS on 256²
+  and 64³, warm-session timing). It runs for each `init`, so for each trajectory of an
+  ensemble, and a state on a device is first copied to the host (σ, the store's columns
+  and the anchors).
 
 ### 5.10 `skip_interior` and the Hastings ratio (D-332 Q5, settled by D-354)
 
@@ -870,7 +928,7 @@ device runs the rows marked "exact under `:exact`" close-to-exact, with the read
 | Mechanism | Models | Parallel form | Exact? |
 |---|---|---|---|
 | Lifecycle rules | Bauer 2007 and 2009, Jiang 2005, FBCA, Jafari Nivlouei, Dal-Castel | between sweeps, the one planner (section 3) | exact |
-| Per-cell operators, uptake | FBCA; Bauer per-cell uptake if chosen | between sweeps, one item or workgroup per cell (section 4) | exact |
+| Per-cell operators, uptake | Bauer per-cell uptake if chosen (W3.1, on demand); FBCA deferred (#202) | between sweeps, one item or workgroup per cell (section 4) | exact |
 | Proposal laws: `UnlikeNeighbor`, Hastings acceptance, `attempts = k` | Bauer 2007, FBCA | local reads; the Hastings ratio below | exact |
 | Neighbor loops `neighbors(c)`, `contact(c, n)` | Zajac observables (W5.3); not Jafari Nivlouei, whose contact fractions are count trackers read before the sweep (D-346) | the per-pair contact store (5.9); read sets over contact neighbors for any copy-time use | exact |
 | Lags and windowed means on cell variables | Dal-Castel | between sweeps | exact |
@@ -878,7 +936,7 @@ device runs the rows marked "exact under `:exact`" close-to-exact, with the read
 | Ordered chains: angle terms and propulsion | Starruß | read sets over `prev`, `next` and their `prev` and `next` (two links from each changed cell, from the six pivots of D-329) | exact under `:exact` |
 | Moment tensor in energies, contact geometry per pair | Zajac | moments from running sums; contact energy re-evaluated over the boundary links of both cells (see below); read sets over both cells and their contact neighbors | exact under `:exact` |
 | Copy-time writes to neighbor sites | FBCA 08b | `region` widened by the write radius, so writes of two items never overlap and need no atomics | exact; conservation exact |
-| Random-order operators with write-back | FBCA 08b | see below | exact |
+| Random-order operators with write-back | FBCA 08b, deferred (D-387, #202) | see below | exact |
 | Layouts, analysis helpers | Bauer 2007 and 2009, Starruß, FBCA | setup and post-processing | not affected |
 
 **Hastings ratio.** The site-then-unlike-neighbor law picks the target t uniformly over all
@@ -890,7 +948,10 @@ lies within the footprint. A target with u(t) = 0 is rejected. With `skip_interi
 the ratio is unchanged on every algorithm (5.10, D-354; D-358 drops the n/n′ factor once
 planned for `SequentialCPM`).
 
-**Random-order operators.** The paper solves each cell's FBA in a random order and writes
+**Random-order operators.** Deferred with FBCA (D-387, #202). The plan carried in #202 is
+an exact sequential random-order pass first, with the cell rounds below added only if a
+measurement shows that the FBA pass dominates. The design below is kept for that work.
+The paper solves each cell's FBA in a random order and writes
 the result back to the field before the next solve. Cells i and j conflict if the write site
 set of one meets the read or write site set of the other. Read-read overlap is not a
 conflict. The schedule is the priority rule of 5.4 applied to cells:
@@ -912,38 +973,59 @@ O(number of cells) rounds is the worst case. On a conflict graph of bounded degr
 random priorities the count should grow slowly; this is checked before any number is quoted,
 and tier 2 reports the round count.
 
-**Zajac contact cost.** The spec's working inference (12 spec, P-Z9) averages r sin θ over
-the links of each cell pair. Because of the absolute value in r sin θ, that average must
-be recomputed link by link when a cell's axis turns. The default exact ΔH therefore costs
-O(boundary links of the two cells), which needs a boundary list kept on every copy or a
-whole-cell traversal. An alternative takes r sin θ at the mean contact point of each pair.
-Per-pair link counts and summed positions then give O(1) per pair, and the ΔH costs
-O(contact neighbors of the two cells). That alternative changes the model, so it is used
-only if the authors confirm it (question Q-Z6). Both costs are exact. The builder defines
+**Zajac contact cost.** The provisional default (D-386, 2026-12-09; 12 spec, P-Z9) takes
+r sin θ at the mean contact point of each cell pair. Per-pair link counts and summed
+positions give O(1) per pair, and the ΔH costs O(contact neighbors of the two cells). The
+paper averages the coordinates per segment of contact (12b pp.252-253), and the mean point
+is the only per-segment reading these sums give. The per-link reading averages r sin θ over
+the links of each pair. Because of the absolute value in r sin θ, that average must be
+recomputed link by link when a cell's axis turns, so it costs O(boundary links of the two
+cells) and needs a boundary list or a whole-cell traversal. It is a test reference only, on
+`SequentialCPM`. Which reading the authors used stays open (question Q-Z6). Both costs are
+exact. The builder defines
 the axis of a near-isotropic cell and checks the Float32 conditioning of the eigenvectors
 (D-065 Q10).
 
 ## 7. Kinetic checks in tiers
 
+*Amended by D-389 (2026-12-09, #174).* Tiers 0 and 1, and the "When" of tier 2, were
+written for `:exact`: per-copy exactness of threaded checkerboard phases, read sets, the
+key order of conflicting items, rounds and the W and R classification. They are retired
+with the read layer. The ordinary per-copy tests stay (brute-force ΔH on `SequentialCPM`,
+trackers equal to recounts, conservation; D-048), but they are not a tier. Tier 2 stays,
+restated for live reads:
+
+- **Tier 2 for live reads.** For each mechanism whose copy step reads other cells, a
+  minimal case at the region the model uses runs on `CheckerboardCPM` and on
+  `SequentialCPM`. It measures the term's own effect: `SequentialCPM` with and without the
+  term. The checkerboard passes only if |checkerboard − sequential| ≤ 20 % of that effect
+  and every observable is within the margins of `checkerboard-kinetics.md` §4 (5 % for
+  kinetic observables, 2 % for static ones). Seeds start at 8 and are added until the
+  positive control resolves (half-width at most half the margin), up to a cap. A negative
+  control with a known bias, the term read many phases stale, must fail. It runs once per
+  mechanism and backend, when the mechanism is built.
+
+The table and the notes below are the record of the original tiers.
+
 | Tier | Check | Cost | When |
 |---|---|---|---|
-| 0 | per-copy exactness on both algorithms: brute-force ΔH at commit on `SequentialCPM` and on checkerboard phases (threaded under `:exact`), trackers equal recounts, conservation. Key order and order invariance (below), with the read sets disabled as the negative control. Thread-count equality. The key-mix enumeration and frequency test. One device run | seconds | every gate |
-| 1 | the exact finite-time oracle extended to each new copy-time term, for both algorithms, on a tiny lattice; it follows the key order of conflicting items | seconds to minutes | every gate |
-| 2 | the kinetics harness on a minimal case per mechanism (the smallest lattice where the term matters), at the region the model uses; seeds start at 8 and are added until the positive control resolves (half-width at most half the margin), up to a cap; the margins below | about 1 core-hour per mechanism | once, when `:exact` lands on a backend, with an A/B |
+| 0 | *Retired (D-389).* per-copy exactness on both algorithms: brute-force ΔH at commit on `SequentialCPM` and on checkerboard phases (threaded under `:exact`), trackers equal recounts, conservation. Key order and order invariance (below), with the read sets disabled as the negative control. Thread-count equality. The key-mix enumeration and frequency test. One device run | seconds | every gate |
+| 1 | *Retired (D-389).* the exact finite-time oracle extended to each new copy-time term, for both algorithms, on a tiny lattice; it follows the key order of conflicting items | seconds to minutes | every gate |
+| 2 | the kinetics harness on a minimal case per mechanism (the smallest lattice where the term matters), at the region the model uses; seeds start at 8 and are added until the positive control resolves (half-width at most half the margin), up to a cap; the margins below | about 1 core-hour per mechanism | once per mechanism and backend (restated above; the original "when `:exact` lands on a backend, with an A/B" is retired, D-389) |
 | 3 | full-model kinetics | full-run cost | only for checkerboard claims in the paper |
 
-The list that RL1 must pass is in 5.11.
+The list that RL1 must pass is in 5.11 (retired with RL1, D-389).
 
-- **Tier 0 order invariance.** A test hook runs the items of each round inline on the CPU in
+- **Tier 0 order invariance (retired, D-389).** A test hook runs the items of each round inline on the CPU in
   block order, in reverse, and in K random orders. The states and the ΔH sums must be
   identical; `:exact` makes them so, because draws are keyed by block. The fixture lays a
   link, a chain, a drive referent and a cluster across a block seam (from RL3 also a contact
   pair), so two items read each other's cells. With the read sets disabled and the cluster
   flag off, the states differ deterministically. A threaded race test alone
   can pass by luck, because conflicting neighbors mostly sit in one thread's slab.
-- **Tier 0 classification.** A host brute-force computation of W, R and the per-round
+- **Tier 0 classification (retired, D-389).** A host brute-force computation of W, R and the per-round
   selection must equal the kernel's, exactly, on the CPU (RL1) and on a device (RL2).
-- **Tier 1.** The oracle models the key order of conflicting items, which is cheap on tiny
+- **Tier 1 (retired, D-389).** The oracle models the key order of conflicting items, which is cheap on tiny
   lattices (a few blocks give a few orders). It takes the order law from tier 0 (5.11). It
   is weak for terms over several cells: angle terms need at least 3 cells, the state space
   is (cells + 1)^sites, and moments of 2- and 3-site cells are degenerate. Tier 0 and tier
@@ -961,6 +1043,10 @@ The list that RL1 must pass is in 5.11.
 
 ## 8. Scope of "exact"
 
+*Amended by D-389: there is no `:exact` policy. `SequentialCPM` is exact, and so is a
+`CheckerboardCPM` phase whose copies run in order (on the CPU: one Julia thread, or one
+workgroup; D-370). The bullets below are the retired design.*
+
 - Only `SequentialCPM` and `CheckerboardCPM` under `:exact` are called exact. `:exact` is
   called exact in docs and in the paper only after its tier 2 passes on a minimal case.
 - The guarantees and their limits are in 5.3. "Exact" means every committed ΔH is exact and
@@ -977,7 +1063,7 @@ The list that RL1 must pass is in 5.11.
 1. The one lifecycle planner (section 3). Layouts and analysis helpers alongside.
 2. Lags and small folds, when a model needs them.
 3. The 14c chemotaxis variant.
-4. The read layer. W0.2, the one CPU launch path, is merged (399d56c3, D-343). W0.6, the
+4. (Retired by D-389, #174; RL3 is done, D-383.) The read layer. W0.2, the one CPU launch path, is merged (399d56c3, D-343). W0.6, the
    cluster-root claim, is built on `lp/cb-cluster-roots` and not merged (5.1). RL0 is this
    restatement. Then RL1 (read sets, the accessor, CPU `:exact` for every model, tiers
    0-2, an A/B), then RL2 (device `:exact`, D-332 Q3) and RL3 (the per-pair contact
@@ -985,13 +1071,17 @@ The list that RL1 must pass is in 5.11.
 
 ## 10. Open questions
 
-- **Q1.** May the device check `@terminate` every k MCS (a stated keyword), or must the
-  stop be exact to the MCS? Exact means one read-back per MCS on a device.
-- **Q2.** Is FBA on the host acceptable for device FBCA runs (one read and one write per
-  MCS)?
-- **Q3.** The device default. The device form of `:exact` is settled: rounds only (D-354,
-  5.6). Whether it replaces the lockless path as the device default is decided by the RL2
-  measurement (D-343).
+Closed by D-389 (2026-12-09, #174):
+- **Q3. The device default.** The device keeps the lockless path with live reads
+  (D-370). RL2 is retired, so there is no device `:exact` to measure.
+
+Ruled by the maintainer on 2026-12-09 (D-387):
+- **Q1. Device `@terminate` cadence.** The stop is exact to the MCS by default: on a
+  device the host reads the terminate flag once per MCS, only for models that declare
+  `@terminate`. An optional keyword (working name `check_every = k`) checks every k MCS;
+  the run then stops at the first checked MCS after the condition holds, with that MCS's
+  state. The docs state this.
+- **Q2. Host FBA for device FBCA runs.** Deferred with FBCA and the FBA operator (#202).
 
 Settled by the user on 2026-11-28 (D-359):
 - **Q6. The scope of the cluster-root flag.** One flag per model: one cluster term of one

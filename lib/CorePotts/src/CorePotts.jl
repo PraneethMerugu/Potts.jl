@@ -35,6 +35,8 @@ export CPMState, ownership, cell_kinds, cell_generations, volumes, initial_state
 export euler_change, commit_euler!, recompute_euler
 export recompute_pieces
 export ContactCount, ContactCounts, commit_contact_count!, recompute_contact_count
+export ContactPairs, contact_pair_state, commit_contact_pairs!, pair_slot, pair_contacts,
+    pair_point
 export init_moments, commit_moments!, centroid, centroid_shift, covariance,
     principal_moments, cell_shape, major_length, major_length_after, min_image
 export commit_site_sum!, recompute_site_sum, commit_site_min!, recompute_site_min!
@@ -85,7 +87,7 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
     ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo,
-    CreateCells, no_create_init, no_create_set
+    CreateCells, no_create_init, no_create_set, PAIR_STATUS
 # The moment-tensor descriptors of a cell, and their values after a copy (generic names, so
 # public and not exported: Potts re-exports every CorePotts export)
 public minor_length, minor_length_after, eccentricity, eccentricity_after, orientation,
@@ -98,7 +100,7 @@ public minor_length, minor_length_after, eccentricity, eccentricity_after, orien
 # page lists it apart).
 const MODEL_COMPILER_INTERFACE = (
     :AbstractBoundary, :AbstractRelationSpec, :run_phases, :link_frame, :link_at,
-    :maxdegree, :angle_at, :read_cell, :check_algorithm,
+    :maxdegree, :angle_at, :read_cell,
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :fold_failed!, :bump!, :atomic_add!, :cv_write!,
@@ -121,6 +123,7 @@ include("model.jl")
 include("geometry.jl")
 include("phases.jl")
 include("contact_counts.jl")
+include("contact_pairs.jl")
 include("transfers.jl")
 include("fields.jl")
 include("drives.jl")

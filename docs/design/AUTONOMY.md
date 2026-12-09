@@ -183,13 +183,13 @@ coordinator, each iteration:
    - There is no re-freeze step and no AUTO classifier; D-250's automatic re-pin rule is
      retired with the mechanism it qualified.
 2. **Performance gate** (D-171). "The +5 % gate" is the paired A/B on the PC.
-   - **CPU.** `julia benchmark/ab.jl <base> <candidate> all cpu`.
-   - **ROCm.** Add `... all rocm` when the change touches device code.
+   - **Per PR: targeted** (D-390). `julia benchmark/ab.jl <base> <candidate> <cases> <backend>`, where `<cases>` is the gate cases the change reaches plus `graner_glazier_72`, named by the reviewer. A change on the shared sweep or ownership path uses `graner_glazier_72,merks_100,openvt_monolayer_100,akeeb_99x60`. The backend is the one the change touches: `cpu` for host-only, `rocm` for device-only, both when both.
+   - **Nightly: full set** (D-390). `all` cases on CPU, plus ROCm when device or core files changed, between the last benchmarked `main` and the new head. A regression or an unreadable result is bisected with targeted A/Bs over the PRs merged in the range.
    - **Batches and scope** (D-242).
      - One paired A/B per batch of core items, against main, with the same gate. If the batch fails, bisect within it.
      - No device-code change (kernels, device structs, codegen of device functions): CPU only.
      - Front-end or analysis-only change, with no change to the generated sweep code: no A/B, only the suites and CI.
-     - A change confined to one feature's codegen path may use a short case set. Anything on the shared sweep or ownership path uses the full set.
+     - The case set is targeted (D-390); the full set runs nightly.
      - **Quiet windows.** While an A/B runs there are no research screens and no pushes. The coordinator announces when a window starts and ends, and the spec chat checks the PC queue and asks before launching.
    - **Defaults.** Two same-commit controls (`<base>-abctl`, `<candidate>-abctl`) and Tuple-cache seeding. Rounds rotate over 8, pinned to CPU 12, and the harness waits for an idle runner and GPU inside the machine lock. The statistic is paired, with a 95 % bootstrap interval.
    - **Verdict.** Let `dev` be the largest control deviation |ratio − 1| and margin = 1.05 − dev.
