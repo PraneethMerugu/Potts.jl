@@ -797,10 +797,19 @@ end
     @test skip("", sel()) == "device none, not rocm"
     # the items see the same rule as POTTS_TEST_FILTERED (read by the device IR scan)
     env(gpu, s) = Dict(PottsTestRunner.items_env(gpu, s))
-    @test env("rocm", sel()) == Dict("POTTS_GPU" => "rocm", "POTTS_TEST_FILTERED" => "false")
+    @test env("rocm", sel()) ==
+        Dict("POTTS_GPU" => "rocm", "POTTS_TEST_FILTERED" => "false")
     @test env("", sel(name = r"x")) ==
         Dict("POTTS_GPU" => nothing, "POTTS_TEST_FILTERED" => "true")
     @test env("rocm", sel(shard = (1, 2)))["POTTS_TEST_FILTERED"] == "true"
+    # the device IR scan reads it: only "true" with no kernel found skips its assertion;
+    # "false", unset or any other value keeps it
+    scan_skips(n, env) = PottsTestRunner.PottsDeviceSelect.skip_empty_scan(n, env)
+    @test scan_skips(0, Dict("POTTS_TEST_FILTERED" => "true"))
+    @test !scan_skips(3, Dict("POTTS_TEST_FILTERED" => "true"))
+    @test !scan_skips(0, Dict("POTTS_TEST_FILTERED" => "false"))
+    @test !scan_skips(0, Dict{String, String}())
+    @test !scan_skips(0, Dict("POTTS_TEST_FILTERED" => "1"))
 end
 
 @testitem "test runner: a group of groups checks the device IR only unfiltered" setup = [

@@ -30,6 +30,7 @@
 # that every CorePotts kernel and launch body appears in the union of both suites.
 module DeviceIRScan
 using Test
+include(joinpath(@__DIR__, "device_select.jl"))   # PottsDeviceSelect.skip_empty_scan
 import AMDGPU
 const GPUCompiler = AMDGPU.GPUCompiler
 const LLVM = GPUCompiler.LLVM
@@ -233,7 +234,7 @@ function check(suite::AbstractString)
         real = filter(r -> !iscontrol(r[1]) && !registered(r[1]), res)
         # a filtered run (POTTS_TEST_FILTERED, set by the test runner) may compile none of
         # the suite's kernels: then only the controls are checked
-        if isempty(real) && get(ENV, "POTTS_TEST_FILTERED", "") == "true"
+        if PottsDeviceSelect.skip_empty_scan(length(real))
             @info "device IR ($suite): no kernel of the suite compiled on this filtered \
                 run; only the controls were checked"
             @test_skip length(real) > 0
