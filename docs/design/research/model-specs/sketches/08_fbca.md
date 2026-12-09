@@ -4,7 +4,7 @@
 
 > **DRAFT — not final.** Target authoring sketch; syntax for unbuilt features is proposed, not decided.
 
-> **Deferred (2026-12-09, D-XXXc, #202).** FBCA and the FBA operator are deferred until after the paper. FBA solves move to a separate dynamic-FBA library, coupled through a Potts package extension; COBREXA or AbstractFBCModels is used for model I/O only. The COBREXA/JuMP extension (R15) in this sketch is the earlier plan.
+> **Deferred (2026-12-09, D-387, #202).** FBCA and the FBA operator are deferred until after the paper. FBA solves move to a separate dynamic-FBA library, coupled through a Potts package extension; COBREXA or AbstractFBCModels is used for model I/O only. The COBREXA/JuMP extension (R15) in this sketch is the earlier plan.
 
 - **Model:** a 2D CPM in which every cell runs flux balance analysis (FBA) each MCS. The
   LP's biomass flux accumulates as biomass B, which sets the target area (A_target = F·B).
@@ -208,7 +208,7 @@ Proposed syntax used above:
 | relation gather with a filter in a site update (Eq 6) | exists (D-042); `Pre(x)[n]` at a neighbour [verify] |
 | `Tiling`, `layout`, `PottsProblem`, `EnsembleProblem`, `@observed`, population `count` | exists |
 | `@components cells(k) name = …` with `@equations name.p ~ …` coupling | exists for MTK systems (D-038); **not** for an LP operator [R15] |
-| `FluxBalance`, `CellOperator`, COBREXA/JuMP extension, pFBA, warm start | deferred (#202, D-XXXc); was planned (R15, P6.12) |
+| `FluxBalance`, `CellOperator`, COBREXA/JuMP extension, pFBA, warm start | deferred (#202, D-387); was planned (R15, P6.12) |
 | `@exchange` (`uptake`/`secrete` sugar), `cell_sites`/`outer_rim` rim reductions | planned (R15) |
 | sequential shuffled operator pass with field write-back (X2) | planned in substance (R15 "sequential write-back", README §3 row R15); `order = Shuffled()` syntax **NEW** |
 | `attempts = 4` | planned (R10, P6.4b) |

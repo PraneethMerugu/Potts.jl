@@ -6,8 +6,8 @@ the read layer, was restated on 2026-11-27 under D-343; its rulings of the same 
 D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f. The
 read layer has no code yet; its cluster-root rule is built on an unmerged branch (5.1).
 Maintainer rulings of 2026-12-09: the FBA parts (sections 4 and 6) are deferred with FBCA
-(D-XXXc, #202), D-332 Q1 is ruled (section 10), and the Zajac mean contact point is the
-provisional default (section 6, D-XXXb).
+(D-387, #202), D-332 Q1 is ruled (section 10), and the Zajac mean contact point is the
+provisional default (section 6, D-386).
 
 ## 1. Scope and rule
 
@@ -63,7 +63,7 @@ a device, for every algorithm, `SequentialCPM` included. `@transition`, `@retire
     the new kind from the next copy.
   - **Discrete events.** The trigger kernel sets device flags. The update kernel applies
     them.
-- `@terminate` needs a host decision. The device writes a flag. Q1 is ruled (D-XXXc,
+- `@terminate` needs a host decision. The device writes a flag. Q1 is ruled (D-387,
   section 10): by default the host reads the flag once per MCS, only for models that
   declare `@terminate`, so the stop is exact to the MCS; an optional keyword (working name
   `check_every = k`) reads it every k MCS.
@@ -147,8 +147,8 @@ api-synthesis §5.2, and no hidden rule changes a target.
   atomic per-cell total caps it. A second pass spreads the result over the sites. A
   conservation test runs on both backends.
 - **Random-order operators with write-back** (FBCA impermeable case): deferred with FBCA
-  (D-XXXc, #202). See section 6, "Random-order operators".
-- **FBA: deferred (D-XXXc, #202).** FBA solves move to a separate dynamic-FBA library,
+  (D-387, #202). See section 6, "Random-order operators".
+- **FBA: deferred (D-387, #202).** FBA solves move to a separate dynamic-FBA library,
   coupled through a Potts package extension; COBREXA or AbstractFBCModels is used for model
   I/O only. Q2 (host FBA on device runs) is deferred with it. The survey on #202 found no
   maintained GPU LP solver that supports ROCm; every one found is CUDA-only. The earlier
@@ -904,7 +904,7 @@ device runs the rows marked "exact under `:exact`" close-to-exact, with the read
 | Ordered chains: angle terms and propulsion | Starruß | read sets over `prev`, `next` and their `prev` and `next` (two links from each changed cell, from the six pivots of D-329) | exact under `:exact` |
 | Moment tensor in energies, contact geometry per pair | Zajac | moments from running sums; contact energy re-evaluated over the boundary links of both cells (see below); read sets over both cells and their contact neighbors | exact under `:exact` |
 | Copy-time writes to neighbor sites | FBCA 08b | `region` widened by the write radius, so writes of two items never overlap and need no atomics | exact; conservation exact |
-| Random-order operators with write-back | FBCA 08b, deferred (D-XXXc, #202) | see below | exact |
+| Random-order operators with write-back | FBCA 08b, deferred (D-387, #202) | see below | exact |
 | Layouts, analysis helpers | Bauer 2007 and 2009, Starruß, FBCA | setup and post-processing | not affected |
 
 **Hastings ratio.** The site-then-unlike-neighbor law picks the target t uniformly over all
@@ -916,7 +916,7 @@ lies within the footprint. A target with u(t) = 0 is rejected. With `skip_interi
 the ratio is unchanged on every algorithm (5.10, D-354; D-358 drops the n/n′ factor once
 planned for `SequentialCPM`).
 
-**Random-order operators.** Deferred with FBCA (D-XXXc, #202). The plan carried in #202 is
+**Random-order operators.** Deferred with FBCA (D-387, #202). The plan carried in #202 is
 an exact sequential random-order pass first, with the cell rounds below added only if a
 measurement shows that the FBA pass dominates. The design below is kept for that work.
 The paper solves each cell's FBA in a random order and writes
@@ -941,7 +941,7 @@ O(number of cells) rounds is the worst case. On a conflict graph of bounded degr
 random priorities the count should grow slowly; this is checked before any number is quoted,
 and tier 2 reports the round count.
 
-**Zajac contact cost.** The provisional default (D-XXXb, 2026-12-09; 12 spec, P-Z9) takes
+**Zajac contact cost.** The provisional default (D-386, 2026-12-09; 12 spec, P-Z9) takes
 r sin θ at the mean contact point of each cell pair. Per-pair link counts and summed
 positions give O(1) per pair, and the ΔH costs O(contact neighbors of the two cells). The
 paper averages the coordinates per segment of contact (12b pp.252-253), and the mean point
@@ -1020,7 +1020,7 @@ The list that RL1 must pass is in 5.11.
   5.6). Whether it replaces the lockless path as the device default is decided by the RL2
   measurement (D-343).
 
-Ruled by the maintainer on 2026-12-09 (D-XXXc):
+Ruled by the maintainer on 2026-12-09 (D-387):
 - **Q1. Device `@terminate` cadence.** The stop is exact to the MCS by default: on a
   device the host reads the terminate flag once per MCS, only for models that declare
   `@terminate`. An optional keyword (working name `check_every = k`) checks every k MCS;

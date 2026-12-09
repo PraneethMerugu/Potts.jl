@@ -164,7 +164,7 @@ Decisions:
   steady-state cost is ~zero or it is scientifically essential.
 
 ## D-030 Julia-only coupling and dependencies (2026-09-29, maintainer principle)
-Amended by D-XXXc (2026-12-09): FBA solves go to an external dynamic-FBA library (#202), coupled through a Potts package extension; COBREXA or AbstractFBCModels is used for model I/O only.
+Amended by D-387 (2026-12-09): FBA solves go to an external dynamic-FBA library (#202), coupled through a Potts package extension; COBREXA or AbstractFBCModels is used for model I/O only.
 Decision: every runtime dependency and every coupling target is a Julia package.
 Intracellular models couple through ModelingToolkit (ODE/SDE/DAE/jump systems),
 Catalyst.jl, JumpProcesses.jl, SBMLToolkit.jl (for SBML import) and COBREXA.jl (flux
@@ -2556,7 +2556,7 @@ Amended by D-320: `@boundary`, `Dirichlet` and `NoFlux` are removed; field condi
 
 ## D-154 Paper scope: all 12 reference models, no fallback set; deviations as a table per model; no cross-framework speed comparison (2026-10-06, maintainer; relayed by the peer session "Potts.jl models and publications")
 
-Amended by D-XXXc (2026-12-09): FBCA (08a, 08b) leaves the paper's model list and is deferred to #202; the paper waits for the other 11 reproductions.
+Amended by D-387 (2026-12-09): FBCA (08a, 08b) leaves the paper's model list and is deferred to #202; the paper waits for the other 11 reproductions.
 
 - **Scope.** The Potts.jl paper waits for all 12 reproductions on the PI's list (paper-model list, 2026-09-29). There is no minimum or fallback set. Steps 4–12 are planned to completion; steps 6–12 become items when step 5 merges, as already planned.
 - **Deviations.**
@@ -2585,7 +2585,7 @@ Amended by D-XXXc (2026-12-09): FBCA (08a, 08b) leaves the paper's model list an
 
 ## D-156 Paper-run policy, rendering, release uploads and scope (2026-10-06, maintainer; relayed by the peer session "Potts.jl models and publications")
 
-Amended by D-XXXc (2026-12-09): "Scope": FBCA no longer reproduces 08a or calibrates 08b for the paper; it is deferred to #202.
+Amended by D-387 (2026-12-09): "Scope": FBCA no longer reproduces 08a or calibrates 08b for the paper; it is deferred to #202.
 
 - **Compute (amended the same day).** Offline FULL reproductions and sweeps may run on the maintainer's faster PC over Tailscale.
   - Runs are launched detached, with replicates spread across the PC's cores. Outputs are copied back to `lib/PottsModels/reproductions/data/NN/` on this Mac.
@@ -5933,7 +5933,7 @@ Amended by D-351 and D-352 (2026-11-27): the one planner is the staged lifecycle
 Amended by D-346 (2026-11-27): Q4 is closed; item 11's contact fractions are count trackers read before the sweep, with no neighbor loop at copy time.
 Amended by D-354 (2026-11-27): "Read sets": a cluster root joins W (the write set) only if a copy-time term reads it or the commit adds non-integer floats to it, and only for the roots of the copy zone's cells; R comes from the copy-zone cells, not every box cell. "Reads": the device form of `:exact` is rounds only. "Hastings ratio" and Q5: Hastings-corrected proposals with `skip_interior` are allowed on every algorithm, `CheckerboardCPM` included; Q5 is closed.
 Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ factor; its skipped picks are counted, so the D-332 ratio is exact on every algorithm (exact-kernel evidence in D-358).
-Amended by D-XXXc (2026-12-09): Q1 is closed (exact stop by default, one flag read per MCS on a device only for models with `@terminate`, an optional `check_every = k`); Q2 and the "One lifecycle planner" clauses on host FBA solves and random-order operators in priority rounds are deferred with #202.
+Amended by D-387 (2026-12-09): Q1 is closed (exact stop by default, one flag read per MCS on a device only for models with `@terminate`, an optional `check_every = k`); Q2 and the "One lifecycle planner" clauses on host FBA solves and random-order operators in priority rounds are deferred with #202.
 
 - **Design record.** `docs/design/research/parallel-mechanisms.md`.
 - **One model path.** Every model has one generated code path, and it runs under every algorithm: `SequentialCPM` (CPU only) and `CheckerboardCPM` on the CPU and a device. Nothing is refused per algorithm. This replaces D-051 item 5's exception list and reverses the earlier 2026-11-22 rulings that allowed sequential-only forms for the Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's refusal of non-sequential algorithms for angle terms is lifted when the read layer lands.
@@ -6061,7 +6061,7 @@ Amended by D-353: the runs now wait for every planned feature, not only the life
 
 ## D-353 The Fortuna FULL runs wait until every planned feature lands (2026-11-27; user ruling; amends D-347)
 
-Amended by D-XXXc (2026-12-09): W3.1 no longer holds the runs; it keeps per-cell operators and `uptake`/`secrete`, built on demand for 05 and 07.
+Amended by D-387 (2026-12-09): W3.1 no longer holds the runs; it keeps per-cell operators and `uptake`/`secrete`, built on demand for 05 and 07.
 
 - **Rule.** The 14a and 14b FULL runs and their reproduction page start only after every
   feature item of the live plan has merged: Wave 0 (W0.1-W0.5), the lifecycle pipeline and
@@ -7074,7 +7074,7 @@ Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads 
 
 ## D-383 The per-pair contact store (RL3) is built on the lockless checkerboard without RL1; a full row fails the run; read contract (2026-12-08; W5.3c G6b, issue #111, PR #194; amends `parallel-mechanisms.md` §5.1 and §5.9)
 
-Amended by D-XXXb (2026-12-09): "Geometry": `pair_sum` serves the mean contact point, the provisional default of `interfaces(k, k)`; the per-link reading (P-Z9) is a test reference only.
+Amended by D-386 (2026-12-09): "Geometry": `pair_sum` serves the mean contact point, the provisional default of `interfaces(k, k)`; the per-link reading (P-Z9) is a test reference only.
 
 - **Re-scope.** RL3, the per-pair contact store, drops its dependency on RL1 (read sets, still parked). It is built directly on the lockless checkerboard: `ContactPairs(relation)` under `relations.contact_pairs`; cell columns `pair_cell`, `pair_count` (Int32) and the optional `pair_sum` (Int32, N × degree rows); a status word `PAIR_STATUS` in `st.model`. One code path serves the host and the device. A slot is found or inserted in a fixed probe order by a CAS of its id. Counts and sums change by atomic adds. The checkerboard spacing includes the store relation's radius, so one work item writes a given link per phase.
 - **Compaction.** A slot whose count reaches 0 keeps its id until compaction between sweeps: on the checkerboard, inside the per-cell re-centering kernel; on `SequentialCPM`, in a host loop after the sweep. Compaction runs only when the context holds a store (decided by type).
@@ -7088,7 +7088,7 @@ Amended by D-XXXb (2026-12-09): "Geometry": `pair_sum` serves the mean contact p
 
 ## D-384 `along = normal(v)`, a plane and a side per `@divide` rule, and run-time zero normals (2026-12-08; W2.4, issue #171, PR #196; extends D-377)
 
-Amended by D-XXXa (2026-12-09): a zero normal at run time skips the division (no slot, no state rules, not counted; a skip counter and a warning once per solve), and a NaN component fails the run through the status word. The open question is closed. Code in #203.
+Amended by D-385 (2026-12-09): a zero normal at run time skips the division (no slot, no state rules, not counted; a skip counter and a warning once per solve), and a NaN component fails the run through the status word. The open question is closed. Code in #203.
 
 Decision (W2.4 build, coordinator record of the reviewed PR):
 - **`normal(v)`.** `normal(v)` is `along` syntax, not a DSL name: `@divide` rewrites `normal(…)` only inside `along =`. It takes one cell-scope vector (a vector variable, an expression such as `centroid() .- c₀`, or a tuple), which need not have unit length. A call that does not pass exactly one vector is refused at construction. Only a literal zero vector is refused at compile.
@@ -7099,7 +7099,7 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **Verification.** Gate `Libs|Potts|PottsModels|GPU` plus `benchmark/gate.jl` cpu and rocm on `c112c6416` (task #53): every lane at exit 0, both performance gates pass with zero allocations in every warm row. GitHub "CPU tests": pass on `c112c6416`.
 - **Open (maintainer).** Should a zero or NaN normal at run time skip the division (no slot, no state rules) or warn? The current behavior stays until a ruling.
 
-## D-XXXa A zero division normal skips the division; a NaN normal fails the run (2026-12-09; maintainer ruling E on D-384's open question; code in follow-up issue #203; amends D-384 "Zero and NaN normals at run time")
+## D-385 A zero division normal skips the division; a NaN normal fails the run (2026-12-09; maintainer ruling E on D-384's open question; code in follow-up issue #203; amends D-384 "Zero and NaN normals at run time")
 
 - **Zero normal.** When `along = normal(v)` gives the zero vector at run time, the division is skipped. It takes no slot and runs no state rules, and `divisions` and `empty_daughters` do not count it. A new `LifecycleStats` counter records each skip, and the host warns once per solve. The cell may divide in a later MCS.
 - **NaN component.** A normal with a NaN component fails the run. The kernel sets a status-word bit, and the host raises a typed error at the next sync.
@@ -7113,7 +7113,7 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
   - Only Artistoo creates an empty daughter and halves state into it (`Divider.js:28-44`), which looks like an unguarded edge case.
   - No framework checks for NaN deliberately.
 
-## D-XXXb `interfaces(k, k)` (Zajac): the mean contact point is the provisional default; the per-link reading is a test reference (2026-12-09; maintainer ruling B on #173, W5.3d G4b; under D-154 and D-155; amends D-383 "Geometry")
+## D-386 `interfaces(k, k)` (Zajac): the mean contact point is the provisional default; the per-link reading is a test reference (2026-12-09; maintainer ruling B on #173, W5.3d G4b; under D-154 and D-155; amends D-383 "Geometry")
 
 - **Ruling.** W5.3d builds the mean-contact-point reading now, as the provisional default. For each touching cell pair, r sin θ is taken at the mean of the pair's contact points, relative to each cell's centroid and long axis, from the RL3 per-pair sums (D-383). The ΔH runs on `SequentialCPM` and on the lockless `CheckerboardCPM`, on the CPU and on a device.
 - **Deviation row.** Model 12's D-154 deviations table gets a row: the mean-point reading is provisional, and author confirmation is pending (Q-Z6).
@@ -7128,7 +7128,7 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **Amends D-383 "Geometry".** `pair_sum` serves the mean contact point, the provisional default of `interfaces(k, k)`, and not "the Q-Z6 mean-point reading, still pending with the authors". The per-link ΔH (P-Z9) is no longer the default; it is the test reference above.
 - **Docs changed with this entry.** Spec 12 P-Z9 and Q-Z6 (three readings), `research/parallel-mechanisms.md` §6 "Zajac contact cost", ROADMAP G4b and W5.3. #173's title still calls the mean point "Q-Z6 mean-point".
 
-## D-XXXc FBA and FBCA leave the paper: dynamic FBA becomes a separate library with a Potts package extension (#202); W3.1 keeps the per-cell part on demand; D-332 Q1 closed (2026-12-09; maintainer rulings Q3 and Q4 of 2026-12-09; issues #202, #106, #123; amends D-154 and D-156 "Scope" (the 2026-10-06 model list), D-353, D-030 and D-332)
+## D-387 FBA and FBCA leave the paper: dynamic FBA becomes a separate library with a Potts package extension (#202); W3.1 keeps the per-cell part on demand; D-332 Q1 closed (2026-12-09; maintainer rulings Q3 and Q4 of 2026-12-09; issues #202, #106, #123; amends D-154 and D-156 "Scope" (the 2026-10-06 model list), D-353, D-030 and D-332)
 
 - **Deferred until after the paper (#202, labels `deferred`, `enhancement`).** The FBA operator, the random-order write-back of the FBCA impermeable case (08b p.287), and the FBCA models 08a and 08b. Spec 08 and its sketch stay as research records.
 - **Paper scope (amends D-154 and D-156 "Scope").** FBCA leaves the paper's model list. The paper waits for the other 11 reproductions on the list, and D-156's "FBCA reproduces 08a and calibrates 08b" no longer applies.
@@ -7151,7 +7151,7 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
   - References: Mahadevan, Edwards and Doyle 2002, Biophys J 83:1331; Höffner, Harwood and Barton 2013, Biotechnol Bioeng 110:792; Gomez, Höffner and Barton 2014 (DFBAlab), BMC Bioinformatics 15:409.
 - **Note on `parallel-mechanisms.md` §5.4.** #174's pending entry retires §5.4. Section 6's random-order operators now point to deferred work, so no live reference to §5.4 remains.
 
-## D-XXXd U-items: U3 and U6 get rows off the critical path; U5 and U8 are deferred (2026-12-09; maintainer rulings on #175, #177, #178 and #179; consistent with D-030; amends the ROADMAP G12 row)
+## D-388 U-items: U3 and U6 get rows off the critical path; U5 and U8 are deferred (2026-12-09; maintainer rulings on #175, #177, #178 and #179; consistent with D-030; amends the ROADMAP G12 row)
 
 - **U3, stochastic intracellular components (#175).** A ROADMAP row under "Off the critical path". It is planned and does not hold the Fortuna FULL runs (D-353). The research notes on #175: JumpProcesses serves as the symbolic front end and the CPU test oracle, not the runtime, and the item needs its own bounded Poisson sampler on the counter RNG.
 - **U6, the SBMLToolkit/Catalyst route (#178).** A ROADMAP row under "Off the critical path", with the same status as U3. ROADMAP G12, which said "not planned", now reads "verify the existing SBMLToolkit/Catalyst route (U6, #178)", as D-030 names both packages. The license conflict found in #178's preflight still applies: D-256 ruling 3 keeps AGPL packages out of every `Project.toml`, and the preflight found Catalyst (through Latexify and `Ghostscript_jll`) and SBMLToolkit (through full ModelingToolkit) in that position. The item's plan picks one of the options listed on #178, and the maintainer rules on any change to D-256.

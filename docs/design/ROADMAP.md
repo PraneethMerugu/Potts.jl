@@ -72,7 +72,7 @@ sorting, 10 Akeeb and 15 OpenVT (reproduction pages in `lib/PottsModels/reproduc
 | Starruß 2007 | 13 | Not started as a model (P6.6). Its mechanisms are merged: ordered relationships, angle terms and drive reads (4c9f8264, D-329, D-330), rods, chains and the cluster graph (f3b22176). Angle terms run only on `SequentialCPM` (`src/problem.jl:41`). | RL1 for `CheckerboardCPM` on the CPU; RL2 for the device | 4 (CPU), 5 (device) |
 
 FBCA (08a, 08b) left this table on 2026-12-09: it is deferred until after the paper
-(D-XXXc, #202). See "Deferred until after the paper" below.
+(D-387, #202). See "Deferred until after the paper" below.
 
 **Conflict, ruled 2026-11-24 (user).** D-332 forbids sequential-only mechanisms, but the code
 still refuses angle terms on `CheckerboardCPM` (D-329). Starruß does not ship on
@@ -90,10 +90,10 @@ The gaps and the items that carry them. State lives in the items below.
 | G1b | `@retire … sites => ref` into a collective, retirement chains by pointer doubling (chains of up to 16 links), collective target updates in cell order (D-332 P1, P2), the moment pre-stage (D-344) | 05, 06 | P6.4c, P6.9 (R8) | W2.1 |
 | G1c | `@create` at a site set, from owners not in an event (D-345) | 05 | P6.4c, P6.9 (R8) | W2.2 |
 | G1d | `@discrete_events` and `@terminate` as MTK `SymbolicDiscreteCallback`s (D-162); E4 | 14c (`@terminate` only; a callback works) | P6.4c, P6.E4 | off path |
-| G2 | Per-cell operators in the `operators` phase; `uptake` and `secrete` helpers. The FBA operator and the random-order write-back are deferred with FBCA (D-XXXc, #202) | 05 and 07 only for per-cell uptake. The audit also lists 06 and 11a, but its per-model tables show no need. | P6.8 (R15) | W3.1, on demand |
+| G2 | Per-cell operators in the `operators` phase; `uptake` and `secrete` helpers. The FBA operator and the random-order write-back are deferred with FBCA (D-387, #202) | 05 and 07 only for per-cell uptake. The audit also lists 06 and 11a, but its per-model tables show no need. | P6.8 (R15) | W3.1, on demand |
 | G3 | Proposal laws: `UnlikeNeighbor`, Hastings acceptance, `attempts = k` (E2) | 07 (the law); 08 (`k = 4`) | P6.4b (R10), P6.E2 | W0.4 |
 | G4a | The moment tensor in energies and drives (`orientation`, `eccentricity`, `minor_length`, the polar moment), exact per copy. **Done** (W5.3a, PR #193, D-381) | 12 | P6.7 (R7) | W5.3a |
-| G4b | A contact-geometry energy over the interfaces of both cells (`interfaces(k, k)`); the mean contact point is the provisional default, with a per-link reference in the tests only (D-XXXb) | 12 | P6.7 (R11b) | W5.3d (#173), unblocked 2026-12-09 |
+| G4b | A contact-geometry energy over the interfaces of both cells (`interfaces(k, k)`); the mean contact point is the provisional default, with a per-link reference in the tests only (D-386) | 12 | P6.7 (R11b) | W5.3d (#173), unblocked 2026-12-09 |
 | G5 | Ordered relationships: `prev`, `next`, `rank`, three-member angle terms, linked-centroid reads in drives | 13 | P6.6 | closed on `SequentialCPM` (4c9f8264, D-329, D-330); the checkerboard form is RL1/RL2 |
 | G6 | `neighbors(c)` with the interface length `contact(c, n)`, and its lag | 12 (observables); the Andasari conformance test. Not 11a (D-346). | P6.7 (R11a), P6.4a | W5.3 |
 | G7 | `Pre(x, k)` on cell variables, and windowed means | 14c | P6.7b (R12) | W0.3 |
@@ -102,7 +102,7 @@ The gaps and the items that carry them. State lives in the items below.
 | G10 | Analysis: skeleton branches and loops, percolation, a cluster graph on a pair predicate, sprout length and thickness, lineage trees | 05, 07, 08, 13 | P6.4d, P6.9 (R16) | closed: f3b22176 2026-11-22 (`skeleton_counts`, `percolates`, `pair_graph`, `sprout_length`, `sprout_thickness`, `lineage`, `clone_sizes` in `PottsModels.Analysis`). The device division log is W1.9 (`lineage(sol)`, D-373). |
 | G11a | Small folds: `argmax`, `only`, `var` | 07, 14c | P6.4a | W0.5 |
 | G11b | Division parts: a plane drawn from a set, a division side (`RandomSide`, `CanonicalSide`) and a `daughter` index (model-specs README §2.4) | 07, 08 | P6.4a, model-specs README §2.4 | W2.3 |
-| G12 | SBML import or a Catalyst extension | the Andasari conformance test only (optional) | none | verify the existing SBMLToolkit/Catalyst route (U6, #178), as D-030 names both (D-XXXd). Off the critical path. The license limit of #178's preflight still applies: the Catalyst extension was dropped on 2026-10-17 (`research/field-compiler/build/HANDOFF-backup.md:51,104`, in the ecosystem tree), and D-256 keeps AGPL packages out of every `Project.toml` |
+| G12 | SBML import or a Catalyst extension | the Andasari conformance test only (optional) | none | verify the existing SBMLToolkit/Catalyst route (U6, #178), as D-030 names both (D-388). Off the critical path. The license limit of #178's preflight still applies: the Catalyst extension was dropped on 2026-10-17 (`research/field-compiler/build/HANDOFF-backup.md:51,104`, in the ecosystem tree), and D-256 keeps AGPL packages out of every `Project.toml` |
 
 ### Wave 0: independent of the lifecycle pipeline
 
@@ -325,11 +325,11 @@ substeps. Findings: `~/lpwork/item11-re/README.md` on the PC; summary at the top
 ### Wave 3: per-cell operators and neighbor-site writes
 
 FBCA, the FBA operator and the random-order write-back are deferred until after the paper
-(D-XXXc, #202). W3.1 keeps its per-cell part and no longer holds W6.1.
+(D-387, #202). W3.1 keeps its per-cell part and no longer holds W6.1.
 
 | Item | What | Needs | Size, risk |
 |---|---|---|---|
-| W3.1 G2 (#106) | Per-cell operators in the `operators` phase (empty today, `docs/src/manual/sweep.md:59`; no per-cell operator or `uptake` in `src/` or CorePotts); `uptake`, `secrete`. Built on demand, when Bauer 2009 (05) or Bauer 2007 (07) needs per-cell uptake (D-XXXc). | none | To be re-estimated for the narrower scope (with FBA it was 2 build cycles, 1 A/B). |
+| W3.1 G2 (#106) | Per-cell operators in the `operators` phase (empty today, `docs/src/manual/sweep.md:59`; no per-cell operator or `uptake` in `src/` or CorePotts); `uptake`, `secrete`. Built on demand, when Bauer 2009 (05) or Bauer 2007 (07) needs per-cell uptake (D-387). | none | To be re-estimated for the narrower scope (with FBA it was 2 build cycles, 1 A/B). |
 | W3.2 G8 | Copy-time writes into neighbor sites, sequential and checkerboard forms in one item. The parallel form widens `region` by the write radius (`parallel-mechanisms.md:726`); it does not need the read layer. | none (the full 08b loop is deferred with FBCA, #202) | 1-2 build cycles, 1 A/B. Merged in PR #192 (`D-378`): one relation at `target`; spacing `r + w` with `reach` `read >= write`; tier 2 minimal case passes (`CheckerboardCPM()` and `parts = 2` within 20%, half-shift control fails); CPU A/B passes (0.9911–1.0056, margin ≤ 1.0314), ROCm A/B 12/13 pass (`graner_glazier_72.rocm` UNREADABLE 1.0368 within bimodal control range [0.9690, 1.0581], fastest medians 76.26 vs 76.66). The full 08b loop is deferred with FBCA (#202). |
 
 ### Waves 4 and 5: the read layer, Starruß and Zajac
@@ -344,7 +344,7 @@ unprotected today; the read layer protects them.
 | RL1 | Read sets, running sums, the accessor and CPU `:exact` as the default for every model; fresh A/B; tiers 0-2. Held on 2026-11-28 over a kinetics concern; hold lifted the same day after two measurements outside the repo (`~/lpwork/block-order/`): random per-phase block order and deferred whole-cell decisions both pass the kinetics harness against `SequentialCPM` (Graner–Glazier sort and foam; Act with `Global()` 0.5–1.8 % above today's checkerboard, inside the 5 % margin). Thread layout: the one that is best on the KernelAbstractions 0.10 CPU backend (PoCL). **Parked 2026-11-28 (user ruling), not merged.** Built on `lp/rl1` (all fresh lanes pass, tier 2 passes), but the CPU checkerboard ran 6.6× slower at 1 thread: 2D Graner–Glazier 576² 215 / 88 / 47 ns per site at 1 / 4 / 8 threads (`-t N,0`, KA 0.10) against 32.5 inline; Act 44.7 against 3.3 ms per MCS; Fortuna about 407 rounds per phase. Per-item bookkeeping (key, box fold, marks) costs several times one copy attempt. Replaced by read sets in the old shared-cell check (D-363, merged b4a6bce7); W0.7 thread scaling needs a separate design note, shown to the user before any build. | W0.2, RL0 | Starruß on `CheckerboardCPM` (CPU) | 2 build cycles, 1 A/B. Risk: CPU results change for every model (accepted, D-343). |
 | RL2 | Device `:exact`, rounds only (D-354); decide D-332 Q3, the device default, by measurement (about 400 launches and 192 syncs per MCS at 64 phases × 3 rounds) | RL1 | Starruß on the device | 2 build cycles, 1 A/B. Risk: host launch cost. |
 | RL3 | The per-pair contact store. **Done** (W5.3c G6b, PR #194, D-383): built on the lockless checkerboard without RL1. | none (was RL1) | G4b, G6 | 1-2 build cycles, 1 A/B. |
-| W5.3 G4 + G6 | Moment-tensor terms (**done**, W5.3a G4a, PR #193, D-381; CPU gate and ROCm `GPU` gate at merge, no A/B: existing models' sweep code unchanged); interface energies (G4b, W5.3d #173; unblocked 2026-12-09: the mean contact point is the provisional default, with a per-link reference in the tests only, D-XXXb); `neighbors(c)` and `contact(c, n)` (neither exists in `src/`) | RL3; exact pair trackers (R11b) | Zajac | 2 build cycles, 1 A/B. |
+| W5.3 G4 + G6 | Moment-tensor terms (**done**, W5.3a G4a, PR #193, D-381; CPU gate and ROCm `GPU` gate at merge, no A/B: existing models' sweep code unchanged); interface energies (G4b, W5.3d #173; unblocked 2026-12-09: the mean contact point is the provisional default, with a per-link reference in the tests only, D-386); `neighbors(c)` and `contact(c, n)` (neither exists in `src/`) | RL3; exact pair trackers (R11b) | Zajac | 2 build cycles, 1 A/B. |
 | Models | Starruß 2007 (13) after RL1 and RL2; Zajac (12) after W5.3 | as listed | shipped models | 2-3 build cycles each. |
 
 The MCS times quoted earlier for this estimate (WortelAct 603 µs, OpenVT 737 µs, Fortuna
@@ -355,7 +355,7 @@ minimum-image merges and are stale (2026-11-27). The host floor of an empty laun
 ### Wave 6: the Fortuna FULL runs
 
 After every feature item of Waves 0-5 has merged (D-353), except W3.1, which is built on
-demand (D-XXXc). Model builds of other paper models and the items off the critical path do
+demand (D-387). Model builds of other paper models and the items off the critical path do
 not hold it.
 
 | Item | What | Size, risk |
@@ -366,9 +366,9 @@ not hold it.
 
 | Item | State | Notes |
 |---|---|---|
-| G1d `@discrete_events`, `@terminate`, E4 (P6.4c, D-162; #123) | designed; D-332 Q1 ruled 2026-12-09 (D-XXXc) | Kept in the plan (D-349); models use callbacks meanwhile (`CallbackSet(edge_guard, stop_at_cells)`). Q1: the stop is exact to the MCS by default; on a device the host reads the terminate flag once per MCS, only for models that declare `@terminate`. An optional keyword (working name `check_every = k`) checks every k MCS; the run stops at the first checked MCS after the condition holds. |
-| U3 stochastic intracellular components (#175) | ruled 2026-12-09, not started (D-XXXd) | Fixed-step Euler-Maruyama, Milstein and tau-leaping in the batched cell kernel on the counter RNG. JumpProcesses serves as the symbolic front end and the CPU test oracle, not the runtime; the item needs its own bounded Poisson sampler (research notes on #175). |
-| U6 SBMLToolkit/Catalyst route (#178) | ruled 2026-12-09, not started (D-XXXd) | Verify the existing route, as D-030 names both packages (G12). The license limit of #178's preflight applies: D-256 keeps AGPL packages out of every `Project.toml`; the plan picks one of the options on #178. |
+| G1d `@discrete_events`, `@terminate`, E4 (P6.4c, D-162; #123) | designed; D-332 Q1 ruled 2026-12-09 (D-387) | Kept in the plan (D-349); models use callbacks meanwhile (`CallbackSet(edge_guard, stop_at_cells)`). Q1: the stop is exact to the MCS by default; on a device the host reads the terminate flag once per MCS, only for models that declare `@terminate`. An optional keyword (working name `check_every = k`) checks every k MCS; the run stops at the first checked MCS after the condition holds. |
+| U3 stochastic intracellular components (#175) | ruled 2026-12-09, not started (D-388) | Fixed-step Euler-Maruyama, Milstein and tau-leaping in the batched cell kernel on the counter RNG. JumpProcesses serves as the symbolic front end and the CPU test oracle, not the runtime; the item needs its own bounded Poisson sampler (research notes on #175). |
+| U6 SBMLToolkit/Catalyst route (#178) | ruled 2026-12-09, not started (D-388) | Verify the existing route, as D-030 names both packages (G12). The license limit of #178's preflight applies: D-256 keeps AGPL packages out of every `Project.toml`; the plan picks one of the options on #178. |
 | `:snapshot` and `:live` read policies | deferred (D-343) | Built only when a measurement needs them. |
 | KernelAbstractions 0.10 | review OK (second review, 32494667); building `lp/ka010`@0d6981e4 (2026-11-27) | KA 0.10.9, KernelInterface 0.4.7, AMDGPU 2.13.0 (no ROCmDeviceLibs_jll), Metal 1.12.1; JumpProcesses from a pinned commit. `Exec.launch_argument_bytes` (D-335) is redone on `KernelInterface.argconvert`. Host time per sweep launch on ROCm 1.8-2.6 µs, against 5.5-6.3 µs on `monorepo`. Two PoCL bugs are marked broken in tests (KernelAbstractions.jl#996, pocl#2418, fix in pocl#2419; SPIR-V `OpPtrEqual`, llvm-project#246540, KernelAbstractions.jl#997). ROCm full GPU gate green; ROCm A/B run after the one-CPU harness fix (0d6981e4; D-341 on `lp/ka010`). Merge held only for a JumpProcesses release that allows KA 0.10 (temporary `[sources]` pin to JumpProcesses PR #684). Regressions accepted (user ruling 2026-11-27, recorded in DECISIONS at the merge): wortel +13 ns/site (the early `LoopFullUnrollPass` of GPUCompiler 2.23+ unrolls a generated gather loop; `@unroll 1` on it, `lp/ka010-unroll`@3c47676f, was dropped) and graner +5-6 ns/site (cause unknown). Upstream: JuliaGPU/GPUToolbox.jl#47, JuliaLang/julia#65310, a comment on JuliaGPU/CUDA.jl#3060. Its merge closes the device libraries 7.0 item (D-256 item 4; KA 0.10 rulings 2026-11-24, D-338). At the merge, `lp/ka010` predates the checkerboard's fixed workgroup (D-343, `BLOCK_GROUP`): try `nothing` (the workgroup size KernelAbstractions picks per kernel) on every backend in place of the constant, and time the small 2D gate cases at 1, 4 and 8 PoCL threads against the constant; keep whichever is faster as the one form. **Conditions logged 2026-11-30 (W1.8):** (1) treat PoCL as a multi-lane device (`M > 1`, `_scan_lanes(backend, tile) = tile`, open workgroup + probe) in `AllocationScan`/`SiteWalk`, not `M == 1`; (2) drop the `M == 1` static `::CPU` form (`_lane_kernel`/`_lane_size`) only once PoCL replaces KA's `CPU()` or KA 0.10's `CPU()` stops heap-allocating open-workgroup launches and `@private` memory in `_walk_boxes!` (if `CPU()` stays supported and still allocates, keep `Val(1)` for `::CPU` rather than weakening allocation tests); (3) re-benchmark `_kind_bit` `v5` vs throw-free forms on KA 0.10 + AMDGPU/PoCL, and target packing/reducing `gpu_block_kernel!` arguments to relieve the 128-SGPR limit rather than relying on LLVM's noreturn-branch split. |
 | One path: KernelAbstractions on the CPU everywhere | ruled 2026-11-23, not started | One CPU executor: delete the host twins (the serial pass and recenter in `checkerboard.jl`, the `::CPU` methods of `_device_copy!`, `_device_fill!` and `_quiet`), one cell-reduce run length (`_CR_RUN_HOST`, `_CR_RUN_DEVICE`, `lib/CorePotts/src/spatial.jl:352-353`), replace the LatticeFields host executor (`HOST_GRAIN`, `lib/LatticeFields/src/exec.jl:30`) and its Polyester `@batch` loops (whose spinning workers hold the threads the checkerboard's KA tasks need; D-370). One mask clamp: fused into the mask launch on every backend, one KA kernel for the rest (today fused on a device, `_clamp_device!` or `_clamp_host!` otherwise, `lib/LatticeFields/src/problems/group.jl:1657`, ruled 2026-11-29). After KA 0.10 (user ruling 2026-11-24 on the KA 0.10 migration audit), whose CPU backend runs on PoCL (D-338), subject to the `M == 1` allocation check above. A/B. |
@@ -385,14 +385,14 @@ not hold it.
 
 ### Deferred until after the paper
 
-Maintainer rulings of 2026-12-09 (D-XXXc, D-XXXd). These items hold nothing in this plan.
+Maintainer rulings of 2026-12-09 (D-387, D-388). These items hold nothing in this plan.
 
 | Item | State | Notes |
 |---|---|---|
-| FBCA 08a and 08b (spec 08, P6.12) | deferred (#202) | Left the paper's model list (D-XXXc). The features it used from this plan (G1a, G3, G8, G11b) are built or planned for other models; the FBA part of G2 is the row below. |
+| FBCA 08a and 08b (spec 08, P6.12) | deferred (#202) | Left the paper's model list (D-387). The features it used from this plan (G1a, G3, G8, G11b) are built or planned for other models; the FBA part of G2 is the row below. |
 | FBA part of G2: the FBA operator and the random-order write-back (08b p.287) | deferred (#202) | A dynamic-FBA library in its own repository (AbstractFBCModels/SBMLFBCModels I/O, one persistent HiGHS model per instance, a fixed-step stepper first), coupled through a Potts package extension. D-332 Q2 (host FBA on device runs) and the cell priority rounds go with it. |
-| U5 membrane-restricted fields (#177) | deferred (D-XXXd) | No paper model in the plan needs it. |
-| U8 stochastic field noise (#179) | deferred (D-XXXd) | No paper model in the plan needs it. The noise scale is σ·sqrt(dt/hᵈ) (correction on #179). |
+| U5 membrane-restricted fields (#177) | deferred (D-388) | No paper model in the plan needs it. |
+| U8 stochastic field noise (#179) | deferred (D-388) | No paper model in the plan needs it. The noise scale is σ·sqrt(dt/hᵈ) (correction on #179). |
 
 ### Machine time
 
@@ -417,7 +417,7 @@ Both are parked by user ruling 2026-11-24 (D-351): not merged and not held for a
 ### Decision queue
 
 - D-332 Q3 (device read default, at RL2; the device form is rounds only, D-354). Q1 is
-  ruled and Q2 is deferred with #202 (D-XXXc); Q5 is closed by D-354.
+  ruled and Q2 is deferred with #202 (D-387); Q5 is closed by D-354.
 - Rebalancing uneven walk item ranges (design §7 ruling 11, open).
 
 ## Phase 1 — Skeleton
@@ -1253,7 +1253,7 @@ A first line in each item gives its state.
   - `@retire … sites => ref`;
   - D-075: `Coarse(k; clamp = All())` default, with T10 run under `Any()` and `All()`. J3: Rb → E2F as drawn (D-234; a confirm-question, no longer a gate). Screens S1–S6 of 06 §8b (about 90 CPU-h) run on the PC after the build.
 - **P6.12** FBCA (X5 settled by D-067: published `mmc1.xls`, flagged):
-  - (2026-12-09) Deferred until after the paper, with the FBA operator (D-XXXc, #202). The
+  - (2026-12-09) Deferred until after the paper, with the FBA operator (D-387, #202). The
     rows below are history.
   - (2026-11-24) Not started. Gaps G1, G2, G8, G3 and G11. The lineage helper exists
     (`lineage`, `clone_sizes`, f3b22176).

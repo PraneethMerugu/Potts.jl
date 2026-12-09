@@ -325,7 +325,7 @@ until the author answers.
 - **Scope:**
   - All 12 models, plus OpenVT as original item 2. Fortuna (14a, 14b and 14c) also covers
     original item 3.
-  - FBCA reproduces 08a and calibrates 08b's parameters. (Amended 2026-12-09, D-XXXc:
+  - FBCA reproduces 08a and calibrates 08b's parameters. (Amended 2026-12-09, D-387:
     FBCA leaves the paper and is deferred to #202.)
   - Cell sorting is Graner–Glazier only; the Osborne variant is out.
   - Zajac is a labelled reconstruction.
@@ -611,4 +611,4 @@ Rationale for the order:
 | 9 | **Bauer 2009** | R4 `Global()` soft BFS penalty, on both algorithms (D-051 item 5); R8 `@create` at the wall; R16 branch and loop detection | B2 |
 | 10 | **Jafari Nivlouei 2021** (item 11) and the **Andasari ODE test** | R13 (the Fig 3 lookup table; the Boolean-network unit test); R11a contact fractions; R5 two periodic PDEs with EC clamps; R3 therapy clamps as `@discrete_events`; the ODE conformance test (11b Eqs 10–12) | N1–N3 |
 | 11 | **Jiang 2005** | 3D. **R10:** fractional attempts, the ¼-MCS keyword (D-051 item 2). **R5:** coarse field grids (D-051 item 4) and moving Dirichlet. **R14:** implicit 45-min transient. **R13:** Boolean with stochastic gating. **R8:** `@retire … sites => ref`. **R15:** state-dependent uptake | J3 resolved as drawn (D-234); screens S1–S6 (06 §8b) after the build |
-| 12 | **FBCA** (deferred until after the paper, 2026-12-09, D-XXXc, #202) | **R15:** FBA `CellOperator` (COBREXA/JuMP extension, D-030; pFBA, warm start) with sequential write-back. **R5:** the Eq 6 averaging operator, the flux BC and an explicit 6-phase order. **R3:** division plane by draw. **R5:** a field write at copy time. **R16:** lineage and clone sizes | X5: published HMR core `mmc1.xls` as the default, flagged (D-067) |
+| 12 | **FBCA** (deferred until after the paper, 2026-12-09, D-387, #202) | **R15:** FBA `CellOperator` (COBREXA/JuMP extension, D-030; pFBA, warm start) with sequential write-back. **R5:** the Eq 6 averaging operator, the flux BC and an explicit 6-phase order. **R3:** division plane by draw. **R5:** a field write at copy time. **R16:** lineage and clone sizes | X5: published HMR core `mmc1.xls` as the default, flagged (D-067) |
