@@ -589,7 +589,9 @@ end
                 ("orientation", :(orientation[owner[n]] > 0.3)),
                 ("displacement", :(displacement(new, 1) > 0)),
             ),
-            (aname, alg) in (("sequential", SequentialCPM()), ("checkerboard", CheckerboardCPM()))
+            (aname, alg) in (
+                ("sequential", SequentialCPM()), ("checkerboard", CheckerboardCPM()),
+            )
 
         op = nw_state(StableRNG(8))
         prob = PottsProblem(nw_system(counted(cond)), op, (0, 20))
@@ -604,8 +606,9 @@ end
         @test every.ownership == u.ownership
         @test 0 < sum(u.site.cue) < sum(every.site.cue)
     end
-    # by hand, per copy: the trackers are committed before the on-copy writes, so the filter
-    # reads the descriptors after the copy; here from moments recomputed from σ
+    # by hand, per copy: on-copy reads are evaluated before the trackers' commits
+    # (`_commit_expr`), so the filter reads the descriptors before the copy; here from
+    # moments recomputed from σ before the copy
     @testset "the filter reads eccentricity: each copy matches a Julia oracle" begin
         prob = PottsProblem(
             nw_system(counted(:(eccentricity[owner[n]] > 0.5))), nw_state(StableRNG(9)),
@@ -617,9 +620,9 @@ end
         for (u, prop) in nw_proposals(prob)
             a = deepcopy(u)
             a.ownership[prop.target] = prop.new
-            ncell = length(a.cell.volume)
-            volume = [count(==(c), a.ownership) for c in 1:ncell]
-            shape = merge((; volume), CorePotts.init_moments(a.ownership, lat, ncell))
+            ncell = length(u.cell.volume)
+            volume = [count(==(c), u.ownership) for c in 1:ncell]
+            shape = merge((; volume), CorePotts.init_moments(u.ownership, lat, ncell))
             want = copy(a.site.cue)
             for n in nw_neighbors(lat, moore, prop.target)
                 c = a.ownership[n]
@@ -639,18 +642,20 @@ end
 end
 
 # #197: the on-copy refusals read the filter as they read the right side
-@testitem "neighbor writes: the filter's refusals (#197)" setup = [NeighborWritesSetup] tags = [
-    :potts, :neighbor_writes,
-] begin
+@testitem "neighbor writes: the filter's refusals (#197)" setup = [
+    NeighborWritesSetup,
+] tags = [:potts, :neighbor_writes] begin
     refused(cond) = nw_error(
         () -> nw_system(:((cue[n] ~ 1.0 for n in Moore(1)(target) if $cond)))
     )
     says(e, word) = e isa Potts.PottsCompileError && occursin(word, sprint(showerror, e))
     # `centroid(c, k)`: in copy scope only in drives (D-330)
-    @test says(refused(:(centroid(owner[n], 1) > 4.0)), "not available in an on-copy update")
+    @test says(
+        refused(:(centroid(owner[n], 1) > 4.0)), "not available in an on-copy update"
+    )
     # an axis the 2D lattice does not have
     @test says(refused(:(displacement(new, 3) > 0)), "is not an axis of the 2D")
-    # control: the same filters with a valid read compile
-    @test nw_system(:((cue[n] ~ 1.0 for n in Moore(1)(target) if displacement(new, 2) > 0))) isa
-        Potts.CompiledPottsSystem
+    # control: a filter that reads a valid axis compiles
+    valid = :((cue[n] ~ 1.0 for n in Moore(1)(target) if displacement(new, 2) > 0))
+    @test nw_system(valid) isa Potts.CompiledPottsSystem
 end
