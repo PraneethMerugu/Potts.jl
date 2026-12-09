@@ -18,9 +18,6 @@ changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 @terminate when = count(true for c in cells(tumor)) == 0
 ```
 
-Division options planned: a plane from a cell vector (`along = normal(orientation)`), and
-rules of one domain with different planes or sides.
-
 ## Energies and acceptance
 
 - Contact and surface energies per unit boundary length: `contacts(; per_length = true)`.

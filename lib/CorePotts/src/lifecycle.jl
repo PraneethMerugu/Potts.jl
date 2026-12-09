@@ -823,6 +823,10 @@ struct SidedPlane{NO, S}
         side isa Union{RandomSide, CanonicalSide} ||
             throw(ArgumentError("SidedPlane: `side` is `RandomSide()` or \
                 `CanonicalSide()`, got $(repr(side))"))
+        # a `RuledPlane` takes the rule index, which `SidedPlane` does not pass on
+        normal isa RuledPlane &&
+            throw(ArgumentError("SidedPlane: the normal is a `RuledPlane`; give each \
+                rule's side inside its function (`random_side`) instead"))
         return new{NO, S}(normal, side)
     end
 end
@@ -870,7 +874,8 @@ A division plane that depends on the rule that fired: `f(st, p, ctx, key, mcs, c
 rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `T` is the
 state's float type (`Float32` on a device without doubles). The normal need not be a unit
 vector: only its direction counts, and a zero normal moves no site. `f` applies the side
-itself (for example with [`random_side`](@ref)). A cluster division evaluates it at the
+itself (for example with [`random_side`](@ref)); [`SidedPlane`](@ref) refuses a
+`RuledPlane`. A cluster division evaluates it at the
 root with the root's rule.
 
 It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or

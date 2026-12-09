@@ -311,6 +311,61 @@ end
     end
 end
 
+@testitem "division plane: a zero or NaN normal still runs the parent's state rules" setup = [
+    DivisionPlaneSetup, DivisionRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    @potts_model DRSplit begin
+        @kinds medium A B
+        @variables begin
+            o(cell)[1:2] = 0.0
+            m(cell) = 1.0
+            q(cell) = 0.0
+        end
+        @lattice Lattice((40, 40))
+        @energy begin
+            cells => 20.0 * (volume - 25.0)^2
+            contacts => 4.0 * (kind != neighbor_kind)
+        end
+        @divide cells(A) when = mcs == 1, along = normal(o), side = CanonicalSide(),
+            m => Split(), q => 7.0, kind => B
+        @sweep Metropolis(; temperature = 1.0e-9)
+    end
+    n = 36
+    σ = dp_blocks((40, 40), n)
+    # o = 0 (c % 3 == 0), NaN (c % 3 == 1) or e₁ (c % 3 == 2)
+    o₁ = [c % 3 == 0 ? 0.0 : c % 3 == 1 ? NaN : 1.0 for c in 1:n]
+    o₂ = [c % 3 == 1 ? NaN : 0.0 for c in 1:n]
+    cut = [c for c in 1:n if c % 3 == 2]
+    kept = setdiff(1:n, cut)
+    @testset "$(nameof(typeof(alg)))" for alg in DR_ALGS
+        u0 = [ownership => σ, kind => fill(:A, n), :o_1 => o₁, :o_2 => o₂]
+        prob = PottsProblem(DRSplit(; name = :s), u0, (0, 2); capacity = 2n)
+        integ = init(prob, alg; save_start = false)
+        step!(integ)
+        step!(integ)
+        u = current_state(integ)
+        vol, m, q, k = Array.((u.cell.volume, u.cell.m, u.cell.q, u.cell.kind))
+        own = Array(u.ownership)
+        live = findall(>(0), vol)
+        # every event counts as a division; a zero or NaN normal moves no site, and its
+        # daughter is a slot with volume 0 (an empty daughter)
+        @test integ.stats.lifecycle.divisions == n
+        @test integ.stats.lifecycle.empty_daughters == length(kept)
+        @test all(c -> all(==(Int32(c)), own[σ .== c]), kept)
+        @test length(live) == n + length(cut)
+        # the state rules still run on the parent: `Split()` halves its `m`, and the other
+        # half goes with the empty slot; `q => 7.0` sets it; the parent keeps kind A
+        @test m[kept] == fill(0.5, length(kept))
+        @test q[kept] == fill(7.0, length(kept))
+        @test k[kept] == fill(k[first(cut)], length(kept))
+        @test sum(m[live]) ≈ length(cut) + 0.5 * length(kept)
+        # control: a unit normal gives a daughter of kind B with the other half
+        @test count(c -> k[c] != k[first(cut)], live) == length(cut)
+        @test all(c -> m[c] == 0.5 && q[c] == 7.0, live)
+    end
+end
+
 @testitem "division plane: rules of one domain, a plane and side per kind" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin

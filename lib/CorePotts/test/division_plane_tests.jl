@@ -227,6 +227,11 @@ end
         @test_throws ArgumentError Lifecycle(divide_at(0); normal = rp)
         @test_throws "rules = true" Lifecycle(divide_at(0); cluster_normal = rp)
         @test Lifecycle(two_rule_trigger; normal = rp, rules = true).normal === rp
+        # SidedPlane would call it without the rule
+        for side in (RandomSide(), CanonicalSide())
+            @test_throws ArgumentError SidedPlane(rp, side)
+            @test_throws "RuledPlane" SidedPlane(rp, side)
+        end
     end
     @testset "$(length(dims))D, $(nameof(typeof(alg)))" for dims in ((40, 40), (26, 26, 8)),
             alg in (SequentialCPM(), CheckerboardCPM())

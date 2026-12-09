@@ -2515,8 +2515,11 @@ new cell. With `clusters`,
 a compartment cluster whose root is of `kinds` divides as a unit when `when` holds at the
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
 cluster centroid and the state rules apply to every member. Each rule has its own plane
-and side, also among the rules of one domain. A normal that is the zero vector moves no
-site, so no daughter is born.
+and side, also among the rules of one domain. Only a literal zero vector is refused. A
+normal that is the zero vector at run time, or has a NaN component, moves no site, but the
+division still counts: the daughter is a slot with volume 0
+(`stats.lifecycle.empty_daughters`), and the state rules run, so `x => Split()` halves the
+parent's `x` and the other half goes with the empty slot.
 
 `Every(n)` (or `every = n`) checks the rule only at MCS where `mcs % n == 0` (MCS are
 numbered from 0, as for updates); the default is `Every(1)`, every MCS. Each rule of a model

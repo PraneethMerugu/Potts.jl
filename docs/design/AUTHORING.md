@@ -1320,8 +1320,8 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     daughter is a lone cell (its own cluster).
   - When a cluster divides, its members' own `cells(…)` divisions in that MCS are dropped
     (the members already divide with the cluster).
-  - Each domain has one plane (`along`): the rules of one domain must agree; the two
-    domains may differ.
+  - Each `@divide` rule has its own plane (`along`) and side, also among the rules of one
+    domain (W2.4).
 
 ### 12.7b `sibling` and `birth` serials (D-066, D-245)
 
