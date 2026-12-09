@@ -1243,8 +1243,9 @@ a component that becomes subnormal (for example the second of Float32 `(2f0, 3f-
 is rounded. Its rounding is far below the rounding bound of `_daughter_side`, which
 scales with max|nᵢ| (D-377), so it can change a side decision only at a site whose
 offset already lies at that bound. A normal far below or above 1 (a subnormal one too)
-splits as the same direction of unit size. `code` is `_NORMAL_ZERO` when every component is zero in
-`T`, `_NORMAL_BAD` when one is NaN or ±Inf (`v` is then not used), else `_NORMAL_OK`.
+splits as the same direction of unit size. `code` is `_NORMAL_ZERO` when every component
+is zero in `T`, `_NORMAL_BAD` when one is NaN or ±Inf (`v` is then not used), else
+`_NORMAL_OK`.
 """
 @inline function _lc_normal(::Type{T}, n) where {T}
     v = map(T, n)
