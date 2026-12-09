@@ -2692,6 +2692,8 @@ Amended by D-342 (2026-11-27): every lifecycle stage on Metal uses the paired 32
   - **Open LOW (review note).** The coverage check enumerates CorePotts only. A future `@kernel` in Potts or an extension would be IR-scanned once launched, but its absence would go unnoticed; extend the enumeration if one is added.
 - **Status (2026-12-02).** `ci.yml` runs on pushes to `main` (and by hand), not `monorepo`; `monorepo` is retired (D-095).
 
+Amended by D-382 (CI plan PR 3): the CPU suites of `main` run on GitHub-hosted runners (`ci-cpu.yml`); `ci.yml` on `rocm-pc` runs the ROCm GPU group.
+
 ## D-158 Recorded-value pins: our own code bitwise, upstream solvers to rtol 1e-12; CI resolves fresh (2026-10-07; coordinator, from the first P6.0bh CI run; under D-048, D-157)
 
 - **Why.** CI run 37577518536 resolved the workspace fresh. It picked up newer OrdinaryDiffEqRosenbrock (2.7.4 → 2.7.5), LinearSolve, SciMLBase, ModelingToolkit and Symbolics patch releases than the agents' Manifests had.
@@ -4387,6 +4389,8 @@ Amended by D-336 (item a): `test/shared/device_only.jl` and `POTTS_DEVICE_ONLY` 
     - **Reverse order.** `papers.jl` relies on `akeeb_metrics` from `mechanisms.jl`, now preloaded.
   - No other failure in either order.
 
+Amended by D-382 (CI plan PR 3): `ci.yml` no longer runs the parallel CPU suites, the sharded PottsModels, coverage or the check-bounds steps; `ci-cpu.yml` runs them as 20 GitHub-hosted jobs, and `ci.yml` runs `GROUP=Gate 'GPU'`.
+
 ## D-233 `@convert` is a per-MCS independent-decision pass, device-capable (2026-10-13; maintainer-directed; spec 14 §2.5, §9 ruling; paper over code; amends the R8 sketch, P6.5b scope; under D-066, D-089, D-156)
 
 Amended by D-356: on the lifecycle pipeline, `@convert` decides every candidate before it allocates, gives a slot only to a slot event that converts (in `from`-id order), converts chains and cycles in one round, and keeps Int64 birth serials.
@@ -4979,6 +4983,8 @@ The Manifest is git-ignored (one per checkout), and the CI checkout removes it, 
 - The runner keeps the Manifest of its last green run at `~/potts-ci/Manifest.toml`. CI copies it into the checkout and runs `Pkg.resolve()`, which changes only what the Projects require. The last step copies the Manifest back; it runs only when every other step passed.
 - A manual dispatch with `update_deps` resolves afresh. The step prints each version change against the lock (`.github/ci/manifest_diff.jl`), so a failure after an update names its candidates.
 - The repository still has no committed Manifest (the workspace rule is unchanged). The lock was seeded from run 42175663532 (98b2e7e2, green).
+
+Amended by D-382 (CI plan PR 3): the lock is the newest `potts-lock-` cache entry. `ci.yml`'s `lock` job (ubuntu-latest) saves `potts-lock-ci-<sha>-<run>` only when the GPU job and the CI (CPU) run of the commit passed with the same Manifest; the next `ci.yml` run copies a `potts-lock-ci-` entry to the mirror `~/potts-ci/Manifest.toml`.
 
 ## D-273 Ensembles run their trajectories at once on a device too (2026-11-06; maintainer-approved: "lets do that. i have an amd strix halo with 64gb of vram available, ensembles seem like a smart idea")
 
@@ -6902,6 +6908,8 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   sync queue scripts and deploy Hub triggers through `.github/workflows/main-sync.yml` on
   the self-hosted ROCm runner only when the primary checkout is clean on branch `main`.
 
+Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads the GitHub check "CPU tests"; build and fix turns add `needs-gpu-gate`, or `needs-review` once "CPU tests" of the pushed head completed (`pr-cpu-review.yml` adds it when they post a wait marker).
+
 ## D-375 The gate runs GPU in two lanes, checks device IR coverage once, and runs 6 lanes at once (2026-12-04; issue #162 and user answers on it; amends D-232 for the gate only)
 
 - **Two GPU lanes.** The `[Gate]` lane `GPU` (67 min on the 2026-12-03 gate, 2× every
@@ -7001,7 +7009,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
   - `frozen = :skip` is the default (skipping `[frozen]` sites and counting them in `create_skipped`); `frozen = :overwrite` takes frozen sites too. `Potts.create` is declared `public`.
   - Runs as a single-work-item serial device stage (`_LccApply` / `_lcc_paint!`, after removals, transitions, and divisions, in declaration order) rather than per-site scan producer entries / donor deltas (`ROADMAP` W2.2 note), keeping zero warm allocations on non-creating MCSs and exact moment/surface/contact trackers without float atomics.
   - Destinations of `@retire … sites => ref` joins are not stamped busy (`b.busy[d]`), so `@create` in the same MCS may take sites newly merged into a live destination cell.
-- **`rand(set)` on `AbstractRange` (Option 1 ruling amending D-150 ruling 5).** `_rand(set::Union{Tuple, AbstractVector})` accepts `AbstractRange` (such as `rand(1:3)`, `rand(1:6)`) as fresh per-MCS draws rather than rejecting ranges as unsupported Base RNG calls. Current lowering builds `ifelse` branches (`length - 1` steps); arithmetic `floor` lowering for arbitrary ranges is tracked in `#183`.
+- **`rand(set)` on `AbstractRange` (Option 1 ruling amending D-150 ruling 5).** `_rand(set::Union{Tuple, AbstractVector})` accepts `AbstractRange` (such as `rand(1:3)`, `rand(1:6)`) as fresh per-MCS draws rather than rejecting ranges as unsupported Base RNG calls. Current lowering builds `ifelse` branches (`length - 1` steps); arithmetic `floor` lowering for arbitrary ranges is tracked in `#183`. (Done in D-380: one arithmetic floor; ranges over 2^23 refused.)
 
 ## D-378 `@on_copy` neighbor writes: one relation at the target, write radius in the footprint, a written site counts as read (2026-12-08; W3.2 G8, issue #107, PR #192; carries out D-051 Q7 under D-332; amends D-370 for hand-written footprints)
 
@@ -7020,3 +7028,38 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
 - **Units.** Lengths are in lattice units (one site spacing is 1), as Morpheus node lengths are. Isotropic `@lattice spacing` does not enter; users multiply by `h` (`h²` in 3D) for physical units. Anisotropic spacing with `per_length` is a `PottsCompileError` (a lattice-unit length would mix axes of different lengths).
 - **Refusals.** `Weighted` and asymmetric relations, and 1D lattices, are compile errors with remedies (D-292). 1D stays refused rather than following Morpheus's linear table (order `k` → `k`): the Potts definition (pairs crossing a unit boundary) gives `k(k+1)/2` in 1D, which agrees with Morpheus only at order 1, so either choice would break parity or the definition. `count(… for _ in contacts(…; per_length = true))` is an `ArgumentError`. `per_length` is only a literal `Bool`.
 - **Open.** Where Morpheus applies the division inside `interaction_energy.cpp` is unverified (AUTHORING §12.9).
+
+## D-380 `rand(::AbstractRange{<:Real})` lowers to one arithmetic floor; ranges over 2^23 are refused (2026-12-08; issue #183, PR #195; completes D-377's last bullet under D-150 ruling 5)
+
+- **Lowering.** `rand(r)` on a range of numbers lowers to `first(r) + step(r) * _range_index(n * u, n)` for one `rand()` draw `u` and `n = length(r)`, in place of `n - 1` nested `ifelse` branches. The expression size no longer depends on `n`.
+- **`_range_index(x, n)`.** A registered, branch-free, throw-free `floor`: it clamps `x` to `[0, n - 1]` in `x`'s own type, truncates with `unsafe_trunc(Int32, ·)`, then clamps the `Int32` (which also catches a NaN). The index is computed in the model's float type, so a `Float32` model has no `Float64`. Its derivative is registered as 0, like `floor`. `_pure_history_op` treats it as pure, so `window_mean(rand(1:6), 10)` and `Pre(rand(1:6), 1)` are refused as a random draw (D-292).
+- **Same element.** For integer `k`, `floor(x) < k ⟺ x < k`, so for the same draw the floor picks the element the D-150 `n * u < k` chain (the tuple form) picks. Tests compare both against an independent oracle.
+- **Edge cases.** `length(r) == 1` returns `first(r)` with no draw. An empty range is an `ArgumentError`. A range that is not of numbers (`'a':'c'`) keeps the set method and its error. For a float range, the value is `first + step * k` in the model's number type, which can differ from `r[k + 1]` by rounding (documented).
+- **New refusal.** `length(r) > 2^23` is an `ArgumentError` at build time: a `Float32` `rand()` has 2^23 values, so some elements could never be drawn. Before, such a range built 2^23 `ifelse` nodes and could not be used in practice. The draw's resolution biases an element by at most `n / 2^23` in Float32 (`n / 2^32` in Float64), the same bias as the tuple form.
+- **Open.** `length(r)` overflow for `BigInt`/`Int128` ranges is not handled specially.
+
+## D-381 Moment-tensor descriptors as cell built-ins: definitions, exact integer sums, copy semantics, refusals (2026-12-08; W5.3a G4a, issue #112, PR #193; splits ROADMAP G4 into G4a (this) and G4b `interfaces(k, k)` (W5.3d, #173))
+
+- **Definitions.** `orientation`, `eccentricity`, `minor_length` and `polar_moment` are cell built-ins, computed from the integer moment sums, in Cartesian coordinates on hex lattices (`embed_covariance`), with covariance eigenvalues `λ₁ ≥ … ≥ λ_min`:
+  - `minor_length = 4√λ_min` in 2D and `2√(5λ_min)` in 3D;
+  - `eccentricity = √(1 − λ_min/λ₁)`, defined on the covariance, not on the inertia tensor (in 3D the two differ: the inertia eigenvalues are `(λ₂+λ₃, λ₁+λ₃, λ₁+λ₂)`);
+  - `orientation = atan(2C_xy, C_xx − C_yy)/2` in `(−π/2, π/2]`, 2D only;
+  - `polar_moment = Σ|x − x̄|²` (each site counts once; a moment of inertia only in 2D).
+- **Degenerate values.** An empty cell, a single site, or a copy that empties a cell gives 0. An undefined axis gives `orientation = 0`. Negative eigenvalues from rounding are clamped to 0.
+- **Exactness.** `V·m2 − m1·m1ᵀ` is formed in `Int64` and converted to the model's float type once (`parallel-mechanisms.md` §5.7); the `polar_moment` numerator is an exact integer. It overflows only for very large cells: compact cells up to about 4·10⁶ sites in 2D and 2·10⁷ in 3D, a one-site-wide rod up to about 10⁵ sites. The bound is documented at `_scaled_covariance`, in the docstrings and in AUTHORING; no runtime check runs, because a kernel cannot throw.
+- **Copy semantics.** In a cell energy, ΔH is exact per copy through `CorePotts.<name>_after`, for both cells. In the copy scope (drives, constraints, `@on_copy`), `<name>[c]` reads the value before the copy and is 0 for the medium. Folds (`sum(name for n in cells)`) and `@observed`/`sol[...]` queries bind the names.
+- **Typed refusals (D-292),** each with a remedy: `orientation` on a 3D lattice (`PottsCompileError` in a model, `ArgumentError` in a query); a descriptor indexed by a site; a read through a reference (remedy: an `@after_mcs` cell variable); a query on a model that keeps no moment trackers (remedy: an `@observed`).
+- **API.** The eight CorePotts functions are `public`, not exported, because Potts re-exports every CorePotts export.
+- **No A/B.** Existing models generate the same sweep code (`_shape_call(:major_length, …)` and `δmajor_length` unchanged; the new names are lowered only when a model reads them), so per AUTONOMY §7.3 no `bench:ab` ran; warm-step allocations come from the gate.
+- **Deferred.** `elongation` and a 3D orientation (`docs/src/roadmap.md`); `interfaces(k, k)` is G4b (W5.3d, #173). Known gap, #197: a descriptor read only in an `@on_copy` neighbor-write condition is not seen by the tracker scan, and the model fails on a missing column with no typed error.
+- **Numbering note.** Issue #112 cites "D-377" for the W5.3 split; D-377 is the `@create` ruling. This entry records the split.
+
+## D-382 The CPU suites run on GitHub-hosted runners; `ci.yml` runs the ROCm GPU group (2026-12-08; CI plan PR 3, PR #198, `docs/design/research/ci-shard-and-rocm-slim-plan.md` §7 and §8; maintainer approval of the plan, 2026-12-08; amends D-157, D-232, D-272 and D-374; builds on D-375)
+
+- **Pre-merge.** Every PR to `main` runs `pr-tests.yml`: the CPU jobs that the change affects (`.github/ci/affected.jl`), without coverage. LatticeFields and CorePotts also run under `--check-bounds=yes`. A path selects the jobs whose test environment loads the changed package, the jobs of its test directory, and the jobs of every test directory with a file that names it, to any include depth. A change to the selector or to `pr-tests.yml` runs every job. One check, "CPU tests", passes when every selected job passed or none was selected, and `pr-auto-merge.yml` requires it.
+- **Hub flow (amends D-374).** `needs-gate` leaves the flow. Build and fix turns add `needs-gpu-gate` for device paths. Otherwise they add `needs-review` when "CPU tests" of the pushed head completed, or post `<!-- paseo-await-cpu sha=… -->`, and `pr-cpu-review.yml` adds `needs-review` when that run ends. The review approves only a head whose "CPU tests" passed; a failure is a gate fix round, and its wait retries count per head. `benchmark/gate.jl cpu` runs in the GPU gate. `gate.sh` and Kaimon `profile="Gate"` stay for runs by hand.
+- **Post-merge (amends D-157 and D-232).** `ci-cpu.yml` ("CI (CPU)", `ubuntu-latest`) runs all 20 CPU jobs with coverage, including the check-bounds jobs, on every push that selects at least one job (`--any`), and on dispatch. A push that changes only files no test reads runs none. `ci.yml` ("CI", `rocm-pc`) runs `GROUP=Gate 'GPU'` and the benchmark tooling tests. `main` is green when both are green on the SHA.
+- **Lock (amends D-272).** `ci.yml`'s `lock` job runs on `ubuntu-latest`, so its wait does not hold `rocm-pc`. It saves the `potts-lock-ci-<sha>-<run>` cache entry, the source of truth, only when the GPU job passed, the CI (CPU) run of the SHA succeeded, and both resolved the same Manifest. Every restore takes the newest `potts-lock-` entry; the next `ci.yml` run copies it to the mirror `~/potts-ci/Manifest.toml` only when it is a `potts-lock-ci-` entry, so the older entries that `cache-warm.yml` saved after a precompile do not reach the mirror. `cache-warm.yml` saves depots only. `tools/pc/ci-busy.sh` counts a run only while one of its self-hosted jobs has not completed, with three REST calls per check.
+- **Shards.** A file shard keeps the files of a cross-file `@testsetup` together, and a run includes the files that define its items' setups. Before this, 48 items failed in every GitHub run with a missing setup.
+- **Consequences.** CPU and GPU tests run on different hardware: reproduce a failure seen only on GitHub with `gate.sh` on `rocm-pc`. Total compute rises, because 20 jobs compile separately (precompile takes 10 to 23 min of a job); `rocm-pc` is free for GPU work and A/Bs during the day. A failed "CI (CPU)" run alerts `#bugs-ci` (`ci-notify.yml`).
+- **Evidence.** Seven `ci-cpu.yml` shadow runs on `main` (plan §8.1); item counts equal to `rocm-pc` per group on the same base (`ci.yml` run 48117581372 at `6ab6334fc`, PR #198 body); at `2473848e3`, PR CPU Tests run 48130332411 and CI (CPU) run 48130318350 (with coverage), 20 of 20 jobs each. `ci.yml`'s Phase 3 layout runs first on the merge to `main`.

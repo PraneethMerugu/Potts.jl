@@ -454,6 +454,10 @@ end
             "Potts._displacement_axis" =>
                 c -> Potts._displacement_axis(Float64, c, lat, prop, 1, 1),
             "CorePotts.major_length" => c -> CorePotts.major_length(Float64, c, lat, 2),
+            "CorePotts.minor_length" => c -> CorePotts.minor_length(Float64, c, lat, 2),
+            "CorePotts.eccentricity" => c -> CorePotts.eccentricity(Float64, c, lat, 2),
+            "CorePotts.orientation" => c -> CorePotts.orientation(Float64, c, lat, 2),
+            "CorePotts.polar_moment" => c -> CorePotts.polar_moment(Float64, c, lat, 2),
             "CorePotts.cluster_of" => c -> CorePotts.cluster_of(c, 1)
         )
         # every listed helper is pinned

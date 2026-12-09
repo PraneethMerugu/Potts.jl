@@ -43,9 +43,13 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   `pueue wait <id>` from Bash with `run_in_background: true` and `timeout: 7200000`, and
   start the wait again if it times out (the task goes on). When it ends, read
   `/tmp/gate-$(basename "$(pwd)")/summary.txt` and `pueue status`.
-- **Which lanes** before a PR (`pr-fast.yml` runs on PRs; `ci.yml` runs post-merge on `main`):
-  Under Hub triggers (`D-374`, 1h token cap), `github-pr-gate.yml` runs CPU `gate.sh` lanes
-  and `github-pr-gate-gpu.yml` runs package/targeted ROCm suites; for local/manual gates,
+- **Which lanes** before a PR (`pr-fast.yml`, and `pr-tests.yml` with the CPU suites that the
+  change affects, run on PRs on GitHub-hosted runners; post-merge on `main`, `ci-cpu.yml`
+  runs every CPU suite on GitHub (for a push that a test can see) and `ci.yml` the ROCm
+  `GPU` group on this PC):
+  Under Hub triggers (`D-374`, 1h token cap), no trigger runs CPU `gate.sh` lanes: the review
+  starts when the PR's "CPU tests" check ends (`pr-cpu-review.yml` adds `needs-review`) and
+  reads it, and `github-pr-gate-gpu.yml` runs package/targeted ROCm suites. A local CPU gate is optional; for local/manual gates,
   when `src/` or `lib/*/src/` changes run `Libs|Potts`, add `PottsModels` when `src/` or
   `lib/PottsModels` changes, and add `GPU` when device or kernel code changes.
 - Direct Julia runs go through `~/potts-queue/julia-scoped.sh` inside `timeout -s KILL
