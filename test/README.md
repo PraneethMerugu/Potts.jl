@@ -62,6 +62,7 @@ These variables are for tools and logs:
 | `POTTS_TEST_ORDER` | the order of the test files: `default`, `reverse`, or `random[:seed]` |
 | `POTTS_TEST_PASSLOG` | a file that gets one line per top-level testset of each item: item, testset, and the counts of pass, fail, error and broken results |
 | `POTTS_TEST_END_EXPR_FILE` | a file with one Julia expression that runs after every item |
+| `POTTS_TEST_FILTERED` | set by the runner for the items it runs: `true` when a name pattern, tags, a file or a shard narrows them. On a filtered run, the device IR scan does not require a compiled kernel of its suite, and `GROUP=GPU` does not run `device_coverage.jl` |
 | `POTTS_DEVICE_IR_DIR` | the directory of the device code that GROUP=GPU scans (a temporary directory when not set); the gate sets it for its GPU lanes (`<logs>/device-ir`) |
 
 Each runner takes one form of group name. A package's runner (`lib/<Package>/test`) takes

@@ -795,6 +795,12 @@ end
     )
     @test skip("metal", sel()) == "device metal, not rocm"
     @test skip("", sel()) == "device none, not rocm"
+    # the items see the same rule as POTTS_TEST_FILTERED (read by the device IR scan)
+    env(gpu, s) = Dict(PottsTestRunner.items_env(gpu, s))
+    @test env("rocm", sel()) == Dict("POTTS_GPU" => "rocm", "POTTS_TEST_FILTERED" => "false")
+    @test env("", sel(name = r"x")) ==
+        Dict("POTTS_GPU" => nothing, "POTTS_TEST_FILTERED" => "true")
+    @test env("rocm", sel(shard = (1, 2)))["POTTS_TEST_FILTERED"] == "true"
 end
 
 @testitem "test runner: a group of groups checks the device IR only unfiltered" setup = [
