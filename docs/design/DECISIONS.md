@@ -5935,6 +5935,8 @@ Amended by D-354 (2026-11-27): "Read sets": a cluster root joins W (the write se
 Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ factor; its skipped picks are counted, so the D-332 ratio is exact on every algorithm (exact-kernel evidence in D-358).
 Amended by D-387 (2026-12-09): Q1 is closed (exact stop by default, one flag read per MCS on a device only for models with `@terminate`, an optional `check_every = k`); Q2 and the "One lifecycle planner" clauses on host FBA solves and random-order operators in priority rounds are deferred with #202.
 
+Amended by D-389 (2026-12-09): "Reads", "Exactness" and the read-layer part of "Build order" are retired. `CheckerboardCPM` has no read policy; it reads other cells live on every backend (D-370). The compiler emits no read sets (`CPMFunction.reads` is deleted). Q3 is closed: no device `:exact` is built.
+
 - **Design record.** `docs/design/research/parallel-mechanisms.md`.
 - **One model path.** Every model has one generated code path, and it runs under every algorithm: `SequentialCPM` (CPU only) and `CheckerboardCPM` on the CPU and a device. Nothing is refused per algorithm. This replaces D-051 item 5's exception list and reverses the earlier 2026-11-22 rulings that allowed sequential-only forms for the Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's refusal of non-sequential algorithms for angle terms is lifted when the read layer lands.
 - **State.** Every shared cell quantity that a copy-time term reads is a running sum that a commit only adds to (N, Σx, Σy, Σz, Σx², Σy², Σxy and the other second moments, perimeter, contact counts, a per-pair contact store where needed). The adds are plain on `SequentialCPM` and atomic on parallel backends, from one KernelAbstractions and Atomix source. Position sums are integers, so they are exact and independent of order. Centroid, axis, angle and curvature are computed on read. The per-pair store has a fixed maximum degree per cell, overflow in the status word, and slots freed only between sweeps.
@@ -6015,6 +6017,8 @@ Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised
 
 Amended by D-370 (2026-11-30): the CPU checkerboard has no conflict scan and no inline phase; every phase is one launch with live reads, so a CPU run repeats from its seed only on one thread, and the W0.6 cluster-root claim is removed.
 
+Amended by D-389 (2026-12-09): the read layer is retired. No `:exact` default, no `:snapshot` or `:live` policy, and no device rounds will be built; `CheckerboardCPM` keeps live reads on every backend (D-370).
+
 - **One path on the CPU.** `CheckerboardCPM` on the CPU has no cost threshold. D-332's "On the CPU the scheduler may run any phase inline in key order instead, by cost" (`research/parallel-mechanisms.md` at 4acc25f8, lines 286-290) is withdrawn under the one-path ruling of 2026-11-23. `inline_max_blocks` (`lib/CorePotts/src/checkerboard.jl:482`) is removed; that is the approved item "One path: checkerboard inline cutoff".
 - **Reproducibility (implemented 2026-11-27, branch `lp/cb-one-path`).** With the cutoff gone, every coloring phase on the CPU is one KernelAbstractions launch and defers its whole-cell searches (`Global` without a window, cell-scope `pieces`) to the serial pass, at any size and thread count; only a shared-cell phase runs inline and decides them in place. `threads` now sets only the number of workgroups (`false`: one; `true`: one per thread; `:auto`: one inside a threaded ensemble, else one per thread). (Amended below, 2026-11-27: fixed workgroups of `BLOCK_GROUP`, then `threads` removed.) A CPU run is reproducible from its seed at any thread count and with any `threads`, except for one class of models. `_phase_conflict!` claims a copy's own cells only. So in a model whose copy step reads a cluster total or adds non-integer values to one (compartments: `cluster_volume`, `cluster_surface`), or reads another cell's state through an index, two work items of one cluster can run at once at more than one thread. Measured 2026-11-27 at 4 threads: compartments whose nucleus sits in its own cytoplasm never diverged (48² to 1024²); at 48² with 8-wide cells every phase shares a cell and runs inline. Small compartments whose nucleus joins a cluster half the lattice away diverged in 4 of 4 runs at 1024² (6 MCS) and in none at 256² or below, where a phase's threads barely overlap. Such models are reproducible only with `threads = false` until the read layer claims the cluster root for the copy zone's cells (D-354). Stamping every cluster id here was rejected as the broad rule. The thread-count test records the exception as `@test_broken` (amended below: `@test_skip`). Before the change, inline and threaded runs differed for deferred-copy models: confirmed by a run on 2026-11-27 (L = 190, `region = 2`, an exact `Global` veto, `threads = false` against `true` at 4 threads: different states; a window-2 veto and no veto: equal). CPU results for deferred-copy models change where phases used to run inline. One acceptance test changes with it: the global-connectivity test compared the trajectory of a `Global` veto without window against a window covering the lattice on `CheckerboardCPM`, and the two now differ (the first decides its copies after each phase, the second in place). It now checks the equality on `SequentialCPM`, where both rules decide in place. On the checkerboard it checks the covering window by properties: no copy refused for want of window, the pieces of A never increase, and A gains or loses sites.
 - **Amended 2026-11-27 (user ruling "Fixed workgroup size").** A coloring phase now launches over its blocks in linear order, in workgroups of a fixed 256 blocks (`BLOCK_GROUP`), on the CPU and on devices alike. This replaces one workgroup per thread on the CPU and the backend's choice on a device. On the CPU, `threads = false`, and `:auto` inside a threaded ensemble, still run a phase as one workgroup. The ruling asked for a constant that gives the small 2D gate grids (63 to 144 blocks per phase) one to three workgroups. 64 was tried first. Its timing run (pueue 1869) overlapped other test runs and is discarded; in it, 64 looked slower than one workgroup per thread at 4 and 8 threads. With 256, those grids launch one workgroup, which KernelAbstractions runs on the calling task, and larger grids still split over the threads. The kernel decodes the linear block index with one `divrem` per axis but the last: about 1.2 ns per block, against 3.7 ns for a `div` and a `rem` per axis (microbenchmark, 12 × 7 blocks). The thread-count test moves from L = 190 (121 blocks, one workgroup) to L = 400 (625 blocks, three workgroups), so that its 4-thread run still splits phases over tasks. The review fixes (8fe86681) then moved it to L = 800 with `region = 2` (2500 blocks, ten workgroups); the other threaded-phase checks stay on 400² with `region = 2`. Measured 2026-11-27 (pueue 1871, nothing else running: `CheckerboardCPM()`, ns/site of a warm MCS, candidate b8547089 over base 4acc25f8, 1, 4 and 8 threads on CPUs 12-15 and 28-31, three interleaved rounds; `~/lpwork/cb-one-path/threads/` on the PC). Akeeb 99×60: 2.14, 2.15, 2.13. OpenVT monolayer: 2.21, 2.25, 2.24. Wortel Act: 2.04, 2.05, 2.04. OpenVT reference: 1.32, 1.32, 1.30. Graner–Glazier 72²: 1.24, 1.24, 1.23. Merks: 1.01, 1.03, 1.03. Graner–Glazier 40³: 1.00, 1.00, 0.98. Graner–Glazier 576² 2D: 1.00, 1.00, 1.01. With one workgroup per thread (pueue 1867) the small grids grew worse with threads (Akeeb 2.04, 2.84, 3.27; OpenVT monolayer 2.17, 2.93, 3.65; OpenVT reference 1.34, 1.98, 1.78); with 256 they cost the same at every thread count. The user accepts the residual cost on the small 2D grids (the launch and the conflict scan, 1.2 to 2.2 times the base) as the price of one path. Re-check it after the KernelAbstractions 0.10 upgrade, which may cut the CPU launch cost.
@@ -6062,6 +6066,8 @@ Amended by D-353: the runs now wait for every planned feature, not only the life
 ## D-353 The Fortuna FULL runs wait until every planned feature lands (2026-11-27; user ruling; amends D-347)
 
 Amended by D-387 (2026-12-09): W3.1 no longer holds the runs; it keeps per-cell operators and `uptake`/`secrete`, built on demand for 05 and 07.
+
+Amended by D-389 (2026-12-09): RL1 and RL2 are retired, so Waves 4 and 5 are RL3 and W5.3; the FULL runs no longer wait on RL1 or RL2.
 
 - **Rule.** The 14a and 14b FULL runs and their reproduction page start only after every
   feature item of the live plan has merged: Wave 0 (W0.1-W0.5), the lifecycle pipeline and
@@ -6115,6 +6121,9 @@ a root stamp for each cell of the copy zone). The serial list keeps one segment 
 the serial pass runs in (block, draw) order on every backend. The device has no conflict scan
 yet. Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for
 the same machine, thread count and device.
+Amended by D-389 (2026-12-09): RL1 and RL2 are retired, and with them RL-Q1 to RL-Q7. The
+device keeps the lockless path for good (RL-Q7 without an end date). RL-Q8 (Hastings with
+`skip_interior`) stands.
 
 Design record: `research/parallel-mechanisms.md` §5, settled list in §5.14.
 
@@ -6626,6 +6635,8 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
 
 ## D-370 CPU checkerboard: lockless at every thread count, in the device's form (2026-11-30; user ruling; implementer under D-332 and D-359; amends D-343, D-359, D-363 and D-368)
 
+Amended by D-389 (2026-12-09): the read sets do not stay. `CPMFunction.reads` and the compiler's read-set emission are deleted; there is no later read layer. Live reads are the one checkerboard path.
+
 - **Ruling.** `CheckerboardCPM` on the CPU runs every phase as one KernelAbstractions
   launch with no conflict scan, the form a device already uses. Its work items read cell
   columns live and commit through the same atomic hooks as on a device (volume, surface,
@@ -7091,7 +7102,15 @@ Amended by D-386 (2026-12-09): "Geometry": `pair_sum` serves the mean contact po
 - **Refusals** (`ArgumentError`, tested): a store with a `Lifecycle` or a `ConvertPass` (neither rebuilds it yet); missing columns or status word; size or element-type mismatches; sums without moment trackers; store columns without a store; a relation other than `ContactPairs` under the name `contact_pairs`; `degree = 0`, an origin-including or asymmetric relation, or a σ already over `degree`. The Potts DSL does not reserve these names yet (#173).
 - **Existing models.** Without a store, every new branch is type-level or `nothing`-dispatched. Paired A/B, all cases: CPU passes, with the largest ratio 1.0160 against a margin of 1.0290; the lifecycle cases read +0.5 to +1.0% with a same-sized candidate-control offset. ROCm (13 cases): 11 pass and 2 are UNREADABLE (`merks2006_100.rocm` 1.0398, `merks2008_202.rocm` 1.0409 against a margin of 1.0079, which shrank to that value because the base's own control read 1.0299 and 1.0421 on the same cases). The fastest medians differ by +0.14% and +0.8%. Judged as passing on the controls' range (as for D-378), because models without a store take no new code path. Task #52, `~/potts-ci/pr194-ab-rocm.log`.
 - **Verification.** The full gate on `0d31febc3` passed (task #49). The `Libs|GPU` gate plus `benchmark/gate.jl` cpu and rocm on `d138f4ead` passed (task #50); the commits between the two change only CorePotts and the design doc. ROCm `contact pairs|device IR`: 24 pass.
-- **Open.** #200: an `init` check of the `u0` store against σ, test controls, the plain `volume`/`m1` loads. #173: the DSL `interfaces(k, k)` on this store.
+- **Open.** #173: the DSL `interfaces(k, k)` on this store.
+
+Note (2026-12-09, issue #200, PR #209): `init`, and `reinit!` with a new state, check the store of
+`u0` against its σ once, on the host. A stale store, or a status word that records a full row, is
+refused with an `ArgumentError` that names `rebuild_trackers!`; with sums, the message also names a
+cell that reached half the length of a periodic axis. The check costs about one `SequentialCPM` MCS
+per call and runs for each ensemble trajectory. The plain `volume`/`m1` loads in `pair_point` stay,
+as for every copy-step tracker read (§5.9). Test controls cover the end state of a run on hex and 3D
+lattices. Gate passed on `b976fea0d` (task #64); the copy step is unchanged, so no A/B.
 
 ## D-384 `along = normal(v)`, a plane and a side per `@divide` rule, and run-time zero normals (2026-12-08; W2.4, issue #171, PR #196; extends D-377)
 
@@ -7163,3 +7182,61 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **U3, stochastic intracellular components (#175).** A ROADMAP row under "Off the critical path". It is planned and does not hold the Fortuna FULL runs (D-353). The research notes on #175: JumpProcesses serves as the symbolic front end and the CPU test oracle, not the runtime, and the item needs its own bounded Poisson sampler on the counter RNG.
 - **U6, the SBMLToolkit/Catalyst route (#178).** A ROADMAP row under "Off the critical path", with the same status as U3. ROADMAP G12, which said "not planned", now reads "verify the existing SBMLToolkit/Catalyst route (U6, #178)", as D-030 names both packages. The license conflict found in #178's preflight still applies: D-256 ruling 3 keeps AGPL packages out of every `Project.toml`, and the preflight found Catalyst (through Latexify and `Ghostscript_jll`) and SBMLToolkit (through full ModelingToolkit) in that position. The item's plan picks one of the options listed on #178, and the maintainer rules on any change to D-256.
 - **U5, membrane-restricted fields (#177), and U8, stochastic field noise (#179).** Deferred (label `deferred`). No paper model in the current plan needs them. They get no ROADMAP row and do not hold the D-353 runs. #179 carries a correction for when it is picked up: the noise scale is σ·sqrt(dt/hᵈ), not σ·sqrt(dt).
+
+## D-389 The copy-time read layer (RL1, RL2) is retired; `CheckerboardCPM` keeps live reads (2026-12-09; maintainer ruling, issue #174, confirmed by the user on 2026-12-09; closes #109 (RL1) and #110 (RL2); amends D-332, D-343, D-353, D-354 and D-370; closes D-332 Q3)
+
+- **Ruling.** RL1 (CPU `:exact` priority rounds, read sets and the accessor policy) and RL2
+  (device `:exact`, rounds only, and the D-332 Q3 measurement) are retired and leave the
+  roadmap and the planned features. `CheckerboardCPM` stays lockless with live reads of
+  other cells on the CPU and on a device (D-370), and is the one checkerboard path. No
+  `reads = :exact | :snapshot | :live` policy will be built. RL3, the per-pair contact
+  store (G6b, #111), is not retired: it is built without RL1 (D-383).
+- **Why.** The priority rounds ran 6.6 times slower at one thread (D-363). The lockless
+  path passed tier 2 against `SequentialCPM` on the CPU and on ROCm, including a rod model
+  with link and angle terms (D-370). Since D-370 nothing acted on the read sets: the
+  compiler emitted them only for tests.
+- **Removed.**
+  - `CPMFunction.reads`: the field, the keyword and the type parameter.
+  - In `src/codegen.jl`: the read-set emission (`_reads_function`) and its coverage check
+    (`_check_read_sets`), with their helpers.
+  - In `src/lower.jl`: the referent log. `_COPY_REFS` becomes the flag `_COPY_STEP`, which
+    keeps `ctx` as the read context of the copy-step functions, so their code is unchanged.
+  - The test log of `read_cell` (`read_log`). `read_cell` stays as a plain load.
+  - `check_algorithm`. It had only its default no-op method since 1d0951196 removed the
+    angle-term refusal (D-363).
+- **Generated code.** The copy-step functions (ΔH, commit, constraint, temperature,
+  connectivity hooks) are the same expressions as before: the change removes only
+  recording calls that returned their argument. A model that had a `reads` function (an
+  edge or angle energy, a cell reference, or a fold over the cells in the copy step) loses
+  it from its generated functions, so its fingerprint changes (D-016). Its old checkpoints
+  no longer load (no shim, D-254). Other models keep their fingerprints.
+- **Acceptance caller update (AUTONOMY §7.3.1, D-275).** In
+  `lib/PottsModels/test/acceptance/lifecycle_launch_fusion_tests.jl`, `unfuse` builds a
+  `CPMFunction` positionally; the call drops its last argument, `f.reads`. The maintainer
+  approved this one-token edit on 2026-12-09 (relayed by the coordinator). No assertion,
+  tolerance, seed or run length changes.
+- **Tests.** `test/read_sets_tests.jl` is deleted. The angle-term item "CheckerboardCPM on
+  the CPU commits the exact ΔH" moves to `test/ordered_relationships_tests.jl` without
+  `reads`. The slot-read checks (a number that names no cell reads as the medium; a dead
+  cell read through a number reads as stored) move to `test/cell_refs_tests.jl`. So do
+  the models of the read-set items "written and mixed references" and "values that reach a
+  cell index", without the read sets: each is solved on `SequentialCPM` (volumes equal a
+  recount, every copy's ΔH is exact, written references stay in the set the update can
+  produce) and on `CheckerboardCPM` (the run succeeds, volumes equal a recount). No
+  reference value is compared on the checkerboard: on several threads an `@on_copy` write
+  to a reference column that reads the same column takes an additive atomic path (#208).
+  A new ROCm item in `test/gpu_tests.jl` is a device angle-term strength check, not a
+  D-332 tier 2 test. It runs an angle term on the device checkerboard against the CPU
+  checkerboard (64 seeds each), with a margin of 20 % of the CPU effect of a 4× weaker
+  term, and the device run with the weaker term is the negative control. Its resolution
+  is coarse: interpolated from the CPU calibration, a device term about 37 % weaker (an
+  effective β of about 25 against 40) would still pass.
+- **Docs.** ROADMAP: the RL0, RL1 and RL2 rows, the read-layer framing, the deferred
+  `:snapshot`/`:live` row and D-332 Q3 are removed. Starruß now needs only its model build,
+  and Zajac G4b and G6 (RL3 is done, D-383). `research/parallel-mechanisms.md`: §5
+  (except 5.7, 5.9 and 5.10), §8, §9's read-layer step and §10 Q3 are marked retired.
+  §7 keeps tier 2, restated for live reads (against `SequentialCPM`, with and without the
+  term, the 5 % and 2 % margins, a stale read as the negative control); tiers 0 and 1 are
+  marked retired, and ROADMAP P6.6 cites tier 2 only. Exactness on a checkerboard phase
+  that runs in order is stated for the CPU only. INTERNALS §1.5 restates the live-read checkerboard and the `GlobalBoard` connectivity
+  semantics: window convergence, and the deferred decision of a search without a window.

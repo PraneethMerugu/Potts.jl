@@ -292,8 +292,7 @@ end
     CPMFunction(delta_H; commit! = commit_volume!, constraint = always, temperature,
                 bias = no_bias, phases = Phases(), lifecycle = nothing,
                 acceptance = nothing, attempts = 1, footprint = Footprint(),
-                fingerprint = 0, sys = nothing, track = nothing, connectivity = nothing,
-                reads = nothing)
+                fingerprint = 0, sys = nothing, track = nothing, connectivity = nothing)
 
 The model, as plain Julia functions: the numerical analogue of `ODEFunction`.
 
@@ -337,15 +336,6 @@ may narrow it to the relations that its generated copy-step functions read
   `SequentialCPM` adds into a `Float64` and does not need it.
 - `connectivity = nothing`: the [`ConnectivityHooks`](@ref) of a model with whole-cell
   connectivity, or `nothing`.
-- `reads = nothing`: the extra read sets of the copy-step functions, or `nothing` when
-  they read the state of no cell besides the copy's two cells, the cells next to its sites
-  and cluster totals. Otherwise a callable `reads(st, p, c, ctx, visit, acc)` that folds
-  `acc = visit(acc, d)` over every cell `d` whose state a copy-step function reads when
-  `c` is the copy's `old` or `new` cell (a link partner, a chain neighbor, a referenced
-  cell), and returns `acc`. Ids outside `1:capacity` (0 for none) are skipped. No
-  algorithm acts on them: [`CheckerboardCPM`](@ref) reads these cells live, and tests use
-  them to check which cells a copy step reads.
-
 # Examples
 ```julia
 using CorePotts
@@ -357,7 +347,7 @@ f = CPMFunction(dH; temperature = (st, p, prop, ctx) -> 10.0)
 
 See also [`PottsProblem`](@ref), [`Footprint`](@ref), [`Phases`](@ref).
 """
-struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO, RS}
+struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO}
     delta_H::DH
     commit!::CM
     constraint::CN
@@ -372,7 +362,6 @@ struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO, RS}
     sys::SYS
     track::TK
     connectivity::CO
-    reads::RS
 end
 
 function CPMFunction(
@@ -380,14 +369,14 @@ function CPMFunction(
         temperature, bias = no_bias, phases = NO_PHASES,
         lifecycle = nothing, acceptance = nothing, attempts::Integer = 1,
         footprint = Footprint(), fingerprint = 0, sys = nothing, track = nothing,
-        connectivity = nothing, reads = nothing
+        connectivity = nothing
     )
     attempts >= 1 || throw(
         ArgumentError("CPMFunction(…; attempts = $attempts): use an integer of at least 1")
     )
     return CPMFunction(
         delta_H, commit!, constraint, temperature, bias, phases, lifecycle, acceptance,
-        Int(attempts), footprint, UInt64(fingerprint), sys, track, connectivity, reads
+        Int(attempts), footprint, UInt64(fingerprint), sys, track, connectivity
     )
 end
 
@@ -397,16 +386,13 @@ end
 Read the value of cell `c` in the cell column `column`, for a copy-time read of a cell
 other than the copy's `old` and `new`.
 
-Generated copy-step code reads the volume of every other cell it uses (a link partner, a
-chain neighbor, a referenced cell) through this function, and also each column it loads
-from a referenced cell. Moments of such a cell (centroids, separations) are loaded directly,
-after its volume. So the log names every other cell that the copy step reads. The
-exceptions are folds over the population and sibling scans: they load every cell directly,
-and their read set is every cell.
-
-It is a plain load, live under [`CheckerboardCPM`](@ref). When `ctx` has a `read_log`
-vector, `c` is also pushed onto it, so a test can check that the read sets (the `reads` of
-[`CPMFunction`](@ref)) cover every cell read.
+Generated copy-step code reads some columns of other cells through this function: the
+volume and other columns of a link partner, a chain neighbor or a referenced cell. Other
+reads load directly, such as the moments behind a centroid, folds over the cells, sibling
+scans and the per-pair contact store. It is a plain load. Under
+[`CheckerboardCPM`](@ref) with more than one thread or workgroup the load is live: another
+work item of the same phase may be changing the cell at the same moment (see the
+`CheckerboardCPM` docstring).
 
 # Arguments
 - `ctx`: the kernel context.
@@ -420,21 +406,13 @@ vector, `c` is also pushed onto it, so a test can check that the read sets (the 
 ```jldoctest
 julia> using CorePotts
 
-julia> log = Int[];
-
-julia> CorePotts.read_cell((; read_log = log), Int32[5, 7], 2), log
-(7, [2])
+julia> CorePotts.read_cell(nothing, Int32[5, 7], 2)
+7
 ```
 """
 @inline function read_cell(ctx, column, c)
-    _note_read!(ctx, c)
     return @inbounds column[c]               # bounds: c is a cell id ≤ length(column)
 end
-# the test log of `read_cell` (a no-op unless the context holds `read_log`)
-@inline function _note_read!(ctx, c)
-    return hasproperty(ctx, :read_log) ? _push_read!(ctx.read_log, c) : nothing
-end
-_push_read!(log, c) = (push!(log, Int(c)); nothing)
 
 """
     TrackEnergyChange{T}()

@@ -49,6 +49,54 @@ function cr_worst_gap(prob, u)
     return worst
 end
 
+# the stored volumes of `u` equal a recount of its ownership, slot by slot
+function cr_volumes_agree(u)
+    own = Array(u.ownership)
+    vol = Array(u.cell.volume)
+    return all(c -> vol[c] == count(==(c), own), eachindex(vol))
+end
+
+# Solve `prob` on both algorithms. SequentialCPM: the volumes equal a recount and every copy
+# of the final state has the exact ΔH (`cr_worst_gap`). CheckerboardCPM: the run succeeds
+# and the volumes equal a recount. No reference value is compared there: on the lockless
+# checkerboard with several threads, an `@on_copy` write to a reference column whose right
+# side reads that column takes an additive atomic path (#208).
+function cr_solve_both(prob)
+    seq = solve(prob, SequentialCPM())
+    @test Symbol(seq.retcode) === :Success
+    @test cr_volumes_agree(seq.u[end])
+    @test cr_worst_gap(prob, seq.u[end]) < 1.0e-9
+    cb = solve(prob, CheckerboardCPM())
+    @test Symbol(cb.retcode) === :Success
+    @test cr_volumes_agree(cb.u[end])
+    return seq, cb
+end
+
+# Six 2² cells in a zigzag (the chain) and unlinked 2² cells on a grid below them, on a
+# lattice of `dims`; returns the ownership and the number of cells
+function cr_compact_layout(dims; side = 2, gap = 6)
+    σ = zeros(Int32, dims)
+    for c in 1:6
+        x0 = 2 + (c - 1) * side
+        y0 = 6 + (iseven(c) ? side : 0)
+        σ[x0:(x0 + side - 1), y0:(y0 + side - 1)] .= c
+    end
+    n = 6
+    for x0 in 2:gap:(dims[1] - side - 1), y0 in 16:gap:(dims[2] - side - 1)
+        n += 1
+        σ[x0:(x0 + side - 1), y0:(y0 + side - 1)] .= n
+    end
+    return σ, n
+end
+
+# eight 3×3 cells in a row
+const CR_ROW8 = let σ = zeros(Int32, 40, 24)
+    for c in 1:8
+        σ[(2 + 4 * (c - 1)):(4 + 4 * (c - 1)), 3:5] .= c
+    end
+    σ
+end
+
 # 1. an on-copy update writes the gainer's reference, which the energy dereferences
 @potts_model CROnCopy begin
     @kinds medium ka
@@ -588,4 +636,362 @@ end
         )
         @test Symbol(solve(p, SequentialCPM()).retcode) === :Success
     end
+end
+
+@testitem "a number read as a cell: no whole slot reads as the medium, a dead cell as \
+           stored" setup = [CellRefsSetup] tags = [:potts, :cell_refs] begin
+    using Potts
+    # `q[idx[new]]` reads `q` at the slot that the number `idx[new]` names (`_as_slot`)
+    @potts_model CRNumberIndex begin
+        @kinds medium seg
+        @variables idx(cell) q(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 4.0 * q[idx[new]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ = zeros(Int32, 40, 24)
+    for c in 1:8
+        σ[(2 + 4 * (c - 1)):(4 + 4 * (c - 1)), 3:5] .= c
+    end
+    op = [ownership => σ, kind => fill(:seg, 8), :idx => zeros(8), :q => collect(1.0:8)]
+    prob = PottsProblem(CRNumberIndex(; name = :n), op, (0, 2); seed = 4)
+    u = deepcopy(prob.u0)
+    k = 5
+    prop = first(p for p in cr_props(prob, u) if p.new ∉ (0, k) && p.old != k)
+    ctx = cr_ctx(prob)
+    function dH_at(v)
+        u.cell.idx .= v
+        return prob.f.delta_H(u, prob.p, prop, ctx)
+    end
+    medium = dH_at(0.0)
+    # control: a whole number names its cell
+    @test dH_at(2.0) != medium
+    # a value that is no whole number in 0:typemax(Int32) names no cell: it reads as the
+    # medium (as 0 does), and the copy step does not throw
+    @test all(v -> dH_at(v) == medium, (2.5, -1.0, NaN, Inf, 3.0e9))
+    # a dead cell read through a number reads as stored, not as the medium
+    alive = dH_at(k)
+    @test alive != medium
+    u.ownership[u.ownership .== k] .= 0
+    u.cell.volume[k] = 0
+    @test dH_at(k) == alive
+    @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
+end
+
+@testitem "references written on copy, chained and mixed: SequentialCPM is exact, \
+           CheckerboardCPM runs (#208)" setup = [CellRefsSetup, OrderedSetup] tags = [
+    :potts, :cell_refs,
+] begin
+    using Potts
+    # Every model below reads another cell in the copy step through a reference that a copy
+    # writes, follows or picks. Each is solved on both algorithms (`cr_solve_both`); on
+    # SequentialCPM the written references also stay in the set the update can produce.
+    # The checkerboard compares no reference value (#208).
+    # negative control of the volume recount
+    let σ = zeros(Int32, 8, 8), u = (; ownership = σ, cell = (; volume = Int32[4, 0]))
+        σ[1:2, 1:2] .= 1
+        @test cr_volumes_agree(u)
+        u.cell.volume[1] = 5
+        @test !cr_volumes_agree(u)
+    end
+    # The copy writes the gainer's reference from the loser's
+    @potts_model CRWritten begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 4)^2
+            edges(chain) => (distance - 2)^2
+        end
+        @on_copy partner[new] ~ partner[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # the written value `other[old]` is read through `partner[new]` by a later copy
+    @potts_model CRWrittenDrive begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 4)^2
+            edges(chain) => (distance - 2)^2
+        end
+        @drive copy => 4.0 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ other[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # a referent that is `old`'s reference or `new`'s by a condition on both cells
+    @potts_model CRMixed begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 4)^2
+        @drive copy => 0.1 * centroid(
+            ifelse(volume[old] > volume[new], partner[old], partner[new]), 1
+        )
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ, n = cr_compact_layout((48, 32))
+    partners = vcat([4, 5, 6, 1, 2, 3], zeros(Int, n - 6))
+    others = vcat([3, 1, 2, 6, 4, 5], zeros(Int, n - 6))
+    op = [
+        ownership => σ, kind => fill(:seg, n), :partner => partners,
+        :chain => ZIGZAG_LINKS,
+    ]
+    written = PottsProblem(CRWritten(; name = :w), op, (0, 4); seed = 4)
+    seq, _ = cr_solve_both(written)
+    @test all(in(Set([0; partners])), seq.u[end].cell.partner)
+    drive = PottsProblem(
+        CRWrittenDrive(; name = :d), [op; :other => others], (0, 4); seed = 4
+    )
+    seq, _ = cr_solve_both(drive)
+    @test all(in(Set([0; partners; others])), seq.u[end].cell.partner)
+    mixed = PottsProblem(CRMixed(; name = :m), op[1:3], (0, 4); capacity = n + 2, seed = 4)
+    cr_solve_both(mixed)
+    # A written value read through the written reference again (`partner[partner[old]]`),
+    # one level deep (`partner[old]`), and a one-level write read two references deep
+    @potts_model CRIterated begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ partner[partner[old]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CROneLevel begin
+        @kinds medium seg
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ partner[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRTwoDeepWritten begin
+        @kinds medium seg
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 25)^2
+        @drive copy => 0.1 * volume[partner[partner[new]]]
+        @on_copy partner[new] ~ other[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    ring = [2, 3, 4, 5, 6, 1]
+    zop = [ownership => zigzag((40, 24)), kind => fill(:seg, 6), :partner => ring]
+    seq, _ = cr_solve_both(PottsProblem(CRIterated(; name = :i), zop, (0, 2)))
+    @test all(in(0:6), seq.u[end].cell.partner)
+    seq, _ = cr_solve_both(PottsProblem(CROneLevel(; name = :o), zop, (0, 2)))
+    @test all(in(0:6), seq.u[end].cell.partner)
+    cr_solve_both(
+        PottsProblem(
+            CRTwoDeepWritten(; name = :t), [zop; :other => [3, 4, 5, 6, 1, 2]], (0, 2)
+        )
+    )
+    # A chain query on a written reference, plain or under an `ifelse`; a chain query on a
+    # cell of the copy; a written reference read at a cell named by an unwritten one
+    @potts_model CRNextWritten begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ next(chain, partner[old])
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRNextIfelse begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ ifelse(mcs > 0, partner[old], next(chain, partner[old]))
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRNextOld begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables partner(cell)::CellRef
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ next(chain, old)
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRThroughOther begin
+        @kinds medium seg
+        @relationship chain(cell, cell) ordered = true
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy partner[new] ~ partner[other[old]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    op8 = [
+        ownership => CR_ROW8, kind => fill(:seg, 8), :partner => fill(1, 8),
+        :chain => [(i, i + 1) for i in 1:7],
+    ]
+    chained = (
+        (CRNextWritten(; name = :n), []),
+        (CRNextIfelse(; name = :f), []),
+        (CRNextOld(; name = :o), []),
+        (CRThroughOther(; name = :t), [:other => collect(8:-1:1)]),
+    )
+    for (sys, extra) in chained
+        seq, _ = cr_solve_both(PottsProblem(sys, [op8; extra], (0, 2)))
+        # a chain query or a stored reference names a cell of the chain, or none
+        @test all(in(0:8), seq.u[end].cell.partner)
+    end
+end
+
+@testitem "values that reach a cell index: SequentialCPM is exact, CheckerboardCPM \
+           runs" setup = [CellRefsSetup] tags = [:potts, :cell_refs] begin
+    using Potts
+    # A number read as a cell (`root`, or an index into a cell variable), a cluster root
+    # read as a referent, and `ifelse` branches that name a cell. Each model is solved on
+    # both algorithms (`cr_solve_both`). The checkerboard compares no written value (#208).
+    # a numeric cell variable read as a cell and stepped on copy, directly or through a
+    # reference it is written to
+    @potts_model CRIdxStep begin
+        @kinds medium seg
+        @variables idx(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(root(idx[new]), 1)
+        @on_copy idx[new] ~ ifelse(idx[old] < 8, idx[old] + 1, idx[old])
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRIdxThroughRef begin
+        @kinds medium seg
+        @variables begin
+            idx(cell)
+            partner(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(partner[new], 1)
+        @on_copy idx[new] ~ ifelse(idx[old] < 8, idx[old] + 1, idx[old])
+        @on_copy partner[new] ~ root(idx[new])
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    # nothing written, but the copies change the volume, which names the referent as an
+    # index or in the condition that picks it
+    @potts_model CRVolumeIndex begin
+        @kinds medium seg
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(root(volume[new]), 1)
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRVolumeCondition begin
+        @kinds medium seg
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+        end
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * centroid(ifelse(volume[new] > 9, partner[new], other[new]), 1)
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    op8 = [ownership => CR_ROW8, kind => fill(:seg, 8)]
+    stepped = PottsProblem(CRIdxStep(; name = :s), [op8; :idx => fill(1.0, 8)], (0, 2))
+    seq, _ = cr_solve_both(stepped)
+    # the step counts up from 1 (from 0 when the loser is the medium) and stops at 8
+    @test all(in(0.0:8.0), seq.u[end].cell.idx)
+    through = PottsProblem(
+        CRIdxThroughRef(; name = :r),
+        [op8; [:idx => fill(1.0, 8), :partner => fill(1, 8)]], (0, 2)
+    )
+    seq, _ = cr_solve_both(through)
+    @test all(in(0:8), seq.u[end].cell.partner)
+    cr_solve_both(PottsProblem(CRVolumeIndex(; name = :v), op8, (0, 2)))
+    cr_solve_both(
+        PottsProblem(
+            CRVolumeCondition(; name = :c),
+            [op8; [:partner => fill(1, 8), :other => fill(2, 8)]], (0, 2)
+        )
+    )
+    # a numeric variable written on copy but never an index, or written one level deep
+    @potts_model CRIdxCounter begin
+        @kinds medium seg
+        @variables idx(cell) tally(cell)
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 4)^2
+        @drive copy => 4.0 * centroid(root(idx[new]), 1)
+        @on_copy tally[new] ~ tally[old] + 1
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRIdxOneLevel begin
+        @kinds medium seg
+        @variables idx(cell)
+        @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 4)^2
+        @drive copy => 4.0 * centroid(root(idx[new]), 1)
+        @on_copy idx[new] ~ idx[old]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ, n = cr_compact_layout((48, 32))
+    named = vcat([4, 5, 6, 1, 2, 3], zeros(Int, n - 6))
+    cop = [ownership => σ, kind => fill(:seg, n), :idx => Float64.(named)]
+    cr_solve_both(
+        PottsProblem(CRIdxCounter(; name = :n), [cop; :tally => zeros(n)], (0, 4); seed = 4)
+    )
+    seq, _ = cr_solve_both(PottsProblem(CRIdxOneLevel(; name = :o), cop, (0, 4); seed = 4))
+    @test all(in(Set([0.0; Float64.(named)])), seq.u[end].cell.idx)
+    # a cell variable read at a cluster root and written on copy
+    @potts_model CRClusterRoot begin
+        @kinds medium seg
+        @variables q(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * q[cluster[new]]
+        @on_copy q[new] ~ q[old] + 1
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    groups = [1, 1, 3, 3, 5, 5, 7, 7]
+    cr_solve_both(
+        PottsProblem(
+            CRClusterRoot(; name = :r), [op8; [cluster => groups, :q => zeros(8)]], (0, 2)
+        )
+    )
+    # an `ifelse` with a cluster root as a branch, its condition on the volume or on an
+    # unwritten variable
+    @potts_model CRIfCluster begin
+        @kinds medium seg
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * volume[ifelse(volume[old] > 9, old, cluster[new])]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    @potts_model CRIfClusterZero begin
+        @kinds medium seg
+        @variables q(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 0.1 * volume[ifelse(q[new] > 0, 0, cluster[new])]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    cr_solve_both(
+        PottsProblem(CRIfCluster(; name = :i), [op8; [cluster => groups]], (0, 2))
+    )
+    cr_solve_both(
+        PottsProblem(
+            CRIfClusterZero(; name = :z), [op8; [cluster => groups, :q => zeros(8)]], (0, 2)
+        )
+    )
 end

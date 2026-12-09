@@ -148,7 +148,7 @@ function cp_reads_delta_H(st, p, prop, ctx)
     else
         ntuple(_ -> zero(T), Val(ndims(ctx.lattice)))
     end
-    return gg_delta_H(st, p, prop, ctx) + T(0.01) * (T(n) + sum(x))
+    return gg_delta_H(st, p, prop, ctx) + T(1) / T(100) * (T(n) + sum(x))
 end
 
 # A model description that declares that the copy step reads no named relation, as a

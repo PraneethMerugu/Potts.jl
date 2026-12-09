@@ -619,3 +619,62 @@ end
         @test solve(prob, alg).retcode == Potts.SciMLBase.ReturnCode.Success
     end
 end
+
+@testitem "angle terms: CheckerboardCPM on the CPU commits the exact ΔH" setup = [
+    OrderedSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    @potts_model OrdAngleCB begin
+        @kinds medium seg
+        @parameters J[kind, kind] = [0 10; 10 4]
+        @relationship chain(cell, cell) ordered = true
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 25)^2
+            contacts => J[kind, neighbor_kind]
+            edges(chain) => (distance - 5)^2
+            angles(chain) => 300.0 * curvature^2 + 2.0 * (π - angle)^2
+        end
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    op = [ownership => zigzag((40, 24)), :chain => ZIGZAG_LINKS]
+    prob = PottsProblem(OrdAngleCB(; name = :a), op, (0, 6); seed = 2)
+    # At every committed copy, the ΔH that CheckerboardCPM commits against the
+    # brute-force change of the generated total energy, the oracle of `SequentialCPM`'s
+    # angle-term ΔH ("angle terms: exact energy change"). This checks the angle-term ΔH
+    # on the CheckerboardCPM path only: the lattice has fewer blocks than one workgroup,
+    # so the items of a phase run one after another on the calling task and see each
+    # other's copies.
+    worst = Ref(0.0)
+    ncopies = Ref(0)
+    struct BruteForce{P}
+        prob::P
+        worst::Base.RefValue{Float64}
+        n::Base.RefValue{Int}
+    end
+    function (b::BruteForce)(st, p, prop, ctx, dH)
+        a = after(b.prob, st, prop)
+        dtot = total_energy(b.prob, a) - total_energy(b.prob, st) +
+            Potts._killing_credit(b.prob, st, prop, a)
+        b.worst[] = max(b.worst[], abs(dH - dtot))
+        b.n[] += 1
+        return dH
+    end
+    CorePotts.track_eltype(::BruteForce) = Float64
+    f = prob.f
+    checked = CorePotts.CPMFunction(
+        f.delta_H; f.commit!, f.constraint, f.temperature, f.bias, f.phases, f.lifecycle,
+        f.acceptance, f.attempts, f.footprint, f.fingerprint, f.sys,
+        track = BruteForce(prob, worst, ncopies), f.connectivity
+    )
+    sol = solve(remake(prob; f = checked), CheckerboardCPM())
+    @test Symbol(sol.retcode) === :Success
+    @test ncopies[] > 100
+    @test worst[] < 1.0e-8
+    # the tracked sum reconciles with the energy of the trajectory
+    tracked = remake(prob; track = (:energy_change,))
+    sol = solve(tracked, CheckerboardCPM())
+    @test sol.stats.accepted_energy_change ≈
+        total_energy(prob, sol.u[end]) - total_energy(prob, sol.u[1]) atol = 1.0e-6
+end
