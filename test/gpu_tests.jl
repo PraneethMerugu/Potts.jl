@@ -858,11 +858,13 @@ end
 ] tags = [:potts, :gpu, :device] begin
     # D-370: the device checkerboard reads other cells live, angle terms included. A chain
     # of six cells in a zigzag relaxes under a bending term β (π − angle)². The bend
-    # Σ (π − angle)² at the end, from centroids recomputed from the ownership, must agree
+    # Σ (π − angle)² after 200 MCS, from centroids recomputed from the ownership, must agree
     # between the device (Float32) and the CPU checkerboard (Float64; the lattice has fewer
     # blocks than one workgroup, so the CPU phases run in order and see every copy) within
-    # 20 % of the CPU effect of the term (D-332 tier 2). Negative control: the device run
-    # without the term (β = 0) must fail the same check.
+    # 20 % of the CPU effect of a 4× weaker term (β = 40 against β = 10; D-332 tier 2).
+    # Negative control: the device run with the weaker term must fail the same check.
+    # Calibration on the CPU (64 seeds): bend 0.33 ± 0.23 (SD) at β = 40, 3.6 ± 2.7 at
+    # β = 10, 11 ± 5 at β = 0, from 2.3 at the start.
     using Statistics: mean
     @potts_model DeviceChain begin
         @kinds medium seg
@@ -905,25 +907,29 @@ end
     end
     backend = PottsDevices.device_backend()
     function on_device(seed, β)
-        u = solve(remake(dev; seed, p = [:β => β]), CheckerboardCPM(); backend).u[end]
+        sol = solve(remake(dev; seed, p = [:β => β]), CheckerboardCPM(); backend)
+        @test Symbol(sol.retcode) === :Success
+        u = sol.u[end]
         @test Array(u.cell.volume)[1:6] == [count(==(c), Array(u.ownership)) for c in 1:6]
         @test Array(u.cell.links__chain) == dev.u0.cell.links__chain
         return bend(u)
     end
-    n = 24
-    on_cpu(seed, β) = bend(solve(remake(cpu; seed, p = [:β => β]), CheckerboardCPM()).u[end])
+    function on_cpu(seed, β)
+        return bend(solve(remake(cpu; seed, p = [:β => β]), CheckerboardCPM()).u[end])
+    end
+    n = 64
     cpu_on = [on_cpu(seed, 40.0) for seed in 1:n]
-    cpu_off = [on_cpu(seed, 0.0) for seed in 1:n]
+    cpu_weak = [on_cpu(seed, 10.0) for seed in 1:n]
     dev_on = [on_device(seed, 40.0f0) for seed in 101:(100 + n)]
-    dev_off = [on_device(seed, 0.0f0) for seed in 101:(100 + n)]
-    effect = mean(cpu_off) - mean(cpu_on)
+    dev_weak = [on_device(seed, 10.0f0) for seed in 101:(100 + n)]
+    effect = mean(cpu_weak) - mean(cpu_on)
     margin = 0.2 * effect
     on = stat_accept(dev_on, cpu_on; margin, alpha = 1.0e-3)
-    off = stat_accept(dev_off, cpu_on; margin, alpha = 1.0e-3)
-    @info "angle terms, device vs CPU checkerboard" mean(cpu_on) mean(cpu_off) mean(
+    weak = stat_accept(dev_weak, cpu_on; margin, alpha = 1.0e-3)
+    @info "angle terms, device vs CPU checkerboard" mean(cpu_on) mean(cpu_weak) mean(
         dev_on
-    ) mean(dev_off) margin on.pvalue off.pvalue
-    @test effect > 0.5                    # the term straightens the chain on the CPU
+    ) mean(dev_weak) margin on.pvalue weak.pvalue
+    @test effect > 1.0                    # the term straightens the chain on the CPU
     @test on.pass
-    @test !off.pass                       # negative control: no bending term on the device
+    @test !weak.pass                      # negative control: a 4× weaker term
 end
