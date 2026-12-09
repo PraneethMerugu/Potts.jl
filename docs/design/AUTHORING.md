@@ -1119,7 +1119,10 @@ covariance:
 - `eccentricity`: `√(1 − λ_min/λ₁)`, 0 for a round cell or a single site. It is defined
   on the covariance only. In 2D the in-plane inertia tensor has the same two eigenvalues
   (its axes exchanged), so the value is the same. In 3D the inertia tensor has the
-  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio.
+  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio. In 2D it is
+  computed as `ε² = 2R/(τ + R)`, with `τ = C_xx + C_yy` and
+  `R = √((C_xx − C_yy)² + 4C_xy²)` formed from the exact integer sums, because the direct
+  form cancels near a round cell (D-381, amended for #173).
 - `orientation`: the angle of the major axis to the x axis, `atan(2C_xy, C_xx − C_yy)/2`, in
   `(−π/2, π/2]`. An axis has no sign, so the angle jumps at ±π/2; write terms in `2θ`
   (`ε cos(2(orientation − θ₀))`) to be continuous. It is 0 when the axis is undefined. 2D
