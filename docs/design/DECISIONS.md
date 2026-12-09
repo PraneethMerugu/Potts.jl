@@ -7275,5 +7275,9 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
   `SequentialCPM` results are unchanged (`oncopy_cell!` stores without `lockless`).
 - **Tests.** `test/cell_refs_tests.jl`: the commit's write paths per column
   (`cr_oncopy_paths`), and the checkerboard runs of the #208 items keep written references
-  and indices in the set the update can produce. A ROCm item and a threaded CPU item run
-  two copies into one cell in one phase (see the PR).
+  and indices in the set the update can produce. `cr_contended_problem` (four 128² cells
+  tiling a periodic 256² lattice) runs copies into one cell in one phase, on four CPU
+  threads (`:multithreaded`) and on the device; every saved state must hold only written
+  values. On the old path the CPU run failed in 4 of 4 runs (`tag` at -6), and the ROCm
+  run left references such as 1943186023 and a NaN `tag`. The CorePotts unit test shows
+  the additive sum of two cell ids written from one old value.
