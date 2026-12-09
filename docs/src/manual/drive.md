@@ -86,6 +86,59 @@ sol = solve(PottsProblem(drives, [op; :c => c0], (0, 200); seed = 1), Sequential
   `old == 0` on extensions into the medium only;
 - `kinds`: only copies won by cells of these kinds.
 
+## Motility terms
+
+These library drives expand to drives you can also write by hand, and both generate the
+same code. `displacement(c)` is the vector shift of cell `c`'s centroid if the copy is
+accepted (AUTHORING's `δcentroid[c]`), and `kinds = (…)` restricts a term to cells of those
+kinds.
+
+| Drive | Expands to |
+|---|---|
+| `DirectedMotion(d; strength = μ)` | `copy => -μ * (dot(d[new], displacement(new)) + dot(d[old], displacement(old)))` |
+| `ExternalPotential(λ)` | `copy => dot(λ[new], displacement(new)) + dot(λ[old], displacement(old))` |
+| `Haptotaxis(a; strength = s)` | `copy => ifelse(new != 0, -s * a[target], 0.0) + ifelse(old != 0, s * a[target], 0.0)` |
+
+- `DirectedMotion` moves cells along `d`, a tuple or vector with one component per axis.
+  A component that is a cell variable is read at each cell, so a cell vector variable
+  `p(cell)[1:2]` gives each cell its own direction. Morpheus's `DirectedMotion` uses by
+  default the normalized copy direction instead of the centroid shift.
+- `ExternalPotential` is CompuCell3D's plugin in its center-of-mass form, the exact change
+  of `Σ λ · centroid` over the cells. A positive component pushes cells toward lower
+  coordinates, as in CompuCell3D. As a drive it is not part of `total_energy`.
+- `Haptotaxis` is Morpheus's: a cell gains `-s · a` when it takes a site with substrate
+  `a` and pays it back when it loses the site. `protrusion = false` or `retraction = false`
+  drops one of the two terms.
+
+```@example drive
+@potts_model Motility begin
+    @kinds medium cell
+    @parameters λ = 60.0
+    @variables fibronectin(site) = 0.0
+    @lattice Lattice((60, 30); neighborhood = Moore(1))
+    @energy begin
+        Volume(cell; target = 25.0, strength = 1.0)
+        contacts => 8.0 * (kind != neighbor_kind)
+    end
+    @drive begin
+        ExternalPotential((λ, 0.0))                     # a uniform push toward x = 1
+        Haptotaxis(fibronectin; strength = 5.0)         # held on the substrate
+    end
+    @sweep Metropolis(; temperature = 8.0)
+end
+
+@named motility = Motility()
+fn = [y > 15 ? 1.0 : 0.0 for x in 1:60, y in 1:30]    # substrate on the upper half
+op = layout(Tiling((5, 5); region = (36:40, 14:18), kinds = [:cell]), motility)
+sol = solve(PottsProblem(motility, [op; :fibronectin => fn], (0, 200); seed = 1), SequentialCPM(); saveat = 100)
+on_substrate(u) = count(x -> ownership(u)[x] == 1 && fn[x] > 0, CartesianIndices(fn)) / count(==(1), ownership(u))
+[(sum(x[1] for x in CartesianIndices(ownership(u)) if ownership(u)[x] == 1) / count(==(1), ownership(u)), on_substrate(u)) for u in sol.u]   # centroid x, share of sites on the substrate
+```
+
+Persistent motion needs a memory of each cell's past displacement, so it is not one term:
+keep a polarity `p(cell)[1:2]` as a running mean of the centroid's change in an
+`@after_mcs` update, and bias with `DirectedMotion(p; strength = μ)`.
+
 ## Folds over neighborhoods
 
 Expressions can fold over the sites around a site with a generator over a relation:

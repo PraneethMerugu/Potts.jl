@@ -975,8 +975,8 @@ Sources: `research/morpheus-gaps.md` (50 published Morpheus models surveyed),
     cells(tumor) => λₛ * (surface(; per_length = true) - S₀)^2
     contacts => Homophilic(cad; strength = α)              # min(cad[owner], cad[owner′])
     contacts => J[kind, kind′] - α * cad[owner] * cad[owner′]   # any adhesion-molecule law
-    cells(tumor) => -dot(λ⃗, centroid)                      # external potential (CC3D exact form)
 end
+@drive ExternalPotential(λ⃗; kinds = (tumor,))             # CC3D center-of-mass form: ΔE = λ⃗·(Δc_new + Δc_old)
 @sweep Metropolis(; temperature = T[kind], combine = min,  # per-kind/per-cell T; medium never contributes
                   offset = 0.0)                          # accept if ΔH ≤ offset; Morpheus yield Y ≡ offset = -Y
 ```
@@ -1005,6 +1005,28 @@ end
   (CompuCell3D convention).
 - Library one-liners: `Homophilic`, `Heterophilic`, `AdditiveAdhesion`, `Aspherity`,
   `ExternalPotential`, `FreezeMotion(kind)`, `Haptotaxis(field)`.
+  **Implemented (#216)**, in `src/vocabulary.jl` beside `Volume` and `Chemotaxis`; each
+  generates the same code as its hand-written expansion (manual: Energy, Drives,
+  Constraints):
+  - `Homophilic(a; strength = s)` ≡ `-s * min(a[owner], a[owner′])`,
+    `Heterophilic(a₁, a₂; strength = s)` ≡ `-s * (min(a₁[owner], a₂[owner′]) +
+    min(a₂[owner], a₁[owner′]))`, `AdditiveAdhesion(a; strength = s)` ≡
+    `-s * (a[owner] + a[owner′]) / 2`: expressions for a contact term. The sign follows
+    Morpheus's documentation (`E = -s · min`); Morpheus's source adds `+s · min`. The
+    equilibrium-binding form (`equilibriumConstant`) is not built.
+  - `Aspherity(kinds…; target = α, strength = λ)` ≡
+    `cells(kinds…) => λ * (surface(; per_length = true) - α S(volume))^2`, with
+    `S = 2√(πV)` (2D) or `4π (3V/4π)^(2/3)` (3D), Morpheus's aspherity mode.
+  - `ExternalPotential(λ⃗; kinds)` ≡ `copy => Σ_{c ∈ new, old} λ⃗[c] · displacement(c)`
+    (gated by `kind[c] ∈ kinds`): a drive, because `centroid` is refused in energies. The
+    sign is CompuCell3D's (`ExternalPotentialPlugin.cpp`, center-of-mass form): a positive
+    component pushes toward lower coordinates. (An earlier draft of this section wrote
+    `-dot(λ⃗, centroid)`, the opposite sign.)
+  - `Haptotaxis(a; strength = s, kinds, protrusion, retraction)` ≡
+    `copy => ifelse(new != 0, -s a[target], 0) + ifelse(old != 0, s a[target], 0)`,
+    Morpheus's `haptotaxis.cpp`.
+  - `FreezeMotion(kinds…; when = c -> cond)` ≡ `!(frozen(new) | frozen(old))`, a
+    constraint, Morpheus's `freeze_motion.cpp`.
 
 ### 12.2 Motility and proposal-scope names
 
@@ -1012,9 +1034,9 @@ In `@drive`/`@bias`, in addition to `source`, `target`, `direction`:
 
 | Name | Meaning |
 |---|---|
-| `δcentroid[new]`, `δcentroid[old]` | centroid shift of the gaining / losing cell if the copy is accepted |
+| `δcentroid[new]`, `δcentroid[old]` | centroid shift of the gaining / losing cell if the copy is accepted. **Implemented** as the vector `displacement(new)`, `displacement(old)` (no second name) |
 | `normal` | outward surface normal at the target, from the contact relation |
-| `velocity[c]`, `displacement[c]` | tracked motility quantities (per MCS, since birth) |
+| `velocity[c]`, `displacement[c]` | tracked motility quantities (per MCS, since birth). Not built: they need a per-cell store of past centroids kept through division (engine work, #216). `displacement(c)` already names the copy's shift, so the since-birth quantity needs another name |
 
 ```julia
 @variables polarity(cell)::SVector{2,Float64} = zeros(2)
@@ -1041,10 +1063,16 @@ Either one switches the moment trackers on. Axes are checked against the lattice
 end
 ```
 
-(On periodic axes use a wrapped difference for the velocity.) The vector-valued names in
-the table and the library motility terms are still to come.
+(On periodic axes use a wrapped difference for the velocity.) `displacement(c)` without an
+axis is the vector of the shifts (the table's `δcentroid[c]`). `normal`, `velocity[c]`
+and `PersistentMotion` are still to come.
 
-Library: `DirectedMotion(direction; strength)`, `PersistentMotion(; memory, strength)`,
+Library: `DirectedMotion(direction; strength)` (**implemented**, #216:
+`copy => -μ * Σ_{c ∈ new, old} dot(d[c], displacement(c))`, with `d` constant or a cell
+vector variable read per cell; Morpheus's default update direction, the normalized copy
+direction, is not a keyword yet), `PersistentMotion(; memory, strength)` (not built: it
+needs per-cell state and an `@after_mcs` rule, so it is not one term; write the memory
+update and use `DirectedMotion(p; …)`),
 `Chemotaxis(c; law = Linear() | Saturating(s) | MichaelisMenten(K) | LogScaled(),
 mode = Extension() | Retraction() | Reciprocal() | Interface(filter))`.
 
