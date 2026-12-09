@@ -113,7 +113,7 @@ function unfuse(prob; extra = ())
     f0 = CorePotts.CPMFunction(
         f.delta_H, f.commit!, f.constraint, f.temperature, f.bias, ph0, lc0,
         f.acceptance, f.attempts, f.footprint, f.fingerprint, f.sys, f.track,
-        f.connectivity, f.reads
+        f.connectivity
     )
     return CorePotts.PottsProblem(
         f0, prob.u0, prob.lattice, prob.contact, prob.proposal, prob.relations,

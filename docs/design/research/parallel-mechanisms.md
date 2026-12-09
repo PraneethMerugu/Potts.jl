@@ -3,11 +3,18 @@
 Status: design record, 2026-11-22, revised the same day after the design review
 (`~/lpwork/d332-review/review.md`). Decision: D-332. User rulings of 2026-11-22. Section 5,
 the read layer, was restated on 2026-11-27 under D-343; its rulings of the same day are
-D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f. The
-read layer has no code yet; its cluster-root rule is built on an unmerged branch (5.1).
-Maintainer rulings of 2026-12-09: the FBA parts (sections 4 and 6) are deferred with FBCA
-(D-387, #202), D-332 Q1 is ruled (section 10), and the Zajac mean contact point is the
-provisional default (section 6, D-386).
+D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f.
+
+**Retired by D-389 (2026-12-09, #174).** `CheckerboardCPM` reads other cells live on the
+CPU and on a device (D-370), and the priority-round read layer (RL1, RL2) will not be
+built. Section 5 is kept as the record of that design, except 5.7 (running sums, which
+exist), 5.9 (the per-pair contact store, RL3) and 5.10 (Hastings with `skip_interior`),
+which stay live. Section 9's read-layer step and Q3 of section 10 are retired with it.
+Section 7 (kinetic checks in tiers) stays live.
+
+Maintainer rulings of 2026-12-09: the FBA parts (sections 4 and 6) are deferred with
+FBCA (D-387, #202), D-332 Q1 is ruled (section 10), and the Zajac mean contact point is
+the provisional default (section 6, D-386).
 
 ## 1. Scope and rule
 
@@ -21,14 +28,14 @@ The rule (user, 2026-11-22):
   every algorithm. No mechanism is refused on any algorithm.
 - Every mechanism runs on `SequentialCPM` (CPU only, as today) and on `CheckerboardCPM`, on
   the CPU and on a device.
-- How a copy reads other cells' state is decided by the algorithm, not by the model. The
-  read layer has one policy, `:exact`, the default for every model (section 5, D-343).
+- How a copy reads other cells' state is decided by the algorithm, not by the model.
+  `CheckerboardCPM` reads them live on every backend (D-370, D-389).
 - Lifecycle rules and per-cell operators run on the device.
 
 This reverses the earlier rulings of 2026-11-22 that allowed sequential-only forms for the
-Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. RL1 lifts
-D-329's refusal of non-sequential algorithms for angle terms on every backend. The CPU then
-runs them exactly; a device runs them close-to-exact until RL2 (5.6, D-354).
+Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's
+refusal of non-sequential algorithms for angle terms was removed in 1d0951196 (D-363);
+angle terms run on the lockless `CheckerboardCPM`, CPU and device (D-370).
 
 ## 2. What exists today
 
@@ -36,7 +43,7 @@ runs them exactly; a device runs them close-to-exact until RL2 (5.6, D-354).
 |---|---|---|
 | Lifecycle planner | `lib/CorePotts/src/lifecycle_planner.jl`, D-089, D-332 | one KernelAbstractions planner for every backend and algorithm. CPU: staged form; a quiet MCS runs only the trigger kernel; statistics fold at each event round. Device: fused or staged form; a quiet MCS has 0 syncs and 0 transfers. `PLAN_WG` is fitted to the backend by halving. Host hooks run as a stage after the planner |
 | Footprint spacing | `lib/CorePotts/src/checkerboard.jl:461-466`, `docs/src/manual/algorithms.md` | the spacing between active sub-regions covers every copy-time read of sites; a wider read widens `region` |
-| Cell stamps (CPU) | `_phase_conflict!`, `checkerboard.jl:387-437` | one stamp per cell over a lattice box of radius `need` around each work item's sub-region; a phase whose work items share a cell runs inline in block order, which is exact. It is a serial host loop. On a device it returns false. Branch `lp/cb-cluster-roots` (not merged) also stamps cluster roots (5.1). RL1 replaces it (5.5) |
+| Cell stamps (CPU) | `_phase_conflict!`, `checkerboard.jl:387-437` | one stamp per cell over a lattice box of radius `need` around each work item's sub-region; a phase whose work items share a cell runs inline in block order, which is exact. It is a serial host loop. On a device it returns false. Branch `lp/cb-cluster-roots` (not merged) also stamps cluster roots (5.1). Removed by D-370 (every CPU phase is one launch with live reads); RL1, which was to replace it (5.5), is retired (D-389) |
 | One launch per phase | `BLOCK_GROUP`, `checkerboard.jl:445`, `568`; D-343 | every other phase is one launch in workgroups of 256 blocks on every backend. No `threads` keyword and no inline cutoff (W0.2, merged in 399d56c3) |
 | Serial list | `_push_serial!`, `serial_pass!`, `serial_kernel!`, `checkerboard.jl:137-144`, `247-271` | a copy that needs a whole-cell connectivity decision is deferred and decided after the phase, on the CPU by the host and on a device by one work item, in list order. It is allocated only for models with whole-cell connectivity |
 | Lockless device cells | `checkerboard.jl:25-29`, D-271 | on a device, cell totals change by atomic adds and copies read them live; no cell guarantee |
@@ -156,6 +163,9 @@ api-synthesis §5.2, and no hidden rule changes a target.
   one read of the per-cell bounds and one write of the per-cell fluxes per MCS.
 
 ## 5. Copy-time reads: the read layer
+
+**Retired by D-389 (#174), except 5.7, 5.9 and 5.10.** The text below is the design record
+of RL1 and RL2. It is not a plan.
 
 This section is the build specification of the read layer for RL1 (CPU) and RL2 (device).
 It restates D-332 as amended by D-343 and D-354. The read layer has one policy, `:exact`,
@@ -956,25 +966,44 @@ the axis of a near-isotropic cell and checks the Float32 conditioning of the eig
 
 ## 7. Kinetic checks in tiers
 
+*Amended by D-389 (2026-12-09, #174).* Tiers 0 and 1, and the "When" of tier 2, were
+written for `:exact`: per-copy exactness of threaded checkerboard phases, read sets, the
+key order of conflicting items, rounds and the W and R classification. They are retired
+with the read layer. The ordinary per-copy tests stay (brute-force ΔH on `SequentialCPM`,
+trackers equal to recounts, conservation; D-048), but they are not a tier. Tier 2 stays,
+restated for live reads:
+
+- **Tier 2 for live reads.** For each mechanism whose copy step reads other cells, a
+  minimal case at the region the model uses runs on `CheckerboardCPM` and on
+  `SequentialCPM`. It measures the term's own effect: `SequentialCPM` with and without the
+  term. The checkerboard passes only if |checkerboard − sequential| ≤ 20 % of that effect
+  and every observable is within the margins of `checkerboard-kinetics.md` §4 (5 % for
+  kinetic observables, 2 % for static ones). Seeds start at 8 and are added until the
+  positive control resolves (half-width at most half the margin), up to a cap. A negative
+  control with a known bias, the term read many phases stale, must fail. It runs once per
+  mechanism and backend, when the mechanism is built.
+
+The table and the notes below are the record of the original tiers.
+
 | Tier | Check | Cost | When |
 |---|---|---|---|
-| 0 | per-copy exactness on both algorithms: brute-force ΔH at commit on `SequentialCPM` and on checkerboard phases (threaded under `:exact`), trackers equal recounts, conservation. Key order and order invariance (below), with the read sets disabled as the negative control. Thread-count equality. The key-mix enumeration and frequency test. One device run | seconds | every gate |
-| 1 | the exact finite-time oracle extended to each new copy-time term, for both algorithms, on a tiny lattice; it follows the key order of conflicting items | seconds to minutes | every gate |
-| 2 | the kinetics harness on a minimal case per mechanism (the smallest lattice where the term matters), at the region the model uses; seeds start at 8 and are added until the positive control resolves (half-width at most half the margin), up to a cap; the margins below | about 1 core-hour per mechanism | once, when `:exact` lands on a backend, with an A/B |
+| 0 | *Retired (D-389).* per-copy exactness on both algorithms: brute-force ΔH at commit on `SequentialCPM` and on checkerboard phases (threaded under `:exact`), trackers equal recounts, conservation. Key order and order invariance (below), with the read sets disabled as the negative control. Thread-count equality. The key-mix enumeration and frequency test. One device run | seconds | every gate |
+| 1 | *Retired (D-389).* the exact finite-time oracle extended to each new copy-time term, for both algorithms, on a tiny lattice; it follows the key order of conflicting items | seconds to minutes | every gate |
+| 2 | the kinetics harness on a minimal case per mechanism (the smallest lattice where the term matters), at the region the model uses; seeds start at 8 and are added until the positive control resolves (half-width at most half the margin), up to a cap; the margins below | about 1 core-hour per mechanism | once per mechanism and backend (restated above; the original "when `:exact` lands on a backend, with an A/B" is retired, D-389) |
 | 3 | full-model kinetics | full-run cost | only for checkerboard claims in the paper |
 
-The list that RL1 must pass is in 5.11.
+The list that RL1 must pass is in 5.11 (retired with RL1, D-389).
 
-- **Tier 0 order invariance.** A test hook runs the items of each round inline on the CPU in
+- **Tier 0 order invariance (retired, D-389).** A test hook runs the items of each round inline on the CPU in
   block order, in reverse, and in K random orders. The states and the ΔH sums must be
   identical; `:exact` makes them so, because draws are keyed by block. The fixture lays a
   link, a chain, a drive referent and a cluster across a block seam (from RL3 also a contact
   pair), so two items read each other's cells. With the read sets disabled and the cluster
   flag off, the states differ deterministically. A threaded race test alone
   can pass by luck, because conflicting neighbors mostly sit in one thread's slab.
-- **Tier 0 classification.** A host brute-force computation of W, R and the per-round
+- **Tier 0 classification (retired, D-389).** A host brute-force computation of W, R and the per-round
   selection must equal the kernel's, exactly, on the CPU (RL1) and on a device (RL2).
-- **Tier 1.** The oracle models the key order of conflicting items, which is cheap on tiny
+- **Tier 1 (retired, D-389).** The oracle models the key order of conflicting items, which is cheap on tiny
   lattices (a few blocks give a few orders). It takes the order law from tier 0 (5.11). It
   is weak for terms over several cells: angle terms need at least 3 cells, the state space
   is (cells + 1)^sites, and moments of 2- and 3-site cells are degenerate. Tier 0 and tier
@@ -992,6 +1021,10 @@ The list that RL1 must pass is in 5.11.
 
 ## 8. Scope of "exact"
 
+*Amended by D-389: there is no `:exact` policy. `SequentialCPM` is exact, and so is a
+`CheckerboardCPM` phase whose copies run in order (on the CPU: one Julia thread, or one
+workgroup; D-370). The bullets below are the retired design.*
+
 - Only `SequentialCPM` and `CheckerboardCPM` under `:exact` are called exact. `:exact` is
   called exact in docs and in the paper only after its tier 2 passes on a minimal case.
 - The guarantees and their limits are in 5.3. "Exact" means every committed ΔH is exact and
@@ -1008,7 +1041,7 @@ The list that RL1 must pass is in 5.11.
 1. The one lifecycle planner (section 3). Layouts and analysis helpers alongside.
 2. Lags and small folds, when a model needs them.
 3. The 14c chemotaxis variant.
-4. The read layer. W0.2, the one CPU launch path, is merged (399d56c3, D-343). W0.6, the
+4. (Retired by D-389, #174; RL3 is done, D-383.) The read layer. W0.2, the one CPU launch path, is merged (399d56c3, D-343). W0.6, the
    cluster-root claim, is built on `lp/cb-cluster-roots` and not merged (5.1). RL0 is this
    restatement. Then RL1 (read sets, the accessor, CPU `:exact` for every model, tiers
    0-2, an A/B), then RL2 (device `:exact`, D-332 Q3) and RL3 (the per-pair contact
@@ -1016,9 +1049,9 @@ The list that RL1 must pass is in 5.11.
 
 ## 10. Open questions
 
-- **Q3.** The device default. The device form of `:exact` is settled: rounds only (D-354,
-  5.6). Whether it replaces the lockless path as the device default is decided by the RL2
-  measurement (D-343).
+Closed by D-389 (2026-12-09, #174):
+- **Q3. The device default.** The device keeps the lockless path with live reads
+  (D-370). RL2 is retired, so there is no device `:exact` to measure.
 
 Ruled by the maintainer on 2026-12-09 (D-387):
 - **Q1. Device `@terminate` cadence.** The stop is exact to the MCS by default: on a
