@@ -992,6 +992,11 @@ the written cell's own value, `x[idx]` with the same index (`n[new] ~ n[new] + 1
 `n[new] += 1`, which reads `Pre(n)[new]`). A write that reads another row only
 (`n[new] ~ n[old]`) is a plain store, as is every write of a reference: the sum of two
 concurrent changes to a cell id is not a cell id (#208).
+
+Limit (D-391): any such self-read counts as a change, also when `rhs` is not a sum, so
+concurrent copies of these forms can leave a value that no copy wrote:
+`n[new] ~ max(n[new], n[old])`, `n[new] *= f` and `n[new] /= f` (`Pre(n)[new] * f`: two
+`*= 2` copies from `p0` leave `3p0`), and `ifelse(c, n[new], v)`.
 """
 function _oncopy_adds(rhs, x, idx)
     xi = info(x)

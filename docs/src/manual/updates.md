@@ -64,10 +64,11 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   change to the cell, so every copy counts. Every other cell write stores its value, and
   when two copies write one cell, the value of one of them stays. A `CellRef` is always
   stored, whatever its right side reads, so it names a cell that a copy wrote. A
-  numeric write that reads the written cell is a change even when it is not a sum:
-  `n[new] ~ max(n[new], n[old])` adds `max(n[new], n[old]) - n[new]`, so two copies at the
-  same time can leave a value that neither wrote. `SequentialCPM` commits one copy at a
-  time, so there every form gives the written value.
+  numeric write that reads the written cell adds its change even when it is not a sum,
+  so two copies at the same time can leave a value that neither wrote. This applies to
+  `n[new] ~ max(n[new], n[old])`, to `n[new] *= f` and `n[new] /= f` (two `*= 2` copies
+  from `p0` leave `3p0`), and to `ifelse(c, n[new], v)`. `SequentialCPM` commits one copy
+  at a time, so there every form gives the written value.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
 - **Lags.** `Pre(x, k)` is the value of a site, field, cell or model variable at the end of

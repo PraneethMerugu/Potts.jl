@@ -406,7 +406,7 @@ end
   cadence is an error that suggests `+=`. In `extend`, an extension's update of a target
   replaces the base's, and its equation or observed quantity of the same name replaces the
   base's. Structural replacement is therefore explicit: redeclare the target.
-- **Cell writes at a copy on `CheckerboardCPM` (implemented, D-271, D-XXX).** Copies in
+- **Cell writes at a copy on `CheckerboardCPM` (implemented, D-271, D-391).** Copies in
   flight at the same time can write one cell. An `@on_copy` cell write whose right side
   reads the written cell itself, `x[idx]` with the left side's index (`n[new] ~ n[new] + 1`,
   `n[new] += 1`), adds its change atomically (`CorePotts.oncopy_cell!`), so every copy
@@ -414,7 +414,9 @@ end
   `CellRef` (whatever its right side reads) is a plain store of one aligned scalar: when
   two copies write one cell, the last writer's value stays, never a mix of the two. The
   additive rule treats any numeric self-read as a change, so a self-reading write that is
-  not a sum (`n[new] ~ max(n[new], n[old])`) can leave a value that no copy wrote. Before
+  not a sum can leave a value that no copy wrote: `n[new] ~ max(n[new], n[old])`,
+  `n[new] *= f` and `n[new] /= f` (`n[new] ~ Pre(n[new]) * f`: two `*= 2` copies from `p0`
+  leave `3p0`), and `ifelse(c, n[new], v)`. Before
   #208 any read of the column, at any row, took the additive path, and a reference could
   end as a cell id that no copy wrote.
 - **Neighbor writes at a copy (implemented, D-051 Q7).** An `@on_copy` line can write a site

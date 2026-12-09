@@ -100,6 +100,8 @@ end
 # - `partner`, a reference that reads its own cell: `old`, a cell id in 1:4;
 # - `other`, a reference read at the loser: a value of `other`, in 1:4;
 # - `tag`, a number read at the loser: `w[old]`, one of 1, 2, 4, 8 (initially 0).
+# The counters `gain` and `loss` take the additive path and count every copy, so for each
+# cell `gain - loss` is the change of its volume.
 @potts_model CRContended begin
     @kinds medium seg
     @variables begin
@@ -107,6 +109,8 @@ end
         other(cell)::CellRef
         w(cell) = 0.0
         tag(cell) = 0.0
+        gain(cell) = 0.0
+        loss(cell) = 0.0
     end
     @lattice Lattice((256, 256); boundary = Periodic(), neighborhood = Moore(1))
     @energy cells => 0.01 * (volume - 16384)^2
@@ -114,6 +118,8 @@ end
         partner[new] ~ ifelse(old == 0, partner[new], old)
         other[new] ~ other[old]
         tag[new] ~ ifelse(tag[old] >= 0, w[old], tag[old])
+        gain[new] += 1
+        loss[old] += 1
     end
     @sweep Metropolis(; temperature = 50.0)
 end
@@ -129,17 +135,20 @@ function cr_contended_problem(; T = Float64, mcs = 20)
         [
             ownership => σ, kind => fill(:seg, 4), :partner => [2, 3, 4, 1],
             :other => [3, 4, 1, 2], :w => [1.0, 2.0, 4.0, 8.0], :tag => zeros(4),
+            :gain => zeros(4), :loss => zeros(4),
         ],
         (0, mcs); T, seed = 3
     )
 end
 
-# The values of `u`'s written columns outside the set the writes can produce (none: ok)
-function cr_contended_strays(u)
+# The values of `u`'s written columns outside the set the writes can produce, and the
+# cells whose count `gain - loss` is not their volume change from `v0` (none: ok)
+function cr_contended_strays(u, v0)
     p, o, g = Array(u.cell.partner), Array(u.cell.other), Array(u.cell.tag)
+    dv = Array(u.cell.gain) .- Array(u.cell.loss) .- (Array(u.cell.volume) .- v0)
     return (;
         partner = filter(!in(1:4), p), other = filter(!in(1:4), o),
-        tag = filter(!in((0, 1, 2, 4, 8)), g),
+        tag = filter(!in((0, 1, 2, 4, 8)), g), count = findall(!iszero, dv),
     )
 end
 cr_contended_clean(s) = all(isempty, values(s))
@@ -1095,6 +1104,8 @@ end
             m(cell) = 0.0
             k(cell) = 0.0
             tag(cell) = 0.0
+            q(cell) = 0.0
+            r(cell) = 0.0
         end
         @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
         @energy cells => (volume - 9)^2
@@ -1105,17 +1116,21 @@ end
             m[new] += 1                                        # `m[new] ~ Pre(m[new]) + 1`
             k[old] ~ k[new] + 1                                # another row
             tag[new] ~ tag[old]                                # another row
+            q[new] ~ max(q[new], q[old])                       # not a sum, adds (D-391)
+            r[new] *= 2                                        # `Pre(r[new]) * 2`, adds
         end
         @sweep Metropolis(; temperature = 8.0)
     end
     paths = cr_oncopy_paths(CRWritePaths(; name = :p))
-    @test paths.adds == Set([:n, :m])
+    # `q` and `r` pin the documented limit (D-391): any self-read adds, also when the
+    # right side is not a sum
+    @test paths.adds == Set([:n, :m, :q, :r])
     @test paths.stores == Set([:partner, :other, :k, :tag])
-    # negative control of the walk: a model without cell writes has neither
+    # negative control of the walk: a write that reads no column is a store
     none = cr_oncopy_paths(CROnCopy(; name = :c))
     @test isempty(none.adds) && none.stores == Set([:partner])
-    # the two forms of the counter add their change on the lockless context, and the
-    # stores keep the last value, here on one copy committed twice from the same state
+    # one copy committed once on the lockless context: the two forms of the counter add
+    # their change, and the stores write their value
     σ = zeros(Int32, 12, 12)
     σ[2:4, 2:4] .= 1
     σ[5:7, 2:4] .= 2
@@ -1136,7 +1151,7 @@ end
     @test u.cell.n[2] == 1.0 && u.cell.m[2] == 1.0 && u.cell.k[1] == 1.0
 end
 
-@testitem "threaded CheckerboardCPM: copies into one cell leave written values (#208)" setup = [
+@testitem "threaded checkerboard: copies into one cell, written values (#208)" setup = [
     CellRefsSetup,
 ] tags = [:multithreaded] begin
     Threads.nthreads() >= 4 ||
@@ -1144,20 +1159,23 @@ end
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
     using Potts
     # Four workgroups per phase on four threads: copies into one cell commit at once. Every
-    # saved state holds only values that a copy wrote (#208).
+    # saved state holds only values that a copy wrote (#208), and the counters count every
+    # copy.
     sol = solve(cr_contended_problem(; mcs = 40), CheckerboardCPM(); saveat = 1)
     @test Symbol(sol.retcode) === :Success
-    strays = filter(!cr_contended_clean, map(cr_contended_strays, sol.u))
+    v0 = Array(sol.u[1].cell.volume)
+    @test v0 == fill(128^2, 4)
+    strays = filter(!cr_contended_clean, map(u -> cr_contended_strays(u, v0), sol.u))
     @test isempty(strays)
     # the copies moved the boundaries, so the writes ran
     @test sol.u[end].ownership != sol.u[1].ownership
     @test any(!=(0.0), sol.u[end].cell.tag)
 end
 
-@testitem "device CheckerboardCPM: copies into one cell leave written values (#208)" setup = [
+@testitem "device checkerboard: copies into one cell, written values (#208)" setup = [
     CellRefsSetup,
 ] tags = [:potts, :cell_refs, :device] begin
-    @testset "device CheckerboardCPM: copies into one cell leave written values (#208)" begin
+    @testset "device checkerboard: copies into one cell, written values (#208)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
             # one lane per block: copies into one cell from lanes of one wavefront read the
@@ -1165,7 +1183,9 @@ end
             prob = cr_contended_problem(; T = Float32, mcs = 40)
             sol = solve(prob, CheckerboardCPM(); backend, saveat = 1)
             @test Symbol(sol.retcode) === :Success
-            strays = filter(!cr_contended_clean, map(cr_contended_strays, sol.u))
+            v0 = Array(sol.u[1].cell.volume)
+            strays = map(u -> cr_contended_strays(u, v0), sol.u)
+            filter!(!cr_contended_clean, strays)
             @test isempty(strays)
             @test Array(sol.u[end].ownership) != Array(sol.u[1].ownership)
             @test any(!=(0.0f0), Array(sol.u[end].cell.tag))
