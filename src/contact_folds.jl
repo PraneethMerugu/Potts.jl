@@ -56,6 +56,12 @@ predicate may read `neighbor_kind` and constants; the result is the cell quantit
 tracker.
 """
 function _contact_fold(fold, body, d::ContactDomain, cond)
+    d.per_length && throw(
+        ArgumentError(
+            "`count(… for _ in contacts(…; per_length = true))`: a pair count has no \
+                per-length form; `per_length` applies to `contacts => …` energy terms"
+        )
+    )
     nameof(fold) === :count || throw(
         ArgumentError(
             "`$(nameof(fold))(… for _ in contacts)`: over a cell's contact pairs only " *
@@ -298,6 +304,7 @@ function _statement_exprs(sys::PottsSystem)
         (u.eq.rhs for u in _p(sys, :updates))..., (u.eq.lhs for u in _p(sys, :updates))...,
         (eq.rhs for eq in _p(sys, :equations))..., (d.when for d in _p(sys, :divisions))...,
         (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in _p(sys, :observed))...,
         (e.expr for e in _p(sys, :energies))..., (d.expr for d in _p(sys, :drives))...,

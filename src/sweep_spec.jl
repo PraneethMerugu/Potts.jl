@@ -106,7 +106,10 @@ lowered. Each element `u` has the properties:
 - `u.eq`: the statement as a Symbolics `Equation` in ModelingToolkit's `Pre` form. The new
   value is on the left (at `target`/`new` for `@on_copy`), `Pre(x)` stands where `x` was
   written, and a compound write `x += e` is `x ~ Pre(x) + e`. Its symbols are the declared
-  ones (as `sys.x`) and the DSL built-ins (`volume`, `new`, …).
+  ones (as `sys.x`) and the DSL built-ins (`volume`, `new`, …). An `@on_copy` neighbor
+  write `(x[n] ~ e for n in R(target) if c)` has the left side
+  `x[gather(n_k, target, n_k, c)]`, the sites it writes, and `e` reads the bound site
+  `n_k`.
 
 Folds appear as Potts fold terms over their bound variable: a contact fold as
 [`Potts.count_contacts`](@ref)`(contact_partner, pred, relation)`, a population fold as

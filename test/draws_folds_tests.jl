@@ -76,7 +76,7 @@ end
 ] begin
     @testset "Base RNG calls in a model are rejected by name" begin
         for (call, shown) in (
-                (:(rand(1:3)), "rand(1:3)"), (:(rand(2)), "rand(2)"),
+                (:(rand(Int32)), "rand(Int32)"), (:(rand(2)), "rand(2)"),
                 (:(randn(3)), "randn(3)"),
                 (:(randn(Float32)), "randn(Float32)"), (:(randexp()), "randexp()"), (
                     :(Base.rand()), nothing,
@@ -102,9 +102,9 @@ end
                 @test occursin("`$shown`", msg)
             end
         end
-        # the model's own forms build and draw
+        # the model's own forms build and draw (`rand(set)` accepts ranges as vectors)
         for call in (
-                :(rand()), :(randn()), :(randn(1.0, 2.0)),
+                :(rand()), :(rand(1:3)), :(q * rand(1:6)), :(randn()), :(randn(1.0, 2.0)),
                 :(randn(q, 2.0; lower_bound = 0.0)),
             )
             c = _df_build(:(@after_mcs x ~ $call))
@@ -121,9 +121,9 @@ end
                 )
             )
         )
-        # a plain helper computing a constant from Base's RNG is rejected too (it would be
-        # fixed at build)
-        @test occursin("rand", _df_msg(() -> _df_build(:(@after_mcs x ~ q * rand(1:6)))))
+        # a Base-RNG form inside a compound expression is rejected too (not a build constant
+        # either)
+        @test occursin("rand", _df_msg(() -> _df_build(:(@after_mcs x ~ q * rand(2)))))
         # not a model quantity where draws are not allowed
         @test occursin(
             "randn",
@@ -274,6 +274,170 @@ end
             )
             @test sol.retcode == Potts.SciMLBase.ReturnCode.Failure &&
                 isnan(sol.u[end].cell.x[1]) && sol.t[end] == 1
+        end
+    end
+end
+
+# `rand(r)` on a range of numbers (#183): arithmetic on one draw, `first(r) + step(r) *
+# floor(n u)`, instead of n − 1 nested `ifelse` branches; the element the tuple form picks
+# for the same draw (`n u < k`)
+@testitem "rand(range): floor lowering, constant size, the tuple's element" setup = [
+    DrawsFoldsSetup,
+] tags = [
+    :potts, :draws_folds,
+] begin
+    using Potts: Symbolics, SymbolicUtils
+    using Random: Xoshiro
+    R = Potts.DSL.rand
+    # the number of nodes of a symbolic expression
+    nodes(x) = (
+        y = Symbolics.unwrap(x); SymbolicUtils.iscall(y) ?
+            1 + sum(nodes, SymbolicUtils.arguments(y); init = 0) : 1
+    )
+    # the value of the expression with its draws replaced by the value u
+    function at(x, u)
+        x isa Number && !(x isa Symbolics.Num) && return x
+        y = Symbolics.unwrap(x)
+        SymbolicUtils.isconst(y) && return SymbolicUtils.unwrap_const(y)
+        op = SymbolicUtils.operation(y)
+        op === Potts.random_uniform && return u
+        return op(map(a -> at(a, u), SymbolicUtils.arguments(y))...)
+    end
+    @testset "constant size, one draw" begin
+        @test nodes(R(1:10)) == nodes(R(1:10_000)) == nodes(R(1:(2^23)))
+        @test nodes(R(-3:5)) == nodes(R(-30:50)) && nodes(R(10:-2:0)) == nodes(R(3000:-3:3))
+        @test nodes(R(1:10_000)) < 10 < nodes(R(Tuple(1:10)))
+        for r in (1:6, -3:5, Base.OneTo(7), 10:-2:0, 0.0:0.25:1.0, Int32(2):Int32(9))
+            x = R(r)
+            @test Potts._has_draw(x)
+            @test Potts._has_op(Symbolics.unwrap(x), Potts._range_index)
+        end
+    end
+    @testset "the tuple's element for the same draw: $r" for r in (
+            1:6, -3:5, Base.OneTo(7), 10:-2:0, 0:3:30, Int32(2):Int32(9), 1:10_000,
+            0.0:0.25:1.0,
+        )
+        x, t = R(r), length(r) <= 64 ? R(Tuple(r)) : nothing
+        n = length(r)
+        for u in (
+                Float32(0x1p-24), 0.5f0 / n, 1.0f0 / n, prevfloat(1.0f0 / n), 0.5f0,
+                prevfloat(1.0f0), 1.0e-9, 0.999999999, rand(Xoshiro(183), Float32, 20)...,
+            )
+            v = at(x, u)
+            k = findfirst(k -> n * u < k, 1:n)
+            @test v == r[something(k, n)]
+            t === nothing || @test v == at(t, u)
+        end
+        # clamped: `u` outside (0, 1) still names an element
+        @test at(x, 1.0) == last(r) && at(x, 0.0) == first(r) && at(x, -1.0) == first(r)
+    end
+    @testset "Float32 and Float64 indices" begin
+        for T in (Float32, Float64), n in (1, 2, 6, 10_000, 2^23)
+            ks = map(u -> Potts._range_index(n * u, n), T[1.0e-7, 0.5, prevfloat(T(1))])
+            @test eltype(ks) === Int32 && all(k -> 0 <= k < n, ks)
+        end
+        @test Potts._range_index(6.0f0, 6) === Int32(5)
+        @test Potts._range_index(NaN32, 6) in Int32(0):Int32(5)
+    end
+    @testset "one element: no draw; empty or too long: refused" begin
+        @test R(5:5) === 5 && R(Base.OneTo(1)) === 1 && R(2.5:1.0:2.5) === 2.5
+        @test R(3:-1:3) === 3
+        for r in (1:0, Base.OneTo(0), 5:-1:6, 1.0:0.5:0.0)
+            @test_throws ArgumentError R(r)
+            @test_throws "empty" R(r)
+        end
+        @test_throws ArgumentError R(1:(2^23 + 1))
+        @test_throws "shorter range" R(0:(2^24))
+        @test_throws ArgumentError R('a':'c')     # not numbers
+        @test_throws "rand(set)" R('a':'c')
+    end
+end
+
+@testitem "rand(range) in a model: values, uniformity, Float32, zero allocations" setup = [
+    DrawsFoldsSetup,
+] tags = [
+    :potts, :draws_folds,
+] begin
+    c = _df_build(
+        :(@after_mcs y ~ rand(1:6)), :(@after_mcs x ~ rand(1:10_000)),
+        :(@after_mcs z ~ rand(-1.0:0.1:1.0))
+    )
+    big = _df_build(:(@after_mcs y ~ rand(10:-2:-10)), :(@after_mcs x ~ rand(1:10_000)))
+    # a float range: `first + step * k` in T, within a few ulps of an element of the range
+    near(v, r) = minimum(e -> abs(v - e), r) <= 4 * eps(typeof(v))
+    n = 400
+    @testset "$(nameof(typeof(alg))) ($T)" for alg in (SequentialCPM(), CheckerboardCPM()),
+            T in (Float64, Float32)
+        prob = PottsProblem(c, _df_state(), (0, n); seed = 7, T)
+        sol = solve(prob, alg; saveat = 1)
+        @test eltype(sol.u[end].site.y) === T && eltype(sol.u[end].cell.x) === T
+        ys = reduce(vcat, (vec(Array(u.site.y)) for u in sol.u[2:end]))
+        xs = reduce(vcat, (Array(u.cell.x)[1:3] for u in sol.u[2:end]))
+        @test all(in(1:6), ys) && all(in(1:10_000), xs)
+        # every face with probability 1/6, within 5σ
+        m = length(ys)
+        sd = sqrt(m * (1 / 6) * (5 / 6))
+        @test all(k -> abs(count(==(k), ys) - m / 6) <= 5sd, 1:6)
+        # 1:10_000: the mean within 5 standard errors, and the draws spread over the range
+        se = sqrt((10_000^2 - 1) / 12 / length(xs))
+        @test abs(sum(xs) / length(xs) - 5000.5) <= 5se
+        # (1200 draws of 10⁴ values: about 70 repeats)
+        @test length(unique(xs)) > 0.8 * length(xs)
+        @test minimum(xs) < 500 && maximum(xs) > 9500
+        zs = [only(Array(u.model.z)) for u in sol.u[2:end]]
+        @test eltype(zs) === T && all(v -> near(v, -1.0:0.1:1.0), zs)
+        @test length(unique(zs)) == 21      # 400 draws: P(an element is missing) < 1e-7
+        sb = solve(PottsProblem(big, _df_state(), (0, 20); seed = 7, T), alg)
+        @test all(in(10:-2:-10), Array(sb.u[end].site.y))
+        # warm `step!` allocates nothing
+        integ = init(prob, alg; save_everystep = false)
+        step!(integ)
+        @test (@allocated step!(integ)) == 0
+    end
+    # a lag of a range draw is refused as a draw (D-292), like `rand()`'s
+    for ex in (:(window_mean(rand(1:6), 10)), :(Pre(rand(1:6), 1)))
+        e = try
+            _df_build(:(@after_mcs x ~ $ex))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+        @test e isa Potts.PottsCompileError
+        @test occursin("random draw", sprint(showerror, e))
+    end
+    # an ODE whose rate draws from a range (once per MCS) integrates
+    o = PottsProblem(
+        _df_build(:(@equations D(x) ~ rand(1:4) - x)), _df_state(), (0, 3); seed = 2
+    )
+    xo = Array(solve(o, SequentialCPM()).u[end].cell.x)[1:3]
+    @test all(isfinite, xo) && any(!iszero, xo)
+end
+
+@testitem "rand(range) on the device (Float32)" setup = [DrawsFoldsSetup] tags = [
+    :potts, :device,
+] begin
+    @testset "rand(range) on the device (Float32)" begin
+        if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
+            backend = PottsDevices.device_backend()
+            c = _df_build(
+                :(@after_mcs y ~ rand(10:-2:-10)), :(@after_mcs x ~ rand(1:10_000)),
+                :(@after_mcs z ~ rand(-1.0:0.1:1.0))
+            )
+            prob = PottsProblem(c, _df_state(), (0, 5); seed = 3, T = Float32)
+            alg = CheckerboardCPM()
+            gpu = solve(prob, alg; backend, saveat = 1).u[end]
+            cpu = solve(prob, alg; saveat = 1).u[end]
+            @test Array(gpu.site.y) == Array(cpu.site.y)
+            @test Array(gpu.cell.x) == Array(cpu.cell.x)
+            @test all(in(10:-2:-10), Array(gpu.site.y)) &&
+                all(in(1:10_000), Array(gpu.cell.x)[1:3])
+            # the float range in Float32 on the device (its kernels are scanned for double)
+            zg = only(Array(gpu.model.z))
+            @test zg isa Float32 &&
+                minimum(e -> abs(zg - e), -1.0:0.1:1.0) <= 4 * eps(Float32)
+            @test abs(zg - only(Array(cpu.model.z))) <= 4 * eps(Float32)
+        else
+            @test_skip "device (POTTS_GPU=metal|rocm)"
         end
     end
 end

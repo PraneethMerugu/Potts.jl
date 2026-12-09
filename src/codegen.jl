@@ -89,7 +89,7 @@ function _cell_env(
             :surface => :(@inbounds st.cell.surface[$c]), :kind => kind, :id => c,
             :generation => :(@inbounds st.cell.generation[$c]), :__cell => c,
             :birth => :(Potts._birth(st.cell, $c)),
-            :major_length => :(CorePotts.major_length($T, st.cell, ctx.lattice, $c)),
+            (n => _shape_call(n, T, c) for n in _SHAPE_NAMES)...,
             :euler => :($T(@inbounds st.cell.euler[$c])), :euler_full =>
                 :($T(@inbounds st.cell.$(_EULER_FULL[])[$c])),
             (
@@ -117,6 +117,13 @@ function _cell_env(
         ),
         relname
     )
+end
+
+# Shape descriptor `n` (`_SHAPE_NAMES`) of cell `c`, a nonzero cell id: as stored, or with
+# site `x` added (`dv = +1`) or removed (`dv = -1`)
+_shape_call(n, T, c) = :(CorePotts.$n($T, st.cell, ctx.lattice, $c))
+function _shape_call(n, T, c, x, dv)
+    return :(CorePotts.$(Symbol(n, :_after))($T, st.cell, ctx.lattice, $c, $x, $dv))
 end
 
 # A cluster named by its root `r` (cluster terms): its trackers, the root's kind and
@@ -265,350 +272,6 @@ function _edge_energies(c::CompiledPottsSystem)
             for r in getfield(c, :relationships)
             if any(t -> first(t) === r.name, getfield(c, :edge_terms))
     ]
-end
-
-# ---------------------------------------------------------------------------------------
-# The read sets of the copy step (`CPMFunction.reads`)
-
-# The names a referent expression may read besides functions and constants: the cell it is
-# evaluated for (bound as `old` and `new`, with their kinds), the state, the parameters and
-# the context
-const _REF_LOCALS = (:old, :new, :k_old, :k_new, :st, :p, :ctx)
-
-# the bare names in expression `ex` that are not field or keyword names
-_bare_names!(acc, x) = acc
-_bare_names!(acc, x::Symbol) = push!(acc, x)
-function _bare_names!(acc, ex::Expr)
-    if ex.head === :.
-        _bare_names!(acc, ex.args[1])
-    elseif ex.head === :kw                         # `f(a = x)`: `a` names a keyword
-        _bare_names!(acc, ex.args[2])
-    elseif ex.head in (:tuple, :parameters)        # `(; a = x)`: `a` names a field
-        for a in ex.args
-            a isa Expr && a.head in (:(=), :kw) ? _bare_names!(acc, a.args[2]) :
-                _bare_names!(acc, a)
-        end
-    elseif ex.head === :call
-        foreach(a -> _bare_names!(acc, a), ex.args[2:end])
-        ex.args[1] isa Expr && _bare_names!(acc, ex.args[1])
-    elseif ex.head !== :macrocall
-        foreach(a -> _bare_names!(acc, a), ex.args)
-    else
-        foreach(a -> _bare_names!(acc, a), ex.args[3:end])
-    end
-    return acc
-end
-
-# One visit per referent `r` of the copy step: `r` evaluated for cell `c`. A referent names
-# a cell from one of the copy's cells, so it is evaluated with that cell bound to `c`.
-# `nothing` when `r` cannot be evaluated for one cell: it reads both `old` and `new` (as
-# `ifelse(…, partner[old], partner[new])`) or a local other than the copy's cells, the
-# state, the parameters and the context. The caller then takes every cell as the read set.
-function _referent_visit(r)
-    names = _bare_names!(Set{Symbol}(), r)
-    any(x -> x ∉ _REF_LOCALS && !isdefined(@__MODULE__, x), names) && return nothing
-    ((:old in names || :k_old in names) && (:new in names || :k_new in names)) &&
-        return nothing
-    return :(
-        acc = let old = c, new = c, k_old = Potts._cellkind(st, c), k_new = k_old
-            visit(acc, $r)
-        end
-    )
-end
-
-_one_side(r) = r === :new ? :old : r === :k_new ? :k_old :
-    r isa Expr ? Expr(r.head, map(_one_side, r.args)...) : r
-
-# Referent `r` as the read set evaluates it: an on-copy value `v_oncopy_j` (`_oncopy_after`)
-# replaced by the expression that computes it (`vals`; an unknown one stays, so the
-# referent reads every cell), and the dead-referent counter `_count_dead`, which must not
-# count in the phase check, replaced by its referent.
-function _as_referent(r, vals)
-    r isa Symbol && return get(vals, r, r)
-    r isa Expr || return r
-    r.head === :call && _callee(r.args[1]) === :_count_dead &&
-        return _as_referent(r.args[end], vals)
-    return Expr(r.head, map(a -> _as_referent(a, vals), r.args)...)
-end
-
-"""
-The `reads` function of a compiled model (`CorePotts.CPMFunction`), or `nothing` when the
-copy step reads the state of no cell besides the copy's cells, their neighbors and cluster
-totals. `refs` are the referents recorded while the copy step was generated
-(`_COPY_REFS`). For cell `c` it visits the link partners of every relationship with an
-edge energy, the chain neighbors two links deep of every relationship with an angle
-energy, and every referent evaluated for `c`: the referents that the copy step reads, and
-the values that on-copy updates write to references, which later copies of the phase can
-read through those references. A referent that cannot be evaluated for one cell, or a
-fold over the population, makes the read set of every cell every cell.
-"""
-function _reads_function(c::CompiledPottsSystem, refs)
-    body = Any[]
-    for (r, _) in _edge_energies(c)
-        push!(
-            body, quote
-                let ˍstore = $(_link_store(c, r))
-                    for ˍk in 1:CorePotts.maxdegree(ˍstore)
-                        # bounds: ˍk ≤ maxdegree, the rows of links; c a cell id
-                        acc = visit(acc, @inbounds ˍstore.links[ˍk, c])
-                    end
-                end
-            end
-        )
-    end
-    for (r, _) in _angle_energies(c)
-        push!(
-            body, quote
-                let ˍstore = $(_link_store(c, r))
-                    ˍp = CorePotts.chain_prev(ˍstore, c)
-                    ˍn = CorePotts.chain_next(ˍstore, c)
-                    acc = visit(acc, ˍp)
-                    acc = visit(acc, ˍn)
-                    acc = visit(acc, ˍp == 0 ? ˍp : CorePotts.chain_prev(ˍstore, ˍp))
-                    acc = visit(acc, ˍn == 0 ? ˍn : CorePotts.chain_next(ˍstore, ˍn))
-                end
-            end
-        )
-    end
-    vals = Dict{Any, Any}(r.name => r.ex for (r, _) in refs if r isa _OnCopyValue)
-    read = Any[
-        _as_referent(r, vals)
-            for (r, _) in refs if !(r isa _OnCopyValue || r isa _WrittenRef)
-    ]
-    # the values that on-copy updates write to each cell variable (`nothing`: a copy cell)
-    wrote = Dict{Symbol, Vector{Any}}()
-    for (r, _) in refs
-        r isa _WrittenRef && push!(get!(wrote, r.name, Any[]), r.ex)
-    end
-    # The cell variables whose values reach a cell index: those a referent reads and, as a
-    # written value is read where its variable is, those their written values read. Their
-    # written values are referents too: later attempts of the phase read the cells they
-    # name.
-    reach = foldl((a, r) -> _cell_columns!(a, r), read; init = Set{Symbol}())
-    grown = true
-    while grown
-        n = length(reach)
-        for (x, exs) in wrote, ex in exs
-            x in reach && ex !== nothing && _cell_columns!(reach, ex)
-        end
-        grown = length(reach) > n
-    end
-    written = Any[
-        :(Potts._as_slot($ex))
-            for (x, exs) in wrote if x in reach for ex in exs if ex !== nothing
-    ]
-    # A referent whose value can change between the attempts of one phase other than to a
-    # value the read sets visit: the later attempts of a work item read cells that no read
-    # set holds, so the read set is every cell (`_index_steady`)
-    stable = _stable_columns(c, keys(wrote))
-    all_cells = !all(r -> _index_steady(r, keys(wrote), stable), [read; written])
-    seen = Set{Any}()
-    for r in Iterators.flatten((read, written))
-        all_cells && break
-        all_cells = r === _ALL_CELLS
-        all_cells && break
-        # old and new both stand for c, and a written value's slot conversion (`_as_slot`)
-        # is a no-op on a cell id: one visit per referent
-        conv = r isa Expr && r.head === :call && _callee(r.args[1]) === :_as_slot
-        key = _one_side(conv ? r.args[2] : r)
-        key in seen && continue
-        push!(seen, key)
-        v = _referent_visit(r)
-        all_cells = v === nothing
-        all_cells && break
-        push!(body, v)
-    end
-    # a fold over the population reads every cell: the read set of each cell is every cell
-    if all_cells
-        body = Any[
-            quote
-                for ˍd in 1:length(st.cell.volume)
-                    acc = visit(acc, ˍd)
-                end
-            end,
-        ]
-    end
-    isempty(body) && return nothing
-    return _rgf(:((st, p, c, ctx, visit, acc) -> $(Expr(:block, body..., :(return acc)))))
-end
-
-# The columns of `st.cell` that no copy changes: the cell variables that no on-copy update
-# writes (`wrote`), kinds, births, clusters, generations and the link stores (host phases
-# and events change these). Every other column (volume, surface, moments, Euler numbers,
-# pieces, cluster totals, contact counts) changes with the copies.
-function _stable_columns(c::CompiledPottsSystem, wrote)
-    stable = Set{Symbol}((:kind, :birth, :cluster, :generation))
-    for x in _p(getfield(c, :sys), :variables)
-        i = info(x)
-        i.role === :cell && i.name ∉ wrote && push!(stable, i.name)
-    end
-    for r in getfield(c, :relationships)
-        push!(stable, CorePotts.adjacency_name(r.name))
-    end
-    return stable
-end
-
-# the column `X` that `ex` names as `….cell.X`, else `nothing`
-function _cell_column(ex)
-    ex isa Expr && ex.head === :. && ex.args[2] isa QuoteNode || return nothing
-    b = ex.args[1]
-    return b isa Expr && b.head === :. && b.args[2] == QuoteNode(:cell) ?
-        ex.args[2].value : nothing
-end
-# the columns `ex` reads (`….cell.X`)
-function _cell_columns!(acc, ex)
-    ex isa Expr || return acc
-    x = _cell_column(ex)
-    x === nothing || return push!(acc, x)
-    foreach(a -> _cell_columns!(acc, a), ex.args)
-    return acc
-end
-
-"""
-Whether referent `r`, evaluated for a cell, names at every attempt of a phase a cell that
-the read sets visit. Its value may read the stable columns (`stable`) anywhere. It may read
-a written cell variable (`wrote`) only as its own value, through `ifelse` branches and an
-`Int32` conversion: the read sets visit the written values, which cover that use only, not
-a read in an index, a condition, arithmetic or a query. Every other column changes with
-the copies, and a referent that reads one anywhere, in a condition too (the read set visits
-only the branch taken before the phase), names cells that no read set holds. So does a
-dereference whose referent can die in the phase, unless its value is the cell itself and
-a dead referent reads as 0, no cell.
-"""
-function _index_steady(r, wrote, stable, top = true)
-    r isa Expr || return true
-    f = r.head === :call ? _callee(r.args[1]) : nothing
-    a = r.args
-    steady(x, t = false) = _index_steady(x, wrote, stable, t)
-    f === :_cellval && return _column_steady(a[2], wrote, stable, top) && steady(a[3])
-    # `_slot_read(ctx, column, r)`, `_slot_birth(ctx, cell, r)`: stored values, 0 outside
-    f === :_slot_read && return _column_steady(a[3], wrote, stable, top) && steady(a[4])
-    f === :_slot_birth && return steady(a[4])
-    # `_deref(ctx, column, volume, r, d)`
-    f === :_deref && return top && _zero_value(a[6]) &&
-        _column_steady(a[3], wrote, stable, true) && steady(a[5])
-    # stable values, or 0 for a dead referent
-    f in (:_deref_kind, :_deref_cluster, :_deref_birth) && return top && steady(a[4])
-    f in (:cluster_of, :_birth_at) && return steady(a[3])
-    f === :ifelse && return steady(a[2]) && steady(a[3], top) && steady(a[4], top)
-    r.head === :if && return steady(a[1]) && all(x -> steady(x, top), a[2:end])
-    f in (:Int32, :_as_slot) && length(a) == 2 && return steady(a[2], top)
-    if r.head === :.
-        x = _cell_column(r)
-        x === nothing || return x in stable
-        # the whole cell table, or another part of the state (the ownership): changed
-        return !(a[2] == QuoteNode(:cell) || a[1] === :st)
-    end
-    return all(steady, a)
-end
-_column_steady(col, wrote, stable, top) = (
-    x = _cell_column(col);
-    x === nothing ? _index_steady(col, wrote, stable, false) :
-        x in stable || (top && x in wrote)
-)
-_zero_value(d) = d isa Number ? iszero(d) : d == :(Int32(0))
-
-# Whether on-copy value `x` is `old`, `new` or 0 (or an `ifelse` of these): a cell of the
-# copy, whose referents the read sets already hold
-function _copy_cell_value(x)
-    y = _unwrap(x)
-    y isa Number && return iszero(y)
-    y isa SymbolicUtils.BasicSymbolic || return false
-    SymbolicUtils.isconst(y) && return iszero(SymbolicUtils.unwrap_const(y))
-    i = info(y)
-    i !== nothing && return i.role === :builtin && i.name in (:old, :new)
-    return iscall(y) && operation(y) === ifelse &&
-        all(_copy_cell_value, arguments(y)[2:3])
-end
-
-# The copy-step calls that read another cell's state through a referent, with the
-# positions of their referent arguments in the call (`ex.args`)
-const _REFERENT_READS = (
-    _alive_slot = (4,), _deref = (5,), _deref_volume = (4,), _deref_kind = (4,),
-    _deref_cluster = (4,), _deref_birth = (4,), _count_dead = (6,), _slot_read = (4,),
-    _slot_birth = (4,),
-    _ref_centroid_axis = (5,), _separation_axis = (5, 6),
-)
-# the copy-step calls that scan every cell, and those that read link partners or chain
-# members through the link store at position 6
-const _SCAN_READS = (:_sibling, :_sibling_counted)
-const _LINK_READS = (link_at = "an edge energy", angle_at = "an angle energy")
-
-"""
-Check that every other-cell read in the copy-step code `exs` has a source in the read
-sets: for `link_at` and `angle_at`, an edge or angle energy of the relationship whose store
-the call reads; for a read through a referent, that referent recorded (`refs`), or a
-fold's read set of every cell; for a scan over the cells, the read set of every cell. A
-read without one is a compiler defect.
-"""
-function _check_read_sets(c::CompiledPottsSystem, exs, refs)
-    recorded = Set{Any}(first(t) for t in refs)
-    all_cells = _ALL_CELLS in recorded
-    stores = (
-        link_at = Set{Symbol}(CorePotts.adjacency_name(r) for (r, _) in _edge_energies(c)),
-        angle_at = Set{Symbol}(
-            CorePotts.adjacency_name(r) for (r, _) in _angle_energies(c)
-        ),
-    )
-    defect(f, what) = throw(
-        AssertionError(
-            "the copy step calls `$f` without a read set from $what (internal error: \
-                please report it)"
-        )
-    )
-    # the expressions that `let` binds to local names in scope (the link store `ˍstore`)
-    binds = Dict{Symbol, Any}()
-    function check(ex)
-        ex isa Expr || return nothing
-        ex.head === :let && return check_let(ex)
-        f = ex.head === :call ? _callee(ex.args[1]) : nothing
-        if f in keys(_REFERENT_READS) && !all_cells
-            for i in _REFERENT_READS[f]
-                r = ex.args[i]
-                r isa Expr && r.head === :call && _callee(r.args[1]) === :_count_dead &&
-                    (r = r.args[end])
-                (r isa Integer && iszero(r)) || r in recorded ||
-                    defect(f, "a recorded referent (`$r`)")
-            end
-        elseif f in _SCAN_READS
-            all_cells || defect(f, "every cell")
-        elseif f in keys(_LINK_READS)
-            store = ex.args[6]
-            store isa Symbol && (store = get(binds, store, store))
-            names = _field_names!(Set{Symbol}(), store)
-            isdisjoint(names, stores[f]) && defect(f, _LINK_READS[f])
-        end
-        foreach(check, ex.args)
-        return nothing
-    end
-    function check_let(ex)
-        head = ex.args[1]
-        bs = head isa Expr && head.head === :block ? head.args : Any[head]
-        saved = copy(binds)
-        for b in bs
-            b isa Expr && b.head === :(=) || continue
-            check(b.args[2])
-            b.args[1] isa Symbol && (binds[b.args[1]] = b.args[2])
-        end
-        check(ex.args[2])
-        empty!(binds)
-        merge!(binds, saved)
-        return nothing
-    end
-    foreach(check, exs)
-    return nothing
-end
-
-# the name of a called function `f`, `Potts.f` or `CorePotts.f`, else `nothing`
-_callee(f::Symbol) = f
-_callee(f::Expr) = f.head === :. && f.args[2] isa QuoteNode ? f.args[2].value : nothing
-_callee(f) = nothing
-# the field names that `ex` reads (`x.name`)
-_field_names!(acc, ex) = acc
-function _field_names!(acc, ex::Expr)
-    ex.head === :. && ex.args[2] isa QuoteNode && push!(acc, ex.args[2].value)
-    foreach(a -> _field_names!(acc, a), ex.args)
-    return acc
 end
 
 # ---------------------------------------------------------------------------------------
@@ -904,11 +567,10 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                 extra = (
                     :δsurface => δs, :δeuler => :($T($δe)),
                     :δeuler_full => :($T($(getfield(c, :uses_euler_full) ? δf : δe))),
-                    :δmajor_length => :(
-                        CorePotts.major_length_after(
-                            $T, st.cell, ctx.lattice, $side, prop.x, $dv
-                        )
-                    ),
+                    (
+                        Symbol(:δ, n) => _shape_call(n, T, side, :(prop.x), dv)
+                            for n in _SHAPE_NAMES
+                    )...,
                     _pieces_binds(c, T, side)..., oc_binds...,
                 )
             )
@@ -1195,8 +857,6 @@ function _oncopy_after(c::CompiledPottsSystem, T, rn)
         )
         push!(binds, name => Symbol(:v_oncopy_, j))
         ex = _with_ref_term(() -> lower(u.eq.rhs, _proposal_env(T, rn)), _update_label(u))
-        # a referent that reads this value is evaluated with it (`_reads_function`)
-        _copy_record!(_OnCopyValue(Symbol(:v_oncopy_, j), ex))
         push!(vals, :($(Symbol(:v_oncopy_, j)) = $ex))
     end
     return after, binds, vals
@@ -1217,27 +877,31 @@ end
 # ---------------------------------------------------------------------------------------
 # commit!, constraint, temperature
 
-function _commit_expr(c::CompiledPottsSystem, T)
+# `copy = false`: the trackers' commits and the resets alone, without the `@on_copy`
+# writes (a site that `@create` moves is not a copy)
+function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     rn = getfield(c, :gather_names)
     env = _proposal_env(T, rn)
     body = Any[_PROP_LOCALS]
     vals = Any[]
+    neighbors = Any[]
     writes = Any[]
-    for (j, u) in enumerate(get(getfield(c, :updates), (:on_copy, :proposal), Update[]))
+    us = copy ? get(getfield(c, :updates), (:on_copy, :proposal), Update[]) : Update[]
+    for (j, u) in enumerate(us)
         # the commit may run in parallel (checkerboard): no whole-cell search there
         _reads_global(u.eq.rhs) &&
             throw(ArgumentError("@on_copy: `connected(…; rule = Global())` reads the \
                 whole cell; use it in @constraint or @drive"))
+        if _neighbor_write(u) !== nothing
+            commit = _with_ref_term(() -> _neighbor_commit(u, env), _update_label(u))
+            push!(neighbors, commit)
+            continue
+        end
         v = Symbol(:v_, j)
         ex = _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
         push!(vals, :($v = $ex))
         x, idx = arguments(_unwrap(u.eq.lhs))
         xi = info(x)
-        # a value written to a cell variable: later copies of the phase can read it as a
-        # cell index (`_reads_function`); `nothing` for a cell of the copy, which the read
-        # sets hold
-        xi.role === :cell &&
-            _copy_record!(_WrittenRef(xi.name, _copy_cell_value(u.eq.rhs) ? nothing : ex))
         if xi.role === :cell && (:cell, xi.name) in _uses(u.eq.rhs)
             # a write that reads its own cell value: the lockless checkerboard adds the
             # change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell all count
@@ -1251,6 +915,9 @@ function _commit_expr(c::CompiledPottsSystem, T)
         end
     end
     append!(body, vals)
+    # neighbor writes, before any other write: each reads the state before the copy's
+    # writes (mtkcompile checks the reads, `_check_neighbor_writes`)
+    append!(body, neighbors)
     getfield(c, :uses_surface) &&
         push!(
         body,
@@ -1342,6 +1009,36 @@ function _write(lhs, v, env)
         return :(@inbounds $a[$j] = convert(eltype($a), $v))
     end
     throw(PottsCompileError("@on_copy can assign site or cell variables, not `$(xi.name)`"))
+end
+
+# A neighbor write `x[n] ~ rhs for n in R(target) if cond` (D-051 Q7): a loop over the
+# relation's offsets from the target that writes `x` at each site of the lattice where
+# `cond` holds. The checkerboard's spacing counts the relation's radius as the write
+# distance (`Footprint(; write)`), so no other work item reads or writes these sites
+# meanwhile. The offsets reach distinct sites, none of them the target: `CorePotts.relation`
+# refuses a relation that aliases on a short periodic axis (shorter than 2w + 1) at build.
+# `rhs` is evaluated once per written site, its parts that do not read `n` included.
+function _neighbor_commit(u, env)
+    w = _neighbor_write(u)
+    nsym = Symbol(nameof(_unwrap(w.n)))
+    len, offs = _gather_offsets(w.relation, env)
+    x0, y, k, ins = map(p -> Symbol(p, :_, nsym), (:x0, :y, :k, :in))
+    a = :(st.site.$(info(w.x).name))
+    condc = lower(w.cond, env)
+    rhs = lower(u.eq.rhs, env)
+    return quote
+        let $x0 = CorePotts.coordinates(ctx.lattice, $(lower(w.anchor, env)))
+            for $k in 1:($len)
+                # bounds: k ≤ the length of the offset table
+                $ins, $y = CorePotts.shift(ctx.lattice, $x0, @inbounds $offs[$k])
+                if $ins
+                    $nsym = CorePotts.linear_index(ctx.lattice, $y)
+                    # bounds: `shift` returned a site inside the lattice
+                    $condc && (@inbounds $a[$nsym] = convert(eltype($a), $rhs))
+                end
+            end
+        end
+    end
 end
 
 function _constraint_expr(c::CompiledPottsSystem, T)
@@ -2008,7 +1705,7 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
-        lc.daughter_kind, lc.transition!, lc.retire
+        lc.daughter_kind, lc.transition!, lc.retire, lc.create
     )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
@@ -2226,8 +1923,8 @@ const _CELL_HELPER_READS = Dict{String, Tuple{Vararg{Symbol}}}(
         (:volume, :anchor, :m1),
     "CorePotts.centroid_position" => (:volume, :anchor, :m1), "Potts._centroid_axis" =>
         (:volume, :anchor, :m1),
-    "Potts._displacement_axis" => (:volume, :anchor, :m1), "CorePotts.major_length" =>
-        (:volume, :m1, :m2),
+    "Potts._displacement_axis" => (:volume, :anchor, :m1),
+    ("CorePotts.$n" => (:volume, :m1, :m2) for n in _SHAPE_NAMES)...,
     "CorePotts.cluster_of" => (:cluster,)
 )
 # (the reference helpers `Potts._deref_*`, `_sibling`, `_birth` are not listed: code calling
@@ -3082,7 +2779,7 @@ end
 # (`Lifecycle.every`: the other MCS skip the trigger kernel and its host sync), and a rule
 # whose `n` is not `g` is gated inside the trigger by `_cadence_gate`. A model whose rules
 # share one cadence (the default `Every(1)` included) generates no modulo gate at all.
-# `@transition` and `@retire` rules take the same path (`_lifecycle_rules`).
+# `@transition`, `@retire` and `@create` rules take the same path (`_lifecycle_rules`).
 _lifecycle_every(rules) = isempty(rules) ? 1 : gcd((r.every for r in rules)...)
 _cadence_gate(n, g) = n == g ? nothing : :(mcs % $n == 0)
 _gated(gate, test) = gate === nothing ? test : :($gate && $test)
@@ -3100,10 +2797,13 @@ function _overlapping_rules(divisions)
     return false
 end
 
-# The lifecycle rules of a model, each with its cadence: retirements, transitions, divisions
+# The lifecycle rules of a model, each with its cadence: retirements, transitions,
+# divisions, creations
 function _lifecycle_rules(c::CompiledPottsSystem)
     s = getfield(c, :sys)
-    return Any[_p(s, :retirements); _p(s, :transitions); getfield(c, :divisions)]
+    return Any[
+        _p(s, :retirements); _p(s, :transitions); getfield(c, :divisions); _p(s, :creates)
+    ]
 end
 
 # Rule indices. With `@transition` rules every event names its rules (`ruled_event`): the
@@ -3209,8 +2909,8 @@ function _lifecycle(c::CompiledPottsSystem, T)
     cellids = filter(i -> getfield(c, :divisions)[i].domain isa CellDomain, ids)
     clusterids = filter(i -> getfield(c, :divisions)[i].domain isa ClusterDomain, ids)
     return CorePotts.Lifecycle(
-        trigger; normal = _division_normal(getfield(c, :divisions)[cellids], T),
-        cluster_normal = _division_normal(getfield(c, :divisions)[clusterids], T),
+        trigger; normal = _division_normal(c, cellids, T, ruled),
+        cluster_normal = _division_normal(c, clusterids, T, ruled),
         divide! = _division_rules(c, cellids, T, :parent, ruled),
         cluster_divide! = _division_rules(
             c, clusterids, T, :(CorePotts.cluster_of(st.cell, parent)), ruled
@@ -3218,7 +2918,70 @@ function _lifecycle(c::CompiledPottsSystem, T)
         every = g, rules = ruled, release = _release(c),
         owner_changed = _ownership_hook(c, T),
         daughter_kind = _daughter_kind_rule(c, T, ruled), kind = _transition_kind(c),
-        transition! = _transition_rules(c, T), retire = _retire_to(c, T)
+        transition! = _transition_rules(c, T), retire = _retire_to(c, T),
+        create = _create_cells(c, T)
+    )
+end
+
+# `@create` (D-345): the `CorePotts.CreateCells` of the model's creation rules, else
+# `nothing`. Per rule `j`: the trigger's decision and ball (model scope, on the state
+# before the round), the cell defaults of a new cell of kind `k` (`init!`), its rule values
+# (`set!`, in the new cell's scope, after its sites moved; every value is computed before
+# any is written) and the commit of one moved site (the model's commit without `@on_copy`)
+function _create_cells(c::CompiledPottsSystem, T)
+    sys = getfield(c, :sys)
+    rs = _p(sys, :creates)
+    isempty(rs) && return nothing
+    rn = getfield(c, :gather_names)
+    g = _lifecycle_every(_lifecycle_rules(c))
+    menv = _model_env(T, rn; key = :key)
+    N = length(_p(sys, :lattice).dims)
+    zc = Expr(:tuple, (:(zero($T)) for _ in 1:N)...)
+    fires = Any[]
+    sets = Any[]
+    kinds = Int32[]
+    for (j, r) in enumerate(rs)
+        k = _create_kind(sys, r)
+        push!(kinds, Int32(k))
+        center = Expr(:tuple, (:($T($(lower(x, menv)))) for x in r.center)...)
+        test = _gated(_cadence_gate(r.every, g), lower(r.when, menv))
+        radius = :($T($(lower(r.radius, menv))))
+        push!(fires, :(j == $j && $test && return (true, $center, $radius)))
+        isempty(r.rules) && continue
+        env = _cell_env(T, :d, rn; kind = :(Int32($k)), mcs = :mcs, key = :key)
+        vals = Any[]
+        writes = Any[]
+        for (q, (x, v)) in enumerate(r.rules)
+            tmp = Symbol(:v, q)
+            push!(vals, :($tmp = $(lower(v, env))))
+            # bounds: d is a cell id ≤ capacity (the lifecycle's free slot)
+            push!(writes, :(@inbounds st.cell.$(info(x).name)[d] = $tmp))
+        end
+        push!(sets, :(j == $j && $(Expr(:block, vals..., writes..., :(return nothing)))))
+    end
+    trigger = _rgf(
+        :(
+            (st, p, ctx, key, mcs, j) -> begin
+                $(fires...)
+                return (false, $zc, zero($T))
+            end
+        )
+    )
+    inits = _cell_default_inits(c, T)
+    init! = if isempty(inits)
+        CorePotts.no_create_init
+    else
+        _rgf(:((st, p, ctx, key, mcs, d, k) -> $(Expr(:block, inits..., nothing))))
+    end
+    set! = if isempty(sets)
+        CorePotts.no_create_set
+    else
+        _rgf(:((st, p, ctx, key, mcs, d, j) -> $(Expr(:block, sets..., nothing))))
+    end
+    return CorePotts.CreateCells(
+        trigger; kinds = Tuple(kinds),
+        skip_frozen = Tuple(r.frozen === :skip for r in rs), init!, set!,
+        commit! = _rgf(_commit_expr(c, T; copy = false))
     )
 end
 
@@ -3358,6 +3121,51 @@ function _convert_pass(c::CompiledPottsSystem, T, v::ConvertSpec)
     return _with_ref_term(() -> _convert_pass_fns(c, T, v), _convert_label(v))
 end
 
+# The cell variables of a new slot `d` of kind `k` at their declared defaults (E1), and
+# so its previous-value snapshot (`x__pre`) and its tick scratch (`x__tick`) where it has
+# them: statements of a function of `st`, `d` and `k` (`@convert`, `@create`)
+function _cell_default_inits(c::CompiledPottsSystem, T)
+    rn = getfield(c, :gather_names)
+    kenv = LowerEnv(T, :cell, Dict{Symbol, Any}(:kind => :k), rn)
+    pre = Set{Symbol}(
+        n
+            for (scope, n) in Iterators.flatten(values(getfield(c, :pre_snapshots)))
+            if scope === :cell
+    )
+    tick = if _tick_scratch(c)
+        Set{Symbol}(
+            info(x).name for b in getfield(c, :discrete) if b.scope === :cell
+                for x in b.slots
+        )
+    else
+        Set{Symbol}()
+    end
+    inits = Any[]
+    for x in _p(getfield(c, :sys), :variables)
+        i = info(x)
+        i.role === :cell || continue
+        val = if get(i.options, :reference, false) === true
+            :(Int32($(Int(i.default))))
+        elseif i.default isa Real && !_is_symbolic(i.default)
+            T(i.default)
+        else
+            :($T($(lower(i.default, kenv))))
+        end
+        cols = Symbol[i.name]
+        i.name in pre && push!(cols, Symbol(i.name, :__pre))
+        i.name in tick && push!(cols, _tick_scratch_name(i.name))
+        if length(cols) == 1
+            # d ∈ 1:capacity (a free slot)
+            push!(inits, :(@inbounds st.cell.$(i.name)[d] = $val))
+        else
+            v0 = Symbol(:init_, i.name)
+            # d ∈ 1:capacity
+            push!(inits, :($v0 = $val), (:(@inbounds st.cell.$n[d] = $v0) for n in cols)...)
+        end
+    end
+    return inits
+end
+
 function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
     rn = getfield(c, :gather_names)
     # the entity (a live cell): its `from` and `to` in its own (cell) scope
@@ -3398,45 +3206,8 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
         )
     )
     # a slot the pass allocates for kind `k`: every cell variable at its declared default
-    # for that kind (E1; nothing is copied from the slot's dead predecessor), and so its
-    # previous-value snapshot (`x__pre`) and its tick scratch (`x__tick`) where it has them
-    kenv = LowerEnv(T, :cell, Dict{Symbol, Any}(:kind => :k), rn)
-    pre = Set{Symbol}(
-        n
-            for (scope, n) in Iterators.flatten(values(getfield(c, :pre_snapshots)))
-            if scope === :cell
-    )
-    tick = if _tick_scratch(c)
-        Set{Symbol}(
-            info(x).name for b in getfield(c, :discrete) if b.scope === :cell
-                for x in b.slots
-        )
-    else
-        Set{Symbol}()
-    end
-    inits = Any[]
-    for x in _p(getfield(c, :sys), :variables)
-        i = info(x)
-        i.role === :cell || continue
-        val = if get(i.options, :reference, false) === true
-            :(Int32($(Int(i.default))))
-        elseif i.default isa Real && !_is_symbolic(i.default)
-            T(i.default)
-        else
-            :($T($(lower(i.default, kenv))))
-        end
-        cols = Symbol[i.name]
-        i.name in pre && push!(cols, Symbol(i.name, :__pre))
-        i.name in tick && push!(cols, _tick_scratch_name(i.name))
-        if length(cols) == 1
-            # d ∈ 1:capacity (a free slot)
-            push!(inits, :(@inbounds st.cell.$(i.name)[d] = $val))
-        else
-            v0 = Symbol(:init_, i.name)
-            # d ∈ 1:capacity
-            push!(inits, :($v0 = $val), (:(@inbounds st.cell.$n[d] = $v0) for n in cols)...)
-        end
-    end
+    # for that kind (E1; nothing is copied from the slot's dead predecessor)
+    inits = _cell_default_inits(c, T)
     init! = _rgf(
         :(
             (st, p, ctx, key, mcs, d, k) -> begin
@@ -3597,6 +3368,7 @@ function _lifecycle_label(sys::PottsSystem)
     secs = String[]
     isempty(_p(sys, :retirements)) || push!(secs, "@retire")
     isempty(_p(sys, :transitions)) || push!(secs, "@transition")
+    isempty(_p(sys, :creates)) || push!(secs, "@create")
     (isempty(secs) || !isempty(_p(sys, :divisions))) && push!(secs, "@divide")
     return join(secs, " or ")
 end
@@ -3637,28 +3409,89 @@ function _release(c::CompiledPottsSystem)
     )
 end
 
-# the plane of one domain's divisions (the rules of a domain share it)
-function _division_normal(divisions, T)
+# The plane and side of one domain's divisions (the rules `ids` of the model). Rules that
+# share one plane and side give that plane: a CorePotts functor or a function of the cell,
+# wrapped in `CorePotts.SidedPlane` for `RandomSide()` (the default). Otherwise one function
+# branches on the rule that fired, in declaration order: on its kinds, which identify it
+# when no two rules of a domain share a kind (the root's kind, for a cluster division), else
+# (`ruled`) on the rule index (a `CorePotts.RuledPlane`). A `RandomSide()` rule draws the
+# coin of `SidedPlane` (`CorePotts.random_side`).
+function _division_normal(c::CompiledPottsSystem, ids, T, ruled)
+    divisions = getfield(c, :divisions)[ids]
     isempty(divisions) && return CorePotts.AlongMinorAxis{T}()
-    alongs = unique(
-        d -> d.along isa Tuple ? ("tuple", d.along) : typeof(d.along),
-        divisions
-    )
-    length(alongs) == 1 ||
-        throw(ArgumentError("divisions of one domain with different planes are not \
-            supported yet"))
-    along = divisions[1].along
-    if along isa AlongMinor
-        return CorePotts.AlongMinorAxis{T}()
-    elseif along isa AlongMajor
-        return CorePotts.AlongMajorAxis{T}()
-    elseif along isa AlongRandom
-        return CorePotts.RandomPlane{T}()
+    if length(unique(_plane_key, divisions)) == 1
+        normal = _division_plane(c, divisions[1].along, T)
+        divisions[1].side isa CorePotts.RandomSide || return normal
+        return CorePotts.SidedPlane(normal, CorePotts.RandomSide())
+    end
+    branches = map(ids) do i
+        d = getfield(c, :divisions)[i]
+        n = _plane_expr(c, d.along, T)
+        v = d.side isa CorePotts.RandomSide ?
+            :(CorePotts.random_side($n, st, key, mcs, c)) : n
+        test = if ruled
+            _division_fired(i, _rule_base(c))
+        else
+            _kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)
+        end
+        return test, v
+    end
+    # the last rule is the fallback (a division event names one of the rules), so every
+    # path returns the same tuple type
+    body = last(branches)[2]
+    for (test, v) in reverse(branches[1:(end - 1)])
+        body = Expr(:if, test, v, body)
+    end
+    ruled || return _rgf(:((st, p, ctx, key, mcs, c) -> $body))
+    return CorePotts.RuledPlane(_rgf(:((st, p, ctx, key, mcs, c, rule) -> $body)))
+end
+# rules of one key divide on the same plane and side
+_plane_key(d) = (d.along isa Tuple ? ("tuple", d.along) : typeof(d.along), d.side)
+_division_plane(c, ::AlongMinor, T) = CorePotts.AlongMinorAxis{T}()
+_division_plane(c, ::AlongMajor, T) = CorePotts.AlongMajorAxis{T}()
+_division_plane(c, ::AlongRandom, T) = CorePotts.RandomPlane{T}()
+_division_plane(c, along::Tuple, T) =
+    _rgf(:((st, p, ctx, key, mcs, c) -> $(_plane_expr(c, along, T))))
+# The normal of a plane in a function of `(st, p, ctx, key, mcs, c)`: a CorePotts functor's
+# call; or a normal vector: numbers (as written), or cell-scope expressions of the dividing
+# cell (the root, for a cluster division) before the division
+_plane_expr(c, ::AlongMinor, T) = :(CorePotts.AlongMinorAxis{$T}()(st, p, ctx, key, mcs, c))
+_plane_expr(c, ::AlongMajor, T) = :(CorePotts.AlongMajorAxis{$T}()(st, p, ctx, key, mcs, c))
+_plane_expr(c, ::AlongRandom, T) = :(CorePotts.RandomPlane{$T}()(st, p, ctx, key, mcs, c))
+function _plane_expr(c, along::Tuple, T)
+    all(v -> v isa Real && !(v isa Num), along) &&
+        return Expr(:tuple, map(v -> T(v), along)...)
+    env = _cell_env(T, :c, getfield(c, :gather_names); mcs = :mcs, key = :key)
+    return Expr(:tuple, map(v -> :($T($(lower(v, env)))), along)...)
+end
+
+# A division state rule's environment: the parent's, with `daughter` (1) bound
+_division_env(T, rn) = _cell_env(
+    T, :parent, rn; mcs = :mcs, key = :key, extra = (:daughter => :(Int32(1)),)
+)
+# The two values of a division state rule evaluated for each cell. A rule reading `daughter`
+# reads each cell's own state (its trackers, id and draws; `daughter` is 1 for the cell
+# that keeps the parent's id, 2 for the new cell). Otherwise a drawing rule (D-150) reads
+# the parent, and only its draws are keyed by each cell's id and generation (the new
+# cell's generation is already incremented).
+function _division_values(r, T, rn)
+    vp = lower(r, _division_env(T, rn))
+    vd = if _uses_builtin(r, :daughter)
+        lower(
+            r, _cell_env(
+                T, :daughter, rn; mcs = :mcs, key = :key,
+                extra = (:daughter => :(Int32(2)),)
+            )
+        )
     else
-        return _rgf(
-            :((st, p, ctx, key, mcs, c) -> $(Expr(:tuple, map(v -> T(v), along)...)))
+        lower(
+            r, _cell_env(
+                T, :parent, rn; mcs = :mcs, key = :key,
+                extra = (:__draw => (:key, :mcs, _cell_entity(:daughter)),)
+            )
         )
     end
+    return vp, vd
 end
 
 # daughter state rules of one domain (the rules `ids` of the model). Each runs for the rule
@@ -3683,25 +3516,15 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
                     block, :(@inbounds st.cell.$name[parent] /= 2),
                     :(@inbounds st.cell.$name[daughter] = st.cell.$name[parent])
                 )
-            elseif _has_draw(r)
-                # a drawing rule is evaluated for each daughter (D-150): the parent's draws
-                # are keyed by its id and generation, the daughter's by hers (her generation
-                # is already incremented); everything else reads the parent
-                vp = lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key))
-                vd = lower(
-                    r,
-                    _cell_env(
-                        T, :parent, rn; mcs = :mcs, key = :key,
-                        extra = (:__draw => (:key, :mcs, _cell_entity(:daughter)),)
-                    )
-                )
+            elseif _uses_builtin(r, :daughter) || _has_draw(r)
+                vp, vd = _division_values(r, T, rn)
                 push!(
                     block, :(vp = $vp), :(vd = $vd),
                     :(@inbounds st.cell.$name[parent] = vp),
                     :(@inbounds st.cell.$name[daughter] = vd)
                 )
             else
-                v = lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key))
+                v = lower(r, _division_env(T, rn))
                 push!(
                     block, :(v = $v), :(@inbounds st.cell.$name[parent] = v),
                     :(@inbounds st.cell.$name[daughter] = v)

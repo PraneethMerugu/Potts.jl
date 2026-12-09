@@ -131,7 +131,13 @@ const _ACC_LOG_LOST = 11
 # removed cells whose destination chain (`RetireTo`) did not end within `_RETIRE_LINKS`
 # links: their sites went to the medium (`stats.lifecycle.retire_unresolved`)
 const _ACC_UNRESOLVED = 12
-const _NACC = 12
+# `CreateCells`: the cells created, the sites skipped (their owner was in an event), the
+# creations without a site (not born) and those without a free slot
+const _ACC_CREATED = 13
+const _ACC_CREATE_SKIPPED = 14
+const _ACC_CREATE_EMPTY = 15
+const _ACC_CREATE_DEFERRED = 16
+const _NACC = 16
 
 # the longest destination chain of a removed cell (D-332 P1: four pointer-doubling steps)
 const _RETIRE_LINKS = 16
@@ -250,6 +256,7 @@ end
 _plane(::AlongMinorAxis, ::Type{T}) where {T} = AlongMinorAxis{T}()
 _plane(::AlongMajorAxis, ::Type{T}) where {T} = AlongMajorAxis{T}()
 _plane(::RandomPlane, ::Type{T}) where {T} = RandomPlane{T}()
+_plane(s::SidedPlane, ::Type{T}) where {T} = SidedPlane(_plane(s.normal, T), s.side)
 _plane(normal, ::Type) = normal
 
 """The standard-rule refresh of the frozen mask, `(; frozen, kinds)`, when the mask follows
@@ -277,7 +284,7 @@ lc, refresh)` and `dv`, and `task` the task that converted them. A reconversion 
 the scan, the walk and `args` again to the integrator's objects and the pipeline's own
 buffers (`scan`, `walk`, `events`, `rec`, `dv`).
 """
-mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, G, L}
+mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, C, DV, E, R, G, L}
     scan::S
     walk::W
     const hooks::H
@@ -285,6 +292,7 @@ mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, DV, E, R, G, L}
     const cells!::K
     const rules!::X     # the transition rules (`nothing` without a rule)
     const slots!::Q     # the launches over the slots of a model with clusters
+    const create!::C    # the creation stages (`lifecycle_create.jl`), or nothing
     const items::Int    # work items of the cells kernel (the walk's grid)
     const dv::DV
     const events::E     # the normalized event code per cell
@@ -315,6 +323,7 @@ function LifecyclePipeline(
         acc = z(Int32, _NACC), mask = z(Int64, 4),
         mcnt = _sum_zeros(backend, site_index_type(nsite), 3),
     )
+    _lcc_check(lc.create, st)
     lc.retire === nothing || isempty(_lc_pieces(st.cell)) || throw(
         ArgumentError(
             "lifecycle: a `RetireTo` (`@retire … sites => ref`) cannot keep the `pieces` \
@@ -325,6 +334,7 @@ function LifecyclePipeline(
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),
         normal = z(T, N, cap), center = z(T, N, cap), cl = _lc_cluster_bufs(z, st, T, cap),
         rt = _lc_retire_bufs(z, st, lc.retire, cap),
+        cr = _lcc_bufs(z, lc.create, T, N, cap),
     )
     events = z(Int32, cap)
     L = log_rows === nothing ? 2 * cap : Int(log_rows)
@@ -355,7 +365,7 @@ function LifecyclePipeline(
     return LifecyclePipeline(
         scan, walk, hooks, args, cells!,
         _lc_rules_kernel(backend, walk.lanes, lc.transition!),
-        _lc_slots!(backend, walk.lanes),
+        _lc_slots!(backend, walk.lanes), _lcc_kernel(backend, lc.create),
         walk.chunks * walk.lanes, dv, events, rec, log, 0,
         zeros(Int64, _LOG_FIELDS, log === nothing ? 0 : L), _LogRecord[],
         merge(o, (; dv)), current_task(), zeros(Int32, _NACC),
@@ -449,6 +459,7 @@ function _lc_host(o, events, rec, dv, log)
         links, births = _births(st), log, o.refresh,
         cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
         rt = _lc_retire_args(rec.rt, lc.retire),
+        cr = _lcc_args(rec.cr, lc.create),
     )
 end
 
@@ -634,8 +645,12 @@ function _run_pipeline!(
     )
     mcs % lc.every != 0 && return _run_before(lc.before, st, p, ctx, key, mcs, backend)
     n, ev = _lc_run_round!(D, p, mcs, 1, backend, stats)
-    (ev && D.rec.rt !== nothing) || return n
-    return n + first(_lc_run_round!(D, p, mcs, 2, backend, stats))
+    if ev && D.rec.rt !== nothing
+        n += first(_lc_run_round!(D, p, mcs, 2, backend, stats))
+    end
+    # the creations (`CreateCells`), their own round after the events (D-332 P1, D-345)
+    a = _with_round(D.args, _lc_round(D.rec.rt, p, mcs, 1))
+    return n + _lcc_apply!(D.create!, D, a, backend)
 end
 
 """Enqueue round `phase` of MCS `mcs` (`_run_pipeline!`). Returns the number of launches
@@ -645,6 +660,8 @@ function _lc_run_round!(D::LifecyclePipeline, p, mcs, phase, backend, stats)
     n = _lc_prepare!(D, a, a.cl)
     allocation_count!(D.scan, _lc_count, a)
     n += 1
+    # the creation triggers read the state before the round, after `before`
+    phase == 1 && (n += _lcc_trigger!(D.create!, a))
     _events_on(stats, backend, D) ||
         return (n + _lc_quiet_reroot!(D, a, a.cl, stats), false)
     _lc_log_bound!(D.log, D, stats)
@@ -827,6 +844,10 @@ function _fold_lifecycle!(
     s.empty_daughters += δ(_ACC_EMPTY)
     s.log_lost += δ(_ACC_LOG_LOST)
     s.retire_unresolved += δ(_ACC_UNRESOLVED)
+    s.creations += δ(_ACC_CREATED)
+    s.create_skipped += δ(_ACC_CREATE_SKIPPED)
+    s.create_empty += δ(_ACC_CREATE_EMPTY)
+    s.create_deferred += δ(_ACC_CREATE_DEFERRED)
     nocluster = δ(_ACC_NOCLUSTER)
     badtrans = δ(_ACC_BADTRANS)
     invalid = δ(_ACC_INVALID)
@@ -1180,7 +1201,8 @@ rule, and its centroid's offset along the plane; any other event's offset is 0."
     @inbounds rec.kd[k] = _daughter_kind(
         a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, raw
     ) % Int32
-    _lc_plane!(rec, st.cell, k, c, a.normal(st, a.p, a.ctx, a.key, a.mcs, c))
+    n = _plane_of(a.normal, st, a.p, a.ctx, a.key, a.mcs, c, raw)
+    _lc_plane!(rec, st.cell, k, c, n)
     return nothing
 end
 @inline function _lc_split!(cl, a, c, k, d, raw, kn)
@@ -1195,7 +1217,7 @@ end
     @inbounds a.rec.kd[k] = _daughter_kind(
         a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, rr
     ) % Int32
-    n, s = _lc_cluster_plane(cl, a, r, c)
+    n, s = _lc_cluster_plane(cl, a, r, c, rr)
     _lc_plane!(a.rec, st.cell, k, c, n)
     @inbounds cl.b.bias[k] = s
     return nothing
@@ -1213,10 +1235,11 @@ end
 """
 The plane of cluster `r`'s division at its member `c`: `cluster_normal` evaluated on the
 cluster's moments, summed exactly in `Int64` about the root's anchor over its live
-members (the removed ones too), and the offset of `c`'s centroid from the
-cluster centroid along the normal. Returns `(normal, offset)`.
+members (the removed ones too), with the root's event code `rr` (its rule), and the
+offset of `c`'s centroid from the cluster centroid along the normal. Returns
+`(normal, offset)`.
 """
-@inline function _lc_cluster_plane(cl, a, r, c)
+@inline function _lc_cluster_plane(cl, a, r, c, rr)
     st = a.st
     cell = st.cell
     lat = a.lat
@@ -1242,7 +1265,8 @@ cluster centroid along the normal. Returns `(normal, offset)`.
             m1 = _OneColumn(m1K), m2 = _OneColumn(m2K),
         )
     )
-    n = cl.cnormal((; ownership = st.ownership, cell = cellK), a.p, a.ctx, a.key, a.mcs, r)
+    stK = (; ownership = st.ownership, cell = cellK)
+    n = _plane_of(cl.cnormal, stK, a.p, a.ctx, a.key, a.mcs, r, rr)
     cK = centroid(T, cellK, lat, r)
     cm = centroid(T, cell, lat, c)
     δ = _min_image(T, lat, ntuple(q -> cm[q] - cK[q], Val(N)))
@@ -1273,13 +1297,18 @@ daughter is the record target (`_lc_target`)."""
     N = ndims(a.lat)
     rec = a.rec
     T = eltype(rec.normal)
+    # bounds: k ≤ the listed events ≤ the capacity, the length of the records
+    normal = ntuple(q -> @inbounds(rec.normal[q, k]), Val(N))
+    # bounds: as above
+    center = ntuple(q -> @inbounds(rec.center[q, k]), Val(N))
+    bias = _lc_bias(a.cl, k, T)
+    eps_big, base_tol = _side_bounds(center, normal, bias)
     return (;
         # bounds: k ≤ the listed events ≤ the capacity, the length of the records
         c = c % Int32, d = _lc_tgt(a, k, d) % Int32, kn = @inbounds(rec.kn[k]),
         kd = @inbounds(rec.kd[k]), removed = @inbounds(rec.removed[k]), lat = a.lat,
-        normal = ntuple(q -> @inbounds(rec.normal[q, k]), Val(N)),
-        center = ntuple(q -> @inbounds(rec.center[q, k]), Val(N)),
-        anchor = _lc_anchor(a.moments, a.st.cell, c, Val(N)), bias = _lc_bias(a.cl, k, T),
+        normal, center, anchor = _lc_anchor(a.moments, a.st.cell, c, Val(N)), bias,
+        eps_big, base_tol,
     )
 end
 # the anchor of cell `c`; `nothing` without the moment trackers (no division reads it)
@@ -1316,16 +1345,56 @@ _walk_replays(::typeof(_lc_owner)) = Val(true)
 (anchor `a`); without the moment trackers (`a = nothing`) there is no division."""
 @inline _lc_side(::Nothing, e, x) = false
 @inline function _lc_side(a, e, x)
-    N = ndims(e.lat)
-    T = eltype(e.normal)
-    δ = min_image(e.lat, x, a)
-    offset = embed(e.lat, ntuple(q -> T(δ[q]) - e.center[q], Val(N)))
-    side = e.bias
-    for q in 1:N
-        side += T(offset[q]) * e.normal[q]
-    end
-    return side > 0
+    return _daughter_side(
+        e.lat, min_image(e.lat, x, a), e.center, e.normal, e.bias, e.eps_big, e.base_tol
+    )
 end
+"""
+Rounding bound factors of `_daughter_side` that stay constant over a division event:
+`eps_big = _SIDE_ULPS * eps(T) * max|nᵢ|` and
+`base_tol = _SIDE_ULPS * eps(T) * (‖center‖₁ max|nᵢ| + |bias|)`.
+"""
+@inline function _side_bounds(
+        center::NTuple{N, T}, normal::NTuple{N, T}, bias::T
+    ) where {N, T}
+    big = zero(T)
+    csum = zero(T)
+    for q in 1:N
+        big = max(big, abs(normal[q]))
+        csum += abs(center[q])
+    end
+    tol = T(_SIDE_ULPS) * eps(T)
+    return tol * big, tol * (csum * big + abs(bias))
+end
+"""
+Whether the site at offset `δ` from the anchor lies on the daughter's side of the plane
+through `center` (relative to the anchor) with `normal` and offset `bias`. A site on the
+plane stays with the cell (`CanonicalSide`): the offset along the normal must exceed its
+rounding bound, `_SIDE_ULPS` units of `eps(T)` times `(‖δ‖₁ + ‖center‖₁) max|nᵢ| + |bias|`,
+so that rounding (of the centroid, the embedding or the normal, whose components carry
+errors relative to its largest one: `cos(π/2) ≠ 0`) does not move a site that lies on the
+plane in exact arithmetic.
+"""
+@inline function _daughter_side(lat, δ, center, normal, bias)
+    eps_big, base_tol = _side_bounds(center, normal, bias)
+    return _daughter_side(lat, δ, center, normal, bias, eps_big, base_tol)
+end
+@inline function _daughter_side(lat, δ, center, normal, bias, eps_big, base_tol)
+    N = ndims(lat)
+    T = eltype(normal)
+    offset = embed(lat, ntuple(q -> T(δ[q]) - center[q], Val(N)))
+    side = bias
+    reach = zero(T)
+    for q in 1:N
+        side += T(offset[q]) * normal[q]
+        reach += abs(T(δ[q]))
+    end
+    return side > reach * eps_big + base_tol
+end
+# the rounding bound of `_daughter_side` in units of eps: the offset sums at most 3 axes,
+# each a subtraction, an embedding (coefficients of size ≤ 1) and a product, on a centroid
+# and a normal that carry a few rounding errors of their own
+const _SIDE_ULPS = 32
 
 """
 The target hook (regions, after the walked prefix is known): the record target of walked
@@ -1435,6 +1504,9 @@ cell and the daughter lose their links (their partners drop them)."""
     st = a.st
     # a removal's target is no daughter: it adds the sites and keeps its columns and links
     d = @inbounds(a.rec.removed[k]) ? Int32(0) : _lc_tgt(a, k, d0)
+    # the cell and its daughter are in an event of the MCS: a creation skips their sites
+    _lcc_busy!(a.cr, c, a.mcs)
+    d > 0 && _lcc_busy!(a.cr, d, a.mcs)
     if d > 0
         map(_CopyColumn(c, d), a.cols)
         @inbounds st.cell.generation[d] += one(eltype(st.cell.generation))

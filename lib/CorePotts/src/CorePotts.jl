@@ -35,6 +35,8 @@ export CPMState, ownership, cell_kinds, cell_generations, volumes, initial_state
 export euler_change, commit_euler!, recompute_euler
 export recompute_pieces
 export ContactCount, ContactCounts, commit_contact_count!, recompute_contact_count
+export ContactPairs, contact_pair_state, commit_contact_pairs!, pair_slot, pair_contacts,
+    pair_point
 export init_moments, commit_moments!, centroid, centroid_shift, covariance,
     principal_moments, cell_shape, major_length, major_length_after, min_image
 export commit_site_sum!, recompute_site_sum, commit_site_min!, recompute_site_min!
@@ -51,7 +53,7 @@ export is_boundary_site, count_neighbors, CellReduce, ContactGraph, contact_grap
 export Lifecycle, SiteSum, SiteMin, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER,
     EVENT_REMOVE,
     EVENT_TRANSITION, AlongMinorAxis,
-    AlongMajorAxis, RandomPlane,
+    AlongMajorAxis, RandomPlane, RandomSide, CanonicalSide, SidedPlane,
     principal_axis, rebuild_trackers!, with_capacity
 export empty_links, linked, link_count, link_slot, add_link!, remove_link!,
     remove_incident!,
@@ -84,7 +86,12 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
-    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo
+    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo,
+    CreateCells, no_create_init, no_create_set, PAIR_STATUS
+# The moment-tensor descriptors of a cell, and their values after a copy (generic names, so
+# public and not exported: Potts re-exports every CorePotts export)
+public minor_length, minor_length_after, eccentricity, eccentricity_after, orientation,
+    orientation_after, polar_moment, polar_moment_after
 
 # The interface the symbolic layer (Potts) builds problems and generates code against: hooks
 # it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the
@@ -93,7 +100,7 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
 # page lists it apart).
 const MODEL_COMPILER_INTERFACE = (
     :AbstractBoundary, :AbstractRelationSpec, :run_phases, :link_frame, :link_at,
-    :maxdegree, :angle_at, :read_cell, :check_algorithm,
+    :maxdegree, :angle_at, :read_cell,
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :fold_failed!, :bump!, :atomic_add!, :cv_write!,
@@ -103,7 +110,7 @@ const MODEL_COMPILER_INTERFACE = (
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,
     :parameter_setter, :name_setter, :symbol_setter, :stream_id, :praw, :table_values,
-    :proposal_relation,
+    :proposal_relation, :per_length_scale,
 )
 eval(Expr(:public, MODEL_COMPILER_INTERFACE...))
 
@@ -116,6 +123,7 @@ include("model.jl")
 include("geometry.jl")
 include("phases.jl")
 include("contact_counts.jl")
+include("contact_pairs.jl")
 include("transfers.jl")
 include("fields.jl")
 include("drives.jl")
@@ -130,6 +138,7 @@ include("lifecycle.jl")
 include("allocation_scan.jl")
 include("site_walk.jl")
 include("lifecycle_pipeline.jl")
+include("lifecycle_create.jl")
 include("convert.jl")
 include("convert_pipeline.jl")
 include("trackers.jl")

@@ -1,15 +1,20 @@
-# Phase 1 shadow of the CPU suites on GitHub-hosted runners
-# (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.2, §2.6, §4 Phase 1).
+# The CPU suites of `main` on GitHub-hosted runners
+# (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.2, §2.5, §2.6, §4 Phase 3).
 #
-# Non-blocking: every test job has `continue-on-error`, nothing waits on this workflow, and
-# ci.yml on rocm-pc stays the authority for `main`. It runs the 20 jobs of plan §2.2: the
-# CPU groups in file shards (POTTS_TEST_SHARD, weights in each test directory's
-# shard_weights.toml), plus LatticeFields and CorePotts under --check-bounds=yes, as in
-# ci.yml. Coverage runs on the groups that ci.yml covers (not PottsModels, not the
-# check-bounds jobs). Each job uploads its log, pass log (POTTS_TEST_PASSLOG), Manifest and
-# a result line; the summary job tabulates them, merges the coverage of all jobs
-# (coverage_summary.jl --roots), checks that every job resolved the same Manifest, and
-# derives shard weights from these runs (tools/shard_weights.jl).
+# The authority for the CPU suites of `main` (ci.yml on rocm-pc runs the ROCm GPU group). It
+# runs the 20 jobs of plan §2.2, the table in .github/ci/affected.jl that pr-tests.yml
+# filters: the CPU groups in file shards (POTTS_TEST_SHARD, weights in each test
+# directory's shard_weights.toml), plus LatticeFields and CorePotts under
+# --check-bounds=yes. Coverage runs on the groups that rocm-pc covered before (not
+# PottsModels, not the check-bounds jobs). Each job (.github/ci/cpu_job.sh) uploads its log,
+# pass log (POTTS_TEST_PASSLOG), Manifest and a result line; the summary job tabulates
+# them, merges the coverage of all jobs (coverage_summary.jl --roots, non-gating), and
+# uploads the `Manifest` artifact when every job resolved the same one. ci.yml saves the
+# dependency lock only when this run succeeded and its Manifest equals ci.yml's (D-272,
+# plan §2.5), so a dispatch with `update_deps` must go to both workflows.
+#
+# A push that changes only files no test reads (design notes, agent memory) runs no job;
+# every other push runs all 20 (affected.jl `--any`).
 #
 # Named "CI (CPU)", not "CI": tools/pc/ci-busy.sh counts only rocm-pc workflows, so gates on
 # the PC do not wait for these cloud jobs. The jobs restore the depot that cache-warm.yml
@@ -17,12 +22,16 @@
 name: CI (CPU)
 
 on:
+  # Every push to `main`: the matrix job decides. No `paths-ignore`, because tests read some
+  # files under docs/design (affected.jl's readers).
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/design/**'
-      - 'docs/agent-memory/**'
   workflow_dispatch:
+    inputs:
+      update_deps:
+        description: Resolve the dependencies afresh, not from the lock (dispatch ci.yml too)
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-cpu-${{ github.ref }}
@@ -35,40 +44,52 @@ env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
 
 jobs:
+  matrix:
+    name: CPU jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.jobs.outputs.matrix }}
+      count: ${{ steps.jobs.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.13'
+      - id: jobs
+        name: Every job of .github/ci/affected.jl, with coverage, when the push affects one
+        # A push selects every job when any of its paths selects a job (`--any`), and none
+        # when it changes only files that no test reads (design notes, agent memory). A
+        # dispatch, or a push whose base is not at hand, runs every job.
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] &&
+            [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+            git fetch --quiet --depth=1 origin "$BEFORE"; then
+            julia --startup-file=no .github/ci/affected.jl --any --cov --base="$BEFORE" \
+              >> "$GITHUB_OUTPUT"
+          else
+            julia --startup-file=no .github/ci/affected.jl --all --cov >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: ${{ matrix.name }}
+    needs: matrix
+    if: needs.matrix.outputs.count != '0'
     runs-on: ubuntu-latest
-    continue-on-error: true # shadow (Phase 1): a failure here blocks nothing
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {name: Potts 1/5, id: potts-1-of-5, group: Potts, shard: 1/5, workers: '2', cov: true, envdir: test}
-          - {name: Potts 2/5, id: potts-2-of-5, group: Potts, shard: 2/5, workers: '2', cov: true, envdir: test}
-          - {name: Potts 3/5, id: potts-3-of-5, group: Potts, shard: 3/5, workers: '2', cov: true, envdir: test}
-          - {name: Potts 4/5, id: potts-4-of-5, group: Potts, shard: 4/5, workers: '2', cov: true, envdir: test}
-          - {name: Potts 5/5, id: potts-5-of-5, group: Potts, shard: 5/5, workers: '2', cov: true, envdir: test}
-          - {name: LatticePDE 1/3, id: latticepde-1-of-3, group: LatticePDE, shard: 1/3, workers: '2', cov: true, envdir: lib/LatticePDE/test}
-          - {name: LatticePDE 2/3, id: latticepde-2-of-3, group: LatticePDE, shard: 2/3, workers: '2', cov: true, envdir: lib/LatticePDE/test}
-          - {name: LatticePDE 3/3, id: latticepde-3-of-3, group: LatticePDE, shard: 3/3, workers: '2', cov: true, envdir: lib/LatticePDE/test}
-          - {name: CorePotts 1/2, id: corepotts-1-of-2, group: CorePotts, shard: 1/2, workers: '3', qa: 'false', cov: true, envdir: lib/CorePotts/test}
-          - {name: CorePotts 2/2, id: corepotts-2-of-2, group: CorePotts, shard: 2/2, workers: '3', qa: 'false', cov: true, envdir: lib/CorePotts/test}
-          - {name: PottsModels 1/4, id: pottsmodels-1-of-4, group: PottsModels, shard: 1/4, threads: '4', envdir: lib/PottsModels/test}
-          - {name: PottsModels 2/4, id: pottsmodels-2-of-4, group: PottsModels, shard: 2/4, threads: '4', envdir: lib/PottsModels/test}
-          - {name: PottsModels 3/4, id: pottsmodels-3-of-4, group: PottsModels, shard: 3/4, threads: '4', envdir: lib/PottsModels/test}
-          - {name: PottsModels 4/4, id: pottsmodels-4-of-4, group: PottsModels, shard: 4/4, threads: '4', envdir: lib/PottsModels/test}
-          - {name: LatticeFields, id: latticefields, group: LatticeFields, workers: '3', cov: true, envdir: lib/LatticeFields/test}
-          - {name: MakiePotts, id: makiepotts, group: MakiePotts, workers: '2', cov: true, envdir: lib/MakiePotts/test}
-          - {name: Multithreaded, id: multithreaded, group: Multithreaded, threads: '4', cov: true, envdir: test}
-          - {name: LatticeFields check-bounds, id: latticefields-cb, cb: LatticeFields, workers: '3', envdir: lib/LatticeFields/test}
-          - {name: CorePotts check-bounds 1/2, id: corepotts-cb-1-of-2, cb: CorePotts, shard: 1/2, workers: '3', envdir: lib/CorePotts/test}
-          - {name: CorePotts check-bounds 2/2, id: corepotts-cb-2-of-2, cb: CorePotts, shard: 2/2, workers: '3', envdir: lib/CorePotts/test}
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - id: depot
         name: Restore the lock and the main depot, resolve and instantiate
         uses: ./.github/actions/julia-depot
+        with:
+          update-deps: ${{ inputs.update_deps == true && 'true' || 'false' }}
       - name: Precompile ${{ matrix.envdir }}
         env:
           CB: ${{ matrix.cb }}
@@ -78,59 +99,17 @@ jobs:
           julia --startup-file=no $bounds .github/ci/precompile.jl "$ENV_DIR"
       - name: Test
         env:
+          OUT: ${{ runner.temp }}/out
+          NAME: ${{ matrix.name }}
           GROUP_NAME: ${{ matrix.group }}
+          CB: ${{ matrix.cb }}
           SHARD: ${{ matrix.shard }}
           WORKERS: ${{ matrix.workers }}
           THREADS: ${{ matrix.threads }}
           QA: ${{ matrix.qa }}
           COV: ${{ matrix.cov }}
-          CB: ${{ matrix.cb }}
-          NAME: ${{ matrix.name }}
           DEPOT_KEY: ${{ steps.depot.outputs.depot-matched-key }}
-        run: |
-          set -uo pipefail
-          OUT="$RUNNER_TEMP/out"
-          mkdir -p "$OUT"
-          flags=()
-          [ "$COV" = true ] && flags+=("--code-coverage=@$GITHUB_WORKSPACE")
-          [ -n "$THREADS" ] && flags+=("--threads=$THREADS")
-          [ -n "$SHARD" ] && export POTTS_TEST_SHARD="$SHARD"
-          [ -n "$WORKERS" ] && export POTTS_TEST_WORKERS="$WORKERS"
-          [ -n "$QA" ] && export POTTS_TEST_QA="$QA"
-          export POTTS_TEST_PASSLOG="$OUT/passlog"
-          if [ -n "$CB" ]; then
-            # as ci.yml: the package's own runner under the flag; CorePotts's control item
-            # requires the flag when POTTS_CHECK_BOUNDS_LANE is set
-            [ "$CB" = CorePotts ] && export POTTS_CHECK_BOUNDS_LANE=true
-            cmd=(julia --check-bounds=yes "${flags[@]}" --project="lib/$CB/test"
-              "lib/$CB/test/runtests.jl")
-          else
-            export GROUP="$GROUP_NAME"
-            cmd=(julia "${flags[@]}" --project=test test/runtests.jl)
-          fi
-          echo "${cmd[*]}"
-          # the peak of the runner's used memory, sampled every 10 s
-          (
-            peak=0
-            while [ ! -e "$OUT/.stop" ]; do
-              used=$(free -m | awk '/^Mem:/ {print $3}')
-              [ "$used" -gt "$peak" ] && peak=$used && echo "$peak" > "$OUT/mem_peak_mb"
-              sleep 10
-            done
-          ) > /dev/null 2>&1 &
-          start=$(date +%s)
-          "${cmd[@]}" 2>&1 | tee "$OUT/test.log"
-          code=${PIPESTATUS[0]}
-          secs=$(( $(date +%s) - start ))
-          touch "$OUT/.stop"
-          total=$(free -m | awk '/^Mem:/ {print $2}')
-          peak=$(cat "$OUT/mem_peak_mb" 2>/dev/null || echo 0)
-          printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NAME" "$code" "$secs" "$peak" "$total" \
-            "${DEPOT_KEY:-none}" > "$OUT/result.tsv"
-          cp Manifest.toml "$OUT/Manifest.toml"
-          echo "exit $code after $(( secs / 60 )) min $(( secs % 60 )) s;" \
-            "peak memory $peak of $total MB"
-          exit "$code"
+        run: bash .github/ci/cpu_job.sh
       - name: Upload the log, pass log and result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -158,9 +137,9 @@ jobs:
           retention-days: 14
 
   summary:
-    name: Shadow summary (results, coverage, Manifest, weights)
-    needs: test
-    if: ${{ !cancelled() }}
+    name: Summary (results, coverage, Manifest, weights)
+    needs: [matrix, test]
+    if: ${{ !cancelled() && needs.matrix.outputs.count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -179,7 +158,7 @@ jobs:
       - name: Results
         run: |
           {
-            echo "### CI (CPU) shadow: jobs"
+            echo "### CI (CPU): jobs"
             echo
             echo "| Job | Exit | Wall | Peak memory (MB) | Depot restored |"
             echo "| --- | ---: | ---: | ---: | --- |"
@@ -192,23 +171,31 @@ jobs:
             echo
             echo "$n of 20 jobs uploaded a result."
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Every job resolved the same Manifest
+      - id: manifest
+        name: Every job resolved the same Manifest
+        # the `Manifest` artifact, which ci.yml compares before it saves the lock, exists
+        # only when they did
         run: |
           sha256sum out/*/Manifest.toml | awk '{print $1}' | sort | uniq -c
           n=$(sha256sum out/*/Manifest.toml | awk '{print $1}' | sort -u | wc -l)
           if [ "$n" -ne 1 ]; then
-            echo "::warning::The jobs resolved $n different Manifests"
+            echo "::warning::The jobs resolved $n different Manifests: no Manifest artifact"
+            exit 0
           fi
           mkdir -p manifest && cp "$(ls out/*/Manifest.toml | head -1)" manifest/Manifest.toml
-      - uses: actions/upload-artifact@v7
+          echo "same=true" >> "$GITHUB_OUTPUT"
+      - if: steps.manifest.outputs.same == 'true'
+        uses: actions/upload-artifact@v7
         with:
           name: Manifest
           path: manifest/Manifest.toml
           retention-days: 30
       - name: Coverage summary across all jobs (non-gating, H4)
+        continue-on-error: true
         if: ${{ hashFiles('cov/**/coverage-root.txt') != '' }}
         run: julia --startup-file=no .github/ci/coverage_summary.jl --roots cov/*
       - name: Shard weights from these runs
+        continue-on-error: true
         # the per-file seconds of this run's jobs, as each test directory's
         # shard_weights.toml (refresh by hand when a shard drifts, plan §2.3)
         run: |

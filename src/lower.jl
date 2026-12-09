@@ -157,12 +157,10 @@ function lower(x, env::LowerEnv)
     # cell references (R6, D-066 item 5): liveness, sources, the enclosing cell of a fold
     op === cell_alive && return :(
         Potts._alive_slot(
-            $(_ref_ctx()), $(_refst(env)).cell.volume, $(_copy_ref!(lower(args[1], env)))
+            $(_ref_ctx()), $(_refst(env)).cell.volume, $(lower(args[1], env))
         )
     )
     if op === cluster_sibling
-        # the scan reads every cell's volume, which copies change
-        _copy_ref_all!()
         cl, k = lower(args[1], env), lower(args[2], env)
         ctr = _ref_counter(_SIBLING_LABEL)
         ctr === nothing && return :(Potts._sibling(st.cell, $cl, Int32($k)))
@@ -240,13 +238,13 @@ function lower(x, env::LowerEnv)
         op === ref_centroid &&
             return :(
             Potts._ref_centroid_axis(
-                $(env.T), st.cell, ctx, $(_copy_ref!(lower(args[1], env))), $k
+                $(env.T), st.cell, ctx, $(lower(args[1], env)), $k
             )
         )
         return :(
             Potts._separation_axis(
                 $(env.T), st.cell, ctx,
-                $(_copy_ref!(lower(args[1], env))), $(_copy_ref!(lower(args[2], env))), $k
+                $(lower(args[1], env)), $(lower(args[2], env)), $k
             )
         )
     end
@@ -455,7 +453,7 @@ const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)
 # the operations defined here that only compute with their arguments and the lattice (`x[i]`
 # reads; its index is checked as a leaf: a reference or a built-in is refused there)
 function _pure_history_op(op)
-    return op === _nonzero || op === _intdiv || op === value_at ||
+    return op === _nonzero || op === _intdiv || op === _range_index || op === value_at ||
         op === axis_minimum_image || op === ismember || op isa ModelingToolkitBase.Pre
 end
 # how a refused operation is written in a model
@@ -931,42 +929,13 @@ const _SIBLING_LABEL =
     "sibling(k) found several alive members of kind k (the lowest birth is used)"
 const _REF_SLOTS = Base.ScopedValues.ScopedValue{Union{Nothing, Dict{String, Int}}}(nothing)
 
-# The referents that the copy-step code reads (the generated `reads` visits them): while the
-# copy-step functions are generated, every lowered referent expression is recorded with
-# the term being lowered.
-const _COPY_REFS = Base.ScopedValues.ScopedValue{Union{Nothing, Vector{Any}}}(nothing)
-function _copy_ref!(r)
-    log = _COPY_REFS[]
-    log === nothing || (r isa Integer && iszero(r)) || push!(log, (r, _REF_TERM[]))
-    return r
-end
-# The context that referents are read with: in the copy step, `ctx`, so the reads go through
-# `CorePotts.read_cell` (whose test log checks the read sets); elsewhere `nothing`
-_ref_ctx() = _COPY_REFS[] === nothing ? :nothing : :ctx
-# An on-copy value of a cell variable that the copy step reads (`v_oncopy_j`,
-# `_oncopy_after`) and the expression that computes it, and a value an on-copy update writes
-# to a cell variable (`_commit_expr`; `nothing` for a cell of the copy): recorded with the
-# referents (`_reads_function`)
-struct _OnCopyValue
-    name::Symbol
-    ex::Any
-end
-struct _WrittenRef
-    name::Symbol
-    ex::Any
-end
-function _copy_record!(x)
-    log = _COPY_REFS[]
-    log === nothing || push!(log, (x, _REF_TERM[]))
-    return nothing
-end
-# A fold over the cell population in copy-step code reads every cell's volume, which a copy
-# changes: it is recorded as the referent `_ALL_CELLS`
-const _ALL_CELLS = :ˍall_cells
-_copy_ref_all!() = (_copy_ref!(_ALL_CELLS); nothing)
+# Whether the copy-step functions are being generated: there, reads of another cell go
+# through `CorePotts.read_cell` with the copy step's context `ctx`; elsewhere with `nothing`
+const _COPY_STEP = Base.ScopedValues.ScopedValue{Bool}(false)
+_ref_ctx() = _COPY_STEP[] ? :ctx : :nothing
 const _REF_TERM = Base.ScopedValues.ScopedValue{Union{Nothing, String}}(nothing)
 function _with_ref_term(f, label)
-    _REF_SLOTS[] === nothing && _COPY_REFS[] === nothing && return f()
+    _REF_SLOTS[] === nothing && return f()
     return Base.ScopedValues.with(f, _REF_TERM => label)
 end
 # `(counter, slot)` for `label` (default: the term being lowered), or `nothing` (untracked)
@@ -980,7 +949,7 @@ end
 
 # `x[ref]` for a quantity `x` (Entity `i`) of the referent `ref`
 function _lower_deref(i::Entity, ref, env)
-    r = _copy_ref!(lower(ref, env))
+    r = lower(ref, env)
     rs = _refst(env)
     ctr = _refst(env) === :st ? _ref_counter() : nothing
     # tracked: a dereference of a dead referent (nonzero, not alive) is counted for its term
@@ -1019,15 +988,22 @@ function _lower_deref(i::Entity, ref, env)
                 )
             )
         end
+        n in _SHAPE_NAMES && throw(
+            PottsCompileError(
+                "`$n[…]` cannot be read through a reference: a shape descriptor is \
+                    computed from a live cell's moments, not stored; keep it in a cell \
+                    variable (`@after_mcs s ~ $n`) and read `s[…]` through the reference"
+            )
+        )
         throw(PottsCompileError("`$n[…]` cannot be read through a reference"))
     end
     throw(PottsCompileError("cannot index `$(i.name)` by a reference"))
 end
 
 # `x[e]` for a quantity `x` (Entity `i`) read as stored at slot `ref = as_ref(e)`: the
-# referent is recorded for the read sets, and the value is the plain read's, alive or dead
+# value is the plain read's, alive or dead
 function _lower_slot(i::Entity, ref, env)
-    r = _copy_ref!(lower(ref, env))
+    r = lower(ref, env)
     rc, cell = _ref_ctx(), :($(_refst(env)).cell)
     i.role === :cell && return :(Potts._slot_read($rc, $cell.$(i.name), $r))
     n = i.name
@@ -1277,8 +1253,8 @@ function _lower_at(args, env)
     i.role !== :kindtable && length(args) == 2 && _is_ref(args[2]) &&
         return _lower_deref(i, args[2], env)
     # `x[e]` with `e` no cell of the copy (a number, a numeric variable's value, a cluster):
-    # read as stored at slot `root(e)`, so that the copy step's read sets hold the cell `e`
-    # names. The value is a plain read's: a dead cell's stored value, or 0 (the medium's)
+    # read as stored at slot `root(e)`. The value is a plain read's: a dead cell's stored
+    # value, or 0 (the medium's)
     # for a value that names no cell (outside the capacity, or no whole number: `_as_slot`)
     length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
         !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
@@ -1368,6 +1344,18 @@ function _lower_at(args, env)
                     `cluster[owner[s]]`"))
             return :(CorePotts.cluster_of(st.cell, $j))
         end
+        if i.name in _SHAPE_NAMES
+            (s === :cell || _is_cell_index(args[2])) ||
+                throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
+                    `owner[s]`, `id`), not `$(args[2])`: a shape descriptor is read \
+                    from the moments of a cell of the state"))
+            # the medium (0) has no shape: 0
+            return :(
+                let ˍc = $j
+                    ˍc == 0 ? zero($(env.T)) : $(_shape_call(i.name, env.T, :ˍc))
+                end
+            )
+        end
     end
     throw(PottsCompileError("cannot index `$(i.name)`"))
 end
@@ -1444,7 +1432,6 @@ function _lower_population(args, env)
     nsym = Symbol(nameof(_unwrap(n)))
     acc, cnt, flag, v = map(p -> Symbol(p, :_, nsym), (:acc, :cnt, :zero, :v))
     bind = copy(env.bind)
-    _copy_ref_all!()                # every cell's volume, or every site's owner
     if ni.role === :bound_cell
         # bounds: the bound cell is a cell id ≤ capacity
         merge!(
@@ -1456,6 +1443,7 @@ function _lower_population(args, env)
                 :__cell =>
                     nsym,
                 :birth => :(Potts._birth(st.cell, $nsym)),
+                (n => _shape_call(n, T, nsym) for n in _SHAPE_NAMES)...,
                 :euler => :($T(@inbounds st.cell.euler[$nsym])),
                 :euler_full =>
                     :($T(@inbounds st.cell.$(_euler_column(:euler_full))[$nsym])),
@@ -1535,6 +1523,15 @@ function _lower_population(args, env)
     end
 end
 
+# a gather's offsets: `(length, table)` expressions; the target's shell (`shell(s)`) is a
+# fixed offset table of the lattice, not a context relation
+function _gather_offsets(spec, env)
+    spec isa ShellRelation && return :(length(CorePotts.shell_offsets(ctx.lattice))),
+        :(CorePotts.shell_offsets(ctx.lattice))
+    rel = spec isa RelationRef ? spec.name : env.relname[spec]
+    return :(length(ctx.$rel)), :(ctx.$rel.offsets)
+end
+
 function _lower_gather(args, env)
     n, anchor, body, cond = args
     _uses_builtin(anchor, :position) &&
@@ -1543,15 +1540,7 @@ function _lower_gather(args, env)
     ni = info(n)
     spec = ni.options.relation
     T = env.T
-    # the target's shell (`shell(s)`) is a fixed offset table of the lattice, not a
-    # context relation
-    if spec isa ShellRelation
-        len, offs = :(length(CorePotts.shell_offsets(ctx.lattice))),
-            :(CorePotts.shell_offsets(ctx.lattice))
-    else
-        rel = spec isa RelationRef ? spec.name : env.relname[spec]
-        len, offs = :(length(ctx.$rel)), :(ctx.$rel.offsets)
-    end
+    len, offs = _gather_offsets(spec, env)
     nsym = Symbol(nameof(_unwrap(n)))
     # names derived from the (unique) bound variable: deterministic, so rebuilding a problem
     # yields the same generated function and never recompiles
