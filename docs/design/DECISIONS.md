@@ -7241,6 +7241,22 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
   that runs in order is stated for the CPU only. INTERNALS §1.5 restates the live-read checkerboard and the `GlobalBoard` connectivity
   semantics: window convergence, and the deferred decision of a search without a window.
 
+## D-390 Per-PR A/Bs are targeted; the nightly batch runs the full set and bisects regressions (2026-12-09; maintainer; amends D-171, D-242 and AUTONOMY §7.3.2)
+
+- **Why.** An A/B holds a quiet machine, which stops suites, gates and the builders' test runs. PR #205's full CPU and ROCm A/Bs held it from 10:18 to about 13:20 on 2026-12-09. The per-PR pass margin (1.05 minus the largest control deviation, 1.024 on that run) cannot resolve a 1–2 % change in any case. The nightly batch is the better tool for small drift: it saw a 2–3 % slowdown of the division cases between 21637d0e6 and 3c2fc3cfd (nightly A/B #57), a size that passes a per-PR A/B.
+- **No A/B.** A change that leaves the generated sweep code of every gate case unchanged runs no A/B (D-242, unchanged).
+- **Targeted A/B.** A change to generated sweep code runs one paired A/B, before the merge, on a short case set:
+  - The cases are the gate cases (`benchmark/gate.jl`) whose generated code or engine path the change reaches, plus `graner_glazier_72` as a sentinel. The PR's reviewer names the set in the review.
+  - A change on the shared sweep or ownership path uses the shared set `graner_glazier_72,merks_100,openvt_monolayer_100,akeeb_99x60` instead of `all`.
+  - The backend is the one the change touches: CPU for a host-only change, ROCm for a device-only change (kernels, device structs, codegen of device functions), both when both.
+  - The default rounds stay (16 CPU, 8 ROCm), so the measured resolution stays about 1.0 % CPU and 2.3 % ROCm. The verdict rules and exit codes of AUTONOMY §7.3.2 are unchanged.
+- **Nightly batch.** The 03:00 batch (`.paseo/triggers/nightly-bench.yml`) compares the last benchmarked `main` with the new head on `all` cases, on CPU and, when device or core files changed, on ROCm.
+  - Exit 1 (regression) or exit 2 (unreadable): the batch files an issue listing the failing cases, their ratios and the PRs merged in the range. The coordinator then queues targeted A/Bs on those cases, one per merged PR in merge order, until the regression is attributed. A deliberate slowdown is rebased as in §7.3.2.
+  - Exit 3 (disturbed): the range is timed again the next night, because the last benchmarked commit does not advance.
+- **Quiet windows.** They apply to targeted A/Bs unchanged.
+- **Not adopted.** Dropping the per-PR A/B and relying on the nightly batch alone. Attribution is lost when several hot-path PRs merge on one day, and a regression is found only after other work builds on it.
+- **Follow-up.** A tool that lists the gate cases whose generated sweep code differs between two checkouts, so the case set is computed rather than chosen (#222).
+
 ## D-XXX Lockless `@on_copy` cell writes: only a write that reads the written cell adds; references and other writes are plain stores (2026-12-09; maintainer ruling "fix a", issue #208; amends D-271's `@on_copy` row and the #208 note of D-389)
 
 - **Ruling.** On the lockless `CheckerboardCPM`, an `@on_copy` cell write `x[idx] ~ rhs`
