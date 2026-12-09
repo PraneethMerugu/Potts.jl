@@ -914,8 +914,8 @@ end
     # the step counts up from 1 (from 0 when the loser is the medium) and stops at 8
     @test all(in(0.0:8.0), seq.u[end].cell.idx)
     through = PottsProblem(
-        CRIdxThroughRef(; name = :r), [op8; :idx => fill(1.0, 8), :partner => fill(1, 8)],
-        (0, 2)
+        CRIdxThroughRef(; name = :r),
+        [op8; [:idx => fill(1.0, 8), :partner => fill(1, 8)]], (0, 2)
     )
     seq, _ = cr_solve_both(through)
     @test all(in(0:8), seq.u[end].cell.partner)
