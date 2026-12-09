@@ -491,9 +491,10 @@ Return CompuCell3D's shape descriptors of cell `c`, from the eigenvalues `λ₁ 
 of its covariance.
 
 - 2D: `major_length = 4√λ₁` and `minor_length = 4√λ₂`, the full axes of the uniform
-  ellipse with that covariance. `eccentricity = √(1 − λ₂/λ₁)`, and `orientation` is the
-  angle of the major axis to the x axis, in radians. The covariance is in Cartesian
-  coordinates ([`embed_covariance`](@ref)).
+  ellipse with that covariance. `eccentricity = √(1 − λ₂/λ₁)`, computed as
+  `CorePotts.eccentricity` does, and `orientation` is the angle of the major axis to the
+  x axis, in radians. The covariance is in Cartesian coordinates
+  ([`embed_covariance`](@ref)).
 - 3D: `semiaxes = √(5λᵢ)` (the uniform ellipsoid), `major_length = 2√(5λ₁)`,
   `minor_length = 2√(5λ₃)` and `eccentricity = √(1 − λ₃/λ₁)`.
 - Both: `elongation = major_length / minor_length`.
@@ -532,7 +533,7 @@ See also [`major_length`](@ref), [`covariance`](@ref).
     orientation = atan(2C[2], C[1] - C[3]) / 2
     return (;
         major_length = major, minor_length = minor, elongation = major / minor,
-        eccentricity = λ1 > 0 ? sqrt(1 - λ2 / λ1) : zero(T), orientation,
+        eccentricity = eccentricity(T, cell, l, c), orientation,
     )
 end
 @inline function cell_shape(::Type{T}, cell, l::Lattice{3}, c) where {T}
@@ -693,10 +694,83 @@ end
     λmin = last(_extreme_moments(T, l, V, m1, m2))
     return N == 2 ? 4sqrt(λmin) : 2sqrt(5λmin)
 end
-@inline function _eccentricity(::Type{T}, l::Lattice, V, m1, m2) where {T}
+# 2D: the eccentricity from the exact integer sums, in the stable form (D-381, amended
+# for #173). The naive `√(1 − λ_min/λ_max)` cancels near a round cell: its error is a few
+# units of `eps(T)` in ε², so about `√eps(T)` in ε (up to about 4·10⁻⁴ in Float32).
+# With the terms `(P, Q, τ)` of `_axis_terms` and `R = √(P² + Q²)`, the eigenvalues are
+# proportional to `τ ± R`, and `ε² = 1 − (τ − R)/(τ + R) = 2R/(τ + R)` has no cancellation:
+# P, Q and τ come from exact integers, each rounded once. A round cell (P = Q = 0) gives 0
+# exactly. Rounding can put 2R/(τ + R) just above 1 for a one-site-wide rod, so it is
+# clamped to 1.
+@inline function _eccentricity(::Type{T}, l::Lattice{2}, V, m1, m2) where {T}
+    V > 0 || return zero(T)
+    P, Q, τ = _axis_terms(T, l, _scaled_covariance(V, m1, m2))
+    return _stable_eccentricity(τ, _axis_radius(P, Q))
+end
+@inline function _eccentricity(::Type{T}, l::Lattice{3}, V, m1, m2) where {T}
     V > 0 || return zero(T)
     λmax, λmin = _extreme_moments(T, l, V, m1, m2)
     return λmax > 0 ? sqrt(max(1 - λmin / λmax, zero(T))) : zero(T)
+end
+
+# The terms of the 2D Cartesian covariance `C`, from the exact integer upper triangle
+# `S = V²C_lattice` (`_scaled_covariance`):
+# `(P, Q, τ) = s·(C_xx − C_yy, 2C_xy, C_xx + C_yy)` for one scale `s > 0`. The eigenvalues
+# of `C` are then `s⁻¹(τ ± R)/2`, with `R = √(P² + Q²)`. P and τ are integers converted
+# once; on a hexagonal lattice Q is an integer times √3. The hexagonal terms and their
+# intermediates reach about twice the embedded trace, which lowers that lattice's bound of
+# `_scaled_covariance` for a compact cell from about 4·10⁶ to about 3·10⁶ sites.
+@inline function _axis_terms(::Type{T}, ::Lattice{2, M, Square}, S) where {T, M}
+    return T(S[1] - S[3]), T(2 * S[2]), T(S[1] + S[3])
+end
+@inline function _axis_terms(::Type{T}, ::Lattice{2, M, Hexagonal}, S) where {T, M}
+    # 4·(the embedded S) = (4a + 4b + d, √3(2b + d), 3d) (`embed_covariance`), halved
+    a, b, d = S
+    return T(2 * (a + b) - d), sqrt(T(3)) * T(2 * b + d), 2 * T(a + b + d)
+end
+# R = √(P² + Q²) without `hypot`, which widens Float32 to Float64 (no doubles on a device).
+# Within the cell-size bounds the terms stay below 2^63, so P² + Q² < 2^127 and cannot
+# overflow Float32 (floatmax ≈ 2^128).
+@inline _axis_radius(P, Q) = sqrt(P * P + Q * Q)
+@inline function _stable_eccentricity(τ::T, R::T) where {T}
+    R > 0 || return zero(T)
+    return sqrt(min(2R / (τ + R), one(T)))
+end
+
+# The unit major axis (Cartesian) of the terms `(P, Q)` and `R = √(P² + Q²)`: the
+# eigenvector of the larger eigenvalue, `(P + R, Q)` for P ≥ 0 and `(Q, R − P)` for P < 0,
+# so that no branch cancels. Both are divided by R first: P + R reaches 2R, whose square
+# would overflow Float32 for R near 2^63, while the scaled components stay within [-2, 2].
+# It is the axis `orientation` reports, up to its sign. A round cell (R = 0) gives
+# `(1, 0)`, which matches `orientation = 0`.
+@inline function _major_axis(P::T, Q::T, R::T) where {T}
+    R > 0 || return (one(T), zero(T))
+    p, q = P / R, Q / R
+    v1, v2 = p >= 0 ? (p + one(T), q) : (q, one(T) - p)
+    n = sqrt(v1 * v1 + v2 * v2)
+    return (v1 / n, v2 / n)
+end
+
+# The long axis and the eccentricity of a 2D cell from its sums: `(axis, ε)`, with `axis`
+# the unit major axis of `_major_axis` and `ε` equal to `_eccentricity`, bit for bit. An
+# empty cell gives `((1, 0), 0)`.
+@inline function _cell_axis(::Type{T}, l::Lattice{2}, V, m1, m2) where {T}
+    V > 0 || return ((one(T), zero(T)), zero(T))
+    P, Q, τ = _axis_terms(T, l, _scaled_covariance(V, m1, m2))
+    R = _axis_radius(P, Q)
+    return _major_axis(P, Q, R), _stable_eccentricity(τ, R)
+end
+
+# The unsigned distance of a point from a cell's long axis, measured from the cell's
+# centroid: `|r × axis|`, with `r` the offset of the point from the centroid in lattice
+# coordinates (embedded first, so Cartesian on a hexagonal lattice) and `axis` a unit
+# Cartesian vector (`_cell_axis`). It is Zajac's `r sin θ` (D-386) and the DSL's
+# `axis_distance` (#173).
+@inline function _axis_distance(
+        l::Lattice{2}, r::NTuple{2, T}, axis::NTuple{2, T}
+    ) where {T}
+    p = embed(l, r)
+    return abs(p[1] * axis[2] - p[2] * axis[1])
 end
 @inline function _orientation(::Type{T}, l::Lattice{2}, V, m1, m2) where {T}
     V > 0 || return zero(T)
@@ -773,7 +847,15 @@ alone.
 It is `√(1 − λ_min/λ_max)` of the eigenvalues of the covariance of the cell's sites (in
 Cartesian coordinates on a hexagonal lattice): 0 for a round cell, towards 1 for a long
 one. It is 0 when `λ_max = 0` (a single site) and for an empty cell. The cell size is
-limited as for `CorePotts.minor_length`.
+limited as for `CorePotts.minor_length`, and in 2D somewhat more: the stable form below
+adds the integer moment terms (up to about twice their trace), so it holds a compact cell
+of up to about 3·10⁶ sites on a hexagonal lattice and a one-site-wide rod up to about
+8·10⁴ sites long.
+
+In 2D the value is computed in a stable form, `ε² = 2R/(τ + R)`, with `τ` the sum and
+`R` the difference of the eigenvalues, both from the exact integer moment sums. The
+direct form cancels near a round cell, where its error in `Float32` reaches about
+`√eps(Float32)` (D-381, amended for #173). A cell with equal eigenvalues gives exactly 0.
 
 # Arguments
 - `T`: the float type of the result.

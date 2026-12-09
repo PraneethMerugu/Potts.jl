@@ -192,10 +192,11 @@ function _check_pair_relation(rel)
     return nothing
 end
 
-# The links of σ into the zeroed host columns `cell`, each row in increasing partner
-# number; the sums relative to `anchor` (a `N × ncell` matrix) when the columns have them.
-# Throws when a row has fewer slots than partners, with the caller's `hint`.
-function _fill_pairs!(cell, σ, lat::Lattice{N}, rel, anchor, hint::String) where {N}
+# The links of the host σ over `rel`, by ordered cell pair: `(c, q) => (count, sum)`, the
+# sum of `δ(s) + δ(s′)` about c's row of `anchor` (a `N × ncell` matrix; `nothing`: about
+# each site itself, so the sums are those of the offsets alone). The store of σ before it
+# is laid out in rows; a host oracle (`total_energy`, tests) reads it too.
+function _collect_pairs(σ, lat::Lattice{N}, rel, anchor) where {N}
     pairs = Dict{Tuple{Int32, Int32}, Tuple{Int32, NTuple{N, Int}}}()
     for i in 1:nsites(lat)
         c = Int32(σ[i])
@@ -213,6 +214,14 @@ function _fill_pairs!(cell, σ, lat::Lattice{N}, rel, anchor, hint::String) wher
             pairs[(c, q)] = (n + Int32(1), ntuple(e -> s[e] + 2 * δx[e] + d[e], Val(N)))
         end
     end
+    return pairs
+end
+
+# The links of σ into the zeroed host columns `cell`, each row in increasing partner
+# number; the sums relative to `anchor` (a `N × ncell` matrix) when the columns have them.
+# Throws when a row has fewer slots than partners, with the caller's `hint`.
+function _fill_pairs!(cell, σ, lat::Lattice{N}, rel, anchor, hint::String) where {N}
+    pairs = _collect_pairs(σ, lat, rel, anchor)
     D, ncell = size(cell.pair_cell)
     filled = zeros(Int, ncell)
     for ((c, q), (n, s)) in sort!(collect(pairs); by = first)
@@ -529,6 +538,292 @@ See also [`pair_slot`](@ref), [`centroid`](@ref).
         # Σ/(2n) − m1/V over one denominator, in integers; n, V > 0
         T(V * s - 2 * n * m) / T(2 * n * V)
     end
+end
+
+# ---------------------------------------------------------------------------------------
+# The geometry of each touching cell pair before and after a copy (`interfaces(k, k)`,
+# W5.3d, D-386): the link count of the pair, the distance of the pair's mean contact point
+# from each cell's long axis, and each cell's eccentricity. 2D only (a long axis needs
+# `orientation`, D-381).
+#
+# A copy x: o → w changes the pairs of o and of w. For a store neighbor y = x + d with
+# q = σ(y) ≠ 0, the link (x, y) leaves the pair (o, q) when q ≠ o and joins the pair
+# (w, q) when q ≠ w, as `_commit_pairs!` applies it. In the row of a cell f of the pair
+# the sum changes by ±(2δ_f(x) + d), with δ_f(x) the minimum-image offset of x from f's
+# anchor. The moments of o and w change as in `_moments_after`; a third cell keeps its
+# moments. So the after-values are the store's values once the copy commits, and the
+# pairs of other cells do not change.
+
+"""
+    interface_frame(T, st, ctx, prop) -> NamedTuple
+
+Return the per-copy values that [`interface_at`](@ref) reads.
+
+Together with [`interface_slots`](@ref) and [`interface_at`](@ref) it computes the change
+of an energy summed over the touching cell pairs (`interfaces(k, k)`, D-386), so that
+generated code can evaluate the pair energy inline. The frame holds the copy's cells
+`old` and `new`, the owners of the target's neighbors over the store's relation, and
+the moments, the long axis and the eccentricity of `old` and `new` before and after the
+copy. 2D lattices only.
+
+The state must keep the moment trackers and a per-pair contact store with contact-point
+sums ([`contact_pair_state`](@ref) with `anchor`), and `ctx.contact_pairs` must be its
+resolved [`ContactPairs`](@ref).
+
+# Arguments
+- `T::Type`: the float type of the values.
+- `st`: the state, with `ownership` and the cell columns.
+- `ctx`: the kernel context; the function reads `ctx.lattice` and `ctx.contact_pairs`.
+- `prop::Proposal{2}`: the copy attempt.
+
+# Returns
+- `(; o, w, x, nb, og, wg, slots)`.
+
+# Examples
+The loop of a ΔH:
+```julia
+fr = interface_frame(T, st, ctx, prop)
+for side in 1:4, k in 1:interface_slots(fr, side)
+    a, b, mode, g0, g1 = interface_at(T, fr, st.cell, ctx, side, k)
+    mode & 2 == 0 || (dH += E(a, b, g1))       # the pair after the copy
+    mode & 1 == 0 || (dH -= E(a, b, g0))       # the pair before it
+end
+```
+"""
+@inline function interface_frame(::Type{T}, st, ctx, prop::Proposal{2}) where {T}
+    lat = ctx.lattice
+    cell = st.cell
+    x = prop.x
+    nb = _store_neighbors(st.ownership, lat, ctx.contact_pairs.relation, x)
+    og = _copy_cell(T, cell, lat, prop.old, x, -1)
+    wg = _copy_cell(T, cell, lat, prop.new, x, 1)
+    return (; o = prop.old, w = prop.new, x, nb, og, wg, slots = size(cell.pair_cell, 1))
+end
+
+"""
+    interface_slots(fr, side) -> Int
+
+Return the number of indices `k` of one side of the frame `fr` from
+[`interface_frame`](@ref): the row length for sides 1 and 2, the number of the relation's
+offsets for side 3, and 1 for side 4.
+"""
+@inline function interface_slots(fr, side::Int)
+    return side <= 2 ? fr.slots : side == 3 ? length(fr.nb) : 1
+end
+
+"""
+    interface_at(T, fr, cell, ctx, side, k) -> (a, b, mode, g0, g1)
+
+Read one cell pair of the frame `fr` from [`interface_frame`](@ref), before and after the
+copy.
+
+The pairs whose geometry a copy x: `old` → `new` can change are visited once each:
+- side 1: slot `k` of the row of `old`, without `new`;
+- side 2: slot `k` of the row of `new`, without `old`;
+- side 3: the owner of the `k`-th neighbor of x, when it is a new partner of `new` (not
+  in its row, and first among the neighbors);
+- side 4 (`k = 1`): the pair (`old`, `new`).
+
+Each geometry `g` is `(n, ℓa, ℓb, εa, εb)`:
+- `n::Int32`, the number of links of the pair (the DSL's `common_surface`);
+- `ℓa`, `ℓb`, the distances of the pair's mean contact point from the long axes of `a`
+  and `b`, each measured from that cell's centroid (Cartesian on a hexagonal lattice);
+- `εa`, `εb`, the eccentricities of `a` and `b`, equal to `CorePotts.eccentricity`.
+
+A pair counts only with a count above 0 and two cells with sites: `mode` has bit 1 when
+the pair counts before the copy and bit 2 when it counts after it (0: nothing to count).
+A geometry that does not count is all zeros. A slot of count 0 that the compaction has not
+removed yet does not count; on a copy that kills `old`, every pair of `old` counts
+before and not after. Each point is taken from its own cell's row, so a partner's
+geometry needs a scan of its row.
+
+The store is read with monotonic atomic loads and the moments with plain loads, as
+[`pair_point`](@ref) reads them, with the same caveats for reads during a sweep on
+`CheckerboardCPM`. The function does not allocate and does not throw.
+
+# Arguments
+- `T::Type`: the float type of the distances.
+- `fr`: the frame.
+- `cell`: the cell state, `st.cell`.
+- `ctx`: the kernel context; the function reads `ctx.lattice`. The partner's volume is
+  read through [`read_cell`](@ref).
+- `side::Int`: 1 to 4, as above.
+- `k::Int`: the index, `1:interface_slots(fr, side)`.
+
+# Returns
+- `(a, b, mode, g0, g1)`: the pair's cells (`a` is `old` or `new`; both 0 when there is
+  nothing to count), the mode, and the geometry before and after the copy.
+
+See also [`interface_frame`](@ref), [`pair_point`](@ref).
+"""
+@inline function interface_at(::Type{T}, fr, cell, ctx, side::Int, k::Int) where {T}
+    o, w = fr.o, fr.w
+    if side <= 2
+        c, other = side == 1 ? (o, w) : (w, o)
+        c == 0 && return _no_interface(T)
+        # bounds: k ≤ fr.slots, the rows of pair_cell; c ≠ 0 is a cell of the copy ≤
+        # capacity. An atomic load: another work item may be inserting into this slot.
+        q = @inbounds Atomix.@atomic :monotonic cell.pair_cell[k, c]
+        ((q == Int32(0)) | (q == other)) && return _no_interface(T)
+        return _interface_pair(T, fr, cell, ctx, c, q, k)
+    elseif side == 3
+        q = first(fr.nb[k])
+        ((w == 0) | (q == Int32(0)) | (q == w) | (q == o)) && return _no_interface(T)
+        _owned_before(fr.nb, q, k) && return _no_interface(T)
+        pair_slot(cell, w, q) == 0 || return _no_interface(T)   # side 2 visits it
+        return _interface_pair(T, fr, cell, ctx, w, q, 0)
+    else
+        ((o == 0) | (w == 0)) && return _no_interface(T)
+        return _interface_pair(T, fr, cell, ctx, o, w, pair_slot(cell, o, w))
+    end
+end
+
+@inline function _no_interface(::Type{T}) where {T}
+    g = _no_geometry(T)
+    return (Int32(0), Int32(0), 0, g, g)
+end
+@inline _no_geometry(::Type{T}) where {T} = (Int32(0), zero(T), zero(T), zero(T), zero(T))
+
+# whether a neighbor before the k-th has owner q
+@inline function _owned_before(nb, q, k)
+    for j in 1:(k - 1)
+        first(nb[j]) == q && return true
+    end
+    return false
+end
+
+# The owners of the target's neighbors over the store's relation (0 outside the lattice)
+# with their offsets, as `_commit_pairs!` reads them
+@inline function _store_neighbors(σ, lat, rel::Relation{N, K}, x) where {N, K}
+    return ntuple(Val(K)) do k
+        inside, y = shift(lat, x, rel.offsets[k])
+        # bounds: y is inside the lattice, so its linear index ≤ nsites = length(σ)
+        q = inside ? (@inbounds σ[linear_index(lat, y)]) % Int32 : Int32(0)
+        (q, min_image(lat, y, x))
+    end
+end
+
+# A cell of the copy (s = -1: old, s = +1: new) before and after it: volume, first moments,
+# (axis, eccentricity), and the target's offset in the frame of the cell's sums. The
+# medium (c = 0) has none.
+@inline function _copy_cell(::Type{T}, cell, lat::Lattice{2}, c, x, s::Int) where {T}
+    if c == 0
+        z = (0, 0)
+        ax = ((one(T), zero(T)), zero(T))
+        return (; V0 = 0, m0 = z, ax0 = ax, V1 = 0, m1 = z, ax1 = ax, δx = z)
+    end
+    V0, a1, a2 = _moments(cell, c, Val(2))
+    V1, b1, b2 = _moments_after(cell, lat, c, x, s)
+    # a cell that gains its first site is anchored there (`_moments_after`)
+    δx = (s > 0) & (V0 == 0) ? (0, 0) : min_image(lat, x, anchor(cell, c, Val(2)))
+    return (;
+        V0, m0 = a1, ax0 = _cell_axis(T, lat, V0, a1, a2),
+        V1, m1 = b1, ax1 = _cell_axis(T, lat, V1, b1, b2), δx,
+    )
+end
+
+# A third cell q, unchanged by the copy, in the form of `_copy_cell`
+@inline function _third_cell(::Type{T}, cell, ctx, lat::Lattice{2}, q, x) where {T}
+    V = Int(read_cell(ctx, cell.volume, q))
+    # bounds: q ≠ 0 is a partner in the store, a cell ≤ capacity; d ≤ 2 and p ≤ 3, the
+    # rows of m1 and m2
+    m1 = ntuple(d -> Int(@inbounds cell.m1[d, q]), Val(2))
+    m2 = ntuple(p -> Int(@inbounds cell.m2[p, q]), Val(3))
+    ax = _cell_axis(T, lat, V, m1, m2)
+    δx = min_image(lat, x, anchor(cell, q, Val(2)))
+    return (; V0 = V, m0 = m1, ax0 = ax, V1 = V, m1, ax1 = ax, δx)
+end
+
+# The pair (c, q), c ∈ {old, new}, with jc the slot of q in c's row (0: none)
+@inline function _interface_pair(::Type{T}, fr, cell, ctx, c, q, jc) where {T}
+    lat = ctx.lattice
+    cg = c == fr.o ? fr.og : fr.wg
+    qg = q == fr.o ? fr.og : q == fr.w ? fr.wg : _third_cell(T, cell, ctx, lat, q, fr.x)
+    nc, Sc = _slot_load(cell, c, jc)
+    nq, Sq = _slot_load(cell, q, pair_slot(cell, q, c))
+    dn, D = _copy_links(fr, c, q)
+    live0 = (nc > 0) & (cg.V0 > 0) & (qg.V0 > 0)
+    g0 = if live0
+        sc, sq = (nc, Sc, cg.V0, cg.m0, cg.ax0), (nq, Sq, qg.V0, qg.m0, qg.ax0)
+        _pair_geometry(T, lat, sc, sq)
+    else
+        _no_geometry(T)
+    end
+    # after the copy: each row's sums move by 2·dn·δ_f(x) + D in its own frame
+    nc1 = nc + dn
+    nq1 = nq + dn
+    Sc1 = ntuple(e -> Sc[e] + 2 * dn * cg.δx[e] + D[e], Val(2))
+    Sq1 = ntuple(e -> Sq[e] + 2 * dn * qg.δx[e] + D[e], Val(2))
+    live1 = (nc1 > 0) & (cg.V1 > 0) & (qg.V1 > 0)
+    g1 = if live1
+        sc1, sq1 = (nc1, Sc1, cg.V1, cg.m1, cg.ax1), (nq1, Sq1, qg.V1, qg.m1, qg.ax1)
+        _pair_geometry(T, lat, sc1, sq1)
+    else
+        _no_geometry(T)
+    end
+    return (c, q, Int(live0) + 2 * Int(live1), g0, g1)
+end
+
+# The count and the sums of slot j of row c (j = 0: none), by monotonic atomic loads
+@inline function _slot_load(cell, c, j)
+    j == 0 && return 0, (0, 0)
+    # bounds: 1 ≤ j ≤ the slots (`pair_slot` or a row scan) and c ≠ 0 a cell ≤ capacity;
+    # pair_count is as pair_cell, and pair_sum has 2 × the slots rows (preflight)
+    n = Int(@inbounds Atomix.@atomic :monotonic cell.pair_count[j, c])
+    S = ntuple(
+        e -> Int(@inbounds Atomix.@atomic :monotonic cell.pair_sum[(j - 1) * 2 + e, c]),
+        Val(2)
+    )
+    return n, S
+end
+
+# The copy's change of the count of the pair {c, q} and of the sum of its link offsets d
+@inline function _copy_links(fr, c, q)
+    o, w = fr.o, fr.w
+    dn = 0
+    D1 = 0
+    D2 = 0
+    for k in 1:length(fr.nb)
+        u, d = fr.nb[k]
+        u == Int32(0) && continue
+        s = 0
+        (u != o) && _same_pair(o, u, c, q) && (s -= 1)    # the link leaves (o, u)
+        (u != w) && _same_pair(w, u, c, q) && (s += 1)    # the link joins (w, u)
+        dn += s
+        D1 += s * d[1]
+        D2 += s * d[2]
+    end
+    return dn, (D1, D2)
+end
+@inline _same_pair(a, b, c, q) = ((a == c) & (b == q)) | ((a == q) & (b == c))
+
+# (n, ℓc, ℓq, εc, εq) of a pair that counts, from each side's (count, sums, volume, first
+# moments, (axis, ε)); each point from its own row
+@inline function _pair_geometry(::Type{T}, lat, sc, sq) where {T}
+    ℓc = _axis_distance(lat, _point_offset(T, sc[1], sc[2], sc[3], sc[4]), first(sc[5]))
+    ℓq = _axis_distance(lat, _point_offset(T, sq[1], sq[2], sq[3], sq[4]), first(sq[5]))
+    return (sc[1] % Int32, ℓc, ℓq, last(sc[5]), last(sq[5]))
+end
+
+# The mean contact point minus the centroid, in lattice coordinates, from a row's count n
+# and sums S and its cell's volume V and first moments m1 (as `pair_point`): one integer
+# numerator over one denominator. The zero offset when n or V is not positive.
+@inline function _point_offset(::Type{T}, n, S, V, m1) where {T}
+    ((n <= 0) | (V <= 0)) && return (zero(T), zero(T))
+    return ntuple(e -> T(V * S[e] - 2 * n * m1[e]) / T(2 * n * V), Val(2))
+end
+
+# A reference ΔH of `Σ_pairs E(a, b, g)` over the frame, with the energy as a closure:
+# tests and documentation (generated code inlines the energy instead)
+function _interface_delta(::Type{T}, st, ctx, prop::Proposal, E::F) where {T, F}
+    fr = interface_frame(T, st, ctx, prop)
+    dH = zero(T)
+    for side in 1:4, k in 1:interface_slots(fr, side)
+        a, b, mode, g0, g1 = interface_at(T, fr, st.cell, ctx, side, k)
+        mode & 2 == 0 || (dH += E(a, b, g1))
+        mode & 1 == 0 || (dH -= E(a, b, g0))
+    end
+    return dH
 end
 
 # The store of the host σ in new host columns of the sizes of `cell`'s; the sums about the
