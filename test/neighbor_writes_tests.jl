@@ -584,10 +584,13 @@ end
         PottsProblem(nw_system(oncopy), op, (0, 20)), alg; seed = 11,
         save_everystep = false
     ).u[end]
-    @testset "the filter reads $name ($aname)" for (name, cond) in (
-                ("eccentricity", :(eccentricity[owner[n]] > 0.5)),
-                ("orientation", :(orientation[owner[n]] > 0.3)),
-                ("displacement", :(displacement(new, 1) > 0)),
+    # `wider`: a control filter that holds wherever the tested one can. A medium neighbor
+    # fails the descriptor filters, so their control writes at every cell neighbor: a
+    # descriptor read stuck at true would then match it
+    @testset "the filter reads $name ($aname)" for (name, cond, wider) in (
+                ("eccentricity", :(eccentricity[owner[n]] > 0.5), :(owner[n] != 0)),
+                ("orientation", :(orientation[owner[n]] > 0.3), :(owner[n] != 0)),
+                ("displacement", :(displacement(new, 1) > 0), nothing),
             ),
             (aname, alg) in (
                 ("sequential", SequentialCPM()), ("checkerboard", CheckerboardCPM()),
@@ -600,9 +603,12 @@ end
         ref = run(counted_rhs(cond), op, alg)
         @test u.ownership == ref.ownership
         @test u.site.cue == ref.site.cue
-        # the filter holds for some neighbors and not for others (the energy does not read
-        # `cue`, so the unfiltered run has the same copies)
-        every = run(:((cue[n] ~ cue[n] + 1.0 for n in Moore(1)(target))), op, alg)
+        # the filter holds at some of the neighbors that the control admits and not at
+        # others (the energy does not read `cue`, so the control run has the same copies)
+        every = run(
+            wider === nothing ? :((cue[n] ~ cue[n] + 1.0 for n in Moore(1)(target))) :
+                counted(wider), op, alg
+        )
         @test every.ownership == u.ownership
         @test 0 < sum(u.site.cue) < sum(every.site.cue)
     end
@@ -616,7 +622,9 @@ end
         )
         ctx, lat = nw_ctx(prob), prob.lattice
         moore = CorePotts.relation(Moore(1), lat)
-        worst, written, skipped = 0.0, 0, 0
+        # `skipped`: cell neighbors the filter rejects; `medium`: medium neighbors, which
+        # fail it at any descriptor value
+        worst, written, skipped, medium = 0.0, 0, 0, 0
         for (u, prop) in nw_proposals(prob)
             a = deepcopy(u)
             a.ownership[prop.target] = prop.new
@@ -626,7 +634,9 @@ end
             want = copy(a.site.cue)
             for n in nw_neighbors(lat, moore, prop.target)
                 c = a.ownership[n]
-                if c != 0 && CorePotts.eccentricity(Float64, shape, lat, c) > 0.5
+                if c == 0
+                    medium += 1
+                elseif CorePotts.eccentricity(Float64, shape, lat, c) > 0.5
                     want[n] += 1
                     written += 1
                 else
@@ -637,7 +647,7 @@ end
             worst = max(worst, maximum(abs, a.site.cue .- want))
         end
         @test worst == 0
-        @test written > 50 && skipped > 50
+        @test written > 50 && skipped > 50 && medium > 0
     end
 end
 
@@ -651,11 +661,53 @@ end
     says(e, word) = e isa Potts.PottsCompileError && occursin(word, sprint(showerror, e))
     # `centroid(c, k)`: in copy scope only in drives (D-330)
     @test says(
-        refused(:(centroid(owner[n], 1) > 4.0)), "not available in an on-copy update"
+        refused(:(centroid(owner[n], 1) > 4.0)),
+        "`centroid(c, k)` is not available in an on-copy update"
     )
     # an axis the 2D lattice does not have
     @test says(refused(:(displacement(new, 3) > 0)), "is not an axis of the 2D")
     # control: a filter that reads a valid axis compiles
     valid = :((cue[n] ~ 1.0 for n in Moore(1)(target) if displacement(new, 2) > 0))
     @test nw_system(valid) isa Potts.CompiledPottsSystem
+    # `connected(…; rule = Global())` searches the whole cell, and the commit may run in
+    # parallel (checkerboard): refused when the model is built, in a filter as in a right
+    # side
+    @test says(refused(:(connected(old; rule = Global()))), "rule = Global()")
+    @test says(
+        nw_error(
+            () -> nw_system(
+                :(cue[target] ~ ifelse(connected(old; rule = Global()), 1.0, 0.0))
+            )
+        ),
+        "rule = Global()"
+    )
+    # control: a local rule in the filter compiles and runs
+    loc = nw_system(
+        :((cue[n] ~ 1.0 for n in Moore(1)(target) if connected(old; rule = Local())))
+    )
+    @test loc isa Potts.CompiledPottsSystem
+    sol = solve(PottsProblem(loc, nw_state(StableRNG(2)), (0, 2)), SequentialCPM())
+    @test sum(sol.u[end].site.cue) > 0
+end
+
+# #197: the left side of a write at the copy's cells, not only a neighbor write's filter,
+# is scanned for moment reads. A descriptor read in its index (D-129) gets the moment
+# columns, and the write lands where the same test in two right sides puts it.
+@testitem "neighbor writes: a moment read in an on-copy write's index (#197)" setup = [
+    NeighborWritesSetup,
+] tags = [:potts, :neighbor_writes] begin
+    indexed = :(tag[ifelse(eccentricity[new] > 0.5, new, old)] ~ tag[new] + 1.0)
+    ref = quote
+        tag[new] ~ ifelse(eccentricity[new] > 0.5, tag[new] + 1.0, tag[new])
+        tag[old] ~ ifelse(eccentricity[new] > 0.5, tag[old], tag[new] + 1.0)
+    end
+    op = nw_state(StableRNG(12))
+    prob = PottsProblem(nw_system(indexed), op, (0, 20))
+    @test haskey(prob.u0.cell, :m1) && haskey(prob.u0.cell, :m2)
+    run(p) = solve(p, SequentialCPM(); seed = 13, save_everystep = false).u[end]
+    u = run(prob)
+    r = run(PottsProblem(nw_system(ref), op, (0, 20)))
+    @test u.ownership == r.ownership
+    @test u.cell.tag == r.cell.tag
+    @test 0 < sum(u.cell.tag)
 end

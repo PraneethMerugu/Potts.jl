@@ -761,6 +761,13 @@ function _compile_bound(
                     _check_names(x, _PROPOSAL_BUILTINS, "an on-copy update")
                     _check_copy_geometry(x, "an on-copy update")
                     _check_ref_sources(x, "on-copy updates")
+                    # the commit may run in parallel (checkerboard): no whole-cell search
+                    _reads_global(x) && throw(
+                        PottsCompileError(
+                            "@on_copy: `connected(…; rule = Global())` reads the whole \
+                                cell; use it in @constraint or @drive"
+                        )
+                    )
                 end
                 _is_ref(arguments(lhs)[2]) && throw(
                     PottsCompileError(
