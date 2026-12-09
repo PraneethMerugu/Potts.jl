@@ -81,7 +81,7 @@ export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameW
 public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_neighbors,
     linear_index, draw, cell_entity, uniform, normal, bounded_normal, radius, weight,
     RNGKey,
-    frozen_kinds, DeviceTimeoutError, isfatal,
+    frozen_kinds, DeviceTimeoutError, DivisionNormalError, isfatal,
     TrackEnergyChange, track_eltype, phase_contexts, field_clamp, shell_offsets,
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,

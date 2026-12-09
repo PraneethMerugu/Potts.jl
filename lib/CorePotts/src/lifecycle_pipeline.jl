@@ -3,19 +3,21 @@
 # fixed sequence of launches with no host decision on a device:
 #
 #   count     (the scan's tiles) `before`, `release` and the trigger of every slot; the
-#             normalized event code per cell; event and free bits; tile counts; the
-#             last workgroup runs the spine, the scan's totals (on the CPU a round
-#             without events ends here: the host reads `totals[1]`, host memory)
+#             normalized event code per cell; the plane normal of each division (by
+#             cell: a zero normal drops the division, a NaN or ±Inf one drops it and
+#             fails the run, D-385); event and free bits; tile counts; the last
+#             workgroup runs the spine, the scan's totals (on the CPU a round without
+#             events ends here: the host reads `totals[1]`, host memory)
 #   compact   the event list; daughter `k` takes the `k`-th free slot; the longest prefix
 #             of the divisions that fits proceeds, the rest wait; a transitioning division
 #             that waits is listed without a daughter and still transitions
 #   boxes     the exact boxes of the listed cells (one pass over the lattice)
-#   regions   (one workgroup) the event records (new kind, daughter kind, plane normal and
-#             centroid) by list position; the region sizes and their offsets. The longest
-#             prefix of the list whose regions add up to fewer sites than the largest value
-#             of the site index type is walked; the other events wait for the next
-#             checked round and are counted as deferred, as divisions whose daughters do
-#             not fit
+#   regions   (one workgroup) the event records (new kind, daughter kind, the count's
+#             plane normal and the centroid) by list position; the region sizes and
+#             their offsets. The longest prefix of the list whose regions add up to fewer
+#             sites than the largest value of the site index type is walked; the other
+#             events wait for the next checked round and are counted as deferred, as
+#             divisions whose daughters do not fit
 #   pass 1    the tracker deltas of the new owners, from the unmodified lattice
 #   pass 2    the new owners; `owner_changed` at every moved site; the frozen mask at
 #             every visited site (the standard rule)
@@ -52,10 +54,15 @@
 #   prepare   before the count: the live members of each cluster (`nlive`, so a dead root
 #             that still names its cluster is not free), the members of each dividing
 #             cluster as a linked list (`head`, `nxt`) and its non-removed members
-#             (`nmem`); a live member whose root is dead sets the re-root flag. The
-#             count then lists each dividing root with `nmem` daughters and each of its
-#             other non-removed members as an event without a daughter (its own division
-#             yields to the cluster's; its transition stays)
+#             (`nmem`); a live member whose root is dead sets the re-root flag
+#   plane     before the count, at each root (a lone cell is one): the plane of its
+#             division, a cluster's from the cluster's moments summed over its live
+#             members, with the cluster centroid (`cc`); a zero or non-finite normal drops
+#             the division as in the count (D-385). The count then lists each dividing
+#             root with `nmem` daughters and each of its other non-removed members as an
+#             event without a daughter (its own division yields to the cluster's; its
+#             transition stays); a member whose cluster does not divide takes the plane
+#             of its own division there
 #   join      the walk's join: the events have record targets (`_lc_target`), as a member
 #             takes one of its root's daughters
 #   mark      after the cells, only when the flag is set (the CPU skips the launch): each
@@ -70,9 +77,10 @@
 # is known, and the cluster divides only when the root and every non-removed member are
 # walked; otherwise no member divides (the root's division waits; a removed member still
 # gives its sites to the medium, and a transition still runs). Each member's event hook
-# sums the cluster's moments over its live members (the removed ones too) and evaluates
-# `cluster_normal` on them; the member's sites on the positive side of the plane
-# through the cluster centroid go to its daughter. The daughter kind and `cluster_divide!`
+# reads the cluster's plane and centroid (the plane stage summed the cluster's moments over
+# its live members, the removed ones too, and evaluated `cluster_normal` on them); the
+# member's sites on the positive side of the plane through the cluster centroid go to its
+# daughter. The daughter kind and `cluster_divide!`
 # take the root's event (its rule); the member's transition takes its own. The walk keeps
 # the cluster volume and surface by label in pass 1.
 #
@@ -107,7 +115,8 @@
 # `next` and the re-root `flag` have 1; a cluster label is a cell id. The cluster scratch
 # (`_lc_cluster_bufs`): `nlive`, `nmem`, `head`, `nxt`, `root_a`, `root_b` and `ok` have
 # the capacity (by cell or label), `bias`, `tgt` and `ser` the capacity too (by list
-# position), and `flag` 1. The retirement scratch (`_lc_retire_bufs`): `dest` and `held`
+# position), `cc` N rows by the capacity (by cell, as the records' `plane`), and `flag`
+# 1. The retirement scratch (`_lc_retire_bufs`): `dest` and `held`
 # (by cell), `tgt` and the update values `vals` (by list position) have the capacity.
 
 # device accumulators (`dv.acc`, cumulative Int32; the host folds the differences,
@@ -137,7 +146,12 @@ const _ACC_CREATED = 13
 const _ACC_CREATE_SKIPPED = 14
 const _ACC_CREATE_EMPTY = 15
 const _ACC_CREATE_DEFERRED = 16
-const _NACC = 16
+# divisions skipped because their plane's normal was the zero vector (D-385;
+# `stats.lifecycle.zero_normal_skips`), and those whose normal had a NaN or ±Inf component
+# (an error, thrown on the host: `DivisionNormalError`)
+const _ACC_ZERO_NORMAL = 17
+const _ACC_BAD_NORMAL = 18
+const _NACC = 18
 
 # the longest destination chain of a removed cell (D-332 P1: four pointer-doubling steps)
 const _RETIRE_LINKS = 16
@@ -332,7 +346,8 @@ function LifecyclePipeline(
     )
     rec = (;
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),
-        normal = z(T, N, cap), center = z(T, N, cap), cl = _lc_cluster_bufs(z, st, T, cap),
+        normal = z(T, N, cap), center = z(T, N, cap), plane = z(T, N, cap),
+        cl = _lc_cluster_bufs(z, st, T, N, cap),
         rt = _lc_retire_bufs(z, st, lc.retire, cap),
         cr = _lcc_bufs(z, lc.create, T, N, cap),
     )
@@ -429,15 +444,16 @@ and `nxt`, the members of each dividing cluster as a linked list (0 ends it); `r
 and `root_b`, a re-rooted cluster's lowest live member of the dead root's kind and of any
 kind; `ok`, whether a live cell's root is live. By list position: `bias`, the offset of
 the member's centroid along the cluster plane; `tgt`, the event's target (0 for none);
-`ser`, its daughter's serial offset. `flag[1]`: a root died this round (the re-root runs).
+`ser`, its daughter's serial offset. By root: `cc`, the centroid of a dividing cluster
+(`N` rows). `flag[1]`: a root died this round (the re-root runs).
 """
-function _lc_cluster_bufs(z, st, T, cap)
+function _lc_cluster_bufs(z, st, T, N, cap)
     _has_clusters(st) || return nothing
     return (;
         nlive = z(Int32, cap), nmem = z(Int32, cap), head = z(Int32, cap),
         nxt = z(Int32, cap), root_a = z(Int32, cap), root_b = z(Int32, cap),
         ok = z(Bool, cap), bias = z(T, cap), tgt = z(Int32, cap), ser = z(Int32, cap),
-        flag = z(Int32, 1),
+        cc = z(T, N, cap), flag = z(Int32, 1),
     )
 end
 
@@ -702,7 +718,8 @@ _lc_prepare!(D, a, ::Nothing) = 0
 function _lc_prepare!(D, a, cl)
     D.slots!(a, _LcTrigger(), D.items; ndrange = D.items)
     D.slots!(a, _LcPrepare(), D.items; ndrange = D.items)
-    return 2
+    D.slots!(a, _LcPlane(), D.items; ndrange = D.items)
+    return 3
 end
 _lc_reroot!(D, a, ::Nothing) = 0
 function _lc_reroot!(D, a, cl)
@@ -785,6 +802,16 @@ function _drain_log!(D::LifecyclePipeline, stats; keep::Bool = true)
     return nothing
 end
 
+"""Whether a division was dropped for its normal (zero, or NaN or ±Inf) since the last
+fold: the accumulators against their folded values (host memory on the CPU, the only
+caller)."""
+function _lc_plane_dropped(D::LifecyclePipeline)
+    acc, seen = D.dv.acc, D.acc_seen
+    # bounds: both have `_NACC` entries
+    return (@inbounds(acc[_ACC_ZERO_NORMAL]) != @inbounds(seen[_ACC_ZERO_NORMAL])) |
+        (@inbounds(acc[_ACC_BAD_NORMAL]) != @inbounds(seen[_ACC_BAD_NORMAL]))
+end
+
 """Whether the last checked round had an event (`_scan_events`)."""
 function _events_on(stats, backend, D::LifecyclePipeline)
     return _scan_events(stats, backend, D.scan, D.flagh)
@@ -809,15 +836,25 @@ Fold the lifecycle pipeline's statistics and frozen-mask counts into `integ.stat
 `integ.nmobile`, and the host mobile-site list): one transfer each on a device, at a host
 read point that synchronizes anyway; on the CPU also after every event round (`now`: the
 MCS the next sweep runs, `integ.t + 1` there). Warns on the first deferred division of the
-run; throws on a cluster event without cluster state, a bad transition, a division in a
-state without moment trackers and an invalid round. Every count, the errors included, is
-reported once (`acc_seen`). `report = false` (`reinit!`) folds without warning or
-throwing: the old run's counts are dropped.
+run and on the first division skipped for a zero normal; throws on a cluster event without
+cluster state, a bad transition, a division in a state without moment trackers, a division
+normal with a NaN or ±Inf component (`DivisionNormalError`) and an invalid round. Every
+count, the errors included, is reported once (`acc_seen`). `report = false` (`reinit!`)
+folds without warning or throwing: the old run's counts are dropped.
 """
 @noinline function _warn_capacity(n::Int)
     @warn string(
         "lifecycle: all $n cell slots are in use; ",
         "divisions are deferred until slots free up. Pass a larger `capacity`.",
+    )
+    return nothing
+end
+
+@noinline function _warn_zero_normal(t::Int)
+    @warn string(
+        "lifecycle: a division plane's normal was the zero vector (by MCS $t); ",
+        "the division was skipped (no daughter, no state rules). The cell may divide ",
+        "in a later MCS. `stats.lifecycle.zero_normal_skips` counts the skips.",
     )
     return nothing
 end
@@ -842,6 +879,9 @@ function _fold_lifecycle!(
     s.transitions += δ(_ACC_TRANSITIONS)
     s.deferred += deferred
     s.empty_daughters += δ(_ACC_EMPTY)
+    skips = δ(_ACC_ZERO_NORMAL)
+    skips > 0 && s.zero_normal_skips == 0 && report && _warn_zero_normal(integ.t)
+    s.zero_normal_skips += skips
     s.log_lost += δ(_ACC_LOG_LOST)
     s.retire_unresolved += δ(_ACC_UNRESOLVED)
     s.creations += δ(_ACC_CREATED)
@@ -852,6 +892,7 @@ function _fold_lifecycle!(
     badtrans = δ(_ACC_BADTRANS)
     invalid = δ(_ACC_INVALID)
     nomoments = δ(_ACC_NOMOMENTS)
+    badnormal = δ(_ACC_BAD_NORMAL)
     D.acc_seen .= D.acc
     if integ.mscratch !== nothing
         counted_copy!(count_stats, D.mask, D.dv.mask)
@@ -878,6 +919,7 @@ function _fold_lifecycle!(
             `init_moments(σ, lattice, capacity)` to the cell state"
         )
     )
+    badnormal > 0 && throw(DivisionNormalError(badnormal, integ.t))
     invalid > 0 && throw(
         AssertionError(
             "lifecycle: $invalid round(s) with an invalid allocation or site walk; " *
@@ -891,7 +933,9 @@ end
 # Count and compaction: the producers of the scan
 
 """The count's producer at slot `i`: `before`, `release`, then the trigger of a live
-cell; stores the normalized event code. Returns `(event, daughters, free, fallback)`.
+cell; stores the normalized event code, after the plane check of a division
+(`_lc_plane_check`: a zero or non-finite normal drops it before it can take a slot).
+Returns `(event, daughters, free, fallback)`.
 With clusters the trigger has run (`_LcTrigger`): the producer reads the stored code, and
 a non-removed member of a dividing cluster other than its root stores the cluster's
 event (its own division yields; its transition and its rule stay). A dead slot is free
@@ -915,6 +959,7 @@ on it (`_lc_log_bound!`)."""
     e = EVENT_NONE
     if v > 0
         e = _lc_normalize(a, c, a.trigger(st, a.p, a.ctx, a.key, a.mcs, c) % Int32)
+        e = _lc_plane_check(a.moments, a, c, e)
     end
     @inbounds a.events[c] = e
     _lc_dest!(a.rt, a, c, e)
@@ -929,11 +974,16 @@ end
 @inline _lc_replay(rt, a) = a.phase == Int32(2)
 
 """The second round's count at slot `c` (without clusters): its replayed event
-(`_lc_replay!`), wanted as the first round wants it."""
+(`_lc_replay!`), wanted as the first round wants it. A replayed division takes its plane
+again, from the joined sites and moments (`_lc_plane_check`)."""
 @inline function _lc_replay_count!(rt, a, c)
     # bounds: c is a cell id ≤ the capacity, the length of the volume
     v = @inbounds a.st.cell.volume[c]
-    return _lc_wants(a.ruled, _lc_replay!(rt, a, c, v), v == 0)
+    e = _lc_replay!(rt, a, c, v)
+    e2 = _lc_plane_check(a.moments, a, c, e)
+    # bounds: c ≤ the capacity, the length of events
+    e2 != e && (@inbounds a.events[c] = e2)
+    return _lc_wants(a.ruled, e2, v == 0)
 end
 
 """The second round's event of slot `c` (volume `v`): its stored code when its event was
@@ -1096,6 +1146,11 @@ end
         code = _transitions(e) ? _EVENT_DIVIDE_CLUSTER_TRANSITION : EVENT_DIVIDE_CLUSTER
         raw = _with_rule(ruled, code, raw)
         @inbounds a.events[i] = raw
+    elseif member
+        # a member whose cluster does not divide takes the plane of its own division (a
+        # root took its plane in the plane stage, before any member reads its code here)
+        checked = _lc_plane_check(a.moments, a, i % Int32, raw)
+        checked != raw && (@inbounds a.events[i] = checked)
     end
     return _lc_listed(cl, a, i)
 end
@@ -1161,6 +1216,75 @@ end
 end
 @inline _lc_nocluster!(cl, dv) = nothing
 
+# the outcomes of a division's normal (`_lc_normal`)
+const _NORMAL_OK = Int32(0)
+const _NORMAL_ZERO = Int32(1)
+const _NORMAL_BAD = Int32(2)
+
+"""
+    _lc_normal(T, n) -> (v, code)
+
+The normal `n` of a division plane in float type `T`, scaled by a power of two so that its
+largest component lies in [1/2, 1) (`frexp`, `ldexp`). The scaling is exact, and every
+rounding bound of `_daughter_side` scales with max|nᵢ| (D-377), so each side decision is
+that of `n` itself; a normal far below or above 1 (a subnormal one too) splits as the
+same direction of unit size. `code` is `_NORMAL_ZERO` when every component is zero in
+`T`, `_NORMAL_BAD` when one is NaN or ±Inf (`v` is then not used), else `_NORMAL_OK`.
+"""
+@inline function _lc_normal(::Type{T}, n) where {T}
+    v = map(T, n)
+    m = zero(T)
+    finite = true
+    for q in 1:length(v)
+        finite &= isfinite(v[q])
+        m = max(m, abs(v[q]))
+    end
+    code = finite ? (iszero(m) ? _NORMAL_ZERO : _NORMAL_OK) : _NORMAL_BAD
+    e = last(frexp(m))
+    return map(x -> ldexp(x, -e), v), code
+end
+
+"""
+The plane of event code `raw` at cell `c`, before the scan allocates a slot (D-385): a
+division evaluates its normal (`normal`, with the event's rule) and keeps it by cell
+(`_lc_keep_plane!`), so a division whose normal is zero or not finite takes no slot.
+Without the moment trackers there is no division (`_lc_undivided`).
+"""
+@inline _lc_plane_check(::Val{false}, a, c, raw) = raw
+@inline function _lc_plane_check(::Val{true}, a, c, raw)
+    _base_event(_event(a.ruled, raw)) == EVENT_DIVIDE || return raw
+    n = _plane_of(a.normal, a.st, a.p, a.ctx, a.key, a.mcs, c, raw)
+    return _lc_keep_plane!(a, c, raw, n)
+end
+
+"""
+Event code `raw` of cell `c` (a cluster's root, for a cluster division) whose division
+has the plane normal `n`. A nonzero, finite normal keeps the code, and its scaled form
+(`_lc_normal`) is stored by cell in the records' `plane`, which the event hook reads. A
+zero normal drops the division: it is counted (`zero_normal_skips`), takes no slot, runs
+no state rule and keeps its transition; the cell may divide in a later MCS. A NaN or ±Inf
+component drops it too and is counted, and the host throws (`DivisionNormalError`).
+"""
+@inline function _lc_keep_plane!(a, c, raw, n)
+    plane = a.rec.plane
+    v, code = _lc_normal(eltype(plane), n)
+    if code == _NORMAL_OK
+        for q in 1:length(v)
+            # bounds: q ≤ N, the rows of plane; c is a cell id ≤ the capacity
+            @inbounds plane[q, c] = v[q]
+        end
+        return raw
+    end
+    i = code == _NORMAL_ZERO ? _ACC_ZERO_NORMAL : _ACC_BAD_NORMAL
+    Atomix.@atomic a.dv.acc[i] += Int32(1)
+    return _with_rule(a.ruled, _undivided(_event(a.ruled, raw)), raw)
+end
+
+# the stored plane normal of cell `c` (`_lc_keep_plane!`); bounds: c is a cell id ≤ the
+# capacity, the columns of plane, which has N rows
+@inline _lc_stored_plane(plane, c, ::Val{N}) where {N} =
+    ntuple(q -> @inbounds(plane[q, c]), Val(N))
+
 # ---------------------------------------------------------------------------------------
 # The walk's rule and hooks
 
@@ -1191,9 +1315,10 @@ end
 _lc_split!(::Val{true}, cl, a, c, k, d, raw, kn) = _lc_split!(cl, a, c, k, d, raw, kn)
 
 """The split of listed event `k` (cell `c`, daughter `d`, new kind `kn`): a division's
-daughter kind, plane normal and centroid. With clusters, a member of a dividing cluster
-splits on the cluster plane (`_lc_cluster_plane`), with the daughter kind of the root's
-rule, and its centroid's offset along the plane; any other event's offset is 0."""
+daughter kind, plane normal (the one the count stored, `_lc_keep_plane!`) and centroid.
+With clusters, a member of a dividing cluster splits on the cluster plane (stored at the
+root by the plane stage), with the daughter kind of the root's rule, and its centroid's
+offset along the plane (`_lc_cluster_offset`); any other event's offset is 0."""
 @inline function _lc_split!(::Nothing, a, c, k, d, raw, kn)
     d > 0 || return nothing
     st = a.st
@@ -1201,7 +1326,8 @@ rule, and its centroid's offset along the plane; any other event's offset is 0."
     @inbounds rec.kd[k] = _daughter_kind(
         a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, raw
     ) % Int32
-    n = _plane_of(a.normal, st, a.p, a.ctx, a.key, a.mcs, c, raw)
+    # the normal the count evaluated (`_lc_plane_check`)
+    n = _lc_stored_plane(rec.plane, c, Val(ndims(a.lat)))
     _lc_plane!(rec, st.cell, k, c, n)
     return nothing
 end
@@ -1217,9 +1343,10 @@ end
     @inbounds a.rec.kd[k] = _daughter_kind(
         a.ruled, a.daughter_kind, st, a.p, a.ctx, a.key, a.mcs, c, kn, rr
     ) % Int32
-    n, s = _lc_cluster_plane(cl, a, r, c, rr)
+    # the cluster's normal, which the plane stage evaluated at the root
+    n = _lc_stored_plane(a.rec.plane, r, Val(ndims(a.lat)))
     _lc_plane!(a.rec, st.cell, k, c, n)
-    @inbounds cl.b.bias[k] = s
+    @inbounds cl.b.bias[k] = _lc_cluster_offset(cl, a, r, c, n)
     return nothing
 end
 @inline function _lc_plane!(rec, cell, k, c, n)
@@ -1233,13 +1360,12 @@ end
 end
 
 """
-The plane of cluster `r`'s division at its member `c`: `cluster_normal` evaluated on the
-cluster's moments, summed exactly in `Int64` about the root's anchor over its live
-members (the removed ones too), with the root's event code `rr` (its rule), and the
-offset of `c`'s centroid from the cluster centroid along the normal. Returns
-`(normal, offset)`.
+The plane of cluster `r`'s division (the plane stage, at the root): `cluster_normal`
+evaluated on the cluster's moments, summed exactly in `Int64` about the root's anchor
+over its live members (the removed ones too), with the root's event code `rr` (its rule).
+Returns `(normal, centroid)`, the centroid of the cluster.
 """
-@inline function _lc_cluster_plane(cl, a, r, c, rr)
+@inline function _lc_cluster_plane(cl, a, r, rr)
     st = a.st
     cell = st.cell
     lat = a.lat
@@ -1267,14 +1393,24 @@ offset of `c`'s centroid from the cluster centroid along the normal. Returns
     )
     stK = (; ownership = st.ownership, cell = cellK)
     n = _plane_of(cl.cnormal, stK, a.p, a.ctx, a.key, a.mcs, r, rr)
-    cK = centroid(T, cellK, lat, r)
-    cm = centroid(T, cell, lat, c)
+    return n, centroid(T, cellK, lat, r)
+end
+
+"""The offset of member `c`'s centroid from the centroid of its dividing cluster `r`
+(`cc`, from the plane stage) along the cluster's normal `n`."""
+@inline function _lc_cluster_offset(cl, a, r, c, n)
+    lat = a.lat
+    N = ndims(lat)
+    T = eltype(a.rec.normal)
+    # bounds: r is a cell id ≤ the capacity, the columns of cc, which has N rows
+    cK = ntuple(q -> @inbounds(cl.b.cc[q, r]), Val(N))
+    cm = centroid(T, a.st.cell, lat, c)
     δ = _min_image(T, lat, ntuple(q -> cm[q] - cK[q], Val(N)))
     s = zero(T)
     for q in 1:N
         s += T(δ[q]) * T(n[q])
     end
-    return n, s
+    return s
 end
 
 """Member `m`'s volume and moment sums about the cluster root's anchor `ar`."""
@@ -1733,6 +1869,7 @@ end
 
 struct _LcTrigger end
 struct _LcPrepare end
+struct _LcPlane end
 struct _LcMark end
 struct _LcRewrite end
 
@@ -1808,6 +1945,38 @@ sets the re-root flag when its root is dead, and joins its cluster's member list
             Atomix.@atomic b.nmem[r] += Int32(1)
     end
     return nothing
+end
+
+"""Plane: at root `c` (a lone cell is one), the plane of its division, before the count
+reads its code: a cell division's (`_lc_plane_check`) or a cluster division's, from the
+member lists of the prepare stage, with the cluster centroid (`cc`). A zero or non-finite
+normal drops the division (`_lc_keep_plane!`). A member takes its own plane in the count.
+"""
+@inline function _lc_slot!(::_LcPlane, a, c)
+    # bounds: c is a slot ≤ the capacity, the length of cluster and events
+    @inbounds(a.st.cell.cluster[c]) == c || return nothing
+    raw = @inbounds a.events[c]
+    checked = if _divides_with_cluster(_event(a.ruled, raw))
+        _lc_cluster_check(a.moments, a.cl, a, c, raw)
+    else
+        _lc_plane_check(a.moments, a, c, raw)
+    end
+    # bounds: as above
+    checked != raw && (@inbounds a.events[c] = checked)
+    return nothing
+end
+# a state without the moment trackers has no division (the trigger drops it)
+@inline _lc_cluster_check(::Val{false}, cl, a, r, raw) = raw
+@inline function _lc_cluster_check(::Val{true}, cl, a, r, raw)
+    n, cK = _lc_cluster_plane(cl, a, r, raw)
+    checked = _lc_keep_plane!(a, r, raw, n)
+    if checked == raw
+        for q in 1:length(cK)
+            # bounds: q ≤ N, the rows of cc; r is a cell id ≤ the capacity, its columns
+            @inbounds cl.b.cc[q, r] = cK[q]
+        end
+    end
+    return checked
 end
 
 """Mark: a live cell whose root is dead offers itself as the cluster's
