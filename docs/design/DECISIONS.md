@@ -7074,6 +7074,18 @@ Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads 
 - **Consequences.** CPU and GPU tests run on different hardware: reproduce a failure seen only on GitHub with `gate.sh` on `rocm-pc`. Total compute rises, because 20 jobs compile separately (precompile takes 10 to 23 min of a job); `rocm-pc` is free for GPU work and A/Bs during the day. A failed "CI (CPU)" run alerts `#bugs-ci` (`ci-notify.yml`).
 - **Evidence.** Seven `ci-cpu.yml` shadow runs on `main` (plan §8.1); item counts equal to `rocm-pc` per group on the same base (`ci.yml` run 48117581372 at `6ab6334fc`, PR #198 body); at `2473848e3`, PR CPU Tests run 48130332411 and CI (CPU) run 48130318350 (with coverage), 20 of 20 jobs each. `ci.yml`'s Phase 3 layout runs first on the merge to `main`.
 
+## D-383 The per-pair contact store (RL3) is built on the lockless checkerboard without RL1; a full row fails the run; read contract (2026-12-09; W5.3c G6b, issue #111, PR #194; amends `parallel-mechanisms.md` §5.1 and §5.9)
+
+- **Re-scope.** RL3, the per-pair contact store, drops its dependency on RL1 (read sets, still parked). It is built directly on the lockless checkerboard: `ContactPairs(relation)` under `relations.contact_pairs`; cell columns `pair_cell`, `pair_count` (Int32) and the optional `pair_sum` (Int32, N × degree rows); a status word `PAIR_STATUS` in `st.model`. One code path serves the host and the device. A slot is found or inserted in a fixed probe order by a CAS of its id. Counts and sums change by atomic adds. The checkerboard spacing includes the store relation's radius, so one work item writes a given link per phase.
+- **Compaction.** A slot whose count reaches 0 keeps its id until compaction between sweeps: on the checkerboard, inside the per-cell re-centering kernel; on `SequentialCPM`, in a host loop after the sweep. Compaction runs only when the context holds a store (decided by type).
+- **Overflow (amends §5.9).** A full row records the cell in `PAIR_STATUS`. If the run's code is still `ReturnCode.Default`, the integrator sets `ReturnCode.Failure` with a warning naming `degree` and the MCS. An earlier code is kept. `rebuild_trackers!` rebuilds the store from σ and clears the word. §5.9 had planned a typed error at the next sync.
+- **Read contract.** `pair_slot`, `pair_contacts` and `pair_point` read the store's columns with monotonic atomic loads. They return 0, or the zero offset, when the row cell or the partner is the medium or the slot is missing. `pair_point` reads the count once and returns the zero offset for a count ≤ 0 or a cell with no sites, so a ΔH stays finite when another work item drops the count after the caller's check. A read can see a slot of count 0, a count and sum from different moments, and a nondeterministic slot order. `pair_point` reads `volume` and `m1` with plain loads, as `centroid` does (#200).
+- **Geometry.** `pair_sum` holds exact Int32 sums of `δ(s) + δ(s′)` in half sites about the row cell's moment anchor. `_recenter!` shifts them when the anchor moves. This serves the Q-Z6 mean-point reading, still pending with the authors. The default per-link Zajac ΔH (P-Z9) needs a boundary list, which the store does not give.
+- **Refusals** (`ArgumentError`, tested): a store with a `Lifecycle` or a `ConvertPass` (neither rebuilds it yet); missing columns or status word; size or element-type mismatches; sums without moment trackers; store columns without a store; a relation other than `ContactPairs` under the name `contact_pairs`; `degree = 0`, an origin-including or asymmetric relation, or a σ already over `degree`. The Potts DSL does not reserve these names yet (#173).
+- **Existing models.** Without a store, every new branch is type-level or `nothing`-dispatched. Paired A/B, all cases: CPU passes, with the largest ratio 1.0160 against a margin of 1.0290; the lifecycle cases read +0.5 to +1.0% with a same-sized candidate-control offset. ROCm (13 cases): 11 pass and 2 are UNREADABLE (`merks2006_100.rocm` 1.0398, `merks2008_202.rocm` 1.0409 against a margin of 1.0079, which shrank to that value because the base's own control read 1.0299 and 1.0421 on the same cases). The fastest medians differ by +0.14% and +0.8%. Judged as passing on the controls' range (as for D-378), because models without a store take no new code path. Task #52, `~/potts-ci/pr194-ab-rocm.log`.
+- **Verification.** The full gate on `0d31febc3` passed (task #49). The `Libs|GPU` gate plus `benchmark/gate.jl` cpu and rocm on `d138f4ead` passed (task #50); the commits between the two change only CorePotts and the design doc. ROCm `contact pairs|device IR`: 24 pass.
+- **Open.** #200: an `init` check of the `u0` store against σ, test controls, the plain `volume`/`m1` loads. #173: the DSL `interfaces(k, k)` on this store.
+
 ## D-XXX The copy-time read layer (RL1, RL2) is retired; `CheckerboardCPM` keeps live reads (2026-12-09; maintainer ruling, issue #174, confirmed by the user on 2026-12-09; closes #109 (RL1) and #110 (RL2); amends D-332, D-343, D-353, D-354 and D-370; closes D-332 Q3)
 
 - **Ruling.** RL1 (CPU `:exact` priority rounds, read sets and the accessor policy) and RL2
@@ -7081,7 +7093,7 @@ Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads 
   roadmap and the planned features. `CheckerboardCPM` stays lockless with live reads of
   other cells on the CPU and on a device (D-370), and is the one checkerboard path. No
   `reads = :exact | :snapshot | :live` policy will be built. RL3, the per-pair contact
-  store (G6b, #111), is not retired.
+  store (G6b, #111), is not retired: it is built without RL1 (D-383).
 - **Why.** The priority rounds ran 6.6 times slower at one thread (D-363). The lockless
   path passed tier 2 against `SequentialCPM` on the CPU and on ROCm, including a rod model
   with link and angle terms (D-370). Since D-370 nothing acted on the read sets: the
@@ -7115,7 +7127,7 @@ Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads 
   term (D-332 tier 2), and the device run with the weaker term is the negative control.
 - **Docs.** ROADMAP: the RL1 and RL2 rows, the read-layer framing, the deferred
   `:snapshot`/`:live` row and D-332 Q3 are removed. Starruß now needs only its model build,
-  and Zajac RL3 (G6b), G4 and G6. `research/parallel-mechanisms.md`: §5 (except 5.7, 5.9
-  and 5.10), §8, §9's read-layer step and §10 Q3 are marked retired. INTERNALS §1.5
-  restates the live-read checkerboard and the `GlobalBoard` connectivity semantics: window
-  convergence, and the deferred decision of a search without a window.
+  and Zajac G4b and G6 (RL3 is done, D-383). `research/parallel-mechanisms.md`: §5
+  (except 5.7, 5.9 and 5.10), §8, §9's read-layer step and §10 Q3 are marked retired.
+  INTERNALS §1.5 restates the live-read checkerboard and the `GlobalBoard` connectivity
+  semantics: window convergence, and the deferred decision of a search without a window.

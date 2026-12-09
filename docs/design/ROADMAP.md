@@ -69,13 +69,13 @@ sorting, 10 Akeeb and 15 OpenVT (reproduction pages in `lib/PottsModels/reproduc
 | Bauer 2007 | 07 | Not started (P6.8). `Rod`, `Fibers`, the shape form of `InsertUntil` and jittered `Tiling` done (f3b22176). | the pipeline (W1); G1a; G3 (W0.4, `UnlikeNeighbor`); G11a (the tip as an `argmax`); G11b; G2 only for per-cell uptake | 2 |
 | FBCA (08a reproduced, 08b calibrated) | 08 | Not started (P6.12). The lineage helper is done (f3b22176). | G1a (`@retire`); G2 (the FBA operator); G8 (neighbor-site writes, 08b); G3 (`attempts = 4`, or `repeat` today); G11b (a plane drawn from a set) | 3 |
 | Jafari Nivlouei 2021 (item 11) | 11a | Not started (P6.10). Pair tables (F5), Boolean components, periodic fields and `pieces` exist. Andasari 2012 only as an ODE conformance test. Reverse engineering done 2026-11-27; assumptions adopted (D-346). | G1a; the existing count trackers for the contact fractions (no G6, D-346) | 2 |
-| Zajac 2000/2003 | 12 | Not started (P6.7). A reconstruction. | RL3 (G6b, #111); G4; G6 for its observables | 5 |
+| Zajac 2000/2003 | 12 | Not started (P6.7). A reconstruction. | G4b (W5.3d, #173); G6 for its observables (RL3 done, D-383) | 5 |
 | Starruß 2007 | 13 | Not started as a model (P6.6). Its mechanisms are merged: ordered relationships, angle terms and drive reads (4c9f8264, D-329, D-330), rods, chains and the cluster graph (f3b22176). Angle terms run on every algorithm: the D-329 refusal was removed in 1d0951196 (D-363), and `CheckerboardCPM` reads other cells live on the CPU and the device (D-370). | the model build only | 4 |
 
 **One model path (D-332).** Starruß and Zajac do not ship on `SequentialCPM` alone (user
 ruling 2026-11-24). Starruß's angle terms and drive reads already run on the lockless
-`CheckerboardCPM`, CPU and device (D-370). Zajac needs the per-pair contact store (RL3,
-G6b) for G6. RL1 and RL2 are retired by D-XXX (#174).
+`CheckerboardCPM`, CPU and device (D-370). Zajac's per-pair contact store (RL3, G6b) is
+done (D-383). RL1 and RL2 are retired by D-XXX (#174).
 
 ### Feature gaps
 
@@ -337,7 +337,7 @@ decision of a search without a window); §1.6 places the sweep in the MCS.
 
 | Item | What | Needs | Unlocks | Size, risk |
 |---|---|---|---|---|
-| RL3 | The per-pair contact store | RL1 | G4, G6 | 1-2 build cycles, 1 A/B. |
+| RL3 | The per-pair contact store. **Done** (W5.3c G6b, PR #194, D-383): built on the lockless checkerboard without RL1. | none (was RL1) | G4b, G6 | 1-2 build cycles, 1 A/B. |
 | W5.3 G4 + G6 | Moment-tensor terms (**done**, W5.3a G4a, PR #193, D-381; CPU gate and ROCm `GPU` gate at merge, no A/B: existing models' sweep code unchanged); interface energies (G4b, W5.3d #173); `neighbors(c)` and `contact(c, n)` (neither exists in `src/`) | RL3; exact pair trackers (R11b) | Zajac | 2 build cycles, 1 A/B. |
 | Models | Starruß 2007 (13), on `SequentialCPM` and the lockless `CheckerboardCPM` (D-370); Zajac (12) after W5.3 | as listed | shipped models | 2-3 build cycles each. |
 
@@ -1159,7 +1159,8 @@ A first line in each item gives its state.
   - D-075: `ordered = true`, `prev`/`next`/`rank`/`linked`, `angles(rel)` energies. Gate: Y1, Y2.
   - (D-332, D-370) Angle terms on `CheckerboardCPM` (CPU and device) on the one model path, with live reads of the linked cells; tiers 0–2 of §7 (`research/parallel-mechanisms.md`) at the region the model's sweep picks.
 - **P6.7** Zajac:
-  - (2026-11-24) Not started. Gaps G4 and G6, with the per-pair contact store (RL3, G6b).
+  - (2026-11-24) Not started. Gaps G4 and G6. The per-pair contact store (RL3, G6b) is
+    done (D-383).
     No release on `SequentialCPM` alone (user ruling 2026-11-24).
   - R7 tensor ΔH;
   - R11a `neighbors`/`contact`;
