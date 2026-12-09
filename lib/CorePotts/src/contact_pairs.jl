@@ -33,6 +33,7 @@
 #
 # Lifecycle events and conversion passes rewrite σ outside the copy commit, and neither
 # rebuilds the store yet: a problem with both is refused (`_check_contact_pairs`).
+# `init` also refuses a state whose store is not the store of its σ (`_check_pair_store`).
 
 """
     PAIR_STATUS
@@ -62,7 +63,8 @@ ignored: each link counts once. Build the state's columns with
 [`pair_slot`](@ref), [`pair_contacts`](@ref) and [`pair_point`](@ref).
 
 A problem with a `Lifecycle` or a conversion pass and a store is refused: neither rebuilds
-the store yet.
+the store yet. `init` refuses a state whose store does not match its `σ`, for example
+after a host edit of `σ`: call [`rebuild_trackers!`](@ref) on the state first.
 
 # Arguments
 - `relation`: a symmetric relation without the zero offset, for example `Moore(1)`.
@@ -509,6 +511,14 @@ See also [`pair_slot`](@ref), [`centroid`](@ref).
     # bounds: 1 ≤ c ≤ capacity, a cell id, and 1 ≤ j ≤ degree, a slot (`pair_slot`). One
     # atomic load of the count: another work item may change it (it is checked here).
     n = Int64(@inbounds Atomix.@atomic :monotonic cnt[j, c])
+    # `volume` and `m1` are plain loads, as every copy-step read of the cell trackers is
+    # (`centroid`, `centroid_shift`, `read_cell`, a ΔH's volume term), although commits add
+    # to them atomically (#200). An atomic load here alone would not make the copy step
+    # race-free: the ΔH that calls `pair_point` reads the same columns plainly. A change
+    # belongs to all tracker reads (parallel-mechanisms §5.8). The result stays finite: V
+    # is loaded once and checked before it divides, and m1 enters only the numerator. For
+    # c = `old` or `new`, V ≥ 1 during the copy, since nothing else writes the target or
+    # its source.
     V = Int64(@inbounds cell.volume[c])        # bounds: 1 ≤ c ≤ capacity, the cells
     ((n <= 0) | (V <= 0)) && return none
     return ntuple(Val(N)) do e
@@ -520,22 +530,25 @@ See also [`pair_slot`](@ref), [`centroid`](@ref).
     end
 end
 
+# The store of the host σ in new host columns of the sizes of `cell`'s; the sums about the
+# host anchors `anchor` (`nothing`: no sums). Throws as `_fill_pairs!`, with `hint`.
+function _pairs_from_σ(cell, σ, lat, cp::ContactPairs, anchor, hint::String)
+    D, ncell = size(cell.pair_cell)
+    h = (; pair_cell = zeros(Int32, D, ncell), pair_count = zeros(Int32, D, ncell))
+    anchor === nothing || (h = merge(h, (; pair_sum = zeros(Int32, size(cell.pair_sum)))))
+    # resolved as in `contact_pair_state`: a hand-built context may hold an unresolved
+    # `ContactPairs(Moore(1))`
+    rel = _pairs(relation(cp.relation, lat))
+    return _fill_pairs!(h, σ, lat, rel, anchor, hint)
+end
+
 # Host rebuild of the store from σ (`_rebuild_trackers!`), after the moments
 _rebuild_contact_pairs!(stats, st, σ, lat, ::Nothing) = nothing
 function _rebuild_contact_pairs!(stats, st, σ, lat, cp::ContactPairs)
     cell = st.cell
-    D, ncell = size(cell.pair_cell)
-    h = (; pair_cell = zeros(Int32, D, ncell), pair_count = zeros(Int32, D, ncell))
-    anchor = nothing
-    if _has_pair_sums(cell)
-        h = merge(h, (; pair_sum = zeros(Int32, size(cell.pair_sum))))
-        anchor = to_host(stats, cell.anchor)
-    end
-    # resolved as in `contact_pair_state`: a hand-built context may hold an unresolved
-    # `ContactPairs(Moore(1))`
-    rel = _pairs(relation(cp.relation, lat))
-    _fill_pairs!(
-        h, σ, lat, rel, anchor,
+    anchor = _has_pair_sums(cell) ? to_host(stats, cell.anchor) : nothing
+    h = _pairs_from_σ(
+        cell, σ, lat, cp, anchor,
         "rebuild_trackers!: build the state with a larger `degree` (`contact_pair_state`)"
     )
     counted_copy!(stats, cell.pair_cell, h.pair_cell)
@@ -620,8 +633,66 @@ function _check_contact_pairs(prob, cp::ContactPairs)
                 drop one of the two"
         )
     )
+    _check_pair_store(prob.u0, prob.lattice, cp)
     return nothing
 end
+
+# `init`: the store of `u0` must be the store of its σ, as a copy step keeps it. A `remake`
+# with an edited σ and the old columns would run with a wrong store. Once per `init`, on
+# the host (a device state is copied): the store is rebuilt from σ and compared row by row.
+# A row's filled slots are compared as a set, since a run keeps them in insert order.
+function _check_pair_store(u0, lat, cp::ContactPairs)
+    cell = u0.cell
+    word = _readback(nothing, getfield(u0.model, PAIR_STATUS))
+    sums = _has_pair_sums(cell)
+    h = _pairs_from_σ(
+        cell, _host_array(u0.ownership), host_lattice(nothing, lat), cp,
+        sums ? _host_array(cell.anchor) : nothing,
+        "init: the state's σ needs a larger `degree`; build the store with \
+            `contact_pair_state`"
+    )
+    S = sums ? _host_array(cell.pair_sum) : nothing
+    c = _stale_pair_row(_host_array(cell.pair_cell), _host_array(cell.pair_count), S, h)
+    (c == 0 && word == 0) && return nothing
+    what = c == 0 ? "its status word records a full row (cell $(Int(word)))" :
+        "the row of cell $c differs from the store of σ"
+    throw(
+        ArgumentError(
+            "the per-pair contact store of the initial state is stale: $what. Rebuild \
+                it from σ with `rebuild_trackers!(u0, ctx, backend)` (`ctx` with the \
+                lattice and the relations), or build it again with `contact_pair_state`"
+        )
+    )
+end
+_host_array(a) = _ondevice(a) ? to_host(nothing, a) : a
+
+# The first cell whose row differs from the rebuilt store `h` (0: none). A row matches when
+# its filled slots come first, hold the rebuilt (partner, count, sums) in any order, and
+# its free slots hold zeros.
+function _stale_pair_row(ids, cnt, S, h)
+    D, ncell = size(ids)
+    hS = S === nothing ? nothing : h.pair_sum
+    N = S === nothing ? 0 : size(S, 1) ÷ D
+    for c in 1:ncell
+        k = _filled_slots(ids, c)
+        kh = _filled_slots(h.pair_cell, c)
+        mine = _pair_row(ids, cnt, S, N, c, 1:k)
+        want = _pair_row(h.pair_cell, h.pair_count, hS, N, c, 1:kh)
+        mine == want || return c
+        free = (k + 1):D
+        (all(iszero, view(ids, free, c)) && all(iszero, view(cnt, free, c))) || return c
+        S === nothing || all(iszero, view(S, (k * N + 1):(D * N), c)) || return c
+    end
+    return 0
+end
+# the slots before the first empty one in row c
+_filled_slots(ids, c) = something(findfirst(iszero, view(ids, :, c)), size(ids, 1) + 1) - 1
+# the slots `js` of row c as sorted (partner, count, sums) entries
+function _pair_row(ids, cnt, S, N, c, js)
+    return sort!([(ids[j, c], cnt[j, c], _slot_sums(S, N, j, c)) for j in js])
+end
+_slot_sums(::Nothing, N, j, c) = Int32[]
+_slot_sums(S, N, j, c) = S[((j - 1) * N + 1):(j * N), c]
 
 # whether the MCS order has a conversion pass
 function _has_convert(phases::Phases)

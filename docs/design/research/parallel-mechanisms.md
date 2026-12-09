@@ -696,13 +696,26 @@ replaces the plan's "typed error at the next sync". A decision is recorded at me
 - The store is allocated only for models whose terms read contact neighbors.
 - Compaction runs between sweeps: on the checkerboard in the per-cell re-centering kernel,
   on `SequentialCPM` in a host loop after the sweep.
-- Reads of the store's columns in the copy step are monotonic atomic loads (`pair_point`
-  reads `volume` and `m1` with plain loads, as `centroid` does). A read can see a slot of count 0, a
-  count and sums from different moments, and slots in insert order. `pair_point` reads the
-  count once and gives the zero offset for a count of 0, so a ΔH stays finite.
+- Reads of the store's columns in the copy step are monotonic atomic loads. A read can see
+  a slot of count 0, a count and sums from different moments, and slots in insert order.
+  `pair_point` reads the count once and gives the zero offset for a count of 0, so a ΔH
+  stays finite.
+- `pair_point` reads the cell's `volume` and `m1` with plain loads (#200). Every copy-step
+  read of the cell trackers is a plain load: `centroid`, `centroid_shift`, `read_cell`
+  (5.8) and the volume term of a ΔH. The ΔH that calls `pair_point` reads the same columns
+  plainly, so atomic loads in `pair_point` alone would not remove the race of the copy
+  step. A change belongs to all tracker reads at once. The result stays finite with the
+  plain loads: the volume is loaded once and checked before it divides, and `m1` enters
+  only the numerator. For the copy's `old` and `new` the volume is at least 1 during the
+  copy, because no other item writes the target or its source (5.1).
 - The checkerboard spacing covers the radius of the store's relation (5.1).
 - A model with a `Lifecycle` or a `ConvertPass` cannot keep a store yet: neither rebuilds
   it, so `init` refuses the combination.
+- `init` checks the store of `u0` against its σ, once, on the host (a device state is
+  copied): it rebuilds the store from σ and compares each row's filled slots as a set,
+  since a run keeps them in insert order. A stale store, or a status word that records a
+  full row, is refused with an `ArgumentError` that names `rebuild_trackers!` (#200). A
+  model without a store runs no check.
 
 ### 5.10 `skip_interior` and the Hastings ratio (D-332 Q5, settled by D-354)
 

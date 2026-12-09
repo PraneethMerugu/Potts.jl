@@ -192,6 +192,93 @@ end
         # control: the problem itself is accepted
         @test init(prob, SequentialCPM()) isa SciMLBase.DEIntegrator
     end
+    @testset "init refuses a stale store (#200), sums $sums" for sums in (true, false)
+        st, lat = cp_state((30, 24), 5, Moore(1); degree = 16, sums)
+        prob = cp_problem(st, lat, Moore(1))
+        ctx = (; lattice = lat, contact = prob.contact, prob.relations...)
+        with_u0(u) = remake(prob; u0 = u)
+        function refused(u, alg, what)
+            err = @test_throws ArgumentError init(with_u0(u), alg)
+            @test occursin("rebuild_trackers!", err.value.msg)
+            @test occursin(what, err.value.msg)
+            return nothing
+        end
+        # σ edited after the store was built, as before a `remake`: cell 5 given to cell 4
+        u = deepcopy(st)
+        u.ownership[u.ownership .== 5] .= 4
+        @test !cp_matches(u, lat, relation(Moore(1), lat))
+        for alg in (SequentialCPM(), CheckerboardCPM())
+            refused(u, alg, "row of cell")
+        end
+        # control: the same state after `rebuild_trackers!` is accepted
+        rebuild_trackers!(u, ctx, CPU())
+        @test init(with_u0(u), CheckerboardCPM()) isa SciMLBase.DEIntegrator
+        # one count off (the mirror kept)
+        u = deepcopy(st)
+        u.cell.pair_count[1, 2] += Int32(1)
+        refused(u, SequentialCPM(), "row of cell 2 ")
+        # a slot moved behind an empty one: the filled slots must come first
+        u = deepcopy(st)
+        k = count(!=(0), u.cell.pair_cell[:, 1])
+        u.cell.pair_cell[k + 1, 1], u.cell.pair_cell[k, 1] = u.cell.pair_cell[k, 1], 0
+        u.cell.pair_count[k + 1, 1], u.cell.pair_count[k, 1] = u.cell.pair_count[k, 1], 0
+        refused(u, SequentialCPM(), "row of cell 1 ")
+        # a free slot that is not empty (its id 0): the filled slots alone match
+        u = deepcopy(st)
+        u.cell.pair_count[k + 1, 1] = 1
+        refused(u, SequentialCPM(), "row of cell 1 ")
+        # a full row recorded in the status word
+        u = deepcopy(st)
+        u.model[CorePotts.PAIR_STATUS][1] = 6
+        refused(u, SequentialCPM(), "status word")
+        if sums
+            # one contact-point sum off: the counts alone match
+            u = deepcopy(st)
+            u.cell.pair_sum[1, 2] += Int32(2)
+            refused(u, CheckerboardCPM(), "row of cell 2 ")
+            # a sum in a free slot
+            u = deepcopy(st)
+            u.cell.pair_sum[k * ndims(lat) + 1, 1] = 2
+            refused(u, SequentialCPM(), "row of cell 1 ")
+            # anchors rebuilt and the sums left about the old ones
+            u = deepcopy(st)
+            m = init_moments(u.ownership, lat, length(u.cell.kind))
+            copyto!(u.cell.anchor, m.anchor)
+            copyto!(u.cell.m1, m.m1)
+            copyto!(u.cell.m2, m.m2)
+            @test u.cell.anchor != st.cell.anchor
+            refused(u, SequentialCPM(), "row of cell")
+        end
+        # control: a row's slots in another order (as a run keeps them) are accepted
+        u = deepcopy(st)
+        N = ndims(lat)
+        rows = [2, 1, 3:count(!=(0), u.cell.pair_cell[:, 1])...]
+        u.cell.pair_cell[rows, 1] = u.cell.pair_cell[1:length(rows), 1]
+        u.cell.pair_count[rows, 1] = u.cell.pair_count[1:length(rows), 1]
+        if sums
+            sr = reduce(vcat, [((j - 1) * N + 1):(j * N) for j in rows])
+            u.cell.pair_sum[sr, 1] = u.cell.pair_sum[1:length(sr), 1]
+        end
+        @test !issorted(u.cell.pair_cell[1:length(rows), 1])
+        @test init(with_u0(u), SequentialCPM()) isa SciMLBase.DEIntegrator
+        # control: the end state of a run, rows in insert order, is accepted
+        for alg in (SequentialCPM(), CheckerboardCPM())
+            u = solve(prob, alg; save_everystep = false).u[end]
+            @test u.ownership != st.ownership
+            @test init(with_u0(u), alg) isa SciMLBase.DEIntegrator
+        end
+    end
+    @testset "init refuses a σ over the store's degree" begin
+        lat = Lattice((4, 4); boundary = Closed())
+        σ = Int32[1 1 2 2; 1 1 2 2; 4 4 3 3; 4 4 3 3]
+        s = contact_pair_state(σ, lat, VonNeumann(1), 4; degree = 2)
+        st = initial_state(σ, Int32[1, 2, 1, 2]; cell = s.cell, model = s.model)
+        prob = cp_problem(st, lat, VonNeumann(1); proposal = VonNeumann(1))
+        @test init(prob, SequentialCPM()) isa SciMLBase.DEIntegrator
+        st.ownership[2, 2] = 3                   # cell 3 now touches cells 1, 2 and 4
+        err = @test_throws ArgumentError init(remake(prob; u0 = st), SequentialCPM())
+        @test occursin("degree", err.value.msg)
+    end
     @testset "the relation name contact_pairs takes only a store" begin
         st, lat = cp_state((30, 24), 5, Moore(1); degree = 16)
         plain = initial_state(st.ownership, st.cell.kind)
@@ -259,6 +346,12 @@ end
         @test sol.retcode == ReturnCode.Success
         @test sol.u[end].ownership != st.ownership
         @test all(u -> cp_matches(u, lat, relation(Moore(1), lat)), sol.u)
+        # effect control: the reads change the run. The plain Graner–Glazier run from the
+        # same seed ends elsewhere, and it is reproducible, so the reads make the difference
+        plain = cp_problem(st, lat, Moore(1))
+        σ_plain = solve(plain, alg; save_everystep = false).u[end].ownership
+        @test solve(plain, alg; save_everystep = false).u[end].ownership == σ_plain
+        @test sol.u[end].ownership != σ_plain
     end
     @testset "the anchors move inside a sweep on SequentialCPM" begin
         st, lat = cp_state((30, 24), 5, Moore(1); degree = 16, off = 4)
@@ -462,6 +555,31 @@ end
             @test sol.retcode == ReturnCode.Success
             us = map(cp_host, sol.u)
             @test all(u -> cp_matches(u, lat, relation(Moore(1), lat)), us)
+        end
+        @testset "init checks a store on the device (#200)" begin
+            st, lat = cp_state((64, 48), 6, Moore(1); degree = 16)
+            prob = cp_problem(st, lat, Moore(1); tmax = 2, T = Float32, V0 = 36)
+            dev_u(u) = remake(prob; u0 = CorePotts._to_backend(backend, u))
+            # control: a fresh state on the device is accepted, and it runs
+            p = dev_u(st)
+            @test !(p.u0.ownership isa Array)
+            @test solve(p, CheckerboardCPM(); backend).retcode == ReturnCode.Success
+            # σ edited after the store was built
+            u = deepcopy(st)
+            u.ownership[u.ownership .== 5] .= 4
+            err = @test_throws ArgumentError init(dev_u(u), CheckerboardCPM(); backend)
+            @test occursin("rebuild_trackers!", err.value.msg)
+            # a full row recorded in the status word
+            u = deepcopy(st)
+            u.model[CorePotts.PAIR_STATUS][1] = 6
+            err = @test_throws ArgumentError init(dev_u(u), CheckerboardCPM(); backend)
+            @test occursin("status word", err.value.msg)
+            # control: the live device state of a run is accepted
+            integ = init(dev_u(st), CheckerboardCPM(); backend)
+            step!(integ)
+            @test !(integ.u.ownership isa Array)
+            @test init(remake(prob; u0 = integ.u), CheckerboardCPM(); backend) isa
+                SciMLBase.DEIntegrator
         end
         @testset "CheckerboardCPM, 3D" begin
             st, lat = cp_state((24, 24, 16), 4, Moore(1); degree = 32, off = 2)
