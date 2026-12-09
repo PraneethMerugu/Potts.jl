@@ -261,7 +261,7 @@ Policy: ensemble or statistical agreement, no bitwise parity. FBA optima can be 
 
 ## 6. Required general features
 
-**Parallel form (D-332, 2026-11-22).** The model has one code path, which runs on `SequentialCPM` and on `CheckerboardCPM`, CPU and device. The random-order solves with write-back (08b p.287) run in priority rounds over cells: each round runs every remaining cell with no remaining conflicting cell earlier in the drawn permutation. Two cells conflict when the write site set of one meets the read or write site set of the other. The result equals the sequential result for the same permutation. Each LP starts cold or from its own cell's last solution. Neighbor-site writes at copy time run with `region` widened by the write radius, so writes of two work items never overlap. Copy-time terms that read other cells read them live on `CheckerboardCPM` (D-370); the priority-round read layer is retired (D-XXX). FBA solves stay on the host. See `../parallel-mechanisms.md` §4 and §6.
+**Parallel form: deferred, see #202 (D-387, 2026-12-09).** FBCA, the FBA operator and the random-order write-back are deferred until after the paper. FBA moves to a separate dynamic-FBA library coupled through a Potts package extension, and D-332 Q2 and the cell priority rounds below are deferred with it. The text below records the D-332 plan of 2026-11-22. **Earlier text (D-332, 2026-11-22).** The model has one code path, which runs on `SequentialCPM` and on `CheckerboardCPM`, CPU and device. The random-order solves with write-back (08b p.287) run in priority rounds over cells: each round runs every remaining cell with no remaining conflicting cell earlier in the drawn permutation. Two cells conflict when the write site set of one meets the read or write site set of the other. The result equals the sequential result for the same permutation. Each LP starts cold or from its own cell's last solution. Neighbor-site writes at copy time run with `region` widened by the write radius, so writes of two work items never overlap. Copy-time terms that read other cells read them live on `CheckerboardCPM` (D-370); the priority-round read layer is retired (D-XXX). FBA solves stay on the host. See `../parallel-mechanisms.md` §4 and §6.
 
 | ID | Need in FBCA | Notes |
 |---|---|---|
@@ -295,7 +295,7 @@ Policy: ensemble or statistical agreement, no bitwise parity. FBA optima can be 
 - **Cadence:** every MCS (08a p.82; 08b p.283), before the CPM sweep (08b p.282). In the impermeable case, solves must run sequentially in random order with a field write-back after each solve (08b p.287).
 - **On division:** the daughter "will inherit the metabolic network" (08a p.82), i.e. the bound edits. B partitioning is UNSPECIFIED; halving is the natural choice given ρ = 1/F initialisation.
 - **On death:** discard. No release of cell contents to fields is described.
-- **Solver:** the LP backend must be swappable (COBRA in the paper; COBREXA or JuMP in Julia per `legacy-spec-adjudication.md`). Degenerate optima: the paper does not say whether pFBA or any tie-break is used (UNSPECIFIED).
+- **Solver:** the LP backend must be swappable (COBRA in the paper; COBREXA or JuMP in Julia per `legacy-spec-adjudication.md`; since D-387, the separate dynamic-FBA library of #202, with COBREXA or AbstractFBCModels for model I/O only). Degenerate optima: the paper does not say whether pFBA or any tie-break is used (UNSPECIFIED).
 
 ---
 

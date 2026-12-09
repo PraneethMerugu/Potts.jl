@@ -113,6 +113,38 @@ end
     @divide cells(cell) when = volume >= 2A₀, along = major_axis(), V_target => A₀
     @sweep Metropolis(; temperature = T)
 end
+# Growth and division on planes from cell state (W2.4): a polarity `pol` points away from
+# the lattice center, kind A divides across it (`normal(pol)`, the daughter outward), and
+# kind B by two rules of one kind with their own planes and sides
+@potts_model PolarGrowth begin
+    @kinds medium A B
+    @parameters begin
+        A₀ = 16.0
+        λ = 10.0
+        g = 0.5
+        T = 10.0
+        J[kind, kind] = [0.0 10.0 10.0; 10.0 10.0 10.0; 10.0 10.0 10.0]
+    end
+    @variables begin
+        V_target(cell) = A₀
+        pol(cell)[1:2] = 0.0
+    end
+    @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+    @relations proposal = Moore(1)
+    @energy begin
+        cells(A, B) => λ * (volume - V_target)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    @after_mcs V_target ~ Pre(V_target) + g
+    @after_mcs pol ~ normalize(centroid() .- (20.5, 20.5))
+    @divide cells(A) when = volume >= 2A₀, along = normal(pol), side = CanonicalSide(),
+        V_target => A₀
+    @divide cells(B) when = (volume >= 2A₀) && (mcs < 60), along = major_axis(),
+        V_target => A₀
+    @divide cells(B) when = volume >= 2A₀, along = normal((1.0, 0.0)),
+        side = CanonicalSide(), V_target => A₀
+    @sweep Metropolis(; temperature = T)
+end
 # Compression release scheduled inside the model, CompuCell3D's way (a steppable doubles
 # each cell's target at a fixed MCS; the chain's left end rests on a closed lattice edge),
 # with a per-cell target variable instead of OpenVTChain's parameter switch by callback
@@ -938,6 +970,38 @@ end
         ) < 1.0e-9
         @test split3(true) == 0
         @test split3(false) > 0                                          # control
+    end
+end
+
+@testitem "division planes from cell state and per rule outside their first model" setup = [
+    SiblingsSetup,
+] tags = [
+    :pottsmodels, :core,
+] begin
+    @testset "normal(v) and per-rule planes (W2.4)" begin
+        σ = block((40, 40), (12:15, 18:21), (26:29, 18:21))
+        function run(seed)
+            p = PottsProblem(
+                PolarGrowth(; name = :g), [ownership => σ, kind => [:A, :B]], (0, 120);
+                capacity = 64, seed
+            )
+            return p, solve(p, SequentialCPM(); saveat = 60, save_start = false)
+        end
+        p, sol = run(1)
+        @test selfcheck(p) < 1.0e-9
+        u = sol.u[end]
+        live = findall(>(0), u.cell.volume)
+        # both kinds divided (the daughters keep their parent's kind)
+        @test count(c -> u.cell.kind[c] == 1, live) >= 2
+        @test count(c -> u.cell.kind[c] == 2, live) >= 2
+        # B also divided after MCS 60, by its second rule (`normal((1.0, 0.0))`)
+        nB(v) = count(
+            c -> v.cell.kind[c] == 2 && v.cell.volume[c] > 0, eachindex(v.cell.kind)
+        )
+        @test length(sol.u) == 2 && nB(sol.u[2]) > nB(sol.u[1])
+        @test sol.stats.lifecycle.empty_daughters == 0
+        # seed determinism
+        @test run(1)[2].u[end].ownership == u.ownership
     end
 end
 

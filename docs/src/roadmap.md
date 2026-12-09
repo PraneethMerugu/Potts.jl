@@ -18,8 +18,9 @@ changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 @terminate when = count(true for c in cells(tumor)) == 0
 ```
 
-Division options planned: a plane from a cell vector (`along = normal(orientation)`), and
-rules of one domain with different planes or sides.
+A division plane `along = normal(v)` whose value is the zero vector will skip the division,
+and a value with a NaN component will stop the run with an error. Today such a division
+still counts and makes a daughter with no sites (see [Lifecycle](@ref manual-lifecycle)).
 
 ## Energies and acceptance
 
@@ -47,12 +48,11 @@ juxtacrine signaling and contact-dependent rules.
 
 ## Fields
 
-- Secretion and uptake helpers (`secrete`, `uptake`, at rims, contacts or centroids).
-- Noise in cell and field equations (`@brownians`).
+Secretion and uptake helpers (`secrete`, `uptake`, at rims, contacts or centroids).
 
 ## Intracellular models
 
-Stochastic per-cell components (`JumpSystem`).
+Stochastic per-cell components: noise (`@brownians`) and jumps (`JumpSystem`).
 
 ## Initial states and I/O
 
