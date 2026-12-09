@@ -606,7 +606,7 @@ function _problem_function(
                 # copy-step code
                 glog = _GENERATED[]
                 i0 = length(glog)
-                # the copy-step functions read other cells through `read_cell` (`_COPY_STEP`)
+                # the copy-step functions read other cells through `read_cell`
                 delta_H, commit!, constraint, temperature =
                     Base.ScopedValues.with(_COPY_STEP => true) do
                     cex = _with_ref_term(() -> _constraint_expr(c, T), "@constraint")
