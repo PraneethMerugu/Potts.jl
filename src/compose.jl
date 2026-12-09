@@ -133,6 +133,7 @@ function ModelingToolkitBase.extend(
         divisions = [_p(base, :divisions); _p(sys, :divisions)],
         transitions = [_p(base, :transitions); _p(sys, :transitions)],
         retirements = [_p(base, :retirements); _p(sys, :retirements)],
+        creates = [_p(base, :creates); _p(sys, :creates)],
         converts = _merged_converts(_p(base, :converts), _p(sys, :converts)),
         relationships = unique(
             r -> r.name, [
@@ -439,8 +440,12 @@ function _unreplaced(base, new, key)
     (keys = Set(key(x) for x in new); filter(x -> !(key(x) in keys), base))
 end
 """What an update writes: its phase and target (`x`, `act[target]`, …). An extension's
-update replaces the base's whatever their cadences."""
-_target_key(u::Update) = (u.phase, string(u.eq.lhs))
+update replaces the base's whatever their cadences. A neighbor write is keyed by its
+variable and relation, not by its numbered bound site."""
+function _target_key(u::Update)
+    w = _neighbor_write(u)
+    return (u.phase, w === nothing ? string(u.eq.lhs) : _neighbor_lhs_string(w))
+end
 
 # Draws are numbered per model (`random_uniform(k)`); two separately built models both start
 # at 1, so the extension's draws move past the base's to keep their streams independent.
@@ -463,6 +468,7 @@ function _random_exprs(s::PottsSystem)
             r for d in _p(s, :divisions)
                 for (_, r) in d.rules
         )...,
+        (x for d in _p(s, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(s)..., (r.when for r in _p(s, :link_rules))...,
         (x for b in _p(s, :discrete) for x in b.next)...,
     ]

@@ -103,7 +103,7 @@ function unfuse(prob; extra = ())
     lc0 = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, nothing, nothing, nothing, lc.daughter_kind,
-        lc.transition!, lc.retire
+        lc.transition!, lc.retire, lc.create
     )
     ph = f.phases
     ph0 = CorePotts.Phases(
@@ -113,7 +113,7 @@ function unfuse(prob; extra = ())
     f0 = CorePotts.CPMFunction(
         f.delta_H, f.commit!, f.constraint, f.temperature, f.bias, ph0, lc0,
         f.acceptance, f.attempts, f.footprint, f.fingerprint, f.sys, f.track,
-        f.connectivity, f.reads
+        f.connectivity
     )
     return CorePotts.PottsProblem(
         f0, prob.u0, prob.lattice, prob.contact, prob.proposal, prob.relations,

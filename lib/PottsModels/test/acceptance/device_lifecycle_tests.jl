@@ -95,8 +95,9 @@ for Q in (1, 8)
         @variables $vars
         @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
         @energy cells => 100 * (volume - V_target)^2 + 0.01 * surface
+        # the parent keeps the low-x half: the fixed side, not the RandomSide default
         @divide cells(A) when = mcs == $DEVICE_LIFECYCLE_S, along = (1.0, 0.0),
-            V_target => Split()
+            side = CanonicalSide(), V_target => Split()
         @sweep Metropolis(; temperature = 0.0)
     end
 end
@@ -134,8 +135,11 @@ end
         contacts => ifelse(cluster[owner] == cluster[neighbor_owner], 0.01, 0.02)
         clusters(cyto) => 0.001 * cluster_volume
     end
-    @divide clusters(cyto) when = mcs == 1, along = (1.0, 0.0), V_target => Split()
-    @divide cells(free) when = mcs == 1, along = (0.0, 1.0), V_target => Split()
+    # the parents keep the low halves: the fixed side, not the RandomSide default
+    @divide clusters(cyto) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide(),
+        V_target => Split()
+    @divide cells(free) when = mcs == 1, along = (0.0, 1.0), side = CanonicalSide(),
+        V_target => Split()
     @sweep Metropolis(; temperature = 0.0)
 end
 function cluster_problem(; T = Float64, lattice = (16, 16))
@@ -643,7 +647,8 @@ function check_read_points(r, prob)
     lc0 = (;
         divisions = 0, removals = 0, transitions = 0, deferred = 0, empty_daughters = 0,
         conversions_deferred = 0, conversions_waited = 0, log_lost = 0,
-        retire_unresolved = 0,
+        retire_unresolved = 0, creations = 0, create_skipped = 0, create_empty = 0,
+        create_deferred = 0,
     )
     @test r.r1[1] == lc0
     @test r.ru[1] == r.rck[1] == r.r2[1] == r.rend[1] == r.ru3[1]

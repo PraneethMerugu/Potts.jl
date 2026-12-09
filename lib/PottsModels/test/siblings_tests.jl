@@ -113,6 +113,38 @@ end
     @divide cells(cell) when = volume >= 2A₀, along = major_axis(), V_target => A₀
     @sweep Metropolis(; temperature = T)
 end
+# Growth and division on planes from cell state (W2.4): a polarity `pol` points away from
+# the lattice center, kind A divides across it (`normal(pol)`, the daughter outward), and
+# kind B by two rules of one kind with their own planes and sides
+@potts_model PolarGrowth begin
+    @kinds medium A B
+    @parameters begin
+        A₀ = 16.0
+        λ = 10.0
+        g = 0.5
+        T = 10.0
+        J[kind, kind] = [0.0 10.0 10.0; 10.0 10.0 10.0; 10.0 10.0 10.0]
+    end
+    @variables begin
+        V_target(cell) = A₀
+        pol(cell)[1:2] = 0.0
+    end
+    @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+    @relations proposal = Moore(1)
+    @energy begin
+        cells(A, B) => λ * (volume - V_target)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    @after_mcs V_target ~ Pre(V_target) + g
+    @after_mcs pol ~ normalize(centroid() .- (20.5, 20.5))
+    @divide cells(A) when = volume >= 2A₀, along = normal(pol), side = CanonicalSide(),
+        V_target => A₀
+    @divide cells(B) when = (volume >= 2A₀) && (mcs < 60), along = major_axis(),
+        V_target => A₀
+    @divide cells(B) when = volume >= 2A₀, along = normal((1.0, 0.0)),
+        side = CanonicalSide(), V_target => A₀
+    @sweep Metropolis(; temperature = T)
+end
 # Compression release scheduled inside the model, CompuCell3D's way (a steppable doubles
 # each cell's target at a fixed MCS; the chain's left end rests on a closed lattice edge),
 # with a per-cell target variable instead of OpenVTChain's parameter switch by callback
@@ -537,6 +569,46 @@ end
     end
     @sweep Metropolis(; temperature = T)
 end
+# The moment-tensor descriptors (W5.3a) before a published model uses them: a nematic
+# alignment energy −μ·e·cos(2(θ − θ₀)) (`eccentricity`, `orientation`) on a hexagonal
+# lattice, and a polar-moment target λ_P (P − P₀)² that stretches face-connected cells on
+# a cubic 3D lattice
+@potts_model AlignedCells begin
+    @kinds medium cell
+    @parameters begin
+        T = 4.0
+        V₀ = 40.0
+        μ = 400.0
+        θ₀ = π / 2
+        J[kind, kind] = [0.0 4.0; 4.0 8.0]
+    end
+    @lattice Lattice((36, 36); geometry = Hexagonal(), neighborhood = Hex(1))
+    @energy begin
+        cells(cell) => (volume - V₀)^2 - μ * eccentricity * cos(2 * (orientation - θ₀))
+        contacts => J[kind, neighbor_kind]
+    end
+    @observed align(cell) ~ eccentricity * cos(2 * (orientation - θ₀))
+    @sweep Metropolis(; temperature = T)
+end
+@potts_model SpreadCells begin
+    @kinds medium cell
+    @parameters begin
+        T = 4.0
+        λ = 10.0
+        λ_P = 0.5
+        P₀ = 100.0
+        J[kind, kind] = [0.0 1.0; 1.0 2.0]
+    end
+    @lattice Lattice((12, 12, 12); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells(cell) => λ * (volume - 27.0)^2 + λ_P * (polar_moment - P₀)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    # in one piece: the target is reached by stretching, not by budding off fragments
+    @constraint connected(old) | (volume[old] == 1)
+    @observed pm(cell) ~ polar_moment
+    @sweep Metropolis(; temperature = T)
+end
 """
 Components of `mask` under `offs` adjacency (closed edges), and how many touch the edge.
 """
@@ -898,5 +970,91 @@ end
         ) < 1.0e-9
         @test split3(true) == 0
         @test split3(false) > 0                                          # control
+    end
+end
+
+@testitem "division planes from cell state and per rule outside their first model" setup = [
+    SiblingsSetup,
+] tags = [
+    :pottsmodels, :core,
+] begin
+    @testset "normal(v) and per-rule planes (W2.4)" begin
+        σ = block((40, 40), (12:15, 18:21), (26:29, 18:21))
+        function run(seed)
+            p = PottsProblem(
+                PolarGrowth(; name = :g), [ownership => σ, kind => [:A, :B]], (0, 120);
+                capacity = 64, seed
+            )
+            return p, solve(p, SequentialCPM(); saveat = 60, save_start = false)
+        end
+        p, sol = run(1)
+        @test selfcheck(p) < 1.0e-9
+        u = sol.u[end]
+        live = findall(>(0), u.cell.volume)
+        # both kinds divided (the daughters keep their parent's kind)
+        @test count(c -> u.cell.kind[c] == 1, live) >= 2
+        @test count(c -> u.cell.kind[c] == 2, live) >= 2
+        # B also divided after MCS 60, by its second rule (`normal((1.0, 0.0))`)
+        nB(v) = count(
+            c -> v.cell.kind[c] == 2 && v.cell.volume[c] > 0, eachindex(v.cell.kind)
+        )
+        @test length(sol.u) == 2 && nB(sol.u[2]) > nB(sol.u[1])
+        @test sol.stats.lifecycle.empty_daughters == 0
+        # seed determinism
+        @test run(1)[2].u[end].ownership == u.ownership
+    end
+end
+
+@testitem "moment-tensor descriptors: alignment and polar-moment siblings" setup = [
+    SiblingsSetup,
+] tags = [
+    :pottsmodels, :core,
+] begin
+    @testset "moment-tensor descriptors: alignment and polar-moment siblings" begin
+        # four 6 × 6 cells on the hexagonal lattice: the alignment term turns them to θ₀
+        σ = zeros(Int32, 36, 36)
+        for (k, (i, j)) in enumerate(((5, 5), (5, 22), (22, 5), (22, 22)))
+            σ[i:(i + 5), j:(j + 5)] .= k
+        end
+        u0 = [ownership => σ, kind => fill(:cell, 4)]
+        p = PottsProblem(AlignedCells(; name = :a), u0, (0, 1))
+        @test selfcheck(p) < 1.0e-9
+        function alignment(μ)
+            return mean(1:2) do seed
+                sol = solve(
+                    remake(p; tspan = (0, 100), p = [:μ => μ], seed),
+                    SequentialCPM(); saveat = 60:20:100
+                )
+                mean(mean, sol[:align][2:end])
+            end
+        end
+        aligned, free = alignment(400.0), alignment(0.0)
+        @test aligned > 0.5
+        # control: without the term the axes are not along θ₀
+        @test aligned > free + 0.3
+        # 3D: the polar-moment target stretches 27-site cells (a 3 × 3 × 3 cube has
+        # P = 54); face-connected gains need VonNeumann(1) copies (`Local()` connectivity)
+        face3 = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
+        σ3 = zeros(Int32, 12, 12, 12)
+        σ3[2:4, 2:4, 2:4] .= 1
+        σ3[8:10, 7:9, 6:8] .= 2
+        q = PottsProblem(
+            SpreadCells(; name = :s), [ownership => σ3, kind => fill(:cell, 2)], (0, 1)
+        )
+        @test selfcheck(q) < 1.0e-9
+        function spread(λ_P)
+            sol = solve(
+                remake(q; tspan = (0, 60), p = [:λ_P => λ_P], seed = 1),
+                SequentialCPM(; proposal = VonNeumann(1)); saveat = 40:10:60
+            )
+            # every cell stays in one face-connected piece
+            @test all(
+                u -> all(c -> sib_comps(u.ownership .== c, face3)[1] == 1, 1:2), sol.u
+            )
+            return mean(mean, sol[:pm][2:end])
+        end
+        wide, compact = spread(0.5), spread(0.0)
+        @test abs(wide - 100) < 5
+        @test wide > compact + 25                                          # control
     end
 end

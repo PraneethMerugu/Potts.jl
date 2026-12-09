@@ -142,11 +142,11 @@ The energy change of a copy is exact: the copy moves the centroids of `old` and 
 every triple that contains either is evaluated again with both shifts. An angle term reads
 parameters and the cell variables of its three cells that no `@on_copy` update writes
 (`stiffness[pivot]`), but no edge variable, nothing a copy changes and no references.
-Every solver runs a model with an angle term. On the CPU, `CheckerboardCPM` runs a phase
-one copy after another when a copy reads the centroid of a member that another copy of the
-phase can move, so the energy change stays exact. On a GPU the copies run without that
-check: a copy can read the centroid of a neighbor that another block moves at the same
-time ([How `CheckerboardCPM` works](@ref manual-algorithms-checkerboard)).
+Every solver runs a model with an angle term. `CheckerboardCPM` reads the centroids of
+the chain members live, on the CPU and on a GPU: a copy can read the centroid of a member
+that another block moves at the same time. Its energy change is exact when the copies of
+a phase run in order, on the CPU only: on one Julia thread, or when a phase has at most
+256 blocks ([How `CheckerboardCPM` works](@ref manual-algorithms-checkerboard)).
 
 `prev`, `next`, `rank`, `linked` and `angles` are vocabulary names, and `pivot`, `angle`
 and `curvature` are bound only in angle terms. None of the eight can name a parameter or a
@@ -177,6 +177,5 @@ end
 ```
 
 Pass the components `direction[1]` and `direction[2]`, not `direction`. The drive runs on
-every solver. On the CPU, `CheckerboardCPM` runs a phase one copy after another when a
-copy reads the centroid of a member that another copy of the phase can move, so the drive
-reads the centroids exactly; on a GPU it reads them as they are.
+every solver. `CheckerboardCPM` reads the centroids live, on the CPU and on a GPU, as for
+angle terms above.

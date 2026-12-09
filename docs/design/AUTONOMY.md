@@ -155,9 +155,10 @@ coordinator, each iteration:
   4. implementer: implement → own suites green → perf gate (§7.3) → report
   5. REVIEW: a fresh reviewer on `git diff main...feat/<item>`; findings go back to the
      same implementer (SendMessage); at most 3 rounds, then a PROGRESS blocker
-  6. MERGE: on a Hub-orchestrated PR (`D-374`), decoupled `needs-gate`, `needs-gpu-gate`,
-     `needs-review`, and (when required) `bench:ab` / `bench:ab-rocm` advance cleanly under
-     the 1h Hub token cap to `ready-to-merge` -> `.github/workflows/pr-auto-merge.yml` (or
+  6. MERGE: on a Hub-orchestrated PR (`D-374`), the GitHub check "CPU tests"
+     (`pr-tests.yml`) and the decoupled `needs-gpu-gate`, `needs-review`, and (when
+     required) `bench:ab` / `bench:ab-rocm` advance cleanly under the 1h Hub token cap to
+     `ready-to-merge` -> `.github/workflows/pr-auto-merge.yml` (or
      `ready-for-human` with `manual-merge`); locally, `git merge --no-ff feat/<item>` once
      the reviewer approves AND suites/gates pass; tick ROADMAP, log PROGRESS, delete worktree
   7. at a phase end, or on a science question (§7.5): stop and ask; continue other items
@@ -182,13 +183,13 @@ coordinator, each iteration:
    - There is no re-freeze step and no AUTO classifier; D-250's automatic re-pin rule is
      retired with the mechanism it qualified.
 2. **Performance gate** (D-171). "The +5 % gate" is the paired A/B on the PC.
-   - **CPU.** `julia benchmark/ab.jl <base> <candidate> all cpu`.
-   - **ROCm.** Add `... all rocm` when the change touches device code.
+   - **Per PR: targeted** (D-390). `julia benchmark/ab.jl <base> <candidate> <cases> <backend>`, where `<cases>` is the gate cases the change reaches plus `graner_glazier_72`, named by the reviewer. A change on the shared sweep or ownership path uses `graner_glazier_72,merks_100,openvt_monolayer_100,akeeb_99x60`. The backend is the one the change touches: `cpu` for host-only, `rocm` for device-only, both when both.
+   - **Nightly: full set** (D-390). `all` cases on CPU, plus ROCm when device or core files changed, between the last benchmarked `main` and the new head. A regression or an unreadable result is bisected with targeted A/Bs over the PRs merged in the range.
    - **Batches and scope** (D-242).
      - One paired A/B per batch of core items, against main, with the same gate. If the batch fails, bisect within it.
      - No device-code change (kernels, device structs, codegen of device functions): CPU only.
      - Front-end or analysis-only change, with no change to the generated sweep code: no A/B, only the suites and CI.
-     - A change confined to one feature's codegen path may use a short case set. Anything on the shared sweep or ownership path uses the full set.
+     - The case set is targeted (D-390); the full set runs nightly.
      - **Quiet windows.** While an A/B runs there are no research screens and no pushes. The coordinator announces when a window starts and ends, and the spec chat checks the PC queue and asks before launching.
    - **Defaults.** Two same-commit controls (`<base>-abctl`, `<candidate>-abctl`) and Tuple-cache seeding. Rounds rotate over 8, pinned to CPU 12, and the harness waits for an idle runner and GPU inside the machine lock. The statistic is paired, with a 95 % bootstrap interval.
    - **Verdict.** Let `dev` be the largest control deviation |ratio − 1| and margin = 1.05 − dev.
@@ -236,8 +237,9 @@ must justify it in the diff: a name in `Potts.DSL`, a keyword in its constructor
   if it reproduces:
   - rerun it under `tools/exclusive.sh` while `pgrep -fl julia` shows no other busy
     Julia process, then compare with the same run of the base commit;
-  - the Hub coordinator or decoupled gate triggers run pre-merge CPU gates plus targeted ROCm
-    verification (`github-pr-gate-gpu.yml`, `D-374`) so every stage finishes strictly within
+  - the pre-merge CPU suites run on GitHub-hosted runners (`pr-tests.yml`, the check "CPU
+    tests"), and a decoupled trigger runs targeted ROCm verification
+    (`github-pr-gate-gpu.yml`, `D-374`), so every stage finishes strictly within
     the 1h Hub token cap; full `GROUP=Gate` ROCm `GPU` runs on `main` post-merge CI (`ci.yml`),
     while manual or coordinator local merges still verify the full merged tree;
   - Benchmarks run on the reserved cores 12–13 (14–15 for a second agent), never alongside a CI job. The coordinator holds pushes to `main` during a benchmark window, because each push starts CI on the same PC.

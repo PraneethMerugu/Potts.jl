@@ -7,7 +7,7 @@ is the variable's new value, `Pre(x)` its value before the update.
 |---|---|---|
 | `@before_mcs` | at the start of every MCS | site, field, cell, model or edge variables |
 | `@after_mcs` | at the end of every MCS, after the copy attempts | site, field, cell, model or edge variables |
-| `@on_copy` | after every accepted copy | `x[target]` of a site variable |
+| `@on_copy` | after every accepted copy | `x[target]` of a site variable, `x[new]`/`x[old]` of a cell variable, or a neighbor write `(x[n] ~ … for n in R(target))` |
 
 A bare variable on the left updates every site, every live cell, the model, or every link
 of a relationship (see [Relationships](@ref manual-relationships)), depending on its scope.
@@ -78,15 +78,18 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   gate on `mcs` (or on an age variable) to use another value until the window is full, for
   example `ifelse(mcs < 100, x0, window_mean(x, 100))`.
 - **Randomness.** `rand()` is a uniform number in (0, 1), drawn fresh for every cell or site
-  and every MCS from the problem's seed; the draws are the same on any backend. `randn()`
-  is a standard normal number with the same contract, `randn(μ, σ)` is `μ + σ * randn()`,
-  and `randn(μ, σ; lower_bound)` is redrawn while it is `≤ lower_bound` (a truncated normal; after 64
-  draws all `≤ lower_bound` the value is NaN and the run fails with `ReturnCode.Failure`, which
-  for a bound below `μ + 2σ` does not happen in practice). Each draw depends only on the
-  seed, the MCS, the cell or site and the draw's place in the model. Other random functions
-  (`rand(1:6)`, `randn(3)`, `randexp()`, `shuffle(v)`, `Base.rand(…)` with arguments)
-  are an error when the model is built: they would run once, at build time, and become
-  constants.
+  and every MCS from the problem's seed; the draws are the same on any backend. `rand(set)`
+  picks an element uniformly from a tuple, vector, or range (`rand((a, b))`, `rand(1:6)`)
+  using one `rand()` draw. A tuple or vector costs one comparison per element; a range of
+  numbers costs the same at any length (`first(r) + step(r) * floor(length(r) * u)`, with
+  at most 2²³ elements); `randn()` is a standard normal number with the same contract,
+  `randn(μ, σ)` is `μ + σ * randn()`, and `randn(μ, σ; lower_bound)` is redrawn while it
+  is `≤ lower_bound` (a truncated normal; after 64 draws all `≤ lower_bound` the value is
+  NaN and the run fails with `ReturnCode.Failure`, which for a bound below `μ + 2σ` does
+  not happen in practice). Each draw depends only on the seed, the MCS, the cell or site
+  and the draw's place in the model. Other random functions (`rand(Int32)`, `rand(2)`,
+  `randn(3)`, `randexp()`, `shuffle(v)`, `Base.rand(…)` with non-set arguments) are an
+  error when the model is built: they would run once, at build time, and become constants.
 - **Folds.** Updates can fold over the cells (`count(true for c in cells(k))`,
   `sum(volume for c in cells)`, `mean`, `var`, `minimum`, `maximum`, `argmax`, `only`,
   `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a relation around a
@@ -215,3 +218,16 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   It runs inside the sweep, while `integral(x)` is refreshed only between sweeps, so an
   `integral` in an `@on_copy` right-hand side is an error at build; keep it in a cell
   variable updated `@before_mcs` (`s ~ integral(x)`) and read `s[new]`, `s[old]`.
+- **`@on_copy` neighbor writes** set a site or field variable at the sites of a relation
+  around the target, where an optional filter holds:
+  `(O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)`.
+  Every value is computed from the state before the copy's writes, so the line may read a
+  neighbor-written variable only at `target`, or its own variable at its own `n`. A
+  variable has one neighbor write and otherwise only a write at the target, the relation
+  must not include the target, and no energy may read the variable. A relation that
+  aliases on a short periodic axis (shorter than twice its radius plus one) is an error at
+  build. The right side is evaluated once for each written site, so its cost scales with
+  the size of the relation. `SequentialCPM` runs the writes exactly. `CheckerboardCPM`
+  widens its spacing by the relation's radius, so no two work items read or write each
+  other's sites (exact per copy); on a minimal multi-seed case its kinetics match
+  `SequentialCPM` within 20 % of the effect of the write (D-332 tier 2).

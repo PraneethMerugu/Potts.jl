@@ -7,27 +7,28 @@
 
 ## Lifecycle rules
 
-Today `@retire` gives a removed cell's sites to the medium, and `@transition` changes a
-cell's kind (see [Lifecycle](@ref manual-lifecycle)). Planned:
+Today `@retire` gives a removed cell's sites to the medium or to a cell, `@transition`
+changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
+[Lifecycle](@ref manual-lifecycle)). Planned:
 
 ```julia
 # NOT YET AVAILABLE
 @retire cells(tumor) when = volume < 2, sites => neighbors   # sites to the neighbors
 @transition cells(follower) => leader when = rand(Bernoulli(p))  # a Bernoulli draw
-@create medium when = rand() < p, kind = tumor        # seed new cells
 @terminate when = count(true for c in cells(tumor)) == 0
 ```
 
-Division options planned: `side = RandomSide()` / `CanonicalSide()`, a plane from cell
-state (`along = normal(orientation)`), and a `daughter` index in state rules.
+A division plane `along = normal(v)` whose value is the zero vector will skip the division,
+and a value with a NaN component will stop the run with an error. Today such a division
+still counts and makes a daughter with no sites (see [Lifecycle](@ref manual-lifecycle)).
 
 ## Energies and acceptance
 
 - Contact and surface energies per unit boundary length: `contacts(; per_length = true)`.
 - Library terms for adhesion molecules (`Homophilic`, `Heterophilic`), `Aspherity`,
   `ExternalPotential` in CompuCell3D's exact form, `Haptotaxis`.
-- Shape descriptors beyond `major_length`: `minor_length`, `elongation`, `orientation`,
-  `eccentricity` as built-ins.
+- `elongation` (`major_length / minor_length`) as a built-in, and an `orientation` for 3D
+  cells.
 
 ## Motility
 
@@ -47,12 +48,11 @@ juxtacrine signaling and contact-dependent rules.
 
 ## Fields
 
-- Secretion and uptake helpers (`secrete`, `uptake`, at rims, contacts or centroids).
-- Noise in cell and field equations (`@brownians`).
+Secretion and uptake helpers (`secrete`, `uptake`, at rims, contacts or centroids).
 
 ## Intracellular models
 
-Stochastic per-cell components (`JumpSystem`).
+Stochastic per-cell components: noise (`@brownians`) and jumps (`JumpSystem`).
 
 ## Initial states and I/O
 

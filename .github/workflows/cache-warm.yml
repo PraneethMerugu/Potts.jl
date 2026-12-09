@@ -1,4 +1,4 @@
-# Builds and saves the shared Julia depot of the GitHub-hosted jobs, and the dependency lock
+# Builds and saves the shared Julia depot of the GitHub-hosted jobs, and seeds the lock
 # (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.4, §2.5). Only this workflow saves
 # a depot, and only on `main`, so every PR restores the same one
 # (.github/actions/julia-depot). PR jobs restore and never save.
@@ -7,9 +7,11 @@
 # this machinery, twice a week (GitHub evicts a cache entry that nobody reads for 7 days),
 # and on dispatch. A dispatch with `seed_lock_from_pc` first saves rocm-pc's last green
 # Manifest (~/potts-ci/Manifest.toml, D-272) as the lock. Without a lock the depot job
-# resolves afresh. The lock saved here passed resolve, instantiate and precompile, not the
-# tests: ci.yml keeps its own lock on rocm-pc (Phase 3 moves the save, plan §2.5).
-# The workflow is not named "CI", so tools/pc/ci-busy.sh ignores it.
+# resolves afresh. This workflow saves no lock (D-272: only a green run does): ci.yml saves
+# `potts-lock-ci-<sha>-<run>` when its GPU group and the CI (CPU) run of the commit passed with
+# the same Manifest (plan §2.5).
+# tools/pc/ci-busy.sh counts a run of this workflow only while its rocm-pc job (seed-lock)
+# runs.
 name: Cache warm
 
 on:
@@ -108,15 +110,6 @@ jobs:
         with:
           mode: save
           key: ${{ steps.depot.outputs.depot-key }}
-      - name: Stage the lock
-        if: steps.depot.outputs.lock-changed == 'true'
-        run: mkdir -p .potts-lock && cp Manifest.toml .potts-lock/Manifest.toml
-      - name: Save the lock
-        if: steps.depot.outputs.lock-changed == 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: .potts-lock/Manifest.toml
-          key: potts-lock-${{ github.sha }}-${{ github.run_id }}
       - name: Delete the older depots and locks of main
         # Keeps the 10 GB cache budget for the current depot. Deletes nothing unless the
         # current depot is listed.

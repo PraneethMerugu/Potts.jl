@@ -57,7 +57,7 @@ function _observed_scope(x)
         n in (:owner, :position, :site) && return :site
         n in (
             :volume, :surface, :kind, :id, :generation, :cluster,
-            :cluster_volume, :cluster_surface, :major_length,
+            :cluster_volume, :cluster_surface, _SHAPE_NAMES...,
             :euler, :euler_full, :pieces, :pieces_full,
             :largest_piece, :largest_piece_full, :birth,
         ) &&
@@ -78,6 +78,21 @@ function _check_untracked_birth(c::CompiledPottsSystem, e)
             "model `$(nameof(c))` never reads `birth`, so the birth column was not kept" *
                 ": `$e` cannot be evaluated after the run; declare " *
                 "`@observed bth(cell) ~ birth` in the model to record it"
+        )
+    )
+end
+
+# A model that reads no centroid or shape descriptor keeps no moment trackers (`m1`,
+# `m2`): a query that reads them afterwards is refused, not answered from columns that do
+# not exist
+function _check_untracked_moments(c::CompiledPottsSystem, e)
+    (getfield(c, :needs_moments) || !_reads_moments(e)) && return nothing
+    throw(
+        ArgumentError(
+            "model `$(nameof(c))` reads no centroid or shape descriptor, so it keeps no " *
+                "moment trackers: `$(_builtin_text(string(Symbolics.wrap(e))))` cannot " *
+                "be evaluated after the run; declare it in the model (for example " *
+                "`@observed ecc(cell) ~ eccentricity`) to track the moments"
         )
     )
 end
@@ -130,6 +145,8 @@ function _observed_build(info::PottsModelInfo, c, T, x)
     e = _expand_observed(c, _unwrap(x))
     _check_integral_pre_outside(e, ArgumentError)
     _check_untracked_birth(c, e)
+    _check_untracked_moments(c, e)
+    _check_orientation_dims(e, length(_LATTICE_DIMS[]), ArgumentError)
     rn = getfield(c, :gather_names)
     scope = _observed_scope(e)
     # an algebraic cell variable (`y ~ expr` in `@equations`) has one value per cell,

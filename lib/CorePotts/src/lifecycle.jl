@@ -178,9 +178,9 @@ end
               sums = (), mins = (), every = 1,
               cluster_normal = normal, cluster_divide! = divide!, rules = false,
               before = nothing, release = nothing, owner_changed = nothing,
-              daughter_kind = parent_kind, retire = nothing)
+              daughter_kind = parent_kind, retire = nothing, create = nothing)
 
-Construct the lifecycle of a model: cell division, removal and kind transition.
+Construct the lifecycle of a model: cell division, removal, kind transition and creation.
 
 Potts generates one from `@divide` rules. Removal and kind transition need a lifecycle
 written by hand. Division requires the moment trackers (`init_moments`) and a `commit!`
@@ -234,7 +234,11 @@ the copy order.
 - `normal = AlongMinorAxis()`: `normal(st, p, ctx, key, mcs, c) -> NTuple{N}`, the normal
   of the division plane through the centroid: [`AlongMinorAxis()`](@ref AlongMinorAxis),
   [`AlongMajorAxis()`](@ref AlongMajorAxis), [`RandomPlane()`](@ref RandomPlane), or any
-  function that returns a vector.
+  function that returns a vector. The daughter takes the sites on the side that the
+  normal points to, and the sites on the plane stay with the cell (see
+  [`CanonicalSide`](@ref)). Wrap a normal in [`SidedPlane`](@ref) with
+  [`RandomSide()`](@ref RandomSide) to give the daughter a random side, or pass a
+  [`RuledPlane`](@ref) (with `rules = true`) to give each rule its own plane and side.
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
   The default keeps the cell's kind. With `rules = true` it takes the rule index as a
   seventh argument.
@@ -301,6 +305,8 @@ the copy order.
 - `retire = nothing`: a [`RetireTo`](@ref), the destination of a removed cell's sites
   and the updates of that destination's columns. Without it, the sites of every removed
   cell go to the medium.
+- `create = nothing`: a [`CreateCells`](@ref), the cells created at site sets in their own
+  round of each checked MCS, after the removals, transitions and divisions.
 
 # Examples
 ```julia
@@ -311,7 +317,7 @@ lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
 
 See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 """
-struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE}
+struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE, CR}
     trigger::TR
     normal::NO
     cluster_normal::CN
@@ -328,13 +334,15 @@ struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE}
     daughter_kind::DK           # the kind of a division's daughter
     transition!::TX             # the state rule of a transitioning cell
     retire::RE                  # the destination of a removed cell's sites, or `nothing`
+    create::CR                  # the cells created at site sets, or `nothing`
 end
 function Lifecycle(
         trigger; normal = AlongMinorAxis(), kind = keep_kind, divide! = no_divide_rule,
         sums::Tuple = (), mins::Tuple = (), every::Integer = 1, cluster_normal = normal,
         cluster_divide! = divide!,
         rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
-        daughter_kind = parent_kind, transition! = no_transition_rule, retire = nothing
+        daughter_kind = parent_kind, transition! = no_transition_rule, retire = nothing,
+        create = nothing
     )
     all(x -> x isa SiteSum, sums) ||
         throw(ArgumentError("`sums` must be a tuple of `SiteSum`"))
@@ -342,12 +350,124 @@ function Lifecycle(
         throw(ArgumentError("`mins` must be a tuple of `SiteMin`"))
     retire === nothing || retire isa RetireTo ||
         throw(ArgumentError("`retire` must be a `RetireTo` or `nothing`"))
+    create === nothing || create isa CreateCells ||
+        throw(ArgumentError("`create` must be a `CreateCells` or `nothing`"))
+    rules || !(normal isa RuledPlane || cluster_normal isa RuledPlane) || throw(
+        ArgumentError(
+            "lifecycle: a `RuledPlane` normal reads the rule of an event, so it needs \
+            `rules = true` (rule-carrying events)"
+        )
+    )
+    create === nothing || (isempty(sums) && isempty(mins)) || throw(
+        ArgumentError(
+            "lifecycle: a `CreateCells` cannot keep declared `sums` or `mins`: its \
+            `commit!` keeps the trackers"
+        )
+    )
     return Lifecycle(
         trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
         (; sums, mins), Int(every), Val(rules), before,
-        release, owner_changed, daughter_kind, transition!, retire
+        release, owner_changed, daughter_kind, transition!, retire, create
     )
 end
+
+"""
+    CreateCells(trigger; kinds, skip_frozen = ntuple(_ -> true, length(kinds)),
+        init! = no_create_init, set! = no_create_set, commit!)
+
+The cells that a lifecycle creates at site sets, for `Lifecycle(…; create)` (`@create k
+when = cond, at = Sphere(center, r), x => value`, D-345).
+
+A `CreateCells` holds `n = length(kinds)` rules. In each checked MCS, `trigger` evaluates
+every rule `j` on the state before the round (after `before`, as the triggers of the
+cells), and gives whether it fires and its ball (center and radius). After the removals,
+transitions and divisions of the MCS (D-332 P1), each rule that fires, in increasing `j`,
+creates one cell of kind `kinds[j]` in the lowest free slot (volume 0) that no event of
+the MCS used:
+
+1. the slot takes the kind, the next generation and the cell defaults (`init!`), and
+   loses its links;
+2. every lattice site of the domain whose position lies in the ball moves to the new cell,
+   one site at a time through `commit!`, so the trackers stay exact. A donor (a live cell,
+   a collective or the medium) loses the site and keeps its other columns, its target
+   volume too. The sites of a cell in an event of the MCS (a cell that transitions,
+   divides or is removed, a daughter, or a cell created before) are skipped and counted
+   (`stats.lifecycle.create_skipped`). With `skip_frozen[j]` (the default), so are the
+   frozen sites of a [`MaskMobility`](@ref) (a static mask or frozen kinds): they keep
+   their owner. Without it, rule `j` takes them too;
+3. a cell that took no site is not born (D-066): its slot stays free, keeps its kind and
+   generation, and `stats.lifecycle.create_empty` counts it. Else it takes the next cell
+   serial (with `birth` columns), its rule values (`set!`) and counts in
+   `stats.lifecycle.creations`.
+
+A rule that finds no free slot creates nothing and counts in
+`stats.lifecycle.create_deferred`. The ownership hook (`owner_changed`) and the frozen
+mask (standard rule) follow every moved site. Copy hooks never run.
+
+The ball is closed and uses the positions of the sites (`embed` of the lattice coordinates
+times `ctx.spacing`, the coordinates of a center). It wraps through periodic edges and is
+clipped at closed edges and at the domain. On a periodic axis that the ball spans more
+than once, it covers one period around its center. A center or a radius that is not finite,
+or a negative radius, gives no site.
+
+A `CreateCells` cannot be used with compartment clusters, with the `pieces` trackers or
+with declared `sums` and `mins` (an `ArgumentError`).
+
+# Arguments
+- `trigger`: `trigger(st, p, ctx, key, mcs, j) -> (fires, center, radius)`, rule `j`'s
+  decision: `fires::Bool`, `center::NTuple{N}` and `radius`, in the float type of the
+  backend.
+
+# Keywords
+- `kinds`: an `NTuple` of the kinds (`Int32`) of the rules' cells, one per rule.
+- `skip_frozen = ntuple(_ -> true, length(kinds))`: an `NTuple` of `Bool`, one per rule:
+  whether the rule skips the frozen sites (`true`) or takes them (`false`).
+- `init! = no_create_init`: `init!(st, p, ctx, key, mcs, d, k)`, writes the defaults of
+  the cell columns of new cell `d` of kind `k` (not the trackers), before its sites move.
+- `set! = no_create_set`: `set!(st, p, ctx, key, mcs, d, j)`, the rule values of new cell
+  `d`, after its sites moved (it may read its trackers).
+- `commit!`: `commit!(st, p, prop, ctx)`, the tracker commit of one site's new owner: the
+  model's commit without its copy hooks. The lifecycle writes `σ` before it.
+
+# Returns
+- A `CreateCells`.
+
+See also [`Lifecycle`](@ref), [`RetireTo`](@ref).
+"""
+struct CreateCells{K <: Tuple, F <: Tuple, TR, IN, SE, CO}
+    kinds::K
+    skip_frozen::F
+    trigger::TR
+    init!::IN
+    set!::SE
+    commit!::CO
+end
+function CreateCells(
+        trigger; kinds::Tuple, skip_frozen::Tuple = ntuple(_ -> true, length(kinds)),
+        init! = no_create_init, set! = no_create_set, commit!
+    )
+    isempty(kinds) && throw(ArgumentError("`kinds` must name at least one kind"))
+    all(k -> k isa Integer && k > 0, kinds) ||
+        throw(ArgumentError("`kinds` must be a tuple of cell kinds (integers ≥ 1)"))
+    (length(skip_frozen) == length(kinds) && all(f -> f isa Bool, skip_frozen)) ||
+        throw(ArgumentError("`skip_frozen` must be a tuple of `Bool`, one per kind"))
+    return CreateCells(
+        map(Int32, kinds), map(Bool, skip_frozen), trigger, init!, set!, commit!
+    )
+end
+
+"""
+    no_create_init(st, p, ctx, key, mcs, d, k)
+
+The default `init!` of a [`CreateCells`](@ref): no cell default is written.
+"""
+@inline no_create_init(st, p, ctx, key, mcs, d, k) = nothing
+"""
+    no_create_set(st, p, ctx, key, mcs, d, j)
+
+The default `set!` of a [`CreateCells`](@ref): no rule value.
+"""
+@inline no_create_set(st, p, ctx, key, mcs, d, j) = nothing
 
 """
     RetireTo(to; value! = no_retire_value, add! = no_retire_add, columns = ())
@@ -649,6 +769,144 @@ end
     )
     return _random_unit(T, r, Val(ndims(ctx.lattice)))
 end
+const STREAM_DIVISION_SIDE = stream_id("CorePotts.division_side")
+
+"""
+    CanonicalSide()
+
+The division side that a plane's normal fixes: the daughter takes the sites on the side
+that the normal points to. Sites on the plane stay with the dividing cell. A site is on
+the plane when its offset from the centroid along the normal is within a few rounding
+errors of zero, so the result does not depend on the rounding of the normal.
+
+This is the side of a bare normal. `SidedPlane(normal, CanonicalSide())` is the same as
+`normal`.
+
+See also [`RandomSide`](@ref), [`SidedPlane`](@ref).
+"""
+struct CanonicalSide end
+
+"""
+    RandomSide()
+
+A division side drawn at random: a fair coin flips the plane's normal before the split, so
+each half of the cell goes to the daughter with probability 1/2. Sites on the plane stay
+with the dividing cell, as with [`CanonicalSide`](@ref). The coin is addressed by the
+seed, the MCS and the cell number and generation, so it is the same on every backend.
+
+See also [`SidedPlane`](@ref).
+"""
+struct RandomSide end
+
+"""
+    SidedPlane(normal, side)
+
+A division plane functor: the plane of `normal` (a functor such as
+[`AlongMinorAxis()`](@ref AlongMinorAxis), or any function
+`normal(st, p, ctx, key, mcs, c) -> NTuple{N}`) with the side rule `side`
+([`RandomSide()`](@ref RandomSide) or [`CanonicalSide()`](@ref CanonicalSide)), for the
+`normal` and `cluster_normal` of a [`Lifecycle`](@ref).
+
+# Arguments
+- `normal`: the plane normal.
+- `side`: the side rule.
+
+# Examples
+```julia
+lc = Lifecycle(divide_big; normal = SidedPlane(AlongMinorAxis(), RandomSide()))
+```
+"""
+struct SidedPlane{NO, S}
+    normal::NO
+    side::S
+    function SidedPlane(normal::NO, side::S) where {NO, S}
+        side isa Union{RandomSide, CanonicalSide} ||
+            throw(ArgumentError("SidedPlane: `side` is `RandomSide()` or \
+                `CanonicalSide()`, got $(repr(side))"))
+        # a `RuledPlane` takes the rule index, which `SidedPlane` does not pass on
+        normal isa RuledPlane &&
+            throw(ArgumentError("SidedPlane: the normal is a `RuledPlane`; give each \
+                rule's side inside its function (`random_side`) instead"))
+        return new{NO, S}(normal, side)
+    end
+end
+
+@inline function (s::SidedPlane{NO, CanonicalSide})(st, p, ctx, key, mcs, c) where {NO}
+    return s.normal(st, p, ctx, key, mcs, c)
+end
+@inline function (s::SidedPlane{NO, RandomSide})(st, p, ctx, key, mcs, c) where {NO}
+    return random_side(s.normal(st, p, ctx, key, mcs, c), st, key, mcs, c)
+end
+
+"""
+    random_side(n, st, key, mcs, c) -> NTuple{N}
+
+The normal `n` of cell `c`'s division plane after the coin of [`RandomSide()`](@ref
+RandomSide): `n` or `-n`, each with probability 1/2. The coin is the low bit of the first
+word of the draw at the seed `key`, the MCS `mcs` and the cell number and generation of
+`c` (stream `"CorePotts.division_side"`), so every rule that divides `c` in one MCS sees
+the same coin, on every backend.
+
+`SidedPlane(normal, RandomSide())` calls it. A [`RuledPlane`](@ref) calls it for the rules
+whose side is random.
+
+# Arguments
+- `n`: the plane's normal, a tuple.
+- `st`: the state (it reads `st.cell.generation[c]`).
+- `key`, `mcs`: the seed's key and the MCS.
+- `c`: the dividing cell (the cluster root, for a cluster division).
+"""
+@inline function random_side(n, st, key, mcs, c)
+    r = draw(
+        # bounds: c is a live cell id ≤ capacity (the lifecycle calls it per cell)
+        key, mcs, cell_entity(c, @inbounds st.cell.generation[c]),
+        STREAM_DIVISION_SIDE
+    )
+    return isodd(r[1]) ? map(-, n) : n
+end
+public random_side
+
+"""
+    RuledPlane(f)
+
+A division plane that depends on the rule that fired: `f(st, p, ctx, key, mcs, c, rule)
+-> NTuple{N, T}` gets the index `rule` of the event (see [`ruled_event`](@ref)), so the
+rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `T` is the
+state's float type (`Float32` on a device without doubles). The normal need not be a unit
+vector: only its direction counts, and a zero normal moves no site. `f` applies the side
+itself (for example with [`random_side`](@ref)); [`SidedPlane`](@ref) refuses a
+`RuledPlane`. A cluster division evaluates it at the
+root with the root's rule.
+
+It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or
+`cluster_normal` needs `rules = true`.
+
+# Arguments
+- `f`: the plane of each rule.
+
+# Examples
+```julia
+struct TwoPlanes{T} end
+function (::TwoPlanes{T})(st, p, ctx, key, mcs, c, rule) where {T}
+    return rule == 1 ? (one(T), zero(T)) : (zero(T), one(T))
+end
+lc = Lifecycle(trigger; normal = RuledPlane(TwoPlanes{Float32}()), rules = true)
+```
+"""
+struct RuledPlane{F}
+    f::F
+end
+public RuledPlane
+
+# The normal of a division plane `n` at cell `c` of event code `raw`: a `RuledPlane` gets
+# the event's rule, any other normal is called without it
+@inline function _plane_of(n::F, st, p, ctx, key, mcs, c, raw) where {F}
+    return n(st, p, ctx, key, mcs, c)
+end
+@inline function _plane_of(n::RuledPlane, st, p, ctx, key, mcs, c, raw)
+    return n.f(st, p, ctx, key, mcs, c, _rule(raw))
+end
+
 @inline function _random_unit(::Type{T}, r, ::Val{2}) where {T}
     θ = 2T(π) * uniform(T, r[1])
     return (cos(θ), sin(θ))
@@ -814,6 +1072,13 @@ Base.@kwdef mutable struct LifecycleStats
     # removed cells whose destination chain (`RetireTo`) did not end within 16 links (a
     # cycle or a longer chain): their sites went to the medium
     retire_unresolved::Int = 0
+    # `CreateCells` (`@create`): the cells created; the sites a creation skipped because
+    # their owner was in an event of the MCS; the creations that took no site (not born,
+    # D-066); and the creations that found no free slot
+    creations::Int = 0
+    create_skipped::Int = 0
+    create_empty::Int = 0
+    create_deferred::Int = 0
 end
 
 """
@@ -823,8 +1088,9 @@ Recompute the built-in trackers in `st.cell` exactly from `σ`, on the host.
 
 The trackers are `volume`, `surface` (over `ctx.surface`, if both exist), `euler` and
 `euler_full`, the `pieces` columns, the moments (`anchor`, `m1`, `m2`), the cluster
-trackers (`cluster_volume`, `cluster_surface`) and the contact counts named in
-`ctx.contact_counts`. Use it after host edits of `σ`.
+trackers (`cluster_volume`, `cluster_surface`), the contact counts named in
+`ctx.contact_counts` and the per-pair contact store of `ctx.contact_pairs` (its rows in
+increasing partner number). Use it after host edits of `σ`.
 
 # Arguments
 - `st`: the state.
@@ -864,6 +1130,8 @@ function _rebuild_trackers!(stats, st, ctx, backend)
     end
     _has_clusters(st) && _rebuild_cluster_trackers!(stats, st, σ, ctx)
     _rebuild_contact_counts!(stats, st, σ, lat, _contact_counts(ctx))
+    # after the moments: the contact-point sums are about the anchors
+    _rebuild_contact_pairs!(stats, st, σ, lat, _contact_pairs(ctx))
     return st
 end
 

@@ -237,6 +237,8 @@ function SciMLBase.reinit!(
                 "($(_shape_difference(integ.state, u0))); use `remake` and `init`"
         )
     )
+    # a new state's per-pair contact store must be the store of its σ, as at `init`
+    fresh || _check_pair_store(u0, integ.prob.lattice, _contact_pairs(integ.ctx))
     # device lifecycle counts and event log records of the old run: dropped (the log is
     # zeroed on the device, not read)
     _fold_lifecycle!(integ; report = false)
