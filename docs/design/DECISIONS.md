@@ -7102,7 +7102,15 @@ Amended by D-386 (2026-12-09): "Geometry": `pair_sum` serves the mean contact po
 - **Refusals** (`ArgumentError`, tested): a store with a `Lifecycle` or a `ConvertPass` (neither rebuilds it yet); missing columns or status word; size or element-type mismatches; sums without moment trackers; store columns without a store; a relation other than `ContactPairs` under the name `contact_pairs`; `degree = 0`, an origin-including or asymmetric relation, or a σ already over `degree`. The Potts DSL does not reserve these names yet (#173).
 - **Existing models.** Without a store, every new branch is type-level or `nothing`-dispatched. Paired A/B, all cases: CPU passes, with the largest ratio 1.0160 against a margin of 1.0290; the lifecycle cases read +0.5 to +1.0% with a same-sized candidate-control offset. ROCm (13 cases): 11 pass and 2 are UNREADABLE (`merks2006_100.rocm` 1.0398, `merks2008_202.rocm` 1.0409 against a margin of 1.0079, which shrank to that value because the base's own control read 1.0299 and 1.0421 on the same cases). The fastest medians differ by +0.14% and +0.8%. Judged as passing on the controls' range (as for D-378), because models without a store take no new code path. Task #52, `~/potts-ci/pr194-ab-rocm.log`.
 - **Verification.** The full gate on `0d31febc3` passed (task #49). The `Libs|GPU` gate plus `benchmark/gate.jl` cpu and rocm on `d138f4ead` passed (task #50); the commits between the two change only CorePotts and the design doc. ROCm `contact pairs|device IR`: 24 pass.
-- **Open.** #200: an `init` check of the `u0` store against σ, test controls, the plain `volume`/`m1` loads. #173: the DSL `interfaces(k, k)` on this store.
+- **Open.** #173: the DSL `interfaces(k, k)` on this store.
+
+Note (2026-12-09, issue #200, PR #209): `init`, and `reinit!` with a new state, check the store of
+`u0` against its σ once, on the host. A stale store, or a status word that records a full row, is
+refused with an `ArgumentError` that names `rebuild_trackers!`; with sums, the message also names a
+cell that reached half the length of a periodic axis. The check costs about one `SequentialCPM` MCS
+per call and runs for each ensemble trajectory. The plain `volume`/`m1` loads in `pair_point` stay,
+as for every copy-step tracker read (§5.9). Test controls cover the end state of a run on hex and 3D
+lattices. Gate passed on `b976fea0d` (task #64); the copy step is unchanged, so no A/B.
 
 ## D-384 `along = normal(v)`, a plane and a side per `@divide` rule, and run-time zero normals (2026-12-08; W2.4, issue #171, PR #196; extends D-377)
 
