@@ -2523,6 +2523,8 @@ skips, the first skip of a solve warns, and the cell may divide in a later MCS. 
 transition of the same cell in that MCS still runs. A normal with a NaN or ±Inf component
 fails the run: `CorePotts.DivisionNormalError` is thrown at the next host read point. A
 division whose daughter gets no site (a 1-site cell) still counts in `empty_daughters`.
+A cluster division with a zero normal is skipped once, at the root, and no member divides
+in that MCS, neither with the cluster nor by its own `cells(…)` rule.
 
 `Every(n)` (or `every = n`) checks the rule only at MCS where `mcs % n == 0` (MCS are
 numbered from 0, as for updates); the default is `Every(1)`, every MCS. Each rule of a model

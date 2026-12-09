@@ -91,7 +91,10 @@ rule without a draw sets the same value in both.
 With compartments (see [Energy](@ref manual-energy)), `@divide clusters(k) when = …` divides
 a whole cluster when its root (lowest live member, of kind `k`) meets the condition; every
 member is split by the same plane, and the daughters form a new cluster. A kind divides
-either by `cells(…)` or by `clusters(…)` rules, not both.
+either by `cells(…)` or by `clusters(…)` rules, not both. If the plane's normal of a
+cluster division is the zero vector, the division is skipped and counted once, at the
+root. No member of that cluster divides in that MCS: neither with the cluster nor by its
+own `cells(…)` rule.
 
 ## Transition: `@transition`
 

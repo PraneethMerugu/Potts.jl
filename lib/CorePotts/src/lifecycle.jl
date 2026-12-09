@@ -244,7 +244,9 @@ the copy order.
   `stats.lifecycle.zero_normal_skips` (the first skip of a run warns), and the cell may
   divide in a later MCS. A NaN or ±Inf component also skips it, and the run throws a
   [`DivisionNormalError`](@ref) at the next host read point. A transitioning cell whose
-  division is skipped still transitions.
+  division is skipped still transitions. A skipped cluster division (`cluster_normal`)
+  is counted once, at the root, and still claims its members: none of them divides in
+  that MCS (their own divisions are dropped, not counted; their transitions run).
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
   The default keeps the cell's kind. With `rules = true` it takes the rule index as a
   seventh argument.

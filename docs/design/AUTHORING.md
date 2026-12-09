@@ -1334,10 +1334,11 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
   - Each `@divide` rule has its own plane (`along`) and side, also among the rules of one
     domain (W2.4).
   - A cluster's plane is evaluated at its root from the cluster's moments, before slots
-    are allocated. A zero normal skips the whole cluster division (D-385, §12.7): no
-    member divides with the cluster, and each member's own `cells(…)` division and
-    transition run as if the cluster had not divided. A NaN or ±Inf component fails the
-    run.
+    are allocated. A zero normal skips the whole cluster division (D-385, §12.7), counted
+    once at the root. The fired rule still claims the members, as a deferred cluster
+    division does: no member divides in that MCS, neither with the cluster nor by its own
+    `cells(…)` rule (maintainer, 2026-12-09), and the members' dropped divisions are not
+    counted. Their transitions run. A NaN or ±Inf component fails the run.
 
 ### 12.7b `sibling` and `birth` serials (D-066, D-245)
 

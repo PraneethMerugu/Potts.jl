@@ -61,8 +61,9 @@
 #             the division as in the count (D-385). The count then lists each dividing
 #             root with `nmem` daughters and each of its other non-removed members as an
 #             event without a daughter (its own division yields to the cluster's; its
-#             transition stays); a member whose cluster does not divide takes the plane
-#             of its own division there
+#             transition stays). A member of a cluster whose division was dropped there
+#             (`head` of its root is set) drops its own division, as with a deferred
+#             cluster division; any other member takes the plane of its own division
 #   join      the walk's join: the events have record targets (`_lc_target`), as a member
 #             takes one of its root's daughters
 #   mark      after the cells, only when the flag is set (the CPU skips the launch): each
@@ -1148,9 +1149,18 @@ end
         # bounds: i is a slot ≤ the capacity, the length of events
         @inbounds a.events[i] = raw
     elseif member
-        # a member whose cluster does not divide takes the plane of its own division (a
-        # root took its plane in the plane stage, before any member reads its code here)
-        checked = _lc_plane_check(a.moments, a, i % Int32, raw)
+        # bounds: k is a cell id ≤ the capacity, the length of head
+        checked = if @inbounds(cl.b.head[k]) != Int32(0)
+            # the cluster's division fired and the plane stage skipped it (a zero or
+            # non-finite normal, D-385): it still claims its members, as a deferred
+            # cluster division does, so a member's own division is dropped (not counted)
+            # and its transition stays
+            _base_event(e) == EVENT_DIVIDE ? _with_rule(ruled, _undivided(e), raw) : raw
+        else
+            # a member whose cluster does not divide takes the plane of its own division
+            # (a root took its plane in the plane stage, before any member reads its code)
+            _lc_plane_check(a.moments, a, i % Int32, raw)
+        end
         # bounds: i is a slot ≤ the capacity, the length of events
         checked != raw && (@inbounds a.events[i] = checked)
     end
@@ -1955,7 +1965,9 @@ end
 """Plane: at root `c` (a lone cell is one), the plane of its division, before the count
 reads its code: a cell division's (`_lc_plane_check`) or a cluster division's, from the
 member lists of the prepare stage, with the cluster centroid (`cc`). A zero or non-finite
-normal drops the division (`_lc_keep_plane!`). A member takes its own plane in the count.
+normal drops the division (`_lc_keep_plane!`); the members of a dropped cluster division
+drop their own divisions in the count (`head` of the root stays set). Any other member
+takes its own plane in the count.
 """
 @inline function _lc_slot!(::_LcPlane, a, c)
     # bounds: c is a slot ≤ the capacity, the length of cluster and events

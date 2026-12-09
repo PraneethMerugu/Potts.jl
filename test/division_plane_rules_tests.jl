@@ -474,56 +474,69 @@ end
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
-    # P clusters divide on (1, 0), Q clusters on normal(o) of the root (o = 0: skipped);
-    # the nuclei N have their own `cells(N)` division on normal(o) of the nucleus, which
-    # yields to their cluster's
+    # P clusters divide on (1, 0); a Q cluster whose root has `fire = 1` divides on
+    # normal(o) of the root, here 0, so it is skipped. The nuclei N have their own
+    # `cells(N)` division on normal(o) of the nucleus.
     @potts_model DRClusterSkip begin
         @kinds medium P Q N
-        @variables o(cell)[1:2] = 0.0
+        @variables begin
+            o(cell)[1:2] = 0.0
+            fire(cell) = 0.0
+        end
         @lattice Lattice((40, 40))
         @energy begin
             cells => 20.0 * (volume - 48.0 * (kind != N) - 16.0 * (kind == N))^2
             contacts => 4.0 * (kind != neighbor_kind)
         end
         @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
-        @divide clusters(Q) when = mcs == 1, along = normal(o), side = CanonicalSide()
+        @divide clusters(Q) when = (mcs == 1) && (fire > 0.5), along = normal(o),
+            side = CanonicalSide()
         @divide cells(N) when = mcs == 1, along = normal(o), side = CanonicalSide()
         @sweep Metropolis(; temperature = 1.0e-9)
     end
     n = 16
     σ, kinds, cl = dr_cluster_blocks(n)
-    nP, nQ = count(isodd, 1:n), count(iseven, 1:n)
-    # the nucleus n + c has o = (0, 1) when c % 4 == 2, else 0: in Q clusters half the
-    # nuclei divide and half skip (a member's own division, checked in the count); in P
-    # clusters every nucleus yields, so its zero normal is never evaluated or counted
-    split_nucleus(c) = c % 4 == 2
-    o₂ = [c > n && split_nucleus(c - n) ? 1.0 : 0.0 for c in 1:(2n)]
-    nsplit = count(split_nucleus, 1:n)
+    nP = count(isodd, 1:n)
+    # Q clusters (even c): the root fires when c % 4 == 2 (a skipped cluster division);
+    # otherwise the cluster does not divide and its nucleus divides by its own rule
+    fires(c) = c % 4 == 2
+    # the nucleus n + c: o = (0, 1), except the nuclei of P clusters and those of the
+    # quiet Q clusters with c % 8 == 0, whose o = 0
+    own_split(c) = iseven(c) && (fires(c) || c % 8 == 4)
+    skipped = [c for c in 1:n if fires(c)]
+    quiet_split = [c for c in 1:n if iseven(c) && !fires(c) && own_split(c)]
+    quiet_zero = [c for c in 1:n if iseven(c) && !fires(c) && !own_split(c)]
+    o₂ = [c > n && own_split(c - n) ? 1.0 : 0.0 for c in 1:(2n)]
+    fire = [c <= n && fires(c) ? 1.0 : 0.0 for c in 1:(2n)]
     @testset "$(nameof(typeof(alg))) ($T)" for alg in DR_ALGS, T in (Float64, Float32)
         prob = PottsProblem(
             DRClusterSkip(; name = :dr),
-            [ownership => σ, kind => kinds, cluster => cl, :o_2 => o₂], (0, 2);
-            T, capacity = 4n
+            [ownership => σ, kind => kinds, cluster => cl, :o_2 => o₂, :fire => fire],
+            (0, 2); T, capacity = 4n
         )
         integ = init(prob, alg; save_start = false)
         step!(integ)
         @test_logs (:warn, r"zero vector") step!(integ)
         u = current_state(integ)
         s = integ.stats.lifecycle
-        # the Q roots and the Q nuclei with o = 0 (not the yielding P nuclei)
-        @test s.zero_normal_skips == nQ + (nQ - nsplit)
-        # a P cluster divides with both members (two daughters); in a Q cluster only a
-        # nucleus with a nonzero normal divides, by its own rule, as if the cluster had
-        # not divided (control: in a P cluster the nucleus's own division yields)
-        @test s.divisions == 2nP + nsplit && s.empty_daughters == 0
+        # one skip per skipped cluster, at its root, and one per quiet-cluster nucleus
+        # with a zero normal (its own division, in the count); not the yielding P nuclei
+        @test s.zero_normal_skips == length(skipped) + length(quiet_zero)
+        # a P cluster divides with both members; a skipped Q cluster claims its nucleus,
+        # which does not divide although its own normal is (0, 1) (maintainer ruling
+        # 2026-12-09; the negative control: a member division here would make a
+        # binucleate cell); a quiet Q cluster's nucleus divides by its own rule
+        @test s.divisions == 2nP + length(quiet_split)
+        @test s.empty_daughters == 0 && s.deferred == 0
         vol, own = Array(u.cell.volume), Array(u.ownership)
-        @test findall(>(0), vol) == 1:(2n + 2nP + nsplit)
+        @test findall(>(0), vol) == 1:(2n + 2nP + length(quiet_split))
         for c in 1:n
             iseven(c) || continue
-            # the Q cytoplasm keeps its sites; its nucleus splits along (0, 1) or stays
+            # every Q cytoplasm keeps its sites; only a quiet cluster's nucleus with a
+            # nonzero normal splits
             @test count(==(Int32(c)), own) == count(==(c), σ)
             k = count(==(Int32(n + c)), own)
-            @test split_nucleus(c) ? k < count(==(n + c), σ) : k == count(==(n + c), σ)
+            @test c in quiet_split ? k < count(==(n + c), σ) : k == count(==(n + c), σ)
         end
     end
 end
@@ -782,8 +795,8 @@ end
             bad, alg; backend, saveat = 1
         )
     end
-    # a zero cluster normal skips the cluster division (Q clusters: normal((0, 1)) times
-    # the root's `o`, here 0); its members divide by their own rules as on the CPU
+    # a zero cluster normal skips the cluster division (Q clusters: normal(o) of the
+    # root, here 0) and its members do not divide by their own rules, as on the CPU
     σs, ks, cls = dr_cluster_blocks(16)
     @potts_model DRClusterSkipDev begin
         @kinds medium P Q N
@@ -806,8 +819,9 @@ end
     cpu = solve(probc, alg; saveat = 1)
     @test Array(gpu.u[end].ownership) == Array(cpu.u[end].ownership)
     sg, sc = gpu.stats.lifecycle, cpu.stats.lifecycle
+    # the 8 Q clusters are skipped at their roots and claim their nuclei (no division)
     @test sg.zero_normal_skips == sc.zero_normal_skips == 8
-    @test sg.divisions == sc.divisions == 2 * 8 + 8
+    @test sg.divisions == sc.divisions == 2 * 8
     # cluster rules on two planes
     σc, kc, cl = dr_cluster_blocks(16)
     for tr in (false, true)
