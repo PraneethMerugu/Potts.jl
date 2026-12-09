@@ -44,12 +44,11 @@ juxtacrine signaling and contact-dependent rules.
 
 ## Fields
 
-- Secretion and uptake helpers (`secrete`, `uptake`, at rims, contacts or centroids).
-- Noise in cell and field equations (`@brownians`).
+Secretion and uptake helpers (`secrete`, `uptake`, at rims, contacts or centroids).
 
 ## Intracellular models
 
-Stochastic per-cell components (`JumpSystem`).
+Stochastic per-cell components: noise (`@brownians`) and jumps (`JumpSystem`).
 
 ## Initial states and I/O
 

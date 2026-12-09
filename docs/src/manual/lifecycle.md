@@ -32,6 +32,12 @@ direction of a normal counts, so a very small normal such as `(1e-20, 0.0)` divi
 a `CorePotts.DivisionNormalError` at its next host read point. A division whose daughter
 gets no site (for example, a cell of one site) still counts in `empty_daughters`.
 
+The normal is judged in the float type of the state (`T` of `PottsProblem`; `Float32` on
+a device), in which its components are computed. A component too small for that type
+becomes zero, and a component above its largest finite value becomes Inf. So with
+`T = Float32`, a normal such as `(1e-50, 0.0)` is the zero vector and skips the division,
+and a normal such as `(1e40, 0.0)` stops the run.
+
 The rule `clock => ifelse(daughter == 1, 0.0, rand())` sets the parent's clock to 0 and
 draws the new cell's. The `when` condition, the plane and `kind =>` read the parent
 before the division. The `x => …` rules run after the split, when the volume, moments and
