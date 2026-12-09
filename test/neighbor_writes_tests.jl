@@ -567,3 +567,90 @@ end
         end
     end
 end
+
+# #197: the filter `if cond` of a neighbor write sits in its left side
+# (`x[gather(n, target, n, cond)]`). A moment-descriptor or `displacement` read there, and
+# nowhere else, gives the model its moment trackers (`m1`, `m2`), as the same read in the
+# right side does.
+@testitem "neighbor writes: moment and displacement reads in the filter (#197)" setup = [
+    NeighborWritesSetup,
+] tags = [:potts, :neighbor_writes] begin
+    counted(cond) = :((cue[n] ~ cue[n] + 1.0 for n in Moore(1)(target) if $cond))
+    # the reference: the filter as an `ifelse` in the right side
+    counted_rhs(cond) = :(
+        (cue[n] ~ ifelse($cond, cue[n] + 1.0, cue[n]) for n in Moore(1)(target))
+    )
+    run(oncopy, op, alg) = solve(
+        PottsProblem(nw_system(oncopy), op, (0, 20)), alg; seed = 11,
+        save_everystep = false
+    ).u[end]
+    @testset "the filter reads $name ($aname)" for (name, cond) in (
+                ("eccentricity", :(eccentricity[owner[n]] > 0.5)),
+                ("orientation", :(orientation[owner[n]] > 0.3)),
+                ("displacement", :(displacement(new, 1) > 0)),
+            ),
+            (aname, alg) in (("sequential", SequentialCPM()), ("checkerboard", CheckerboardCPM()))
+
+        op = nw_state(StableRNG(8))
+        prob = PottsProblem(nw_system(counted(cond)), op, (0, 20))
+        @test haskey(prob.u0.cell, :m1) && haskey(prob.u0.cell, :m2)
+        u = run(counted(cond), op, alg)
+        ref = run(counted_rhs(cond), op, alg)
+        @test u.ownership == ref.ownership
+        @test u.site.cue == ref.site.cue
+        # the filter holds for some neighbors and not for others (the energy does not read
+        # `cue`, so the unfiltered run has the same copies)
+        every = run(:((cue[n] ~ cue[n] + 1.0 for n in Moore(1)(target))), op, alg)
+        @test every.ownership == u.ownership
+        @test 0 < sum(u.site.cue) < sum(every.site.cue)
+    end
+    # by hand, per copy: the trackers are committed before the on-copy writes, so the filter
+    # reads the descriptors after the copy; here from moments recomputed from σ
+    @testset "the filter reads eccentricity: each copy matches a Julia oracle" begin
+        prob = PottsProblem(
+            nw_system(counted(:(eccentricity[owner[n]] > 0.5))), nw_state(StableRNG(9)),
+            (0, 10)
+        )
+        ctx, lat = nw_ctx(prob), prob.lattice
+        moore = CorePotts.relation(Moore(1), lat)
+        worst, written, skipped = 0.0, 0, 0
+        for (u, prop) in nw_proposals(prob)
+            a = deepcopy(u)
+            a.ownership[prop.target] = prop.new
+            ncell = length(a.cell.volume)
+            volume = [count(==(c), a.ownership) for c in 1:ncell]
+            shape = merge((; volume), CorePotts.init_moments(a.ownership, lat, ncell))
+            want = copy(a.site.cue)
+            for n in nw_neighbors(lat, moore, prop.target)
+                c = a.ownership[n]
+                if c != 0 && CorePotts.eccentricity(Float64, shape, lat, c) > 0.5
+                    want[n] += 1
+                    written += 1
+                else
+                    skipped += 1
+                end
+            end
+            prob.f.commit!(a, prob.p, prop, ctx)
+            worst = max(worst, maximum(abs, a.site.cue .- want))
+        end
+        @test worst == 0
+        @test written > 50 && skipped > 50
+    end
+end
+
+# #197: the on-copy refusals read the filter as they read the right side
+@testitem "neighbor writes: the filter's refusals (#197)" setup = [NeighborWritesSetup] tags = [
+    :potts, :neighbor_writes,
+] begin
+    refused(cond) = nw_error(
+        () -> nw_system(:((cue[n] ~ 1.0 for n in Moore(1)(target) if $cond)))
+    )
+    says(e, word) = e isa Potts.PottsCompileError && occursin(word, sprint(showerror, e))
+    # `centroid(c, k)`: in copy scope only in drives (D-330)
+    @test says(refused(:(centroid(owner[n], 1) > 4.0)), "not available in an on-copy update")
+    # an axis the 2D lattice does not have
+    @test says(refused(:(displacement(new, 3) > 0)), "is not an axis of the 2D")
+    # control: the same filters with a valid read compile
+    @test nw_system(:((cue[n] ~ 1.0 for n in Moore(1)(target) if displacement(new, 2) > 0))) isa
+        Potts.CompiledPottsSystem
+end
