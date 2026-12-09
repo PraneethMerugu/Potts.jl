@@ -475,7 +475,8 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     # P clusters divide on (1, 0), Q clusters on normal(o) of the root (o = 0: skipped);
-    # the nuclei N have their own `cells(N)` division, which yields to their cluster's
+    # the nuclei N have their own `cells(N)` division on normal(o) of the nucleus, which
+    # yields to their cluster's
     @potts_model DRClusterSkip begin
         @kinds medium P Q N
         @variables o(cell)[1:2] = 0.0
@@ -486,35 +487,43 @@ end
         end
         @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
         @divide clusters(Q) when = mcs == 1, along = normal(o), side = CanonicalSide()
-        @divide cells(N) when = mcs == 1, along = (0.0, 1.0), side = CanonicalSide()
+        @divide cells(N) when = mcs == 1, along = normal(o), side = CanonicalSide()
         @sweep Metropolis(; temperature = 1.0e-9)
     end
     n = 16
     σ, kinds, cl = dr_cluster_blocks(n)
     nP, nQ = count(isodd, 1:n), count(iseven, 1:n)
+    # the nucleus n + c has o = (0, 1) when c % 4 == 2, else 0: in Q clusters half the
+    # nuclei divide and half skip (a member's own division, checked in the count); in P
+    # clusters every nucleus yields, so its zero normal is never evaluated or counted
+    split_nucleus(c) = c % 4 == 2
+    o₂ = [c > n && split_nucleus(c - n) ? 1.0 : 0.0 for c in 1:(2n)]
+    nsplit = count(split_nucleus, 1:n)
     @testset "$(nameof(typeof(alg))) ($T)" for alg in DR_ALGS, T in (Float64, Float32)
         prob = PottsProblem(
-            DRClusterSkip(; name = :dr), [ownership => σ, kind => kinds, cluster => cl],
-            (0, 2); T, capacity = 4n
+            DRClusterSkip(; name = :dr),
+            [ownership => σ, kind => kinds, cluster => cl, :o_2 => o₂], (0, 2);
+            T, capacity = 4n
         )
         integ = init(prob, alg; save_start = false)
         step!(integ)
         @test_logs (:warn, r"zero vector") step!(integ)
         u = current_state(integ)
         s = integ.stats.lifecycle
-        @test s.zero_normal_skips == nQ
-        # a P cluster divides with both members (two daughters); in a Q cluster only the
-        # nucleus divides, by its own rule, as if the cluster had not divided (control:
-        # in a P cluster the nucleus's own division yields)
-        @test s.divisions == 2nP + nQ && s.empty_daughters == 0
+        # the Q roots and the Q nuclei with o = 0 (not the yielding P nuclei)
+        @test s.zero_normal_skips == nQ + (nQ - nsplit)
+        # a P cluster divides with both members (two daughters); in a Q cluster only a
+        # nucleus with a nonzero normal divides, by its own rule, as if the cluster had
+        # not divided (control: in a P cluster the nucleus's own division yields)
+        @test s.divisions == 2nP + nsplit && s.empty_daughters == 0
         vol, own = Array(u.cell.volume), Array(u.ownership)
-        @test count(>(0), vol) == 2n + 2nP + nQ
-        @test findall(>(0), vol) == 1:(2n + 2nP + nQ)
+        @test findall(>(0), vol) == 1:(2n + 2nP + nsplit)
         for c in 1:n
             iseven(c) || continue
-            # the Q cytoplasm keeps its sites; its nucleus splits along (0, 1)
+            # the Q cytoplasm keeps its sites; its nucleus splits along (0, 1) or stays
             @test count(==(Int32(c)), own) == count(==(c), σ)
-            @test count(==(Int32(n + c)), own) < count(==(n + c), σ)
+            k = count(==(Int32(n + c)), own)
+            @test split_nucleus(c) ? k < count(==(n + c), σ) : k == count(==(n + c), σ)
         end
     end
 end
@@ -763,11 +772,16 @@ end
     @test Array(gpu.ownership) == Array(cpu.ownership)
     @test Array(gpu.cell.volume) == Array(cpu.cell.volume)
     @test count(>(0), Array(gpu.cell.volume)) == 2n - nz
-    # a NaN component fails the device run at its next host read point (the end of solve)
-    o₂ = Float32[c == 5 ? NaN32 : 0 for c in 1:n]
-    u_bad = (:o_1 => ones(Float32, n), :o_2 => o₂)
-    bad = dr_problem(DRNormal(; name = :dr), σ, As; T, u = u_bad)
-    @test_throws Potts.CorePotts.DivisionNormalError solve(bad, alg; backend, saveat = 1)
+    # a NaN or Inf component fails the device run at its next host read point (the end of
+    # solve)
+    for x in (NaN32, Inf32)
+        o₂ = Float32[c == 5 ? x : 0 for c in 1:n]
+        u_bad = (:o_1 => ones(Float32, n), :o_2 => o₂)
+        bad = dr_problem(DRNormal(; name = :dr), σ, As; T, u = u_bad)
+        @test_throws Potts.CorePotts.DivisionNormalError solve(
+            bad, alg; backend, saveat = 1
+        )
+    end
     # a zero cluster normal skips the cluster division (Q clusters: normal((0, 1)) times
     # the root's `o`, here 0); its members divide by their own rules as on the CPU
     σs, ks, cls = dr_cluster_blocks(16)

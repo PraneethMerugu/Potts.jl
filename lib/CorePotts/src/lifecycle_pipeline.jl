@@ -1145,11 +1145,13 @@ end
     if member && _divides_with_cluster(_event(ruled, @inbounds a.events[k]))
         code = _transitions(e) ? _EVENT_DIVIDE_CLUSTER_TRANSITION : EVENT_DIVIDE_CLUSTER
         raw = _with_rule(ruled, code, raw)
+        # bounds: i is a slot ≤ the capacity, the length of events
         @inbounds a.events[i] = raw
     elseif member
         # a member whose cluster does not divide takes the plane of its own division (a
         # root took its plane in the plane stage, before any member reads its code here)
         checked = _lc_plane_check(a.moments, a, i % Int32, raw)
+        # bounds: i is a slot ≤ the capacity, the length of events
         checked != raw && (@inbounds a.events[i] = checked)
     end
     return _lc_listed(cl, a, i)
@@ -1225,10 +1227,13 @@ const _NORMAL_BAD = Int32(2)
     _lc_normal(T, n) -> (v, code)
 
 The normal `n` of a division plane in float type `T`, scaled by a power of two so that its
-largest component lies in [1/2, 1) (`frexp`, `ldexp`). The scaling is exact, and every
-rounding bound of `_daughter_side` scales with max|nᵢ| (D-377), so each side decision is
-that of `n` itself; a normal far below or above 1 (a subnormal one too) splits as the
-same direction of unit size. `code` is `_NORMAL_ZERO` when every component is zero in
+largest component lies in [1/2, 1) (`frexp`, `ldexp`). The scaling is exact for the
+largest component and for every component whose scaled value is a normal number of `T`;
+a component that becomes subnormal (for example the second of Float32 `(2f0, 3f-38)`)
+is rounded. Its rounding is far below the rounding bound of `_daughter_side`, which
+scales with max|nᵢ| (D-377), so it can change a side decision only at a site whose
+offset already lies at that bound. A normal far below or above 1 (a subnormal one too)
+splits as the same direction of unit size. `code` is `_NORMAL_ZERO` when every component is zero in
 `T`, `_NORMAL_BAD` when one is NaN or ±Inf (`v` is then not used), else `_NORMAL_OK`.
 """
 @inline function _lc_normal(::Type{T}, n) where {T}

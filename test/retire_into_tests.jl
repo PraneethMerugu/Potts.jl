@@ -376,6 +376,125 @@ end
     end
 end
 
+@testitem "@retire sites => ref: a dividing destination takes its plane after the join \
+    (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
+    using Potts
+    # 2 joins 1, which divides on normal(centroid() .- c₀): the plane is taken again in the
+    # held round, from the joined moments (`_lc_replay_count!`). Cell 1 is i ∈ 2:6, cell 2
+    # i ∈ 8:12 (j ∈ 2:6 both): the centroid is (4, 4) before the join, (7, 4) after it.
+    @potts_model RIPlane begin
+        @structural_parameters c₀ = (7.0, 10.0)
+        @kinds medium A
+        @variables begin
+            core(cell)::CellRef
+            vt(cell) = 25.0
+            go(cell) = 0.0
+            dv(cell) = 0.0
+        end
+        @lattice Lattice((24, 24))
+        @energy begin
+            cells => 20.0 * (volume - vt)^2
+            contacts => 4.0 * (kind != neighbor_kind)
+        end
+        @retire cells(A) when = (mcs == 2) && (go > 0.5), sites => core,
+            vt[core] += volume
+        @divide cells(A) when = (mcs == 2) && (dv > 0.5),
+            along = normal(centroid() .- c₀), side = CanonicalSide()
+        @sweep Metropolis(; temperature = 1.0e-9)
+    end
+    σ = ri_blocks(2)
+    u0 = [
+        ownership => σ, kind => [:A, :A], :core => [0, 1], :go => [0.0, 1.0],
+        :dv => [1.0, 0.0],
+    ]
+    joined = (σ .== 1) .| (σ .== 2)
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        # c₀ = (7, 10): the joined normal is (0, -6), so the daughter takes the rows
+        # j < 4 of the joined cell (20 sites); the normal before the join, (-3, -6),
+        # would cut it obliquely
+        sol = ri_solve(PottsProblem(RIPlane(; name = :p), u0, (0, 4); capacity = 4), alg)
+        v = sol.u[4]
+        d = v.ownership[2, 2]
+        @test !(d in (0, 1))
+        rows = [joined[i, j] && j < 4 for i in 1:24, j in 1:24]
+        @test findall(==(d), v.ownership) == findall(rows)
+        @test count(==(Int32(1)), v.ownership) == 30
+        s = sol.stats.lifecycle
+        @test s.divisions == 1 && s.removals == 1 && s.zero_normal_skips == 0
+        # c₀ = (7, 4): the normal is zero only after the join, so the division is
+        # skipped in the held round (before it, (-3, 0) would split the cell)
+        prob = PottsProblem(RIPlane(; name = :p, c₀ = (7.0, 4.0)), u0, (0, 4); capacity = 4)
+        sol = @test_logs (:warn, r"zero vector") ri_solve(prob, alg)
+        v = sol.u[4]
+        @test findall(==(Int32(1)), v.ownership) == findall(joined)
+        s = sol.stats.lifecycle
+        @test s.divisions == 0 && s.zero_normal_skips == 1 && s.removals == 1
+        @test count(>(0), v.cell.volume) == 1
+    end
+end
+
+@testitem "@retire sites => ref: a dividing cluster root takes its plane after the join \
+    (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
+    using Potts
+    # 3 joins the root 1 of the cluster {1, 2}, which divides on normal(centroid() .- c₀)
+    # of the cluster: the plane stage evaluates it again in the held round. The cluster
+    # centroid is (17/3, 13/3) before the join and (6.5, 5) after it.
+    @potts_model RIClusterPlane begin
+        @structural_parameters c₀ = (6.0, 5.0)
+        @kinds medium C N X
+        @variables begin
+            core(cell)::CellRef
+            vt(cell) = 15.0
+        end
+        @lattice Lattice((24, 24))
+        @energy begin
+            cells => 20.0 * (volume - vt)^2
+            contacts => 4.0 * (kind != neighbor_kind)
+            clusters(C) => 1.0e-3 * (cluster_volume - 60.0)^2
+        end
+        @retire cells(X) when = mcs == 2, sites => core, vt[core] += volume
+        @divide clusters(C) when = mcs == 2, along = normal(centroid() .- c₀),
+            side = CanonicalSide()
+        @sweep Metropolis(; temperature = 1.0e-9)
+    end
+    σ = ri_cluster_blocks()
+    u0 = [
+        ownership => σ, kind => [:C, :N, :X], cluster => [1, 1, 3], :core => [0, 0, 1],
+        :vt => [30.0, 15.0, 15.0],
+    ]
+    @testset "$(nameof(typeof(alg)))" for alg in (
+            SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+        )
+        # c₀ = (6, 5): the joined normal is (0.5, 0), so the root's sites at i ≥ 7 (its
+        # rows 7:11 and 3's old sites) go to its daughter and the nucleus (i ≤ 6) keeps
+        # all of its; the normal before the join, (-1/3, -2/3), points elsewhere
+        prob = PottsProblem(RIClusterPlane(; name = :c), u0, (0, 4); capacity = 8)
+        sol = ri_solve(prob, alg)
+        v = sol.u[4]
+        d1 = v.ownership[7, 2]
+        @test !(d1 in (0, 1, 2))
+        @test all(==(Int32(1)), v.ownership[2:6, 2:4])
+        @test all(==(d1), v.ownership[7:11, 2:4])
+        @test all(==(d1), v.ownership[σ .== 3])
+        @test all(==(Int32(2)), v.ownership[σ .== 2])
+        s = sol.stats.lifecycle
+        # two member divisions; the nucleus's daughter gets no site
+        @test s.divisions == 2 && s.empty_daughters == 1 && s.zero_normal_skips == 0
+        # c₀ = (6.5, 5): the cluster normal is zero only after the join: skipped
+        prob = PottsProblem(
+            RIClusterPlane(; name = :c, c₀ = (6.5, 5.0)), u0, (0, 4); capacity = 8
+        )
+        sol = @test_logs (:warn, r"zero vector") ri_solve(prob, alg)
+        v = sol.u[4]
+        @test all(==(Int32(1)), v.ownership[(σ .== 1) .| (σ .== 3)])
+        @test all(==(Int32(2)), v.ownership[σ .== 2])
+        s = sol.stats.lifecycle
+        @test s.divisions == 0 && s.zero_normal_skips == 1 && s.removals == 1
+    end
+end
+
 @testitem "@retire sites => ref: invalid rules" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
