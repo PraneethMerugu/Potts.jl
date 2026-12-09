@@ -436,7 +436,27 @@ function run_sequence(t::GroupTable, names, sel::Selection)
     return nothing
 end
 
-# A group of groups (GROUP=GPU): its members run in turn, on one device, then its check.
+"""
+    rocm_check_skip(gpu, sel) -> Union{String, Nothing}
+
+Why a group of groups does not run its `rocm_check` on the device `gpu` for the selection
+`sel`, or `nothing` when it runs it. The check reads the device IR scans of the whole
+group, so it runs only on ROCm and only when no name pattern, tags, file or shard narrows
+the items: a filtered run compiles only some kernels, and the check would fail.
+"""
+function rocm_check_skip(gpu, sel::Selection)
+    gpu == "rocm" || return "device $(isempty(gpu) ? "none" : gpu), not rocm"
+    filters = String[]
+    sel.name === nothing || push!(filters, "name $(repr(sel.name))")
+    isempty(sel.tags) || push!(filters, "tags $(join(sel.tags, ','))")
+    sel.file === nothing || push!(filters, "file $(sel.file)")
+    sel.shard == (1, 1) || push!(filters, "shard $(sel.shard[1])/$(sel.shard[2])")
+    isempty(filters) && return nothing
+    return "filtered run ($(join(filters, "; "))): only some kernels compiled"
+end
+
+# A group of groups (GROUP=GPU): its members run in turn, on one device, then its check
+# (see `rocm_check_skip`).
 function run_composite(t::GroupTable, name, opts, sel::Selection)
     device = get(opts, "device", false) == true
     gpu = requested_device()
@@ -451,7 +471,10 @@ function run_composite(t::GroupTable, name, opts, sel::Selection)
             run_group(t, member, sub)
         end
         check = get(opts, "rocm_check", nothing)
-        if check !== nothing && gpu == "rocm"
+        skip = check === nothing ? nothing : rocm_check_skip(gpu, sel)
+        if skip !== nothing
+            @info "GROUP=$name: $check not run ($skip)"
+        elseif check !== nothing
             run_julia(t.testdir, joinpath(t.testdir, check), sub)
         end
     end
