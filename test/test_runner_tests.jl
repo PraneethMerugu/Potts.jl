@@ -306,6 +306,69 @@ end
     @test "f1_tests.jl" in parts[1] && "f2_tests.jl" in parts[2]
 end
 
+@testitem "test runner: a shard holds the files that define its items' setups" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    # b and c use a setup that a_tests.jl defines; d uses one from a setup file, which
+    # ReTestItems always loads; e uses nothing
+    dir = mktempdir()
+    src = Dict(
+        "a_tests.jl" => """
+            @testsetup module ASetup
+            const X = 1
+            end
+            @testitem "a one" setup = [ASetup] begin end
+            @testitem "a two" begin end
+            """,
+        "b_tests.jl" => "@testitem \"b one\" setup = [ASetup] begin end\n",
+        "c_tests.jl" => "@testitem \"c one\" tags = [:x] setup = [ASetup] begin end\n",
+        "d_tests.jl" => "@testitem \"d one\" setup = [DSetup] begin end\n",
+        "d_testsetup.jl" => "@testsetup module DSetup\nend\n",
+        "e_tests.jl" => "@testitem \"e one\" begin end\n",
+    )
+    for (f, text) in src
+        write(joinpath(dir, f), text)
+    end
+    files = PottsTestRunner.test_files(dir)
+    @test files == ["a_tests.jl", "b_tests.jl", "c_tests.jl", "d_tests.jl", "e_tests.jl"]
+    @test PottsTestRunner.file_setups(joinpath(dir, "a_tests.jl")) ==
+        ([:ASetup], [:ASetup], ["a one", "a two"])
+    @test PottsTestRunner.setup_units(dir, files) ==
+        [["a_tests.jl", "b_tests.jl", "c_tests.jl"], ["d_tests.jl"], ["e_tests.jl"]]
+    for n in 1:4
+        parts = PottsTestRunner.shards(dir, files, n)
+        @test sort(reduce(vcat, parts)) == files
+        unit = ["a_tests.jl", "b_tests.jl", "c_tests.jl"]
+        @test count(p -> issubset(unit, p), parts) == 1
+    end
+    # a run of some files loads the files that define their setups, and skips their items
+    paths, skip = PottsTestRunner.with_setup_files(dir, ["c_tests.jl", "d_tests.jl"])
+    @test paths == joinpath.(dir, ["c_tests.jl", "d_tests.jl", "a_tests.jl"])
+    @test skip == Set(["a one", "a two"])
+    @test PottsTestRunner.with_setup_files(dir, ["e_tests.jl"]) ==
+        ([joinpath(dir, "e_tests.jl")], Set{String}())
+    # an item name in both cannot be filtered apart
+    write(joinpath(dir, "f_tests.jl"), "@testitem \"a two\" setup = [ASetup] begin end\n")
+    @test occursin(
+        "move the setup to a *_testsetup.jl file",
+        argument_error(() -> PottsTestRunner.with_setup_files(dir, ["f_tests.jl"])),
+    )
+end
+
+@testitem "test runner: every shard of every package has the setups of its items" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    # the CI shard counts and more: no shard needs a file of another shard
+    for (pkg, dir) in TESTDIRS
+        files = PottsTestRunner.test_files(dir)
+        index = PottsTestRunner.setup_index(dir)
+        for n in 2:6, part in PottsTestRunner.shards(dir, files, n)
+            paths, skip = PottsTestRunner.with_setup_files(dir, part; index)
+            @test (pkg, n, length(paths), isempty(skip)) == (pkg, n, length(part), true)
+        end
+    end
+end
+
 @testitem "test runner: shard, workers and name are checked before anything runs" setup = [
     TestRunnerSetup,
 ] tags = [:potts, :test_runner] begin

@@ -6,6 +6,7 @@ on:
   workflow_run:
     workflows:
       - PR Fast Checks
+      - PR CPU Tests
       - Code stats
     types:
       - completed
@@ -78,18 +79,19 @@ jobs:
               continue
             fi
 
-            checks_json=$(gh api "repos/${{ github.repository }}/commits/$head_sha/check-runs")
+            checks_json=$(gh api "repos/${{ github.repository }}/commits/$head_sha/check-runs?per_page=100")
             pending=$(echo "$checks_json" | jq -r '[.check_runs[] | select(.status != "completed")] | length')
             any_fail=$(echo "$checks_json" | jq -r '[.check_runs[] | select(.status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "action_required"))] | length')
             runic_ok=$(echo "$checks_json" | jq -r '[.check_runs[] | select(.name == "Runic formatting" and .status == "completed" and .conclusion == "success")] | length')
             qa_ok=$(echo "$checks_json" | jq -r '[.check_runs[] | select(.name == "Test runner & CorePotts QA" and .status == "completed" and .conclusion == "success")] | length')
+            cpu_ok=$(echo "$checks_json" | jq -r '[.check_runs[] | select(.name == "CPU tests" and .status == "completed" and .conclusion == "success")] | length')
             stats_ok=$(echo "$checks_json" | jq -r '[.check_runs[] | select(.name == "Code stats" and .status == "completed" and (.conclusion == "success" or .conclusion == "neutral" or .conclusion == "skipped"))] | length')
             if [ "$any_fail" -gt 0 ]; then
               echo "PR #$num has failed check runs; skipping."
               continue
             fi
-            if [ "$pending" -gt 0 ] || [ "$runic_ok" -lt 1 ] || [ "$qa_ok" -lt 1 ] || [ "$stats_ok" -lt 1 ]; then
-              echo "PR #$num required checks incomplete (pending=$pending, runic=$runic_ok, qa=$qa_ok, stats=$stats_ok); waiting."
+            if [ "$pending" -gt 0 ] || [ "$runic_ok" -lt 1 ] || [ "$qa_ok" -lt 1 ] || [ "$cpu_ok" -lt 1 ] || [ "$stats_ok" -lt 1 ]; then
+              echo "PR #$num required checks incomplete (pending=$pending, runic=$runic_ok, qa=$qa_ok, cpu=$cpu_ok, stats=$stats_ok); waiting."
               continue
             fi
 
@@ -98,7 +100,11 @@ jobs:
               continue
             fi
 
-            gh pr merge "$num" --repo "${{ github.repository }}" --squash --delete-branch
+            gh pr merge "$num" --repo "${{ github.repository }}" --squash --delete-branch \
+              --match-head-commit "$head_sha" || {
+              echo "PR #$num: not merged (its head is no longer $head_sha, or the merge failed)."
+              continue
+            }
             gh api -X DELETE "repos/${{ github.repository }}/issues/$num/labels/ready-to-merge" >/dev/null 2>&1 || true
             echo "Merged PR #$num."
           done
