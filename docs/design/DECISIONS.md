@@ -7111,8 +7111,8 @@ Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads 
   `reads`. The slot-read checks (a number that names no cell reads as the medium; a dead
   cell read through a number reads as stored) move to `test/cell_refs_tests.jl`. A new
   ROCm item in `test/gpu_tests.jl` runs an angle term on the device checkerboard against
-  the CPU checkerboard, with a margin of 20 % of the term's effect (D-332 tier 2), and the
-  device run without the term as the negative control.
+  the CPU checkerboard (64 seeds each). The margin is 20 % of the CPU effect of a 4× weaker
+  term (D-332 tier 2), and the device run with the weaker term is the negative control.
 - **Docs.** ROADMAP: the RL1 and RL2 rows, the read-layer framing, the deferred
   `:snapshot`/`:live` row and D-332 Q3 are removed. Starruß now needs only its model build,
   and Zajac RL3 (G6b), G4 and G6. `research/parallel-mechanisms.md`: §5 (except 5.7, 5.9
