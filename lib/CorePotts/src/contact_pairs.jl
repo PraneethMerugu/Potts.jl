@@ -625,7 +625,7 @@ The pairs whose geometry a copy x: `old` → `new` can change are visited once e
 - side 4 (`k = 1`): the pair (`old`, `new`).
 
 Each geometry `g` is `(n, ℓa, ℓb, εa, εb)`:
-- `n::Int32`, the number of links of the pair (the DSL's `common_surface`);
+- `n::Int32`, the number of links of the pair (the DSL's `common_surface_area`);
 - `ℓa`, `ℓb`, the distances of the pair's mean contact point from the long axes of `a`
   and `b`, each measured from that cell's centroid (Cartesian on a hexagonal lattice);
 - `εa`, `εb`, the eccentricities of `a` and `b`, equal to `CorePotts.eccentricity`.

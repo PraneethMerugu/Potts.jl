@@ -530,10 +530,10 @@ See also [`major_length`](@ref), [`covariance`](@ref).
     λ1, λ2 = principal_moments(C)
     λ2 = max(λ2, zero(T))
     major, minor = 4sqrt(λ1), 4sqrt(λ2)
-    orientation = atan(2C[2], C[1] - C[3]) / 2
+    ε, θ = eccentricity(T, cell, l, c), orientation(T, cell, l, c)
     return (;
         major_length = major, minor_length = minor, elongation = major / minor,
-        eccentricity = eccentricity(T, cell, l, c), orientation,
+        eccentricity = ε, orientation = θ,
     )
 end
 @inline function cell_shape(::Type{T}, cell, l::Lattice{3}, c) where {T}
@@ -772,10 +772,15 @@ end
     p = embed(l, r)
     return abs(p[1] * axis[2] - p[2] * axis[1])
 end
+# The angle of the long axis from the exact terms of `_axis_terms` (D-381, amended for
+# #225): `atan(Q, P)/2 = atan(2C_xy, C_xx − C_yy)/2`, without the cancellation of `C_xx − C_yy`
+# in the float covariance near a round cell. It is the angle of `_major_axis`. A round
+# cell (P = Q = 0) gives `atan(0, 0)/2 = 0`. Q is never `-0.0` (an integer converted, or
+# one times √3), so the angle lies in `(−π/2, π/2]`.
 @inline function _orientation(::Type{T}, l::Lattice{2}, V, m1, m2) where {T}
     V > 0 || return zero(T)
-    C = _cartesian_covariance(T, l, V, m1, m2)
-    return atan(2C[2], C[1] - C[3]) / 2
+    P, Q, _ = _axis_terms(T, l, _scaled_covariance(V, m1, m2))
+    return atan(Q, P) / 2
 end
 @inline function _polar_moment(::Type{T}, l::Lattice, V, m1, m2) where {T}
     V > 0 || return zero(T)
@@ -894,7 +899,10 @@ Return the angle of the major axis of cell `c` to the x axis, in radians:
 `cell_shape(T, cell, lattice, c).orientation` alone. 2D lattices only.
 
 The angle is `atan(2C_xy, C_xx − C_yy) / 2` of the covariance `C` of the cell's sites, in
-Cartesian coordinates on a hexagonal lattice, and lies in `(−π/2, π/2]`. An axis has no
+Cartesian coordinates on a hexagonal lattice, and lies in `(−π/2, π/2]`. Both arguments are
+formed from the exact integer moment sums and rounded once, so the angle keeps its
+precision near a round cell, also in `Float32`; it is the long axis that `axis_distance`
+measures from. An axis has no
 sign, so `θ` and `θ ± π` are the same axis: the angle jumps from `π/2` to near `−π/2` as the
 axis turns through the y axis. Functions of `2θ` (`cos(2θ)`, `sin(2θ)`) are continuous.
 The angle is 0 when the axis is undefined (a round cell, a single site) and for an empty

@@ -211,6 +211,13 @@ function naive_eccentricity(::Type{T}, lat, cell, c) where {T}
     λmax, λmin = CorePotts._extreme_moments(T, lat, V, m1, m2)
     return λmax > 0 ? sqrt(max(1 - λmin / λmax, zero(T))) : zero(T)
 end
+# The 2D orientation of D-381 before the #225 amendment: atan of the float covariance
+function naive_orientation(::Type{T}, lat, cell, c) where {T}
+    V, m1, m2 = CorePotts._moments(cell, c, Val(2))
+    V > 0 || return zero(T)
+    C = CorePotts._cartesian_covariance(T, lat, V, m1, m2)
+    return atan(2C[2], C[1] - C[3]) / 2
+end
 # The reference eccentricity and axis of cell c from its exact integer sums, in BigFloat
 function big_axis(lat, cell, c)
     V, m1, m2 = CorePotts._moments(cell, c, Val(2))
@@ -229,7 +236,7 @@ end
 # Near-round cells on a closed 100 × 100 lattice: digitized disks (eccentricity 0 by their
 # fourfold symmetry), a disk plus two sites at equal distances on two axes (the moment
 # difference P stays 0 and C_xy is one product of first moments, so ε ≈ 3/V), a disk plus
-# one site, and squares with one or two sites added
+# one site on an axis or off both, and squares with one or two sites added
 function near_round(lat)
     cases = Matrix{Int32}[]
     disk(r) = [Int32((x - 50)^2 + (y - 50)^2 <= r^2) for x in 1:100, y in 1:100]
@@ -238,6 +245,8 @@ function near_round(lat)
         s = disk(r); s[50 + r + 1, 50] = 1; s[50, 50 + r + 1] = 1; push!(cases, s)
         s = disk(r); s[50 + r + 1, 50] = 1; s[50, 50 - r - 1] = 1; push!(cases, s)
         s = disk(r); s[50 + r + 1, 50] = 1; push!(cases, s)
+        # one site off both axes: P and C_xy both small and nonzero (the angle's test)
+        s = disk(r); s[50 + r, 53] = 1; push!(cases, s)
     end
     for n in 6:4:60
         s = zeros(Int32, 100, 100); s[11:(10 + n), 11:(10 + n)] .= 1; push!(cases, copy(s))
@@ -434,6 +443,67 @@ end
             ℓerr32 = max(ℓerr32, Float64(abs(ℓ32 - big_cross(l, big.(collect(r)), bax))))
         end
         @test ℓerr32 < 1.0e-5
+    end
+end
+
+@testitem "orientation: the exact 2D form near a round cell (#225)" setup = [
+    CP_interfaces,
+] tags = [:corepotts, :geometry] begin
+    @testset "orientation near a round cell: Float32 and Float64 against BigFloat" begin
+        lat = Lattice((100, 100); boundary = Closed())
+        hl = Lattice((100, 100); boundary = Closed(), geometry = Hexagonal())
+        # the angle distance of two axes (an axis has no sign: θ and θ ± π agree)
+        adist(θ, φ) = abs(sin(θ - φ))
+        err32 = 0.0
+        naive32 = 0.0
+        err64 = 0.0
+        move64 = 0.0
+        axis32 = 0.0
+        for l in (lat, hl), σ in near_round(l)
+            c = cell_of(σ, l)
+            bε, bax = big_axis(l, c, 1)
+            bε > 0 || continue                # a round cell: no axis to compare
+            bθ = atan(bax[2], bax[1])
+            θ32 = orientation(Float32, c, l, 1)
+            θ64 = orientation(Float64, c, l, 1)
+            @test θ32 isa Float32 && -π / 2 < θ32 <= π / 2
+            err32 = max(err32, Float64(adist(big(θ32), bθ)))
+            θn = naive_orientation(Float32, l, c, 1)
+            naive32 = max(naive32, Float64(adist(big(θn), bθ)))
+            err64 = max(err64, Float64(adist(big(θ64), bθ)))
+            move64 = max(move64, adist(θ64, naive_orientation(Float64, l, c, 1)))
+            # the angle is the axis of `_major_axis`, in Float32 too
+            mom = CorePotts._moments(c, 1, Val(2))
+            (ax, _) = CorePotts._cell_axis(Float32, l, mom...)
+            axis32 = max(axis32, Float64(abs(ax[1] * sin(θ32) - ax[2] * cos(θ32))))
+        end
+        # measured on these cells (2026-12-09): stable Float32 4.5e-8, Float64 change 9.1e-15
+        @test err32 < 2.0e-7
+        @test axis32 < 2.0e-7
+        @test err64 < 1.0e-14
+        @test move64 < 1.0e-13
+        # control: the float covariance loses the angle near a round cell in Float32
+        # (measured 4.4e-6, 100 times the stable error)
+        @test naive32 > 1.0e-6
+        # ordinary cells (the contact-pair fixtures after 4 MCS): Float64 moves by an ulp
+        for g in (Square(), Hexagonal())
+            st, lat2, _, _ = if_state(g)
+            for k in 1:length(st.cell.kind)
+                st.cell.volume[k] > 0 || continue
+                θ = orientation(Float64, st.cell, lat2, k)
+                @test adist(θ, naive_orientation(Float64, lat2, st.cell, k)) <= 2.0e-15
+            end
+        end
+        # round cells and the medium: 0
+        q = zeros(Int32, 100, 100)
+        q[5:14, 5:14] .= 1
+        @test orientation(Float32, cell_of(q, lat), lat, 1) === 0.0f0
+        @test orientation(Float64, cell_of(q, lat), lat, 1) === 0.0
+        # cell_shape reads the same function
+        for σ in near_round(lat)[2:4:end]
+            c = cell_of(σ, lat)
+            @test cell_shape(c, lat, 1).orientation === orientation(Float64, c, lat, 1)
+        end
     end
 end
 
