@@ -235,7 +235,7 @@ The gaps and the items that carry them. State lives in the items below.
     work items differently, so races may become more frequent than on KA 0.9's chunks.
   - Polyester to KA in LatticeFields' host executor, under "KernelAbstractions on the CPU
     everywhere" below: Wortel Act gains nothing from threads until then.
-  - A device tier 2 for models with read sets, since a device exposes 41-73 % of
+  - A device tier 2 for models whose copy step reads other cells, since a device exposes 41-73 % of
     decisions to a conflicting commit in the same launch. Done for the rods model on
     ROCm (2026-11-30, D-370): pass on all 14 observables. Still open: cluster totals
     (compartments) and folds over the cells on a device.
@@ -1175,7 +1175,7 @@ A first line in each item gives its state.
   - related centroids with declared footprints;
   - R2 `Chains`;
   - D-075: `ordered = true`, `prev`/`next`/`rank`/`linked`, `angles(rel)` energies. Gate: Y1, Y2.
-  - (D-332, D-370) Angle terms on `CheckerboardCPM` (CPU and device) on the one model path, with live reads of the linked cells; tiers 0–2 of §7 (`research/parallel-mechanisms.md`) at the region the model's sweep picks.
+  - (D-332, D-370) Angle terms on `CheckerboardCPM` (CPU and device) on the one model path, with live reads of the linked cells; tier 2 of §7 for live reads (`research/parallel-mechanisms.md`; tiers 0 and 1 are retired, D-XXX) at the region the model's sweep picks.
 - **P6.7** Zajac:
   - (2026-11-24) Not started. Gaps G4 and G6. The per-pair contact store (RL3, G6b) is
     done (D-383).

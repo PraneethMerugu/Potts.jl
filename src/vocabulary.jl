@@ -2216,8 +2216,8 @@ angle at the pivot between the centroids of `a` and `b`, in `[0, π]`, and `curv
 `1/R` of the circle through the three centroids. Both use minimum-image vectors. A triple
 with a dead member adds nothing. Every algorithm runs a model with an angle term. The
 energy change of a copy is exact on `SequentialCPM`, and on `CheckerboardCPM` when the
-copies of a phase run in order (one Julia thread, or one workgroup). Otherwise the
-checkerboard reads the centroids of the chain members live, while other work items may
+copies of a phase run in order (on the CPU: one Julia thread, or one workgroup). Otherwise
+the checkerboard reads the centroids of the chain members live, while other work items may
 move them (see `CheckerboardCPM`).
 
 # Arguments

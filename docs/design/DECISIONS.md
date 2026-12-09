@@ -7203,13 +7203,25 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **Tests.** `test/read_sets_tests.jl` is deleted. The angle-term item "CheckerboardCPM on
   the CPU commits the exact ΔH" moves to `test/ordered_relationships_tests.jl` without
   `reads`. The slot-read checks (a number that names no cell reads as the medium; a dead
-  cell read through a number reads as stored) move to `test/cell_refs_tests.jl`. A new
-  ROCm item in `test/gpu_tests.jl` runs an angle term on the device checkerboard against
-  the CPU checkerboard (64 seeds each). The margin is 20 % of the CPU effect of a 4× weaker
-  term (D-332 tier 2), and the device run with the weaker term is the negative control.
-- **Docs.** ROADMAP: the RL1 and RL2 rows, the read-layer framing, the deferred
+  cell read through a number reads as stored) move to `test/cell_refs_tests.jl`. So do
+  the models of the read-set items "written and mixed references" and "values that reach a
+  cell index", without the read sets: each is solved on `SequentialCPM` (volumes equal a
+  recount, every copy's ΔH is exact, written references stay in the set the update can
+  produce) and on `CheckerboardCPM` (the run succeeds, volumes equal a recount). No
+  reference value is compared on the checkerboard: on several threads an `@on_copy` write
+  to a reference column that reads the same column takes an additive atomic path (#208).
+  A new ROCm item in `test/gpu_tests.jl` is a device angle-term strength check, not a
+  D-332 tier 2 test. It runs an angle term on the device checkerboard against the CPU
+  checkerboard (64 seeds each), with a margin of 20 % of the CPU effect of a 4× weaker
+  term, and the device run with the weaker term is the negative control. Its resolution
+  is coarse: interpolated from the CPU calibration, a device term about 37 % weaker (an
+  effective β of about 25 against 40) would still pass.
+- **Docs.** ROADMAP: the RL0, RL1 and RL2 rows, the read-layer framing, the deferred
   `:snapshot`/`:live` row and D-332 Q3 are removed. Starruß now needs only its model build,
   and Zajac G4b and G6 (RL3 is done, D-383). `research/parallel-mechanisms.md`: §5
   (except 5.7, 5.9 and 5.10), §8, §9's read-layer step and §10 Q3 are marked retired.
-  INTERNALS §1.5 restates the live-read checkerboard and the `GlobalBoard` connectivity
+  §7 keeps tier 2, restated for live reads (against `SequentialCPM`, with and without the
+  term, the 5 % and 2 % margins, a stale read as the negative control); tiers 0 and 1 are
+  marked retired, and ROADMAP P6.6 cites tier 2 only. Exactness on a checkerboard phase
+  that runs in order is stated for the CPU only. INTERNALS §1.5 restates the live-read checkerboard and the `GlobalBoard` connectivity
   semantics: window convergence, and the deferred decision of a search without a window.

@@ -386,8 +386,10 @@ end
 Read the value of cell `c` in the cell column `column`, for a copy-time read of a cell
 other than the copy's `old` and `new`.
 
-Generated copy-step code reads the columns of every other cell it uses (a link partner, a
-chain neighbor, a referenced cell) through this function. It is a plain load. Under
+Generated copy-step code reads some columns of other cells through this function: the
+volume and other columns of a link partner, a chain neighbor or a referenced cell. Other
+reads load directly, such as the moments behind a centroid, folds over the cells, sibling
+scans and the per-pair contact store. It is a plain load. Under
 [`CheckerboardCPM`](@ref) with more than one thread or workgroup the load is live: another
 work item of the same phase may be changing the cell at the same moment (see the
 `CheckerboardCPM` docstring).

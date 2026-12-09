@@ -861,10 +861,14 @@ end
     # Σ (π − angle)² after 200 MCS, from centroids recomputed from the ownership, must agree
     # between the device (Float32) and the CPU checkerboard (Float64; the lattice has fewer
     # blocks than one workgroup, so the CPU phases run in order and see every copy) within
-    # 20 % of the CPU effect of a 4× weaker term (β = 40 against β = 10; D-332 tier 2).
+    # 20 % of the CPU effect of a 4× weaker term (β = 40 against β = 10). This is a device
+    # angle-term strength check, not a D-332 tier 2 test: it compares one observable against
+    # the CPU checkerboard, not the margins of tier 2 against SequentialCPM.
     # Negative control: the device run with the weaker term must fail the same check.
     # Calibration on the CPU (64 seeds): bend 0.33 ± 0.23 (SD) at β = 40, 3.6 ± 2.7 at
     # β = 10, 11 ± 5 at β = 0, from 2.3 at the start.
+    # Resolution: interpolated from this calibration, a device term about 37 % weaker than
+    # set (an effective β of about 25 against 40) would still pass.
     using Statistics: mean
     @potts_model DeviceChain begin
         @kinds medium seg
