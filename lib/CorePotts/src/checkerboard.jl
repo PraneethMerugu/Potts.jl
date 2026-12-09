@@ -277,13 +277,20 @@ end
     _serial_pass!(a)
 end
 
-# moments re-center once per MCS (the commits only accumulate, `lockless`); c ≤ capacity
+# Per cell, once per MCS, with no copy in flight: the moments re-center (the commits only
+# accumulate, `lockless`), and the row of the per-pair contact store drops its slots of
+# count 0 (`_compact_pairs!`); c ≤ capacity
 @kernel function recenter_kernel!(a)
     c = @index(Global, Linear)
-    cell = a.st.cell
-    # bounds: launched over 1:capacity, the length of the cell columns
-    _recenter!(cell, a.ctx.lattice, c, @inbounds cell.volume[c])
+    _between_sweeps!(a.st.cell, a.ctx, c)
 end
+@inline function _between_sweeps!(cell, ctx, c)
+    _contact_pairs(ctx) === nothing || _compact_pairs!(cell, c)
+    # bounds: launched over 1:capacity, the length of the cell columns
+    _has_anchor(cell) && _recenter!(cell, ctx.lattice, c, @inbounds cell.volume[c])
+    return nothing
+end
+@inline _has_anchor(::NamedTuple{K}) where {K} = :anchor in K
 
 mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, L, A}
     const layout::BlockLayout{N}
@@ -468,7 +475,8 @@ function checkerboard_mcs!(
         cache.serial!(a; ndrange = 1, workgroupsize = 1)
         launches += 1
     end
-    if hasproperty(a0.st.cell, :anchor)              # the moments re-center
+    # the moments re-center, the contact pair rows compact
+    if _has_anchor(a0.st.cell) || _contact_pairs(a0.ctx) !== nothing
         cache.recenter!(a0; ndrange = length(a0.st.cell.volume))
         launches += 1
     end

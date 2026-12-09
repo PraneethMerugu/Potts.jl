@@ -1088,8 +1088,9 @@ Recompute the built-in trackers in `st.cell` exactly from `σ`, on the host.
 
 The trackers are `volume`, `surface` (over `ctx.surface`, if both exist), `euler` and
 `euler_full`, the `pieces` columns, the moments (`anchor`, `m1`, `m2`), the cluster
-trackers (`cluster_volume`, `cluster_surface`) and the contact counts named in
-`ctx.contact_counts`. Use it after host edits of `σ`.
+trackers (`cluster_volume`, `cluster_surface`), the contact counts named in
+`ctx.contact_counts` and the per-pair contact store of `ctx.contact_pairs` (its rows in
+increasing partner number). Use it after host edits of `σ`.
 
 # Arguments
 - `st`: the state.
@@ -1129,6 +1130,8 @@ function _rebuild_trackers!(stats, st, ctx, backend)
     end
     _has_clusters(st) && _rebuild_cluster_trackers!(stats, st, σ, ctx)
     _rebuild_contact_counts!(stats, st, σ, lat, _contact_counts(ctx))
+    # after the moments: the contact-point sums are about the anchors
+    _rebuild_contact_pairs!(stats, st, σ, lat, _contact_pairs(ctx))
     return st
 end
 
