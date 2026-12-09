@@ -1504,7 +1504,7 @@ function _section!(parts, sec, args, ln = nothing)
     elseif sec === Symbol("@divide")
         domain = args[1]
         opts, rules = _options(args[2:end])
-        kw = [Expr(:kw, k, rewrite(v)) for (k, v) in opts]
+        kw = [Expr(:kw, k, k === :along ? _divide_along(v) : rewrite(v)) for (k, v) in opts]
         push!(
             code,
             _located_push(
@@ -1770,6 +1770,14 @@ function _create_at(v)
     v isa Expr && v.head === :call && v.args[1] in (:Sphere, :Circle, :HyperSphere) &&
         length(v.args) == 3 || return rewrite(v)
     return :(Potts._create_sphere($(rewrite(v.args[2])), $(rewrite(v.args[3]))))
+end
+
+# The plane of `@divide … along = normal(v)`: the normal vector `v`, a cell-scope vector
+# expression (`Potts._along_normal`). `normal` is syntax of `along` only, not a DSL name, so
+# a structural parameter may still be called `normal` (`along = normal`).
+function _divide_along(v)
+    v isa Expr && v.head === :call && v.args[1] === :normal || return rewrite(v)
+    return :(Potts._along_normal($(map(rewrite, v.args[2:end])...)))
 end
 
 # `when = a, along = b, x => 1` arrives as nested `=`/tuple chains; flatten to options +

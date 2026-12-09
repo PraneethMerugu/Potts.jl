@@ -1,11 +1,14 @@
 # The division side (G11b): `SidedPlane` with `RandomSide()` gives the daughter the side of
 # the plane that a fair coin picks (keyed by the seed, the MCS, the cell id and generation),
 # with `CanonicalSide()` the side the normal points to. A site on the plane stays with the
-# parent, also when rounding puts it a few eps off the plane (`_daughter_side`).
+# parent, also when rounding puts it a few eps off the plane (`_daughter_side`). A
+# `RuledPlane` (W2.4) gives each rule of a lifecycle its own plane and side, with the coin
+# of `SidedPlane` (`random_side`).
 
 @testsetup module CP_division_plane
 using Test, CorePotts
-using CorePotts: RNGKey, draw, stream_id, cell_entity, _plane, _daughter_side
+using CorePotts: RNGKey, draw, stream_id, cell_entity, _plane, _daughter_side, random_side,
+    RuledPlane, ruled_event
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
@@ -32,13 +35,31 @@ function dp_blocks(dims, n)
     return σ
 end
 
-"""Every cell of `σ` divides once, at MCS 0, along `normal`; the final state."""
-function dp_run(σ, n, normal; seed = 1, T = Float64, backend = CPU(), alg = SequentialCPM())
+"""The normal `e₁` (rule 1, the side it points to) or `e₂` (rule 2, a random side) of an
+`N`-dimensional lattice in float type `T`: a `RuledPlane` function."""
+struct TwoRulePlane{T, N} end
+function (::TwoRulePlane{T, N})(st, p, ctx, key, mcs, c, rule) where {T, N}
+    e₁ = ntuple(q -> q == 1 ? one(T) : zero(T), Val(N))
+    e₂ = ntuple(q -> q == 2 ? one(T) : zero(T), Val(N))
+    return rule == 1 ? e₁ : random_side(e₂, st, key, mcs, c)
+end
+"""Every cell divides at MCS 0, an odd cell by rule 1 and an even cell by rule 2."""
+function two_rule_trigger(st, p, ctx, key, mcs, c)
+    mcs == 0 || return EVENT_NONE
+    return ruled_event(EVENT_DIVIDE, isodd(c) ? Int32(1) : Int32(2))
+end
+
+"""Every cell of `σ` divides once, at MCS 0, along `normal`; the final state. A ruled
+run (`rules = true`) passes its `trigger`."""
+function dp_run(
+        σ, n, normal; seed = 1, T = Float64, backend = CPU(), alg = SequentialCPM(),
+        trigger = divide_at(0), rules = false
+    )
     lat = Lattice(size(σ))
     st = lc_state(σ, fill(Int32(1), n), lat; capacity = 2n)
     f = CPMFunction(
         gg_delta_H; commit! = gg_commit!, temperature = gg_temperature,
-        constraint = frozen_dynamics, lifecycle = Lifecycle(divide_at(0); normal)
+        constraint = frozen_dynamics, lifecycle = Lifecycle(trigger; normal, rules)
     )
     prob = PottsProblem(f, st, lat, (0, 1), gg_params(T); seed)
     return solve(prob, alg; backend).u[end]
@@ -58,6 +79,22 @@ function dp_sides(σ, u, n)
         push!(flipped, sum(i -> i[1], is) / length(is) < x0)
     end
     return flipped, Array(u.cell.volume)
+end
+
+"""Per daughter `n + 1:2n` of `u` (from `σ`, before): its parent and the mean offset of its
+sites from the parent's centroid along each axis."""
+function dp_offsets(σ, u, n)
+    own = Array(u.ownership)
+    return map((n + 1):(2n)) do d
+        is = findall(==(Int32(d)), own)
+        c = Int(σ[first(is)])
+        js = findall(==(c), σ)
+        o = ntuple(
+            k -> sum(i -> i[k], is) / length(is) - sum(i -> i[k], js) / length(js),
+            ndims(σ)
+        )
+        (c, o)
+    end
 end
 
 include("shared/export_all.jl")
@@ -166,6 +203,128 @@ end
             cpu = dp_run(σ, 36, SidedPlane(AxisNormal{Float64, 2}(), RandomSide()); seed)
             @test Array(gpu.ownership) == Array(cpu.ownership)
             @test any(first(dp_sides(σ, gpu, 36)))
+        end
+    else
+        @test_skip "device (POTTS_GPU=metal|rocm)"
+    end
+end
+
+@testitem "division plane: RuledPlane, a plane and a side per rule" setup = [
+    CP_division_plane,
+] tags = [:corepotts, :lifecycle] begin
+    @testset "random_side is the coin of SidedPlane" begin
+        st = (; cell = (; generation = Int32[0, 3, 7]))
+        key = RNGKey(9)
+        f = AxisNormal{Float64, 3}()
+        sp = SidedPlane(f, RandomSide())
+        for mcs in 0:49, c in Int32(1):Int32(3)
+            n = f(st, nothing, nothing, key, mcs, c)
+            @test random_side(n, st, key, mcs, c) === sp(st, nothing, nothing, key, mcs, c)
+        end
+    end
+    @testset "a RuledPlane needs rule-carrying events" begin
+        rp = RuledPlane(TwoRulePlane{Float64, 2}())
+        @test_throws ArgumentError Lifecycle(divide_at(0); normal = rp)
+        @test_throws "rules = true" Lifecycle(divide_at(0); cluster_normal = rp)
+        @test Lifecycle(two_rule_trigger; normal = rp, rules = true).normal === rp
+        # SidedPlane would call it without the rule
+        for side in (RandomSide(), CanonicalSide())
+            @test_throws ArgumentError SidedPlane(rp, side)
+            @test_throws "RuledPlane" SidedPlane(rp, side)
+        end
+    end
+    @testset "$(length(dims))D, $(nameof(typeof(alg)))" for dims in ((40, 40), (26, 26, 8)),
+            alg in (SequentialCPM(), CheckerboardCPM())
+
+        N = length(dims)
+        n = N == 2 ? 36 : 16
+        σ = dp_blocks(dims, n)
+        v1, v2 = N == 2 ? (15, 10) : (75, 50)
+        normal = RuledPlane(TwoRulePlane{Float64, N}())
+        flips = Bool[]
+        for seed in 1:4
+            u = dp_run(σ, n, normal; seed, alg, trigger = two_rule_trigger, rules = true)
+            @test Array(u.cell.volume)[1:(2n)] == [fill(v1, n); fill(v2, n)]
+            offs = dp_offsets(σ, u, n)
+            # rule 1 (odd cells): the side of e₁; rule 2 (even cells): either side of e₂
+            for (c, o) in offs
+                k = isodd(c) ? 1 : 2
+                @test abs(o[k]) > 0.5 && all(q -> q == k || abs(o[q]) < 1.0e-12, 1:N)
+                isodd(c) && @test o[1] > 0
+            end
+            # oracle: rule 2's coin is the coin of `SidedPlane(e₂, RandomSide())`
+            e₂ = (st, p, ctx, key, mcs, c) -> ntuple(q -> Float64(q == 2), Val(N))
+            w = dp_offsets(σ, dp_run(σ, n, SidedPlane(e₂, RandomSide()); seed, alg), n)
+            even = [(c, o[2] < 0) for (c, o) in offs if iseven(c)]
+            @test even == [(c, o[2] < 0) for (c, o) in w if iseven(c)]
+            append!(flips, last.(even))
+            kw = (; trigger = two_rule_trigger, rules = true)
+            @test Array(dp_run(σ, n, normal; seed, alg, kw...).ownership) ==
+                Array(u.ownership)
+        end
+        @test any(flips) && !all(flips)
+    end
+end
+
+@testitem "division plane: RuledPlane equals the serial references" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    using CorePotts: RuledPlane, random_side
+    # rule 1: across the long axis; rule 2: along it, on a random side
+    plane(st, p, ctx, key, mcs, c, rule) = rule == 1 ?
+        AlongMinorAxis{Float64}()(st, p, ctx, key, mcs, c) :
+        random_side(AlongMajorAxis{Float64}()(st, p, ctx, key, mcs, c), st, key, mcs, c)
+    rng = Xoshiro(171)
+    cases = (
+        (Lattice((36, 36)), 24, 6, (0.05, 0.2, 0.05, 0.05)),
+        (Lattice((12, 12, 10)), 16, 3, (0.05, 0.25, 0.05, 0.05)),
+    )
+    for (lat, n, spare, r) in cases
+        prob = pl_problem(rng, lat; n, spare, r, rich = true, normal = RuledPlane(plane))
+        res = pl_compare(prob, 16)
+        @test res.same && res.recount && res.stats == res.rstats
+        @test res.stats.divisions > 0
+    end
+end
+
+@testitem "division plane: a cluster's RuledPlane takes its root's rule" setup = [
+    CP_lifecycle_clusters,
+] tags = [:corepotts, :lifecycle] begin
+    using CorePotts: RuledPlane, random_side
+    # the rule is 1 or 2 by the kind (`cl_trigger`), so a member of another kind than its
+    # root that took its own rule would split on the other plane than the reference's
+    plane(st, p, ctx, key, mcs, c, rule) = rule == 1 ?
+        AlongMinorAxis{Float64}()(st, p, ctx, key, mcs, c) :
+        random_side(AlongMajorAxis{Float64}()(st, p, ctx, key, mcs, c), st, key, mcs, c)
+    rng = Xoshiro(1171)
+    r = (0.03, 0.05, 0.03, 0.05, 0.25, 0.1)
+    cases = ((Lattice((40, 40)), 30, 8, 10), (Lattice((14, 14, 12)), 18, 5, 6))
+    for (lat, n, ncl, spare) in cases
+        prob = cl_problem(
+            rng, lat; n, ncl, spare, r, normal = RuledPlane(plane),
+            cluster_normal = RuledPlane(plane)
+        )
+        res = cl_compare(prob, 12)
+        @test res.same && res.recount && res.stats == res.rstats
+        @test res.stats.divisions > 0 && res.cover.clusters > 0
+    end
+end
+
+@testitem "division plane: RuledPlane on the device equals the CPU" setup = [
+    CP_division_plane,
+] tags = [:corepotts, :lifecycle, :gpu, :device, :gpu_only] begin
+    if PottsDevices.on_device()
+        backend = PottsDevices.device_backend()
+        σ = dp_blocks((40, 40), 36)
+        kw = (; trigger = two_rule_trigger, rules = true)
+        for seed in (1, 2)
+            gpu = dp_run(
+                σ, 36, RuledPlane(TwoRulePlane{Float32, 2}()); seed, T = Float32,
+                backend, alg = CheckerboardCPM(), kw...
+            )
+            cpu = dp_run(σ, 36, RuledPlane(TwoRulePlane{Float64, 2}()); seed, kw...)
+            @test Array(gpu.ownership) == Array(cpu.ownership)
+            @test Array(gpu.cell.volume) == Array(cpu.cell.volume)
         end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
