@@ -5,6 +5,9 @@ Status: design record, 2026-11-22, revised the same day after the design review
 the read layer, was restated on 2026-11-27 under D-343; its rulings of the same day are
 D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f. The
 read layer has no code yet; its cluster-root rule is built on an unmerged branch (5.1).
+Maintainer rulings of 2026-12-09: the FBA parts (sections 4 and 6) are deferred with FBCA
+(D-XXXc, #202), D-332 Q1 is ruled (section 10), and the Zajac mean contact point is the
+provisional default (section 6, D-XXXb).
 
 ## 1. Scope and rule
 
@@ -60,8 +63,10 @@ a device, for every algorithm, `SequentialCPM` included. `@transition`, `@retire
     the new kind from the next copy.
   - **Discrete events.** The trigger kernel sets device flags. The update kernel applies
     them.
-- `@terminate` needs a host decision. The device writes a flag. The host reads it at the
-  existing sync points (save, end of `solve!`, checkpoint). See open question Q1.
+- `@terminate` needs a host decision. The device writes a flag. Q1 is ruled (D-XXXc,
+  section 10): by default the host reads the flag once per MCS, only for models that
+  declare `@terminate`, so the stop is exact to the MCS; an optional keyword (working name
+  `check_every = k`) reads it every k MCS.
 - Lifecycle rules run between sweeps, so they do not change what a copy reads. They need no
   checkerboard work.
 
@@ -141,12 +146,14 @@ api-synthesis §5.2, and no hidden rule changes a target.
 - **Conservative uptake and secretion.** Each cell sums its demand over its sites. An
   atomic per-cell total caps it. A second pass spreads the result over the sites. A
   conservation test runs on both backends.
-- **Random-order operators with write-back** (FBCA impermeable case): see section 6,
-  "Random-order operators".
-- **FBA solves stay on the host.** The LP solver (JuMP with a COBREXA model) runs on the
-  CPU. On a device run this costs one read of the per-cell bounds and one write of the
-  per-cell fluxes per MCS. A batched GPU LP solver is not planned. Whether a maintained
-  one supports ROCm is not checked. See open question Q2.
+- **Random-order operators with write-back** (FBCA impermeable case): deferred with FBCA
+  (D-XXXc, #202). See section 6, "Random-order operators".
+- **FBA: deferred (D-XXXc, #202).** FBA solves move to a separate dynamic-FBA library,
+  coupled through a Potts package extension; COBREXA or AbstractFBCModels is used for model
+  I/O only. Q2 (host FBA on device runs) is deferred with it. The survey on #202 found no
+  maintained GPU LP solver that supports ROCm; every one found is CUDA-only. The earlier
+  plan: the LP solver (JuMP with a COBREXA model) runs on the CPU, and a device run costs
+  one read of the per-cell bounds and one write of the per-cell fluxes per MCS.
 
 ## 5. Copy-time reads: the read layer
 
@@ -889,7 +896,7 @@ device runs the rows marked "exact under `:exact`" close-to-exact, with the read
 | Mechanism | Models | Parallel form | Exact? |
 |---|---|---|---|
 | Lifecycle rules | Bauer 2007 and 2009, Jiang 2005, FBCA, Jafari Nivlouei, Dal-Castel | between sweeps, the one planner (section 3) | exact |
-| Per-cell operators, uptake | FBCA; Bauer per-cell uptake if chosen | between sweeps, one item or workgroup per cell (section 4) | exact |
+| Per-cell operators, uptake | Bauer per-cell uptake if chosen (W3.1, on demand); FBCA deferred (#202) | between sweeps, one item or workgroup per cell (section 4) | exact |
 | Proposal laws: `UnlikeNeighbor`, Hastings acceptance, `attempts = k` | Bauer 2007, FBCA | local reads; the Hastings ratio below | exact |
 | Neighbor loops `neighbors(c)`, `contact(c, n)` | Zajac observables (W5.3); not Jafari Nivlouei, whose contact fractions are count trackers read before the sweep (D-346) | the per-pair contact store (5.9); read sets over contact neighbors for any copy-time use | exact |
 | Lags and windowed means on cell variables | Dal-Castel | between sweeps | exact |
@@ -897,7 +904,7 @@ device runs the rows marked "exact under `:exact`" close-to-exact, with the read
 | Ordered chains: angle terms and propulsion | Starruß | read sets over `prev`, `next` and their `prev` and `next` (two links from each changed cell, from the six pivots of D-329) | exact under `:exact` |
 | Moment tensor in energies, contact geometry per pair | Zajac | moments from running sums; contact energy re-evaluated over the boundary links of both cells (see below); read sets over both cells and their contact neighbors | exact under `:exact` |
 | Copy-time writes to neighbor sites | FBCA 08b | `region` widened by the write radius, so writes of two items never overlap and need no atomics | exact; conservation exact |
-| Random-order operators with write-back | FBCA 08b | see below | exact |
+| Random-order operators with write-back | FBCA 08b, deferred (D-XXXc, #202) | see below | exact |
 | Layouts, analysis helpers | Bauer 2007 and 2009, Starruß, FBCA | setup and post-processing | not affected |
 
 **Hastings ratio.** The site-then-unlike-neighbor law picks the target t uniformly over all
@@ -909,7 +916,10 @@ lies within the footprint. A target with u(t) = 0 is rejected. With `skip_interi
 the ratio is unchanged on every algorithm (5.10, D-354; D-358 drops the n/n′ factor once
 planned for `SequentialCPM`).
 
-**Random-order operators.** The paper solves each cell's FBA in a random order and writes
+**Random-order operators.** Deferred with FBCA (D-XXXc, #202). The plan carried in #202 is
+an exact sequential random-order pass first, with the cell rounds below added only if a
+measurement shows that the FBA pass dominates. The design below is kept for that work.
+The paper solves each cell's FBA in a random order and writes
 the result back to the field before the next solve. Cells i and j conflict if the write site
 set of one meets the read or write site set of the other. Read-read overlap is not a
 conflict. The schedule is the priority rule of 5.4 applied to cells:
@@ -931,14 +941,16 @@ O(number of cells) rounds is the worst case. On a conflict graph of bounded degr
 random priorities the count should grow slowly; this is checked before any number is quoted,
 and tier 2 reports the round count.
 
-**Zajac contact cost.** The spec's working inference (12 spec, P-Z9) averages r sin θ over
-the links of each cell pair. Because of the absolute value in r sin θ, that average must
-be recomputed link by link when a cell's axis turns. The default exact ΔH therefore costs
-O(boundary links of the two cells), which needs a boundary list kept on every copy or a
-whole-cell traversal. An alternative takes r sin θ at the mean contact point of each pair.
-Per-pair link counts and summed positions then give O(1) per pair, and the ΔH costs
-O(contact neighbors of the two cells). That alternative changes the model, so it is used
-only if the authors confirm it (question Q-Z6). Both costs are exact. The builder defines
+**Zajac contact cost.** The provisional default (D-XXXb, 2026-12-09; 12 spec, P-Z9) takes
+r sin θ at the mean contact point of each cell pair. Per-pair link counts and summed
+positions give O(1) per pair, and the ΔH costs O(contact neighbors of the two cells). The
+paper averages the coordinates per segment of contact (12b pp.252-253), and the mean point
+is the only per-segment reading these sums give. The per-link reading averages r sin θ over
+the links of each pair. Because of the absolute value in r sin θ, that average must be
+recomputed link by link when a cell's axis turns, so it costs O(boundary links of the two
+cells) and needs a boundary list or a whole-cell traversal. It is a test reference only, on
+`SequentialCPM`. Which reading the authors used stays open (question Q-Z6). Both costs are
+exact. The builder defines
 the axis of a near-isotropic cell and checks the Float32 conditioning of the eigenvectors
 (D-065 Q10).
 
@@ -1004,13 +1016,17 @@ The list that RL1 must pass is in 5.11.
 
 ## 10. Open questions
 
-- **Q1.** May the device check `@terminate` every k MCS (a stated keyword), or must the
-  stop be exact to the MCS? Exact means one read-back per MCS on a device.
-- **Q2.** Is FBA on the host acceptable for device FBCA runs (one read and one write per
-  MCS)?
 - **Q3.** The device default. The device form of `:exact` is settled: rounds only (D-354,
   5.6). Whether it replaces the lockless path as the device default is decided by the RL2
   measurement (D-343).
+
+Ruled by the maintainer on 2026-12-09 (D-XXXc):
+- **Q1. Device `@terminate` cadence.** The stop is exact to the MCS by default: on a
+  device the host reads the terminate flag once per MCS, only for models that declare
+  `@terminate`. An optional keyword (working name `check_every = k`) checks every k MCS;
+  the run then stops at the first checked MCS after the condition holds, with that MCS's
+  state. The docs state this.
+- **Q2. Host FBA for device FBCA runs.** Deferred with FBCA and the FBA operator (#202).
 
 Settled by the user on 2026-11-28 (D-359):
 - **Q6. The scope of the cluster-root flag.** One flag per model: one cluster term of one

@@ -211,7 +211,7 @@ Policy: statistical/qualitative agreement (D-029). 12b gives **one** archetypal 
 
 ## 6. Required general features
 
-**Parallel form (D-332, 2026-11-22).** The model has one code path, which runs on `SequentialCPM` and on `CheckerboardCPM`, CPU and device. No sequential-only exception. Moments come from integer running sums (N, Σx, Σy, Σx², Σy², Σxy). The contact energy is re-evaluated over the boundary links of both cells; it is O(1) per pair only under the mean-point reading, pending Q-Z6. The compiler emits read sets over both cells and their contact neighbors, from the per-pair contact store. `CheckerboardCPM(reads = :exact)` runs priority rounds, so the phase equals a sequential run of its work items in a random order and every ΔH is exact. `reads = :snapshot` (a one-phase lag) and `reads = :live` (version counters) are allowed only as documented deviations after tier 2. The region comes from a measured sweep and is recorded here. The per-MCS lagged director remains a model change, tested by the §5 acceptance test. See `../parallel-mechanisms.md` §5–§6.
+**Parallel form (D-332, 2026-11-22).** The model has one code path, which runs on `SequentialCPM` and on `CheckerboardCPM`, CPU and device. No sequential-only exception. Moments come from integer running sums (N, Σx, Σy, Σx², Σy², Σxy). The contact energy is re-evaluated over the contact pairs of both cells. Under the mean-point reading, the provisional default (P-Z9, D-XXXb, 2026-12-09), it is O(1) per pair from the per-pair contact store; the per-link reading would need every boundary link and is a test reference only. The compiler emits read sets over both cells and their contact neighbors, from the per-pair contact store. `CheckerboardCPM(reads = :exact)` runs priority rounds, so the phase equals a sequential run of its work items in a random order and every ΔH is exact. `reads = :snapshot` (a one-phase lag) and `reads = :live` (version counters) are allowed only as documented deviations after tier 2. The region comes from a measured sweep and is recorded here. The per-MCS lagged director remains a model change, tested by the §5 acceptance test. See `../parallel-mechanisms.md` §5–§6.
 
 | ID | Needed? | Use |
 |---|---|---|
@@ -296,7 +296,13 @@ Placed after §7 so that no existing section is renumbered. Goal: infer every un
   - The ×10 and ÷10 runs become **validation** targets: the more rigid run curtails alignment and extension; the softer run converges but shows curvature (Fig. 7a; p.255).
 - **P-Z7: run length 850 kSweeps; 1 sweep = N_sites attempts (p.254; what counts as an attempt is open, P-Z10, audit 2026-10-13).** Corrected read of Fig. 5: the large alignment jump is at about **340–380 kSweeps**, not ≈ 450 as in V-Z1. Extension jumps about 470–490 kSweeps.
 - **P-Z8: exact per-copy axes, not lagged.** This is already argued in §2.2. All screens use the exact segment-averaged ΔE (G14). The lagged variant is tested only afterwards, by the §5 acceptance test.
-- **P-Z9: contact segment = all boundary links of one cell pair (working inference for A-Z4).** In a compact 2-column array each cell pair shares one contiguous contact, so "segment" and "pair" coincide almost everywhere. We average r sin θ (not r and θ separately) and weight by link count. This is confirmed with the authors (Q-Z6) rather than screened, because outcomes are expected to be insensitive to it.
+- **P-Z9: contact segment = all boundary links of one cell pair (working inference for A-Z4); per segment, the mean contact point (provisional default, D-XXXb, 2026-12-09).**
+  - In a compact 2-column array each cell pair shares one contiguous contact, so "segment" and "pair" coincide almost everywhere. The segment's term is weighted by its link count.
+  - The paper says that "current simulations replace individual site coordinates r and θ with average values for segments of contact", and that "updated coupling requires a visit to each boundary segment, rather than visiting each boundary site" (12b pp.252-253, quote 2 of §2.2, line 129). The paper averages the coordinates; it does not average r sin θ link by link.
+  - We take r sin θ at the mean contact point of the segment, relative to each cell's centroid and long axis. This is the only per-segment reading the per-pair contact sums give, because mean(p − c) = mean(p) − c. It is the provisional default, with a D-154 deviation row (author confirmation pending).
+  - The earlier inference of this item, the per-link average of r sin θ, is kept only as a test reference (a whole-cell traversal on `SequentialCPM`) that reports how far the two readings differ on a minimal case.
+  - Which reading the authors used is Q-Z6. Outcomes are expected to be insensitive to it, so it is not screened.
+  - **To check:** re-read the quote against the 12b PDF. The PDF is on the maintainer's Mac, not on the build machine.
 - **P-Z10 (OPEN): what one "attempt" is, and so what one sweep is (audit 2026-10-13).**
   - The paper uses one word in three places: "the number of pattern modifications attempted in one sweep equal to the number of lattice sites" (p.254); "roughly 46% acceptance of attempted lattice modifications" (p.255); and "cell simulations only consider sites at a boundary between domains for modification" (p.252). It never says whether a random pick of a non-boundary site counts as an attempt.
   - Earlier drafts of this spec used the word both ways: P-Z4 takes the acceptance per boundary attempt, the cost basis (§8b.3) assumed only ≈ 6 × 10³ boundary attempts per sweep, and P-Z5's cost cross-check assumed all N_sites attempts per sweep are expensive. Those places now point here.
@@ -334,7 +340,11 @@ Placed after §7 so that no existing section is renumbered. Goal: infer every un
 - **Q-Z3.** We read the 46%/72%/21% acceptance as over boundary-site attempts. Correct? And does a sweep's "number of lattice sites" count boundary attempts only, or all random site picks (P-Z10; we state the pilot's choice)? (audit 2026-10-13)
 - **Q-Z4.** We define 57% anisotropy as α²ε²⟨r sin θ⟩²/J_cc (or the S-Z5 winner). Is that it?
 - **Q-Z5.** Fig. 8b facets suggest neighbour order N (S-Z1 winner) for both energy and "nearby site". Correct?
-- **Q-Z6.** Is a contact "segment" all links of a cell pair, with r sin θ averaged and weighted by link count?
+- **Q-Z6.** Is a contact "segment" all links of a cell pair, weighted by link count? And which per-segment value did the simulations use:
+  - (a) per link: r sin θ averaged over the segment's links;
+  - (b) the mean point: r sin θ at the mean contact point of the segment;
+  - (c) r̄ and θ̄ averaged separately over the links, giving r̄ sin θ̄?
+  Our provisional default is (b) (P-Z9, D-XXXb).
 - **Q-Z7.** We infer A∘ ≈ 400 sites, a/b ≈ 1.6, J_cm/J_cc, λ and κ from screens. Can you share the actual values?
 - **Q-Z8.** Could you share the 2002 thesis (and code, if it survives)?
 
