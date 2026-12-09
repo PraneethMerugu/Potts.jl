@@ -777,6 +777,90 @@ end
     @test readdir(host.irdir) == ["old.txt"]
 end
 
+@testitem "test runner: rocm_check_skip names the filters of a run" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner] begin
+    skip = PottsTestRunner.rocm_check_skip
+    sel(; name = nothing, tags = Symbol[], file = nothing, shard = (1, 1)) =
+        PottsTestRunner.Selection(name, tags, file, false, nothing, shard)
+    @test skip("rocm", sel()) === nothing
+    # each filter alone narrows the items, so each alone skips the check
+    @test occursin("name r\"device IR\"", skip("rocm", sel(name = r"device IR")))
+    @test occursin("tags gpu,device", skip("rocm", sel(tags = [:gpu, :device])))
+    @test occursin("file a_tests.jl", skip("rocm", sel(file = "a_tests.jl")))
+    @test occursin("shard 2/3", skip("rocm", sel(shard = (2, 3))))
+    @test all(
+        s -> startswith(s, "filtered run (") && endswith(s, "only some kernels compiled"),
+        [skip("rocm", sel(name = r"x")), skip("rocm", sel(tags = [:x], shard = (1, 2)))],
+    )
+    @test skip("metal", sel()) == "device metal, not rocm"
+    @test skip("", sel()) == "device none, not rocm"
+    # the items see the same rule as POTTS_TEST_FILTERED (read by the device IR scan)
+    env(gpu, s) = Dict(PottsTestRunner.items_env(gpu, s))
+    @test env("rocm", sel()) ==
+        Dict("POTTS_GPU" => "rocm", "POTTS_TEST_FILTERED" => "false")
+    @test env("", sel(name = r"x")) ==
+        Dict("POTTS_GPU" => nothing, "POTTS_TEST_FILTERED" => "true")
+    @test env("rocm", sel(shard = (1, 2)))["POTTS_TEST_FILTERED"] == "true"
+    # the device IR scan reads it: only "true" with no kernel found skips its assertion;
+    # "false", unset or any other value keeps it
+    scan_skips(n, env) = PottsTestRunner.PottsDeviceSelect.skip_empty_scan(n, env)
+    @test scan_skips(0, Dict("POTTS_TEST_FILTERED" => "true"))
+    @test !scan_skips(3, Dict("POTTS_TEST_FILTERED" => "true"))
+    @test !scan_skips(0, Dict("POTTS_TEST_FILTERED" => "false"))
+    @test !scan_skips(0, Dict{String, String}())
+    @test !scan_skips(0, Dict("POTTS_TEST_FILTERED" => "1"))
+end
+
+@testitem "test runner: a group of groups checks the device IR only unfiltered" setup = [
+    TestRunnerSetup,
+] tags = [:potts, :test_runner, :subprocess] begin
+    # A group of groups with no members and a check that writes a mark file: the check runs
+    # in a Julia subprocess (`run_julia`), so the mark shows whether it ran.
+    dir = table_dir(
+        """
+        all = ["a"]
+        [a]
+        tags = ["a"]
+        [C]
+        groups = []
+        device = true
+        qa = false
+        rocm_check = "check.jl"
+        """
+    )
+    write(joinpath(dir, "check.jl"), "write(ENV[\"CHECK_MARK\"], \"ran\")\n")
+    function composite_run(gpu; kw...)
+        mark = joinpath(mktempdir(), "mark")
+        env = (
+            "POTTS_GPU" => gpu, "CHECK_MARK" => mark, "POTTS_TEST_NAME" => nothing,
+            "POTTS_TEST_TAGS" => nothing, "POTTS_TEST_SHARD" => nothing,
+            "POTTS_DEVICE_IR_DIR" => mktempdir(), "KAIMON_TEST_RUN_ID" => nothing,
+        )
+        logs, _ = withenv(env...) do
+            Test.collect_test_logs() do
+                PottsTestRunner.run_tests(dir; group = "C", kw...)
+            end
+        end
+        skipped = [l.message for l in logs if occursin("check.jl not run", l.message)]
+        return (; ran = isfile(mark), skipped)
+    end
+    # unfiltered, on ROCm: the check runs and no skip line is logged
+    whole = composite_run("rocm")
+    @test whole.ran && isempty(whole.skipped)
+    # filtered by name, tags or shard: no check, and one line that says why
+    for kw in ((; name = "device IR"), (; tags = [:gpu]), (; shard = (1, 2)))
+        r = composite_run("rocm"; kw...)
+        @test !r.ran
+        @test length(r.skipped) == 1
+        @test startswith(only(r.skipped), "GROUP=C: check.jl not run (filtered run (")
+    end
+    # not on ROCm: no check
+    metal = composite_run("metal")
+    @test !metal.ran && only(metal.skipped) == "GROUP=C: check.jl not run (device metal, \
+        not rocm)"
+end
+
 @testitem "test runner: the gate runs no more lanes at once than it has core sets" setup = [
     TestRunnerSetup,
 ] tags = [:potts, :test_runner, :subprocess] begin
