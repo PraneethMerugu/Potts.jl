@@ -1013,8 +1013,10 @@ end
     `HeterophilicAdhesion(a₁, a₂; strength = s)` ≡ `-s * (min(a₁[owner], a₂[owner′]) +
     min(a₂[owner], a₁[owner′]))`, `AdditiveAdhesion(a; strength = s)` ≡
     `-s * (a[owner] + a[owner′]) / 2`: expressions for a contact term. The sign follows
-    Morpheus's documentation (`E = -s · min`; maintainer, 2026-12-09); Morpheus's source
-    adds `+s · min`, so a Morpheus `strength = s` ports as `-s`. `AdditiveAdhesion` acts on
+    Morpheus's documentation (`E = -s · min`; maintainer, 2026-12-09); Morpheus's
+    homophilic and heterophilic source adds `+s · min`, so their `strength = s` ports as
+    `-s`. Morpheus's `AddonAdhesion` returns `-(a s + a′ s′)/2`, the sign here, so its
+    `strength = s` ports as `s`. `AdditiveAdhesion` acts on
     cell-medium contacts too (the medium reads 0); filter it with
     `ifelse((owner != 0) & (neighbor_owner != 0), …, 0.0)` for Morpheus's one `Contact`
     pair. The equilibrium-binding form (`equilibriumConstant`) is not built.
@@ -1077,8 +1079,9 @@ normalize(d[c])`, with `u(c)` by `update_direction`: `:copy` (default,
 `source-to-target-norm`) `normalize(direction)`; `:centroid`
 (`cell-displacement-direction`) `normalize(displacement(c))`; `:mass`
 (`cell-mass-displacement`) `volume[c] · displacement(c)`, the volume before the copy.
-`normalize(0) = 0`, as Morpheus's `VDOUBLE::norm`. Each cell variable in `d` and `μ` is
-read at each cell. Morpheus's `protrusion`, `retraction`, `mode = "oriented"` and
+`normalize(0) = 0`, as Morpheus's `VDOUBLE::norm`. Each cell quantity in `d` and `μ` (a
+cell variable, or a built-in such as `kind` or `volume`) is read at each cell, so
+`strength = μ[kind]` is per kind; `θ[new]` and `kind[new]` there are refused. Morpheus's `protrusion`, `retraction`, `mode = "oriented"` and
 `surface-normal` are not built. The raw law
 `copy => -μ * Σ_c dot(d[c], displacement(c))` stays a hand-written line),
 `PersistentMotion(; memory, strength)` (not built: it

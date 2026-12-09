@@ -323,7 +323,8 @@ end
 # length `r` and angle `θ`, and a per-cell strength `s`
 @potts_model LibDirected begin
     @structural_parameters mode = :copy
-    @kinds medium A
+    @kinds medium A B
+    @parameters κ[kind] = [0.0, 1.0, 2.5]
     @variables begin
         θ(cell) = 0.0
         r(cell) = 1.0
@@ -331,7 +332,9 @@ end
     end
     @lattice Lattice((24, 16); boundary = Closed(), neighborhood = Moore(1))
     @energy contacts => 0.0
-    @drive DirectedMotion((r * cos(θ), r * sin(θ)); strength = s, update_direction = mode)
+    @drive DirectedMotion(
+        (r * cos(θ), r * sin(θ)); strength = s * κ[kind], update_direction = mode
+    )
     @sweep Metropolis(; temperature = 6.0)
 end
 # Morpheus's PigmentCells example (cell-mass-displacement): yellow cells move along their
@@ -391,6 +394,15 @@ end
     @drive DirectedMotion((cos(θ[new]), sin(θ[new])); strength = 1.0)
     @sweep Metropolis(; temperature = 1.0)
 end
+# refused: a strength that reads `kind[new]`
+@potts_model LibIndexedKind begin
+    @kinds medium A B
+    @parameters κ[kind] = [0.0, 1.0, 2.0]
+    @lattice Lattice((8, 8))
+    @energy cells(A) => (volume - 9.0)^2
+    @drive DirectedMotion((1.0, 0.0); strength = κ[kind[new]])
+    @sweep Metropolis(; temperature = 1.0)
+end
 @potts_model LibEarlyAspherity begin
     @kinds medium A
     @energy AspherityConstraint(A; target = 1.0)
@@ -423,6 +435,52 @@ end
     @drive copy => ifelse(new != 0, -10.0 * fn[target], 0.0) +
         ifelse(old != 0, 10.0 * fn[target], 0.0)
     @drive copy => ifelse(kind[new] == A, -3.0 * fn[target], 0.0)
+    @sweep Metropolis(; temperature = 6.0)
+end
+# a per-kind strength (`κ[kind]`), read at each cell
+@potts_model LibKindStrength begin
+    @kinds medium A B
+    @parameters κ[kind] = [0.0, 1.0, 2.0]
+    @variables fn(site) = 0.0
+    @lattice Lattice((30, 16); boundary = Closed(), neighborhood = Moore(1))
+    @energy cells(A, B) => (volume - 25.0)^2
+    @drive Haptotaxis(fn; strength = κ[kind])
+    @drive DirectedMotion((1.0, 0.0); strength = κ[kind], update_direction = :centroid)
+    @sweep Metropolis(; temperature = 6.0)
+end
+@potts_model HandKindStrength begin
+    @kinds medium A B
+    @parameters κ[kind] = [0.0, 1.0, 2.0]
+    @variables fn(site) = 0.0
+    @lattice Lattice((30, 16); boundary = Closed(), neighborhood = Moore(1))
+    @energy cells(A, B) => (volume - 25.0)^2
+    @drive copy => ifelse(new != 0, -κ[kind[new]] * fn[target], 0.0) +
+        ifelse(old != 0, κ[kind[old]] * fn[target], 0.0)
+    @drive copy => ifelse(
+        new != 0,
+        -κ[kind[new]] * dot(normalize(displacement(new)), normalize([1.0, 0.0])), 0.0
+    ) + ifelse(
+        old != 0,
+        -κ[kind[old]] * dot(normalize(displacement(old)), normalize([1.0, 0.0])), 0.0
+    )
+    @sweep Metropolis(; temperature = 6.0)
+end
+# control: the losing cell reads the gaining cell's kind
+@potts_model FlipKindStrength begin
+    @kinds medium A B
+    @parameters κ[kind] = [0.0, 1.0, 2.0]
+    @variables fn(site) = 0.0
+    @lattice Lattice((30, 16); boundary = Closed(), neighborhood = Moore(1))
+    @energy cells(A, B) => (volume - 25.0)^2
+    @drive copy => ifelse(new != 0, -κ[kind[new]] * fn[target], 0.0) +
+        ifelse(old != 0, κ[kind[new]] * fn[target], 0.0)
+    @drive copy => ifelse(
+        new != 0,
+        -κ[kind[new]] * dot(normalize(displacement(new)), normalize([1.0, 0.0])), 0.0
+    ) + ifelse(
+        old != 0,
+        -κ[kind[old]] * dot(normalize(displacement(old)), normalize([1.0, 0.0])), 0.0
+    )
     @sweep Metropolis(; temperature = 6.0)
 end
 # control: Chemotaxis-like (target minus source), not Morpheus's haptotaxis
@@ -552,6 +610,10 @@ end
     @testset "hexagonal lattice: the drives and AspherityConstraint" begin
         @test same_code(LibHex, HandHex)
     end
+    @testset "a per-kind strength, read at each cell" begin
+        @test same_code(LibKindStrength, HandKindStrength)
+        @test !same_code(LibKindStrength, FlipKindStrength)        # control
+    end
     @testset "Haptotaxis" begin
         @test same_code(LibHaptotaxis, HandHaptotaxis)
         @test !same_code(LibHaptotaxis, FlipHaptotaxis)            # control
@@ -588,6 +650,7 @@ end
     )
     # a direction that reads `θ[new]`: write `θ`, read at each cell
     @test_throws "write it bare" LibIndexedDirection(; name = :b)
+    @test_throws "kind[new]" LibIndexedKind(; name = :b)
 end
 
 @testitem "HomophilicAdhesion: the contact energy summed by hand" setup = [
@@ -619,27 +682,33 @@ end
     LibrarySetup,
 ] tags = [:potts, :library] begin
     @testset "HeterophilicAdhesion" begin
-        # cells 1 and 2 carry the receptor (r = 2), cell 3 the ligand (l = 1); 1 touches 2,
-        # 2 touches 3, 1 does not touch 3
+        # receptor cells 2 and 4 (r = 2); ligand cells 1 (l = 1) and 3 (l = 0.5) on both
+        # sides of 2, so each orientation of a receptor-ligand pair occurs; 4 touches 2
         σ = zeros(Int32, 14, 10)
-        σ[2:4, 3:5] .= 1
-        σ[5:7, 3:5] .= 2
-        σ[8:10, 3:5] .= 3
+        σ[2:4, 2:4] .= 1
+        σ[5:7, 2:4] .= 2
+        σ[8:10, 2:4] .= 3
+        σ[5:7, 5:7] .= 4
+        r, l = [0.0, 2.0, 0.0, 2.0], [1.0, 0.0, 0.5, 0.0]
+        r0(c) = c == 0 ? 0.0 : r[c]
+        l0(c) = c == 0 ? 0.0 : l[c]
         sys = LibHeterophilicAdhesion(; name = :m)
         v = vars(sys)
-        op = [
-            ownership => σ, kind => [:A, :A, :A], v[:r] => [2.0, 2.0, 0.0],
-            v[:l] => [0.0, 0.0, 1.0],
-        ]
+        op = [ownership => σ, kind => fill(:A, 4), v[:r] => r, v[:l] => l]
         prob = PottsProblem(sys, op, (0, 1))
-        n12 = pair_sum((a, b) -> minmax(a, b) == (1, 2), σ)
-        n23 = pair_sum((a, b) -> minmax(a, b) == (2, 3), σ)
-        @test n12 == n23 == 3 + 2 + 2
+        n(a, b) = pair_sum((x, y) -> minmax(x, y) == (a, b), σ)
+        @test n(2, 4) > 0 && n(1, 2) > 0 && n(2, 3) > 0
         # receptor next to receptor binds nothing; receptor next to ligand binds
-        # −s·min(r, l) per pair
-        @test total_energy(prob) ≈ -1.5 * n23 * min(2.0, 1.0)
-        # control: the receptor binding itself (homophilic) would count the 1–2 pairs too
-        @test !(total_energy(prob) ≈ -1.5 * (n23 * 1.0 + n12 * 2.0))
+        # −s·min(r, l) per pair, whichever side owns the pair
+        E = -1.5 * (
+            (n(1, 2) + n(1, 4)) * min(2.0, 1.0) + (n(2, 3) + n(3, 4)) * min(2.0, 0.5)
+        )
+        @test E ≈ pair_sum((a, b) -> -1.5 * (min(r0(a), l0(b)) + min(l0(a), r0(b))), σ)
+        @test total_energy(prob) ≈ E
+        # controls: one orientation only (`min(r[owner], l[neighbor_owner])`); receptors
+        # binding each other (homophilic)
+        @test !(total_energy(prob) ≈ pair_sum((a, b) -> -1.5 * min(r0(a), l0(b)), σ))
+        @test !(total_energy(prob) ≈ E - 1.5 * n(2, 4) * 2.0)
     end
     @testset "AdditiveAdhesion (cells_only = $cells_only)" for cells_only in (false, true)
         # −s·(g[a] + g[b])/2 per pair; the medium reads g = 0, so without the filter the
@@ -700,14 +769,17 @@ end
     σ[12, 11] = 2                      # not symmetric about the centroid
     σ[18:21, 4:7] .= 3                 # r = 0: no direction, so no bias
     θs, rs, ss = [0.3, 2.0, 1.0], [2.0, 0.5, 0.0], [1.5, 0.7, 3.0]
+    ks = [:A, :B, :A]
+    κ = [1.0, 2.5, 1.0]                # κ[kind[c]] for cells 1, 2, 3 (κ[A] = 1, κ[B] = 2.5)
     nrm(v) = (n = sqrt(sum(abs2, v)); n > 0 ? v ./ n : zero.(v))
     function centroid(a, c)
         I = findall(==(c), a)
         return [sum(i[1] for i in I), sum(i[2] for i in I)] ./ length(I)
     end
-    # by hand; `crossed`: the losing cell reads the gaining cell's direction and strength
-    # (when the gaining cell is not the medium)
-    function morpheus(mode, t, s, xt, xs; crossed = false)
+    # by hand, with strength s[c]·κ[kind[c]]; `crossed`: the losing cell reads the gaining
+    # cell's direction and strength, `crossed_kind`: its kind only (when the gaining cell
+    # is not the medium)
+    function morpheus(mode, t, s, xt, xs; crossed = false, crossed_kind = false)
         after = copy(σ)
         after[t] = σ[s]
         E = 0.0
@@ -717,8 +789,9 @@ end
             u = mode === :copy ? nrm(collect(xt .- xs)) :
                 mode === :centroid ? nrm(Δc) : count(==(c), σ) .* Δc
             k = crossed && σ[s] != 0 ? σ[s] : c
+            kk = (crossed || crossed_kind) && σ[s] != 0 ? σ[s] : c
             d = rs[k] .* [cos(θs[k]), sin(θs[k])]
-            E += -ss[k] * sum(u .* nrm(d))
+            E += -ss[k] * κ[kk] * sum(u .* nrm(d))
         end
         return E
     end
@@ -726,10 +799,10 @@ end
     @testset "$mode" for mode in modes
         sys = LibDirected(; name = :m, mode)
         v = vars(sys)
-        op = [ownership => σ, kind => [:A, :A, :A], v[:θ] => θs, v[:r] => rs, v[:s] => ss]
+        op = [ownership => σ, kind => ks, v[:θ] => θs, v[:r] => rs, v[:s] => ss]
         prob = PottsProblem(sys, op, (0, 1))
         u, lat, ctx = prob.u0, prob.lattice, Potts._host_ctx(prob)
-        checked, crossed = 0, 0
+        checked, crossed, crossed_kind = 0, 0, 0
         other = Dict(m => 0 for m in modes if m !== mode)
         for t in eachindex(σ), s in eachindex(σ)
             σ[t] == σ[s] && continue
@@ -738,14 +811,17 @@ end
             ΔH = prob.f.delta_H(u, prob.p, CorePotts.Proposal(t, s, xt, 1, σ[t], σ[s]), ctx)
             @test ΔH ≈ morpheus(mode, t, s, xt, xs) atol = 1.0e-9
             crossed += !isapprox(ΔH, morpheus(mode, t, s, xt, xs; crossed = true))
+            crossed_kind += !isapprox(ΔH, morpheus(mode, t, s, xt, xs; crossed_kind = true))
             for m in keys(other)
                 other[m] += !isapprox(ΔH, morpheus(m, t, s, xt, xs))
             end
             checked += 1
         end
         @test checked > 40
-        # controls: the losing cell's own direction counts; each mode is its own law
+        # controls: the losing cell's own direction, strength and kind count; each mode is
+        # its own law
         @test crossed > 0
+        @test crossed_kind > 0
         @test all(>(0), values(other))
     end
     @testset "the port of Morpheus's PigmentCells (:mass)" begin

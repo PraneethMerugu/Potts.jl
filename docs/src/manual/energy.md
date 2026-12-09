@@ -87,8 +87,10 @@ same code.
   arguments are cell variables (adhesion molecules), and a positive `strength` lowers the
   energy of a contact. They are Morpheus's `HomophilicAdhesion`, `HeterophilicAdhesion`
   (both in full saturation) and `AddonAdhesion`. For an energy per boundary length, as in
-  Morpheus, use `contacts(; per_length = true)`. Morpheus's code adds `+s · min`, so a
-  Morpheus `strength = s` ports here as `strength = -s`.
+  Morpheus, use `contacts(; per_length = true)`. Morpheus's `HomophilicAdhesion` and
+  `HeterophilicAdhesion` code adds `+s · min`, so their `strength = s` ports here as
+  `strength = -s`. Morpheus's `AddonAdhesion` already returns `-(a s + a′ s′)/2`, so its
+  `strength = s` ports as `s`.
 - `AdditiveAdhesion` acts on every contact, the cell-medium contacts too: the medium reads
   `a = 0`, so a cell next to the medium gets `-s · a[cell] / 2` per pair. Morpheus attaches
   an `AddonAdhesion` to one `Contact` pair of kinds. For cell-cell contacts only, filter it:

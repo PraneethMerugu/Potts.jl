@@ -107,9 +107,12 @@ kinds.
   copy, `volume[c] * displacement(c)` (Morpheus's `cell-mass-displacement`). A zero `d` or
   a zero shift gives zero. The raw law without normalization or volume is one line by
   hand: `copy => -μ * (dot(d[new], displacement(new)) + dot(d[old], displacement(old)))`.
-- In `DirectedMotion`, `ExternalPotential` and `Haptotaxis`, each cell variable in the
-  vector or in `strength` is read at each cell: `d = (cos(θ), sin(θ))` reads `θ[new]` for
-  the gaining cell and `θ[old]` for the losing one. Write `θ`, not `θ[new]`.
+- In `DirectedMotion`, `ExternalPotential` and `Haptotaxis`, each cell quantity in the
+  vector or in `strength` is read at each cell. A cell quantity is a cell variable or a
+  cell built-in such as `kind`, `volume` or `surface`. `d = (cos(θ), sin(θ))` reads
+  `θ[new]` for the gaining cell and `θ[old]` for the losing one, and `strength = μ[kind]`
+  reads `μ[kind[new]]` and `μ[kind[old]]`. Write `θ` and `μ[kind]`, not `θ[new]` or
+  `μ[kind[new]]`; those are refused.
 - `ExternalPotential` is CompuCell3D's plugin in its center-of-mass form, the exact change
   of `Σ λ · centroid` over the cells. A positive component pushes cells toward lower
   coordinates, as in CompuCell3D. As a drive it is not part of `total_energy`.

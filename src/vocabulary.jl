@@ -3520,26 +3520,28 @@ function AspherityConstraint(kinds::_KindArg...; target, strength = 1)
     return cells(kinds...) => strength * (_surface(; per_length = true) - target * S)^2
 end
 
-# `x` read at the cell `c`: every cell variable used bare in `x` becomes its value at `c`
-# (`θ` → `θ[c]`, so `cos(θ)` → `cos(θ[c])`); parameters and numbers stay as they are. A
-# cell variable that `x` already reads at a cell (`θ[new]`) is refused: the helper reads
-# `x` at each of the copy's two cells, and `θ[new]` would give the losing cell the gaining
-# cell's value.
+# `x` read at the cell `c`: every cell quantity used bare in `x` becomes its value at `c`
+# (`θ` → `θ[c]`, so `cos(θ)` → `cos(θ[c])`, and `μ[kind]` → `μ[kind[c]]`); parameters and
+# numbers stay as they are. A cell quantity that `x` already reads at a cell (`θ[new]`,
+# `kind[new]`) is refused: the helper reads `x` at each of the copy's two cells, and
+# `θ[new]` would give the losing cell the gaining cell's value.
 function _at_cell(who, x, c)
     x isa Num || return x
-    _reads_cellvar(x) && throw(
+    _reads_cell_quantity(x) && throw(
         ArgumentError(
-            "`$who`: `$x` reads a cell variable at a cell; write it bare (`θ`, not \
-                `θ[new]`): `$who` reads it at each of the copy's two cells"
+            "`$who`: `$x` reads a cell quantity at a cell; write it bare (`θ`, not \
+                `θ[new]`; `μ[kind]`, not `μ[kind[new]]`): `$who` reads it at each of the \
+                copy's two cells"
         )
     )
-    sub = Dict{Any, Any}()
-    for v in _bare_vars(x)
-        role(v) === :cell && (sub[v] = _unwrap(value_at(Symbolics.wrap(v), c)))
-    end
+    sub = Dict{Any, Any}(
+        v => _unwrap(value_at(Symbolics.wrap(v), c)) for v in _bare_cell_quantities(x)
+    )
     isempty(sub) && return x
     return Symbolics.wrap(
-        Symbolics.substitute(_unwrap(x), sub; fold = Val(false), filterer = _pair_scope)
+        Symbolics.substitute(
+            _unwrap(x), sub; fold = Val(false), filterer = _outside_population
+        )
     )
 end
 # a vector of numbers stays numbers (so that `normalize((1.0, 1.0))` folds)
@@ -3547,15 +3549,40 @@ function _at_cell(who, v::Union{AbstractVector, Tuple}, c)
     xs = [_at_cell(who, x, c) for x in v]
     return any(x -> x isa Num, xs) ? Num[x for x in xs] : xs
 end
-# `x` holds `y[i]` for a cell variable `y`
-function _reads_cellvar(x)
+# A quantity of a cell: a cell variable, or a built-in that a cell index reads (`kind[c]`,
+# `volume[c]`, `surface[c]`, the shape descriptors, …).
+function _cell_quantity(x)
+    i = info(x)
+    i === nothing && return false
+    i.role === :cell && return true
+    return i.role === :builtin && (
+        i.name in (:kind, :volume, :surface, :generation, :birth, :euler, :euler_full) ||
+            i.name in _PIECES_NAMES || i.name in _SHAPE_NAMES
+    )
+end
+# the cell quantities that `x` uses bare: not as the array of `y[i]`, not inside a fold
+function _bare_cell_quantities(x, out = Set{Any}())
+    u = _unwrap(x)
+    u isa SymbolicUtils.BasicSymbolic || return out
+    _cell_quantity(u) && return push!(out, u)
+    iscall(u) || return out
+    op = operation(u)
+    op === population && return out
+    for (j, a) in enumerate(arguments(u))
+        (op === value_at && j == 1) || _bare_cell_quantities(a, out)
+    end
+    return out
+end
+# `x` holds `y[i]` for a cell quantity `y` (outside a fold)
+function _reads_cell_quantity(x)
     u = _unwrap(x)
     (u isa SymbolicUtils.BasicSymbolic && iscall(u)) || return false
-    operation(u) === value_at && role(arguments(u)[1]) === :cell && return true
-    return any(_reads_cellvar, arguments(u))
+    _cell_quantity(u) && return false
+    op = operation(u)
+    op === population && return false
+    op === value_at && _cell_quantity(arguments(u)[1]) && return true
+    return any(_reads_cell_quantity, arguments(u))
 end
-# `x` uses a cell variable (bare)
-_has_cellvar(x) = any(v -> role(v) === :cell, _bare_vars(x))
 
 # `v` is a tuple or vector with one component per lattice axis
 function _check_axes(who, v)
@@ -3595,9 +3622,11 @@ where `u(c)` is the direction of the update, by `update_direction` (Morpheus's
 So in `:mass` mode ΔE = −μ·V·(d̂·Δc) for each cell. `normalize` of a zero vector is zero,
 as in Morpheus: a cell with `d = 0` takes no bias, and in `:centroid` mode a copy that does
 not move the centroid gets zero. `d` is a tuple or vector with one component per lattice
-axis, and `strength` a number or expression. Each cell variable in them is read at each
-cell (`d = (cos(θ), sin(θ))` reads `θ[new]` for the gaining cell and `θ[old]` for the
-losing one; write `θ`, not `θ[new]`). With `kinds`, only cells of those kinds take part
+axis, and `strength` a number or expression. Each cell quantity in them (a cell variable,
+or a cell built-in such as `kind` or `volume`) is read at each cell:
+`d = (cos(θ), sin(θ))` reads `θ[new]` for the gaining cell and `θ[old]` for the losing one,
+and `strength = μ[kind]` is per kind. Write `θ`, not `θ[new]`, and `μ[kind]`, not
+`μ[kind[new]]`. With `kinds`, only cells of those kinds take part
 (`kind[c] ∈ kinds` in place of `c != 0`):
 
 ```julia
@@ -3648,11 +3677,11 @@ CompuCell3D's `ExternalPotential` in its center-of-mass form: the potential ener
 `ExternalPotential(λ)` ≡
 `copy => dot(λ[new], displacement(new)) + dot(λ[old], displacement(old))`
 
-`λ` is a tuple or vector with one component per lattice axis. Each cell variable in a
-component is read at each cell (`λ[new]`, `λ[old]`), as CompuCell3D's per-cell
-`lambdaVec`; a component may be an expression such as `-g * mass` (write `mass`, not
-`mass[new]`). As in CompuCell3D, a
-positive component pushes cells toward lower coordinates on that axis:
+`λ` is a tuple or vector with one component per lattice axis. Each cell quantity in a
+component (a cell variable, or a cell built-in such as `kind` or `volume`) is read at each
+cell (`λ[new]`, `λ[old]`), as CompuCell3D's per-cell `lambdaVec`; a component may be an
+expression such as `-g * mass` or `-g * volume` (write `mass`, not `mass[new]`). As in
+CompuCell3D, a positive component pushes cells toward lower coordinates on that axis:
 
 ```julia
 @parameters λx = 5.0
@@ -3685,11 +3714,12 @@ and a cell that loses it gets `+strength * a[target]`:
 `copy => ifelse(new != 0, -s * a[target], 0.0) + ifelse(old != 0, s * a[target], 0.0)`
 
 So a cell moves onto the substrate and resists leaving it, and a copy between two cells
-of the same `strength` gets zero. `strength` may be an expression of cell variables: each
-cell variable in it is read at the gaining cell in the first term and at the losing cell
-in the second (write `s`, not `s[new]`). `protrusion = false` drops the gaining term and
-`retraction = false` the losing term. With `kinds`, only cells of those kinds take part
-(`kind[new] ∈ kinds` in place of `new != 0`, and the same for `old`):
+of the same `strength` gets zero. `strength` may be an expression of cell quantities (cell
+variables, `kind`, `volume`, …): each is read at the gaining cell in the first term and at
+the losing cell in the second (write `s` or `μ[kind]`, not `s[new]` or `μ[kind[new]]`).
+`protrusion = false` drops the gaining term and `retraction = false` the losing term. With
+`kinds`, only cells of those kinds take part (`kind[new] ∈ kinds` in place of `new != 0`,
+and the same for `old`):
 
 ```julia
 @variables fibronectin(site) = 0.0
