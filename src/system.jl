@@ -2317,4 +2317,9 @@ end
 _domain_string(::SiteDomain) = "sites"
 _domain_string(d::EdgeDomain) = "edges($(d.relationship))"
 _domain_string(d::AngleDomain) = "angles($(d.relationship))"
+function _domain_string(d::InterfaceDomain, kinds = nothing)
+    ks(k) = isempty(k) ? "cell" : length(k) == 1 ? _kind_list(k, kinds) :
+        "(" * _kind_list(k, kinds) * ")"
+    return "interfaces($(ks(d.kinds_a)), $(ks(d.kinds_b)))"
+end
 _domain_string(d) = string(d)

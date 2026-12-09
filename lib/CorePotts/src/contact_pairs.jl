@@ -826,6 +826,51 @@ function _interface_delta(::Type{T}, st, ctx, prop::Proposal, E::F) where {T, F}
     return dH
 end
 
+"""
+    interface_pairs(T, st, ctx) -> Vector
+
+Return every touching cell pair of the host state `st` once, with its geometry, for the
+total energy of `interfaces(k, k)` terms (D-386).
+
+The pairs are recomputed from `st.ownership` over the relation of `ctx.contact_pairs`, not
+read from the store, so a check of the store's energy changes against this total is
+independent of the store. Each entry is `(a, b, g)` with `a < b` and `g = (n, ℓa, ℓb, εa,
+εb)` as in [`interface_at`](@ref), in increasing order of `(a, b)`. A pair whose cells have
+no sites does not occur. 2D lattices only; the state must keep the moment trackers.
+
+# Arguments
+- `T::Type`: the float type of the distances.
+- `st`: the state, on the host.
+- `ctx`: the run context, with `ctx.lattice` and `ctx.contact_pairs`.
+
+# Returns
+- `Vector{Tuple{Int32, Int32, Tuple{Int32, T, T, T, T}}}`.
+
+See also [`interface_at`](@ref), [`contact_pair_state`](@ref).
+"""
+function interface_pairs(::Type{T}, st, ctx) where {T}
+    lat = ctx.lattice
+    lat isa Lattice{2} ||
+        throw(ArgumentError("interface_pairs: 2D lattices only (D-381 `orientation`)"))
+    cell = st.cell
+    rel = _pairs(relation(ctx.contact_pairs.relation, lat))
+    links = _collect_pairs(st.ownership, lat, rel, cell.anchor)
+    out = Tuple{Int32, Int32, Tuple{Int32, T, T, T, T}}[]
+    for ((a, b), (n, Sa)) in sort!(collect(links); by = first)
+        a < b || continue
+        nb, Sb = links[(b, a)]
+        sa, sb = _host_side(T, cell, lat, a, n, Sa), _host_side(T, cell, lat, b, nb, Sb)
+        (sa[3] > 0 && sb[3] > 0) || continue
+        push!(out, (a, b, _pair_geometry(T, lat, sa, sb)))
+    end
+    return out
+end
+# one cell of a pair, as `_pair_geometry` reads it: (count, sums, volume, m1, (axis, ε))
+function _host_side(::Type{T}, cell, lat, c, n, S) where {T}
+    V, m1, m2 = _moments(cell, c, Val(2))
+    return (n, S, V, m1, _cell_axis(T, lat, V, m1, m2))
+end
+
 # The store of the host σ in new host columns of the sizes of `cell`'s; the sums about the
 # host anchors `anchor` (`nothing`: no sums). Throws as `_fill_pairs!`, with `hint`.
 function _pairs_from_σ(cell, σ, lat, cp::ContactPairs, anchor, hint::String)
@@ -1020,7 +1065,8 @@ function _check_pair_status!(integ, model::NamedTuple)
     D = size(integ.state.cell.pair_cell, 1)
     @warn "the run failed: the contact pair row of cell $(Int(s)) had no free slot of its \
         $D (a cell touched more cells in one MCS), detected at MCS $(integ.t); build the \
-        state with a larger `degree` (`contact_pair_state`)"
+        state with a larger `degree` (`contact_pair_state`), or, for a model with an \
+        `interfaces(…)` term, pass a larger `max_neighbors` to `interfaces`"
     integ.retcode = SciMLBase.ReturnCode.Failure
     return nothing
 end

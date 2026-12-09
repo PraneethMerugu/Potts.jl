@@ -139,7 +139,7 @@ function _reserved_names()
         [
             _BOUND_BUILTINS..., first.(_PRIMED_ALIASES)..., keys(DSL)..., :t,
             :D, :Pre, :name, :euler_full, :pieces_full,
-            :largest_piece_full,
+            :largest_piece_full, :common_surface_area, :interface_centroid,
         ]
     )
 end
@@ -1291,9 +1291,18 @@ function _section!(parts, sec, args, ln = nothing)
         end
     elseif sec === Symbol("@energy")
         for (l, lln) in _lines_ln(args, ln)
+            _is_interfaces(l) && (l = _interface_calls(l))
             e = _located_push(:__energies, :($P.energy($(rewrite(l)))), lln)
             push!(
-                code, _is_edges(l) ? _edge_scope(e) : _is_angles(l) ? _angle_scope(e) : e
+                code, if _is_edges(l)
+                    _edge_scope(e)
+                elseif _is_angles(l)
+                    _angle_scope(e)
+                elseif _is_interfaces(l)
+                    _interface_scope(e)
+                else
+                    e
+                end
             )
         end
     elseif sec === Symbol("@observed")
@@ -1732,6 +1741,38 @@ function _angle_scope(ex)
     )
 end
 _is_angles(l) = _is_edges(l, :angles)
+
+# `interfaces` terms see the pair `a`, `b`, its link count `common_surface_area` and its
+# mean contact point `interface_centroid` (bound only there; reserved like `a`, `b`)
+function _interface_scope(ex)
+    return :(
+        let a = Potts.B.a, b = Potts.B.b,
+                common_surface_area = Potts.B.common_surface_area,
+                interface_centroid = Potts.B.interface_centroid
+            $ex
+        end
+    )
+end
+_is_interfaces(l) = _is_edges(l, :interfaces)
+# In an `interfaces` term, `common_surface_area(a, b)` and `common_surface_area(b, a)` are
+# the bare `common_surface_area`; other arguments are refused when the model is built
+function _interface_calls(ex)
+    ex isa Expr || return ex
+    if ex.head === :call && ex.args[1] === :common_surface_area
+        length(ex.args) == 3 && Set(ex.args[2:3]) == Set([:a, :b]) &&
+            return :common_surface_area
+        return :(
+            throw(
+                ArgumentError(
+                    "in an `interfaces` term, `common_surface_area` is the link count of \
+                        the pair: write `common_surface_area` or \
+                        `common_surface_area(a, b)`"
+                )
+            )
+        )
+    end
+    return Expr(ex.head, map(_interface_calls, ex.args)...)
+end
 
 function _replace_copy(ex)
     if ex isa Expr && ex.head === :call && ex.args[1] === :(=>) && ex.args[2] === :copy

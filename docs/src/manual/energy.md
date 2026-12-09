@@ -10,6 +10,7 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 | `contacts`, `contacts(rel)` | every unordered pair of neighboring sites with different owners, once | `kind`, `neighbor_kind`, `owner`, `neighbor_owner`, `weight`; site and field variables as `x` and `neighbor(x)`; cell variables of both sides as `y[owner]`, `y[neighbor_owner]` |
 | `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables |
 | `edges(rel)` | every link of a relationship | `a`, `b`, `distance`, edge variables |
+| `interfaces(k₁, k₂)` | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
 | `clusters(k…)` | every compartment cluster whose root cell is of kind `k` | `cluster_volume`, `cluster_surface` |
 
 ```@example energy
@@ -65,6 +66,25 @@ Notes:
   explicit-site read (`act[40]`) of a site variable that `@on_copy` writes is refused at
   `mtkcompile`; read the cell's own quantities bare, and use a `@drive` to react to the
   ownership around the copy. Folds over `cells` and `sites` are not affected.
+- `interfaces(k₁, k₂; max_neighbors = 16) => E` sums `E` over each pair of cells that
+  touch over the `contact` relation (D-386). `common_surface_area` is the number of
+  neighboring site pairs between the two cells, so `interfaces(cell, cell) =>
+  common_surface_area * J` equals the cell-cell part of `contacts => J`.
+  `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
+  from the long axis of `a` (the axis of `orientation`), measured from its centroid. Cell
+  reads are indexed: `eccentricity[a]`, `α[kind[a]]`. The model keeps a store of
+  `max_neighbors` partners per cell; a cell that touches more cells in one MCS fails the
+  run with a message that names `max_neighbors`. The Zajac contact-geometry term:
+
+  ```julia
+  interfaces(cell, cell) => -common_surface_area *
+      (α[kind[a]] * eccentricity[a] * axis_distance(a, interface_centroid)) *
+      (α[kind[b]] * eccentricity[b] * axis_distance(b, interface_centroid))
+  ```
+
+  2D lattices only. A model with an `interfaces` term cannot divide, create, retire or
+  convert cells yet, and its `contact` relation must be unweighted. `interface_links` is
+  reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,
   strength)` and `Adhesion(J)` expand to the terms above.
 
