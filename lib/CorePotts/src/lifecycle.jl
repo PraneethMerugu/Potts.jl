@@ -239,6 +239,14 @@ the copy order.
   [`CanonicalSide`](@ref)). Wrap a normal in [`SidedPlane`](@ref) with
   [`RandomSide()`](@ref RandomSide) to give the daughter a random side, or pass a
   [`RuledPlane`](@ref) (with `rules = true`) to give each rule its own plane and side.
+  The normal is evaluated before a slot is allocated (D-385). A zero normal skips the
+  division: no slot, no state rule, no count in `divisions`; it is counted in
+  `stats.lifecycle.zero_normal_skips` (the first skip of a run warns), and the cell may
+  divide in a later MCS. A NaN or ±Inf component also skips it, and the run throws a
+  [`DivisionNormalError`](@ref) at the next host read point. A transitioning cell whose
+  division is skipped still transitions. A skipped cluster division (`cluster_normal`)
+  is counted once, at the root, and still claims its members: none of them divides in
+  that MCS (their own divisions are dropped, not counted; their transitions run).
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
   The default keeps the cell's kind. With `rules = true` it takes the rule index as a
   seventh argument.
@@ -873,10 +881,10 @@ A division plane that depends on the rule that fired: `f(st, p, ctx, key, mcs, c
 -> NTuple{N, T}` gets the index `rule` of the event (see [`ruled_event`](@ref)), so the
 rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `T` is the
 state's float type (`Float32` on a device without doubles). The normal need not be a unit
-vector: only its direction counts, and a zero normal moves no site. `f` applies the side
-itself (for example with [`random_side`](@ref)); [`SidedPlane`](@ref) refuses a
-`RuledPlane`. A cluster division evaluates it at the
-root with the root's rule.
+vector: only its direction counts. A zero normal skips the division, and a NaN or ±Inf
+component fails the run (see the `normal` keyword of [`Lifecycle`](@ref)). `f` applies
+the side itself (for example with [`random_side`](@ref)); [`SidedPlane`](@ref) refuses a
+`RuledPlane`. A cluster division evaluates it at the root with the root's rule.
 
 It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or
 `cluster_normal` needs `rules = true`.
@@ -1056,12 +1064,32 @@ function LifecycleCache(backend, st, q)
     return LifecycleCache(D)
 end
 
+"""
+    LifecycleStats
+
+The lifecycle counters of a run (`stats.lifecycle` of a solution or an integrator), summed
+over its MCS.
+
+- `divisions`: divisions with a daughter. `empty_daughters` counts those whose daughter
+  got no site, for example a 1-site cell (known only after the split).
+- `zero_normal_skips`: divisions skipped because the normal of their plane was the zero
+  vector (D-385). A skipped division takes no slot, runs no state rule and is not in
+  `divisions`; the cell may divide in a later MCS. The first skip of a run warns. A
+  normal with a NaN or ±Inf component throws [`DivisionNormalError`](@ref) instead.
+- `removals`, `transitions`: removed cells and kind transitions.
+- `deferred`: events that waited for a later MCS (no free slot, or the round's site walk
+  was full).
+- The other fields count `@convert` slot events, lost division records, retirement chains
+  that did not resolve, and `@create` outcomes (see the comments in the source).
+"""
 Base.@kwdef mutable struct LifecycleStats
     divisions::Int = 0
     removals::Int = 0
     transitions::Int = 0
     deferred::Int = 0
     empty_daughters::Int = 0
+    # divisions skipped because their plane's normal was the zero vector (D-385)
+    zero_normal_skips::Int = 0
     # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, and
     # the candidates that waited because the round's regions passed the site walk's bound
     conversions_deferred::Int = 0
@@ -1079,6 +1107,32 @@ Base.@kwdef mutable struct LifecycleStats
     create_skipped::Int = 0
     create_empty::Int = 0
     create_deferred::Int = 0
+end
+
+"""
+    DivisionNormalError(divisions, t)
+
+The exception thrown at a host read point when the normal of a division plane had a NaN or
+±Inf component (D-385). The kernels count such divisions instead of throwing; each was
+skipped. A zero normal is not an error: the division is skipped and counted in
+`stats.lifecycle.zero_normal_skips`.
+
+# Fields
+- `divisions::Int`: the divisions with a non-finite normal since the last read point.
+- `t::Int`: the MCS of the read point (the divisions happened at or before it).
+
+See also [`Lifecycle`](@ref).
+"""
+struct DivisionNormalError <: Exception
+    divisions::Int
+    t::Int
+end
+function Base.showerror(io::IO, e::DivisionNormalError)
+    return print(
+        io, "lifecycle: $(e.divisions) division(s) by MCS $(e.t) had a division-plane \
+        normal with a NaN or ±Inf component; the run fails (a zero normal skips the \
+        division instead)"
+    )
 end
 
 """

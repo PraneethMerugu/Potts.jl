@@ -283,8 +283,9 @@ end
             x = ntuple(q -> sum(i -> i[q], js) / length(js) - c₀[q], 2)
             @test o[1] * x[1] + o[2] * x[2] > 0
         end
-        # the zero vector moves no site: no daughter (counted as an empty daughter); a
-        # tiny normal splits as the unit one (the tie rule scales with the normal)
+        # a zero normal skips the division (D-385): no slot, not counted in `divisions` or
+        # `empty_daughters`, counted in `zero_normal_skips`; a tiny normal splits as the
+        # unit one (exactly zero is the only skip: the tie rule scales with the normal)
         for T in (Float64, Float32)
             o₁ = [c % 3 == 0 ? 0.0 : c % 3 == 1 ? 1.0e-20 : 1.0 for c in 1:n]
             u0 = (:o_1 => o₁, :o_2 => zeros(n))
@@ -292,15 +293,22 @@ end
             prob = dr_problem(sys, σ, fill(:A, n); T, u = u0)
             integ = init(prob, alg; save_start = false)
             step!(integ)
-            step!(integ)
+            @test_logs (:warn, r"zero vector") step!(integ)
             u = current_state(integ)
             vol = Array(u.cell.volume)
             zero_cells = [c for c in 1:n if c % 3 == 0]
+            cut = setdiff(1:n, zero_cells)
+            s = integ.stats.lifecycle
             @test vol[zero_cells] == fill(25, length(zero_cells))
-            @test integ.stats.lifecycle.empty_daughters == length(zero_cells)
+            @test s.zero_normal_skips == length(zero_cells)
+            # negative control of D-384's counted empty slot: none now
+            @test s.empty_daughters == 0
+            @test s.divisions == length(cut)
+            # the skipped divisions took no slot: the daughters fill n + 1 : n + |cut|
+            @test count(>(0), vol) == n + length(cut)
+            @test all(>(0), vol[(n + 1):(n + length(cut))])
             own = Array(u.ownership)
-            for c in 1:n
-                c % 3 == 0 && continue
+            for c in cut
                 is = findall(==(c), σ)
                 # the daughter takes the columns i > middle; the middle stays
                 @test count(i -> own[i] != c, is) == 10
@@ -311,58 +319,225 @@ end
     end
 end
 
-@testitem "division plane: a zero or NaN normal still runs the parent's state rules" setup = [
-    DivisionPlaneSetup, DivisionRulesSetup,
+@testsetup module DivisionSkipSetup
+using Potts, Test
+# a division at `when` on `normal(o)` with state rules and a daughter kind; with
+# `retry = true` every cell tries to divide from MCS 1 until it has (`tag == 0`), on the
+# normal `(o_1 + [mcs ≥ 3], o_2)`, so a cell with `o = 0` divides at MCS 3, after two
+# skips; with `transition = true` every cell also turns B at MCS 1
+@potts_model DRSkip begin
+    @structural_parameters begin
+        retry = false
+        transition = false
+    end
+    @kinds medium A B C
+    @variables begin
+        o(cell)[1:2] = 0.0
+        m(cell) = 1.0
+        q(cell) = 0.0
+        tag(cell) = 0.0
+    end
+    @lattice Lattice((40, 40))
+    @energy begin
+        cells => 20.0 * (volume - 25.0)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    if transition
+        @transition cells(A) => B when = mcs == 1
+    end
+    if retry
+        @divide cells(A, B) when = (mcs >= 1) && (tag == 0),
+            along = normal((o[1] + ifelse(mcs >= 3, 1.0, 0.0), o[2])),
+            side = CanonicalSide(),
+            m => Split(), q => 7.0, tag => 1.0, kind => C
+    else
+        @divide cells(A, B) when = mcs == 1, along = normal(o), side = CanonicalSide(),
+            m => Split(), q => 7.0, tag => 1.0, kind => C
+    end
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+const SKIP_ALGS = (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
+export DRSkip, SKIP_ALGS
+end
+
+@testitem "division plane: a zero normal skips the division and its state rules" setup = [
+    DivisionPlaneSetup, DivisionRulesSetup, DivisionSkipSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
-    @potts_model DRSplit begin
-        @kinds medium A B
-        @variables begin
-            o(cell)[1:2] = 0.0
-            m(cell) = 1.0
-            q(cell) = 0.0
-        end
-        @lattice Lattice((40, 40))
-        @energy begin
-            cells => 20.0 * (volume - 25.0)^2
-            contacts => 4.0 * (kind != neighbor_kind)
-        end
-        @divide cells(A) when = mcs == 1, along = normal(o), side = CanonicalSide(),
-            m => Split(), q => 7.0, kind => B
-        @sweep Metropolis(; temperature = 1.0e-9)
-    end
     n = 36
     σ = dp_blocks((40, 40), n)
-    # o = 0 (c % 3 == 0), NaN (c % 3 == 1) or e₁ (c % 3 == 2)
-    o₁ = [c % 3 == 0 ? 0.0 : c % 3 == 1 ? NaN : 1.0 for c in 1:n]
-    o₂ = [c % 3 == 1 ? NaN : 0.0 for c in 1:n]
-    cut = [c for c in 1:n if c % 3 == 2]
-    kept = setdiff(1:n, cut)
-    @testset "$(nameof(typeof(alg)))" for alg in DR_ALGS
-        u0 = [ownership => σ, kind => fill(:A, n), :o_1 => o₁, :o_2 => o₂]
-        prob = PottsProblem(DRSplit(; name = :s), u0, (0, 2); capacity = 2n)
+    # o = 0 (c % 3 == 0) or e₁, in Float64 and Float32
+    o₁ = [c % 3 == 0 ? 0.0 : 1.0 for c in 1:n]
+    zc = [c for c in 1:n if c % 3 == 0]
+    cut = setdiff(1:n, zc)
+    @testset "$(nameof(typeof(alg))) ($T), transition = $tr" for alg in SKIP_ALGS,
+            T in (Float64, Float32), tr in (false, true)
+
+        u0 = [ownership => σ, kind => fill(:A, n), :o_1 => o₁, :o_2 => zeros(n)]
+        sys = DRSkip(; name = :s, transition = tr)
+        prob = PottsProblem(sys, u0, (0, 2); T, capacity = 2n)
         integ = init(prob, alg; save_start = false)
         step!(integ)
         step!(integ)
         u = current_state(integ)
-        vol, m, q, k = Array.((u.cell.volume, u.cell.m, u.cell.q, u.cell.kind))
+        vol, m, q, tag, k =
+            Array.((u.cell.volume, u.cell.m, u.cell.q, u.cell.tag, u.cell.kind))
+        s = integ.stats.lifecycle
+        @test s.zero_normal_skips == length(zc)
+        @test s.divisions == length(cut) && s.empty_daughters == 0
+        # no state rule ran on a skipped cell: `m`, `q`, `tag` keep their values
+        # (D-384 halved `m` and set `q`: the negative control)
+        @test m[zc] == ones(length(zc)) && q[zc] == zeros(length(zc))
+        @test tag[zc] == zeros(length(zc))
+        @test all(c -> all(==(Int32(c)), Array(u.ownership)[σ .== c]), zc)
+        # no slot: the n + |cut| live cells are 1 : n + |cut|
+        @test findall(>(0), vol) == 1:(n + length(cut))
+        # a transition in the division MCS still runs on a skipped cell
+        @test s.transitions == (tr ? n : 0)
+        @test k[zc] == fill(tr ? 2 : 1, length(zc))
+        # control: a unit normal splits, runs the rules, and the daughter is of kind C
+        @test m[cut] == fill(0.5, length(cut)) && q[cut] == fill(7.0, length(cut))
+        @test k[(n + 1):(n + length(cut))] == fill(3, length(cut))
+    end
+end
+
+@testitem "division plane: a skipped division divides in a later MCS; one warning" setup = [
+    DivisionPlaneSetup, DivisionRulesSetup, DivisionSkipSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    n = 36
+    σ = dp_blocks((40, 40), n)
+    o₁ = [c % 3 == 0 ? 0.0 : 1.0 for c in 1:n]
+    zc = [c for c in 1:n if c % 3 == 0]
+    @testset "$(nameof(typeof(alg))) ($T)" for alg in SKIP_ALGS, T in (Float64, Float32)
+        u0 = [ownership => σ, kind => fill(:A, n), :o_1 => o₁, :o_2 => zeros(n)]
+        prob = PottsProblem(DRSkip(; name = :s, retry = true), u0, (0, 5); T, capacity = 2n)
+        # the zero cells skip at MCS 1 and 2 (one warning for the solve), then divide
+        sol = @test_logs (:warn, r"zero vector") solve(prob, alg; saveat = 5)
+        s = sol.stats.lifecycle
+        @test s.zero_normal_skips == 2 * length(zc)
+        @test s.divisions == n && s.empty_daughters == 0
+        u = sol.u[end]
+        vol, m, tag = Array.((u.cell.volume, u.cell.m, u.cell.tag))
+        # (the daughters grow back toward the target volume after MCS 3)
+        @test count(>(0), vol) == 2n
+        # every cell divided once (D-384 gave the zero cells an empty daughter at MCS 1,
+        # with `tag => 1`, so they never divided: the negative control)
+        @test m[1:(2n)] == fill(0.5, 2n) && tag[1:(2n)] == ones(2n)
         own = Array(u.ownership)
-        live = findall(>(0), vol)
-        # every event counts as a division; a zero or NaN normal moves no site, and its
-        # daughter is a slot with volume 0 (an empty daughter)
-        @test integ.stats.lifecycle.divisions == n
-        @test integ.stats.lifecycle.empty_daughters == length(kept)
-        @test all(c -> all(==(Int32(c)), own[σ .== c]), kept)
-        @test length(live) == n + length(cut)
-        # the state rules still run on the parent: `Split()` halves its `m`, and the other
-        # half goes with the empty slot; `q => 7.0` sets it; the parent keeps kind A
-        @test m[kept] == fill(0.5, length(kept))
-        @test q[kept] == fill(7.0, length(kept))
-        @test k[kept] == fill(k[first(cut)], length(kept))
-        @test sum(m[live]) ≈ length(cut) + 0.5 * length(kept)
-        # control: a unit normal gives a daughter of kind B with the other half
-        @test count(c -> k[c] != k[first(cut)], live) == length(cut)
-        @test all(c -> m[c] == 0.5 && q[c] == 7.0, live)
+        @test all(c -> 0 < count(==(Int32(c)), own) < 25, zc)
+        # a second solve warns again (once per solve)
+        @test_logs (:warn, r"zero vector") solve(prob, alg; saveat = 5)
+    end
+end
+
+@testitem "division plane: a NaN or Inf normal fails the run with a typed error" setup = [
+    DivisionPlaneSetup, DivisionRulesSetup, DivisionSkipSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    n = 36
+    σ = dp_blocks((40, 40), n)
+    @testset "$(nameof(typeof(alg))) ($T), $bad" for alg in SKIP_ALGS,
+            T in (Float64, Float32), bad in (NaN, Inf, -Inf)
+
+        # three cells with a bad component, the others e₁
+        o₂ = [c in (4, 9, 20) ? bad : 0.0 for c in 1:n]
+        u0 = [ownership => σ, kind => fill(:A, n), :o_1 => ones(n), :o_2 => o₂]
+        prob = PottsProblem(DRSkip(; name = :s), u0, (0, 3); T, capacity = 2n)
+        integ = init(prob, alg; save_start = false)
+        step!(integ)
+        # on the CPU the error comes in the MCS of the division
+        err = try
+            step!(integ)
+            nothing
+        catch e
+            e
+        end
+        @test err isa CorePotts.DivisionNormalError
+        @test err.divisions == 3 && err.t == 1
+        @test occursin("NaN or ±Inf", sprint(showerror, err))
+        # the bad divisions took no slot and ran no rule
+        u = current_state(integ)
+        vol, m = Array(u.cell.volume), Array(u.cell.m)
+        @test vol[[4, 9, 20]] == fill(25, 3) && m[[4, 9, 20]] == ones(3)
+        @test count(>(0), vol) == 2n - 3
+        # solve throws it too; control: finite normals run through
+        @test_throws CorePotts.DivisionNormalError solve(prob, alg)
+        good = [ownership => σ, kind => fill(:A, n), :o_1 => ones(n), :o_2 => zeros(n)]
+        sol = solve(PottsProblem(DRSkip(; name = :s), good, (0, 3); T, capacity = 2n), alg)
+        @test sol.stats.lifecycle.divisions == n
+    end
+end
+
+@testitem "division plane: a zero cluster normal skips the cluster division" setup = [
+    DivisionRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # P clusters divide on (1, 0); a Q cluster whose root has `fire = 1` divides on
+    # normal(o) of the root, here 0, so it is skipped. The nuclei N have their own
+    # `cells(N)` division on normal(o) of the nucleus.
+    @potts_model DRClusterSkip begin
+        @kinds medium P Q N
+        @variables begin
+            o(cell)[1:2] = 0.0
+            fire(cell) = 0.0
+        end
+        @lattice Lattice((40, 40))
+        @energy begin
+            cells => 20.0 * (volume - 48.0 * (kind != N) - 16.0 * (kind == N))^2
+            contacts => 4.0 * (kind != neighbor_kind)
+        end
+        @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
+        @divide clusters(Q) when = (mcs == 1) && (fire > 0.5), along = normal(o),
+            side = CanonicalSide()
+        @divide cells(N) when = mcs == 1, along = normal(o), side = CanonicalSide()
+        @sweep Metropolis(; temperature = 1.0e-9)
+    end
+    n = 16
+    σ, kinds, cl = dr_cluster_blocks(n)
+    nP = count(isodd, 1:n)
+    # Q clusters (even c): the root fires when c % 4 == 2 (a skipped cluster division);
+    # otherwise the cluster does not divide and its nucleus divides by its own rule
+    fires(c) = c % 4 == 2
+    # the nucleus n + c: o = (0, 1), except the nuclei of P clusters and those of the
+    # quiet Q clusters with c % 8 == 0, whose o = 0
+    own_split(c) = iseven(c) && (fires(c) || c % 8 == 4)
+    skipped = [c for c in 1:n if fires(c)]
+    quiet_split = [c for c in 1:n if iseven(c) && !fires(c) && own_split(c)]
+    quiet_zero = [c for c in 1:n if iseven(c) && !fires(c) && !own_split(c)]
+    o₂ = [c > n && own_split(c - n) ? 1.0 : 0.0 for c in 1:(2n)]
+    fire = [c <= n && fires(c) ? 1.0 : 0.0 for c in 1:(2n)]
+    @testset "$(nameof(typeof(alg))) ($T)" for alg in DR_ALGS, T in (Float64, Float32)
+        prob = PottsProblem(
+            DRClusterSkip(; name = :dr),
+            [ownership => σ, kind => kinds, cluster => cl, :o_2 => o₂, :fire => fire],
+            (0, 2); T, capacity = 4n
+        )
+        integ = init(prob, alg; save_start = false)
+        step!(integ)
+        @test_logs (:warn, r"zero vector") step!(integ)
+        u = current_state(integ)
+        s = integ.stats.lifecycle
+        # one skip per skipped cluster, at its root, and one per quiet-cluster nucleus
+        # with a zero normal (its own division, in the count); not the yielding P nuclei
+        @test s.zero_normal_skips == length(skipped) + length(quiet_zero)
+        # a P cluster divides with both members; a skipped Q cluster claims its nucleus,
+        # which does not divide although its own normal is (0, 1) (maintainer ruling
+        # 2026-12-09; the negative control: a member division here would make a
+        # binucleate cell); a quiet Q cluster's nucleus divides by its own rule
+        @test s.divisions == 2nP + length(quiet_split)
+        @test s.empty_daughters == 0 && s.deferred == 0
+        vol, own = Array(u.cell.volume), Array(u.ownership)
+        @test findall(>(0), vol) == 1:(2n + 2nP + length(quiet_split))
+        for c in 1:n
+            iseven(c) || continue
+            # every Q cytoplasm keeps its sites; only a quiet cluster's nucleus with a
+            # nonzero normal splits
+            @test count(==(Int32(c)), own) == count(==(c), σ)
+            k = count(==(Int32(n + c)), own)
+            @test c in quiet_split ? k < count(==(n + c), σ) : k == count(==(n + c), σ)
+        end
     end
 end
 
@@ -588,8 +763,8 @@ end
         @test count(>(0), vol) == 2n && sum(vol) == 25n
         hasproperty(cpu.cell, :tag) && @test Array(gpu.cell.tag) == Array(cpu.cell.tag)
     end
-    # zero and tiny normals (o₁ = 0, 1e-20, 1 by c % 3): a zero normal moves no site (an
-    # empty daughter) and a tiny one splits as the unit one, on the device as on the CPU
+    # zero and tiny normals (o₁ = 0, 1e-20, 1 by c % 3): a zero normal skips the division
+    # (no slot; D-385) and a tiny one splits as the unit one, on the device as on the CPU
     o₁ = Float32[c % 3 == 0 ? 0 : c % 3 == 1 ? 1.0f-20 : 1 for c in 1:n]
     prob = dr_problem(
         DRNormal(; name = :dr), σ, As; T, u = (:o_1 => o₁, :o_2 => zeros(Float32, n))
@@ -599,12 +774,54 @@ end
             init(prob, alg; backend = b, save_start = false)
         step!(integ)
         step!(integ)
-        return current_state(integ), integ.stats.lifecycle.empty_daughters
+        u = current_state(integ)
+        return u, integ.stats.lifecycle
     end
-    (gpu, empty_gpu), (cpu, empty_cpu) = ends
-    @test empty_gpu == empty_cpu == count(c -> c % 3 == 0, 1:n)
+    (gpu, sg), (cpu, sc) = ends
+    nz = count(c -> c % 3 == 0, 1:n)
+    @test sg.zero_normal_skips == sc.zero_normal_skips == nz
+    @test sg.empty_daughters == sc.empty_daughters == 0
+    @test sg.divisions == sc.divisions == n - nz
     @test Array(gpu.ownership) == Array(cpu.ownership)
     @test Array(gpu.cell.volume) == Array(cpu.cell.volume)
+    @test count(>(0), Array(gpu.cell.volume)) == 2n - nz
+    # a NaN or Inf component fails the device run at its next host read point (the end of
+    # solve)
+    for x in (NaN32, Inf32)
+        o₂ = Float32[c == 5 ? x : 0 for c in 1:n]
+        u_bad = (:o_1 => ones(Float32, n), :o_2 => o₂)
+        bad = dr_problem(DRNormal(; name = :dr), σ, As; T, u = u_bad)
+        @test_throws Potts.CorePotts.DivisionNormalError solve(
+            bad, alg; backend, saveat = 1
+        )
+    end
+    # a zero cluster normal skips the cluster division (Q clusters: normal(o) of the
+    # root, here 0) and its members do not divide by their own rules, as on the CPU
+    σs, ks, cls = dr_cluster_blocks(16)
+    @potts_model DRClusterSkipDev begin
+        @kinds medium P Q N
+        @variables o(cell)[1:2] = 0.0
+        @lattice Lattice((40, 40))
+        @energy begin
+            cells => 20.0 * (volume - 48.0 * (kind != N) - 16.0 * (kind == N))^2
+            contacts => 4.0 * (kind != neighbor_kind)
+        end
+        @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
+        @divide clusters(Q) when = mcs == 1, along = normal(o), side = CanonicalSide()
+        @divide cells(N) when = mcs == 1, along = (0.0, 1.0), side = CanonicalSide()
+        @sweep Metropolis(; temperature = 1.0e-9)
+    end
+    probc = PottsProblem(
+        DRClusterSkipDev(; name = :dr), [ownership => σs, kind => ks, cluster => cls],
+        (0, 2); T = Float32, capacity = 64
+    )
+    gpu = solve(probc, alg; backend, saveat = 1)
+    cpu = solve(probc, alg; saveat = 1)
+    @test Array(gpu.u[end].ownership) == Array(cpu.u[end].ownership)
+    sg, sc = gpu.stats.lifecycle, cpu.stats.lifecycle
+    # the 8 Q clusters are skipped at their roots and claim their nuclei (no division)
+    @test sg.zero_normal_skips == sc.zero_normal_skips == 8
+    @test sg.divisions == sc.divisions == 2 * 8
     # cluster rules on two planes
     σc, kc, cl = dr_cluster_blocks(16)
     for tr in (false, true)

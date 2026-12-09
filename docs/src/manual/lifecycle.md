@@ -20,12 +20,23 @@ Rules run at the end of the MCS. The daughter takes a new cell number and its si
 on one side of the plane through the centroid; state without a rule is copied. Sites on
 the plane stay with the parent. A plane expression reads the cell's variables, built-ins,
 parameters, `mcs`, `centroid` and `rand()`; it cannot read folds, integrals, histories or
-references. If its value is the zero vector or has a NaN component, no site moves, but
-the division still counts in `stats.lifecycle.divisions`. Its daughter is a slot with
-volume 0, counted in `stats.lifecycle.empty_daughters`, and the state rules still run:
-`x => Split()` halves the parent's `x`, and the other half is lost.
-This behavior will change: a zero vector will skip the division, and a NaN component will
-stop the run with an error (see [Roadmap](@ref roadmap)).
+references.
+
+If a plane's normal is the zero vector at run time (every component exactly zero), the
+division is skipped. It takes no cell slot, its state rules do not run, and it does not
+count in `stats.lifecycle.divisions` or `empty_daughters`. The skip is counted in
+`stats.lifecycle.zero_normal_skips`, and the first skip of a solve gives a warning. The
+cell can divide in a later MCS, and a transition in the same MCS still runs. Only the
+direction of a normal counts, so a very small normal such as `(1e-20, 0.0)` divides as
+`(1.0, 0.0)` does. A normal with a NaN or ±Inf component stops the run: the solver throws
+a `CorePotts.DivisionNormalError` at its next host read point. A division whose daughter
+gets no site (for example, a cell of one site) still counts in `empty_daughters`.
+
+The normal is judged in the float type of the state (`T` of `PottsProblem`; `Float32` on
+a device), in which its components are computed. A component too small for that type
+becomes zero, and a component above its largest finite value becomes Inf. So with
+`T = Float32`, a normal such as `(1e-50, 0.0)` is the zero vector and skips the division,
+and a normal such as `(1e40, 0.0)` stops the run.
 
 The rule `clock => ifelse(daughter == 1, 0.0, rand())` sets the parent's clock to 0 and
 draws the new cell's. The `when` condition, the plane and `kind =>` read the parent
@@ -80,7 +91,10 @@ rule without a draw sets the same value in both.
 With compartments (see [Energy](@ref manual-energy)), `@divide clusters(k) when = …` divides
 a whole cluster when its root (lowest live member, of kind `k`) meets the condition; every
 member is split by the same plane, and the daughters form a new cluster. A kind divides
-either by `cells(…)` or by `clusters(…)` rules, not both.
+either by `cells(…)` or by `clusters(…)` rules, not both. If the plane's normal of a
+cluster division is the zero vector, the division is skipped and counted once, at the
+root. No member of that cluster divides in that MCS: neither with the cluster nor by its
+own `cells(…)` rule.
 
 ## Transition: `@transition`
 

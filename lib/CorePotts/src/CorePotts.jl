@@ -81,7 +81,7 @@ export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameW
 public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_neighbors,
     linear_index, draw, cell_entity, uniform, normal, bounded_normal, radius, weight,
     RNGKey,
-    frozen_kinds, DeviceTimeoutError, isfatal,
+    frozen_kinds, DeviceTimeoutError, DivisionNormalError, isfatal,
     TrackEnergyChange, track_eltype, phase_contexts, field_clamp, shell_offsets,
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
@@ -100,7 +100,7 @@ public minor_length, minor_length_after, eccentricity, eccentricity_after, orien
 # page lists it apart).
 const MODEL_COMPILER_INTERFACE = (
     :AbstractBoundary, :AbstractRelationSpec, :run_phases, :link_frame, :link_at,
-    :maxdegree, :angle_at, :read_cell,
+    :maxdegree, :angle_at, :read_cell, :interface_frame, :interface_slots, :interface_at,
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :STATUS_CONTACT_OVERFLOW, :fold_failed!, :bump!,

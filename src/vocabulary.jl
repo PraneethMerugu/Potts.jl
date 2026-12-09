@@ -2523,10 +2523,15 @@ a compartment cluster whose root is of `kinds` divides as a unit when `when` hol
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
 cluster centroid and the state rules apply to every member. Each rule has its own plane
 and side, also among the rules of one domain. Only a literal zero vector is refused. A
-normal that is the zero vector at run time, or has a NaN component, moves no site, but the
-division still counts: the daughter is a slot with volume 0
-(`stats.lifecycle.empty_daughters`), and the state rules run, so `x => Split()` halves the
-parent's `x` and the other half goes with the empty slot.
+normal that is the zero vector at run time (every component exactly zero; a tiny normal
+splits as a unit one) skips the division (D-385): no daughter slot, no state rules, no
+count in `divisions` or `empty_daughters`. `stats.lifecycle.zero_normal_skips` counts the
+skips, the first skip of a solve warns, and the cell may divide in a later MCS. A
+transition of the same cell in that MCS still runs. A normal with a NaN or ±Inf component
+fails the run: `CorePotts.DivisionNormalError` is thrown at the next host read point. A
+division whose daughter gets no site (a 1-site cell) still counts in `empty_daughters`.
+A cluster division with a zero normal is skipped once, at the root, and no member divides
+in that MCS, neither with the cluster nor by its own `cells(…)` rule.
 
 `Every(n)` (or `every = n`) checks the rule only at MCS where `mcs % n == 0` (MCS are
 numbered from 0, as for updates); the default is `Every(1)`, every MCS. Each rule of a model
@@ -2594,7 +2599,8 @@ The division rule of `@divide`, for models built without the macro.
 - `when`: the condition, a cell-scope expression. It is required.
 - `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple or
   vector of numbers or cell-scope expressions, one per lattice axis (`@divide`'s
-  `along = normal(v)` passes `v`).
+  `along = normal(v)` passes `v`). A normal that is the zero vector at run time skips the
+  division, and a NaN or ±Inf component fails the run (see `@divide`).
 - `side`: which side of the plane the daughter takes: `RandomSide()` (the default, a fair
   coin for each division) or `CanonicalSide()` (the side the normal points to).
 

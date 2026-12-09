@@ -1164,7 +1164,10 @@ covariance:
 - `eccentricity`: `√(1 − λ_min/λ₁)`, 0 for a round cell or a single site. It is defined
   on the covariance only. In 2D the in-plane inertia tensor has the same two eigenvalues
   (its axes exchanged), so the value is the same. In 3D the inertia tensor has the
-  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio.
+  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio. In 2D it is
+  computed as `ε² = 2R/(τ + R)`, with `τ = C_xx + C_yy` and
+  `R = √((C_xx − C_yy)² + 4C_xy²)` formed from the exact integer sums, because the direct
+  form cancels near a round cell (D-381, amended for #173).
 - `orientation`: the angle of the major axis to the x axis, `atan(2C_xy, C_xx − C_yy)/2`, in
   `(−π/2, π/2]`. An axis has no sign, so the angle jumps at ±π/2; write terms in `2θ`
   (`ε cos(2(orientation − θ₀))`) to be continuous. It is 0 when the axis is undefined. 2D
@@ -1177,7 +1180,10 @@ covariance:
 
 The four descriptors form `V m2 − m1 m1ᵀ` in `Int64`. It holds a compact cell of up to
 about 4·10⁶ sites in 2D and 2·10⁷ in 3D, and a one-site-wide rod up to about 10⁵ sites
-long. A larger cell overflows without a warning (a kernel cannot throw).
+long. The stable 2D `eccentricity` also adds these terms (up to about twice their trace),
+which lowers its bounds to about 3·10⁶ sites for a compact cell on a hexagonal lattice and
+about 8·10⁴ sites for a one-site-wide rod. A larger cell overflows without a warning (a
+kernel cannot throw).
 
 Each is exact per copy in a cell energy (`CorePotts.<name>_after`, the target site added to
 `new` and removed from `old`). In the copy scope (drives, constraints, on-copy updates),
@@ -1332,6 +1338,17 @@ end
 minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`, with `v` a cell-scope
 vector expression (`normal(o)`, `normal(centroid() .- c₀)`; not normalized). Each
 `@divide` rule has its own plane and side, also among rules of one kind (W2.4).
+The normal is evaluated before a daughter slot is allocated (D-385):
+- **Zero normal.** Every component exactly zero (in the plane's float type) skips the
+  division: no slot, no state rules, no count in `divisions` or `empty_daughters`.
+  `stats.lifecycle.zero_normal_skips` counts it, and the first skip of a solve warns.
+  The cell may divide in a later MCS; a transition in the same MCS still runs. A tiny
+  nonzero normal splits as the unit one (its scale is removed exactly, by a power of
+  two).
+- **NaN or ±Inf component.** The run fails: `CorePotts.DivisionNormalError` at the next
+  host read point.
+- **Empty daughter.** A daughter that gets no site (a 1-site cell) is known only after
+  the split; it still counts in `divisions` and `empty_daughters`.
 
 ### 12.7a Compartments (D-036, implemented)
 
@@ -1368,6 +1385,12 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     (the members already divide with the cluster).
   - Each `@divide` rule has its own plane (`along`) and side, also among the rules of one
     domain (W2.4).
+  - A cluster's plane is evaluated at its root from the cluster's moments, before slots
+    are allocated. A zero normal skips the whole cluster division (D-385, §12.7), counted
+    once at the root. The fired rule still claims the members, as a deferred cluster
+    division does: no member divides in that MCS, neither with the cluster nor by its own
+    `cells(…)` rule (maintainer, 2026-12-09), and the members' dropped divisions are not
+    counted. Their transitions run. A NaN or ±Inf component fails the run.
 
 ### 12.7b `sibling` and `birth` serials (D-066, D-245)
 

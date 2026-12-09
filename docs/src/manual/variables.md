@@ -249,7 +249,7 @@ These names are always available where they make sense:
 | `volume`, `surface` | sites of the cell; bonds to other owners | cell |
 | `kind`, `id`, `generation` | kind, number and generation of the cell | cell |
 | `major_length`, `minor_length` | length of the cell's long and short axes, from its moment tensor (`4√λ` in 2D, `2√(5λ)` in 3D) | cell, energies; `major_length[c]` in drives |
-| `eccentricity` | `√(1 − λ_min/λ_max)` of the moment tensor: 0 round, towards 1 long | cell, energies; `eccentricity[c]` in drives |
+| `eccentricity` | `√(1 − λ_min/λ_max)` of the moment tensor: 0 round, towards 1 long (in 2D computed in a stable form from the exact moment sums, so a round cell gives exactly 0 and `Float32` keeps its precision near 0) | cell, energies; `eccentricity[c]` in drives |
 | `orientation` | angle of the long axis to the x axis, in `(−π/2, π/2]` (2D only; write terms in `2θ`) | cell, energies; `orientation[c]` in drives |
 | `polar_moment` | `Σ \|x − x̄\|²` over the cell's sites, the second polar moment about the centroid (in 2D, the moment of inertia about the axis normal to the plane) | cell, energies; `polar_moment[c]` in drives |
 | `euler`, `euler(; adjacency = :full)` | Euler characteristic of the cell (see [below](@ref "Euler characteristic")) | cell; `euler[c]`, `euler(c; adjacency)` in drives |

@@ -18,10 +18,6 @@ changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 @terminate when = count(true for c in cells(tumor)) == 0
 ```
 
-A division plane `along = normal(v)` whose value is the zero vector will skip the division,
-and a value with a NaN component will stop the run with an error. Today such a division
-still counts and makes a daughter with no sites (see [Lifecycle](@ref manual-lifecycle)).
-
 ## Energies and acceptance
 
 - Contact and surface energies per unit boundary length: `contacts(; per_length = true)`.
