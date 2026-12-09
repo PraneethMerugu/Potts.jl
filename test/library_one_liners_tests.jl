@@ -1,7 +1,8 @@
-# The library one-liners of AUTHORING §12.1-12.2 (issue #216): `Homophilic`,
-# `Heterophilic`, `AdditiveAdhesion`, `Aspherity`, `DirectedMotion`, `ExternalPotential`,
-# `Haptotaxis` and `FreezeMotion`. Each is sugar: a model written with it generates the same
-# code as the model written by hand (and a sign-flipped hand model does not, the control).
+# The library one-liners of AUTHORING §12.1-12.2 (issue #216): `HomophilicAdhesion`,
+# `HeterophilicAdhesion`, `AdditiveAdhesion`, `AspherityConstraint`, `DirectedMotion`,
+# `ExternalPotential`, `Haptotaxis` and `FreezeMotion`. Each is sugar: a model written with
+# it generates the same code as the model written by hand (and a sign-flipped hand model
+# does not, the control).
 # The oracles are independent: the contact energy summed by hand over the pairs, the
 # CompuCell3D ΔE = λ·(Δc_new + Δc_old) from centroids computed before and after a copy, and
 # the sites of a frozen cell, which never change.
@@ -33,8 +34,8 @@ same_code(A, B) = code(A) == code(B)
     @lattice Lattice((24, 24); neighborhood = Moore(1))
     @energy begin
         cells(A, B) => (volume - 16.0)^2
-        contacts => J[kind, neighbor_kind] + Homophilic(cad; strength = s)
-        contacts(; per_length = true) => Heterophilic(r, l; strength = s)
+        contacts => J[kind, neighbor_kind] + HomophilicAdhesion(cad; strength = s)
+        contacts(; per_length = true) => HeterophilicAdhesion(r, l; strength = s)
         contacts => AdditiveAdhesion(cad; strength = 0.5)
     end
     @sweep Metropolis(; temperature = 4.0)
@@ -82,12 +83,12 @@ end
     end
     @sweep Metropolis(; temperature = 4.0)
 end
-# `Homophilic` alone, for the energy oracle
-@potts_model LibHomophilic begin
+# `HomophilicAdhesion` alone, for the energy oracle
+@potts_model LibHomophilicAdhesion begin
     @kinds medium A
     @variables cad(cell) = 1.0
     @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
-    @energy contacts => Homophilic(cad; strength = 1.5)
+    @energy contacts => HomophilicAdhesion(cad; strength = 1.5)
     @sweep Metropolis(; temperature = 4.0)
 end
 
@@ -99,7 +100,7 @@ end
     @lattice Lattice(dims; neighborhood = NeighborOrder(2))
     @energy begin
         cells(A) => (volume - 20.0)^2
-        Aspherity(A; target = 1.2, strength = 0.5)
+        AspherityConstraint(A; target = 1.2, strength = 0.5)
     end
     @sweep Metropolis(; temperature = 4.0)
 end
@@ -219,7 +220,7 @@ end
     @sweep Metropolis(; temperature = 6.0)
 end
 
-# refused: three components on a 2D lattice; `Aspherity` before `@lattice`
+# refused: three components on a 2D lattice; `AspherityConstraint` before `@lattice`
 @potts_model LibBadLength begin
     @kinds medium A
     @lattice Lattice((8, 8))
@@ -229,7 +230,7 @@ end
 end
 @potts_model LibEarlyAspherity begin
     @kinds medium A
-    @energy Aspherity(A; target = 1.0)
+    @energy AspherityConstraint(A; target = 1.0)
     @lattice Lattice((8, 8))
     @sweep Metropolis(; temperature = 1.0)
 end
@@ -348,7 +349,7 @@ end
         @test same_code(LibAdhesion, HandAdhesion)
         @test !same_code(LibAdhesion, FlipAdhesion)               # control
     end
-    @testset "Aspherity (2D and 3D)" begin
+    @testset "AspherityConstraint (2D and 3D)" begin
         @test code(HandAspherity2) == _strip(generated_code(LibAspherity(; name = :m)))
         @test code(HandAspherity3) ==
             _strip(generated_code(LibAspherity(; name = :m, dims = (10, 10, 10))))
@@ -391,16 +392,16 @@ end
     @test_throws "every cell" Potts.DSL.FreezeMotion()
 end
 
-@testitem "Homophilic: the contact energy summed by hand" setup = [LibrarySetup] tags = [
-    :potts, :library,
-] begin
+@testitem "HomophilicAdhesion: the contact energy summed by hand" setup = [
+    LibrarySetup,
+] tags = [:potts, :library] begin
     # two cells side by side with cad = 1 and 3: every pair between them binds min = 1;
     # pairs with the medium bind nothing (the medium has no cad); Moore(1) pairs counted
     # once
     σ = zeros(Int32, 12, 12)
     σ[3:5, 3:5] .= 1
     σ[6:8, 3:5] .= 2
-    sys = LibHomophilic(; name = :m)
+    sys = LibHomophilicAdhesion(; name = :m)
     cad = only(filter(v -> Potts.info(v).name === :cad, Potts.declared_variables(sys)))
     prob = PottsProblem(
         sys, [ownership => σ, kind => [:A, :A], cad => [1.0, 3.0]], (0, 1)

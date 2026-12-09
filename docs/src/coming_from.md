@@ -90,8 +90,8 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …` |
 | `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` ([Connectivity](@ref manual-connectivity)) |
 | `FreezeMotion` with `condition` | `@constraint FreezeMotion(k; when = c -> cond)`; a static obstacle is a `[frozen]` kind |
-| `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => Homophilic(a; strength = s)`, `Heterophilic(a₁, a₂; …)`, `AdditiveAdhesion(a; …)` (positive `s` adheres; see [Energy](@ref manual-energy)) |
-| `SurfaceConstraint mode="aspherity"` | `Aspherity(k; target = a, strength = λ)` |
+| `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => HomophilicAdhesion(a; strength = s)`, `HeterophilicAdhesion(a₁, a₂; …)`, `AdditiveAdhesion(a; …)` (positive `s` adheres; see [Energy](@ref manual-energy)) |
+| `SurfaceConstraint mode="aspherity"` | `AspherityConstraint(k; target = a, strength = λ)` |
 | `DirectedMotion` | `@drive DirectedMotion(d; strength = μ)`, along the centroid shift (Morpheus's default is the normalized copy direction) |
 | `MechanicalLink` | `@relationship` with `edges(…)`, `@link`, `@unlink` |
 | `InitRectangle`, `InitCircle` (random) | `Tiling`, `Scattered`, `InsertUntil` |

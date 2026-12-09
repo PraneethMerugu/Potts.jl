@@ -973,7 +973,7 @@ Sources: `research/morpheus-gaps.md` (50 published Morpheus models surveyed),
 @energy begin
     contacts(; per_length = true) => J[kind, kind′]       # Magno et al. 2015 normalization
     cells(tumor) => λₛ * (surface(; per_length = true) - S₀)^2
-    contacts => Homophilic(cad; strength = α)              # min(cad[owner], cad[owner′])
+    contacts => HomophilicAdhesion(cad; strength = α)      # min(cad[owner], cad[owner′])
     contacts => J[kind, kind′] - α * cad[owner] * cad[owner′]   # any adhesion-molecule law
 end
 @drive ExternalPotential(λ⃗; kinds = (tumor,))             # CC3D center-of-mass form: ΔE = λ⃗·(Δc_new + Δc_old)
@@ -1003,18 +1003,19 @@ end
   `combine(T_source, T_target)` (default `min`), and medium never contributes.
 - At `T ≤ 0`: accept if `ΔH < offset`, reject if `>`, accept with probability ½ at equality
   (CompuCell3D convention).
-- Library one-liners: `Homophilic`, `Heterophilic`, `AdditiveAdhesion`, `Aspherity`,
-  `ExternalPotential`, `FreezeMotion(kind)`, `Haptotaxis(field)`.
-  **Implemented (#216)**, in `src/vocabulary.jl` beside `Volume` and `Chemotaxis`; each
+- Library one-liners: `HomophilicAdhesion`, `HeterophilicAdhesion`, `AdditiveAdhesion`,
+  `AspherityConstraint`, `ExternalPotential`, `FreezeMotion(kind)`, `Haptotaxis(field)`.
+  **Implemented (#216)**, in `src/vocabulary.jl` beside `Volume` and `Chemotaxis`, under
+  full names as Morpheus and CompuCell3D use them (maintainer, 2026-12-09); each
   generates the same code as its hand-written expansion (manual: Energy, Drives,
   Constraints):
-  - `Homophilic(a; strength = s)` ≡ `-s * min(a[owner], a[owner′])`,
-    `Heterophilic(a₁, a₂; strength = s)` ≡ `-s * (min(a₁[owner], a₂[owner′]) +
+  - `HomophilicAdhesion(a; strength = s)` ≡ `-s * min(a[owner], a[owner′])`,
+    `HeterophilicAdhesion(a₁, a₂; strength = s)` ≡ `-s * (min(a₁[owner], a₂[owner′]) +
     min(a₂[owner], a₁[owner′]))`, `AdditiveAdhesion(a; strength = s)` ≡
     `-s * (a[owner] + a[owner′]) / 2`: expressions for a contact term. The sign follows
     Morpheus's documentation (`E = -s · min`); Morpheus's source adds `+s · min`. The
     equilibrium-binding form (`equilibriumConstant`) is not built.
-  - `Aspherity(kinds…; target = α, strength = λ)` ≡
+  - `AspherityConstraint(kinds…; target = α, strength = λ)` ≡
     `cells(kinds…) => λ * (surface(; per_length = true) - α S(volume))^2`, with
     `S = 2√(πV)` (2D) or `4π (3V/4π)^(2/3)` (3D), Morpheus's aspherity mode.
   - `ExternalPotential(λ⃗; kinds)` ≡ `copy => Σ_{c ∈ new, old} λ⃗[c] · displacement(c)`

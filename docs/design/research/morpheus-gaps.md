@@ -274,7 +274,7 @@ end
 ```julia
 @energy contacts => J[kind, kind′] + s * min(cad[owner], cad[owner′])            # homophilic, saturated
 @energy contacts => J[kind, kind′] + s * bonds(cad[owner], cad[owner′]; K = Kd)  # equilibrium binding
-Homophilic(cad; strength = s, K = Kd)        # library one-liner; also Heterophilic(a₁, a₂), Additive(E)
+HomophilicAdhesion(cad; strength = s, K = Kd)        # library one-liner; also HeterophilicAdhesion(a₁, a₂), Additive(E)
 ```
 
 `bonds(a, b; K)` is the standard equilibrium `p − √(p² − ab)` with `p = (a + b + 1/K)/2`.

@@ -3394,13 +3394,13 @@ end
 _of_kinds(c, ks) = foldl(|, [_index(B.kind, c) == k for k in ks])
 
 """
-    Homophilic(a; strength)
+    HomophilicAdhesion(a; strength)
 
 The contact energy of a homophilic adhesion molecule (a cadherin), Morpheus's
 `HomophilicAdhesion` in full saturation: a contact pair binds as many molecules as the
 side with fewer has. Use it in a contact term:
 
-`contacts => Homophilic(a; strength = s)` ≡
+`contacts => HomophilicAdhesion(a; strength = s)` ≡
 `contacts => -s * min(a[owner], a[neighbor_owner])`
 
 `a` is a cell variable, read at the two owners. A positive `strength` lowers the energy of
@@ -3410,25 +3410,25 @@ boundary length, as Morpheus does:
 
 ```julia
 @variables cad(cell) = 1.0
-@energy contacts => J[kind, neighbor_kind] + Homophilic(cad; strength = 2.0)
+@energy contacts => J[kind, neighbor_kind] + HomophilicAdhesion(cad; strength = 2.0)
 ```
 
 Morpheus's documentation gives `E = -s · min(a, a′)`, which this follows; its source adds
 `+s · min(a, a′)`, so a Morpheus model that relies on the code has the opposite sign of `s`.
-See also [`Heterophilic`](@ref), [`AdditiveAdhesion`](@ref).
+See also [`HeterophilicAdhesion`](@ref), [`AdditiveAdhesion`](@ref).
 """
-function Homophilic(a; strength)
+function HomophilicAdhesion(a; strength)
     return -strength * min(_index(a, B.owner), _index(a, B.neighbor_owner))
 end
 
 """
-    Heterophilic(a₁, a₂; strength)
+    HeterophilicAdhesion(a₁, a₂; strength)
 
 The contact energy of a heterophilic adhesion pair (a receptor `a₁` that binds a ligand
 `a₂`), Morpheus's `HeterophilicAdhesion` in full saturation: each side's `a₁` binds the
 other side's `a₂`. Use it in a contact term:
 
-`contacts => Heterophilic(a₁, a₂; strength = s)` ≡
+`contacts => HeterophilicAdhesion(a₁, a₂; strength = s)` ≡
 `contacts => -s * (min(a₁[owner], a₂[neighbor_owner]) + min(a₂[owner], a₁[neighbor_owner]))`
 
 `a₁` and `a₂` are cell variables. Cells that express only `a₁` do not bind each other;
@@ -3439,12 +3439,13 @@ a cell with `a₁` binds a cell with `a₂`:
     receptor(cell) = 0.0
     ligand(cell) = 0.0
 end
-@energy contacts => J[kind, neighbor_kind] + Heterophilic(receptor, ligand; strength = 2.0)
+@energy contacts =>
+    J[kind, neighbor_kind] + HeterophilicAdhesion(receptor, ligand; strength = 2.0)
 ```
 
-The sign follows Morpheus's documentation, as in [`Homophilic`](@ref).
+The sign follows Morpheus's documentation, as in [`HomophilicAdhesion`](@ref).
 """
-function Heterophilic(a₁, a₂; strength)
+function HeterophilicAdhesion(a₁, a₂; strength)
     o, n = B.owner, B.neighbor_owner
     return -strength *
         (min(_index(a₁, o), _index(a₂, n)) + min(_index(a₂, o), _index(a₁, n)))
@@ -3459,8 +3460,8 @@ Morpheus's `AddonAdhesion`: each side contributes its own amount. Use it in a co
 `contacts => AdditiveAdhesion(a; strength = s)` ≡
 `contacts => -s * (a[owner] + a[neighbor_owner]) / 2`
 
-`a` is a cell variable. Unlike [`Homophilic`](@ref), a cell with much `a` also adheres to a
-cell with none:
+`a` is a cell variable. Unlike [`HomophilicAdhesion`](@ref), a cell with much `a` also
+adheres to a cell with none:
 
 ```julia
 @variables glue(cell) = 1.0
@@ -3472,12 +3473,12 @@ function AdditiveAdhesion(a; strength)
 end
 
 """
-    Aspherity(kinds...; target, strength = 1)
+    AspherityConstraint(kinds...; target, strength = 1)
 
 A surface constraint whose target is a multiple of the surface of a disk (2D) or ball (3D)
 of the cell's own volume, Morpheus's `SurfaceConstraint` with `mode = "aspherity"`:
 
-`Aspherity(kinds...; target = a, strength = λ)` ≡
+`AspherityConstraint(kinds...; target = a, strength = λ)` ≡
 `cells(kinds...) => λ * (surface(; per_length = true) - a * S(volume))^2`
 
 with `S(V) = 2√(πV)` on a 2D lattice and `S(V) = 4π (3V / 4π)^(2/3)` on a 3D lattice. The
@@ -3489,18 +3490,18 @@ Declare the `@lattice` before the term, which reads the lattice's dimension:
 @lattice Lattice((60, 60); neighborhood = NeighborOrder(2))
 @energy begin
     Volume(cell; target = 100.0, strength = 1.0)
-    Aspherity(cell; target = 1.2, strength = 0.5)
+    AspherityConstraint(cell; target = 1.2, strength = 0.5)
 end
 ```
 
 The restrictions of `per_length` apply: no 1D lattice, no anisotropic `spacing`.
 """
-function Aspherity(kinds::_KindArg...; target, strength = 1)
+function AspherityConstraint(kinds::_KindArg...; target, strength = 1)
     d = _build().dim
     d in (2, 3) || throw(
         ArgumentError(
-            "`Aspherity` reads the dimension of the model's 2D or 3D lattice; declare \
-                `@lattice` before the `@energy` that uses it"
+            "`AspherityConstraint` reads the dimension of the model's 2D or 3D lattice; \
+                declare `@lattice` before the `@energy` that uses it"
         )
     )
     S = d == 2 ? 2 * sqrt(π * B.volume) : 4 * π * (3 * B.volume / (4 * π))^(2 / 3)
@@ -4174,8 +4175,8 @@ const DSL = (;
     shell = SHELL,
     pieces = PIECES, distinct = DISTINCT,
     Volume, Surface, Adhesion, Chemotaxis, saturating, saturating_linear,
-    Homophilic, Heterophilic, AdditiveAdhesion, Aspherity, DirectedMotion,
-    ExternalPotential, Haptotaxis, FreezeMotion,
+    HomophilicAdhesion, HeterophilicAdhesion, AdditiveAdhesion, AspherityConstraint,
+    DirectedMotion, ExternalPotential, Haptotaxis, FreezeMotion,
     principal_axis = _principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
     RandomPlane = _random_plane, RandomSide = CorePotts.RandomSide,
     CanonicalSide = CorePotts.CanonicalSide, Split, ExplicitEuler, RK4, Adaptive, Every,
