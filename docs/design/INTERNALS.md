@@ -127,55 +127,75 @@ key.k0 ⊻= (entity >> 32) * W1       # high word of the entity; 0 below 2³², 
 sites; random source direction from the proposal relation (out-of-domain directions
 are counted null attempts); the fidelity reference.
 
-**`CheckerboardCPM()`**: KernelAbstractions kernels, on CPU or GPU.
+**`CheckerboardCPM()`**: lockless block dynamics in KernelAbstractions kernels, on the CPU
+and a device, in one form (D-271, D-370). The user docstring is in
+`lib/CorePotts/src/algorithms.jl`; the code is `lib/CorePotts/src/checkerboard.jl`.
 
-- **One MCS = N copy attempts**, where N counts mutable sites. Each MCS visits every
-  mutable site once, in color order.
-- **Footprint.** Compile-time analysis gives, per generated function:
-  - `r_read`: the largest lattice distance read from the target;
-  - `r_write`: the largest distance written by `commit!`/`@on_copy`;
-  - the **claim set**: every cell whose quantities ΔH or `commit!` read. That is the
-    old and new owner, plus linked partners, and neighbor cells whose quantities
-    appear in contact terms.
+- **Phases.** The lattice is cut into blocks, and each block into `parts` sub-regions per
+  axis, each `region` sites wide. A phase activates the same sub-region in every block; one
+  work item per block makes its attempts there one after another, each against the
+  current state, and commits an accepted copy at once. Each MCS draws
+  `parts^d · switches · attempts` phases, and every phase is one launch on every backend.
+  On the CPU a phase runs in workgroups of 256 blocks (`BLOCK_GROUP`); the items of one
+  workgroup run in order on one task.
+- **Spacing.** `region` is the smallest with `(parts - 1) · region` at least the
+  distance that a copy reads and writes around its target (`reach(footprint, proposal)`,
+  the window of a windowed `Global` search included). So two work items never write the
+  same site, and no item writes a site that another item's copy reads.
+- **Live reads.** Nothing locks a cell. Cell totals (volume, surface, moments, pieces,
+  `@on_copy` adds) change through atomic adds and are read as they are. A copy step that
+  reads cells away from its own two (link partners, chain neighbors of an angle term,
+  referenced cells, cluster totals, a fold over the cells) reads them live, while another
+  item may be changing them, and so does a copy of a cell wider than the spacing. There
+  is no read set, conflict scan or priority round (D-370; RL1 and RL2 retired by D-XXX).
+- **Exactness and repeatability.** A phase of at most 256 blocks (one workgroup), and any
+  run on one Julia thread, runs in block order on one task: its copies see each other, ΔH
+  and `stats.accepted_energy_change` are exact, and the run repeats from its seed on the
+  same machine (D-359). With more threads, as on a device, neither holds. The tier-2
+  kinetics checks against `SequentialCPM` pass on the CPU and ROCm (D-370), and a lag
+  that a stale read would cause fails them.
 
-  Stride per axis is `s = r_read + r_write + 1`. An indivisible periodic axis gets a
-  remainder color class. Moore contact with no neighbor writes gives `s = 2`, i.e. 4
-  colors in 2D.
-- **Per color, 2 launches:**
-  1. `propose!`: draw a direction, build `prop`, check `constraint`, compute
-     `delta_H`, then Metropolis accept. If accepted, claim every **finite** cell in the
-     claim set with `atomic max` of a unique priority. Up to 2²⁴ sites per colour it is
-     random high bits | canonical color-local index. Above, it is a keyed bijection
-     `fmix32(j ⊻ k)` of that index, with `k` drawn per (MCS, colour) (D-246). That allows up
-     to 2³² − 1 sites per colour. The regime is the type of the cache's `idbits` (an `Int` or
-     `PermutedPriority()`), so each compiles on its own. Medium and obstacle domains are never claimed.
-  2. `commit!`: if the proposal won every claim, run the generated `commit!`. Also
-     clear the alternate claim buffer.
+**Whole-cell connectivity under `CheckerboardCPM` (`GlobalBoard`).** The checkerboard
+puts `global_mode = GlobalBoard()` in the run context; the host algorithms put
+`GlobalExact()` (`lib/CorePotts/src/problem.jl`, `connectivity_ctx`). The `Global` veto
+runs after the acceptance draw, as on `SequentialCPM`: the local shell test first, then,
+only if it fails, a search (`global_keeps`, `lib/CorePotts/src/pieces.jl`).
 
-  Every kernel is an `@inline` body `body(i, args...)`, run by `LatticeFields.Exec`. On a
-  device, the phases, field steps and lifecycle share Exec's one generic wrapper
-  (`unsafe_indices = true` with an `if i <= n` guard; KA 0.9 refuses `return` in a kernel);
-  propose and commit keep their own wrappers with `@Const` read-only buffers (the generic
-  wrapper cost 22% on Metal 576², 958 → 750 MCS/s). On the CPU every kernel, propose and
-  commit included, runs on Exec's host executor, never as a KernelAbstractions CPU launch
-  (PoCL on KA 0.10): a plain loop up to `Exec.HOST_GRAIN` sites or with one thread, else
-  threaded chunks of at least `HOST_GRAIN` sites. The loop allocates nothing, and a warm
-  MCS must allocate nothing (AUTONOMY §5, gated in the QA group).
-- **Why this is correct.** Claims guarantee each claimed cell changes at most once
-  per color, and same-color targets lie outside each other's read/write footprints.
-  So ΔH is exact for every term the footprint analysis can bound. Models with terms
-  that cannot be bounded (for example exact global connectivity) are **rejected at
-  `init`** for checkerboard, and run on `SequentialCPM`.
-- **Accept-then-claim** is intentional: it yields more accepted copies per color than
-  claim-then-accept. It is an approximate parallel dynamic, documented and validated
-  statistically against sequential.
+- **With a window `W`: decided in the phase.** The search floods the losing cell inside
+  the box `|Δ| ≤ W` around the target, with a fixed stack, on any backend. It has three
+  outcomes. The touches meet inside the box: pass. A touching piece stays inside the box
+  without meeting the others: refused, a true split. Every touching piece leaves the box:
+  refused for want of window, counted in `stats.connectivity_deferred`. The spacing
+  covers `W`, so no other copy writes inside the box during the search.
+- **Convergence in `W`.** A pass or a true-split refusal is the exact rule's decision, so
+  the windowed rule never accepts a split. Only want-of-window refusals differ from the
+  exact rule, and they err toward refusal. Each decided outcome stays the same in a larger
+  box, so the undecided set shrinks as `W` grows. It is empty once the box holds the
+  losing cell's whole extent around the target; the rule then decides as `GlobalExact`.
+  `stats.connectivity_deferred` measures the distance from the exact rule; the unit
+  fixture is "Global: the window's three outcomes" (`lib/CorePotts/test/pieces_tests.jl`).
+  A larger `W` also widens the spacing, so fewer copies run at once.
+- **Without a window: the decision is deferred to the end of the phase.** A copy whose
+  local test fails (or a cell-scope `pieces` read off its fast path) is not decided in the
+  phase. Its work item lists the attempt in its block's segment of the serial list, and
+  after the phase one work item replays the list (`serial_kernel!`), block after block and
+  each block's attempts in draw order, with nothing else in flight. The replay draws the
+  same numbers, so the target and the direction are the same. The owners, constraint, ΔH,
+  acceptance and the exact flood are evaluated against the state the phase left, not the
+  state when the attempt was drawn. This decision window, the rest of the phase, is the
+  one deviation from in-phase order; the decision itself is exact. It costs one extra
+  launch per phase, which runs only when the model has such copies.
+- **Inline `connected(c; rule = Global(…))`** in a drive or constraint follows the same
+  rule: in a window, a copy it cannot decide reads `false`; without a window it is exact.
 
 ### 1.6 The MCS schedule
 
 ```
 for each MCS:
   phases.before_mcs          (LocalMath stages)
-  for color in permuted colors (one permutation per MCS): propose! ; commit!
+  sweep                      (SequentialCPM: N attempts; CheckerboardCPM: its drawn
+                              phases, each one launch followed by the serial pass when
+                              the model defers copies to it, §1.5)
   phases.after_mcs           (in this order, below)
   lifecycle (device-gated)   (see 1.7; relationships rebuild only if they exist and something changed)
   phases.end_mcs             (the MCS boundary: integrals refreshed, then history rings push)

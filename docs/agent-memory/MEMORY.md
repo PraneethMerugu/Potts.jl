@@ -38,7 +38,7 @@ In-repo memory for Potts.jl (`main`). Historical notes (77 files) are preserved 
 | Full `ModelingToolkit` (AGPL) & `Catalyst` extension | **Rejected** — `ModelingToolkitBase` only; Catalyst ext dropped 2026-10-17 | `D-256`, [archive](archive/field-compiler-cutover.md) |
 | `LocalMath` in monorepo | **Removed** — keep core math self-contained / registered | `D-040` |
 | Front end A `@equations` / `@boundary` field syntax | **Deleted** — fields enter via MTK `PDESystem` only | `D-317`, `D-320` |
-| Claiming checkerboard (`D-246`), `lp/rl1`, `lp/cb-components`, `lp/lc-eff`, `lp/lc-event` | **Parked / Deleted** — superseded by `D-370` lockless CPU checkerboard & `lp/lc-pipeline` (`W1.8`) | `D-271`, `D-333`, `D-337`, `D-363`, `D-368`, `D-370` |
+| Claiming checkerboard (`D-246`), `lp/rl1` and the priority-round read layer (RL1/RL2, read sets), `lp/cb-components`, `lp/lc-eff`, `lp/lc-event` | **Parked / Deleted / Retired** — superseded by `D-370` lockless CPU checkerboard & `lp/lc-pipeline` (`W1.8`) | `D-271`, `D-333`, `D-337`, `D-363`, `D-368`, `D-370`, `D-XXX` |
 | Pre-paper deprecation shims (`depwarn`, forwarding aliases, compat fixtures) | **Forbidden** — plain renames updating all callers in one commit | `D-254`, `D-286`, [archive](archive/no-shims-before-paper.md) |
 | `Float64` or `Int64` atomics on Metal | **Hardware Limit** — zero `Float64` in device code/structs; paired 32-bit lifecycle sums (`_FORCE_PAIRED[]`) | `D-007`, `D-253`, `D-342`, `D-364` |
 | `BigFloat` in kernels (KA 0.10 PoCL) | **Hardware Limit** — PoCL cannot compile `BigFloat`; keep `BigFloat` host-side only | `D-338` |

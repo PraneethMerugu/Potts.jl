@@ -10,7 +10,8 @@ Core numerical kernel architecture in `lib/CorePotts` and `lib/LatticeFields`.
   1. Re-run Tier-2 kinetics check on CPU after KA 0.10 (PoCL schedules work items differently from KA 0.9 chunks).
   2. Replace `LatticeFields` Polyester `@batch` host executor (`HOST_GRAIN`) with KA (`One path: KA on CPU everywhere`) so spinning Polyester workers do not starve checkerboard KA tasks (`Wortel Act` thread scaling).
   3. Device Tier-2 kinetics checks for cluster totals (`compartments`) and cell-scope folds (rods passed 14/14 on ROCm).
-- **Read layer (`RL1`–`RL3`, `D-332`, `D-343`, `D-354`):** `lp/rl1` was parked (6.6× CPU slowdown from per-item bookkeeping, `D-363`). Read layer remains open for Starruß (`13`) angle terms and Zajac (`12`) moment tensors / `interfaces(k, k)` / `contact(c, n)`. `:snapshot` and `:live` policies stay deferred (`D-343`).
+- **Live reads, no read layer (`D-370`, `D-XXX`):** Copy-time reads of other cells (angle terms, link energies, D-330 drive reads, referents, cluster totals) are live on CPU and GPU. RL1/RL2 retired by `D-XXX` (#174); `CPMFunction.reads` is deleted; `read_cell` is a plain load. Do not rebuild priority rounds (`lp/rl1`, `D-363`). The per-pair contact store (`RL3`, `G6b`) stays.
+- **`GlobalBoard` (INTERNALS §1.5):** windowed `Global` decides in-phase (pass and true-split are exact; want-of-window refusals counted in `stats.connectivity_deferred`, shrinking to 0 as the window covers the cell); without a window the attempt is replayed in `serial_pass!` against the end-of-phase state.
 
 ## 2. Lifecycle Pipeline (`D-351`, `D-352`, `W1.1`–`W1.10`)
 

@@ -3,8 +3,14 @@
 Status: design record, 2026-11-22, revised the same day after the design review
 (`~/lpwork/d332-review/review.md`). Decision: D-332. User rulings of 2026-11-22. Section 5,
 the read layer, was restated on 2026-11-27 under D-343; its rulings of the same day are
-D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f. The
-read layer has no code yet; its cluster-root rule is built on an unmerged branch (5.1).
+D-354. Roadmap item RL0 restated it again on 2026-11-28 against the code at 9ba2ff7f.
+
+**Retired by D-XXX (2026-12-09, #174).** `CheckerboardCPM` reads other cells live on the
+CPU and on a device (D-370), and the priority-round read layer (RL1, RL2) will not be
+built. Section 5 is kept as the record of that design, except 5.7 (running sums, which
+exist), 5.9 (the per-pair contact store, RL3) and 5.10 (Hastings with `skip_interior`),
+which stay live. Section 9's read-layer step and Q3 of section 10 are retired with it.
+Section 7 (kinetic checks in tiers) stays live.
 
 ## 1. Scope and rule
 
@@ -18,14 +24,14 @@ The rule (user, 2026-11-22):
   every algorithm. No mechanism is refused on any algorithm.
 - Every mechanism runs on `SequentialCPM` (CPU only, as today) and on `CheckerboardCPM`, on
   the CPU and on a device.
-- How a copy reads other cells' state is decided by the algorithm, not by the model. The
-  read layer has one policy, `:exact`, the default for every model (section 5, D-343).
+- How a copy reads other cells' state is decided by the algorithm, not by the model.
+  `CheckerboardCPM` reads them live on every backend (D-370, D-XXX).
 - Lifecycle rules and per-cell operators run on the device.
 
 This reverses the earlier rulings of 2026-11-22 that allowed sequential-only forms for the
-Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. RL1 lifts
-D-329's refusal of non-sequential algorithms for angle terms on every backend. The CPU then
-runs them exactly; a device runs them close-to-exact until RL2 (5.6, D-354).
+Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's
+refusal of non-sequential algorithms for angle terms was removed in 1d0951196 (D-363);
+angle terms run on the lockless `CheckerboardCPM`, CPU and device (D-370).
 
 ## 2. What exists today
 
@@ -149,6 +155,9 @@ api-synthesis §5.2, and no hidden rule changes a target.
   one supports ROCm is not checked. See open question Q2.
 
 ## 5. Copy-time reads: the read layer
+
+**Retired by D-XXX (#174), except 5.7, 5.9 and 5.10.** The text below is the design record
+of RL1 and RL2. It is not a plan.
 
 This section is the build specification of the read layer for RL1 (CPU) and RL2 (device).
 It restates D-332 as amended by D-343 and D-354. The read layer has one policy, `:exact`,
@@ -961,6 +970,10 @@ The list that RL1 must pass is in 5.11.
 
 ## 8. Scope of "exact"
 
+*Amended by D-XXX: there is no `:exact` policy. `SequentialCPM` is exact, and so is a
+`CheckerboardCPM` phase whose copies run in order (one Julia thread, or one workgroup;
+D-370). The bullets below are the retired design.*
+
 - Only `SequentialCPM` and `CheckerboardCPM` under `:exact` are called exact. `:exact` is
   called exact in docs and in the paper only after its tier 2 passes on a minimal case.
 - The guarantees and their limits are in 5.3. "Exact" means every committed ΔH is exact and
@@ -977,7 +990,7 @@ The list that RL1 must pass is in 5.11.
 1. The one lifecycle planner (section 3). Layouts and analysis helpers alongside.
 2. Lags and small folds, when a model needs them.
 3. The 14c chemotaxis variant.
-4. The read layer. W0.2, the one CPU launch path, is merged (399d56c3, D-343). W0.6, the
+4. (Retired by D-XXX, #174; RL3 stays.) The read layer. W0.2, the one CPU launch path, is merged (399d56c3, D-343). W0.6, the
    cluster-root claim, is built on `lp/cb-cluster-roots` and not merged (5.1). RL0 is this
    restatement. Then RL1 (read sets, the accessor, CPU `:exact` for every model, tiers
    0-2, an A/B), then RL2 (device `:exact`, D-332 Q3) and RL3 (the per-pair contact
@@ -989,9 +1002,8 @@ The list that RL1 must pass is in 5.11.
   stop be exact to the MCS? Exact means one read-back per MCS on a device.
 - **Q2.** Is FBA on the host acceptable for device FBCA runs (one read and one write per
   MCS)?
-- **Q3.** The device default. The device form of `:exact` is settled: rounds only (D-354,
-  5.6). Whether it replaces the lockless path as the device default is decided by the RL2
-  measurement (D-343).
+- **Q3.** Closed by D-XXX (#174): the device keeps the lockless path with live reads
+  (D-370); RL2 is retired, so there is no device `:exact` to measure.
 
 Settled by the user on 2026-11-28 (D-359):
 - **Q6. The scope of the cluster-root flag.** One flag per model: one cluster term of one
