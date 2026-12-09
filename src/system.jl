@@ -68,8 +68,8 @@ classifies them), the `@schedule`, the sweep and the field bindings
 - The other fields are optional and default to empty: `frozen_kinds`, `kind_classes`,
   `parameters`, `variables`, `relations`, `energies`, `drives`, `constraints`, `updates`,
   `equations`, `initialization_eqs`, `divisions`, `transitions`, `retirements`,
-  `converts`, `relationships`, `link_rules`, `observed`, `components`, `discrete`, `bcs`,
-  `schedule`, `structural`, `sources`, `metadata` and `bindings`.
+  `creates`, `converts`, `relationships`, `link_rules`, `observed`, `components`,
+  `discrete`, `bcs`, `schedule`, `structural`, `sources`, `metadata` and `bindings`.
 
 See also [`PottsSystem`](@ref), [`Potts.part`](@ref).
 """
@@ -95,6 +95,8 @@ Base.@kwdef struct PottsPart
     # `@transition` and `@retire` rules, in declaration order
     transitions::Vector{TransitionRule} = TransitionRule[]
     retirements::Vector{RetireRule} = RetireRule[]
+    # `@create` rules (D-345), in declaration order
+    creates::Vector{CreateRule} = CreateRule[]
     # `@convert` passes (R8, D-233), in declaration order
     converts::Vector{ConvertSpec} = ConvertSpec[]
     relationships::Vector{RelationshipSpec} = RelationshipSpec[]
@@ -215,19 +217,21 @@ end
 """`getfield(getfield(sys, :part), f)`: a Potts payload field of `sys`."""
 _p(sys::PottsSystem, f::Symbol) = getfield(getfield(sys, :part), f)
 
-# The expressions of the `@transition` and `@retire` rules: their conditions and the values
-# of their state rules (read wherever the division expressions are read)
+# The expressions of the `@transition`, `@retire` and `@create` rules: their conditions,
+# the values of their state rules, and a creation's ball (read wherever the division
+# expressions are read)
 function _event_rule_exprs(sys)
     return Any[
         (r.when for r in _p(sys, :transitions))...,
         (v for r in _p(sys, :transitions) for (_, v) in r.rules)...,
         (x for r in _p(sys, :retirements) for x in _retire_exprs(r))...,
+        (x for r in _p(sys, :creates) for x in _create_exprs(r))...,
     ]
 end
-# whether the model has a lifecycle rule (`@divide`, `@transition`, `@retire`)
+# whether the model has a lifecycle rule (`@divide`, `@transition`, `@retire`, `@create`)
 function _has_lifecycle_rules(sys)
     return !isempty(_p(sys, :divisions)) || !isempty(_p(sys, :transitions)) ||
-        !isempty(_p(sys, :retirements))
+        !isempty(_p(sys, :retirements)) || !isempty(_p(sys, :creates))
 end
 
 """
@@ -1504,7 +1508,7 @@ end
 
 const _STATEMENT_FIELDS = (
     :energies, :drives, :constraints, :updates, :divisions, :transitions, :retirements,
-    :converts, :relationships, :link_rules, :discrete,
+    :creates, :converts, :relationships, :link_rules, :discrete,
 )
 
 # What a composed component (a `compose` component, or a subsystem built from a Potts
@@ -2233,6 +2237,14 @@ function Base.show(io::IO, ::MIME"text/plain", sys::PottsSystem)
             join(", $x += $v" for (x, v) in r.writes)
         )
     end
+    for r in _p(sys, :creates)
+        println(
+            io, "  create  ", _kind_list((r.kind,), _p(sys, :kinds)),
+            _cadence_string(r.every), " when ", r.when, ", at Sphere((",
+            join(r.center, ", "), "), ", r.radius, ")",
+            join(", $x => $v" for (x, v) in r.rules)
+        )
+    end
     for v in _p(sys, :converts)
         println(
             io, "  convert ", v.name, " ", _domain_string(v.domain), ": ", v.from, " → ",
@@ -2298,7 +2310,9 @@ function _kind_list(ks, names)
     )
 end
 function _domain_string(d::ContactDomain)
-    return d.relation === :contact ? "contacts" : "contacts($(d.relation))"
+    pl = d.per_length ? "; per_length = true" : ""
+    d.relation === :contact && return d.per_length ? "contacts($pl)" : "contacts"
+    return "contacts($(d.relation)$pl)"
 end
 _domain_string(::SiteDomain) = "sites"
 _domain_string(d::EdgeDomain) = "edges($(d.relationship))"

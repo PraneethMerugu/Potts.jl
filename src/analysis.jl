@@ -163,7 +163,7 @@ function anneal(
         f.delta_H; f.commit!, f.constraint,
         temperature = _ZeroTemperature(f.temperature), f.bias, phases = refresh,
         f.acceptance, f.attempts,
-        f.footprint, f.fingerprint, f.sys, track = nothing, f.connectivity, f.reads
+        f.footprint, f.fingerprint, f.sys, track = nothing, f.connectivity
     )
     q = SciMLBase.remake(prob; f = cold, u0 = u, tspan = (0, Int(mcs)), seed)
     sol = solve(q, alg; save_start = false)

@@ -30,6 +30,17 @@
 # It returns the counts of the round. `st` is a host copy of the state (`ownership`, `cell`
 # and `model`), changed in place.
 
+"""
+The normal of the division plane `n` at cell `c` whose trigger value is `raw`, written out
+here rather than taken from the pipeline (`CorePotts._plane_of`): a `RuledPlane` gets the
+rule index of `raw` (the bits above the event byte), any other normal is called without
+it.
+"""
+function ref_plane(n, st, p, ctx, key, mcs, c, raw)
+    n isa CorePotts.RuledPlane || return n(st, p, ctx, key, mcs, c)
+    return n.f(st, p, ctx, key, mcs, c, raw >> 8)
+end
+
 """The `(transitions, base event)` of a trigger value (without a rule index)."""
 function ref_event(e)
     b = e & ~CorePotts._TRANSITIONING
@@ -190,7 +201,7 @@ function reference_round!(
                 lc.rules, lc.daughter_kind, st, p, ctx, key, mcs, Int32(c), kn[c], raw[c]
             )
         )
-        normal[c] = Tuple(plane(st, p, ctx, key, mcs, Int32(c)))
+        normal[c] = Tuple(ref_plane(plane, st, p, ctx, key, mcs, Int32(c), raw[c]))
         center[c] = ntuple(q -> T(m10[q, c]) / T(vol0[c]), N)
     end
     σ = st.ownership
@@ -204,12 +215,9 @@ function reference_round!(
             x = coordinates(lat, i)
             a = ntuple(q -> Int(anchor0[q, c]), N)
             δ = min_image(lat, x, a)
-            off = CorePotts.embed(lat, ntuple(q -> T(δ[q]) - center[c][q], N))
-            side = zero(T)
-            for q in 1:N
-                side += T(off[q]) * normal[c][q]
-            end
-            side > 0 && (σ[i] = daughter[c])
+            # shared tie rule (`_SIDE_ULPS`, unit-tested in `division_plane_tests.jl`)
+            CorePotts._daughter_side(lat, δ, center[c], normal[c], zero(T)) &&
+                (σ[i] = daughter[c])
         end
     end
     cell.kind .= kn

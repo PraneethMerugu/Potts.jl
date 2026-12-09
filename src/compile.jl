@@ -190,7 +190,7 @@ function Base.show(io::IO, ::MIME"text/plain", c::CompiledPottsSystem)
 end
 
 const _CELL_ENERGY_BUILTINS = (
-    :volume, :surface, :kind, :id, :generation, :cluster, :major_length, :euler,
+    :volume, :surface, :kind, :id, :generation, :cluster, _SHAPE_NAMES..., :euler,
     :euler_full,
     :pieces, :pieces_full, :largest_piece, :largest_piece_full, :birth,
 )
@@ -215,6 +215,26 @@ const _ANGLE_BUILTINS = (:a, :b, :pivot, :angle, :curvature)
 const _LINK_BUILTINS = (:a, :b, :distance, :mcs)
 # bound only in an angle term
 const _ANGLE_ONLY = (:pivot, :angle, :curvature)
+# Whether `x` reads the moment trackers (`m1`, `m2`): a centroid or a shape descriptor
+function _reads_moments(x)
+    return _has_op(x, cell_centroid) || any(n -> _uses_builtin(x, n), _SHAPE_NAMES) ||
+        _has_op(x, ref_centroid) || _has_op(x, ref_separation)
+end
+
+# `orientation` is the angle of a 2D cell's major axis: refused on a 3D lattice
+function _check_orientation_dims(x, ndims::Int, E::Type{<:Exception} = PottsCompileError)
+    (ndims == 3 && _uses_builtin(x, :orientation)) || return nothing
+    throw(
+        E(
+            "`orientation` is the angle of a cell's major axis to the x axis, defined on \
+                2D lattices only, but \
+                `$(_builtin_text(string(Symbolics.wrap(x))))` reads it on a 3D lattice, \
+                where a single angle cannot give an axis; read `eccentricity`, \
+                `major_length`, `minor_length` or `polar_moment` instead"
+        )
+    )
+end
+
 function _angle_only_error(n, what)
     return PottsCompileError(
         "`$n` is bound only in angle terms (`angles(rel) => …`), not in $what"
@@ -248,7 +268,7 @@ end
 
 const _INDEXABLE = (
     :owner, :kind, :volume, :surface, :generation, :cluster,
-    :euler, :euler_full, _PIECES_NAMES..., :birth,
+    :euler, :euler_full, _PIECES_NAMES..., :birth, _SHAPE_NAMES...,
 )
 
 # names a user can write (`neighbor_site` only arises from `x′`)
@@ -464,11 +484,73 @@ function ModelingToolkitBase.mtkcompile(authored::PottsSystem; kw...)
     initialization = _compile_initialization(routed)
     return _via_algebraic(
         () -> _compile_bound(
-            authored, _bind_components(routed), ode_systems,
+            authored, _fold_per_length(_bind_components(routed)), ode_systems,
             initialization
         ),
         routed,
         origin
+    )
+end
+
+# `contacts(…; per_length = true)` and `surface(; per_length = true)` (AUTHORING §12.1):
+# each term is divided by the per-length constant of its relation on the model's lattice
+# (`CorePotts.per_length_scale`), folded in as a number, so energies are per unit boundary
+# length (Morpheus `boundaryLengthScaling`). The length is in lattice units, as `surface`
+# and contact counts are: an isotropic `@lattice spacing` does not enter. Anisotropic
+# spacing is refused, since a lattice-unit length then mixes axes of different lengths.
+function _fold_per_length(sys::PottsSystem)
+    lat = _p(sys, :lattice)
+    rels = _p(sys, :relations)
+    function scale(r, what)
+        h = lat.spacing
+        (h === nothing || allequal(h)) || throw(
+            PottsCompileError(
+                "$what: `per_length` needs isotropic `@lattice spacing`, got $h. Use one \
+                    spacing on all axes, or drop `per_length` and scale the energy by hand"
+            )
+        )
+        spec = if r === :contact || r === :surface
+            get(rels, r, lat.neighborhood)
+        elseif haskey(rels, r)
+            rels[r]
+        else
+            throw(
+                PottsCompileError(
+                    "$what: relation `$r` is not declared in @relations"
+                )
+            )
+        end
+        return try
+            CP.per_length_scale(spec, core_lattice(lat))
+        catch err
+            err isa ArgumentError || rethrow()
+            throw(PottsCompileError("$what (relation `$r`): $(err.msg)"))
+        end
+    end
+    marker = _unwrap(PER_LENGTH_SURFACE)
+    surface_scale = Ref{Union{Nothing, Float64}}(nothing)
+    found = Ref(false)
+    function fold(x)
+        (:per_length, :surface) in _uses(x) || return x
+        found[] = true
+        surface_scale[] === nothing &&
+            (surface_scale[] = scale(:surface, "surface(; per_length = true)"))
+        sub = Dict{Any, Any}(marker => surface_scale[])
+        return Symbolics.substitute(x, sub; fold = Val(false))
+    end
+    m = _map_statements(fold, sys)
+    found[] || any(e -> e.domain isa ContactDomain && e.domain.per_length, m.energies) ||
+        return sys
+    energies = map(m.energies) do e
+        d = e.domain
+        d isa ContactDomain && d.per_length || return e
+        c = scale(d.relation, _domain_string(d))
+        new = EnergyTerm(ContactDomain(d.relation), e.expr / c)
+        haskey(m.sources, e) && (m.sources[new] = m.sources[e])
+        return new
+    end
+    return _replace(
+        sys; merge(m, (; energies, sources = merge(_p(sys, :sources), m.sources)))...
     )
 end
 
@@ -611,6 +693,15 @@ function _compile_bound(
             ]
         end
         any(E -> any(==((i.role, i.name)), _uses(E)), readers) && _located(sys, u) do
+            _neighbor_write(u) === nothing || throw(
+                PottsCompileError(
+                    "an energy reads `$(i.name)`, which the on-copy neighbor write " *
+                        "`$(_neighbor_lhs_string(_neighbor_write(u)))` sets around the \
+                            target; ΔH does not apply neighbor writes, so no energy may \
+                            read a neighbor-written variable (read a copy of it, kept in \
+                            an @after_mcs update)"
+                )
+            )
             throw(
                 PottsCompileError(
                     "an energy reads `$(i.name)`, which this on-copy update writes; ΔH " *
@@ -809,11 +900,19 @@ function _compile_bound(
                 d.when, _CELL_BUILTINS, "a division condition";
                 between_copies = true
             )
+            _check_along(d, length(_p(sys, :lattice).dims))
             kinds = count(((x, _),) -> _is_kind_target(x), d.rules)
             kinds <= 1 || throw(
                 PottsCompileError("@divide: one `kind => …` per rule; got $kinds")
             )
             for (x, r) in d.rules
+                _is_kind_target(x) && !(r isa Split) && _uses_builtin(r, :daughter) &&
+                    throw(
+                    PottsCompileError(
+                        "@divide: `kind => …` reads `daughter`; the daughter's kind is " *
+                            "the new cell's (the parent keeps its kind)"
+                    )
+                )
                 _is_kind_target(x) && r isa Split && throw(
                     PottsCompileError(
                         "@divide: `kind => Split()`; the daughter's kind is a kind, " *
@@ -888,7 +987,7 @@ function _compile_bound(
         haskey(writers, k) && _located(sys, u) do
             throw(
                 PottsCompileError(
-                    "`$(u.eq.lhs)` is already written " *
+                    "`$(_target_key(u)[2])` is already written " *
                         "@$(u.phase)$(u.every == 1 ? "" : " Every($(u.every))") by \
                             `$(writers[k].eq)`; combine contributions with `+=` or in one \
                             equation"
@@ -897,11 +996,7 @@ function _compile_bound(
         end
         writers[k] = u
     end
-    function geometric(x)
-        return _has_op(x, cell_centroid) || _has_op(x, copy_displacement) ||
-            _uses_builtin(x, :major_length) ||
-            _has_op(x, ref_centroid) || _has_op(x, ref_separation)
-    end
+    geometric(x) = _reads_moments(x) || _has_op(x, copy_displacement)
     needs_moments = !isempty(_p(sys, :divisions)) || !isempty(relationships) ||
         !isempty(converts) || any(
         geometric, Any[
@@ -971,6 +1066,7 @@ function _compile_bound(
     scanned = Any[
         all_exprs..., (d.when for d in _p(sys, :divisions))...,
         (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., last.(edge_terms)...,
         (u.eq.lhs for u in _p(sys, :updates) if u.phase === :on_copy)..., (
@@ -982,6 +1078,7 @@ function _compile_bound(
     for x in scanned, n in _ANGLE_ONLY
         _uses_builtin(x, n) && throw(_angle_only_error(n, "`$(Symbolics.wrap(x))`"))
     end
+    foreach(x -> _check_orientation_dims(x, length(_p(sys, :lattice).dims)), scanned)
     append!(scanned, last.(angle_terms))
     _check_relationship_queries(scanned, relationships)
     uses_surface = any(x -> _uses_builtin(x, :surface), scanned)
@@ -1021,10 +1118,7 @@ function _compile_bound(
                     for d in _p(sys, :drives)
             )...,
             (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
-            (
-                x for d in _p(sys, :divisions)
-                    for x in (d.along isa Tuple ? d.along : (d.along,))
-            )...,
+            (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         ]
     )
     (uses_pieces || uses_pieces_full) && !isempty(converts) && throw(
@@ -1052,6 +1146,19 @@ function _compile_bound(
             _uses_builtin(x, :cluster_volume) ||
             _has_op(x, cluster_integral_sum), scanned
     )
+    # `@create` (D-345): its sites move through the model's commit, which has no
+    # connectivity check and keeps no cluster root
+    if !isempty(_p(sys, :creates)) && (uses_pieces || uses_pieces_full || uses_clusters)
+        _located(sys, first(_p(sys, :creates))) do
+            throw(
+                PottsCompileError(
+                    "@create: a model with `@create` cannot read the cell-scope " *
+                        "`pieces`/`largest_piece` trackers or use compartment clusters; " *
+                        "a created cell's sites move without them"
+                )
+            )
+        end
+    end
     (uses_surface || uses_cluster_surface) && !haskey(relations, :surface) &&
         (relations[:surface] = _p(sys, :lattice).neighborhood)
     radius_read = 1
@@ -1098,6 +1205,17 @@ function _compile_bound(
     source_read = -1
     source_write = -1
     oncopy = get(updates, (:on_copy, :proposal), Update[])
+    relrad(spec) = spec isa ShellRelation ? 1 :
+        rad(spec isa RelationRef ? _p(sys, :relations)[spec.name] : spec)
+    # neighbor writes (D-051 Q7): the commit writes up to `write_radius` from the target,
+    # and a read anchored at a written neighbor `n` reaches that much further
+    _check_neighbor_writes(sys, oncopy, lat)
+    neighbor_radius = Dict{Any, Int}()
+    for u in oncopy
+        w = _neighbor_write(u)
+        w === nothing || (neighbor_radius[_unwrap(w.n)] = relrad(w.relation))
+    end
+    write_radius = maximum(values(neighbor_radius); init = 0)
     for x in Any[
             (drive === nothing ? () : (drive,))..., (
                 c.expr
@@ -1107,23 +1225,21 @@ function _compile_bound(
             _p(sys, :sweep).temperature,
         ]
         for (ni, anchor) in _gathers(x)
-            spec = ni.options.relation
-            r = if spec isa ShellRelation
-                1
-            else
-                rad(spec isa RelationRef ? _p(sys, :relations)[spec.name] : spec)
-            end
+            r = relrad(ni.options.relation)
+            beyond = Ref(0)
+            _walk(y -> (beyond[] = max(beyond[], get(neighbor_radius, y, 0))), anchor)
             if _uses_builtin(anchor, :source)
                 source_read = max(source_read, r)
             else
-                radius_read = max(radius_read, r)
+                radius_read = max(radius_read, r + beyond[])
             end
         end
     end
     # `act[source] ~ …` writes at the source
     for u in oncopy
         idx = arguments(_unwrap(u.eq.lhs))[2]
-        _uses_builtin(idx, :source) && (source_write = max(source_write, 0))
+        _neighbor_write(u) === nothing && _uses_builtin(idx, :source) &&
+            (source_write = max(source_write, 0))
     end
 
     # fields step double-buffered; synchronous updates read previous values from snapshots
@@ -1204,7 +1320,7 @@ function _compile_bound(
         uses_euler_full,
         euler_full_column, cluster_division,
         needs_moments, relations, contact_spec, proposal_spec, gather_names,
-        Footprint(; read = radius_read, source_read, source_write),
+        Footprint(; read = radius_read, write = write_radius, source_read, source_write),
         scratch, schedule, pre_snapshots, update_pops, energy_snapshots,
         cell_ode_pops, discrete, discrete_pops,
         contact_trackers, authored, ode_systems, initialization, uses_pieces,
@@ -1761,6 +1877,60 @@ end
 # integer (0: none), or a choice between them
 # `@transition` and `@retire`: cell-scope conditions; a transition's target is a kind of
 # the model and its state rules set distinct cell variables
+# What a division plane may not read: it is evaluated for each dividing cell inside the
+# lifecycle, which maintains no gathers, folds, integrals, histories, bounded draws or cell
+# references for it
+const _ALONG_REFUSED = Any[
+    gather, population, cell_integral, cluster_integral_sum, history_lag, history_window,
+    random_normal_above, cell_alive, cluster_sibling, as_ref, ref_centroid, ref_separation,
+]
+"""
+A division plane `along = (n₁, …)`: one component per lattice axis, not the zero vector,
+each a number or a cell-scope expression of the dividing cell (its variables, built-ins,
+parameters, `mcs`, `centroid` and `rand()`).
+"""
+function _check_along(d::DivideRule, N)
+    d.along isa Tuple || return nothing
+    length(d.along) == N || throw(
+        PottsCompileError(
+            "@divide: `along` has $(length(d.along)) components; the lattice has $N axes"
+        )
+    )
+    all(v -> v isa Real && !(v isa Num) && iszero(v), d.along) && throw(
+        PottsCompileError(
+            "@divide: `along = $(d.along)` is the zero vector; a plane needs a normal"
+        )
+    )
+    for v in d.along
+        v isa Real && !(v isa Num) && continue
+        _check_names(
+            v, _CELL_BUILTINS, "a division plane (`along`)"; between_copies = true
+        )
+        found = Ref{Any}(nothing)
+        _walk(_unwrap(v)) do y
+            iscall(y) || return
+            op = operation(y)
+            (_is_one_of(op, _ALONG_REFUSED) || op isa RelationshipQuery) &&
+                (found[] = op)
+        end
+        found[] === nothing || throw(
+            PottsCompileError(
+                "@divide: `along` reads " *
+                    (found[] isa Function ? "`$(nameof(found[]))`" : "a relationship") *
+                    "; a division plane is an expression of the dividing cell's own \
+                    variables, built-ins, parameters, `mcs`, `centroid` and `rand()`"
+            )
+        )
+        any(((r, _),) -> r === :contact_count, _uses(v)) && throw(
+            PottsCompileError(
+                "@divide: `along` reads `count(… for _ in contacts)`; a division plane \
+                    does not read contact folds"
+            )
+        )
+    end
+    return nothing
+end
+
 function _check_event_rules(sys::PottsSystem)
     nk = length(_p(sys, :kinds)) - 1
     for r in _p(sys, :retirements)
@@ -1771,6 +1941,7 @@ function _check_event_rules(sys::PottsSystem)
             _check_retire_target(r)
         end
     end
+    _check_create_rules(sys)
     isempty(_p(sys, :transitions)) && return nothing
     # the columns that a transition writes: another cell's transition may write them while
     # this one runs (a division's rules and the new kinds are written in a later launch)
@@ -1823,6 +1994,76 @@ function _check_event_rules(sys::PottsSystem)
         end
     end
     return nothing
+end
+
+# `@create` (D-345): a model-scope condition and ball, the ball's center with one
+# coordinate per lattice axis, a cell kind of the model, and state rules that set distinct
+# cell variables (not a kind)
+function _check_create_rules(sys::PottsSystem)
+    nk = length(_p(sys, :kinds)) - 1
+    N = length(_p(sys, :lattice).dims)
+    for r in _p(sys, :creates)
+        _located(sys, r) do
+            _check_names(r.when, (:mcs,), "a creation condition"; between_copies = true)
+            foreach(
+                x -> _check_names(x, (:mcs,), "the ball of @create"; between_copies = true),
+                [r.center; r.radius]
+            )
+            length(r.center) == N || throw(
+                PottsCompileError(
+                    "@create: the center of `Sphere(center, r)` has \
+                        $(length(r.center)) coordinate(s); the lattice has $N axes"
+                )
+            )
+            k = _create_kind(sys, r)
+            1 <= k <= nk || throw(
+                PottsCompileError(
+                    "@create: the kind $k is not a cell kind of the model (kinds 1 to $nk)"
+                )
+            )
+            seen = Set{Symbol}()
+            for (x, v) in r.rules
+                _is_kind_target(x) && throw(
+                    PottsCompileError(
+                        "@create: `kind => …`; the new cell's kind is the rule's kind, \
+                            `@create b …`"
+                    )
+                )
+                i = info(x)
+                (i !== nothing && i.role === :cell) || throw(
+                    PottsCompileError(
+                        "@create: a state rule sets a cell variable; `$x` is " *
+                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                    )
+                )
+                i.name in seen && throw(
+                    PottsCompileError("@create: `$(i.name)` is set twice in one rule")
+                )
+                push!(seen, i.name)
+                _is_ref_var(x) && _check_ref_value(i.name, v)
+                _check_names(v, _CELL_BUILTINS, "a creation value"; between_copies = true)
+            end
+        end
+    end
+    return nothing
+end
+
+# the kind number of a creation rule (a kind name resolved against `@kinds`)
+function _create_kind(sys::PottsSystem, r::CreateRule)
+    r.kind isa Integer && return Int(r.kind)
+    j = findfirst(==(r.kind), _p(sys, :kinds))
+    j === nothing || return j - 1
+    any(g -> g.name === r.kind, _p(sys, :kind_classes)) && throw(
+        PottsCompileError(
+            "@create: the kind `$(r.kind)` is a kind class; a creation takes one kind"
+        )
+    )
+    throw(
+        PottsCompileError(
+            "@create: the kind `$(r.kind)` is not a kind of the model; the kinds are " *
+                join(("`$k`" for k in _p(sys, :kinds)[2:end]), ", ")
+        )
+    )
 end
 
 # `@retire … sites => ref`: `ref` is a reference of the retiring cell, read at that cell
@@ -2090,8 +2331,9 @@ function _cell_delta(E, dv::Int; after = Dict{Any, Any}())
         _unwrap(B.volume) => B.volume + dv, _unwrap(B.surface) => B.surface + DSURFACE,
         _unwrap(B.cluster_volume) => B.cluster_volume + dv,
         _unwrap(B.cluster_surface) => B.cluster_surface + DCSURFACE,
-        _unwrap(B.major_length) =>
-            DMAJOR,
+        _unwrap(B.major_length) => DMAJOR, _unwrap(B.minor_length) => DMINOR,
+        _unwrap(B.eccentricity) => DECCENTRICITY, _unwrap(B.orientation) => DORIENTATION,
+        _unwrap(B.polar_moment) => DPOLAR,
         _unwrap(B.euler) => B.euler + DEULER, _unwrap(B.euler_full) =>
             B.euler_full + DEULER_FULL,
         # not deltas: the exact after-values of the copy
@@ -2280,6 +2522,11 @@ function _describe_text(r::RetireRule, kinds = nothing)
     return "@retire $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
         = $(r.when)$to"
 end
+function _describe_text(r::CreateRule, kinds = nothing)
+    fz = r.frozen === :skip ? "" : ", frozen = :$(r.frozen)"
+    return "@create $(_kind_list((r.kind,), kinds))$(_cadence_string(r.every)) when = \
+        $(r.when), at = Sphere(($(join(r.center, ", "))), $(r.radius))$fz"
+end
 _cadence_string(n) = n == 1 ? "" : " Every($n)"
 _describe_text(x, ::Any) = _describe_text(x)
 function _describe_text(r::LinkRule)
@@ -2352,8 +2599,12 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                     (u.eq.lhs, u.eq.rhs)
                 )
                 env = _proposal_env(T, rn)
-                lower(u.eq.rhs, env)
-                _write(_unwrap(u.eq.lhs), :v, env)
+                if _neighbor_write(u) === nothing
+                    lower(u.eq.rhs, env)
+                    _write(_unwrap(u.eq.lhs), :v, env)
+                else
+                    _neighbor_commit(u, env)
+                end
             else
                 r = info(_unwrap(u.eq.lhs)).role
                 renv = if r === :cell
@@ -2389,9 +2640,9 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     for d in _p(sys, :divisions)
         _located(sys, d) do
             lower(d.when, cellenv)
+            foreach(x -> lower(x, cellenv), _along_exprs(d))
             foreach(
-                ((x, r),) -> r isa Split ||
-                    lower(r, _cell_env(T, :parent, rn; mcs = :mcs, key = :key)),
+                ((x, r),) -> r isa Split || _division_values(r, T, rn),
                 d.rules
             )
         end
@@ -2409,6 +2660,15 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             lower(r.when, cellenv)
             _retire_ref(r) && lower(r.to, cellenv)
             foreach(((_, v),) -> lower(v, cellenv), r.writes)
+        end
+    end
+    for r in _p(sys, :creates)
+        _located(sys, r) do
+            menv = _model_env(T, rn; key = :key)
+            foreach(x -> lower(x, menv), [r.when; r.center; r.radius])
+            k = _create_kind(sys, r)
+            env = _cell_env(T, :d, rn; kind = :(Int32($k)), mcs = :mcs, key = :key)
+            foreach(((_, v),) -> lower(v, env), r.rules)
         end
     end
     for r in _p(sys, :link_rules)
@@ -2442,11 +2702,13 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             ),
             (u -> u.eq.rhs, _p(sys, :updates)), (eq -> eq.rhs, _p(sys, :equations)),
             (
-                d -> [d.when; [r for (_, r) in d.rules if !(r isa Split)]],
+                d -> [
+                    d.when; _along_exprs(d); [r for (_, r) in d.rules if !(r isa Split)]
+                ],
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)),
+            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
             (_convert_exprs, _p(sys, :converts)), (r -> r.when, _p(sys, :link_rules)),
         )
         foreach(
@@ -2473,7 +2735,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)),
+            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
             (r -> r.when, _p(sys, :link_rules)), (b -> b.next, _p(sys, :discrete)), (
                 o -> o.rhs, _p(sys, :observed),
             ),
@@ -2548,6 +2810,128 @@ function _energy_centroid_error(name)
             "reads and that shift is not part of ΔH; read it in cell " *
             "updates or @observed, or use `displacement(c, k)` in a @drive"
     )
+end
+
+"""
+Neighbor writes (D-051 Q7, `_neighbor_update`): `x[n] ~ … for n in R(target)` sets a site
+variable or field at the sites of a relation around the target. The commit computes every
+value from the state before its writes, so a neighbor write reads a neighbor-written
+variable only at the target or, its own variable, at its own site `n`. A variable has one
+neighbor write, and besides it only a write at the target. `lat` is the core lattice.
+"""
+function _check_neighbor_writes(sys, oncopy, lat)
+    written = Dict{Symbol, Any}()                 # name => the bound site of its write
+    for u in oncopy
+        w = _neighbor_write(u)
+        w === nothing && continue
+        lhs = _neighbor_lhs_string(w)
+        i = info(w.x)
+        _located(sys, u) do
+            i.role in (:site, :field) || throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: a neighbor write sets a site variable or field at \
+                        the sites around the target; `$(i.name)` is a $(i.role) variable \
+                        (write a cell variable at `new` or `old`)"
+                )
+            )
+            haskey(i.options, :lattice_level) && throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: `$(i.name)` has `lattice_level = \
+                        $(i.options.lattice_level)`, and a node of its grid holds a block \
+                        of sites; a neighbor write sets a site-level variable or field"
+                )
+            )
+            isequal(_unwrap(w.anchor), _unwrap(B.target)) || throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: a neighbor write runs over a relation at the \
+                        target, `for n in R(target)`; the spacing of the checkerboard is \
+                        counted from the target"
+                )
+            )
+            if !(w.relation isa ShellRelation)
+                spec = w.relation isa RelationRef ? _p(sys, :relations)[w.relation.name] :
+                    w.relation
+                any(o -> all(iszero, o), CP.relation(spec, lat).offsets) && throw(
+                    PottsCompileError(
+                        "@on_copy `$lhs`: the relation includes the target itself \
+                            (`include_self = true`); write the target with `$(i.name)\
+                            [target] ~ …` and the neighbors over a relation without it"
+                    )
+                )
+            end
+            haskey(written, i.name) && throw(
+                PottsCompileError(
+                    "@on_copy `$lhs`: `$(i.name)` already has a neighbor write; write it \
+                        over one relation, in one equation"
+                )
+            )
+        end
+        written[i.name] = _unwrap(w.n)
+    end
+    isempty(written) && return nothing
+    for u in oncopy
+        _neighbor_write(u) === nothing || continue
+        x, idx = arguments(_unwrap(u.eq.lhs))
+        i = info(x)
+        (
+            i !== nothing && haskey(written, i.name) &&
+                !isequal(_unwrap(idx), _unwrap(B.target))
+        ) || continue
+        _located(sys, u) do
+            throw(
+                PottsCompileError(
+                    "@on_copy writes `$(_indexed_string(_unwrap(u.eq.lhs)))` and a \
+                        neighbor write of `$(i.name)`; besides its neighbor write, a \
+                        variable is written at the target only (`$(i.name)[target] ~ …`)"
+                )
+            )
+        end
+    end
+    for u in oncopy
+        w = _neighbor_write(u)
+        w === nothing && continue
+        own = (info(w.x).name, _unwrap(w.n))
+        for x in (u.eq.rhs, w.cond)
+            bad = _neighbor_read(x, written, own)
+            bad === nothing || _located(sys, u) do
+                throw(
+                    PottsCompileError(
+                        "@on_copy `$(_neighbor_lhs_string(w))` reads `$bad`, which a \
+                            neighbor write sets: the copy's writes land one neighbor \
+                            after another, so a neighbor write reads a neighbor-written \
+                            variable at the target, or its own variable at its own site \
+                            `n`; snapshot other reads in an aux variable at @before_mcs"
+                    )
+                )
+            end
+        end
+    end
+    return nothing
+end
+# the first read in `x` of a neighbor-written variable (`written`) other than at the target
+# or, for the write's own variable `own[1]`, at its bound site `own[2]`; `nothing` if none
+function _neighbor_read(x, written, own)
+    x = _unwrap(x)
+    x isa SymbolicUtils.BasicSymbolic || return nothing
+    if iscall(x) && operation(x) === value_at && length(arguments(x)) == 2
+        v, idx = map(_unwrap, arguments(x))
+        iscall(v) && operation(v) isa ModelingToolkitBase.Pre &&
+            (v = _unwrap(arguments(v)[1]))
+        i = info(v)
+        if i !== nothing && haskey(written, i.name)
+            isequal(idx, _unwrap(B.target)) && return nothing
+            i.name === own[1] && isequal(idx, own[2]) && return nothing
+            return x
+        end
+    end
+    i = info(x)
+    i !== nothing && i.role in (:site, :field) && haskey(written, i.name) && return x
+    (iscall(x) && !_is_quantity_call(i)) || return nothing
+    for a in arguments(x)
+        bad = _neighbor_read(a, written, own)
+        bad === nothing || return bad
+    end
+    return nothing
 end
 
 # `centroid(c, k)` and `separation` in copy scope: drives read them before the copy

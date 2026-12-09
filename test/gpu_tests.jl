@@ -794,3 +794,146 @@ end
         @test total_energy(prob, u) == sum((v - 3 - div(v, 3))^2 for v in V)
     end
 end
+
+@testitem "moment-tensor descriptors on the device (Float32)" setup = [GpuSetup] tags = [
+    :potts, :gpu,
+    :device,
+] begin
+    # Run `M` on the device and compare its after-MCS columns `cols` (column => descriptor)
+    # with the host's values, from moments recomputed from the final ownership (the tracked
+    # sums are not read there); then compare the device trackers with the recomputed ones.
+    function check_device(M, σ, ncell, cols; rtol)
+        prob = PottsProblem(
+            M, [ownership => σ, kind => fill(:A, ncell)], (0, 6); seed = 1, T = Float32
+        )
+        backend = PottsDevices.device_backend()
+        u = solve(prob, CheckerboardCPM(); backend).u[end]
+        lat = prob.lattice
+        own = Array(u.ownership)
+        @test own != σ                                          # the cells moved
+        fresh = merge(
+            CorePotts.init_moments(own, lat, ncell),
+            (; volume = Int32[count(==(c), own) for c in 1:ncell])
+        )
+        for (col, f) in cols
+            got = Array(getfield(u.cell, col))[1:ncell]
+            @test eltype(got) === Float32
+            @test got ≈ [f(Float64, fresh, lat, c) for c in 1:ncell] rtol = rtol
+        end
+        host = (;
+            volume = Array(u.cell.volume), m1 = Array(u.cell.m1), m2 = Array(u.cell.m2),
+        )
+        @test [CorePotts.polar_moment(Float64, host, lat, c) for c in 1:ncell] ≈
+            [CorePotts.polar_moment(Float64, fresh, lat, c) for c in 1:ncell]
+        return nothing
+    end
+    @testset "2D (square, hex)" begin
+        σ = zeros(Int32, 24, 24)
+        σ[3:7, 4:7] .= 1
+        σ[12:18, 10:12] .= 2
+        σ[20:23, 20:24] .= 3
+        cols = (
+            :e => CorePotts.eccentricity, :o => CorePotts.orientation,
+            :m => CorePotts.minor_length, :pm => CorePotts.polar_moment,
+        )
+        for geometry in (Square(), Hexagonal())
+            check_device(MetalShape(; name = :s, geometry), σ, 3, cols; rtol = 1.0e-4)
+        end
+    end
+    @testset "3D: the 3×3 eigensolver in Float32" begin
+        σ = zeros(Int32, 16, 16, 16)
+        σ[3:6, 3:6, 3:5] .= 1
+        σ[9:12, 10:13, 8:10] .= 2
+        cols = (
+            :e => CorePotts.eccentricity, :m => CorePotts.minor_length,
+            :pm => CorePotts.polar_moment,
+        )
+        # the trigonometric eigensolver loses a little more in Float32 than the 2×2 one
+        check_device(MetalShape3(; name = :s3), σ, 2, cols; rtol = 1.0e-3)
+    end
+end
+
+@testitem "angle terms on the device: CheckerboardCPM with live reads (Float32)" setup = [
+    GpuSetup,
+] tags = [:potts, :gpu, :device] begin
+    # D-370: the device checkerboard reads other cells live, angle terms included. A chain
+    # of six cells in a zigzag relaxes under a bending term β (π − angle)². The bend
+    # Σ (π − angle)² after 200 MCS, from centroids recomputed from the ownership, must agree
+    # between the device (Float32) and the CPU checkerboard (Float64; the lattice has fewer
+    # blocks than one workgroup, so the CPU phases run in order and see every copy) within
+    # 20 % of the CPU effect of a 4× weaker term (β = 40 against β = 10). This is a device
+    # angle-term strength check, not a D-332 tier 2 test: it compares one observable against
+    # the CPU checkerboard, not the margins of tier 2 against SequentialCPM.
+    # Negative control: the device run with the weaker term must fail the same check.
+    # Calibration on the CPU (64 seeds): bend 0.33 ± 0.23 (SD) at β = 40, 3.6 ± 2.7 at
+    # β = 10, 11 ± 5 at β = 0, from 2.3 at the start.
+    # Resolution: interpolated from this calibration, a device term about 37 % weaker than
+    # set (an effective β of about 25 against 40) would still pass.
+    using Statistics: mean
+    @potts_model DeviceChain begin
+        @kinds medium seg
+        @parameters begin
+            β = 40.0
+            J[kind, kind] = [0 10; 10 4]
+        end
+        @relationship chain(cell, cell) ordered = true
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - 25)^2
+            contacts => J[kind, neighbor_kind]
+            edges(chain) => (distance - 5)^2
+            angles(chain) => β * (π - angle)^2
+        end
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ = zeros(Int32, 40, 24)
+    for c in 1:6
+        x0, y0 = 2 + 5 * (c - 1), 6 + (iseven(c) ? 2 : 0)
+        σ[x0:(x0 + 4), y0:(y0 + 4)] .= c
+    end
+    links = [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6)]
+    op = [ownership => σ, kind => fill(:seg, 6), :chain => links]
+    cpu = PottsProblem(DeviceChain(; name = :c), op, (0, 200))
+    dev = PottsProblem(DeviceChain(; name = :d), op, (0, 200); T = Float32)
+    lat = cpu.lattice
+    # Σ (π − angle)² over the four triples, from the final ownership
+    function bend(u)
+        own = Array(u.ownership)
+        fresh = merge(
+            CorePotts.init_moments(own, lat, 6),
+            (; volume = Int32[count(==(c), own) for c in 1:6])
+        )
+        cen = c -> CorePotts.centroid(Float64, fresh, lat, c)
+        return sum(
+            (π - CorePotts.pivot_angle(Float64, lat, cen(q - 1), cen(q), cen(q + 1)))^2
+                for q in 2:5
+        )
+    end
+    backend = PottsDevices.device_backend()
+    function on_device(seed, β)
+        sol = solve(remake(dev; seed, p = [:β => β]), CheckerboardCPM(); backend)
+        @test Symbol(sol.retcode) === :Success
+        u = sol.u[end]
+        @test Array(u.cell.volume)[1:6] == [count(==(c), Array(u.ownership)) for c in 1:6]
+        @test Array(u.cell.links__chain) == dev.u0.cell.links__chain
+        return bend(u)
+    end
+    function on_cpu(seed, β)
+        return bend(solve(remake(cpu; seed, p = [:β => β]), CheckerboardCPM()).u[end])
+    end
+    n = 64
+    cpu_on = [on_cpu(seed, 40.0) for seed in 1:n]
+    cpu_weak = [on_cpu(seed, 10.0) for seed in 1:n]
+    dev_on = [on_device(seed, 40.0f0) for seed in 101:(100 + n)]
+    dev_weak = [on_device(seed, 10.0f0) for seed in 101:(100 + n)]
+    effect = mean(cpu_weak) - mean(cpu_on)
+    margin = 0.2 * effect
+    on = stat_accept(dev_on, cpu_on; margin, alpha = 1.0e-3)
+    weak = stat_accept(dev_weak, cpu_on; margin, alpha = 1.0e-3)
+    @info "angle terms, device vs CPU checkerboard" mean(cpu_on) mean(cpu_weak) mean(
+        dev_on
+    ) mean(dev_weak) margin on.pvalue weak.pvalue
+    @test effect > 1.0                    # the term straightens the chain on the CPU
+    @test on.pass
+    @test !weak.pass                      # negative control: a 4× weaker term
+end

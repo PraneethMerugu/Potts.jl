@@ -1071,6 +1071,77 @@ function _check_aliasing(offs, l::Lattice{N}) where {N}
     return nothing
 end
 
+"""
+    per_length_scale(spec, lattice) -> Float64
+
+The per-length constant of the relation `spec` on `lattice`: the mean number of unordered
+neighbor pairs that cross a straight interface of unit length (2D) or unit area (3D),
+averaged over the interface orientations (Magno, Grieneisen & Marée 2015).
+
+A contact or surface count divided by it is in units of boundary length, in lattice units
+(one site spacing is 1). The constant is `ρ ⟨|cos θ|⟩ Σₒ ‖o‖ / 2` over the offsets `o`,
+with `⟨|cos θ|⟩ = 2/π` in 2D and `1/2` in 3D, and the site density `ρ` (1 on square and
+cubic lattices, `2/√3` on a hexagonal lattice). For `NeighborOrder` 1–8 it is within
+0.05 % of the square, hexagonal and cubic tables of Morpheus
+(`CPMShape::BoundaryLengthScaling`); the square orders 1–4 give 1.273, 3.074, 5.620 and
+11.31.
+
+The value is host-side only: the symbolic layer folds it into a model expression.
+
+# Arguments
+- `spec`: an [`AbstractRelationSpec`](@ref) or a resolved relation. A [`Weighted`](@ref)
+  spec or a weighted relation throws an
+  `ArgumentError`, and so does a relation whose offsets are not symmetric.
+- `lattice::Lattice`: a 2D or 3D lattice.
+
+# Examples
+```jldoctest
+julia> using CorePotts
+
+julia> round(CorePotts.per_length_scale(NeighborOrder(2), Lattice((10, 10))); digits = 3)
+3.074
+```
+
+See also [`relation`](@ref), [`NeighborOrder`](@ref).
+"""
+function per_length_scale(spec::AbstractRelationSpec, l::Lattice)
+    return _per_length_scale(_offsets(spec, l), l)
+end
+function per_length_scale(r::Relation, l::Lattice)
+    r.weights === nothing || _weighted_per_length()
+    return _per_length_scale(collect(r.offsets), l)
+end
+per_length_scale(::Weighted, ::Lattice) = _weighted_per_length()
+function _weighted_per_length()
+    throw(
+        ArgumentError(
+            "a per-length scale is defined for unweighted relations; a weighted relation \
+                has no single boundary-length constant. Use an unweighted symmetric \
+                relation, or drop `per_length` and scale the weights by hand"
+        )
+    )
+end
+function _per_length_scale(offs, l::Lattice{N}) where {N}
+    N in (2, 3) || throw(
+        ArgumentError(
+            "a per-length scale needs a 2D or 3D lattice, got $(N)D. Drop `per_length` \
+                on a 1D lattice: a boundary there is a point, with no length"
+        )
+    )
+    all(o -> map(-, o) in offs, offs) || throw(
+        ArgumentError(
+            "a per-length scale needs a symmetric relation (every offset with its \
+                negation), got $offs. Add the negated offsets to the relation, or drop \
+                `per_length` and scale the energy by hand"
+        )
+    )
+    len(o) = sqrt(sum(abs2, _embed(l.geometry, Float64.(o))))
+    total = sum(len, offs; init = 0.0)
+    mean_cos = N == 2 ? 2 / π : 0.5
+    density = l.geometry isa Hexagonal ? 2 / sqrt(3) : 1.0
+    return density * mean_cos * total / 2
+end
+
 # ---------------------------------------------------------------------------------------
 # Site lists and site counts (D-253): `Int32` below 2³¹ − 1 sites, `Int64` from there. Below
 # the bound every site index, every count of sites and one past either fit in `Int32`

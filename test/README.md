@@ -62,6 +62,7 @@ These variables are for tools and logs:
 | `POTTS_TEST_ORDER` | the order of the test files: `default`, `reverse`, or `random[:seed]` |
 | `POTTS_TEST_PASSLOG` | a file that gets one line per top-level testset of each item: item, testset, and the counts of pass, fail, error and broken results |
 | `POTTS_TEST_END_EXPR_FILE` | a file with one Julia expression that runs after every item |
+| `POTTS_TEST_FILTERED` | set by the runner for the items it runs: `true` when a name pattern, tags, a file or a shard narrows them. On a filtered run, the device IR scan does not require a compiled kernel of its suite, and `GROUP=GPU` does not run `device_coverage.jl` |
 | `POTTS_DEVICE_IR_DIR` | the directory of the device code that GROUP=GPU scans (a temporary directory when not set); the gate sets it for its GPU lanes (`<logs>/device-ir`) |
 
 Each runner takes one form of group name. A package's runner (`lib/<Package>/test`) takes
@@ -185,7 +186,7 @@ the same variables. The subprocess gets `--check-bounds=auto` unless the caller 
 | `Potts_qa` | the `:qa` items of `Potts` |
 | `Potts_gpu` | the items of `Potts` that name a device (`:device`) and the device files' items (`:gpu`), on one device |
 | `Multithreaded` | the `:multithreaded` items, in the calling process; run with `julia -t 4` |
-| `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `Potts_gpu` on one device (`POTTS_GPU`, else the platform's), without the `:qa` items; on ROCm, then `device_coverage.jl` |
+| `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `Potts_gpu` on one device (`POTTS_GPU`, else the platform's), without the `:qa` items; on ROCm, then `device_coverage.jl` (not on a run that a name pattern, tags, a file or a shard filters) |
 | `GPU_corepde`, `GPU_potts` | the two halves of `GPU` (`CorePotts_gpu` and `LatticePDE_gpu`; `Potts_gpu` and `LatticeFields_gpu`), as `GPU` runs them but without `device_coverage.jl`; the gate's GPU lanes |
 | `Gate` | the gate: suites in parallel lanes (see above); not part of `All` |
 | `<Package>` | the `All` group of `lib/<Package>/test` |
@@ -258,7 +259,9 @@ under Kaimon it runs only with an item-name pattern.
 - `package = "<Package>"`: the `All` group of `lib/<Package>/test`, in a subprocess.
 - `groups = [...]`: these groups in turn. With `device = true` they share one device; with
   `qa = false` they skip the `:qa` items; `rocm_check` names a script that runs last, on
-  ROCm only.
+  ROCm only, and only when no name pattern, tags, file or shard filters the run (a
+  filtered run compiles only some kernels); otherwise the run logs one line that says why
+  the check did not run.
 - The gate: `max_lanes` (default 5; the root table sets 6), `lane_timeout` (seconds,
   default 5400), optionally `rocm_check` with `rocm_check_set` (the device check above; the
   two go together, the set must be a lane set, and the script must exist), and one

@@ -6,7 +6,7 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 
 | Domain | Sum over | Names in scope |
 |---|---|---|
-| `cells(k₁, k₂, …)`, `cells` | every live cell of those kinds (all kinds) | `volume`, `surface`, `major_length`, `kind`, `id`, cell variables (`x`, or `x[c]`) |
+| `cells(k₁, k₂, …)`, `cells` | every live cell of those kinds (all kinds) | `volume`, `surface`, `major_length`, `minor_length`, `eccentricity`, `orientation`, `polar_moment`, `kind`, `id`, cell variables (`x`, or `x[c]`) |
 | `contacts`, `contacts(rel)` | every unordered pair of neighboring sites with different owners, once | `kind`, `neighbor_kind`, `owner`, `neighbor_owner`, `weight`; site and field variables as `x` and `neighbor(x)`; cell variables of both sides as `y[owner]`, `y[neighbor_owner]` |
 | `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables |
 | `edges(rel)` | every link of a relationship | `a`, `b`, `distance`, edge variables |

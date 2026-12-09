@@ -140,6 +140,9 @@ end
 
 - Dimension comes from `dims`; all generated code is `N`-generic. 1D, 2D and 3D are
   tested; nothing in the compiler assumes `N == 2`.
+- `spacing` scales Cartesian quantities only: positions, `centroid`, `distance` and the
+  field domains. `volume`, `surface` and contact pairs count sites and pairs, and
+  `per_length` (§12.1) is in lattice units.
 - `geometry = Square()` (default, cubic in 3D) or `Hexagonal()` (2D; 7 published
   Morpheus models use it). Relations are defined per geometry.
   **Hexagonal (implemented).**
@@ -403,6 +406,30 @@ end
   cadence is an error that suggests `+=`. In `extend`, an extension's update of a target
   replaces the base's, and its equation or observed quantity of the same name replaces the
   base's. Structural replacement is therefore explicit: redeclare the target.
+- **Neighbor writes at a copy (implemented, D-051 Q7).** An `@on_copy` line can write a site
+  or field variable at the sites of a relation around the target:
+  ```julia
+  @on_copy begin
+      (O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)
+      O2[target] ~ ifelse(nfree > 0, 0, O2[target])
+  end
+  ```
+  - The form is a parenthesized generator over one relation at `target`, with an optional
+    `if` filter. The body is `x[n] ~ e` or a compound write (`x[n] += e`, read as
+    `x[n] ~ Pre(x[n]) + e`).
+  - The commit computes every value from the state before its writes. So a neighbor
+    write reads a neighbor-written variable only at the target, or its own variable at
+    its own site `n`. A read elsewhere, such as a fold of `x` around `n`, is an error.
+  - A variable has one neighbor write. Besides that write it may be written only at the
+    target (`x[target] ~ …`), not at the source.
+  - Only site and field variables can be written: not cell or model variables, and not
+    `lattice_level` fields. The relation must not include the target (`include_self`).
+  - No energy may read a neighbor-written variable, because ΔH does not apply the write.
+  - `SequentialCPM` runs neighbor writes exactly. The relation's radius is the
+    footprint's write distance, and a written site also counts as read, so
+    `CheckerboardCPM` spaces its active sub-regions by the read plus the write distance:
+    no two work items read or write each other's sites (exact per copy,
+    `CorePotts.Footprint`). A minimal multi-seed case passes D-332 tier 2.
 - Neighbourhood expressions are generator comprehensions over a relation, in any scope:
   ```julia
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])
@@ -956,6 +983,22 @@ end
 
 - `per_length = true` divides by the lattice/neighborhood constant so energies are per unit
   boundary length (square orders 1–4: 1.273, 3.074, 5.620, 11.31; computed for any relation).
+  The constant is `CorePotts.per_length_scale(spec, lattice)`: the mean number of unordered
+  pairs that cross a unit length (2D) or unit area (3D) of a straight interface,
+  `ρ ⟨|cos θ|⟩ Σₒ ‖o‖ / 2`, with `⟨|cos θ|⟩ = 2/π` in 2D and `1/2` in 3D and site density
+  `ρ` (1 square and cubic, `2/√3` hex). Compilation folds `1/c` into the term as a number.
+  For `NeighborOrder` 1–8 it is within 0.05 % of Morpheus's square, hex and cubic
+  tables (§12.9).
+  `contacts(r; per_length = true)` uses relation `r`; `surface(; per_length = true)` and
+  `surface(c; per_length = true)` use the surface relation. A `Weighted` or asymmetric
+  relation and a 1D lattice are compile errors.
+- `per_length` lengths are in **lattice units** (one site spacing is 1), as Morpheus's
+  node lengths are. `surface`, `volume` and contact pairs count sites and pairs, so an
+  isotropic `@lattice spacing = (h, h)` does not change them or `per_length`; to get a
+  physical length, multiply by `h` (`h^2` for a 3D area) in the term. Only Cartesian
+  quantities (`centroid`, `distance`, positions, field domains) use `spacing`. With
+  anisotropic `spacing`, `per_length` is a compile error: use one spacing on all axes, or
+  drop `per_length` and scale `J` by hand.
 - Temperature may be a scalar, `T[kind]`, or cell state; the copy uses
   `combine(T_source, T_target)` (default `min`), and medium never contributes.
 - At `T ≤ 0`: accept if `ΔH < offset`, reject if `>`, accept with probability ½ at equality
@@ -1066,6 +1109,37 @@ cell's sites in 2D (Merks et al. 2006, Eq. 5) and `2√(5λ₁)` in 3D, from the
 trackers. In an energy its ΔH is exact: `CorePotts.major_length_after` evaluates the length
 with the target site added or removed. The length constraint is
 `cells(k) => λ_L * (major_length - L)^2`.
+
+**Implemented (W5.3a):** `minor_length`, `eccentricity`, `orientation` and `polar_moment` are
+cell built-ins like `major_length`. All five come from the same integer moment sums, in
+Cartesian coordinates on a hexagonal lattice, with `λ₁ ≥ … ≥ λ_min` the eigenvalues of the
+covariance:
+
+- `minor_length`: `4√λ_min` in 2D, `2√(5λ_min)` in 3D.
+- `eccentricity`: `√(1 − λ_min/λ₁)`, 0 for a round cell or a single site. It is defined
+  on the covariance only. In 2D the in-plane inertia tensor has the same two eigenvalues
+  (its axes exchanged), so the value is the same. In 3D the inertia tensor has the
+  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio.
+- `orientation`: the angle of the major axis to the x axis, `atan(2C_xy, C_xx − C_yy)/2`, in
+  `(−π/2, π/2]`. An axis has no sign, so the angle jumps at ±π/2; write terms in `2θ`
+  (`ε cos(2(orientation − θ₀))`) to be continuous. It is 0 when the axis is undefined. 2D
+  only: a model on a 3D lattice that reads it is refused at `mtkcompile`, and a query
+  `sol[orientation]` is refused too.
+- `polar_moment`: `Σ |x − x̄|²` over the cell's sites (each site counts once), the moment of
+  inertia about the axis normal to the plane through the centroid in 2D. For a filled
+  ellipse with semi-axes `a`, `b` it is about `A(a² + b²)/4`, `A = πab`. Its numerator is
+  an exact integer.
+
+The four descriptors form `V m2 − m1 m1ᵀ` in `Int64`. It holds a compact cell of up to
+about 4·10⁶ sites in 2D and 2·10⁷ in 3D, and a one-site-wide rod up to about 10⁵ sites
+long. A larger cell overflows without a warning (a kernel cannot throw).
+
+Each is exact per copy in a cell energy (`CorePotts.<name>_after`, the target site added to
+`new` and removed from `old`). In the copy scope (drives, constraints, on-copy updates),
+`orientation[new]`, `eccentricity[old]`, `major_length[owner[target]]`, … read a cell's
+descriptor before the copy, 0 for the medium. A reference (`x[partner]`) cannot read them;
+keep the value in a cell variable between sweeps. A query of a descriptor on a model that
+reads none (so keeps no moment trackers) is refused with that remedy.
 
 ### 12.5 Fields
 
@@ -1201,7 +1275,7 @@ end
 
 ```julia
 @divide cells(tumor) when = clock >= τ,
-    along = normal(orientation[c]),                 # plane oriented from cell state
+    along = normal(o),                       # plane from a cell vector o(cell)[1:2]
     clock => (daughter == 1 ? 0.0 : rand(Uniform(0, 1)))   # `daughter` index; parent via Pre
 @create tumor at = density(ρ(position)), when = rand(Bernoulli(p))
 @retire cells(tumor) when = volume < 2, sites => neighbors    # planned; => medium works
@@ -1209,7 +1283,9 @@ end
 ```
 
 `side = RandomSide()` (default, CompuCell3D) or `CanonicalSide()`; `along =
-minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`.
+minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`, with `v` a cell-scope
+vector expression (`normal(o)`, `normal(centroid() .- c₀)`; not normalized). Each
+`@divide` rule has its own plane and side, also among rules of one kind (W2.4).
 
 ### 12.7a Compartments (D-036, implemented)
 
@@ -1244,8 +1320,8 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     daughter is a lone cell (its own cluster).
   - When a cluster divides, its members' own `cells(…)` divisions in that MCS are dropped
     (the members already divide with the cluster).
-  - Each domain has one plane (`along`): the rules of one domain must agree; the two
-    domains may differ.
+  - Each `@divide` rule has its own plane (`along`) and side, also among the rules of one
+    domain (W2.4).
 
 ### 12.7b `sibling` and `birth` serials (D-066, D-245)
 
@@ -1369,18 +1445,26 @@ unlike-owner pair once and applies no lattice factor, to contacts or to `surface
 - **Morpheus `boundaryLengthScaling`.** Morpheus counts once but divides by a
   lattice- and order-specific constant (Magno, Grieneisen & Marée 2015), so `J` and
   `surface` are per node length. The default is `norm` since Morpheus 2.3, with
-  `optimal` picking the neighbour order. Square orders 1–4: 1.273, 3.074, 5.620, 11.31
-  (`research/morpheus-gaps.md` §2; read by a delegated reader, not re-read). Port with
-  `J_Potts = J_Morpheus / norm` and scale surface targets and λ to match. The hex and
-  cubic tables are **unverified** here, and so is the exact place the division is
-  applied (interaction_energy.cpp ~L371-432, delegated read).
+  `optimal` picking the neighbour order. The constants are the table in
+  `CPMShape::BoundaryLengthScaling`, Morpheus `core/cpm_shape.cpp` on branch `main`
+  (`gitlab.com/morpheus.lab/morpheus/-/raw/main/morpheus/core/cpm_shape.cpp`, read
+  2026-12-07 at commit `110278081c`), for `NeighborOrder` 1–8:
+  - square: 1.273, 3.074, 5.620, 11.31, 14.92, 18.74, 26.79, 35.97
+  - hexagonal: 2.206, 6.025, 10.44, 22.11, 28.72, 36.36, 52.26, 61.09
+  - cubic: 1.500, 5.742, 9.206, 12.21, 25.62, 40.32, 48.80, 71.30
+
+  Port with `J_Potts = J_Morpheus / norm` and scale surface targets and λ to match, or
+  use `per_length = true`. The exact place Morpheus applies the division is
+  **unverified** (interaction_energy.cpp ~L371-432, delegated read).
 - **CC3D hex `surfaceMF`.** CC3D's SurfaceTracker multiplies the order-1 unlike count by
   `lmf.surfaceMF`, which is 1 on the square lattice and not 1 on hex. Divide a CC3D hex
   surface target by it (and scale its λ) when porting. Its hex value, and whether
   CC3D applies a hex factor to contact energies too, are **unverified** (no CC3D source
   in the repo; `research/cc3d-connectivity-source-check.md` does not cover it).
-- `per_length = true` (§12.1) is the planned Potts form of the Morpheus normalisation;
-  it is not implemented yet.
+- `per_length = true` (§12.1) is the Potts form of the Morpheus normalization. Its
+  closed form is within 0.05 % of every entry of the three tables above (largest
+  difference 0.042 %; `test/per_length_tests.jl`, issue #176). Morpheus also has a 1D table
+  (order `k` → `k`); Potts refuses `per_length` in 1D.
 
 ### 12.10 Deliberately skipped
 
