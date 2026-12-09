@@ -589,3 +589,44 @@ end
         @test Symbol(solve(p, SequentialCPM()).retcode) === :Success
     end
 end
+
+@testitem "a number read as a cell: no whole slot reads as the medium, a dead cell as \
+           stored" setup = [CellRefsSetup] tags = [:potts, :cell_refs] begin
+    using Potts
+    # `q[idx[new]]` reads `q` at the slot that the number `idx[new]` names (`_as_slot`)
+    @potts_model CRNumberIndex begin
+        @kinds medium seg
+        @variables idx(cell) q(cell)
+        @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @drive copy => 4.0 * q[idx[new]]
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    σ = zeros(Int32, 40, 24)
+    for c in 1:8
+        σ[(2 + 4 * (c - 1)):(4 + 4 * (c - 1)), 3:5] .= c
+    end
+    op = [ownership => σ, kind => fill(:seg, 8), :idx => zeros(8), :q => collect(1.0:8)]
+    prob = PottsProblem(CRNumberIndex(; name = :n), op, (0, 2); seed = 4)
+    u = deepcopy(prob.u0)
+    k = 5
+    prop = first(p for p in cr_props(prob, u) if p.new ∉ (0, k) && p.old != k)
+    ctx = cr_ctx(prob)
+    function dH_at(v)
+        u.cell.idx .= v
+        return prob.f.delta_H(u, prob.p, prop, ctx)
+    end
+    medium = dH_at(0.0)
+    # control: a whole number names its cell
+    @test dH_at(2.0) != medium
+    # a value that is no whole number in 0:typemax(Int32) names no cell: it reads as the
+    # medium (as 0 does), and the copy step does not throw
+    @test all(v -> dH_at(v) == medium, (2.5, -1.0, NaN, Inf, 3.0e9))
+    # a dead cell read through a number reads as stored, not as the medium
+    alive = dH_at(k)
+    @test alive != medium
+    u.ownership[u.ownership .== k] .= 0
+    u.cell.volume[k] = 0
+    @test dH_at(k) == alive
+    @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
+end

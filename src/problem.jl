@@ -606,10 +606,9 @@ function _problem_function(
                 # copy-step code
                 glog = _GENERATED[]
                 i0 = length(glog)
-                # the referents that the copy-step functions read (`_COPY_REFS`)
-                refs = Any[]
+                # the copy-step functions read other cells through `read_cell` (`_COPY_STEP`)
                 delta_H, commit!, constraint, temperature =
-                    Base.ScopedValues.with(_COPY_REFS => refs) do
+                    Base.ScopedValues.with(_COPY_STEP => true) do
                     cex = _with_ref_term(() -> _constraint_expr(c, T), "@constraint")
                     (
                         _rgf(_delta_H_expr(c, T)),
@@ -637,13 +636,9 @@ function _problem_function(
                 i2 = length(glog)
                 connectivity = _connectivity_hooks(c, T)
                 copy_step = [glog[(i0 + 1):i1]; glog[(i2 + 1):end]]
-                # every other-cell read of the copy step has a read set; the read sets
-                # (last in the build order: a model without them keeps its fingerprint)
-                _check_read_sets(c, copy_step, refs)
-                reads = _reads_function(c, refs)
                 (;
                     delta_H, commit!, constraint, temperature, phases,
-                    lifecycle, total, delta_E, connectivity, copy_step, reads,
+                    lifecycle, total, delta_E, connectivity, copy_step,
                 )
             end
         end
@@ -765,7 +760,7 @@ function _problem_function(
             c, T, fns.total, fns.delta_E, hctx, cache, spec, copy_relations, copy_fns
         ),
         track = :energy_change in track ? CorePotts.TrackEnergyChange{T}() : nothing,
-        fns.connectivity, fns.reads
+        fns.connectivity
     )
 end
 

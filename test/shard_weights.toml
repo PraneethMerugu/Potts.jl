@@ -77,7 +77,6 @@
 "precompile_workload_tests.jl" = 97.9
 "proposal_laws_tests.jl" = 8.0
 "qa_tests.jl" = 900.0
-"read_sets_tests.jl" = 9.3
 "ref_helpers_tests.jl" = 150.4
 "retire_into_tests.jl" = 133.1
 "sciml_interface_tests.jl" = 65.6
