@@ -6975,6 +6975,13 @@ Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads 
   per-lane target of #162 (every lane ≤ 40 min, mainly `Potts_gpu` under contention) is
   open in the same follow-up.
 
+Note (2026-12-09, issue #199, PR #207): `device_coverage.jl` now runs only on an unfiltered ROCm
+run. A run narrowed by a name pattern, tags, a file or a shard (for example Kaimon's
+`profile = "GPU"` with a pattern) logs one line and skips it, and the runner sets
+`POTTS_TEST_FILTERED` so that the IR scan records its "at least one kernel" assertion as
+`@test_skip` on such a run. The gate and `ci.yml` still run the full check
+(`test/README.md`).
+
 ## D-376 Retirement into a cell: a held second round in the same MCS carries out D-344; chains by one lane per chain (2026-12-05; user ruling on issue #99 (W2.1, G1b) confirming the held-round mechanism; amends D-344 under D-332 P1 and P2)
 
 - **Front end.** `@retire cells(k…) when = c, sites => ref, x[ref] += v, …` (or `-=`).
