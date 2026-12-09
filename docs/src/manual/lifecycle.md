@@ -24,6 +24,8 @@ references. If its value is the zero vector or has a NaN component, no site move
 the division still counts in `stats.lifecycle.divisions`. Its daughter is a slot with
 volume 0, counted in `stats.lifecycle.empty_daughters`, and the state rules still run:
 `x => Split()` halves the parent's `x`, and the other half is lost.
+This behavior will change: a zero vector will skip the division, and a NaN component will
+stop the run with an error (see [Roadmap](@ref roadmap)).
 
 The rule `clock => ifelse(daughter == 1, 0.0, rand())` sets the parent's clock to 0 and
 draws the new cell's. The `when` condition, the plane and `kind =>` read the parent

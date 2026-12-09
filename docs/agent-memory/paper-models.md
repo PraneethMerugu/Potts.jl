@@ -24,11 +24,11 @@ Scientific fidelity, publication policy, and current status of the 12 Potts.jl p
 | 05 | **Bauer 2009** | Not started (`P6.9`) | `W2.1` (`G1b`), `W2.2` (`G1c`), `G2` if §8b picks per-cell uptake |
 | 06 | **Jiang 2005** | Not started (`P6.11`) | `W2.1` (`G1b` `@retire => ref`) |
 | 07 | **Bauer 2007** | Not started (`P6.8`) | `W2.3` (`G11b` `RandomSide`/`CanonicalSide`), `G2` if per-cell uptake |
-| 08 | **FBCA 08a/08b** | Not started (`P6.12`) | `W3.1` (`G2` per-cell FBA operator), `W3.2` (`G8` copy-time neighbor writes), `W2.3` |
+| 08 | **FBCA 08a/08b** | Deferred until after the paper (`D-387`, #202, 2026-12-09) | Dynamic-FBA library in its own repo + Potts package extension (#202); `W3.2` (`G8`) is merged |
 | 09 | **Graner–Glazier 1992** | Shipped (`D-072`, `D-166`, `D-239`) | Osborne/Chaste retired; late coarsening recorded deviation (`D-151`) |
 | 10 | **Akeeb 2026** | Shipped (`D-143`, `D-163`, `D-191`, `D-241`) | Closed (`μ = 24`, CC3D 4.3.1 vs ≥ 4.7.0 connectivity note) |
 | 11 | **Jafari Nivlouei 2021** (`11a`) | Not started (`P6.10`, `D-346`) | Model build (uses `G1a` + count trackers; no `G6` read layer needed) |
-| 12 | **Zajac 2000/2003** | Not started (`P6.7`) | `RL1`–`RL3`, `W5.3` (`G4` moment tensors + `G6` `neighbors`/`contact`) |
+| 12 | **Zajac 2000/2003** | Not started (`P6.7`) | `W5.3d` `interfaces(k, k)` (#173, unblocked; mean contact point as the provisional default, `D-386`), `G6` `neighbors`/`contact` |
 | 13 | **Starruß 2007** | Mechanisms merged on `SequentialCPM` (`D-329`, `D-330`) | Waiting on `RL1` (CPU) + `RL2` (device) per `D-332` one-path rule |
 | 14 | **Fortuna 2020 (14a) / Thomas 2022 (14b) / Dal-Castel 2025 (14c)** | `14a`/`14b` merged (`D-327`, `D-331`); `14c` not started | `14c` (`P6.7b`, needs callback/`G1d` `@terminate`); `W6.1` `14a`/`14b` FULL runs + page wait until Waves 0–5 finish (`D-353`, ~5–6.5 days on `full14`) |
 | 15 | **OpenVT Monolayer** | Models + analysis only (`D-148`–`D-150`, `D-372`) | Submission package, `OPENVT_PACKAGE_BULK`, reproduction page and `data/15` removed (`D-372`); `test/openvt_algorithms_tests.jl` compares `CheckerboardCPM` with `SequentialCPM` (Welch, `Analysis.welch_test_table`) |
