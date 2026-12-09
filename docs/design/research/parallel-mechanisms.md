@@ -689,7 +689,8 @@ replaces the plan's "typed error at the next sync". A decision is recorded at me
 - The store is allocated only for models whose terms read contact neighbors.
 - Compaction runs between sweeps: on the checkerboard in the per-cell re-centering kernel,
   on `SequentialCPM` in a host loop after the sweep.
-- Reads in the copy step are monotonic atomic loads. A read can see a slot of count 0, a
+- Reads of the store's columns in the copy step are monotonic atomic loads (`pair_point`
+  reads `volume` and `m1` with plain loads, as `centroid` does). A read can see a slot of count 0, a
   count and sums from different moments, and slots in insert order. `pair_point` reads the
   count once and gives the zero offset for a count of 0, so a ΔH stays finite.
 - The checkerboard spacing covers the radius of the store's relation (5.1).
