@@ -646,6 +646,7 @@ end
 function check_read_points(r, prob)
     lc0 = (;
         divisions = 0, removals = 0, transitions = 0, deferred = 0, empty_daughters = 0,
+        zero_normal_skips = 0,
         conversions_deferred = 0, conversions_waited = 0, log_lost = 0,
         retire_unresolved = 0, creations = 0, create_skipped = 0, create_empty = 0,
         create_deferred = 0,

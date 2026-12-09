@@ -1000,6 +1000,7 @@ end
         )
         @test length(sol.u) == 2 && nB(sol.u[2]) > nB(sol.u[1])
         @test sol.stats.lifecycle.empty_daughters == 0
+        @test sol.stats.lifecycle.zero_normal_skips == 0
         # seed determinism
         @test run(1)[2].u[end].ownership == u.ownership
     end

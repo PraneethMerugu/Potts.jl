@@ -1681,11 +1681,16 @@ end
 The host stage after the lifecycle pipeline, on the CPU and on event rounds only: the
 event count is host memory, so an event round folds the pipeline's counts at once
 (statistics, the mobile count and the `SequentialCPM` mobile-site list, so every CPU read
-of `stats.lifecycle` is current). A device folds them at its host read points only.
+of `stats.lifecycle` is current). A round whose only divisions were dropped for their
+normal (`_lc_plane_dropped`) folds too, so the skip warns and a NaN normal throws in its
+MCS. A device folds them at its host read points only.
 """
 function _host_stage!(integ, D, backend::CPU)
     # a round with an event, or a creation (`CreateCells`; `fire` is host memory here)
-    (_events_on(_stats(integ), backend, D) || _lcc_fired(D.rec.cr)) || return nothing
+    (
+        _events_on(_stats(integ), backend, D) || _lcc_fired(D.rec.cr) ||
+            _lc_plane_dropped(D)
+    ) || return nothing
     _fold_lifecycle!(integ; now = integ.t + 1)
     return nothing
 end

@@ -1286,6 +1286,17 @@ end
 minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`, with `v` a cell-scope
 vector expression (`normal(o)`, `normal(centroid() .- c₀)`; not normalized). Each
 `@divide` rule has its own plane and side, also among rules of one kind (W2.4).
+The normal is evaluated before a daughter slot is allocated (D-385):
+- **Zero normal.** Every component exactly zero (in the plane's float type) skips the
+  division: no slot, no state rules, no count in `divisions` or `empty_daughters`.
+  `stats.lifecycle.zero_normal_skips` counts it, and the first skip of a solve warns.
+  The cell may divide in a later MCS; a transition in the same MCS still runs. A tiny
+  nonzero normal splits as the unit one (its scale is removed exactly, by a power of
+  two).
+- **NaN or ±Inf component.** The run fails: `CorePotts.DivisionNormalError` at the next
+  host read point.
+- **Empty daughter.** A daughter that gets no site (a 1-site cell) is known only after
+  the split; it still counts in `divisions` and `empty_daughters`.
 
 ### 12.7a Compartments (D-036, implemented)
 
@@ -1322,6 +1333,12 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     (the members already divide with the cluster).
   - Each `@divide` rule has its own plane (`along`) and side, also among the rules of one
     domain (W2.4).
+  - A cluster's plane is evaluated at its root from the cluster's moments, before slots
+    are allocated. A zero normal skips the whole cluster division (D-385, §12.7), counted
+    once at the root. The fired rule still claims the members, as a deferred cluster
+    division does: no member divides in that MCS, neither with the cluster nor by its own
+    `cells(…)` rule (maintainer, 2026-12-09), and the members' dropped divisions are not
+    counted. Their transitions run. A NaN or ±Inf component fails the run.
 
 ### 12.7b `sibling` and `birth` serials (D-066, D-245)
 
