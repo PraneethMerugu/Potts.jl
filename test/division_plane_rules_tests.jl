@@ -125,14 +125,18 @@ end
 # compartment clusters (as `DRClusters`) that all divide on a plane read from the
 # model-scope variable `g` (#201): the normal `(g, 1 - g)`, written `normal((g, 1 - g))`
 # (`form = :normal`), as a plain tuple (`form = :tuple`), or as the numbers of `g = gl`
-# (`form = :literal`, the oracle)
+# (`form = :literal`, the oracle); `form = :site` reads the site variable `u` at site 1,
+# the normal `(u[1], 1 - u[1])`
 @potts_model DRClusterModel begin
     @structural_parameters begin
         form = :normal
         gl = 0.0
     end
     @kinds medium P Q N
-    @variables g(model) = 0.0
+    @variables begin
+        g(model) = 0.0
+        u(site) = 0.0
+    end
     @lattice Lattice((40, 40))
     @energy begin
         cells => 20.0 * (volume - 48.0 * (kind != N) - 16.0 * (kind == N))^2
@@ -146,6 +150,9 @@ end
             side = CanonicalSide()
     elseif form === :literal
         @divide clusters(P, Q) when = mcs == 1, along = (gl, 1.0 - gl),
+            side = CanonicalSide()
+    elseif form === :site
+        @divide clusters(P, Q) when = mcs == 1, along = (u[1], 1.0 - u[1]),
             side = CanonicalSide()
     end
     @sweep Metropolis(; temperature = 1.0e-9)
@@ -681,7 +688,8 @@ end
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
-    # #201: `along` of a `clusters(…)` rule reads `g(model)`, the normal `(g, 1 - g)`
+    # #201: `along` of a `clusters(…)` rule reads `g(model)`, the normal `(g, 1 - g)`, or
+    # the site variable `u` at site 1 (a cell rule's `along` reads both)
     n = 16
     σ, kinds, cl = dr_cluster_blocks(n)
     m = 2n
@@ -692,11 +700,13 @@ end
         ), σ, m, alg
     )
     @testset "$(nameof(typeof(alg))) ($T), $form" for alg in DR_ALGS,
-            T in (Float64, Float32), form in (:normal, :tuple)
+            T in (Float64, Float32), form in (:normal, :tuple, :site)
 
         owns = map((0.0, 1.0)) do g
             sys = DRClusterModel(; name = :dr, form)
-            u, parents, offs = model_split(sys, T, alg; u = (:g => g,))
+            u0 = form === :site ? (:u => [i == 1 ? g : 0.0 for i in 1:40, _ in 1:40],) :
+                (:g => g,)
+            u, parents, offs = model_split(sys, T, alg; u = u0)
             @test sort(parents) == 1:m
             # g = 0: every member splits on (0, 1); g = 1: on (1, 0)
             k = g == 0 ? 2 : 1

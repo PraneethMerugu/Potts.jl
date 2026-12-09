@@ -197,14 +197,14 @@ Both kinds of division can happen in one MCS:
 
 - [`EVENT_DIVIDE_CLUSTER`](@ref) divides a compartment cluster (`st.cell.cluster`) as a
   unit. Only the root's event counts; members' `EVENT_DIVIDE_CLUSTER` events are ignored.
-  `cluster_normal` is evaluated with the cluster's moments (`st.cell` then holds the
-  cluster's volume and moments at the root's index), and every live member splits along
-  that plane through the cluster centroid; `cluster_divide!` runs for each member. A
-  portable `cluster_normal` reads `st.cell.volume`, `anchor`, `m1` and `m2` only at the
-  root's index, any other cell column only as `generation`, `kind` or `cluster`, and not
-  `st.ownership`. The lifecycle passes a `σ` that holds cell numbers, the full cell columns,
-  and the cluster's volume and moments at every index. The daughters form a
-  new cluster. A dividing cluster takes precedence over its members' own `EVENT_DIVIDE`.
+  `cluster_normal` is evaluated with the cluster's moments, and every live member splits
+  along that plane through the cluster centroid; `cluster_divide!` runs for each member.
+  `cluster_normal` gets the lifecycle's state with one change: `st.cell.volume`, `anchor`,
+  `m1` and `m2` hold the cluster's volume and moments at every index, so read them only at
+  the root's index. The other cell columns and the rest of the state (`st.model`,
+  `st.site`, `st.ownership`, …) are the state's own, as `normal` sees them. The daughters
+  form a new cluster. A dividing cluster takes precedence over its members' own
+  `EVENT_DIVIDE`.
 - [`EVENT_DIVIDE`](@ref) divides the cell alone along `normal`; `divide!` runs. A
   compartment's daughter (the parent shares its cluster with another live cell) stays in
   the parent's cluster; a lone cell's daughter is a lone cell.

@@ -245,6 +245,11 @@ end
 # bounds: a.v is one cell's column (anchor, m1 or m2); d runs over that column's rows
 @inline Base.getindex(a::_OneColumn, d, c) = @inbounds a.v[d]
 
+# state `st` with the cell columns `cell` (the cluster plane's view of the state)
+@inline _with_cell(st::CPMState, cell) =
+    CPMState(st.ownership, cell, st.site, st.model, st.history)
+@inline _with_cell(st::NamedTuple, cell) = merge(st, (; cell))
+
 # `_copy_column!` mapped over the columns: a functor, not a per-call closure
 struct _CopyColumn{C, D}
     c::C
@@ -1406,7 +1411,9 @@ Returns `(normal, centroid)`, the centroid of the cluster.
             m1 = _OneColumn(m1K), m2 = _OneColumn(m2K),
         )
     )
-    stK = (; ownership = st.ownership, cell = cellK)
+    # the state with the cluster's cell columns: a cluster plane reads what a cell plane
+    # reads (model, site and field columns, the ownership)
+    stK = _with_cell(st, cellK)
     n = _plane_of(cl.cnormal, stK, a.p, a.ctx, a.key, a.mcs, r, rr)
     return n, centroid(T, cellK, lat, r)
 end

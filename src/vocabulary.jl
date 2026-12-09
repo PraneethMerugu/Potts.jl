@@ -2514,8 +2514,10 @@ trackers and draws: `daughter` is 1 for the cell that keeps the parent's id and 
 new cell. With `clusters`,
 a compartment cluster whose root is of `kinds` divides as a unit when `when` holds at the
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
-cluster centroid and the state rules apply to every member. Each rule has its own plane
-and side, also among the rules of one domain. Only a literal zero vector is refused. A
+cluster centroid and the state rules apply to every member. A cluster's `along` reads
+what a cell's reads: the root's variables, the cluster's volume and centroid, model-scope
+variables and parameters. Each rule has its own plane and side, also among the rules of one
+domain. Only a literal zero vector is refused. A
 normal that is the zero vector at run time (every component exactly zero; a tiny normal
 splits as a unit one) skips the division (D-385): no daughter slot, no state rules, no
 count in `divisions` or `empty_daughters`. `stats.lifecycle.zero_normal_skips` counts the
