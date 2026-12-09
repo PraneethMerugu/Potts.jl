@@ -1013,8 +1013,11 @@ end
     `HeterophilicAdhesion(a₁, a₂; strength = s)` ≡ `-s * (min(a₁[owner], a₂[owner′]) +
     min(a₂[owner], a₁[owner′]))`, `AdditiveAdhesion(a; strength = s)` ≡
     `-s * (a[owner] + a[owner′]) / 2`: expressions for a contact term. The sign follows
-    Morpheus's documentation (`E = -s · min`); Morpheus's source adds `+s · min`. The
-    equilibrium-binding form (`equilibriumConstant`) is not built.
+    Morpheus's documentation (`E = -s · min`; maintainer, 2026-12-09); Morpheus's source
+    adds `+s · min`, so a Morpheus `strength = s` ports as `-s`. `AdditiveAdhesion` acts on
+    cell-medium contacts too (the medium reads 0); filter it with
+    `ifelse((owner != 0) & (neighbor_owner != 0), …, 0.0)` for Morpheus's one `Contact`
+    pair. The equilibrium-binding form (`equilibriumConstant`) is not built.
   - `AspherityConstraint(kinds…; target = α, strength = λ)` ≡
     `cells(kinds…) => λ * (surface(; per_length = true) - α S(volume))^2`, with
     `S = 2√(πV)` (2D) or `4π (3V/4π)^(2/3)` (3D), Morpheus's aspherity mode.
@@ -1068,10 +1071,17 @@ end
 axis is the vector of the shifts (the table's `δcentroid[c]`). `normal`, `velocity[c]`
 and `PersistentMotion` are still to come.
 
-Library: `DirectedMotion(direction; strength)` (**implemented**, #216:
-`copy => -μ * Σ_{c ∈ new, old} dot(d[c], displacement(c))`, with `d` constant or a cell
-vector variable read per cell; Morpheus's default update direction, the normalized copy
-direction, is not a keyword yet), `PersistentMotion(; memory, strength)` (not built: it
+Library: `DirectedMotion(d; strength, update_direction, kinds)` (**implemented**, #216,
+Morpheus's `directed_motion.cpp`: `copy => Σ_{c ∈ new, old, c ≠ 0} -μ[c] · u(c) ·
+normalize(d[c])`, with `u(c)` by `update_direction`: `:copy` (default,
+`source-to-target-norm`) `normalize(direction)`; `:centroid`
+(`cell-displacement-direction`) `normalize(displacement(c))`; `:mass`
+(`cell-mass-displacement`) `volume[c] · displacement(c)`, the volume before the copy.
+`normalize(0) = 0`, as Morpheus's `VDOUBLE::norm`. Each cell variable in `d` and `μ` is
+read at each cell. Morpheus's `protrusion`, `retraction`, `mode = "oriented"` and
+`surface-normal` are not built. The raw law
+`copy => -μ * Σ_c dot(d[c], displacement(c))` stays a hand-written line),
+`PersistentMotion(; memory, strength)` (not built: it
 needs per-cell state and an `@after_mcs` rule, so it is not one term; write the memory
 update and use `DirectedMotion(p; …)`),
 `Chemotaxis(c; law = Linear() | Saturating(s) | MichaelisMenten(K) | LogScaled(),

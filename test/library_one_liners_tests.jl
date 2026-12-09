@@ -92,6 +92,33 @@ end
     @sweep Metropolis(; temperature = 4.0)
 end
 
+# `HeterophilicAdhesion` alone: receptor `r`, ligand `l`
+@potts_model LibHeterophilicAdhesion begin
+    @kinds medium A
+    @variables begin
+        r(cell) = 0.0
+        l(cell) = 0.0
+    end
+    @lattice Lattice((14, 10); boundary = Closed(), neighborhood = Moore(1))
+    @energy contacts => HeterophilicAdhesion(r, l; strength = 1.5)
+    @sweep Metropolis(; temperature = 4.0)
+end
+# `AdditiveAdhesion` alone, on every contact or on cell-cell contacts only
+@potts_model LibAdditiveAdhesion begin
+    @structural_parameters cells_only = false
+    @kinds medium A
+    @variables g(cell) = 1.0
+    @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
+    if cells_only
+        @energy contacts => ifelse(
+            (owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(g; strength = 0.5), 0.0
+        )
+    else
+        @energy contacts => AdditiveAdhesion(g; strength = 0.5)
+    end
+    @sweep Metropolis(; temperature = 4.0)
+end
+
 # ---- aspherity -----------------------------------------------------------------------
 
 @potts_model LibAspherity begin
@@ -125,15 +152,61 @@ end
     @sweep Metropolis(; temperature = 4.0)
 end
 
+# `AspherityConstraint` alone, for the energy oracle
+@potts_model LibAspherityOnly begin
+    @structural_parameters dims = (16, 16)
+    @kinds medium A
+    @lattice Lattice(dims; boundary = Closed(), neighborhood = NeighborOrder(2))
+    @energy AspherityConstraint(A; target = 1.2, strength = 0.5)
+    @sweep Metropolis(; temperature = 4.0)
+end
+
+# ---- hexagonal lattice ---------------------------------------------------------------
+
+@potts_model LibHex begin
+    @kinds medium A
+    @parameters λx = 5.0
+    @lattice Lattice((24, 24); geometry = Hexagonal(), neighborhood = Hex(1))
+    @energy begin
+        cells(A) => (volume - 20.0)^2
+        AspherityConstraint(A; target = 1.2, strength = 0.5)
+    end
+    @drive ExternalPotential((λx, 0.0))
+    @drive DirectedMotion((1.0, 1.0); strength = 2.0, update_direction = :centroid)
+    @sweep Metropolis(; temperature = 4.0)
+end
+@potts_model HandHex begin
+    @kinds medium A
+    @parameters λx = 5.0
+    @lattice Lattice((24, 24); geometry = Hexagonal(), neighborhood = Hex(1))
+    @energy begin
+        cells(A) => (volume - 20.0)^2
+        cells(A) => 0.5 * (surface(; per_length = true) - 1.2 * (2 * sqrt(π * volume)))^2
+    end
+    @drive copy => dot([λx, 0.0], displacement(new)) + dot([λx, 0.0], displacement(old))
+    @drive copy => ifelse(
+        new != 0, -2.0 * dot(normalize(displacement(new)), normalize([1.0, 1.0])), 0.0
+    ) + ifelse(
+        old != 0, -2.0 * dot(normalize(displacement(old)), normalize([1.0, 1.0])), 0.0
+    )
+    @sweep Metropolis(; temperature = 4.0)
+end
+
 # ---- centroid drives -----------------------------------------------------------------
 
+# the three `update_direction` modes of `DirectedMotion`; directions and strengths that
+# are expressions of cell variables (read at each cell)
 @potts_model LibMotion begin
     @kinds medium A B
     @parameters begin
         μ = 20.0
         λx = 5.0
     end
-    @variables p(cell)[1:2] = [1.0, 0.0]
+    @variables begin
+        p(cell)[1:2] = [1.0, 0.0]
+        θ(cell) = 0.0
+        w(cell) = 1.0
+    end
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
     @energy begin
         cells(A, B) => (volume - 16.0)^2
@@ -141,8 +214,9 @@ end
     end
     @drive begin
         DirectedMotion(p; strength = μ)
-        DirectedMotion((0.0, 1.0); strength = μ, kinds = (B,))
-        ExternalPotential((λx, 0.0); kinds = (A,))
+        DirectedMotion((0.0, 1.0); strength = μ, kinds = (B,), update_direction = :centroid)
+        DirectedMotion((cos(θ), sin(θ)); strength = w, update_direction = :mass)
+        ExternalPotential((λx * w, 0.0); kinds = (A,))
     end
     @sweep Metropolis(; temperature = 6.0)
 end
@@ -152,46 +226,126 @@ end
         μ = 20.0
         λx = 5.0
     end
-    @variables p(cell)[1:2] = [1.0, 0.0]
+    @variables begin
+        p(cell)[1:2] = [1.0, 0.0]
+        θ(cell) = 0.0
+        w(cell) = 1.0
+    end
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
     @energy begin
         cells(A, B) => (volume - 16.0)^2
         contacts => 4.0
     end
     @drive begin
-        copy => -μ * (dot(p[new], displacement(new)) + dot(p[old], displacement(old)))
-        copy => -μ * (
-            ifelse(kind[new] == B, dot([0.0, 1.0], displacement(new)), 0.0) +
-                ifelse(kind[old] == B, dot([0.0, 1.0], displacement(old)), 0.0)
+        copy => ifelse(
+            new != 0, -μ * dot(normalize([direction[1], direction[2]]), normalize(p[new])),
+            0.0
+        ) + ifelse(
+            old != 0, -μ * dot(normalize([direction[1], direction[2]]), normalize(p[old])),
+            0.0
         )
-        copy => ifelse(kind[new] == A, dot([λx, 0.0], displacement(new)), 0.0) +
-            ifelse(kind[old] == A, dot([λx, 0.0], displacement(old)), 0.0)
+        copy => ifelse(
+            kind[new] == B, -μ * dot(normalize(displacement(new)), normalize([0.0, 1.0])),
+            0.0
+        ) + ifelse(
+            kind[old] == B, -μ * dot(normalize(displacement(old)), normalize([0.0, 1.0])),
+            0.0
+        )
+        copy => ifelse(
+            new != 0,
+            -w[new] * dot(
+                volume[new] * displacement(new), normalize([cos(θ[new]), sin(θ[new])])
+            ),
+            0.0
+        ) + ifelse(
+            old != 0,
+            -w[old] * dot(
+                volume[old] * displacement(old), normalize([cos(θ[old]), sin(θ[old])])
+            ),
+            0.0
+        )
+        copy => ifelse(kind[new] == A, dot([λx * w[new], 0.0], displacement(new)), 0.0) +
+            ifelse(kind[old] == A, dot([λx * w[old], 0.0], displacement(old)), 0.0)
     end
     @sweep Metropolis(; temperature = 6.0)
 end
-# control: the external potential with Authoring's old sign (−λ)
+# control: the losing cell's term reads the gaining cell's direction (`θ[new]`)
 @potts_model FlipMotion begin
     @kinds medium A B
     @parameters begin
         μ = 20.0
         λx = 5.0
     end
-    @variables p(cell)[1:2] = [1.0, 0.0]
+    @variables begin
+        p(cell)[1:2] = [1.0, 0.0]
+        θ(cell) = 0.0
+        w(cell) = 1.0
+    end
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
     @energy begin
         cells(A, B) => (volume - 16.0)^2
         contacts => 4.0
     end
     @drive begin
-        copy => -μ * (dot(p[new], displacement(new)) + dot(p[old], displacement(old)))
-        copy => -μ * (
-            ifelse(kind[new] == B, dot([0.0, 1.0], displacement(new)), 0.0) +
-                ifelse(kind[old] == B, dot([0.0, 1.0], displacement(old)), 0.0)
+        copy => ifelse(
+            new != 0, -μ * dot(normalize([direction[1], direction[2]]), normalize(p[new])),
+            0.0
+        ) + ifelse(
+            old != 0, -μ * dot(normalize([direction[1], direction[2]]), normalize(p[old])),
+            0.0
         )
-        copy => -ifelse(kind[new] == A, dot([λx, 0.0], displacement(new)), 0.0) -
-            ifelse(kind[old] == A, dot([λx, 0.0], displacement(old)), 0.0)
+        copy => ifelse(
+            kind[new] == B, -μ * dot(normalize(displacement(new)), normalize([0.0, 1.0])),
+            0.0
+        ) + ifelse(
+            kind[old] == B, -μ * dot(normalize(displacement(old)), normalize([0.0, 1.0])),
+            0.0
+        )
+        copy => ifelse(
+            new != 0,
+            -w[new] * dot(
+                volume[new] * displacement(new), normalize([cos(θ[new]), sin(θ[new])])
+            ),
+            0.0
+        ) + ifelse(
+            old != 0,
+            -w[old] * dot(
+                volume[old] * displacement(old), normalize([cos(θ[new]), sin(θ[new])])
+            ),
+            0.0
+        )
+        copy => ifelse(kind[new] == A, dot([λx * w[new], 0.0], displacement(new)), 0.0) +
+            ifelse(kind[old] == A, dot([λx * w[old], 0.0], displacement(old)), 0.0)
     end
     @sweep Metropolis(; temperature = 6.0)
+end
+# `DirectedMotion` alone, one mode at a time, for the ΔE oracle: a direction of per-cell
+# length `r` and angle `θ`, and a per-cell strength `s`
+@potts_model LibDirected begin
+    @structural_parameters mode = :copy
+    @kinds medium A
+    @variables begin
+        θ(cell) = 0.0
+        r(cell) = 1.0
+        s(cell) = 1.0
+    end
+    @lattice Lattice((24, 16); boundary = Closed(), neighborhood = Moore(1))
+    @energy contacts => 0.0
+    @drive DirectedMotion((r * cos(θ), r * sin(θ)); strength = s, update_direction = mode)
+    @sweep Metropolis(; temperature = 6.0)
+end
+# Morpheus's PigmentCells example (cell-mass-displacement): yellow cells move along their
+# `direction` with strength 0.25, black cells away from it (`-direction`) with strength 1
+@potts_model LibPigment begin
+    @kinds medium yellow black
+    @variables dir(cell)[1:2] = [0.0, 0.0]
+    @lattice Lattice((120, 70); boundary = Closed(), neighborhood = NeighborOrder(2))
+    @energy contacts => 0.0
+    @drive begin
+        DirectedMotion(dir; strength = 0.25, update_direction = :mass, kinds = (yellow,))
+        DirectedMotion(-dir; strength = 1.0, update_direction = :mass, kinds = (black,))
+    end
+    @sweep Metropolis(; temperature = 1.0)
 end
 # one drift law at a time, for the run oracles
 @potts_model LibDrift begin
@@ -226,6 +380,15 @@ end
     @lattice Lattice((8, 8))
     @energy cells(A) => (volume - 9.0)^2
     @drive ExternalPotential((1.0, 0.0, 0.0))
+    @sweep Metropolis(; temperature = 1.0)
+end
+# refused: the direction reads `θ[new]`, which the losing cell's term would read too
+@potts_model LibIndexedDirection begin
+    @kinds medium A
+    @variables θ(cell) = 0.0
+    @lattice Lattice((8, 8))
+    @energy cells(A) => (volume - 9.0)^2
+    @drive DirectedMotion((cos(θ[new]), sin(θ[new])); strength = 1.0)
     @sweep Metropolis(; temperature = 1.0)
 end
 @potts_model LibEarlyAspherity begin
@@ -300,6 +463,17 @@ end
     @constraint !(((new != 0) & (volume[new] > 40)) | ((old != 0) & (volume[old] > 40)))
     @sweep Metropolis(; temperature = 8.0)
 end
+# B freezes from the 11th MCS on (`mcs` is 10 during it)
+@potts_model LibFreezeLater begin
+    @kinds medium A B
+    @lattice Lattice((24, 24); neighborhood = Moore(1))
+    @energy begin
+        cells(A, B) => (volume - 30.0)^2
+        contacts => 4.0
+    end
+    @constraint FreezeMotion(B; when = c -> mcs >= 10)
+    @sweep Metropolis(; temperature = 8.0)
+end
 # control: only copies into a frozen cell are refused
 @potts_model FlipFreeze begin
     @kinds medium A B
@@ -334,6 +508,21 @@ end
 
 centroid_x(σ, c = 1) = (I = findall(==(c), σ); sum(i[1] for i in I) / length(I))
 
+# a model's declared variables by name
+vars(sys) = Dict(Potts.info(v).name => v for v in Potts.declared_variables(sys))
+
+# the sum of `f(a, b)` over the Moore(1) pairs of sites of different owners `a`, `b` of `σ`,
+# each pair once, on a closed lattice
+function pair_sum(f::F, σ) where {F}
+    E = 0.0
+    for i in CartesianIndices(σ), d in ((1, 0), (0, 1), (1, 1), (1, -1))
+        j = i + CartesianIndex(d)
+        checkbounds(Bool, σ, j) || continue
+        σ[i] != σ[j] && (E += f(σ[i], σ[j]))
+    end
+    return E
+end
+
 const ALGS = (SequentialCPM(), CheckerboardCPM())
 
 # a short run of `prob` with `alg`: the last state
@@ -359,6 +548,9 @@ end
     @testset "DirectedMotion and ExternalPotential" begin
         @test same_code(LibMotion, HandMotion)
         @test !same_code(LibMotion, FlipMotion)                    # control
+    end
+    @testset "hexagonal lattice: the drives and AspherityConstraint" begin
+        @test same_code(LibHex, HandHex)
     end
     @testset "Haptotaxis" begin
         @test same_code(LibHaptotaxis, HandHaptotaxis)
@@ -390,6 +582,12 @@ end
         1.0; strength = 1.0, protrusion = false, retraction = false
     )
     @test_throws "every cell" Potts.DSL.FreezeMotion()
+    @test_throws "c -> volume[c] > 100" Potts.DSL.FreezeMotion(; when = true)
+    @test_throws ":copy" Potts.DSL.DirectedMotion(
+        (1.0, 0.0); strength = 1.0, update_direction = :up
+    )
+    # a direction that reads `θ[new]`: write `θ`, read at each cell
+    @test_throws "write it bare" LibIndexedDirection(; name = :b)
 end
 
 @testitem "HomophilicAdhesion: the contact energy summed by hand" setup = [
@@ -415,6 +613,181 @@ end
     end
     @test pairs == 3 + 2 + 2                     # faces and diagonals across the interface
     @test total_energy(prob) ≈ -1.5 * pairs * min(1.0, 3.0)
+end
+
+@testitem "library one-liners: adhesion and aspherity energies by hand" setup = [
+    LibrarySetup,
+] tags = [:potts, :library] begin
+    @testset "HeterophilicAdhesion" begin
+        # cells 1 and 2 carry the receptor (r = 2), cell 3 the ligand (l = 1); 1 touches 2,
+        # 2 touches 3, 1 does not touch 3
+        σ = zeros(Int32, 14, 10)
+        σ[2:4, 3:5] .= 1
+        σ[5:7, 3:5] .= 2
+        σ[8:10, 3:5] .= 3
+        sys = LibHeterophilicAdhesion(; name = :m)
+        v = vars(sys)
+        op = [
+            ownership => σ, kind => [:A, :A, :A], v[:r] => [2.0, 2.0, 0.0],
+            v[:l] => [0.0, 0.0, 1.0],
+        ]
+        prob = PottsProblem(sys, op, (0, 1))
+        n12 = pair_sum((a, b) -> minmax(a, b) == (1, 2), σ)
+        n23 = pair_sum((a, b) -> minmax(a, b) == (2, 3), σ)
+        @test n12 == n23 == 3 + 2 + 2
+        # receptor next to receptor binds nothing; receptor next to ligand binds
+        # −s·min(r, l) per pair
+        @test total_energy(prob) ≈ -1.5 * n23 * min(2.0, 1.0)
+        # control: the receptor binding itself (homophilic) would count the 1–2 pairs too
+        @test !(total_energy(prob) ≈ -1.5 * (n23 * 1.0 + n12 * 2.0))
+    end
+    @testset "AdditiveAdhesion (cells_only = $cells_only)" for cells_only in (false, true)
+        # −s·(g[a] + g[b])/2 per pair; the medium reads g = 0, so without the filter the
+        # cell-medium pairs count
+        σ = zeros(Int32, 12, 12)
+        σ[3:5, 3:5] .= 1
+        σ[6:8, 3:5] .= 2
+        g = [1.0, 3.0]
+        g0(c) = c == 0 ? 0.0 : g[c]
+        sys = LibAdditiveAdhesion(; name = :m, cells_only)
+        op = [ownership => σ, kind => [:A, :A], vars(sys)[:g] => g]
+        prob = PottsProblem(sys, op, (0, 1))
+        all_pairs = pair_sum((a, b) -> -0.5 * (g0(a) + g0(b)) / 2, σ)
+        cell_pairs = pair_sum((a, b) -> a * b == 0 ? 0.0 : -0.5 * (g[a] + g[b]) / 2, σ)
+        @test cell_pairs ≈ -0.5 * (1.0 + 3.0) / 2 * 7          # the 7 pairs between 1 and 2
+        @test all_pairs < cell_pairs                     # control: medium pairs count
+        @test total_energy(prob) ≈ (cells_only ? cell_pairs : all_pairs)
+    end
+    @testset "AspherityConstraint ($(length(dims))D)" for (dims, side) in
+        (((16, 16), 6), ((10, 10, 10), 4))
+        # a square or cube of `side`: E = λ·(S_len − a·S(V))², with S_len the surface
+        # pairs over the pairs per unit boundary length of NeighborOrder(2), averaged over
+        # orientations (ρ·⟨|cos|⟩·Σ|o|/2: 4(1 + √2)/π in 2D, (6 + 12√2)/4 in 3D), and
+        # S(V) = 2√(πV) or 4π(3V/4π)^(2/3)
+        N = length(dims)
+        σ = zeros(Int32, dims)
+        σ[ntuple(_ -> 3:(2 + side), N)...] .= 1
+        V = side^N
+        offs = [
+            CartesianIndex(o) for o in Iterators.product(ntuple(_ -> -1:1, N)...)
+                if 0 < sum(abs2, o) <= 2
+        ]
+        @test length(offs) == (N == 2 ? 8 : 18)
+        npairs = count(σ[i + o] != 1 for i in findall(==(1), σ), o in offs)
+        scale = N == 2 ? 4 * (1 + sqrt(2)) / π : (6 + 12 * sqrt(2)) / 4
+        S(V, N) = N == 2 ? 2 * sqrt(π * V) : 4π * (3V / 4π)^(2 / 3)
+        prob = PottsProblem(
+            LibAspherityOnly(; name = :m, dims), [ownership => σ, kind => [:A]], (0, 1)
+        )
+        @test total_energy(prob) ≈ 0.5 * (npairs / scale - 1.2 * S(V, N))^2
+        # control: the other dimension's sphere
+        @test !(total_energy(prob) ≈ 0.5 * (npairs / scale - 1.2 * S(V, 5 - N))^2)
+    end
+end
+
+@testitem "DirectedMotion: Morpheus's ΔE in each update_direction mode" setup = [
+    LibrarySetup,
+] tags = [:potts, :library] begin
+    # Morpheus (directed_motion.cpp, cell_update.cpp, cpm_sampler.cpp): each cell c of the
+    # copy that is not the medium, the gaining one (ADD) and the losing one (REMOVE), adds
+    # −s_c·(u_c · d̂_c), d̂ = d/|d| (0 for d = 0), with u_c by mode:
+    #   :copy      (x_t − x_s)/|x_t − x_s|, the same for both cells (source-to-target-norm)
+    #   :centroid  Δc/|Δc| (cell-displacement-direction)
+    #   :mass      V_c·Δc, V_c the volume before the copy (cell-mass-displacement)
+    σ = zeros(Int32, 24, 16)
+    σ[5:9, 6:10] .= 1
+    σ[10:14, 6:10] .= 2
+    σ[12, 11] = 2                      # not symmetric about the centroid
+    σ[18:21, 4:7] .= 3                 # r = 0: no direction, so no bias
+    θs, rs, ss = [0.3, 2.0, 1.0], [2.0, 0.5, 0.0], [1.5, 0.7, 3.0]
+    nrm(v) = (n = sqrt(sum(abs2, v)); n > 0 ? v ./ n : zero.(v))
+    function centroid(a, c)
+        I = findall(==(c), a)
+        return [sum(i[1] for i in I), sum(i[2] for i in I)] ./ length(I)
+    end
+    # by hand; `crossed`: the losing cell reads the gaining cell's direction and strength
+    # (when the gaining cell is not the medium)
+    function morpheus(mode, t, s, xt, xs; crossed = false)
+        after = copy(σ)
+        after[t] = σ[s]
+        E = 0.0
+        for c in (σ[s], σ[t])
+            c == 0 && continue
+            Δc = centroid(after, c) .- centroid(σ, c)
+            u = mode === :copy ? nrm(collect(xt .- xs)) :
+                mode === :centroid ? nrm(Δc) : count(==(c), σ) .* Δc
+            k = crossed && σ[s] != 0 ? σ[s] : c
+            d = rs[k] .* [cos(θs[k]), sin(θs[k])]
+            E += -ss[k] * sum(u .* nrm(d))
+        end
+        return E
+    end
+    modes = (:copy, :centroid, :mass)
+    @testset "$mode" for mode in modes
+        sys = LibDirected(; name = :m, mode)
+        v = vars(sys)
+        op = [ownership => σ, kind => [:A, :A, :A], v[:θ] => θs, v[:r] => rs, v[:s] => ss]
+        prob = PottsProblem(sys, op, (0, 1))
+        u, lat, ctx = prob.u0, prob.lattice, Potts._host_ctx(prob)
+        checked, crossed = 0, 0
+        other = Dict(m => 0 for m in modes if m !== mode)
+        for t in eachindex(σ), s in eachindex(σ)
+            σ[t] == σ[s] && continue
+            xt, xs = CorePotts.coordinates(lat, t), CorePotts.coordinates(lat, s)
+            maximum(abs.(xt .- xs)) == 1 || continue
+            ΔH = prob.f.delta_H(u, prob.p, CorePotts.Proposal(t, s, xt, 1, σ[t], σ[s]), ctx)
+            @test ΔH ≈ morpheus(mode, t, s, xt, xs) atol = 1.0e-9
+            crossed += !isapprox(ΔH, morpheus(mode, t, s, xt, xs; crossed = true))
+            for m in keys(other)
+                other[m] += !isapprox(ΔH, morpheus(m, t, s, xt, xs))
+            end
+            checked += 1
+        end
+        @test checked > 40
+        # controls: the losing cell's own direction counts; each mode is its own law
+        @test crossed > 0
+        @test all(>(0), values(other))
+    end
+    @testset "the port of Morpheus's PigmentCells (:mass)" begin
+        # yellow cells (V = 500) move along `direction` with strength 0.25, black cells
+        # (V = 2500) away from it (`-direction`) with strength 1. A copy that extends a cell
+        # into the medium at x_t moves its centroid by (x_t − c)/(V + 1), so
+        # ΔE = −μ·V·d̂·(x_t − c)/(V + 1) ≈ −μ·d̂·(x_t − c): a few units for a yellow cell,
+        # about 29 for a black one
+        τ = zeros(Int32, 120, 70)
+        for i in CartesianIndices(τ)
+            x, y = Tuple(i)
+            (x - 25)^2 + (y - 35)^2 <= 12.6^2 && (τ[i] = 1)
+            (x - 80)^2 + (y - 35)^2 <= 28.2^2 && (τ[i] = 2)
+        end
+        V = [count(==(c), τ) for c in 1:2]
+        @test abs(V[1] - 500) < 15 && abs(V[2] - 2500) < 40
+        c(k) = [sum(i[j] for i in findall(==(k), τ)) / V[k] for j in 1:2]
+        sys = LibPigment(; name = :m)
+        v = vars(sys)                         # `dir`'s components are `dir_1`, `dir_2`
+        op = [
+            ownership => τ, kind => [:yellow, :black], v[:dir_1] => [0.3, 0.0],
+            v[:dir_2] => [0.0, 0.5],
+        ]
+        prob = PottsProblem(sys, op, (0, 1))
+        lat, ctx = prob.lattice, Potts._host_ctx(prob)
+        L = LinearIndices(τ)
+        function ΔH(src, tgt)
+            t, s = L[tgt...], L[src...]
+            prop = CorePotts.Proposal(t, s, CorePotts.coordinates(lat, t), 1, τ[t], τ[s])
+            return prob.f.delta_H(prob.u0, prob.p, prop, ctx)
+        end
+        # yellow: its +x edge grows by one site; d̂ = (1, 0)
+        @test τ[37, 35] == 1 && τ[38, 35] == 0
+        E_yellow = -0.25 * V[1] * (38 - c(1)[1]) / (V[1] + 1)
+        @test ΔH((37, 35), (38, 35)) ≈ E_yellow
+        @test -4.0 < E_yellow < -3.0
+        # black: its −y edge grows by one site; d̂ = −(0, 1)
+        @test τ[80, 7] == 2 && τ[80, 6] == 0
+        E_black = -1.0 * V[2] * (c(2)[2] - 6) / (V[2] + 1)
+        @test ΔH((80, 7), (80, 6)) ≈ E_black
+        @test -30.0 < E_black < -28.0
+    end
 end
 
 @testitem "ExternalPotential: CompuCell3D's ΔE from centroids" setup = [
@@ -481,6 +854,18 @@ end
         # control: freezing only the gains, the B cell loses sites
         prob = PottsProblem(FlipFreeze(; name = :m), op, (0, 30); seed = 5)
         @test (Array(last_state(prob, alg).ownership) .== 2) != (σ .== 2)
+        # FreezeMotion with `when`: B moves for 10 MCS, then keeps its sites
+        prob = PottsProblem(LibFreezeLater(; name = :m), op, (0, 30); seed = 5)
+        sol = solve(prob, alg; saveat = 10)
+        B_at(t) = Array(sol.u[findfirst(≈(t), sol.t)].ownership) .== 2
+        @test B_at(0) != B_at(10)
+        @test B_at(10) == B_at(20) == B_at(30)
+        # hexagonal lattice
+        τ = zeros(Int32, 24, 24)
+        τ[9:13, 9:13] .= 1
+        op_hex = [ownership => τ, kind => [:A]]
+        prob = PottsProblem(LibHex(; name = :m), op_hex, (0, 10); seed = 3)
+        @test last_state(prob, alg).cell.volume[1] > 0
         # drift: ExternalPotential(λ > 0) toward x = 1, DirectedMotion((1, 0)) toward +x
         for (law, sgn) in ((:external, -1), (:directed, 1))
             τ = one_cell((60, 16), 30)

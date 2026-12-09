@@ -90,9 +90,9 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …` |
 | `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` ([Connectivity](@ref manual-connectivity)) |
 | `FreezeMotion` with `condition` | `@constraint FreezeMotion(k; when = c -> cond)`; a static obstacle is a `[frozen]` kind |
-| `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => HomophilicAdhesion(a; strength = s)`, `HeterophilicAdhesion(a₁, a₂; …)`, `AdditiveAdhesion(a; …)` (positive `s` adheres; see [Energy](@ref manual-energy)) |
+| `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => HomophilicAdhesion(a; strength = s)`, `HeterophilicAdhesion(a₁, a₂; …)`, `AdditiveAdhesion(a; …)`. Here a positive `strength` adheres. Morpheus's code adds `+s · min`, and its shipped examples use `strength="-500"` and `"-10"` to adhere, so a Morpheus `strength = s` ports here as `strength = -s`. `AdditiveAdhesion` acts on every contact, the medium's too; filter it for one `Contact` pair (see [Energy](@ref manual-energy)) |
 | `SurfaceConstraint mode="aspherity"` | `AspherityConstraint(k; target = a, strength = λ)` |
-| `DirectedMotion` | `@drive DirectedMotion(d; strength = μ)`, along the centroid shift (Morpheus's default is the normalized copy direction) |
+| `DirectedMotion update-direction=…` | `@drive DirectedMotion(d; strength = μ, update_direction = …)`: `:copy` (default) for `source-to-target-norm`, `:centroid` for `cell-displacement-direction`, `:mass` for `cell-mass-displacement` |
 | `MechanicalLink` | `@relationship` with `edges(…)`, `@link`, `@unlink` |
 | `InitRectangle`, `InitCircle` (random) | `Tiling`, `Scattered`, `InsertUntil` |
 | `rand_uni(a, b)` in rules | `a + (b - a) * rand()` |

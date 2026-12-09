@@ -95,14 +95,21 @@ kinds.
 
 | Drive | Expands to |
 |---|---|
-| `DirectedMotion(d; strength = μ)` | `copy => -μ * (dot(d[new], displacement(new)) + dot(d[old], displacement(old)))` |
+| `DirectedMotion(d; strength = μ, update_direction = m)` | `copy => Σ_{c ∈ new, old} ifelse(c != 0, -μ * dot(u(c), normalize(d[c])), 0.0)`, `u(c)` by the mode `m` (below) |
 | `ExternalPotential(λ)` | `copy => dot(λ[new], displacement(new)) + dot(λ[old], displacement(old))` |
 | `Haptotaxis(a; strength = s)` | `copy => ifelse(new != 0, -s * a[target], 0.0) + ifelse(old != 0, s * a[target], 0.0)` |
 
-- `DirectedMotion` moves cells along `d`, a tuple or vector with one component per axis.
-  A component that is a cell variable is read at each cell, so a cell vector variable
-  `p(cell)[1:2]` gives each cell its own direction. Morpheus's `DirectedMotion` uses by
-  default the normalized copy direction instead of the centroid shift.
+- `DirectedMotion` is Morpheus's: it moves cells along `d`, a tuple or vector with one
+  component per axis, normalized. Both cells of the copy count, the gaining and the losing
+  one. `update_direction` gives `u(c)`: `:copy` (the default) the normalized copy offset
+  `normalize(direction)`, `:centroid` the normalized centroid shift
+  `normalize(displacement(c))`, and `:mass` the centroid shift times the volume before the
+  copy, `volume[c] * displacement(c)` (Morpheus's `cell-mass-displacement`). A zero `d` or
+  a zero shift gives zero. The raw law without normalization or volume is one line by
+  hand: `copy => -μ * (dot(d[new], displacement(new)) + dot(d[old], displacement(old)))`.
+- In `DirectedMotion`, `ExternalPotential` and `Haptotaxis`, each cell variable in the
+  vector or in `strength` is read at each cell: `d = (cos(θ), sin(θ))` reads `θ[new]` for
+  the gaining cell and `θ[old]` for the losing one. Write `θ`, not `θ[new]`.
 - `ExternalPotential` is CompuCell3D's plugin in its center-of-mass form, the exact change
   of `Σ λ · centroid` over the cells. A positive component pushes cells toward lower
   coordinates, as in CompuCell3D. As a drive it is not part of `total_energy`.
@@ -137,7 +144,8 @@ on_substrate(u) = count(x -> ownership(u)[x] == 1 && fn[x] > 0, CartesianIndices
 
 Persistent motion needs a memory of each cell's past displacement, so it is not one term:
 keep a polarity `p(cell)[1:2]` as a running mean of the centroid's change in an
-`@after_mcs` update, and bias with `DirectedMotion(p; strength = μ)`.
+`@after_mcs` update, and bias with `DirectedMotion(p; strength = μ)` or with the raw
+`copy => -μ * (dot(p[new], displacement(new)) + dot(p[old], displacement(old)))`.
 
 ## Folds over neighborhoods
 

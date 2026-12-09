@@ -3467,6 +3467,18 @@ adheres to a cell with none:
 @variables glue(cell) = 1.0
 @energy contacts => J[kind, neighbor_kind] + AdditiveAdhesion(glue; strength = 2.0)
 ```
+
+It applies to every contact, the cell-medium contacts too: the medium reads `a = 0`, so a
+cell next to the medium gets `-s * a[cell] / 2` per pair. Morpheus attaches an
+`AddonAdhesion` to one `Contact` pair of kinds. To keep it to cell-cell contacts, filter it:
+
+```julia
+@energy contacts => ifelse(
+    (owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(glue; strength = 2.0), 0.0
+)
+```
+
+and use `kind == A` and `neighbor_kind == B` in the test for one pair of kinds.
 """
 function AdditiveAdhesion(a; strength)
     return -strength * (_index(a, B.owner) + _index(a, B.neighbor_owner)) / 2
@@ -3508,14 +3520,45 @@ function AspherityConstraint(kinds::_KindArg...; target, strength = 1)
     return cells(kinds...) => strength * (_surface(; per_length = true) - target * S)^2
 end
 
-# `v` read at the cell `c`: each component that is a cell variable at `c`, the others
-# (parameters, numbers) as they are
-function _at_cell(v, c)
-    return Num[role(x) === :cell ? _index(x, c) : x for x in v]
+# `x` read at the cell `c`: every cell variable used bare in `x` becomes its value at `c`
+# (`θ` → `θ[c]`, so `cos(θ)` → `cos(θ[c])`); parameters and numbers stay as they are. A
+# cell variable that `x` already reads at a cell (`θ[new]`) is refused: the helper reads
+# `x` at each of the copy's two cells, and `θ[new]` would give the losing cell the gaining
+# cell's value.
+function _at_cell(who, x, c)
+    x isa Num || return x
+    _reads_cellvar(x) && throw(
+        ArgumentError(
+            "`$who`: `$x` reads a cell variable at a cell; write it bare (`θ`, not \
+                `θ[new]`): `$who` reads it at each of the copy's two cells"
+        )
+    )
+    sub = Dict{Any, Any}()
+    for v in _bare_vars(x)
+        role(v) === :cell && (sub[v] = _unwrap(value_at(Symbolics.wrap(v), c)))
+    end
+    isempty(sub) && return x
+    return Symbolics.wrap(
+        Symbolics.substitute(_unwrap(x), sub; fold = Val(false), filterer = _pair_scope)
+    )
 end
-# Σ over the copy's two cells c (`new`, `old`) of `v[c] · displacement(c)`, each term only
-# for cells of `kinds` when `kinds` is not empty (`displacement` is 0 for the medium)
-function _centroid_drive(who, v, kinds)
+# a vector of numbers stays numbers (so that `normalize((1.0, 1.0))` folds)
+function _at_cell(who, v::Union{AbstractVector, Tuple}, c)
+    xs = [_at_cell(who, x, c) for x in v]
+    return any(x -> x isa Num, xs) ? Num[x for x in xs] : xs
+end
+# `x` holds `y[i]` for a cell variable `y`
+function _reads_cellvar(x)
+    u = _unwrap(x)
+    (u isa SymbolicUtils.BasicSymbolic && iscall(u)) || return false
+    operation(u) === value_at && role(arguments(u)[1]) === :cell && return true
+    return any(_reads_cellvar, arguments(u))
+end
+# `x` uses a cell variable (bare)
+_has_cellvar(x) = any(v -> role(v) === :cell, _bare_vars(x))
+
+# `v` is a tuple or vector with one component per lattice axis
+function _check_axes(who, v)
     (v isa Union{AbstractVector, Tuple} && !isempty(v)) || throw(
         ArgumentError("`$who`: the vector is a tuple or vector of components, got `$v`")
     )
@@ -3525,43 +3568,75 @@ function _centroid_drive(who, v, kinds)
             "`$who`: the vector has $(length(v)) components; the lattice has $n axes"
         )
     )
-    ks = _flat_kinds(kinds)
-    term(c) = _dot(_at_cell(v, c), _displacement(c))
-    isempty(ks) && return term(B.new) + term(B.old)
-    return ifelse(_of_kinds(B.new, ks), term(B.new), 0.0) +
-        ifelse(_of_kinds(B.old, ks), term(B.old), 0.0)
+    return nothing
 end
+# the copy's cell `c` (`new` or `old`) takes part: of `ks`, or any cell when `ks` is empty
+_takes_part(c, ks) = isempty(ks) ? (c != 0) : _of_kinds(c, ks)
 
 """
-    DirectedMotion(d; strength, kinds = ())
+    DirectedMotion(d; strength, update_direction = :copy, kinds = ())
 
-A drive that favors copies that move a cell's centroid along the direction `d`:
+Morpheus's `DirectedMotion`: a drive that favors copies that move a cell along the
+direction `d`. Each of the copy's two cells `c` (`new`, which gains the target, and `old`,
+which loses it) that is not the medium adds
 
-`DirectedMotion(d; strength = μ)` ≡
-`copy => -μ * (dot(d[new], displacement(new)) + dot(d[old], displacement(old)))`
+`-strength[c] * dot(u(c), normalize(d[c]))`
 
-`displacement(c)` is the shift of cell `c`'s centroid if the copy is accepted, so both the
-gaining and the losing cell count. `d` is a tuple or vector with one component per lattice
-axis. A component that is a cell variable is read at each cell (`d[new]`, `d[old]`), so a
-cell vector variable gives each cell its own direction; parameters and numbers are the
-same for every cell. `d` is used as given: normalize it yourself for a bias that does not
-depend on its length. With `kinds`, only cells of those kinds are biased:
+where `u(c)` is the direction of the update, by `update_direction` (Morpheus's
+`update-direction` in parentheses):
+
+- `:copy` (the default; `source-to-target-norm`): `normalize(direction)`, the copy's
+  source→target offset, the same for both cells;
+- `:centroid` (`cell-displacement-direction`): `normalize(displacement(c))`, the shift of
+  `c`'s centroid;
+- `:mass` (`cell-mass-displacement`): `volume[c] * displacement(c)`, with the volume
+  before the copy.
+
+So in `:mass` mode ΔE = −μ·V·(d̂·Δc) for each cell. `normalize` of a zero vector is zero,
+as in Morpheus: a cell with `d = 0` takes no bias, and in `:centroid` mode a copy that does
+not move the centroid gets zero. `d` is a tuple or vector with one component per lattice
+axis, and `strength` a number or expression. Each cell variable in them is read at each
+cell (`d = (cos(θ), sin(θ))` reads `θ[new]` for the gaining cell and `θ[old]` for the
+losing one; write `θ`, not `θ[new]`). With `kinds`, only cells of those kinds take part
+(`kind[c] ∈ kinds` in place of `c != 0`):
 
 ```julia
 @parameters μ = 20.0
-@variables p[1:2](cell) = [1.0, 0.0]
-@drive DirectedMotion((1.0, 0.0); strength = μ, kinds = (leader,))   # along +x
-@drive DirectedMotion(p; strength = μ)                                # each cell along p
+@variables θ(cell) = 0.0
+@drive DirectedMotion((1.0, 0.0); strength = μ, kinds = (leader,))    # along +x
+@drive DirectedMotion((cos(θ), sin(θ)); strength = 0.5, update_direction = :mass)
 ```
 
-Morpheus's `DirectedMotion` uses by default the normalized source-to-target direction of
-the copy, not the centroid shift; write that as
-`copy => -μ * dot([dx, dy], normalize([direction[1], direction[2]])) * (new != 0)`.
-For persistent motion, keep `p` as a running mean of the cell's own displacement in an
-`@after_mcs` update (AUTHORING §12.2). See also [`ExternalPotential`](@ref).
+Morpheus's `protrusion = false`, `retraction = false`, `mode = "oriented"` and
+`surface-normal` direction are not built. The raw drive without normalization or volume is
+one line by hand: `copy => -μ * (dot(d[new], displacement(new)) + dot(d[old],
+displacement(old)))`. For persistent motion, keep `d` as a running mean of the cell's own
+displacement in an `@after_mcs` update (AUTHORING §12.2). See also
+[`ExternalPotential`](@ref).
 """
-function DirectedMotion(d; strength, kinds = ())
-    return COPY => -strength * _centroid_drive("DirectedMotion", d, kinds)
+function DirectedMotion(d; strength, update_direction::Symbol = :copy, kinds = ())
+    who = "DirectedMotion"
+    update_direction in (:copy, :centroid, :mass) || throw(
+        ArgumentError(
+            "`$who`: `update_direction` is `:copy`, `:centroid` or `:mass`, got \
+                `$(repr(update_direction))`"
+        )
+    )
+    _check_axes(who, d)
+    _at_cell(who, strength, B.new)   # refuses a `strength` that reads `x[new]`
+    ks = _flat_kinds(kinds)
+    n = _lattice_dim()
+    copy_direction = _normalize(Num[_index(B.direction, k) for k in 1:n])
+    function u(c)
+        update_direction === :copy && return copy_direction
+        update_direction === :centroid && return _normalize(_displacement(c))
+        return _index(B.volume, c) .* _displacement(c)
+    end
+    function term(c)
+        bias = -_at_cell(who, strength, c) * _dot(u(c), _normalize(_at_cell(who, d, c)))
+        return ifelse(_takes_part(c, ks), bias, 0.0)
+    end
+    return COPY => term(B.new) + term(B.old)
 end
 
 """
@@ -3573,8 +3648,10 @@ CompuCell3D's `ExternalPotential` in its center-of-mass form: the potential ener
 `ExternalPotential(λ)` ≡
 `copy => dot(λ[new], displacement(new)) + dot(λ[old], displacement(old))`
 
-`λ` is a tuple or vector with one component per lattice axis; a component that is a cell
-variable is read at each cell, as CompuCell3D's per-cell `lambdaVec`. As in CompuCell3D, a
+`λ` is a tuple or vector with one component per lattice axis. Each cell variable in a
+component is read at each cell (`λ[new]`, `λ[old]`), as CompuCell3D's per-cell
+`lambdaVec`; a component may be an expression such as `-g * mass` (write `mass`, not
+`mass[new]`). As in CompuCell3D, a
 positive component pushes cells toward lower coordinates on that axis:
 
 ```julia
@@ -3588,7 +3665,13 @@ face neighbors) is a different law; this is its `CenterOfMassBased` algorithm.
 See also [`DirectedMotion`](@ref).
 """
 function ExternalPotential(λ; kinds = ())
-    return COPY => _centroid_drive("ExternalPotential", λ, kinds)
+    who = "ExternalPotential"
+    _check_axes(who, λ)
+    ks = _flat_kinds(kinds)
+    term(c) = _dot(_at_cell(who, λ, c), _displacement(c))
+    isempty(ks) && return COPY => term(B.new) + term(B.old)
+    return COPY => ifelse(_of_kinds(B.new, ks), term(B.new), 0.0) +
+        ifelse(_of_kinds(B.old, ks), term(B.old), 0.0)
 end
 
 """
@@ -3602,9 +3685,11 @@ and a cell that loses it gets `+strength * a[target]`:
 `copy => ifelse(new != 0, -s * a[target], 0.0) + ifelse(old != 0, s * a[target], 0.0)`
 
 So a cell moves onto the substrate and resists leaving it, and a copy between two cells
-gets zero. `protrusion = false` drops the gaining term and `retraction = false` the losing
-term. With `kinds`, only cells of those kinds take part (`kind[new] ∈ kinds` in place of
-`new != 0`, and the same for `old`):
+of the same `strength` gets zero. `strength` may be an expression of cell variables: each
+cell variable in it is read at the gaining cell in the first term and at the losing cell
+in the second (write `s`, not `s[new]`). `protrusion = false` drops the gaining term and
+`retraction = false` the losing term. With `kinds`, only cells of those kinds take part
+(`kind[new] ∈ kinds` in place of `new != 0`, and the same for `old`):
 
 ```julia
 @variables fibronectin(site) = 0.0
@@ -3622,11 +3707,11 @@ function Haptotaxis(
                 nothing; drop the term"
         )
     )
+    who = "Haptotaxis"
     ks = _flat_kinds(kinds)
-    gate(c) = isempty(ks) ? (c != 0) : _of_kinds(c, ks)
     A = _index(a, B.target)
-    gain = ifelse(gate(B.new), -strength * A, 0.0)
-    lose = ifelse(gate(B.old), strength * A, 0.0)
+    gain = ifelse(_takes_part(B.new, ks), -_at_cell(who, strength, B.new) * A, 0.0)
+    lose = ifelse(_takes_part(B.old, ks), _at_cell(who, strength, B.old) * A, 0.0)
     return COPY => (protrusion && retraction ? gain + lose : protrusion ? gain : lose)
 end
 
@@ -3659,8 +3744,14 @@ function FreezeMotion(kinds::_KindArg...; when::F = nothing) where {F}
             "`FreezeMotion()` would freeze every cell; name the kinds, or give `when`"
         )
     )
+    (when === nothing || when isa Function) || throw(
+        ArgumentError(
+            "`FreezeMotion`: `when` is a function of the cell, e.g. \
+                `when = c -> volume[c] > 100`; got `$when`"
+        )
+    )
     function frozen(c)
-        k = isempty(ks) ? (c != 0) : _of_kinds(c, ks)
+        k = _takes_part(c, ks)
         return when === nothing ? k : k & when(c)
     end
     return !(frozen(B.new) | frozen(B.old))
