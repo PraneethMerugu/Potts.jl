@@ -163,6 +163,12 @@ function _observed_build(info::PottsModelInfo, c, T, x)
         _rgf(:((st, p, ctx, t) -> $code))
     end
     hctx = info.ctx
+    # `neighbors` and `contact` (#172) read a contact table rebuilt from the state's σ
+    if _reads_neighbors(e)
+        D = _neighbor_capacity(getfield(c, :sys); observed = true)
+        g = f
+        f = (u, p, ctx, t) -> g(_fresh_contacts(T, u, ctx, D), p, ctx, t)
+    end
     # integrals of the state itself (not the stored refresh)
     return if _has_op(e, cell_integral)
         # observed-only integrals (D-120) have no stored column: computed here, with the

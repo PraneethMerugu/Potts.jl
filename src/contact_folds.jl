@@ -319,14 +319,16 @@ end
 Whether the model's state carries a status word: it has a bounded draw or a fold that can
 fail (`argmax` over nothing, `only` over no element or several).
 """
-_has_status_word(sys::PottsSystem) = _has_bounded_draw(sys) || _has_checked_fold(sys)
+function _has_status_word(sys::PottsSystem)
+    return _has_bounded_draw(sys) || _has_checked_fold(sys) || _neighbor_capacity(sys) > 0
+end
 
 function _has_checked_fold(sys::PottsSystem)
     _may_have(sys, :checked) || return false
     found = Ref(false)
     for x in _statement_exprs(sys)
         _walk(x) do y
-            (iscall(y) && operation(y) in (gather, population)) || return
+            (iscall(y) && operation(y) in (gather, population, neighbor_fold)) || return
             get(info(arguments(y)[1]).options, :op, nothing) in (:argmax, :only) &&
                 (found[] = true)
         end

@@ -1282,6 +1282,8 @@ end
 # The refresh of the integrals `js`: their hoisted folds (one model phase, each fold once),
 # then their reductions.
 function _integral_refresh(T, rn, reduces, folds, js)
+    # the contact table (#172) first: hoisted folds and integrands may read it
+    js = sort(collect(js); by = j -> !(reduces[j] isa CorePotts.ContactPhase))
     slots = Pair{Symbol, Any}[]
     for j in js, sl in folds[j]
         any(q -> q.first === sl.first, slots) || push!(slots, sl)
@@ -1296,9 +1298,10 @@ end
 
 # Indices (into `_integrals(sys)`) of the integrals `integral(x)` read in the expressions
 # `xs`.
-function _integrals_read(xs, ints)
+function _integrals_read(xs, ints, jt = 0)
     out = Int[]
     for x in xs
+        jt == 0 || jt in out || !_reads_neighbors(x) || push!(out, jt)
         _walk(x) do y
             iscall(y) && operation(y) === cell_integral || return
             a = _integral_operand(arguments(y)[1])
@@ -1340,8 +1343,20 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     rn = getfield(c, :gather_names)
     cand = nothing
     reduces, folds = _integral_reduces(c, T)
+    s = getfield(c, :sys)
+    ints = _integrals(s)
+    # the contact table of `neighbors` and `contact` (#172): one more refresh item, after
+    # the integrals, whose refresh rebuilds the table from σ; no update dirties it
+    table = _neighbor_capacity(s) > 0
+    if table
+        ints = Any[ints...; nothing]
+        reduces = Any[reduces...; CorePotts.ContactPhase(:contact)]
+        folds = Any[folds...; [Pair{Symbol, Any}[]]]
+    end
+    jt = length(ints)
+    rd(xs) = _integrals_read(xs, ints, table ? jt : 0)
     refresh(js) = _integral_refresh(T, rn, reduces, folds, js)
-    order = _phase_order(getfield(c, :sys))
+    order = _phase_order(s)
     groups = Dict{Symbol, Vector{Any}}(n => Any[] for n in order)
     # Integrals (D-042, D-120): fresh at every MCS boundary (and at init); the sweep and a
     # lifecycle with divisions move σ, and an update writing an integral's operand dirties
@@ -1352,8 +1367,6 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     # before an entry that reads it. In the default order this is exactly the earlier
     # placement: the refresh at the head of the after-MCS phases, the per-stage and
     # end-of-block refreshes, and none elsewhere.
-    s = getfield(c, :sys)
-    ints = _integrals(s)
     all_ints = Set{Int}(eachindex(ints))
     pde(eq) = _field_lhs(eq) !== nothing
     # every lifecycle rule moves σ or a cell's kind
@@ -1361,46 +1374,45 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     # what each non-block entry reads (the uncompiled ticks: the compiled ones read their
     # population folds through slots)
     reads = Dict{Symbol, Vector{Int}}(n => Int[] for n in order)
-    reads[:fields] = _integrals_read(
-        Any[eq.rhs for eq in _p(s, :equations) if pde(eq)],
-        ints
+    reads[:fields] = rd(
+        Any[eq.rhs for eq in _p(s, :equations) if pde(eq)]
     )
-    reads[:components] = _integrals_read(
+    reads[:components] = rd(
         Any[
             (eq.rhs for eq in _p(s, :equations) if !pde(eq))...,
             (r.when for r in _p(s, :link_rules))..., (
                 x for b in _p(s, :discrete)
                     for x in b.next
             )...,
-        ], ints
+        ]
     )
-    reads[:sweep] = _integrals_read(Any[_p(s, :sweep).temperature], ints)
+    reads[:sweep] = rd(Any[_p(s, :sweep).temperature])
     hasdiv && (
-        reads[:lifecycle] = _integrals_read(
+        reads[:lifecycle] = rd(
             Any[
                 (d.when for d in _p(s, :divisions))...,
                 (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Split))...,
                 _event_rule_exprs(s)...,
-            ], ints
+            ]
         )
     )
     # a `@convert` pass reads the integrals in its expressions, and moves σ (R8, D-233)
     convs = Dict{Symbol, ConvertSpec}(v.name => v for v in _p(s, :converts))
     for (n, v) in convs
-        reads[n] = _integrals_read(_convert_exprs(v), ints)
+        reads[n] = rd(_convert_exprs(v))
     end
     blocks = (:before_mcs, :after_mcs)
     function block_reads(n)
-        return _integrals_read(
-            Any[u.eq.rhs for u in _p(s, :updates) if u.phase === n], ints
+        return rd(
+            Any[u.eq.rhs for u in _p(s, :updates) if u.phase === n]
         )
     end
     # an operand's reads include those of its hoisted folds
     operands = [
-        Set(
-            n for y in Iterators.flatten(((x,), last.(folds[j])))
+        x === nothing ? Set{Symbol}() : Set(
+                n for y in Iterators.flatten(((x,), last.(folds[j])))
                 for (n, pre, _) in _reads(y) if !pre
-        ) for (j, x) in enumerate(ints)
+            ) for (j, x) in enumerate(ints)
     ]
     function written(phase)
         return Set{Symbol}(
@@ -1440,12 +1452,11 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
             end
         end
         for stage in getfield(c, :schedule)[phase]
-            for j in _integrals_read(
+            for j in rd(
                     Any[
                         (u.eq.rhs for u in stage.updates)...,
                         (x for (_, x) in stage.pops)...,
-                    ],
-                    ints
+                    ]
                 )
                 j in stale || continue
                 build && append!(

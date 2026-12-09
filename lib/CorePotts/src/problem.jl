@@ -1468,6 +1468,8 @@ const _STATUS_REASONS = (
     STATUS_DRAW_NEGATIVE_SD => "a bounded randn(μ, σ; lower_bound) draw was given σ < 0",
     STATUS_FOLD_SIZE => "an `only` fold found no element or several, or an `argmax` \
         fold found none",
+    STATUS_CONTACT_OVERFLOW => "a cell touched more cells than the contact table holds \
+        (`neighbors(…; max_neighbors)`): give a larger `max_neighbors`",
 )
 function _status_failure!(integ, st::UInt32)
     st == 0 && return nothing
