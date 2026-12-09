@@ -122,6 +122,35 @@ end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
+# compartment clusters (as `DRClusters`) that all divide on a plane read from the
+# model-scope variable `g` (#201): the normal `(g, 1 - g)`, written `normal((g, 1 - g))`
+# (`form = :normal`), as a plain tuple (`form = :tuple`), or as the numbers of `g = gl`
+# (`form = :literal`, the oracle)
+@potts_model DRClusterModel begin
+    @structural_parameters begin
+        form = :normal
+        gl = 0.0
+    end
+    @kinds medium P Q N
+    @variables g(model) = 0.0
+    @lattice Lattice((40, 40))
+    @energy begin
+        cells => 20.0 * (volume - 48.0 * (kind != N) - 16.0 * (kind == N))^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    if form === :normal
+        @divide clusters(P, Q) when = mcs == 1, along = normal((g, 1.0 - g)),
+            side = CanonicalSide()
+    elseif form === :tuple
+        @divide clusters(P, Q) when = mcs == 1, along = (g, 1.0 - g),
+            side = CanonicalSide()
+    elseif form === :literal
+        @divide clusters(P, Q) when = mcs == 1, along = (gl, 1.0 - gl),
+            side = CanonicalSide()
+    end
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
 """
 `n` clusters of `DRClusters` on a 40 × 40 lattice: a cytoplasm `c` (an 8 × 8 square, kind
 P for odd `c`, else Q) around its nucleus `n + c` (the middle 4 × 4). Returns the
@@ -184,8 +213,8 @@ dr_rule_state(n) = (
 
 const DR_ALGS = (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
-export DRNormal, DRKinds, DRRules, DRClusters, dr_cluster_blocks, dr_problem, dr_split,
-    dr_sites, dr_rule_state, DR_ALGS
+export DRNormal, DRKinds, DRRules, DRClusters, DRClusterModel, dr_cluster_blocks,
+    dr_problem, dr_split, dr_sites, dr_rule_state, DR_ALGS
 end
 
 @testitem "division plane: along = normal(v) of a cell vector (square, hex, 3D)" setup = [
@@ -648,6 +677,44 @@ end
     end
 end
 
+@testitem "division plane: a cluster plane reads a model-scope variable" setup = [
+    DivisionRulesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # #201: `along` of a `clusters(…)` rule reads `g(model)`, the normal `(g, 1 - g)`
+    n = 16
+    σ, kinds, cl = dr_cluster_blocks(n)
+    m = 2n
+    model_split(sys, T, alg; u = ()) = dr_split(
+        PottsProblem(
+            sys, [ownership => σ, kind => kinds, cluster => cl, u...], (0, 2);
+            T, capacity = 2m
+        ), σ, m, alg
+    )
+    @testset "$(nameof(typeof(alg))) ($T), $form" for alg in DR_ALGS,
+            T in (Float64, Float32), form in (:normal, :tuple)
+
+        owns = map((0.0, 1.0)) do g
+            sys = DRClusterModel(; name = :dr, form)
+            u, parents, offs = model_split(sys, T, alg; u = (:g => g,))
+            @test sort(parents) == 1:m
+            # g = 0: every member splits on (0, 1); g = 1: on (1, 0)
+            k = g == 0 ? 2 : 1
+            for o in offs
+                @test o[k] > 0 && abs(o[3 - k]) < 1.0e-12
+            end
+            # the oracle: the same plane written as numbers
+            lit, _, _ = model_split(
+                DRClusterModel(; name = :dr, form = :literal, gl = g), T, alg
+            )
+            @test Array(u.ownership) == Array(lit.ownership)
+            return Array(u.ownership)
+        end
+        # the effect control: g changes the split
+        @test owns[1] != owns[2]
+    end
+end
+
 @testitem "division plane: refusals of normal(v)" setup = [
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
@@ -727,6 +794,21 @@ end
             Base.JLOptions().check_bounds == 1 || @test bytes[[1, 3, 4]] == zeros(Int, 3)
             @test_opt target_modules = (CorePotts, Potts) step!(integ)
         end
+        # a cluster plane that reads a model-scope variable (#201) allocates what a fixed
+        # cluster plane does
+        σc, kc, cl = dr_cluster_blocks(16)
+        cprob(sys; u = ()) = PottsProblem(
+            sys, [ownership => σc, kind => kc, cluster => cl, u...], tspan;
+            T, capacity = 64
+        )
+        cbase, _ = dp_warm_allocated(cprob(DRClusters(; name = :dr)), alg)
+        bytes, integ = dp_warm_allocated(
+            cprob(DRClusterModel(; name = :dr); u = (:g => 0.3,)), alg
+        )
+        @test integ.stats.lifecycle.divisions == 32
+        @test bytes == cbase
+        Base.JLOptions().check_bounds == 1 || @test bytes[[1, 3, 4]] == zeros(Int, 3)
+        @test_opt target_modules = (CorePotts, Potts) step!(integ)
     end
 end
 
@@ -822,6 +904,24 @@ end
     # the 8 Q clusters are skipped at their roots and claim their nuclei (no division)
     @test sg.zero_normal_skips == sc.zero_normal_skips == 8
     @test sg.divisions == sc.divisions == 2 * 8
+    # a cluster plane that reads a model-scope variable (#201): g = 0 splits on (0, 1),
+    # g = 1 on (1, 0), on the device as on the CPU
+    σm, km, clm = dr_cluster_blocks(16)
+    for form in (:normal, :tuple)
+        owns = map((0.0f0, 1.0f0)) do g
+            prob = PottsProblem(
+                DRClusterModel(; name = :dr, form),
+                [ownership => σm, kind => km, cluster => clm, :g => g], (0, 2);
+                T = Float32, capacity = 64
+            )
+            gpu = solve(prob, alg; backend, saveat = 1)
+            cpu = solve(prob, alg; saveat = 1)
+            @test Array(gpu.u[end].ownership) == Array(cpu.u[end].ownership)
+            @test gpu.stats.lifecycle.divisions == cpu.stats.lifecycle.divisions == 32
+            return Array(gpu.u[end].ownership)
+        end
+        @test owns[1] != owns[2]
+    end
     # cluster rules on two planes
     σc, kc, cl = dr_cluster_blocks(16)
     for tr in (false, true)
