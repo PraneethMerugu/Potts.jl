@@ -5935,7 +5935,7 @@ Amended by D-354 (2026-11-27): "Read sets": a cluster root joins W (the write se
 Amended by D-358 (2026-11-28): "Hastings ratio": `skip_interior` adds no n/n′ factor; its skipped picks are counted, so the D-332 ratio is exact on every algorithm (exact-kernel evidence in D-358).
 Amended by D-387 (2026-12-09): Q1 is closed (exact stop by default, one flag read per MCS on a device only for models with `@terminate`, an optional `check_every = k`); Q2 and the "One lifecycle planner" clauses on host FBA solves and random-order operators in priority rounds are deferred with #202.
 
-Amended by D-XXX (2026-12-09): "Reads", "Exactness" and the read-layer part of "Build order" are retired. `CheckerboardCPM` has no read policy; it reads other cells live on every backend (D-370). The compiler emits no read sets (`CPMFunction.reads` is deleted). Q3 is closed: no device `:exact` is built.
+Amended by D-389 (2026-12-09): "Reads", "Exactness" and the read-layer part of "Build order" are retired. `CheckerboardCPM` has no read policy; it reads other cells live on every backend (D-370). The compiler emits no read sets (`CPMFunction.reads` is deleted). Q3 is closed: no device `:exact` is built.
 
 - **Design record.** `docs/design/research/parallel-mechanisms.md`.
 - **One model path.** Every model has one generated code path, and it runs under every algorithm: `SequentialCPM` (CPU only) and `CheckerboardCPM` on the CPU and a device. Nothing is refused per algorithm. This replaces D-051 item 5's exception list and reverses the earlier 2026-11-22 rulings that allowed sequential-only forms for the Zajac tensor energy, the FBCA neighbor-site writes and the Starruß angle terms. D-329's refusal of non-sequential algorithms for angle terms is lifted when the read layer lands.
@@ -6017,7 +6017,7 @@ Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised
 
 Amended by D-370 (2026-11-30): the CPU checkerboard has no conflict scan and no inline phase; every phase is one launch with live reads, so a CPU run repeats from its seed only on one thread, and the W0.6 cluster-root claim is removed.
 
-Amended by D-XXX (2026-12-09): the read layer is retired. No `:exact` default, no `:snapshot` or `:live` policy, and no device rounds will be built; `CheckerboardCPM` keeps live reads on every backend (D-370).
+Amended by D-389 (2026-12-09): the read layer is retired. No `:exact` default, no `:snapshot` or `:live` policy, and no device rounds will be built; `CheckerboardCPM` keeps live reads on every backend (D-370).
 
 - **One path on the CPU.** `CheckerboardCPM` on the CPU has no cost threshold. D-332's "On the CPU the scheduler may run any phase inline in key order instead, by cost" (`research/parallel-mechanisms.md` at 4acc25f8, lines 286-290) is withdrawn under the one-path ruling of 2026-11-23. `inline_max_blocks` (`lib/CorePotts/src/checkerboard.jl:482`) is removed; that is the approved item "One path: checkerboard inline cutoff".
 - **Reproducibility (implemented 2026-11-27, branch `lp/cb-one-path`).** With the cutoff gone, every coloring phase on the CPU is one KernelAbstractions launch and defers its whole-cell searches (`Global` without a window, cell-scope `pieces`) to the serial pass, at any size and thread count; only a shared-cell phase runs inline and decides them in place. `threads` now sets only the number of workgroups (`false`: one; `true`: one per thread; `:auto`: one inside a threaded ensemble, else one per thread). (Amended below, 2026-11-27: fixed workgroups of `BLOCK_GROUP`, then `threads` removed.) A CPU run is reproducible from its seed at any thread count and with any `threads`, except for one class of models. `_phase_conflict!` claims a copy's own cells only. So in a model whose copy step reads a cluster total or adds non-integer values to one (compartments: `cluster_volume`, `cluster_surface`), or reads another cell's state through an index, two work items of one cluster can run at once at more than one thread. Measured 2026-11-27 at 4 threads: compartments whose nucleus sits in its own cytoplasm never diverged (48² to 1024²); at 48² with 8-wide cells every phase shares a cell and runs inline. Small compartments whose nucleus joins a cluster half the lattice away diverged in 4 of 4 runs at 1024² (6 MCS) and in none at 256² or below, where a phase's threads barely overlap. Such models are reproducible only with `threads = false` until the read layer claims the cluster root for the copy zone's cells (D-354). Stamping every cluster id here was rejected as the broad rule. The thread-count test records the exception as `@test_broken` (amended below: `@test_skip`). Before the change, inline and threaded runs differed for deferred-copy models: confirmed by a run on 2026-11-27 (L = 190, `region = 2`, an exact `Global` veto, `threads = false` against `true` at 4 threads: different states; a window-2 veto and no veto: equal). CPU results for deferred-copy models change where phases used to run inline. One acceptance test changes with it: the global-connectivity test compared the trajectory of a `Global` veto without window against a window covering the lattice on `CheckerboardCPM`, and the two now differ (the first decides its copies after each phase, the second in place). It now checks the equality on `SequentialCPM`, where both rules decide in place. On the checkerboard it checks the covering window by properties: no copy refused for want of window, the pieces of A never increase, and A gains or loses sites.
@@ -6067,7 +6067,7 @@ Amended by D-353: the runs now wait for every planned feature, not only the life
 
 Amended by D-387 (2026-12-09): W3.1 no longer holds the runs; it keeps per-cell operators and `uptake`/`secrete`, built on demand for 05 and 07.
 
-Amended by D-XXX (2026-12-09): RL1 and RL2 are retired, so Waves 4 and 5 are RL3 and W5.3; the FULL runs no longer wait on RL1 or RL2.
+Amended by D-389 (2026-12-09): RL1 and RL2 are retired, so Waves 4 and 5 are RL3 and W5.3; the FULL runs no longer wait on RL1 or RL2.
 
 - **Rule.** The 14a and 14b FULL runs and their reproduction page start only after every
   feature item of the live plan has merged: Wave 0 (W0.1-W0.5), the lifecycle pipeline and
@@ -6121,7 +6121,7 @@ a root stamp for each cell of the copy zone). The serial list keeps one segment 
 the serial pass runs in (block, draw) order on every backend. The device has no conflict scan
 yet. Amended by D-359 (2026-11-28): no cross-thread-count tests; determinism promised only for
 the same machine, thread count and device.
-Amended by D-XXX (2026-12-09): RL1 and RL2 are retired, and with them RL-Q1 to RL-Q7. The
+Amended by D-389 (2026-12-09): RL1 and RL2 are retired, and with them RL-Q1 to RL-Q7. The
 device keeps the lockless path for good (RL-Q7 without an end date). RL-Q8 (Hastings with
 `skip_interior`) stands.
 
@@ -6635,7 +6635,7 @@ branch `lp/cb-components` (commit "parked"), which is never merged, like `lp/rl1
 
 ## D-370 CPU checkerboard: lockless at every thread count, in the device's form (2026-11-30; user ruling; implementer under D-332 and D-359; amends D-343, D-359, D-363 and D-368)
 
-Amended by D-XXX (2026-12-09): the read sets do not stay. `CPMFunction.reads` and the compiler's read-set emission are deleted; there is no later read layer. Live reads are the one checkerboard path.
+Amended by D-389 (2026-12-09): the read sets do not stay. `CPMFunction.reads` and the compiler's read-set emission are deleted; there is no later read layer. Live reads are the one checkerboard path.
 
 - **Ruling.** `CheckerboardCPM` on the CPU runs every phase as one KernelAbstractions
   launch with no conflict scan, the form a device already uses. Its work items read cell
@@ -7175,7 +7175,7 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **U6, the SBMLToolkit/Catalyst route (#178).** A ROADMAP row under "Off the critical path", with the same status as U3. ROADMAP G12, which said "not planned", now reads "verify the existing SBMLToolkit/Catalyst route (U6, #178)", as D-030 names both packages. The license conflict found in #178's preflight still applies: D-256 ruling 3 keeps AGPL packages out of every `Project.toml`, and the preflight found Catalyst (through Latexify and `Ghostscript_jll`) and SBMLToolkit (through full ModelingToolkit) in that position. The item's plan picks one of the options listed on #178, and the maintainer rules on any change to D-256.
 - **U5, membrane-restricted fields (#177), and U8, stochastic field noise (#179).** Deferred (label `deferred`). No paper model in the current plan needs them. They get no ROADMAP row and do not hold the D-353 runs. #179 carries a correction for when it is picked up: the noise scale is σ·sqrt(dt/hᵈ), not σ·sqrt(dt).
 
-## D-XXX The copy-time read layer (RL1, RL2) is retired; `CheckerboardCPM` keeps live reads (2026-12-09; maintainer ruling, issue #174, confirmed by the user on 2026-12-09; closes #109 (RL1) and #110 (RL2); amends D-332, D-343, D-353, D-354 and D-370; closes D-332 Q3)
+## D-389 The copy-time read layer (RL1, RL2) is retired; `CheckerboardCPM` keeps live reads (2026-12-09; maintainer ruling, issue #174, confirmed by the user on 2026-12-09; closes #109 (RL1) and #110 (RL2); amends D-332, D-343, D-353, D-354 and D-370; closes D-332 Q3)
 
 - **Ruling.** RL1 (CPU `:exact` priority rounds, read sets and the accessor policy) and RL2
   (device `:exact`, rounds only, and the D-332 Q3 measurement) are retired and leave the

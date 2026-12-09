@@ -77,7 +77,7 @@ FBCA (08a, 08b) left this table on 2026-12-09: it is deferred until after the pa
 **One model path (D-332).** Starruß and Zajac do not ship on `SequentialCPM` alone (user
 ruling 2026-11-24). Starruß's angle terms and drive reads already run on the lockless
 `CheckerboardCPM`, CPU and device (D-370). Zajac's per-pair contact store (RL3, G6b) is
-done (D-383). RL1 and RL2 are retired by D-XXX (#174).
+done (D-383). RL1 and RL2 are retired by D-389 (#174).
 
 ### Feature gaps
 
@@ -335,7 +335,7 @@ FBCA, the FBA operator and the random-order write-back are deferred until after 
 
 `CheckerboardCPM` reads other cells live on the CPU and the device (D-370): angle terms,
 link energies, cluster totals and D-330 drive reads included. RL0 (the read-layer design,
-f5597dea) is history; RL1 and RL2 are retired by D-XXX (#174). INTERNALS §1.5 states the
+f5597dea) is history; RL1 and RL2 are retired by D-389 (#174). INTERNALS §1.5 states the
 live reads and the `GlobalBoard` connectivity semantics (window convergence, the deferred
 decision of a search without a window); §1.6 places the sweep in the MCS.
 
@@ -353,7 +353,7 @@ minimum-image merges and are stale (2026-11-27). The host floor of an empty laun
 ### Wave 6: the Fortuna FULL runs
 
 After every feature item of Waves 0-5 has merged (D-353; RL1 and RL2 are retired,
-D-XXX), except W3.1, which is built on demand (D-387). Model builds of other paper
+D-389), except W3.1, which is built on demand (D-387). Model builds of other paper
 models and the items off the critical path do not hold it.
 
 | Item | What | Size, risk |
@@ -412,7 +412,7 @@ Both are parked by user ruling 2026-11-24 (D-351): not merged and not held for a
 
 ### Decision queue
 
-- D-332 Q1 is ruled and Q2 is deferred with #202 (D-387); Q3 is closed by D-XXX (#174)
+- D-332 Q1 is ruled and Q2 is deferred with #202 (D-387); Q3 is closed by D-389 (#174)
   and Q5 by D-354.
 - Rebalancing uneven walk item ranges (design §7 ruling 11, open).
 
@@ -1175,7 +1175,7 @@ A first line in each item gives its state.
   - related centroids with declared footprints;
   - R2 `Chains`;
   - D-075: `ordered = true`, `prev`/`next`/`rank`/`linked`, `angles(rel)` energies. Gate: Y1, Y2.
-  - (D-332, D-370) Angle terms on `CheckerboardCPM` (CPU and device) on the one model path, with live reads of the linked cells; tier 2 of §7 for live reads (`research/parallel-mechanisms.md`; tiers 0 and 1 are retired, D-XXX) at the region the model's sweep picks.
+  - (D-332, D-370) Angle terms on `CheckerboardCPM` (CPU and device) on the one model path, with live reads of the linked cells; tier 2 of §7 for live reads (`research/parallel-mechanisms.md`; tiers 0 and 1 are retired, D-389) at the region the model's sweep picks.
 - **P6.7** Zajac:
   - (2026-11-24) Not started. Gaps G4 and G6. The per-pair contact store (RL3, G6b) is
     done (D-383).

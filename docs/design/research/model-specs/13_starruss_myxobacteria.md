@@ -190,7 +190,7 @@ Policy: agreement is statistical, over ensembles. Bitwise parity is not expected
 
 ## 6. Required general features
 
-**Parallel form (D-332, 2026-11-22).** The model has one code path, which runs on `SequentialCPM` and on `CheckerboardCPM`, CPU and device. The angle terms (D-329) and the Eq 9 propulsion read the centroids of linked cells (two links from each changed cell). On `CheckerboardCPM` these reads are live on the CPU and the device (D-370): exact when the copies of a phase run in order (on the CPU: one thread, or one workgroup), otherwise close to exact. The D-329 refusal was removed in 1d0951196 (D-363). The device tier 2 of D-370 (a segmented rod model with link and angle terms on ROCm) passes against `SequentialCPM`; the model's own tier 2 runs at the region its sweep picks (`../parallel-mechanisms.md` §7). The priority-round read layer (RL1, RL2) is retired (D-XXX).
+**Parallel form (D-332, 2026-11-22).** The model has one code path, which runs on `SequentialCPM` and on `CheckerboardCPM`, CPU and device. The angle terms (D-329) and the Eq 9 propulsion read the centroids of linked cells (two links from each changed cell). On `CheckerboardCPM` these reads are live on the CPU and the device (D-370): exact when the copies of a phase run in order (on the CPU: one thread, or one workgroup), otherwise close to exact. The D-329 refusal was removed in 1d0951196 (D-363). The device tier 2 of D-370 (a segmented rod model with link and angle terms on ROCm) passes against `SequentialCPM`; the model's own tier 2 runs at the region its sweep picks (`../parallel-mechanisms.md` §7). The priority-round read layer (RL1, RL2) is retired (D-389).
 
 Rule: models declare needs only through general public features. The core has no model-specific hooks.
 

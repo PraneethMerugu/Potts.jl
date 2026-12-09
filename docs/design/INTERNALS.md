@@ -147,7 +147,7 @@ and a device, in one form (D-271, D-370). The user docstring is in
   reads cells away from its own two (link partners, chain neighbors of an angle term,
   referenced cells, cluster totals, a fold over the cells) reads them live, while another
   item may be changing them, and so does a copy of a cell wider than the spacing. There
-  is no read set, conflict scan or priority round (D-370; RL1 and RL2 retired by D-XXX).
+  is no read set, conflict scan or priority round (D-370; RL1 and RL2 retired by D-389).
 - **Exactness and repeatability.** A phase of at most 256 blocks (one workgroup), and any
   run on one Julia thread, runs in block order on one task: its copies see each other, ΔH
   and `stats.accepted_energy_change` are exact, and the run repeats from its seed on the
