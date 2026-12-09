@@ -729,7 +729,8 @@ end
     return T(2 * (a + b) - d), sqrt(T(3)) * T(2 * b + d), 2 * T(a + b + d)
 end
 # R = √(P² + Q²) without `hypot`, which widens Float32 to Float64 (no doubles on a device).
-# The terms stay below 2^63, so the squares cannot overflow Float32.
+# Within the cell-size bounds the terms stay below 2^63, so P² + Q² < 2^127 and cannot
+# overflow Float32 (floatmax ≈ 2^128).
 @inline _axis_radius(P, Q) = sqrt(P * P + Q * Q)
 @inline function _stable_eccentricity(τ::T, R::T) where {T}
     R > 0 || return zero(T)
@@ -738,11 +739,14 @@ end
 
 # The unit major axis (Cartesian) of the terms `(P, Q)` and `R = √(P² + Q²)`: the
 # eigenvector of the larger eigenvalue, `(P + R, Q)` for P ≥ 0 and `(Q, R − P)` for P < 0,
-# so that no branch cancels. It is the axis `orientation` reports, up to its sign. A round
-# cell (R = 0) gives `(1, 0)`, which matches `orientation = 0`.
+# so that no branch cancels. Both are divided by R first: P + R reaches 2R, whose square
+# would overflow Float32 for R near 2^63, while the scaled components stay within [-2, 2].
+# It is the axis `orientation` reports, up to its sign. A round cell (R = 0) gives
+# `(1, 0)`, which matches `orientation = 0`.
 @inline function _major_axis(P::T, Q::T, R::T) where {T}
     R > 0 || return (one(T), zero(T))
-    v1, v2 = P >= 0 ? (P + R, Q) : (Q, R - P)
+    p, q = P / R, Q / R
+    v1, v2 = p >= 0 ? (p + one(T), q) : (q, one(T) - p)
     n = sqrt(v1 * v1 + v2 * v2)
     return (v1 / n, v2 / n)
 end
@@ -843,9 +847,12 @@ alone.
 It is `√(1 − λ_min/λ_max)` of the eigenvalues of the covariance of the cell's sites (in
 Cartesian coordinates on a hexagonal lattice): 0 for a round cell, towards 1 for a long
 one. It is 0 when `λ_max = 0` (a single site) and for an empty cell. The cell size is
-limited as for `CorePotts.minor_length`.
+limited as for `CorePotts.minor_length`, and in 2D somewhat more: the stable form below
+adds the integer moment terms (up to about twice their trace), so it holds a compact cell
+of up to about 3·10⁶ sites on a hexagonal lattice and a one-site-wide rod up to about
+8·10⁴ sites long.
 
-In 2D the value is computed in a stable form, `ε² = 2R/(τ + R)`, with `τ` the trace and
+In 2D the value is computed in a stable form, `ε² = 2R/(τ + R)`, with `τ` the sum and
 `R` the difference of the eigenvalues, both from the exact integer moment sums. The
 direct form cancels near a round cell, where its error in `Float32` reaches about
 `√eps(Float32)` (D-381, amended for #173). A cell with equal eigenvalues gives exactly 0.

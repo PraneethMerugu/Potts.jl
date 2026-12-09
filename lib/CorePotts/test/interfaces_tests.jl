@@ -6,10 +6,8 @@
 # and JET.
 
 @testsetup module CP_interfaces
-using Test, CorePotts, StaticArrays, Statistics, Random
-using SciMLBase: SciMLBase, ReturnCode, remake
-using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
-    linear_index, shift, min_image, eccentricity, orientation
+using Test, CorePotts, Random
+using CorePotts: coordinates, linear_index, shift, min_image, eccentricity, orientation
 using JET: @test_opt
 include("shared/gg_model.jl")
 include("shared/contact_pairs.jl")
@@ -398,8 +396,27 @@ end
                 @test ε == eccentricity(Float64, st.cell, lat2, k)
                 bε, bax = big_axis(lat2, st.cell, k)
                 @test abs(ε - bε) < 1.0e-14
+                # ordinary cells: the stable form moves Float64 by at most an ulp or so
+                @test abs(ε - naive_eccentricity(Float64, lat2, st.cell, k)) <= 1.0e-15
             end
         end
+    end
+    @testset "the axis near the bound of the terms (2^63): no Float32 overflow" begin
+        # P + R reaches 2R, and (2R)² overflows Float32 for R near 2^63; the axis is formed
+        # from P/R and Q/R, so it stays finite and of unit length on both branches
+        for (P, Q) in ((9.0e18, 5.0e18), (-9.0e18, 5.0e18), (9.2e18, 1.0e17), (0.0, 9.2e18))
+            R32 = CorePotts._axis_radius(Float32(P), Float32(Q))
+            @test isfinite(R32)
+            ax = CorePotts._major_axis(Float32(P), Float32(Q), R32)
+            @test all(isfinite, ax)
+            @test hypot(Float64.(ax)...) ≈ 1 atol = 1.0e-6
+            # against the angle atan(Q, P)/2 in Float64, up to the axis's sign
+            θ = atan(Q, P) / 2
+            @test abs(ax[1] * sin(θ) - ax[2] * cos(θ)) < 1.0e-6
+        end
+        # control: the unscaled vector overflows at the first case
+        v1 = 9.0f18 + CorePotts._axis_radius(9.0f18, 5.0f18)
+        @test isinf(v1 * v1)
     end
     @testset "the axis distance near a round cell: Float32 against BigFloat" begin
         ℓerr32 = 0.0

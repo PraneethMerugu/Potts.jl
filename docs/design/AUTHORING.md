@@ -1135,7 +1135,10 @@ covariance:
 
 The four descriptors form `V m2 − m1 m1ᵀ` in `Int64`. It holds a compact cell of up to
 about 4·10⁶ sites in 2D and 2·10⁷ in 3D, and a one-site-wide rod up to about 10⁵ sites
-long. A larger cell overflows without a warning (a kernel cannot throw).
+long. The stable 2D `eccentricity` also adds these terms (up to about twice their trace),
+which lowers its bounds to about 3·10⁶ sites for a compact cell on a hexagonal lattice and
+about 8·10⁴ sites for a one-site-wide rod. A larger cell overflows without a warning (a
+kernel cannot throw).
 
 Each is exact per copy in a cell energy (`CorePotts.<name>_after`, the target site added to
 `new` and removed from `old`). In the copy scope (drives, constraints, on-copy updates),

@@ -667,7 +667,6 @@ See also [`interface_frame`](@ref), [`pair_point`](@ref).
         ((q == Int32(0)) | (q == other)) && return _no_interface(T)
         return _interface_pair(T, fr, cell, ctx, c, q, k)
     elseif side == 3
-        # bounds: k ≤ length(fr.nb), the relation's offsets
         q = first(fr.nb[k])
         ((w == 0) | (q == Int32(0)) | (q == w) | (q == o)) && return _no_interface(T)
         _owned_before(fr.nb, q, k) && return _no_interface(T)
@@ -816,7 +815,7 @@ end
 
 # A reference ΔH of `Σ_pairs E(a, b, g)` over the frame, with the energy as a closure:
 # tests and documentation (generated code inlines the energy instead)
-@inline function _interface_delta(::Type{T}, st, ctx, prop::Proposal, E::F) where {T, F}
+function _interface_delta(::Type{T}, st, ctx, prop::Proposal, E::F) where {T, F}
     fr = interface_frame(T, st, ctx, prop)
     dH = zero(T)
     for side in 1:4, k in 1:interface_slots(fr, side)
