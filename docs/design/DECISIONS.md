@@ -7240,3 +7240,40 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
   marked retired, and ROADMAP P6.6 cites tier 2 only. Exactness on a checkerboard phase
   that runs in order is stated for the CPU only. INTERNALS §1.5 restates the live-read checkerboard and the `GlobalBoard` connectivity
   semantics: window convergence, and the deferred decision of a search without a window.
+
+## D-XXX Lockless `@on_copy` cell writes: only a write that reads the written cell adds; references and other writes are plain stores (2026-12-09; maintainer ruling "fix a", issue #208; amends D-271's `@on_copy` row and the #208 note of D-389)
+
+- **Ruling.** On the lockless `CheckerboardCPM`, an `@on_copy` cell write `x[idx] ~ rhs`
+  adds its change atomically (`CorePotts.oncopy_cell!`, `v - pre`) only when `x` is not a
+  `CellRef` and `rhs` reads the written cell itself: `x[idx]` with the left side's index
+  (`n[new] ~ n[new] + 1`; `n[new] += 1`, which is `n[new] ~ Pre(n[new]) + 1`). Every other
+  cell write is a plain store, last writer wins. A `CellRef` write is always a plain store,
+  whatever its right side reads.
+- **Why.** The old test, `(:cell, name) in _uses(rhs)`, took the additive path for a read
+  of the column at any row, so `partner[new] ~ partner[old]` and `idx[new] ~ idx[old]` were
+  additive. Two concurrent copies into one cell that write `a` and `b` from `p0` then end
+  at `a + b - p0`: a value neither wrote, and for a reference a cell id that may be outside
+  `1:capacity`. The sum is right only for a change of the written cell's own value.
+- **Storage.** A plain store, `@inbounds a[j] = convert(eltype(a), v)`, as `_write` already
+  stored every cell write that did not read its column. An atomic exchange would return
+  the old value, which nothing reads, and costs a read-modify-write. A cell column is a
+  vector of one aligned scalar type (`Bool`, `Int32`, `Float32`; `Float64` on the CPU
+  only), so a store and a concurrent load are each one memory access on x86-64, AArch64
+  and AMDGPU: no copy reads a torn value. The concurrent plain store is a data race in the
+  Julia memory model, as are the existing plain cell and site writes and the `pre` load of
+  the additive path; an `Atomix` relaxed store would make it formal if a backend ever
+  needs it.
+- **Known limit.** The additive path treats a numeric self-read as a change. A
+  self-reading write that is not a sum (`n[new] ~ max(n[new], n[old])`) adds
+  `max(…) - pre`, so two concurrent copies can leave a value that neither wrote. Under
+  `SequentialCPM`, and on the checkerboard when a phase runs in order, every form gives
+  the written value.
+- **Generated code.** Only the commit function of a model with an `@on_copy` cell write
+  changes. Writes that read the written cell keep the `oncopy_cell!` path. Writes that read
+  their column at another row, and self-reading `CellRef` writes, change from
+  `pre` load + `oncopy_cell!` to the `_write` plain store. Other writes are unchanged.
+  `SequentialCPM` results are unchanged (`oncopy_cell!` stores without `lockless`).
+- **Tests.** `test/cell_refs_tests.jl`: the commit's write paths per column
+  (`cr_oncopy_paths`), and the checkerboard runs of the #208 items keep written references
+  and indices in the set the update can produce. A ROCm item and a threaded CPU item run
+  two copies into one cell in one phase (see the PR).
