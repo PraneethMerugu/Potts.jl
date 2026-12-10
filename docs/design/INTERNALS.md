@@ -143,7 +143,9 @@ and a device, in one form (D-271, D-370). The user docstring is in
   the window of a windowed `Global` search included). So two work items never write the
   same site, and no item writes a site that another item's copy reads.
 - **Live reads.** Nothing locks a cell. Cell totals (volume, surface, moments, pieces,
-  `@on_copy` adds) change through atomic adds and are read as they are. A copy step that
+  `@on_copy` writes that read the written cell, D-391) change through atomic adds and are
+  read as they are. Other `@on_copy` cell writes, every `CellRef` write included, are plain
+  stores: the last writer's value stays (#208). A copy step that
   reads cells away from its own two (link partners, chain neighbors of an angle term,
   referenced cells, cluster totals, a fold over the cells) reads them live, while another
   item may be changing them, and so does a copy of a cell wider than the spacing. There

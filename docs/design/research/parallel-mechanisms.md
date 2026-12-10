@@ -640,7 +640,7 @@ RL1 adds no new running sum.
 | first and second moments Σx, Σx², Σxy, … | Int64, relative to the cell's anchor (`geometry.jl:128-129`) | atomic adds under `lockless` (`geometry.jl:225-265`); anchors re-center once per MCS (`recenter_kernel!`, `checkerboard.jl:274-279`) |
 | contact counts by kind mask | Int32 | `commit_contact_count!`, atomic, third cells included (`contact_counts.jl:136-160`) |
 | cluster volume and surface | per tracker | `commit_cluster_volume!` and `commit_cluster_surface!`, atomic, at the root (`compartments.jl:233-239`, `378-384`) |
-| numeric `@on_copy` columns | the column's type | `oncopy_cell!` adds `v − pre` atomically under `lockless` (`model.jl:524-535`) |
+| numeric `@on_copy` columns whose write reads the written cell (D-391) | the column's type | `oncopy_cell!` adds `v − pre` atomically under `lockless` (`model.jl:524-535`); other `@on_copy` cell writes and every `CellRef` write are plain stores, last writer wins (#208) |
 | per-pair contact counts | Int32 | RL3 (5.9) |
 
 Under `:exact` no two concurrent items write one cell, apart from integer adds to a cluster

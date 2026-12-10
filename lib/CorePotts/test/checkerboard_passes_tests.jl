@@ -372,6 +372,18 @@ end
             # not numeric: stored
             CorePotts.oncopy_cell!(b, 2, true, false, lock)
             @test b == [false, true]
+            # two copies computed from the same old value, as two concurrent copies: a
+            # counter counts both, but two cell ids 2 and 3 written over 4 leave 1, which
+            # neither wrote. So the generated commit stores a `CellRef`, and any write
+            # that does not read the written cell, without `oncopy_cell!` (#208)
+            c = Int32[4, 0]
+            CorePotts.oncopy_cell!(c, 1, 5, 4, lock)
+            CorePotts.oncopy_cell!(c, 1, 5, 4, lock)
+            @test c[1] == 6
+            c[1] = 4
+            CorePotts.oncopy_cell!(c, 1, 2, 4, lock)
+            CorePotts.oncopy_cell!(c, 1, 3, 4, lock)
+            @test c[1] == 1
         end
     end
 end

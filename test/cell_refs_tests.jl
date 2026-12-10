@@ -58,9 +58,8 @@ end
 
 # Solve `prob` on both algorithms. SequentialCPM: the volumes equal a recount and every copy
 # of the final state has the exact ΔH (`cr_worst_gap`). CheckerboardCPM: the run succeeds
-# and the volumes equal a recount. No reference value is compared there: on the lockless
-# checkerboard with several threads, an `@on_copy` write to a reference column whose right
-# side reads that column takes an additive atomic path (#208).
+# and the volumes equal a recount. An `@on_copy` reference write is a plain store on the
+# checkerboard (#208), so the callers check its written values in the same set.
 function cr_solve_both(prob)
     seq = solve(prob, SequentialCPM())
     @test Symbol(seq.retcode) === :Success
@@ -71,6 +70,88 @@ function cr_solve_both(prob)
     @test cr_volumes_agree(cb.u[end])
     return seq, cb
 end
+
+# The cell columns that the generated commit of `sys` writes through
+# `CorePotts.oncopy_cell!` (`adds`: the lockless checkerboard adds the change) and by a
+# plain store `st.cell.x[j] = …` (`stores`)
+function cr_oncopy_paths(sys)
+    adds, stores = Set{Symbol}(), Set{Symbol}()
+    column(c) = c isa Expr && c.head === :. && c.args[1] == :(st.cell) ? c.args[2].value :
+        nothing
+    function visit(x)
+        x isa Expr || return
+        if x.head === :call && x.args[1] == :(CorePotts.oncopy_cell!)
+            push!(adds, column(x.args[2]))
+        elseif x.head === :(=) && x.args[1] isa Expr && x.args[1].head === :ref &&
+                (n = column(x.args[1].args[1])) !== nothing
+            push!(stores, n)
+        end
+        foreach(visit, x.args)
+        return
+    end
+    visit(Potts.generated_code(sys).commit!)
+    return (; adds, stores)
+end
+
+# Two copies into one cell in one phase (#208). Four 128² cells tile a periodic 256²
+# lattice (1024 blocks per phase: four CPU workgroups, and many device lanes), so copies
+# into one cell from many blocks commit at once. Each write below is a plain store; on the
+# additive path two concurrent copies from `p0` that write `a` and `b` leave `a + b - p0`:
+# - `partner`, a reference that reads its own cell: `old`, a cell id in 1:4;
+# - `other`, a reference read at the loser: a value of `other`, in 1:4;
+# - `tag`, a number read at the loser: `w[old]`, one of 1, 2, 4, 8 (initially 0).
+# The counters `gain` and `loss` take the additive path and count every copy, so for each
+# cell `gain - loss` is the change of its volume.
+@potts_model CRContended begin
+    @kinds medium seg
+    @variables begin
+        partner(cell)::CellRef
+        other(cell)::CellRef
+        w(cell) = 0.0
+        tag(cell) = 0.0
+        gain(cell) = 0.0
+        loss(cell) = 0.0
+    end
+    @lattice Lattice((256, 256); boundary = Periodic(), neighborhood = Moore(1))
+    @energy cells => 0.01 * (volume - 16384)^2
+    @on_copy begin
+        partner[new] ~ ifelse(old == 0, partner[new], old)
+        other[new] ~ other[old]
+        tag[new] ~ ifelse(tag[old] >= 0, w[old], tag[old])
+        gain[new] += 1
+        loss[old] += 1
+    end
+    @sweep Metropolis(; temperature = 50.0)
+end
+
+function cr_contended_problem(; T = Float64, mcs = 20)
+    σ = zeros(Int32, 256, 256)
+    σ[1:128, 1:128] .= 1
+    σ[129:256, 1:128] .= 2
+    σ[1:128, 129:256] .= 3
+    σ[129:256, 129:256] .= 4
+    return PottsProblem(
+        CRContended(; name = :c),
+        [
+            ownership => σ, kind => fill(:seg, 4), :partner => [2, 3, 4, 1],
+            :other => [3, 4, 1, 2], :w => [1.0, 2.0, 4.0, 8.0], :tag => zeros(4),
+            :gain => zeros(4), :loss => zeros(4),
+        ],
+        (0, mcs); T, seed = 3
+    )
+end
+
+# The values of `u`'s written columns outside the set the writes can produce, and the
+# cells whose count `gain - loss` is not their volume change from `v0` (none: ok)
+function cr_contended_strays(u, v0)
+    p, o, g = Array(u.cell.partner), Array(u.cell.other), Array(u.cell.tag)
+    dv = Array(u.cell.gain) .- Array(u.cell.loss) .- (Array(u.cell.volume) .- v0)
+    return (;
+        partner = filter(!in(1:4), p), other = filter(!in(1:4), o),
+        tag = filter(!in((0, 1, 2, 4, 8)), g), count = findall(!iszero, dv),
+    )
+end
+cr_contended_clean(s) = all(isempty, values(s))
 
 # Six 2² cells in a zigzag (the chain) and unlinked 2² cells on a grid below them, on a
 # lattice of `dims`; returns the ownership and the number of cells
@@ -680,14 +761,14 @@ end
 end
 
 @testitem "references written on copy, chained and mixed: SequentialCPM is exact, \
-           CheckerboardCPM runs (#208)" setup = [CellRefsSetup, OrderedSetup] tags = [
-    :potts, :cell_refs,
-] begin
+           both algorithms keep them in the set (#208)" setup = [
+    CellRefsSetup, OrderedSetup,
+] tags = [:potts, :cell_refs] begin
     using Potts
     # Every model below reads another cell in the copy step through a reference that a copy
     # writes, follows or picks. Each is solved on both algorithms (`cr_solve_both`); on
-    # SequentialCPM the written references also stay in the set the update can produce.
-    # The checkerboard compares no reference value (#208).
+    # both algorithms the written references also stay in the set the update can produce:
+    # on the checkerboard a reference write is a plain store (#208).
     # negative control of the volume recount
     let σ = zeros(Int32, 8, 8), u = (; ownership = σ, cell = (; volume = Int32[4, 0]))
         σ[1:2, 1:2] .= 1
@@ -744,13 +825,15 @@ end
         :chain => ZIGZAG_LINKS,
     ]
     written = PottsProblem(CRWritten(; name = :w), op, (0, 4); seed = 4)
-    seq, _ = cr_solve_both(written)
-    @test all(in(Set([0; partners])), seq.u[end].cell.partner)
+    for s in cr_solve_both(written)
+        @test all(in(Set([0; partners])), s.u[end].cell.partner)
+    end
     drive = PottsProblem(
         CRWrittenDrive(; name = :d), [op; :other => others], (0, 4); seed = 4
     )
-    seq, _ = cr_solve_both(drive)
-    @test all(in(Set([0; partners; others])), seq.u[end].cell.partner)
+    for s in cr_solve_both(drive)
+        @test all(in(Set([0; partners; others])), s.u[end].cell.partner)
+    end
     mixed = PottsProblem(CRMixed(; name = :m), op[1:3], (0, 4); capacity = n + 2, seed = 4)
     cr_solve_both(mixed)
     # A written value read through the written reference again (`partner[partner[old]]`),
@@ -787,10 +870,11 @@ end
     end
     ring = [2, 3, 4, 5, 6, 1]
     zop = [ownership => zigzag((40, 24)), kind => fill(:seg, 6), :partner => ring]
-    seq, _ = cr_solve_both(PottsProblem(CRIterated(; name = :i), zop, (0, 2)))
-    @test all(in(0:6), seq.u[end].cell.partner)
-    seq, _ = cr_solve_both(PottsProblem(CROneLevel(; name = :o), zop, (0, 2)))
-    @test all(in(0:6), seq.u[end].cell.partner)
+    for M in (CRIterated, CROneLevel)
+        for s in cr_solve_both(PottsProblem(M(; name = :i), zop, (0, 2)))
+            @test all(in(0:6), s.u[end].cell.partner)
+        end
+    end
     cr_solve_both(
         PottsProblem(
             CRTwoDeepWritten(; name = :t), [zop; :other => [3, 4, 5, 6, 1, 2]], (0, 2)
@@ -852,9 +936,10 @@ end
         (CRThroughOther(; name = :t), [:other => collect(8:-1:1)]),
     )
     for (sys, extra) in chained
-        seq, _ = cr_solve_both(PottsProblem(sys, [op8; extra], (0, 2)))
         # a chain query or a stored reference names a cell of the chain, or none
-        @test all(in(0:8), seq.u[end].cell.partner)
+        for s in cr_solve_both(PottsProblem(sys, [op8; extra], (0, 2)))
+            @test all(in(0:8), s.u[end].cell.partner)
+        end
     end
 end
 
@@ -863,7 +948,8 @@ end
     using Potts
     # A number read as a cell (`root`, or an index into a cell variable), a cluster root
     # read as a referent, and `ifelse` branches that name a cell. Each model is solved on
-    # both algorithms (`cr_solve_both`). The checkerboard compares no written value (#208).
+    # both algorithms (`cr_solve_both`), and the written values stay in the set the update
+    # can produce on both: these writes are plain stores on the checkerboard (#208).
     # a numeric cell variable read as a cell and stepped on copy, directly or through a
     # reference it is written to
     @potts_model CRIdxStep begin
@@ -910,15 +996,17 @@ end
     end
     op8 = [ownership => CR_ROW8, kind => fill(:seg, 8)]
     stepped = PottsProblem(CRIdxStep(; name = :s), [op8; :idx => fill(1.0, 8)], (0, 2))
-    seq, _ = cr_solve_both(stepped)
     # the step counts up from 1 (from 0 when the loser is the medium) and stops at 8
-    @test all(in(0.0:8.0), seq.u[end].cell.idx)
+    for s in cr_solve_both(stepped)
+        @test all(in(0.0:8.0), s.u[end].cell.idx)
+    end
     through = PottsProblem(
         CRIdxThroughRef(; name = :r),
         [op8; [:idx => fill(1.0, 8), :partner => fill(1, 8)]], (0, 2)
     )
-    seq, _ = cr_solve_both(through)
-    @test all(in(0:8), seq.u[end].cell.partner)
+    for s in cr_solve_both(through)
+        @test all(in(0:8), s.u[end].cell.partner)
+    end
     cr_solve_both(PottsProblem(CRVolumeIndex(; name = :v), op8, (0, 2)))
     cr_solve_both(
         PottsProblem(
@@ -951,8 +1039,9 @@ end
     cr_solve_both(
         PottsProblem(CRIdxCounter(; name = :n), [cop; :tally => zeros(n)], (0, 4); seed = 4)
     )
-    seq, _ = cr_solve_both(PottsProblem(CRIdxOneLevel(; name = :o), cop, (0, 4); seed = 4))
-    @test all(in(Set([0.0; Float64.(named)])), seq.u[end].cell.idx)
+    for s in cr_solve_both(PottsProblem(CRIdxOneLevel(; name = :o), cop, (0, 4); seed = 4))
+        @test all(in(Set([0.0; Float64.(named)])), s.u[end].cell.idx)
+    end
     # a cell variable read at a cluster root and written on copy
     @potts_model CRClusterRoot begin
         @kinds medium seg
@@ -994,4 +1083,114 @@ end
             CRIfClusterZero(; name = :z), [op8; [cluster => groups, :q => zeros(8)]], (0, 2)
         )
     )
+end
+
+@testitem "on-copy cell writes: only a write that reads the written cell adds on the \
+           checkerboard; references are stored (#208)" setup = [CellRefsSetup] tags = [
+    :potts, :cell_refs,
+] begin
+    using Potts
+    # The lockless checkerboard adds the change of an `@on_copy` cell write
+    # (`CorePotts.oncopy_cell!`) only when its right side reads the written cell itself,
+    # `x[idx]` with the left side's index, and `x` is not a `CellRef`. Every other cell
+    # write is a plain store: two concurrent copies into one cell leave one of the written
+    # values, not their sum minus the old value (#208).
+    @potts_model CRWritePaths begin
+        @kinds medium seg
+        @variables begin
+            partner(cell)::CellRef
+            other(cell)::CellRef
+            n(cell) = 0.0
+            m(cell) = 0.0
+            k(cell) = 0.0
+            tag(cell) = 0.0
+            q(cell) = 0.0
+            r(cell) = 0.0
+        end
+        @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
+        @energy cells => (volume - 9)^2
+        @on_copy begin
+            partner[new] ~ partner[old]                        # a reference, another row
+            other[new] ~ ifelse(old == 0, other[new], old)     # a reference, its own cell
+            n[new] ~ n[new] + 1                                # a counter
+            m[new] += 1                                        # `m[new] ~ Pre(m[new]) + 1`
+            k[old] ~ k[new] + 1                                # another row
+            tag[new] ~ tag[old]                                # another row
+            q[new] ~ max(q[new], q[old])                       # not a sum, adds (D-391)
+            r[new] *= 2                                        # `Pre(r[new]) * 2`, adds
+        end
+        @sweep Metropolis(; temperature = 8.0)
+    end
+    paths = cr_oncopy_paths(CRWritePaths(; name = :p))
+    # `q` and `r` pin the documented limit (D-391): any self-read adds, also when the
+    # right side is not a sum
+    @test paths.adds == Set([:n, :m, :q, :r])
+    @test paths.stores == Set([:partner, :other, :k, :tag])
+    # negative control of the walk: a write that reads no column is a store
+    none = cr_oncopy_paths(CROnCopy(; name = :c))
+    @test isempty(none.adds) && none.stores == Set([:partner])
+    # one copy committed once on the lockless context: the two forms of the counter add
+    # their change, and the stores write their value
+    σ = zeros(Int32, 12, 12)
+    σ[2:4, 2:4] .= 1
+    σ[5:7, 2:4] .= 2
+    prob = PottsProblem(
+        CRWritePaths(; name = :p),
+        [
+            ownership => σ, kind => [:seg, :seg], :partner => [2, 1], :other => [0, 0],
+            :n => [0.0, 0.0], :m => [0.0, 0.0], :k => [0.0, 0.0], :tag => [1.0, 2.0],
+        ],
+        (0, 2)
+    )
+    u = deepcopy(prob.u0)
+    prop = first(p for p in cr_props(prob, u) if p.new == 2 && p.old == 1)
+    ctx = merge(cr_ctx(prob), (; lockless = true))
+    u.ownership[prop.target] = prop.new
+    prob.f.commit!(u, prob.p, prop, ctx)
+    @test u.cell.partner[2] == 2 && u.cell.other[2] == 1 && u.cell.tag[2] == 1.0
+    @test u.cell.n[2] == 1.0 && u.cell.m[2] == 1.0 && u.cell.k[1] == 1.0
+end
+
+@testitem "threaded checkerboard: copies into one cell, written values (#208)" setup = [
+    CellRefsSetup,
+] tags = [:multithreaded] begin
+    Threads.nthreads() >= 4 ||
+        error("This testitem requires at least 4 Julia threads \
+            (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
+    using Potts
+    # Four workgroups per phase on four threads: copies into one cell commit at once. Every
+    # saved state holds only values that a copy wrote (#208), and the counters count every
+    # copy.
+    sol = solve(cr_contended_problem(; mcs = 40), CheckerboardCPM(); saveat = 1)
+    @test Symbol(sol.retcode) === :Success
+    v0 = Array(sol.u[1].cell.volume)
+    @test v0 == fill(128^2, 4)
+    strays = filter(!cr_contended_clean, map(u -> cr_contended_strays(u, v0), sol.u))
+    @test isempty(strays)
+    # the copies moved the boundaries, so the writes ran
+    @test sol.u[end].ownership != sol.u[1].ownership
+    @test any(!=(0.0), sol.u[end].cell.tag)
+end
+
+@testitem "device checkerboard: copies into one cell, written values (#208)" setup = [
+    CellRefsSetup,
+] tags = [:potts, :cell_refs, :device] begin
+    @testset "device checkerboard: copies into one cell, written values (#208)" begin
+        if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
+            backend = PottsDevices.device_backend()
+            # one lane per block: copies into one cell from lanes of one wavefront read the
+            # same old value, so the additive path would leave a value that no copy wrote
+            prob = cr_contended_problem(; T = Float32, mcs = 40)
+            sol = solve(prob, CheckerboardCPM(); backend, saveat = 1)
+            @test Symbol(sol.retcode) === :Success
+            v0 = Array(sol.u[1].cell.volume)
+            strays = map(u -> cr_contended_strays(u, v0), sol.u)
+            filter!(!cr_contended_clean, strays)
+            @test isempty(strays)
+            @test Array(sol.u[end].ownership) != Array(sol.u[1].ownership)
+            @test any(!=(0.0f0), Array(sol.u[end].cell.tag))
+        else
+            @test_skip "device (POTTS_GPU=metal|rocm)"
+        end
+    end
 end

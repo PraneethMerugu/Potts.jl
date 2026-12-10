@@ -902,9 +902,10 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
         push!(vals, :($v = $ex))
         x, idx = arguments(_unwrap(u.eq.lhs))
         xi = info(x)
-        if xi.role === :cell && (:cell, xi.name) in _uses(u.eq.rhs)
-            # a write that reads its own cell value: the lockless checkerboard adds the
-            # change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell all count
+        if _oncopy_adds(u.eq.rhs, x, idx)
+            # a write that reads the written cell's own value: the lockless checkerboard
+            # adds the change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell
+            # all count. Any other cell write is a plain store (`_write`): last writer wins
             a, jj, pre = :(st.cell.$(xi.name)), Symbol(:j_, j), Symbol(:pre_, j)
             push!(vals, :($jj = $(lower(idx, env))))
             # bounds: jj ≠ 0 is a cell of the copy (compile checks the index), ≤ capacity
@@ -984,8 +985,40 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     return _share_shell(:((st, p, prop, ctx) -> $(Expr(:block, body...))))
 end
 
+"""
+Whether the on-copy write `x[idx] ~ rhs` adds its change on the lockless checkerboard
+(`CorePotts.oncopy_cell!`): `x` is a cell variable that is not a `CellRef`, and `rhs` reads
+the written cell's own value, `x[idx]` with the same index (`n[new] ~ n[new] + 1`, or
+`n[new] += 1`, which reads `Pre(n)[new]`). A write that reads another row only
+(`n[new] ~ n[old]`) is a plain store, as is every write of a reference: the sum of two
+concurrent changes to a cell id is not a cell id (#208).
+
+Limit (D-391): any such self-read counts as a change, also when `rhs` is not a sum, so
+concurrent copies of these forms can leave a value that no copy wrote:
+`n[new] ~ max(n[new], n[old])`, `n[new] *= f` and `n[new] /= f` (`Pre(n)[new] * f`: two
+`*= 2` copies from `p0` leave `3p0`), and `ifelse(c, n[new], v)`.
+"""
+function _oncopy_adds(rhs, x, idx)
+    xi = info(x)
+    (xi.role === :cell && !_is_ref_var(x)) || return false
+    found = Ref(false)
+    _walk(rhs) do y
+        found[] && return
+        (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return
+        col, i = arguments(y)
+        # `x[idx] += e` reads `Pre(x)[idx]`: the value before this copy's writes
+        iscall(col) && operation(col) isa ModelingToolkitBase.Pre &&
+            length(arguments(col)) == 1 && (col = only(arguments(col)))
+        isequal(col, x) && isequal(i, idx) && (found[] = true)
+        return
+    end
+    return found[]
+end
+
 # Write `v` into the target of an on-copy update `x[i] ~ …` (a cell index may be the
-# medium, 0: then there is nothing to write).
+# medium, 0: then there is nothing to write). On the lockless checkerboard a cell write is
+# a plain store of one aligned scalar: concurrent copies into one cell leave the value of
+# the last writer, never a mix of two (`_oncopy_adds` names the writes that add instead).
 function _write(lhs, v, env)
     x, i = arguments(lhs)
     xi = info(x)
