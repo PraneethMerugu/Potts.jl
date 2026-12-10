@@ -225,10 +225,11 @@ end
     @sweep Metropolis(; temperature = T)
 end
 
-# Zajac 2003 (Model 12, W5.3d, D-386) at the model's scale: 36 cells of 400 sites in a
+# Zajac 2003 (Model 12, W5.3d, D-386): 36 cells of 400 sites (P-Z5's nominal area) in a
 # 6 × 6 block on a closed 150 × 150 lattice, with the polar-moment shape constraint and the
-# `interfaces(cell, cell)` term at the mean contact point. The copy step reads the per-pair
-# contact store and the moment descriptors of both cells and of their partners.
+# `interfaces(cell, cell)` term at the mean contact point. P₀ = 31800 targets an ellipse of
+# aspect ratio about 2 (P-Z5's nominal is 1.6). The copy step reads the per-pair contact
+# store and the moment descriptors of both cells and of their partners.
 @potts_model GateZajac begin
     @kinds medium cell
     @parameters begin

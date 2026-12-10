@@ -4,15 +4,19 @@
 # The Zajac term on the 36-cell tiling of `symbolic_interfaces_tests.jl` (6 × 3 bricks that
 # touch up to 6 cells). The term rewards elongated cells whose shared contacts lie far from
 # both long axes, so it raises the mean eccentricity and the cell-cell contact length
-# within 20 MCS (calibration on SequentialCPM, 64 seeds, 2026-12-09: mean ε 0.837 with the
-# term at α = 1.5 and 0.736 without, from 0.878 at the start; contact links 867 against
-# 759, from 700).
+# within 20 MCS. Calibration on SequentialCPM, 128 seeds per arm (2026-12-10): mean ε
+# 0.836 with the term at α = 1.5 and 0.726 without (effect +0.110), from 0.878 at the
+# start; contact links 866 against 762 (effect +104), from 700. The margins are 0.022 on ε
+# (20 % of the effect) and 17.3 links (the 2 % static margin, tighter than 20 % of the
+# effect). The 95 % half-widths of the arms' differences are 0.0026 and 6.0 to 6.3, under
+# half of each margin. Resolution: the term about 10 % weaker (α² × 0.9) still passes
+# (links −15), and 20 % weaker fails on the links (−29).
 @testitem "interfaces: checkerboard kinetics match sequential (tier 2)" tags = [
     :potts, :interfaces_kinetics,
 ] begin
     using Potts, Test
     using Potts: CorePotts
-    using Statistics: mean
+    using Statistics: mean, var
     @potts_model ZajacTier2 begin
         @kinds medium cell
         @parameters begin
@@ -47,28 +51,43 @@
         ε = mean(c -> CorePotts.eccentricity(Float64, u.cell, prob.lattice, c), 1:n)
         return ε, sum(g[1] for (_, _, g) in CorePotts.interface_pairs(Float64, u, ctx))
     end
+    # per-seed (ε, links) of one arm
     function arm(α, alg, seeds)
         obs = map(seeds) do s
             q = remake(prob; p = [:α => [0.0, α]], seed = s)
             observe(solve(q, alg; save_everystep = false).u[end])
         end
-        return mean(first, obs), mean(last, obs)
+        return first.(obs), Float64.(last.(obs))
     end
+    avg(a) = (mean(a[1]), mean(a[2]))
+    # the 95 % half-width of the difference of two arms' means
+    halfwidth(a, b) = ntuple(
+        k -> 1.96 * sqrt(var(a[k]) / length(a[k]) + var(b[k]) / length(b[k])), 2
+    )
+    seeds(k) = (128k + 1):(128(k + 1))
     @testset "tier 2: eccentricity and contacts, checkerboard against sequential" begin
-        seq = arm(1.5, SequentialCPM(), 1:64)
-        off = arm(0.0, SequentialCPM(), 65:128)
-        effect = seq .- off
-        # the term's own effect (measured: ε +0.118, links +108)
+        seq = arm(1.5, SequentialCPM(), seeds(0))
+        off = arm(0.0, SequentialCPM(), seeds(1))
+        effect = avg(seq) .- avg(off)
+        @info "tier 2: the term's own effect (ε, links)" avg(seq) avg(off) effect
         @test effect[1] > 0.05 && effect[2] > 50
-        within(x) = all(abs.(x .- seq) .<= 0.2 .* effect) &&
-            abs(x[1] - seq[1]) <= 0.05 * seq[1] && abs(x[2] - seq[2]) <= 0.02 * seq[2]
-        # positive control: SequentialCPM on other seeds
-        @test within(arm(1.5, SequentialCPM(), 129:192))
-        @test within(arm(1.5, CheckerboardCPM(), 193:256))
-        @test within(arm(1.5, CheckerboardCPM(; parts = 2), 257:320))
-        # negative control, a known bias: the term at half strength (α / √2) misses the
-        # eccentricity by about 30 % of the effect (measured −0.034 against a margin of
-        # 0.024)
-        @test !within(arm(1.5 / sqrt(2), CheckerboardCPM(), 321:384))
+        # 20 % of the effect, and at most 5 % (ε, kinetic) and 2 % (links, static)
+        margin = min.(0.2 .* effect, (0.05, 0.02) .* avg(seq))
+        within(a) = all(abs.(avg(a) .- avg(seq)) .<= margin)
+        # the positive control (SequentialCPM on other seeds) and the checkerboard arms,
+        # each resolved: its half-width is at most half the margin
+        for (k, alg) in enumerate(
+                (SequentialCPM(), CheckerboardCPM(), CheckerboardCPM(; parts = 2))
+            )
+            a = arm(1.5, alg, seeds(k + 1))
+            @info "tier 2: $alg against SequentialCPM" avg(a) .- avg(seq) margin halfwidth(
+                a, seq
+            )
+            @test within(a)
+            @test all(halfwidth(a, seq) .<= margin ./ 2)
+        end
+        # negative control, a known bias: the term at a quarter of its strength (α / 2)
+        # misses ε by 2.7 and the links by 4.9 margins
+        @test !within(arm(0.75, CheckerboardCPM(), seeds(5)))
     end
 end

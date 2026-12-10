@@ -2266,7 +2266,8 @@ and `kind[b]` in `k2`, once per pair (D-386, W5.3d).
 Two cells touch when at least one pair of their sites are neighbors over the model's
 `contact` relation. In `E`:
 - `common_surface_area` is the number of such site pairs (each unordered site pair once;
-  the relation's weights are ignored). `common_surface_area(a, b)` is the same value.
+  a weighted `contact` relation is refused). `common_surface_area(a, b)` is the same
+  value.
 - `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
   from the long axis of `a` (the axis `orientation` reports), measured from the centroid
   of `a`; `axis_distance(b, interface_centroid)` is the same for `b`. The mean contact
@@ -2284,7 +2285,14 @@ The model keeps a per-pair contact store of `max_neighbors` slots per cell. A ce
 touch at most that many cells within one MCS: a full row fails the run with a message
 that names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
 have `@divide`, `@transition`, `@create`, `@retire` or `@convert` yet. The energy change
-of a copy is exact on `SequentialCPM`.
+of a copy is exact on `SequentialCPM`, and on `CheckerboardCPM` on one thread or for a
+phase of at most 256 blocks (D-370). With more threads or on a device, concurrent work
+items read other cells live. On a device at the default `region`, work items about one
+cell apart read the moments of neighboring cells while those cells change, so the energy
+change is relatively exact only to about 10 % of the term's own energy change (about 1 %
+of the total on a 256² tiling of 18-site cells). `CheckerboardCPM(; region = 3)` keeps
+the work items 21 sites apart (default `parts`) and makes it exact to Float32 rounding,
+at about 10 times the device time on that lattice.
 
 # Arguments
 - `k1`, `k2`: kinds or kind classes; the medium (kind 0) is not allowed.

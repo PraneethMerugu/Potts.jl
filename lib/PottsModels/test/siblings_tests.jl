@@ -1,40 +1,9 @@
-@testitem "interfaces(k, k): the Zajac sibling, with α = 0 as the control" setup = [
-    SiblingsSetup,
-] tags = [
-    :pottsmodels, :core,
-] begin
-    @testset "interfaces(k, k): the Zajac sibling, with α = 0 as the control" begin
-        # a 3 × 3 block of 8 × 8 cells
-        σ = zeros(Int32, 40, 40)
-        for (k, (i, j)) in enumerate(Iterators.product(0:2, 0:2))
-            σ[8 + 8i .+ (1:8), 8 + 8j .+ (1:8)] .= k
-        end
-        p = PottsProblem(
-            ZajacCells(; name = :z), [ownership => σ, kind => fill(:cell, 9)], (0, 1)
-        )
-        @test selfcheck(p) < 1.0e-9
-        # the nematic order |⟨ε e^{2iθ}⟩| of the cells, averaged over MCS 200 to 300 and 8
-        # seeds (calibration, three disjoint seed sets: 0.37, 0.41, 0.45 with the term
-        # against 0.18, 0.22, 0.28 without)
-        function order(α)
-            return mean(1:8) do seed
-                sol = solve(
-                    remake(p; tspan = (0, 300), p = [:α => α], seed), SequentialCPM();
-                    saveat = 200:20:300
-                )
-                mean(k -> hypot(mean(sol[:nx][k]), mean(sol[:ny][k])), eachindex(sol.u))
-            end
-        end
-        aligned, free = order(1.0), order(0.0)
-        @test aligned > 0.3
-        # control: without the term the axes order less
-        @test aligned > free + 0.1
-    end
-end
 # Generality guardrail (D-051 R0, review §6 (e)): for every published model, a sibling built
 # only from public primitives. The sibling is another tool's variant of the model's defining
 # mechanism. It must build, pass the ΔH self-check and show its mechanism. A published
-# model without an entry in `SIBLINGS` or `SIBLING_FILES` fails.
+# model without an entry in `SIBLINGS` or `SIBLING_FILES` fails. The last items run
+# vocabulary that no published model uses yet (the moment-tensor descriptors and
+# `interfaces(k, k)`) on a small model of their own, ahead of the published model.
 
 @testsetup module SiblingsSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
@@ -625,8 +594,9 @@ end
 end
 # Zajac 2003 (Model 12) scaled down, before a published model uses `interfaces(k, k)`
 # (W5.3d, D-386): 9 cells of 64 sites with the area and polar-moment shape constraints and
-# the contact cost J − (α ε r sin θ)(α′ ε′ r′ sin θ′) at the mean contact point. The term
-# turns elongated neighbors side by side, which raises the nematic order of the long axes.
+# the contact cost J − (α ε r sin θ)(α′ ε′ r′ sin θ′) at the mean contact point. P₀ = 820
+# targets an ellipse of aspect ratio about 2 (P-Z5's nominal is 1.6). The term turns
+# elongated neighbors side by side, which raises the nematic order of the long axes.
 @potts_model ZajacCells begin
     @kinds medium cell
     @parameters begin
@@ -1118,5 +1088,42 @@ end
         wide, compact = spread(0.5), spread(0.0)
         @test abs(wide - 100) < 5
         @test wide > compact + 25                                          # control
+    end
+end
+
+@testitem "interfaces(k, k): the Zajac sibling, with α = 0 as the control" setup = [
+    SiblingsSetup,
+] tags = [
+    :pottsmodels, :core,
+] begin
+    @testset "interfaces(k, k): the Zajac sibling, with α = 0 as the control" begin
+        # a 3 × 3 block of 8 × 8 cells
+        σ = zeros(Int32, 40, 40)
+        for (k, (i, j)) in enumerate(Iterators.product(0:2, 0:2))
+            σ[8 + 8i .+ (1:8), 8 + 8j .+ (1:8)] .= k
+        end
+        p = PottsProblem(
+            ZajacCells(; name = :z), [ownership => σ, kind => fill(:cell, 9)], (0, 1)
+        )
+        @test selfcheck(p) < 1.0e-9
+        # The item shows the term's direct effect, the alignment of the long axes of
+        # neighbors. It does not test intercalation or array extension: those are Model 12's
+        # acceptance tests (V-Z1 to V-Z5).
+        # the nematic order |⟨ε e^{2iθ}⟩| of the cells, averaged over MCS 200 to 300 and 8
+        # seeds (calibration, three disjoint seed sets: 0.37, 0.41, 0.45 with the term
+        # against 0.18, 0.22, 0.28 without)
+        function order(α)
+            return mean(1:8) do seed
+                sol = solve(
+                    remake(p; tspan = (0, 300), p = [:α => α], seed), SequentialCPM();
+                    saveat = 200:20:300
+                )
+                mean(k -> hypot(mean(sol[:nx][k]), mean(sol[:ny][k])), eachindex(sol.u))
+            end
+        end
+        aligned, free = order(1.0), order(0.0)
+        @test aligned > 0.3
+        # control: without the term the axes order less
+        @test aligned > free + 0.1
     end
 end

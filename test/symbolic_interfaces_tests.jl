@@ -385,6 +385,51 @@ end
     end
 end
 
+@testitem "interfaces: the threaded checkerboard keeps the store and the energy" setup = [
+    InterfacesSetup,
+] tags = [:multithreaded] begin
+    using Potts, Test
+    using Potts: CorePotts
+    Threads.nthreads() >= 4 ||
+        error("This testitem requires at least 4 Julia threads \
+            (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
+    # 3403 cells on 256²: 32 × 32 = 1024 blocks per phase, four workgroups of 256, so the
+    # threads run concurrently and read the store and the moments live (D-370: exact only
+    # on one thread or for a phase of at most 256 blocks, otherwise within 1 % of the energy
+    # change). Measured 2026-12-10: the accepted ΔH within 2e-12 of the change.
+    σ = tiling((256, 256))
+    n = Int(maximum(σ))
+    prob = PottsProblem(
+        ZajacI(; name = :z, lattice = (256, 256)), tiling_op(σ), (0, 20);
+        track = (:energy_change,)
+    )
+    row(cell, c) = sort(
+        [
+            (cell.pair_cell[j, c], cell.pair_count[j, c])
+                for j in axes(cell.pair_cell, 1) if cell.pair_count[j, c] > 0
+        ]
+    )
+    @testset "interfaces: the threaded checkerboard, seed $seed" for seed in 1:3
+        sol = solve(remake(prob; seed), CheckerboardCPM(); saveat = 0:5:20)
+        @test Symbol(sol.retcode) === :Success
+        @test length(sol.u) == 5
+        for u in sol.u
+            own = Array(u.ownership)
+            volume = zeros(Int, n)
+            foreach(s -> s > 0 && (volume[s] += 1), own)
+            @test u.cell.volume[1:n] == volume
+            h = CorePotts.contact_pair_state(
+                own, prob.lattice, Moore(1), size(u.cell.pair_cell, 2);
+                degree = 16, anchor = Array(u.cell.anchor)
+            ).cell
+            @test all(c -> row(u.cell, c) == row(h, c), axes(h.pair_cell, 2))
+        end
+        dH = total_energy(prob, sol.u[end]) - total_energy(prob, sol.u[1])
+        @test abs(dH) > 1000
+        @test isapprox(sol.stats.accepted_energy_change, dH; rtol = 0.01)
+    end
+end
+
 @testitem "interfaces: the per-link reading (P-Z9) as a reference, end-on" setup = [
     InterfacesSetup,
 ] tags = [:potts, :symbolic] begin
@@ -462,12 +507,16 @@ end
             ZajacEnd(; name = :e), [ownership => σ, kind => fill(1, 3)], (0, 30); seed = 4
         )
         p0 = remake(p; p = [:α => 0.0])
-        ctx = (; lattice = p.lattice, contact = p.contact, p.relations...)
         r = readings(σ)
-        # the link counts are the store's
-        for (a, b, g) in CorePotts.interface_pairs(Float64, p.u0, ctx)
-            @test g[1] == r[(a, b)][1]
-        end
+        # the store's link counts are the traversal's, for the three pairs
+        cell = p.u0.cell
+        store = Dict(
+            (c, Int(cell.pair_cell[j, c])) => Int(cell.pair_count[j, c])
+                for c in 1:3 for j in axes(cell.pair_cell, 1)
+                if cell.pair_count[j, c] > 0 && cell.pair_cell[j, c] > c
+        )
+        @test length(store) == 3
+        @test store == Dict((Int(a), Int(b)) => Int(x[1]) for ((a, b), x) in r)
         # the side contact: the readings agree; end-on: the mean point lies on cell 1's
         # axis, so the default gives the pair no energy, while the per-link reading does
         @test r[(1, 3)][2] ≈ r[(1, 3)][3] rtol = 1.0e-12
@@ -475,15 +524,16 @@ end
         @test r[(1, 2)][3] < -1
         # the DSL total is the traversal's mean-point reading, along a SequentialCPM run
         sol = solve(p, SequentialCPM(); saveat = 0:10:30)
-        gaps = map(sol.u) do u
+        # (the mean-point total, how far the per-link total lies from it)
+        totals = map(sol.u) do u
             q = readings(Array(u.ownership))
             Em = sum(x -> x[2], values(q))
             @test total_energy(p, u) - total_energy(p0, u) ≈ Em rtol = 1.0e-9 atol = 1.0e-9
-            # how far the per-link reading lies from the default
-            abs(sum(x -> x[3], values(q)) - Em)
+            (Em, abs(sum(x -> x[3], values(q)) - Em))
         end
+        Em, gaps = first.(totals), last.(totals)
         @test gaps[1] > 1
-        @info "P-Z9: |per-link − mean-point| total along the run" gaps
+        @info "P-Z9: the mean-point total and |per-link − mean-point| along the run" Em gaps
     end
 end
 

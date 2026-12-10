@@ -1223,8 +1223,26 @@ Zajac's contact cost is
 `interfaces(cell, cell) => -common_surface_area * (α * eccentricity[a] *
 axis_distance(a, interface_centroid)) * (α * eccentricity[b] * axis_distance(b,
 interface_centroid))`. The energy change of a copy recomputes every pair of `old` and
-`new`, before and after, from the store and the moment sums: exact on `SequentialCPM`, and
-on `CheckerboardCPM` with the live reads of D-370.
+`new`, before and after, from the store and the moment sums. It is exact on
+`SequentialCPM`, and on `CheckerboardCPM` on one thread or for a phase of at most 256
+blocks (D-370). With more threads or on a device, `CheckerboardCPM` reads other cells
+live. On 4 CPU threads the accepted energy change matched the trajectory's to 2e-12.
+
+On a device at the default settings, an `interfaces` term is relatively exact only to
+about 10 % of the term's own energy change. The reason: a copy changes the moments of its
+cells, and with them every pair of those cells. A work item about one cell away reads
+those moments live in the same phase, and neither copy counts the joint change of a pair
+they share. On a 256² tiling of 18-site cells (ROCm, 20 MCS, 16 seeds) the error was 4.7
+to 13 % of the term's own change, or 0.6 to 1.4 % of the total; on a 36 × 30 tiling it
+reached 11 % of the total. The workaround is `CheckerboardCPM(; region = 3)`, which keeps
+the work items 21 sites apart: the error falls to Float32 rounding, and a run takes about
+10 times as long on that lattice (2.1 s against 0.2 s for 20 MCS).
+
+The limits are enforced: a model with an `interfaces` term cannot have `@divide`,
+`@transition`, `@create`, `@retire` or `@convert` yet; a cell that touches more than
+`max_neighbors` cells within one MCS fails the run; a weighted `contact` relation is
+refused; and a term that is not symmetric in `a` and `b` takes the mean of its two orders
+when a pair matches the filter in both orders.
 
 ### 12.5 Fields
 

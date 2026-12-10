@@ -9,6 +9,7 @@
     using Statistics: mean
     # the Zajac term on the 36-cell tiling of the tier-2 test (interfaces_kinetics_tests.jl)
     @potts_model DeviceZajac begin
+        @structural_parameters lattice = (36, 30)
         @kinds medium cell
         @parameters begin
             λ = 2.0
@@ -16,7 +17,7 @@
             J[kind, kind] = [0 8; 8 4]
             α[kind] = [0.0, 1.5]
         end
-        @lattice Lattice((36, 30); neighborhood = Moore(1))
+        @lattice Lattice(lattice; neighborhood = Moore(1))
         @energy begin
             cells(cell) => λ * (volume - V₀)^2
             contacts => J[kind, neighbor_kind]
@@ -26,13 +27,20 @@
         end
         @sweep Metropolis(; temperature = 6.0)
     end
-    σ = zeros(Int32, 36, 30)
-    n = 0
-    for j in 0:7, i in 0:(isodd(j) ? 3 : 4)
-        n += 1
-        x0, y0 = 4 + (isodd(j) ? 3 : 0) + 6i, 4 + 3j
-        σ[x0:(x0 + 5), y0:(y0 + 2)] .= n
+    # 6 × 3 bricks in rows offset by half a brick (the tiling of
+    # symbolic_interfaces_tests.jl)
+    function tiling(dims)
+        σ = zeros(Int32, dims)
+        c = 0
+        for j in 0:(div(dims[2] - 6, 3) - 1), i in 0:(div(dims[1] - 6 - 3isodd(j), 6) - 1)
+            c += 1
+            x0, y0 = 4 + 3isodd(j) + 6i, 4 + 3j
+            σ[x0:(x0 + 5), y0:(y0 + 2)] .= c
+        end
+        return σ
     end
+    σ = tiling((36, 30))
+    n = Int(maximum(σ))
     op = [ownership => σ, kind => fill(1, n)]
     cpu = PottsProblem(DeviceZajac(; name = :c), op, (0, 20))
     dev = PottsProblem(DeviceZajac(; name = :d), op, (0, 20); T = Float32)
@@ -71,6 +79,42 @@
             @test Array(sol.u[end].ownership) != σ
         end
     end
+    @testset "the energy bookkeeping: exact with region = 3, bounded at the default" begin
+        # (accepted ΔH − the trajectory's ΔH) / |trajectory's ΔH| over 20 MCS, and the
+        # trajectory's ΔH. A copy changes the moments of its cells and with them every pair
+        # of those cells; a concurrent work item about one cell away reads those moments
+        # live, and neither copy counts the joint change of a pair they share (D-370). With
+        # region = 3 the work items are 21 sites apart. Measured on ROCm (2026-12-10; runs
+        # repeat from their seeds), seeds 1:16: on 256² at the default, 0.64 to 1.43 % of
+        # the total change (mean −0.98 %), 4.7 to 13 % of the term's own change; with
+        # region = 3, 3e-7. On 36 × 30 at the default, up to 10.8 % (seeds 1:3: −10.2,
+        # +6.8 and −10.8 %).
+        function bookkeeping(dims, alg, seeds)
+            σb = tiling(dims)
+            ob = [ownership => σb, kind => fill(1, Int(maximum(σb)))]
+            host = PottsProblem(DeviceZajac(; name = :h, lattice = dims), ob, (0, 20))
+            d = PottsProblem(
+                DeviceZajac(; name = :e, lattice = dims), ob, (0, 20); T = Float32,
+                track = (:energy_change,)
+            )
+            return map(seeds) do seed
+                sol = solve(remake(d; seed), alg; backend, save_everystep = false)
+                dH = total_energy(host, sol.u[end]) - total_energy(host, sol.u[1])
+                ((sol.stats.accepted_energy_change - dH) / abs(dH), dH)
+            end
+        end
+        exact = bookkeeping((256, 256), CheckerboardCPM(; region = 3), 1:3)
+        default = bookkeeping((256, 256), CheckerboardCPM(), 1:3)
+        small = bookkeeping((36, 30), CheckerboardCPM(), 1:3)
+        @info "interfaces on the device: the energy bookkeeping" exact default small
+        # 3403 cells: a large change, so the relative checks are not trivial
+        @test all(x -> abs(x[2]) > 1.0e4, exact) && all(x -> abs(x[2]) > 1.0e4, default)
+        @test all(x -> abs(x[1]) <= 1.0e-4, exact)
+        # the documented bound at the default (256², the worst of 16 seeds was 1.43 %)
+        @test all(x -> abs(x[1]) <= 0.02, default)
+        # D-370's 1 % does not hold at the default on the device
+        @test_broken all(x -> abs(x[1]) <= 0.01, small)
+    end
     @testset "the energy and the term's observables against the CPU" begin
         # (total energy, mean eccentricity, cell-cell contact links) after 20 MCS
         # (a solution's saved states are host states)
@@ -103,8 +147,9 @@
                 getindex.(dev_on, k)
             ) mean(getindex.(dev_half, k)) on.pvalue half.pvalue
             @test on.pass
-            # negative control: the term at half strength on the device (the eccentricity
-            # and the links; the total energy moves with the term's own scale)
+            # negative control: the term at half strength on the device, on the
+            # eccentricity and the links. Not on the total energy: the half-strength run
+            # shifts it by about 94, about the margin (95), so it cannot resolve there.
             k == 1 || @test !half.pass
         end
     end
