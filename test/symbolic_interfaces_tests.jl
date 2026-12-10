@@ -320,6 +320,223 @@ end
     end
 end
 
+@testitem "interfaces: CheckerboardCPM on the CPU commits the exact ΔH" setup = [
+    InterfacesSetup,
+    SymbolicSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts, Test
+    using Potts: CorePotts
+    # At every committed copy, the ΔH that CheckerboardCPM commits against the brute-force
+    # change of the total energy, which recomputes every pair from σ. The lattice has fewer
+    # blocks than one workgroup, so the items of a phase run one after another on the
+    # calling task and see each other's copies, the store included (D-370: exact on one
+    # thread or for a phase of at most 256 blocks).
+    struct InterfaceBrute{P}
+        prob::P
+        worst::Base.RefValue{Float64}
+        n::Base.RefValue{Int}
+    end
+    function (b::InterfaceBrute)(st, p, prop, ctx, dH)
+        a = deepcopy(st)
+        a.ownership[prop.target] = prop.new
+        b.prob.f.commit!(a, b.prob.p, prop, ctx_of(b.prob))
+        dtot = total_energy(b.prob, a) - total_energy(b.prob, st) +
+            Potts._killing_credit(b.prob, st, prop, a)
+        b.worst[] = max(b.worst[], abs(dH - dtot))
+        b.n[] += 1
+        return dH
+    end
+    CorePotts.track_eltype(::InterfaceBrute) = Float64
+    @testset "interfaces: CheckerboardCPM on the CPU commits the exact ΔH" begin
+        for geometry in (Square(), Hexagonal())
+            prob = PottsProblem(
+                ZajacI(; name = :z, geometry), tiling_op(), (0, 4); seed = 2
+            )
+            worst, ncopies = Ref(0.0), Ref(0)
+            f = prob.f
+            checked = CorePotts.CPMFunction(
+                f.delta_H; f.commit!, f.constraint, f.temperature, f.bias, f.phases,
+                f.lifecycle, f.acceptance, f.attempts, f.footprint, f.fingerprint, f.sys,
+                track = InterfaceBrute(prob, worst, ncopies), f.connectivity
+            )
+            sol = solve(remake(prob; f = checked), CheckerboardCPM())
+            @test Symbol(sol.retcode) === :Success
+            @test ncopies[] > 200
+            @test worst[] < 1.0e-9
+            # the store after the run is the store of its σ
+            u = sol.u[end]
+            h = CorePotts.contact_pair_state(
+                Array(u.ownership), prob.lattice, Moore(1), size(u.cell.pair_cell, 2);
+                degree = 16, anchor = Array(u.cell.anchor)
+            ).cell
+            row(cell, c) = sort(
+                [
+                    (cell.pair_cell[j, c], cell.pair_count[j, c])
+                        for j in axes(cell.pair_cell, 1) if cell.pair_count[j, c] > 0
+                ]
+            )
+            @test all(c -> row(u.cell, c) == row(h, c), axes(h.pair_cell, 2))
+            # the tracked sum reconciles with the energy of the trajectory
+            tracked = remake(prob; track = (:energy_change,))
+            sol = solve(tracked, CheckerboardCPM())
+            @test sol.stats.accepted_energy_change ≈
+                total_energy(prob, sol.u[end]) - total_energy(prob, sol.u[1]) atol = 1.0e-6
+        end
+    end
+end
+
+@testitem "interfaces: the threaded checkerboard keeps the store and the energy" setup = [
+    InterfacesSetup,
+] tags = [:multithreaded] begin
+    using Potts, Test
+    using Potts: CorePotts
+    Threads.nthreads() >= 4 ||
+        error("This testitem requires at least 4 Julia threads \
+            (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
+    # 3403 cells on 256²: 32 × 32 = 1024 blocks per phase, four workgroups of 256, so the
+    # threads run concurrently and read the store and the moments live (D-370: exact only
+    # on one thread or for a phase of at most 256 blocks, otherwise within 1 % of the energy
+    # change). Measured 2026-12-10: the accepted ΔH within 2e-12 of the change.
+    σ = tiling((256, 256))
+    n = Int(maximum(σ))
+    prob = PottsProblem(
+        ZajacI(; name = :z, lattice = (256, 256)), tiling_op(σ), (0, 20);
+        track = (:energy_change,)
+    )
+    row(cell, c) = sort(
+        [
+            (cell.pair_cell[j, c], cell.pair_count[j, c])
+                for j in axes(cell.pair_cell, 1) if cell.pair_count[j, c] > 0
+        ]
+    )
+    @testset "interfaces: the threaded checkerboard, seed $seed" for seed in 1:3
+        sol = solve(remake(prob; seed), CheckerboardCPM(); saveat = 0:5:20)
+        @test Symbol(sol.retcode) === :Success
+        @test length(sol.u) == 5
+        for u in sol.u
+            own = Array(u.ownership)
+            volume = zeros(Int, n)
+            foreach(s -> s > 0 && (volume[s] += 1), own)
+            @test u.cell.volume[1:n] == volume
+            h = CorePotts.contact_pair_state(
+                own, prob.lattice, Moore(1), size(u.cell.pair_cell, 2);
+                degree = 16, anchor = Array(u.cell.anchor)
+            ).cell
+            @test all(c -> row(u.cell, c) == row(h, c), axes(h.pair_cell, 2))
+        end
+        dH = total_energy(prob, sol.u[end]) - total_energy(prob, sol.u[1])
+        @test abs(dH) > 1000
+        @test isapprox(sol.stats.accepted_energy_change, dH; rtol = 0.01)
+    end
+end
+
+@testitem "interfaces: the per-link reading (P-Z9) as a reference, end-on" setup = [
+    InterfacesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts, Test
+    using Potts: CorePotts
+    using LinearAlgebra: Symmetric, eigen
+    # D-386: the mean contact point is the default; the per-link reading (P-Z9) is a
+    # reference only. Both readings by a whole-cell traversal of σ, independent of the
+    # store and of the moment trackers: for each pair, its links (each unordered pair of
+    # Moore neighbors once), each link's contact point (the midpoint of its two sites), and
+    # each cell's centroid, long axis and eccentricity from its sites. The mean-point
+    # reading takes r sin θ at the mean of the pair's contact points; the per-link reading
+    # averages r sin θ over the links.
+    @potts_model ZajacEnd begin
+        @kinds medium cell
+        @parameters begin
+            α = 1.0
+            J[kind, kind] = [0 8; 8 4]
+        end
+        @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+        @energy begin
+            cells(cell) => 2.0 * (volume - 48)^2
+            contacts => J[kind, neighbor_kind]
+            interfaces(cell, cell) => -common_surface_area *
+                (α * eccentricity[a] * axis_distance(a, interface_centroid)) *
+                (α * eccentricity[b] * axis_distance(b, interface_centroid))
+        end
+        @sweep Metropolis(; temperature = 4.0)
+    end
+    function shape(σ, c)
+        xs = [collect(Float64.(Tuple(I))) for I in findall(==(c), σ)]
+        m = sum(xs) / length(xs)
+        e = eigen(Symmetric(sum((x - m) * (x - m)' for x in xs)))
+        λmin, λmax = e.values
+        ε = λmax > 0 ? sqrt(max(1 - λmin / λmax, 0.0)) : 0.0
+        return m, e.vectors[:, 2], ε
+    end
+    # pair => (links, the two readings' energies)
+    function readings(σ; α = 1.0)
+        ids = sort(setdiff(unique(σ), 0))
+        sh = Dict(c => shape(σ, c) for c in ids)
+        P = Dict{Tuple{Int, Int}, Vector{NTuple{2, Float64}}}()
+        for I in CartesianIndices(σ), d in ((1, 0), (0, 1), (1, 1), (1, -1))
+            J = I + CartesianIndex(d)
+            checkbounds(Bool, σ, J) || continue
+            a, b = Int(σ[I]), Int(σ[J])
+            (a == 0 || b == 0 || a == b) && continue
+            key = minmax(a, b)
+            push!(get!(P, key, NTuple{2, Float64}[]), (Tuple(I) .+ Tuple(J)) ./ 2)
+        end
+        dist(c, p) = (
+            (m, ax, _) = sh[c]; abs((p[1] - m[1]) * ax[2] - (p[2] - m[2]) * ax[1])
+        )
+        return Dict(
+            key => begin
+                (a, b), n = key, length(ps)
+                pm = (sum(first, ps), sum(last, ps)) ./ n
+                w = -n * α^2 * sh[a][3] * sh[b][3]
+                mean_point = w * dist(a, pm) * dist(b, pm)
+                da = sum(p -> dist(a, p), ps) / n
+                db = sum(p -> dist(b, p), ps) / n
+                per_link = w * da * db
+                (n, mean_point, per_link)
+            end for (key, ps) in P
+        )
+    end
+    @testset "the per-link reading (P-Z9) as a reference, end-on" begin
+        # cell 1 lies along x; cell 2 stands along y against cell 1's end (end-on for
+        # cell 1); cell 3 lies along cell 1's side
+        σ = zeros(Int32, 40, 40)
+        σ[5:20, 10:12] .= 1
+        σ[21:23, 5:20] .= 2
+        σ[5:20, 13:15] .= 3
+        p = PottsProblem(
+            ZajacEnd(; name = :e), [ownership => σ, kind => fill(1, 3)], (0, 30); seed = 4
+        )
+        p0 = remake(p; p = [:α => 0.0])
+        r = readings(σ)
+        # the store's link counts are the traversal's, for the three pairs
+        cell = p.u0.cell
+        store = Dict(
+            (c, Int(cell.pair_cell[j, c])) => Int(cell.pair_count[j, c])
+                for c in 1:3 for j in axes(cell.pair_cell, 1)
+                if cell.pair_count[j, c] > 0 && cell.pair_cell[j, c] > c
+        )
+        @test length(store) == 3
+        @test store == Dict((Int(a), Int(b)) => Int(x[1]) for ((a, b), x) in r)
+        # the side contact: the readings agree; end-on: the mean point lies on cell 1's
+        # axis, so the default gives the pair no energy, while the per-link reading does
+        @test r[(1, 3)][2] ≈ r[(1, 3)][3] rtol = 1.0e-12
+        @test abs(r[(1, 2)][2]) < 1.0e-9
+        @test r[(1, 2)][3] < -1
+        # the DSL total is the traversal's mean-point reading, along a SequentialCPM run
+        sol = solve(p, SequentialCPM(); saveat = 0:10:30)
+        # (the mean-point total, how far the per-link total lies from it)
+        totals = map(sol.u) do u
+            q = readings(Array(u.ownership))
+            Em = sum(x -> x[2], values(q))
+            @test total_energy(p, u) - total_energy(p0, u) ≈ Em rtol = 1.0e-9 atol = 1.0e-9
+            (Em, abs(sum(x -> x[3], values(q)) - Em))
+        end
+        Em, gaps = first.(totals), last.(totals)
+        @test gaps[1] > 1
+        @info "P-Z9: the mean-point total and |per-link − mean-point| along the run" Em gaps
+    end
+end
+
 @testitem "interfaces: a full row during a run and the symmetric fast path" setup = [
     InterfacesSetup,
 ] tags = [:potts, :symbolic] begin
