@@ -26,7 +26,7 @@ the lattice default; 0 when no statement reads the table). With `observed = fals
 """
 function _neighbor_capacity(sys::PottsSystem; observed::Bool = false)
     _may_have(sys, :folds) || return 0
-    xs = observed ? _statement_exprs(sys) : _statement_exprs_no_observed(sys)
+    xs = _statement_exprs(sys; observed)
     found = Ref(false)
     cap = Ref(0)
     for x in xs
@@ -40,18 +40,42 @@ function _neighbor_capacity(sys::PottsSystem; observed::Bool = false)
     found[] || return 0
     return cap[] == 0 ? _default_max_neighbors(length(_p(sys, :lattice).dims)) : cap[]
 end
-# the observed expressions are walked apart: an `@observed` read alone stores no table
-function _statement_exprs_no_observed(sys::PottsSystem)
-    obs = Set{UInt}(objectid(_unwrap(o.rhs)) for o in _p(sys, :observed))
-    return Any[x for x in _statement_exprs(sys) if !(objectid(_unwrap(x)) in obs)]
-end
+
+"""The cell-state columns of the contact table a model that reads `neighbors` stores."""
+const _NEIGHBOR_COLUMNS = (
+    :contact_nbr, :contact_measure, :contact_medium, :contact_overflow,
+)
 
 """
 Check the neighbor folds of `sys` at `mtkcompile`: the contact relation is symmetric and
-excludes the origin, and the sweep's temperature does not read them.
+excludes the origin; the sweep's temperature, division state rules and `@create` values do
+not read them; and no cell variable takes the name of a table column.
 """
 function _check_neighbor_folds(sys::PottsSystem, contact_spec, lat)
     _neighbor_capacity(sys; observed = true) == 0 && return nothing
+    # a lifecycle round reads the table refreshed before it: a daughter slot's row is still
+    # empty, and in a replay round a cell removed earlier in the MCS keeps its row
+    for d in _p(sys, :divisions), (_, r) in d.rules
+        r isa Split || !_reads_neighbors(r) || throw(_lifecycle_value_error("a division \
+            state rule", "the daughter's row is empty until the next refresh"))
+    end
+    for r in _p(sys, :creates), (_, v) in r.rules
+        _reads_neighbors(v) && throw(_lifecycle_value_error("a @create value", "the new \
+            cell has no row until the next refresh"))
+    end
+    if _neighbor_capacity(sys) > 0
+        for x in _p(sys, :variables)
+            i = info(x)
+            i.role === :cell && i.name in _NEIGHBOR_COLUMNS && throw(
+                PottsCompileError(
+                    "the cell variable `$(i.name)` takes the name of a contact-table \
+                        column, which a model that reads `neighbors(…)` or \
+                        `common_surface_area(a, b)` stores in the cell state \
+                        ($(join(_NEIGHBOR_COLUMNS, ", "))): rename the variable"
+                )
+            )
+        end
+    end
     _reads_neighbors(_p(sys, :sweep).temperature) && throw(
         PottsCompileError(
             "`neighbors(…)` and `common_surface_area(a, b)` are not available in the " *
@@ -75,15 +99,30 @@ function _check_neighbor_folds(sys::PottsSystem, contact_spec, lat)
     return nothing
 end
 
-"""The contact table's columns for `ncell` cells (`#ct_` scratch only when weighted)."""
+function _lifecycle_value_error(what, why)
+    return PottsCompileError(
+        "`neighbors(…)` and `common_surface_area(a, b)` are not available in $what: it \
+            runs in a lifecycle round, which reads the contact table from before the \
+            round, and $why. Lifecycle conditions, `@retire` destinations and division \
+            planes may read them"
+    )
+end
+
+# the columns of contact table `t` that `ContactPhase` over relation `rel` reads in a state
+# of number type T: the `#ct_` scratch only when it sums in integer units (a weighted
+# relation in a float table, or Float16)
+function _contact_columns(t, ::Type{T}, rel) where {T}
+    CorePotts.contact_scratch(T, rel) && return t
+    return NamedTuple{_NEIGHBOR_COLUMNS}(map(k -> getfield(t, k), _NEIGHBOR_COLUMNS))
+end
+
+"""The contact table's columns for `ncell` cells (`#ct_` scratch only when it is used)."""
 function _neighbor_columns(sys::PottsSystem, T, contact_spec, lat, ncell)
     D = _neighbor_capacity(sys)
     D == 0 && return Pair{Symbol, Any}[]
     t = CorePotts.empty_contacts(D, ncell; T)
-    weighted = !(CorePotts.weight(CorePotts.relation(contact_spec, lat), 1) isa Integer)
-    keep = weighted ? keys(t) :
-        (:contact_nbr, :contact_measure, :contact_medium, :contact_overflow)
-    return Pair{Symbol, Any}[k => getfield(t, k) for k in keep]
+    cols = _contact_columns(t, T, CorePotts.relation(contact_spec, lat))
+    return Pair{Symbol, Any}[k => v for (k, v) in pairs(cols)]
 end
 
 # ---------------------------------------------------------------------------------------
@@ -93,7 +132,8 @@ end
 # the first empty one (a row is filled from slot 1 with no gap: an insertion claims a slot
 # only after reading every earlier one as taken). The body is lowered in the enclosing
 # scope, with the bound neighbor `n` a cell id; `common_surface_area(anchor, n)` there
-# reads the slot.
+# reads the slot. With `medium = true` the medium (`n = 0`) comes first, when the anchor
+# touches it, and `common_surface_area(anchor, n)` there reads the medium column.
 function _lower_neighbor_fold(args, env)
     n, anchor, body, cond = args
     env.mode in (:proposal, :contact, :angle) && throw(_neighbor_scope_error(env))
@@ -123,21 +163,43 @@ function _lower_neighbor_fold(args, env)
             true, :($acc &= $v), acc
         end
     )
-    bind = copy(env.bind)
-    bind[:__neighbor] = (_unwrap(n), _unwrap(anchor), k, a)
-    inner = LowerEnv(T, env.mode, bind, env.relname, env.keys)
+    # the environment of the body at slot `kk` of the row (`nothing`: the medium)
+    function inner(kk)
+        bind = copy(env.bind)
+        bind[:__neighbor] = (_unwrap(n), _unwrap(anchor), kk, a)
+        return LowerEnv(T, env.mode, bind, env.relname, env.keys)
+    end
     st = _refst(env)
+    med = if get(ni.options, :medium, false) === true
+        im = inner(nothing)
+        quote
+            # bounds: 0 < a ≤ the columns of contact_nbr = length(contact_medium) (above)
+            if @inbounds $st.cell.contact_medium[$a] > 0
+                let $nsym = Int32(0)
+                    if $(lower(cond, im))
+                        $v = $(lower(body, im))
+                        $step
+                        $cnt += 1
+                    end
+                end
+            end
+        end
+    else
+        nothing
+    end
+    ik = inner(k)
     return quote
         let $a = Potts._as_slot($(lower(anchor, env))), $acc = $init, $cnt = 0,
                 $(extra...)
 
             if (0 < $a) & ($a <= size($st.cell.contact_nbr, 2))
+                $med
                 for $k in 1:size($st.cell.contact_nbr, 1)
                     # bounds: k ≤ the rows of contact_nbr; 0 < a ≤ its columns (above)
                     $nsym = @inbounds $st.cell.contact_nbr[$k, $a]
                     $nsym == 0 && break
-                    if $(lower(cond, inner))
-                        $v = $(lower(body, inner))
+                    if $(lower(cond, ik))
+                        $v = $(lower(body, ik))
                         $step
                         $cnt += 1
                     end
@@ -166,7 +228,9 @@ function _lower_cell_contact(args, env)
     if haskey(env.bind, :__neighbor)
         n, anchor, k, a = env.bind[:__neighbor]
         if (isequal(x, anchor) && isequal(y, n)) || (isequal(y, anchor) && isequal(x, n))
-            # bounds: k and a index the slot the fold reads
+            # bounds: k and a index the slot the fold reads (k === nothing: the medium,
+            # a ≤ length(contact_medium))
+            k === nothing && return :($(env.T)(@inbounds $st.cell.contact_medium[$a]))
             return :($(env.T)(@inbounds $st.cell.contact_measure[$k, $a]))
         end
     end
@@ -202,14 +266,10 @@ unchanged).
 """
 function _fresh_contacts(::Type{T}, u, ctx, D) where {T}
     t = CorePotts.empty_contacts(D, length(u.cell.kind); T)
-    keep = !(CorePotts.weight(ctx.contact, 1) isa Integer)
-    cols = keep ? t :
-        (;
-            contact_nbr = t.contact_nbr, contact_measure = t.contact_measure,
-            contact_medium = t.contact_medium, contact_overflow = t.contact_overflow,
-        )
-    cell = merge(u.cell, cols)
-    st = CorePotts.CPMState(u.ownership, cell, u.site, u.model, u.history)
+    cell = merge(u.cell, _contact_columns(t, T, ctx.contact))
+    # without the status word: an overflow throws below and leaves the saved state as it was
+    model = NamedTuple{filter(!=(CorePotts.MODEL_STATUS), keys(u.model))}(u.model)
+    st = CorePotts.CPMState(u.ownership, cell, u.site, model, u.history)
     key = CorePotts.RNGKey(0)
     CorePotts.ContactPhase(:contact)(st, nothing, ctx, key, 0, CorePotts.CPU())
     any(>(0), cell.contact_overflow) && throw(

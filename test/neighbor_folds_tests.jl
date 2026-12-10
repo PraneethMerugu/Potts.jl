@@ -162,6 +162,94 @@ end
     @sweep Metropolis(; temperature = 4.0)
 end
 
+# The medium as an element (`medium = true`) next to the default form, in one model
+@potts_model NFMedium begin
+    @kinds medium A B
+    @variables begin
+        lab(cell) = 0.0
+        m_count(cell) = 0.0
+        m_perim(cell) = 0.0
+        m_best(cell)::CellRef
+        m_lab(cell) = 0.0
+        m_kind0(cell) = 0.0
+        c_count(cell) = 0.0
+        c_best(cell)::CellRef
+    end
+    @lattice Lattice((20, 20); neighborhood = Moore(1))
+    @energy begin
+        cells(A, B) => (volume - 9)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @after_mcs begin
+        m_count ~ count(true for n in neighbors(id; medium = true))
+        m_perim ~ sum(common_surface_area(id, n) for n in neighbors(id; medium = true))
+        m_best ~ argmax(common_surface_area(id, n) for n in neighbors(id; medium = true))
+        # a cell variable reads 0 at the medium
+        m_lab ~ sum(lab[n] + 1.0 for n in neighbors(id; medium = true))
+        m_kind0 ~ count(kind[n] == medium for n in neighbors(id; medium = true))
+        c_count ~ count(true for n in neighbors(id))
+        c_best ~ argmax(common_surface_area(id, n) for n in neighbors(id))
+    end
+    @sweep Metropolis(; temperature = 6.0)
+end
+
+# Moving cells where only a lifecycle rule reads the table: an A cell turns B at MCS 3 when
+# its interface with the medium after the sweep exceeds `cut`.
+@potts_model NFMoveCond begin
+    @kinds medium A B
+    @parameters cut = 8.0
+    @variables lab(cell) = 0.0
+    @lattice Lattice((20, 20); neighborhood = Moore(1))
+    @energy begin
+        cells(A, B) => (volume - 9)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @transition cells(A) => B when = (mcs == 3) && (common_surface_area(id, 0) > cut)
+    @sweep Metropolis(; temperature = 6.0)
+end
+
+# Moving cells where only a division plane reads the table: at MCS 3 every A cell divides
+# along axis 1 when its interface with the medium after the sweep exceeds `cut`, else its
+# normal is zero and the division is skipped. A daughter keeps its parent's number in `pid`
+# (a daughter starts with its parent's values).
+@potts_model NFMovePlane begin
+    @kinds medium A B
+    @parameters cut = 8.0
+    @variables begin
+        lab(cell) = 0.0
+        pid(cell) = 0.0
+    end
+    @lattice Lattice((20, 20); neighborhood = Moore(1))
+    @energy begin
+        cells(A, B) => (volume - 9)^2
+        contacts => 4.0 * (kind != neighbor_kind)
+    end
+    @before_mcs pid ~ 1.0 * id
+    @divide cells(A) when = mcs == 3,
+        along = (ifelse(common_surface_area(id, 0) > cut, 1.0, 0.0), 0.0)
+    @sweep Metropolis(; temperature = 6.0)
+end
+
+# Still cells whose cell equation (explicit, or `Adaptive`) relaxes `y` to the cell's
+# contact measure with the medium and its neighbors, and whose link rule binds the pairs
+# that share more than `k` links.
+@potts_model NFEqLink begin
+    @kinds medium A B
+    @parameters k = 0.0
+    @variables begin
+        lab(cell) = 0.0
+        y(cell) = 0.0
+        vt(cell) = 9.0
+    end
+    @relationship bond(cell, cell) capacity = 16
+    @lattice Lattice((20, 20); neighborhood = Moore(1))
+    @energy cells => 20.0 * (volume - vt)^2
+    @equations D(y) ~ common_surface_area(id, 0) - y +
+        sum(common_surface_area(id, n) for n in neighbors(id))
+    @link bond when = new_contact(a, b) && (common_surface_area(a, b) > k)
+    @sweep Metropolis(; temperature = 1.0e-9)
+end
+
 """
 Cells in blocks of side `w`, apart by `gap` sites of medium (no gap along axis 1, so rows
 of cells touch from the start), shifted by one site along axis 1 so that on a periodic
@@ -419,6 +507,127 @@ end
     end
 end
 
+@testitem "neighbors(r; medium = true) against a brute force from σ" setup = [
+    NeighborFoldsSetup,
+] tags = [:potts, :neighbor_folds] begin
+    σ, n = nf_state((20, 20))
+    for alg in (SequentialCPM(), CheckerboardCPM())
+        prob = PottsProblem(NFMedium(; name = :md), nf_op(σ, n), (0, 6); seed = 4)
+        sol = solve(prob, alg)
+        @test Potts.SciMLBase.successful_retcode(sol)
+        lat = prob.lattice
+        rel = CorePotts.relation(Moore(1), lat)
+        bests = Int[]
+        for u in sol.u[2:end]
+            pairs, med = nf_oracle(Array(u.ownership), lat, rel)
+            cell = u.cell
+            lab = Array(cell.lab)
+            for c in 1:n
+                nb = nf_neighbors(pairs, c)
+                m = get(med, c, 0.0)
+                touch = m > 0
+                @test cell.c_count[c] == length(nb)
+                @test cell.m_count[c] == length(nb) + touch
+                @test cell.m_kind0[c] == touch
+                # the perimeter on the unweighted relation
+                @test cell.m_perim[c] ≈ m + sum((pairs[(c, b)] for b in nb); init = 0.0)
+                @test cell.m_lab[c] ≈ touch + sum((lab[b] + 1 for b in nb); init = 0.0)
+                # the medium comes first, so it wins a tie
+                ws = [pairs[(c, b)] for b in nb]
+                cbest = isempty(nb) ? 0 : nb[argmax(ws)]
+                @test cell.c_best[c] == cbest
+                mbest = touch && (isempty(ws) || m >= maximum(ws)) ? 0 : cbest
+                @test cell.m_best[c] == mbest
+                push!(bests, mbest)
+            end
+        end
+        # both answers occur: the medium and a cell
+        @test any(==(0), bests) && any(>(0), bests)
+    end
+end
+
+@testitem "lifecycle conditions and division planes read the post-sweep table" setup = [
+    NeighborFoldsSetup,
+] tags = [:potts, :neighbor_folds] begin
+    σ, n = nf_state((20, 20))
+    cut = 8.0
+    for alg in (SequentialCPM(), CheckerboardCPM())
+        # a transition condition: no other entry reads the table
+        prob = PottsProblem(NFMoveCond(; name = :mc), nf_op(σ, n), (0, 4); seed = 3)
+        sol = solve(prob, alg)
+        @test sol.t == 0:4
+        lat = prob.lattice
+        rel = CorePotts.relation(Moore(1), lat)
+        u3, u4 = sol.u[4], sol.u[5]
+        # the transition does not move σ: σ after MCS 3 is σ after its sweep
+        m4 = last(nf_oracle(Array(u4.ownership), lat, rel))
+        m3 = last(nf_oracle(Array(u3.ownership), lat, rel))
+        k3, k4 = Array(u3.cell.kind), Array(u4.cell.kind)
+        as = [c for c in 1:n if k3[c] == 1]
+        @test [k4[c] == 2 for c in as] == [get(m4, c, 0.0) > cut for c in as]
+        # the table from before the sweep gives other answers, so the test can tell
+        @test any(c -> (get(m3, c, 0.0) > cut) != (get(m4, c, 0.0) > cut), as)
+
+        # a division plane: a zero normal skips the division
+        prob = PottsProblem(
+            NFMovePlane(; name = :mp), nf_op(σ, n), (0, 4); seed = 3, capacity = 2n
+        )
+        sol = @test_logs match_mode = :any solve(prob, alg)
+        @test Potts.SciMLBase.successful_retcode(sol)
+        u3, u4 = sol.u[4], sol.u[5]
+        pid = Int.(Array(u4.cell.pid))
+        # σ after the sweep of MCS 3: each daughter's sites back to its parent
+        σs = map(c -> c == 0 ? Int32(0) : Int32(pid[c]), Array(u4.ownership))
+        m = last(nf_oracle(σs, lat, rel))
+        m3 = last(nf_oracle(Array(u3.ownership), lat, rel))
+        k3 = Array(u3.cell.kind)
+        as = [c for c in 1:n if k3[c] == 1]
+        divided(p) = any(d -> d != p && pid[d] == p, eachindex(pid))
+        @test [divided(p) for p in as] == [get(m, p, 0.0) > cut for p in as]
+        @test any(p -> (get(m3, p, 0.0) > cut) != (get(m, p, 0.0) > cut), as)
+    end
+end
+
+@testitem "neighbor reads in cell equations (explicit, Adaptive) and link rules" setup = [
+    NeighborFoldsSetup,
+] tags = [:potts, :neighbor_folds] begin
+    using OrdinaryDiffEqTsit5: Tsit5
+    # irregular still cells: the state after a few MCS of `NFRead`
+    σ0, n = nf_state((20, 20))
+    pre = solve(
+        PottsProblem(NFRead(; name = :nf), nf_op(σ0, n), (0, 6); seed = 2),
+        SequentialCPM(); save_everystep = false
+    )
+    σ = Array(pre.u[end].ownership)
+    @test Set(σ) == Set(0:n)
+    lat = PottsProblem(NFEqLink(; name = :el), nf_life_op(σ, n), (0, 1)).lattice
+    for solver in (nothing, Adaptive(Tsit5()))
+        kw = solver === nothing ? (;) : (; ode_solver = solver)
+        prob = PottsProblem(
+            NFEqLink(; name = :el), nf_life_op(σ, n), (0, 40); seed = 1, kw...
+        )
+        sol = solve(prob, SequentialCPM(); save_everystep = false)
+        @test Potts.SciMLBase.successful_retcode(sol)
+        u = sol.u[end]
+        pairs, med = nf_oracle(Array(u.ownership), lat, CorePotts.relation(Moore(1), lat))
+        shared(c) = sum((pairs[(c, b)] for b in nf_neighbors(pairs, c)); init = 0.0)
+        want = [get(med, c, 0.0) + shared(c) for c in 1:n]
+        @test Array(u.cell.y)[1:n] ≈ want rtol = 1.0e-6
+    end
+    # the link rule binds the touching pairs that share more than `k`
+    pairs, _ = nf_oracle(σ, lat, CorePotts.relation(Moore(1), lat))
+    k = sort!(collect(values(pairs)))[length(pairs) ÷ 2]
+    op = [nf_life_op(σ, n); :k => k]
+    prob = PottsProblem(NFEqLink(; name = :el), op, (0, 2); seed = 1)
+    u = solve(prob, SequentialCPM(); save_everystep = false).u[end]
+    @test Array(u.ownership) == σ
+    store = CorePotts.link_store(u.cell, :bond)
+    got = [(a, b) for a in 1:n for b in (a + 1):n if CorePotts.linked(store, a, b)]
+    want = [(a, b) for a in 1:n for b in (a + 1):n if get(pairs, (a, b), 0.0) > k]
+    @test !isempty(want) && length(want) < count(((a, b),) -> a < b, keys(pairs))
+    @test got == want
+end
+
 @testitem "a Notch–Delta update matches a host oracle each MCS" setup = [
     NeighborFoldsSetup,
 ] tags = [:potts, :neighbor_folds] begin
@@ -463,9 +672,10 @@ end
 @testitem "neighbor reads: refused in copy scopes, overflow fails the run" setup = [
     NeighborFoldsSetup,
 ] tags = [:potts, :neighbor_folds] begin
-    function build(sections...; temp = :(4.0))
+    function build(sections...; temp = :(4.0), contact = nothing)
         m = Module()
         Core.eval(m, :(using Potts))
+        rel = contact === nothing ? nothing : :(@relations contact = $contact)
         Core.eval(
             m, quote
                 @potts_model NFRef begin
@@ -476,6 +686,7 @@ end
                     end
                     @lattice Lattice((12, 12))
                     @energy cells => (volume - 9)^2
+                    $rel
                     $(sections...)
                     @sweep Metropolis(; temperature = $temp)
                 end
@@ -497,6 +708,69 @@ end
         @test occursin("neighbors", msg) && occursin(what, msg)
     end
     @test occursin("temperature", nf_msg(() -> build(; temp = fold)))
+    nb = :(count(true for n in neighbors(id)))
+    @test occursin(
+        "constraint",
+        nf_msg(() -> build(:(@constraint count(true for n in neighbors(new)) < 100)))
+    )
+    # the contact relation excludes the origin and is symmetric
+    after = :(@after_mcs x ~ $fold)
+    @test occursin(
+        "includes the origin",
+        nf_msg(() -> build(after; contact = :(Moore(1; include_self = true))))
+    )
+    @test occursin(
+        "not symmetric", nf_msg(() -> build(after; contact = :(Stencil([(1, 0)]))))
+    )
+    # a lifecycle round reads the table from before it: refused in division state rules
+    # and @create values; a division plane may read it
+    @test occursin(
+        "division state rule",
+        nf_msg(
+            () -> build(:(@divide cells(A) when = mcs == 1, along = (1.0, 0.0), x => $nb))
+        )
+    )
+    @test occursin(
+        "@create value",
+        nf_msg(
+            () -> build(
+                :(@create A when = mcs == 1, at = Sphere((6.0, 6.0), 2.0), x => $nb)
+            )
+        )
+    )
+    @test build(:(@divide cells(A) when = mcs == 1, along = (1.0 * $nb, 1.0))) isa
+        Potts.CompiledPottsSystem
+    # a cell variable may not take the name of a table column (the state stores both)
+    @test occursin(
+        "contact-table column",
+        nf_msg(() -> build(:(@variables contact_medium(cell) = 0.0), after))
+    )
+    # an update and an @observed quantity with the same expression (one hash-consed
+    # term): the update stores the table
+    obs_twin = build(
+        :(@after_mcs x ~ common_surface_area(id, 0)),
+        :(@observed e(cell) ~ common_surface_area(id, 0))
+    )
+    σ0 = zeros(Int32, 12, 12)
+    σ0[4:6, 4:6] .= 1
+    p0 = PottsProblem(obs_twin, [ownership => σ0, kind => [:A]], (0, 2); seed = 1)
+    @test haskey(p0.u0.cell, :contact_medium)
+    s0 = solve(p0, SequentialCPM())
+    @test Potts.SciMLBase.successful_retcode(s0)
+    @test s0.u[end].cell.x[1] == s0[obs_twin.e][end][1] > 0
+    # the `#ct_` scratch follows `ContactPhase`: kept for Float16 (integer units) and for a
+    # weighted relation in a float table, dropped otherwise
+    lat0 = p0.lattice
+    for (T, rel, scratch) in (
+            (Float16, Moore(1), true), (Float32, Moore(1), false),
+            (Float64, CorePotts.Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o))), true),
+        )
+        cols = Potts._contact_columns(
+            CorePotts.empty_contacts(4, 2; T), T, CorePotts.relation(rel, lat0)
+        )
+        @test haskey(cols, Symbol("#ct_acc")) == scratch
+        @test haskey(cols, :contact_nbr)
+    end
     # between sweeps it builds: updates, observed, lifecycle conditions
     @test build(:(@after_mcs x ~ $fold)) isa Potts.CompiledPottsSystem
     @test build(:(@observed z(cell) ~ $fold)) isa Potts.CompiledPottsSystem
@@ -506,14 +780,16 @@ end
         :(@after_mcs x ~ sum(y for n in neighbors(id)))
     )
     # `max_neighbors` is a positive integer
-    @test occursin(
-        "max_neighbors",
-        nf_msg(
-            () -> build(
-                :(@after_mcs x ~ count(true for n in neighbors(id; max_neighbors = -1)))
+    for k in (-1, 0)
+        @test occursin(
+            "max_neighbors",
+            nf_msg(
+                () -> build(
+                    :(@after_mcs x ~ count(true for n in neighbors(id; max_neighbors = $k)))
+                )
             )
         )
-    )
+    end
 
     # a cell that touches more cells than its row holds fails the run (status word)
     σ = zeros(Int32, 12, 12)
@@ -529,7 +805,17 @@ end
         @test sol.retcode == Potts.SciMLBase.ReturnCode.Failure
         @test any(>(0), sol.u[end].cell.contact_overflow)
     end
-    # four slots hold the four neighbors
+    # four slots hold the four neighbors; the medium element takes no slot
+    sys4m = build(
+        :(
+            @after_mcs x ~
+                count(true for n in neighbors(id; medium = true, max_neighbors = 4))
+        )
+    )
+    prob = PottsProblem(sys4m, [ownership => σ, kind => fill(:A, 5)], (0, 2); seed = 1)
+    sol = solve(prob, SequentialCPM())
+    @test Potts.SciMLBase.successful_retcode(sol)
+    @test sol.u[end].cell.x[1] == 4 + (sol.u[end].cell.contact_medium[1] > 0)
     sys4 = build(:(@after_mcs x ~ count(true for n in neighbors(id; max_neighbors = 4))))
     prob = PottsProblem(sys4, [ownership => σ, kind => fill(:A, 5)], (0, 2); seed = 1)
     sol = solve(prob, SequentialCPM())
@@ -674,5 +960,21 @@ end
         w = solve(life, CheckerboardCPM()).u[end]
         @test Array(v.ownership) == Array(w.ownership)
         @test nf_table_ok(v, lat, rel)
+    end
+    # the medium as an element
+    σ, n = nf_state((20, 20))
+    prob = PottsProblem(NFMedium(; name = :md), nf_op(σ, n), (0, 4); seed = 4, T = Float32)
+    u = solve(prob, CheckerboardCPM(); backend).u[end]
+    lat = prob.lattice
+    pairs, med = nf_oracle(Array(u.ownership), lat, CorePotts.relation(Moore(1), lat))
+    count_, perim, best = Array(u.cell.m_count), Array(u.cell.m_perim), Array(u.cell.m_best)
+    for c in 1:n
+        nb = nf_neighbors(pairs, c)
+        m = get(med, c, 0.0)
+        ws = [pairs[(c, b)] for b in nb]
+        @test count_[c] == length(nb) + (m > 0)
+        @test perim[c] ≈ m + sum(ws; init = 0.0)
+        cbest = isempty(nb) ? 0 : nb[argmax(ws)]
+        @test best[c] == (m > 0 && (isempty(ws) || m >= maximum(ws)) ? 0 : cbest)
     end
 end

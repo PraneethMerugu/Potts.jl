@@ -193,14 +193,21 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   free, touching = sol[:free][end], sol[:touching_b][end]
   (corner = free[1], inner = free[6], b_contacts = touching[1:4])
   ```
-- **Neighbor cells.** Between sweeps (cell updates and equations, lifecycle conditions,
-  values and destinations, link rules, `@observed`), `neighbors(r)` is the fold domain of
+- **Neighbor cells.** Between sweeps (cell updates and cell equations, lifecycle conditions,
+  `@retire` destinations and values, `@transition` values, division planes, link rules,
+  `@observed`), `neighbors(r)` is the fold domain of
   the distinct cells that touch the cell `r` names (`id`, a `CellRef`, a fold's cell) over
-  the contact relation; the medium is not an element. `common_surface_area(a, b)` is the
+  the contact relation; by default the medium is not an element, and with
+  `neighbors(r; medium = true)` it is one more element, the reference 0, when the cell
+  touches it (a cell variable `x[n]` reads 0 there). `common_surface_area(a, b)` is the
   summed weight of the contact relation's site pairs between two cells (the number of
   contact links for unit weights), and `common_surface_area(a, 0)` the interface with the
   medium, so `sum(common_surface_area(id, n) for n in neighbors(id))` plus
-  `common_surface_area(id, 0)` is the `surface` on the same relation.
+  `common_surface_area(id, 0)` (or the `sum` over `neighbors(id; medium = true)`) is the
+  `surface` on the same relation. Over an empty set, `sum` and `count` give 0, `mean` 0,
+  `minimum` `Inf`, `maximum` `-Inf` and `argmax` 0. A CompuCell3D loop over
+  `NeighborTracker` with an `if neighbor:` guard is the default form; a Morpheus
+  `NeighborhoodReporter` without `noflux-cell-medium` is `medium = true`.
 
   A neighbors fold reads like a fold over a relation, not like a fold over `cells(k)`:
   the neighbor `n` is a reference (`x[n]`, `kind[n]`), and bare names and `id` keep naming
@@ -215,7 +222,10 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   stale before a read, so the values are exact; a model that reads neither name pays
   nothing. `neighbors(r; max_neighbors = k)` sets the slots per cell (default 16 in 2D, 32
   in 3D); a cell with more neighbors fails the run with a warning that names
-  `max_neighbors`. They are not available in energies, drives or constraints.
+  `max_neighbors`. They are not available in energies, drives, constraints, on-copy
+  updates or the temperature, which are read during the sweep. Division state rules and
+  `@create` values refuse them too: they run in a lifecycle round, where a daughter's row
+  of the contact table is still empty.
 
   ```@example updates
   @potts_model LateralSignal begin
@@ -245,7 +255,8 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   for (k, (a, b)) in enumerate(Iterators.product(0:3, 0:3))
       σ[5 + 5a .+ (1:5), 5 + 5b .+ (1:5)] .= k
   end
-  op = [ownership => σ, kind => fill(:A, 16), :delta => [isodd(k) ? 1.0 : 0.0 for k in 1:16]]
+  delta0 = [isodd(k) ? 1.0 : 0.0 for k in 1:16]
+  op = [ownership => σ, kind => fill(:A, 16), :delta => delta0]
   sol = solve(PottsProblem(lateral, op, (0, 5); seed = 1), SequentialCPM())
   (signal = sol[:signal][end][1:4], heir = sol[:heir][end][1:4])
   ```

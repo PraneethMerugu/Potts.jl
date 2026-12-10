@@ -1425,6 +1425,7 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
             Any[
                 (d.when for d in _p(s, :divisions))...,
                 (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+                (x for d in _p(s, :divisions) for x in _along_exprs(d))...,
                 _event_rule_exprs(s)...,
             ]
         )

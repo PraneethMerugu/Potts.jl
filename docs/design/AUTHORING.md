@@ -1081,11 +1081,24 @@ end
   `common_surface_area` follows the maintainer ruling of 2026-12-09: the shared-interface
   quantity has this one name, here and in the `interfaces(cell, cell)` terms of #173
   (earlier drafts wrote `contact(c, n)`).
-  - `neighbors(r; max_neighbors)` is a fold domain: the distinct alive cells that touch
-    the cell reference `r` names (`id`, a `CellRef` variable, `sibling(k)`, a fold's cell)
-    over the contact relation. The medium is not an element. The folds are those of a
+  - `neighbors(r; medium = false, max_neighbors)` is a fold domain: the distinct alive
+    cells that touch the cell reference `r` names (`id`, a `CellRef` variable,
+    `sibling(k)`, a fold's cell) over the contact relation. The folds are those of a
     population (`sum`, `mean`, `count`, `any`, `all`, `minimum`, `maximum`, `argmax`,
     `only`); the elements come in increasing cell number.
+  - **The medium (ruling of 2026-12-09).** By default the medium is not an element, and
+    `common_surface_area(id, 0)` reads the interface with it. With `medium = true` the
+    medium is one more element, the reference 0, first, and only when the cell touches
+    the medium. There `common_surface_area(id, n)` is the interface with the medium, a cell
+    variable `x[n]` reads 0 and `kind[n]` is the medium kind; so
+    `sum(common_surface_area(id, n) for n in neighbors(id; medium = true))` is the
+    perimeter on an unweighted relation. An `argmax` over it may return 0 (the medium).
+    `max_neighbors` counts cells only; the medium element takes no slot.
+  - **Porting notes.** CompuCell3D's `NeighborTracker` lists the medium as a `None` entry:
+    a loop with an `if neighbor:` guard is the default form, and a loop that counts the
+    list (`len`) or has a medium branch is `medium = true` (or `common_surface_area(id, 0)`
+    for the medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
+    `noflux-cell-medium` is set: its default is `medium = true`.
   - **Scope: a neighbors fold reads like a fold over a relation (a site gather), not like
     `cells(k)`.** Bare names in the body keep naming the enclosing cell, and the neighbor
     is read through the bound reference: `x[n]`, `kind[n]`,
@@ -1097,18 +1110,26 @@ end
     never names `n` (`sum(volume for n in neighbors(id))`) gets a construction warning,
     because it is the cell's own value times its neighbor count.
   - `argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of
-    longest interface (the lowest number among ties), or 0 for a cell without neighbors.
-  - `common_surface_area(a, b)` is the summed weight of the contact relation's site pairs
-    between the two cells (the number of contact links for unit weights);
-    `common_surface_area(a, 0)` is the interface with the medium. On the contact relation
-    that `surface` uses,
+    longest interface (the lowest number among ties, so the medium wins a tie when it is
+    an element), or 0 for a cell without neighbors. Over an empty set (no neighbors, and
+    no medium element), `sum` and `count` are 0, `mean` is 0, `minimum` is `typemax`
+    (`Inf`), `maximum` is `typemin` (`-Inf`), `any` is `false` and `all` is `true`;
+    `only` fails the run unless exactly one element matches.
+  - `common_surface_area(a, b)` is the sum of the contact relation's weights over the
+    links between the two cells; on an unweighted relation it is the number of contact
+    links. `common_surface_area(a, 0)` is the interface with the medium. On the contact
+    relation that `surface` uses,
     `sum(common_surface_area(id, n) for n in neighbors(id)) + common_surface_area(id, 0)`
     equals `surface`.
-  - They are read between sweeps only: cell updates and equations, lifecycle conditions,
-    values and destinations (`@retire … sites => heir` with
+  - They are read between sweeps only: cell updates and cell equations, lifecycle
+    conditions, `@retire` destinations (`@retire … sites => heir` with
     `heir ~ argmax(common_surface_area(id, n) for n in neighbors(id))`, or the `argmax`
-    written in the rule), link rules, `@observed`. In energies, drives, constraints,
-    on-copy updates and the temperature they are a `PottsCompileError`.
+    written in the rule), `@retire` and `@transition` values, division planes, link rules,
+    `@observed`; cell equations include `Adaptive` integration. In energies, drives,
+    constraints, on-copy updates and the temperature they are a `PottsCompileError`.
+    Division state rules and `@create` values are a `PottsCompileError` too: they run in a
+    lifecycle round, which reads the table from before the round, so a daughter's row is
+    still empty (and in a replay round a cell removed earlier in the MCS keeps its row).
   - The engine is the CorePotts contact table (`empty_contacts`, `ContactPhase`), one
     lockless launch on every backend, with rows sorted by neighbor number. It is rebuilt
     from σ as `integral(x)` is refreshed: after each σ-moving entry (the sweep, the

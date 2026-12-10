@@ -298,15 +298,19 @@ _is_one_of(op, ops::Vector{Any}) = any(o -> o === op, ops)
 """Whether `x` draws (`rand()`, `randn()`, `randn(μ, σ; lower_bound)`)."""
 _has_draw(x) = _has_any_op(x, _DRAW_OPS)
 
-"""Every expression of the model's statements, for walks that look for a feature."""
-function _statement_exprs(sys::PottsSystem)
+"""
+Every expression of the model's statements, for walks that look for a feature. With
+`observed = false` the `@observed` right sides are left out.
+"""
+function _statement_exprs(sys::PottsSystem; observed::Bool = true)
+    obs = observed ? _p(sys, :observed) : ()
     return Any[
         (u.eq.rhs for u in _p(sys, :updates))..., (u.eq.lhs for u in _p(sys, :updates))...,
         (eq.rhs for eq in _p(sys, :equations))..., (d.when for d in _p(sys, :divisions))...,
         (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
         (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
-        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in _p(sys, :observed))...,
+        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in obs)...,
         (e.expr for e in _p(sys, :energies))..., (d.expr for d in _p(sys, :drives))...,
         (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
         _p(sys, :sweep).temperature,

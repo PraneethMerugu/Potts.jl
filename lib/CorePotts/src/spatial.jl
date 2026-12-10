@@ -615,6 +615,16 @@ function _units_for(::Type{T}, rel, n, backend) where {T <: AbstractFloat}
     end
     return (; u.e, u.q, paired = Val(_paired(backend)))
 end
+"""
+    contact_scratch(T, rel) -> Bool
+
+Whether [`ContactPhase`](@ref) over relation `rel` in a state of number type `T` sums in
+integer units, and so needs the `#ct_` scratch columns of [`empty_contacts`](@ref): a
+weighted relation in a float table, or a Float16 table. The answer does not depend on the
+number of cells or the backend.
+"""
+contact_scratch(::Type{T}, rel) where {T} = _units_for(T, rel, 1, CPU()) !== nothing
+
 function _unit_weights(::Relation{N, K}, n) where {N, K}
     e = 62 - _reduce_bits(n) - (exponent(Float64(K)) + 1) - 1
     return (; e, q = ntuple(_ -> Int64(1) << e, Val(K)))

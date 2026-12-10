@@ -3724,36 +3724,66 @@ end
 members(cl, kinds::_KindArg...) = MembersDomain(cl, _flat_kinds(kinds))
 
 """
-    neighbors(r; max_neighbors)
+    neighbors(r; medium = false, max_neighbors)
 
 The fold domain of the distinct alive cells that touch the cell that reference `r` names
-over the contact relation (#172). The medium is not an element;
-`common_surface_area(r, 0)` is the interface with the medium. A reference of 0 or of a dead
+over the contact relation (#172), in increasing cell number. A reference of 0 or of a dead
 cell gives no elements. The generator's variable is the neighbor, a reference: `x[n]`,
-`kind[n]`, `common_surface_area(id, n)`.
-`argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of longest
-interface, or 0 when the cell has no neighbor (ties go to the lowest cell number).
-Bare names in the body keep naming the enclosing cell, as in a fold over a relation:
+`kind[n]`, `common_surface_area(id, n)`. Bare names in the body keep naming the enclosing
+cell, as in a fold over a relation:
 `sum(common_surface_area(id, n) * (u[n] - u) for n in neighbors(id))`.
 
-Between sweeps only: cell updates and equations, lifecycle conditions, values and
-destinations, link rules and `@observed`. The neighbors come from a contact table rebuilt
-from σ when it is read (as `integral(x)` is), so they are exact there. `max_neighbors`
-(a positive integer; default 16 in 2D, 32 in 3D) is the number of neighbors a cell may
-have; the largest value among a model's reads applies. A cell with more fails the run.
+By default the medium is not an element; `common_surface_area(r, 0)` is the interface with
+the medium. With `medium = true` the medium is one more element, the reference 0, first and
+only when the cell touches the medium: there `common_surface_area(id, n)` is the interface
+with the medium, a cell variable `x[n]` reads 0 and `kind[n]` is the medium kind. So
+`sum(common_surface_area(id, n) for n in neighbors(id; medium = true))` is the cell's
+perimeter on an unweighted contact relation.
+
+`argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of longest
+interface, or 0 when the cell has no neighbor; ties go to the lowest number. With
+`medium = true` it may return 0 for the medium, when the interface with the medium is the
+longest (or tied for it).
+
+Over an empty set (a cell without neighbors, and without the medium when it is an element),
+`sum` and `count` are 0, `mean` is 0, `minimum` is `typemax` (`Inf`), `maximum` is
+`typemin` (`-Inf`), `any` is `false`, `all` is `true` and `argmax` is 0; `only` fails the
+run unless exactly one element matches.
+
+Porting notes: CompuCell3D's `NeighborTracker` lists the medium as a `None` entry, so a
+loop with an `if neighbor:` guard is the default form, and a loop that counts the list
+(`len`) or has a medium branch is `medium = true` (or `common_surface_area(id, 0)` for the
+medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
+`noflux-cell-medium` is set: its default is `medium = true`.
+
+Between sweeps only: cell updates and cell equations, lifecycle conditions, `@retire`
+destinations and values, `@transition` values, division planes, link rules and
+`@observed`. Division state rules and `@create` values refuse them (they run in a
+lifecycle round, where a daughter's row is still empty). The neighbors come from a contact
+table rebuilt from σ when it is read (as `integral(x)` is), so they are exact there.
+`max_neighbors` (a positive integer; default 16 in 2D, 32 in 3D) is the number of neighbor
+cells a cell may have (the medium element does not count); the largest value among a
+model's reads applies. A cell with more fails the run with `ReturnCode.Failure` and a
+warning that names `max_neighbors`.
 """
 struct NeighborsDomain
     anchor::Any
+    medium::Bool
+    # 0: the lattice default
     max_neighbors::Int
 end
-function neighbors(r; max_neighbors::Integer = 0)
-    max_neighbors >= 0 || throw(
+function neighbors(
+        r; medium::Bool = false, max_neighbors::Union{Integer, Nothing} = nothing
+    )
+    max_neighbors === nothing || max_neighbors > 0 || throw(
         ArgumentError(
             "`neighbors(…; max_neighbors = $max_neighbors)`: `max_neighbors` is a positive \
                 integer"
         )
     )
-    return NeighborsDomain(_unwrap(_symarg(r)), Int(max_neighbors))
+    return NeighborsDomain(
+        _unwrap(_symarg(r)), medium, max_neighbors === nothing ? 0 : Int(max_neighbors)
+    )
 end
 """
 `neighbor_fold(n, anchor, body, cond)`: fold of `body` over the neighbors `n` of the cell
@@ -3767,12 +3797,13 @@ Symbolics.@register_symbolic cell_contact(a, b)
 """
     common_surface_area(a, b)
 
-The contact measure of the cells that references `a` and `b` name: the summed weights of
-the contact relation's site pairs `(s, s′)` with `s` in `a` and `s′` in `b` (for a
-relation of unit weights, the number of contact links). It is symmetric.
+The shared interface of the cells that references `a` and `b` name: the sum of the
+contact relation's weights over the links `(s, s′)` with `s` in `a` and `s′` in `b`. On an
+unweighted relation it is the number of contact links. It is symmetric.
 `common_surface_area(a, 0)` is `a`'s interface with the medium, and the value is 0 for
-cells that do not touch, a dead referent, or `a == b`. Between sweeps, where `neighbors` is
-available (#172).
+cells that do not touch, a dead referent, or `a == b`. It is read where `neighbors` is
+(between sweeps, #172), from the same contact table: a cell keeps at most `max_neighbors`
+neighbors (default 16 in 2D, 32 in 3D), and a cell with more fails the run.
 """
 function common_surface_area(a, b)
     Threads.atomic_add!(_FOLDS_BUILT, 1)
@@ -3800,7 +3831,7 @@ function _neighbor_fold(fold, body, d::NeighborsDomain, cond; kws...)
     n = _tag(
         _sym(name), Entity(
             :bound_cell, :n, nothing,
-            (; op, kinds = Int[], neighbors = d.max_neighbors, opts...)
+            (; op, kinds = Int[], neighbors = d.max_neighbors, medium = d.medium, opts...)
         )
     )
     b = body(n)

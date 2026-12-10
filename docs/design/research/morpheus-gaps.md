@@ -118,7 +118,7 @@ Published-model IDs used below:
 ```julia
 @after_mcs notch  ~ sum(delta[n] * common_surface_area(id, n) for n in neighbors(id)) / surface   # scaling=length, mapping=average
 @after_mcs n_ct2  ~ count(kind[n] == ct2 for n in neighbors(id))                      # scaling=cell,  mapping=sum
-@after_mcs v_nbr  ~ mean(velocity[n] for n in neighbors(id); weights = common_surface_area(id, n), default = velocity[c])  # noflux-cell-medium (weights: not built)
+@after_mcs v_nbr  ~ mean(velocity[n] for n in neighbors(id); weights = common_surface_area(id, n), default = velocity)  # noflux-cell-medium (weights: not built)
 ```
 
 Built in #172 (2026-12-09): `neighbors(id)` iterates the cells that touch the current cell
@@ -126,7 +126,10 @@ Built in #172 (2026-12-09): `neighbors(id)` iterates the cells that touch the cu
 `common_surface_area(id, n)` is the interface length. The name follows the maintainer ruling
 of 2026-12-09 (earlier drafts wrote `contact(c, n)`); the engine is the contact table
 rebuilt from σ when read, not a KeyedReduce. The `weights`/`default` keywords of `mean` are
-not built.
+not built. Morpheus's `NeighborhoodReporter` includes the medium unless `noflux-cell-medium`
+is set, so its default ports to `neighbors(id; medium = true)` (ruling of 2026-12-09). The
+lines above use the default `neighbors(id)`, so they port reporters with
+`noflux-cell-medium` set.
 
 ### 2. Contact and surface energies per unit boundary length (ShapeSurface `scaling="norm"`, neighborhood `optimal`)
 
