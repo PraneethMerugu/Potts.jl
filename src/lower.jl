@@ -403,6 +403,10 @@ function _lower_named(x, i::Entity, env::LowerEnv)
             throw(PottsCompileError("`position` in $(_MODE_NAMES[env.mode]) needs a site: \
                 write `position[target][k]` or `position[source][k]`"))
         key = r === :delta ? Symbol(:δ, i.name) : i.name
+        # the pair of an `interfaces` term; the macro binds `common_surface_area` to this
+        # built-in in copy-time scopes only (`_copy_scope`), so this is one of them
+        r === :builtin && _interface_only(i.name, false) && !haskey(env.bind, key) &&
+            throw(_interface_only_error(i.name, _MODE_NAMES[env.mode]))
         haskey(env.bind, key) ||
             throw(PottsCompileError("`$(i.name)` is not available \
                 in $(_MODE_NAMES[env.mode])"))

@@ -547,14 +547,57 @@ end
             @energy cells(cell) => 2 * interface_centroid
             @sweep Metropolis(; temperature = 6.0)
         end
+        @potts_model ICsaDrive begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy contacts => 1.0
+            @drive copy => 0.1 * common_surface_area
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        @potts_model ICsaCons begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy contacts => 1.0
+            @constraint common_surface_area > 0
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        @potts_model ICsaCopy begin
+            @kinds medium cell
+            @variables y(cell) = 0.0
+            @lattice Lattice((36, 30))
+            @energy contacts => 1.0
+            @on_copy y[new] ~ common_surface_area
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        @potts_model ICsaTemp begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy contacts => 1.0
+            @sweep Metropolis(; temperature = 6.0 + common_surface_area)
+        end
+        # the copy-time scopes: energy terms, drives, constraints, @on_copy, the
+        # temperature
         for (M, n) in (
                 (ICsaOut, "common_surface_area"), (ICsaEdge, "common_surface_area"),
+                (ICsaDrive, "common_surface_area"), (ICsaCons, "common_surface_area"),
+                (ICsaCopy, "common_surface_area"), (ICsaTemp, "common_surface_area"),
                 (ICentOut, "interface_centroid"),
             )
             e = refusal(() -> build(M))
             @test e isa Potts.PottsCompileError
             @test occursin("`$n` is bound only in interfaces terms", sprint(showerror, e))
         end
+        # between sweeps the name is left to its between-sweep meaning (#172): not this
+        # refusal
+        @potts_model ICsaObs begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy contacts => 1.0
+            @observed n ~ common_surface_area
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        msg = refusal_text(() -> build(ICsaObs))
+        @test !occursin("bound only in interfaces terms", msg)
         # `max_neighbors` below 1
         @test refusal(() -> Potts.interfaces(1, 1; max_neighbors = 0)) isa ArgumentError
         # control: the reference model builds

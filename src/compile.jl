@@ -243,8 +243,10 @@ function _angle_only_error(n, what)
         "`$n` is bound only in angle terms (`angles(rel) => …`), not in $what"
     )
 end
-# The names of the pair of an `interfaces` term, bound there only
-const _INTERFACE_ONLY = (:common_surface_area, :interface_centroid)
+# The names of the pair of an `interfaces` term, bound there only. Between sweeps
+# `common_surface_area` is left to its between-sweep meaning (#172).
+_interface_only(n, between_copies) =
+    n === :interface_centroid || (n === :common_surface_area && !between_copies)
 function _interface_only_error(n, what)
     return PottsCompileError(
         "`$n` is bound only in interfaces terms (`interfaces(k1, k2) => …`), not in $what"
@@ -324,7 +326,8 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
             throw(PottsCompileError("a primed site variable `x′` (its value at the pair's \
                 other site) is only available in contact terms, not in $what"))
         n in _ANGLE_ONLY && !(n in allowed) && throw(_angle_only_error(n, what))
-        n in _INTERFACE_ONLY && !(n in allowed) && throw(_interface_only_error(n, what))
+        _interface_only(n, between_copies) && !(n in allowed) &&
+            throw(_interface_only_error(n, what))
         n in allowed ||
             throw(PottsCompileError("`$n` is not available in $what \
                 (available: $(join(_visible(allowed), ", ")); index `owner`, `kind`, \
@@ -333,7 +336,7 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
     for (r, n) in _uses(x)
         r === :builtin && n in _ANGLE_ONLY && !(n in allowed) &&
             throw(_angle_only_error(n, what))
-        r === :builtin && n in _INTERFACE_ONLY && !(n in allowed) &&
+        r === :builtin && _interface_only(n, between_copies) && !(n in allowed) &&
             throw(_interface_only_error(n, what))
         r === :builtin && !(n in allowed) && !(n in _INDEXABLE) &&
             throw(PottsCompileError("`$n` is not available in $what \
