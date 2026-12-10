@@ -21,16 +21,14 @@ changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 ## Energies and acceptance
 
 - Contact and surface energies per unit boundary length: `contacts(; per_length = true)`.
-- Library terms for adhesion molecules (`Homophilic`, `Heterophilic`), `Aspherity`,
-  `ExternalPotential` in CompuCell3D's exact form, `Haptotaxis`.
 - `elongation` (`major_length / minor_length`) as a built-in, and an `orientation` for 3D
   cells.
 
 ## Motility
 
-Vector-valued copy-scope names (`δcentroid[c]`, `normal`, `velocity[c]`) and library terms
-`DirectedMotion`, `PersistentMotion`. Today persistent motion is written with the scalar
-`displacement(c, k)` and `centroid(k)` (see [Drives](@ref manual-drive)).
+The copy-scope names `normal` and `velocity[c]`, and the library term `PersistentMotion`.
+Today persistent motion is written with `displacement(c)`, `centroid(k)` and
+`DirectedMotion` (see [Drives](@ref manual-drive)).
 
 ## Neighbor cells
 

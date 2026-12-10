@@ -281,7 +281,8 @@ end
 ```julia
 @energy contacts => J[kind, kind′] + s * min(cad[owner], cad[owner′])            # homophilic, saturated
 @energy contacts => J[kind, kind′] + s * bonds(cad[owner], cad[owner′]; K = Kd)  # equilibrium binding
-Homophilic(cad; strength = s, K = Kd)        # library one-liner; also Heterophilic(a₁, a₂), Additive(E)
+HomophilicAdhesion(cad; strength = s)   # library one-liner (#216): -s * min(…), saturated form only (no `K`)
+# also HeterophilicAdhesion(a₁, a₂; strength = s) and AdditiveAdhesion(a; strength = s)
 ```
 
 `bonds(a, b; K)` is the standard equilibrium `p − √(p² − ab)` with `p = (a + b + 1/K)/2`.
@@ -465,11 +466,11 @@ sys = import_morpheusml("M0006_guidance-by-followers_model.xml")   # returns a P
 | Morpheus | Our form |
 |---|---|
 | MetropolisKinetics `yield` (expression, may use `dir`) | Morpheus adds it to ΔH before the Boltzmann test (`core/cpm_sampler.cpp`: `dE = dInteraction + dCell + yield`). So it is exactly `@drive copy => Y` (10 models). The adopted `yield` option must use these additive semantics to import Morpheus parameters. |
-| FreezeMotion (12 models) | `@constraint !(frozen[owner[target]] \|\| frozen[owner[source]])`. Suggest a `Freeze(when = expr)` helper. |
+| FreezeMotion (12 models) | `@constraint FreezeMotion(k; when = c -> cond)` (#216), i.e. `!(frozen(new) \| frozen(old))`. |
 | Chemotaxis `contact-inhibition`, `retraction`, `protrusion` (10 models) | Masks in the drive, e.g. `* (kind[target] == medium)`. The saturating variant is already listed. |
 | Protrusion (Act, 8 models) | Wortel example in AUTHORING §10. |
-| Haptotaxis, SurfaceMotion | `@drive copy => -μ * a[target]`, `@drive copy => -μ * act[target] * (new != 0)` |
-| SurfaceConstraint `mode="aspherity"` (27), `exponent` | A `cells =>` term. It needs item 2 for node-length units. |
+| Haptotaxis, SurfaceMotion | `@drive Haptotaxis(a; strength = μ)` (#216): the gaining cell gets `-μ * a[target]` and the losing cell `+μ * a[target]` (Morpheus's `haptotaxis.cpp`); `@drive copy => -μ * act[target] * (new != 0)` |
+| SurfaceConstraint `mode="aspherity"` (27), `exponent` | `AspherityConstraint(k; target, strength)` (#216), in node lengths (`per_length = true`). `exponent` is not built. |
 | LengthConstraint (length / eccentricity) | `elongation` and inertia moments. |
 | ChangeCellType (8), CellDeath lysis (15) | `@transition`, `@retire` / `RemoveCell`. Triggers need item 5's expression rules. |
 | MechanicalLink | `@relationship` with `@link` / `@unlink when = rand(Bernoulli(p))`. |

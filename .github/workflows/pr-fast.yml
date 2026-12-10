@@ -61,7 +61,7 @@ jobs:
   docs:
     name: Docs build and doctests
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - name: Restore the lock and the main depot, resolve and instantiate

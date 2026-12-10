@@ -211,6 +211,13 @@ function naive_eccentricity(::Type{T}, lat, cell, c) where {T}
     λmax, λmin = CorePotts._extreme_moments(T, lat, V, m1, m2)
     return λmax > 0 ? sqrt(max(1 - λmin / λmax, zero(T))) : zero(T)
 end
+# The 2D orientation of D-381 before the #225 amendment: atan of the float covariance
+function naive_orientation(::Type{T}, lat, cell, c) where {T}
+    V, m1, m2 = CorePotts._moments(cell, c, Val(2))
+    V > 0 || return zero(T)
+    C = CorePotts._cartesian_covariance(T, lat, V, m1, m2)
+    return atan(2C[2], C[1] - C[3]) / 2
+end
 # The reference eccentricity and axis of cell c from its exact integer sums, in BigFloat
 function big_axis(lat, cell, c)
     V, m1, m2 = CorePotts._moments(cell, c, Val(2))
@@ -229,7 +236,7 @@ end
 # Near-round cells on a closed 100 × 100 lattice: digitized disks (eccentricity 0 by their
 # fourfold symmetry), a disk plus two sites at equal distances on two axes (the moment
 # difference P stays 0 and C_xy is one product of first moments, so ε ≈ 3/V), a disk plus
-# one site, and squares with one or two sites added
+# one site on an axis or off both, and squares with one or two sites added
 function near_round(lat)
     cases = Matrix{Int32}[]
     disk(r) = [Int32((x - 50)^2 + (y - 50)^2 <= r^2) for x in 1:100, y in 1:100]
@@ -238,6 +245,8 @@ function near_round(lat)
         s = disk(r); s[50 + r + 1, 50] = 1; s[50, 50 + r + 1] = 1; push!(cases, s)
         s = disk(r); s[50 + r + 1, 50] = 1; s[50, 50 - r - 1] = 1; push!(cases, s)
         s = disk(r); s[50 + r + 1, 50] = 1; push!(cases, s)
+        # one site off both axes: P and C_xy both small and nonzero (the angle's test)
+        s = disk(r); s[50 + r, 53] = 1; push!(cases, s)
     end
     for n in 6:4:60
         s = zeros(Int32, 100, 100); s[11:(10 + n), 11:(10 + n)] .= 1; push!(cases, copy(s))
@@ -437,6 +446,68 @@ end
     end
 end
 
+@testitem "orientation: the exact 2D form near a round cell (#225)" setup = [
+    CP_interfaces,
+] tags = [:corepotts, :geometry] begin
+    @testset "orientation near a round cell: Float32 and Float64 against BigFloat" begin
+        lat = Lattice((100, 100); boundary = Closed())
+        hl = Lattice((100, 100); boundary = Closed(), geometry = Hexagonal())
+        # the angle distance of two axes (an axis has no sign: θ and θ ± π agree)
+        adist(θ, φ) = abs(sin(θ - φ))
+        err32 = 0.0
+        naive32 = 0.0
+        err64 = 0.0
+        move64 = 0.0
+        axis32 = 0.0
+        for l in (lat, hl), σ in near_round(l)
+            c = cell_of(σ, l)
+            bε, bax = big_axis(l, c, 1)
+            bε > 0 || continue                # a round cell: no axis to compare
+            bθ = atan(bax[2], bax[1])
+            θ32 = orientation(Float32, c, l, 1)
+            θ64 = orientation(Float64, c, l, 1)
+            @test θ32 isa Float32 && -π / 2 < θ32 <= π / 2
+            err32 = max(err32, Float64(adist(big(θ32), bθ)))
+            θn = naive_orientation(Float32, l, c, 1)
+            naive32 = max(naive32, Float64(adist(big(θn), bθ)))
+            err64 = max(err64, Float64(adist(big(θ64), bθ)))
+            move64 = max(move64, adist(θ64, naive_orientation(Float64, l, c, 1)))
+            # the angle is the axis of `_major_axis`, in Float32 too
+            mom = CorePotts._moments(c, 1, Val(2))
+            (ax, _) = CorePotts._cell_axis(Float32, l, mom...)
+            axis32 = max(axis32, Float64(abs(ax[1] * sin(θ32) - ax[2] * cos(θ32))))
+        end
+        # measured on these cells (2026-12-09): stable Float32 4.5e-8, Float64 change
+        # 9.1e-15
+        @test err32 < 2.0e-7
+        @test axis32 < 2.0e-7
+        @test err64 < 1.0e-14
+        @test move64 < 1.0e-13
+        # control: the float covariance loses the angle near a round cell in Float32
+        # (measured 4.4e-6, 100 times the stable error)
+        @test naive32 > 1.0e-6
+        # ordinary cells (the contact-pair fixtures after 4 MCS): Float64 moves by an ulp
+        for g in (Square(), Hexagonal())
+            st, lat2, _, _ = if_state(g)
+            for k in 1:length(st.cell.kind)
+                st.cell.volume[k] > 0 || continue
+                θ = orientation(Float64, st.cell, lat2, k)
+                @test adist(θ, naive_orientation(Float64, lat2, st.cell, k)) <= 2.0e-15
+            end
+        end
+        # round cells and the medium: 0
+        q = zeros(Int32, 100, 100)
+        q[5:14, 5:14] .= 1
+        @test orientation(Float32, cell_of(q, lat), lat, 1) === 0.0f0
+        @test orientation(Float64, cell_of(q, lat), lat, 1) === 0.0
+        # cell_shape reads the same function
+        for σ in near_round(lat)[2:4:end]
+            c = cell_of(σ, lat)
+            @test cell_shape(c, lat, 1).orientation === orientation(Float64, c, lat, 1)
+        end
+    end
+end
+
 @testitem "eccentricity: the stable 2D form near a round cell" setup = [
     CP_interfaces,
 ] tags = [:corepotts, :geometry] begin
@@ -489,6 +560,97 @@ end
             e = eccentricity(T, cell_of(rod, l), l, 1)
             @test e ≈ 1 && e <= 1
         end
+    end
+end
+
+@testitem "moment descriptors: finite on a torn read" setup = [
+    CP_interfaces,
+] tags = [:corepotts, :geometry] begin
+    using CorePotts: _moments, _moments_after, _eccentricity, _orientation, _cell_axis,
+        _polar_moment, _minor_length, _point_offset, _axis_distance, _axis_terms,
+        _scaled_covariance
+    # The lockless checkerboard reads a partner's sums while another block commits a copy
+    # to them (D-370): volume, m1[1], m2[1], m2[2], m1[2], m2[3], each a plain store. A read
+    # can mix the sums before and after that copy, which no cell has. Each leaf that a
+    # partner read reaches must then give a finite value (a wrong one is acceptable).
+    @testset "the reported read: ε finite, in [0, 1]" begin
+        lat = Lattice((10, 10); boundary = Closed())
+        # {(0,0), (1,0), (1,1), (2,1), (2,2)} losing (2,2): V after, sums partly before
+        V, m1, m2 = 4, (6, 4), (6, 7, 2)
+        P, Q, τ = _axis_terms(Float64, lat, _scaled_covariance(V, m1, m2))
+        @test τ + sqrt(P^2 + Q^2) < 0                 # no cell has these sums
+        for T in (Float32, Float64)
+            ε = _eccentricity(T, lat, V, m1, m2)
+            @test ε isa T && isfinite(ε) && 0 <= ε <= 1
+            (ax, εa) = _cell_axis(T, lat, V, m1, m2)
+            @test εa === ε && all(isfinite, ax)
+        end
+    end
+    @testset "every mix of the sums before and after a copy" begin
+        # small cells grown at random; each site removed and each free neighbor added
+        function grow(rng, dims, n)
+            x0 = dims .÷ 2
+            sites = [x0]
+            while length(sites) < n
+                y = rand(rng, sites) .+ ntuple(_ -> rand(rng, -1:1), length(dims))
+                y in sites || push!(sites, y)
+            end
+            return sites
+        end
+        function mixes(V0, a1, a2, V1, b1, b2)
+            f0, f1 = (V0, a1..., a2...), (V1, b1..., b2...)
+            N = length(a1)
+            return map(0:(2^length(f0) - 1)) do bits
+                f = ntuple(i -> (bits >> (i - 1)) & 1 == 1 ? f1[i] : f0[i], length(f0))
+                (f[1], f[2:(N + 1)], f[(N + 2):end])
+            end
+        end
+        rng = Xoshiro(173)
+        bad = 0                                       # mixes with τ + R < 0 (2D)
+        ok = true
+        lats = (
+            Lattice((12, 12); boundary = Closed()),
+            Lattice((12, 12); boundary = Closed(), geometry = Hexagonal()),
+            Lattice((8, 8, 8); boundary = Closed()),
+        )
+        for l in lats, rep in 1:(ndims(l) == 2 ? 25 : 2), n in 1:5
+            dims = size(l)
+            sites = grow(rng, dims, n)
+            σ = zeros(Int32, dims...)
+            for s in sites
+                σ[s...] = 1
+            end
+            c = cell_of(σ, l)
+            N = ndims(l)
+            moves = [(s, -1) for s in sites]
+            for s in sites, d in 1:N, h in (-1, 1)
+                y = Base.setindex(s, s[d] + h, d)
+                y in sites || push!(moves, (y, 1))
+            end
+            before = _moments(c, 1, Val(N))
+            for (x, s) in moves, T in (Float32, Float64)
+                after = _moments_after(c, l, 1, x, s)
+                for (V, m1, m2) in mixes(before..., after...)
+                    ε = _eccentricity(T, l, V, m1, m2)
+                    ok &= isfinite(ε) & (0 <= ε <= 1)
+                    ok &= isfinite(_polar_moment(T, l, V, m1, m2))
+                    ok &= isfinite(_minor_length(T, l, V, m1, m2))
+                    N == 2 || continue
+                    if V > 0
+                        P, Q, τ = _axis_terms(T, l, _scaled_covariance(V, m1, m2))
+                        bad += τ + sqrt(P * P + Q * Q) < 0
+                    end
+                    ok &= isfinite(_orientation(T, l, V, m1, m2))
+                    (ax, εa) = _cell_axis(T, l, V, m1, m2)
+                    ok &= (εa === ε) & all(isfinite, ax)
+                    r = _point_offset(T, 1, (3, -1), V, m1)
+                    ok &= all(isfinite, r) & isfinite(_axis_distance(l, r, ax))
+                end
+            end
+        end
+        @test ok
+        # the family reaches the sums that made the stable form throw
+        @test bad > 0
     end
 end
 

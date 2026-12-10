@@ -273,10 +273,12 @@ function CorePotts.PottsProblem(
         _ode_layout(_initial_state(c, opd, T, capacity, values, init), c, spec), c, track
     )
     lat = core_lattice(_p(sys, :lattice))
-    relations = _with_contact_counts(
-        c, NamedTuple(
-            k => v
-                for (k, v) in _sorted(getfield(c, :relations))
+    relations = _with_contact_pairs(
+        c, _with_contact_counts(
+            c, NamedTuple(
+                k => v
+                    for (k, v) in _sorted(getfield(c, :relations))
+            )
         )
     )
     spacing = if _p(sys, :lattice).spacing === nothing
@@ -1712,8 +1714,16 @@ function _initial_state(
     # the contact table of `neighbors` and `contact` (#172), filled at init
     append!(cell, _neighbor_columns(sys, T, getfield(c, :contact_spec), lat, ncell))
     _has_status_word(sys) && push!(model, CorePotts.MODEL_STATUS => zeros(UInt32, 1))
-    getfield(c, :needs_moments) &&
-        append!(cell, pairs(CorePotts.init_moments(σ, lat, ncell)))
+    if getfield(c, :needs_moments)
+        moments = CorePotts.init_moments(σ, lat, ncell)
+        append!(cell, pairs(moments))
+        # the per-pair contact store of `interfaces` terms, its sums about the anchors
+        if !isempty(getfield(c, :interface_terms))
+            store = _interface_store(c, σ, lat, ncell, moments.anchor)
+            append!(cell, pairs(store.cell))
+            append!(model, pairs(store.model))
+        end
+    end
     ckey = _unwrap(B.cluster)
     if getfield(c, :uses_clusters)
         ids = haskey(opd, ckey) ? opd[ckey] : 1:ncell

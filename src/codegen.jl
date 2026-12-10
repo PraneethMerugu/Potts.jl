@@ -242,6 +242,87 @@ function _angle_env(T, p, q, n, θ, κ, relname)
         relname
     )
 end
+# An `interfaces` term's environment (D-386): the pair `(ia, ib)` of CorePotts
+# `interface_at` or `interface_pairs` (`swap`: `a` is `ib`), its kinds `ˍka`, `ˍkb`, and its
+# geometry `ˍg = (n, ℓa, ℓb, εa, εb)`. A moment descriptor of `a` or `b` is its value
+# before the copy, or after it (`after`): `eccentricity` from `ˍg`, the others of `old` and
+# `new` from the locals `_interface_prelude` binds (their names are added to `shapes`).
+function _interface_env(T, rn; after::Bool, swap::Bool = false, shapes = nothing)
+    a, b = swap ? (:ib, :ia) : (:ia, :ib)
+    shape = function (n, j)
+        n === :eccentricity && j === :ia && return :(ˍg[4])
+        n === :eccentricity && j === :ib && return :(ˍg[5])
+        stored = _shape_call(n, T, :ˍc)
+        val = if after
+            shapes === nothing || push!(shapes, n)
+            o, w = _interface_shape_local(n, :old), _interface_shape_local(n, :new)
+            :(ˍc == old ? $o : ˍc == new ? $w : $stored)
+        else
+            stored
+        end
+        # the medium (0) has no shape: 0
+        return :(
+            let ˍc = $j
+                ˍc == 0 ? zero($T) : $val
+            end
+        )
+    end
+    return LowerEnv(
+        T, :interface,
+        Dict{Symbol, Any}(
+            :a => a, :b => b, :common_surface_area => :($T(ˍg[1])),
+            :__interface => :ˍg, :__pair => (:ia, :ib),
+            :__kind_of => [(:ia, :ˍka), (:ib, :ˍkb)], :__shape => shape,
+        ),
+        rn
+    )
+end
+_interface_shape_local(n, side) = Symbol(:ˍ, n, :_, side)
+# The descriptors `shapes` of `old` and `new` after the copy, once per copy
+function _interface_prelude(T, shapes)
+    return Any[
+        :(
+            $(_interface_shape_local(n, side)) = $side == 0 ? zero($T) :
+                $(_shape_call(n, T, side, :(prop.x), dv))
+        ) for n in sort!(collect(shapes)) for (side, dv) in ((:old, -1), (:new, 1))
+    ]
+end
+# The energy of one pair `(ia, ib)` with kinds `ˍka`, `ˍkb` and geometry `ˍg`, summed over
+# the model's `interfaces` terms. A pair that matches a term's kinds in one order is
+# evaluated in that order; in both orders, the mean of the two (once when the term is
+# symmetric in `a` and `b`).
+function _interface_pair_energy(c::CompiledPottsSystem, T, rn; after::Bool, shapes)
+    swapped = Dict(_unwrap(B.a) => _unwrap(B.b), _unwrap(B.b) => _unwrap(B.a))
+    terms = Any[]
+    for (d, E) in getfield(c, :interface_terms)
+        Ka, Kb = d.kinds_a, d.kinds_b
+        fw = :($(_kindtest(:ˍka, Ka)) && $(_kindtest(:ˍkb, Kb)))
+        rv = :($(_kindtest(:ˍkb, Ka)) && $(_kindtest(:ˍka, Kb)))
+        ef = lower(E, _interface_env(T, rn; after, shapes))
+        sym = isequal(
+            _unwrap(Symbolics.substitute(_unwrap(E), swapped; fold = Val(false))),
+            _unwrap(E)
+        )
+        push!(
+            terms, if sym
+                :(($(Ka == Kb ? fw : :($fw || $rv))) ? $ef : zero($T))
+            else
+                er = lower(E, _interface_env(T, rn; after, swap = true, shapes))
+                if Ka == Kb
+                    :($fw ? ($ef + $er) / 2 : zero($T))
+                else
+                    quote
+                        ˍfw = $fw
+                        ˍrv = $rv
+                        ˍfw & ˍrv ? ($ef + $er) / 2 : ˍfw ? $ef : ˍrv ? $er : zero($T)
+                    end
+                end
+            end
+        )
+    end
+    return length(terms) == 1 ? only(terms) : Expr(:call, :+, terms...)
+end
+
 # Angle energies grouped by relationship, in declaration order.
 function _angle_energies(c::CompiledPottsSystem)
     return [
@@ -647,6 +728,41 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
             end
         )
     end
+    if !isempty(getfield(c, :interface_terms))
+        # every cell pair whose geometry the copy changes, before and after it (CorePotts
+        # `interface_at`, D-386); the energy inline, as for edges
+        shapes = Set{Symbol}()
+        Eafter = _interface_pair_energy(c, T, rn; after = true, shapes)
+        Ebefore = _interface_pair_energy(c, T, rn; after = false, shapes = nothing)
+        push!(
+            body, quote
+                dH += let ˍifr = CorePotts.interface_frame($T, st, ctx, prop),
+                        ˍdH = zero($T)
+
+                    $(_interface_prelude(T, shapes)...)
+                    for ˍside in 1:4, ˍik in 1:CorePotts.interface_slots(ˍifr, ˍside)
+                        (ia, ib, ˍm, ˍg0, ˍg1) = CorePotts.interface_at(
+                            $T, ˍifr, st.cell, ctx, ˍside, ˍik
+                        )
+                        ˍm == 0 && continue
+                        ˍka = Potts._cellkind(st, ia)
+                        ˍkb = Potts._cellkind(st, ib)
+                        ˍm & 1 == 0 || (
+                            ˍdH -= let ˍg = ˍg0
+                                $Ebefore
+                            end
+                        )
+                        ˍm & 2 == 0 || (
+                            ˍdH += let ˍg = ˍg1
+                                $Eafter
+                            end
+                        )
+                    end
+                    ˍdH
+                end
+            end
+        )
+    end
     for E in getfield(c, :site_terms)
         Eafter = lower(
             if isempty(after[:target])
@@ -960,6 +1076,10 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     end
     getfield(c, :needs_moments) &&
         push!(body, :(CorePotts.commit_moments!(st.cell, ctx, prop)))
+    # the per-pair contact store of `interfaces` terms: its sums are relative to the moment
+    # anchors, so after the moments
+    isempty(getfield(c, :interface_terms)) ||
+        push!(body, :(CorePotts.commit_contact_pairs!(st, ctx, prop)))
     getfield(c, :uses_cluster_surface) && push!(
         body, :(
             CorePotts.commit_cluster_surface!(
@@ -3714,6 +3834,19 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
                         $T, st.cell, ctx.lattice, ap, aq, an
                     )
                     H += $Ecode
+                end
+            end
+        )
+    end
+    if !isempty(getfield(c, :interface_terms))
+        # every touching cell pair once, from σ (not from the live store)
+        e = _interface_pair_energy(c, T, rn; after = false, shapes = nothing)
+        push!(
+            body, quote
+                for (ia, ib, ˍg) in CorePotts.interface_pairs($T, st, ctx)
+                    ˍka = Potts._cellkind(st, ia)
+                    ˍkb = Potts._cellkind(st, ib)
+                    H += $e
                 end
             end
         )

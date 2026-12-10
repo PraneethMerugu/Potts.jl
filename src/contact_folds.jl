@@ -281,6 +281,44 @@ function _with_contact_counts(c::CompiledPottsSystem, @nospecialize(relations::N
     return merge(relations, (; contact_counts = cc))
 end
 
+"""
+`relations` with `contact_pairs`, the per-pair contact store over the `contact` relation,
+when the model has an `interfaces` term (D-386). As `_with_contact_counts`, not specialized
+on the relations' type.
+"""
+function _with_contact_pairs(c::CompiledPottsSystem, @nospecialize(relations::NamedTuple))
+    isempty(getfield(c, :interface_terms)) && return relations
+    return merge(
+        relations, (; contact_pairs = CorePotts.ContactPairs(getfield(c, :contact_spec)))
+    )
+end
+# The store's slots per cell: the largest `max_neighbors` of the model's `interfaces` terms
+_max_neighbors(c::CompiledPottsSystem) = maximum(
+    d.max_neighbors for (d, _) in getfield(c, :interface_terms)
+)
+
+# The store's initial columns; a cell with more partners than slots names `max_neighbors`
+function _interface_store(c::CompiledPottsSystem, σ, lat, ncell, anchor)
+    n = _max_neighbors(c)
+    try
+        return CorePotts.contact_pair_state(
+            σ, lat, getfield(c, :contact_spec), ncell; degree = n, anchor
+        )
+    catch err
+        err isa ArgumentError && occursin("slots of the contact pair store", err.msg) ||
+            rethrow()
+        throw(
+            ArgumentError(
+                replace(
+                    err.msg, "`degree = $n`" => "`max_neighbors = $n`",
+                    "contact_pair_state: pass a larger `degree`" =>
+                        "pass a larger `max_neighbors` to `interfaces(…)`"
+                )
+            )
+        )
+    end
+end
+
 # One walker for every op set: the ops sit in a `Vector{Any}`, so all calls share one
 # closure type and one compiled `_walk` (the precompile workload's `PottsProblem` compiles
 # it). A closure capturing a function would compile a fresh walk per function: +0.1 s on a

@@ -10,6 +10,7 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 | `contacts`, `contacts(rel)` | every unordered pair of neighboring sites with different owners, once | `kind`, `neighbor_kind`, `owner`, `neighbor_owner`, `weight`; site and field variables as `x` and `neighbor(x)`; cell variables of both sides as `y[owner]`, `y[neighbor_owner]` |
 | `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables |
 | `edges(rel)` | every link of a relationship | `a`, `b`, `distance`, edge variables |
+| `interfaces(k₁, k₂)` | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
 | `clusters(k…)` | every compartment cluster whose root cell is of kind `k` | `cluster_volume`, `cluster_surface` |
 
 ```@example energy
@@ -65,8 +66,83 @@ Notes:
   explicit-site read (`act[40]`) of a site variable that `@on_copy` writes is refused at
   `mtkcompile`; read the cell's own quantities bare, and use a `@drive` to react to the
   ownership around the copy. Folds over `cells` and `sites` are not affected.
+- `interfaces(k₁, k₂; max_neighbors = 16) => E` sums `E` over each pair of cells that
+  touch over the `contact` relation (D-386). `common_surface_area` is the number of
+  neighboring site pairs between the two cells, so `interfaces(cell, cell) =>
+  common_surface_area * J` equals the cell-cell part of `contacts => J`.
+  `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
+  from the long axis of `a` (the axis of `orientation`), measured from its centroid. Cell
+  reads are indexed: `eccentricity[a]`, `α[kind[a]]`. The model keeps a store of
+  `max_neighbors` partners per cell; a cell that touches more cells in one MCS fails the
+  run with a message that names `max_neighbors`. The Zajac contact-geometry term:
+
+  ```julia
+  interfaces(cell, cell) => -common_surface_area *
+      (α[kind[a]] * eccentricity[a] * axis_distance(a, interface_centroid)) *
+      (α[kind[b]] * eccentricity[b] * axis_distance(b, interface_centroid))
+  ```
+
+  2D lattices only. A model with an `interfaces` term cannot have `@divide`,
+  `@transition`, `@create`, `@retire` or `@convert` yet, and its `contact` relation must
+  be unweighted. `interface_links` is
+  reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,
-  strength)` and `Adhesion(J)` expand to the terms above.
+  strength)` and `Adhesion(J)` expand to the terms above. The library terms below do the
+  same.
+
+## Library terms
+
+Each library term expands to a term that you can also write by hand, and both generate the
+same code.
+
+| Term | Expands to |
+|---|---|
+| `HomophilicAdhesion(a; strength = s)` | `-s * min(a[owner], a[neighbor_owner])` |
+| `HeterophilicAdhesion(a₁, a₂; strength = s)` | `-s * (min(a₁[owner], a₂[neighbor_owner]) + min(a₂[owner], a₁[neighbor_owner]))` |
+| `AdditiveAdhesion(a; strength = s)` | `-s * (a[owner] + a[neighbor_owner]) / 2` |
+| `AspherityConstraint(kinds…; target = α, strength = λ)` | `cells(kinds…) => λ * (surface(; per_length = true) - α * S(volume))^2` |
+
+- `HomophilicAdhesion`, `HeterophilicAdhesion` and `AdditiveAdhesion` are expressions
+  for a contact term, for example
+  `contacts => J[kind, neighbor_kind] + HomophilicAdhesion(cad; strength = s)`. Their
+  arguments are cell variables (adhesion molecules), and a positive `strength` lowers the
+  energy of a contact. They are Morpheus's `HomophilicAdhesion`, `HeterophilicAdhesion`
+  (both in full saturation) and `AddonAdhesion`. For an energy per boundary length, as in
+  Morpheus, use `contacts(; per_length = true)`. Morpheus's `HomophilicAdhesion` and
+  `HeterophilicAdhesion` code adds `+s · min`, so their `strength = s` ports here as
+  `strength = -s`. Morpheus's `AddonAdhesion` already returns `-(a s + a′ s′)/2`, so its
+  `strength = s` ports as `s`.
+- `AdditiveAdhesion` acts on every contact, the cell-medium contacts too: the medium reads
+  `a = 0`, so a cell next to the medium gets `-s · a[cell] / 2` per pair. Morpheus attaches
+  an `AddonAdhesion` to one `Contact` pair of kinds. For cell-cell contacts only, filter it:
+  `contacts => ifelse((owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(a; strength =
+  s), 0.0)`, and test `kind` and `neighbor_kind` for one pair of kinds.
+- `AspherityConstraint` is Morpheus's `SurfaceConstraint` with `mode = "aspherity"`. It is
+  a complete term, like `Volume`. `S(V)` is the boundary of a disk of area `V` in 2D
+  (`2√(πV)`) or the surface of a ball of volume `V` in 3D (`4π (3V / 4π)^(2/3)`), so
+  `target = 1` asks for a round cell. Declare `@lattice` before the term.
+
+```@example energy
+@potts_model Cadherins begin
+    @kinds medium cell
+    @parameters J[kind, kind] = [0 16; 16 14]
+    @variables cad(cell) = 1.0
+    @lattice Lattice((40, 40); neighborhood = Moore(1))
+    @energy begin
+        Volume(cell; target = 25.0, strength = 1.0)
+        AspherityConstraint(cell; target = 1.1, strength = 0.2)
+        contacts => J[kind, neighbor_kind] + HomophilicAdhesion(cad; strength = 6.0)
+    end
+    @sweep Metropolis(; temperature = 10.0)
+end
+
+@named cadherins = Cadherins()
+op = layout(Tiling((5, 5); region = (11:30, 11:30), kinds = [:cell]), cadherins)
+n = length(op[2].second)                       # the number of cells
+cad = [isodd(c) ? 2.0 : 0.2 for c in 1:n]      # high and low expressers sort out
+prob = PottsProblem(cadherins, [op; cadherins.cad => cad], (0, 50); seed = 1)
+total_energy(prob)
+```
 
 ## Compartments
 

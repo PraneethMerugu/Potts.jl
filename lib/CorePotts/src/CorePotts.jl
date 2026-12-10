@@ -101,6 +101,7 @@ public minor_length, minor_length_after, eccentricity, eccentricity_after, orien
 const MODEL_COMPILER_INTERFACE = (
     :AbstractBoundary, :AbstractRelationSpec, :run_phases, :link_frame, :link_at,
     :maxdegree, :angle_at, :read_cell, :interface_frame, :interface_slots, :interface_at,
+    :interface_pairs,
     :derived, :snapshot, :run_phase, :sync!, :counted_copy!, :adapt_host, :host_leaves,
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :STATUS_CONTACT_OVERFLOW, :contact_scratch,

@@ -126,7 +126,7 @@ const _BOUND_BUILTINS = (
     :time, :site, :major_length, :minor_length, :eccentricity, :orientation,
     :polar_moment, :local_components, :ring_arcs,
     :ring_cells, :ring_medium, :direction, :euler,
-    :largest_piece, :birth, :pivot, :angle, :curvature, :daughter,
+    :largest_piece, :birth, :pivot, :angle, :curvature, :daughter, :interface_centroid,
 )
 # Primed spellings of `neighbor_kind` and `neighbor_owner`, bound as aliases in model bodies
 const _PRIMED_ALIASES = (
@@ -138,8 +138,8 @@ function _reserved_names()
     return Set{Symbol}(
         [
             _BOUND_BUILTINS..., first.(_PRIMED_ALIASES)..., keys(DSL)..., :t,
-            :D, :Pre, :name, :euler_full, :pieces_full,
-            :largest_piece_full,
+            :D, :Pre, :name, :euler_full, :pieces_full, :largest_piece_full,
+            :common_surface_area,
         ]
     )
 end
@@ -1291,9 +1291,20 @@ function _section!(parts, sec, args, ln = nothing)
         end
     elseif sec === Symbol("@energy")
         for (l, lln) in _lines_ln(args, ln)
+            _is_interfaces(l) && (l = _interface_calls(l))
             e = _located_push(:__energies, :($P.energy($(rewrite(l)))), lln)
             push!(
-                code, _is_edges(l) ? _edge_scope(e) : _is_angles(l) ? _angle_scope(e) : e
+                code, _copy_scope(
+                    if _is_edges(l)
+                        _edge_scope(e)
+                    elseif _is_angles(l)
+                        _angle_scope(e)
+                    elseif _is_interfaces(l)
+                        _interface_scope(e)
+                    else
+                        e
+                    end
+                )
             )
         end
     elseif sec === Symbol("@observed")
@@ -1349,7 +1360,11 @@ function _section!(parts, sec, args, ln = nothing)
         foreach(
             ((l, lln),) -> push!(
                 code,
-                _located_push(:__drives, :($P.drive($(rewrite(_replace_copy(l))))), lln)
+                _copy_scope(
+                    _located_push(
+                        :__drives, :($P.drive($(rewrite(_replace_copy(l))))), lln
+                    )
+                )
             ),
             _lines_ln(args, ln)
         )
@@ -1358,7 +1373,9 @@ function _section!(parts, sec, args, ln = nothing)
             ((l, lln),) ->
             push!(
                 code,
-                _located_push(:__constraints, :($P.constraint($(rewrite(l)))), lln)
+                _copy_scope(
+                    _located_push(:__constraints, :($P.constraint($(rewrite(l)))), lln)
+                )
             ),
             _lines_ln(args, ln)
         )
@@ -1385,7 +1402,8 @@ function _section!(parts, sec, args, ln = nothing)
             else
                 :($P.update($phase, $every, $l))
             end
-            push!(code, _edge_scope(_located_push(:__updates, update, lln)))
+            e = _edge_scope(_located_push(:__updates, update, lln))
+            push!(code, sec === Symbol("@on_copy") ? _copy_scope(e) : e)
         end
     elseif sec === Symbol("@equations")
         # cell and model equations; a field's equation is refused when the line is built
@@ -1628,7 +1646,7 @@ function _section!(parts, sec, args, ln = nothing)
         ex = _replace_call(
             ex, :MetropolisHastings, :($P.sweep_spec), QuoteNode(:metropolis_hastings)
         )
-        push!(code, :(__sweep = $(rewrite(ex))))
+        push!(code, :(__sweep = $(_copy_scope(rewrite(ex)))))
     end
     return parts
 end
@@ -1732,6 +1750,48 @@ function _angle_scope(ex)
     )
 end
 _is_angles(l) = _is_edges(l, :angles)
+
+# `interfaces` terms see the pair `a`, `b`, its link count `common_surface_area` and its
+# mean contact point `interface_centroid` (bound only there; reserved like `a`, `b`)
+function _interface_scope(ex)
+    return :(
+        let a = Potts.B.a, b = Potts.B.b,
+                common_surface_area = Potts.B.common_surface_area,
+                interface_centroid = Potts.B.interface_centroid
+            $ex
+        end
+    )
+end
+_is_interfaces(l) = _is_edges(l, :interfaces)
+# The copy-time scopes (energy terms, drives, constraints, @on_copy, the temperature) see
+# `common_surface_area` as the built-in of `interfaces` terms, which `_check_names` refuses
+# outside them. The between-sweep scopes leave the name to a between-sweep meaning (#172).
+function _copy_scope(ex)
+    return :(
+        let common_surface_area = Potts.B.common_surface_area
+            $ex
+        end
+    )
+end
+# In an `interfaces` term, `common_surface_area(a, b)` and `common_surface_area(b, a)` are
+# the bare `common_surface_area`; other arguments are refused when the model is built
+function _interface_calls(ex)
+    ex isa Expr || return ex
+    if ex.head === :call && ex.args[1] === :common_surface_area
+        length(ex.args) == 3 && Set(ex.args[2:3]) == Set([:a, :b]) &&
+            return :common_surface_area
+        return :(
+            throw(
+                ArgumentError(
+                    "in an `interfaces` term, `common_surface_area` is the link count of \
+                        the pair: write `common_surface_area` or \
+                        `common_surface_area(a, b)`"
+                )
+            )
+        )
+    end
+    return Expr(ex.head, map(_interface_calls, ex.args)...)
+end
 
 function _replace_copy(ex)
     if ex isa Expr && ex.head === :call && ex.args[1] === :(=>) && ex.args[2] === :copy
@@ -2073,6 +2133,9 @@ Make user syntax symbolic: `x[i…]` → `_index`, `&&`/`||`/`!` → symbolic lo
 `fold(body for n in R(s) if cond)` → a relation gather.
 """
 function rewrite(ex)
+    # `interface_links` is reserved (D-386): every use, indexed or in arithmetic too, is
+    # the typed refusal when the model is built
+    ex === :interface_links && return :(throw(Potts._interface_links_error()))
     ex isa Expr || return ex
     P = :(Potts)
     h = ex.head
