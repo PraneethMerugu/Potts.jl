@@ -695,19 +695,43 @@ end
         return mtkcompile(Core.eval(m, :(NFRef(; name = :r))))
     end
     fold = :(sum(common_surface_area(id, n) for n in neighbors(id)))
+    nbf = :(count(true for n in neighbors(id)))
     for (sec, what) in (
-            (:(@energy cells => 1.0 * $fold), "cell term"),
-            (
-                :(@energy contacts => common_surface_area(owner, neighbor_owner)),
-                "contact term",
-            ),
-            (:(@drive copy => $fold), "drive"),
+            (:(@energy cells => 1.0 * $nbf), "cell term"),
+            (:(@drive copy => $nbf), "drive"),
             (:(@on_copy x[new] ~ count(true for n in neighbors(new))), "on-copy"),
         )
         msg = nf_msg(() -> build(sec))
         @test occursin("neighbors", msg) && occursin(what, msg)
     end
+    @test occursin("temperature", nf_msg(() -> build(; temp = nbf)))
+    # a `common_surface_area(a, b)` call in a copy-time scope: the typed refusal of the
+    # `interfaces` built-in of the same name (#231, D-392); inside a neighbors fold the
+    # fold's refusal comes first
+    for (sec, what, pat) in (
+            (:(@energy cells => 1.0 * $fold), "cell term", "`neighbors(…)`"),
+            (
+                :(@energy contacts => common_surface_area(owner, neighbor_owner)),
+                "contact term", "bound only in interfaces terms",
+            ),
+            (:(@drive copy => $fold), "drive", "`neighbors(…)`"),
+            (
+                :(@constraint common_surface_area(new, 0) < 100), "constraint",
+                "bound only in interfaces terms",
+            ),
+        )
+        msg = nf_msg(() -> build(sec))
+        @test occursin(pat, msg) && occursin(what, msg)
+    end
     @test occursin("temperature", nf_msg(() -> build(; temp = fold)))
+    # (the temperature's refusal comes when the problem is built, as in #231's tests)
+    csa_temp = build(; temp = :(4.0 + common_surface_area(id, 0)))
+    σt = zeros(Int32, 12, 12)
+    σt[4:6, 4:6] .= 1
+    @test occursin(
+        "bound only in interfaces terms",
+        nf_msg(() -> PottsProblem(csa_temp, [ownership => σt, kind => [:A]], (0, 1)))
+    )
     nb = :(count(true for n in neighbors(id)))
     @test occursin(
         "constraint",

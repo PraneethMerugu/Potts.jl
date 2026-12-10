@@ -1765,13 +1765,21 @@ end
 _is_interfaces(l) = _is_edges(l, :interfaces)
 # The copy-time scopes (energy terms, drives, constraints, @on_copy, the temperature) see
 # `common_surface_area` as the built-in of `interfaces` terms, which `_check_names` refuses
-# outside them. The between-sweep scopes leave the name to a between-sweep meaning (#172).
+# outside them. A call there (`common_surface_area(id, n)`, the between-sweep form of
+# #172) is read as the bare built-in, so it gets the same typed refusal; an `interfaces`
+# line has had its calls resolved already (`_interface_calls`). The between-sweep scopes
+# leave the name to `common_surface_area(a, b)` (#172, D-392).
 function _copy_scope(ex)
     return :(
         let common_surface_area = Potts.B.common_surface_area
-            $ex
+            $(_copy_calls(ex))
         end
     )
+end
+function _copy_calls(ex)
+    ex isa Expr || return ex
+    ex.head === :call && ex.args[1] === :common_surface_area && return :common_surface_area
+    return Expr(ex.head, map(_copy_calls, ex.args)...)
 end
 # In an `interfaces` term, `common_surface_area(a, b)` and `common_surface_area(b, a)` are
 # the bare `common_surface_area`; other arguments are refused when the model is built

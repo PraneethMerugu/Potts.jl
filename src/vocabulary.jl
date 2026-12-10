@@ -2269,8 +2269,11 @@ and `kind[b]` in `k2`, once per pair (D-386, W5.3d).
 
 Two cells touch when at least one pair of their sites are neighbors over the model's
 `contact` relation. In `E`:
-- `common_surface_area` is the number of such site pairs (each unordered site pair once;
-  the relation's weights are ignored). `common_surface_area(a, b)` is the same value.
+- `common_surface_area` is the shared interface of the pair: the sum of the relation's
+  weights over the links between the two cells (each unordered site pair once), which is
+  the link count on an unweighted relation. `interfaces` terms refuse a weighted contact
+  relation, so here it is the link count, the value `common_surface_area(a, b)` gives
+  between sweeps (D-392). `common_surface_area(a, b)` is the same value.
 - `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
   from the long axis of `a` (the axis `orientation` reports), measured from the centroid
   of `a`; `axis_distance(b, interface_centroid)` is the same for `b`. The mean contact
@@ -2284,11 +2287,12 @@ When a pair matches the filter in one order only, `E` is evaluated in that order
 matches in both orders and `E` is not symmetric in `a` and `b`, the energy of the pair is
 the mean of the two orders.
 
-The model keeps a per-pair contact store of `max_neighbors` slots per cell. A cell must
-touch at most that many cells within one MCS: a full row fails the run with a message
-that names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
-have `@divide`, `@transition`, `@create`, `@retire` or `@convert` yet. The energy change
-of a copy is exact on `SequentialCPM`.
+The model keeps a per-pair contact store of `max_neighbors` slots per cell (default 16; a
+between-sweep `neighbors(…)` read defaults to 16 in 2D and 32 in 3D). A cell must touch
+at most that many cells within one MCS: a full row fails the run with a message that names
+`max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot have
+`@divide`, `@transition`, `@create`, `@retire` or `@convert` yet. The energy change of a
+copy is exact on `SequentialCPM`.
 
 # Arguments
 - `k1`, `k2`: kinds or kind classes; the medium (kind 0) is not allowed.
@@ -4290,6 +4294,12 @@ unweighted relation it is the number of contact links. It is symmetric.
 cells that do not touch, a dead referent, or `a == b`. It is read where `neighbors` is
 (between sweeps, #172), from the same contact table: a cell keeps at most `max_neighbors`
 neighbors (default 16 in 2D, 32 in 3D), and a cell with more fails the run.
+
+In an `interfaces(k1, k2)` energy term, the bare `common_surface_area` (or
+`common_surface_area(a, b)`) is the same quantity for the term's pair `a`, `b`, read from
+the term's per-pair store (`max_neighbors` default 16; 2D only; an unweighted relation).
+Elsewhere in copy-time scopes (energies, drives, constraints, `@on_copy`, the
+temperature) the name is refused (D-392).
 """
 function common_surface_area(a, b)
     Threads.atomic_add!(_FOLDS_BUILT, 1)
