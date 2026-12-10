@@ -60,15 +60,15 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   that suggests `+=`. In an extension, an update of a variable replaces the base's.
 - **Cell writes on `CheckerboardCPM`.** Two copies in flight at the same time can write the
   same cell (see [Choosing an algorithm](@ref manual-algorithms)). An `@on_copy` write
-  that reads the written cell itself, as `n[new] ~ n[new] + 1` or `n[new] += 1`, adds its
-  change to the cell, so every copy counts. Every other cell write stores its value, and
-  when two copies write one cell, the value of one of them stays. A `CellRef` is always
-  stored, whatever its right side reads, so it names a cell that a copy wrote. A
-  numeric write that reads the written cell adds its change even when it is not a sum,
-  so two copies at the same time can leave a value that neither wrote. This applies to
-  `n[new] ~ max(n[new], n[old])`, to `n[new] *= f` and `n[new] /= f` (two `*= 2` copies
-  from `p0` leave `3p0`), and to `ifelse(c, n[new], v)`. `SequentialCPM` commits one copy
-  at a time, so there every form gives the written value.
+  that is a sum of the written cell's own value and other terms adds its change to the
+  cell, so every copy counts. These are `n[new] += e`, `n[new] -= e`, `n[new] ~ n[new] + e`
+  and `n[new] ~ n[new] - e`. Every other cell write stores its value, and when two copies
+  write one cell, the value of one of them stays. This applies to `n[new] *= f`,
+  `n[new] /= f`, `n[new] ~ max(n[new], n[old])`, `ifelse(c, n[new], v)`, `e - n[new]`
+  and `2 * n[new] + e`: a copy's write can replace the write of a copy that ran at the
+  same time. A `CellRef` is always stored, whatever its right side reads, so it names a
+  cell that a copy wrote. `SequentialCPM` commits one copy at a time, so there every form
+  gives the written value.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
 - **Lags.** `Pre(x, k)` is the value of a site, field, cell or model variable at the end of

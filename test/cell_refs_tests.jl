@@ -1091,10 +1091,11 @@ end
 ] begin
     using Potts
     # The lockless checkerboard adds the change of an `@on_copy` cell write
-    # (`CorePotts.oncopy_cell!`) only when its right side reads the written cell itself,
-    # `x[idx]` with the left side's index, and `x` is not a `CellRef`. Every other cell
-    # write is a plain store: two concurrent copies into one cell leave one of the written
-    # values, not their sum minus the old value (#208).
+    # (`CorePotts.oncopy_cell!`) only when its right side is a sum with the written cell
+    # itself, `x[idx]` with the left side's index, as a bare term, and `x` is not a
+    # `CellRef`. Every other cell write is a plain store: two concurrent copies into one
+    # cell leave one of the written values, not their sum minus the old value (#208,
+    # #236; test/oncopy_lockless_tests.jl covers the forms of the sum).
     @potts_model CRWritePaths begin
         @kinds medium seg
         @variables begin
@@ -1116,16 +1117,16 @@ end
             m[new] += 1                                        # `m[new] ~ Pre(m[new]) + 1`
             k[old] ~ k[new] + 1                                # another row
             tag[new] ~ tag[old]                                # another row
-            q[new] ~ max(q[new], q[old])                       # not a sum, adds (D-391)
-            r[new] *= 2                                        # `Pre(r[new]) * 2`, adds
+            q[new] ~ max(q[new], q[old])                       # not a sum: a store
+            r[new] *= 2                                        # `Pre(r[new]) * 2`: a store
         end
         @sweep Metropolis(; temperature = 8.0)
     end
     paths = cr_oncopy_paths(CRWritePaths(; name = :p))
-    # `q` and `r` pin the documented limit (D-391): any self-read adds, also when the
-    # right side is not a sum
-    @test paths.adds == Set([:n, :m, :q, :r])
-    @test paths.stores == Set([:partner, :other, :k, :tag])
+    # `q` and `r` read the written cell but are no sums: plain stores (D-391 as amended
+    # for #236), so concurrent copies leave a value that one of them wrote
+    @test paths.adds == Set([:n, :m])
+    @test paths.stores == Set([:partner, :other, :k, :tag, :q, :r])
     # negative control of the walk: a write that reads no column is a store
     none = cr_oncopy_paths(CROnCopy(; name = :c))
     @test isempty(none.adds) && none.stores == Set([:partner])
