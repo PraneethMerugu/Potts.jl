@@ -96,7 +96,9 @@ Under `CheckerboardCPM`, on the CPU and on a GPU, a copy reads its referents liv
 another copy of the phase may be changing a referent at the same time, as for any cell
 the copy reads. The read is exact when the copies of a phase run in order (on the CPU:
 one Julia thread, or a phase of at most 256 blocks). A model that reads references only between
-sweeps adds nothing to the copy step.
+sweeps adds nothing to the copy step. An `@on_copy` write of a reference stores its value:
+when two copies of a phase write the same cell's reference, one of the written values
+stays (see [Updates](@ref manual-updates)).
 
 ## Geometry helpers
 

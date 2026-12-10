@@ -559,6 +559,11 @@ numeric column (integer or float, not `Bool`) gets the change `v - pre` by an at
 so concurrent copies into one cell all count (`n[new] ~ n[new] + 1`). Otherwise, and for
 other element types, `v` is stored. `j = 0`, the medium, writes nothing.
 
+Use it only for a write whose value reads `a[j]` itself, and never for a column of cell
+ids: two concurrent changes from `pre` to `a` and to `b` leave `a + b - pre`, which neither
+copy wrote. The generated commit calls it for these writes only (`Potts._oncopy_adds`);
+other cell writes are plain stores.
+
 # Arguments
 - `a::AbstractVector`: the cell column.
 - `j`: the cell number, `0` or in `1:length(a)`.
