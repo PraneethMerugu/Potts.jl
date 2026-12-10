@@ -87,6 +87,7 @@ const BUILTIN_NAMES = (
     :euler_full, :pieces, :pieces_full,
     :largest_piece,
     :largest_piece_full, :birth, :pivot, :angle, :curvature, :daughter,
+    :common_surface_area, :interface_centroid,
 )
 
 # A built-in is an MTK input `name(t)`: the CPM supplies its value wherever it is read.
@@ -2255,6 +2256,94 @@ struct EdgeDomain
     relationship::Symbol
 end
 edges(r::RelationshipRef) = EdgeDomain(r.name)
+
+"""
+    interfaces(k1, k2; max_neighbors = 16) => E
+
+Energy domain: sum `E` over every pair of touching cells `a`, `b` with `kind[a]` in `k1`
+and `kind[b]` in `k2`, once per pair (D-386, W5.3d).
+
+Two cells touch when at least one pair of their sites are neighbors over the model's
+`contact` relation. In `E`:
+- `common_surface_area` is the number of such site pairs (each unordered site pair once;
+  the relation's weights are ignored). `common_surface_area(a, b)` is the same value.
+- `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
+  from the long axis of `a` (the axis `orientation` reports), measured from the centroid
+  of `a`; `axis_distance(b, interface_centroid)` is the same for `b`. The mean contact
+  point is the mean of the midpoints of the site pairs. On a hexagonal lattice the
+  distance is Cartesian.
+- Cell reads are indexed: `eccentricity[a]`, `orientation[b]`, `α[kind[a]]`, `x[a]` for a
+  cell variable `x`. Every moment-tensor descriptor (D-381) and every cell variable of `a`
+  and `b` can be read. `volume`, `surface` and the other quantities a copy changes cannot.
+
+When a pair matches the filter in one order only, `E` is evaluated in that order. When it
+matches in both orders and `E` is not symmetric in `a` and `b`, the energy of the pair is
+the mean of the two orders.
+
+The model keeps a per-pair contact store of `max_neighbors` slots per cell. A cell must
+touch at most that many cells within one MCS: a full row fails the run with a message
+that names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
+have `@divide`, `@transition`, `@create`, `@retire` or `@convert` yet. The energy change
+of a copy is exact on `SequentialCPM`.
+
+# Arguments
+- `k1`, `k2`: kinds or kind classes; the medium (kind 0) is not allowed.
+
+# Keywords
+- `max_neighbors::Integer = 16`: the slots of the store per cell (at least 1).
+
+# Returns
+- An energy domain (`InterfaceDomain`), used on the left of `=>` in `@energy`.
+
+# Examples
+```julia
+@energy interfaces(cell, cell) => -common_surface_area *
+    (α[kind[a]] * eccentricity[a] * axis_distance(a, interface_centroid)) *
+    (α[kind[b]] * eccentricity[b] * axis_distance(b, interface_centroid))
+```
+
+See also `contacts`, `edges`.
+"""
+struct InterfaceDomain
+    kinds_a::Vector{Int}
+    kinds_b::Vector{Int}
+    max_neighbors::Int
+end
+function interfaces(k1::_KindArg, k2::_KindArg; max_neighbors::Integer = 16)
+    max_neighbors >= 1 || throw(
+        ArgumentError("interfaces: `max_neighbors = $max_neighbors`; use at least 1")
+    )
+    return InterfaceDomain(_flat_kinds((k1,)), _flat_kinds((k2,)), Int(max_neighbors))
+end
+
+"""
+    axis_distance(c, interface_centroid)
+
+In an `interfaces(k1, k2)` term: the distance of the pair's mean contact point from the
+long axis of cell `c` (`a` or `b`), measured from the centroid of `c`. See `interfaces`.
+"""
+axis_distance(c, p) = throw(
+    ArgumentError(
+        "`axis_distance` is symbolic-only: use it in an `interfaces(k1, k2)` term"
+    )
+)
+Symbolics.@register_symbolic axis_distance(c, p)
+
+# `interface_links`: reserved for a per-link reading of `interfaces` terms (D-386), so that
+# it can come later without breaking models. Every use is refused.
+struct _InterfaceLinks end
+function _interface_links_error()
+    return PottsCompileError(
+        "`interface_links` is reserved: an `interfaces` term reads each pair through its \
+            mean contact point (`axis_distance(a, interface_centroid)`), and a per-link \
+            reading is not available (D-386)"
+    )
+end
+Base.iterate(::_InterfaceLinks, _...) = throw(_interface_links_error())
+Base.length(::_InterfaceLinks) = throw(_interface_links_error())
+(::_InterfaceLinks)(_...; _...) = throw(_interface_links_error())
+const INTERFACE_LINKS = _InterfaceLinks()
+
 """
 `@link rel when = cond` / `@unlink rel when = cond`, checked every `every` MCS on the host.
 """
@@ -4314,7 +4403,8 @@ const DSL = (;
     CellRef, alive, sibling, root, members, Fresh, created = CONVERT_CREATED, transfer,
     minimum_image = _minimum_image, separation = _separation, ismember,
     neighbor = _primed, angles = _angles, prev = _rel_prev, next = _rel_next,
-    rank = _rel_rank, linked = _rel_linked,
+    rank = _rel_rank, linked = _rel_linked, interfaces, axis_distance,
+    interface_links = INTERFACE_LINKS,
 )
 
 # ---------------------------------------------------------------------------------------

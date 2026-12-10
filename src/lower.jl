@@ -28,6 +28,7 @@ const _MODE_NAMES = Dict(
     :model => "a model-scope expression (model update, observed)",
     :edge => "an edge term or link rule (`edges(rel) => …`, `@link`)",
     :angle => "an angle term (`angles(rel) => …`)",
+    :interface => "an interfaces term (`interfaces(k1, k2) => …`)",
     :edge_update => "an edge update (`@before_mcs`/`@after_mcs` writing an edge variable)",
     :proposal => "a copy-scoped expression (drive, constraint, on-copy update, temperature)"
 )
@@ -173,6 +174,22 @@ function lower(x, env::LowerEnv)
             throw(PottsCompileError("`members(…)` is a fold domain: write `sum(… for m in \
                 members(cluster))`"))
         return lower(args[1], env.bind[:__outer])
+    end
+    if op === axis_distance
+        # the distance of the pair's mean contact point from the long axis of `a` or `b`
+        # (`_check_interface_term` checks the arguments): an entry of the geometry `g` of
+        # CorePotts `interface_at`
+        haskey(env.bind, :__interface) || throw(
+            PottsCompileError(
+                "`axis_distance` is only available in interfaces terms \
+                    (`interfaces(k1, k2) => …`), not in $(_MODE_NAMES[env.mode])"
+            )
+        )
+        c = lower(args[1], env)
+        g = env.bind[:__interface]
+        c === env.bind[:__pair][1] && return :($g[2])
+        c === env.bind[:__pair][2] && return :($g[3])
+        throw(PottsCompileError("`axis_distance` takes `a` or `b`, got `$(args[1])`"))
     end
     if op === cell_centroid
         haskey(env.bind, :__cell) ||
@@ -386,6 +403,10 @@ function _lower_named(x, i::Entity, env::LowerEnv)
             throw(PottsCompileError("`position` in $(_MODE_NAMES[env.mode]) needs a site: \
                 write `position[target][k]` or `position[source][k]`"))
         key = r === :delta ? Symbol(:δ, i.name) : i.name
+        # the pair of an `interfaces` term; the macro binds `common_surface_area` to this
+        # built-in in copy-time scopes only (`_copy_scope`), so this is one of them
+        r === :builtin && _interface_only(i.name, false) && !haskey(env.bind, key) &&
+            throw(_interface_only_error(i.name, _MODE_NAMES[env.mode]))
         haskey(env.bind, key) ||
             throw(PottsCompileError("`$(i.name)` is not available \
                 in $(_MODE_NAMES[env.mode])"))
@@ -1349,6 +1370,8 @@ function _lower_at(args, env)
                 throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
                     `owner[s]`, `id`), not `$(args[2])`: a shape descriptor is read \
                     from the moments of a cell of the state"))
+            # an `interfaces` term: the value before or after the copy (`_interface_env`)
+            haskey(env.bind, :__shape) && return env.bind[:__shape](i.name, j)
             # the medium (0) has no shape: 0
             return :(
                 let ˍc = $j

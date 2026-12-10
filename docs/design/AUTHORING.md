@@ -1182,7 +1182,9 @@ covariance:
   `(−π/2, π/2]`. An axis has no sign, so the angle jumps at ±π/2; write terms in `2θ`
   (`ε cos(2(orientation − θ₀))`) to be continuous. It is 0 when the axis is undefined. 2D
   only: a model on a 3D lattice that reads it is refused at `mtkcompile`, and a query
-  `sol[orientation]` is refused too.
+  `sol[orientation]` is refused too. Both arguments of `atan` are formed from the exact
+  integer sums, so the angle keeps its precision near a round cell and is the long axis
+  that `axis_distance` measures from (D-381, amended for #225).
 - `polar_moment`: `Σ |x − x̄|²` over the cell's sites (each site counts once), the moment of
   inertia about the axis normal to the plane through the centroid in 2D. For a filled
   ellipse with semi-axes `a`, `b` it is about `A(a² + b²)/4`, `A = πab`. Its numerator is

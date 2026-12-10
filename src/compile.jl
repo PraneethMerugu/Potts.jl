@@ -52,6 +52,8 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     edge_terms::Vector{Tuple{Symbol, Any}}
     # (ordered relationship, E(a, pivot, b, angle, curvature))
     angle_terms::Vector{Tuple{Symbol, Any}}
+    # (domain with resolved kinds, E(a, b, common_surface_area, axis distances, …)), D-386
+    interface_terms::Vector{Tuple{InterfaceDomain, Any}}
     edge_vars::Dict{Symbol, Vector{Any}}              # relationship → its edge variables
     link_rules::Vector{LinkRule}
     uses_surface::Bool
@@ -213,6 +215,7 @@ const _PROPOSAL_BUILTINS = (
 const _EDGE_BUILTINS = (:a, :b, :distance)
 const _ANGLE_BUILTINS = (:a, :b, :pivot, :angle, :curvature)
 const _LINK_BUILTINS = (:a, :b, :distance, :mcs)
+const _INTERFACE_BUILTINS = (:a, :b, :common_surface_area, :interface_centroid)
 # bound only in an angle term
 const _ANGLE_ONLY = (:pivot, :angle, :curvature)
 # Whether `x` reads the moment trackers (`m1`, `m2`): a centroid or a shape descriptor
@@ -238,6 +241,15 @@ end
 function _angle_only_error(n, what)
     return PottsCompileError(
         "`$n` is bound only in angle terms (`angles(rel) => …`), not in $what"
+    )
+end
+# The names of the pair of an `interfaces` term, bound there only. Between sweeps
+# `common_surface_area` is left to its between-sweep meaning (#172).
+_interface_only(n, between_copies) =
+    n === :interface_centroid || (n === :common_surface_area && !between_copies)
+function _interface_only_error(n, what)
+    return PottsCompileError(
+        "`$n` is bound only in interfaces terms (`interfaces(k1, k2) => …`), not in $what"
     )
 end
 
@@ -314,6 +326,8 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
             throw(PottsCompileError("a primed site variable `x′` (its value at the pair's \
                 other site) is only available in contact terms, not in $what"))
         n in _ANGLE_ONLY && !(n in allowed) && throw(_angle_only_error(n, what))
+        _interface_only(n, between_copies) && !(n in allowed) &&
+            throw(_interface_only_error(n, what))
         n in allowed ||
             throw(PottsCompileError("`$n` is not available in $what \
                 (available: $(join(_visible(allowed), ", ")); index `owner`, `kind`, \
@@ -322,6 +336,8 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
     for (r, n) in _uses(x)
         r === :builtin && n in _ANGLE_ONLY && !(n in allowed) &&
             throw(_angle_only_error(n, what))
+        r === :builtin && _interface_only(n, between_copies) && !(n in allowed) &&
+            throw(_interface_only_error(n, what))
         r === :builtin && !(n in allowed) && !(n in _INDEXABLE) &&
             throw(PottsCompileError("`$n` is not available in $what \
                 (available: $(join(_visible(allowed), ", ")))"))
@@ -412,6 +428,129 @@ function _check_angle_term(E, d, relationships)
         PottsCompileError(
             "angle terms reading neighbors are not supported; read neighbors in a \
                 `cells(…)` or `contacts` term instead"
+        )
+    )
+    return nothing
+end
+
+# An `interfaces` term reads the pair's link count, its mean contact point through
+# `axis_distance(a|b, interface_centroid)`, and static values and moment descriptors of `a`
+# and `b` (D-386): no edge variable, nothing else a copy changes, no fold over a relation.
+# 2D only (a long axis needs `orientation`, D-381).
+function _check_interface_term(E, d::InterfaceDomain, ndims::Int)
+    ndims == 2 || throw(
+        PottsCompileError(
+            "interfaces(…) is defined on 2D lattices only: `axis_distance` reads a cell's \
+                long axis, the axis of `orientation` (D-381)"
+        )
+    )
+    (0 in d.kinds_a || 0 in d.kinds_b) && throw(
+        PottsCompileError(
+            "interfaces(…) cannot include the medium kind (kind 0); list only cell kinds \
+                (a contact with the medium is a `contacts` term)"
+        )
+    )
+    _check_names(E, _INTERFACE_BUILTINS, "an interfaces term")
+    _check_static(_strip_populations(E)[1], "an interfaces term")
+    for (role, n) in _uses(E)
+        role === :edge && throw(
+            PottsCompileError(
+                "an interfaces term reads the edge variable `$n`; edge variables belong \
+                    to the links of a relationship, read in `edges(…)` terms"
+            )
+        )
+    end
+    isempty(_gathers(E)) || throw(
+        PottsCompileError(
+            "interfaces terms reading neighbors are not supported; read neighbors in a \
+                `cells(…)` or `contacts` term instead"
+        )
+    )
+    # `interface_centroid` only as the point of `axis_distance(a|b, interface_centroid)`
+    ic = _unwrap(B.interface_centroid)
+    _walk(_unwrap(E)) do y
+        iscall(y) || return
+        operation(y) === axis_distance || return
+        c, q = arguments(y)
+        (isequal(c, _unwrap(B.a)) || isequal(c, _unwrap(B.b))) &&
+            isequal(q, ic) && return
+        throw(
+            PottsCompileError(
+                "`axis_distance($(Symbolics.wrap(c)), $(Symbolics.wrap(q)))`: write \
+                    `axis_distance(a, interface_centroid)` or \
+                    `axis_distance(b, interface_centroid)`, the distance of the pair's \
+                    mean contact point from the long axis of `a` or `b`"
+            )
+        )
+    end
+    bare = Ref(false)
+    _walk_bare_centroid(_unwrap(E), ic, bare)
+    bare[] && throw(
+        PottsCompileError(
+            "`interface_centroid` is the pair's mean contact point: read it through \
+                `axis_distance(a, interface_centroid)` or \
+                `axis_distance(b, interface_centroid)`"
+        )
+    )
+    return nothing
+end
+# whether `interface_centroid` appears outside `axis_distance`
+function _walk_bare_centroid(x, ic, found::Ref{Bool})
+    found[] && return nothing
+    isequal(x, ic) && (found[] = true; return nothing)
+    x isa SymbolicUtils.BasicSymbolic && iscall(x) || return nothing
+    operation(x) === axis_distance && return nothing
+    foreach(y -> _walk_bare_centroid(_unwrap(y), ic, found), arguments(x))
+    return nothing
+end
+
+# A model with an `interfaces` term keeps a per-pair contact store (CorePotts
+# `ContactPairs`) over its `contact` relation, which no lifecycle event or conversion pass
+# rebuilds yet, and whose columns and relation take reserved names. The store counts each
+# link once, so the relation must be unweighted.
+function _check_interface_model(sys::PottsSystem, contact_spec, converts)
+    # every source of a lifecycle phase (`_has_lifecycle_rules`, the test that builds
+    # `prob.f.lifecycle`) and `@convert`; #215 lifts this
+    if _has_lifecycle_rules(sys) || !isempty(converts)
+        what = [
+            isempty(_p(sys, :divisions)) ? nothing : "@divide",
+            isempty(_p(sys, :transitions)) ? nothing : "@transition",
+            isempty(_p(sys, :creates)) ? nothing : "@create",
+            isempty(_p(sys, :retirements)) ? nothing : "@retire",
+            isempty(converts) ? nothing : "@convert",
+        ]
+        filter!(!isnothing, what)
+        throw(
+            PottsCompileError(
+                "a model with an `interfaces(…)` term cannot have $(join(what, ", ")) \
+                    yet: the per-pair contact store it reads is not rebuilt when cells \
+                    are divided, created, removed or change their kind"
+            )
+        )
+    end
+    haskey(_p(sys, :relations), :contact_pairs) && throw(
+        PottsCompileError(
+            "the relation name `contact_pairs` is reserved for the per-pair contact store \
+                of `interfaces(…)` terms; choose another name"
+        )
+    )
+    for x in _p(sys, :variables)
+        i = info(x)
+        i !== nothing && i.name in (:pair_cell, :pair_count, :pair_sum) && throw(
+            PottsCompileError(
+                "variable `$(i.name)`: the names `pair_cell`, `pair_count` and `pair_sum` \
+                    are the columns of the per-pair contact store of `interfaces(…)` \
+                    terms; choose another name"
+            )
+        )
+    end
+    lat = core_lattice(_p(sys, :lattice))
+    r = CP.relation(contact_spec, lat)
+    (r.weights === nothing || all(isone, r.weights)) || throw(
+        PottsCompileError(
+            "interfaces(…) reads the per-pair contact store, which counts each link of the \
+                `contact` relation once, but the relation is weighted; use an unweighted \
+                `contact` relation"
         )
     )
     return nothing
@@ -599,14 +738,16 @@ function _compile_bound(
     site_terms = Any[]
     edge_terms = Tuple{Symbol, Any}[]
     angle_terms = Tuple{Symbol, Any}[]
+    interface_terms = Tuple{InterfaceDomain, Any}[]
     relationships, edge_vars, edge_rel = _relationships(sys)
     copy_sites, copy_cells = _copy_written_vars(sys)
     for e in _p(sys, :energies)
         d = e.domain
         _located(sys, e) do
             _check_energy_geometry(e.expr)
-            d isa Union{CellDomain, EdgeDomain, ContactDomain, AngleDomain} &&
-                _check_copy_reads(e.expr, d, copy_sites, copy_cells)
+            d isa Union{
+                CellDomain, EdgeDomain, ContactDomain, AngleDomain, InterfaceDomain,
+            } && _check_copy_reads(e.expr, d, copy_sites, copy_cells)
             _check_energy_refs(e.expr, d)
             if d isa CellDomain
                 0 in d.kinds &&
@@ -649,6 +790,17 @@ function _compile_bound(
             elseif d isa AngleDomain
                 _check_angle_term(e.expr, d, relationships)
                 push!(angle_terms, (d.relationship, e.expr))
+            elseif d isa InterfaceDomain
+                _check_interface_term(e.expr, d, length(_p(sys, :lattice).dims))
+                push!(
+                    interface_terms, (
+                        InterfaceDomain(
+                            _all_kinds(sys, d.kinds_a), _all_kinds(sys, d.kinds_b),
+                            d.max_neighbors,
+                        ),
+                        e.expr,
+                    )
+                )
             elseif d isa SiteDomain
                 _check_names(e.expr, _SITE_BUILTINS, "a site term")
                 _check_static(_strip_populations(e.expr)[1], "a site term")
@@ -661,7 +813,8 @@ function _compile_bound(
                 push!(site_terms, e.expr)
             else
                 throw(PottsCompileError("unknown energy domain `$d`; expected `cells(…)`, \
-                    `clusters(…)`, `contacts(…)`, `edges(…)`, `angles(…)` or `sites`"))
+                    `clusters(…)`, `contacts(…)`, `edges(…)`, `angles(…)`, \
+                    `interfaces(…)` or `sites`"))
             end
         end
     end
@@ -678,6 +831,7 @@ function _compile_bound(
         i === nothing && continue
         readers = Any[
             (E for (_, E) in cluster_terms)..., last.(edge_terms)..., last.(angle_terms)...,
+            last.(interface_terms)...,
             (
                 if i.role === :cell
                     (site_terms..., values(contact_terms)...)
@@ -1008,8 +1162,10 @@ function _compile_bound(
         writers[k] = u
     end
     geometric(x) = _reads_moments(x) || _has_op(x, copy_displacement)
+    # an `interfaces` term reads the moments and keeps the contact-point sums about the
+    # moment anchors
     needs_moments = !isempty(_p(sys, :divisions)) || !isempty(relationships) ||
-        !isempty(converts) || any(
+        !isempty(converts) || !isempty(interface_terms) || any(
         geometric, Any[
             (e.expr for e in _p(sys, :energies))..., (
                 d.expr
@@ -1036,6 +1192,7 @@ function _compile_bound(
 
     # relations: contact (ctx.contact), surface, named, gathers
     contact_spec = get(_p(sys, :relations), :contact, _p(sys, :lattice).neighborhood)
+    isempty(interface_terms) || _check_interface_model(sys, contact_spec, converts)
     proposal_spec = _proposal_spec(sys)
     relations = Dict{Symbol, Any}()
     for (k, v) in _p(sys, :relations)
@@ -1082,6 +1239,7 @@ function _compile_bound(
         (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., last.(edge_terms)...,
+        last.(interface_terms)...,
         (u.eq.lhs for u in _p(sys, :updates) if u.phase === :on_copy)..., (
             o.rhs
                 for o in _p(sys, :observed)
@@ -1210,6 +1368,9 @@ function _compile_bound(
     )
     (uses_surface || uses_cluster_surface) &&
         (radius_read = max(radius_read, rad(relations[:surface])))
+    # `interfaces`: the store's commit reads and writes the target's neighbors over the
+    # contact relation
+    isempty(interface_terms) || (radius_read = max(radius_read, rad(contact_spec)))
     # D-150
     fold_radius, contact_trackers = _check_contact_folds(sys, relations, contact_spec, lat)
     radius_read = max(radius_read, fold_radius)
@@ -1267,6 +1428,9 @@ function _compile_bound(
     site_terms = Any[snap(E) for E in site_terms]
     edge_terms = Any[snap(E) for E in edge_terms]
     angle_terms = Any[snap(E) for E in angle_terms]
+    interface_terms = Tuple{InterfaceDomain, Any}[
+        (d, snap(E)) for (d, E) in interface_terms
+    ]
     update_pops = Pair{Symbol, Any}[]
     schedule = Dict{Symbol, Vector{Stage}}()
     pre_snapshots = Dict{Symbol, Vector{Tuple{Symbol, Symbol}}}()
@@ -1328,7 +1492,8 @@ function _compile_bound(
     return CompiledPottsSystem(
         sys, cell_terms, cluster_terms, contact_terms, site_terms, drive,
         _p(sys, :constraints), updates, fields, cell_odes, model_odes,
-        _p(sys, :divisions), relationships, edge_terms, angle_terms, edge_vars,
+        _p(sys, :divisions), relationships, edge_terms, angle_terms, interface_terms,
+        edge_vars,
         _p(sys, :link_rules), uses_surface, uses_clusters, uses_cluster_surface, uses_euler,
         uses_euler_full,
         euler_full_column, cluster_division,
@@ -1831,13 +1996,16 @@ end
 # D-209: refuse a term of domain `d` that reads something a copy changes beyond what ΔH
 # applies
 function _check_copy_reads(E, d, sites, cells)
+    # `kind[a]`, `kind[b]` of an `interfaces` pair read the cells' kind column, not σ
+    d isa InterfaceDomain && (E = _without_pair_kinds(E))
     # σ at an explicit site, anywhere in the term (cell and edge terms have no site of their
     # own; a contact term's pair is the bare `owner`, `neighbor_owner`, `kind`,
     # `neighbor_kind`), indexed copy-varying cell quantities in cell terms, and copy-written
     # site variables at an explicit site, in every domain (a contact term's bare `x`, `x′`
     # read the pair and stay allowed)
     r = _copy_varying_read(
-        E, sites, d isa Union{CellDomain, AngleDomain} ? cells : nothing; mode = :explicit
+        E, sites, d isa Union{CellDomain, AngleDomain, InterfaceDomain} ? cells : nothing;
+        mode = :explicit
     )
     r === nothing || throw(_copy_read_error(r..., ""))
     # gather bodies and filters: also copy-written site variables
@@ -1851,6 +2019,20 @@ function _check_copy_reads(E, d, sites, cells)
         r === nothing || throw(_copy_read_error(r..., " in a fold over a relation"))
     end
     return nothing
+end
+
+# `E` with every `kind[a]` and `kind[b]` replaced by 0
+function _without_pair_kinds(E)
+    ends = (_unwrap(B.a), _unwrap(B.b))
+    subs = Dict{Any, Any}()
+    _walk(_unwrap(E)) do y
+        iscall(y) && operation(y) === value_at && length(arguments(y)) == 2 || return
+        i = info(arguments(y)[1])
+        i !== nothing && i.role === :builtin && i.name === :kind &&
+            any(e -> isequal(arguments(y)[2], e), ends) && (subs[y] = 0)
+    end
+    isempty(subs) && return E
+    return Symbolics.substitute(_unwrap(E), subs; fold = Val(false))
 end
 
 # Cell references in energies (R6, D-231): a cell term reads its referents' static values
@@ -2575,6 +2757,8 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 lower(e.expr, _edge_env(T, :ea, :eb, :ek, :ed, rn))
             elseif d isa AngleDomain
                 lower(e.expr, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+            elseif d isa InterfaceDomain
+                lower(e.expr, _interface_env(T, rn; after = true))
             else
                 nothing
             end
