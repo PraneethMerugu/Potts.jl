@@ -7391,5 +7391,6 @@ Amended by D-391 (2026-12-09): the #208 note under "Tests" no longer holds. An `
   are frozen before the build again.
 - **Generated code.** The copy step is unchanged. No model on `main` before this change
   launches `ContactPhase`; the row sort and the overflow status run between sweeps, only in
-  models that read the table. The 13 gate cases keep their RGF ids (checked on the final
-  head against `main`), so D-390 asks for no A/B.
+  models that read the table. The gate cases keep their RGF ids (the 13 cases, and #239's
+  Zajac case after the merge of `main`; checked on the final head against `main`), so
+  D-390 asks for no A/B.
