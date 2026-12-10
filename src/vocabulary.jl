@@ -3396,6 +3396,403 @@ function Chemotaxis(
     )
 end
 
+# whether the cell `c` (a cell expression: `new`, `old`) is of one of the kinds `ks`
+_of_kinds(c, ks) = foldl(|, [_index(B.kind, c) == k for k in ks])
+
+"""
+    HomophilicAdhesion(a; strength)
+
+The contact energy of a homophilic adhesion molecule (a cadherin), Morpheus's
+`HomophilicAdhesion` in full saturation: a contact pair binds as many molecules as the
+side with fewer has. Use it in a contact term:
+
+`contacts => HomophilicAdhesion(a; strength = s)` ≡
+`contacts => -s * min(a[owner], a[neighbor_owner])`
+
+`a` is a cell variable, read at the two owners. A positive `strength` lowers the energy of
+contacts between cells that both express `a`, so cells rich in `a` sort together. Add it
+to the kind table `J` with `+`, and use `contacts(; per_length = true)` for an energy per
+boundary length, as Morpheus does:
+
+```julia
+@variables cad(cell) = 1.0
+@energy contacts => J[kind, neighbor_kind] + HomophilicAdhesion(cad; strength = 2.0)
+```
+
+Morpheus's documentation gives `E = -s · min(a, a′)`, which this follows; its source adds
+`+s · min(a, a′)`, so a Morpheus model that relies on the code has the opposite sign of `s`.
+See also [`HeterophilicAdhesion`](@ref), [`AdditiveAdhesion`](@ref).
+"""
+function HomophilicAdhesion(a; strength)
+    return -strength * min(_index(a, B.owner), _index(a, B.neighbor_owner))
+end
+
+"""
+    HeterophilicAdhesion(a₁, a₂; strength)
+
+The contact energy of a heterophilic adhesion pair (a receptor `a₁` that binds a ligand
+`a₂`), Morpheus's `HeterophilicAdhesion` in full saturation: each side's `a₁` binds the
+other side's `a₂`. Use it in a contact term:
+
+`contacts => HeterophilicAdhesion(a₁, a₂; strength = s)` ≡
+`contacts => -s * (min(a₁[owner], a₂[neighbor_owner]) + min(a₂[owner], a₁[neighbor_owner]))`
+
+`a₁` and `a₂` are cell variables. Cells that express only `a₁` do not bind each other;
+a cell with `a₁` binds a cell with `a₂`:
+
+```julia
+@variables begin
+    receptor(cell) = 0.0
+    ligand(cell) = 0.0
+end
+@energy contacts =>
+    J[kind, neighbor_kind] + HeterophilicAdhesion(receptor, ligand; strength = 2.0)
+```
+
+The sign follows Morpheus's documentation, as in [`HomophilicAdhesion`](@ref).
+"""
+function HeterophilicAdhesion(a₁, a₂; strength)
+    o, n = B.owner, B.neighbor_owner
+    return -strength *
+        (min(_index(a₁, o), _index(a₂, n)) + min(_index(a₂, o), _index(a₁, n)))
+end
+
+"""
+    AdditiveAdhesion(a; strength)
+
+The contact energy of an adhesion molecule that adds up over both sides of a contact,
+Morpheus's `AddonAdhesion`: each side contributes its own amount. Use it in a contact term:
+
+`contacts => AdditiveAdhesion(a; strength = s)` ≡
+`contacts => -s * (a[owner] + a[neighbor_owner]) / 2`
+
+`a` is a cell variable. Unlike [`HomophilicAdhesion`](@ref), a cell with much `a` also
+adheres to a cell with none:
+
+```julia
+@variables glue(cell) = 1.0
+@energy contacts => J[kind, neighbor_kind] + AdditiveAdhesion(glue; strength = 2.0)
+```
+
+It applies to every contact, the cell-medium contacts too: the medium reads `a = 0`, so a
+cell next to the medium gets `-s * a[cell] / 2` per pair. Morpheus attaches an
+`AddonAdhesion` to one `Contact` pair of kinds. To keep it to cell-cell contacts, filter it:
+
+```julia
+@energy contacts => ifelse(
+    (owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(glue; strength = 2.0), 0.0
+)
+```
+
+and use `kind == A` and `neighbor_kind == B` in the test for one pair of kinds.
+"""
+function AdditiveAdhesion(a; strength)
+    return -strength * (_index(a, B.owner) + _index(a, B.neighbor_owner)) / 2
+end
+
+"""
+    AspherityConstraint(kinds...; target, strength = 1)
+
+A surface constraint whose target is a multiple of the surface of a disk (2D) or ball (3D)
+of the cell's own volume, Morpheus's `SurfaceConstraint` with `mode = "aspherity"`:
+
+`AspherityConstraint(kinds...; target = a, strength = λ)` ≡
+`cells(kinds...) => λ * (surface(; per_length = true) - a * S(volume))^2`
+
+with `S(V) = 2√(πV)` on a 2D lattice and `S(V) = 4π (3V / 4π)^(2/3)` on a 3D lattice. The
+surface is in units of boundary length (`per_length = true`, as Morpheus's node lengths),
+so `target = 1` asks for a round cell and `target > 1` for a ruffled or elongated one.
+Declare the `@lattice` before the term, which reads the lattice's dimension:
+
+```julia
+@lattice Lattice((60, 60); neighborhood = NeighborOrder(2))
+@energy begin
+    Volume(cell; target = 100.0, strength = 1.0)
+    AspherityConstraint(cell; target = 1.2, strength = 0.5)
+end
+```
+
+The restrictions of `per_length` apply: no 1D lattice, no anisotropic `spacing`.
+"""
+function AspherityConstraint(kinds::_KindArg...; target, strength = 1)
+    d = _build().dim
+    d in (2, 3) || throw(
+        ArgumentError(
+            "`AspherityConstraint` reads the dimension of the model's 2D or 3D lattice; \
+                declare `@lattice` before the `@energy` that uses it"
+        )
+    )
+    S = d == 2 ? 2 * sqrt(π * B.volume) : 4 * π * (3 * B.volume / (4 * π))^(2 / 3)
+    return cells(kinds...) => strength * (_surface(; per_length = true) - target * S)^2
+end
+
+# `x` read at the cell `c`: every cell quantity used bare in `x` becomes its value at `c`
+# (`θ` → `θ[c]`, so `cos(θ)` → `cos(θ[c])`, and `μ[kind]` → `μ[kind[c]]`); parameters and
+# numbers stay as they are. A cell quantity that `x` already reads at a cell (`θ[new]`,
+# `kind[new]`) is refused: the helper reads `x` at each of the copy's two cells, and
+# `θ[new]` would give the losing cell the gaining cell's value.
+function _at_cell(who, x, c)
+    x isa Num || return x
+    _reads_cell_quantity(x) && throw(
+        ArgumentError(
+            "`$who`: `$x` reads a cell quantity at a cell; write it bare (`θ`, not \
+                `θ[new]`; `μ[kind]`, not `μ[kind[new]]`): `$who` reads it at each of the \
+                copy's two cells"
+        )
+    )
+    sub = Dict{Any, Any}(
+        v => _unwrap(value_at(Symbolics.wrap(v), c)) for v in _bare_cell_quantities(x)
+    )
+    isempty(sub) && return x
+    return Symbolics.wrap(
+        Symbolics.substitute(
+            _unwrap(x), sub; fold = Val(false), filterer = _outside_population
+        )
+    )
+end
+# a vector of numbers stays numbers (so that `normalize((1.0, 1.0))` folds)
+function _at_cell(who, v::Union{AbstractVector, Tuple}, c)
+    xs = [_at_cell(who, x, c) for x in v]
+    return any(x -> x isa Num, xs) ? Num[x for x in xs] : xs
+end
+# A quantity of a cell: a cell variable, or a built-in that a cell index reads (`kind[c]`,
+# `volume[c]`, `surface[c]`, the shape descriptors, …).
+function _cell_quantity(x)
+    i = info(x)
+    i === nothing && return false
+    i.role === :cell && return true
+    return i.role === :builtin && (
+        i.name in (:kind, :volume, :surface, :generation, :birth, :euler, :euler_full) ||
+            i.name in _PIECES_NAMES || i.name in _SHAPE_NAMES
+    )
+end
+# the cell quantities that `x` uses bare: not as the array of `y[i]`, not inside a fold
+function _bare_cell_quantities(x, out = Set{Any}())
+    u = _unwrap(x)
+    u isa SymbolicUtils.BasicSymbolic || return out
+    _cell_quantity(u) && return push!(out, u)
+    iscall(u) || return out
+    op = operation(u)
+    op === population && return out
+    for (j, a) in enumerate(arguments(u))
+        (op === value_at && j == 1) || _bare_cell_quantities(a, out)
+    end
+    return out
+end
+# `x` holds `y[i]` for a cell quantity `y` (outside a fold)
+function _reads_cell_quantity(x)
+    u = _unwrap(x)
+    (u isa SymbolicUtils.BasicSymbolic && iscall(u)) || return false
+    _cell_quantity(u) && return false
+    op = operation(u)
+    op === population && return false
+    op === value_at && _cell_quantity(arguments(u)[1]) && return true
+    return any(_reads_cell_quantity, arguments(u))
+end
+
+# `v` is a tuple or vector with one component per lattice axis
+function _check_axes(who, v)
+    (v isa Union{AbstractVector, Tuple} && !isempty(v)) || throw(
+        ArgumentError("`$who`: the vector is a tuple or vector of components, got `$v`")
+    )
+    n = _lattice_dim()
+    length(v) == n || throw(
+        ArgumentError(
+            "`$who`: the vector has $(length(v)) components; the lattice has $n axes"
+        )
+    )
+    return nothing
+end
+# the copy's cell `c` (`new` or `old`) takes part: of `ks`, or any cell when `ks` is empty
+_takes_part(c, ks) = isempty(ks) ? (c != 0) : _of_kinds(c, ks)
+
+"""
+    DirectedMotion(d; strength, update_direction = :copy, kinds = ())
+
+Morpheus's `DirectedMotion`: a drive that favors copies that move a cell along the
+direction `d`. Each of the copy's two cells `c` (`new`, which gains the target, and `old`,
+which loses it) that is not the medium adds
+
+`-strength[c] * dot(u(c), normalize(d[c]))`
+
+where `u(c)` is the direction of the update, by `update_direction` (Morpheus's
+`update-direction` in parentheses):
+
+- `:copy` (the default; `source-to-target-norm`): `normalize(direction)`, the copy's
+  source→target offset, the same for both cells;
+- `:centroid` (`cell-displacement-direction`): `normalize(displacement(c))`, the shift of
+  `c`'s centroid;
+- `:mass` (`cell-mass-displacement`): `volume[c] * displacement(c)`, with the volume
+  before the copy.
+
+So in `:mass` mode ΔE = −μ·V·(d̂·Δc) for each cell. `normalize` of a zero vector is zero,
+as in Morpheus: a cell with `d = 0` takes no bias, and in `:centroid` mode a copy that does
+not move the centroid gets zero. `d` is a tuple or vector with one component per lattice
+axis, and `strength` a number or expression. Each cell quantity in them (a cell variable,
+or a cell built-in such as `kind` or `volume`) is read at each cell:
+`d = (cos(θ), sin(θ))` reads `θ[new]` for the gaining cell and `θ[old]` for the losing one,
+and `strength = μ[kind]` is per kind. Write `θ`, not `θ[new]`, and `μ[kind]`, not
+`μ[kind[new]]`. With `kinds`, only cells of those kinds take part
+(`kind[c] ∈ kinds` in place of `c != 0`):
+
+```julia
+@parameters μ = 20.0
+@variables θ(cell) = 0.0
+@drive DirectedMotion((1.0, 0.0); strength = μ, kinds = (leader,))    # along +x
+@drive DirectedMotion((cos(θ), sin(θ)); strength = 0.5, update_direction = :mass)
+```
+
+Morpheus's `protrusion = false`, `retraction = false`, `mode = "oriented"` and
+`surface-normal` direction are not built. The raw drive without normalization or volume is
+one line by hand: `copy => -μ * (dot(d[new], displacement(new)) + dot(d[old],
+displacement(old)))`. For persistent motion, keep `d` as a running mean of the cell's own
+displacement in an `@after_mcs` update (AUTHORING §12.2). See also
+[`ExternalPotential`](@ref).
+"""
+function DirectedMotion(d; strength, update_direction::Symbol = :copy, kinds = ())
+    who = "DirectedMotion"
+    update_direction in (:copy, :centroid, :mass) || throw(
+        ArgumentError(
+            "`$who`: `update_direction` is `:copy`, `:centroid` or `:mass`, got \
+                `$(repr(update_direction))`"
+        )
+    )
+    _check_axes(who, d)
+    _at_cell(who, strength, B.new)   # refuses a `strength` that reads `x[new]`
+    ks = _flat_kinds(kinds)
+    n = _lattice_dim()
+    copy_direction = _normalize(Num[_index(B.direction, k) for k in 1:n])
+    function u(c)
+        update_direction === :copy && return copy_direction
+        update_direction === :centroid && return _normalize(_displacement(c))
+        return _index(B.volume, c) .* _displacement(c)
+    end
+    function term(c)
+        bias = -_at_cell(who, strength, c) * _dot(u(c), _normalize(_at_cell(who, d, c)))
+        return ifelse(_takes_part(c, ks), bias, 0.0)
+    end
+    return COPY => term(B.new) + term(B.old)
+end
+
+"""
+    ExternalPotential(λ; kinds = ())
+
+CompuCell3D's `ExternalPotential` in its center-of-mass form: the potential energy
+`Σ_cells λ · centroid` of a uniform force, as the drive of its exact change by a copy:
+
+`ExternalPotential(λ)` ≡
+`copy => dot(λ[new], displacement(new)) + dot(λ[old], displacement(old))`
+
+`λ` is a tuple or vector with one component per lattice axis. Each cell quantity in a
+component (a cell variable, or a cell built-in such as `kind` or `volume`) is read at each
+cell (`λ[new]`, `λ[old]`), as CompuCell3D's per-cell `lambdaVec`; a component may be an
+expression such as `-g * mass` or `-g * volume` (write `mass`, not `mass[new]`). As in
+CompuCell3D, a positive component pushes cells toward lower coordinates on that axis:
+
+```julia
+@parameters λx = 5.0
+@drive ExternalPotential((λx, 0.0); kinds = (cell,))      # cells drift toward x = 1
+```
+
+It is a drive, not an energy, because an energy cannot read `centroid`: `total_energy`
+does not include it. CompuCell3D's default pixel-based form (a sum over the target's
+face neighbors) is a different law; this is its `CenterOfMassBased` algorithm.
+See also [`DirectedMotion`](@ref).
+"""
+function ExternalPotential(λ; kinds = ())
+    who = "ExternalPotential"
+    _check_axes(who, λ)
+    ks = _flat_kinds(kinds)
+    term(c) = _dot(_at_cell(who, λ, c), _displacement(c))
+    isempty(ks) && return COPY => term(B.new) + term(B.old)
+    return COPY => ifelse(_of_kinds(B.new, ks), term(B.new), 0.0) +
+        ifelse(_of_kinds(B.old, ks), term(B.old), 0.0)
+end
+
+"""
+    Haptotaxis(a; strength, kinds = (), protrusion = true, retraction = true)
+
+Morpheus's `Haptotaxis`: a drive toward high values of a substrate `a` (a site variable or
+a field) at the target site. A cell that gains the target gets `-strength * a[target]`,
+and a cell that loses it gets `+strength * a[target]`:
+
+`Haptotaxis(a; strength = s)` ≡
+`copy => ifelse(new != 0, -s * a[target], 0.0) + ifelse(old != 0, s * a[target], 0.0)`
+
+So a cell moves onto the substrate and resists leaving it, and a copy between two cells
+of the same `strength` gets zero. `strength` may be an expression of cell quantities (cell
+variables, `kind`, `volume`, …): each is read at the gaining cell in the first term and at
+the losing cell in the second (write `s` or `μ[kind]`, not `s[new]` or `μ[kind[new]]`).
+`protrusion = false` drops the gaining term and `retraction = false` the losing term. With
+`kinds`, only cells of those kinds take part (`kind[new] ∈ kinds` in place of `new != 0`,
+and the same for `old`):
+
+```julia
+@variables fibronectin(site) = 0.0
+@drive Haptotaxis(fibronectin; strength = 10.0, kinds = (cell,))
+```
+
+Unlike [`Chemotaxis`](@ref), it does not compare the target with the source.
+"""
+function Haptotaxis(
+        a; strength, kinds = (), protrusion::Bool = true, retraction::Bool = true
+    )
+    (protrusion || retraction) || throw(
+        ArgumentError(
+            "`Haptotaxis`: with `protrusion = false` and `retraction = false` it does \
+                nothing; drop the term"
+        )
+    )
+    who = "Haptotaxis"
+    ks = _flat_kinds(kinds)
+    A = _index(a, B.target)
+    gain = ifelse(_takes_part(B.new, ks), -_at_cell(who, strength, B.new) * A, 0.0)
+    lose = ifelse(_takes_part(B.old, ks), _at_cell(who, strength, B.old) * A, 0.0)
+    return COPY => (protrusion && retraction ? gain + lose : protrusion ? gain : lose)
+end
+
+"""
+    FreezeMotion(kinds...; when = nothing)
+
+Morpheus's `FreezeMotion`: a constraint that refuses every copy that changes a frozen cell,
+so the cell neither gains nor loses sites. A cell is frozen when it is of `kinds` and, with
+`when`, when `when(c)` holds for it; `when` is a function of the cell, which reads the
+cell's quantities at `c`:
+
+`FreezeMotion(kinds...; when = f)` ≡ `!(frozen(new) | frozen(old))`, where
+`frozen(c) = (kind[c] ∈ kinds) & f(c)` (`c != 0` in place of the kind test when `kinds` is
+empty, so the medium never freezes)
+
+```julia
+@constraint FreezeMotion(epithelium)                              # always
+@constraint FreezeMotion(epithelium; when = c -> volume[c] > 100) # once grown
+@constraint FreezeMotion(; when = c -> mcs >= 500)                # every cell, from MCS 500
+```
+
+A `[frozen]` kind (`@kinds medium cell wall[frozen]`) is a static obstacle that the sweep
+never moves. `FreezeMotion` freezes ordinary cells, of any kind, and only while `when`
+holds.
+"""
+function FreezeMotion(kinds::_KindArg...; when::F = nothing) where {F}
+    ks = _flat_kinds(kinds)
+    isempty(ks) && when === nothing && throw(
+        ArgumentError(
+            "`FreezeMotion()` would freeze every cell; name the kinds, or give `when`"
+        )
+    )
+    (when === nothing || when isa Function) || throw(
+        ArgumentError(
+            "`FreezeMotion`: `when` is a function of the cell, e.g. \
+                `when = c -> volume[c] > 100`; got `$when`"
+        )
+    )
+    function frozen(c)
+        k = _takes_part(c, ks)
+        return when === nothing ? k : k & when(c)
+    end
+    return !(frozen(B.new) | frozen(B.old))
+end
+
 # ---------------------------------------------------------------------------------------
 # Observed quantities
 
@@ -3905,6 +4302,8 @@ const DSL = (;
     shell = SHELL,
     pieces = PIECES, distinct = DISTINCT,
     Volume, Surface, Adhesion, Chemotaxis, saturating, saturating_linear,
+    HomophilicAdhesion, HeterophilicAdhesion, AdditiveAdhesion, AspherityConstraint,
+    DirectedMotion, ExternalPotential, Haptotaxis, FreezeMotion,
     principal_axis = _principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
     RandomPlane = _random_plane, RandomSide = CorePotts.RandomSide,
     CanonicalSide = CorePotts.CanonicalSide, Split, ExplicitEuler, RK4, Adaptive, Every,

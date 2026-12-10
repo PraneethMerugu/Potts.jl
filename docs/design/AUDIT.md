@@ -200,7 +200,7 @@ Implemented but undocumented:
 - the `PottsProblem` keywords `capacity`/`T`/`replica`;
 - PIFF, `lookup`, `observe`, `energy_change`, checkpoints.
 
-Planned and absent, which is correct (§12 untagged): `neighbors`/`contact`, `count(cells(k))`, `@boundary`, `@terminate`, `Homophilic` and motility, MorpheusML.
+Planned and absent, which is correct (§12 untagged): `neighbors`/`contact`, `count(cells(k))`, `@boundary`, `@terminate`, MorpheusML. `HomophilicAdhesion` and the motility one-liners are now implemented (#216, PR #230).
 
 **Fix approach:** a doctest-style test that extracts every fenced `julia` block in AUTHORING tagged runnable and runs it. Blocks describing planned syntax get tagged `planned`.
 

@@ -31,6 +31,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `<Plugin Name="ContactInternal">`, compartments | `contacts => ifelse(cluster[owner] == cluster[neighbor_owner], Jint, J[kind, neighbor_kind])`, `cluster =>` in the operating point |
 | `<Plugin Name="Connectivity">` | `@constraint connectivity(k)`, or the penalty form `@drive connectivity(k; penalty = P)` ([Connectivity](@ref manual-connectivity)) |
 | `<Plugin Name="LengthConstraint">` (2D) | `cells(k) => λL * (major_length - L)^2` |
+| `<Plugin Name="ExternalPotential">` `Algorithm="CenterOfMassBased"` | `@drive ExternalPotential((λx, λy); kinds = (k,))` |
 | `<Plugin Name="Chemotaxis">` `Lambda`, `SaturationCoef` | `@drive Chemotaxis(c; strength = λ, response = saturating(s), kinds = (k,))` |
 | `ChemotactTowards` (only into medium) | `Chemotaxis(c; strength = λ, when = old == 0)` |
 | `<Plugin Name="FocalPointPlasticity">` | `@relationship fpp(cell, cell) capacity = n`, `edges(fpp) => λ * (distance - L)^2`, `@link` / `@unlink` |
@@ -85,10 +86,13 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `Chemotaxis field strength` | `@drive Chemotaxis(c; strength = …)` |
 | `Chemotaxis` with `saturation` | `Chemotaxis(c; strength, response = saturating_linear(s))` |
 | `Protrusion` (Act model) | a site variable with `@on_copy`, `@after_mcs` and a geometric-mean drive (see [Drives](@ref manual-drive) and `WortelAct`) |
-| `Haptotaxis` | `@drive copy => -μ * (a[target] - a[source])` for a site variable `a` |
+| `Haptotaxis` | `@drive Haptotaxis(a; strength = μ)` for a site variable or field `a` |
 | `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …` |
 | `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` ([Connectivity](@ref manual-connectivity)) |
-| `FreezeMotion` | a `[frozen]` kind, or a constraint on `kind[old]` |
+| `FreezeMotion` with `condition` | `@constraint FreezeMotion(k; when = c -> cond)`; a static obstacle is a `[frozen]` kind |
+| `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => HomophilicAdhesion(a; strength = s)`, `HeterophilicAdhesion(a₁, a₂; …)`, `AdditiveAdhesion(a; …)`. Here a positive `strength` adheres. Morpheus's `HomophilicAdhesion` and `HeterophilicAdhesion` code adds `+s · min`, and its shipped examples use `strength="-500"` and `"-10"` to adhere, so their `strength = s` ports here as `strength = -s`. `AddonAdhesion` already returns `-(a s + a′ s′)/2`, so its `strength = s` ports as `s`. `AdditiveAdhesion` acts on every contact, the medium's too; filter it for one `Contact` pair (see [Energy](@ref manual-energy)) |
+| `SurfaceConstraint mode="aspherity"` | `AspherityConstraint(k; target = a, strength = λ)` |
+| `DirectedMotion update-direction=…` | `@drive DirectedMotion(d; strength = μ, update_direction = …)`: `:copy` (default) for `source-to-target-norm`, `:centroid` for `cell-displacement-direction`, `:mass` for `cell-mass-displacement`. A Morpheus `DirectedMotion` without `update-direction` takes the sampler's (`CPM/MonteCarloSampler` `update-direction`, default `source-to-target-norm`): check that attribute before you rely on the `:copy` default |
 | `MechanicalLink` | `@relationship` with `edges(…)`, `@link`, `@unlink` |
 | `InitRectangle`, `InitCircle` (random) | `Tiling`, `Scattered`, `InsertUntil` |
 | `rand_uni(a, b)` in rules | `a + (b - a) * rand()` |
