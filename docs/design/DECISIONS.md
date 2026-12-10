@@ -1306,6 +1306,8 @@ Amended by D-257 (item 7) and D-324: Q5's `All()` coarse-grid clamp default is g
 
 Amended by D-311: a field with no solver gets the default `ExplicitEuler()`, so "no default solver" no longer holds; a published model's docstring still names its scheme.
 
+Amended by D-392 (2026-12-09): R11's `neighbors(c)` no longer includes the medium. `neighbors(r; medium = false)` yields only alive cells; `medium = true` adds the medium as ref 0, first and once, only when the cell touches it (#172).
+
 - **Source.** `research/api-synthesis.md` at round 3, written by the spec-owner session
   and reviewed adversarially three times by the coordinator's reviewer. Round 3 was
   approved for ratification with no blockers (`/tmp/api-synthesis-review-r3.md`).
@@ -7320,3 +7322,63 @@ Amended by D-391 (2026-12-09): the #208 note under "Tests" no longer holds. An `
   `gain[new] += 1` and `loss[old] += 1` must give each cell's volume change. On the old path the CPU run failed in 4 of 4 runs (`tag` at -6), and the ROCm
   run left references such as 1943186023 and a NaN `tag`. The CorePotts unit test shows
   the additive sum of two cell ids written from one old value.
+
+## D-392 Between-sweep neighbor folds: `neighbors(r; medium, max_neighbors)` and `common_surface_area(a, b)` (2026-12-09; maintainer rulings on the #172 preflight and the PR #234 review; refines D-075 (api-synthesis R11: the medium in `neighbors`))
+
+- **Names.** `neighbors(r)` is a between-sweep fold domain: the distinct alive cells that
+  touch the cell `r` names over the `contact` relation. `common_surface_area(a, b)` is the
+  shared interface of two cells, and `common_surface_area(a, 0)` the interface with the
+  medium. One name with the `interfaces(k, k)` terms of #173 (maintainer, 2026-12-09; not
+  `contact(c, n)`). In cell scope, `id` names the current cell:
+  `sum(D[n] * common_surface_area(id, n) for n in neighbors(id)) / surface`. `c` stays free
+  for fields (`integral(c)`), and `cell` is the declaration syntax.
+- **One definition.** `common_surface_area` is the sum of the relation's weights over the
+  links between the two cells. On an unweighted relation (Neumann, Moore) it is the link
+  count. `interfaces` terms refuse a weighted contact relation (their D-383 store counts
+  links with integer atomics), so the two scopes give the same value wherever both apply.
+- **The medium.** `neighbors(r; medium = false)` yields only alive cells. With
+  `medium = true`, the medium is one more element, ref 0, first and once, and only when the
+  cell touches the medium. A cell variable reads 0 there, `kind[n]` is the medium kind, and
+  an `argmax` may return 0 (the medium wins ties). This refines R11 (D-075), which included
+  the medium as ref 0 with no option. Research of 2026-12-09: CompuCell3D's NeighborTracker
+  lists the medium as a `None` entry and its documented idiom skips it with `if neighbor:`;
+  Morpheus's NeighborhoodReporter includes the medium unless `noflux-cell-medium` is set;
+  Artistoo includes key 0; Chaste's Potts mesh excludes it. In Potts a cell variable reads
+  0 at the medium without an error, so a default that includes the medium would change
+  means and `argmax` heirs silently. The default therefore yields cells only, and
+  `medium = true` gives the literal port of CompuCell3D's list length and Morpheus's
+  default.
+- **Capacity.** `max_neighbors` is a keyword of `neighbors(...)`, default 16 in 2D and 32 in
+  3D; the largest value any read gives sets the row size, and values ≤ 0 are refused. The
+  medium element takes no slot. A cell with more neighbors than slots sets
+  `STATUS_CONTACT_OVERFLOW`; the run ends with `ReturnCode.Failure` and a warning that
+  names `max_neighbors`. Nothing throws during a run, so device kernels stay throw-free,
+  and no set is ever silently truncated. An `@observed` read of a saved state in a model
+  that stores no table rebuilds it on the host and throws an `ArgumentError` naming
+  `max_neighbors` on overflow.
+- **Freshness.** The table is rebuilt from σ after the sweep whenever a reader runs after
+  it: an after-MCS update, a lifecycle condition, a `@retire` destination or a division
+  plane. These reads are exact, and a `@retire` heir is never a cell the sweep erased. A
+  model that reads no neighbors builds no table and runs no rebuild. Copy-time scopes
+  (energy terms, drives, constraints, `@on_copy`, the temperature) refuse both names.
+- **Inside a lifecycle round.** Division state rules (the daughter environment) and
+  `@create` values refuse neighbor reads at build time: they would read the table from the
+  start of the round, an empty row for a daughter slot or a removed cell's row in the
+  replay round. The lifecycle tracker work (#213-#215) can lift this with a refresh inside
+  the round.
+- **Empty set.** Over no neighbors, `sum` and `count` give 0, `mean` gives 0, `minimum`
+  gives `typemax(T)`, `maximum` gives `typemin(T)`, and `argmax` gives 0 (no cell; as a
+  `@retire` destination, the medium).
+- **Deferred.** `contact_point(c, n)`, the mean contact point between sweeps, is its own
+  issue and shares #173's `interface_centroid` meaning (D-386). `Pre(neighbors(c))` and
+  `Pre(common_surface_area(c, n))` wait for a model that needs them (a second table). A
+  `relation =` keyword, `per_length`, and `mean(...; weights, default)` are follow-ups.
+- **Tests.** For this item the implementer wrote the spec tests as brute-force oracles from
+  σ (square, hexagonal, 3D, moving cells, each lifecycle reader, both algorithms), and an
+  independent review checked that they do not restate the code. This is an exception to
+  AUTONOMY §7.3.1, accepted by the maintainer for #172 only; from #213 on, acceptance tests
+  are frozen before the build again.
+- **Generated code.** The copy step is unchanged. No model on `main` before this change
+  launches `ContactPhase`; the row sort and the overflow status run between sweeps, only in
+  models that read the table. The 13 gate cases keep their RGF ids (checked on the final
+  head against `main`), so D-390 asks for no A/B.
