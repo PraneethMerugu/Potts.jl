@@ -224,8 +224,11 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   in 3D); a cell with more neighbors fails the run with a warning that names
   `max_neighbors`. They are not available in energies, drives, constraints, on-copy
   updates or the temperature, which are read during the sweep. Division state rules and
-  `@create` values refuse them too: they run in a lifecycle round, where a daughter's row
-  of the contact table is still empty.
+  `@create` values refuse them too: they run in a lifecycle round, which reads the table
+  from before the round (the parent's row predates the split, a new cell has no row). In a
+  model with a `@retire … sites => ref` rule, division planes and `@transition` values
+  refuse them as well: a cell that takes the sites and divides or changes kind in the same
+  MCS does so in a second round, when its row still lists the removed cell.
 
   ```@example updates
   @potts_model LateralSignal begin

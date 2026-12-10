@@ -2144,6 +2144,9 @@ function rewrite(ex)
     # `interface_links` is reserved (D-386): every use, indexed or in arithmetic too, is
     # the typed refusal when the model is built
     ex === :interface_links && return :(throw(Potts._interface_links_error()))
+    # a bare `common_surface_area` is the built-in of `interfaces` terms (bound by their
+    # `let`) and a typed refusal elsewhere (`_bare_csa`); a call keeps its head (#172)
+    ex === :common_surface_area && return :(Potts._bare_csa(common_surface_area))
     ex isa Expr || return ex
     P = :(Potts)
     h = ex.head
@@ -2208,7 +2211,8 @@ function rewrite(ex)
         return ex
     elseif h === :call
         # a bare `pieces` argument is the cell-scope built-in; a call keeps its head
-        return Expr(h, rewrite(ex.args[1]), map(_rewrite_arg, ex.args[2:end])...)
+        f = ex.args[1] === :common_surface_area ? ex.args[1] : rewrite(ex.args[1])
+        return Expr(h, f, map(_rewrite_arg, ex.args[2:end])...)
     end
     return Expr(h, map(_rewrite_arg, ex.args)...)
 end

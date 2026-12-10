@@ -4248,9 +4248,13 @@ medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
 
 Between sweeps only: cell updates and cell equations, lifecycle conditions, `@retire`
 destinations and values, `@transition` values, division planes, link rules and
-`@observed`. Division state rules and `@create` values refuse them (they run in a
-lifecycle round, where a daughter's row is still empty). The neighbors come from a contact
-table rebuilt from σ when it is read (as `integral(x)` is), so they are exact there.
+`@observed`. Division state rules and `@create` values refuse them: they run in a
+lifecycle round, which reads the table from before the round (the parent's row predates
+the split, a new cell has no row). In a model with a `@retire … sites => ref` rule,
+division planes and `@transition` values refuse them too: a destination that divides or
+changes kind in the same MCS does so in a second round, after the join, when its row still
+lists the removed cell. The neighbors come from a contact table rebuilt from σ when it is
+read (as `integral(x)` is), so they are exact there.
 `max_neighbors` (a positive integer; default 16 in 2D, 32 in 3D) is the number of neighbor
 cells a cell may have (the medium element does not count); the largest value among a
 model's reads applies. A cell with more fails the run with `ReturnCode.Failure` and a
@@ -4299,7 +4303,8 @@ In an `interfaces(k1, k2)` energy term, the bare `common_surface_area` (or
 `common_surface_area(a, b)`) is the same quantity for the term's pair `a`, `b`, read from
 the term's per-pair store (`max_neighbors` default 16; 2D only; an unweighted relation).
 Elsewhere in copy-time scopes (energies, drives, constraints, `@on_copy`, the
-temperature) the name is refused (D-392).
+temperature) the name is refused (D-392). Between sweeps the bare name is refused: write
+`common_surface_area(a, b)`.
 """
 function common_surface_area(a, b)
     Threads.atomic_add!(_FOLDS_BUILT, 1)
@@ -4313,6 +4318,18 @@ function common_surface_area(args...; kws...)
         )
     )
 end
+"""A bare `common_surface_area` in a model body: in an `interfaces` term the `let` binds the
+built-in, which passes through; elsewhere it is this function, refused (#172)."""
+function _bare_csa(::typeof(common_surface_area))
+    throw(
+        ArgumentError(
+            "a bare `common_surface_area` is the pair quantity of an `interfaces` term \
+                only; between sweeps write `common_surface_area(a, b)` with two cell \
+                references, such as `common_surface_area(id, n)` (the medium is 0)"
+        )
+    )
+end
+_bare_csa(x) = x
 
 # `fold(body(n) for n in neighbors(r) if cond(n))`
 function _neighbor_fold(fold, body, d::NeighborsDomain, cond; kws...)

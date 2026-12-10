@@ -53,16 +53,18 @@ not read them; and no cell variable takes the name of a table column.
 """
 function _check_neighbor_folds(sys::PottsSystem, contact_spec, lat)
     _neighbor_capacity(sys; observed = true) == 0 && return nothing
-    # a lifecycle round reads the table refreshed before it: a daughter slot's row is still
-    # empty, and in a replay round a cell removed earlier in the MCS keeps its row
+    # a lifecycle round reads the table refreshed before it: a division state rule runs
+    # after the split (the parent's row predates it, the daughter slot's row is empty)
     for d in _p(sys, :divisions), (_, r) in d.rules
         r isa Split || !_reads_neighbors(r) || throw(_lifecycle_value_error("a division \
-            state rule", "the daughter's row is empty until the next refresh"))
+            state rule", "the rule runs after the split: the parent's row lists the \
+            neighbors before it, and the daughter's row is empty until the next refresh"))
     end
     for r in _p(sys, :creates), (_, v) in r.rules
         _reads_neighbors(v) && throw(_lifecycle_value_error("a @create value", "the new \
             cell has no row until the next refresh"))
     end
+    _check_replay_reads(sys)
     if _neighbor_capacity(sys) > 0
         for x in _p(sys, :variables)
             i = info(x)
@@ -103,9 +105,38 @@ function _lifecycle_value_error(what, why)
     return PottsCompileError(
         "`neighbors(…)` and `common_surface_area(a, b)` are not available in $what: it \
             runs in a lifecycle round, which reads the contact table from before the \
-            round, and $why. Lifecycle conditions, `@retire` destinations and division \
-            planes may read them"
+            round, and $why. Lifecycle conditions and `@retire` destinations may read \
+            them, and so may division planes and `@transition` values in a model without \
+            a `@retire … sites => ref` rule"
     )
+end
+
+# A `@retire … sites => ref` rule is the one source of a replay round: a destination with
+# its own division or transition is held and replays it in a second round of the MCS
+# (`CorePotts.RetireTo`), after the first round's joins, with the table from before the
+# first round. Its row still lists the removed cell, so its plane and its transition
+# values would read a dead cell (as the medium).
+function _check_replay_reads(sys::PottsSystem)
+    rs = _p(sys, :retirements)
+    j = findfirst(_retire_ref, rs)
+    j === nothing && return nothing
+    rule = "@retire $(_domain_string(rs[j].domain, _p(sys, :kinds))) … sites => …"
+    why = "this model has a replay round: a cell that takes a retiring cell's sites \
+        (`$rule`) and divides or changes kind in the same MCS does so in a second \
+        lifecycle round, after the join, and its row still lists the removed cell"
+    for d in _p(sys, :divisions)
+        any(_reads_neighbors, _along_exprs(d)) || continue
+        _located(sys, d) do
+            throw(_lifecycle_value_error("a division plane", why))
+        end
+    end
+    for r in _p(sys, :transitions), (_, v) in r.rules
+        _reads_neighbors(v) || continue
+        _located(sys, r) do
+            throw(_lifecycle_value_error("a @transition value", why))
+        end
+    end
+    return nothing
 end
 
 # the columns of contact table `t` that `ContactPhase` over relation `rel` reads in a state

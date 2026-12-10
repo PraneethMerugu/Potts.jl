@@ -7361,15 +7361,22 @@ Amended by D-391 (2026-12-09): the #208 note under "Tests" no longer holds. An `
   that stores no table rebuilds it on the host and throws an `ArgumentError` naming
   `max_neighbors` on overflow.
 - **Freshness.** The table is rebuilt from σ after the sweep whenever a reader runs after
-  it: an after-MCS update, a lifecycle condition, a `@retire` destination or a division
-  plane. These reads are exact, and a `@retire` heir is never a cell the sweep erased. A
-  model that reads no neighbors builds no table and runs no rebuild. Copy-time scopes
-  (energy terms, drives, constraints, `@on_copy`, the temperature) refuse both names.
-- **Inside a lifecycle round.** Division state rules (the daughter environment) and
-  `@create` values refuse neighbor reads at build time: they would read the table from the
-  start of the round, an empty row for a daughter slot or a removed cell's row in the
-  replay round. The lifecycle tracker work (#213-#215) can lift this with a refresh inside
-  the round.
+  it: an after-MCS update, a lifecycle condition, a `@retire` destination, a division
+  plane or a `@transition` value. These reads are exact, and a `@retire` heir is never a
+  cell the sweep erased. The one exception is the replay round below. A model that reads
+  no neighbors builds no table and runs no rebuild. Copy-time scopes (energy terms,
+  drives, constraints, `@on_copy`, the temperature) refuse both names.
+- **Inside a lifecycle round.** Division state rules and `@create` values refuse neighbor
+  reads at build time: they would read the table from the start of the round. A division
+  state rule runs after the split, so the parent's row predates it and the daughter's row
+  is empty; a new cell has no row. A model with a `@retire … sites => ref` rule has a
+  replay round: a destination that divides or changes kind in the same MCS does so in a
+  second lifecycle round, after the join, with the table from before the first round, so
+  its row still lists the removed cell. In such a model, division planes and
+  `@transition` values refuse neighbor reads too (PR #234 review). `sites => ref` is the
+  only source of a replay round, so planes and transition values stay exact in every
+  other model. The lifecycle tracker work (#213-#215) can lift these refusals with a
+  refresh inside the round.
 - **Empty set.** Over no neighbors, `sum` and `count` give 0, `mean` gives 0, `minimum`
   gives `typemax(T)`, `maximum` gives `typemin(T)`, and `argmax` gives 0 (no cell; as a
   `@retire` destination, the medium).

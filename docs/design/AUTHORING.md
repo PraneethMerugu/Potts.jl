@@ -1170,8 +1170,12 @@ end
     `@observed`; cell equations include `Adaptive` integration. In energies, drives,
     constraints, on-copy updates and the temperature they are a `PottsCompileError`.
     Division state rules and `@create` values are a `PottsCompileError` too: they run in a
-    lifecycle round, which reads the table from before the round, so a daughter's row is
-    still empty (and in a replay round a cell removed earlier in the MCS keeps its row).
+    lifecycle round, which reads the table from before the round, so the parent's row
+    predates the split and a new cell has no row. In a model with a
+    `@retire … sites => ref` rule, division planes and `@transition` values are a
+    `PottsCompileError` as well: a destination that divides or changes kind in the same
+    MCS does so in a replay round after the join, when its row still lists the removed
+    cell (D-392).
   - The engine is the CorePotts contact table (`empty_contacts`, `ContactPhase`), one
     lockless launch on every backend, with rows sorted by neighbor number. It is rebuilt
     from σ as `integral(x)` is refreshed: after each σ-moving entry (the sweep, the

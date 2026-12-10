@@ -679,7 +679,7 @@ end
         Core.eval(
             m, quote
                 @potts_model NFRef begin
-                    @kinds medium A
+                    @kinds medium A B
                     @variables begin
                         x(cell) = 0.0
                         y(cell) = 0.0
@@ -762,8 +762,30 @@ end
             )
         )
     )
-    @test build(:(@divide cells(A) when = mcs == 1, along = (1.0 * $nb, 1.0))) isa
+    plane_div = :(@divide cells(A) when = mcs == 1, along = (1.0 * $nb, 1.0))
+    trans = :(@transition cells(A) => B when = mcs == 1, x => $nb)
+    @test build(plane_div) isa Potts.CompiledPottsSystem
+    @test build(trans) isa Potts.CompiledPottsSystem
+    # with a `@retire … sites => ref` rule, a heir that divides or changes kind in the MCS
+    # replays its event in a second round, whose table still lists the removed cell:
+    # refused in division planes and @transition values
+    heir = :(argmax(common_surface_area(id, n) for n in neighbors(id)))
+    ret = :(@retire cells(B) when = mcs == 1, sites => $heir)
+    for (sec, what) in ((plane_div, "division plane"), (trans, "@transition value"))
+        msg = nf_msg(() -> build(ret, sec))
+        @test occursin(what, msg) && occursin("replay round", msg) &&
+            occursin("@retire cells(B) … sites => …", msg)
+    end
+    # a retirement to the medium has no replay round
+    @test build(:(@retire cells(B) when = mcs == 1), plane_div, trans) isa
         Potts.CompiledPottsSystem
+    # a bare `common_surface_area` names the `interfaces` built-in only
+    for sec in (
+            :(@observed z(cell) ~ common_surface_area),
+            :(@after_mcs x ~ 2 * common_surface_area),
+        )
+        @test occursin("common_surface_area(a, b)", nf_msg(() -> build(sec)))
+    end
     # a cell variable may not take the name of a table column (the state stores both)
     @test occursin(
         "contact-table column",
@@ -803,6 +825,19 @@ end
     @test_logs (:warn, r"never names the neighbor") match_mode = :any build(
         :(@after_mcs x ~ sum(y for n in neighbors(id)))
     )
+    # over no neighbors (a lone cell): `mean` 0, `minimum` typemax, `maximum` typemin
+    empty = build(
+        :(@after_mcs x ~ mean(common_surface_area(id, n) for n in neighbors(id))),
+        :(@after_mcs y ~ minimum(common_surface_area(id, n) for n in neighbors(id))),
+        :(@observed z(cell) ~ maximum(common_surface_area(id, n) for n in neighbors(id)))
+    )
+    σ1 = zeros(Int32, 12, 12)
+    σ1[4:6, 4:6] .= 1
+    s1 = solve(PottsProblem(empty, [ownership => σ1, kind => [:A]], (0, 2); seed = 1))
+    @test Potts.SciMLBase.successful_retcode(s1)
+    @test s1.u[end].cell.x[1] === 0.0
+    @test s1.u[end].cell.y[1] === typemax(Float64)
+    @test s1[empty.z][end][1] === typemin(Float64)
     # `max_neighbors` is a positive integer
     for k in (-1, 0)
         @test occursin(
@@ -829,6 +864,21 @@ end
         @test sol.retcode == Potts.SciMLBase.ReturnCode.Failure
         @test any(>(0), sol.u[end].cell.contact_overflow)
     end
+    # an @observed read that overflows its row throws and leaves the saved state's status
+    # word as it was (the `argmax` keeps a status word; the model stores no table)
+    obs2 = build(
+        :(
+            @observed z(cell) ~
+                argmax(common_surface_area(id, n) for n in neighbors(id; max_neighbors = 2))
+        )
+    )
+    so = solve(PottsProblem(obs2, [ownership => σ, kind => fill(:A, 5)], (0, 2); seed = 1))
+    @test Potts.SciMLBase.successful_retcode(so)
+    @test !haskey(so.u[end].cell, :contact_nbr)
+    status = getfield(so.u[end].model, CorePotts.MODEL_STATUS)
+    before = copy(status)
+    @test_throws r"max_neighbors" so[obs2.z]
+    @test status == before == zeros(UInt32, 1)
     # four slots hold the four neighbors; the medium element takes no slot
     sys4m = build(
         :(
@@ -980,10 +1030,23 @@ end
             NFLife(; name = :nl, dims, geometry, plane), nf_life_op(σ, n), (0, 6);
             seed = 1, T = Float32, capacity = 2n
         )
-        v = solve(life, CheckerboardCPM(); backend).u[end]
-        w = solve(life, CheckerboardCPM()).u[end]
-        @test Array(v.ownership) == Array(w.ownership)
+        sv = solve(life, CheckerboardCPM(); backend, saveat = 1)
+        sw = solve(life, CheckerboardCPM(); saveat = 1)
+        # equal to the CPU through the save after the MCS 4 division: until then every
+        # copy raises H (T = 1e-9), so no order of the copies can move a site. After it,
+        # sister daughters with half-integer `vt` can exchange a site at ΔH = 0, and a
+        # lockless device phase (D-370) need not repeat the CPU's one-thread order (D-359)
+        k = findfirst(==(4), sw.t)
+        # (the B cells have retired and the A cells divided: more than n ÷ 2 cells)
+        @test count(>(0), sw.u[k].cell.volume) > n ÷ 2
+        for name in (:heir, :vt, :volume)
+            @test Array(getfield(sv.u[k].cell, name)) == getfield(sw.u[k].cell, name)
+        end
+        @test Array(sv.u[k].ownership) == sw.u[k].ownership
+        v = sv.u[end]
         @test nf_table_ok(v, lat, rel)
+        σv = Array(v.ownership)
+        @test Array(v.cell.volume) == [count(==(c), σv) for c in eachindex(v.cell.volume)]
     end
     # the medium as an element
     σ, n = nf_state((20, 20))
