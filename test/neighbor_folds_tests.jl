@@ -1032,17 +1032,29 @@ end
         )
         sv = solve(life, CheckerboardCPM(); backend, saveat = 1)
         sw = solve(life, CheckerboardCPM(); saveat = 1)
-        # equal to the CPU through the save after the MCS 4 division: until then every
-        # copy raises H (T = 1e-9), so no order of the copies can move a site. After it,
+        # An MCS runs before, sweep, after, lifecycle, end, with `mcs` the completed MCS
+        # count, and the save at t = k follows the MCS with `mcs = k - 1`: the retirement
+        # (`mcs == 2`) is in the save at t = 3 and the division (`mcs == 4`) in the save at
+        # t = 5, after that MCS's sweep. Until then every target is an integer equal to
+        # the volume, every copy raises H (T = 1e-9) and no sweep moves a site in any
+        # order, so the save at t = 5 is exact on every backend. From the next sweep on,
         # sister daughters with half-integer `vt` can exchange a site at ΔH = 0, and a
-        # lockless device phase (D-370) need not repeat the CPU's one-thread order (D-359)
-        k = findfirst(==(4), sw.t)
-        # (the B cells have retired and the A cells divided: more than n ÷ 2 cells)
-        @test count(>(0), sw.u[k].cell.volume) > n ÷ 2
+        # lockless device phase (D-370) need not repeat the CPU's one-thread order (D-359;
+        # device runs are not reproducible, user ruling 2026-11-04): no equality after it.
+        at(s, t) = s.u[findfirst(==(t), s.t)]
+        w3, w4, w5 = at(sw, 3), at(sw, 4), at(sw, 5)
+        # the sweeps hold the cells still before the division: no ΔH = 0 move yet
+        @test w4.ownership == w3.ownership
+        live = findall(>(0), w4.cell.volume)
+        @test w4.cell.vt[live] == w4.cell.volume[live]
+        @test length(live) == n ÷ 2                      # the B cells have retired
+        @test count(>(0), w5.cell.volume) > n ÷ 2        # the A cells have divided
+        v5 = at(sv, 5)
         for name in (:heir, :vt, :volume)
-            @test Array(getfield(sv.u[k].cell, name)) == getfield(sw.u[k].cell, name)
+            @test Array(getfield(v5.cell, name)) == getfield(w5.cell, name)
         end
-        @test Array(sv.u[k].ownership) == sw.u[k].ownership
+        @test Array(v5.ownership) == w5.ownership
+        # at the end, only the device run's own consistency with its σ
         v = sv.u[end]
         @test nf_table_ok(v, lat, rel)
         σv = Array(v.ownership)
