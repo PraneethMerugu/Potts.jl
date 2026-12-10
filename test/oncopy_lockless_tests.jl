@@ -64,6 +64,8 @@ ocl_contains(ex, y) = ex == y || (ex isa Expr && any(a -> ocl_contains(a, y), ex
         r[new] *= 2
         r[old] /= 2
     end
+    # each MCS starts `r` at 1, so a saved state holds the stores of one MCS
+    @before_mcs r ~ 1.0
     @sweep Metropolis(; temperature = 50.0)
 end
 
@@ -73,9 +75,11 @@ end
 #   9000 copies into each cell per MCS (four CPU workgroups; many device lanes). The
 #   volumes swing by about ±1500, so `r` leaves the float range here and is not checked.
 # - `:tiles`, for `r`: four 128² cells tile the lattice, about 350 copies into each cell
-#   per MCS. `r`'s exponent follows the volume change, plus the copies that a later
-#   store overwrote: within ±70 in 20 MCS (measured, Float32 and Float64 on four threads),
-#   inside the Float32 range of normal numbers (±126).
+#   per MCS. Within an MCS, `r`'s exponent follows the volume change, plus the copies
+#   whose store a later store overwrote. On the device the exponent drifts down, likely
+#   because a wavefront issues its `r[old]` stores after its `r[new]` stores, so halvings
+#   win (without the reset, `r` underflows to 0 within 7 MCS). Measured in one MCS: -50
+#   to 1 on ROCm, -47 to 54 on four CPU threads, inside the Float32 normal range (±126).
 function ocl_counters_problem(layout; T = Float64, mcs = 20, seed = 5)
     if layout === :stripes
         σ = Int32[isodd((j - 1) ÷ 2) ? 2 : 1 for i in 1:256, j in 1:256]
