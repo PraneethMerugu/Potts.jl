@@ -1,6 +1,6 @@
 # Potts.jl — Agent Working Rules
 
-Design lives in `docs/design/` (read [AUTONOMY.md](docs/design/AUTONOMY.md) first; [ROADMAP.md](docs/design/ROADMAP.md) holds milestones; [DECISIONS-INDEX.md](docs/design/DECISIONS-INDEX.md) indexes `D-001`–`D-391` in [DECISIONS.md](docs/design/DECISIONS.md)). Read [docs/agent-memory/MEMORY.md](docs/agent-memory/MEMORY.md) at the start of every session.
+Design lives in `docs/design/` (read [AUTONOMY.md](docs/design/AUTONOMY.md) first; [ROADMAP.md](docs/design/ROADMAP.md) holds milestones; [DECISIONS-INDEX.md](docs/design/DECISIONS-INDEX.md) indexes `D-001`–`D-392` in [DECISIONS.md](docs/design/DECISIONS.md)). Read [docs/agent-memory/MEMORY.md](docs/agent-memory/MEMORY.md) at the start of every session.
 
 ## Layout and Environments
 

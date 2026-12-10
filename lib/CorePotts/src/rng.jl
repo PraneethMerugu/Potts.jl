@@ -339,6 +339,11 @@ fold reads as 0 (no cell) instead of throwing.
 """
 const STATUS_FOLD_SIZE = UInt32(8)
 """
+Status bit: a cell touched more cells than its row of the contact table holds
+([`ContactPhase`](@ref) with a model status word). The table then misses neighbors.
+"""
+const STATUS_CONTACT_OVERFLOW = UInt32(16)
+"""
 Name of a model's optional status word in `st.model`, the `Symbol` `Symbol("#status")`.
 
 The status word is a 1-element `UInt32` array. A model's generated code sets bits in it,

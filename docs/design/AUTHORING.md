@@ -656,8 +656,10 @@ Daughter state rules: `Split()` (conservative), `Copy()`, `Reset(v)`,
 **Transitions and removals (implemented).** `@transition cells(k…) => target [Every(n)]
 when = cond, x => value, …` changes a cell's kind; the cell keeps its number, sites and
 state. `@retire cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
-medium and zeroes its trackers (`sites => medium` states the default; `sites =>
-neighbors` is planned). Both lower onto the core events (`EVENT_TRANSITION`,
+medium and zeroes its trackers (`sites => medium` states the default; `sites => ref`
+gives them to a cell, such as the neighbor of longest interface,
+`argmax(common_surface_area(id, n) for n in neighbors(id))`, #172). Both lower onto the
+core events (`EVENT_TRANSITION`,
 `EVENT_REMOVE`). For models built without the macro, the public functions
 `Potts.transition(cells(k) => t; when, every)`, `Potts.retire(cells(k); when, every)` and
 `Potts.divide(cells(k); when, along, every)` make the rules; the target `t` is a kind
@@ -1108,8 +1110,9 @@ mode = Extension() | Retraction() | Reciprocal() | Interface(filter))`.
 
 ```julia
 @observed begin
-    exposure(cell)  ~ sum(contact(c, n) for n in neighbors(c) if kind[n] == medium)
-    signal(cell)    ~ sum(delta[n] * contact(c, n) for n in neighbors(c)) / surface   # juxtacrine
+    exposure(cell)  ~ common_surface_area(id, 0)        # the interface with the medium
+    signal(cell)    ~ sum(delta[n] * common_surface_area(id, n)
+                          for n in neighbors(id)) / surface               # juxtacrine
     c_total(cell)   ~ integral(c)            # field integrated over the cell's sites
     c_mean(cell)    ~ mean(c)
     c_center(cell)  ~ c[centroid]
@@ -1117,9 +1120,76 @@ mode = Extension() | Retraction() | Reciprocal() | Interface(filter))`.
 end
 ```
 
-- `neighbors(c)` iterates distinct neighbouring cells (face-sharing under the contact
-  relation); `contact(c, n)` is their shared interface length. Built once per MCS at the
-  boundary, so there is no hot-path cost.
+- **Implemented (#172): `neighbors(r)` and `common_surface_area(a, b)`.** The name
+  `common_surface_area` follows the maintainer ruling of 2026-12-09: the shared-interface
+  quantity has this one name, here and in the `interfaces(cell, cell)` terms of #173
+  (earlier drafts wrote `contact(c, n)`).
+  - `neighbors(r; medium = false, max_neighbors)` is a fold domain: the distinct alive
+    cells that touch the cell reference `r` names (`id`, a `CellRef` variable,
+    `sibling(k)`, a fold's cell) over the contact relation. The folds are those of a
+    population (`sum`, `mean`, `count`, `any`, `all`, `minimum`, `maximum`, `argmax`,
+    `only`); the elements come in increasing cell number.
+  - **The medium (ruling of 2026-12-09).** By default the medium is not an element, and
+    `common_surface_area(id, 0)` reads the interface with it. With `medium = true` the
+    medium is one more element, the reference 0, first, and only when the cell touches
+    the medium. There `common_surface_area(id, n)` is the interface with the medium, a cell
+    variable `x[n]` reads 0 and `kind[n]` is the medium kind; so
+    `sum(common_surface_area(id, n) for n in neighbors(id; medium = true))` is the
+    perimeter on an unweighted relation. An `argmax` over it may return 0 (the medium).
+    `max_neighbors` counts cells only; the medium element takes no slot.
+  - **Porting notes.** CompuCell3D's `NeighborTracker` lists the medium as a `None` entry:
+    a loop with an `if neighbor:` guard is the default form, and a loop that counts the
+    list (`len`) or has a medium branch is `medium = true` (or `common_surface_area(id, 0)`
+    for the medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
+    `noflux-cell-medium` is set: its default is `medium = true`.
+  - **Scope: a neighbors fold reads like a fold over a relation (a site gather), not like
+    `cells(k)`.** Bare names in the body keep naming the enclosing cell, and the neighbor
+    is read through the bound reference: `x[n]`, `kind[n]`,
+    `common_surface_area(id, n)`. So
+    `sum(common_surface_area(id, n) * (u[n] - u) for n in neighbors(id))` is a flux
+    between touching cells. In a fold over `cells(k)` the bare names and `id` name the
+    element instead; read that way, `u[n] - u` and `common_surface_area(id, n)` would be
+    0 for every neighbor, without an error. A body that reads a bare cell quantity and
+    never names `n` (`sum(volume for n in neighbors(id))`) gets a construction warning,
+    because it is the cell's own value times its neighbor count.
+  - `argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of
+    longest interface (the lowest number among ties, so the medium wins a tie when it is
+    an element), or 0 for a cell without neighbors. Over an empty set (no neighbors, and
+    no medium element), `sum` and `count` are 0, `mean` is 0, `minimum` is `typemax`
+    (`Inf`), `maximum` is `typemin` (`-Inf`), `any` is `false` and `all` is `true`;
+    `only` fails the run unless exactly one element matches.
+  - `common_surface_area(a, b)` is the sum of the contact relation's weights over the
+    links between the two cells; on an unweighted relation it is the number of contact
+    links. `common_surface_area(a, 0)` is the interface with the medium. On the contact
+    relation that `surface` uses,
+    `sum(common_surface_area(id, n) for n in neighbors(id)) + common_surface_area(id, 0)`
+    equals `surface`.
+  - They are read between sweeps only: cell updates and cell equations, lifecycle
+    conditions, `@retire` destinations (`@retire … sites => heir` with
+    `heir ~ argmax(common_surface_area(id, n) for n in neighbors(id))`, or the `argmax`
+    written in the rule), `@retire` and `@transition` values, division planes, link rules,
+    `@observed`; cell equations include `Adaptive` integration. In energies, drives,
+    constraints, on-copy updates and the temperature they are a `PottsCompileError`.
+    Division state rules and `@create` values are a `PottsCompileError` too: they run in a
+    lifecycle round, which reads the table from before the round, so the parent's row
+    predates the split and a new cell has no row. In a model with a
+    `@retire … sites => ref` rule, division planes and `@transition` values are a
+    `PottsCompileError` as well: a destination that divides or changes kind in the same
+    MCS does so in a replay round after the join, when its row still lists the removed
+    cell (D-392).
+  - The engine is the CorePotts contact table (`empty_contacts`, `ContactPhase`), one
+    lockless launch on every backend, with rows sorted by neighbor number. It is rebuilt
+    from σ as `integral(x)` is refreshed: after each σ-moving entry (the sweep, the
+    lifecycle, a `@convert` pass) when a later entry of the MCS reads it, at the MCS
+    boundary and at init. A model that reads neither name has no table and compiles as
+    before; one that reads them only in `@observed` stores none (`getu` rebuilds it from
+    the saved σ).
+  - `max_neighbors` defaults to 16 in 2D and 32 in 3D; the largest value among a model's
+    reads applies. A cell that touches more cells sets `STATUS_CONTACT_OVERFLOW` in the
+    model status word, and the run ends with `ReturnCode.Failure` and a warning naming
+    `max_neighbors` and the MCS at the next host read (as D-150 and D-383).
+  - Planned: `contact_point(a, b)` (per-pair sums of the contact points),
+    `Pre(neighbors)`, a `relation` keyword and `per_length`.
 - Reductions over a cell's sites (`sum`, `mean`, `integral`, `maximum`, …) and over
   populations are maintained or recomputed at the boundary as the compiler decides.
   **Implemented: `integral(x)`.**
@@ -1381,7 +1451,8 @@ end
     along = normal(o),                       # plane from a cell vector o(cell)[1:2]
     clock => (daughter == 1 ? 0.0 : rand(Uniform(0, 1)))   # `daughter` index; parent via Pre
 @create tumor at = density(ρ(position)), when = rand(Bernoulli(p))
-@retire cells(tumor) when = volume < 2, sites => neighbors    # planned; => medium works
+@retire cells(tumor) when = volume < 2,
+    sites => argmax(common_surface_area(id, n) for n in neighbors(id))   # longest interface
 @terminate when = count(cells(tumor)) == 0
 ```
 

@@ -308,6 +308,15 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
         )
         x = Symbolics.substitute(_unwrap(x), ints; fold = Val(false))
     end
+    # neighbor folds and `common_surface_area` (#172) read the contact table, exact between
+    # sweeps
+    between_copies || !_reads_neighbors(x) || throw(
+        PottsCompileError(
+            "`neighbors(…)` and `common_surface_area(a, b)` are not available in $what: \
+                they read the contact table, exact between sweeps, for cell updates and \
+                equations, lifecycle rules, link rules and @observed"
+        )
+    )
     x, pops = _strip_populations(x)
     for p in pops                                  # population bodies have their own scope
         n, body, cond = arguments(p)
@@ -1373,6 +1382,7 @@ function _compile_bound(
     isempty(interface_terms) || (radius_read = max(radius_read, rad(contact_spec)))
     # D-150
     fold_radius, contact_trackers = _check_contact_folds(sys, relations, contact_spec, lat)
+    _check_neighbor_folds(sys, contact_spec, lat)
     radius_read = max(radius_read, fold_radius)
     # per-copy reads anchored at the target count from it; at the source, from the source
     # (CorePotts adds the proposal radius: `reach`)

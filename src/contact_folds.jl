@@ -336,15 +336,19 @@ _is_one_of(op, ops::Vector{Any}) = any(o -> o === op, ops)
 """Whether `x` draws (`rand()`, `randn()`, `randn(μ, σ; lower_bound)`)."""
 _has_draw(x) = _has_any_op(x, _DRAW_OPS)
 
-"""Every expression of the model's statements, for walks that look for a feature."""
-function _statement_exprs(sys::PottsSystem)
+"""
+Every expression of the model's statements, for walks that look for a feature. With
+`observed = false` the `@observed` right sides are left out.
+"""
+function _statement_exprs(sys::PottsSystem; observed::Bool = true)
+    obs = observed ? _p(sys, :observed) : ()
     return Any[
         (u.eq.rhs for u in _p(sys, :updates))..., (u.eq.lhs for u in _p(sys, :updates))...,
         (eq.rhs for eq in _p(sys, :equations))..., (d.when for d in _p(sys, :divisions))...,
         (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
         (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
-        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in _p(sys, :observed))...,
+        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in obs)...,
         (e.expr for e in _p(sys, :energies))..., (d.expr for d in _p(sys, :drives))...,
         (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
         _p(sys, :sweep).temperature,
@@ -357,14 +361,16 @@ end
 Whether the model's state carries a status word: it has a bounded draw or a fold that can
 fail (`argmax` over nothing, `only` over no element or several).
 """
-_has_status_word(sys::PottsSystem) = _has_bounded_draw(sys) || _has_checked_fold(sys)
+function _has_status_word(sys::PottsSystem)
+    return _has_bounded_draw(sys) || _has_checked_fold(sys) || _neighbor_capacity(sys) > 0
+end
 
 function _has_checked_fold(sys::PottsSystem)
     _may_have(sys, :checked) || return false
     found = Ref(false)
     for x in _statement_exprs(sys)
         _walk(x) do y
-            (iscall(y) && operation(y) in (gather, population)) || return
+            (iscall(y) && operation(y) in (gather, population, neighbor_fold)) || return
             get(info(arguments(y)[1]).options, :op, nothing) in (:argmax, :only) &&
                 (found[] = true)
         end

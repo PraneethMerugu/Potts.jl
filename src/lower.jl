@@ -148,6 +148,8 @@ function lower(x, env::LowerEnv)
     op === gather && return _lower_gather(args, env)
     op === _connected && return _lower_connected(args, env)
     op === population && return _lower_population(args, env)
+    op === neighbor_fold && return _lower_neighbor_fold(args, env)
+    op === cell_contact && return _lower_cell_contact(args, env)
     op === laplacian && throw(
         PottsCompileError(
             "`laplacian` is a field operator: the field compiler lowers it in a field's " *

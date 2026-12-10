@@ -804,17 +804,26 @@ end
             @test e isa Potts.PottsCompileError
             @test occursin("`$n` is bound only in interfaces terms", sprint(showerror, e))
         end
-        # between sweeps the name is left to its between-sweep meaning (#172): not this
-        # refusal
+        # between sweeps the name is the between-sweep `common_surface_area(a, b)` (#172,
+        # D-392): the model builds and the value is the interface with the medium
         @potts_model ICsaObs begin
             @kinds medium cell
             @lattice Lattice((36, 30))
             @energy contacts => 1.0
-            @observed n ~ common_surface_area
+            @observed begin
+                n(cell) ~ common_surface_area(id, 0)
+                m(cell) ~
+                    sum(common_surface_area(id, k) for k in neighbors(id; medium = true))
+            end
             @sweep Metropolis(; temperature = 6.0)
         end
-        msg = refusal_text(() -> build(ICsaObs))
-        @test !occursin("bound only in interfaces terms", msg)
+        @test refusal(() -> build(ICsaObs)) === nothing
+        obs = ICsaObs(; name = :m)
+        σo = zeros(Int32, 36, 30)
+        σo[10:14, 10:14] .= 1
+        po = PottsProblem(obs, [ownership => σo, kind => [1]], (0, 2))
+        sol = solve(po, SequentialCPM())
+        @test sol[obs.n][end][1] > 0 && sol[obs.n][end] == sol[obs.m][end]
         # `max_neighbors` below 1
         @test refusal(() -> Potts.interfaces(1, 1; max_neighbors = 0)) isa ArgumentError
         # control: the reference model builds

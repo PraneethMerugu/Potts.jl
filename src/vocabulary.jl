@@ -1297,7 +1297,7 @@ function _fold_or_gather(fold, body, R, s, cond; kws...)
     R isa ShellRelation && return _shell_fold(fold, body, Around(R, s), cond; kws...)
     R isa Union{CorePotts.AbstractRelationSpec, RelationRef} &&
         return _gather(fold, body, Around(R, s), cond; kws...)
-    (isempty(kws) || (_symbolic_kws(fold) && (R === cells || R === members))) ||
+    (isempty(kws) || (_symbolic_kws(fold) && (R in (cells, members, neighbors)))) ||
         return if cond === nothing
         _plain_fold(fold)((body(n) for n in R(s)); kws...)
     else
@@ -1308,6 +1308,8 @@ function _fold_or_gather(fold, body, R, s, cond; kws...)
     R === cells && return _population(fold, body, cells(s), cond; kws...)
     # a cluster's members (R6)
     R === members && return _population(fold, body, members(s), cond; kws...)
+    # a cell's neighbors (#172)
+    R === neighbors && return _neighbor_fold(fold, body, neighbors(s), cond; kws...)
     _plain_fold(fold)
     return if cond === nothing
         fold(body(n) for n in R(s))
@@ -1323,12 +1325,14 @@ plain Julia.
 function _fold_iter(fold, body, itr, cond; kws...)
     itr === cells && (itr = CellDomain(Int[]))
     pop = itr isa _Population
-    (isempty(kws) || (pop && _symbolic_kws(fold))) || return if cond === nothing
+    nb = itr isa NeighborsDomain
+    (isempty(kws) || ((pop || nb) && _symbolic_kws(fold))) || return if cond === nothing
         _plain_fold(fold)((body(n) for n in itr); kws...)
     else
         _plain_fold(fold)((body(n) for n in itr if cond(n)); kws...)
     end
     pop && return _population(fold, body, itr, cond; kws...)
+    nb && return _neighbor_fold(fold, body, itr, cond; kws...)
     # a cell's contacts (D-150)
     itr isa ContactDomain && return _contact_fold(fold, body, itr, cond)
     _plain_fold(fold)
@@ -2265,9 +2269,11 @@ and `kind[b]` in `k2`, once per pair (D-386, W5.3d).
 
 Two cells touch when at least one pair of their sites are neighbors over the model's
 `contact` relation. In `E`:
-- `common_surface_area` is the number of such site pairs (each unordered site pair once;
-  a weighted `contact` relation is refused). `common_surface_area(a, b)` is the same
-  value.
+- `common_surface_area` is the shared interface of the pair: the sum of the relation's
+  weights over the links between the two cells (each unordered site pair once). A
+  weighted `contact` relation is refused, so here it is the number of such site pairs,
+  the value `common_surface_area(a, b)` gives between sweeps (D-392).
+  `common_surface_area(a, b)` is the same value.
 - `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
   from the long axis of `a` (the axis `orientation` reports), measured from the centroid
   of `a`; `axis_distance(b, interface_centroid)` is the same for `b`. The mean contact
@@ -2281,9 +2287,10 @@ When a pair matches the filter in one order only, `E` is evaluated in that order
 matches in both orders and `E` is not symmetric in `a` and `b`, the energy of the pair is
 the mean of the two orders.
 
-The model keeps a per-pair contact store of `max_neighbors` slots per cell. A cell must
-touch at most that many cells within one MCS: a full row fails the run with a message
-that names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
+The model keeps a per-pair contact store of `max_neighbors` slots per cell (default 16;
+a between-sweep `neighbors(…)` read defaults to 16 in 2D and 32 in 3D). A cell must touch
+at most that many cells within one MCS: a full row fails the run with a message that
+names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
 have `@divide`, `@transition`, `@create`, `@retire` or `@convert` yet. The energy change
 of a copy is exact on `SequentialCPM`, and on `CheckerboardCPM` on one thread or for a
 phase of at most 256 blocks (D-370). With more threads or on a device, concurrent work
@@ -4213,6 +4220,168 @@ struct MembersDomain
 end
 members(cl, kinds::_KindArg...) = MembersDomain(cl, _flat_kinds(kinds))
 
+"""
+    neighbors(r; medium = false, max_neighbors)
+
+The fold domain of the distinct alive cells that touch the cell that reference `r` names
+over the contact relation (#172), in increasing cell number. A reference of 0 or of a dead
+cell gives no elements. The generator's variable is the neighbor, a reference: `x[n]`,
+`kind[n]`, `common_surface_area(id, n)`. Bare names in the body keep naming the enclosing
+cell, as in a fold over a relation:
+`sum(common_surface_area(id, n) * (u[n] - u) for n in neighbors(id))`.
+
+By default the medium is not an element; `common_surface_area(r, 0)` is the interface with
+the medium. With `medium = true` the medium is one more element, the reference 0, first and
+only when the cell touches the medium: there `common_surface_area(id, n)` is the interface
+with the medium, a cell variable `x[n]` reads 0 and `kind[n]` is the medium kind. So
+`sum(common_surface_area(id, n) for n in neighbors(id; medium = true))` is the cell's
+perimeter on an unweighted contact relation.
+
+`argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of longest
+interface, or 0 when the cell has no neighbor; ties go to the lowest number. With
+`medium = true` it may return 0 for the medium, when the interface with the medium is the
+longest (or tied for it).
+
+Over an empty set (a cell without neighbors, and without the medium when it is an element),
+`sum` and `count` are 0, `mean` is 0, `minimum` is `typemax` (`Inf`), `maximum` is
+`typemin` (`-Inf`), `any` is `false`, `all` is `true` and `argmax` is 0; `only` fails the
+run unless exactly one element matches.
+
+Porting notes: CompuCell3D's `NeighborTracker` lists the medium as a `None` entry, so a
+loop with an `if neighbor:` guard is the default form, and a loop that counts the list
+(`len`) or has a medium branch is `medium = true` (or `common_surface_area(id, 0)` for the
+medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
+`noflux-cell-medium` is set: its default is `medium = true`.
+
+Between sweeps only: cell updates and cell equations, lifecycle conditions, `@retire`
+destinations and values, `@transition` values, division planes, link rules and
+`@observed`. Division state rules and `@create` values refuse them: they run in a
+lifecycle round, which reads the table from before the round (the parent's row predates
+the split, a new cell has no row). In a model with a `@retire … sites => ref` rule,
+division planes and `@transition` values refuse them too: a destination that divides or
+changes kind in the same MCS does so in a second round, after the join, when its row still
+lists the removed cell. The neighbors come from a contact table rebuilt from σ when it is
+read (as `integral(x)` is), so they are exact there.
+`max_neighbors` (a positive integer; default 16 in 2D, 32 in 3D) is the number of neighbor
+cells a cell may have (the medium element does not count); the largest value among a
+model's reads applies. A cell with more fails the run with `ReturnCode.Failure` and a
+warning that names `max_neighbors`.
+"""
+struct NeighborsDomain
+    anchor::Any
+    medium::Bool
+    # 0: the lattice default
+    max_neighbors::Int
+end
+function neighbors(
+        r; medium::Bool = false, max_neighbors::Union{Integer, Nothing} = nothing
+    )
+    max_neighbors === nothing || max_neighbors > 0 || throw(
+        ArgumentError(
+            "`neighbors(…; max_neighbors = $max_neighbors)`: `max_neighbors` is a positive \
+                integer"
+        )
+    )
+    return NeighborsDomain(
+        _unwrap(_symarg(r)), medium, max_neighbors === nothing ? 0 : Int(max_neighbors)
+    )
+end
+"""
+`neighbor_fold(n, anchor, body, cond)`: fold of `body` over the neighbors `n` of the cell
+`anchor` names (`neighbors(anchor)`, #172).
+"""
+neighbor_fold(n, a, b, c) = throw(ArgumentError("`neighbors` is symbolic-only"))
+Symbolics.@register_symbolic neighbor_fold(n, a, b, c)
+"""`cell_contact(a, b)`: the contact measure of the cells two references name (#172)."""
+cell_contact(a, b) = throw(ArgumentError(_GEOMETRY_DEFAULT("common_surface_area(a, b)")))
+Symbolics.@register_symbolic cell_contact(a, b)
+"""
+    common_surface_area(a, b)
+
+The shared interface of the cells that references `a` and `b` name: the sum of the
+contact relation's weights over the links `(s, s′)` with `s` in `a` and `s′` in `b`. On an
+unweighted relation it is the number of contact links. It is symmetric.
+`common_surface_area(a, 0)` is `a`'s interface with the medium, and the value is 0 for
+cells that do not touch, a dead referent, or `a == b`. It is read where `neighbors` is
+(between sweeps, #172), from the same contact table: a cell keeps at most `max_neighbors`
+neighbors (default 16 in 2D, 32 in 3D), and a cell with more fails the run.
+
+In an `interfaces(k1, k2)` energy term, the bare `common_surface_area` (or
+`common_surface_area(a, b)`) is the same quantity for the term's pair `a`, `b`, read from
+the term's per-pair store (`max_neighbors` default 16; 2D only; an unweighted relation).
+Elsewhere in copy-time scopes (energies, drives, constraints, `@on_copy`, the
+temperature) the name is refused (D-392). Between sweeps the bare name is refused: write
+`common_surface_area(a, b)`.
+"""
+function common_surface_area(a, b)
+    Threads.atomic_add!(_FOLDS_BUILT, 1)
+    return Symbolics.wrap(cell_contact(_symarg(a), _symarg(b)))
+end
+function common_surface_area(args...; kws...)
+    throw(
+        ArgumentError(
+            "`common_surface_area` takes two cell references, \
+                `common_surface_area(id, n)` (the medium is 0)"
+        )
+    )
+end
+"""A bare `common_surface_area` in a model body: in an `interfaces` term the `let` binds the
+built-in, which passes through; elsewhere it is this function, refused (#172)."""
+function _bare_csa(::typeof(common_surface_area))
+    throw(
+        ArgumentError(
+            "a bare `common_surface_area` is the pair quantity of an `interfaces` term \
+                only; between sweeps write `common_surface_area(a, b)` with two cell \
+                references, such as `common_surface_area(id, n)` (the medium is 0)"
+        )
+    )
+end
+_bare_csa(x) = x
+
+# `fold(body(n) for n in neighbors(r) if cond(n))`
+function _neighbor_fold(fold, body, d::NeighborsDomain, cond; kws...)
+    op = nameof(fold)
+    op in _POPULATION_FOLDS ||
+        throw(ArgumentError("`$op` over `neighbors` is not supported; use one \
+            of $_POPULATION_FOLDS"))
+    opts = _fold_options(op, kws)
+    Threads.atomic_add!(_FOLDS_BUILT, 1)
+    op in (:argmax, :only) && Threads.atomic_add!(_CHECKED_BUILT, 1)
+    name = Symbol(:nb_, _next_number!())
+    n = _tag(
+        _sym(name), Entity(
+            :bound_cell, :n, nothing,
+            (; op, kinds = Int[], neighbors = d.max_neighbors, medium = d.medium, opts...)
+        )
+    )
+    b = body(n)
+    c = cond === nothing ? true : cond(n)
+    _warn_unbound_neighbor_body(b, c, n, op)
+    return _picked(neighbor_fold(n, d.anchor, b, c), n, b)
+end
+
+# A body that reads a bare cell quantity and never names the neighbor is the enclosing
+# cell's value once per neighbor: almost always `x` written for `x[n]` (bare names do not
+# name the element in a neighbors fold, unlike a fold over `cells(k)`)
+function _warn_unbound_neighbor_body(b, c, n, op)
+    nn = _unwrap(n)
+    names(y) = (f = Ref(false); _walk(z -> (isequal(z, nn) && (f[] = true)), y); f[])
+    (names(b) || names(c)) && return nothing
+    bare = Any[
+        (info(v).name for v in _bare_vars(b) if info(v).role === :cell)...,
+        (k for k in _bare_builtins(b) if k in (:volume, :surface, :kind, :id))...,
+    ]
+    isempty(bare) && return nothing
+    @warn string(
+        "`", op, "(… for n in neighbors(…))`: the body reads `", first(bare),
+        "` of the enclosing cell and never names the neighbor `n`; in a neighbors fold a ",
+        "bare name is the enclosing cell's (write `x[n]` for the neighbor's value)"
+    )
+    return nothing
+end
+Base.argmax(f, d::NeighborsDomain) = _neighbor_fold(argmax, f, d, nothing)
+Base.only(d::NeighborsDomain) = _neighbor_fold(only, identity, d, nothing)
+
 # `argmax(f, cells(k))`, `only(cells(k))`: Julia's forms over a population, the element
 const _Population = Union{CellDomain, SiteDomain, MembersDomain}
 Base.argmax(f, d::_Population) = _population(argmax, f, d, nothing)
@@ -4408,7 +4577,8 @@ const DSL = (;
     centroid = _centroid, displacement = _displacement, integral = _integral,
     dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,
     window_mean = _window_mean,
-    CellRef, alive, sibling, root, members, Fresh, created = CONVERT_CREATED, transfer,
+    CellRef, alive, sibling, root, members, neighbors, common_surface_area, Fresh,
+    created = CONVERT_CREATED, transfer,
     minimum_image = _minimum_image, separation = _separation, ismember,
     neighbor = _primed, angles = _angles, prev = _rel_prev, next = _rel_next,
     rank = _rel_rank, linked = _rel_linked, interfaces, axis_distance,

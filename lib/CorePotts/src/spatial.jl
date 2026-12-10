@@ -615,6 +615,16 @@ function _units_for(::Type{T}, rel, n, backend) where {T <: AbstractFloat}
     end
     return (; u.e, u.q, paired = Val(_paired(backend)))
 end
+"""
+    contact_scratch(T, rel) -> Bool
+
+Whether [`ContactPhase`](@ref) over relation `rel` in a state of number type `T` sums in
+integer units, and so needs the `#ct_` scratch columns of [`empty_contacts`](@ref): a
+weighted relation in a float table, or a Float16 table. The answer does not depend on the
+number of cells or the backend.
+"""
+contact_scratch(::Type{T}, rel) where {T} = _units_for(T, rel, 1, CPU()) !== nothing
+
 function _unit_weights(::Relation{N, K}, n) where {N, K}
     e = 62 - _reduce_bits(n) - (exponent(Float64(K)) + 1) - 1
     return (; e, q = ntuple(_ -> Int64(1) << e, Val(K)))
@@ -807,8 +817,8 @@ Return an empty contact table to merge into the cell state, filled by
 
 The columns are:
 
-- `contact_nbr[k, c]`: the neighbor in slot `k` of cell `c` (`0` for an empty slot); the
-  rows are in no fixed order.
+- `contact_nbr[k, c]`: the neighbor in slot `k` of cell `c` (`0` for an empty slot); a row
+  holds its neighbors in increasing number, then its empty slots.
 - `contact_measure[k, c]`: the shared weighted bond count.
 - `contact_medium[c]`: the interface with the medium.
 - `contact_overflow[c]`: the bonds dropped because `c`'s row was full. A nonzero value
@@ -848,11 +858,17 @@ const _CT_HI = Symbol("#ct_hi")
 Construct a phase that rebuilds the contact table of [`empty_contacts`](@ref) from `σ` on
 the device.
 
-Rows are built with atomic insertion, so the order of the slots varies; query the table
-with [`contact_slot`](@ref) and `contact_measure(cell, a, b)`. The measures do not depend
+Rows are built with atomic insertion, then each row is sorted by neighbor number, so the
+filled slots come first, in increasing neighbor number, whatever the order of the
+insertions; query the table with [`contact_slot`](@ref) and
+`contact_measure(cell, a, b)`. The measures do not depend
 on the order: a weighted relation in a float table is summed in integer weight units, and
 unit weights are integer counts. A weighted relation needs the `#ct_` columns of
-`empty_contacts`; without them the phase throws an `ArgumentError`.
+`empty_contacts`; without them the phase throws an `ArgumentError`. A link dropped because
+a row is full adds to `contact_overflow` and, when `st.model` has a status word
+([`MODEL_STATUS`](@ref CorePotts.MODEL_STATUS)), sets
+[`STATUS_CONTACT_OVERFLOW`](@ref CorePotts.STATUS_CONTACT_OVERFLOW) in it, which fails the
+run at the next host read.
 
 # Arguments
 - `relation::Symbol = :contact`: the name of the relation in the run context.
@@ -862,7 +878,7 @@ See also [`empty_contacts`](@ref).
 struct ContactPhase{R} end
 ContactPhase(relation::Symbol = :contact) = ContactPhase{relation}()
 
-@inline function _contact_body!(i, nbr, measure, medium, overflow, σ, lat, r, u, sc)
+@inline function _contact_body!(i, nbr, measure, medium, overflow, σ, lat, r, u, sc, status)
     # bounds: i ≤ nsites = length(σ); a ≤ capacity, the columns of nbr and measure
     a = @inbounds σ[i]
     return if a != 0
@@ -891,6 +907,7 @@ ContactPhase(relation::Symbol = :contact) = ContactPhase{relation}()
             end
             if slot == 0
                 Atomix.@atomic overflow[a] += Int32(1)
+                _set_status!(status, STATUS_CONTACT_OVERFLOW)
             else
                 _ct_add!(u, sc, measure, CartesianIndex(slot, a), slot, a, w)
             end
@@ -955,15 +972,49 @@ function (ph::ContactPhase{R})(st, p, ctx, key, mcs, backend) where {R}
         (
             c.contact_nbr, c.contact_measure, c.contact_medium,
             c.contact_overflow, st.ownership, ctx.lattice, rel, u, sc,
+            _model_status_word(st.model),
         )
     )
-    u === nothing && return 5
+    if u !== nothing
+        Exec.launch!(
+            backend, _contact_fold_body!, size(c.contact_measure, 2),
+            (c.contact_measure, c.contact_medium, sc, u)
+        )
+    end
     Exec.launch!(
-        backend, _contact_fold_body!, size(c.contact_measure, 2),
-        (c.contact_measure, c.contact_medium, sc, u)
+        backend, _contact_sort_body!, size(c.contact_nbr, 2),
+        (c.contact_nbr, c.contact_measure)
     )
-    return 6
+    return u === nothing ? 6 : 7
 end
+
+# cell a's row in increasing neighbor number (an insertion sort of its filled slots, which
+# precede the empty ones), so a fold over the row runs in an order that does not depend
+# on the order of the insertions
+@inline function _contact_sort_body!(a, nbr, measure)
+    D = size(nbr, 1)
+    # bounds: j, k ≤ D = size(nbr, 1) = size(measure, 1); a ≤ the columns of both
+    for j in 2:D
+        b = @inbounds nbr[j, a]
+        b == 0 && break
+        m = @inbounds measure[j, a]
+        k = j
+        while k > 1 && (@inbounds nbr[k - 1, a]) > b
+            @inbounds nbr[k, a] = nbr[k - 1, a]
+            @inbounds measure[k, a] = measure[k - 1, a]
+            k -= 1
+        end
+        @inbounds nbr[k, a] = b
+        @inbounds measure[k, a] = m
+    end
+    return nothing
+end
+
+# the model status word of `model` (a `NamedTuple`), or `nothing`
+function _model_status_word(model::NamedTuple)
+    return haskey(model, MODEL_STATUS) ? getfield(model, MODEL_STATUS) : nothing
+end
+_model_status_word(model) = nothing
 
 """
     contact_slot(cell, a, b) -> Int
