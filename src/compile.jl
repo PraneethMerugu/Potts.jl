@@ -755,9 +755,20 @@ function _compile_bound(
                 u.every == 1 ||
                     throw(PottsCompileError("`Every` does not apply to @on_copy updates: \
                         they run at every accepted copy"))
-                _check_names(u.eq.rhs, _PROPOSAL_BUILTINS, "an on-copy update")
-                _check_copy_geometry(u.eq.rhs, "an on-copy update")
-                _check_ref_sources(u.eq.rhs, "on-copy updates")
+                # a neighbor write's filter is evaluated at the copy, as its right side
+                w = _neighbor_write(u)
+                for x in (u.eq.rhs, (w === nothing ? () : (w.cond,))...)
+                    _check_names(x, _PROPOSAL_BUILTINS, "an on-copy update")
+                    _check_copy_geometry(x, "an on-copy update")
+                    _check_ref_sources(x, "on-copy updates")
+                    # the commit may run in parallel (checkerboard): no whole-cell search
+                    _reads_global(x) && throw(
+                        PottsCompileError(
+                            "@on_copy: `connected(…; rule = Global())` reads the whole \
+                                cell; use it in @constraint or @drive"
+                        )
+                    )
+                end
                 _is_ref(arguments(lhs)[2]) && throw(
                     PottsCompileError(
                         "@on_copy writes `$(_indexed_string(lhs))` through a reference; " *
@@ -1004,7 +1015,9 @@ function _compile_bound(
                 d.expr
                     for d in _p(sys, :drives)
             )...,
-            (u.eq.rhs for u in _p(sys, :updates))..., (
+            (u.eq.rhs for u in _p(sys, :updates))...,
+            # a neighbor write's filter is in its left side (`x[gather(n, …, cond)]`)
+            (u.eq.lhs for u in _p(sys, :updates) if u.phase === :on_copy)..., (
                 eq.rhs
                     for eq in _p(sys, :equations)
             )...,
@@ -2700,7 +2713,12 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             (d -> d.expr, _p(sys, :drives)), (
                 c -> c.kind === :expr ? c.expr : 0, _p(sys, :constraints),
             ),
-            (u -> u.eq.rhs, _p(sys, :updates)), (eq -> eq.rhs, _p(sys, :equations)),
+            # an on-copy left side holds a neighbor write's filter
+            (
+                u -> u.phase === :on_copy ? Any[u.eq.rhs, u.eq.lhs] : u.eq.rhs,
+                _p(sys, :updates),
+            ),
+            (eq -> eq.rhs, _p(sys, :equations)),
             (
                 d -> [
                     d.when; _along_exprs(d); [r for (_, r) in d.rules if !(r isa Split)]

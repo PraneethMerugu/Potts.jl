@@ -233,11 +233,12 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   around the target, where an optional filter holds:
   `(O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)`.
   Every value is computed from the state before the copy's writes, so the line may read a
-  neighbor-written variable only at `target`, or its own variable at its own `n`. A
-  variable has one neighbor write and otherwise only a write at the target, the relation
-  must not include the target, and no energy may read the variable. A relation that
-  aliases on a short periodic axis (shorter than twice its radius plus one) is an error at
-  build. The right side is evaluated once for each written site, so its cost scales with
+  neighbor-written variable only at `target`, or its own variable at its own `n`. The
+  filter is evaluated with the right side, so a shape descriptor or `displacement(c, k)`
+  in it reads the cell before the copy, as in a drive. A variable has one neighbor write
+  and otherwise only a write at the target, the relation must not include the target, and
+  no energy may read the variable. A relation that aliases on a short periodic axis
+  (shorter than twice its radius plus one) is an error at build. The right side is evaluated once for each written site, so its cost scales with
   the size of the relation. `SequentialCPM` runs the writes exactly. `CheckerboardCPM`
   widens its spacing by the relation's radius, so no two work items read or write each
   other's sites (exact per copy); on a minimal multi-seed case its kinetics match
