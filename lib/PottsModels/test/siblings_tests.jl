@@ -1,3 +1,36 @@
+@testitem "interfaces(k, k): the Zajac sibling, with α = 0 as the control" setup = [
+    SiblingsSetup,
+] tags = [
+    :pottsmodels, :core,
+] begin
+    @testset "interfaces(k, k): the Zajac sibling, with α = 0 as the control" begin
+        # a 3 × 3 block of 8 × 8 cells
+        σ = zeros(Int32, 40, 40)
+        for (k, (i, j)) in enumerate(Iterators.product(0:2, 0:2))
+            σ[8 + 8i .+ (1:8), 8 + 8j .+ (1:8)] .= k
+        end
+        p = PottsProblem(
+            ZajacCells(; name = :z), [ownership => σ, kind => fill(:cell, 9)], (0, 1)
+        )
+        @test selfcheck(p) < 1.0e-9
+        # the nematic order |⟨ε e^{2iθ}⟩| of the cells, averaged over MCS 200 to 300 and 8
+        # seeds (calibration, three disjoint seed sets: 0.37, 0.41, 0.45 with the term
+        # against 0.18, 0.22, 0.28 without)
+        function order(α)
+            return mean(1:8) do seed
+                sol = solve(
+                    remake(p; tspan = (0, 300), p = [:α => α], seed), SequentialCPM();
+                    saveat = 200:20:300
+                )
+                mean(k -> hypot(mean(sol[:nx][k]), mean(sol[:ny][k])), eachindex(sol.u))
+            end
+        end
+        aligned, free = order(1.0), order(0.0)
+        @test aligned > 0.3
+        # control: without the term the axes order less
+        @test aligned > free + 0.1
+    end
+end
 # Generality guardrail (D-051 R0, review §6 (e)): for every published model, a sibling built
 # only from public primitives. The sibling is another tool's variant of the model's defining
 # mechanism. It must build, pass the ΔH self-check and show its mechanism. A published
@@ -588,6 +621,34 @@ end
         contacts => J[kind, neighbor_kind]
     end
     @observed align(cell) ~ eccentricity * cos(2 * (orientation - θ₀))
+    @sweep Metropolis(; temperature = T)
+end
+# Zajac 2003 (Model 12) scaled down, before a published model uses `interfaces(k, k)`
+# (W5.3d, D-386): 9 cells of 64 sites with the area and polar-moment shape constraints and
+# the contact cost J − (α ε r sin θ)(α′ ε′ r′ sin θ′) at the mean contact point. The term
+# turns elongated neighbors side by side, which raises the nematic order of the long axes.
+@potts_model ZajacCells begin
+    @kinds medium cell
+    @parameters begin
+        T = 8.0
+        V₀ = 64.0
+        κ = 0.005
+        P₀ = 820.0
+        α = 1.0
+        J[kind, kind] = [0.0 16.0; 16.0 8.0]
+    end
+    @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells(cell) => (volume - V₀)^2 + κ * (polar_moment - P₀)^2
+        contacts => J[kind, neighbor_kind]
+        interfaces(cell, cell) => -common_surface_area *
+            (α * eccentricity[a] * axis_distance(a, interface_centroid)) *
+            (α * eccentricity[b] * axis_distance(b, interface_centroid))
+    end
+    @observed begin
+        nx(cell) ~ eccentricity * cos(2 * orientation)
+        ny(cell) ~ eccentricity * sin(2 * orientation)
+    end
     @sweep Metropolis(; temperature = T)
 end
 @potts_model SpreadCells begin

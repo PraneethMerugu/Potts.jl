@@ -202,6 +202,7 @@ expression may refer to:
 | `sites` | every lattice site | `owner`, `kind`, `position`, any `x(site)`, fields `c` at the site |
 | `contacts` / `contacts(relation)` | every **unordered** neighbouring pair `{s, s′}` with `owner[s] ≠ owner[s′]`, counted once (CompuCell3D convention) | `kind`, `kind′`, `owner`, `owner′`, `weight`; any site or field variable as `x` (its value at `s`) and `x′` (at `s′`), read where the term is evaluated (see below); and **cell state of both owners** `y[owner]`, `y[owner′]` (makes the term non-local: its cells join the checkerboard claim set) |
 | `edges(relationship)` | every edge of that relationship | `a`, `b` (cells; reserved: no declaration (kind, kind class, parameter, variable, observed, relation, relationship, component) may be named `a` or `b`, D-075 Q8, D-076), `distance`, that relationship's edge variables |
+| `interfaces(k₁, k₂; max_neighbors = 16)` | every pair of touching cells `a`, `b` of those kinds (not the medium), once; 2D lattices only (§12.4) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, `axis_distance(b, interface_centroid)`; the moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `α[kind[b]]`, `x[a]`) |
 | `clusters(kinds…)` | every compartment cluster whose root cell is of those kinds (§12.7a) | `cluster_volume`, `cluster_surface`, `kind`, `id` |
 
 There is no `model` energy domain (earlier drafts listed one; D-209).
@@ -1203,6 +1204,27 @@ Each is exact per copy in a cell energy (`CorePotts.<name>_after`, the target si
 descriptor before the copy, 0 for the medium. A reference (`x[partner]`) cannot read them;
 keep the value in a cell variable between sweeps. A query of a descriptor on a model that
 reads none (so keeps no moment trackers) is refused with that remedy.
+
+**Implemented (W5.3d, D-386):** an `interfaces(k₁, k₂) => E` term sums `E` over every pair
+of touching cells `a`, `b` of those kinds, once, on a 2D lattice. The model keeps a
+per-pair contact store (D-383) of `max_neighbors` slots per cell, and in `E`:
+
+- `common_surface_area` (or `common_surface_area(a, b)`): the number of links of the pair
+  in the `contact` relation.
+- `interface_centroid`: the pair's mean contact point, the mean of the midpoints of its
+  links. It is read only as the argument of `axis_distance`.
+- `axis_distance(c, interface_centroid)`, for `c` = `a` or `b`: the distance of that point
+  from the long axis of `c` through its centroid, `|r × â|`, with `r` the offset of the
+  point from the centroid and `â` the unit major axis that `orientation` reports. It is
+  Zajac's `r sin θ` (12b Eq. 2), taken at the mean contact point, the provisional reading
+  of D-386; a per-link average of `r sin θ` is only a test reference.
+
+Zajac's contact cost is
+`interfaces(cell, cell) => -common_surface_area * (α * eccentricity[a] *
+axis_distance(a, interface_centroid)) * (α * eccentricity[b] * axis_distance(b,
+interface_centroid))`. The energy change of a copy recomputes every pair of `old` and
+`new`, before and after, from the store and the moment sums: exact on `SequentialCPM`, and
+on `CheckerboardCPM` with the live reads of D-370.
 
 ### 12.5 Fields
 
