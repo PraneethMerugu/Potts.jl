@@ -127,6 +127,7 @@ const _BOUND_BUILTINS = (
     :polar_moment, :local_components, :ring_arcs,
     :ring_cells, :ring_medium, :direction, :euler,
     :largest_piece, :birth, :pivot, :angle, :curvature, :daughter,
+    :common_surface_area, :interface_centroid,
 )
 # Primed spellings of `neighbor_kind` and `neighbor_owner`, bound as aliases in model bodies
 const _PRIMED_ALIASES = (
@@ -138,8 +139,7 @@ function _reserved_names()
     return Set{Symbol}(
         [
             _BOUND_BUILTINS..., first.(_PRIMED_ALIASES)..., keys(DSL)..., :t,
-            :D, :Pre, :name, :euler_full, :pieces_full,
-            :largest_piece_full, :common_surface_area, :interface_centroid,
+            :D, :Pre, :name, :euler_full, :pieces_full, :largest_piece_full,
         ]
     )
 end
@@ -2114,6 +2114,9 @@ Make user syntax symbolic: `x[i…]` → `_index`, `&&`/`||`/`!` → symbolic lo
 `fold(body for n in R(s) if cond)` → a relation gather.
 """
 function rewrite(ex)
+    # `interface_links` is reserved (D-386): every use, indexed or in arithmetic too, is
+    # the typed refusal when the model is built
+    ex === :interface_links && return :(throw(Potts._interface_links_error()))
     ex isa Expr || return ex
     P = :(Potts)
     h = ex.head

@@ -82,8 +82,9 @@ Notes:
       (α[kind[b]] * eccentricity[b] * axis_distance(b, interface_centroid))
   ```
 
-  2D lattices only. A model with an `interfaces` term cannot divide, create, retire or
-  convert cells yet, and its `contact` relation must be unweighted. `interface_links` is
+  2D lattices only. A model with an `interfaces` term cannot have `@divide`,
+  `@transition`, `@create`, `@retire` or `@convert` yet, and its `contact` relation must
+  be unweighted. `interface_links` is
   reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,
   strength)` and `Adhesion(J)` expand to the terms above.

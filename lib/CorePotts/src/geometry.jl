@@ -732,9 +732,18 @@ end
 # Within the cell-size bounds the terms stay below 2^63, so P² + Q² < 2^127 and cannot
 # overflow Float32 (floatmax ≈ 2^128).
 @inline _axis_radius(P, Q) = sqrt(P * P + Q * Q)
+# The sums of a cell give τ ≥ R, so 2R/(τ + R) lies in [0, 1]. A live read on the lockless
+# checkerboard (D-370) can mix a partner's sums from before and after a copy that another
+# block commits; such sums can give τ < R and even τ + R < 0 (the eigenvalues
+# (τ ± R)/2 are then negative). The eigenvalues are clamped to 0 as in
+# `_extreme_moments`: λ_min < 0 gives 1 (the `min`), and λ_max = (τ + R)/2 ≤ 0 gives 0, as
+# a cell with λ_max = 0 does. The value is then wrong but finite, never a throw or a NaN.
+# Sums of a cell never reach the second branch, so it changes no consistent value.
 @inline function _stable_eccentricity(τ::T, R::T) where {T}
     R > 0 || return zero(T)
-    return sqrt(min(2R / (τ + R), one(T)))
+    s = τ + R
+    s > 0 || return zero(T)
+    return sqrt(min(2R / s, one(T)))
 end
 
 # The unit major axis (Cartesian) of the terms `(P, Q)` and `R = √(P² + Q²)`: the
@@ -773,10 +782,10 @@ end
     return abs(p[1] * axis[2] - p[2] * axis[1])
 end
 # The angle of the long axis from the exact terms of `_axis_terms` (D-381, amended for
-# #225): `atan(Q, P)/2 = atan(2C_xy, C_xx − C_yy)/2`, without the cancellation of `C_xx − C_yy`
-# in the float covariance near a round cell. It is the angle of `_major_axis`. A round
-# cell (P = Q = 0) gives `atan(0, 0)/2 = 0`. Q is never `-0.0` (an integer converted, or
-# one times √3), so the angle lies in `(−π/2, π/2]`.
+# #225): `atan(Q, P)/2 = atan(2C_xy, C_xx − C_yy)/2`, without the cancellation of
+# `C_xx − C_yy` in the float covariance near a round cell. It is the angle of
+# `_major_axis`. A round cell (P = Q = 0) gives `atan(0, 0)/2 = 0`. Q is never `-0.0` (an
+# integer converted, or one times √3), so the angle lies in `(−π/2, π/2]`.
 @inline function _orientation(::Type{T}, l::Lattice{2}, V, m1, m2) where {T}
     V > 0 || return zero(T)
     P, Q, _ = _axis_terms(T, l, _scaled_covariance(V, m1, m2))

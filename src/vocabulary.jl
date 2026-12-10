@@ -2283,8 +2283,8 @@ the mean of the two orders.
 The model keeps a per-pair contact store of `max_neighbors` slots per cell. A cell must
 touch at most that many cells within one MCS: a full row fails the run with a message
 that names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
-divide, create, retire or convert cells yet. The energy change of a copy is exact on
-`SequentialCPM`.
+have `@divide`, `@transition`, `@create`, `@retire` or `@convert` yet. The energy change
+of a copy is exact on `SequentialCPM`.
 
 # Arguments
 - `k1`, `k2`: kinds or kind classes; the medium (kind 0) is not allowed.

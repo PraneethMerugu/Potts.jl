@@ -320,6 +320,59 @@ end
     end
 end
 
+@testitem "interfaces: a full row during a run and the symmetric fast path" setup = [
+    InterfacesSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts, Test
+    using Potts: CorePotts
+    @testset "interfaces: a full row during a run" begin
+        # each cell of the tiling touches at most 6 cells, so the start state fits 6
+        # slots; at a high temperature a cell soon touches a 7th within one MCS
+        @potts_model Six begin
+            @kinds medium cell
+            @parameters V₀ = 18.0
+            @lattice Lattice((36, 30); neighborhood = Moore(1))
+            @energy begin
+                cells(cell) => 0.1 * (volume - V₀)^2
+                interfaces(cell, cell; max_neighbors = 6) => common_surface_area
+            end
+            @sweep Metropolis(; temperature = 50.0)
+        end
+        p = PottsProblem(Six(; name = :s), tiling_op(), (0, 200); seed = 3)
+        sol = @test_logs (:warn, r"max_neighbors") match_mode = :any solve(
+            p, SequentialCPM(); save_everystep = false
+        )
+        @test sol.retcode == Potts.SciMLBase.ReturnCode.Failure
+        # control: with room for every partner the same run succeeds
+        @potts_model Roomy begin
+            @kinds medium cell
+            @parameters V₀ = 18.0
+            @lattice Lattice((36, 30); neighborhood = Moore(1))
+            @energy begin
+                cells(cell) => 0.1 * (volume - V₀)^2
+                interfaces(cell, cell; max_neighbors = 36) => common_surface_area
+            end
+            @sweep Metropolis(; temperature = 50.0)
+        end
+        p36 = PottsProblem(Roomy(; name = :r), tiling_op(), (0, 200); seed = 3)
+        @test solve(p36, SequentialCPM(); save_everystep = false).retcode ==
+            Potts.SciMLBase.ReturnCode.Success
+    end
+    @testset "interfaces: the symmetric term has no mean of two orders" begin
+        # `(E(a, b) + E(b, a)) / 2`, the form of a term that is not symmetric
+        mean2(x) = x isa Expr && (
+            (
+                x.head === :call && length(x.args) == 3 && x.args[1] === :/ &&
+                    x.args[3] == 2 && x.args[2] isa Expr && x.args[2].head === :call &&
+                    x.args[2].args[1] === :+
+            ) || any(mean2, x.args)
+        )
+        @test !mean2(Potts.generated_code(ZajacI(; name = :z)).delta_H)
+        # control: the term that is not symmetric has it
+        @test mean2(Potts.generated_code(AsymI(; name = :a)).delta_H)
+    end
+end
+
 @testitem "interfaces: refusals" setup = [InterfacesSetup] tags = [:potts, :symbolic] begin
     using Potts, Test
     using Potts: CorePotts
@@ -448,6 +501,60 @@ end
         end
         msg = refusal_text(() -> build(IDiv))
         @test occursin("@divide", msg) && occursin("not rebuilt", msg)
+        # a kind change by `@transition` (a lifecycle phase too; #215 lifts this)
+        @potts_model ITr begin
+            @kinds medium cell other
+            @lattice Lattice((36, 30))
+            @energy interfaces(cell, cell) => common_surface_area
+            @transition cells(cell) => other when = mcs == 2
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        msg = refusal_text(() -> build(ITr))
+        @test occursin("@transition", msg) && occursin("not rebuilt", msg)
+        # `interface_links` indexed or in arithmetic: the same refusal
+        @potts_model ILinksIdx begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy interfaces(cell, cell) => interface_links[1] * common_surface_area
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        @potts_model ILinksMul begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy interfaces(cell, cell) => 2 * interface_links
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        for M in (ILinksIdx, ILinksMul)
+            e = refusal(() -> build(M))
+            @test e isa Potts.PottsCompileError && occursin("D-386", sprint(showerror, e))
+        end
+        # the pair's names outside an interfaces term
+        @potts_model ICsaOut begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy cells(cell) => common_surface_area
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        @potts_model ICsaEdge begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy contacts => common_surface_area
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        @potts_model ICentOut begin
+            @kinds medium cell
+            @lattice Lattice((36, 30))
+            @energy cells(cell) => 2 * interface_centroid
+            @sweep Metropolis(; temperature = 6.0)
+        end
+        for (M, n) in (
+                (ICsaOut, "common_surface_area"), (ICsaEdge, "common_surface_area"),
+                (ICentOut, "interface_centroid"),
+            )
+            e = refusal(() -> build(M))
+            @test e isa Potts.PottsCompileError
+            @test occursin("`$n` is bound only in interfaces terms", sprint(showerror, e))
+        end
         # `max_neighbors` below 1
         @test refusal(() -> Potts.interfaces(1, 1; max_neighbors = 0)) isa ArgumentError
         # control: the reference model builds

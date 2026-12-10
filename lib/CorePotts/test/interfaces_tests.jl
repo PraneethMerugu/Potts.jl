@@ -477,7 +477,8 @@ end
             (ax, _) = CorePotts._cell_axis(Float32, l, mom...)
             axis32 = max(axis32, Float64(abs(ax[1] * sin(θ32) - ax[2] * cos(θ32))))
         end
-        # measured on these cells (2026-12-09): stable Float32 4.5e-8, Float64 change 9.1e-15
+        # measured on these cells (2026-12-09): stable Float32 4.5e-8, Float64 change
+        # 9.1e-15
         @test err32 < 2.0e-7
         @test axis32 < 2.0e-7
         @test err64 < 1.0e-14
@@ -559,6 +560,97 @@ end
             e = eccentricity(T, cell_of(rod, l), l, 1)
             @test e ≈ 1 && e <= 1
         end
+    end
+end
+
+@testitem "moment descriptors: finite on a torn read" setup = [
+    CP_interfaces,
+] tags = [:corepotts, :geometry] begin
+    using CorePotts: _moments, _moments_after, _eccentricity, _orientation, _cell_axis,
+        _polar_moment, _minor_length, _point_offset, _axis_distance, _axis_terms,
+        _scaled_covariance
+    # The lockless checkerboard reads a partner's sums while another block commits a copy
+    # to them (D-370): volume, m1[1], m2[1], m2[2], m1[2], m2[3], each a plain store. A read
+    # can mix the sums before and after that copy, which no cell has. Each leaf that a
+    # partner read reaches must then give a finite value (a wrong one is acceptable).
+    @testset "the reported read: ε finite, in [0, 1]" begin
+        lat = Lattice((10, 10); boundary = Closed())
+        # {(0,0), (1,0), (1,1), (2,1), (2,2)} losing (2,2): V after, sums partly before
+        V, m1, m2 = 4, (6, 4), (6, 7, 2)
+        P, Q, τ = _axis_terms(Float64, lat, _scaled_covariance(V, m1, m2))
+        @test τ + sqrt(P^2 + Q^2) < 0                 # no cell has these sums
+        for T in (Float32, Float64)
+            ε = _eccentricity(T, lat, V, m1, m2)
+            @test ε isa T && isfinite(ε) && 0 <= ε <= 1
+            (ax, εa) = _cell_axis(T, lat, V, m1, m2)
+            @test εa === ε && all(isfinite, ax)
+        end
+    end
+    @testset "every mix of the sums before and after a copy" begin
+        # small cells grown at random; each site removed and each free neighbor added
+        function grow(rng, dims, n)
+            x0 = dims .÷ 2
+            sites = [x0]
+            while length(sites) < n
+                y = rand(rng, sites) .+ ntuple(_ -> rand(rng, -1:1), length(dims))
+                y in sites || push!(sites, y)
+            end
+            return sites
+        end
+        function mixes(V0, a1, a2, V1, b1, b2)
+            f0, f1 = (V0, a1..., a2...), (V1, b1..., b2...)
+            N = length(a1)
+            return map(0:(2^length(f0) - 1)) do bits
+                f = ntuple(i -> (bits >> (i - 1)) & 1 == 1 ? f1[i] : f0[i], length(f0))
+                (f[1], f[2:(N + 1)], f[(N + 2):end])
+            end
+        end
+        rng = Xoshiro(173)
+        bad = 0                                       # mixes with τ + R < 0 (2D)
+        ok = true
+        lats = (
+            Lattice((12, 12); boundary = Closed()),
+            Lattice((12, 12); boundary = Closed(), geometry = Hexagonal()),
+            Lattice((8, 8, 8); boundary = Closed()),
+        )
+        for l in lats, rep in 1:(ndims(l) == 2 ? 25 : 2), n in 1:5
+            dims = size(l)
+            sites = grow(rng, dims, n)
+            σ = zeros(Int32, dims...)
+            for s in sites
+                σ[s...] = 1
+            end
+            c = cell_of(σ, l)
+            N = ndims(l)
+            moves = [(s, -1) for s in sites]
+            for s in sites, d in 1:N, h in (-1, 1)
+                y = Base.setindex(s, s[d] + h, d)
+                y in sites || push!(moves, (y, 1))
+            end
+            before = _moments(c, 1, Val(N))
+            for (x, s) in moves, T in (Float32, Float64)
+                after = _moments_after(c, l, 1, x, s)
+                for (V, m1, m2) in mixes(before..., after...)
+                    ε = _eccentricity(T, l, V, m1, m2)
+                    ok &= isfinite(ε) & (0 <= ε <= 1)
+                    ok &= isfinite(_polar_moment(T, l, V, m1, m2))
+                    ok &= isfinite(_minor_length(T, l, V, m1, m2))
+                    N == 2 || continue
+                    if V > 0
+                        P, Q, τ = _axis_terms(T, l, _scaled_covariance(V, m1, m2))
+                        bad += τ + sqrt(P * P + Q * Q) < 0
+                    end
+                    ok &= isfinite(_orientation(T, l, V, m1, m2))
+                    (ax, εa) = _cell_axis(T, l, V, m1, m2)
+                    ok &= (εa === ε) & all(isfinite, ax)
+                    r = _point_offset(T, 1, (3, -1), V, m1)
+                    ok &= all(isfinite, r) & isfinite(_axis_distance(l, r, ax))
+                end
+            end
+        end
+        @test ok
+        # the family reaches the sums that made the stable form throw
+        @test bad > 0
     end
 end
 
