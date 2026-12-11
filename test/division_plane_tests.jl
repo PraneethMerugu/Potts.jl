@@ -382,3 +382,78 @@ end
         end
     end
 end
+
+@testitem "division plane: `along` takes a named plane, `normal` a vector (D-394)" tags = [
+    :potts, :symbolic,
+] begin
+    using Potts
+    # the message of the error that a model definition or its construction throws, or
+    # "built"
+    function build_err(div)
+        mod = Module(:DPKeywords)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model DPKw begin
+                @kinds medium A
+                @variables o(cell)[1:2] = 0.0
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                $div
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            DPKw(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    # the new forms build
+    for div in (
+            :(@divide cells(A) when = mcs == 1),
+            :(@divide cells(A) when = mcs == 1, along = minor_axis()),
+            :(@divide cells(A) when = mcs == 1, along = major_axis()),
+            :(@divide cells(A) when = mcs == 1, along = RandomPlane()),
+            :(@divide cells(A) when = mcs == 1, normal = (1.0, 0.0)),
+            :(@divide cells(A) when = mcs == 1, normal = o),
+            :(@divide cells(A) when = mcs == 1, normal = rand(((1, 0), (0, 1)))),
+        )
+        @test build_err(div) == "built"
+    end
+    # a vector given to `along` names the `normal` keyword
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = (1.0, 0.0)))
+    @test occursin("named plane", e) && occursin("`normal = (1.0, 0.0)`", e) ||
+        (println(e); false)
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = o))
+    @test occursin("named plane", e) && occursin("`normal = ", e) || (println(e); false)
+    # the `normal(v)` wrapper is gone: `normal = v`
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = normal(o)))
+    @test occursin("`normal(v)`", e) && occursin("`normal = o`", e) || (println(e); false)
+    e = build_err(:(@divide cells(A) when = mcs == 1, normal = normal(o)))
+    @test occursin("`normal(v)`", e) && occursin("`normal = o`", e) || (println(e); false)
+    # one plane: `along` or `normal`, not both
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = minor_axis(), normal = o))
+    @test occursin("not both", e) || (println(e); false)
+    # a named plane given to `normal` names `along`
+    e = build_err(:(@divide cells(A) when = mcs == 1, normal = major_axis()))
+    @test occursin("`along = major_axis()`", e) || (println(e); false)
+    # `principal_axis()` is not a plane name: the default plane is `minor_axis()`
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = principal_axis()))
+    @test occursin("`principal_axis()`", e) && occursin("`along = minor_axis()`", e) &&
+        !occursin("UndefVarError", e) || (println(e); false)
+    # the same rules without the macro, for `cells` and `clusters`
+    for d in (Potts.DSL.cells, Potts.DSL.clusters)
+        @test Potts.divide(d; when = true, normal = (0.0, 1.0)).along == (0.0, 1.0)
+        @test_throws "`normal = (0.0, 1.0)`" Potts.divide(
+            d; when = true, along = (0.0, 1.0)
+        )
+        @test_throws "not both" Potts.divide(
+            d; when = true, along = Potts.DSL.minor_axis(), normal = (0.0, 1.0)
+        )
+    end
+end

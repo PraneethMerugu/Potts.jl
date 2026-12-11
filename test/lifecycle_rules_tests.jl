@@ -648,3 +648,36 @@ end
         @test all(==(50), Array(u.cell.cluster_volume)[Array(u.cell.cluster)[tr]])
     end
 end
+
+@testitem "@remove: the old section name @retire is refused with the new name \
+    (D-394)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(sec)
+        mod = Module(:LRRemove)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model LRRm begin
+                @kinds medium A
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                $sec
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            LRRm(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    @test build_err(:(@remove cells(A) when = volume < 2)) == "built"
+    e = build_err(:(@retire cells(A) when = volume < 2))
+    @test occursin("`@retire` is not a section of a model body", e) &&
+        occursin("`@remove cells(", e) && !occursin("UndefVarError", e) ||
+        (println(e); false)
+end
