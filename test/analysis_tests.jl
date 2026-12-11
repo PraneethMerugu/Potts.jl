@@ -220,7 +220,7 @@ end
     :potts, :analysis,
 ] begin
     @testset "boundary_lengths against the all-pairs oracle" begin
-        relations = Dict(
+        neighborhoods = Dict(
             :sq_periodic => (
                 nothing, VonNeumann(2), Moore(2),
                 Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o))),
@@ -232,7 +232,7 @@ end
             :hex_periodic => (nothing, Hex(2)),
             :cube_mixed => (nothing, VonNeumann(1), NeighborOrder(2))
         )
-        for key in keys(AN_LATTICES), seed in 1:2, rel in relations[key]
+        for key in keys(AN_LATTICES), seed in 1:2, rel in neighborhoods[key]
             prob, kinds = an_random_problem(key, seed)
             lat = prob.lattice
             r = rel === nothing ? prob.contact : CorePotts.relation(rel, lat)
@@ -293,7 +293,7 @@ end
             ArgumentError,
             ["the neighborhood is not symmetric", "pass a symmetric neighborhood"],
             () -> Potts.boundary_lengths(
-                prob; relation = Weighted(
+                prob; neighborhood = Weighted(
                     Moore(1), o -> 1.0 +
                         o[1]
                 )
