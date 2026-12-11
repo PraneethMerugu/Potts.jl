@@ -31,9 +31,9 @@ using Potts: CorePotts
         cells => 20.0 * (volume - vt)^2 + 1.0e-3 * surface
         contacts => jc * (kind != neighbor_kind)
     end
-    @retire cells(A, B) when = (mcs == 2) && (rt > 0.5)
+    @remove cells(A, B) when = (mcs == 2) && (rt > 0.5)
     @transition cells(A) => B when = (mcs == 2) && (tr > 0.5), tag => 2.0
-    @divide cells(A) when = (mcs == 2) && (dv > 0.5), along = axis, vt => Split()
+    @divide cells(A) when = (mcs == 2) && (dv > 0.5), normal = axis, vt => Split()
     @create B when = mcs == 2, at = Sphere(center, rad), vt => volume, tag => 1.0
     @sweep Metropolis(; temperature = 1.0e-9)
 end

@@ -10,7 +10,7 @@ const SECTIONS = (
     Symbol("@variables"), Symbol("@lattice"), Symbol("@relations"), Symbol("@energy"),
     Symbol("@drive"), Symbol("@constraint"), Symbol("@on_copy"), Symbol("@after_mcs"),
     Symbol("@before_mcs"), Symbol("@equations"), Symbol("@divide"), Symbol("@transition"),
-    Symbol("@retire"), Symbol("@create"), Symbol("@sweep"),
+    Symbol("@remove"), Symbol("@create"), Symbol("@sweep"),
     Symbol("@relationship"), Symbol("@link"), Symbol("@unlink"), Symbol("@observed"),
     Symbol("@extend"), Symbol("@components"), Symbol("@schedule"),
     Symbol("@initialization_equations"), Symbol("@convert"), Symbol("@fields"),
@@ -233,9 +233,10 @@ function _check_field_body_names(name, body, parts)
     end
     return nothing
 end
-# The legacy section macros are not sections of a model body: a
-# field's conditions are the second argument of its PDESystem. A body that uses one meets
-# this error at expansion, with the route (a module that defines the macro uses its own)
+# The legacy section macros are not sections of a model body: a field's conditions are the
+# second argument of its PDESystem, and a removal rule is `@remove` (D-394). A body that
+# uses one meets this error at expansion, with the route (a module that defines the macro
+# uses its own)
 const _OLD_BCS_TEXT = string(
     "a field's conditions are the second argument of its PDESystem (`using \
         Potts.Fields`): ",
@@ -257,11 +258,12 @@ const _OLD_BOUNDARY_TEXT = string(
         y)) ~ 0`, ",
     "`α * c(t, L, y) + β * Differential(x)(c(t, L, y)) ~ g`"
 )
-function _check_old_condition_sections(name, body, mod)
+const _OLD_RETIRE_TEXT = "a removal rule is `@remove`, such as \
+    `@remove cells(a) when = volume < 2`"
+function _check_old_sections(name, body, mod)
     for (s, text) in (
-            (Symbol("@bcs"), _OLD_BCS_TEXT), (
-                Symbol("@boundary"), _OLD_BOUNDARY_TEXT,
-            ),
+            (Symbol("@bcs"), _OLD_BCS_TEXT), (Symbol("@boundary"), _OLD_BOUNDARY_TEXT),
+            (Symbol("@retire"), _OLD_RETIRE_TEXT),
         )
         isdefined(mod, s) && continue
         _uses_macro(body, s) || continue
@@ -391,7 +393,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
                 "are integer division; give the helper another name"
         )
     )
-    _check_old_condition_sections(name, body, mod)
+    _check_old_sections(name, body, mod)
     parts = _Parts(Any[], Symbol[], Any[], mod, Dict{Symbol, String}())
     union!(parts.bound, _extend_bound_names(body))
     parts.extends[] = any(
@@ -435,9 +437,9 @@ function _potts_model(name::Symbol, body::Expr, mod)
     inits = _has_section(body, Symbol("@initialization_equations"))
     # likewise `@convert` (R8, D-233)
     convs = _has_section(body, Symbol("@convert"))
-    # likewise `@transition` and `@retire`
+    # likewise `@transition` and `@remove`
     trans = _has_section(body, Symbol("@transition"))
-    retires = _has_section(body, Symbol("@retire"))
+    removes = _has_section(body, Symbol("@remove"))
     creates = _has_section(body, Symbol("@create"))
     # likewise `@fields` (a plain PDESystem's fields; its conditions are stored, printed and
     # classified by the field compiler)
@@ -490,7 +492,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
         $(inits ? :(__init_eqs = $P.Equation[]) : nothing)
         $(convs ? :(__converts = $P.ConvertSpec[]) : nothing)
         $(trans ? :(__transitions = $P.TransitionRule[]) : nothing)
-        $(retires ? :(__retirements = $P.RetireRule[]) : nothing)
+        $(removes ? :(__removals = $P.RemoveRule[]) : nothing)
         $(creates ? :(__creates = $P.CreateRule[]) : nothing)
         $(described ? :(__description = nothing; __metadata = Pair{Any, Any}[]) : nothing)
         $(
@@ -533,7 +535,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
             $((inits ? (Expr(:kw, :initialization_eqs, :__init_eqs),) : ())...),
             $((convs ? (Expr(:kw, :converts, :__converts),) : ())...),
             $((trans ? (Expr(:kw, :transitions, :__transitions),) : ())...),
-            $((retires ? (Expr(:kw, :retirements, :__retirements),) : ())...),
+            $((removes ? (Expr(:kw, :removals, :__removals),) : ())...),
             $((creates ? (Expr(:kw, :creates, :__creates),) : ())...),
             $((coupled ? (Expr(:kw, :bcs, :__bcs),) : ())...),
             structural = $structural, metadata = $(
@@ -1522,7 +1524,7 @@ function _section!(parts, sec, args, ln = nothing)
     elseif sec === Symbol("@divide")
         domain = args[1]
         opts, rules = _options(args[2:end])
-        kw = [Expr(:kw, k, k === :along ? _divide_along(v) : rewrite(v)) for (k, v) in opts]
+        kw = [Expr(:kw, k, _divide_plane(k, v)) for (k, v) in opts]
         push!(
             code,
             _located_push(
@@ -1530,12 +1532,12 @@ function _section!(parts, sec, args, ln = nothing)
                 :($P.divide($domain, $(map(rewrite, rules)...); $(kw...))), ln
             )
         )
-    elseif sec === Symbol("@transition") || sec === Symbol("@retire")
+    elseif sec === Symbol("@transition") || sec === Symbol("@remove")
         isempty(args) && throw(
             ArgumentError(
                 "$sec takes a domain and `when = condition`, such as " *
                     (
-                    sec === Symbol("@retire") ? "`@retire cells(a) when = volume < 2`" :
+                    sec === Symbol("@remove") ? "`@remove cells(a) when = volume < 2`" :
                         "`@transition cells(a) => b when = volume > 50`"
                 )
             )
@@ -1543,10 +1545,10 @@ function _section!(parts, sec, args, ln = nothing)
         domain = args[1]
         opts, rules = _options(map(_lift_compound, args[2:end]))
         kw = [Expr(:kw, k, rewrite(v)) for (k, v) in opts]
-        # the updates `x[ref] += value` of `@retire` (`writes`)
+        # the updates `x[ref] += value` of `@remove` (`writes`)
         writes = Any[]
         for r in filter(_is_compound_write, rules)
-            sec === Symbol("@retire") || throw(
+            sec === Symbol("@remove") || throw(
                 ArgumentError(
                     "$sec: `$r` is a compound write; a transition sets a value with \
                         `x => value`"
@@ -1557,7 +1559,7 @@ function _section!(parts, sec, args, ln = nothing)
         end
         rules = filter(!_is_compound_write, rules)
         isempty(writes) || push!(kw, Expr(:kw, :writes, :(Any[$(writes...)])))
-        list, f = sec === Symbol("@retire") ? (:__retirements, :retire) :
+        list, f = sec === Symbol("@remove") ? (:__removals, :remove) :
             (:__transitions, :transition)
         push!(
             code,
@@ -1809,7 +1811,7 @@ function _replace_copy(ex)
     end
 end
 
-# a compound write `x += v` or `x -= v` (the updates of `@retire`)
+# a compound write `x += v` or `x -= v` (the updates of `@remove`)
 _is_compound_write(x) = x isa Expr && x.head in (:+=, :-=) && length(x.args) == 2
 
 # `when = c, sites => r, x[r] += v` parses as `when = ((c, sites => r, x[r]) += v)`: an
@@ -1840,12 +1842,20 @@ function _create_at(v)
     return :(Potts._create_sphere($(rewrite(v.args[2])), $(rewrite(v.args[3]))))
 end
 
-# The plane of `@divide … along = normal(v)`: the normal vector `v`, a cell-scope vector
-# expression (`Potts._along_normal`). `normal` is syntax of `along` only, not a DSL name, so
-# a structural parameter may still be called `normal` (`along = normal`).
-function _divide_along(v)
-    v isa Expr && v.head === :call && v.args[1] === :normal || return rewrite(v)
-    return :(Potts._along_normal($(map(rewrite, v.args[2:end])...)))
+# The plane of `@divide`: `along = plane` or `normal = v` (D-394). The wrapper `normal(v)`
+# is not syntax: `along = normal(v)` and `normal = normal(v)` are refused with the keyword
+# `normal = v`. A structural parameter may still be called `normal` (`normal = normal`).
+function _divide_plane(k, v)
+    if k in (:along, :normal) && v isa Expr && v.head === :call && v.args[1] === :normal
+        arg = length(v.args) == 2 ? string(v.args[2]) : "v"
+        throw(
+            ArgumentError(
+                "@divide: the wrapper `normal(v)` is not a plane; give the normal \
+                    vector with the keyword `normal`: `normal = $arg`"
+            )
+        )
+    end
+    return rewrite(v)
 end
 
 # `when = a, along = b, x => 1` arrives as nested `=`/tuple chains; flatten to options +

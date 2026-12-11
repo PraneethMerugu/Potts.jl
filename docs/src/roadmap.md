@@ -7,13 +7,13 @@
 
 ## Lifecycle rules
 
-Today `@retire` gives a removed cell's sites to the medium or to a cell, `@transition`
+Today `@remove` gives a removed cell's sites to the medium or to a cell, `@transition`
 changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 [Lifecycle](@ref manual-lifecycle)). Planned:
 
 ```julia
 # NOT YET AVAILABLE
-@retire cells(tumor) when = volume < 2, sites => neighbors   # sites to the neighbors
+@remove cells(tumor) when = volume < 2, sites => neighbors   # sites to the neighbors
 @transition cells(follower) => leader when = rand(Bernoulli(p))  # a Bernoulli draw
 @terminate when = count(true for c in cells(tumor)) == 0
 ```

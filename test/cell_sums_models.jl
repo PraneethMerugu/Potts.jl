@@ -141,7 +141,7 @@ end
             ifelse(cluster[owner] == cluster[neighbor_owner], 2.0, J[kind, neighbor_kind])
         clusters(cytoplasm) => 0.1 * (cluster_surface - 30.0)^2
     end
-    @divide clusters(cytoplasm) when = cluster_volume >= 60, along = (1.0, 0.0)
+    @divide clusters(cytoplasm) when = cluster_volume >= 60, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 10.0)
 end
 function cs_wcomp_op()

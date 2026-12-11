@@ -30,7 +30,7 @@ transfer_counts(s) = (s.syncs, s.transfers, s.transfer_bytes)
     @variables m(cell) = 1.0
     @lattice Lattice((16, 8))
     @energy cells => 100 * (volume - 8)^2
-    @divide cells(A) when = mcs == 0, along = (1.0, 0.0)
+    @divide cells(A) when = mcs == 0, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 0.0)
 end
 
@@ -50,7 +50,7 @@ end
     @variables m(cell) = 1.0
     @lattice Lattice((16, 8))
     @energy cells => 100 * (volume - 8)^2
-    @divide cells(A) when = mcs == 0, along = (1.0, 0.0)
+    @divide cells(A) when = mcs == 0, normal = (1.0, 0.0)
     @observed bth(cell) ~ birth
     @sweep Metropolis(; temperature = 0.0)
 end

@@ -71,7 +71,7 @@ end
     @energy cells => (volume - 16.0)^2
     @drive copy => 1.0e9
     @before_mcs h ~ 2.0
-    @divide cells(A) when = integral(h) > 20.0, along = (1.0, 0.0)
+    @divide cells(A) when = integral(h) > 20.0, normal = (1.0, 0.0)
     @schedule lifecycle, sweep
     @sweep Metropolis(; temperature = 1.0)
 end

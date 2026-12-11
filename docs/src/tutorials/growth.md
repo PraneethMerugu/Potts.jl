@@ -188,8 +188,9 @@ fig
       `when = (clock > 75 + 50 * rand()) && (volume > V_max)`.
     - `Every(n)` after the domain checks a rule only every `n` MCS:
       `@divide cells(cell) Every(10) when = …`.
-    - `along` also takes `principal_axis()` (across the long axis), `major_axis()`, or a
-      fixed direction `(1.0, 0.0)`.
+    - `along` also takes `minor_axis()` (across the long axis, the default) or
+      `major_axis()` (along the long axis). A plane can also be given by its normal
+      vector: `normal = (1.0, 0.0)` cuts across the x axis.
     - State rules: `x => value` sets both daughters. `x => Split()` halves the parent's
       value between them. Anything without a rule is copied.
     See [Lifecycle](@ref manual-lifecycle).

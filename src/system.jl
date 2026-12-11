@@ -67,7 +67,7 @@ classifies them), the `@schedule`, the sweep and the field bindings
 - `sweep`: the sweep protocol (acceptance law, temperature, MCS duration).
 - The other fields are optional and default to empty: `frozen_kinds`, `kind_classes`,
   `parameters`, `variables`, `relations`, `energies`, `drives`, `constraints`, `updates`,
-  `equations`, `initialization_eqs`, `divisions`, `transitions`, `retirements`,
+  `equations`, `initialization_eqs`, `divisions`, `transitions`, `removals`,
   `creates`, `converts`, `relationships`, `link_rules`, `observed`, `components`,
   `discrete`, `bcs`, `schedule`, `structural`, `sources`, `metadata` and `bindings`.
 
@@ -92,9 +92,9 @@ Base.@kwdef struct PottsPart
     # systems (initialization.jl)
     initialization_eqs::Vector{Equation} = Equation[]
     divisions::Vector{DivideRule} = DivideRule[]
-    # `@transition` and `@retire` rules, in declaration order
+    # `@transition` and `@remove` rules, in declaration order
     transitions::Vector{TransitionRule} = TransitionRule[]
-    retirements::Vector{RetireRule} = RetireRule[]
+    removals::Vector{RemoveRule} = RemoveRule[]
     # `@create` rules (D-345), in declaration order
     creates::Vector{CreateRule} = CreateRule[]
     # `@convert` passes (R8, D-233), in declaration order
@@ -217,21 +217,21 @@ end
 """`getfield(getfield(sys, :part), f)`: a Potts payload field of `sys`."""
 _p(sys::PottsSystem, f::Symbol) = getfield(getfield(sys, :part), f)
 
-# The expressions of the `@transition`, `@retire` and `@create` rules: their conditions,
+# The expressions of the `@transition`, `@remove` and `@create` rules: their conditions,
 # the values of their state rules, and a creation's ball (read wherever the division
 # expressions are read)
 function _event_rule_exprs(sys)
     return Any[
         (r.when for r in _p(sys, :transitions))...,
         (v for r in _p(sys, :transitions) for (_, v) in r.rules)...,
-        (x for r in _p(sys, :retirements) for x in _retire_exprs(r))...,
+        (x for r in _p(sys, :removals) for x in _retire_exprs(r))...,
         (x for r in _p(sys, :creates) for x in _create_exprs(r))...,
     ]
 end
-# whether the model has a lifecycle rule (`@divide`, `@transition`, `@retire`, `@create`)
+# whether the model has a lifecycle rule (`@divide`, `@transition`, `@remove`, `@create`)
 function _has_lifecycle_rules(sys)
     return !isempty(_p(sys, :divisions)) || !isempty(_p(sys, :transitions)) ||
-        !isempty(_p(sys, :retirements)) || !isempty(_p(sys, :creates))
+        !isempty(_p(sys, :removals)) || !isempty(_p(sys, :creates))
 end
 
 """
@@ -1507,7 +1507,7 @@ function _merge_fields(name, p, cs)
 end
 
 const _STATEMENT_FIELDS = (
-    :energies, :drives, :constraints, :updates, :divisions, :transitions, :retirements,
+    :energies, :drives, :constraints, :updates, :divisions, :transitions, :removals,
     :creates, :converts, :relationships, :link_rules, :discrete,
 )
 
@@ -2229,9 +2229,9 @@ function Base.show(io::IO, ::MIME"text/plain", sys::PottsSystem)
             _kind_list((r.to,), _p(sys, :kinds)), _cadence_string(r.every), " when ", r.when
         )
     end
-    for r in _p(sys, :retirements)
+    for r in _p(sys, :removals)
         println(
-            io, "  retire  ", _domain_string(r.domain, _p(sys, :kinds)),
+            io, "  remove  ", _domain_string(r.domain, _p(sys, :kinds)),
             _cadence_string(r.every), " when ", r.when,
             _retire_ref(r) ? ", sites => $(r.to)" : "",
             join(", $x += $v" for (x, v) in r.writes)

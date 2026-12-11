@@ -231,9 +231,9 @@ public initialization_system
 # the update rules as written (D-164), with their cadence value and the contact-fold term
 # they print
 public updates, Every, count_contacts
-# the lifecycle rules of `@divide`, `@transition`, `@retire` and `@create`, for models built
+# the lifecycle rules of `@divide`, `@transition`, `@remove` and `@create`, for models built
 # without the macro
-public divide, transition, retire, create
+public divide, transition, remove, create
 
 # The session token (D-130, `_SESSION_TOKEN` in solvers.jl), made at every load: `__init__`
 # runs when Potts loads, never into the precompile image. It reads the clock and the process

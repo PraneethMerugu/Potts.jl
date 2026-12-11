@@ -1966,7 +1966,7 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
-        lc.daughter_kind, lc.transition!, lc.retire, lc.create
+        lc.daughter_kind, lc.transition!, lc.remove, lc.create
     )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
@@ -3040,7 +3040,7 @@ end
 # (`Lifecycle.every`: the other MCS skip the trigger kernel and its host sync), and a rule
 # whose `n` is not `g` is gated inside the trigger by `_cadence_gate`. A model whose rules
 # share one cadence (the default `Every(1)` included) generates no modulo gate at all.
-# `@transition`, `@retire` and `@create` rules take the same path (`_lifecycle_rules`).
+# `@transition`, `@remove` and `@create` rules take the same path (`_lifecycle_rules`).
 _lifecycle_every(rules) = isempty(rules) ? 1 : gcd((r.every for r in rules)...)
 _cadence_gate(n, g) = n == g ? nothing : :(mcs % $n == 0)
 _gated(gate, test) = gate === nothing ? test : :($gate && $test)
@@ -3058,12 +3058,12 @@ function _overlapping_rules(divisions)
     return false
 end
 
-# The lifecycle rules of a model, each with its cadence: retirements, transitions,
+# The lifecycle rules of a model, each with its cadence: removals, transitions,
 # divisions, creations
 function _lifecycle_rules(c::CompiledPottsSystem)
     s = getfield(c, :sys)
     return Any[
-        _p(s, :retirements); _p(s, :transitions); getfield(c, :divisions); _p(s, :creates)
+        _p(s, :removals); _p(s, :transitions); getfield(c, :divisions); _p(s, :creates)
     ]
 end
 
@@ -3075,13 +3075,13 @@ _rule_base(c::CompiledPottsSystem) =
     isempty(_p(getfield(c, :sys), :transitions)) ? 0 : length(getfield(c, :divisions)) + 1
 _ruled(c::CompiledPottsSystem) =
     _rule_base(c) > 0 || _overlapping_rules(getfield(c, :divisions)) || _ref_retire(c)
-# whether a retirement hands its sites to a cell (`sites => ref`): its removals then name
+# whether a removal hands its sites to a cell (`sites => ref`): its removals then name
 # the rule that fired (`CorePotts.ruled_event(EVENT_REMOVE, j)`), read by the destination
-_ref_retire(c::CompiledPottsSystem) = any(_retire_ref, _p(getfield(c, :sys), :retirements))
+_ref_retire(c::CompiledPottsSystem) = any(_retire_ref, _p(getfield(c, :sys), :removals))
 # the test that division rule `i` fired, in a function of the rule index `rule`
 _division_fired(i, M) = M == 0 ? :(rule == $i) : :(rule % $M == $i)
 
-# The trigger: the event of cell `c`. A retirement wins; otherwise the first transition and
+# The trigger: the event of cell `c`. A removal wins; otherwise the first transition and
 # the first division that fire, a division with its transition (`transitioning`). Every
 # condition reads the state before the lifecycle.
 function _trigger_expr(c::CompiledPottsSystem, T)
@@ -3093,7 +3093,7 @@ function _trigger_expr(c::CompiledPottsSystem, T)
     M = _rule_base(c)
     kindtest(d) = _kindtest(:(Potts._cellkind(st, c)), d.kinds)
     refs = _ref_retire(c)
-    retires = map(enumerate(_p(s, :retirements))) do (j, r)
+    retires = map(enumerate(_p(s, :removals))) do (j, r)
         e = refs ? :(CorePotts.ruled_event(CorePotts.EVENT_REMOVE, Int32($j))) :
             :(CorePotts.EVENT_REMOVE)
         _gated(
@@ -3179,7 +3179,7 @@ function _lifecycle(c::CompiledPottsSystem, T)
         every = g, rules = ruled, release = _release(c),
         owner_changed = _ownership_hook(c, T),
         daughter_kind = _daughter_kind_rule(c, T, ruled), kind = _transition_kind(c),
-        transition! = _transition_rules(c, T), retire = _retire_to(c, T),
+        transition! = _transition_rules(c, T), remove = _retire_to(c, T),
         create = _create_cells(c, T)
     )
 end
@@ -3246,15 +3246,15 @@ function _create_cells(c::CompiledPottsSystem, T)
     )
 end
 
-# `@retire … sites => ref` (D-332 P1, P2): the destination of a removed cell `c` by the
-# retirement rule `j` that fired (`rule`; 0, the medium, for `sites => medium`), the
+# `@remove … sites => ref` (D-332 P1, P2): the destination of a removed cell `c` by the
+# removal rule `j` that fired (`rule`; 0, the medium, for `sites => medium`), the
 # values of its updates (`value!`, into row `k` of the buffers `vals`, read at `c` before
 # the lifecycle) and the updates of the destination `t` (`add!`, in cell order)
 function _retire_to(c::CompiledPottsSystem, T)
     _ref_retire(c) || return nothing
     rn = getfield(c, :gather_names)
     env = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
-    rs = _p(getfield(c, :sys), :retirements)
+    rs = _p(getfield(c, :sys), :removals)
     names = unique(
         Symbol[info(arguments(_unwrap(x))[1]).name for r in rs for (x, _) in r.writes]
     )
@@ -3283,10 +3283,10 @@ function _retire_to(c::CompiledPottsSystem, T)
     value! = fn(:((st, p, ctx, key, mcs, c, vals, k, rule)), vals)
     add! = fn(:((st, p, ctx, key, mcs, t, vals, k, rule)), adds)
     dest = Expr(:block, to..., :(return Int32(0)))
-    return CorePotts.RetireTo(
+    return CorePotts.RemoveTo(
         _rgf(:((st, p, ctx, key, mcs, c, rule) -> $dest));
-        value! = something(value!, CorePotts.no_retire_value),
-        add! = something(add!, CorePotts.no_retire_add), columns = Tuple(names)
+        value! = something(value!, CorePotts.no_remove_value),
+        add! = something(add!, CorePotts.no_remove_add), columns = Tuple(names)
     )
 end
 
@@ -3627,7 +3627,7 @@ _convert_label(v::ConvertSpec) = "@convert $(v.name)"
 # the label of the lifecycle's code: the sections of its rules ("@divide" without any)
 function _lifecycle_label(sys::PottsSystem)
     secs = String[]
-    isempty(_p(sys, :retirements)) || push!(secs, "@retire")
+    isempty(_p(sys, :removals)) || push!(secs, "@remove")
     isempty(_p(sys, :transitions)) || push!(secs, "@transition")
     isempty(_p(sys, :creates)) || push!(secs, "@create")
     (isempty(secs) || !isempty(_p(sys, :divisions))) && push!(secs, "@divide")

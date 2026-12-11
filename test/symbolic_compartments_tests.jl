@@ -219,7 +219,7 @@ end
         end
         @constraint no_extinction
         @transition cells(nucleus) => late when = mcs == 2, tag => 1.0
-        @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), along = (
+        @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), normal = (
                 1.0, 0.0,
             ),
             mass => Split()
@@ -280,7 +280,7 @@ end
             @lattice Lattice((30, 30); neighborhood = Moore(1))
             @energy cells => (volume - 40.0)^2
             @after_mcs total ~ sum(cluster_volume for c in cells)
-            @divide cells(nucleus) when = (cluster == id) && (mcs == 100), along = (
+            @divide cells(nucleus) when = (cluster == id) && (mcs == 100), normal = (
                 1.0, 0.0,
             )
             @sweep Metropolis(; temperature = T)
@@ -413,7 +413,7 @@ end
             @fields c = SyPDE.sorting3d() (SyPDE.src => kind == dark)
             @drive copy => -2.0 * (c[target] - c[source]) * (kind[new] == dark)
             @divide cells(dark) when = (mcs == 3) && (volume >= 40),
-                along = principal_axis(), mass => Split()
+                along = minor_axis(), mass => Split()
             @sweep Metropolis(; temperature = T)
         end
 

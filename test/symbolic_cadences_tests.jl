@@ -350,7 +350,7 @@ end
             @components cells(A) clock = clock
             @lattice Lattice((20, 20))
             @energy cells => (volume - 25.0)^2
-            @divide cells(A) Every(4) when = clock.m_c >= 1, along = (1.0, 0.0),
+            @divide cells(A) Every(4) when = clock.m_c >= 1, normal = (1.0, 0.0),
                 clock.m_c => 0.0
             @sweep Metropolis(; temperature = 1.0)
         end

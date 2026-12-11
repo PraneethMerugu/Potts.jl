@@ -139,11 +139,11 @@ end
     end
     @after_mcs V_target ~ Pre(V_target) + g
     @after_mcs pol ~ normalize(centroid() .- (20.5, 20.5))
-    @divide cells(A) when = volume >= 2A₀, along = normal(pol), side = CanonicalSide(),
+    @divide cells(A) when = volume >= 2A₀, normal = pol, side = CanonicalSide(),
         V_target => A₀
     @divide cells(B) when = (volume >= 2A₀) && (mcs < 60), along = major_axis(),
         V_target => A₀
-    @divide cells(B) when = volume >= 2A₀, along = normal((1.0, 0.0)),
+    @divide cells(B) when = volume >= 2A₀, normal = (1.0, 0.0),
         side = CanonicalSide(), V_target => A₀
     @sweep Metropolis(; temperature = T)
 end

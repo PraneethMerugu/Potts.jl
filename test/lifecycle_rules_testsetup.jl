@@ -1,4 +1,4 @@
-# Models and helpers of test/lifecycle_rules_tests.jl: `@transition` and `@retire`
+# Models and helpers of test/lifecycle_rules_tests.jl: `@transition` and `@remove`
 
 @testsetup module LifecycleRulesSetup
 using Potts, Test
@@ -52,10 +52,10 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
     end
     # a retirement wins over the transition and the division of the same cell
-    @retire cells(A) when = (mcs == 3) && (id == 2)
-    @retire cells(B) when = mcs == 1, sites => medium
+    @remove cells(A) when = (mcs == 3) && (id == 2)
+    @remove cells(B) when = mcs == 1, sites => medium
     @transition cells(A) => B when = (mcs == 3) && (id <= 2), x => 4.0
-    @divide cells(A) when = (mcs == 3) && (id == 2), along = (1.0, 0.0)
+    @divide cells(A) when = (mcs == 3) && (id == 2), normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -71,7 +71,7 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
     end
     @transition cells(A) => B when = mcs == 2, x => 7.0
-    @divide cells(A) when = (mcs == 2) && (id == 1), along = (1.0, 0.0), w => 3.0
+    @divide cells(A) when = (mcs == 2) && (id == 1), normal = (1.0, 0.0), w => 3.0
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -112,8 +112,8 @@ end
         cells => 20.0 * (volume - 25.0)^2
         contacts => 4.0 * (kind != neighbor_kind)
     end
-    @retire cells(A) Every(3) when = (mcs >= 1) && (id == 1)
-    @retire cells(B) when = mcs == 1
+    @remove cells(A) Every(3) when = (mcs >= 1) && (id == 1)
+    @remove cells(B) when = mcs == 1
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -150,7 +150,7 @@ end
     @transition cells(A) => B when = (mcs == 2) && (id <= 2),
         k_seen => kind[partner], w_seen => w[partner], g_seen => generation[partner],
         b_seen => birth[partner]
-    @divide cells(A) when = (mcs == 2) && (id <= 2), along = (1.0, 0.0), w => 3.0
+    @divide cells(A) when = (mcs == 2) && (id <= 2), normal = (1.0, 0.0), w => 3.0
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -164,7 +164,7 @@ end
         cells => 20.0 * (volume - 25.0)^2
         contacts => 4.0 * (kind != neighbor_kind)
     end
-    @retire cells(A) when = (mcs == 2) && (id == 2)
+    @remove cells(A) when = (mcs == 2) && (id == 2)
     @transition cells(A) => B when = (mcs == 2) && (id == 1),
         z => count(neighbor_kind == medium for _ in contacts)
     @sweep Metropolis(; temperature = 1.0e-9)
@@ -185,8 +185,8 @@ end
     @energy begin
         cells => 20.0 * (volume - 25.0)^2
     end
-    @retire cells(A) when = (mcs == 2) && (r > 0.5) && (r < 1.5)
-    @divide cells(A) when = (mcs == 2) && (r > 1.5), along = (1.0, 0.0)
+    @remove cells(A) when = (mcs == 2) && (r > 0.5) && (r < 1.5)
+    @divide cells(A) when = (mcs == 2) && (r > 1.5), normal = (1.0, 0.0)
     @transition cells(A) => B when = (mcs == 2) && (r < 0.5),
         k_seen => kind[partner], g_seen => generation[partner], b_seen => birth[partner]
     @sweep Metropolis(; temperature = 1.0e-9)
@@ -236,8 +236,8 @@ end
         cells => 20.0 * (volume - 25.0)^2
         clusters(A) => 1.0e-3 * (cluster_volume - 75.0)^2
     end
-    @retire cells(A) when = (mcs == 2) && (r > 0.5) && (r < 1.5)
-    @divide cells(A) when = (mcs == 2) && (r > 1.5), along = (1.0, 0.0)
+    @remove cells(A) when = (mcs == 2) && (r > 0.5) && (r < 1.5)
+    @divide cells(A) when = (mcs == 2) && (r > 1.5), normal = (1.0, 0.0)
     @transition cells(A) => B when = (mcs == 2) && (r < 0.5),
         v_seen => cluster_volume, s_seen => cluster_surface
     @sweep Metropolis(; temperature = 1.0e-9)

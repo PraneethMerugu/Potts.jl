@@ -105,23 +105,23 @@ function _lifecycle_value_error(what, why)
     return PottsCompileError(
         "`neighbors(…)` and `common_surface_area(a, b)` are not available in $what: it \
             runs in a lifecycle round, which reads the contact table from before the \
-            round, and $why. Lifecycle conditions and `@retire` destinations may read \
+            round, and $why. Lifecycle conditions and `@remove` destinations may read \
             them, and so may division planes and `@transition` values in a model without \
-            a `@retire … sites => ref` rule"
+            a `@remove … sites => ref` rule"
     )
 end
 
-# A `@retire … sites => ref` rule is the one source of a replay round: a destination with
+# A `@remove … sites => ref` rule is the one source of a replay round: a destination with
 # its own division or transition is held and replays it in a second round of the MCS
-# (`CorePotts.RetireTo`), after the first round's joins, with the table from before the
+# (`CorePotts.RemoveTo`), after the first round's joins, with the table from before the
 # first round. Its row still lists the removed cell, so its plane and its transition
 # values would read a dead cell (as the medium).
 function _check_replay_reads(sys::PottsSystem)
-    rs = _p(sys, :retirements)
+    rs = _p(sys, :removals)
     j = findfirst(_retire_ref, rs)
     j === nothing && return nothing
-    rule = "@retire $(_domain_string(rs[j].domain, _p(sys, :kinds))) … sites => …"
-    why = "this model has a replay round: a cell that takes a retiring cell's sites \
+    rule = "@remove $(_domain_string(rs[j].domain, _p(sys, :kinds))) … sites => …"
+    why = "this model has a replay round: a cell that takes a removed cell's sites \
         (`$rule`) and divides or changes kind in the same MCS does so in a second \
         lifecycle round, after the join, and its row still lists the removed cell"
     for d in _p(sys, :divisions)

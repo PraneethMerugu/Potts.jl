@@ -83,6 +83,8 @@ Write *neighbor*, *neighborhood*, *color*, *center*, *gray*, *modeling*, *behavi
 | **ensemble** | a set of runs solved together (`EnsembleProblem`) | — | batch (unless it means a batch of jobs) |
 | **seed** | the integer that fixes the random streams | — | random state, RNG key |
 | **backend** | the KernelAbstractions device (`CPU()`, `MetalBackend()`, `ROCBackend()`) | *GPU*, when only GPUs are meant | device (outside code), accelerator |
+| **remove** (a cell) | take a cell out of the model (`@remove`); its sites go to the medium or to a cell | *removal*, for the event (`stats.lifecycle.removals`) | retire, delete |
+| **division plane** | the plane that splits a dividing cell: a named plane (`along = minor_axis()`) contains the named axis, and a normal (`normal = v`) is perpendicular to the plane | — | division axis (for a normal) |
 | **ModelingToolkit** | the SciML package | *MTK*, after the first use on a page | ModelingToolKit |
 
 ### Adding a term

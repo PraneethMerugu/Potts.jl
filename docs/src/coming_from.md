@@ -39,7 +39,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `SecretionData` (inside cells of a type) | `+ s * src` in the field equation, with the input bound as `src => kind == k` |
 | `UniformInitializer`, `BlobInitializer` | `Tiling`, `Scattered`, or your own layer (see [layouts](@ref tutorial-layouts)) |
 | PIF initializer / PIF dumper | `read_piff`, `write_piff` |
-| `MitosisSteppable` (`divide_cell_random_orientation`, along major/minor axis) | `@divide cells(k) when = …, along = RandomPlane()` / `major_axis()` / `principal_axis()` |
+| `MitosisSteppable` (`divide_cell_random_orientation`, along major/minor axis) | `@divide cells(k) when = …, along = RandomPlane()` / `major_axis()` / `minor_axis()` |
 | Python steppable updating `cell.dict` | a cell variable `x(cell)` and `@after_mcs x ~ …` |
 | Python steppable changing `targetVolume` | `V_target(cell)` in the volume term, updated in `@after_mcs` |
 | Steppable `frequency` | `@after_mcs Every(n) …`, `@divide cells(k) Every(n) …` |

@@ -197,7 +197,7 @@ function fixture(name::Symbol, lattice; T = Float64, store = false)
             trackers = drop(DSL_TRACKERS),
             happened = r -> (
                 st(r).divisions, st(r).removals, st(r).transitions,
-                st(r).retire_unresolved,
+                st(r).remove_unresolved,
             ) == (1, 9, 1, 2),
         )
     elseif name === :cluster
