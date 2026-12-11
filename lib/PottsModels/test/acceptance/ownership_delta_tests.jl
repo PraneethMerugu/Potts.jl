@@ -59,9 +59,9 @@
 #      asked for it, not per half); `divisions` counts divisions (one per divided cell).
 #    - `EVENT_REMOVE` of a member whose cluster divides: the member is removed, not divided
 #      (unchanged; pinned).
-# D. Not pinned here: removal-time and transition-time hooks in the DSL (`@retire`,
+# D. Not pinned here: removal-time and transition-time hooks in the DSL (`@remove`,
 #    `@transition` are later work; B is tested through divisions and conversions); `@create`
-#    (later work); "remove > convert" inside one round (it needs `@retire … sites => ref`,
+#    (later work); "remove > convert" inside one round (it needs `@remove … sites => ref`,
 #    later work).
 #
 # Sections: 1 fixtures; 2 the priority across the convert pass and the lifecycle (DSL);
@@ -147,7 +147,7 @@ function own_src(name, schedule)
                 births += created
             end
         ),
-        :(@divide clusters(cytoplasm) when = (mcs == 0) && (dv > 0.5), along = (0.0, 1.0)),
+        :(@divide clusters(cytoplasm) when = (mcs == 0) && (dv > 0.5), normal = (0.0, 1.0)),
         :(@observed bth(cell) ~ birth)
     ]
     schedule === nothing || push!(stmts, schedule)
@@ -209,7 +209,7 @@ end
     end
     @constraint mobile > 0.5
     # never fires (it builds the cluster machinery)
-    @divide clusters(cyto) when = volume >= 100000, along = (0.0, 1.0)
+    @divide clusters(cyto) when = volume >= 100000, normal = (0.0, 1.0)
     @observed bth(cell) ~ birth
     @sweep Metropolis(; temperature = T)
 end

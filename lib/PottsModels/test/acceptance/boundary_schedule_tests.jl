@@ -471,7 +471,7 @@ const LIFE_BASE = quote
     @fields life_pde() (:src => ifelse(kind == A, volume[owner], 0.0))
     @energy cells => (volume - 16.0)^2
     @drive copy => 1.0e9
-    @divide cells(A) when = mcs == 0, along = (1.0, 0.0)
+    @divide cells(A) when = mcs == 0, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 1.0)
 end
 SRC[:Life_none] = boundary_body(LIFE_BASE)
