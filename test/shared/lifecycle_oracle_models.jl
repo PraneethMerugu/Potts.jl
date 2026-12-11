@@ -45,9 +45,9 @@ layer(dims, ks = 1:3) = length(dims) == 2 ? () : (ks,)
         o_nb(cell) ~ count(neighbor_kind == B for _ in contacts)
         o_nm(cell) ~ count(neighbor_kind == medium for _ in contacts)
     end
-    @retire cells(A, B, C) when = mcs == rm
+    @remove cells(A, B, C) when = mcs == rm
     @transition cells(A) => B when = mcs == tr
-    @divide cells(A, B, C) when = (mcs >= dv) && (mcs <= dw), along = principal_axis()
+    @divide cells(A, B, C) when = (mcs >= dv) && (mcs <= dw), along = minor_axis()
     @sweep Metropolis(; temperature = 1.0)
 end
 
@@ -144,9 +144,9 @@ end
         o_ef(cell) ~ euler(; adjacency = :full)
         o_nb(cell) ~ count(neighbor_kind == B for _ in contacts)
     end
-    @retire cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core
+    @remove cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core
     @transition cells(A) => B when = (mcs == 2) && (tr > 0.5)
-    @divide cells(A, B) when = (mcs == 2) && (dv > 0.5), along = principal_axis()
+    @divide cells(A, B) when = (mcs == 2) && (dv > 0.5), along = minor_axis()
     @sweep Metropolis(; temperature = 1.0)
 end
 
@@ -212,9 +212,9 @@ end
         o_cv(cell) ~ cluster_volume
         o_nx(cell) ~ count(neighbor_kind == X for _ in contacts)
     end
-    @retire cells(C, N, X) when = (mcs == 2) && (rm > 0.5)
+    @remove cells(C, N, X) when = (mcs == 2) && (rm > 0.5)
     @transition cells(N) => X when = (mcs == 3) && (tr > 0.5)
-    @divide clusters(C) when = (mcs == 1) && (dv > 0.5), along = principal_axis()
+    @divide clusters(C) when = (mcs == 1) && (dv > 0.5), along = minor_axis()
     @sweep Metropolis(; temperature = 1.0)
 end
 
@@ -399,7 +399,7 @@ end
         o_ef(cell) ~ euler(; adjacency = :full)
         o_nb(cell) ~ count(neighbor_kind == B for _ in contacts)
     end
-    @divide cells(A) when = (mcs == 2) && (dv > 0.5), along = principal_axis()
+    @divide cells(A) when = (mcs == 2) && (dv > 0.5), along = minor_axis()
     @create B when = mcs == 2, at = Sphere(center, rad)
     @create B when = mcs == 3, at = Sphere(seam, rad)
     @sweep Metropolis(; temperature = 1.0)
@@ -505,9 +505,9 @@ end
         o_nb(cell) ~ count(neighbor_kind == B for _ in contacts)
         o_nm(cell) ~ count(neighbor_kind == medium for _ in contacts)
     end
-    @retire cells(A, B, C) when = mcs == rm
+    @remove cells(A, B, C) when = mcs == rm
     @transition cells(A) => B when = mcs == tr
-    @divide cells(A, B, C) when = (mcs >= dv) && (mcs <= dw), along = principal_axis()
+    @divide cells(A, B, C) when = (mcs >= dv) && (mcs <= dw), along = minor_axis()
     @sweep Metropolis(; temperature = 1.0)
 end
 
@@ -537,7 +537,7 @@ end
         o_ef(cell) ~ euler(; adjacency = :full)
         o_nb(cell) ~ count(neighbor_kind == B for _ in contacts)
     end
-    @divide cells(A) when = (mcs == 2) && (dv > 0.5), along = principal_axis()
+    @divide cells(A) when = (mcs == 2) && (dv > 0.5), along = minor_axis()
     @create B when = mcs == 2, at = Sphere(center, rad)
     @create B when = mcs == 3, at = Sphere(seam, rad)
     @sweep Metropolis(; temperature = 1.0)

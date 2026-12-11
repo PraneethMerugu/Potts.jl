@@ -205,7 +205,7 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   (corner = free[1], inner = free[6], b_contacts = touching[1:4])
   ```
 - **Neighbor cells.** Between sweeps (cell updates and cell equations, lifecycle conditions,
-  `@retire` destinations and values, `@transition` values, division planes, link rules,
+  `@remove` destinations and values, `@transition` values, division planes, link rules,
   `@observed`), `neighbors(r)` is the fold domain of
   the distinct cells that touch the cell `r` names (`id`, a `CellRef`, a fold's cell) over
   the contact neighborhood; by default the medium is not an element, and with
@@ -228,7 +228,7 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   never names `n` gets a warning when the model is built.
 
   `argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of longest
-  interface (the lowest number among ties; 0 without neighbors), which `@retire … sites =>
+  interface (the lowest number among ties; 0 without neighbors), which `@remove … sites =>
   …` can take. The neighbors come from a contact table rebuilt from σ whenever it may be
   stale before a read, so the values are exact; a model that reads neither name pays
   nothing. `neighbors(r; max_neighbors = k)` sets the slots per cell (default 16 in 2D, 32
@@ -237,7 +237,7 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   updates or the temperature, which are read during the sweep. Division state rules and
   `@create` values refuse them too: they run in a lifecycle round, which reads the table
   from before the round (the parent's row predates the split, a new cell has no row). In a
-  model with a `@retire … sites => ref` rule, division planes and `@transition` values
+  model with a `@remove … sites => ref` rule, division planes and `@transition` values
   refuse them as well: a cell that takes the sites and divides or changes kind in the same
   MCS does so in a second round, when its row still lists the removed cell.
 

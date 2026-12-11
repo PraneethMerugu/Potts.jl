@@ -1,4 +1,4 @@
-# `@retire … sites => ref` (G1b; D-332 P1, P2, D-344): the sites of a retiring cell join
+# `@remove … sites => ref` (G1b; D-332 P1, P2, D-344): the sites of a retiring cell join
 # the cell its reference names; chains, cycles, ordered updates and a destination that
 # divides or transitions in the same MCS
 
@@ -30,7 +30,7 @@ using Potts: CorePotts
         cells => 20.0 * (volume - vt)^2
         contacts => jc * (kind != neighbor_kind)
     end
-    @retire cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core,
+    @remove cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core,
         vt[core] += volume, acc[core] += r
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -51,9 +51,9 @@ end
         cells => 20.0 * (volume - vt)^2
         contacts => 4.0 * (kind != neighbor_kind)
     end
-    @retire cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core, vt[core] += volume
+    @remove cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core, vt[core] += volume
     @transition cells(A) => B when = (mcs == 2) && (tr > 0.5), seen => vt
-    @divide cells(A, B) when = (mcs == 2) && (dv > 0.5), along = (1.0, 0.0),
+    @divide cells(A, B) when = (mcs == 2) && (dv > 0.5), normal = (1.0, 0.0),
         vt => Split()
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -70,7 +70,7 @@ end
         cells => 20.0 * (volume - vt)^2
         contacts => 4.0 * (kind != neighbor_kind)
     end
-    @retire cells(A) when = mcs == 2, sites => core, vt[core] += volume
+    @remove cells(A) when = mcs == 2, sites => core, vt[core] += volume
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -88,8 +88,8 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
         clusters(C) => 1.0e-3 * (cluster_volume - 60.0)^2
     end
-    @retire cells(X) when = mcs == 2, sites => core, vt[core] += volume
-    @divide clusters(C) when = mcs == 2, along = (1.0, 0.0), vt => Split()
+    @remove cells(X) when = mcs == 2, sites => core, vt[core] += volume
+    @divide clusters(C) when = mcs == 2, normal = (1.0, 0.0), vt => Split()
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -212,7 +212,7 @@ function ri_check(prob, σ, alg)
         @test v.cell.volume[c] == length(is)
     end
     @test sol.stats.lifecycle.removals == 7
-    @test sol.stats.lifecycle.retire_unresolved == 2
+    @test sol.stats.lifecycle.remove_unresolved == 2
     @test u[end].ownership == v.ownership
     return nothing
 end
@@ -221,7 +221,7 @@ export RIInto, RIEvents, RIChain, RICluster, ri_blocks, ri_cubes, ri_chain_block
     ri_cluster_blocks, ri_problem, ri_owners, ri_solve, ri_check, ri_warm_allocated
 end
 
-@testitem "@retire sites => ref: chains, cycles and ordered updates" setup = [
+@testitem "@remove sites => ref: chains, cycles and ordered updates" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -234,7 +234,7 @@ end
     end
 end
 
-@testitem "@retire sites => ref: chains, cycles and ordered updates (hex, 3D)" setup = [
+@testitem "@remove sites => ref: chains, cycles and ordered updates (hex, 3D)" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -249,7 +249,7 @@ end
     end
 end
 
-@testitem "@retire sites => ref: a chain of 16 links resolves, one of 17 does not" setup = [
+@testitem "@remove sites => ref: a chain of 16 links resolves, one of 17 does not" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -272,12 +272,12 @@ end
         @test v.cell.volume[18] == 16 * 9 + 9 && all(iszero, v.cell.volume[1:17])
         @test v.cell.vt[18] == 9.0 + 16 * 9.0
         @test v.cell.kind[18] == 2
-        @test sol.stats.lifecycle.retire_unresolved == 1
+        @test sol.stats.lifecycle.remove_unresolved == 1
         @test sol.stats.lifecycle.removals == 17
     end
 end
 
-@testitem "@retire sites => ref: an empty, own or medium-bound reference" setup = [
+@testitem "@remove sites => ref: an empty, own or medium-bound reference" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -289,10 +289,10 @@ end
     @test all(c -> count(==(Int32(c)), v.ownership) == 0, (2, 3, 4, 5, 6, 8, 9))
     @test v.cell.volume[[1, 7]] == [25, 25]
     @test v.cell.vt[[1, 7]] == [25.0, 25.0] && all(iszero, v.cell.acc[1:9])
-    @test sol.stats.lifecycle.retire_unresolved == 0
+    @test sol.stats.lifecycle.remove_unresolved == 0
 end
 
-@testitem "@retire sites => ref: a destination that divides or transitions \
+@testitem "@remove sites => ref: a destination that divides or transitions \
     (D-344)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
     using Potts
     σ = ri_blocks(5)
@@ -330,7 +330,7 @@ end
     end
 end
 
-@testitem "@retire sites => ref: a destination in a dividing cluster (D-376)" setup = [
+@testitem "@remove sites => ref: a destination in a dividing cluster (D-376)" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -376,12 +376,13 @@ end
     end
 end
 
-@testitem "@retire sites => ref: a dividing destination takes its plane after the join \
+@testitem "@remove sites => ref: a dividing destination takes its plane after the join \
     (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
     using Potts
-    # 2 joins 1, which divides on normal(centroid() .- c₀): the plane is taken again in the
-    # held round, from the joined moments (`_lc_replay_count!`). Cell 1 is i ∈ 2:6, cell 2
-    # i ∈ 8:12 (j ∈ 2:6 both): the centroid is (4, 4) before the join, (7, 4) after it.
+    # 2 joins 1, which divides on the normal centroid() .- c₀: the plane is taken again in
+    # the held round, from the joined moments (`_lc_replay_count!`). Cell 1 is i ∈ 2:6,
+    # cell 2 i ∈ 8:12 (j ∈ 2:6 both): the centroid is (4, 4) before the join, (7, 4) after
+    # it.
     @potts_model RIPlane begin
         @structural_parameters c₀ = (7.0, 10.0)
         @kinds medium A
@@ -396,10 +397,10 @@ end
             cells => 20.0 * (volume - vt)^2
             contacts => 4.0 * (kind != neighbor_kind)
         end
-        @retire cells(A) when = (mcs == 2) && (go > 0.5), sites => core,
+        @remove cells(A) when = (mcs == 2) && (go > 0.5), sites => core,
             vt[core] += volume
         @divide cells(A) when = (mcs == 2) && (dv > 0.5),
-            along = normal(centroid() .- c₀), side = CanonicalSide()
+            normal = centroid() .- c₀, side = CanonicalSide()
         @sweep Metropolis(; temperature = 1.0e-9)
     end
     σ = ri_blocks(2)
@@ -435,10 +436,10 @@ end
     end
 end
 
-@testitem "@retire sites => ref: a dividing cluster root takes its plane after the join \
+@testitem "@remove sites => ref: a dividing cluster root takes its plane after the join \
     (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
     using Potts
-    # 3 joins the root 1 of the cluster {1, 2}, which divides on normal(centroid() .- c₀)
+    # 3 joins the root 1 of the cluster {1, 2}, which divides on the normal centroid() .- c₀
     # of the cluster: the plane stage evaluates it again in the held round. The cluster
     # centroid is (17/3, 13/3) before the join and (6.5, 5) after it.
     @potts_model RIClusterPlane begin
@@ -454,8 +455,8 @@ end
             contacts => 4.0 * (kind != neighbor_kind)
             clusters(C) => 1.0e-3 * (cluster_volume - 60.0)^2
         end
-        @retire cells(X) when = mcs == 2, sites => core, vt[core] += volume
-        @divide clusters(C) when = mcs == 2, along = normal(centroid() .- c₀),
+        @remove cells(X) when = mcs == 2, sites => core, vt[core] += volume
+        @divide clusters(C) when = mcs == 2, normal = centroid() .- c₀,
             side = CanonicalSide()
         @sweep Metropolis(; temperature = 1.0e-9)
     end
@@ -495,19 +496,19 @@ end
     end
 end
 
-@testitem "@retire sites => ref: invalid rules" setup = [
+@testitem "@remove sites => ref: invalid rules" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
     # updates without a destination
-    @test_throws "sites => ref" Potts.retire(
+    @test_throws "sites => ref" Potts.remove(
         cells(1); when = true, writes = [1 => 2]
     )
     @potts_model RINotRef begin
         @kinds medium A
         @variables p(cell) = 0.0
         @lattice Lattice((8, 8))
-        @retire cells(A) when = volume < 2, sites => p
+        @remove cells(A) when = volume < 2, sites => p
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(RINotRef(; name = :e))
@@ -516,7 +517,7 @@ end
         @kinds medium A
         @variables c1(cell)::CellRef
         @lattice Lattice((8, 8))
-        @retire cells(A) when = volume < 2, sites => c1[c1]
+        @remove cells(A) when = volume < 2, sites => c1[c1]
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(RIHop(; name = :e))
@@ -526,21 +527,21 @@ end
         @kinds medium A
         @variables c1(cell)::CellRef
         @lattice Lattice((8, 8))
-        @retire cells(A) when = volume < 2, sites => ifelse(rand() < 0.5, c1, 0)
+        @remove cells(A) when = volume < 2, sites => ifelse(rand() < 0.5, c1, 0)
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(RIDraw(; name = :e))
     @test_throws "draws a random number" mtkcompile(RIDraw(; name = :e))
     # `sites => …` twice, and a nonzero integer destination
     (; cells, sites) = Potts.DSL
-    @test_throws ArgumentError Potts.retire(
+    @test_throws ArgumentError Potts.remove(
         cells(1), sites => 0, sites => 0; when = true
     )
-    @test_throws "given twice" Potts.retire(
+    @test_throws "given twice" Potts.remove(
         cells(1), sites => 0, sites => 0; when = true
     )
-    @test_throws ArgumentError Potts.retire(cells(1), sites => 2; when = true)
-    @test_throws "got `sites => 2`" Potts.retire(cells(1), sites => 2; when = true)
+    @test_throws ArgumentError Potts.remove(cells(1), sites => 2; when = true)
+    @test_throws "got `sites => 2`" Potts.remove(cells(1), sites => 2; when = true)
     @potts_model RIOther begin
         @kinds medium A
         @variables begin
@@ -549,7 +550,7 @@ end
             x(cell) = 0.0
         end
         @lattice Lattice((8, 8))
-        @retire cells(A) when = volume < 2, sites => c1, x[c2] += 1.0
+        @remove cells(A) when = volume < 2, sites => c1, x[c2] += 1.0
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(RIOther(; name = :e))
@@ -561,7 +562,7 @@ end
             x(cell) = 0.0
         end
         @lattice Lattice((8, 8))
-        @retire cells(A) when = volume < 2, sites => c1, x[c1] += 1.0, x[c1] -= 2.0
+        @remove cells(A) when = volume < 2, sites => c1, x[c1] += 1.0, x[c1] -= 2.0
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(RITwice(; name = :e))
@@ -573,7 +574,7 @@ end
             c2(cell)::CellRef
         end
         @lattice Lattice((8, 8))
-        @retire cells(A) when = volume < 2, sites => c1, c2[c1] += 1
+        @remove cells(A) when = volume < 2, sites => c1, c2[c1] += 1
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(RIRefTarget(; name = :e))
@@ -601,14 +602,14 @@ end
         @variables c1(cell)::CellRef
         @lattice Lattice((8, 8))
         @energy cells => 1.0 * pieces
-        @retire cells(A) when = volume < 2, sites => c1
+        @remove cells(A) when = volume < 2, sites => c1
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(RIPieces(; name = :e))
     @test_throws "pieces" mtkcompile(RIPieces(; name = :e))
 end
 
-@testitem "@retire sites => ref: warm MCSs allocate as with the medium; step! is \
+@testitem "@remove sites => ref: warm MCSs allocate as with the medium; step! is \
     stable" setup = [RetireIntoSetup] tags = [:potts, :qa] begin
     using Potts, JET
     using Potts: CorePotts
@@ -633,7 +634,7 @@ end
     end
 end
 
-@testitem "@retire sites => ref on the device (Float32)" setup = [
+@testitem "@remove sites => ref on the device (Float32)" setup = [
     GpuSetup, RetireIntoSetup,
 ] tags = [:potts, :gpu, :device] begin
     using Potts
@@ -650,5 +651,5 @@ end
     r = Float32.(0.1 .* (1:9))
     @test acc[1] === ((0.0f0 + r[2]) + r[3]) + r[4]
     @test acc[7] === (0.0f0 + r[5]) + r[6]
-    @test sol.stats.lifecycle.retire_unresolved == 2
+    @test sol.stats.lifecycle.remove_unresolved == 2
 end

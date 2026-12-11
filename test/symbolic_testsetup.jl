@@ -270,7 +270,7 @@ end
         clusters(cytoplasm) => λc * (cluster_volume - Vc)^2 + λs * (cluster_surface - Sc)^2
     end
     @constraint no_extinction
-    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), along = (
+    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), normal = (
             1.0, 0.0,
         ),
         mass => Split()
@@ -317,11 +317,11 @@ end
         clusters(cytoplasm) => λc * (cluster_volume - Vc)^2
     end
     @constraint no_extinction
-    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), along = (
+    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), normal = (
             1.0, 0.0,
         ),
         mass => Split()
-    @divide cells(nucleus) when = (mcs == 3) && (volume >= 2), along = (0.0, 1.0),
+    @divide cells(nucleus) when = (mcs == 3) && (volume >= 2), normal = (0.0, 1.0),
         ndiv => ndiv + 1
     @sweep Metropolis(; temperature = T)
 end
@@ -393,7 +393,7 @@ function component_model()
         @equations clock.r_c ~ volume / 25
         @lattice Lattice((20, 20))
         @energy cells => (volume - 25.0)^2
-        @divide cells(A) when = clock.m_c >= 1, along = (1.0, 0.0), clock.m_c => 0.0
+        @divide cells(A) when = clock.m_c >= 1, normal = (1.0, 0.0), clock.m_c => 0.0
         @sweep Metropolis(; temperature = T)
     end
     return Decaying(; name = :decaying)
@@ -872,9 +872,9 @@ end
         clusters(cytoplasm) => (cluster_volume - 64.0)^2
     end
     @constraint no_extinction
-    @divide clusters(cytoplasm) Every(3) when = cluster_volume >= 16, along = (1.0, 0.0),
+    @divide clusters(cytoplasm) Every(3) when = cluster_volume >= 16, normal = (1.0, 0.0),
         mass => 3.0
-    @divide clusters(cytoplasm) Every(2) when = cluster_volume >= 16, along = (1.0, 0.0),
+    @divide clusters(cytoplasm) Every(2) when = cluster_volume >= 16, normal = (1.0, 0.0),
         mass => 5.0
     @sweep Metropolis(; temperature = 10.0)
 end

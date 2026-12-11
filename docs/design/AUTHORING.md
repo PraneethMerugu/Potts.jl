@@ -69,7 +69,7 @@ inner System). Everything the macro does is also available as the plain construc
 | `@equations` | differential equations (`D(x) ~ …`, `∂t`) for fields, per-cell ODEs, model ODEs | same |
 | `@initialization_equations` | conditions on initial cell and model values (`Vt ~ 2volume`, `D(x) ~ 0`), solved per cell before the first MCS (D-170) | `initialization_eqs` |
 | `@before_mcs`, `@after_mcs`, `@on_copy` | discrete updates as equations with `Pre` | discrete events |
-| `@divide`, `@retire`, `@create`, `@transition` | lifecycle rules | — |
+| `@divide`, `@remove`, `@create`, `@transition` | lifecycle rules | — |
 | `@relationship`, `@link`, `@unlink` | cell–cell links | — |
 | `@components` | MTK subsystems (ODE, or discrete-time clocked `Shift` systems such as Boolean networks) coupled to the model | same |
 | `@observed` | derived quantities | `observed` |
@@ -631,9 +631,9 @@ stencils.
 
 ```julia
 @divide  cells(tumor)  when = volume >= 2V₀,
-                        along = principal_axis(),        # or RandomPlane(), Normal((0,0,1))
+                        along = minor_axis(),            # or RandomPlane(), or normal = (0,0,1)
                         clock => 0.0, act => Split()      # state rules for daughters
-@retire  cells(tumor)  when = volume == 0
+@remove  cells(tumor)  when = volume == 0
 @create  medium        when = rand(Bernoulli(p_seed)), kind = tumor, at = RandomSite()
 @transition cells(follower) => leader  when = distance_to(front) < 2
 
@@ -667,17 +667,17 @@ Daughter state rules: `Split()` (conservative), `Copy()`, `Reset(v)`,
 
 **Transitions and removals (implemented).** `@transition cells(k…) => target [Every(n)]
 when = cond, x => value, …` changes a cell's kind; the cell keeps its number, sites and
-state. `@retire cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
+state. `@remove cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
 medium and zeroes its trackers (`sites => medium` states the default; `sites => ref`
 gives them to a cell, such as the neighbor of longest interface,
 `argmax(common_surface_area(id, n) for n in neighbors(id))`, #172). Both lower onto the
 core events (`EVENT_TRANSITION`,
 `EVENT_REMOVE`). For models built without the macro, the public functions
-`Potts.transition(cells(k) => t; when, every)`, `Potts.retire(cells(k); when, every)` and
-`Potts.divide(cells(k); when, along, every)` make the rules; the target `t` is a kind
-number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
+`Potts.transition(cells(k) => t; when, every)`, `Potts.remove(cells(k); when, every)` and
+`Potts.divide(cells(k); when, along | normal, every)` make the rules; the target `t` is a
+kind number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
 an `ArgumentError`.
-- Order per cell: a matching `@retire` wins; then the first matching `@transition` (none
+- Order per cell: a matching `@remove` wins; then the first matching `@transition` (none
   when the cell already has the target kind); then the `@divide` rules, matched on the
   kind before the transition. A dividing cell transitions first, so both daughters get the
   new kind and the transition's values.
@@ -690,7 +690,7 @@ an `ArgumentError`.
   sets, a cell reference (the planner resets references to removed cells in the same
   launch), and a tracker, contact count or other built-in quantity (the walk updates them
   as it applies the removals and divisions).
-- The target is one kind: the medium (use `@retire`) and kind classes are refused, as are
+- The target is one kind: the medium (use `@remove`) and kind classes are refused, as are
   `Split()`, `kind => …` and non-cell targets in the values. Transitions cannot be
   combined with `@divide clusters(…)` rules (cluster members take their root's rule).
 - Kind-scoped components rest outside their kinds: their columns keep their values and
@@ -883,7 +883,7 @@ and `all`. Without units, or without DynamicQuantities, the check is skipped.
 | `SiteState`, `CellState`, `FieldState`, `ModelState`, `HistoryState` | `@variables x(site)`, `x(cell)`, `c(field)`, `x(model)`, `Pre(x, k)` |
 | `Synchronous(:name, Assign(x, e); phase = AfterMCS())` | `@after_mcs x ~ e` |
 | `AcceptedCopy(:name, Assign(x, e); when)` | `@on_copy x[target] ~ e` (optionally `when = …`) |
-| `LifecycleProcess(Divide(...))`, `RetireAtZero()` | `@divide`, `@retire` |
+| `LifecycleProcess(Divide(...))`, `RetireAtZero()` | `@divide`, `@remove` |
 | `RelationshipState/Energy/Process` | `@relationship`, `links(name) =>`, `@link/@unlink` |
 | `gather(...; bind, at, over, where)` + `LocalMath.fold(...)` | generator comprehensions over neighborhoods |
 | `ProposalContext(:copy)`, `SiteBinding`, `CellBinding` | bound names `source`, `target`, `owner[·]` |
@@ -1177,15 +1177,15 @@ end
     `sum(common_surface_area(id, n) for n in neighbors(id)) + common_surface_area(id, 0)`
     equals `surface`.
   - They are read between sweeps only: cell updates and cell equations, lifecycle
-    conditions, `@retire` destinations (`@retire … sites => heir` with
+    conditions, `@remove` destinations (`@remove … sites => heir` with
     `heir ~ argmax(common_surface_area(id, n) for n in neighbors(id))`, or the `argmax`
-    written in the rule), `@retire` and `@transition` values, division planes, link rules,
+    written in the rule), `@remove` and `@transition` values, division planes, link rules,
     `@observed`; cell equations include `Adaptive` integration. In energies, drives,
     constraints, on-copy updates and the temperature they are a `PottsCompileError`.
     Division state rules and `@create` values are a `PottsCompileError` too: they run in a
     lifecycle round, which reads the table from before the round, so the parent's row
     predates the split and a new cell has no row. In a model with a
-    `@retire … sites => ref` rule, division planes and `@transition` values are a
+    `@remove … sites => ref` rule, division planes and `@transition` values are a
     `PottsCompileError` as well: a destination that divides or changes kind in the same
     MCS does so in a replay round after the join, when its row still lists the removed
     cell (D-392).
@@ -1321,7 +1321,7 @@ the work items 21 sites apart: the error falls to Float32 rounding, and a run ta
 10 times as long on that lattice (2.1 s against 0.2 s for 20 MCS).
 
 The limits are enforced: a model with an `interfaces` term cannot have `@divide`,
-`@transition`, `@create`, `@retire` or `@convert` yet; a cell that touches more than
+`@transition`, `@create`, `@remove` or `@convert` yet; a cell that touches more than
 `max_neighbors` cells within one MCS fails the run; a weighted `contact` neighborhood is
 refused; and a term that is not symmetric in `a` and `b` takes the mean of its two orders
 when a pair matches the filter in both orders.
@@ -1460,17 +1460,18 @@ end
 
 ```julia
 @divide cells(tumor) when = clock >= τ,
-    along = normal(o),                       # plane from a cell vector o(cell)[1:2]
+    normal = o,                              # plane from a cell vector o(cell)[1:2]
     clock => (daughter == 1 ? 0.0 : rand(Uniform(0, 1)))   # `daughter` index; parent via Pre
 @create tumor at = density(ρ(position)), when = rand(Bernoulli(p))
-@retire cells(tumor) when = volume < 2,
+@remove cells(tumor) when = volume < 2,
     sites => argmax(common_surface_area(id, n) for n in neighbors(id))   # longest interface
 @terminate when = count(cells(tumor)) == 0
 ```
 
-`side = RandomSide()` (default, CompuCell3D) or `CanonicalSide()`; `along =
-minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`, with `v` a cell-scope
-vector expression (`normal(o)`, `normal(centroid() .- c₀)`; not normalized). Each
+`side = RandomSide()` (default, CompuCell3D) or `CanonicalSide()`; a named plane `along =
+minor_axis()` / `major_axis()` / `RandomPlane()` (an axis the plane contains), or its normal
+`normal = v`, with `v` a cell-scope vector expression (`normal = o`, `normal = centroid() .-
+c₀`; not normalized), not both (D-394). Each
 `@divide` rule has its own plane and side, also among rules of one kind (W2.4).
 The normal is evaluated before a daughter slot is allocated (D-385):
 - **Zero normal.** Every component exactly zero (in the plane's float type) skips the

@@ -19,7 +19,7 @@
 # site silently reads another site's relation: every miss is a loud KeyError.
 # Already scanned (work today, not retested here beyond controls): cell, cluster, contact
 # and site energies, drives, expression constraints, updates (all phases), field PDEs, cell
-# and model ODEs, the temperature, discrete ticks. Out of scope: `along = (…)` with any
+# and model ODEs, the temperature, discrete ticks. Out of scope: `normal = (…)` with any
 # non-constant expression (named or inline) fails with `MethodError: Float64(::Num)`; a
 # division plane is a constant (not a gather question).
 #

@@ -54,7 +54,7 @@ export Lifecycle, SiteSum, SiteMin, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUST
     EVENT_REMOVE,
     EVENT_TRANSITION, AlongMinorAxis,
     AlongMajorAxis, RandomPlane, RandomSide, CanonicalSide, SidedPlane,
-    principal_axis, rebuild_trackers!, with_capacity
+    rebuild_trackers!, with_capacity
 export empty_links, linked, link_count, link_slot, add_link!, remove_link!,
     remove_incident!,
     centroid_distance, centroid_separation, link_delta, HostPhase, add_chain_link!,
@@ -86,12 +86,15 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     shell_pieces, local_rule, arc_or_pair, simple_point, read_shell, check_shell_lattice,
     ConnectivityHooks, GlobalExact, GlobalSearch, global_keeps, global_gains, global_defer,
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
-    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RetireTo,
+    ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RemoveTo,
     CreateCells, no_create_init, no_create_set, PAIR_STATUS
 # The moment-tensor descriptors of a cell, and their values after a copy (generic names, so
 # public and not exported: Potts re-exports every CorePotts export)
 public minor_length, minor_length_after, eccentricity, eccentricity_after, orientation,
     orientation_after, polar_moment, polar_moment_after
+# The eigenvector helper of the division planes: public and not exported (D-394), since
+# `@divide` names planes by the axis they contain, not by this eigenvector
+public principal_axis
 
 # The interface the symbolic layer (Potts) builds problems and generates code against: hooks
 # it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the
@@ -108,7 +111,7 @@ const MODEL_COMPILER_INTERFACE = (
     :fold_failed!, :bump!,
     :atomic_add!, :cv_write!,
     :to_host, :report_run, :no_bias, :no_divide_rule, :no_transition_rule, :keep_kind,
-    :no_retire_value, :no_retire_add,
+    :no_remove_value, :no_remove_add,
     :remake_function, :remake_parameters, :remake_state,
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,

@@ -82,9 +82,9 @@ end
         b_lab ~ sum(common_surface_area(id, n) * lab[n] for n in neighbors(id))
     end
     @after_mcs heir ~ argmax(common_surface_area(id, n) for n in neighbors(id))
-    @retire cells(B) when = mcs == 2, sites => heir, vt[heir] += volume
+    @remove cells(B) when = mcs == 2, sites => heir, vt[heir] += volume
     @divide cells(A) when = (mcs == 4) && (count(true for n in neighbors(id)) >= 1),
-        along = plane, vt => Split()
+        normal = plane, vt => Split()
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -100,7 +100,7 @@ end
         cells => 20.0 * (volume - vt)^2
         contacts => 1.0 * (kind != neighbor_kind)
     end
-    @retire cells(B) when = mcs == 2,
+    @remove cells(B) when = mcs == 2,
         sites => argmax(common_surface_area(id, n) for n in neighbors(id))
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -131,7 +131,7 @@ end
         at = sub > 0.5
         p = ifelse(mcs == 2, 1.0, 0.0)
     end
-    @retire cells(lamellipodium) when = count(true for n in neighbors(id)) == 0
+    @remove cells(lamellipodium) when = count(true for n in neighbors(id)) == 0
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -226,7 +226,7 @@ end
     end
     @before_mcs pid ~ 1.0 * id
     @divide cells(A) when = mcs == 3,
-        along = (ifelse(common_surface_area(id, 0) > cut, 1.0, 0.0), 0.0)
+        normal = (ifelse(common_surface_area(id, 0) > cut, 1.0, 0.0), 0.0)
     @sweep Metropolis(; temperature = 6.0)
 end
 
@@ -453,7 +453,7 @@ end
     end
 end
 
-@testitem "@retire sites => argmax over neighbors, written in the rule" setup = [
+@testitem "@remove sites => argmax over neighbors, written in the rule" setup = [
     NeighborFoldsSetup,
 ] tags = [:potts, :neighbor_folds] begin
     σ, n = nf_state((24, 24))
@@ -751,7 +751,7 @@ end
     @test occursin(
         "division state rule",
         nf_msg(
-            () -> build(:(@divide cells(A) when = mcs == 1, along = (1.0, 0.0), x => $nb))
+            () -> build(:(@divide cells(A) when = mcs == 1, normal = (1.0, 0.0), x => $nb))
         )
     )
     @test occursin(
@@ -762,22 +762,22 @@ end
             )
         )
     )
-    plane_div = :(@divide cells(A) when = mcs == 1, along = (1.0 * $nb, 1.0))
+    plane_div = :(@divide cells(A) when = mcs == 1, normal = (1.0 * $nb, 1.0))
     trans = :(@transition cells(A) => B when = mcs == 1, x => $nb)
     @test build(plane_div) isa Potts.CompiledPottsSystem
     @test build(trans) isa Potts.CompiledPottsSystem
-    # with a `@retire … sites => ref` rule, a heir that divides or changes kind in the MCS
+    # with a `@remove … sites => ref` rule, a heir that divides or changes kind in the MCS
     # replays its event in a second round, whose table still lists the removed cell:
     # refused in division planes and @transition values
     heir = :(argmax(common_surface_area(id, n) for n in neighbors(id)))
-    ret = :(@retire cells(B) when = mcs == 1, sites => $heir)
+    ret = :(@remove cells(B) when = mcs == 1, sites => $heir)
     for (sec, what) in ((plane_div, "division plane"), (trans, "@transition value"))
         msg = nf_msg(() -> build(ret, sec))
         @test occursin(what, msg) && occursin("replay round", msg) &&
-            occursin("@retire cells(B) … sites => …", msg)
+            occursin("@remove cells(B) … sites => …", msg)
     end
     # a retirement to the medium has no replay round
-    @test build(:(@retire cells(B) when = mcs == 1), plane_div, trans) isa
+    @test build(:(@remove cells(B) when = mcs == 1), plane_div, trans) isa
         Potts.CompiledPottsSystem
     # a bare `common_surface_area` names the `interfaces` built-in only
     for sec in (
@@ -820,7 +820,7 @@ end
     # between sweeps it builds: updates, observed, lifecycle conditions
     @test build(:(@after_mcs x ~ $fold)) isa Potts.CompiledPottsSystem
     @test build(:(@observed z(cell) ~ $fold)) isa Potts.CompiledPottsSystem
-    @test build(:(@retire cells(A) when = $fold > 100)) isa Potts.CompiledPottsSystem
+    @test build(:(@remove cells(A) when = $fold > 100)) isa Potts.CompiledPottsSystem
     # a body that never names the neighbor but reads the cell's own value: a warning
     @test_logs (:warn, r"never names the neighbor") match_mode = :any build(
         :(@after_mcs x ~ sum(y for n in neighbors(id)))

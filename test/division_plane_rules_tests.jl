@@ -1,4 +1,4 @@
-# Division planes from cell state and per rule (W2.4): `along = normal(v)` of a cell vector
+# Division planes from cell state and per rule (W2.4): `normal = v` of a cell vector
 # `v`, and rules of one domain with different planes and sides, chosen by the kinds of the
 # rules or (when rules share kinds) by the rule that fired. As in
 # `division_plane_tests.jl`, every model holds its cells still, so the lifecycle alone
@@ -11,7 +11,7 @@
 using Potts, Test
 using Potts: CorePotts
 
-# `along = normal(o)` of a cell vector `o`, or the same plane in another form (`form`)
+# `normal = o` of a cell vector `o`, or the same plane in another form (`form`)
 @potts_model DRNormal begin
     @structural_parameters begin
         dims = (40, 40)
@@ -30,13 +30,13 @@ using Potts: CorePotts
         contacts => jc * (kind != neighbor_kind)
     end
     if form === :normal
-        @divide cells(A) when = mcs == 1, along = normal(o), side = side
-    elseif form === :vector
-        @divide cells(A) when = mcs == 1, along = o, side = side
+        @divide cells(A) when = mcs == 1, normal = o, side = side
+    elseif form === :scaled
+        @divide cells(A) when = mcs == 1, normal = 2.0 .* o, side = side
     elseif form === :normalize
-        @divide cells(A) when = mcs == 1, along = normal(normalize(o)), side = side
+        @divide cells(A) when = mcs == 1, normal = normalize(o), side = side
     elseif form === :radial
-        @divide cells(A) when = mcs == 1, along = normal(centroid() .- c₀), side = side
+        @divide cells(A) when = mcs == 1, normal = centroid() .- c₀, side = side
     end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -52,13 +52,13 @@ end
         contacts => 4.0 * (kind != neighbor_kind)
     end
     if mode === :rules
-        @divide cells(A) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
-        @divide cells(B) when = mcs == 1, along = (0.0, 1.0)
+        @divide cells(A) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide()
+        @divide cells(B) when = mcs == 1, normal = (0.0, 1.0)
         @divide cells(C) when = mcs == 1, along = RandomPlane(), side = CanonicalSide()
     elseif mode === :a
-        @divide cells(A, B, C) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
+        @divide cells(A, B, C) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide()
     elseif mode === :b
-        @divide cells(A, B, C) when = mcs == 1, along = (0.0, 1.0)
+        @divide cells(A, B, C) when = mcs == 1, normal = (0.0, 1.0)
     elseif mode === :c
         @divide cells(A, B, C) when = mcs == 1, along = RandomPlane(),
             side = CanonicalSide()
@@ -91,13 +91,13 @@ end
         @transition cells(A) => B when = (mcs == 1) && (f == 2)
     end
     if mode === :rules
-        @divide cells(A) when = (mcs == 1) && (f == 1), along = (1.0, 0.0),
+        @divide cells(A) when = (mcs == 1) && (f == 1), normal = (1.0, 0.0),
             side = CanonicalSide(), tag => 1.0
-        @divide cells(A) when = (mcs == 1) && (f >= 1), along = normal(o),
+        @divide cells(A) when = (mcs == 1) && (f >= 1), normal = o,
             side = CanonicalSide(), tag => 2.0
-        @divide cells(A) when = (mcs == 1) && (f == 0), along = (1.0, 0.0), tag => 3.0
+        @divide cells(A) when = (mcs == 1) && (f == 0), normal = (1.0, 0.0), tag => 3.0
     else
-        @divide cells(A) when = mcs == 1, along = (1.0, 0.0)
+        @divide cells(A) when = mcs == 1, normal = (1.0, 0.0)
     end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -117,8 +117,8 @@ end
     if transitions
         @transition cells(Q) => P when = mcs == 1
     end
-    @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
-    @divide clusters(Q) when = mcs == 1, along = normal((0.0, 1.0)), side = CanonicalSide()
+    @divide clusters(P) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide()
+    @divide clusters(Q) when = mcs == 1, normal = (0.0, 1.0), side = CanonicalSide()
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -188,7 +188,7 @@ export DRNormal, DRKinds, DRRules, DRClusters, dr_cluster_blocks, dr_problem, dr
     dr_sites, dr_rule_state, DR_ALGS
 end
 
-@testitem "division plane: along = normal(v) of a cell vector (square, hex, 3D)" setup = [
+@testitem "division plane: normal = v of a cell vector (square, hex, 3D)" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -215,16 +215,17 @@ end
         for (c, o) in zip(parents, offs)
             @test o[k(c)] > 0 && all(q -> q == k(c) || abs(o[q]) < 1.0e-12, 1:N)
         end
-        # oracle: the vector itself (W2.3), and its normalized form
-        for form in (:vector, :normalize)
+        # oracle: the same direction written another way, scaled or normalized (only the
+        # direction counts)
+        for form in (:scaled, :normalize)
             sys = DRNormal(; name = :dr, form, kw...)
             w = dr_split(dr_problem(sys, σ, fill(:A, n); u = u0), σ, n, alg)[1]
             @test Array(w.ownership) == Array(u.ownership)
         end
-        # RandomSide: the same split with W2.3's coin (`along = o` with RandomSide)
+        # RandomSide: the same split from the scaled normal (the coin is keyed by the cell)
         for seed in 1:2
             r = DRNormal(; name = :dr, side = RandomSide(), kw...)
-            rv = DRNormal(; name = :dr, side = RandomSide(), form = :vector, kw...)
+            rv = DRNormal(; name = :dr, side = RandomSide(), form = :scaled, kw...)
             ur = dr_split(dr_problem(r, σ, fill(:A, n); u = u0, seed), σ, n, alg)[1]
             uv = dr_split(dr_problem(rv, σ, fill(:A, n); u = u0, seed), σ, n, alg)[1]
             @test Array(ur.ownership) == Array(uv.ownership)
@@ -233,7 +234,7 @@ end
     end
 end
 
-@testitem "division plane: normal(v) on a hex lattice, in Cartesian coordinates" setup = [
+@testitem "division plane: normal = v on a hex lattice, in Cartesian coordinates" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -266,7 +267,7 @@ end
     end
 end
 
-@testitem "division plane: normal(v) of the centroid; zero and tiny normals" setup = [
+@testitem "division plane: normal = v of the centroid; zero and tiny normals" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -321,7 +322,7 @@ end
 
 @testsetup module DivisionSkipSetup
 using Potts, Test
-# a division at `when` on `normal(o)` with state rules and a daughter kind; with
+# a division at `when` on `normal = o` with state rules and a daughter kind; with
 # `retry = true` every cell tries to divide from MCS 1 until it has (`tag == 0`), on the
 # normal `(o_1 + [mcs ≥ 3], o_2)`, so a cell with `o = 0` divides at MCS 3, after two
 # skips; with `transition = true` every cell also turns B at MCS 1
@@ -347,11 +348,11 @@ using Potts, Test
     end
     if retry
         @divide cells(A, B) when = (mcs >= 1) && (tag == 0),
-            along = normal((o[1] + ifelse(mcs >= 3, 1.0, 0.0), o[2])),
+            normal = (o[1] + ifelse(mcs >= 3, 1.0, 0.0), o[2]),
             side = CanonicalSide(),
             m => Split(), q => 7.0, tag => 1.0, kind => C
     else
-        @divide cells(A, B) when = mcs == 1, along = normal(o), side = CanonicalSide(),
+        @divide cells(A, B) when = mcs == 1, normal = o, side = CanonicalSide(),
             m => Split(), q => 7.0, tag => 1.0, kind => C
     end
     @sweep Metropolis(; temperature = 1.0e-9)
@@ -475,8 +476,8 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     # P clusters divide on (1, 0); a Q cluster whose root has `fire = 1` divides on
-    # normal(o) of the root, here 0, so it is skipped. The nuclei N have their own
-    # `cells(N)` division on normal(o) of the nucleus.
+    # the normal o of the root, here 0, so it is skipped. The nuclei N have their own
+    # `cells(N)` division on the normal o of the nucleus.
     @potts_model DRClusterSkip begin
         @kinds medium P Q N
         @variables begin
@@ -488,10 +489,10 @@ end
             cells => 20.0 * (volume - 48.0 * (kind != N) - 16.0 * (kind == N))^2
             contacts => 4.0 * (kind != neighbor_kind)
         end
-        @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
-        @divide clusters(Q) when = (mcs == 1) && (fire > 0.5), along = normal(o),
+        @divide clusters(P) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide()
+        @divide clusters(Q) when = (mcs == 1) && (fire > 0.5), normal = o,
             side = CanonicalSide()
-        @divide cells(N) when = mcs == 1, along = normal(o), side = CanonicalSide()
+        @divide cells(N) when = mcs == 1, normal = o, side = CanonicalSide()
         @sweep Metropolis(; temperature = 1.0e-9)
     end
     n = 16
@@ -648,7 +649,7 @@ end
     end
 end
 
-@testitem "division plane: refusals of normal(v)" setup = [
+@testitem "division plane: refusals of normal = v" setup = [
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -662,24 +663,22 @@ end
         @lattice Lattice(what === :components ? (12, 12, 6) : (12, 12))
         @energy cells => (volume - 9.0)^2
         if what === :components
-            @divide cells(A) when = mcs == 1, along = normal(o)
+            @divide cells(A) when = mcs == 1, normal = o
         elseif what === :daughter
-            @divide cells(A) when = mcs == 1, along = normal((1.0 * daughter, 0.0))
+            @divide cells(A) when = mcs == 1, normal = (1.0 * daughter, 0.0)
         elseif what === :zero
-            @divide cells(A) when = mcs == 1, along = normal((0.0, 0.0))
+            @divide cells(A) when = mcs == 1, normal = (0.0, 0.0)
         elseif what === :ref
             @divide cells(A) when = mcs == 1,
-                along = normal((ifelse(alive(partner), 1.0, 0.0), 1.0))
+                normal = (ifelse(alive(partner), 1.0, 0.0), 1.0)
         elseif what === :scalar
-            @divide cells(A) when = mcs == 1, along = normal(1.0)
-        elseif what === :none
-            @divide cells(A) when = mcs == 1, along = normal()
+            @divide cells(A) when = mcs == 1, normal = 1.0
         elseif what === :two
-            @divide cells(A) when = mcs == 1, along = normal(o, o)
+            @divide cells(A) when = mcs == 1, normal = (o, o)
         end
         @sweep Metropolis(; temperature = 1.0)
     end
-    # compile refusals: the plane's components are checked as any `along` vector's
+    # compile refusals: the plane's components are checked as any normal vector's
     for (what, token) in (
             (:components, "components"), (:daughter, "daughter"), (:zero, "zero"),
             (:ref, "cell_alive"),
@@ -688,10 +687,11 @@ end
         @test_throws Potts.PottsCompileError mtkcompile(sys)
         @test_throws token mtkcompile(sys)
     end
-    # construction refusals: normal(v) takes one vector
-    for what in (:scalar, :none, :two)
+    # construction refusals: `normal` takes one vector of numbers or expressions (an
+    # empty `normal = ()`: `Potts.divide` in `division_plane_tests.jl`)
+    for what in (:scalar, :two)
         @test_throws ArgumentError DRBad(; name = :b, what)
-        @test_throws "normal(v)" DRBad(; name = :b, what)
+        @test_throws "`normal`" DRBad(; name = :b, what)
     end
 end
 
@@ -795,7 +795,7 @@ end
             bad, alg; backend, saveat = 1
         )
     end
-    # a zero cluster normal skips the cluster division (Q clusters: normal(o) of the
+    # a zero cluster normal skips the cluster division (Q clusters: the normal o of the
     # root, here 0) and its members do not divide by their own rules, as on the CPU
     σs, ks, cls = dr_cluster_blocks(16)
     @potts_model DRClusterSkipDev begin
@@ -806,9 +806,9 @@ end
             cells => 20.0 * (volume - 48.0 * (kind != N) - 16.0 * (kind == N))^2
             contacts => 4.0 * (kind != neighbor_kind)
         end
-        @divide clusters(P) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
-        @divide clusters(Q) when = mcs == 1, along = normal(o), side = CanonicalSide()
-        @divide cells(N) when = mcs == 1, along = (0.0, 1.0), side = CanonicalSide()
+        @divide clusters(P) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide()
+        @divide clusters(Q) when = mcs == 1, normal = o, side = CanonicalSide()
+        @divide cells(N) when = mcs == 1, normal = (0.0, 1.0), side = CanonicalSide()
         @sweep Metropolis(; temperature = 1.0e-9)
     end
     probc = PottsProblem(

@@ -3,18 +3,26 @@
 ## Division: `@divide`
 
 A division rule reads `@divide cells(k₁, k₂, …) [Every(n)] when = condition, along = plane,
-side = s, x => rule, …`:
+side = s, x => rule, …`, or `normal = v` in place of `along = plane`:
 
 | Part | Meaning |
 |---|---|
 | `cells(k…)` | the kinds that divide by this rule (`cells`: every kind) |
 | `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
 | `when` | a cell-scope condition: `volume`, cell variables, component variables, `mcs`, `rand()` |
-| `along` | the division plane: `RandomPlane()` (uniformly random), `principal_axis()` (across the long axis, the default), `major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), or a normal vector, one component per lattice axis: `normal(v)` of a cell vector `v` (such as `normal(o)` for `@variables o(cell)[1:2]`, or `normal(centroid() .- c₀)`; only the direction counts, so `v` needs no `normalize`), fixed `(1.0, 0.0)`, an expression of the cell `(cos(θ), sin(θ))`, or drawn from a set `rand(((1, 0), (0, 1)))` |
-| `side` | which side of the plane the daughter takes: `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to) |
+| `along` | a named plane: `minor_axis()` (the default: the plane contains the minor axis and cuts across the long axis), `major_axis()` (the plane contains the major axis and cuts along the long axis), or `RandomPlane()` (the plane through the centroid whose normal is a uniformly random unit vector, drawn for each division) |
+| `normal` | in place of `along`: the normal vector of the plane, one component per lattice axis: fixed `normal = (1.0, 0.0)` (the plane cuts across the x axis), a cell vector `normal = o` (for `@variables o(cell)[1:2]`) or `normal = centroid() .- c₀`, an expression of the cell `normal = (cos(θ), sin(θ))`, or drawn from a set `normal = rand(((1, 0), (0, 1)))`; only the direction counts, so the vector needs no `normalize` |
+| `side` | which side of the plane the daughter takes: `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to: the `normal` vector, or for a named plane the principal axis across it, the major axis for `minor_axis()` and the minor axis for `major_axis()`, or the drawn normal for `RandomPlane()`; a drawn normal points either way with equal probability, so with `RandomPlane()` both sides give the same distribution of divisions, but `RandomSide()` adds a coin, so for one seed the divisions differ) |
 | `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `rand(set)`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter; a value that reads `daughter` is evaluated for each daughter with its own state (`daughter` is 1 for the cell that keeps the number, 2 for the new cell) |
 | `x => Split()` | halve the parent's `x` between the daughters |
 | `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
+
+`along` and `normal` describe a plane in two ways. `minor_axis()` and `major_axis()` name
+an axis that lies in the plane, `RandomPlane()` draws the plane, and a vector given to
+`normal` is perpendicular to the plane. So `along = major_axis()` cuts along the long axis
+of the cell, and `normal = (1.0, 0.0)` cuts across the x axis. A rule gives `along` or
+`normal`, not both. A vector given to `along` is refused when the model is built, with a
+message that names `normal`. With neither, the plane is `minor_axis()`.
 
 Rules run at the end of the MCS. The daughter takes a new cell number and its sites are
 on one side of the plane through the centroid; state without a rule is copied. Sites on
@@ -66,7 +74,7 @@ using Potts.Layouts
         contacts => 8.0 * (kind != neighbor_kind)
     end
     @after_mcs clock += 1
-    @divide cells(cell) Every(5) when = (clock >= 50) && (rand() < 0.5), along = principal_axis(),
+    @divide cells(cell) Every(5) when = (clock >= 50) && (rand() < 0.5), along = minor_axis(),
         clock => 0.0, mass => Split()
     @sweep Metropolis(; temperature = 8.0)
 end
@@ -134,7 +142,7 @@ The list gives the number of `mature` cells, of 4, at times 0, 20, 40 and 60.
 The rules run at the end of the MCS, with the division rules. Each condition reads the
 state before any rule of that MCS applies. The rules apply in this order:
 
-1. A cell that meets a `@retire` condition is removed, and no other rule applies to it.
+1. A cell that meets a `@remove` condition is removed, and no other rule applies to it.
 2. The first `@transition` whose kinds and condition hold changes the cell's kind. A cell
    that is already of the target kind does not transition.
 3. The `@divide` rules then apply as usual. They select a rule by the kind before the
@@ -142,7 +150,7 @@ state before any rule of that MCS applies. The rules apply in this order:
 
 A transition computes all of its values before it writes any of them, so `y => x + 1.0,
 x => 5.0` reads the old `x`. In a value, `kind` is the new kind. The target must be one
-kind of the model, not the medium (use `@retire`) and not a kind class. `Split()` is a
+kind of the model, not the medium (use `@remove`) and not a kind class. `Split()` is a
 division rule and is refused in a transition. `sol.stats.lifecycle.transitions` counts the
 transitions of a run.
 
@@ -167,10 +175,10 @@ one of those kinds. While the cell is of another kind, the component's variables
 their values. When the cell returns, the component continues from those values. A
 transition value such as `c.x => 0.0` replaces them.
 
-## Removal: `@retire`
+## Removal: `@remove`
 
 A removal rule takes a cell out of the model at the end of the MCS. Its sites become
-medium, and its volume and moments become 0. The rule reads `@retire cells(k…) [Every(n)]
+medium, and its volume and moments become 0. The rule reads `@remove cells(k…) [Every(n)]
 when = condition`. The option `sites => medium` states the default.
 
 ```@example lifecycle
@@ -181,7 +189,7 @@ when = condition`. The option `sites => medium` states the default.
         cells => 2.0 * (volume - 25.0)^2
         contacts => 8.0 * (kind != neighbor_kind)
     end
-    @retire cells(cell) when = (mcs == 20) && (id <= 2)
+    @remove cells(cell) when = (mcs == 20) && (id <= 2)
     @sweep Metropolis(; temperature = 8.0)
 end
 
@@ -194,7 +202,7 @@ sol = solve(PottsProblem(clearance, op, (0, 40); seed = 1), SequentialCPM(); sav
 The rule fires in MCS 20, which ends at time 21 (MCS are numbered from 0). So the saved
 states at times 0, 20 and 40 hold 4, 4 and 2 cells.
 
-### Retirement into a cell: `sites => ref`
+### Removal into a cell: `sites => ref`
 
 With `sites => ref`, the sites of a removed cell join the cell that the reference `ref`
 names, such as a `CellRef` variable of the removed cell. The receiving cell keeps its
@@ -206,7 +214,7 @@ values to cell variables of the receiving cell, written `x[ref] += value` (or `-
     core(cell)::CellRef
     V_target(cell) = 25.0
 end
-@retire cells(viable) when = dying, sites => core, V_target[core] += volume
+@remove cells(viable) when = dying, sites => core, V_target[core] += volume
 ```
 
 These rules apply:
@@ -215,7 +223,7 @@ These rules apply:
   the medium. Then the updates do not apply.
 - If `ref` is also removed in the same MCS, the sites go on to the destination of `ref`.
   A chain is followed over at most 16 links. The sites of a cell left in a cycle or a
-  longer chain go to the medium, and `sol.stats.lifecycle.retire_unresolved` counts these
+  longer chain go to the medium, and `sol.stats.lifecycle.remove_unresolved` counts these
   cells. The result does not depend on cell numbers.
 - A value is read from the removed cell's state before the rules of the MCS. The updates
   of all cells that join one cell are added in increasing number of the removed cell, so a
@@ -252,9 +260,9 @@ These rules apply:
   order.
 - The new cell takes the sites of the medium and of the cells that are not in an event of
   the MCS. A cell that divides, transitions or is removed in the MCS, and a daughter, keep
-  their sites; a cell that only receives retired sites (`sites => ref`) is not held, so a
-  creation can take its sites in the same MCS. `sol.stats.lifecycle.create_skipped` counts
-  the kept sites.
+  their sites; a cell that only receives the sites of removed cells (`sites => ref`) is not
+  held, so a creation can take its sites in the same MCS.
+  `sol.stats.lifecycle.create_skipped` counts the kept sites.
 - `frozen` sets what happens to the frozen sites in the ball, the sites of `[frozen]`
   kinds. With `frozen = :skip` (the default), they keep
   their owner and `create_skipped` counts them. With `frozen = :overwrite`, the new cell

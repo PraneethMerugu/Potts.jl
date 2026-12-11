@@ -83,7 +83,7 @@ Notes:
   ```
 
   2D lattices only. A model with an `interfaces` term cannot have `@divide`,
-  `@transition`, `@create`, `@retire` or `@convert` yet, and its `contact` neighborhood must
+  `@transition`, `@create`, `@remove` or `@convert` yet, and its `contact` neighborhood must
   be unweighted. `interface_links` is
   reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,

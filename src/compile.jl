@@ -525,7 +525,7 @@ function _check_interface_model(sys::PottsSystem, contact_spec, converts)
             isempty(_p(sys, :divisions)) ? nothing : "@divide",
             isempty(_p(sys, :transitions)) ? nothing : "@transition",
             isempty(_p(sys, :creates)) ? nothing : "@create",
-            isempty(_p(sys, :retirements)) ? nothing : "@retire",
+            isempty(_p(sys, :removals)) ? nothing : "@remove",
             isempty(converts) ? nothing : "@convert",
         ]
         filter!(!isnothing, what)
@@ -1308,13 +1308,13 @@ function _compile_bound(
                     `@convert` cannot read them"
         )
     )
-    ref_retire = findfirst(_retire_ref, _p(sys, :retirements))
+    ref_retire = findfirst(_retire_ref, _p(sys, :removals))
     if (uses_pieces || uses_pieces_full) && ref_retire !== nothing
-        _located(sys, _p(sys, :retirements)[ref_retire]) do
+        _located(sys, _p(sys, :removals)[ref_retire]) do
             throw(
                 PottsCompileError(
-                    "@retire: cell-scope `pieces`/`largest_piece` trackers are not \
-                        maintained when a retiring cell's sites join another cell; a \
+                    "@remove: cell-scope `pieces`/`largest_piece` trackers are not \
+                        maintained when a removed cell's sites join another cell; a \
                         model with `sites => ref` cannot read them"
                 )
             )
@@ -2080,7 +2080,7 @@ end
 
 # A `CellRef` is written with a cell id: a reference, `id`, `old`/`new`, `cluster`, an
 # integer (0: none), or a choice between them
-# `@transition` and `@retire`: cell-scope conditions; a transition's target is a kind of
+# `@transition` and `@remove`: cell-scope conditions; a transition's target is a kind of
 # the model and its state rules set distinct cell variables
 # What a division plane may not read: it is evaluated for each dividing cell inside the
 # lifecycle, which maintains no gathers, folds, integrals, histories, bounded draws or cell
@@ -2090,7 +2090,7 @@ const _ALONG_REFUSED = Any[
     random_normal_above, cell_alive, cluster_sibling, as_ref, ref_centroid, ref_separation,
 ]
 """
-A division plane `along = (n₁, …)`: one component per lattice axis, not the zero vector,
+A division plane `normal = (n₁, …)`: one component per lattice axis, not the zero vector,
 each a number or a cell-scope expression of the dividing cell (its variables, built-ins,
 parameters, `mcs`, `centroid` and `rand()`).
 """
@@ -2098,18 +2098,18 @@ function _check_along(d::DivideRule, N)
     d.along isa Tuple || return nothing
     length(d.along) == N || throw(
         PottsCompileError(
-            "@divide: `along` has $(length(d.along)) components; the lattice has $N axes"
+            "@divide: `normal` has $(length(d.along)) components; the lattice has $N axes"
         )
     )
     all(v -> v isa Real && !(v isa Num) && iszero(v), d.along) && throw(
         PottsCompileError(
-            "@divide: `along = $(d.along)` is the zero vector; a plane needs a normal"
+            "@divide: `normal = $(d.along)` is the zero vector; a plane needs a normal"
         )
     )
     for v in d.along
         v isa Real && !(v isa Num) && continue
         _check_names(
-            v, _CELL_BUILTINS, "a division plane (`along`)"; between_copies = true
+            v, _CELL_BUILTINS, "a division plane (`normal`)"; between_copies = true
         )
         found = Ref{Any}(nothing)
         _walk(_unwrap(v)) do y
@@ -2120,7 +2120,7 @@ function _check_along(d::DivideRule, N)
         end
         found[] === nothing || throw(
             PottsCompileError(
-                "@divide: `along` reads " *
+                "@divide: `normal` reads " *
                     (found[] isa Function ? "`$(nameof(found[]))`" : "a relationship") *
                     "; a division plane is an expression of the dividing cell's own \
                     variables, built-ins, parameters, `mcs`, `centroid` and `rand()`"
@@ -2128,7 +2128,7 @@ function _check_along(d::DivideRule, N)
         )
         any(((r, _),) -> r === :contact_count, _uses(v)) && throw(
             PottsCompileError(
-                "@divide: `along` reads `count(… for _ in contacts)`; a division plane \
+                "@divide: `normal` reads `count(… for _ in contacts)`; a division plane \
                     does not read contact folds"
             )
         )
@@ -2138,10 +2138,10 @@ end
 
 function _check_event_rules(sys::PottsSystem)
     nk = length(_p(sys, :kinds)) - 1
-    for r in _p(sys, :retirements)
+    for r in _p(sys, :removals)
         _located(sys, r) do
             _check_names(
-                r.when, _CELL_BUILTINS, "a retirement condition"; between_copies = true
+                r.when, _CELL_BUILTINS, "a removal condition"; between_copies = true
             )
             _check_retire_target(r)
         end
@@ -2163,7 +2163,7 @@ function _check_event_rules(sys::PottsSystem)
             to == 0 && throw(
                 PottsCompileError(
                     "@transition: the target is the medium; a cell leaves the lattice " *
-                        "with `@retire cells(…) when = …`"
+                        "with `@remove cells(…) when = …`"
                 )
             )
             1 <= to <= nk || throw(
@@ -2271,18 +2271,18 @@ function _create_kind(sys::PottsSystem, r::CreateRule)
     )
 end
 
-# `@retire … sites => ref`: `ref` is a reference of the retiring cell, read at that cell
+# `@remove … sites => ref`: `ref` is a reference of the removed cell, read at that cell
 # (the count evaluates it while `release` resets the references of other cells), with no
 # draw. Each update adds to a cell variable at `ref` itself, a variable that is not a
 # reference; a rule updates each variable once, and a value is a cell-scope expression of
-# the retiring cell.
-function _check_retire_target(r::RetireRule)
+# the removed cell.
+function _check_retire_target(r::RemoveRule)
     _retire_ref(r) || return nothing
-    _check_names(r.to, _CELL_BUILTINS, "`sites => …` of @retire"; between_copies = true)
+    _check_names(r.to, _CELL_BUILTINS, "`sites => …` of @remove"; between_copies = true)
     _is_ref(r.to) || throw(
         PottsCompileError(
-            "@retire: `sites => …` names the medium (`medium`) or a reference of the \
-                retiring cell (a `CellRef` variable, `sibling(k)`, `root(…)`); got \
+            "@remove: `sites => …` names the medium (`medium`) or a reference of the \
+                removed cell (a `CellRef` variable, `sibling(k)`, `root(…)`); got \
                 `$(r.to)`"
         )
     )
@@ -2290,8 +2290,8 @@ function _check_retire_target(r::RetireRule)
     _walk(y -> (hop[] |= iscall(y) && operation(y) === value_at), r.to)
     hop[] && throw(
         PottsCompileError(
-            "@retire: `sites => $(r.to)` reads another cell; the destination is a \
-                reference of the retiring cell itself, read at that cell"
+            "@remove: `sites => $(r.to)` reads another cell; the destination is a \
+                reference of the removed cell itself, read at that cell"
         )
     )
     (
@@ -2299,7 +2299,7 @@ function _check_retire_target(r::RetireRule)
             _has_op(r.to, random_normal_above)
     ) && throw(
         PottsCompileError(
-            "@retire: `sites => $(r.to)` draws a random number; the destination is a \
+            "@remove: `sites => $(r.to)` draws a random number; the destination is a \
                 reference"
         )
     )
@@ -2313,25 +2313,25 @@ function _check_retire_target(r::RetireRule)
                 get(xi.options, :reference, false) !== true
         ) || throw(
             PottsCompileError(
-                "@retire: an update adds to a cell variable of the destination, \
+                "@remove: an update adds to a cell variable of the destination, \
                     `x[$(r.to)] += …`, of a variable `x` that is not a reference; got \
                     `$(_indexed_string(lhs))`"
             )
         )
         isequal(_unwrap(arguments(lhs)[2]), _unwrap(r.to)) || throw(
             PottsCompileError(
-                "@retire: an update adds to the destination, `$(xi.name)[$(r.to)] += …`; \
+                "@remove: an update adds to the destination, `$(xi.name)[$(r.to)] += …`; \
                     got `$(_indexed_string(lhs))`"
             )
         )
         xi.name in seen && throw(
             PottsCompileError(
-                "@retire: `$(xi.name)[$(r.to)]` is updated twice in one rule; add the \
+                "@remove: `$(xi.name)[$(r.to)]` is updated twice in one rule; add the \
                     values in one update"
             )
         )
         push!(seen, xi.name)
-        _check_names(v, _CELL_BUILTINS, "an update of @retire"; between_copies = true)
+        _check_names(v, _CELL_BUILTINS, "an update of @remove"; between_copies = true)
     end
     return nothing
 end
@@ -2722,9 +2722,9 @@ function _describe_text(r::TransitionRule, kinds = nothing)
     return "@transition $(_domain_string(r.domain, kinds)) => \
         $(_kind_list((r.to,), kinds))$(_cadence_string(r.every)) when = $(r.when)"
 end
-function _describe_text(r::RetireRule, kinds = nothing)
+function _describe_text(r::RemoveRule, kinds = nothing)
     to = _retire_ref(r) ? ", sites => $(r.to)" : ""
-    return "@retire $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
+    return "@remove $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
         = $(r.when)$to"
 end
 function _describe_text(r::CreateRule, kinds = nothing)
@@ -2862,7 +2862,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             foreach(((_, v),) -> lower(v, env), r.rules)
         end
     end
-    for r in _p(sys, :retirements)
+    for r in _p(sys, :removals)
         _located(sys, r) do
             lower(r.when, cellenv)
             _retire_ref(r) && lower(r.to, cellenv)
@@ -2920,7 +2920,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
+            (_retire_exprs, _p(sys, :removals)), (_create_exprs, _p(sys, :creates)),
             (_convert_exprs, _p(sys, :converts)), (r -> r.when, _p(sys, :link_rules)),
         )
         foreach(
@@ -2947,7 +2947,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
+            (_retire_exprs, _p(sys, :removals)), (_create_exprs, _p(sys, :creates)),
             (r -> r.when, _p(sys, :link_rules)), (b -> b.next, _p(sys, :discrete)), (
                 o -> o.rhs, _p(sys, :observed),
             ),

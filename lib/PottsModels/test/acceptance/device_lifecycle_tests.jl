@@ -96,7 +96,7 @@ for Q in (1, 8)
         @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
         @energy cells => 100 * (volume - V_target)^2 + 0.01 * surface
         # the parent keeps the low-x half: the fixed side, not the RandomSide default
-        @divide cells(A) when = mcs == $DEVICE_LIFECYCLE_S, along = (1.0, 0.0),
+        @divide cells(A) when = mcs == $DEVICE_LIFECYCLE_S, normal = (1.0, 0.0),
             side = CanonicalSide(), V_target => Split()
         @sweep Metropolis(; temperature = 0.0)
     end
@@ -136,9 +136,9 @@ end
         clusters(cyto) => 0.001 * cluster_volume
     end
     # the parents keep the low halves: the fixed side, not the RandomSide default
-    @divide clusters(cyto) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide(),
+    @divide clusters(cyto) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide(),
         V_target => Split()
-    @divide cells(free) when = mcs == 1, along = (0.0, 1.0), side = CanonicalSide(),
+    @divide cells(free) when = mcs == 1, normal = (0.0, 1.0), side = CanonicalSide(),
         V_target => Split()
     @sweep Metropolis(; temperature = 0.0)
 end
@@ -160,12 +160,12 @@ function cluster_problem(; T = Float64, lattice = (16, 16))
 end
 # ---------------------------------------------------------------------------------------
 # Fixture F3: links, removal and slot reuse, through CorePotts' public hand-written
-# `Lifecycle` (Potts has no `@remove` yet; installed with `remake(prob; f = …)` as in
-# `frozen_kind_mask_tests.jl`). Bonds 1–2, 1–3, 2–3. At MCS 1 cell 1 divides along (1, 0)
-# and cell 2 is removed; at MCS 3 cell 3 divides and its daughter takes the lowest free
-# slot, 2 (the removed cell's, generation 1 → 2). The daughter state rule halves `V_target`
-# (frozen at T = 0 after each event). The model's `@divide` never fires: it gives the
-# moments.
+# `Lifecycle`, on purpose: it scripts each event for a cell at a fixed MCS (installed with
+# `remake(prob; f = …)` as in `frozen_kind_mask_tests.jl`). Bonds 1–2, 1–3, 2–3. At MCS 1
+# cell 1 divides along (1, 0) and cell 2 is removed; at MCS 3 cell 3 divides and its
+# daughter takes the lowest free slot, 2 (the removed cell's, generation 1 → 2). The
+# daughter state rule halves `V_target` (frozen at T = 0 after each event). The model's
+# `@divide` never fires: it gives the moments.
 @potts_model Linked begin
     @structural_parameters begin
         lattice = (16, 16)
@@ -648,7 +648,7 @@ function check_read_points(r, prob)
         divisions = 0, removals = 0, transitions = 0, deferred = 0, empty_daughters = 0,
         zero_normal_skips = 0,
         conversions_deferred = 0, conversions_waited = 0, log_lost = 0,
-        retire_unresolved = 0, creations = 0, create_skipped = 0, create_empty = 0,
+        remove_unresolved = 0, creations = 0, create_skipped = 0, create_empty = 0,
         create_deferred = 0,
     )
     @test r.r1[1] == lc0

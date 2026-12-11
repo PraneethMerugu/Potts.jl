@@ -1,4 +1,4 @@
-# `@transition` and `@retire`: oracles on the CPU algorithms, the dormancy of
+# `@transition` and `@remove`: oracles on the CPU algorithms, the dormancy of
 # kind-scoped components, and the errors of invalid rules
 
 @testitem "@transition: the kind changes, the cell and its state stay" setup = [
@@ -34,7 +34,7 @@
     end
 end
 
-@testitem "@retire: the sites go to the medium and the trackers to zero" setup = [
+@testitem "@remove: the sites go to the medium and the trackers to zero" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -145,12 +145,12 @@ end
         draws["SequentialCPM"]
 end
 
-@testitem "@retire with a cadence: the rule runs at multiples of `n`" setup = [
+@testitem "@remove with a cadence: the rule runs at multiples of `n`" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
     sys = LRCadence(; name = :cd)
-    @test occursin("retire  cells(A) Every(3) when", sprint(show, MIME"text/plain"(), sys))
+    @test occursin("remove  cells(A) Every(3) when", sprint(show, MIME"text/plain"(), sys))
     prob = PottsProblem(sys, [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6))
     @test prob.f.lifecycle.every == 1
     @test !haskey(prob.u0.cell, :m1)
@@ -168,7 +168,7 @@ end
     end
 end
 
-@testitem "@transition and @retire: moment trackers only with divisions" setup = [
+@testitem "@transition and @remove: moment trackers only with divisions" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -186,7 +186,7 @@ end
     @test haskey(rt.u0.cell, :m1)
 end
 
-@testitem "@transition and @retire: cadence, printing and composition" setup = [
+@testitem "@transition and @remove: cadence, printing and composition" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -195,7 +195,7 @@ end
     @test occursin("transition cells(A) => B when", text)
     @test occursin("transition cells(B, C) => A Every(2) when", text)
     text = sprint(show, MIME"text/plain"(), LRRetire(; name = :rt))
-    @test occursin("retire  cells(B) when", text)
+    @test occursin("remove  cells(B) when", text)
     # the lifecycle runs every MCS (the gcd of the rule cadences)
     prob = PottsProblem(sys, [ownership => lr_blocks(1), kind => [:A]], (0, 2))
     @test prob.f.lifecycle.every == 1
@@ -203,11 +203,11 @@ end
     @potts_model LRExtended begin
         @extend x, y, z = base = LRSwitch()
         @kinds medium A B C
-        @retire cells(C) when = mcs == 4
+        @remove cells(C) when = mcs == 4
     end
     ext = LRExtended(; name = :ex)
     @test length(Potts.part(ext).transitions) == 3
-    @test length(Potts.part(ext).retirements) == 1
+    @test length(Potts.part(ext).removals) == 1
     sol = lr_solve(
         PottsProblem(ext, [ownership => lr_blocks(3), kind => fill(:A, 3)], (0, 6)),
         SequentialCPM()
@@ -216,7 +216,7 @@ end
     @test lr_counts(sol) == (0, 2, 3)
 end
 
-@testitem "@transition and @retire: invalid rules" setup = [
+@testitem "@transition and @remove: invalid rules" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -228,7 +228,7 @@ end
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws ArgumentError LRToMedium(; name = :e)
-    @test_throws "@retire" LRToMedium(; name = :e)
+    @test_throws "@remove" LRToMedium(; name = :e)
     @potts_model LRToClass begin
         @kinds medium A B both = (A, B)
         @lattice Lattice((8, 8))
@@ -246,14 +246,14 @@ end
     end
     @test_throws ArgumentError LRSplitRule(; name = :e)
     @test_throws "Split()" LRSplitRule(; name = :e)
-    @potts_model LRRetireTo begin
+    @potts_model LRRemoveTo begin
         @kinds medium A B
         @lattice Lattice((8, 8))
-        @retire cells(A) when = volume < 2, sites => B
+        @remove cells(A) when = volume < 2, sites => B
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws ArgumentError LRRetireTo(; name = :e)
-    @test_throws "sites => medium" LRRetireTo(; name = :e)
+    @test_throws ArgumentError LRRemoveTo(; name = :e)
+    @test_throws "sites => medium" LRRemoveTo(; name = :e)
     @potts_model LRClusters begin
         @kinds medium A B
         @lattice Lattice((8, 8))
@@ -316,7 +316,7 @@ end
     @potts_model LRUnknown begin
         @kinds medium A B
         @lattice Lattice((8, 8))
-        @retire cells(A) when = neighbor_kind == 1
+        @remove cells(A) when = neighbor_kind == 1
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws Potts.PottsCompileError mtkcompile(LRUnknown(; name = :e))
@@ -510,17 +510,17 @@ end
     @test length(seen) == 2 && allequal(values(seen))
 end
 
-@testitem "@transition, @retire and @divide: the rule functions" setup = [
+@testitem "@transition, @remove and @divide: the rule functions" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
     # public, for models built without the macro
-    @test all(n -> Base.ispublic(Potts, n), (:transition, :retire, :divide))
+    @test all(n -> Base.ispublic(Potts, n), (:transition, :remove, :divide))
     @test Potts.transition(Potts.cells(1) => :B; when = true).to === :B
     @test Potts.transition(Potts.cells(1) => 2; when = true).to === 2
     # a rule without its condition
     for f in (
-            () -> Potts.transition(Potts.cells(1) => 2), () -> Potts.retire(Potts.cells(1)),
+            () -> Potts.transition(Potts.cells(1) => 2), () -> Potts.remove(Potts.cells(1)),
             () -> Potts.divide(Potts.cells(1)),
         )
         @test_throws ArgumentError f()
@@ -535,7 +535,7 @@ end
     @potts_model LRNoWhenR begin
         @kinds medium A
         @lattice Lattice((8, 8))
-        @retire cells(A)
+        @remove cells(A)
         @sweep Metropolis(; temperature = 1.0)
     end
     @potts_model LRNoWhenD begin
@@ -545,14 +545,14 @@ end
         @sweep Metropolis(; temperature = 1.0)
     end
     for (m, tok) in (
-            (LRNoWhenT, "@transition"), (LRNoWhenR, "@retire"), (LRNoWhenD, "@divide"),
+            (LRNoWhenT, "@transition"), (LRNoWhenR, "@remove"), (LRNoWhenD, "@divide"),
         )
         @test_throws ArgumentError m(; name = :e)
         @test_throws ["needs its condition", tok] m(; name = :e)
     end
 end
 
-@testitem "@transition and @retire on the device (Float32)" setup = [
+@testitem "@transition and @remove on the device (Float32)" setup = [
     GpuSetup, LifecycleRulesSetup,
 ] tags = [:potts, :gpu, :device] begin
     using Potts
@@ -647,4 +647,37 @@ end
         @test Array(u.cell.s_seen)[tr] == s0
         @test all(==(50), Array(u.cell.cluster_volume)[Array(u.cell.cluster)[tr]])
     end
+end
+
+@testitem "@remove: the old section name @retire is refused with the new name \
+    (D-394)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(sec)
+        mod = Module(:LRRemove)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model LRRm begin
+                @kinds medium A
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                $sec
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            LRRm(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    @test build_err(:(@remove cells(A) when = volume < 2)) == "built"
+    e = build_err(:(@retire cells(A) when = volume < 2))
+    @test occursin("`@retire` is not a section of a model body", e) &&
+        occursin("`@remove cells(", e) && !occursin("UndefVarError", e) ||
+        (println(e); false)
 end

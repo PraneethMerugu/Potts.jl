@@ -15,7 +15,7 @@ components a shorter one would drop). Structural replacement: an update of `sys`
 the base's updates of the same target in the same phase (whatever their cadences; a warning
 names a changed cadence), an equation the base's equation for the same variable, an observed
 quantity the base's of the same name. Energies, drives, constraints, divisions,
-transition and retirement rules, relationships and link rules accumulate, base first (a
+transition and removal rules, relationships and link rules accumulate, base first (a
 division rule for kinds the base divides at another cadence warns: both rules apply, each
 at its own `Every`). A `@schedule`
 of `sys` replaces the base's; a `@convert` pass of `sys` replaces the base's pass of the
@@ -132,7 +132,7 @@ function ModelingToolkitBase.extend(
         initialization_eqs = [_p(base, :initialization_eqs); _p(sys, :initialization_eqs)],
         divisions = [_p(base, :divisions); _p(sys, :divisions)],
         transitions = [_p(base, :transitions); _p(sys, :transitions)],
-        retirements = [_p(base, :retirements); _p(sys, :retirements)],
+        removals = [_p(base, :removals); _p(sys, :removals)],
         creates = [_p(base, :creates); _p(sys, :creates)],
         converts = _merged_converts(_p(base, :converts), _p(sys, :converts)),
         relationships = unique(

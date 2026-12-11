@@ -158,9 +158,9 @@ end
             @parameters T = 1.0
             @lattice Lattice((16, 16))
             @energy cells(A, B, C) => (volume - 9.0)^2
-            @divide cells(A) when = mcs == 2, along = (1.0, 0.0),
+            @divide cells(A) when = mcs == 2, normal = (1.0, 0.0),
                 kind => ifelse(rand() < 0.5, B, C)
-            @divide cells(B) when = mcs == 2, along = (1.0, 0.0), kind => A
+            @divide cells(B) when = mcs == 2, normal = (1.0, 0.0), kind => A
             @sweep Metropolis(; temperature = T)
         end
         σ = zeros(Int32, 16, 16)
@@ -190,8 +190,8 @@ end
             @variables tag(cell)
             @lattice Lattice((16, 16))
             @energy cells(A, B, C) => (volume - 9.0)^2
-            @divide cells(A) when = mcs == 2 && tag > 0.5, along = (1.0, 0.0), kind => B
-            @divide cells(A) when = mcs == 2, along = (1.0, 0.0), kind => C
+            @divide cells(A) when = mcs == 2 && tag > 0.5, normal = (1.0, 0.0), kind => B
+            @divide cells(A) when = mcs == 2, normal = (1.0, 0.0), kind => C
             @sweep Metropolis(; temperature = T)
         end
         prob = PottsProblem(

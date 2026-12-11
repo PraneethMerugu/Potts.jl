@@ -101,9 +101,9 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
             )
         )
     end
-    function fr(r::RetireRule)
+    function fr(r::RemoveRule)
         return keep(
-            r, RetireRule(
+            r, RemoveRule(
                 r.domain, f(r.when), r.every, _retire_ref(r) ? f(r.to) : r.to,
                 Pair{Any, Any}[f(x) => f(v) for (x, v) in r.writes]
             )
@@ -146,7 +146,7 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
         constraints = map(fc, _p(sys, :constraints)), updates = map(fu, _p(sys, :updates)),
         equations = map(fq, _p(sys, :equations)), divisions = map(fv, _p(sys, :divisions)),
         transitions = map(ft, _p(sys, :transitions)),
-        retirements = map(fr, _p(sys, :retirements)), creates = map(fk, _p(sys, :creates)),
+        removals = map(fr, _p(sys, :removals)), creates = map(fk, _p(sys, :creates)),
         link_rules = map(fl, _p(sys, :link_rules)), observed = map(fo, _p(sys, :observed)),
         discrete = map(fb, _p(sys, :discrete)), converts = map(fcv, _p(sys, :converts)),
         sweep, sources = src,
@@ -399,7 +399,7 @@ function _bind_components(sys::PottsSystem)
             odes
         ],
         divisions = mapped.divisions, transitions = mapped.transitions,
-        retirements = mapped.retirements, creates = mapped.creates,
+        removals = mapped.removals, creates = mapped.creates,
         converts = mapped.converts,
         link_rules = mapped.link_rules, observed = mapped.observed,
         discrete = blocks, sweep = mapped.sweep,

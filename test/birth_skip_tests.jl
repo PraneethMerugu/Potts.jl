@@ -167,7 +167,7 @@ end
     @kinds medium blob
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
     @energy cells => 2.0 * (volume - 16)^2
-    @divide cells(blob) when = volume >= 14, along = (birth, 1.0)
+    @divide cells(blob) when = volume >= 14, normal = (birth, 1.0)
     @sweep Metropolis(; temperature = 4.0)
 end
 

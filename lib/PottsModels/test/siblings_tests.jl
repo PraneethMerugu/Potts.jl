@@ -116,7 +116,7 @@ end
     @sweep Metropolis(; temperature = T)
 end
 # Growth and division on planes from cell state (W2.4): a polarity `pol` points away from
-# the lattice center, kind A divides across it (`normal(pol)`, the daughter outward), and
+# the lattice center, kind A divides across it (`normal = pol`, the daughter outward), and
 # kind B by two rules of one kind with their own planes and sides
 @potts_model PolarGrowth begin
     @kinds medium A B
@@ -139,11 +139,11 @@ end
     end
     @after_mcs V_target ~ Pre(V_target) + g
     @after_mcs pol ~ normalize(centroid() .- (20.5, 20.5))
-    @divide cells(A) when = volume >= 2A₀, along = normal(pol), side = CanonicalSide(),
+    @divide cells(A) when = volume >= 2A₀, normal = pol, side = CanonicalSide(),
         V_target => A₀
     @divide cells(B) when = (volume >= 2A₀) && (mcs < 60), along = major_axis(),
         V_target => A₀
-    @divide cells(B) when = volume >= 2A₀, along = normal((1.0, 0.0)),
+    @divide cells(B) when = volume >= 2A₀, normal = (1.0, 0.0),
         side = CanonicalSide(), V_target => A₀
     @sweep Metropolis(; temperature = T)
 end
@@ -1010,7 +1010,7 @@ end
 ] tags = [
     :pottsmodels, :core,
 ] begin
-    @testset "normal(v) and per-rule planes (W2.4)" begin
+    @testset "normal = v and per-rule planes (W2.4)" begin
         σ = block((40, 40), (12:15, 18:21), (26:29, 18:21))
         function run(seed)
             p = PottsProblem(
@@ -1026,7 +1026,7 @@ end
         # both kinds divided (the daughters keep their parent's kind)
         @test count(c -> u.cell.kind[c] == 1, live) >= 2
         @test count(c -> u.cell.kind[c] == 2, live) >= 2
-        # B also divided after MCS 60, by its second rule (`normal((1.0, 0.0))`)
+        # B also divided after MCS 60, by its second rule (`normal = (1.0, 0.0)`)
         nB(v) = count(
             c -> v.cell.kind[c] == 2 && v.cell.volume[c] > 0, eachindex(v.cell.kind)
         )

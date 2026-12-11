@@ -2292,7 +2292,7 @@ The model keeps a per-pair contact store of `max_neighbors` slots per cell (defa
 a between-sweep `neighbors(…)` read defaults to 16 in 2D and 32 in 3D). A cell must touch
 at most that many cells within one MCS: a full row fails the run with a message that
 names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
-have `@divide`, `@transition`, `@create`, `@retire` or `@convert` yet. The energy change
+have `@divide`, `@transition`, `@create`, `@remove` or `@convert` yet. The energy change
 of a copy is exact on `SequentialCPM`, and on `CheckerboardCPM` on one thread or for a
 phase of at most 256 blocks (D-370). With more threads or on a device, concurrent work
 items read other cells live. On a device at the default `region`, work items about one
@@ -2601,22 +2601,37 @@ function _neighbor_lhs_string(w)
 end
 
 """
-    @divide cells(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
-    @divide clusters(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
+    @divide cells(kinds) [Every(n)] when = cond, along = plane, side = s, x => rule, …
+    @divide cells(kinds) [Every(n)] when = cond, normal = v, side = s, x => rule, …
+    @divide clusters(kinds) [Every(n)] when = cond, along = plane, side = s, x => rule, …
+    @divide clusters(kinds) [Every(n)] when = cond, normal = v, side = s, x => rule, …
 
-A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`,
-`major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), `RandomPlane()`, or a
-normal vector: `normal(v)` of a cell-scope vector `v` such as `normal(o)` for
-`@variables o(cell)[1:2]` (only the direction counts, so `normal(o)` needs no
-`normalize(o)`), a vector expression such as `(cos(θ), sin(θ))`, or
-`rand(((1, 0), (0, 1)))`, a plane drawn from a set), `side` (`RandomSide()`, the default
-as in CompuCell3D: a fair coin per division picks the half the daughter takes;
-`CanonicalSide()`: the daughter takes the side the normal points to), daughter state
-rules `x => value`
-(applied to both parent and daughter) or `x => Split()`, and at most one `kind => k`: the
+A division rule: `when` (cell scope, may use `mcs`), the plane, `side`, daughter state
+rules `x => value` (applied to both parent and daughter) or `x => Split()`, and at most
+one `kind => k`.
+
+The plane is given in one of two ways, not both (D-394):
+- `along`, a named plane: `minor_axis()` (the default: the plane contains the minor axis
+  and cuts across the long axis), `major_axis()` (the plane contains the major axis and
+  cuts along the long axis), or `RandomPlane()` (the plane through the centroid whose
+  normal is a uniformly random unit vector, drawn for each division).
+- `normal`, the normal vector of the plane, one component per lattice axis: fixed, such as
+  `normal = (1.0, 0.0)` (a cut across the x axis); a cell-scope vector, such as
+  `normal = o` for `@variables o(cell)[1:2]` (only the direction counts, so `o` needs no
+  `normalize`); a vector expression, such as `normal = (cos(θ), sin(θ))`; or a plane drawn
+  from a set, `normal = rand(((1, 0), (0, 1)))`.
+A vector given to `along` is refused with a message that names `normal`.
+
+`side` is `RandomSide()` (the default, as in CompuCell3D: a fair coin per division picks
+the half the daughter takes) or `CanonicalSide()`: the daughter takes the side the normal
+points to, the `normal` vector or, for a named plane, the principal axis across it (the
+major axis for `minor_axis()`, the minor axis for `major_axis()`) or the drawn normal (for
+`RandomPlane()`). A drawn normal points either way with equal probability, so with
+`RandomPlane()` both sides give the same distribution of divisions; `RandomSide()` adds a
+coin, so for one seed the divisions differ. `kind => k` gives the
 daughter's kind (a kind or an expression of the parent's variables, such as
 `ifelse(rand() < q, stem, progenitor)`; by default the parent's kind). The parent keeps its
-kind. `when`, `along` and `kind` read the parent before the division; the state rules run
+kind. `when`, the plane and `kind` read the parent before the division; the state rules run
 after the split, when the volume and the other trackers of parent and daughter are their
 own. A state rule value that reads `daughter` is evaluated once for each cell, with its own
 trackers and draws: `daughter` is 1 for the cell that keeps the parent's id and 2 for the
@@ -2650,10 +2665,15 @@ end
 struct AlongMinor end
 struct AlongMajor end
 struct AlongRandom end
-_principal_axis() = AlongMinor()     # divide across the long axis (CompuCell3D default)
 _major_axis() = AlongMajor()
 _minor_axis() = AlongMinor()
 _random_plane() = AlongRandom()
+# `principal_axis()` is not a plane name (D-394): the error names the default plane
+function _no_principal_axis(args...)
+    throw(ArgumentError("@divide: `principal_axis()` is not a plane name; the default \
+        plane, which contains the minor axis and cuts across the long axis, is \
+        `along = minor_axis()`"))
+end
 """Daughter state rule: halve the quantity between parent and daughter."""
 struct Split end
 
@@ -2689,8 +2709,8 @@ function _rule_cadence(what, args, every)
 end
 
 """
-    Potts.divide(domain, [Every(n)], x => rule, …; when, along = principal_axis(),
-        side = RandomSide(), every = nothing)
+    Potts.divide(domain, [Every(n)], x => rule, …; when, along = minor_axis(),
+        normal = nothing, side = RandomSide(), every = nothing)
 
 The division rule of `@divide`, for models built without the macro.
 
@@ -2699,21 +2719,22 @@ The division rule of `@divide`, for models built without the macro.
 - `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
 - `x => rule`: the daughter state rules (`Split()`, a value, or `kind => k`).
 - `when`: the condition, a cell-scope expression. It is required.
-- `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple or
-  vector of numbers or cell-scope expressions, one per lattice axis (`@divide`'s
-  `along = normal(v)` passes `v`). A normal that is the zero vector at run time skips the
-  division, and a NaN or ±Inf component fails the run (see `@divide`).
+- `along`: a named plane: `minor_axis()` (the default), `major_axis()` or `RandomPlane()`
+  (also the CorePotts plane types).
+- `normal`: in place of `along`, the normal of the plane as a tuple or vector of numbers
+  or cell-scope expressions, one per lattice axis. A normal that is the zero vector at run
+  time skips the division, and a NaN or ±Inf component fails the run (see `@divide`).
 - `side`: which side of the plane the daughter takes: `RandomSide()` (the default, a fair
   coin for each division) or `CanonicalSide()` (the side the normal points to).
 
 # Returns
 - A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
 
-See also [`Potts.transition`](@ref), [`Potts.retire`](@ref).
+See also [`Potts.transition`](@ref), [`Potts.remove`](@ref).
 """
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
-        when = nothing, along = AlongMinor(), side = CorePotts.RandomSide(),
+        when = nothing, along = nothing, normal = nothing, side = CorePotts.RandomSide(),
         every = nothing
     )
     when === nothing && throw(_missing_when("@divide", "cells(a)"))
@@ -2721,34 +2742,59 @@ function divide(
         throw(ArgumentError("@divide: `side` is `RandomSide()` or `CanonicalSide()`; \
             got $(repr(side))"))
     n, rest = _rule_cadence("@divide", args, every)
-    return DivideRule(d, when, _as_along(along), side, _state_rules("@divide", rest), n)
+    plane = _division_plane_of(along, normal)
+    return DivideRule(d, when, plane, side, _state_rules("@divide", rest), n)
 end
 
-# a division plane `along`: an axis marker or `RandomPlane()` (also the CorePotts types),
-# or the normal as a tuple of numbers or model expressions (a vector quantity converts)
+# The plane of a division rule (D-394): `along`, a named plane (an axis marker,
+# `RandomPlane()` or a CorePotts plane type), or `normal`, the normal as a tuple of numbers
+# or model expressions (a vector quantity converts); not both. Neither: `minor_axis()`.
+_division_plane_of(::Nothing, ::Nothing) = AlongMinor()
+_division_plane_of(along, ::Nothing) = _as_along(along)
+_division_plane_of(::Nothing, normal) = _as_normal(normal)
+function _division_plane_of(along, normal)
+    throw(ArgumentError("@divide: a rule gives one plane, `along` (a named plane) or \
+        `normal` (a normal vector), not both; got `along = $(_plane_text(along))` and \
+        `normal = $(_plane_text(normal))`"))
+end
 _as_along(a::Union{AlongMinor, AlongMajor, AlongRandom}) = a
 _as_along(::CorePotts.AlongMinorAxis) = AlongMinor()
 _as_along(::CorePotts.AlongMajorAxis) = AlongMajor()
 _as_along(::CorePotts.RandomPlane) = AlongRandom()
-_as_along(a::AbstractVector) = _as_along(Tuple(a))
 function _as_along(a)
-    a isa Tuple && !isempty(a) && all(_is_scalar_item, a) && return a
-    throw(ArgumentError("@divide: `along` is `principal_axis()`, `major_axis()`, \
-        `minor_axis()`, `RandomPlane()` or a normal vector, a tuple of numbers or model \
-            expressions such as `(cos(θ), sin(θ))`; got $(repr(a))"))
+    hint = if !(a isa Union{Tuple, AbstractVector})
+        "got $(repr(a))"
+    elseif isempty(a)
+        # `normal = ()` is refused too: name a vector that works
+        "a vector is the normal of the plane, given with `normal`, such as \
+            `normal = (1.0, 0.0)`"
+    else
+        "a vector is the normal of the plane: write `normal = $(_plane_text(a))`"
+    end
+    throw(ArgumentError("@divide: `along` takes a named plane, `minor_axis()`, \
+        `major_axis()` or `RandomPlane()`; " * hint))
 end
-# `along = normal(v)` (`@divide`): the plane with normal `v`, a vector of numbers or
-# cell-scope expressions, one per lattice axis (not normalized: the side needs only the
-# direction)
-function _along_normal(args...)
-    v = length(args) == 1 ? only(args) : nothing
-    v isa Union{Tuple, AbstractVector} && !isempty(v) && all(_is_scalar_item, v) &&
-        return _as_along(Tuple(v))
-    throw(ArgumentError("@divide: `along = normal(v)` takes one vector `v`, a tuple or \
-        vector quantity of numbers or cell-scope expressions such as `normal(o)` for \
-        `@variables o(cell)[1:2]` or `normal((cos(θ), sin(θ)))`; got \
-        `normal($(join(map(repr, args), ", ")))`"))
+_as_normal(v::AbstractVector) = _as_normal(Tuple(v))
+function _as_normal(v)
+    v isa Tuple && !isempty(v) && all(_is_scalar_item, v) && return v
+    v isa Union{
+        AlongMinor, AlongMajor, AlongRandom, CorePotts.AlongMinorAxis,
+        CorePotts.AlongMajorAxis, CorePotts.RandomPlane,
+    } &&
+        throw(ArgumentError("@divide: `normal` takes a vector; a named plane is \
+            `along = $(_plane_text(v))`"))
+    throw(ArgumentError("@divide: `normal` takes one vector, a tuple or vector quantity \
+        of numbers or cell-scope expressions, one per lattice axis, such as \
+        `normal = (1.0, 0.0)`, `normal = o` for `@variables o(cell)[1:2]` or \
+        `normal = (cos(θ), sin(θ))`; got $(repr(v))"))
 end
+# a plane as written in a model
+_plane_text(::Union{AlongMinor, CorePotts.AlongMinorAxis}) = "minor_axis()"
+_plane_text(::Union{AlongMajor, CorePotts.AlongMajorAxis}) = "major_axis()"
+_plane_text(::Union{AlongRandom, CorePotts.RandomPlane}) = "RandomPlane()"
+_plane_text(v::Tuple) = "(" * join(map(string, v), ", ") * (length(v) == 1 ? ",)" : ")")
+_plane_text(v::AbstractVector) = _plane_text(Tuple(v))
+_plane_text(v) = repr(v)
 # a model expression, not a plain number
 _is_expr_item(x) = !(x isa Real) || x isa Num
 """The model expressions of a division plane: its normal's components that are not
@@ -2800,7 +2846,7 @@ depend on the order in which the cells are processed: a variable that a transiti
 cells are reset at the same time), and a tracker, a contact count or another built-in
 quantity (the round's removals and divisions update them at the same time).
 
-`kind` is one kind, not the medium (a cell leaves the lattice with `@retire`). `when` is a
+`kind` is one kind, not the medium (a cell leaves the lattice with `@remove`). `when` is a
 cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or `every = n`) checks
 the rule only at MCS where `mcs % n == 0`; the default is every MCS.
 
@@ -2820,54 +2866,54 @@ struct TransitionRule
 end
 
 """
-    @retire cells(kinds) [Every(n)] when = cond [, sites => medium]
-    @retire cells(kinds) [Every(n)] when = cond, sites => ref [, x[ref] += value, …]
+    @remove cells(kinds) [Every(n)] when = cond [, sites => medium]
+    @remove cells(kinds) [Every(n)] when = cond, sites => ref [, x[ref] += value, …]
 
-A retirement rule: a live cell of `kinds` for which `when` holds leaves the lattice. Its
+A removal rule: a live cell of `kinds` for which `when` holds leaves the lattice. Its
 volume and other trackers drop to zero and its number becomes free. `when` is a
 cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or `every = n`) checks
 the rule only at MCS where `mcs % n == 0`; the default is every MCS.
 
 By default the sites go to the medium. With `sites => ref`, a cell reference of the
-retiring cell (such as a `CellRef` variable), they join the cell `ref` names, which keeps
+removed cell (such as a `CellRef` variable), they join the cell `ref` names, which keeps
 its kind and adds them to its volume and other trackers. A `ref` that is 0 or names a
-dead cell sends the sites to the medium. When `ref` retires in the same MCS, the sites go
+dead cell sends the sites to the medium. When `ref` is removed in the same MCS, the sites go
 on with it to its destination; a chain is followed over at most 16 links, and the sites
 of a cell left in a cycle or a longer chain go to the medium and are counted in
-`stats.lifecycle.retire_unresolved` (D-332 P1).
+`stats.lifecycle.remove_unresolved` (D-332 P1).
 
-The updates `x[ref] += value` (or `-=`) add the retiring cell's `value`, read from its
+The updates `x[ref] += value` (or `-=`) add the removed cell's `value`, read from its
 state before the MCS's lifecycle, to the cell variable `x` of `ref`'s destination. The
 updates of all the cells that join one destination are applied in increasing cell
 number, so a float sum repeats exactly (D-332 P2). Each update names `ref` itself, and a
 rule updates each variable at most once.
 
-Retirement comes before transitions and divisions: a cell that retires does neither. A
+Removal comes before transitions and divisions: a removed cell does neither. A
 destination that transitions or divides in the same MCS does so after the sites have
 joined it and the updates are applied, so its division plane uses the joined sites
 (D-344).
 """
-struct RetireRule
+struct RemoveRule
     domain::CellDomain
     when::Any
     every::Int
-    # the destination of the sites: 0 (the medium) or a cell reference of the retiring cell
+    # the destination of the sites: 0 (the medium) or a cell reference of the removed cell
     to::Any
     # the updates `x[to] => increment` of the destination
     writes::Vector{Pair{Any, Any}}
 end
-RetireRule(d::CellDomain, when, every::Integer) =
-    RetireRule(d, when, Int(every), 0, Pair{Any, Any}[])
+RemoveRule(d::CellDomain, when, every::Integer) =
+    RemoveRule(d, when, Int(every), 0, Pair{Any, Any}[])
 
-# the expressions of a retirement rule: its condition, its destination and its updates
-function _retire_exprs(r::RetireRule)
+# the expressions of a removal rule: its condition, its destination and its updates
+function _retire_exprs(r::RemoveRule)
     return Any[
         r.when; _retire_ref(r) ? Any[r.to] : Any[]; [x for (x, _) in r.writes];
         [v for (_, v) in r.writes]
     ]
 end
 # whether the rule hands its sites to a cell (`sites => ref`)
-_retire_ref(r::RetireRule) = !(r.to isa Integer && r.to == 0)
+_retire_ref(r::RemoveRule) = !(r.to isa Integer && r.to == 0)
 
 """
     Potts.transition(cells(kinds…) => kind, [Every(n)], x => value, …; when,
@@ -2885,7 +2931,7 @@ The transition rule of `@transition`, for models built without the macro.
 # Returns
 - A `TransitionRule`, for the `transitions` of a [`PottsSystem`](@ref).
 
-See also [`Potts.retire`](@ref), [`Potts.divide`](@ref).
+See also [`Potts.remove`](@ref), [`Potts.divide`](@ref).
 """
 function transition(p::Pair, args...; when = nothing, every = nothing)
     when === nothing && throw(_missing_when("@transition", "cells(a) => b"))
@@ -2911,7 +2957,7 @@ function transition(p::Pair, args...; when = nothing, every = nothing)
     to isa Integer && to == 0 && throw(
         ArgumentError(
             "@transition: the target is the medium; a cell leaves the lattice with \
-                `@retire cells(…) when = …`"
+                `@remove cells(…) when = …`"
         )
     )
     n, rest = _rule_cadence("@transition", args, every)
@@ -2935,10 +2981,10 @@ function transition(d, args...; kw...)
 end
 
 """
-    Potts.retire(cells(kinds…), [Every(n)], [sites => 0 | sites => ref];
+    Potts.remove(cells(kinds…), [Every(n)], [sites => 0 | sites => ref];
         when, every = nothing, writes = [])
 
-The removal rule of `@retire`, for models built without the macro.
+The removal rule of `@remove`, for models built without the macro.
 
 # Arguments
 - `cells(kinds…)`: the kinds whose cells the rule removes.
@@ -2947,32 +2993,32 @@ The removal rule of `@retire`, for models built without the macro.
   the cell that a cell reference `ref` of the removed cell names.
 - `when`: the condition, a cell-scope expression. It is required.
 - `writes`: the updates `x[ref] => increment` of the destination (`x[ref] += increment`
-  in `@retire`); they need `sites => ref`.
+  in `@remove`); they need `sites => ref`.
 
 # Returns
-- A `RetireRule`, for the `retirements` of a [`PottsSystem`](@ref).
+- A `RemoveRule`, for the `removals` of a [`PottsSystem`](@ref).
 
 See also [`Potts.transition`](@ref), [`Potts.divide`](@ref).
 """
-function retire(d, args...; when = nothing, every = nothing, writes = Any[])
-    when === nothing && throw(_missing_when("@retire", "cells(a)"))
+function remove(d, args...; when = nothing, every = nothing, writes = Any[])
+    when === nothing && throw(_missing_when("@remove", "cells(a)"))
     d isa typeof(cells) && (d = _domain(d))
     d isa CellDomain || throw(
         ArgumentError(
-            "@retire: the domain is `cells(kinds…)`; got `$(_domain_text(d))`"
+            "@remove: the domain is `cells(kinds…)`; got `$(_domain_text(d))`"
         )
     )
-    n, rest = _rule_cadence("@retire", args, every)
+    n, rest = _rule_cadence("@remove", args, every)
     to = nothing
     for a in rest
         if a isa Pair && a.first isa SiteDomain
             to === nothing || throw(
-                ArgumentError("@retire: `sites => …` is given twice")
+                ArgumentError("@remove: `sites => …` is given twice")
             )
             to = a.second
             to isa Integer && to != 0 && throw(
                 ArgumentError(
-                    "@retire: the sites go to the medium (`sites => medium`) or to the \
+                    "@remove: the sites go to the medium (`sites => medium`) or to the \
                         cell a reference names (`sites => ref`); got `sites => $to`"
                 )
             )
@@ -2980,8 +3026,8 @@ function retire(d, args...; when = nothing, every = nothing, writes = Any[])
         end
         throw(
             ArgumentError(
-                "@retire: `$a` is neither a cadence `Every(n)` nor `sites => …`; a \
-                    retiring cell has no state rules (its destination takes updates \
+                "@remove: `$a` is neither a cadence `Every(n)` nor `sites => …`; a \
+                    removed cell has no state rules (its destination takes updates \
                     `x[ref] += value`)"
             )
         )
@@ -2990,17 +3036,17 @@ function retire(d, args...; when = nothing, every = nothing, writes = Any[])
     ws = Pair{Any, Any}[]
     for w in writes
         w isa Pair || throw(
-            ArgumentError("@retire: an update is `x[ref] => increment`; got `$w`")
+            ArgumentError("@remove: an update is `x[ref] => increment`; got `$w`")
         )
         push!(ws, w)
     end
     !isempty(ws) && to isa Integer && throw(
         ArgumentError(
-            "@retire: the updates `x[ref] += …` change the cell that receives the sites; \
+            "@remove: the updates `x[ref] += …` change the cell that receives the sites; \
                 give it with `sites => ref`"
         )
     )
-    return RetireRule(d, when, n, to, ws)
+    return RemoveRule(d, when, n, to, ws)
 end
 
 """
@@ -3022,7 +3068,7 @@ event of the MCS used. Its cell variables start at their defaults for `kind`; th
 sites move to it one at a time, and the trackers of the new cell and of each donor stay
 exact. A donor (a cell, a collective or the medium) loses volume and keeps everything
 else, its target volume too. The sites of a cell in an event of the MCS (a cell that
-transitions, divides or retires, a daughter, or a cell created before) are skipped and
+transitions, divides or is removed, a daughter, or a cell created before) are skipped and
 counted in `stats.lifecycle.create_skipped`. `frozen` sets what happens to the frozen
 sites in the ball (the sites of `[frozen]` kinds): `frozen = :skip` (the default) keeps
 them with their owner and counts them in `create_skipped`; `frozen = :overwrite` gives
@@ -3094,7 +3140,7 @@ The creation rule of `@create`, for models built without the macro.
 # Returns
 - A `CreateRule`, for the `creates` of a [`PottsSystem`](@ref).
 
-See also [`Potts.retire`](@ref), [`Potts.transition`](@ref).
+See also [`Potts.remove`](@ref), [`Potts.transition`](@ref).
 """
 function create(
         k, args...; when = nothing, at = nothing, frozen = :skip, every = nothing
@@ -4255,11 +4301,11 @@ loop with an `if neighbor:` guard is the default form, and a loop that counts th
 medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
 `noflux-cell-medium` is set: its default is `medium = true`.
 
-Between sweeps only: cell updates and cell equations, lifecycle conditions, `@retire`
+Between sweeps only: cell updates and cell equations, lifecycle conditions, `@remove`
 destinations and values, `@transition` values, division planes, link rules and
 `@observed`. Division state rules and `@create` values refuse them: they run in a
 lifecycle round, which reads the table from before the round (the parent's row predates
-the split, a new cell has no row). In a model with a `@retire … sites => ref` rule,
+the split, a new cell has no row). In a model with a `@remove … sites => ref` rule,
 division planes and `@transition` values refuse them too: a destination that divides or
 changes kind in the same MCS does so in a second round, after the join, when its row still
 lists the removed cell. The neighbors come from a contact table rebuilt from σ when it is
@@ -4572,7 +4618,7 @@ const DSL = (;
     Volume, Surface, Adhesion, Chemotaxis, saturating, saturating_linear,
     HomophilicAdhesion, HeterophilicAdhesion, AdditiveAdhesion, AspherityConstraint,
     DirectedMotion, ExternalPotential, Haptotaxis, FreezeMotion,
-    principal_axis = _principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
+    principal_axis = _no_principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
     RandomPlane = _random_plane, RandomSide = CorePotts.RandomSide,
     CanonicalSide = CorePotts.CanonicalSide, Split, ExplicitEuler, RK4, Adaptive, Every,
     rand = _rand, randn = _randn, count = _Count(),

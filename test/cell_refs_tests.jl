@@ -267,7 +267,7 @@ end
     end
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
     @energy cells => (volume - 36.0)^2
-    @divide cells(blob) when = mcs == 2, along = (1.0, 0.0)
+    @divide cells(blob) when = mcs == 2, normal = (1.0, 0.0)
     @observed bth(cell) ~ birth
     @sweep Metropolis(; temperature = 4.0)
 end
@@ -305,7 +305,7 @@ end
         contacts => ifelse(cluster[owner] == cluster[neighbor_owner], 0.5, 1.0)
     end
     @after_mcs nuc ~ sibling(nucleus)
-    @divide cells(cyto) when = mcs == 100000, along = (1.0, 0.0)
+    @divide cells(cyto) when = mcs == 100000, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 0.01)
 end
 
@@ -352,7 +352,7 @@ end
         cells(doomed) => 50.0 * volume^2
         contacts => J[kind, neighbor_kind]
     end
-    @divide cells(blob) when = mcs == 6, along = (1.0, 0.0)
+    @divide cells(blob) when = mcs == 6, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 10.0)
 end
 

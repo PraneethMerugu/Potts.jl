@@ -85,11 +85,11 @@
 # take the root's event (its rule); the member's transition takes its own. The walk keeps
 # the cluster volume and surface by label in pass 1.
 #
-# Retirement into a cell (`retire = RetireTo(…)`, D-332 P1, P2, D-344): the count stores
+# Removal into a cell (`remove = RemoveTo(…)`, D-332 P1, P2, D-344): the count stores
 # the destination of each removed cell (`dest`: `to`, if it names a live other cell, else 0
 # for the medium). The event hook follows the chain of a removed cell through `dest` while
-# the destination also retires, at most 16 links (`_lc_resolve`); a cell left in a cycle
-# or a longer chain gives its sites to the medium and is counted (`retire_unresolved`).
+# the destination is also removed, at most 16 links (`_lc_resolve`); a cell left in a cycle
+# or a longer chain gives its sites to the medium and is counted (`remove_unresolved`).
 # The resolved destination is the record target of the cell's sites (`_lc_retire_target`):
 # it keeps its kind, and the walk adds the sites to its trackers. The hook also evaluates
 # the rule's update values (`value!`, from the state before the round); the join applies
@@ -138,8 +138,8 @@ const _ACC_REGIONS = 9
 const _ACC_NOMOMENTS = 10
 # event log records past the end of the log (lost; `stats.lifecycle.log_lost`)
 const _ACC_LOG_LOST = 11
-# removed cells whose destination chain (`RetireTo`) did not end within `_RETIRE_LINKS`
-# links: their sites went to the medium (`stats.lifecycle.retire_unresolved`)
+# removed cells whose destination chain (`RemoveTo`) did not end within `_RETIRE_LINKS`
+# links: their sites went to the medium (`stats.lifecycle.remove_unresolved`)
 const _ACC_UNRESOLVED = 12
 # `CreateCells`: the cells created, the sites skipped (their owner was in an event), the
 # creations without a site (not born) and those without a free slot
@@ -339,9 +339,9 @@ function LifecyclePipeline(
         mcnt = _sum_zeros(backend, site_index_type(nsite), 3),
     )
     _lcc_check(lc.create, st)
-    lc.retire === nothing || isempty(_lc_pieces(st.cell)) || throw(
+    lc.remove === nothing || isempty(_lc_pieces(st.cell)) || throw(
         ArgumentError(
-            "lifecycle: a `RetireTo` (`@retire … sites => ref`) cannot keep the `pieces` \
+            "lifecycle: a `RemoveTo` (`@remove … sites => ref`) cannot keep the `pieces` \
             trackers: the site walk labels only destinations that are themselves walked"
         )
     )
@@ -349,7 +349,7 @@ function LifecyclePipeline(
         kn = z(Int32, cap), kd = z(Int32, cap), removed = z(Bool, cap),
         normal = z(T, N, cap), center = z(T, N, cap), plane = z(T, N, cap),
         cl = _lc_cluster_bufs(z, st, T, N, cap),
-        rt = _lc_retire_bufs(z, st, lc.retire, cap),
+        rt = _lc_retire_bufs(z, st, lc.remove, cap),
         cr = _lcc_bufs(z, lc.create, T, N, cap),
     )
     events = z(Int32, cap)
@@ -390,7 +390,7 @@ function LifecyclePipeline(
 end
 
 """The walk's hooks: with clusters also the record targets (`_lc_target`); with a
-`RetireTo` the record targets of the removed cells and the holds (`_lc_retire_target`)
+`RemoveTo` the record targets of the removed cells and the holds (`_lc_retire_target`)
 and the join (`_lc_join!`)."""
 function _lc_hooks(::Nothing, ::Nothing)
     return WalkHooks(; event = _lc_event!, site = _lc_site!, fold = _lc_fold!)
@@ -407,25 +407,25 @@ function _lc_hooks(cl, rt)
     )
 end
 
-"""The per-round arguments: `p` and `mcs`; with a `RetireTo` also the round of the MCS
+"""The per-round arguments: `p` and `mcs`; with a `RemoveTo` also the round of the MCS
 (`phase`: 1, or 2 for the held events, `_run_pipeline!`)."""
 _lc_round(::Nothing, p, mcs, phase) = (; p, mcs = Int(mcs))
 _lc_round(rt, p, mcs, phase) = (; p, mcs = Int(mcs), phase = Int32(phase))
 
 """
-The scratch of a `RetireTo` (else `nothing`): by cell, `dest`, the destination the count
+The scratch of a `RemoveTo` (else `nothing`): by cell, `dest`, the destination the count
 gives a removed cell (0: the medium), and `held`, whether the cell's event waits for the
 second round of the MCS (it receives the sites of a removed cell and transitions or
 divides); by list position, `tgt`, the event's record target, and `vals`, the
 increments of the updates, one buffer per written column with its element type.
 """
 _lc_retire_bufs(z, st, ::Nothing, cap) = nothing
-function _lc_retire_bufs(z, st, r::RetireTo, cap)
+function _lc_retire_bufs(z, st, r::RemoveTo, cap)
     cols = r.columns
     for k in cols
         haskey(st.cell, k) || throw(
             ArgumentError(
-                "lifecycle: the `RetireTo` updates name the cell column `$k`, which the \
+                "lifecycle: the `RemoveTo` updates name the cell column `$k`, which the \
                 state does not hold"
             )
         )
@@ -434,9 +434,9 @@ function _lc_retire_bufs(z, st, r::RetireTo, cap)
     return (; dest = z(Int32, cap), held = z(Int32, cap), tgt = z(Int32, cap), vals)
 end
 
-"""The `RetireTo` arguments: the scratch and the hooks."""
+"""The `RemoveTo` arguments: the scratch and the hooks."""
 _lc_retire_args(::Nothing, ::Nothing) = nothing
-_lc_retire_args(b, r::RetireTo) = (; b, to = r.to, value! = r.value!, add! = r.add!)
+_lc_retire_args(b, r::RemoveTo) = (; b, to = r.to, value! = r.value!, add! = r.add!)
 
 """
 The cluster scratch of a model with clusters (else `nothing`), by cell: `nlive`, the live
@@ -475,7 +475,7 @@ function _lc_host(o, events, rec, dv, log)
         moments = Val(haskey(st.cell, :m1)),
         links, births = _births(st), log, o.refresh,
         cl = _lc_cluster_args(rec.cl, lc, rec, st, o.ctx),
-        rt = _lc_retire_args(rec.rt, lc.retire),
+        rt = _lc_retire_args(rec.rt, lc.remove),
         cr = _lcc_args(rec.cr, lc.create),
     )
 end
@@ -651,7 +651,7 @@ counted in `stats`), and a round without events ends there, with the re-root onl
 cluster root died (a second read of 4 bytes). An event round enqueues the re-root, whose
 work items return at once when no root died.
 
-With a `RetireTo`, an event round is followed by a second round of the same MCS (`phase`
+With a `RemoveTo`, an event round is followed by a second round of the same MCS (`phase`
 2): its count lists only the held events, those of the cells that received the sites of
 a removed cell and transition or divide (D-332 P1, D-344), and reads no trigger. It runs
 `release` again: the first round's removals free slots that its daughters can take. Its
@@ -884,7 +884,7 @@ function _fold_lifecycle!(
     skips > 0 && s.zero_normal_skips == 0 && report && _warn_zero_normal(integ.t)
     s.zero_normal_skips += skips
     s.log_lost += δ(_ACC_LOG_LOST)
-    s.retire_unresolved += δ(_ACC_UNRESOLVED)
+    s.remove_unresolved += δ(_ACC_UNRESOLVED)
     s.creations += δ(_ACC_CREATED)
     s.create_skipped += δ(_ACC_CREATE_SKIPPED)
     s.create_empty += δ(_ACC_CREATE_EMPTY)
@@ -968,7 +968,7 @@ on it (`_lc_log_bound!`)."""
 end
 
 # ---------------------------------------------------------------------------------------
-# Retirement into a cell (`RetireTo`): the destinations, the holds and the replay
+# Removal into a cell (`RemoveTo`): the destinations, the holds and the replay
 
 """Whether this round replays the held events (the second round of the MCS)."""
 @inline _lc_replay(::Nothing, a) = false
@@ -1002,7 +1002,7 @@ held in the first round (and it is live), else none; the hold is cleared. No tri
 end
 
 """
-The count's part of a `RetireTo` at slot `c` with event code `raw`: the hold cleared and,
+The count's part of a `RemoveTo` at slot `c` with event code `raw`: the hold cleared and,
 for a removal, the destination `to` gives, from the state before the round. The medium,
 an id outside `1:capacity`, `c` itself and a dead cell give 0 (the medium). The count
 writes no volume, so the read of another cell's volume sees the state before the round.
@@ -1046,7 +1046,7 @@ The result depends only on the chain, not on cell numbers or the schedule.
 end
 
 """
-The event hook's part of a `RetireTo` at listed removal `k` (cell `c`, code `raw`): the
+The event hook's part of a `RemoveTo` at listed removal `k` (cell `c`, code `raw`): the
 record target (`tgt`), the new kind of the moved sites (the destination's), the
 increments of the updates (`value!`, on the state before the round), and the hold of the
 destination's own event when it transitions or divides and proceeds this round (with a
@@ -1084,16 +1084,16 @@ end
     return nothing
 end
 
-"""Whether cell `c`'s event is held this round (always false without a `RetireTo`)."""
+"""Whether cell `c`'s event is held this round (always false without a `RemoveTo`)."""
 @inline _lc_held(::Nothing, c) = false
 # bounds: c is a cell id ≤ the capacity, the length of held
 @inline _lc_held(rt, c) = @inbounds(rt.b.held[c]) != Int32(0)
 
 """
-The target hook with a `RetireTo` (`_lc_hooks`): a removal adds its sites to its
+The target hook with a `RemoveTo` (`_lc_hooks`): a removal adds its sites to its
 destination (the medium: none); a held event declines its daughter and keeps its kind (it
 replays in the second round); any other event takes the target it has without a
-`RetireTo` (`_lc_target` with clusters, else its daughter). Every walked event stores its
+`RemoveTo` (`_lc_target` with clusters, else its daughter). Every walked event stores its
 target (`tgt`) for the record and the fold.
 """
 @inline function _lc_retire_target(a, c, k, d)
@@ -1123,7 +1123,7 @@ end
 # bounds: k ≤ the capacity, the length of tgt
 @inline _lc_decline!(cl, k) = (@inbounds cl.b.tgt[k] = Int32(0); nothing)
 
-"""The join hook with a `RetireTo`: removed cell `c` (list position `k`) adds its
+"""The join hook with a `RemoveTo`: removed cell `c` (list position `k`) adds its
 increments to its destination `t`'s columns (`add!`). The walk calls it for the cells
 that join `t` in list order, increasing id, after `t`'s trackers took them all."""
 @inline function _lc_join!(a, c, k, t)
@@ -1467,7 +1467,7 @@ end
 @inline _lc_anchor(::Val{false}, cell, c, ::Val) = nothing
 @inline _lc_anchor(::Val{true}, cell, c, V::Val) = anchor(cell, c, V)
 # the record target of listed event `k` with daughter `d`: the target hook's (`tgt` of the
-# `RetireTo` scratch, else of the cluster scratch), else the daughter. A removal's is its
+# `RemoveTo` scratch, else of the cluster scratch), else the daughter. A removal's is its
 # add target (the medium: 0); for any other event it is a daughter or 0.
 @inline _lc_tgt(a, k, d) = _lc_tgt(a.rt, a.cl, k, d)
 @inline _lc_tgt(::Nothing, ::Nothing, k, d) = d
@@ -1479,7 +1479,7 @@ end
 @inline _lc_bias(cl, k, ::Type{T}) where {T} = @inbounds cl.b.bias[k]
 
 """The new owner and kind of site `x` of event cell `e.c` (the walk's `g`): for a removal
-its target (the medium, or with a `RetireTo` its destination with the destination's
+its target (the medium, or with a `RemoveTo` its destination with the destination's
 kind); for a division the daughter on the positive side of the plane through the
 centroid (a cluster member's: the cluster centroid); else the cell with its new kind."""
 @inline function _lc_owner(e, i, x)
@@ -1605,7 +1605,7 @@ non-removed members in increasing id order. The cluster divides when its root is
 with its daughters and so is every non-removed member.
 """
 @inline function _lc_cluster_share(a, b, r, c)
-    # a held root (`RetireTo`): the cluster waits whole for the second round
+    # a held root (`RemoveTo`): the cluster waits whole for the second round
     go = _lc_walked(a, r) & !_lc_held(a.rt, r)
     kr = go ? Int(@inbounds a.event_of[r]) : 1
     go &= _lc_daughter(a, kr) > Int32(0)
@@ -1911,8 +1911,8 @@ function _lc_slots_item!(op, a, g, l, L, n)
 end
 
 """Trigger: `before`, `release` and the trigger of slot `c`, its normalized event code
-(a cluster division at a member is dropped), its retirement destination, and the reset of
-its cluster scratch. In the second round of a retirement into a cell (`_lc_replay`), only
+(a cluster division at a member is dropped), its removal destination, and the reset of
+its cluster scratch. In the second round of a removal into a cell (`_lc_replay`), only
 the held event of `c`."""
 @inline function _lc_slot!(::_LcTrigger, a, c)
     st = a.st

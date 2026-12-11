@@ -39,7 +39,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `SecretionData` (inside cells of a type) | `+ s * src` in the field equation, with the input bound as `src => kind == k` |
 | `UniformInitializer`, `BlobInitializer` | `Tiling`, `Scattered`, or your own layer (see [layouts](@ref tutorial-layouts)) |
 | PIF initializer / PIF dumper | `read_piff`, `write_piff` |
-| `MitosisSteppable` (`divide_cell_random_orientation`, along major/minor axis) | `@divide cells(k) when = …, along = RandomPlane()` / `major_axis()` / `principal_axis()` |
+| `MitosisSteppable` (`divide_cell_random_orientation`, along major/minor axis) | `@divide cells(k) when = …, along = RandomPlane()` / `major_axis()` / `minor_axis()` |
 | Python steppable updating `cell.dict` | a cell variable `x(cell)` and `@after_mcs x ~ …` |
 | Python steppable changing `targetVolume` | `V_target(cell)` in the volume term, updated in `@after_mcs` |
 | Steppable `frequency` | `@after_mcs Every(n) …`, `@divide cells(k) Every(n) …` |
@@ -87,7 +87,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `Chemotaxis` with `saturation` | `Chemotaxis(c; strength, response = saturating_linear(s))` |
 | `Protrusion` (Act model) | a site variable with `@on_copy`, `@after_mcs` and a geometric-mean drive (see [Drives](@ref manual-drive) and `WortelAct`) |
 | `Haptotaxis` | `@drive Haptotaxis(a; strength = μ)` for a site variable or field `a` |
-| `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …` |
+| `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …` for a named plane (`minor_axis()`, `major_axis()`, `RandomPlane()`), or `normal = v` for an oriented plane |
 | `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` ([Connectivity](@ref manual-connectivity)) |
 | `FreezeMotion` with `condition` | `@constraint FreezeMotion(k; when = c -> cond)`; a static obstacle is a `[frozen]` kind |
 | `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => HomophilicAdhesion(a; strength = s)`, `HeterophilicAdhesion(a₁, a₂; …)`, `AdditiveAdhesion(a; …)`. Here a positive `strength` adheres. Morpheus's `HomophilicAdhesion` and `HeterophilicAdhesion` code adds `+s · min`, and its shipped examples use `strength="-500"` and `"-10"` to adhere, so their `strength = s` ports here as `strength = -s`. `AddonAdhesion` already returns `-(a s + a′ s′)/2`, so its `strength = s` ports as `s`. `AdditiveAdhesion` acts on every contact, the medium's too; filter it for one `Contact` pair (see [Energy](@ref manual-energy)) |

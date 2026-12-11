@@ -541,7 +541,7 @@ for (geom, periodic) in ((:square, true), (:cubic, false))
             χ4(cell) ~ euler
             χ8(cell) ~ euler(; adjacency = :full)
         end
-        @divide cells(A) when = volume >= 22, along = $(
+        @divide cells(A) when = volume >= 22, normal = $(
             geom === :cubic ? (1.0, 0.0, 0.0) :
                 (1.0, 0.0)
         )
