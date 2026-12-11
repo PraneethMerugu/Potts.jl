@@ -408,17 +408,27 @@ end
   replaces the base's, and its equation or observed quantity of the same name replaces the
   base's. Structural replacement is therefore explicit: redeclare the target.
 - **Cell writes at a copy on `CheckerboardCPM` (implemented, D-271, D-391).** Copies in
-  flight at the same time can write one cell. An `@on_copy` cell write adds its change
-  atomically (`CorePotts.oncopy_cell!`), so every copy counts, only when its right side is
-  a sum with the written cell's own value, `x[idx]` with the left side's index, as one bare
-  term that no other term reads: `n[new] += e`, `n[new] -= e`, `n[new] ~ n[new] + e` and
-  `n[new] ~ n[new] - e` (Symbolics stores `a - e` as `a + (-1)e`). The change comes from
-  one load of the cell (#229). Every other cell write is a plain store of one aligned
-  scalar: when two copies write one cell, the last writer's value stays, never a mix of
-  the two. This covers a write that reads another row only (`n[new] ~ n[old]`), every
-  write of a `CellRef` (whatever its right side reads), and a self-read that is not a
-  bare term of a sum: `n[new] *= f`, `n[new] /= f`, `max(n[new], n[old])`,
-  `ifelse(c, n[new], v)`, `e - n[new]`, `2n[new] + e`, `n[new] + n[new] * f` (#236).
+  flight at the same time can write one cell. The rule is per cell column (#236, rulings of
+  2026-12-09 and 2026-12-10). A write is a sum when its right side is a `+` call with the
+  written cell's own value, `x[idx]` with the left side's index, as one bare term that no
+  other term reads through the same index: `n[new] += e`, `n[new] -= e`,
+  `n[new] ~ n[new] + e`, `n[new] ~ n[new] - e` (Symbolics stores `a - e` as `a + (-1)e`).
+  - If a write of the column is a sum, every write of the column that reads the written
+    cell adds its change atomically (`CorePotts.oncopy_cell!`), each from one load of the
+    cell (#229). A write that is not a sum, such as the dilution `c[old] *= f` beside the
+    transfer `c[new] += c[old] / volume[old]`, then adds `v - pre`: exact for "update,
+    then add", with an error of order `(Δ/p)²` between two such updates (two `*= f` from
+    `p0` give `p0(2f - 1)` for `p0 f²`).
+  - If no write of the column is a sum, every write is a plain store of one aligned
+    scalar: `*=`, `/=`, `max`, `min`, `ifelse`, `e - n[new]`, `2n[new] + e`. When two
+    copies write one cell, the last writer's value stays, never a mix of the two, and the
+    other copy's update is lost.
+  - A write that does not read the written cell (`n[new] ~ e`, `n[new] ~ n[old]`) and
+    every write of a `CellRef` are plain stores, in every column. In a column with a sum,
+    such a store can erase a concurrent add.
+  - A read of the same cell through another index (a `CellRef`, a cluster root) is not
+    detected as a self-read.
+
   Before #208 any read of the column, at any row, took the additive path, and a reference
   could end as a cell id that no copy wrote; before #236 every numeric self-read did, so
   two `*= 2` copies from `p0` could leave `3p0`.

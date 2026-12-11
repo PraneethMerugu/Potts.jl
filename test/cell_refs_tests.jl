@@ -1085,17 +1085,17 @@ end
     )
 end
 
-@testitem "on-copy cell writes: only a write that reads the written cell adds on the \
-           checkerboard; references are stored (#208)" setup = [CellRefsSetup] tags = [
-    :potts, :cell_refs,
-] begin
+@testitem "on-copy cell writes: a column with a sum of the written cell adds on the \
+           checkerboard; references and other columns are stored (#208, #236)" setup = [
+    CellRefsSetup,
+] tags = [:potts, :cell_refs] begin
     using Potts
     # The lockless checkerboard adds the change of an `@on_copy` cell write
-    # (`CorePotts.oncopy_cell!`) only when its right side is a sum with the written cell
-    # itself, `x[idx]` with the left side's index, as a bare term, and `x` is not a
-    # `CellRef`. Every other cell write is a plain store: two concurrent copies into one
-    # cell leave one of the written values, not their sum minus the old value (#208,
-    # #236; test/oncopy_lockless_tests.jl covers the forms of the sum).
+    # (`CorePotts.oncopy_cell!`) when `x` is not a `CellRef`, the write reads the written
+    # cell `x[idx]`, and a write of the column is a sum with that read as a bare term.
+    # Every other cell write is a plain store: two concurrent copies into one cell leave
+    # one of the written values, not their sum minus the old value (#208, #236;
+    # test/oncopy_lockless_tests.jl covers the forms and the column rule).
     @potts_model CRWritePaths begin
         @kinds medium seg
         @variables begin
@@ -1123,8 +1123,9 @@ end
         @sweep Metropolis(; temperature = 8.0)
     end
     paths = cr_oncopy_paths(CRWritePaths(; name = :p))
-    # `q` and `r` read the written cell but are no sums: plain stores (D-391 as amended
-    # for #236), so concurrent copies leave a value that one of them wrote
+    # `q` and `r` read the written cell, but no write of their columns is a sum: plain
+    # stores (D-391 as amended, #236), so concurrent copies leave a value that one of
+    # them wrote
     @test paths.adds == Set([:n, :m])
     @test paths.stores == Set([:partner, :other, :k, :tag, :q, :r])
     # negative control of the walk: a write that reads no column is a store

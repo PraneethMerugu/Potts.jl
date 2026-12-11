@@ -1,35 +1,43 @@
 # Lockless `@on_copy` cell writes on CheckerboardCPM (D-391 and its amendment of
-# 2026-12-10). A sum that reads the written cell once, as a bare term (`+=`, `-=`,
-# `n[new] ± e`), adds this copy's change atomically, and the change is computed from one
-# load of the cell (#229). Every other self-reading write is a plain store (#236).
+# 2026-12-10). A cell column adds its changes atomically when one of its self-reading
+# writes is a sum: the self-read once, as a bare term (`+=`, `-=`, `n[new] ± e`). Then
+# every self-reading write of the column adds, each from one load of the cell (#229).
+# In a column with no sum, every self-reading write is a plain store (#236).
 
 @testsetup module OnCopyLocklessSetup
 using Potts, Test
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
-# The additive writes of the generated commit of `sys`: for each call
+# The cell writes of the generated commit of `sys`. `adds`: for each call
 # `CorePotts.oncopy_cell!(st.cell.x, j, v, pre, ctx)`, the column `x` and the code
-# assigned to `v` and to `pre`
-function ocl_adds(sys)
+# assigned to `j`, `v` and `pre`. `stores`: the columns written by a plain store
+# `st.cell.x[j] = …`
+function ocl_paths(sys)
     code = Potts.generated_code(sys).commit!
     assigned = Dict{Symbol, Any}()
-    calls = Tuple{Symbol, Symbol, Symbol}[]
+    calls = NTuple{4, Symbol}[]
+    stores = Set{Symbol}()
+    column(c) = c isa Expr && c.head === :. && c.args[1] == :(st.cell) ? c.args[2].value :
+        nothing
     function visit(x)
         x isa Expr || return
         if x.head === :(=) && x.args[1] isa Symbol
             assigned[x.args[1]] = x.args[2]
+        elseif x.head === :(=) && x.args[1] isa Expr && x.args[1].head === :ref &&
+                (n = column(x.args[1].args[1])) !== nothing
+            push!(stores, n)
         elseif x.head === :call && x.args[1] == :(CorePotts.oncopy_cell!)
-            col = x.args[2].args[2].value
-            push!(calls, (col, x.args[4], x.args[5]))
+            push!(calls, (column(x.args[2]), x.args[3], x.args[4], x.args[5]))
         end
         foreach(visit, x.args)
         return
     end
     visit(code)
-    return [
-        (; col, v = assigned[v], pre = assigned[pre], pre_name = pre)
-            for (col, v, pre) in calls
+    adds = [
+        (; col, j = assigned[j], v = assigned[v], pre = assigned[pre], pre_name = pre)
+            for (col, j, v, pre) in calls
     ]
+    return (; adds, stores)
 end
 
 # whether code `ex` contains `y` (an `Expr` compared by value, or a `Symbol`)
@@ -115,18 +123,85 @@ function ocl_counter_misses(sol)
     end
 end
 
+# A transfer: each copy moves the share `c[old] / volume[old]` of the losing cell's
+# content into the gaining cell, and dilutes the losing cell by `(V - 1)/V`. The column
+# holds a sum (`c[new] += …`), so the dilution `c[old] *= …` adds too (D-391 as amended
+# 2026-12-10), and every copy conserves the total `Σc` to first order. `moves` counts the
+# copies. With per-write stores, a dilution that stores over a concurrent add of
+# another copy erases that add: the total loses about `c/V` each time.
+@potts_model OCLTransfer begin
+    @kinds medium seg
+    @parameters begin
+        λ = 0.1
+        v0 = 16384.0
+    end
+    @variables begin
+        c(cell) = 1.0
+        moves(cell) = 0.0
+    end
+    @lattice Lattice((256, 256); boundary = Periodic(), neighborhood = Moore(1))
+    @energy cells => λ * (volume - v0)^2
+    @on_copy begin
+        c[new] += c[old] / max(volume[old], 1)
+        c[old] *= 1 - 1 / max(volume[old], 1)
+        moves[new] += 1
+    end
+    @sweep Metropolis(; temperature = 50.0)
+end
+
+function ocl_transfer_problem(layout; T = Float64, mcs = 20, seed = 5)
+    if layout === :stripes
+        σ = Int32[isodd((j - 1) ÷ 2) ? 2 : 1 for i in 1:256, j in 1:256]
+        n, ps = 2, [:λ => 0.001, :v0 => 32768.0]
+    else
+        σ = zeros(Int32, 256, 256)
+        σ[1:128, 1:128] .= 1
+        σ[129:256, 1:128] .= 2
+        σ[1:128, 129:256] .= 3
+        σ[129:256, 129:256] .= 4
+        n, ps = 4, [:λ => 0.1, :v0 => 16384.0]
+    end
+    return PottsProblem(
+        OCLTransfer(; name = :t),
+        [ownership => σ, kind => fill(:seg, n), :c => collect(1.0:n), ps...],
+        (0, mcs); T, seed
+    )
+end
+
+# The largest relative drift of the total `Σc` over the saved states of a transfer run,
+# and its tolerance. In exact arithmetic each copy moves `c1/V` into `new` and adds
+# `c2 (1 - 1/V) - c2 = -c2/V` to `old`, where `c1` and `c2` are this copy's two loads of
+# `c[old]` (one per write). The total changes by `(c1 - c2)/V`: zero unless another copy
+# changes `c[old]` between the two loads, and then at most `k c/V²` for `k` such copies,
+# second order in `1/V`. What remains is rounding, a few units in the last place per copy;
+# the errors of `N` copies add as a random walk, `≈ √N eps(T)` of the total (measured:
+# 0.9 to 2.4 times that on four threads in Float32 and Float64). The tolerance is 10 times
+# that. A dilution stored over a concurrent add instead loses about `c/V` per lost add:
+# 0.2 % to 17 % of the total on the per-write rule (4d0aec93d), far above the tolerance.
+function ocl_transfer_drift(sol)
+    total(u) = sum(Float64, Array(u.cell.c))
+    c0 = total(sol.u[1])
+    drift = maximum(u -> abs(total(u) - c0) / c0, sol.u)
+    n = sum(Float64, Array(sol.u[end].cell.moves))
+    T = eltype(sol.u[1].cell.c)
+    return (; drift, tol = 10 * sqrt(n) * eps(T), moves = n)
+end
+
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
-@testitem "lockless on-copy writes: sums add from one load; other self-reads store \
-           (#229, #236)" setup = [OnCopyLocklessSetup] tags = [:potts, :cell_refs] begin
+@testitem "lockless on-copy writes: a column with a sum adds, from one load; other \
+           columns store (#229, #236)" setup = [OnCopyLocklessSetup] tags = [
+    :potts, :cell_refs,
+] begin
     using Potts
     using Potts: CorePotts
-    # The rule (D-391, amended 2026-12-10): a cell write adds its change on the lockless
-    # checkerboard only when its right side is a `+` call with the self-read `x[idx]` as
-    # one bare term, read nowhere else. Symbolics stores `a - b` as `a + (-1)b`, so `-=`
-    # and `n[new] - e` keep the self-read bare and add; `e - n[new]` holds `(-1)n[new]`,
-    # a product, and stores.
+    # The rule (D-391, amended 2026-12-10): a write is a sum when its right side is a `+`
+    # call with the self-read `x[idx]` as one bare term, read through that index in no
+    # other term. Symbolics stores `a - b` as `a + (-1)b`, so `-=` and `n[new] - e` keep
+    # the self-read bare and are sums; `e - n[new]` holds `(-1)n[new]`, a product. If any
+    # write of a column is a sum, every self-reading write of that column adds its change
+    # on the lockless checkerboard; in a column with no sum, every write is a plain store.
     @potts_model OCLForms begin
         @kinds medium seg
         @variables begin
@@ -134,67 +209,89 @@ end
             dec(cell) = 0.0
             minus(cell) = 0.0
             three(cell) = 0.0
+            cross(cell) = 0.0
+            dil(cell) = 0.0
             refl(cell) = 0.0
             twice(cell) = 0.0
             pick(cell) = 0.0
             dup(cell) = 0.0
+            mn(cell) = 0.0
+            half(cell) = 0.0
             w(cell) = 0.0
         end
         @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
         @energy cells => (volume - 9)^2
         @on_copy begin
-            inc[new] += 1                         # Pre(inc[new]) + 1: adds
-            dec[new] -= w[old]                    # Pre(dec[new]) + (-1)w[old]: adds
-            minus[new] ~ minus[new] - 1           # minus[new] + (-1): adds
-            three[new] ~ three[new] + w[old] + w[new]           # three terms: adds
+            inc[new] += 1                         # Pre(inc[new]) + 1: a sum
+            dec[new] -= w[old]                    # Pre(dec[new]) + (-1)w[old]: a sum
+            minus[new] ~ minus[new] - 1           # minus[new] + (-1): a sum
+            three[new] ~ three[new] + w[old] + w[new]           # three terms: a sum
+            cross[new] ~ cross[new] + cross[old]  # reads the other row too: a sum
+            dil[new] += w[old]                    # a sum, so the column adds,
+            dil[old] *= 0.5                       # and so does this dilution
             refl[new] ~ 1 - refl[new]             # (-1)refl[new], a product: stores
             twice[new] ~ 2 * twice[new] + 1       # 2twice[new], a product: stores
-            pick[new] ~ ifelse(pick[new] > 0, pick[new], 1.0)   # no `+` call: stores
-            dup[new] ~ dup[new] + dup[new] * w[old]             # read twice: stores
+            pick[new] ~ ifelse(pick[new] > 0, pick[new] + 1, 0.0)   # no `+` call: stores
+            dup[new] ~ dup[new] + dup[new] * w[old]                 # read twice: stores
+            mn[new] ~ min(mn[new], mn[old])       # stores
+            half[new] /= 2                        # Pre(half[new]) / 2: stores
         end
         @sweep Metropolis(; temperature = 8.0)
     end
-    adds = ocl_adds(OCLForms(; name = :f))
-    @test Set(x.col for x in adds) == Set([:inc, :dec, :minus, :three])
-    # #229: the value reads the column only through `pre`, the one load of the cell
-    for x in adds
-        @test !ocl_contains(x.v, :(st.cell.$(x.col)))
+    paths = ocl_paths(OCLForms(; name = :f))
+    @test sort!([x.col for x in paths.adds]) ==
+        [:cross, :dec, :dil, :dil, :inc, :minus, :three]
+    @test paths.stores == Set([:refl, :twice, :pick, :dup, :mn, :half])
+    # #229: each add reads its own cell only through `pre`, the one load of the cell. A
+    # read of the column at the other cell (`cross[old]`) stays a live read
+    for x in paths.adds
+        @test !ocl_contains(x.v, :(Potts._cellval(st.cell.$(x.col), $(x.j))))
         @test ocl_contains(x.v, x.pre_name)
         @test ocl_contains(x.pre, :(st.cell.$(x.col)))
     end
-    # every form gives the written value when copies run one at a time (SequentialCPM)
+    crossed = only(filter(x -> x.col === :cross, paths.adds))
+    @test crossed.j === :new
+    @test ocl_contains(crossed.v, :(Potts._cellval(st.cell.cross, old)))
+    # One copy 2 → 1 (cell 1 gains a site of cell 2), committed once in the context of
+    # SequentialCPM and once in the lockless one: in both, every form writes its value
     σ = zeros(Int32, 12, 12)
     σ[2:4, 2:4] .= 1
     σ[5:7, 2:4] .= 2
-    init = [:inc, :dec, :minus, :three, :refl, :twice, :pick, :dup] .=> Ref([0.5, 3.0])
+    stored = [:refl, :twice, :pick, :dup, :half, :inc, :dec, :minus, :three, :dil]
     prob = PottsProblem(
         OCLForms(; name = :f),
-        [ownership => σ, kind => [:seg, :seg], :w => [2.0, 5.0], init...], (0, 2)
+        [
+            ownership => σ, kind => [:seg, :seg], :w => [2.0, 5.0],
+            (stored .=> Ref([0.25, 3.0]))..., :cross => [0.5, 3.0], :mn => [3.0, 0.25],
+        ],
+        (0, 2)
     )
-    sol = solve(prob, SequentialCPM())
-    @test Symbol(sol.retcode) === :Success
-    # one copy 1 → 2 committed on the lockless context: the adds count this copy's change,
-    # the stores write their value
-    u = deepcopy(prob.u0)
-    ctx = merge(Potts._host_ctx(prob), (; lockless = true))
     lat = prob.lattice
-    t = CartesianIndex(5, 3)
-    s = CartesianIndex(4, 3)
-    x = CorePotts.coordinates(lat, LinearIndices(σ)[t])
+    t = LinearIndices(σ)[5, 3]
     prop = CorePotts.Proposal(
-        LinearIndices(σ)[t], LinearIndices(σ)[s], x, 1, Int32(2), Int32(1)
+        t, LinearIndices(σ)[4, 3], CorePotts.coordinates(lat, t), 1, Int32(2), Int32(1)
     )
-    u.ownership[prop.target] = prop.new
-    prob.f.commit!(u, prob.p, prop, ctx)
-    cl = u.cell
-    @test (cl.inc[1], cl.dec[1], cl.minus[1], cl.three[1]) == (1.5, -4.5, -0.5, 7.5)
-    @test (cl.refl[1], cl.twice[1], cl.pick[1], cl.dup[1]) == (0.5, 2.0, 0.5, 3.0)
+    ctx0 = Potts._host_ctx(prob)
+    @test !CorePotts._lockless(ctx0)
+    for ctx in (ctx0, merge(ctx0, (; lockless = true)))
+        u = deepcopy(prob.u0)
+        u.ownership[prop.target] = prop.new
+        prob.f.commit!(u, prob.p, prop, ctx)
+        cl = u.cell
+        @test (cl.inc[1], cl.dec[1], cl.minus[1], cl.three[1]) == (1.25, -4.75, -0.75, 7.25)
+        @test cl.cross[1] == 0.5 + 3.0
+        @test (cl.dil[1], cl.dil[2]) == (0.25 + 5.0, 3.0 * 0.5)
+        @test (cl.refl[1], cl.twice[1], cl.pick[1], cl.dup[1]) == (0.75, 1.5, 1.25, 1.5)
+        @test (cl.mn[1], cl.half[1]) == (0.25, 0.125)
+    end
+    # SequentialCPM runs every form
+    @test Symbol(solve(prob, SequentialCPM()).retcode) === :Success
 end
 
-@testitem "threaded checkerboard: contended sums count every copy; `*= 2` stores a \
-           written value (#229, #236)" setup = [OnCopyLocklessSetup] tags = [
-    :multithreaded,
-] begin
+@testitem "threaded checkerboard: contended sums count every copy, a transfer is \
+           conserved, `*= 2` stores a written value (#229, #236)" setup = [
+    OnCopyLocklessSetup,
+] tags = [:multithreaded] begin
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
@@ -211,12 +308,22 @@ end
     @test all(m -> isempty(m.r), misses)
     @test all(m -> isempty(m.sum) && isempty(m.net), misses)
     @test any(!=(1.0), Array(stores.u[end].cell.r))
+    # a transfer whose dilution adds, as its column holds a sum: the total is conserved
+    for T in (Float64, Float32)
+        moved = solve(
+            ocl_transfer_problem(:stripes; T, mcs = 20), CheckerboardCPM(); saveat = 1
+        )
+        @test Symbol(moved.retcode) === :Success
+        d = ocl_transfer_drift(moved)
+        @test d.drift <= d.tol
+        @test d.moves > 10^5
+    end
 end
 
-@testitem "device checkerboard: contended sums count every copy; `*= 2` stores a \
-           written value (#229, #236)" setup = [OnCopyLocklessSetup] tags = [
-    :potts, :cell_refs, :device,
-] begin
+@testitem "device checkerboard: contended sums count every copy, a transfer is \
+           conserved, `*= 2` stores a written value (#229, #236)" setup = [
+    OnCopyLocklessSetup,
+] tags = [:potts, :cell_refs, :device] begin
     @testset "device checkerboard: contended on-copy sums and stores (#229, #236)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
@@ -238,6 +345,15 @@ end
             @test all(m -> isempty(m.r), misses)
             @test all(m -> isempty(m.sum) && isempty(m.net), misses)
             @test any(!=(1.0f0), Array(stores.u[end].cell.r))
+            # a transfer whose dilution adds: the total is conserved
+            moved = solve(
+                ocl_transfer_problem(:stripes; T = Float32, mcs = 20), CheckerboardCPM();
+                backend, saveat = 1
+            )
+            @test Symbol(moved.retcode) === :Success
+            d = ocl_transfer_drift(moved)
+            @test d.drift <= d.tol
+            @test d.moves > 10^5
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
         end
