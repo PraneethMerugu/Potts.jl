@@ -322,14 +322,14 @@ end
 
 """
 One name, one category: kinds, parameters, variables (every scope), observed quantities,
-relations, relationships and components share one namespace. A vector quantity claims its
-vector name and each component name (`bias` and `bias_1`, `bias_2`, …), and a component
-system its namespaced quantities (`clk₊y` for the unknown or parameter `y` of the
-component `clk`). `@potts_model` rejects a second category within one model (`_declare!`);
-this rejects it however the `PottsSystem` was built (`@extend`, `extend`, a programmatic
-build), so `lookup`, `observe` and `getu` agree on every name. A name declared twice in one
-category is not a clash (`extend` keeps the extension's), but a scalar named like a
-component of a vector is (it would leave part of the vector).
+neighborhoods, relationships and components share one namespace. A vector quantity claims
+its vector name and each component name (`bias` and `bias_1`, `bias_2`, …), and a component
+system its namespaced quantities (`clk₊y` for the unknown or parameter `y` of the component
+`clk`). `@potts_model` rejects a second category within one model (`_declare!`); this
+rejects it however the `PottsSystem` was built (`@extend`, `extend`, a programmatic build),
+so `lookup`, `observe` and `getu` agree on every name. A name declared twice in one category
+is not a clash (`extend` keeps the extension's), but a scalar named like a component of a
+vector is (it would leave part of the vector).
 """
 _check_name_categories(sys::PottsSystem) = (_name_categories(sys); sys)
 
@@ -426,8 +426,8 @@ function _category_clash(model, n, what, old)
     return ArgumentError(
         "$model: $(_labelled(what, n)): `$n` is already declared " *
             "as $(_with_article(old)) (kinds, parameters, variables, observed quantities, \
-                relations, relationships and components share one namespace); rename one \
-                of them"
+                neighborhoods, relationships and components share one namespace); rename \
+                one of them"
     )
 end
 
@@ -495,8 +495,8 @@ end
     lookup(sys::PottsSystem, name::Symbol)
 
 The quantity called `name` in a model: a parameter, variable, observed quantity, kind
-(its number), relation or relationship; `x′` for a site or field variable `x` is its value
-at the other site of a contact pair. `@extend` binds names with it.
+(its number), neighborhood or relationship; `x′` for a site or field variable `x` is its
+value at the other site of a contact pair. `@extend` binds names with it.
 """
 function lookup(sys::PottsSystem, name::Symbol)
     x = _lookup_primed(sys, name)

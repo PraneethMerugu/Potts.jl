@@ -150,9 +150,9 @@ const _SHADOWABLE_DSL_NAMES = (
     :connected, :shell, :pieces, :distinct, :Local, :ArcOrPair, :Simple,
 )
 # The link endpoints `a`, `b` are reserved globally (D-075 Q8): no declaration (kind,
-# parameter, variable, observed quantity, relation, relationship, component) may take their
-# name, so nothing a link term or link rule reads is shadowed (`_check_reserved_names`
-# applies the same rule to a programmatic `PottsSystem`).
+# parameter, variable, observed quantity, neighborhood, relationship, component) may take
+# their name, so nothing a link term or link rule reads is shadowed
+# (`_check_reserved_names` applies the same rule to a programmatic `PottsSystem`).
 """Record a declared name; reject built-in names and a second declaration of a name."""
 function _declare!(parts::_Parts, k::Symbol, what::String)
     k in _reserved_names() &&
