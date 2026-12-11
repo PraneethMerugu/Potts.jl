@@ -144,7 +144,10 @@ end
                 :TrackDeltaH, :BLOCK_GRAIN, :FUSE_SITES, :FUSE_CELLS,
             ),
             Potts => (:wrap,),
-            PottsModels.Analysis => (:msd, :furth_msd, :trapz),
+            PottsModels => (
+                :fortuna_layout, :fortuna_lattice, :merks2008_sprout, :merks2008_denovo,
+            ),
+            PottsModels.Analysis => (:msd, :furth_msd, :trapz, :components),
         )
         for (mod, ns) in removed, n in ns
             @test !isdefined(mod, n) || (println(mod, ".", n, " is still defined"); false)
@@ -178,6 +181,16 @@ end
             )
             @test Base.isexported(PottsModels.Analysis, n)
         end
+        # D-395 N15, N16: `*_layout` returns a layout, `*_state` an operating point
+        for n in (:fortuna_state, :fortuna_dims, :merks2008_sprout_layout, :merks2008_denovo_layout)
+            @test Base.isexported(PottsModels, n)
+        end
+        @test Base.isexported(PottsModels.Analysis, :contact_components)
+        # D-395 N10: names the docs teach are public, not exported
+        for n in (:lookup, :D, :Fields)
+            @test Base.ispublic(Potts, n) && !Base.isexported(Potts, n)
+        end
+        @test Base.ispublic(CorePotts, :link_store) && !Base.isexported(CorePotts, :link_store)
     end
 end
 
@@ -256,10 +269,8 @@ end
             @test export_clashes(mod, others) == Pair{Symbol, Symbol}[]
         end
         # the opt-in submodules keep their words: `using Potts.Layouts` brings
-        # GeometryBasics' `Point` and `Sphere` (DomainSets has its own), `using
-        # PottsModels.Analysis` brings `components` (the connected components of a cell
-        # graph) `Fill` (a layout filling a region) is kept too: FillArrays exports an array
-        # of that name
+        # GeometryBasics' `Point` and `Sphere` (DomainSets has its own); `Fill` (a layout
+        # filling a region) is kept too: FillArrays exports an array of that name
         layouts_allow = (
             :Fill => :FillArrays, :Point => :DomainSets, :Sphere => :DomainSets,
         )
@@ -270,7 +281,7 @@ end
         fields_allow = (:t => :ModelingToolkitBase, :Δ => :Graphs)
         @test export_clashes(Potts.Fields, others; allow = fields_allow) ==
             Pair{Symbol, Symbol}[]
-        @test export_clashes(PottsModels.Analysis, others) ==
-            [:components => :Distributions, :components => :DomainSets]
+        # `contact_components` (D-395 N16) clashes with no package
+        @test export_clashes(PottsModels.Analysis, others) == Pair{Symbol, Symbol}[]
     end
 end
