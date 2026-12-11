@@ -609,3 +609,14 @@ end
         ) != σ
     end
 end
+
+@testitem "layouts: the border layer is `Border`; `Frame` is gone (D-394)" tags = [
+    :potts, :layouts,
+] begin
+    using Potts
+    @test isdefined(Potts.Layouts, :Border) && Base.isexported(Potts.Layouts, :Border)
+    @test Base.ispublic(Potts, :Border)
+    @test !isdefined(Potts.Layouts, :Frame) && !isdefined(Potts, :Frame)
+    # a saved snapshot is still a frame: the frame writers keep their names
+    @test isdefined(Potts, :FrameWritingCallback)
+end

@@ -374,3 +374,42 @@ end
         end
     end
 end
+
+@testitem "@convert_sites: the old section name @convert is refused with the new name \
+    (D-395)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(sec)
+        mod = Module(:ConvertRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model CvRn begin
+                @kinds medium cytoplasm lamellipodium
+                @lattice Lattice((16, 16); boundary = Closed(), neighborhood = Moore(1))
+                @energy cells => (volume - 20.0)^2
+                $sec
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            CvRn(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    body = :(
+        begin
+            to = sibling(lamellipodium)
+            p = 0.5
+        end
+    )
+    @test build_err(:(@convert_sites protrusion clusters(cytoplasm) $body)) == "built"
+    e = build_err(:(@convert protrusion clusters(cytoplasm) $body))
+    @test occursin("`@convert` is not a section of a model body", e) &&
+        occursin("`@convert_sites protrusion clusters(", e) &&
+        !occursin("UndefVarError", e) || (println(e); false)
+end

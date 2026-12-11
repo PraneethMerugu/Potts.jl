@@ -720,3 +720,39 @@ end
             occursin("links(bond) =>", e) || (println(e); false)
     end
 end
+
+@testitem "link variables: the scope keyword is `link`; the old `x(edge)` is refused \
+    (D-394)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(decl; rel = :bond)
+        mod = Module(:LinkScopeRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model LkRn begin
+                @kinds medium A
+                @variables $decl
+                @relationship $rel(cell, cell) capacity = 2
+                @lattice Lattice((16, 16))
+                @energy cells => (volume - 9.0)^2
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            mtkcompile(LkRn(; name = :m))
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    # `rest(link)` is a link variable of the model's only relationship
+    @test build_err(:(rest(link) = 12.0)) == "built"
+    e = build_err(:(rest(edge) = 12.0))
+    @test occursin("`rest(edge)`", e) && occursin("`rest(link)`", e) || (println(e); false)
+    # a relationship may not take the name of a scope keyword
+    e = build_err(:(rest(bond) = 12.0); rel = :link)
+    @test occursin("variable scope", e) || (println(e); false)
+end

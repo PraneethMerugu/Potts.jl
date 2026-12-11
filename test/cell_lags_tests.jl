@@ -457,3 +457,55 @@ end
     lags, means = lag_pairs(sol, :u, :lag, :wm, 2, 4)
     @test agree(lags; rtol = 1.0e-6) && agree(means; rtol = 1.0e-5)
 end
+
+@testitem "lag(x, k): the two-argument `Pre(x, k)` is refused with the new name \
+    (D-394)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(upd)
+        mod = Module(:LagRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model LagRn begin
+                @kinds medium A
+                @variables begin
+                    u(cell) = 0.25
+                    v(cell) = 0.0
+                end
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                @after_mcs $upd
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            LagRn(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    @test build_err(:(v ~ lag(u, 2))) == "built"
+    @test build_err(:(v ~ window_mean(u, 3))) == "built"
+    # one-argument `Pre(x)` (MTK's, the value before the update) stays
+    @test build_err(:(v ~ Pre(v) + u)) == "built"
+    e = build_err(:(v ~ Pre(u, 2)))
+    @test occursin("`lag(u, 2)`", e) && !occursin("MethodError", e) || (println(e); false)
+    # `lag` is a DSL name: a variable may not take it
+    mod = Module(:LagReserved)
+    Core.eval(mod, :(using Potts))
+    @test_throws "lag" Core.eval(
+        mod, :(
+            @potts_model LagVar begin
+                @kinds medium A
+                @variables lag(cell) = 0.0
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                @sweep Metropolis(; temperature = 1.0)
+            end
+        )
+    )
+end

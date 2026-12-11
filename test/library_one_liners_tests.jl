@@ -996,3 +996,37 @@ end
     own = Array(dev(prob).ownership)
     @test count(i -> own[i] == 1 && fn0[i] > 0, eachindex(own)) > 0.8 * count(==(1), own)
 end
+
+@testitem "Aspherity: the old name `AspherityConstraint` is refused with the new name \
+    (D-394)" tags = [:potts, :library] begin
+    using Potts
+    function build_err(term)
+        mod = Module(:AspherityRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model AsRn begin
+                @kinds medium A
+                @lattice Lattice((16, 16); neighborhood = NeighborOrder(2))
+                @energy begin
+                    cells(A) => (volume - 20.0)^2
+                    $term
+                end
+                @sweep Metropolis(; temperature = 4.0)
+            end
+            AsRn(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    @test build_err(:(Aspherity(A; target = 1.2, strength = 0.5))) == "built"
+    e = build_err(:(AspherityConstraint(A; target = 1.2, strength = 0.5)))
+    @test occursin("`AspherityConstraint`", e) && occursin("`Aspherity(", e) &&
+        !occursin("UndefVarError", e) || (println(e); false)
+end
