@@ -26,7 +26,7 @@ end
         contact_inhibited = false
     end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     #> kinds
     @kinds medium endothelial
     #> parameters

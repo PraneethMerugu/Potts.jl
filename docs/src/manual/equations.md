@@ -100,7 +100,7 @@ problem whose span starts at MCS 2 reads 2 first. `step_index(t)` is the step in
   `tspan`.
 
 **A source on a site predicate.** A binding can be any predicate of the site: its `kind`, a
-fold over a relation of `site` (the neighbors), site variables or a helper function of
+fold over a neighborhood of `site` (the neighbors), site variables or a helper function of
 `site` defined in the model. F-actin made only at lamellipodium sites with a face neighbor
 in the substrate (Fortuna et al. 2020, Eq. 6) binds the input `edge` of its `PDESystem`:
 

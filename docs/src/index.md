@@ -73,7 +73,7 @@ using Potts, PottsModels, MakiePotts, CairoMakie
         J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]     # contact energies
     end
     @lattice Lattice((72, 72); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)                       # copy from any of the 8 neighbors
+    @neighborhoods proposal = Moore(1)                       # copy from any of the 8 neighbors
     @energy begin
         cells(dark, light) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]

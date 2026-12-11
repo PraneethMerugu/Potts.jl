@@ -239,7 +239,7 @@ const UNSTABLE = [
 # a weight closure in a named relation (hashed by value, D-122/D-124): not a solver
 @potts_model SolverStringWeighted begin
     @kinds medium A
-    @relations far = Weighted(Moore(1), o -> 2.0)
+    @neighborhoods far = Weighted(Moore(1), o -> 2.0)
     @lattice Lattice((12, 12))
     @energy cells => (volume - 9.0)^2
     @energy contacts(far) => 1.0 * weight

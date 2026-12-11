@@ -4,7 +4,7 @@
 # The defect (D-121 "Follow-up"). The fingerprint hashes the generated
 # code, the lattice (its `neighborhood = …` by content), spacing, `T`, the canonical solver
 # spec, the non-default cadences (D-118) and the non-default acceptance law (D-121)
-# (`_problem_function`, src/problem.jl). `@relations proposal = …` and `@relations contact =
+# (`_problem_function`, src/problem.jl). `@neighborhoods proposal = …` and `@neighborhoods contact =
 # …` are relation specs that reach the run as data (`PottsProblem.proposal`, the resolved
 # `ctx.contact`), not as code, so they reach no hash. Measured on f137f929 with the fixture
 # below (12×12 periodic, `neighborhood` omitted = Moore(1)): proposal omitted, Moore(1) and
@@ -34,7 +34,7 @@
 # a hexagonal lattice) fingerprints like omission; weights hash by value, so two textually
 # equal weight closures (two anonymous functions) fingerprint alike.
 #
-# OUT OF SCOPE (reported, not checked here): named relations (`@relations
+# OUT OF SCOPE (reported, not checked here): named relations (`@neighborhoods
 # far = EuclideanBall(2.0)` used by `contacts(far)` or a fold `for n in far(site)`) and
 # inline gather relations (`for n in Moore(1)(42)` vs `Moore(2)(42)`) reach the run as `ctx`
 # data too and collide the same way on f137f929; they have no default, so hashing them moves
@@ -61,14 +61,14 @@ include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
 using Potts: CorePotts
 # ---------------------------------------------------------------------------------------
-# Fixtures: one model per lattice and `@relations` content
+# Fixtures: one model per lattice and `@neighborhoods` content
 const LATTICES = Dict(
     :sq => :(Lattice((12, 12))),
     :hex => :(Lattice((12, 12); geometry = Hexagonal())),
     :cube => :(Lattice((8, 8, 8))),
     :sqvn => :(Lattice((12, 12); neighborhood = VonNeumann(1)))
 )
-# label => (lattice, @relations body or nothing[, :weight: the contact energy reads
+# label => (lattice, @neighborhoods body or nothing[, :weight: the contact energy reads
 # `weight`])
 const FIXTURES = [
     # square 2D: the default and non-default proposals
@@ -146,7 +146,7 @@ for (i, (label, spec)) in enumerate(FIXTURES)
         nothing
     else
         Expr(
-            :macrocall, Symbol("@relations"), LineNumberNode(@__LINE__, Symbol(@__FILE__)),
+            :macrocall, Symbol("@neighborhoods"), LineNumberNode(@__LINE__, Symbol(@__FILE__)),
             rel
         )
     end

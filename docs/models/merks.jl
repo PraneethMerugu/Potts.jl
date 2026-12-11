@@ -115,7 +115,7 @@
 #         MerksField.frame => kind == border,
 #     )
 #     @parameters J[kind, kind] = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0]
-#     @relations proposal = Moore(1)
+#     @neighborhoods proposal = Moore(1)
 #     @energy begin
 #         cells(endothelial) => λ * (volume - A)^2 + λ_L * (major_length - L)^2
 #         contacts => J[kind, neighbor_kind]

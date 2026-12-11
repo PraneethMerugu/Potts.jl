@@ -333,7 +333,7 @@ function _angle_energies(c::CompiledPottsSystem)
 end
 
 # Relationship `r`'s link store in cell state `cell` (CorePotts `relationships.jl`): a
-# NamedTuple view of its adjacency and, with `payloads`, its edge-variable columns.
+# NamedTuple view of its adjacency and, with `payloads`, its link-variable columns.
 _adjacency(r::Symbol, cell = :(st.cell)) = :($cell.$(CorePotts.adjacency_name(r)))
 function _link_store(
         c::CompiledPottsSystem, r::Symbol, cell = :(st.cell);
@@ -2930,8 +2930,8 @@ end
 
 # Edge-scope updates of one stage (D-169): once per existing link `(ea, eb)` of the written
 # variables' relationship, run by the link's lower-numbered end `ea` (one work item per
-# cell), in the environment of `edges(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
-# `mcs`, the relationship's edge variables at slot `ek` of `ea`'s row). Every new value of
+# cell), in the environment of `links(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
+# `mcs`, the relationship's link variables at slot `ek` of `ea`'s row). Every new value of
 # the link is computed before any is written, and each is written at both stored ends (`ek`
 # in `ea`'s row, its partner slot in `eb`'s): each slot is written and read by one work item
 # only, so the cells run in parallel. Links are neither created nor removed; empty slots and
@@ -3811,7 +3811,7 @@ end
 # ---------------------------------------------------------------------------------------
 # Total energy (host, brute force): the self-check of the derived ΔH. A dead cell leaves H
 # (D-066 item 4, D-083): cell terms sum over alive cells, cluster terms over roots of
-# clusters with an alive member, edge terms over links with two alive ends.
+# clusters with an alive member, link terms over links with two alive ends.
 
 # the cell terms of one model, summed per kind group
 function _cell_term_groups(c::CompiledPottsSystem)

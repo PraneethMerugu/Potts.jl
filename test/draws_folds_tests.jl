@@ -29,7 +29,7 @@ function _df_model(sections::Expr...; extra = false, temperature = :T)
                     z(model) = 0.0
                 end
                 @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
-                @relations begin
+                @neighborhoods begin
                     proposal = Moore(1)
                     vn = VonNeumann(1)
                     big = $(extra ? :(Moore(2)) : :(VonNeumann(1)))

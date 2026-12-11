@@ -13,7 +13,7 @@ ModelingToolkit's `@mtkmodel` defines a constructor for a system.
 | `@kinds` | cell kinds; the first is the medium; `[frozen]` marks obstacles | [Kinds](@ref manual-kinds) |
 | `@parameters` | numbers of the model, scalars or kind-indexed tables | [Parameters](@ref manual-parameters) |
 | `@variables` | state with a scope: `x(site)`, `x(cell)`, `x(model)`, `e(rel)` | [Variables and scopes](@ref manual-variables) |
-| `@lattice`, `@relations` | the grid and the neighborhoods | [Lattices and relations](@ref manual-lattice) |
+| `@lattice`, `@neighborhoods` | the grid and the neighborhoods | [Lattices and neighborhoods](@ref manual-lattice) |
 | `@energy` | the terms of the Hamiltonian | [Energy](@ref manual-energy) |
 | `@drive` | non-energetic biases of copy attempts | [Drives](@ref manual-drive) |
 | `@constraint` | hard rules on copy attempts | [Constraints](@ref manual-constraint) |
@@ -113,7 +113,7 @@ end
 
 - `base = Blobs(; n = 50)` builds the base model with keyword overrides.
 - `λ, V₀, blob = …` binds names of the base for use in the extension: parameters, variables,
-  kinds, relations.
+  kinds, neighborhoods.
 - Terms, drives, constraints and rules accumulate, base first. An update or equation of
   the same variable replaces the base's.
 - An extension without `@lattice`, `@sweep` or `@kinds` inherits the base's. An extension
@@ -176,7 +176,7 @@ and `b` are reserved for the two cells of a link. `t` and `D` are the time varia
 derivative of ModelingToolkit. Declaring any of these is an error that names the clash.
 
 A model has one namespace: a name is a kind, a parameter, a variable, an observed quantity,
-a relation, a relationship or a component, never two of these. This holds for the names a
+a neighborhood, a relationship or a component, never two of these. This holds for the names a
 model inherits through `@extend` (or `extend`), for the components of a vector and for a
 component's quantities. A vector `w[1:2]` also names its components `w_1` and `w_2`, so no
 other quantity may be called `w_1`, not even a scalar parameter (an extension overrides a

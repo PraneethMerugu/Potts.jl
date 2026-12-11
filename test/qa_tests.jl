@@ -68,7 +68,7 @@ end
     @lattice Lattice((30, 12); neighborhood = Moore(1))
     @energy begin
         cells(blob) => (volume - 16.0)^2
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @divide cells(blob) when = volume >= 34
     @after_mcs begin

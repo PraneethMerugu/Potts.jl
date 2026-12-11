@@ -10,7 +10,7 @@
 #
 # Rule (supported, not refused): an edge-scope MCS update runs once per existing link of
 # the written variable's relationship, with the meaning the existing edge machinery already
-# gives an edge (the `edges(rel) => …` term and `@unlink` condition environment):
+# gives an edge (the `links(rel) => …` term and `@unlink` condition environment):
 #  C. `mtkcompile` accepts it, and `Potts.updates(csys)` on the
 #     compiled form equals the authored listing (phase, scope `:edge`, cadence and the
 #     `isequal` equation; the `update_rules_tests.jl` F check extended to the compiled
@@ -23,7 +23,7 @@
 #         centroid distance, applied once per link per MCS (not once per stored end), the
 #         same value at both ends of the link;
 #       - `Pre(rest)` is the value before the block; `distance` and parameters read as in
-#         `edges(rel)`;
+#         `links(rel)`;
 #       - cadence and phase as D-164: `@before_mcs Every(3) age ~ Pre(age) + 1` runs before
 #         MCS 0 and 3, so its saved value steps at t = 1, 4 (2 at t = 6);
 #       - a cell update in the same block still runs (`g += 1`: 6 after 6 MCS);
@@ -83,7 +83,7 @@ end
     @energy begin
         cells(blob) => (volume - 36.0)^2
         contacts => 16.0
-        edges(bond) => (distance - rest)^2
+        links(bond) => (distance - rest)^2
     end
     @after_mcs rest ~ Pre(rest) * 0.9
     @sweep Metropolis(; temperature = T)
@@ -106,7 +106,7 @@ end
     @energy begin
         cells(blob) => 1000.0 * (volume - 16.0)^2
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @after_mcs begin
         rest ~ Pre(rest) + κ * (distance - Pre(rest))
@@ -132,7 +132,7 @@ end
     @energy begin
         cells(blob) => 1000.0 * (volume - 16.0)^2
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @after_mcs g += 1
     @sweep Metropolis(; temperature = T)
@@ -150,8 +150,8 @@ end
     @lattice Lattice((30, 12); neighborhood = Moore(1))
     @energy begin
         cells(blob) => (volume - 16.0)^2
-        edges(bond) => (distance - rest)^2
-        edges(tether) => (distance - len)^2
+        links(bond) => (distance - rest)^2
+        links(tether) => (distance - len)^2
     end
     @after_mcs rest ~ Pre(rest) + len
     @sweep Metropolis(; temperature = T)

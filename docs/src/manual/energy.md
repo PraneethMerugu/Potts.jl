@@ -9,7 +9,7 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 | `cells(k₁, k₂, …)`, `cells` | every live cell of those kinds (all kinds) | `volume`, `surface`, `major_length`, `minor_length`, `eccentricity`, `orientation`, `polar_moment`, `kind`, `id`, cell variables (`x`, or `x[c]`) |
 | `contacts`, `contacts(rel)` | every unordered pair of neighboring sites with different owners, once | `kind`, `neighbor_kind`, `owner`, `neighbor_owner`, `weight`; site and field variables as `x` and `neighbor(x)`; cell variables of both sides as `y[owner]`, `y[neighbor_owner]` |
 | `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables |
-| `edges(rel)` | every link of a relationship | `a`, `b`, `distance`, edge variables |
+| `links(rel)` | every link of a relationship | `a`, `b`, `distance`, link variables |
 | `interfaces(k₁, k₂)` | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
 | `clusters(k…)` | every compartment cluster whose root cell is of kind `k` | `cluster_volume`, `cluster_surface` |
 
@@ -57,7 +57,7 @@ Notes:
 - `centroid`, `integral` and `rand()` are not allowed in energies: their change by a copy
   is not local, or not an energy. Use a drive with `displacement(c, k)` for centroid-based
   motility.
-- A fold over a relation inside an energy (`volume * sum(q[n] for n in far(40))`) may read
+- A fold over a neighborhood inside an energy (`volume * sum(q[n] for n in far(40))`) may read
   only values a copy does not change: static site variables, parameters, constants, `id`,
   and the bare cell quantities (`volume`, cell variables), inside the fold or outside it; in
   contact terms also `owner`, `neighbor_owner`, `kind`, `neighbor_kind`. Its anchor must be static. Potts
@@ -67,7 +67,7 @@ Notes:
   `mtkcompile`; read the cell's own quantities bare, and use a `@drive` to react to the
   ownership around the copy. Folds over `cells` and `sites` are not affected.
 - `interfaces(k₁, k₂; max_neighbors = 16) => E` sums `E` over each pair of cells that
-  touch over the `contact` relation (D-386). `common_surface_area` is the number of
+  touch over the `contact` neighborhood (D-386). `common_surface_area` is the number of
   neighboring site pairs between the two cells, so `interfaces(cell, cell) =>
   common_surface_area * J` equals the cell-cell part of `contacts => J`.
   `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
@@ -83,7 +83,7 @@ Notes:
   ```
 
   2D lattices only. A model with an `interfaces` term cannot have `@divide`,
-  `@transition`, `@create`, `@retire` or `@convert` yet, and its `contact` relation must
+  `@transition`, `@create`, `@retire` or `@convert` yet, and its `contact` neighborhood must
   be unweighted. `interface_links` is
   reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,

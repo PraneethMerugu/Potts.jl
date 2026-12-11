@@ -234,7 +234,7 @@ end
     @energy begin
         cells(blob) => (volume - 36.0)^2
         contacts => 16.0
-        edges(bond) => (distance - rest)^2
+        links(bond) => (distance - rest)^2
     end
     @after_mcs rest ~ Pre(rest) * 0.9
     @sweep Metropolis(; temperature = T)

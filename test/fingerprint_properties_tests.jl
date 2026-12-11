@@ -59,9 +59,9 @@ end
             else
                 @schedule fields, sweep
             end
-            @relations proposal = proposal_rel
+            @neighborhoods proposal = proposal_rel
             if contact_rel !== nothing
-                @relations contact = contact_rel
+                @neighborhoods contact = contact_rel
             end
             if law === :barker
                 @sweep Barker(; temperature = T, mcs_duration = mcs_dur, offset)
@@ -94,7 +94,7 @@ end
             end
             @after_mcs y ~ y + 0.01
             @divide cells when = volume >= 100, every = 1
-            @relations proposal = VonNeumann(1)
+            @neighborhoods proposal = VonNeumann(1)
             @sweep Metropolis(; temperature = T, mcs_duration = 1.0)
         end
 
@@ -383,10 +383,10 @@ end
             @parameters λ = 1.0 V₀ = 9.0 T = 1.0
             @lattice Lattice((10, 10))
             if proposal_rel !== nothing
-                @relations proposal = proposal_rel
+                @neighborhoods proposal = proposal_rel
             end
             if contact_rel !== nothing
-                @relations contact = contact_rel
+                @neighborhoods contact = contact_rel
             end
             @energy cells => λ * (volume - V₀)^2
             if divide_every !== nothing

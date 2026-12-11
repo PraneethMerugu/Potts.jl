@@ -26,10 +26,10 @@ const _MODE_NAMES = Dict(
     :cell => "a cell term (`cells(…) => …`)", :site => "a site term or site update",
     :contact => "a contact term (`contacts => …`)",
     :model => "a model-scope expression (model update, observed)",
-    :edge => "an edge term or link rule (`edges(rel) => …`, `@link`)",
+    :edge => "a link term or link rule (`links(rel) => …`, `@link`)",
     :angle => "an angle term (`angles(rel) => …`)",
     :interface => "an interfaces term (`interfaces(k1, k2) => …`)",
-    :edge_update => "an edge update (`@before_mcs`/`@after_mcs` writing an edge variable)",
+    :edge_update => "a link update (`@before_mcs`/`@after_mcs` writing a link variable)",
     :proposal => "a copy-scoped expression (drive, constraint, on-copy update, temperature)"
 )
 
@@ -97,7 +97,8 @@ function _symkey!(names, x)
         return string(
             i.role, ":", i.name,
             _canonical_checked(
-                () -> "the bound variable `$(i.name)` (its relation or options)", i.options
+                () -> "the bound variable `$(i.name)` (its neighborhood or options)",
+                i.options
             )
         )
     end
@@ -429,7 +430,7 @@ function _lower_named(x, i::Entity, env::LowerEnv)
         return :(@inbounds st.model.$(i.name)[1])
     elseif r === :edge
         haskey(env.bind, :__edge) ||
-            throw(PottsCompileError("edge variable `$(i.name)` is only available in edge \
+            throw(PottsCompileError("link variable `$(i.name)` is only available in link \
                 terms and link rules"))
         k, a = env.bind[:__edge]
         return :(@inbounds st.cell.$(Symbol(:link_, i.name))[$k, $a])
@@ -469,7 +470,7 @@ end
 # A lag keeps the history of variables only. Its operand may read site, field, cell and
 # model variables (each gets a ring), parameters, constants and the index of an enclosing
 # fold, through arithmetic and Base functions. Any other read has no ring and is refused:
-# built-ins (`volume`, `mcs`, `centroid(…)`, …), edge variables, contact counts,
+# built-ins (`volume`, `mcs`, `centroid(…)`, …), link variables, contact counts,
 # references, `integral(…)`, folds over cells and random draws. Returns the names lagged.
 const _HISTORY_ROLES = (:site, :field, :model, :cell)
 const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)

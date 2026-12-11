@@ -75,7 +75,7 @@ nothing #hide
 #     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
 #     @fields c = MerksField.merks2006(lattice) (MerksField.cell => kind == endothelial,  # the chemoattractant
 #         MerksField.ecm => kind == medium, MerksField.frame => kind == border)
-#     @relations proposal = Moore(1)
+#     @neighborhoods proposal = Moore(1)
 #     @energy begin                           # Eqs. 1, 4, 5
 #         cells(endothelial) => λ * (volume - A)^2 + λ_L * (major_length - L)^2
 #         contacts => J[kind, neighbor_kind]
@@ -108,7 +108,7 @@ nothing #hide
 #     # MCS (the authors' relaxation): `Dt(C) ~ ifelse(step_index(t) >= t_relax, rate, 0.0)`
 #     @fields c = MerksField.merks2008(lattice) (MerksField.cell => kind == endothelial,
 #         MerksField.ecm => kind == medium, MerksField.frame => kind == border)
-#     @relations proposal = NeighborOrder(4)
+#     @neighborhoods proposal = NeighborOrder(4)
 #     @energy begin                           # no length term
 #         cells(endothelial) => λ * (volume - A)^2
 #         contacts => J[kind, neighbor_kind]

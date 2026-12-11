@@ -164,7 +164,7 @@ end
     @energy begin
         cells(host) => (volume - 9.0)^2
         contacts => 16.0
-        edges(bond) => k * (distance - rest)^2
+        links(bond) => k * (distance - rest)^2
     end
     @link bond when = new_contact(a, b)
     @sweep Metropolis(; temperature = T)
@@ -173,7 +173,7 @@ end
     @extend base = Spring()
     @variables len(tether) = 18.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 @potts_model SpringExt2 begin
     @extend host = base = SpringExt()

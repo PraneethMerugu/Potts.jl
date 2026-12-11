@@ -100,8 +100,8 @@ end
             @energy begin
                 cells => (volume - 30)^2
                 contacts => 6.0
-                edges(bond) => 0.7 * (distance - rest)^2
-                edges(tether) => 1.3 * (distance - len)^2
+                links(bond) => 0.7 * (distance - rest)^2
+                links(tether) => 1.3 * (distance - len)^2
             end
             @sweep Metropolis(; temperature = 8.0)
         end
@@ -319,7 +319,7 @@ end
             @extend base = Spring()
             @variables len(tether) = 18.0
             @relationship tether(cell, cell) capacity = 1
-            @energy edges(tether) => 1.5 * (distance - len)^2
+            @energy links(tether) => 1.5 * (distance - len)^2
         end
 
         c = mtkcompile(SpringTether(; name = :st))
@@ -346,11 +346,11 @@ end
     end
 end
 
-@testitem "programmatic extend: a re-declared edge variable keeps the base's \
+@testitem "programmatic extend: a re-declared link variable keeps the base's \
     relationship" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "programmatic extend: a re-declared edge variable keeps the base's \
+    @testset "programmatic extend: a re-declared link variable keeps the base's \
         relationship" begin
         base = Spring(; name = :s)                       # `rest(edge)`: `bond`
         rest_sym = only(Potts.Symbolics.@variables rest(Potts.t))
@@ -404,11 +404,11 @@ end
     end
 end
 
-@testitem "extend: a body's implicitly bound edge variable takes the base's \
+@testitem "extend: a body's implicitly bound link variable takes the base's \
     relationship" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "extend: a body's implicitly bound edge variable takes the base's \
+    @testset "extend: a body's implicitly bound link variable takes the base's \
         relationship" begin
         @potts_model EdgeBody begin
             @kinds medium blob
@@ -418,7 +418,7 @@ end
             end
             @relationship tether(cell, cell) capacity = 1
             @lattice Lattice((60, 30); neighborhood = Moore(1))
-            @energy edges(tether) => 1.5 * (distance - len)^2
+            @energy links(tether) => 1.5 * (distance - len)^2
             @sweep Metropolis(; temperature = 10.0)
         end
 
@@ -430,7 +430,7 @@ end
                 len(tether) = 18.0
             end
             @relationship tether(cell, cell) capacity = 1
-            @energy edges(tether) => 1.5 * (distance - len)^2
+            @energy links(tether) => 1.5 * (distance - len)^2
         end
 
         σ = zeros(Int32, 60, 30)
@@ -503,18 +503,18 @@ end
     end
 end
 
-@testitem "extend: edge variables of bases and changes of scope are checked" setup = [
+@testitem "extend: link variables of bases and changes of scope are checked" setup = [
     SymbolicSetup,
 ] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "extend: edge variables of bases and changes of scope are checked" begin
+    @testset "extend: link variables of bases and changes of scope are checked" begin
         @potts_model TwoBasesOneEdgeName begin
             @extend a = Spring()
             @extend b = RestOnTether()
         end
 
-        # an inherited edge variable as a cell variable
+        # an inherited link variable as a cell variable
         @potts_model RestAsCell begin
             @extend base = Spring()
             @variables rest(cell) = 9.0
@@ -528,7 +528,7 @@ end
             @sweep Metropolis(; temperature = 10.0)
         end
 
-        # an inherited cell variable as an edge variable
+        # an inherited cell variable as a link variable
         @potts_model GoalAsEdge begin
             @extend base = VolumeGoalBase()
             @variables goal(edge) = 1.0
@@ -550,7 +550,7 @@ end
             @variables rest(bnod) = 1.0
             @relationship bond(cell, cell) capacity = 1
             @lattice Lattice((8, 8); neighborhood = Moore(1))
-            @energy edges(bond) => distance - rest
+            @energy links(bond) => distance - rest
             @sweep Metropolis(; temperature = 1.0)
         end
 
@@ -560,7 +560,7 @@ end
             @relationship bond(cell, cell) capacity = 1
             @relationship tether(cell, cell) capacity = 1
             @lattice Lattice((8, 8); neighborhood = Moore(1))
-            @energy edges(bond) => distance - len
+            @energy links(bond) => distance - len
             @link tether when = len > 0.0
             @sweep Metropolis(; temperature = 1.0)
         end
@@ -605,7 +605,7 @@ end
             end
             @variables x(cell) = 1.0
             @lattice Lattice((24, 24); neighborhood = Moore(1))
-            @relations near = Moore(1)
+            @neighborhoods near = Moore(1)
             @energy begin
                 cells(A, B) => λ * (volume - 25)^2 + 0.3 * (surface - 20)^2
                 # bare cell variable: x[owner]
@@ -675,5 +675,48 @@ end
                 sweep = Potts.sweep_spec(:metropolis; temperature = 1.0)
             )
         )
+    end
+end
+
+@testitem "v0.5 renames: `@neighborhoods` and `links(rel)` build; the old names fail \
+    with the new name (D-394)" setup = [SymbolicSetup] tags = [:potts, :symbolic] begin
+    @testset "v0.5 renames: @neighborhoods, links(rel)" begin
+        # the error of building `ex` in a fresh module (macro expansion unwrapped)
+        function build_err(ex)
+            mod = Module(:RenameCheck)
+            Core.eval(mod, :(using Potts))
+            return try
+                Core.eval(mod, ex)
+                "built"
+            catch err
+                while err isa LoadError
+                    err = err.error
+                end
+                sprint(showerror, err)
+            end
+        end
+        model(section, domain) = quote
+            @potts_model LinkRename begin
+                @kinds medium cell
+                @parameters J[kind, kind] = [0 16; 16 2]
+                @variables rest(edge) = 5.0
+                @relationship bond(cell, cell) capacity = 2
+                @lattice Lattice((12, 12); neighborhood = Moore(1))
+                $(Expr(:macrocall, section, LineNumberNode(0), :(proposal = Moore(1))))
+                @energy begin
+                    contacts => J[kind, neighbor_kind]
+                    $domain(bond) => (distance - rest)^2
+                end
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            mtkcompile(@named m = LinkRename())
+        end
+        @test build_err(model(Symbol("@neighborhoods"), :links)) == "built"
+        e = build_err(model(Symbol("@relations"), :links))
+        @test occursin("`@relations` is not a section of a model body", e) &&
+            occursin("@neighborhoods proposal = Moore(1)", e) || (println(e); false)
+        e = build_err(model(Symbol("@neighborhoods"), :edges))
+        @test occursin("`edges(bond)` is not an energy domain", e) &&
+            occursin("links(bond) =>", e) || (println(e); false)
     end
 end

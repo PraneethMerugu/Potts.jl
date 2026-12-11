@@ -12,7 +12,7 @@
 #  - `@divide … x => <expr>`         KeyError at build   (named: works)
 #  - `@link … when = …`              KeyError at build   (named: works)
 #  - `@unlink … when = …`            KeyError at build   (named: works)
-#  - `@energy edges(rel) => …`       KeyError at build   (named: works)
+#  - `@energy links(rel) => …`       KeyError at build   (named: works)
 #  - `@observed o ~ …`               KeyError at `observe` (named: works)
 # A gather shared with a scanned site (`Moore(1)` in an energy and in a division `when`)
 # works today: the division reads the energy's `gather1`, which is the same relation. No
@@ -24,7 +24,7 @@
 # division plane is a constant (not a gather question).
 #
 # Rule pinned here (D-132): every inline gather the compiler lowers is numbered, including
-# those in division `when` and state rules, `@link`/`@unlink` `when`, `edges(rel)` energies
+# those in division `when` and state rules, `@link`/`@unlink` `when`, `links(rel)` energies
 # and `@observed` quantities. An inline gather behaves exactly like the named fold of the
 # same spec (same values, same trajectory under a fixed seed). Several sites reading
 # different specs read different relations (each its own value). Their relations are
@@ -123,7 +123,7 @@ function gather_link(r; site = 40)
     ]
 end
 gather_unlink(r) = [BOND, STATIC, :(@unlink bond when = mcs * $(gather_pair(r)) >= 24)]
-gather_edge(r) = [BOND, STATIC, :(@energy edges(bond) => 0.1 * $(spair(r)))]
+gather_edge(r) = [BOND, STATIC, :(@energy links(bond) => 0.1 * $(spair(r)))]
 gather_obs(r) = [:(@observed o(cell) ~ $(gather_g(r)))]
 # dynamic (no veto): the same sites under copies, for the inline/named equivalence
 function dyn_div(r)
@@ -138,12 +138,12 @@ function dyn_link(r)
     return [
         BOND, :(@link bond when = new_contact(a, b) && ($(gather_pair(r)) >= 5)),
         :(@unlink bond when = $(gather_pair(r)) <= 3), :(
-            @energy edges(bond) =>
+            @energy links(bond) =>
                 2.0 * $(spair(r))
         )
     ]
 end
-# label => (layout, @relations body or nothing, statements after the volume energy)
+# label => (layout, @neighborhoods body or nothing, statements after the volume energy)
 const FIXTURES = [
     "sq" => (:relation_fingerprint, nothing, []),
     # division when
@@ -230,7 +230,7 @@ const FIXTURES = [
                 @link bond when = new_contact(a, b) &&
                     (mcs * $(gather_pair(:(EuclideanBall(3.0)))) >= 24)
             ),
-            :(@energy edges(bond) => 0.1 * $(spair(:(Moore(2)))))
+            :(@energy links(bond) => 0.1 * $(spair(:(Moore(2)))))
         ]
     ),
     # dynamic: inline and named twins
@@ -273,7 +273,7 @@ const LAYOUT_OF = Dict{String, Symbol}()
 for (i, (label, (lk, rel, body))) in enumerate(FIXTURES)
     name = Symbol(:Gather, i)
     ln = LineNumberNode(@__LINE__, Symbol(@__FILE__))
-    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@relations"), ln, rel)
+    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@neighborhoods"), ln, rel)
     @eval @potts_model $name begin
         @kinds medium A
         @variables y(cell) = 0.0 q(site) = 0.0
@@ -568,12 +568,12 @@ end
     end
 end
 
-@testitem "inline gather numbering: an inline gather in an `edges(rel)` energy" setup = [
+@testitem "inline gather numbering: an inline gather in an `links(rel)` energy" setup = [
     InlineGatherNumberingSetup,
 ] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "inline gather numbering: an inline gather in an `edges(rel)` energy" begin
+    @testset "inline gather numbering: an inline gather in an `links(rel)` energy" begin
         for (label, E) in (
                 "edge Moore(1)" => 0.5, "edge Moore(2)" => 1.4, "edge VonNeumann(1)" =>
                     0.3,

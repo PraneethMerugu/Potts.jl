@@ -98,7 +98,7 @@ end
     @energy begin
         cells(blob) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - rest)^2
+        links(bond) => k * (distance - rest)^2
     end
     @sweep Metropolis(; temperature = T)
 end
@@ -146,8 +146,8 @@ end
     @energy begin
         cells => (volume - 36)^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k₁ * (distance - rest)^2
-        edges(tether) => k₂ * (distance - len)^2
+        links(bond) => k₁ * (distance - rest)^2
+        links(tether) => k₂ * (distance - len)^2
     end
     @sweep Metropolis(; temperature = 8.0)
 end
@@ -174,7 +174,7 @@ const CHAIN_LINKS = (:bond => [(1, 2), (3, 4)], :tether => [(2, 3), (1, 4)])
     @relationship bond(cell, cell) capacity = 1
     @relationship tether(cell, cell) capacity = 1
     @lattice Lattice((8, 8); neighborhood = Moore(1))
-    @energy edges(bond) => distance - rest
+    @energy links(bond) => distance - rest
     @sweep Metropolis(; temperature = 1.0)
 end
 
@@ -188,7 +188,7 @@ end
     @variables rest(edge) = 5.0
     @relationship tether(cell, cell) capacity = 1
     @lattice Lattice((60, 30); neighborhood = Moore(1))
-    @energy edges(tether) => (distance - rest)^2
+    @energy links(tether) => (distance - rest)^2
     @sweep Metropolis(; temperature = 10.0)
 end
 
@@ -620,7 +620,7 @@ using Statistics: Statistics
     end
     @variables cue(site) = 0.0
     @lattice Lattice(dims; geometry, neighborhood = near)
-    @relations wide = far
+    @neighborhoods wide = far
     @energy begin
         cells(A, B) => λ * (volume - 16)^2
         # asymmetric in s/s′ and in the kinds: the compiler averages it with its mirror

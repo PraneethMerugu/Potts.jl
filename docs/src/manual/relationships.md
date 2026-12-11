@@ -6,17 +6,17 @@ cell. A model can declare several.
 | Statement | Meaning |
 |---|---|
 | `@relationship bond(cell, cell) capacity = 4` | declare `bond` |
-| `@variables rest(bond) = 6.0` | an edge variable: one value per link (default for new links) |
-| `@energy edges(bond) => k * (distance - rest)^2` | an energy summed over the links |
+| `@variables rest(bond) = 6.0` | a link variable: one value per link (default for new links) |
+| `@energy links(bond) => k * (distance - rest)^2` | an energy summed over the links |
 | `@link bond when = cond` | link touching, unlinked pairs (`new_contact(a, b)`) where `cond` holds |
 | `@unlink bond when = cond` | remove links where `cond` holds |
 | `every = n` or `Every(n)` | check a link rule every `n` MCS |
-| `@after_mcs rest ~ Pre(rest) + κ * (distance - Pre(rest))` | update an edge variable on every link |
+| `@after_mcs rest ~ Pre(rest) + κ * (distance - Pre(rest))` | update a link variable on every link |
 
-In edge terms and link rules, `a` and `b` are the two cells, `distance` the distance between
+In link terms and link rules, `a` and `b` are the two cells, `distance` the distance between
 their centroids, and cell quantities are read as `kind[a]`, `volume[b]`, `x[a]`. Link rules
 run at the end of the MCS. Initial links go in the operating point as
-`:bond => [(1, 2), (2, 3)]`, and an edge variable's value there (`:rest => 9.0`, one number,
+`:bond => [(1, 2), (2, 3)]`, and a link variable's value there (`:rest => 9.0`, one number,
 or a parameter expression evaluated at construction: a later `remake` of parameters does
 not re-seed it) is its initial value on every initial link of its relationship; without it the initial
 links start at the default. Links made by `@link` always start at the default. A cell
@@ -24,13 +24,13 @@ removed by the lifecycle loses its links; a cell squeezed out by copies (volume 
 them, contributing no energy, until the next `@link` or `@unlink` phase drops them.
 Daughters start unlinked.
 
-An update of an edge variable in `@before_mcs` or `@after_mcs` (with `Every(n)` as for any
-update) runs once per existing link of its relationship, with the same names as an edge
-term: `a`, `b`, `distance`, parameters, `mcs`, model variables and the relationship's edge
+An update of a link variable in `@before_mcs` or `@after_mcs` (with `Every(n)` as for any
+update) runs once per existing link of its relationship, with the same names as a link
+term: `a`, `b`, `distance`, parameters, `mcs`, model variables and the relationship's link
 variables, `Pre(x)` being the value before the update block. Both stored ends of the link
 get the new value. It creates and removes no links, and leaves the links of a cell squeezed
-out by copies (volume 0) as they are. Reading another relationship's edge variable is an error naming the variable
-and its relationship; another edge variable written in the same block is read only as
+out by copies (volume 0) as they are. Reading another relationship's link variable is an error naming the variable
+and its relationship; another link variable written in the same block is read only as
 `Pre(y)`, at the same cadence. Rest lengths that relax toward the current distance, or bonds
 that age, are
 
@@ -39,10 +39,10 @@ that age, are
 @before_mcs Every(10) age += 1
 ```
 
-An extension (`@extend`) may re-declare an inherited edge variable to change its default:
-`@variables rest(edge) = 9.0` over a base's `rest(bond)` stays an edge variable of `bond`,
-whatever relationships the extension adds. Re-declaring it as an edge variable of another
-relationship is an error: each edge variable belongs to one relationship.
+An extension (`@extend`) may re-declare an inherited link variable to change its default:
+`@variables rest(edge) = 9.0` over a base's `rest(bond)` stays a link variable of `bond`,
+whatever relationships the extension adds. Re-declaring it as a link variable of another
+relationship is an error: each link variable belongs to one relationship.
 
 ```@example rel
 using Potts
@@ -59,8 +59,8 @@ using Potts: CorePotts
     @energy begin
         Volume(leader, follower; target = 25.0, strength = 1.0)
         contacts => J[kind, neighbor_kind]
-        edges(tether) => 1.0 * (distance - len)^2
-        edges(touch) => 0.5 * (distance - 5.0)^2
+        links(tether) => 1.0 * (distance - len)^2
+        links(touch) => 0.5 * (distance - 5.0)^2
     end
     @link tether when = new_contact(a, b) && (kind[a] == leader) && (kind[b] == follower)
     @link touch when = new_contact(a, b), every = 10
@@ -77,7 +77,7 @@ count_links(u, name) = sum(c -> CorePotts.link_count(CorePotts.link_store(u.cell
 ```
 
 `CorePotts.link_store(u.cell, :name)` is the link table of a saved state;
-`CorePotts.linked(store, a, b)` and `CorePotts.link_count(store, c)` query it. The edge
+`CorePotts.linked(store, a, b)` and `CorePotts.link_count(store, c)` query it. The link
 variable values of a relationship's links are stored as cell arrays (`u.cell.link_len`).
 
 ## Ordered relationships and angle terms
@@ -134,14 +134,14 @@ the links are
 ```julia
 @energy begin
     angles(chain) => ξ * curvature^2
-    edges(chain) => ζ * (distance - D)^2
+    links(chain) => ζ * (distance - D)^2
 end
 ```
 
 The energy change of a copy is exact: the copy moves the centroids of `old` and `new`, and
 every triple that contains either is evaluated again with both shifts. An angle term reads
 parameters and the cell variables of its three cells that no `@on_copy` update writes
-(`stiffness[pivot]`), but no edge variable, nothing a copy changes and no references.
+(`stiffness[pivot]`), but no link variable, nothing a copy changes and no references.
 Every solver runs a model with an angle term. `CheckerboardCPM` reads the centroids of
 the chain members live, on the CPU and on a GPU: a copy can read the centroid of a member
 that another block moves at the same time. Its energy change is exact when the copies of

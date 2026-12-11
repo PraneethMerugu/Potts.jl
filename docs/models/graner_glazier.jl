@@ -61,7 +61,7 @@ using Potts.Layouts
 # `@structural_parameters` holds values that are fixed when the model is compiled, here
 # the lattice size. `@lattice` builds a two-dimensional periodic lattice. `Moore(1)` is the
 # neighborhood used for contacts: the 8 nearest and next-nearest neighbors, as in the
-# paper. `@relations proposal = Moore(1)` makes copy attempts come from the same 8
+# paper. `@neighborhoods proposal = Moore(1)` makes copy attempts come from the same 8
 # neighbors: the paper copies from "one of the eight neighboring sites" (PRE, p. 2130).
 #
 # ## Step 2: cell kinds

@@ -7,7 +7,7 @@
 
 const SECTIONS = (
     Symbol("@structural_parameters"), Symbol("@kinds"), Symbol("@parameters"),
-    Symbol("@variables"), Symbol("@lattice"), Symbol("@relations"), Symbol("@energy"),
+    Symbol("@variables"), Symbol("@lattice"), Symbol("@neighborhoods"), Symbol("@energy"),
     Symbol("@drive"), Symbol("@constraint"), Symbol("@on_copy"), Symbol("@after_mcs"),
     Symbol("@before_mcs"), Symbol("@equations"), Symbol("@divide"), Symbol("@transition"),
     Symbol("@retire"), Symbol("@create"), Symbol("@sweep"),
@@ -150,9 +150,9 @@ const _SHADOWABLE_DSL_NAMES = (
     :connected, :shell, :pieces, :distinct, :Local, :ArcOrPair, :Simple,
 )
 # The link endpoints `a`, `b` are reserved globally (D-075 Q8): no declaration (kind,
-# parameter, variable, observed quantity, relation, relationship, component) may take their
-# name, so nothing an edge term or link rule reads is shadowed (`_check_reserved_names`
-# applies the same rule to a programmatic `PottsSystem`).
+# parameter, variable, observed quantity, neighborhood, relationship, component) may take
+# their name, so nothing a link term or link rule reads is shadowed
+# (`_check_reserved_names` applies the same rule to a programmatic `PottsSystem`).
 """Record a declared name; reject built-in names and a second declaration of a name."""
 function _declare!(parts::_Parts, k::Symbol, what::String)
     k in _reserved_names() &&
@@ -257,11 +257,17 @@ const _OLD_BOUNDARY_TEXT = string(
         y)) ~ 0`, ",
     "`α * c(t, L, y) + β * Differential(x)(c(t, L, y)) ~ g`"
 )
+# `@relations` was renamed `@neighborhoods` in v0.5 (D-394)
+const _OLD_RELATIONS_TEXT = string(
+    "the neighborhoods of a model are declared in `@neighborhoods` (renamed from ",
+    "`@relations` in v0.5): `@neighborhoods proposal = Moore(1)`, or a block with ",
+    "`proposal`, `contact` and named neighborhoods (`far = EuclideanBall(3.0)`)"
+)
 function _check_old_condition_sections(name, body, mod)
     for (s, text) in (
             (Symbol("@bcs"), _OLD_BCS_TEXT), (
                 Symbol("@boundary"), _OLD_BOUNDARY_TEXT,
-            ),
+            ), (Symbol("@relations"), _OLD_RELATIONS_TEXT),
         )
         isdefined(mod, s) && continue
         _uses_macro(body, s) || continue
@@ -616,7 +622,7 @@ end
 const _DECLARING = (
     Symbol("@structural_parameters"), Symbol("@kinds"), Symbol("@parameters"),
     Symbol("@variables"),
-    Symbol("@extend"), Symbol("@relations"), Symbol("@observed"),
+    Symbol("@extend"), Symbol("@neighborhoods"), Symbol("@observed"),
     Symbol("@components"), Symbol("@relationship"),
     Symbol("@fields"), Symbol("@lattice"),
 )
@@ -695,7 +701,7 @@ end
 _with_article(what) = (first(what) in "aeiou" ? "an " : "a ") * what
 function _scope_description(role, rel)
     if role === :edge
-        return rel === nothing ? "an edge variable" : "an edge variable of `$rel`"
+        return rel === nothing ? "a link variable" : "a link variable of `$rel`"
     else
         return "a $role variable"
     end
@@ -739,7 +745,7 @@ function _base_description(bases, x::Symbol)
         any(p -> named(info(p)), _p(b, :parameters)) && return "a parameter"
         x in _p(b, :kinds) && return "a kind"
         any(o -> named(info(o.lhs)), _p(b, :observed)) && return "an observed quantity"
-        haskey(_p(b, :relations), x) && return "a relation"
+        haskey(_p(b, :relations), x) && return "a neighborhood"
         any(r -> r.name === x, _p(b, :relationships)) && return "a relationship"
     end
     return nothing
@@ -967,19 +973,20 @@ the target where `cond` holds (D-051 Q7). Compound writes read the previous valu
 function _neighbor_gen(l, phase)
     form = "a neighbor write is `(x[n] ~ … for n in R(target) if …)`"
     length(l.args) == 2 ||
-        throw(ArgumentError("$form, over one relation; got `$l`"))
+        throw(ArgumentError("$form, over one neighborhood; got `$l`"))
     body, spec = l.args
     cond = nothing
     if spec isa Expr && spec.head === :filter
         length(spec.args) == 2 ||
-            throw(ArgumentError("$form, over one relation; got `$l`"))
+            throw(ArgumentError("$form, over one neighborhood; got `$l`"))
         cond, spec = spec.args[1], spec.args[2]
     end
     (spec isa Expr && spec.head === :(=) && spec.args[1] isa Symbol) ||
         throw(ArgumentError("$form; got `$l`"))
     n, iter = spec.args
-    (iter isa Expr && iter.head === :call && length(iter.args) == 2) ||
-        throw(ArgumentError("$form: `n` runs over a relation at the target; got `$iter`"))
+    (iter isa Expr && iter.head === :call && length(iter.args) == 2) || throw(
+        ArgumentError("$form: `n` runs over a neighborhood at the target; got `$iter`")
+    )
     body isa Expr && body.head in _COMPOUND &&
         (body = first(only(_combine_compound([(body, nothing)]))))
     isassign = body isa Expr && body.head === :call && body.args[1] === :~ &&
@@ -1145,7 +1152,7 @@ function _section!(parts, sec, args, ln = nothing)
             decl isa Expr && decl.head === :call && length(decl.args) == 2 || throw(
                 ArgumentError(
                     "variables are declared with a scope: `x(site)`, `x(cell)`, " *
-                        "`x(model)`, `e(edge)` or `e(rel)` for an edge variable of " *
+                        "`x(model)`, `e(edge)` or `e(rel)` for a link variable of " *
                         "`@relationship rel`; a field is a dependent variable of a " *
                         "PDESystem, `@variables c(..) = 0.5 [bounds = (0, 1)]`, coupled \
                             into the model with `@fields`"
@@ -1280,10 +1287,10 @@ function _section!(parts, sec, args, ln = nothing)
             code, :(__lattice = $(_replace_call(only(args), :Lattice, :($P.lattice_spec)))),
             :($P._set_dim!(length(__lattice.dims)))
         )
-    elseif sec === Symbol("@relations")
+    elseif sec === Symbol("@neighborhoods")
         for l in _lines(args)
             k = l.args[1]
-            k === :contact || _declare!(parts, k, "relation")
+            k === :contact || _declare!(parts, k, "neighborhood")
             push!(
                 code, :(__relations[$(QuoteNode(k))] = $(l.args[2])),
                 :($k = $P.RelationRef($(QuoteNode(k))))
@@ -1291,11 +1298,12 @@ function _section!(parts, sec, args, ln = nothing)
         end
     elseif sec === Symbol("@energy")
         for (l, lln) in _lines_ln(args, ln)
+            _is_links(l, :edges) && throw(_old_edges_error(l))
             _is_interfaces(l) && (l = _interface_calls(l))
             e = _located_push(:__energies, :($P.energy($(rewrite(l)))), lln)
             push!(
                 code, _copy_scope(
-                    if _is_edges(l)
+                    if _is_links(l)
                         _edge_scope(e)
                     elseif _is_angles(l)
                         _angle_scope(e)
@@ -1734,7 +1742,7 @@ function _edge_scope(ex)
     )
 end
 
-function _is_edges(l, domain = :edges)
+function _is_links(l, domain = :links)
     return l isa Expr && l.head === :call && l.args[1] === :(=>) &&
         l.args[2] isa Expr && l.args[2].head === :call && l.args[2].args[1] === domain
 end
@@ -1749,7 +1757,17 @@ function _angle_scope(ex)
         end
     )
 end
-_is_angles(l) = _is_edges(l, :angles)
+_is_angles(l) = _is_links(l, :angles)
+
+# `edges(rel) => E` was renamed `links(rel) => E` in v0.5 (D-394)
+function _old_edges_error(l)
+    d = l.args[2]
+    rel = length(d.args) == 2 ? string(d.args[2]) : "rel"
+    return ArgumentError(
+        "@energy: `$d` is not an energy domain; the links of a relationship are \
+            `links($rel) => …` (renamed from `edges` in v0.5)"
+    )
+end
 
 # `interfaces` terms see the pair `a`, `b`, its link count `common_surface_area` and its
 # mean contact point `interface_centroid` (bound only there; reserved like `a`, `b`)
@@ -1762,7 +1780,7 @@ function _interface_scope(ex)
         end
     )
 end
-_is_interfaces(l) = _is_edges(l, :interfaces)
+_is_interfaces(l) = _is_links(l, :interfaces)
 # The copy-time scopes (energy terms, drives, constraints, @on_copy, the temperature) see
 # `common_surface_area` as the built-in of `interfaces` terms, which `_check_names` refuses
 # outside them. A call there (`common_surface_area(id, n)`, the between-sweep form of
@@ -2295,7 +2313,7 @@ function _rewrite_gather(fold, gen, params = nothing)
     )
 end
 
-"""A named relation declared in `@relations`."""
+"""A named neighborhood declared in `@neighborhoods`."""
 struct RelationRef
     name::Symbol
 end

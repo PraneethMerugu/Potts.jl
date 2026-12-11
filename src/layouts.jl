@@ -894,8 +894,8 @@ of a closed lattice edge (through the wrap on periodic axes). Without a domain t
 rule above. Chebyshev distance is `Moore(1)` graph distance on a square lattice. On a
 hexagonal lattice it is measured in axial indices and is conservative (hexagonal neighbors
 are a subset of `Moore(1)`), so the frame seals the domain under any `Moore(1)` or
-hexagonal first-order relation. A domain whose only boundary is a periodic wrap throws, as
-above.
+hexagonal first-order neighborhood. A domain whose only boundary is a periodic wrap
+throws, as above.
 
 # Arguments
 - `kind`: the kind of the frame cell.
@@ -1529,7 +1529,7 @@ so earlier layers are never cut (Morpheus' InitVoronoi).
   reassigned. The result is a centroidal tessellation of compact cells of similar volume.
 - Then every cell is made one piece under the geometry's nearest-neighbor steps: the 2N
   axis steps on square lattices, the 6 neighbors on hexagonal ones, wrapping on periodic
-  axes. So each cell is one piece under any relation that contains these steps. A stray
+  axes. So each cell is one piece under any neighborhood that contains these steps. A stray
   piece joins the neighboring cell whose largest piece it touches most (ties: the lower
   cell number), and a cell's largest piece never moves.
 
@@ -1841,7 +1841,7 @@ rounds of synchronous random (Eden) growth into the medium.
   this layer at the start of the round, the site joins it at the end of the round. This is
   TST's law: every medium site draws one of its neighbors and copies it only from a growing
   cell. Sites with no growing neighbor cannot change, so they draw nothing. TST grows with
-  8 neighbors even on a lattice with a larger relation: pass `neighborhood = Moore(1)`
+  8 neighbors even on a lattice with a larger neighborhood: pass `neighborhood = Moore(1)`
   there.
 
 Eden only fills: it never paints a site that an earlier layer owns, nor a site outside
@@ -1863,8 +1863,8 @@ an empty point list and for a point or shape of another dimension than the latti
   `nothing` is the whole lattice.
 - `kinds`: a non-empty collection of kinds.
 - `seed::Integer`: the seed, in `0:typemax(UInt64)`.
-- `neighborhood = nothing`: a relation spec such as `Moore(1)`; `nothing` is the lattice's
-  own relation.
+- `neighborhood = nothing`: a neighborhood spec such as `Moore(1)`; `nothing` is the
+  lattice's own neighborhood.
 - `shortfall = :error`: what to do when fewer cells are painted than requested. `:error`
   throws, `:warn` warns and `:allow` accepts it. Seeds drawn with replacement
   (`RandomPoints(n; replace = true)`) merge by design.
@@ -1898,7 +1898,7 @@ function Eden(
     rounds >= 0 || throw(ArgumentError("Eden: rounds must be non-negative, got $rounds"))
     _check_seed(seed, "Eden")
     (neighborhood === nothing || neighborhood isa CorePotts.AbstractRelationSpec) ||
-        throw(ArgumentError("Eden: `neighborhood` must be a relation spec such as \
+        throw(ArgumentError("Eden: `neighborhood` must be a neighborhood spec such as \
             Moore(1), got $(repr(neighborhood))"))
     return Eden(
         _pattern_arg(points, "Eden"), _place_arg(region, "Eden"), Int(rounds),
@@ -2044,7 +2044,7 @@ no trackers); it shares only the cut geometry with `CorePotts.AlongMinorAxis`.
   mother. A cell that spans more than half a periodic axis is unwrapped relative to its
   first site all the same, so its cut can be torn into pieces (deterministically).
 - After the passes, count every cell of this layer that is not one piece under the lattice
-  relation, whether a cut or `layer` itself left it so. Each counts once in the report
+  neighborhood, whether a cut or `layer` itself left it so. Each counts once in the report
   row's `splits`. Under `splits = :warn`, `layout` names it, by its cell number in the
   result, in a warning, unless later layers left it one piece in the final state.
   `splits = :allow` silences the warning, not the count.
@@ -2299,9 +2299,9 @@ Compose layers that are painted in order: later layers overwrite earlier ones.
 Cell numbers follow layer order. Cells left with no site are dropped, and the cell
 numbers stay consecutive. A partly covered cell keeps its remaining sites, which may fall
 apart into pieces. `layout` warns, and names the cell, when later layers split a cell into
-pieces that are not connected under the lattice relation, unless every layer that cut that
-cell has `splits = :allow`. Nested overlays are flattened, so each leaf layer is one row
-of the layout report.
+pieces that are not connected under the lattice neighborhood, unless every layer that cut
+that cell has `splits = :allow`. Nested overlays are flattened, so each leaf layer is one
+row of the layout report.
 
 # Arguments
 - `layers::AbstractLayout...`: the layers, in paint order.
@@ -2771,11 +2771,11 @@ With `report = true`, `layout` also returns one row per leaf layer, in paint ord
 
 # Arguments
 - `l::AbstractLayout`: the layout.
-- `x`: the lattice. A `dims` tuple is a closed square lattice with the `Moore(1)` relation.
-  For a hexagonal, periodic, domain-restricted or non-Moore lattice pass the
-  `PottsSystem` (or `CompiledPottsSystem`): the layouts use its boundaries, relation,
+- `x`: the lattice. A `dims` tuple is a closed square lattice with the `Moore(1)`
+  neighborhood. For a hexagonal, periodic, domain-restricted or non-Moore lattice pass the
+  `PottsSystem` (or `CompiledPottsSystem`): the layouts use its boundaries, neighborhood,
   domain and geometry. A CorePotts `Lattice` carries boundaries, domain and geometry but no
-  relation, so `Moore(1)` is assumed (it matters only for split cells).
+  neighborhood, so `Moore(1)` is assumed (it matters only for split cells).
 
 # Keywords
 - `report::Bool = false`: also return the layout report.

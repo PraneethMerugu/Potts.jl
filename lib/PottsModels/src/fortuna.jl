@@ -182,7 +182,7 @@ See also [`fortuna_lattice`](@ref), [`fortuna_layout`](@ref).
         lattice; boundary = (Periodic(), Periodic(), Closed()),
         neighborhood = NeighborOrder(4)
     )
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
 
     touches_substrate(s) = count(true for n in VonNeumann(1)(s) if kind[n] == substrate) > 0
 

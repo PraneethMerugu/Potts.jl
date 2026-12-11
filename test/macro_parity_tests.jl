@@ -43,7 +43,7 @@ end
         act(site) = 0.0
     end
     @lattice Lattice((12, 8); neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells => (volume - 16.0)^2
         contacts => J[kind, neighbor_kind]
@@ -76,7 +76,7 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
-# a relationship between cells with an edge variable and link and unlink rules
+# a relationship between cells with a link variable and link and unlink rules
 @potts_model MPLinks begin
     @kinds medium leader follower
     @parameters J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]

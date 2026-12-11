@@ -54,7 +54,7 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     angle_terms::Vector{Tuple{Symbol, Any}}
     # (domain with resolved kinds, E(a, b, common_surface_area, axis distances, …)), D-386
     interface_terms::Vector{Tuple{InterfaceDomain, Any}}
-    edge_vars::Dict{Symbol, Vector{Any}}              # relationship → its edge variables
+    edge_vars::Dict{Symbol, Vector{Any}}              # relationship → its link variables
     link_rules::Vector{LinkRule}
     uses_surface::Bool
     # `st.cell.cluster` and `cluster_volume`
@@ -70,7 +70,7 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     # ctx relation name → spec (excl. contact)
     relations::Dict{Symbol, Any}
     contact_spec::Any
-    # `@relations proposal = …`, or `VonNeumann(1)`
+    # `@neighborhoods proposal = …`, or `VonNeumann(1)`
     proposal_spec::Any
     gather_names::Dict{Any, Symbol}
     footprint::Footprint
@@ -362,7 +362,7 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
     return nothing
 end
 
-# Relationships: names are unique; each edge variable belongs to one relationship,
+# Relationships: names are unique; each link variable belongs to one relationship,
 # named by its scope (`rest(bond)`) or, with a single relationship, `rest(edge)`.
 function _relationships(sys::PottsSystem)
     rels = _p(sys, :relationships)
@@ -378,17 +378,17 @@ function _relationships(sys::PottsSystem)
         )
     end
     edge_vars = Dict{Symbol, Vector{Any}}(n => Any[] for n in names)
-    edge_rel = Dict{Symbol, Symbol}()                 # edge variable name → relationship
+    edge_rel = Dict{Symbol, Symbol}()                 # link variable name → relationship
     for x in _p(sys, :variables)
         i = info(x)
         i.role === :edge || continue
         r = get(i.options, :relationship, nothing)
         if r === nothing
             isempty(names) &&
-                throw(PottsCompileError("edge variable `$(i.name)` needs a @relationship"))
+                throw(PottsCompileError("link variable `$(i.name)` needs a @relationship"))
             length(names) == 1 || throw(
                 PottsCompileError(
-                    "edge variable `$(i.name)(edge)` is ambiguous: the model has " *
+                    "link variable `$(i.name)(edge)` is ambiguous: the model has " *
                         "relationships $(join(names, ", ")); name one as its scope, e.g. \
                             `$(i.name)($(first(names)))`"
                 )
@@ -409,7 +409,7 @@ function _relationships(sys::PottsSystem)
     return rels, edge_vars, edge_rel
 end
 
-# An angle term reads the triple's static values and its geometry: no edge variable (a
+# An angle term reads the triple's static values and its geometry: no link variable (a
 # triple has two links), nothing a copy changes, no references
 function _check_angle_term(E, d, relationships)
     r = findfirst(x -> x.name === d.relationship, relationships)
@@ -428,8 +428,8 @@ function _check_angle_term(E, d, relationships)
     for (role, n) in _uses(E)
         role === :edge && throw(
             PottsCompileError(
-                "angles($(d.relationship)) reads the edge variable `$n`; an angle term \
-                    spans two links, so it reads no edge variable"
+                "angles($(d.relationship)) reads the link variable `$n`; an angle term \
+                    spans two links, so it reads no link variable"
             )
         )
     end
@@ -444,7 +444,7 @@ end
 
 # An `interfaces` term reads the pair's link count, its mean contact point through
 # `axis_distance(a|b, interface_centroid)`, and static values and moment descriptors of `a`
-# and `b` (D-386): no edge variable, nothing else a copy changes, no fold over a relation.
+# and `b` (D-386): no link variable, nothing else a copy changes, no fold over a relation.
 # 2D only (a long axis needs `orientation`, D-381).
 function _check_interface_term(E, d::InterfaceDomain, ndims::Int)
     ndims == 2 || throw(
@@ -464,8 +464,8 @@ function _check_interface_term(E, d::InterfaceDomain, ndims::Int)
     for (role, n) in _uses(E)
         role === :edge && throw(
             PottsCompileError(
-                "an interfaces term reads the edge variable `$n`; edge variables belong \
-                    to the links of a relationship, read in `edges(…)` terms"
+                "an interfaces term reads the link variable `$n`; link variables belong \
+                    to the links of a relationship, read in `links(…)` terms"
             )
         )
     end
@@ -539,8 +539,8 @@ function _check_interface_model(sys::PottsSystem, contact_spec, converts)
     end
     haskey(_p(sys, :relations), :contact_pairs) && throw(
         PottsCompileError(
-            "the relation name `contact_pairs` is reserved for the per-pair contact store \
-                of `interfaces(…)` terms; choose another name"
+            "the neighborhood name `contact_pairs` is reserved for the per-pair contact \
+                store of `interfaces(…)` terms; choose another name"
         )
     )
     for x in _p(sys, :variables)
@@ -558,8 +558,8 @@ function _check_interface_model(sys::PottsSystem, contact_spec, converts)
     (r.weights === nothing || all(isone, r.weights)) || throw(
         PottsCompileError(
             "interfaces(…) reads the per-pair contact store, which counts each link of the \
-                `contact` relation once, but the relation is weighted; use an unweighted \
-                `contact` relation"
+                `contact` neighborhood once, but the neighborhood is weighted; use an \
+                unweighted `contact` neighborhood"
         )
     )
     return nothing
@@ -601,13 +601,13 @@ function _check_relationship_queries(exprs, relationships)
     return nothing
 end
 
-# An edge term or link rule of relationship `r` reads only `r`'s edge variables (another
+# A link term or link rule of relationship `r` reads only `r`'s link variables (another
 # relationship's payload has no slot for this link).
 function _check_edge_vars(x, r, edge_rel, what)
     for (role, n) in _uses(x)
         role === :edge && edge_rel[n] !== r && throw(
             PottsCompileError(
-                "$what reads `$n`, an edge variable of relationship `$(edge_rel[n])`"
+                "$what reads `$n`, a link variable of relationship `$(edge_rel[n])`"
             )
         )
     end
@@ -664,7 +664,7 @@ function _fold_per_length(sys::PottsSystem)
         else
             throw(
                 PottsCompileError(
-                    "$what: relation `$r` is not declared in @relations"
+                    "$what: neighborhood `$r` is not declared in @neighborhoods"
                 )
             )
         end
@@ -672,7 +672,7 @@ function _fold_per_length(sys::PottsSystem)
             CP.per_length_scale(spec, core_lattice(lat))
         catch err
             err isa ArgumentError || rethrow()
-            throw(PottsCompileError("$what (relation `$r`): $(err.msg)"))
+            throw(PottsCompileError("$what (neighborhood `$r`): $(err.msg)"))
         end
     end
     marker = _unwrap(PER_LENGTH_SURFACE)
@@ -787,13 +787,13 @@ function _compile_bound(
                 end
             elseif d isa EdgeDomain
                 haskey(edge_vars, d.relationship) ||
-                    throw(PottsCompileError("edges($(d.relationship)): no \
+                    throw(PottsCompileError("links($(d.relationship)): no \
                         @relationship $(d.relationship)"))
-                _check_names(e.expr, _EDGE_BUILTINS, "an edge term")
-                _check_static(_strip_populations(e.expr)[1], "an edge term")
+                _check_names(e.expr, _EDGE_BUILTINS, "a link term")
+                _check_static(_strip_populations(e.expr)[1], "a link term")
                 _check_edge_vars(
                     e.expr, d.relationship, edge_rel,
-                    "edges($(d.relationship))"
+                    "links($(d.relationship))"
                 )
                 push!(edge_terms, (d.relationship, e.expr))
             elseif d isa AngleDomain
@@ -822,7 +822,7 @@ function _compile_bound(
                 push!(site_terms, e.expr)
             else
                 throw(PottsCompileError("unknown energy domain `$d`; expected `cells(…)`, \
-                    `clusters(…)`, `contacts(…)`, `edges(…)`, `angles(…)`, \
+                    `clusters(…)`, `contacts(…)`, `links(…)`, `angles(…)`, \
                     `interfaces(…)` or `sites`"))
             end
         end
@@ -948,15 +948,15 @@ function _compile_bound(
                     throw(PottsCompileError("update target `$lhs` is not a declared \
                         variable"))
                 if i.role === :edge
-                    # once per existing link, in the environment of `edges(rel)` and
+                    # once per existing link, in the environment of `links(rel)` and
                     # `@unlink` (D-169)
                     _check_names(
-                        u.eq.rhs, _LINK_BUILTINS, "an edge update";
+                        u.eq.rhs, _LINK_BUILTINS, "a link update";
                         between_copies = true
                     )
                     _has_op(u.eq.rhs, random_uniform) && throw(
                         PottsCompileError(
-                            "`rand()` is not available in an edge update: draws are not \
+                            "`rand()` is not available in a link update: draws are not \
                                 addressed per link"
                         )
                     )
@@ -965,13 +965,13 @@ function _compile_bound(
                             _has_op(u.eq.rhs, random_normal_above)
                     ) && throw(
                         PottsCompileError(
-                            "`randn()` is not available in an edge update: draws are not \
+                            "`randn()` is not available in a link update: draws are not \
                                 addressed per link"
                         )
                     )
                     _check_edge_vars(
                         u.eq.rhs, edge_rel[i.name], edge_rel,
-                        "an edge update of `$(i.name)($(edge_rel[i.name]))`"
+                        "a link update of `$(i.name)($(edge_rel[i.name]))`"
                     )
                 else
                     allowed = if i.role === :cell
@@ -1210,16 +1210,16 @@ function _compile_bound(
         # fingerprint resolves every relation the code reads by its context name, D-124)
         k in (:lattice, :mobility, :spacing) && throw(
             PottsCompileError(
-                "relation names `contact`, `proposal`, `lattice`, `mobility`, `spacing` \
-                    are reserved"
+                "neighborhood names `contact`, `proposal`, `lattice`, `mobility`, \
+                    `spacing` are reserved"
             )
         )
         k in (:contact, :proposal) || (relations[k] = v)
     end
     for r in keys(contact_terms)
         r === :contact || haskey(relations, r) ||
-            throw(PottsCompileError("contacts($r): relation `$r` is not declared in \
-                @relations"))
+            throw(PottsCompileError("contacts($r): neighborhood `$r` is not declared in \
+                @neighborhoods"))
     end
     gather_names = Dict{Any, Symbol}()
     all_exprs = Any[
@@ -1354,7 +1354,7 @@ function _compile_bound(
         )
         # D-130
         ckeys = map(
-            r -> _canonical_checked(() -> "the relation `$(_key_string(r))`", r),
+            r -> _canonical_checked(() -> "the neighborhood `$(_key_string(r))`", r),
             specs
         )
         for spec in specs[sortperm(ckeys)]
@@ -1708,7 +1708,7 @@ function _check_convert_order(v::ConvertSpec)
     return nothing
 end
 
-# the proposal neighbourhood: `@relations proposal = …`, or `VonNeumann(1)`
+# the proposal neighbourhood: `@neighborhoods proposal = …`, or `VonNeumann(1)`
 function _proposal_spec(sys::PottsSystem)
     return get(_p(sys, :relations), :proposal, CorePotts.VonNeumann(1))
 end
@@ -1827,7 +1827,7 @@ function _all_kinds(sys::PottsSystem, kinds)
     return sort(unique(kinds)) == 1:(length(_p(sys, :kinds)) - 1) ? Int[] : kinds
 end
 
-# Quantities a copy changes cannot appear in contact, site or edge terms: their deltas are
+# Quantities a copy changes cannot appear in contact, site or link terms: their deltas are
 # derived only for cell terms.
 function _check_static(x, what)
     for n in (
@@ -1843,7 +1843,7 @@ end
 
 # Cell, edge and contact energies read only what a copy changes in ways ΔH applies (D-209).
 # ΔH evaluates a cell term for the copy's two cells with their own `volume`, `surface`, …
-# substituted, an edge term on their links, and a contact term on the pairs at the target.
+# substituted, a link term on their links, and a contact term on the pairs at the target.
 # So σ read anywhere else (`owner[i]`, `kind[i]`, `x[owner[i]]`, in a gather body, filter or
 # anchor, or at an explicit site), an indexed copy-varying cell quantity (`volume[id]`,
 # `y[id]` with `@on_copy y[…]`), or a copy-written site variable in a gather would change
@@ -1995,9 +1995,9 @@ function _copy_read_error(s, bare, where)
         "this energy reads `$s`$where, which a copy changes; ΔH evaluates the term only " *
             "where the copy acts (its two cells with their own `volume`, `surface`, …; " *
             "their links; the pairs at the target), so the change would be missing from " *
-            "it.$hint A fold over a relation, its anchor and any explicit site in a " *
-            "cell, edge or contact energy may read static values only: a site variable " *
-            "no copy writes (a static field), a parameter, a constant, `id`, or the edge \
+            "it.$hint A fold over a neighborhood, its anchor and any explicit site in a " *
+            "cell, link or contact energy may read static values only: a site variable " *
+            "no copy writes (a static field), a parameter, a constant, `id`, or the link \
                 ends `a`, `b` compared with static values. To respond to the ownership \
                 around a copy, use a `@drive` (it reads `owner`, `kind` at the copy)"
     )
@@ -2008,8 +2008,8 @@ end
 function _check_copy_reads(E, d, sites, cells)
     # `kind[a]`, `kind[b]` of an `interfaces` pair read the cells' kind column, not σ
     d isa InterfaceDomain && (E = _without_pair_kinds(E))
-    # σ at an explicit site, anywhere in the term (cell and edge terms have no site of their
-    # own; a contact term's pair is the bare `owner`, `neighbor_owner`, `kind`,
+    # σ at an explicit site, anywhere in the term (cell and link terms have no site of
+    # their own; a contact term's pair is the bare `owner`, `neighbor_owner`, `kind`,
     # `neighbor_kind`), indexed copy-varying cell quantities in cell terms, and copy-written
     # site variables at an explicit site, in every domain (a contact term's bare `x`, `x′`
     # read the pair and stay allowed)
@@ -2026,7 +2026,7 @@ function _check_copy_reads(E, d, sites, cells)
             _copy_varying_read(body, sites, nothing),
             _copy_varying_read(cond, sites, nothing), Some(nothing)
         )
-        r === nothing || throw(_copy_read_error(r..., " in a fold over a relation"))
+        r === nothing || throw(_copy_read_error(r..., " in a fold over a neighborhood"))
     end
     return nothing
 end
@@ -3055,7 +3055,7 @@ function _check_neighbor_writes(sys, oncopy, lat)
             )
             isequal(_unwrap(w.anchor), _unwrap(B.target)) || throw(
                 PottsCompileError(
-                    "@on_copy `$lhs`: a neighbor write runs over a relation at the \
+                    "@on_copy `$lhs`: a neighbor write runs over a neighborhood at the \
                         target, `for n in R(target)`; the spacing of the checkerboard is \
                         counted from the target"
                 )
@@ -3065,16 +3065,17 @@ function _check_neighbor_writes(sys, oncopy, lat)
                     w.relation
                 any(o -> all(iszero, o), CP.relation(spec, lat).offsets) && throw(
                     PottsCompileError(
-                        "@on_copy `$lhs`: the relation includes the target itself \
+                        "@on_copy `$lhs`: the neighborhood includes the target itself \
                             (`include_self = true`); write the target with `$(i.name)\
-                            [target] ~ …` and the neighbors over a relation without it"
+                            [target] ~ …` and the neighbors over a neighborhood without \
+                            it"
                     )
                 )
             end
             haskey(written, i.name) && throw(
                 PottsCompileError(
                     "@on_copy `$lhs`: `$(i.name)` already has a neighbor write; write it \
-                        over one relation, in one equation"
+                        over one neighborhood, in one equation"
                 )
             )
         end
