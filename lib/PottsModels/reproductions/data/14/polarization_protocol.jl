@@ -6,7 +6,7 @@
 # synthetic data.
 #
 # Model: `FortunaMigration(; factin_source = :all_lamellipodium)` (Eq 9: the F-actin
-# source on every lamellipodium site) from `fortuna_layout(R, sys; nucleus = :cube)` (p. 8:
+# source on every lamellipodium site) from `fortuna_state(R, sys; nucleus = :cube)` (p. 8:
 # "a spherical cell with no lamellipodium engulfing a cubic nucleus resting over the
 # substrate"; the 6³ cube of the authors' code). Every other parameter is as in the
 # Fortuna reproduction (p. 8: "as in Ref. [9]"), c included: the runner takes the c that
@@ -144,9 +144,9 @@ const TRENDS = (
 # The problem
 
 system(R, φ) = FortunaMigration(;
-    name = :fortuna, lattice = fortuna_lattice(R, φ), factin_source = :all_lamellipodium,
+    name = :fortuna, lattice = fortuna_dims(R, φ), factin_source = :all_lamellipodium,
 )
-start(R, sys) = fortuna_layout(R, sys; nucleus = :cube)
+start(R, sys) = fortuna_state(R, sys; nucleus = :cube)
 function problem(R, φ, λ; c, seed, T = TMAX, sys = system(R, φ), layout = start(R, sys))
     op = [layout; :R => Float64(R); :φ_l => Float64(φ); :λ_F => Float64(λ); :c => Float64(c)]
     return PottsProblem(sys, op, (0, T); seed, field_solver = ExplicitEuler(substeps = 1))

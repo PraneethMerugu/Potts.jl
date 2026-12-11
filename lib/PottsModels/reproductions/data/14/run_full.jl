@@ -195,7 +195,7 @@ end
 # estimate (P.load_factor, P.wall_estimate, whose docstrings list the approximations).
 function qtier_load(c; R = 15, φ = 0.05, T = 1000, filler = 100)
     sys = P.system(R, φ)
-    lay = fortuna_layout(R, sys)
+    lay = fortuna_state(R, sys)
     L, _, Lz = P.dims(R, φ)
     nt = Threads.nthreads()
     go(k, t) = record_run(
@@ -389,7 +389,7 @@ scal_meta(j) = (;
 function trial_scal()
     rows = NamedTuple[]
     sys = P.system(10, 0.05)
-    fortuna_layout(10, sys)                              # the cache, before the threaded map
+    fortuna_state(10, sys)                              # the cache, before the threaded map
     for (j, c) in enumerate(P.C_GRID)
         path = joinpath(OUT, "scal_$(j).jls")
         row = if isfile(path)
@@ -465,12 +465,12 @@ for (i, _) in RUNS
     R, φ, _ = P.SETS[i]
     haskey(SYS, (R, φ)) && continue
     sys = P.system(R, φ)
-    SYS[(R, φ)] = (sys, fortuna_layout(R, sys))
+    SYS[(R, φ)] = (sys, fortuna_state(R, sys))
 end
 
 # the fast recorder records exactly what the observe-based one does (60 MCS at R = 10, 15)
 for (R, φ) in ((10, 0.05), (15, 0.05))
-    sys, lay = haskey(SYS, (R, φ)) ? SYS[(R, φ)] : (s = P.system(R, φ); (s, fortuna_layout(R, s)))
+    sys, lay = haskey(SYS, (R, φ)) ? SYS[(R, φ)] : (s = P.system(R, φ); (s, fortuna_state(R, s)))
     L, _, Lz = P.dims(R, φ)
     ok = check_recorder(P.problem(R, φ, 150; c = C, seed = 7, T = 60, sys, layout = lay); T = 60, L, Lz)
     ok || error("run_full.jl: the fast recorder disagrees with the observe-based one at R = $R; not running")

@@ -107,7 +107,7 @@ logmsg(
 
 function run_one(i, k)
     R, φ, λ = PP.SETS[i]
-    L, _, Lz = fortuna_lattice(R, φ)
+    L, _, Lz = fortuna_dims(R, φ)
     sys, lay = SYS[(R, φ)]
     prob = PP.problem(R, φ, λ; c = C, seed = PP.seed(i, k), T = TMAX, sys, layout = lay)
     t0 = time()

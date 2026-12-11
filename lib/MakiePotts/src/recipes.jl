@@ -206,7 +206,7 @@ error; an invalid value set later throws when the plot next resolves, wrapped in
 
 # Keywords
 
-  - `encoding = CellTypeEncoding()`: [`CellTypeEncoding`](@ref),
+  - `encoding = KindEncoding()`: [`KindEncoding`](@ref),
     [`CellIdentityEncoding`](@ref) or [`ChannelEncoding`](@ref).
   - `category_palette = automatic`: the cell colors of a categorical encoding.
     `automatic` gives each category a fixed color from its key. A palette must have a
@@ -244,7 +244,7 @@ See also [`renderframe`](@ref), [`potts_legend`](@ref), [`potts_theme`](@ref).
 """
 Makie.@recipe(PottsPlot, frame) do scene
     Makie.Attributes(
-        encoding = CellTypeEncoding(),
+        encoding = KindEncoding(),
         colormap = Makie.theme(scene, :colormap; default = :viridis),
         category_palette = Makie.automatic,
         colorrange = Makie.automatic,
@@ -535,7 +535,7 @@ See also [`pottsplot`](@ref).
 """
 Makie.@recipe(PottsVolume, frame) do scene
     Makie.Attributes(
-        encoding = CellTypeEncoding(),
+        encoding = KindEncoding(),
         colormap = Makie.theme(scene, :colormap; default = :viridis),
         category_palette = Makie.automatic,
         colorrange = Makie.automatic,

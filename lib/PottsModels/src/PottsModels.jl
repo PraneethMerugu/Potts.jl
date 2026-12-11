@@ -29,7 +29,7 @@ export graner_glazier_state, graner_glazier_aggregate, akeeb_state, akeeb_layout
     akeeb_contacts, akeeb_observables,
     akeeb_phenotype, openvt_monolayer_state, merks_state, openvt_reference_state,
     merks_layout, merks2006_layout,
-    merks2008_sprout, merks2008_denovo, sheared_foam_state, fortuna_lattice, fortuna_layout
+    merks2008_sprout_layout, merks2008_denovo_layout, sheared_foam_state, fortuna_dims, fortuna_state
 export openvt_chain, openvt_release, spring_dashpot_width
 
 include("analysis/Analysis.jl")
@@ -96,7 +96,7 @@ function _precompile_workload()
     )
     _first_mcs(
         mtkcompile(Merks2008(; name = :m8, lattice = (24, 24))),
-        layout(merks2008_denovo(; lattice = (24, 24), n = 4, rounds = 2), (24, 24));
+        layout(merks2008_denovo_layout(; lattice = (24, 24), n = 4, rounds = 2), (24, 24));
         field_solver = ExplicitEuler(substeps = 15)
     )
     _first_mcs(

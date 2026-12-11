@@ -36,7 +36,7 @@ julia> cell_graph([1 1 0; 2 0 3])
  []
 ```
 
-See also [`reachable`](@ref), [`components`](@ref).
+See also [`reachable`](@ref), [`contact_components`](@ref).
 """
 function cell_graph(
         σ::AbstractArray; periodic = ntuple(_ -> false, ndims(σ)),
@@ -81,7 +81,7 @@ julia> reachable([[2], [1], Int[]], [2])
  2
 ```
 
-See also [`components`](@ref), [`cell_graph`](@ref).
+See also [`contact_components`](@ref), [`cell_graph`](@ref).
 """
 function reachable(g, seeds)
     seen = falses(length(g))
@@ -101,7 +101,7 @@ function reachable(g, seeds)
 end
 
 """
-    components(g, cells) -> Vector{Vector{Int}}
+    contact_components(g, cells) -> Vector{Vector{Int}}
 
 Return the connected components of the subgraph of `g` induced by `cells`.
 
@@ -119,7 +119,7 @@ are ordered by their smallest member.
 ```jldoctest
 julia> using PottsModels.Analysis
 
-julia> components([[2], [1, 3], [2]], [1, 3])
+julia> contact_components([[2], [1, 3], [2]], [1, 3])
 2-element Vector{Vector{Int64}}:
  [1]
  [3]
@@ -127,7 +127,7 @@ julia> components([[2], [1, 3], [2]], [1, 3])
 
 See also [`reachable`](@ref), [`cell_graph`](@ref).
 """
-function components(g, cells)
+function contact_components(g, cells)
     inside = falses(length(g))
     for c in cells
         inside[c] = true

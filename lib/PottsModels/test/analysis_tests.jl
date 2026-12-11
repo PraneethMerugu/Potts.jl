@@ -130,11 +130,11 @@ end
     end
 end
 
-@testitem "Analysis: cell_graph, reachable, components and centroids against brute \
+@testitem "Analysis: cell_graph, reachable, contact_components and centroids against brute \
     force" setup = [AnalysisSetup] tags = [
     :pottsmodels, :core,
 ] begin
-    @testset "Analysis: cell_graph, reachable, components and centroids against brute \
+    @testset "Analysis: cell_graph, reachable, contact_components and centroids against brute \
         force" begin
         rng = MersenneTwister(7)
         for rep in 1:20, per in ((false, false), (true, false), (true, true))
@@ -160,7 +160,7 @@ end
         @test AN.cell_graph(hexσ2, hex; neighborhood = Hex(1)) == [[2], [1]]
         @test_throws ArgumentError AN.cell_graph(σ3; periodic = (true, false))
 
-        # reachable and components against a union–find over the induced edges
+        # reachable and contact_components against a union–find over the induced edges
         for rep in 1:30
             σ = rand(rng, 0:30, 12, 12)
             g = AN.cell_graph(σ)
@@ -176,13 +176,13 @@ end
                         for r in unique(root.(cells))
                 ]; by = first
             )
-            @test AN.components(g, cells) == groups
+            @test AN.contact_components(g, cells) == groups
             s = rand(rng, 1:30)
-            full = AN.components(g, 1:30)
+            full = AN.contact_components(g, 1:30)
             @test AN.reachable(g, [s]) == only(filter(c -> s in c, full))
             @test AN.reachable(g, [s, s]) == AN.reachable(g, [s])
         end
-        @test AN.components([Int[], Int[]], Int[]) == Vector{Int}[]
+        @test AN.contact_components([Int[], Int[]], Int[]) == Vector{Int}[]
 
         σ = rand(rng, 0:5, 7, 6)
         σ[σ .== 3] .= 0                                          # id 3 owns no site

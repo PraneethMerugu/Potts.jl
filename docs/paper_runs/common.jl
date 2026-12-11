@@ -25,7 +25,7 @@ function git_commit()
 end
 
 """
-    Panel(name; encoding = CellTypeEncoding(), plot = (;), channels = u -> (),
+    Panel(name; encoding = KindEncoding(), plot = (;), channels = u -> (),
         colorbar = nothing)
 
 One panel of a paper-run video: a `pottsplot` of every saved state with `encoding` and the
@@ -35,7 +35,7 @@ colour bar.
 """
 Base.@kwdef struct Panel
     name::String = ""
-    encoding = CellTypeEncoding()
+    encoding = KindEncoding()
     plot::NamedTuple = (;)
     channels::Function = u -> ()
     colorbar = nothing

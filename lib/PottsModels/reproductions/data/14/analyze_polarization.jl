@@ -58,7 +58,7 @@ fmt(x::Real) = isnan(x) ? "NaN" : @sprintf("%.6g", x)
 for i in sort(collect(keys(bysets)))
     s = PP.SETS[i]
     R, φ, _ = s
-    L, _, _ = fortuna_lattice(R, φ)
+    L, _, _ = fortuna_dims(R, φ)
     ms = sort(bysets[i]; by = m -> m["rep"])
     runs = [PP.stationary(read_track(joinpath(TRACKS, key(m) * ".tsv.gz")), R, L; warmup = WARMUP) for m in ms]
     a = PP.analyze_set(runs)

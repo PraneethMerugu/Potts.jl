@@ -323,7 +323,7 @@ function cases(T)
         "merks2008_202" =>
             () -> PottsProblem(
             Merks2008(; name = :m8),
-            [Potts.layout(merks2008_sprout(), (202, 202)); :t_relax => 0.0], (0, 10^6); T,
+            [Potts.layout(merks2008_sprout_layout(), (202, 202)); :t_relax => 0.0], (0, 10^6); T,
             field_solver = ExplicitEuler(substeps = 15)
         ),
         "divisions_100" =>
@@ -348,9 +348,9 @@ function cases(T)
         ),
         "fortuna_80" =>
             () -> (
-            sys = FortunaMigration(; name = :f, lattice = fortuna_lattice(10, 0.05));
+            sys = FortunaMigration(; name = :f, lattice = fortuna_dims(10, 0.05));
             PottsProblem(
-                sys, [fortuna_layout(10, sys); :R => 10.0; :φ_l => 0.05], (0, 10^6); T,
+                sys, [fortuna_state(10, sys); :R => 10.0; :φ_l => 0.05], (0, 10^6); T,
                 field_solver = ExplicitEuler(substeps = 1)
             )
         ),

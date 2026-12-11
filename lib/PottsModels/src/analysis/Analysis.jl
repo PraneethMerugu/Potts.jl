@@ -8,7 +8,7 @@ profiles after a simulation, never inside a Monte Carlo step.
   [`peak_widths`](@ref) (a port of SciPy 1.7's `scipy.signal` functions) and
   [`merge_peaks`](@ref).
 - Profiles and areas: [`column_tops`](@ref), [`trapezoid_integral`](@ref).
-- Cell adjacency: [`cell_graph`](@ref), [`reachable`](@ref), [`components`](@ref),
+- Cell adjacency: [`cell_graph`](@ref), [`reachable`](@ref), [`contact_components`](@ref),
   [`centroids`](@ref) (with periodic axes).
 - Chains and relaxation curves: [`chain_centroids`](@ref), [`chain_width`](@ref),
   [`crossing_time`](@ref), [`relaxation_mse`](@ref).
@@ -28,7 +28,7 @@ profiles after a simulation, never inside a Monte Carlo step.
 - Skeletons of 2D masks: [`skeletonize`](@ref), [`skeleton_graph`](@ref) and
   [`skeleton_counts`](@ref) (tips, junctions, branches, loops).
 - Clusters: percolation with [`spanning_cluster`](@ref) and [`percolates`](@ref), and the
-  graph of a pairwise predicate [`pair_graph`](@ref) (clusters by [`components`](@ref)).
+  graph of a pairwise predicate [`pair_graph`](@ref) (clusters by [`contact_components`](@ref)).
 - Sprouts: [`sprout_length`](@ref), [`width_profile`](@ref), [`sprout_thickness`](@ref).
 - Lineage trees from birth records or a solution's division log: [`lineage`](@ref),
   [`clone_sizes`](@ref).
@@ -47,7 +47,7 @@ using Potts: Closed, Lattice, NeighborOrder, Periodic, PottsSolution, VonNeumann
 
 export find_peaks, peak_prominences, peak_widths, merge_peaks, column_tops,
     trapezoid_integral, cell_graph, reachable,
-    components, centroids, chain_centroids, chain_width, crossing_time, relaxation_mse,
+    contact_components, centroids, chain_centroids, chain_width, crossing_time, relaxation_mse,
     near_edge
 export concave_hull
 export welch_test, welch_test_table

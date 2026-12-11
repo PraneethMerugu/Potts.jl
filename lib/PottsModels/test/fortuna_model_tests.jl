@@ -20,8 +20,8 @@ include(joinpath(@__DIR__, "shared", "selfcheck.jl"))
 include(joinpath(@__DIR__, "shared", "fortuna.jl"))
 using PottsModels.Analysis: unwrap_track
 
-const R10 = fortuna_lattice(10, 0.05)                 # (80, 80, 21)
-default_op(sys = model_sys(R10)) = fortuna_layout(10, sys)
+const R10 = fortuna_dims(10, 0.05)                 # (80, 80, 21)
+default_op(sys = model_sys(R10)) = fortuna_state(10, sys)
 default_problem(; kw...) = fortuna_problem(model_sys(R10), default_op(), 10, 0.05; kw...)
 
 # the default run, seed 1, 500 MCS saved every 50: shared by the run items
@@ -36,8 +36,8 @@ end
 # The start by hand: the strict ball of radius r around (L/2 + 1, L/2 + 1, R + 3/2), which
 # rests on the substrate's top face, without the planes z = 1 and z = L_z (`zmax` widens
 # the range to see what the lid cuts)
-function oracle_ball(R, φ_l, r; zmax = fortuna_lattice(R, φ_l)[3] - 1)
-    L, _, Lz = fortuna_lattice(R, φ_l)
+function oracle_ball(R, φ_l, r; zmax = fortuna_dims(R, φ_l)[3] - 1)
+    L, _, Lz = fortuna_dims(R, φ_l)
     c = (L / 2 + 1, L / 2 + 1, R + 1.5)
     return Set(
         (x, y, z) for x in 1:L, y in 1:L, z in 2:zmax
@@ -52,11 +52,11 @@ end
 @testitem "FortunaMigration builds; the lattice rule" setup = [FortunaModelSetup] tags = [
     :pottsmodels, :core,
 ] begin
-    @test fortuna_lattice(10, 0.05) == (80, 80, 21)
-    @test fortuna_lattice(15, 0.3) == (120, 120, 31)
-    @test fortuna_lattice(20, 0.1) == (160, 160, 42)
-    @test fortuna_lattice(20, 0.2) == (200, 200, 42)    # int(10R) when R ≥ 20, φ_l ≥ 0.2
-    @test fortuna_lattice(10, 0.3) == (80, 80, 21)
+    @test fortuna_dims(10, 0.05) == (80, 80, 21)
+    @test fortuna_dims(15, 0.3) == (120, 120, 31)
+    @test fortuna_dims(20, 0.1) == (160, 160, 42)
+    @test fortuna_dims(20, 0.2) == (200, 200, 42)    # int(10R) when R ≥ 20, φ_l ≥ 0.2
+    @test fortuna_dims(10, 0.3) == (80, 80, 21)
     @test mtkcompile(model_sys(R10)) isa CompiledPottsSystem
     @test mtkcompile(twin_sys(R10)) isa CompiledPottsSystem
     @test Potts.lattice(FortunaMigration(; name = :d)).dims == (120, 120, 31)
@@ -97,7 +97,7 @@ end
     FortunaModelSetup,
 ] tags = [:pottsmodels, :core] begin
     @testset "R = $R, φ_l = $φ_l" for (R, φ_l) in START
-        dims = fortuna_lattice(R, φ_l)
+        dims = fortuna_dims(R, φ_l)
         L, _, Lz = dims
         ball = oracle_ball(R, φ_l, Float64(R))
         nucleus = oracle_ball(R, φ_l, cbrt(216 / (4π / 3)))
@@ -108,7 +108,7 @@ end
         @test minimum(x[3] for x in ball) == 2
         # the layout against the oracle
         sys = FortunaMigration(; name = :fortuna, lattice = dims)
-        op = fortuna_layout(R, sys)
+        op = fortuna_state(R, sys)
         σ = entry(op, ownership)
         @test size(σ) == dims
         @test entry(op, kind) == [:cytoplasm, :nucleus, :substrate, :lid]
@@ -367,10 +367,10 @@ end
     FortunaModelSetup,
 ] tags = [:pottsmodels, :core] begin
     @testset "R = $R, φ_l = $φ_l" for (R, φ_l) in START
-        dims = fortuna_lattice(R, φ_l)
+        dims = fortuna_dims(R, φ_l)
         L = dims[1]
         sys = FortunaMigration(; name = :fortuna, lattice = dims)
-        op = fortuna_layout(R, sys; nucleus = :cube)
+        op = fortuna_state(R, sys; nucleus = :cube)
         σ = entry(op, ownership)
         # the oracle cube: 6 sites on each axis, x − 3:x + 2 around the integer center in
         # x and y, and R − 1:R + 4 around R + 3/2 in z
@@ -386,13 +386,13 @@ end
         @test all(isapprox.(oracle_polarization(σ, 1, 2), (0.5, 0.5); atol = 1.0e-9))
     end
     sys = model_sys(R10)
-    prob = fortuna_problem(sys, fortuna_layout(10, sys; nucleus = :cube), 10, 0.05)
+    prob = fortuna_problem(sys, fortuna_state(10, sys; nucleus = :cube), 10, 0.05)
     @test observe(prob, :Πx)[1] ≈ 0.5 && observe(prob, :Πy)[1] ≈ 0.5
-    @test_throws ArgumentError fortuna_layout(10, sys; nucleus = :sphere)
+    @test_throws ArgumentError fortuna_state(10, sys; nucleus = :sphere)
     # control: the default start is the concentric ball
-    @test count(==(2), entry(fortuna_layout(10, sys), ownership)) == 216
-    @test entry(fortuna_layout(10, sys), ownership) !=
-        entry(fortuna_layout(10, sys; nucleus = :cube), ownership)
+    @test count(==(2), entry(fortuna_state(10, sys), ownership)) == 216
+    @test entry(fortuna_state(10, sys), ownership) !=
+        entry(fortuna_state(10, sys; nucleus = :cube), ownership)
 end
 
 @testitem "FortunaMigration: the all-lamellipodium source drives every such site" setup = [
@@ -436,7 +436,7 @@ end
 ] tags = [:pottsmodels, :core] begin
     sys = FortunaMigration(; name = :f, lattice = R10, factin_source = :all_lamellipodium)
     prob = fortuna_problem(
-        sys, fortuna_layout(10, sys; nucleus = :cube), 10, 0.05; tspan = (0, 200)
+        sys, fortuna_state(10, sys; nucleus = :cube), 10, 0.05; tspan = (0, 200)
     )
     sol = solve(prob, SequentialCPM(); saveat = 50)
     @test Symbol(sol.retcode) === :Success

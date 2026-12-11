@@ -53,7 +53,7 @@ read and rendered one at a time, when the slider reaches them.
   - `request::RenderRequest = RenderRequest()`: as for [`renderframe`](@ref).
   - `title::AbstractString = "Potts model"`: the axis title.
   - `inspector::Bool = true`: add a `Makie.DataInspector`.
-  - `encoding::AbstractPottsEncoding = CellTypeEncoding()`: the encoding.
+  - `encoding::AbstractPottsEncoding = KindEncoding()`: the encoding.
   - `figure = (;)`, `axis = (;)`, `plot = (;)`: keywords of the figure, the axis and
     [`pottsplot`](@ref).
 
@@ -74,7 +74,7 @@ See also [`record_potts`](@ref).
 function explore_potts(
         frames::AbstractVector{<:AbstractPottsRenderFrame{2}};
         title::AbstractString = "Potts model", inspector::Bool = true,
-        encoding::AbstractPottsEncoding = CellTypeEncoding(),
+        encoding::AbstractPottsEncoding = KindEncoding(),
         figure = (;), axis = (;), plot = (;)
     )
     isempty(frames) && throw(ArgumentError("the explorer requires at least one frame"))
@@ -106,7 +106,7 @@ end
 function _explorer(
         getframe::F, indices;
         title::AbstractString = "Potts model", inspector::Bool = true,
-        encoding::AbstractPottsEncoding = CellTypeEncoding(),
+        encoding::AbstractPottsEncoding = KindEncoding(),
         figure = (;), axis = (;), plot = (;)
     ) where {F}
     fig = Makie.Figure(; figure...)

@@ -11,9 +11,9 @@ end
     `Colorbar`." ContinuousEncoding
 
 """
-    CellTypeEncoding(; label = "Cell type")
+    KindEncoding(; label = "Kind")
 
-Color cells by kind (the frame's `cell_type`). This is the default encoding of the plot
+Color cells by kind (the frame's `kind`). This is the default encoding of the plot
 recipes.
 
 Categorical: medium and obstacle sites take the first category, and each kind
@@ -21,7 +21,7 @@ present in the frame takes the next ones in increasing order.
 
 # Keywords
 
-  - `label::AbstractString = "Cell type"`: the title of the legend.
+  - `label::AbstractString = "Kind"`: the title of the legend.
 
 # Fields
 
@@ -32,17 +32,17 @@ present in the frame takes the next ones in increasing order.
 ```jldoctest
 julia> using MakiePotts
 
-julia> encoding_label(CellTypeEncoding())
-"Cell type"
+julia> encoding_label(KindEncoding())
+"Kind"
 ```
 
 See also [`CellIdentityEncoding`](@ref), [`encode_frame`](@ref).
 """
-struct CellTypeEncoding <: AbstractPottsEncoding
+struct KindEncoding <: AbstractPottsEncoding
     label::String
 end
-function CellTypeEncoding(; label::AbstractString = "Cell type")
-    return CellTypeEncoding(String(label))
+function KindEncoding(; label::AbstractString = "Kind")
+    return KindEncoding(String(label))
 end
 
 """
@@ -71,7 +71,7 @@ julia> encoding_kind(CellIdentityEncoding()) == CategoricalEncoding
 true
 ```
 
-See also [`CellTypeEncoding`](@ref), [`encode_frame`](@ref).
+See also [`KindEncoding`](@ref), [`encode_frame`](@ref).
 """
 struct CellIdentityEncoding <: AbstractPottsEncoding
     label::String
@@ -128,7 +128,7 @@ Return whether an encoding is categorical or continuous.
 
 # Arguments
 
-  - `encoding`: a [`CellTypeEncoding`](@ref), [`CellIdentityEncoding`](@ref) or
+  - `encoding`: a [`KindEncoding`](@ref), [`CellIdentityEncoding`](@ref) or
     [`ChannelEncoding`](@ref).
 
 # Returns
@@ -141,13 +141,13 @@ Return whether an encoding is categorical or continuous.
 ```jldoctest
 julia> using MakiePotts
 
-julia> encoding_kind(CellTypeEncoding()) == CategoricalEncoding
+julia> encoding_kind(KindEncoding()) == CategoricalEncoding
 true
 ```
 
 See also [`required_channels`](@ref).
 """
-encoding_kind(::Union{CellTypeEncoding, CellIdentityEncoding}) = CategoricalEncoding
+encoding_kind(::Union{KindEncoding, CellIdentityEncoding}) = CategoricalEncoding
 encoding_kind(::ChannelEncoding) = ContinuousEncoding
 """
     required_channels(encoding) -> Tuple
@@ -156,7 +156,7 @@ Return the keys of the channels a frame must have for `encoding`.
 
 # Arguments
 
-  - `encoding`: a [`CellTypeEncoding`](@ref), [`CellIdentityEncoding`](@ref) or
+  - `encoding`: a [`KindEncoding`](@ref), [`CellIdentityEncoding`](@ref) or
     [`ChannelEncoding`](@ref).
 
 # Returns
@@ -168,13 +168,13 @@ Return the keys of the channels a frame must have for `encoding`.
 ```jldoctest
 julia> using MakiePotts
 
-julia> required_channels(CellTypeEncoding())
+julia> required_channels(KindEncoding())
 ()
 ```
 
 See also [`encoding_kind`](@ref).
 """
-required_channels(::Union{CellTypeEncoding, CellIdentityEncoding}) = ()
+required_channels(::Union{KindEncoding, CellIdentityEncoding}) = ()
 required_channels(encoding::ChannelEncoding) = (encoding.key,)
 """
     encoding_label(encoding) -> String
@@ -183,7 +183,7 @@ Return the title of an encoding.
 
 # Arguments
 
-  - `encoding`: a [`CellTypeEncoding`](@ref), [`CellIdentityEncoding`](@ref) or
+  - `encoding`: a [`KindEncoding`](@ref), [`CellIdentityEncoding`](@ref) or
     [`ChannelEncoding`](@ref).
 
 # Returns
@@ -202,7 +202,7 @@ julia> encoding_label(ChannelEncoding(SiteChannelKey(:c, Float64)))
 
 See also [`EncodedPottsFrame`](@ref).
 """
-encoding_label(encoding::Union{CellTypeEncoding, CellIdentityEncoding}) = encoding.label
+encoding_label(encoding::Union{KindEncoding, CellIdentityEncoding}) = encoding.label
 function encoding_label(encoding::ChannelEncoding)
     return encoding.label === nothing ? String(encoding.key.name) : encoding.label
 end
@@ -219,7 +219,7 @@ One entry of a categorical legend, independent of Makie.
 
   - `value`: the category: `:medium`, a kind number or a
     [`RenderCellIdentity`](@ref).
-  - `label::String`: the text of the entry, for example `"Cell type 2"`.
+  - `label::String`: the text of the entry, for example `"Kind 2"`.
   - `color_key::UInt64`: the key of the default color of the category; `0` for the
     medium.
 
@@ -273,7 +273,7 @@ end
 
 Return the numbers that `encoding` gives each site of `frame`, with the categories.
 
-The categories of [`CellTypeEncoding`](@ref) are named `"Medium"` and `"Cell type n"`;
+The categories of [`KindEncoding`](@ref) are named `"Medium"` and `"Kind n"`;
 those of [`CellIdentityEncoding`](@ref) are named `"Medium"` and
 `"Cell n · generation g"`. See [`ChannelEncoding`](@ref) for the continuous case.
 
@@ -296,7 +296,7 @@ julia> c, m = RenderOwner(CellSite, 1), RenderOwner(MediumSite, 1);
 
 julia> cell = RenderCellMetadata(RenderCellIdentity(1, 1), 3);
 
-julia> encode_frame(PottsRenderFrame(0, [c m; c m], [cell]), CellTypeEncoding()).values
+julia> encode_frame(PottsRenderFrame(0, [c m; c m], [cell]), KindEncoding()).values
 2×2 Matrix{Float64}:
  2.0  1.0
  2.0  1.0
@@ -304,12 +304,12 @@ julia> encode_frame(PottsRenderFrame(0, [c m; c m], [cell]), CellTypeEncoding())
 
 See also [`legend_entries`](@ref).
 """
-function encode_frame(frame::AbstractPottsRenderFrame, encoding::CellTypeEncoding)
+function encode_frame(frame::AbstractPottsRenderFrame, encoding::KindEncoding)
     type_ids = UInt32[]
     for site in CartesianIndices(frame_size(frame))
         owner = owner_at(frame, site)
         owner.kind === CellSite || continue
-        push!(type_ids, cell_metadata(frame, owner).cell_type)
+        push!(type_ids, cell_metadata(frame, owner).kind)
     end
     sort!(unique!(type_ids))
     code = Dict(type_id => index + 1 for (index, type_id) in pairs(type_ids))
@@ -317,7 +317,7 @@ function encode_frame(frame::AbstractPottsRenderFrame, encoding::CellTypeEncodin
     for site in CartesianIndices(values)
         owner = owner_at(frame, site)
         values[site] = if owner.kind === CellSite
-            code[cell_metadata(frame, owner).cell_type]
+            code[cell_metadata(frame, owner).kind]
         else
             1.0
         end
@@ -325,7 +325,7 @@ function encode_frame(frame::AbstractPottsRenderFrame, encoding::CellTypeEncodin
     entries = LegendEntry[LegendEntry(:medium, "Medium", 0)]
     append!(
         entries, [
-            LegendEntry(type_id, "Cell type $type_id", UInt64(type_id))
+            LegendEntry(type_id, "Kind $type_id", UInt64(type_id))
                 for type_id in type_ids
         ]
     )
@@ -437,10 +437,10 @@ julia> cell = RenderCellMetadata(RenderCellIdentity(1, 1), 3);
 
 julia> frame = PottsRenderFrame(0, [c m; c m], [cell]);
 
-julia> [e.label for e in legend_entries(frame, CellTypeEncoding())]
+julia> [e.label for e in legend_entries(frame, KindEncoding())]
 2-element Vector{String}:
  "Medium"
- "Cell type 3"
+ "Kind 3"
 ```
 
 See also [`potts_legend`](@ref).
@@ -482,7 +482,7 @@ function _splitmix64(x::UInt64)
     return x ⊻ (x >> 31)
 end
 
-# Small keys (cell types) take golden-ratio hues, which stay well spaced for the first few
+# Small keys (kinds) take golden-ratio hues, which stay well spaced for the first few
 # categories. Keys from 2^32 up (generation-aware cell identities, `id << 32 ⊻ generation`)
 # would alias under that formula (frac(2^32 φ⁻¹) ≈ 0.497, and Float64 loses the low bits),
 # so they are scrambled with splitmix64 and the top 53 bits become the hue (D-172).

@@ -34,7 +34,7 @@ export AbstractRenderChannelScope, SiteChannelScope, CellChannelScope, MediumCha
 export RenderChannelKey, RenderChannel, SiteChannelKey, CellChannelKey, MediumChannelKey
 export RenderRequest, renderframe, renderframes
 
-export AbstractPottsEncoding, CellTypeEncoding, CellIdentityEncoding, ChannelEncoding
+export AbstractPottsEncoding, KindEncoding, CellIdentityEncoding, ChannelEncoding
 export EncodingKind, CategoricalEncoding, ContinuousEncoding
 export encoding_kind, required_channels, encoding_label, encode_frame
 export EncodedPottsFrame, legend_entries
