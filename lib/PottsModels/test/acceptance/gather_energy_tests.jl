@@ -295,14 +295,14 @@ const WIDE = [
         FAR, [gather_energy_cells(:(sum(q[n] for n in far(owner[40]))))],
         "cells", nothing,
     ),
-    "anchor edges far(owner[40] + 39)" => (
+    "anchor links far(owner[40] + 39)" => (
         FAR, [
             BOND,
             :(@energy links(bond) => 0.1 * sum(q[n] for n in far(owner[40] + 39)))
         ],
         "links(bond)", nothing,
     ),
-    "anchor edges Moore(1)(owner[40] + 39)" => (
+    "anchor links Moore(1)(owner[40] + 39)" => (
         nothing, [
             BOND,
             :(@energy links(bond) => 0.1 * sum(q[n] for n in Moore(1)(owner[40] + 39)))
@@ -310,7 +310,7 @@ const WIDE = [
         "links(bond)",
         nothing,
     ),
-    "anchor edges far(owner[40])" => (
+    "anchor links far(owner[40])" => (
         FAR, [
             BOND,
             :(@energy links(bond) => 0.1 * sum(q[n] for n in far(owner[40])))
@@ -324,12 +324,12 @@ const WIDE = [
         (nothing, [gather_energy_cells(:(y[owner[40]]))], "cells", nothing),
     "explicit cells kind[40] == A" =>
         (nothing, [gather_energy_cells(:(kind[40] == A))], "cells", nothing),
-    "explicit edges owner[40] == a" =>
+    "explicit links owner[40] == a" =>
         (
         nothing, [BOND, :(@energy links(bond) => 0.1 * (owner[40] == a))],
         "links(bond)", nothing,
     ),
-    "explicit edges y[owner[40]]" =>
+    "explicit links y[owner[40]]" =>
         (
         nothing, [BOND, :(@energy links(bond) => 0.1 * y[owner[40]])],
         "links(bond)", nothing,
