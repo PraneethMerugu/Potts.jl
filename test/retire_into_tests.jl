@@ -379,7 +379,7 @@ end
 @testitem "@remove sites => ref: a dividing destination takes its plane after the join \
     (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
     using Potts
-    # 2 joins 1, which divides on normal(centroid() .- c₀): the plane is taken again in the
+    # 2 joins 1, which divides on the normal centroid() .- c₀: the plane is taken again in the
     # held round, from the joined moments (`_lc_replay_count!`). Cell 1 is i ∈ 2:6, cell 2
     # i ∈ 8:12 (j ∈ 2:6 both): the centroid is (4, 4) before the join, (7, 4) after it.
     @potts_model RIPlane begin
@@ -438,7 +438,7 @@ end
 @testitem "@remove sites => ref: a dividing cluster root takes its plane after the join \
     (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
     using Potts
-    # 3 joins the root 1 of the cluster {1, 2}, which divides on normal(centroid() .- c₀)
+    # 3 joins the root 1 of the cluster {1, 2}, which divides on the normal centroid() .- c₀
     # of the cluster: the plane stage evaluates it again in the held round. The cluster
     # centroid is (17/3, 13/3) before the join and (6.5, 5) after it.
     @potts_model RIClusterPlane begin

@@ -1009,7 +1009,7 @@ end
 ] tags = [
     :pottsmodels, :core,
 ] begin
-    @testset "normal(v) and per-rule planes (W2.4)" begin
+    @testset "normal = v and per-rule planes (W2.4)" begin
         σ = block((40, 40), (12:15, 18:21), (26:29, 18:21))
         function run(seed)
             p = PottsProblem(
@@ -1025,7 +1025,7 @@ end
         # both kinds divided (the daughters keep their parent's kind)
         @test count(c -> u.cell.kind[c] == 1, live) >= 2
         @test count(c -> u.cell.kind[c] == 2, live) >= 2
-        # B also divided after MCS 60, by its second rule (`normal((1.0, 0.0))`)
+        # B also divided after MCS 60, by its second rule (`normal = (1.0, 0.0)`)
         nB(v) = count(
             c -> v.cell.kind[c] == 2 && v.cell.volume[c] > 0, eachindex(v.cell.kind)
         )

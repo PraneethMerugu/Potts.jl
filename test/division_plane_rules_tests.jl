@@ -233,7 +233,7 @@ end
     end
 end
 
-@testitem "division plane: normal(v) on a hex lattice, in Cartesian coordinates" setup = [
+@testitem "division plane: normal = v on a hex lattice, in Cartesian coordinates" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -266,7 +266,7 @@ end
     end
 end
 
-@testitem "division plane: normal(v) of the centroid; zero and tiny normals" setup = [
+@testitem "division plane: normal = v of the centroid; zero and tiny normals" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -321,7 +321,7 @@ end
 
 @testsetup module DivisionSkipSetup
 using Potts, Test
-# a division at `when` on `normal(o)` with state rules and a daughter kind; with
+# a division at `when` on `normal = o` with state rules and a daughter kind; with
 # `retry = true` every cell tries to divide from MCS 1 until it has (`tag == 0`), on the
 # normal `(o_1 + [mcs ≥ 3], o_2)`, so a cell with `o = 0` divides at MCS 3, after two
 # skips; with `transition = true` every cell also turns B at MCS 1
@@ -475,8 +475,8 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     # P clusters divide on (1, 0); a Q cluster whose root has `fire = 1` divides on
-    # normal(o) of the root, here 0, so it is skipped. The nuclei N have their own
-    # `cells(N)` division on normal(o) of the nucleus.
+    # the normal o of the root, here 0, so it is skipped. The nuclei N have their own
+    # `cells(N)` division on the normal o of the nucleus.
     @potts_model DRClusterSkip begin
         @kinds medium P Q N
         @variables begin
@@ -672,8 +672,6 @@ end
                 normal = (ifelse(alive(partner), 1.0, 0.0), 1.0)
         elseif what === :scalar
             @divide cells(A) when = mcs == 1, normal = 1.0
-        elseif what === :none
-            @divide cells(A) when = mcs == 1, normal = ()
         elseif what === :two
             @divide cells(A) when = mcs == 1, normal = (o, o)
         end
@@ -688,8 +686,9 @@ end
         @test_throws Potts.PottsCompileError mtkcompile(sys)
         @test_throws token mtkcompile(sys)
     end
-    # construction refusals: `normal` takes one vector of numbers or expressions
-    for what in (:scalar, :none, :two)
+    # construction refusals: `normal` takes one vector of numbers or expressions (an
+    # empty `normal = ()`: `Potts.divide` in `division_plane_tests.jl`)
+    for what in (:scalar, :two)
         @test_throws ArgumentError DRBad(; name = :b, what)
         @test_throws "`normal`" DRBad(; name = :b, what)
     end
@@ -795,7 +794,7 @@ end
             bad, alg; backend, saveat = 1
         )
     end
-    # a zero cluster normal skips the cluster division (Q clusters: normal(o) of the
+    # a zero cluster normal skips the cluster division (Q clusters: the normal o of the
     # root, here 0) and its members do not divide by their own rules, as on the CPU
     σs, ks, cls = dr_cluster_blocks(16)
     @potts_model DRClusterSkipDev begin
