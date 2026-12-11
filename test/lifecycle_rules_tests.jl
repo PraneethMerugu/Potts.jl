@@ -246,14 +246,14 @@ end
     end
     @test_throws ArgumentError LRSplitRule(; name = :e)
     @test_throws "Split()" LRSplitRule(; name = :e)
-    @potts_model LRRetireTo begin
+    @potts_model LRRemoveTo begin
         @kinds medium A B
         @lattice Lattice((8, 8))
         @remove cells(A) when = volume < 2, sites => B
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws ArgumentError LRRetireTo(; name = :e)
-    @test_throws "sites => medium" LRRetireTo(; name = :e)
+    @test_throws ArgumentError LRRemoveTo(; name = :e)
+    @test_throws "sites => medium" LRRemoveTo(; name = :e)
     @potts_model LRClusters begin
         @kinds medium A B
         @lattice Lattice((8, 8))

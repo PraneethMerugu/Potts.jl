@@ -27,7 +27,7 @@
 #  - `@constraint count(owner[n] == new for n in R(target)) >= 0` and a `@drive` reading R
 #    around the target: the compiler declares Footprint(read = 2) and CheckerboardCPM
 #    accepts (the colouring stride covers the read). Controls: they stay accepted.
-#  - `@energy edges(bond) => 0.1 * (count(… R(40) …a) + count(… R(40) …b))`: ΔH reads
+#  - `@energy links(bond) => 0.1 * (count(… R(40) …a) + count(… R(40) …b))`: ΔH reads
 #    `ctx.R` in the copy step but the compiler declares Footprint(read = 1); the preflight
 #    refuses. This must stay refused (named and inline), alone or next to a boundary read of
 #    R.
@@ -138,14 +138,14 @@ spair(r) = :(count(q[n] == a for n in $r(40)) + count(q[n] == b for n in $r(40))
 const REACH_Q = :(@variables q(site) = 0.0)
 function reach_edge(r)
     return [
-        BOND, STATIC, REACH_Q, :(@energy edges(bond) => 0.1 * distance * $(spair(r)))
+        BOND, STATIC, REACH_Q, :(@energy links(bond) => 0.1 * distance * $(spair(r)))
     ]
 end
 reach_constraint(r) = [:(@constraint count(owner[n] == new for n in $r(target)) >= 0)]
 reach_drive(r) = [:(@drive copy => 0.1 * count(owner[n] == 1 for n in $r(target)))]
 const FAR = :(far = EuclideanBall(2.0))
 const REACH_B2 = :(EuclideanBall(2.0))
-# label => (layout, @relations body or nothing, statements after the volume energy)
+# label => (layout, @neighborhoods body or nothing, statements after the volume energy)
 const FIXTURES = [
     # 1. boundary-only reach 2 (named `far = EuclideanBall(2.0)` and inline
     #    `EuclideanBall(2.0)`)
@@ -246,7 +246,7 @@ const LAYOUT_OF = Dict{String, Symbol}()
 for (i, (label, (lk, rel, body))) in enumerate(FIXTURES)
     name = Symbol(:Reach, i)
     ln = LineNumberNode(@__LINE__, Symbol(@__FILE__))
-    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@relations"), ln, rel)
+    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@neighborhoods"), ln, rel)
     @eval @potts_model $name begin
         @kinds medium A
         @variables y(cell) = 0.0 z(cell) = 0.0 w(cell) = 0.0

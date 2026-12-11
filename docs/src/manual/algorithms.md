@@ -57,7 +57,7 @@ constraints, `@on_copy` updates and the temperature read, and the window of a wi
 read plus the write distance, at least twice the write distance: no two work items read or
 write each other's sites (exact per copy). A `contacts(r)` fold widens it wherever the
 fold is read, since its counts are kept
-up to date on every copy. A relation read only at the MCS boundary (division and link
+up to date on every copy. A neighborhood read only at the MCS boundary (division and link
 rules, `@before_mcs`/`@after_mcs` updates, cell ODEs, `@observed` quantities) does not
 count, whatever its radius. A `region` you pass that is too small for the model is an
 error.
@@ -220,10 +220,10 @@ The proposal law draws the source of a copy at a target site `t`:
 
 | Law | The source of a copy at `t` |
 |---|---|
-| a relation, such as `VonNeumann(1)` (the default) | a uniformly drawn neighbor of `t` in the relation; a neighbor in the cell of `t`, a frozen one or one off the lattice ends the attempt |
+| a neighborhood, such as `VonNeumann(1)` (the default) | a uniformly drawn neighbor of `t` in the neighborhood; a neighbor in the cell of `t`, a frozen one or one off the lattice ends the attempt |
 | `UnlikeNeighbor(VonNeumann(1))` | a uniformly drawn neighbor of `t` in another cell, mobile and on the lattice; with none, the attempt ends |
 
-Set the law in the model, `@relations proposal = UnlikeNeighbor(Moore(1))`, or for one
+Set the law in the model, `@neighborhoods proposal = UnlikeNeighbor(Moore(1))`, or for one
 solve, `SequentialCPM(; proposal = UnlikeNeighbor(Moore(1)))`. An attempt that ends still
 counts, so one MCS is `attempts · N` attempts under both laws. Under `UnlikeNeighbor`, fewer
 attempts end, so more copies are proposed per MCS and the kinetics per MCS are faster.
@@ -262,7 +262,7 @@ using Potts.Layouts
 @potts_model Unlike begin
     @kinds medium cell
     @lattice Lattice((40, 40); neighborhood = Moore(1))
-    @relations proposal = UnlikeNeighbor(Moore(1))
+    @neighborhoods proposal = UnlikeNeighbor(Moore(1))
     @energy begin
         Volume(cell; target = 25.0, strength = 1.0)
         contacts => 6.0 * (kind != neighbor_kind)

@@ -20,8 +20,8 @@ division rule for kinds the base divides at another cadence warns: both rules ap
 at its own `Every`). A `@schedule`
 of `sys` replaces the base's; a `@convert` pass of `sys` replaces the base's pass of the
 same name as a whole (in the base's place). A name keeps its category: a name that is, say,
-a parameter of `base` and a variable of `sys` is an `ArgumentError` naming both. An edge
-variable keeps its relationship too: an edge variable of `sys` that re-declares one of
+a parameter of `base` and a variable of `sys` is an `ArgumentError` naming both. A link
+variable keeps its relationship too: a link variable of `sys` that re-declares one of
 `base` (to change its default) is the base relationship's (an unscoped `x(edge)` takes it),
 and one scoped to another relationship is an `ArgumentError` naming the variable and both
 relationships. Components (`@components`, and the components of a `compose` result) are
@@ -71,7 +71,7 @@ function ModelingToolkitBase.extend(
         what = get(mine, n, old)
         what == old || throw(_category_clash(name, n, what, "$old $inbase"))
     end
-    # an edge variable keeps its relationship (D-127)
+    # a link variable keeps its relationship (D-127)
     svars = _inherit_edge_scope(name, inbase, _p(sys, :variables), _p(base, :variables))
     # a vector replaces the base's vector of its name as a whole, so it may not be shorter
     # (the base's statements may read the components it would drop)
@@ -237,12 +237,12 @@ function SciMLBase.ODEProblem{iip, SciMLBase.FunctionWrapperSpecialize}(
 end
 
 """
-The variables `xs` of an extension, each edge variable that re-declares one of the base's
+The variables `xs` of an extension, each link variable that re-declares one of the base's
 (`bxs`) bound to that variable's relationship: an unscoped one, or one bound only because
 its body had one relationship (`implicit_relationship`), takes it; one scoped to another
 relationship is an `ArgumentError` (a payload column belongs to one relationship; moving it
 would strip the base's terms and rules of it), and so is a re-declaration that turns an
-edge variable into another scope, or another variable into an edge variable.
+link variable into another scope, or another variable into a link variable.
 """
 function _inherit_edge_scope(model, inbase, xs, bxs)
     inherited = _edge_relationships(bxs)
@@ -263,7 +263,7 @@ function _inherit_edge_scope(model, inbase, xs, bxs)
                     "$(
                     _scope_description(i.role, get(i.options, :relationship, nothing))
                 ) " *
-                    "would change its scope (an edge variable's values live on links); " *
+                    "would change its scope (a link variable's values live on links); " *
                     "keep its scope or choose another name"
             )
         )
@@ -276,7 +276,7 @@ function _inherit_edge_scope(model, inbase, xs, bxs)
         end
         r === rb || throw(
             ArgumentError(
-                "$model: `$(i.name)` is an edge variable of relationship `$rb` $inbase; " *
+                "$model: `$(i.name)` is a link variable of relationship `$rb` $inbase; " *
                     "re-declaring it as `$(i.name)($r)` would move it to relationship " *
                     "`$r`. Re-declare it as `$(i.name)($rb)` or `$(i.name)(edge)`, or give \
                         the `$r` variable another name"
@@ -322,14 +322,14 @@ end
 
 """
 One name, one category: kinds, parameters, variables (every scope), observed quantities,
-relations, relationships and components share one namespace. A vector quantity claims its
-vector name and each component name (`bias` and `bias_1`, `bias_2`, …), and a component
-system its namespaced quantities (`clk₊y` for the unknown or parameter `y` of the
-component `clk`). `@potts_model` rejects a second category within one model (`_declare!`);
-this rejects it however the `PottsSystem` was built (`@extend`, `extend`, a programmatic
-build), so `lookup`, `observe` and `getu` agree on every name. A name declared twice in one
-category is not a clash (`extend` keeps the extension's), but a scalar named like a
-component of a vector is (it would leave part of the vector).
+neighborhoods, relationships and components share one namespace. A vector quantity claims
+its vector name and each component name (`bias` and `bias_1`, `bias_2`, …), and a component
+system its namespaced quantities (`clk₊y` for the unknown or parameter `y` of the component
+`clk`). `@potts_model` rejects a second category within one model (`_declare!`); this
+rejects it however the `PottsSystem` was built (`@extend`, `extend`, a programmatic build),
+so `lookup`, `observe` and `getu` agree on every name. A name declared twice in one category
+is not a clash (`extend` keeps the extension's), but a scalar named like a component of a
+vector is (it would leave part of the vector).
 """
 _check_name_categories(sys::PottsSystem) = (_name_categories(sys); sys)
 
@@ -364,7 +364,7 @@ function _name_categories(sys::PottsSystem)
         o -> (i = info(o.lhs); i === nothing || claim(i.name, "observed quantity")),
         _p(sys, :observed)
     )
-    foreach(k -> k === :contact || claim(k, "relation"), keys(_p(sys, :relations)))
+    foreach(k -> k === :contact || claim(k, "neighborhood"), keys(_p(sys, :relations)))
     foreach(r -> claim(r.name, "relationship"), _p(sys, :relationships))
     for c in _p(sys, :components)
         claim(c.name, "component")
@@ -426,8 +426,8 @@ function _category_clash(model, n, what, old)
     return ArgumentError(
         "$model: $(_labelled(what, n)): `$n` is already declared " *
             "as $(_with_article(old)) (kinds, parameters, variables, observed quantities, \
-                relations, relationships and components share one namespace); rename one \
-                of them"
+                neighborhoods, relationships and components share one namespace); rename \
+                one of them"
     )
 end
 
@@ -495,8 +495,8 @@ end
     lookup(sys::PottsSystem, name::Symbol)
 
 The quantity called `name` in a model: a parameter, variable, observed quantity, kind
-(its number), relation or relationship; `x′` for a site or field variable `x` is its value
-at the other site of a contact pair. `@extend` binds names with it.
+(its number), neighborhood or relationship; `x′` for a site or field variable `x` is its
+value at the other site of a contact pair. `@extend` binds names with it.
 """
 function lookup(sys::PottsSystem, name::Symbol)
     x = _lookup_primed(sys, name)
@@ -524,7 +524,7 @@ function lookup(sys::PottsSystem, name::Symbol)
     haskey(_p(sys, :relations), name) && return RelationRef(name)
     any(r -> r.name === name, _p(sys, :relationships)) && return RelationshipRef(name)
     throw(ArgumentError("$(nameof(sys)) has no parameter, variable, kind, kind class or \
-        relation `$name`"))
+        neighborhood `$name`"))
 end
 
 # `x′` of a site or field variable `x` (scalar or vector) of `sys`, or `nothing`

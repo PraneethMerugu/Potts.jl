@@ -88,14 +88,14 @@ function _check_neighbor_folds(sys::PottsSystem, contact_spec, lat)
     r = CorePotts.relation(contact_spec, lat)
     CorePotts.has_origin(r) && throw(
         PottsCompileError(
-            "`neighbors(…)` and `common_surface_area(a, b)` read the contact relation, \
-                which includes the origin (a site is not its own neighbor)"
+            "`neighbors(…)` and `common_surface_area(a, b)` read the contact \
+                neighborhood, which includes the origin (a site is not its own neighbor)"
         )
     )
     CorePotts.is_symmetric(r) || throw(
         PottsCompileError(
-            "`neighbors(…)` and `common_surface_area(a, b)` read the contact relation, \
-                which is not symmetric (each offset needs its negation)"
+            "`neighbors(…)` and `common_surface_area(a, b)` read the contact \
+                neighborhood, which is not symmetric (each offset needs its negation)"
         )
     )
     return nothing

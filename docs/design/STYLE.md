@@ -72,8 +72,9 @@ Write *neighbor*, *neighborhood*, *color*, *center*, *gray*, *modeling*, *behavi
 | **copy** | writing the source site's cell number into the target site | — | spin flip, index copy, flip |
 | **copy attempt** | one proposed copy and its accept or reject decision | *proposal*, for the choice of source and target only | trial, update, move |
 | **target site**, **source site** | the site that changes, and the site whose cell number is copied | — | destination, origin |
-| **relation** | a set of neighbor offsets (`@relations`) | *neighborhood*, when introducing *relation* | stencil, kernel |
-| **proposal relation**, **contact relation** | the relation for copy sources, and the relation for contact energy | *copy neighborhood*, in `coming_from.md` only | — |
+| **neighborhood** | a set of neighbor offsets (`@neighborhoods`, `@lattice … neighborhood =`) | *relation*, only in CorePotts, where it names the resolved type (`Relation`, `CorePotts.relation(spec, lattice)`, the `relation =` keyword); known exceptions in public Potts names, to be decided in the export split: the `relations` field and keyword of `Potts.PottsPart` (`Potts.part(sys)`, the `PottsSystem` constructor) and the `relation` argument of `Potts.count_contacts(contact_partner, pred, relation)` | stencil, kernel |
+| **proposal neighborhood**, **contact neighborhood** | the neighborhood for copy sources, and the neighborhood for contact energy | *copy neighborhood*, in `coming_from.md` only | — |
+| **link**, **link variable** | a tie between two cells of a `@relationship`, and a variable with one value per link (`rest(bond)`) | — | edge, edge variable (outside the `edge` scope keyword) |
 | **temperature** `T` | the Metropolis temperature | *motility*, only in a paper that uses it | noise, fluctuation amplitude |
 | **Metropolis rule** | accept with probability ``\min(1, e^{-\Delta H / T})`` | — | Boltzmann acceptance, Glauber (unless that rule is used) |
 | **MCS** | one Monte Carlo step: as many copy attempts as there are sites | *Monte Carlo step*, at first use on a page | sweep (see below), time step, step, iteration, tick |

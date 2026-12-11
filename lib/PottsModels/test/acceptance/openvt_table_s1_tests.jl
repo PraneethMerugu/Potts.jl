@@ -13,7 +13,7 @@
 #   the cell: s a site of the cell, s′ ∈ R(s) inside the lattice (wrapping on periodic
 #   axes, dropped across a closed edge), owner(s′) ≠ owner(s), for which `pred` holds.
 #   R is the contact relation (the lattice neighbourhood unless declared otherwise);
-#   `contacts(rel)` folds over a relation declared in `@relations`. `pred` may read the
+#   `contacts(rel)` folds over a relation declared in `@neighborhoods`. `pred` may read the
 #   partner's `neighbor_kind` (`neighbor_kind == medium`, `neighbor_kind == B`; `medium` is
 #   the kind of owner 0) and constants; `true` counts every unlike pair, so `count(true for
 #   _ in contacts)` == `surface` when the surface relation is the contact relation
@@ -169,7 +169,7 @@ define(
                 (36, 30); boundary = (Periodic(), Closed()),
                 neighborhood = Moore(1)
             )
-            @relations begin
+            @neighborhoods begin
                 proposal = Moore(1)
                 vn = VonNeumann(1)
             end
@@ -205,7 +205,7 @@ define(
                 u(cell) = -1.0
             end
             @lattice Lattice((7, 7); boundary = Closed(), neighborhood = Moore(1))
-            @relations proposal = Moore(1)
+            @neighborhoods proposal = Moore(1)
             @energy cells(cell) => 1.0 * (volume - 10)^2
             @before_mcs begin
                 m ~ count(neighbor_kind == medium for _ in contacts)
@@ -240,7 +240,7 @@ for (name, rhs) in (
                     f(cell) = 0.0
                 end
                 @lattice Lattice((200, 200); boundary = Closed(), neighborhood = Moore(1))
-                @relations proposal = Moore(1)
+                @neighborhoods proposal = Moore(1)
                 @energy begin
                     cells(cell) => 2.0 * (volume - A_star)^2
                     contacts => J[kind, neighbor_kind]
@@ -272,7 +272,7 @@ define(
                 tag(cell) = 0.0
             end
             @lattice Lattice((80, 80); boundary = Closed(), neighborhood = Moore(1))
-            @relations proposal = Moore(1)
+            @neighborhoods proposal = Moore(1)
             @energy begin
                 cells(A) => 1.0 * (volume - 16)^2
                 contacts => J[kind, neighbor_kind]
@@ -292,7 +292,7 @@ define(
     @kinds medium cell
     @parameters T = 2.0
     @lattice Lattice((400, 400); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy cells(cell) => 1.0 * (volume - 16)^2
     @sweep Metropolis(; temperature = T)
 end

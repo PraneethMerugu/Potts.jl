@@ -675,7 +675,7 @@ end
     function build(sections...; temp = :(4.0), contact = nothing)
         m = Module()
         Core.eval(m, :(using Potts))
-        rel = contact === nothing ? nothing : :(@relations contact = $contact)
+        rel = contact === nothing ? nothing : :(@neighborhoods contact = $contact)
         Core.eval(
             m, quote
                 @potts_model NFRef begin

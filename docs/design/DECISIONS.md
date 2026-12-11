@@ -7403,3 +7403,34 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
   models that read the table. The gate cases keep their RGF ids (the 13 cases, and #239's
   Zajac case after the merge of `main`; checked on the final head against `main`), so
   D-390 asks for no A/B.
+
+## D-393 v0.5: a feature freeze and a phased roadmap to the first registered release (2026-12-11; maintainer; amends ROADMAP (the Phase 6 model waves move to the milestone "Paper models (toward 1.0)") and AUTONOMY §7.2 (work comes from the v0.5 milestones, not the first unchecked Phase 6 item))
+
+- **Goal.** Register the six packages in Julia's General registry, tag v0.5.0, and mint a Zenodo DOI. The focus is the most stable API and the best developer experience for modelers: Jiang lab members and new PhD students. Versions follow 0.x semver: a minor release may break, with a changelog. 1.0 is reserved for the reproduction paper.
+- **Freeze.** No new features unless a paper model or a named lab user needs one. The maintainer rules on each exception, and each exception gets one DECISIONS line. Agents do not start or propose other features.
+- **No dates.** Each phase ends on an exit criterion:
+  1. Friction: a fresh-modeler walkthrough and a name and export audit. Exit: every audit row is ruled and every friction item is triaged.
+  2. API: renames, the public / experimental / internal export split, and error messages. Exit: every exported name has a ruling and the renames are merged.
+  3. Correctness: #252, #242, #232, #240, #228, #201, #156, alongside phase 2. Exit: each is fixed, or documented as a known issue with a workaround.
+  4. Docs: one tutorial per model family, including a simplified 3D tumor (#253, #254); docs on the new names; `coming_from.md` graded (#255).
+  5. Performance: a hot-path audit and kernel fusion (#243). Guardrails: pending a maintainer ruling.
+  6. Release: #256.
+  The walkthrough's friction log orders the work inside phases 2 and 4.
+- **Release gate.** A second fresh-agent walkthrough of every tutorial, with the public docs only, logs no blocking friction (no undocumented error, no lookup in the source, no missing step). The maintainer makes the final call against that log.
+- **Milestones.** The GitHub milestones v0.5 · API & dev ex, v0.5 · Correctness, v0.5 · Docs & tutorials, v0.5 · Performance, v0.5 · Release, 0.6, Paper models (toward 1.0) and Backlog replace the wave milestones. `agent:build` is removed from issues outside v0.5.
+- **Deferred to 0.6.** The Potts.CC3D / Potts.Morpheus one-liner layer (#257): thin constructors that return the canonical terms, not exported from `Potts`, each with a generated-code hash equality test against the hand-written term. For v0.5, the rows of `coming_from.md` are graded Exact / Converted / Closest / None by code inspection only, against CC3D and Morpheus source at pinned versions, with file:line citations and two independent readers for every Exact or Converted row.
+- **Preprint.** A software paper after v0.5 that cites it.
+
+## D-394 v0.5 Tier 1 renames (N1-N8) and mechanical renames in frozen files (2026-12-11; maintainer rulings on the v0.5 name audit sheet (rows N1-N8; kept outside the repo); code in #258, #259 and #260; amends D-384, D-377, D-355, D-028 (AUTHORING §12 names), D-057, D-062, D-288 (Layouts), D-058, D-127, and the wording of D-344 and D-376)
+
+- **N1.** `@divide … along =` takes named planes only (`minor_axis()`, `major_axis()`, `RandomPlane()`). A vector plane is `normal = v` (`normal = (1.0, 0.0)`, `normal = o`), and the `normal(v)` wrapper goes. Why: a named plane names an axis the plane contains, while a vector was the plane's normal, so one keyword read two ways 90° apart.
+- **N2.** `Pre(x, k)` becomes `lag(x, k)`. One-argument `Pre(x)` stays ModelingToolkit's (the value before the update).
+- **N3.** `@relations` becomes `@neighborhoods`; `@relationship` stays. The STYLE glossary row changes with it.
+- **N4.** The DSL alias `principal_axis()` goes; the default plane stays `minor_axis()`. CorePotts `principal_axis` becomes public, not exported.
+- **N5.** `AspherityConstraint` becomes `Aspherity`: it is an energy term, not a `@constraint`.
+- **N6.** `@retire` becomes `@remove`, with `Potts.retire` to `Potts.remove` and `retire_unresolved` to `remove_unresolved`.
+- **N7.** `edges(rel)` becomes `links(rel)`, and "edge variable" becomes "link variable" in the docs.
+- **N8.** The layout `Frame` becomes `Border`: a frame is a saved snapshot everywhere else.
+- **No shims.** The old names are removed, not deprecated (D-254).
+- **Frozen files.** The acceptance tests, the reproduction pages (D-072, D-143) and the #213 lifecycle oracle may receive mechanical renames only, in a separate commit inside the rename PR. The reviewer checks that the commit changes nothing but names.
+- **Generated code.** Each rename PR checks that the generated code of every gate case is unchanged, so D-390 asks for no A/B.

@@ -5,8 +5,8 @@ is the variable's new value, `Pre(x)` its value before the update.
 
 | Section | When | Scope of the left side |
 |---|---|---|
-| `@before_mcs` | at the start of every MCS | site, field, cell, model or edge variables |
-| `@after_mcs` | at the end of every MCS, after the copy attempts | site, field, cell, model or edge variables |
+| `@before_mcs` | at the start of every MCS | site, field, cell, model or link variables |
+| `@after_mcs` | at the end of every MCS, after the copy attempts | site, field, cell, model or link variables |
 | `@on_copy` | after every accepted copy | `x[target]` of a site variable, `x[new]`/`x[old]` of a cell variable, or a neighbor write `(x[n] ~ … for n in R(target))` |
 
 A bare variable on the left updates every site, every live cell, the model, or every link
@@ -90,7 +90,7 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   boundary reads the value the cell had there. A division daughter does not inherit the
   mother's history; the mother keeps hers. The operand of a lag reads variables,
   parameters and constants only; a lag may sit in a fold, as in
-  `sum(Pre(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), edge
+  `sum(Pre(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), link
   variables, `integral(…)`, folds over cells, random draws and references have no
   history; store them in a variable and lag that.
 - **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
@@ -114,17 +114,17 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   error when the model is built: they would run once, at build time, and become constants.
 - **Folds.** Updates can fold over the cells (`count(true for c in cells(k))`,
   `sum(volume for c in cells)`, `mean`, `var`, `minimum`, `maximum`, `argmax`, `only`,
-  `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a relation around a
+  `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a neighborhood around a
   site (`sum(c[n] for n in Moore(1)(site))`).
 - **Picking folds.** `argmax` and `only` can give an element, not a value:
   - `argmax(cx for c in cells(k))`, or Julia's form `argmax(c -> cx[c], cells(k))`, is the
-    cell with the largest `cx`. Over a relation or `sites` it is a site.
+    cell with the largest `cx`. Over a neighborhood or `sites` it is a site.
   - This differs from Julia: there, `argmax(x for x in v)` is a position, not an element.
-    Inside a model the generator form must fold over a relation, `cells`, `members` or
+    Inside a model the generator form must fold over a neighborhood, `cells`, `members` or
     `sites`; over a plain Julia collection it is an error when the model is built. Write
     `argmax(f, v)` or `only(v)` for a plain collection.
   - A tie goes to the lowest cell id, the lowest site index, or the first offset of the
-    relation. The comparison is Julia's `isless`, so NaN counts as the largest value.
+    neighborhood. The comparison is Julia's `isless`, so NaN counts as the largest value.
   - `only(cells(k))` and `only(c for c in cells(k) if …)` are the one cell that passes.
     `only(n for n in R(site) if …)` is the one site. `only(x[n] for n in … if …)` is the
     value at that element, not the element.
@@ -166,9 +166,9 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   rules, cell observed quantities), `count(pred for _ in contacts)` is the number of the
   cell's contact pairs (s, s′), s in the cell and s′ a neighbor of s (inside the lattice)
   owned by another cell or the medium, for which `pred` holds; `contacts(rel)` uses a
-  relation declared in `@relations` instead of the contact neighborhood. `pred` reads the
+  neighborhood declared in `@neighborhoods` instead of the contact neighborhood. `pred` reads the
   partner's kind `neighbor_kind` (`medium` for the medium) and constants: `count(true for _ in
-  contacts)` is the unweighted `surface` over the contact relation, and the free-surface
+  contacts)` is the unweighted `surface` over the contact neighborhood, and the free-surface
   fraction `count(neighbor_kind == medium for _ in contacts) / count(true for _ in contacts)` is
   the share of a cell's contacts with the medium. Each count is a tracker kept exact by
   every accepted copy and every division, removal and kind change, so reading it costs
@@ -208,19 +208,19 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   `@remove` destinations and values, `@transition` values, division planes, link rules,
   `@observed`), `neighbors(r)` is the fold domain of
   the distinct cells that touch the cell `r` names (`id`, a `CellRef`, a fold's cell) over
-  the contact relation; by default the medium is not an element, and with
+  the contact neighborhood; by default the medium is not an element, and with
   `neighbors(r; medium = true)` it is one more element, the reference 0, when the cell
   touches it (a cell variable `x[n]` reads 0 there). `common_surface_area(a, b)` is the
-  summed weight of the contact relation's site pairs between two cells (the number of
+  summed weight of the contact neighborhood's site pairs between two cells (the number of
   contact links for unit weights), and `common_surface_area(a, 0)` the interface with the
   medium, so `sum(common_surface_area(id, n) for n in neighbors(id))` plus
   `common_surface_area(id, 0)` (or the `sum` over `neighbors(id; medium = true)`) is the
-  `surface` on the same relation. Over an empty set, `sum` and `count` give 0, `mean` 0,
+  `surface` on the same neighborhood. Over an empty set, `sum` and `count` give 0, `mean` 0,
   `minimum` `Inf`, `maximum` `-Inf` and `argmax` 0. A CompuCell3D loop over
   `NeighborTracker` with an `if neighbor:` guard is the default form; a Morpheus
   `NeighborhoodReporter` without `noflux-cell-medium` is `medium = true`.
 
-  A neighbors fold reads like a fold over a relation, not like a fold over `cells(k)`:
+  A neighbors fold reads like a fold over a neighborhood, not like a fold over `cells(k)`:
   the neighbor `n` is a reference (`x[n]`, `kind[n]`), and bare names and `id` keep naming
   the enclosing cell. So `sum(common_surface_area(id, n) * (u[n] - u) for n in
   neighbors(id))` is a flux between touching cells (in a `cells(k)` fold, `u` and `id`
@@ -310,17 +310,17 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   It runs inside the sweep, while `integral(x)` is refreshed only between sweeps, so an
   `integral` in an `@on_copy` right-hand side is an error at build; keep it in a cell
   variable updated `@before_mcs` (`s ~ integral(x)`) and read `s[new]`, `s[old]`.
-- **`@on_copy` neighbor writes** set a site or field variable at the sites of a relation
+- **`@on_copy` neighbor writes** set a site or field variable at the sites of a neighborhood
   around the target, where an optional filter holds:
   `(O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)`.
   Every value is computed from the state before the copy's writes, so the line may read a
   neighbor-written variable only at `target`, or its own variable at its own `n`. The
   filter is evaluated with the right side, so a shape descriptor or `displacement(c, k)`
   in it reads the cell before the copy, as in a drive. A variable has one neighbor write
-  and otherwise only a write at the target, the relation must not include the target, and
-  no energy may read the variable. A relation that aliases on a short periodic axis
+  and otherwise only a write at the target, the neighborhood must not include the target, and
+  no energy may read the variable. A neighborhood that aliases on a short periodic axis
   (shorter than twice its radius plus one) is an error at build. The right side is evaluated once for each written site, so its cost scales with
-  the size of the relation. `SequentialCPM` runs the writes exactly. `CheckerboardCPM`
-  widens its spacing by the relation's radius, so no two work items read or write each
+  the size of the neighborhood. `SequentialCPM` runs the writes exactly. `CheckerboardCPM`
+  widens its spacing by the neighborhood's radius, so no two work items read or write each
   other's sites (exact per copy); on a minimal multi-seed case its kinetics match
   `SequentialCPM` within 20 % of the effect of the write (D-332 tier 2).

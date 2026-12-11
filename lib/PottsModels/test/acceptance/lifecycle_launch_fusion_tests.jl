@@ -30,7 +30,7 @@ const ON_DEVICE = PottsDevices.on_device()
     @kinds medium A
     @variables g(cell) = 0.0
     @lattice Lattice((48, 48); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A) => 2.0 * (volume - 30.0)^2
         contacts => 4.0
@@ -43,7 +43,7 @@ end
     @kinds medium A
     @variables g(cell) = 0.0
     @lattice Lattice((48, 48); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A) => 2.0 * (volume - 30.0)^2
         contacts => 4.0

@@ -44,7 +44,7 @@ for (i, (_, line)) in enumerate(CG_RULES),
     @eval @potts_model $(Symbol("CGShell", tag, i)) begin
         @kinds medium A
         @lattice $lat
-        @relations proposal = $CG_INPLANE
+        @neighborhoods proposal = $CG_INPLANE
         @energy cells => 0.0625 * (volume - 3)^2
         $line
         @sweep Metropolis(; temperature = 2.0)
@@ -54,7 +54,7 @@ end
 @eval @potts_model CGNoShellThin begin
     @kinds medium A
     @lattice $CG_THIN
-    @relations proposal = $CG_INPLANE
+    @neighborhoods proposal = $CG_INPLANE
     @energy cells => 0.0625 * (volume - 3)^2
     @sweep Metropolis(; temperature = 2.0)
 end
@@ -62,7 +62,7 @@ end
 @potts_model CGWindow begin
     @kinds medium A
     @lattice Lattice((24, 24); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy cells => 0.0625 * (volume - 60)^2
     @constraint connectivity(A; rule = Global(; window = 1))
     @sweep Metropolis(; temperature = 4.0)

@@ -152,7 +152,7 @@ keep a polarity `p(cell)[1:2]` as a running mean of the centroid's change in an
 
 ## Folds over neighborhoods
 
-Expressions can fold over the sites around a site with a generator over a relation:
+Expressions can fold over the sites around a site with a generator over a neighborhood:
 `sum`, `prod`, `mean`, `var`, `geomean`, `log1p_geomean`, `minimum`, `maximum`, `argmax`,
 `only`, `count`, `any`, `all`, with an optional `if` filter. `argmax(x[n] for n in …)`
 and `only(n for n in …)` give a site, and `only(x[n] for n in …)` gives the value;

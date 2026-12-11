@@ -644,7 +644,7 @@ _is_quantity_call(i) = i !== nothing && (i.role in SCOPES || i.role === :builtin
 `variable(x, scope; default, guess, options...)`: tag an `x(t)` variable with its scope.
 Without `default` the variable starts at 0.0 and is free for `@initialization_equations`;
 `guess` (MTK's guess metadata) seeds its initialization solve. A scope outside `SCOPES`
-names a relationship: `rest(bond)` is an edge variable of `@relationship
+names a relationship: `rest(bond)` is a link variable of `@relationship
 bond` (option `relationship = :bond`; `mtkcompile` checks the name). `rest(edge)` belongs to
 the model's only relationship.
 
@@ -720,7 +720,7 @@ function variable(
     u = Symbolics.unwrap(x)
     name = SymbolicUtils.iscall(u) ? nameof(SymbolicUtils.operation(u)) : nameof(u)
     haskey(options, :relationship) && scope !== :edge &&
-        throw(ArgumentError("variable `$name`: `relationship` applies to edge variables"))
+        throw(ArgumentError("variable `$name`: `relationship` applies to link variables"))
     for (k, v) in pairs(options)
         k in _VARIABLE_OPTIONS || throw(
             ArgumentError(
@@ -1347,14 +1347,14 @@ end
     _plain_fold(fold) -> fold
 
 `fold` for a generator over a plain Julia iterator inside a model. `argmax` and `only` are
-refused: over a relation or a population they give the element, while Julia's generator
+refused: over a neighborhood or a population they give the element, while Julia's generator
 form gives a position, so the same spelling would mean two things.
 """
 function _plain_fold(fold::F) where {F}
     (fold === argmax || fold === only) && throw(
         ArgumentError(
             "`$fold(x for … in itr)` over a plain Julia iterator inside a \
-                model: inside models this spelling folds over a relation, `cells`, \
+                model: inside models this spelling folds over a neighborhood, `cells`, \
                 `members` or `sites` and gives the element; write `argmax(f, itr)` or \
                 `only(itr)` for a plain collection"
         )
@@ -1377,7 +1377,7 @@ function _fold_options(op, kws)
             ArgumentError(
                 "`$op(…; $k = $(repr(v)))`: " * (
                     op === :var ? "`var` takes only `corrected = true | false`" :
-                        "`$op` over a relation or a population takes no keywords"
+                        "`$op` over a neighborhood or a population takes no keywords"
                 )
             )
         )
@@ -1456,14 +1456,15 @@ end
 log1p_geomean(itr) = expm1(sum(v -> log1p(max(zero(v), v)), itr) / length(itr))
 """`geomean(itr)`: geometric mean, zero if any value is zero (Niculescu et al. 2015)."""
 geomean(itr) = any(iszero, itr) ? zero(first(itr)) : exp(sum(log, itr) / length(itr))
-"""`mean(itr)`: arithmetic mean (a fold over relations inside models)."""
+"""`mean(itr)`: arithmetic mean (a fold over neighborhoods inside models)."""
 mean(itr) = sum(itr) / length(itr)
 """
-`var(itr; corrected = true)`: the variance of `itr` (a fold over relations and populations
-inside models), as `Statistics.var`: the sample variance with `corrected = true` (divided
-by `n - 1`), the population variance with `corrected = false` (by `n`). `NaN` for fewer
-than two values, or for no value with `corrected = false`; an empty input of a float type
-gives that type's `NaN`. Welford's one-pass update, stable in `Float32`.
+`var(itr; corrected = true)`: the variance of `itr` (a fold over neighborhoods and
+populations inside models), as `Statistics.var`: the sample variance with
+`corrected = true` (divided by `n - 1`), the population variance with `corrected = false`
+(by `n`). `NaN` for fewer than two values, or for no value with `corrected = false`; an
+empty input of a float type gives that type's `NaN`. Welford's one-pass update, stable in
+`Float32`.
 """
 function var(itr; corrected::Bool = true)
     y = iterate(itr)
@@ -1492,11 +1493,11 @@ end
 function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing, kws...)
     op = nameof(fold)
     op in FOLDS ||
-        throw(ArgumentError("`$op` is not a recognized fold over a relation; use one \
+        throw(ArgumentError("`$op` is not a recognized fold over a neighborhood; use one \
             of $FOLDS"))
     op === :pieces && !(a.relation isa ShellRelation) && _not_shell()
     adjacency === nothing || op === :pieces ||
-        throw(ArgumentError("`$op` over a relation takes no `adjacency`; only `pieces` \
+        throw(ArgumentError("`$op` over a neighborhood takes no `adjacency`; only `pieces` \
             does"))
     opts = if op === :pieces
         (;
@@ -1645,7 +1646,7 @@ const _KindArg = Union{Integer, KindClass}
 # ---------------------------------------------------------------------------------------
 # Domains, statements
 
-"""Energy domains: `cells(kinds...)`, `contacts`, `contacts(relation)`, `sites`."""
+"""Energy domains: `cells(kinds...)`, `contacts`, `contacts(neighborhood)`, `sites`."""
 struct CellDomain
     kinds::Vector{Int}
 end
@@ -1939,10 +1940,10 @@ end
 """
     shell(target)
 
-The target's neighbor shell as a relation for `pieces`, `distinct` and the other folds: the
-8 sites of the 3×3 box (square 2D), the 6 neighbors (hex), the 26 sites of the 3×3×3 box
-(3D), whatever the model's neighborhood. Periodic axes wrap; positions off a closed face are
-not part of it.
+The target's neighbor shell as a neighborhood for `pieces`, `distinct` and the other folds:
+the 8 sites of the 3×3 box (square 2D), the 6 neighbors (hex), the 26 sites of the 3×3×3
+box (3D), whatever the model's neighborhood. Periodic axes wrap; positions off a closed face
+are not part of it.
 """
 struct ShellRelation end
 const SHELL = ShellRelation()
@@ -1979,7 +1980,7 @@ The shell fold: the number of pieces (connected components) of the shell sites o
 (any cell expression; `0` for the medium), or of the shell sites where `cond` holds; two
 sites are joined when they are face neighbors (`:face`) or any neighbors (`:full`).
 `pieces(old, shell(target))` is the old `ring_arcs`/`local_components` for a cell. Only
-`shell` is a relation for `pieces` (no custom shells in v1).
+`shell` is a neighborhood for `pieces` (no custom shells in v1).
 
 The cell built-in: the number of connected components of the cell's sites under
 `adjacency` (0 for a dead cell), an exact tracker. In cell energies
@@ -2017,8 +2018,8 @@ end
 function _not_shell()
     throw(
         ArgumentError(
-            "pieces: the relation must be `shell` (`pieces(c, shell(target))`); " *
-                "no other relation is a shell in v1"
+            "pieces: the neighborhood must be `shell` (`pieces(c, shell(target))`); " *
+                "no other neighborhood is a shell in v1"
         )
     )
 end
@@ -2026,7 +2027,7 @@ end
 """
     distinct(body(n) for n in R(s) if cond(n))
 
-The number of distinct values of `body` over the in-domain sites of relation `R` (or
+The number of distinct values of `body` over the in-domain sites of neighborhood `R` (or
 `shell`) at `s` where `cond` holds; the medium's 0 is a value. `ring_cells` is
 `distinct(owner[n] for n in shell(target) if owner[n] != 0)`.
 """
@@ -2238,7 +2239,7 @@ move them (see `CheckerboardCPM`).
 @energy angles(chain) => ξ * curvature^2
 ```
 
-See also `edges`, `prev`, `next`.
+See also `links`, `prev`, `next`.
 """
 struct AngleDomain
     relationship::Symbol
@@ -2253,13 +2254,13 @@ function _angles(r)
     return AngleDomain(r.name)
 end
 """
-Energy domain `edges(rel)`: every link once; names `a`, `b` (cells), `distance`, edge
+Energy domain `links(rel)`: every link once; names `a`, `b` (cells), `distance`, link
 variables.
 """
 struct EdgeDomain
     relationship::Symbol
 end
-edges(r::RelationshipRef) = EdgeDomain(r.name)
+links(r::RelationshipRef) = EdgeDomain(r.name)
 
 """
     interfaces(k1, k2; max_neighbors = 16) => E
@@ -2268,10 +2269,10 @@ Energy domain: sum `E` over every pair of touching cells `a`, `b` with `kind[a]`
 and `kind[b]` in `k2`, once per pair (D-386, W5.3d).
 
 Two cells touch when at least one pair of their sites are neighbors over the model's
-`contact` relation. In `E`:
-- `common_surface_area` is the shared interface of the pair: the sum of the relation's
+`contact` neighborhood. In `E`:
+- `common_surface_area` is the shared interface of the pair: the sum of the neighborhood's
   weights over the links between the two cells (each unordered site pair once). A
-  weighted `contact` relation is refused, so here it is the number of such site pairs,
+  weighted `contact` neighborhood is refused, so here it is the number of such site pairs,
   the value `common_surface_area(a, b)` gives between sweeps (D-392).
   `common_surface_area(a, b)` is the same value.
 - `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
@@ -2317,7 +2318,7 @@ at about 10 times the device time on that lattice.
     (α[kind[b]] * eccentricity[b] * axis_distance(b, interface_centroid))
 ```
 
-See also `contacts`, `edges`.
+See also `contacts`, `links`.
 """
 struct InterfaceDomain
     kinds_a::Vector{Int}
@@ -2376,27 +2377,27 @@ function link_rule(action::Symbol, r::RelationshipRef, args...; when, every = no
 end
 
 """
-Bind each unscoped edge variable `x(edge)` of one model body, when the body is built
+Bind each unscoped link variable `x(edge)` of one model body, when the body is built
 (before `@extend` merges it with others, so a base's `rest(edge)` stays its own
-relationship's). A re-declaration of an edge variable of one of `bases` (the body's
+relationship's). A re-declaration of a link variable of one of `bases` (the body's
 `@extend`s) keeps that variable's relationship, whatever relationships the body declares;
 only its default is the body's. A new one binds to the body's only relationship (marked
 `implicit_relationship`, so a later functional `extend` over a base declaring it may still
 re-bind it); a body declaring several leaves it unscoped, and `mtkcompile` reports it as
-ambiguous. Two bases declaring one edge variable on different relationships is an
+ambiguous. Two bases declaring one link variable on different relationships is an
 `ArgumentError`.
 """
 function _bind_edge_scope(vars, rels, bases = ())
     # D-127: a payload column belongs to one relationship, so a re-declaration inherits it
     inherited = Dict{Symbol, Symbol}()
-    # edge variable → the base declaring it
+    # link variable → the base declaring it
     from = Dict{Symbol, Symbol}()
     for b in bases, (n, r) in _edge_relationships(_p(b, :variables))
         old = get!(inherited, n, r)
         old === r || throw(
             ArgumentError(
-                "bases `$(from[n])` and `$(nameof(b))` both declare edge variable " *
-                    "`$n`, on `$old` and `$r`; rename one (an edge variable belongs to \
+                "bases `$(from[n])` and `$(nameof(b))` both declare link variable " *
+                    "`$n`, on `$old` and `$r`; rename one (a link variable belongs to \
                         one relationship)"
             )
         )
@@ -2425,7 +2426,7 @@ function _bind_edge_scope(vars, rels, bases = ())
         )
     end
 end
-"""Edge variable name → relationship, for the edge variables among `xs` bound to one."""
+"""Link variable name → relationship, for the link variables among `xs` bound to one."""
 function _edge_relationships(xs)
     out = Dict{Symbol, Symbol}()
     for x in xs
@@ -2544,8 +2545,9 @@ function _neighbor_update(phase, eq::F, R, s, cond::C) where {F, C}
     )
     R isa Union{CorePotts.AbstractRelationSpec, RelationRef, ShellRelation} || throw(
         ArgumentError(
-            "@on_copy: `for n in $R($s)` does not iterate a relation; a neighbor write " *
-                "loops over a relation at the target, e.g. `for n in Moore(1)(target)`"
+            "@on_copy: `for n in $R($s)` does not iterate a neighborhood; a neighbor " *
+                "write loops over a neighborhood at the target, e.g. " *
+                "`for n in Moore(1)(target)`"
         )
     )
     n = _tag(
@@ -3219,7 +3221,7 @@ The lattice of a model, and the lattice that a layout is painted on.
 - `boundary`: the boundaries, one for all axes or one per axis (`Periodic()`, `Closed()`,
   …).
 - `spacing`: the site spacing, or `nothing`.
-- `neighborhood`: the contact relation spec (`Moore(1)`, …).
+- `neighborhood`: the contact neighborhood spec (`Moore(1)`, …).
 - `domain`: an irregular domain as a `Bool` mask (evaluated once from a predicate
   `x -> …`), or `nothing`.
 - `geometry`: `Square()` or `Hexagonal()`.
@@ -4270,10 +4272,10 @@ members(cl, kinds::_KindArg...) = MembersDomain(cl, _flat_kinds(kinds))
     neighbors(r; medium = false, max_neighbors)
 
 The fold domain of the distinct alive cells that touch the cell that reference `r` names
-over the contact relation (#172), in increasing cell number. A reference of 0 or of a dead
-cell gives no elements. The generator's variable is the neighbor, a reference: `x[n]`,
+over the contact neighborhood (#172), in increasing cell number. A reference of 0 or of a
+dead cell gives no elements. The generator's variable is the neighbor, a reference: `x[n]`,
 `kind[n]`, `common_surface_area(id, n)`. Bare names in the body keep naming the enclosing
-cell, as in a fold over a relation:
+cell, as in a fold over a neighborhood:
 `sum(common_surface_area(id, n) * (u[n] - u) for n in neighbors(id))`.
 
 By default the medium is not an element; `common_surface_area(r, 0)` is the interface with
@@ -4281,7 +4283,7 @@ the medium. With `medium = true` the medium is one more element, the reference 0
 only when the cell touches the medium: there `common_surface_area(id, n)` is the interface
 with the medium, a cell variable `x[n]` reads 0 and `kind[n]` is the medium kind. So
 `sum(common_surface_area(id, n) for n in neighbors(id; medium = true))` is the cell's
-perimeter on an unweighted contact relation.
+perimeter on an unweighted contact neighborhood.
 
 `argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of longest
 interface, or 0 when the cell has no neighbor; ties go to the lowest number. With
@@ -4345,8 +4347,8 @@ Symbolics.@register_symbolic cell_contact(a, b)
     common_surface_area(a, b)
 
 The shared interface of the cells that references `a` and `b` name: the sum of the
-contact relation's weights over the links `(s, s′)` with `s` in `a` and `s′` in `b`. On an
-unweighted relation it is the number of contact links. It is symmetric.
+contact neighborhood's weights over the links `(s, s′)` with `s` in `a` and `s′` in `b`.
+On an unweighted neighborhood it is the number of contact links. It is symmetric.
 `common_surface_area(a, 0)` is `a`'s interface with the medium, and the value is 0 for
 cells that do not touch, a dead referent, or `a == b`. It is read where `neighbors` is
 (between sweeps, #172), from the same contact table: a cell keeps at most `max_neighbors`
@@ -4354,7 +4356,7 @@ neighbors (default 16 in 2D, 32 in 3D), and a cell with more fails the run.
 
 In an `interfaces(k1, k2)` energy term, the bare `common_surface_area` (or
 `common_surface_area(a, b)`) is the same quantity for the term's pair `a`, `b`, read from
-the term's per-pair store (`max_neighbors` default 16; 2D only; an unweighted relation).
+the term's per-pair store (`max_neighbors` default 16; 2D only; an unweighted neighborhood).
 Elsewhere in copy-time scopes (energies, drives, constraints, `@on_copy`, the
 temperature) the name is refused (D-392). Between sweeps the bare name is refused: write
 `common_surface_area(a, b)`.
@@ -4609,7 +4611,7 @@ end
 
 """Names bound inside `@potts_model` bodies (the modeling vocabulary, not exported)."""
 const DSL = (;
-    cells, clusters, contacts = CONTACTS, sites = SITES, edges, new_contact, connectivity,
+    cells, clusters, contacts = CONTACTS, sites = SITES, links, new_contact, connectivity,
     no_extinction = NO_EXTINCTION, Global, Local, ArcOrPair, Simple, connected,
     shell = SHELL,
     pieces = PIECES, distinct = DISTINCT,

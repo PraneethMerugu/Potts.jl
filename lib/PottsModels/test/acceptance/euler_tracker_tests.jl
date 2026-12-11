@@ -446,7 +446,7 @@ for ((geom, periodic), (lat, prop, _)) in GEOMS
         @kinds medium A B
         @parameters ε = 0.0078125
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy begin
             cells => 0.25 * (volume - $V0)^2
             cells(A) => ε * euler
@@ -459,7 +459,7 @@ for ((geom, periodic), (lat, prop, _)) in GEOMS
     @eval @potts_model $(euler_name("Obs", geom, periodic)) begin
         @kinds medium A B
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy cells => 0.25 * (volume - $V0)^2
         $obs
         @sweep Metropolis(; temperature = 6.0)
@@ -469,7 +469,7 @@ for ((geom, periodic), (lat, prop, _)) in GEOMS
         @kinds medium A B
         @parameters ε = 0.0078125
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy begin
             cells => 0.25 * (volume - $V0)^2
             cells(A) => ε * surface
@@ -535,7 +535,7 @@ for (geom, periodic) in ((:square, true), (:cubic, false))
     @eval @potts_model $(euler_name("Divide", geom, periodic)) begin
         @kinds medium A B
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy cells => 0.25 * (volume - 24)^2
         @observed begin
             χ4(cell) ~ euler
@@ -582,7 +582,7 @@ for ((geom, periodic), (_, prop, _)) in GEOMS
             ρ = 0.125
         end
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy begin
             cells(A) => λ * (1 - euler)^2
             cells(B) => μ * euler(; adjacency = $(QuoteNode(full)))

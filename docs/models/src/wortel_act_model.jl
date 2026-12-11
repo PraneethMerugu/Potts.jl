@@ -9,7 +9,7 @@
         connected = false
     end
     @lattice Lattice(lattice; boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     #> kinds
     @kinds medium cell
     #> parameters

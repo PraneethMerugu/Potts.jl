@@ -694,7 +694,7 @@ end
         @potts_model IRel begin
             @kinds medium cell
             @lattice Lattice((36, 30))
-            @relations contact_pairs = Moore(2)
+            @neighborhoods contact_pairs = Moore(2)
             @energy interfaces(cell, cell) => common_surface_area
             @sweep Metropolis(; temperature = 6.0)
         end
@@ -703,7 +703,7 @@ end
         @potts_model IW begin
             @kinds medium cell
             @lattice Lattice((36, 30))
-            @relations contact = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+            @neighborhoods contact = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
             @energy interfaces(cell, cell) => common_surface_area
             @sweep Metropolis(; temperature = 6.0)
         end

@@ -49,7 +49,7 @@ SYSTEM[] = category_component()
     end
     @variables level(cell) = 0.0
     @observed total ~ sum(volume for n in cells)
-    @relations reach = Moore(2)
+    @neighborhoods reach = Moore(2)
     @lattice Lattice((12, 12))
     @energy cells => λ * (volume - 9.0)^2
     @sweep Metropolis(; temperature = 10.0)
@@ -242,7 +242,7 @@ end
                 quote
                     @extend CategoryBase()
                     @parameters reach = 5.0
-                end, "reach", "relation", "parameter"
+                end, "reach", "neighborhood", "parameter"
             ) === :ok
             @test ext(
                 quote
@@ -351,7 +351,7 @@ end
             m = category_model(
                 quote
                     @extend CategoryBase()
-                    @relations reach = Moore(1)
+                    @neighborhoods reach = Moore(1)
                 end
             )
             @test getfield(getfield(m, :part), :relations)[:reach] == Moore(1)

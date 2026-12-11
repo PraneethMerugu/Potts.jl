@@ -108,7 +108,7 @@ const CS_W = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
 @potts_model CsWSurf begin
     @kinds medium A
     @lattice Lattice((120, 120); boundary = Periodic(), neighborhood = CS_W)
-    @relations contact = CS_W
+    @neighborhoods contact = CS_W
     @energy begin
         cells => (volume - 40.0)^2 + 0.2 * (surface - 70.0)^2
         contacts => 3.0 * weight * (kind != neighbor_kind)

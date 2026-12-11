@@ -57,7 +57,7 @@ See also [`openvt_monolayer_state`](@ref), [`OpenVTReferenceMonolayer`](@ref).
     end
     @variables V_target(cell) = A₀
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]

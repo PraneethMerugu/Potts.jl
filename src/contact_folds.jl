@@ -24,14 +24,14 @@ const _CONTACT_PARTNER = _tag(
 A contact fold as [`Potts.updates`](@ref), [`Potts.hamiltonian`](@ref) and
 [`Potts.drives`](@ref) print it.
 
-The fold is `count(pred for _ in contacts(relation))` in cell scope: the number of the
+The fold is `count(pred for _ in contacts(neighborhood))` in cell scope: the number of the
 cell's contact pairs over `relation` whose partner satisfies `pred`. It is symbolic only:
 it describes the fold, and a call on numbers throws an `ArgumentError`.
 
 # Arguments
 - `contact_partner`: the fold's bound variable.
 - `pred`: `true`, or an expression of the partner's kind `neighbor_kind`.
-- `relation::Symbol`: the relation's name (`:contact` for `contacts`).
+- `relation::Symbol`: the neighborhood's name (`:contact` for `contacts`).
 
 # Returns
 - A symbolic term (on symbolic arguments).
@@ -173,8 +173,8 @@ function _contact_folds(sys::PottsSystem)
 end
 
 """
-The contact-count trackers of a compiled model: `(name, relation, mask)` per fold, the
-relation `:contact` (the contact neighborhood) or a relation declared in `@relations`.
+The contact-count trackers of a compiled model: `(name, relation, mask)` per fold, with
+the contact neighborhood `:contact` or a neighborhood declared in `@neighborhoods`.
 """
 _contact_trackers(c::CompiledPottsSystem) = getfield(c, :contact_trackers)
 
@@ -196,7 +196,7 @@ function _check_contact_folds(sys::PottsSystem, relations, contact_spec, lat)
     folds = _contact_folds(sys)
     isempty(folds) && return none
     haskey(relations, :contact_counts) &&
-        throw(PottsCompileError("the relation name `contact_counts` is reserved"))
+        throw(PottsCompileError("the neighborhood name `contact_counts` is reserved"))
     _walk(_p(sys, :sweep).temperature) do y
         i = info(y)
         i !== nothing && i.role === :contact_count && throw(
@@ -213,21 +213,21 @@ function _check_contact_folds(sys::PottsSystem, relations, contact_spec, lat)
     for (name, rel, pred) in folds
         rel === :contact || haskey(relations, rel) || throw(
             PottsCompileError(
-                "`count(… for _ in contacts($rel))`: relation `$rel` is not declared in \
-                    @relations"
+                "`count(… for _ in contacts($rel))`: neighborhood `$rel` is not declared \
+                    in @neighborhoods"
             )
         )
         r = CorePotts.relation(_fold_spec(rel, relations, contact_spec), lat)
         CorePotts.has_origin(r) && throw(
             PottsCompileError(
                 "`count(… for _ in contacts$(rel === :contact ? "" : "($rel)"))`: " *
-                    "the relation includes the origin (a site is not its own partner)"
+                    "the neighborhood includes the origin (a site is not its own partner)"
             )
         )
         CorePotts.is_symmetric(r) || throw(
             PottsCompileError(
                 "`count(… for _ in contacts$(rel === :contact ? "" : "($rel)"))`: " *
-                    "the relation is not symmetric (each offset needs its negation)"
+                    "the neighborhood is not symmetric (each offset needs its negation)"
             )
         )
         push!(trackers, (name, rel, _fold_mask(pred, nk, name)))

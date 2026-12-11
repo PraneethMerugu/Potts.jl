@@ -557,7 +557,7 @@ define(
             @energy begin
                 cells(endothelial) => 1.0 * (volume - V₀[kind])^2
                 contacts => J[kind, neighbor_kind]
-                edges(bond) => 0.05 * (distance - 5.0)^2
+                links(bond) => 0.05 * (distance - 5.0)^2
             end
             @divide cells(endothelial) when = (mcs == 1) && (volume >= 26)
             @link bond when = new_contact(a, b) && (kind[a] ∈ endothelial) &&
@@ -577,7 +577,7 @@ define(
     @energy begin
         cells(tip, stalk) => 1.0 * (volume - V₀[kind])^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => 0.05 * (distance - 5.0)^2
+        links(bond) => 0.05 * (distance - 5.0)^2
     end
     @divide cells(tip, stalk) when = (mcs == 1) && (volume >= 26)
     @link bond when = new_contact(a, b) && ((kind[a] == tip) || (kind[a] == stalk)) &&

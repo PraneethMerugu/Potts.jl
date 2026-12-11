@@ -784,7 +784,7 @@ end
         @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
         @energy begin
             cells => (volume - 4)^2
-            edges(chain) => (distance - 2)^2
+            links(chain) => (distance - 2)^2
         end
         @on_copy partner[new] ~ partner[old]
         @sweep Metropolis(; temperature = 8.0)
@@ -800,7 +800,7 @@ end
         @lattice Lattice((48, 32); boundary = Closed(), neighborhood = Moore(1))
         @energy begin
             cells => (volume - 4)^2
-            edges(chain) => (distance - 2)^2
+            links(chain) => (distance - 2)^2
         end
         @drive copy => 4.0 * centroid(partner[new], 1)
         @on_copy partner[new] ~ other[old]

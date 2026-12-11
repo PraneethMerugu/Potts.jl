@@ -18,7 +18,7 @@ The result is `θ` times the number of unordered neighbor pairs `{i, j}` under
 paper, so the factor 2 of the ordered sum cancels. The default shell is the paper's
 fourth-nearest neighborhood (p. 5822). Pairs wrap on `Periodic()` axes; a pair that leaves
 a `Closed()` axis, or the lattice mask, does not exist. Every owner counts, the medium (0)
-included. Weights of a `Weighted` relation are ignored.
+included. Weights of a `Weighted` neighborhood are ignored.
 
 # Arguments
 - `σ::AbstractArray{<:Integer, N}`: the ownership.

@@ -40,7 +40,7 @@ lighter teaching example. The benchmark's reference model is `OpenVTReferenceMon
     end
     @variables V_target(cell) = A₀
     @lattice Lattice((80, 80); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]

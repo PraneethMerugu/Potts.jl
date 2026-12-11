@@ -1,4 +1,4 @@
-# [Lattices and relations: `@lattice`, `@relations`](@id manual-lattice)
+# [Lattices and neighborhoods: `@lattice`, `@neighborhoods`](@id manual-lattice)
 
 ## The lattice
 
@@ -9,7 +9,7 @@ grid:
 |---|---|---|
 | `dims` | `(nx, ny)` or `(nx, ny, nz)`; 1D, 2D and 3D work | — |
 | `boundary` | `Periodic()` or `Closed()`, one for all axes or a tuple per axis | `Periodic()` |
-| `neighborhood` | the contact (and surface) relation, see below | `Moore(1)` |
+| `neighborhood` | the contact (and surface) neighborhood, see below | `Moore(1)` |
 | `spacing` | site size per axis, used by `position` and the field Laplacian | 1 |
 | `domain` | a `Bool` array, or a function `x -> condition`, restricting the lattice | whole box |
 | `geometry` | `Square()` (cubic in 3D) or `Hexagonal()` (2D) | `Square()` |
@@ -59,7 +59,7 @@ site itself (zero flux). The face conditions of a `PDESystem` are an error there
     @kinds medium dark light
     @parameters J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
     @lattice Lattice((30, 30); geometry = Hexagonal(), neighborhood = Hex(2))
-    @relations proposal = Hex(1)
+    @neighborhoods proposal = Hex(1)
     @energy begin
         cells(dark, light) => (volume - 19)^2
         contacts => J[kind, neighbor_kind]
@@ -80,9 +80,9 @@ The plot shows the axial array; the cells are compact on the hexagonal lattice.
 
 ## Neighborhoods
 
-A neighborhood (a **relation**) is a set of offsets:
+A **neighborhood** is a set of offsets:
 
-| Relation | Offsets | 2D count | 3D count |
+| Neighborhood | Offsets | 2D count | 3D count |
 |---|---|---|---|
 | `VonNeumann(k)` | Manhattan distance ≤ k | 4 (k = 1) | 6 |
 | `Moore(k)` | Chebyshev distance ≤ k | 8 (k = 1), 24 (k = 2) | 26 |
@@ -94,26 +94,26 @@ A neighborhood (a **relation**) is a set of offsets:
 `include_self = true` adds the zero offset, for folds over a site and its neighbors (the
 Act model's geometric mean).
 
-## Relation roles: `@relations`
+## Neighborhood roles: `@neighborhoods`
 
-A model uses relations in three roles:
+A model uses neighborhoods in three roles:
 
 - **contact**: the pairs of `contacts` energy terms and the bonds counted by `surface`; set
   by `@lattice … neighborhood = …`.
 - **proposal**: where a copy comes from: a random neighbor of the target site in this
-  relation. The default is the first shell (`VonNeumann(1)`: 4 in 2D, 6 in 3D).
+  neighborhood. The default is the first shell (`VonNeumann(1)`: 4 in 2D, 6 in 3D).
   `proposal = UnlikeNeighbor(Moore(1))` draws among the neighbors in other cells only
   (see [Proposal laws](@ref manual-algorithms-proposal-laws)).
-- **named relations**, used by `contacts(name)` terms and by folds such as
+- **named neighborhoods**, used by `contacts(name)` terms and by folds such as
   `sum(c[n] for n in name(site))`.
 
 ```@example lattice
 @potts_model Roles begin
     @kinds medium cell
     @lattice Lattice((40, 40); neighborhood = Moore(1))
-    @relations begin
+    @neighborhoods begin
         proposal = Moore(1)           # copy from any of the 8 neighbors
-        far = EuclideanBall(3.0)               # a named relation
+        far = EuclideanBall(3.0)               # a named neighborhood
     end
     @energy begin
         Volume(cell; target = 25.0, strength = 1.0)
@@ -127,6 +127,6 @@ prob = PottsProblem(roles, layout(Tiling((5, 5); region = (11:30, 11:30), kinds 
 solve(prob, SequentialCPM(); save_everystep = false).retcode
 ```
 
-The algorithm can also override the proposal relation per solve:
-`SequentialCPM(; proposal = Moore(1))`. Widening the contact relation never widens the
+The algorithm can also override the proposal neighborhood per solve:
+`SequentialCPM(; proposal = Moore(1))`. Widening the contact neighborhood never widens the
 proposals.

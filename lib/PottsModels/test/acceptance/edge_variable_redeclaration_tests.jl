@@ -8,7 +8,7 @@
 #     variable to change its default (`@variables rest(edge) = 9.0`, the D-114 override
 #     idiom) while adding one relationship of its own (`tether`) therefore moves `rest` to
 #     `tether`, and `mtkcompile` fails on the BASE's term:
-#       "edges(bond) reads `rest`, an edge variable of relationship `tether`"
+#       "links(bond) reads `rest`, an edge variable of relationship `tether`"
 #     With no relationship of its own over a two-relationship base, or with two of its own,
 #     the re-declaration stays unscoped and `mtkcompile` calls it "ambiguous". An explicit
 #     re-scope (`rest(tether)` over a base `rest(bond)`) is accepted by the constructor and
@@ -64,7 +64,7 @@ using Potts: CorePotts
     @energy begin
         cells(blob) => (volume - 36.0)^2
         contacts => 16.0
-        edges(bond) => k * (distance - rest)^2
+        links(bond) => k * (distance - rest)^2
     end
     @sweep Metropolis(; temperature = T)
 end
@@ -77,14 +77,14 @@ end
         len(tether) = 18.0
     end
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # a two-relationship base (the `relationships_tests.jl` SpringTether pattern; works today)
 @potts_model Two begin
     @extend base = Spring()
     @variables len(tether) = 18.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A, one relationship of its own: the reviewer's case
 @potts_model Redeclare begin
@@ -94,7 +94,7 @@ end
         len(tether) = 18.0
     end
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A, the same with the base name bound (`@extend rest = …`, D-114)
 @potts_model RedeclareBound begin
@@ -104,7 +104,7 @@ end
         len(tether) = 18.0
     end
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A, no relationship of its own over a two-relationship base: both inherited variables
 @potts_model RedeclareOverTwo begin
@@ -131,14 +131,14 @@ end
     end
     @relationship tether(cell, cell) capacity = 1
     @relationship glue(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A: the extension's own term reads the re-declared (still `bond`'s) variable
 @potts_model RedeclareOwnRead begin
     @extend base = Spring()
     @variables rest(edge) = 9.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - rest)^2
+    @energy links(tether) => 1.5 * (distance - rest)^2
 end
 # A: explicit re-scope to another relationship, read by the base's term
 @potts_model Rescope begin
@@ -173,7 +173,7 @@ end
     @extend base = Spring()
     @variables len(edge) = 18.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 @potts_model NewAmbiguous begin                 # two own relationships: ambiguous
     @extend base = Spring()

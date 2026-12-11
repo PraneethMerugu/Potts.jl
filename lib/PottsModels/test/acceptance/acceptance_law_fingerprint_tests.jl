@@ -33,8 +33,8 @@
 #     CheckerboardCPM `init` (pinned below as a control; passes on the base). The
 #     algorithm-level `acceptance` override is a run choice too and is not pinned either
 #     way.
-#   OUT OF SCOPE (reported, not checked here): the `@relations proposal`
-#   and `@relations contact` neighbourhoods are not fingerprinted either (Moore(1) vs the
+#   OUT OF SCOPE (reported, not checked here): the `@neighborhoods proposal`
+#   and `@neighborhoods contact` neighbourhoods are not fingerprinted either (Moore(1) vs the
 #   default fingerprint alike on 432a0a74); WortelAct, OpenVT and Merks set
 #   `proposal = Moore(1)`, so hashing a non-default proposal would move their pins, which
 #   this item keeps.
