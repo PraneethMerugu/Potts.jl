@@ -873,7 +873,8 @@ end
                     141, 10, (402, 402), 1024,
                 ),
             )
-            σ = layout(merks2008_sprout_layout(; rounds, divisions, seed = 90_103), G)[1].second
+            l = merks2008_sprout_layout(; rounds, divisions, seed = 90_103)
+            σ = layout(l, G)[1].second
             @test length(unique(σ[σ .>= 2])) == n
         end
     end

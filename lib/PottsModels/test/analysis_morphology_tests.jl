@@ -258,7 +258,8 @@ end
     # without the alignment test, 4 and 5 join
     @test AN.contact_components(AN.pair_graph(near, 6), 1:6) == [[1, 2, 3], [4, 5], [6]]
     # negative control: a predicate that never holds leaves singletons
-    @test AN.contact_components(AN.pair_graph((i, j) -> false, 4), 1:4) == [[1], [2], [3], [4]]
+    @test AN.contact_components(AN.pair_graph((i, j) -> false, 4), 1:4) ==
+        [[1], [2], [3], [4]]
     @test AN.pair_graph((i, j) -> true, 0) == Vector{Int}[]
     @test_throws TypeError AN.pair_graph((i, j) -> 1, 2)
     @test_throws ArgumentError AN.pair_graph((i, j) -> true, -1)

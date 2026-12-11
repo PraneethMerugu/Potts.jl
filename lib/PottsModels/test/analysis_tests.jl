@@ -130,12 +130,12 @@ end
     end
 end
 
-@testitem "Analysis: cell_graph, reachable, contact_components and centroids against brute \
-    force" setup = [AnalysisSetup] tags = [
+@testitem "Analysis: cell_graph, reachable, contact_components and centroids against \
+    brute force" setup = [AnalysisSetup] tags = [
     :pottsmodels, :core,
 ] begin
-    @testset "Analysis: cell_graph, reachable, contact_components and centroids against brute \
-        force" begin
+    @testset "Analysis: cell_graph, reachable, contact_components and centroids against \
+        brute force" begin
         rng = MersenneTwister(7)
         for rep in 1:20, per in ((false, false), (true, false), (true, true))
             σ = rand(rng, 0:12, 11, 8)

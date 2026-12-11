@@ -29,7 +29,8 @@ export graner_glazier_state, graner_glazier_aggregate, akeeb_state, akeeb_layout
     akeeb_contacts, akeeb_observables,
     akeeb_phenotype, openvt_monolayer_state, merks_state, openvt_reference_state,
     merks_layout, merks2006_layout,
-    merks2008_sprout_layout, merks2008_denovo_layout, sheared_foam_state, fortuna_dims, fortuna_state
+    merks2008_sprout_layout, merks2008_denovo_layout, sheared_foam_state, fortuna_dims,
+    fortuna_state
 export openvt_chain, openvt_release, spring_dashpot_width
 
 include("analysis/Analysis.jl")

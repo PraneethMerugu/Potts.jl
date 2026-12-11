@@ -182,7 +182,10 @@ end
             @test Base.isexported(PottsModels.Analysis, n)
         end
         # D-395 N15, N16: `*_layout` returns a layout, `*_state` an operating point
-        for n in (:fortuna_state, :fortuna_dims, :merks2008_sprout_layout, :merks2008_denovo_layout)
+        for n in (
+                :fortuna_state, :fortuna_dims, :merks2008_sprout_layout,
+                :merks2008_denovo_layout,
+            )
             @test Base.isexported(PottsModels, n)
         end
         @test Base.isexported(PottsModels.Analysis, :contact_components)
@@ -190,7 +193,8 @@ end
         for n in (:lookup, :D, :Fields)
             @test Base.ispublic(Potts, n) && !Base.isexported(Potts, n)
         end
-        @test Base.ispublic(CorePotts, :link_store) && !Base.isexported(CorePotts, :link_store)
+        @test Base.ispublic(CorePotts, :link_store) &&
+            !Base.isexported(CorePotts, :link_store)
     end
 end
 

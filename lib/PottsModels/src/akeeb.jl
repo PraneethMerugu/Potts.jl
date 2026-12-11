@@ -329,8 +329,9 @@ leader). The metrics follow `docs/design/research/model-specs/10_akeeb_invasion.
   `cluster_leaders` and `cluster_followers` give each counted cluster's leaders and
   followers, clusters ordered by their smallest cell number.
 
-It is built from [`PottsModels.Analysis`](@ref): `cell_graph`, `reachable`, `contact_components`,
-`centroids`, `column_tops`, `trapezoid_integral`, `find_peaks` and `merge_peaks`.
+It is built from [`PottsModels.Analysis`](@ref): `cell_graph`, `reachable`,
+`contact_components`, `centroids`, `column_tops`, `trapezoid_integral`, `find_peaks` and
+`merge_peaks`.
 
 # Arguments
 - `σ::AbstractMatrix{Integer}`: the ownership, with at least 2 rows in `y`.

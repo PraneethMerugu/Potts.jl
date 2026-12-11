@@ -484,8 +484,8 @@ Build the Merks 2008 model of contact-inhibited chemotaxis in de novo and sprout
 blood-vessel growth.
 
 The kinds are `medium`, `endothelial` and `border[frozen]`; start it with
-[`merks2008_sprout_layout`](@ref) (Figs. 4–11) or [`merks2008_denovo_layout`](@ref) (Fig. 2). The model
-follows Variant CI of `docs/design/research/model-specs/01_merks.md`.
+[`merks2008_sprout_layout`](@ref) (Figs. 4–11) or [`merks2008_denovo_layout`](@ref)
+(Fig. 2). The model follows Variant CI of `docs/design/research/model-specs/01_merks.md`.
 
 - Energy (Eq. 2): `Σ J(1 − δ)` over the 20 neighbors of `NeighborOrder(4)` (first to
   fourth order, the files' `neighbours = 3`), and `λ (a − A)²` for every endothelial cell.

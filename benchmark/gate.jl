@@ -323,7 +323,8 @@ function cases(T)
         "merks2008_202" =>
             () -> PottsProblem(
             Merks2008(; name = :m8),
-            [Potts.layout(merks2008_sprout_layout(), (202, 202)); :t_relax => 0.0], (0, 10^6); T,
+            [Potts.layout(merks2008_sprout_layout(), (202, 202)); :t_relax => 0.0],
+            (0, 10^6); T,
             field_solver = ExplicitEuler(substeps = 15)
         ),
         "divisions_100" =>

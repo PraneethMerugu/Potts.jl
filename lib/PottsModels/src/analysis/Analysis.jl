@@ -28,7 +28,8 @@ profiles after a simulation, never inside a Monte Carlo step.
 - Skeletons of 2D masks: [`skeletonize`](@ref), [`skeleton_graph`](@ref) and
   [`skeleton_counts`](@ref) (tips, junctions, branches, loops).
 - Clusters: percolation with [`spanning_cluster`](@ref) and [`percolates`](@ref), and the
-  graph of a pairwise predicate [`pair_graph`](@ref) (clusters by [`contact_components`](@ref)).
+  graph of a pairwise predicate [`pair_graph`](@ref) (clusters by
+  [`contact_components`](@ref)).
 - Sprouts: [`sprout_length`](@ref), [`width_profile`](@ref), [`sprout_thickness`](@ref).
 - Lineage trees from birth records or a solution's division log: [`lineage`](@ref),
   [`clone_sizes`](@ref).
@@ -47,8 +48,8 @@ using Potts: Closed, Lattice, NeighborOrder, Periodic, PottsSolution, VonNeumann
 
 export find_peaks, peak_prominences, peak_widths, merge_peaks, column_tops,
     trapezoid_integral, cell_graph, reachable,
-    contact_components, centroids, chain_centroids, chain_width, crossing_time, relaxation_mse,
-    near_edge
+    contact_components, centroids, chain_centroids, chain_width, crossing_time,
+    relaxation_mse, near_edge
 export concave_hull
 export welch_test, welch_test_table
 export stored_energy, side_counts, contact_changes, t1_events, topology_distribution,
