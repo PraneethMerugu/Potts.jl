@@ -16,7 +16,7 @@ Core numerical kernel architecture in `lib/CorePotts` and `lib/LatticeFields`.
 ## 2. Lifecycle Pipeline (`D-351`, `D-352`, `W1.1`–`W1.10`)
 
 - **Single staged pipeline (`W1.8`, merged 2026-12-01):** `lifecycle_planner.jl` and `fused_lifecycle_max_*` are deleted (`D-351`, `D-352`). Every lifecycle event runs through `lifecycle_pipeline.jl` (reduce-then-scan allocation, two-pass site walk, 9+ launches per busy round, paired 32-bit sums everywhere `D-364`, 1-count quiet-round readback `D-365`).
-- **`@convert` (`D-356`, `D-366`):** Speculative slots, decide-then-allocate, simultaneous chains/cycles in one round, `Int64` birth serials. Still excludes pieces and cluster surfaces on `@convert`; exact-write `@convert` (`Rational`) uses `convert.jl`.
+- **`@convert_sites` (`D-356`, `D-366`):** Speculative slots, decide-then-allocate, simultaneous chains/cycles in one round, `Int64` birth serials. Still excludes pieces and cluster surfaces on `@convert_sites`; exact-write `@convert_sites` (`Rational`) uses `convert.jl`.
 - **Clusters & Transitions (`D-348`, `D-357`, `D-361`):** Clusters divide whole (walked prefix ends at cluster boundary) and re-root in-round. Transition rules launch on pre-round state (`D-361`), and kind-scoped component state stays dormant across `@transition` (`D-348`).
 - **Remaining lifecycle waves:**
   - `W1.9`: Device division log (`P6.13`, `D-350`).
@@ -30,7 +30,7 @@ Core numerical kernel architecture in `lib/CorePotts` and `lib/LatticeFields`.
 
 - **Connectivity (`D-189`, `D-191`, `D-201`):** `Local()` (CC3D rule, default) is irreversible and causes 3D surface locking / volume overshoot and 2D `:full` checkerboard freezing—recommend `Simple()` or `Global()` for 3D models (`local-connectivity-3d-bias`). Shell quantities reject periodic axes of length 1 (`D-201`).
 - **Proposal laws (`D-358`, `W0.4`):** `UnlikeNeighbor`, `MetropolisHastings`, and `attempts = k` merged (`skip_interior` needs no `n/n′` factor).
-- **64-bit / large lattice limits (`D-253`, `P6.0cd`):** `site_index_type` widens site lists/mask counters/`@convert` scratch/flood stacks to `Int64` above `2³¹ - 1` sites (Metal refuses > `2³¹` varying masks/`@convert` due to no `Int64` atomics). Lockless `_block_lid` / `Int32` block ids (`checkerboard.jl:109,120`) and cell ids/volumes remain `Int32` (unaudited for 110 GB `P6.0cd` target).
+- **64-bit / large lattice limits (`D-253`, `P6.0cd`):** `site_index_type` widens site lists/mask counters/`@convert_sites` scratch/flood stacks to `Int64` above `2³¹ - 1` sites (Metal refuses > `2³¹` varying masks/`@convert_sites` due to no `Int64` atomics). Lockless `_block_lid` / `Int32` block ids (`checkerboard.jl:109,120`) and cell ids/volumes remain `Int32` (unaudited for 110 GB `P6.0cd` target).
 
 ## 4. Codegen & Kernel Rules (`INTERNALS §5`, `D-046`, `D-316`)
 

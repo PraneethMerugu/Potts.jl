@@ -450,7 +450,7 @@ See also [`atomic_add!`](@ref).
 Add `v`, converted to `eltype(a)`, to `a[j]` atomically.
 
 An index outside `1:length(a)` is skipped: `0` (the medium) and stale indices write
-nothing. Generated `@convert` transfers and writes use it.
+nothing. Generated `@convert_sites` transfers and writes use it.
 
 # Arguments
 - `a::AbstractVector`: the target array, on the host or a device.

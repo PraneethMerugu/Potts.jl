@@ -1854,14 +1854,14 @@ function _cell_history(st::CorePotts.CPMState, depths)
     )
 end
 
-# Cell serials and spare slots: a model that divides or allocates by `@convert`
+# Cell serials and spare slots: a model that divides or allocates by `@convert_sites`
 function _numbers_cells(c::CompiledPottsSystem)
     return !isempty(getfield(c, :divisions)) || !isempty(_p(getfield(c, :sys), :converts))
 end
 # Cell serials kept: a model that allocates cells and reads `birth` (`uses_birth`:
-# `birth`, `sibling`, `@convert`). Decided when the model is compiled; the state's `birth`
-# column and `NEXT_BIRTH` counter carry it to the lifecycle and the `@convert` passes
-# (`births = nothing` without them, the serial pass skipped).
+# `birth`, `sibling`, `@convert_sites`). Decided when the model is compiled; the state's
+# `birth` column and `NEXT_BIRTH` counter carry it to the lifecycle and the `@convert_sites`
+# passes (`births = nothing` without them, the serial pass skipped).
 _tracks_births(c::CompiledPottsSystem) = _numbers_cells(c) && getfield(c, :uses_birth)
 
 # a cell-variable default that reads the built-in `kind` (E1)
@@ -1872,9 +1872,9 @@ function _kind_default(v)
 end
 _substitute_kind(v, k) = Symbolics.substitute(v, Dict(_unwrap(B.kind) => k))
 
-# The scratch of `@convert` passes (`CorePotts.convert_scratch`), made where the state
-# lives; a model without `@convert`, or a state that has all of it, is returned as is. A
-# state saved by an earlier version (with the pass flags but without the compound writes'
+# The scratch of `@convert_sites` passes (`CorePotts.convert_scratch`), made where the state
+# lives; a model without `@convert_sites`, or a state that has all of it, is returned as is.
+# A state saved by an earlier version (with the pass flags but without the compound writes'
 # sum columns, or with fewer rows than the model's writes) gets the missing cell columns:
 # they are scratch, zero between passes, so nothing of the run is lost; the flags' counts
 # are kept.
@@ -2402,7 +2402,7 @@ function CorePotts.remake_state(
     )
 end
 
-# `@convert`: the allocations deferred for want of a free slot and the candidates that
+# `@convert_sites`: the allocations deferred for want of a free slot and the candidates that
 # waited for the site walk's bound, as `stats.lifecycle` counts them over the run
 # (reported once per solve, as the lifecycle's deferrals)
 function _report_converts(info::PottsModelInfo, integ)
@@ -2410,13 +2410,14 @@ function _report_converts(info::PottsModelInfo, integ)
     deferred, waited = s.conversions_deferred, s.conversions_waited
     name = nameof(info.csys)
     deferred > 0 &&
-        @warn "@convert in $name: $deferred allocation(s) deferred: all " *
+        @warn "@convert_sites in $name: $deferred allocation(s) deferred: all " *
         "$(length(integ.state.cell.kind)) cell slots are in use (only entities that " *
         "convert a site take a slot, in the order of their cell ids; the others convert \
             nothing that MCS). Pass a larger `capacity`."
     waited > 0 &&
-        @warn "@convert in $name: $waited candidate(s) waited: the round's cells span \
-            more sites than the site walk takes in one round; they convert nothing that MCS"
+        @warn "@convert_sites in $name: $waited candidate(s) waited: the round's cells \
+            span more sites than the site walk takes in one round; they convert nothing \
+            that MCS"
     return nothing
 end
 

@@ -350,10 +350,10 @@ using Potts, Test
         @divide cells(A, B) when = (mcs >= 1) && (tag == 0),
             normal = (o[1] + ifelse(mcs >= 3, 1.0, 0.0), o[2]),
             side = CanonicalSide(),
-            m => Split(), q => 7.0, tag => 1.0, kind => C
+            m => Halve(), q => 7.0, tag => 1.0, kind => C
     else
         @divide cells(A, B) when = mcs == 1, normal = o, side = CanonicalSide(),
-            m => Split(), q => 7.0, tag => 1.0, kind => C
+            m => Halve(), q => 7.0, tag => 1.0, kind => C
     end
     @sweep Metropolis(; temperature = 1.0e-9)
 end

@@ -395,7 +395,7 @@ end
         @test (@allocated step!(integ)) == 0
     end
     # a lag of a range draw is refused as a draw (D-292), like `rand()`'s
-    for ex in (:(window_mean(rand(1:6), 10)), :(Pre(rand(1:6), 1)))
+    for ex in (:(window_mean(rand(1:6), 10)), :(lag(rand(1:6), 1)))
         e = try
             _df_build(:(@after_mcs x ~ $ex))
             nothing

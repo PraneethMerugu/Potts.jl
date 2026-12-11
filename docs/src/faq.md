@@ -37,7 +37,7 @@ the edge attracts it. Do one of these:
 
 - Use a periodic boundary.
 - Start the cells away from the edges.
-- Surround the lattice with a `Frame` of a frozen kind whose contact energies keep cells off
+- Surround the lattice with a `Border` of a frozen kind whose contact energies keep cells off
   the obstacle (see [Tutorial 4](@ref tutorial-layouts)).
 
 A cell does not spread on the obstacle when

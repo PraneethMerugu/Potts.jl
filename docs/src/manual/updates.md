@@ -35,7 +35,7 @@ using Potts.Layouts
     @on_copy hits[target] += 1                         # count accepted copies per site
     @after_mcs begin
         age ~ Pre(age) + 1
-        lagged ~ Pre(ticks, 3)                         # ticks, three MCS ago
+        lagged ~ lag(ticks, 3)                         # ticks, three MCS ago
         noise ~ rand()                                  # a fresh uniform number per cell
         smooth ~ window_mean(noise, 10)                 # its mean over the last 10 MCS
         mean_hits ~ integral(hits) / volume             # mean over the cell's sites
@@ -82,19 +82,20 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   commits one copy at a time, so there every form gives the written value.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
-- **Lags.** `Pre(x, k)` is the value of a site, field, cell or model variable at the end of
-  the MCS `k` before the current one (`k` ≥ 1). Before the run started, a lag is the initial
-  value. A cell made during the run (by a division or `@convert`, also in a slot a dead cell
+- **Lags.** `lag(x, k)` is the value of a site, field, cell or model variable at the end of
+  the MCS `k` before the current one (`k` ≥ 1). It is not `Pre(x)`: `lag(x, 1)` differs
+  from `Pre(x)` when `x` changed earlier in the same MCS. Before the run started, a lag is
+  the initial value. A cell made during the run (by a division or `@convert_sites`, also in a slot a dead cell
   left) starts its own history: until its first MCS boundary, its lags read its current
   value (as stored when the lag is read); after it, a lag that reaches back past that
   boundary reads the value the cell had there. A division daughter does not inherit the
   mother's history; the mother keeps hers. The operand of a lag reads variables,
   parameters and constants only; a lag may sit in a fold, as in
-  `sum(Pre(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), link
+  `sum(lag(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), link
   variables, `integral(…)`, folds over cells, random draws and references have no
   history; store them in a variable and lag that.
 - **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
-  current value included: `(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`. The window counts
+  current value included: `(x + lag(x, 1) + … + lag(x, n - 1)) / n`. The window counts
   MCS, whatever the cadence of the update that writes `x`. Early in the run, and early in a
   new cell's life, the lags read the values above, so the mean is always over `n` values;
   gate on `mcs` (or on an age variable) to use another value until the window is full, for
@@ -293,13 +294,13 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   type is stored as `±Inf`, and the run warns and names the variable. The other sums over
   sites are exact too, and also
   the same on the CPU and on a device: `surface` and `cluster_surface` over a weighted
-  lattice neighborhood after a division or a `@convert` pass, and the compound writes of a
-  `@convert` pass. The weighted sums count each weight in integer units, so a weight is held
+  lattice neighborhood after a division or a `@convert_sites` pass, and the compound writes of a
+  `@convert_sites` pass. The weighted sums count each weight in integer units, so a weight is held
   to within `4 * N * W * 2^-62` (with `W` the sum of the weights), and a weight below half a
   unit counts as 0. Copies still add the weights themselves, so a weighted `surface`
   tracker matches a recount from the sites only to within that bound per division; compare
   them with a tolerance, not for equality.
-- **`@convert` compound writes** (`x[to] += e`, `m += e`) add `e` once per converted site,
+- **`@convert_sites` compound writes** (`x[to] += e`, `m += e`) add `e` once per converted site,
   as an exact sum per target. Every `e` reads the state from before the pass's writes: an
   `e` may not read a variable that the pass writes (refused when the model is built). The
   writes are evaluated twice (an exponent pass and a sum pass), which is safe for `rand()`,

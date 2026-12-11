@@ -241,11 +241,11 @@ end
         @kinds medium A B
         @variables x(cell) = 1.0
         @lattice Lattice((8, 8))
-        @transition cells(A) => B when = volume < 2, x => Split()
+        @transition cells(A) => B when = volume < 2, x => Halve()
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws ArgumentError LRSplitRule(; name = :e)
-    @test_throws "Split()" LRSplitRule(; name = :e)
+    @test_throws "Halve()" LRSplitRule(; name = :e)
     @potts_model LRRemoveTo begin
         @kinds medium A B
         @lattice Lattice((8, 8))
@@ -711,6 +711,6 @@ end
     end
     @test build_err(:(m => Halve())) == "built"
     e = build_err(:(m => Split()))
-    @test occursin("`Split()`", e) && occursin("`m => Halve()`", e) &&
+    @test occursin("`Split()` is `Halve()`", e) && occursin("`x => Halve()`", e) &&
         !occursin("UndefVarError", e) || (println(e); false)
 end

@@ -13,7 +13,7 @@ const SECTIONS = (
     Symbol("@remove"), Symbol("@create"), Symbol("@sweep"),
     Symbol("@relationship"), Symbol("@link"), Symbol("@unlink"), Symbol("@observed"),
     Symbol("@extend"), Symbol("@components"), Symbol("@schedule"),
-    Symbol("@initialization_equations"), Symbol("@convert"), Symbol("@fields"),
+    Symbol("@initialization_equations"), Symbol("@convert_sites"), Symbol("@fields"),
     Symbol("@description"), Symbol("@metadata"),
 )
 
@@ -266,11 +266,17 @@ const _OLD_RELATIONS_TEXT = string(
     "`@relations` in v0.5): `@neighborhoods proposal = Moore(1)`, or a block with ",
     "`proposal`, `contact` and named neighborhoods (`far = EuclideanBall(3.0)`)"
 )
+# `@convert` was renamed `@convert_sites` in v0.5 (D-395)
+const _OLD_CONVERT_TEXT = string(
+    "a site conversion pass is `@convert_sites` (renamed from `@convert` in v0.5), such ",
+    "as `@convert_sites protrusion clusters(cytoplasm) begin to = sibling(lamellipodium); ",
+    "p = 0.1 end`"
+)
 function _check_old_sections(name, body, mod)
     for (s, text) in (
             (Symbol("@bcs"), _OLD_BCS_TEXT), (Symbol("@boundary"), _OLD_BOUNDARY_TEXT),
             (Symbol("@relations"), _OLD_RELATIONS_TEXT),
-            (Symbol("@retire"), _OLD_RETIRE_TEXT),
+            (Symbol("@retire"), _OLD_RETIRE_TEXT), (Symbol("@convert"), _OLD_CONVERT_TEXT),
         )
         isdefined(mod, s) && continue
         _uses_macro(body, s) || continue
@@ -442,8 +448,8 @@ function _potts_model(name::Symbol, body::Expr, mod)
     sched = _has_section(body, Symbol("@schedule"))
     # likewise `@initialization_equations` (D-170)
     inits = _has_section(body, Symbol("@initialization_equations"))
-    # likewise `@convert` (R8, D-233)
-    convs = _has_section(body, Symbol("@convert"))
+    # likewise `@convert_sites` (R8, D-233)
+    convs = _has_section(body, Symbol("@convert_sites"))
     # likewise `@transition` and `@remove`
     trans = _has_section(body, Symbol("@transition"))
     removes = _has_section(body, Symbol("@remove"))
@@ -694,7 +700,11 @@ function _prime_targets(parts::_Parts, body::Expr)
         haskey(parts.declared, Symbol(x, '′')) && continue
         sc = get(scopes, x, nothing)
         out[x] = if sc isa Symbol
-            sc in SCOPES ? _scope_description(sc, nothing) : _scope_description(:edge, sc)
+            if sc in SCOPE_KEYWORDS
+                _scope_description(_scope_role(sc), nothing)
+            else
+                _scope_description(:edge, sc)
+            end
         else
             _with_article(what)
         end
@@ -1155,13 +1165,21 @@ function _section!(parts, sec, args, ln = nothing)
             decl isa Expr && decl.head === :call && length(decl.args) == 2 || throw(
                 ArgumentError(
                     "variables are declared with a scope: `x(site)`, `x(cell)`, " *
-                        "`x(model)`, `e(edge)` or `e(rel)` for a link variable of " *
+                        "`x(model)`, `e(link)` or `e(rel)` for a link variable of " *
                         "`@relationship rel`; a field is a dependent variable of a " *
                         "PDESystem, `@variables c(..) = 0.5 [bounds = (0, 1)]`, coupled \
                             into the model with `@fields`"
                 )
             )
             k, scope = decl.args
+            # the link scope keyword `edge` was renamed `link` in v0.5 (D-394)
+            scope === :edge && throw(
+                ArgumentError(
+                    "variable `$k(edge)`: the scope of a link variable is `link` (renamed \
+                        from `edge` in v0.5): `$k(link)` for the model's only \
+                        relationship, or `$k(rel)` for `@relationship rel`"
+                )
+            )
             _declare!(parts, k, "variable")
             # `= default, [options…]`; a tuple without an options vector is the default
             # itself
@@ -1614,7 +1632,8 @@ function _section!(parts, sec, args, ln = nothing)
         end
         isempty(listed) && throw(ArgumentError("@schedule lists at least one phase"))
         # the canonical phases are checked here; a name that is none of them may be a
-        # `@convert` pass (this model's or a base's), checked when the model is compiled
+        # `@convert_sites` pass (this model's or a base's), checked when the model is
+        # compiled
         if all(n -> n in SCHEDULE_PHASES, _schedule_flat(listed))
             _placed_schedule(listed)
         else
@@ -1635,7 +1654,7 @@ function _section!(parts, sec, args, ln = nothing)
             ),
             :(append!(__schedule, Any[$(items...)]))
         )
-    elseif sec === Symbol("@convert")
+    elseif sec === Symbol("@convert_sites")
         push!(code, _convert_section(args, ln))
     elseif sec === Symbol("@description")
         length(args) == 1 ||
@@ -1662,9 +1681,9 @@ function _section!(parts, sec, args, ln = nothing)
     return parts
 end
 
-# `@convert name domain begin … end` (R8, D-233): the block's keys `from`, `to`, `at`, `p`,
-# its `transfer(…)` calls and compound writes, evaluated with `from` and `to` bound to the
-# pass's cells (`created` is a DSL name)
+# `@convert_sites name domain begin … end` (R8, D-233): the block's keys `from`, `to`, `at`,
+# `p`, its `transfer(…)` calls and compound writes, evaluated with `from` and `to` bound to
+# the pass's cells (`created` is a DSL name)
 function _convert_section(args, ln)
     P = :(Potts)
     (
@@ -1672,7 +1691,7 @@ function _convert_section(args, ln)
             args[3].head === :block
     ) || throw(
         ArgumentError(
-            "@convert takes a name, a domain and a block: `@convert protrusion \
+            "@convert_sites takes a name, a domain and a block: `@convert_sites protrusion \
                 clusters(cytoplasm) begin to = sibling(k); p = … end`"
         )
     )
@@ -1684,7 +1703,7 @@ function _convert_section(args, ln)
     for (l, _) in _lines_ln(Any[blk], ln)
         if l isa Expr && l.head === :(=) && l.args[1] in (:from, :to, :at, :p)
             k = l.args[1]
-            k in seen && throw(ArgumentError("@convert $name: `$k` is given twice"))
+            k in seen && throw(ArgumentError("@convert_sites $name: `$k` is given twice"))
             push!(seen, k)
             push!(kws, Expr(:kw, k, rewrite(_strip(l.args[2]))))
         elseif l isa Expr && l.head === :call && l.args[1] === :transfer
@@ -1695,7 +1714,8 @@ function _convert_section(args, ln)
         else
             throw(
                 ArgumentError(
-                    "@convert $name: `$l` is not a line of the block; write `from = …`, " *
+                    "@convert_sites $name: `$l` is not a line of the block; write " *
+                        "`from = …`, " *
                         "`to = …`, `at = …`, `p = …`, `transfer(x, from => to, per_site = \
                             …)` or a compound write `x[to] += …`"
                 )

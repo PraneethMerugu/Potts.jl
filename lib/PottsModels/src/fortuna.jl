@@ -226,7 +226,7 @@ See also [`fortuna_lattice`](@ref), [`fortuna_layout`](@ref).
         )
     end
     # p on the start-of-pass lamellipodium volume; clamped to [0, 1]; NaN converts nothing
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = touches_substrate(site)
         p = c * (1 - volume[to] / (φ_l * (4 / 3 * 3.141592653589793 * R^3)))

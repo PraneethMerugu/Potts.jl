@@ -1,4 +1,4 @@
-# [Lifecycle: division, transition, removal and creation](@id manual-lifecycle)
+# [Lifecycle: division, transition, removal, creation and site conversion](@id manual-lifecycle)
 
 ## Division: `@divide`
 
@@ -14,7 +14,7 @@ side = s, x => rule, …`, or `normal = v` in place of `along = plane`:
 | `normal` | in place of `along`: the normal vector of the plane, one component per lattice axis: fixed `normal = (1.0, 0.0)` (the plane cuts across the x axis), a cell vector `normal = o` (for `@variables o(cell)[1:2]`) or `normal = centroid() .- c₀`, an expression of the cell `normal = (cos(θ), sin(θ))`, or drawn from a set `normal = rand(((1, 0), (0, 1)))`; only the direction counts, so the vector needs no `normalize` |
 | `side` | which side of the plane the daughter takes: `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to: the `normal` vector, or for a named plane the principal axis across it, the major axis for `minor_axis()` and the minor axis for `major_axis()`, or the drawn normal for `RandomPlane()`; a drawn normal points either way with equal probability, so with `RandomPlane()` both sides give the same distribution of divisions, but `RandomSide()` adds a coin, so for one seed the divisions differ) |
 | `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `rand(set)`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter; a value that reads `daughter` is evaluated for each daughter with its own state (`daughter` is 1 for the cell that keeps the number, 2 for the new cell) |
-| `x => Split()` | halve the parent's `x` between the daughters |
+| `x => Halve()` | halve the parent's `x` between the daughters |
 | `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
 
 `along` and `normal` describe a plane in two ways. `minor_axis()` and `major_axis()` name
@@ -75,7 +75,7 @@ using Potts.Layouts
     end
     @after_mcs clock += 1
     @divide cells(cell) Every(5) when = (clock >= 50) && (rand() < 0.5), along = minor_axis(),
-        clock => 0.0, mass => Split()
+        clock => 0.0, mass => Halve()
     @sweep Metropolis(; temperature = 8.0)
 end
 
@@ -86,7 +86,7 @@ alive = sol[:volume][end] .> 0
 (cells = count(alive), divisions = sol.stats.lifecycle.divisions, total_mass = sum(sol[:mass][end][alive]))
 ```
 
-The total mass stays 4: `Split()` conserves it.
+The total mass stays 4: `Halve()` conserves it.
 
 A rule whose value draws gives each daughter its own draw: with
 `@divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), X => randn(2.0, 0.4; lower_bound = 0.0)`
@@ -150,7 +150,7 @@ state before any rule of that MCS applies. The rules apply in this order:
 
 A transition computes all of its values before it writes any of them, so `y => x + 1.0,
 x => 5.0` reads the old `x`. In a value, `kind` is the new kind. The target must be one
-kind of the model, not the medium (use `@remove`) and not a kind class. `Split()` is a
+kind of the model, not the medium (use `@remove`) and not a kind class. `Halve()` is a
 division rule and is refused in a transition. `sol.stats.lifecycle.transitions` counts the
 transitions of a run.
 
@@ -281,6 +281,108 @@ These rules apply:
   once and cannot set `kind`.
 - A model that reads cell-scope `pieces` or `largest_piece`, or that has compartment
   clusters, cannot use `@create`.
+
+## Site conversion: `@convert_sites`
+
+A site conversion pass moves single sites from one cell to another (D-233 names this a
+site conversion). Each candidate site converts independently, with a probability. Use it
+when part of a cell changes, for example the sites of a cytoplasm that touch a substrate become its
+lamellipodium (`PottsModels.FortunaMigration`). To change the kind of a whole cell, use
+`@transition`. A pass reads:
+
+```julia
+@convert_sites name domain begin
+    from = …            # optional
+    to = …
+    at = …              # optional
+    p = …               # optional
+    transfer(x, from => to, per_site = a)
+    x[to] += e          # or `m += e` for a model variable m
+end
+```
+
+| Part | Meaning |
+|---|---|
+| `name` | the name of the pass, a phase of the MCS (see below) |
+| `domain` | `clusters(k…)`: one entity per cluster whose root is of kind `k`; `cells(k…)`: one entity per alive cell of kind `k`; not the medium |
+| `from` | the cell that gives sites, a reference such as `sibling(k)` (default: `sibling(k)` of the domain kind, which needs a domain of one kind) |
+| `to` | the cell that takes the sites, a reference such as `sibling(k)` |
+| `at` | a site condition: only the sites of `from` where it holds are candidates (default: `true`) |
+| `p` | the probability that a candidate converts, clamped to [0, 1] (default: 1) |
+| `transfer(x, from => to, per_site = a)` | move `a · n` of the cell variable `x` from `from` to `to`, with `n` the number of sites the entity converted |
+| `x[to] += e`, `m += e` | add `e` once per converted site, to a cell variable at a reference or to a model variable |
+
+```@example lifecycle
+@potts_model Protrusion begin
+    @kinds medium cytoplasm lamellipodium
+    @variables begin
+        V_target(cell) = ifelse(kind == cytoplasm, 64.0, 0.0)
+        births(model) = 0.0
+    end
+    @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells => 2.0 * (volume - V_target)^2
+        contacts => 8.0 * (kind != neighbor_kind)
+    end
+    @convert_sites protrusion clusters(cytoplasm) begin
+        to = sibling(lamellipodium)
+        at = position[1] > 20.0
+        p = ifelse(mcs == 10, 0.5, 0.0)
+        transfer(V_target, from => to, per_site = 1.0)
+        births += created
+    end
+    @sweep Metropolis(; temperature = 2.0)
+end
+
+@named protrusion = Protrusion()
+op = layout(Tiling((8, 8); region = (17:24, 17:24), kinds = [:cytoplasm]), protrusion)
+sol = solve(PottsProblem(protrusion, op, (0, 20); seed = 1), SequentialCPM(); save_everystep = false)
+u = sol.u[end]
+(kind = u.cell.kind[1:2], volume = u.cell.volume[1:2], V_target = u.cell.V_target[1:2],
+    births = u.model.births[1])
+```
+
+In MCS 10, each site of the cytoplasm right of `x = 20` converts with probability 0.5.
+The cytoplasm has no lamellipodium, so the first conversion makes one (cell 2). Cell 1
+gives its target volume to cell 2, one unit per converted site, so the sum of the targets
+stays 64.
+
+These rules apply:
+
+- `p` and `at` are site expressions. They read the state at the start of the pass, with
+  `from` and `to` bound to the entity's two cells. They can read references (`sibling`,
+  `members`, `centroid(c, k)`), cell variables at a reference and site variables.
+- A candidate converts if `u < clamp(p, 0, 1)`. `u` is a uniform number drawn for the
+  MCS and the site from the stream `"Potts.convert.<name>"`. So the decisions do not
+  depend on the algorithm, the threads or the backend. A `p` that is NaN converts nothing.
+- `rand()` and `randn()` are refused in a pass: the draw of each site is the pass's own.
+- When the entity has no alive `to`, `to = sibling(k)` makes a new cell of kind `k` on
+  its first conversion; `to = sibling(k) | Fresh(k)` is the same. The new cell takes a
+  free cell number. Its variables start at their defaults for kind `k`, also defaults that
+  are expressions of `kind`. In a write, `created` is
+  true for the conversion that made `to` and false for the others.
+- `transfer` runs once per entity and pass, so the sum of `x` over `from` and `to` stays
+  the same. It does nothing when the entity converted no site.
+- A compound write adds `e` once per converted site. The adds of a pass are summed
+  exactly per target, so the result does not depend on their order. A transfer or write
+  cannot read a variable that the pass transfers or writes: that is refused when the
+  model is compiled.
+- A site that converts changes its owner as a copy does, but no `@on_copy` rule runs.
+  A site variable with `clear_on_ownership_change` is reset there. The trackers of both
+  cells (volume, surface, moments, contact counts) stay exact.
+- Each pass is a named phase of the MCS. By default the passes run in declaration order,
+  right before `lifecycle`. `@schedule` can place a pass by its name, also inside a
+  `repeat`. The name cannot be a phase name (`sweep`, `lifecycle`, …), and two passes
+  cannot share a name. A pass of an `@extend` model replaces the base's pass of the same
+  name.
+- An entity that needs a new cell when no cell number is free waits, and converts nothing
+  in that MCS. `sol.stats.lifecycle.conversions_deferred` counts these, and a warning at
+  the end of the solve says to raise `capacity`. A candidate beyond the site walk's bound
+  for one round also waits (`conversions_waited`).
+- With `[frozen]` kinds, `from` and `to` must be `sibling(k)` of kinds that are not
+  frozen.
+- A model that reads cell-scope `pieces` or `largest_piece`, or that has an
+  `interfaces` term, cannot have a pass.
 
 ## Death by shrinking
 

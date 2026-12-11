@@ -187,7 +187,7 @@ cannot decide reads `false`. A rule without a window is exact there too.
   64-bit atomics (the CPU, ROCm), the lifecycle labels the sites of the dividing and
   removed cells and of their daughters on the backend, in four extra launches per event
   round; only a model with these trackers pays for them. On Metal, the host recounts them
-  after every event round. A model with `@convert` cannot read them.
+  after every event round. A model with `@convert_sites` cannot read them.
 
 ## Ring builtins
 

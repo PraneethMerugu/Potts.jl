@@ -1,9 +1,9 @@
 # Between-sweep neighbor folds (#172, W5.3b): `neighbors(r)` and `common_surface_area(a, b)`
 # against a brute-force count from σ on square, hexagonal and 3D lattices, with periodic
 # seams; after copies (both algorithms), after a retirement into the neighbor of longest
-# interface, a division and a `@convert` pass; a Notch–Delta-style update against a host
-# oracle; the refusals; the overflow failure; and models that do not read them compile as
-# before.
+# interface, a division and a `@convert_sites` pass; a Notch–Delta-style update against a
+# host oracle; the refusals; the overflow failure; and models that do not read them compile
+# as before.
 
 @testsetup module NeighborFoldsSetup
 using Potts, Test
@@ -84,7 +84,7 @@ end
     @after_mcs heir ~ argmax(common_surface_area(id, n) for n in neighbors(id))
     @remove cells(B) when = mcs == 2, sites => heir, vt[heir] += volume
     @divide cells(A) when = (mcs == 4) && (count(true for n in neighbors(id)) >= 1),
-        normal = plane, vt => Split()
+        normal = plane, vt => Halve()
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -105,9 +105,9 @@ end
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
-# A `@convert` pass allocates a lamellipodium at MCS 2 on its cytoplasm's `sub` sites. A
-# retirement in the same MCS, after the pass, removes a lamellipodium without neighbors: it
-# reads the table rebuilt after the pass, where the new cell touches its cytoplasm.
+# A `@convert_sites` pass allocates a lamellipodium at MCS 2 on its cytoplasm's `sub` sites.
+# A retirement in the same MCS, after the pass, removes a lamellipodium without neighbors:
+# it reads the table rebuilt after the pass, where the new cell touches its cytoplasm.
 @potts_model NFConvert begin
     @kinds medium cytoplasm lamellipodium
     @variables begin
@@ -126,7 +126,7 @@ end
         b_count ~ count(true for n in neighbors(id))
         b_lab ~ sum(common_surface_area(id, n) * lab[n] for n in neighbors(id))
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 2, 1.0, 0.0)
@@ -474,7 +474,7 @@ end
     end
 end
 
-@testitem "neighbors after a @convert pass, in a retirement after it" setup = [
+@testitem "neighbors after a @convert_sites pass, in a retirement after it" setup = [
     NeighborFoldsSetup,
 ] tags = [:potts, :neighbor_folds] begin
     σ = zeros(Int32, 24, 24)

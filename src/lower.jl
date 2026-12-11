@@ -241,16 +241,16 @@ function lower(x, env::LowerEnv)
     end
     if op === ref_centroid || op === ref_separation
         name = op === ref_centroid ? "centroid(c, k)" : "separation(a, b)"
-        # between sweeps (cell, model and site scope: updates, field equations, `@convert`
-        # decisions, @observed) and in drives, which read the centroids before the copy
-        # (D-330); energies are refused before lowering (`_check_energy_geometry`), and
-        # constraints, on-copy updates and the temperature in `mtkcompile`
-        # (`_check_copy_geometry`)
+        # between sweeps (cell, model and site scope: updates, field equations,
+        # `@convert_sites` decisions, @observed) and in drives, which read the centroids
+        # before the copy (D-330); energies are refused before lowering
+        # (`_check_energy_geometry`), and constraints, on-copy updates and the temperature
+        # in `mtkcompile` (`_check_copy_geometry`)
         env.mode in (:cell, :model, :site, :proposal) || throw(
             PottsCompileError(
                 "`$name` reads cell centroids, which a copy changes: it is available " *
                     "between sweeps (cell and site updates, field equations, division \
-                        conditions and rules, @convert, \
+                        conditions and rules, @convert_sites, \
                         @observed) and in drives, not in $(_MODE_NAMES[env.mode])"
             )
         )
@@ -277,7 +277,7 @@ function lower(x, env::LowerEnv)
     end
     if _is_history_op(op)
         (haskey(env.bind, :mcs) && env.mode !== :proposal) ||
-            throw(PottsCompileError("`Pre(x, k)` and `window_mean` need the MCS clock: use \
+            throw(PottsCompileError("`lag(x, k)` and `window_mean` need the MCS clock: use \
                 them in updates, equations, division conditions or link rules (not \
                     in $(_MODE_NAMES[env.mode]))"))
         names = _history_operand(args[1])
@@ -489,7 +489,7 @@ function _history_op_text(op)
     return "`$(nameof(op))`"
 end
 function _history_refusal(what)
-    return PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of site, \
+    return PottsCompileError("`lag(x, k)` and `window_mean` keep the history of site, \
         field, cell and model variables; $what has none: store it in a variable updated \
             @after_mcs and lag that")
 end
@@ -576,7 +576,7 @@ function _integrals_folds(sys::PottsSystem; observed = false)
         (u.eq.rhs for u in _p(sys, :updates))..., (eq.rhs for eq in _p(sys, :equations))...,
         (d.when for d in _p(sys, :divisions))..., (
             r for d in _p(sys, :divisions)
-                for (_, r) in d.rules if !(r isa Split)
+                for (_, r) in d.rules if !(r isa Halve)
         )...,
         _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))...,
     ]
@@ -616,7 +616,7 @@ function _integrals_folds(sys::PottsSystem; observed = false)
 end
 
 """
-Largest lag `k` of `Pre(x, k)` (and `n - 1` of `window_mean(x, n)`) per site, cell or model
+Largest lag `k` of `lag(x, k)` (and `n - 1` of `window_mean(x, n)`) per site, cell or model
 variable name in the model's statements.
 """
 function _history_depths(sys::PottsSystem)
@@ -626,7 +626,7 @@ function _history_depths(sys::PottsSystem)
             (eq.rhs for eq in _p(sys, :equations))...,
             (d.when for d in _p(sys, :divisions))..., (
                 r for d in _p(sys, :divisions)
-                    for (_, r) in d.rules if !(r isa Split)
+                    for (_, r) in d.rules if !(r isa Halve)
             )...,
             _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))..., (
                 x for b in _p(sys, :discrete)

@@ -29,6 +29,6 @@ once, at MCS 0, when their area has reached the target, splitting a cell mass va
         contacts => J[kind, neighbor_kind]
     end
     @divide cells(epithelial) when = (mcs == 0) && (volume >= V₀), normal = (1.0, 0.0),
-        mass => Split()
+        mass => Halve()
     @sweep Metropolis(; temperature = T)
 end

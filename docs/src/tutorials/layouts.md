@@ -4,7 +4,7 @@ This tutorial builds initial states from layouts. Every simulation starts from a
 state: which cell owns each site, and the kind of each cell. A **layout** describes that
 state as a stack of simple layers. You will learn:
 
-- the built-in layers `Tiling`, `Scattered`, `Frame`, `InsertUntil` and `Voronoi`;
+- the built-in layers `Tiling`, `Scattered`, `Border`, `InsertUntil` and `Voronoi`;
 - the shapes and point patterns `Circle`, `Point`, `Center()` and `RandomPoints`;
 - how `overlay` stacks layers and how `layout` turns them into an operating point;
 - how to check what each layer did with `report = true`;
@@ -76,18 +76,18 @@ show_layout(layout(seeds, tissue))
 `remake` changes a keyword of a layer. For another draw, use `remake(seeds; seed = 2)`.
 If the boxes cannot fit, `Scattered` throws an error that says so.
 
-## Frame and overlay
+## Border and overlay
 
-`Frame(kind; width = 1)` is one cell that owns every site within `width` of the closed
+`Border(kind; width = 1)` is one cell that owns every site within `width` of the closed
 edges of the lattice. `overlay(layers...)` paints layers in order. Later layers overwrite
 earlier ones:
 
 ```@example layouts
-op = layout(overlay(Frame(:wall), seeds), tissue)
+op = layout(overlay(Border(:wall), seeds), tissue)
 show_layout(op)
 ```
 
-With a frozen `wall` kind, the frame is a box that the cells cannot leave or push. The
+With a frozen `wall` kind, the border is a box that the cells cannot leave or push. The
 contact energies decide whether cells spread along it. Each unit of boundary that a cell
 lays against the wall does two things:
 
@@ -109,7 +109,7 @@ tiling become one-site light cells. They grow to their target volume once the si
 starts:
 
 ```@example layouts
-start = overlay(Frame(:wall),
+start = overlay(Border(:wall),
     Tiling((5, 5); region = (2:39, 2:39), kinds = [:dark]),
     InsertUntil(:light; into = [:dark], fraction = 1 // 4, seed = 3))
 op, report = layout(start, tissue; report = true)
@@ -132,11 +132,11 @@ Cartesian coordinates. `Center()` is the lattice center as a point:
 ```@example layouts
 disk = Circle(Point(20.5, 20.5), 15.0)
 aggregate = Voronoi(RandomPoints(28; region = disk, seed = 1); region = disk, lloyd = 30, kinds = [:dark, :light])
-show_layout(layout(overlay(Frame(:wall), aggregate), tissue))
+show_layout(layout(overlay(Border(:wall), aggregate), tissue))
 ```
 
 This is the round aggregate of Graner and Glazier's cell-sorting experiment
-([`graner_glazier_aggregate`](@ref)). `Voronoi` only fills medium sites, so the frame
+([`graner_glazier_aggregate`](@ref)). `Voronoi` only fills medium sites, so the border
 painted first is never cut. A shape that crosses a closed edge or the domain is clipped.
 The report's `clipped` counts the lost sites. On a periodic lattice, the shape wraps
 through the edge instead.
@@ -152,7 +152,7 @@ Here they make one cell at the center and divide it into 2⁴ = 16 cells:
 
 ```@example layouts
 sprout = Splits(Eden(Center(); rounds = 12, kinds = [:dark], seed = 2), 4; splits = :allow)
-show_layout(layout(overlay(Frame(:wall), sprout), tissue))
+show_layout(layout(overlay(Border(:wall), sprout), tissue))
 ```
 
 Points drawn with `RandomPoints(n; replace = true, seed)` may coincide. Coinciding points
@@ -161,7 +161,7 @@ merge into one cell, so `Eden` paints fewer cells than it was given points. By d
 
 ```@example layouts
 seeds = RandomPoints(60; region = (2:39, 2:39), replace = true, seed = 4)
-op = layout(overlay(Frame(:wall), Eden(seeds; rounds = 2, kinds = [:dark, :light], seed = 1, shortfall = :allow)), tissue)
+op = layout(overlay(Border(:wall), Eden(seeds; rounds = 2, kinds = [:dark, :light], seed = 1, shortfall = :allow)), tissue)
 show_layout(op)
 ```
 
@@ -181,18 +181,18 @@ foreach(println, report)
 ## Running from a layout
 
 Pass the operating point to `PottsProblem` like any other. The tiled tissue sorts inside
-its frozen frame:
+its frozen border:
 
 ```@example layouts
-op = layout(overlay(Frame(:wall), Tiling((5, 5); region = (5:36, 5:36), kinds = [:dark, :light])), tissue)
+op = layout(overlay(Border(:wall), Tiling((5, 5); region = (5:36, 5:36), kinds = [:dark, :light])), tissue)
 prob = PottsProblem(tissue, op, (0, 1500); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 25)
-record_potts("layouts_frame.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+record_potts("layouts_border.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
 nothing # hide
 ```
 
 ```@raw html
-<video src="../layouts_frame.mp4" controls autoplay loop muted playsinline width="420"></video>
+<video src="../layouts_border.mp4" controls autoplay loop muted playsinline width="420"></video>
 ```
 
 The operating point can also set other initial values. To set them, append pairs such as
@@ -253,7 +253,7 @@ See [Layouts](@ref manual-layouts).
 
 ## What you learned
 
-- `Tiling`, `Scattered`, `Frame`, `InsertUntil`, `Voronoi`, `Eden` and `Splits` are layers.
+- `Tiling`, `Scattered`, `Border`, `InsertUntil`, `Voronoi`, `Eden` and `Splits` are layers.
   `overlay` stacks them.
 - Shapes (`Circle`, `Sphere`) and points (`Point`, `Center()`, `RandomPoints`) are Cartesian.
 - `layout(l, sys)` gives the operating point. `report = true` explains what each layer did.

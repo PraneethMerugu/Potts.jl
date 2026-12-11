@@ -91,7 +91,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` ([Connectivity](@ref manual-connectivity)) |
 | `FreezeMotion` with `condition` | `@constraint FreezeMotion(k; when = c -> cond)`; a static obstacle is a `[frozen]` kind |
 | `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => HomophilicAdhesion(a; strength = s)`, `HeterophilicAdhesion(a₁, a₂; …)`, `AdditiveAdhesion(a; …)`. Here a positive `strength` adheres. Morpheus's `HomophilicAdhesion` and `HeterophilicAdhesion` code adds `+s · min`, and its shipped examples use `strength="-500"` and `"-10"` to adhere, so their `strength = s` ports here as `strength = -s`. `AddonAdhesion` already returns `-(a s + a′ s′)/2`, so its `strength = s` ports as `s`. `AdditiveAdhesion` acts on every contact, the medium's too; filter it for one `Contact` pair (see [Energy](@ref manual-energy)) |
-| `SurfaceConstraint mode="aspherity"` | `AspherityConstraint(k; target = a, strength = λ)` |
+| `SurfaceConstraint mode="aspherity"` | `Aspherity(k; target = a, strength = λ)` |
 | `DirectedMotion update-direction=…` | `@drive DirectedMotion(d; strength = μ, update_direction = …)`: `:copy` (default) for `source-to-target-norm`, `:centroid` for `cell-displacement-direction`, `:mass` for `cell-mass-displacement`. A Morpheus `DirectedMotion` without `update-direction` takes the sampler's (`CPM/MonteCarloSampler` `update-direction`, default `source-to-target-norm`): check that attribute before you rely on the `:copy` default |
 | `MechanicalLink` | `@relationship` with `links(…)`, `@link`, `@unlink` |
 | `InitRectangle`, `InitCircle` (random) | `Tiling`, `Scattered`, `InsertUntil` |

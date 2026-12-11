@@ -21,7 +21,7 @@
             @energy contacts => J[kind, neighbor_kind]
             # new may be the medium: nothing to write
             @on_copy y[new] ~ 1.0
-            @divide cells(A) when = mcs == 0, m => Split()
+            @divide cells(A) when = mcs == 0, m => Halve()
             @divide cells(B) when = mcs == 1000, q => 0.0
             @constraint no_extinction
             @sweep Metropolis(; temperature = T)
@@ -222,7 +222,7 @@ end
         @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), normal = (
                 1.0, 0.0,
             ),
-            mass => Split()
+            mass => Halve()
         @sweep Metropolis(; temperature = T)
     end
     σ, kinds, groups = compartment_state()
@@ -413,7 +413,7 @@ end
             @fields c = SyPDE.sorting3d() (SyPDE.src => kind == dark)
             @drive copy => -2.0 * (c[target] - c[source]) * (kind[new] == dark)
             @divide cells(dark) when = (mcs == 3) && (volume >= 40),
-                along = minor_axis(), mass => Split()
+                along = minor_axis(), mass => Halve()
             @sweep Metropolis(; temperature = T)
         end
 

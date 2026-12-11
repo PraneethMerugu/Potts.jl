@@ -148,13 +148,13 @@ function ConvertPipeline(
     cap = length(st.cell.kind)
     haskey(st.cell, :m1) || throw(
         ArgumentError(
-            "a `@convert` pass needs the moment trackers (the cell column `m1`): add \
+            "a `@convert_sites` pass needs the moment trackers (the cell column `m1`): add \
             `init_moments(σ, lattice, capacity)` to the cell state"
         )
     )
     haskey(st.cell, _CV_FIRST) || throw(
         ArgumentError(
-            "a `@convert` pass needs its scratch in the state: add the slots of \
+            "a `@convert_sites` pass needs its scratch in the state: add the slots of \
             `convert_scratch(dims, capacity; writes)`"
         )
     )
@@ -368,8 +368,8 @@ end
 # Whether the round may have a candidate (`_run_convert!`). On the CPU the probe
 # (`_scan_events`) reads the scan's totals, which are host memory (the launches before have
 # completed): free, and a round without candidates ends there. A device does not wait or
-# read (D-233; D-365's lifecycle probe does not apply to `@convert`): its later launches
-# find empty lists.
+# read (D-233; D-365's lifecycle probe does not apply to `@convert_sites`): its later
+# launches find empty lists.
 _cv_candidates(stats, backend, scan, flagh) = true
 function _cv_candidates(stats, backend::CPU, scan, flagh)
     return _scan_events(stats, backend, scan, flagh)
@@ -906,8 +906,8 @@ function _fold_convert!(stats, D::ConvertPipeline, report, count_stats = stats)
     D.acc_seen .= D.acc
     (report && invalid > 0) && throw(
         AssertionError(
-            "@convert: $invalid round(s) with an invalid allocation or site walk; the " *
-                "state is not consistent (internal error: please report it)"
+            "@convert_sites: $invalid round(s) with an invalid allocation or site walk; " *
+                "the state is not consistent (internal error: please report it)"
         )
     )
     return nothing

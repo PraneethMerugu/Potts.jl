@@ -1,8 +1,8 @@
 # Paired 32-bit words: an `Int64` value held as a low word (`UInt32`) and a high word
 # (`Int32`), `v = hi·2³² + lo`, so that its sums and minima need only 32-bit atomics (Metal
-# has no 64-bit atomic adds). The lifecycle and `@convert` pipelines keep every `Int64` sum
-# and every 64-bit key in this form, on every backend; the float cell sums (`_cr_add!`)
-# take it through `_paired`.
+# has no 64-bit atomic adds). The lifecycle and `@convert_sites` pipelines keep every
+# `Int64` sum and every 64-bit key in this form, on every backend; the float cell sums
+# (`_cr_add!`) take it through `_paired`.
 
 """
     _PairedArray(lo, hi)

@@ -18,11 +18,11 @@ quantity the base's of the same name. Energies, drives, constraints, divisions,
 transition and removal rules, relationships and link rules accumulate, base first (a
 division rule for kinds the base divides at another cadence warns: both rules apply, each
 at its own `Every`). A `@schedule`
-of `sys` replaces the base's; a `@convert` pass of `sys` replaces the base's pass of the
-same name as a whole (in the base's place). A name keeps its category: a name that is, say,
-a parameter of `base` and a variable of `sys` is an `ArgumentError` naming both. A link
+of `sys` replaces the base's; a `@convert_sites` pass of `sys` replaces the base's pass of
+the same name as a whole (in the base's place). A name keeps its category: a name that is,
+say, a parameter of `base` and a variable of `sys` is an `ArgumentError` naming both. A link
 variable keeps its relationship too: a link variable of `sys` that re-declares one of
-`base` (to change its default) is the base relationship's (an unscoped `x(edge)` takes it),
+`base` (to change its default) is the base relationship's (an unscoped `x(link)` takes it),
 and one scoped to another relationship is an `ArgumentError` naming the variable and both
 relationships. Components (`@components`, and the components of a `compose` result) are
 merged by name: a component of `sys` replaces the base's component of the same name as a
@@ -160,9 +160,9 @@ function ModelingToolkitBase.extend(
     )
 end
 
-# `@convert` passes (R8, D-233): a pass of the extension replaces the base's pass of its
-# name as a whole, in the base's place; the extension's other passes follow, in declaration
-# order
+# `@convert_sites` passes (R8, D-233): a pass of the extension replaces the base's pass of
+# its name as a whole, in the base's place; the extension's other passes follow, in
+# declaration order
 function _merged_converts(base, mine)
     out = ConvertSpec[get(() -> b, Dict(v.name => v for v in mine), b.name) for b in base]
     for v in mine
@@ -278,7 +278,7 @@ function _inherit_edge_scope(model, inbase, xs, bxs)
             ArgumentError(
                 "$model: `$(i.name)` is a link variable of relationship `$rb` $inbase; " *
                     "re-declaring it as `$(i.name)($r)` would move it to relationship " *
-                    "`$r`. Re-declare it as `$(i.name)($rb)` or `$(i.name)(edge)`, or give \
+                    "`$r`. Re-declare it as `$(i.name)($rb)` or `$(i.name)(link)`, or give \
                         the `$r` variable another name"
             )
         )

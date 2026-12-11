@@ -67,7 +67,7 @@ One MCS runs its phases in this order:
 | `components` | cell and model ODEs, discrete components, `@link`/`@unlink` |
 | `operators` | (none yet) |
 | `lifecycle` | `@divide` rules |
-| `end_mcs` | history (`Pre(x, k)`), derived quantities, then callbacks and saving |
+| `end_mcs` | history (`lag(x, k)`), derived quantities, then callbacks and saving |
 
 `@schedule` lists phases in another order, for models whose paper steps the field before
 the cells move (`@schedule fields, sweep`):
@@ -96,7 +96,7 @@ then the fields over a quarter of the MCS, four times.
   64 by default in 2D and 3D). With nothing between the passes, the copies are exactly those
   of one plain sweep (on the CPU when the phases run inline).
 - Fields inside the repeat step `mcs_duration / n` per pass (their substep count follows).
-- A repeat holds the sweep, `fields`, `after_mcs`, `operators` and `@convert` passes; at most
+- A repeat holds the sweep, `fields`, `after_mcs`, `operators` and `@convert_sites` passes; at most
   one repeat. `SequentialCPM(; skip_interior = true)` cannot split a sweep.
 
 ```@example sweep

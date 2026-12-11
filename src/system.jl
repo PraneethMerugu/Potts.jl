@@ -97,7 +97,7 @@ Base.@kwdef struct PottsPart
     removals::Vector{RemoveRule} = RemoveRule[]
     # `@create` rules (D-345), in declaration order
     creates::Vector{CreateRule} = CreateRule[]
-    # `@convert` passes (R8, D-233), in declaration order
+    # `@convert_sites` passes (R8, D-233), in declaration order
     converts::Vector{ConvertSpec} = ConvertSpec[]
     relationships::Vector{RelationshipSpec} = RelationshipSpec[]
     link_rules::Vector{LinkRule} = LinkRule[]

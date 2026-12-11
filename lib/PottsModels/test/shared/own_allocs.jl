@@ -12,11 +12,11 @@
 # threaded run fails instead of hiding ours.
 #
 # KernelAbstractions' CPU launch path itself allocates for a kernel whose type leaves the
-# workgroup size open, as the kernels of the lifecycle and `@convert` pipelines do (about
-# 400 B per launch, at any thread count). Such an allocation is made in KernelAbstractions'
-# own frames, before `__run`: its innermost Julia frame is in KernelAbstractions' source.
-# It is the launch's, not ours. An allocation in a kernel body or in our host code has its
-# innermost frame elsewhere, so it still counts.
+# workgroup size open, as the kernels of the lifecycle and `@convert_sites` pipelines do
+# (about 400 B per launch, at any thread count). Such an allocation is made in
+# KernelAbstractions' own frames, before `__run`: its innermost Julia frame is in
+# KernelAbstractions' source. It is the launch's, not ours. An allocation in a kernel body
+# or in our host code has its innermost frame elsewhere, so it still counts.
 #
 # The site walk's box pass (`_walk_boxes!`) and fold (`_walk_fold!`) also keep `@localmem`
 # and `@private` memory across their barriers; with an open workgroup size,

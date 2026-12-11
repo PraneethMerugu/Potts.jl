@@ -281,13 +281,13 @@ end
 
 # Without 64-bit atomics (`_atomic64`, Metal) a float cell sum (`_cell_reduce!`) takes
 # the paired 32-bit form (`_PairedArray`); `_FORCE_PAIRED` (tests) takes it on any
-# backend. The lifecycle and `@convert` pipelines always take it and read neither.
+# backend. The lifecycle and `@convert_sites` pipelines always take it and read neither.
 const _FORCE_PAIRED = Ref(false)
 _paired(backend) = _FORCE_PAIRED[] || !_atomic64(backend)
 # Negative controls only (tests): `true` restores the float atomics (order-dependent) of a
 # float cell sum, of the weight-unit sums (`_units_for`: the sweep's, and the weighted float
-# surfaces, cluster surfaces and counts of the lifecycle and `@convert` walks) and of the
-# `@convert` compound writes
+# surfaces, cluster surfaces and counts of the lifecycle and `@convert_sites` walks) and of
+# the `@convert_sites` compound writes
 const _FLOAT_ATOMICS = Ref(false)
 
 _has_reduce_scratch(st) = haskey(st.cell, _CR_ACC) && haskey(st.model, REDUCE_STATUS)
@@ -315,13 +315,13 @@ function _reduce_bits(n::Integer)
     return n <= 1 ? 0 : 64 - leading_zeros(n - 1)
 end
 
-# Float parts. An exact sum (a cell sum, a `@convert` compound write) takes a column type
-# with float parts and sums each part by the float path above: Float16, Float32 and Float64
-# have one part, the value; the ForwardDiff extension gives a `Dual{Tg, V, N}` of such a
-# float N + 1 parts (the value, then the partials). The column value is rebuilt part by
-# part (`_set_part`). An integer column takes atomic adds. Any other type has no parts
-# (`nothing`), and its sum is refused at setup (`_check_sum_type`): its addition can
-# throw, and a kernel cannot throw.
+# Float parts. An exact sum (a cell sum, a `@convert_sites` compound write) takes a column
+# type with float parts and sums each part by the float path above: Float16, Float32 and
+# Float64 have one part, the value; the ForwardDiff extension gives a `Dual{Tg, V, N}` of
+# such a float N + 1 parts (the value, then the partials). The column value is rebuilt part
+# by part (`_set_part`). An integer column takes atomic adds. Any other type has no parts
+# (`nothing`), and its sum is refused at setup (`_check_sum_type`): its addition can throw,
+# and a kernel cannot throw.
 const _PartFloat = Union{Float16, Float32, Float64}
 """The number of float parts of type `T` (1 for a float), or `nothing`."""
 _nparts(::Type) = nothing

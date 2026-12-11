@@ -88,7 +88,7 @@ function _map_statements(f, sys::PottsSystem; seen = nothing)
             d, DivideRule(
                 d.domain, f(d.when), d.along isa Tuple ? map(fa, d.along) : d.along,
                 d.side,
-                Pair{Any, Any}[f(k) => (r isa Split ? r : f(r)) for (k, r) in d.rules],
+                Pair{Any, Any}[f(k) => (r isa Halve ? r : f(r)) for (k, r) in d.rules],
                 d.every
             )
         )

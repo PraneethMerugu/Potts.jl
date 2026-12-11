@@ -184,8 +184,8 @@ function sf_solve(prob, alg; ok, kw...)
     return sol
 end
 
-# A model with one `@convert` pass whose gate is `at`: the frozen cytoplasm cell 1 (a strip
-# of sites (5:10, 5)) converts its gated sites at MCS 1
+# A model with one `@convert_sites` pass whose gate is `at`: the frozen cytoplasm cell 1 (a
+# strip of sites (5:10, 5)) converts its gated sites at MCS 1
 function sf_convert_system(at)
     m = Module()
     Core.eval(m, :(using Potts))
@@ -202,7 +202,7 @@ function sf_convert_system(at)
                     @lattice Lattice((16, 16); boundary = Closed(), neighborhood = Moore(1))
                     @energy cells => (volume - 6.0)^2
                     @constraint mobile > 0.5
-                    @convert protrusion clusters(cytoplasm) begin
+                    @convert_sites protrusion clusters(cytoplasm) begin
                         to = sibling(lamellipodium)
                         at = $at
                         p = ifelse(mcs == 1, 1.0, 0.0)
@@ -460,10 +460,10 @@ end
     end
 end
 
-@testitem "argmax and only in a @convert gate" setup = [SmallFoldsSetup] tags = [
+@testitem "argmax and only in a @convert_sites gate" setup = [SmallFoldsSetup] tags = [
     :potts, :small_folds,
 ] begin
-    @testset "argmax and only in a @convert gate" begin
+    @testset "argmax and only in a @convert_sites gate" begin
         near = :(Moore(1)(site))
         for (at, several, ok) in (
                 (:(y[only(n for n in $near if y[n] > 0.5)] > 0.8), false, true),
@@ -641,7 +641,7 @@ end
             dsys = sf_fail_system(nothing; section)
             dp = PottsProblem(dsys, sf_cells_state(rng), (0, 1); T)
             sf_solve(dp, cb; ok = false, backend)
-            # a `@convert` gate
+            # a `@convert_sites` gate
             here = :(Moore(1)(site))
             for (at, several, ok) in (
                     (:(y[only(n for n in $here if y[n] > 0.5)] > 0.8), false, true),

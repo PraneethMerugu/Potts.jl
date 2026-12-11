@@ -1,7 +1,8 @@
 # A dividing model that never reads `birth` keeps no cell serials (D-066 item 3), so
-# neither the lifecycle nor a `@convert` pass runs the serial pass. Decided when the model
-# is compiled (`CompiledPottsSystem.uses_birth`: `birth`, `birth[ref]`, `sibling`,
-# `@convert`); the state then has no `birth` column or `NEXT_BIRTH` counter and both take
+# neither the lifecycle nor a `@convert_sites` pass runs the serial pass. Decided when the
+# model is compiled (`CompiledPottsSystem.uses_birth`: `birth`, `birth[ref]`, `sibling`,
+# `@convert_sites`); the state then has no `birth` column or `NEXT_BIRTH` counter and both
+# take
 # `births = nothing`.
 #
 # Oracle (D-048): the same problem with the serial column and counter installed by hand
@@ -239,7 +240,7 @@ end
         end
         @test !haskey(bs_akeeb().u0.cell, :birth) &&
             !haskey(bs_akeeb().u0.model, CorePotts.NEXT_BIRTH)
-        # a @convert pass keeps them (its `from`/`to` default to `sibling(k)`)
+        # a @convert_sites pass keeps them (its `from`/`to` default to `sibling(k)`)
         @test getfield(mtkcompile(CVDevice(; name = :cv)), :uses_birth)
     end
 end

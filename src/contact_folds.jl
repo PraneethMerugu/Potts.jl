@@ -345,7 +345,7 @@ function _statement_exprs(sys::PottsSystem; observed::Bool = true)
     return Any[
         (u.eq.rhs for u in _p(sys, :updates))..., (u.eq.lhs for u in _p(sys, :updates))...,
         (eq.rhs for eq in _p(sys, :equations))..., (d.when for d in _p(sys, :divisions))...,
-        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Halve))...,
         (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in obs)...,
@@ -389,7 +389,7 @@ function _has_bounded_draw(sys::PottsSystem)
     any(eq -> hit(eq.rhs), _p(sys, :equations)) && return true
     for d in _p(sys, :divisions)
         hit(d.when) && return true
-        any(((_, r),) -> !(r isa Split) && hit(r), d.rules) && return true
+        any(((_, r),) -> !(r isa Halve) && hit(r), d.rules) && return true
     end
     any(hit, _event_rule_exprs(sys)) && return true
     any(r -> hit(r.when), _p(sys, :link_rules)) && return true

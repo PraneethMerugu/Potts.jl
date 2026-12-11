@@ -1,4 +1,4 @@
-# `@convert` passes (R8, D-233), beyond the frozen acceptance files
+# `@convert_sites` passes (R8, D-233), beyond the frozen acceptance files
 # (lib/PottsModels/test/acceptance/convert_tests.jl and ownership_delta_tests.jl, the
 # behavioural contract): every stage of
 # `CorePotts.ConvertPass` on the CPU and on the device (reset, entity, decide, allocate with
@@ -37,7 +37,7 @@ isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "d
         cells(doomed) => 50.0 * volume^2
         contacts => J[kind, neighbor_kind]
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 3, 1.0, 0.0)
@@ -110,7 +110,7 @@ const CV_EXPECTED = (;
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
     @energy cells => (volume - 16.0)^2
     @constraint mobile > 0.5
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 1, 1.0, 0.0)
@@ -144,7 +144,7 @@ end
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
     @energy cells => (volume - 16.0)^2
     @constraint mobile > 0.5
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 1, NaN, 0.0)
@@ -164,37 +164,37 @@ end
     @lattice Lattice((12, 12))
     @energy cells => (volume - V_target)^2
     if write_case === :ok_to
-        @convert protrusion clusters(cytoplasm) begin
+        @convert_sites protrusion clusters(cytoplasm) begin
             to = sibling(lamellipodium)
             at = sub > 0.5
             V_target[to] += 1.0
         end
     elseif write_case === :ok_read_to
-        @convert protrusion clusters(cytoplasm) begin
+        @convert_sites protrusion clusters(cytoplasm) begin
             to = sibling(lamellipodium)
             at = sub > 0.5
             n += V_target[to]
         end
     elseif write_case === :bad_owner
-        @convert protrusion clusters(cytoplasm) begin
+        @convert_sites protrusion clusters(cytoplasm) begin
             to = sibling(lamellipodium)
             at = sub > 0.5
             V_target[owner] += 1.0
         end
     elseif write_case === :bad_read_written_cell
-        @convert protrusion clusters(cytoplasm) begin
+        @convert_sites protrusion clusters(cytoplasm) begin
             to = sibling(lamellipodium)
             at = sub > 0.5
             V_target[to] += 0.1 * V_target[to]
         end
     elseif write_case === :bad_read_written_model
-        @convert protrusion clusters(cytoplasm) begin
+        @convert_sites protrusion clusters(cytoplasm) begin
             to = sibling(lamellipodium)
             at = sub > 0.5
             n += n + 1.0
         end
     elseif write_case === :bad_transfer_per_site
-        @convert protrusion clusters(cytoplasm) begin
+        @convert_sites protrusion clusters(cytoplasm) begin
             to = sibling(lamellipodium)
             at = sub > 0.5
             transfer(V_target, from => to, per_site = V_target[to])
@@ -214,12 +214,12 @@ end
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
-@testitem "@convert: every stage on the CPU (reference reset, unlinking, ownership \
+@testitem "@convert_sites: every stage on the CPU (reference reset, unlinking, ownership \
     hook)" setup = [ConvertSetup] tags = [
     :potts, :convert,
 ] begin
-    @testset "@convert: every stage on the CPU (reference reset, unlinking, ownership \
-        hook)" begin
+    @testset "@convert_sites: every stage on the CPU (reference reset, unlinking, \
+        ownership hook)" begin
         prob = cv_device_problem()
         @test getfield(prob.u0.cell, CorePotts.adjacency_name(:bond))[:, 2] !=
             zeros(Int32, 2)   # control: linked
@@ -235,10 +235,12 @@ end
 # D-253: the lowest converted site (`#cv_first`, which decides `created`) and the flags are
 # `site_index_type`, Int64 above 2³¹ − 1 sites. Forced at construction on 24²: the same run
 # exactly, one `created` among the 4 conversions; unforced, Int32.
-@testitem "@convert: `created` at the Int64 site width" setup = [ConvertSetup] tags = [
+@testitem "@convert_sites: `created` at the Int64 site width" setup = [
+    ConvertSetup,
+] tags = [
     :potts, :convert,
 ] begin
-    @testset "@convert: `created` at the Int64 site width" begin
+    @testset "@convert_sites: `created` at the Int64 site width" begin
         function wide(f)
             CorePotts._FORCE_WIDE_SITES[] = true
             return try
@@ -262,13 +264,15 @@ end
     end
 end
 
-@testitem "@convert passes on the device (PottsDevices)" setup = [ConvertSetup] tags = [
+@testitem "@convert_sites passes on the device (PottsDevices)" setup = [
+    ConvertSetup,
+] tags = [
     :potts, :convert, :device,
 ] begin
-    @testset "@convert passes on the device (PottsDevices)" begin
+    @testset "@convert_sites passes on the device (PottsDevices)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()
-            # (the host run equals CV_EXPECTED in "@convert: every stage on the CPU")
+            # (the host run equals CV_EXPECTED in "@convert_sites: every stage on the CPU")
             prob = cv_device_problem()
             sol = solve(prob, CheckerboardCPM(); backend)
             @test Symbol(sol.retcode) === :Success
@@ -294,12 +298,12 @@ end
     end
 end
 
-@testitem "@convert: several entities allocate lowest-first; the rest are deferred and \
-    reported" setup = [ConvertSetup] tags = [
+@testitem "@convert_sites: several entities allocate lowest-first; the rest are deferred \
+    and reported" setup = [ConvertSetup] tags = [
     :potts, :convert,
 ] begin
-    @testset "@convert: several entities allocate lowest-first; the rest are deferred and \
-        reported" begin
+    @testset "@convert_sites: several entities allocate lowest-first; the rest are \
+        deferred and reported" begin
         prob = cv_many_problem()
         sol = @test_logs (
             :warn,
@@ -321,12 +325,14 @@ end
     end
 end
 
-@testitem "@convert: a dead root that still names its cluster is not a free slot" setup = [
+@testitem "@convert_sites: a dead root that still names its cluster is not a free \
+    slot" setup = [
     ConvertSetup,
 ] tags = [
     :potts, :convert,
 ] begin
-    @testset "@convert: a dead root that still names its cluster is not a free slot" begin
+    @testset "@convert_sites: a dead root that still names its cluster is not a free \
+        slot" begin
         # cell 2 is a dead slot that names the cluster of the live cell 3 (its root died):
         # the allocation for entity 1 skips slot 2 (held) and takes slot 4
         prob = cv_many_problem(; capacity = 4, σ3 = 3)
@@ -346,10 +352,10 @@ end
     end
 end
 
-@testitem "@convert: a NaN p is counted once per candidate" setup = [
+@testitem "@convert_sites: a NaN p is counted once per candidate" setup = [
     ConvertSetup,
 ] tags = [:potts, :convert] begin
-    @testset "@convert: a NaN p is counted once per candidate" begin
+    @testset "@convert_sites: a NaN p is counted once per candidate" begin
         prob = remake(cv_many_problem(CVNaN); track = (:references,))
         nan = r"p was NaN \(it converts nothing\): 3 time\(s\)"
         @test haskey(init(prob, SequentialCPM()).ctx, Symbol("#convert"))
@@ -358,12 +364,12 @@ end
     end
 end
 
-@testitem "@convert: writes at a reference, reading nothing the pass writes" setup = [
+@testitem "@convert_sites: writes at a reference, reading nothing the pass writes" setup = [
     ConvertSetup,
 ] tags = [
     :potts, :convert,
 ] begin
-    @testset "@convert: writes at a reference, reading nothing the pass writes" begin
+    @testset "@convert_sites: writes at a reference, reading nothing the pass writes" begin
         @test cv_write_error(:ok_to) === nothing                               # controls
         @test cv_write_error(:ok_read_to) === nothing
         e = cv_write_error(:bad_owner)

@@ -83,7 +83,7 @@ Notes:
   ```
 
   2D lattices only. A model with an `interfaces` term cannot have `@divide`,
-  `@transition`, `@create`, `@remove` or `@convert` yet, and its `contact` neighborhood must
+  `@transition`, `@create`, `@remove` or `@convert_sites` yet, and its `contact` neighborhood must
   be unweighted. `interface_links` is
   reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,
@@ -100,7 +100,7 @@ same code.
 | `HomophilicAdhesion(a; strength = s)` | `-s * min(a[owner], a[neighbor_owner])` |
 | `HeterophilicAdhesion(a₁, a₂; strength = s)` | `-s * (min(a₁[owner], a₂[neighbor_owner]) + min(a₂[owner], a₁[neighbor_owner]))` |
 | `AdditiveAdhesion(a; strength = s)` | `-s * (a[owner] + a[neighbor_owner]) / 2` |
-| `AspherityConstraint(kinds…; target = α, strength = λ)` | `cells(kinds…) => λ * (surface(; per_length = true) - α * S(volume))^2` |
+| `Aspherity(kinds…; target = α, strength = λ)` | `cells(kinds…) => λ * (surface(; per_length = true) - α * S(volume))^2` |
 
 - `HomophilicAdhesion`, `HeterophilicAdhesion` and `AdditiveAdhesion` are expressions
   for a contact term, for example
@@ -117,7 +117,7 @@ same code.
   an `AddonAdhesion` to one `Contact` pair of kinds. For cell-cell contacts only, filter it:
   `contacts => ifelse((owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(a; strength =
   s), 0.0)`, and test `kind` and `neighbor_kind` for one pair of kinds.
-- `AspherityConstraint` is Morpheus's `SurfaceConstraint` with `mode = "aspherity"`. It is
+- `Aspherity` is Morpheus's `SurfaceConstraint` with `mode = "aspherity"`. It is
   a complete term, like `Volume`. `S(V)` is the boundary of a disk of area `V` in 2D
   (`2√(πV)`) or the surface of a ball of volume `V` in 3D (`4π (3V / 4π)^(2/3)`), so
   `target = 1` asks for a round cell. Declare `@lattice` before the term.
@@ -130,7 +130,7 @@ same code.
     @lattice Lattice((40, 40); neighborhood = Moore(1))
     @energy begin
         Volume(cell; target = 25.0, strength = 1.0)
-        AspherityConstraint(cell; target = 1.1, strength = 0.2)
+        Aspherity(cell; target = 1.1, strength = 0.2)
         contacts => J[kind, neighbor_kind] + HomophilicAdhesion(cad; strength = 6.0)
     end
     @sweep Metropolis(; temperature = 10.0)

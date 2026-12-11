@@ -33,7 +33,7 @@ using Potts: CorePotts
     end
     @remove cells(A, B) when = (mcs == 2) && (rt > 0.5)
     @transition cells(A) => B when = (mcs == 2) && (tr > 0.5), tag => 2.0
-    @divide cells(A) when = (mcs == 2) && (dv > 0.5), normal = axis, vt => Split()
+    @divide cells(A) when = (mcs == 2) && (dv > 0.5), normal = axis, vt => Halve()
     @create B when = mcs == 2, at = Sphere(center, rad), vt => volume, tag => 1.0
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -366,7 +366,7 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     ball = Potts._create_sphere((4.0, 4.0), 1.0)
-    # the condition, the site set, the medium, a class and a `Split()`
+    # the condition, the site set, the medium, a class and a `Halve()`
     @test_throws ArgumentError Potts.create(1; at = ball)
     @test_throws "condition `when" Potts.create(1; at = ball)
     @test_throws ArgumentError Potts.create(1; when = true)
@@ -387,7 +387,7 @@ end
         @kinds medium A
         @variables x(cell) = 0.0
         @lattice Lattice((8, 8))
-        @create A when = mcs == 1, at = Sphere((4.0, 4.0), 1.0), x => Split()
+        @create A when = mcs == 1, at = Sphere((4.0, 4.0), 1.0), x => Halve()
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws ArgumentError CSSplit(; name = :e)
