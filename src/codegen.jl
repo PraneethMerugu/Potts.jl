@@ -1003,6 +1003,7 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     neighbors = Any[]
     writes = Any[]
     us = copy ? get(getfield(c, :updates), (:on_copy, :proposal), Update[]) : Update[]
+    sums = _oncopy_sum_columns(us)
     for (j, u) in enumerate(us)
         # the commit may run in parallel (checkerboard): no whole-cell search there
         _reads_global(u.eq.rhs) &&
@@ -1015,19 +1016,25 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
         end
         v = Symbol(:v_, j)
         ex = _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
-        push!(vals, :($v = $ex))
         x, idx = arguments(_unwrap(u.eq.lhs))
         xi = info(x)
-        if _oncopy_adds(u.eq.rhs, x, idx)
-            # a write that reads the written cell's own value: the lockless checkerboard
+        self = _oncopy_adds(u.eq.rhs, x, idx, sums)
+        if self !== nothing
+            # a self-reading write of a column that holds a sum: the lockless checkerboard
             # adds the change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell
             # all count. Any other cell write is a plain store (`_write`): last writer wins
+            # (D-391)
             a, jj, pre = :(st.cell.$(xi.name)), Symbol(:j_, j), Symbol(:pre_, j)
             push!(vals, :($jj = $(lower(idx, env))))
             # bounds: jj ≠ 0 is a cell of the copy (compile checks the index), ≤ capacity
             push!(vals, :($pre = $jj == 0 ? zero(eltype($a)) : (@inbounds $a[$jj])))
+            # one load of the cell (#229): the value reads `pre`, so `v - pre` is this
+            # copy's change even when another copy adds between the loads. The read is
+            # replaced in the lowered code, so sums keep their operand order (D-107)
+            push!(vals, :($v = $(_bind_read(ex, lower(self, env), pre))))
             push!(writes, :(CorePotts.oncopy_cell!($a, $jj, $v, $pre, ctx)))
         else
+            push!(vals, :($v = $ex))
             push!(writes, _write(_unwrap(u.eq.lhs), v, env))
         end
     end
@@ -1106,33 +1113,122 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
 end
 
 """
-Whether the on-copy write `x[idx] ~ rhs` adds its change on the lockless checkerboard
-(`CorePotts.oncopy_cell!`): `x` is a cell variable that is not a `CellRef`, and `rhs` reads
-the written cell's own value, `x[idx]` with the same index (`n[new] ~ n[new] + 1`, or
-`n[new] += 1`, which reads `Pre(n)[new]`). A write that reads another row only
-(`n[new] ~ n[old]`) is a plain store, as is every write of a reference: the sum of two
-concurrent changes to a cell id is not a cell id (#208).
-
-Limit (D-391): any such self-read counts as a change, also when `rhs` is not a sum, so
-concurrent copies of these forms can leave a value that no copy wrote:
-`n[new] ~ max(n[new], n[old])`, `n[new] *= f` and `n[new] /= f` (`Pre(n)[new] * f`: two
-`*= 2` copies from `p0` leave `3p0`), and `ifelse(c, n[new], v)`.
+The names of the cell columns that hold a sum among the on-copy updates `us`: a write
+`x[idx] ~ rhs` for which `_oncopy_sum_read` finds the self-read. On the lockless
+checkerboard every self-reading write of such a column adds its change (`_oncopy_adds`).
 """
-function _oncopy_adds(rhs, x, idx)
+function _oncopy_sum_columns(us)
+    out = Set{Symbol}()
+    for u in us
+        _neighbor_write(u) === nothing || continue
+        x, idx = arguments(_unwrap(u.eq.lhs))
+        _oncopy_sum_read(u.eq.rhs, x, idx) === nothing || push!(out, info(x).name)
+    end
+    return out
+end
+
+"""
+The bare self-read of the on-copy write `x[idx] ~ rhs` when the write is a sum, else
+`nothing` (D-391, amended 2026-12-10, #236).
+
+The write is a sum when `x` is a cell variable that is not a `CellRef`, and `rhs` is a
+`+` call with the written cell's own value as one bare term, read through the same index
+in no other term. That value is `x[idx]` with the left side's index, or `Pre(x)[idx]`,
+the read of `x[idx] += e`. These forms are sums:
+- `n[new] += e` and `n[new] ~ n[new] + e`, with any number of other terms, which may read
+  the column at another index (`n[new] + n[old]`);
+- `n[new] -= e` and `n[new] ~ n[new] - e`. Symbolics stores `a - e` as the sum
+  `a + (-1)e`, so the self-read stays a bare term with coefficient 1.
+These forms are not: `e - n[new]` (the term `(-1)n[new]` is a product), `2n[new] + e`,
+`n[new] *= f`, `n[new] /= f`, `max(n[new], m)`, `min`, `ifelse(c, n[new], v)`, and
+`n[new] + n[new] * f` (a second read). Only reads through the same index count: a read
+that reaches the same cell another way (a `CellRef`, a cluster root) is not detected.
+"""
+function _oncopy_sum_read(rhs, x, idx)
     xi = info(x)
-    (xi.role === :cell && !_is_ref_var(x)) || return false
-    found = Ref(false)
+    (xi.role === :cell && !_is_ref_var(x)) || return nothing
+    rhs = _unwrap(rhs)
+    (iscall(rhs) && operation(rhs) === (+)) || return nothing
+    terms = arguments(rhs)
+    bare = filter(t -> _is_self_read(t, x, idx), terms)
+    length(bare) == 1 || return nothing
+    # the bare term is the only term that reads the cell
+    count(t -> _reads_self(t, x, idx), terms) == 1 || return nothing
+    return only(bare)
+end
+
+"""
+A self-read through which the on-copy write `x[idx] ~ rhs` adds its change on the
+lockless checkerboard (`CorePotts.oncopy_cell!`), or `nothing` when the write is a plain
+store. `sums` names the columns that hold a sum (`_oncopy_sum_columns`).
+
+The rule is per column (D-391; maintainer rulings of 2026-12-09, #236, and 2026-12-10).
+A write adds when `x` is a cell variable that is not a `CellRef`, its column holds a sum,
+and `rhs` reads the written cell, `x[idx]` or `Pre(x)[idx]`, anywhere. Every other cell
+write is a plain store, last writer wins:
+- in a column with no sum, every write: `*=`, `/=`, `max`, `min`, `ifelse`, `e - n[new]`,
+  `2n[new] + e`. Concurrent copies into one cell leave a value that one of them wrote, and
+  the others' updates are lost;
+- a write that does not read the written cell (`n[new] ~ e`, `n[new] ~ n[old]`), also in
+  a column with a sum, where it can erase a concurrent add;
+- every write of a reference: the sum of two concurrent changes to a cell id is not a
+  cell id (#208).
+In a column with a sum, a write that is not itself a sum adds `v - pre`, its change to
+first order. For "update, then add" (`c[old] *= f` with a concurrent `c[old] += x`) that
+is exact: `p0 f + x`. Two concurrent updates leave an error of order `(Δ/p)²`: two
+`*= f` from `p0` give `p0(2f - 1)` for `p0 f²`, off by `p0 (1 - f)²`. `SequentialCPM`
+commits one copy at a time, so every form is exact there.
+"""
+function _oncopy_adds(rhs, x, idx, sums)
+    xi = info(x)
+    (xi.role === :cell && !_is_ref_var(x) && xi.name in sums) || return nothing
+    found = Ref{Any}(nothing)
     _walk(rhs) do y
-        found[] && return
-        (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return
-        col, i = arguments(y)
-        # `x[idx] += e` reads `Pre(x)[idx]`: the value before this copy's writes
-        iscall(col) && operation(col) isa ModelingToolkitBase.Pre &&
-            length(arguments(col)) == 1 && (col = only(arguments(col)))
-        isequal(col, x) && isequal(i, idx) && (found[] = true)
+        found[] === nothing && _is_self_read(y, x, idx) && (found[] = y)
         return
     end
     return found[]
+end
+
+# whether `y` reads `x[idx]`: `value_at(x, idx)`, `value_at(Pre(x), idx)` (`x[idx] += e`
+# reads the value before this copy's writes) or `Pre(value_at(x, idx))`
+function _is_self_read(y, x, idx)
+    y = _unwrap(y)
+    y isa SymbolicUtils.BasicSymbolic || return false
+    _is_pre(y) && (y = _unwrap(only(arguments(y))))
+    (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return false
+    col, i = arguments(y)
+    _is_pre(col) && (col = only(arguments(col)))
+    return isequal(col, x) && isequal(i, idx)
+end
+_is_pre(y) =
+    iscall(y) && operation(y) isa ModelingToolkitBase.Pre && length(arguments(y)) == 1
+
+function _reads_self(t, x, idx)
+    found = Ref(false)
+    _walk(y -> (found[] = found[] || _is_self_read(y, x, idx)), t)
+    return found[]
+end
+
+# Lowered code `code` with the subexpression `read` (the lowered self-read of an additive
+# on-copy write) replaced by the symbol `pre`, at every occurrence: each loads the same
+# cell in the same copy. `_oncopy_adds` found the read in the right side, so it occurs at
+# least once
+function _bind_read(code, read, pre)
+    out, n = _replace_code(code, read, pre)
+    n >= 1 || error("internal: an additive on-copy write does not read `$read` in `$code`")
+    return out
+end
+function _replace_code(code, read, by)
+    code == read && return by, 1
+    code isa Expr || return code, 0
+    args = similar(code.args)
+    n = 0
+    for (k, a) in enumerate(code.args)
+        args[k], m = _replace_code(a, read, by)
+        n += m
+    end
+    return Expr(code.head, args...), n
 end
 
 # Write `v` into the target of an on-copy update `x[i] ~ …` (a cell index may be the

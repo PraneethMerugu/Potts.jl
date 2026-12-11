@@ -59,16 +59,27 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
 - **One equation per variable** in a phase: two updates of the same variable are an error
   that suggests `+=`. In an extension, an update of a variable replaces the base's.
 - **Cell writes on `CheckerboardCPM`.** Two copies in flight at the same time can write the
-  same cell (see [Choosing an algorithm](@ref manual-algorithms)). An `@on_copy` write
-  that reads the written cell itself, as `n[new] ~ n[new] + 1` or `n[new] += 1`, adds its
-  change to the cell, so every copy counts. Every other cell write stores its value, and
-  when two copies write one cell, the value of one of them stays. A `CellRef` is always
-  stored, whatever its right side reads, so it names a cell that a copy wrote. A
-  numeric write that reads the written cell adds its change even when it is not a sum,
-  so two copies at the same time can leave a value that neither wrote. This applies to
-  `n[new] ~ max(n[new], n[old])`, to `n[new] *= f` and `n[new] /= f` (two `*= 2` copies
-  from `p0` leave `3p0`), and to `ifelse(c, n[new], v)`. `SequentialCPM` commits one copy
-  at a time, so there every form gives the written value.
+  same cell (see [Choosing an algorithm](@ref manual-algorithms)). Each cell variable that
+  `@on_copy` writes follows one rule, set by its writes:
+  - **A variable with a sum.** A write is a sum when it adds terms to the written cell's
+    own value: `n[new] += e`, `n[new] -= e`, `n[new] ~ n[new] + e` or
+    `n[new] ~ n[new] - e`. If one write of `n` is a sum, every write of `n` that reads the
+    written cell adds its change to the cell, so every copy counts. This includes a
+    dilution such as `n[old] *= f` beside `n[new] += n[old] / volume[old]`, so a transfer
+    keeps its total. A write that is not a sum adds its change to first order: when two
+    copies dilute one cell at the same time, the result is off by about `(1 - f)²` of the
+    value.
+  - **Other variables.** If no write of `n` is a sum, every write of `n` stores its value:
+    `n[new] *= f`, `n[new] /= f`, `max(n[new], n[old])`, `min`, `ifelse(c, n[new], v)`,
+    `e - n[new]`, `2 * n[new] + e`. When two copies write one cell, the value of one of
+    them stays, and the update of the other is lost.
+
+  A write that does not read the written cell (`n[new] ~ e`) stores its value, also in a
+  variable with a sum, where it can erase the change of another copy at the same time. A
+  `CellRef` is always stored, whatever its right side reads, so it names a cell that a
+  copy wrote. Only a read with the same index counts as a read of the written cell: a read
+  of the same cell through a reference or a cluster root is not detected. `SequentialCPM`
+  commits one copy at a time, so there every form gives the written value.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
 - **Lags.** `Pre(x, k)` is the value of a site, field, cell or model variable at the end of
