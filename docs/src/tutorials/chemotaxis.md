@@ -15,8 +15,7 @@ The models on this page are generic teaching models, not published ones.
 ```@example chemo
 using Potts, MakiePotts, CairoMakie
 using Potts.Layouts
-using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-using Potts.LatticePDE: laplacian, lattice_domain
+using Potts.Fields
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```
@@ -31,13 +30,11 @@ periodic in y:
 \frac{\partial c}{\partial t} = D_c \nabla^2 c + s\,[x > 75] - k c
 ```
 
-First write the field equation as a `PDESystem`. `t` is the time of the model, and
-`x` and `y` are the coordinates of the lattice:
+First write the field equation as a `PDESystem`. `using Potts.Fields` brings the names
+for it: `t` is the time of the model, and `x` and `y` are the coordinates of the lattice:
 
 ```@example chemo
-t = Potts.t
 Dt = Differential(t)
-@parameters x y
 @parameters Dc = 1.0 s = 0.1 k = 0.001     # diffusion, production in the strip, decay
 @variables c(..) = 0.0
 C = c(t, x, y)

@@ -49,6 +49,14 @@ using GeometryBasics: HyperSphere, Point
 
 RuntimeGeneratedFunctions.init(@__MODULE__)
 
+"""
+    Potts.D
+
+The time derivative of ModelingToolkit, `Differential(t)` with the unitless time `t`
+(`ModelingToolkitBase.D_nounits`), for cell and model ODEs: `D(x) ~ …`.
+
+Public, not exported: `D` is a common name for a diffusion coefficient.
+"""
 const D = ModelingToolkitBase.D_nounits
 
 for name in names(CorePotts)
@@ -114,6 +122,9 @@ include("solvers.jl")
 include("fields.jl")
 include("field_components.jl")
 include("field_vocabulary.jl")       # `using Potts.Fields`
+# names the docs teach, public and not exported (D-395): the field vocabulary, the time
+# derivative and the name lookup of `@extend`
+public Fields, D, lookup
 include("codegen.jl")
 include("problem.jl")
 include("analysis.jl")
