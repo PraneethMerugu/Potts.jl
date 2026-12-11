@@ -7434,3 +7434,20 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 - **No shims.** The old names are removed, not deprecated (D-254).
 - **Frozen files.** The acceptance tests, the reproduction pages (D-072, D-143) and the #213 lifecycle oracle may receive mechanical renames only, in a separate commit inside the rename PR. The reviewer checks that the commit changes nothing but names.
 - **Generated code.** Each rename PR checks that the generated code of every gate case is unchanged, so D-390 asks for no A/B.
+
+## D-395 v0.5 Tier 2 renames and the performance-phase guardrails (2026-12-11; maintainer rulings on the v0.5 name audit sheet, rows N9-N17 plus the `edge` scope keyword and the `Volume` name; code in #260 and #269; completes D-393 "Performance" (guardrails were pending); amends D-028 (AUTHORING §12 names), D-233 (`@convert` wording), D-172 (`CellTypeEncoding`) and the PottsModels helper names)
+
+- **N9.** `@convert` becomes `@convert_sites` and gets a manual section. Why: it read like `Base.convert`, and a novice who wants a cell to change kind needs `@transition`.
+- **N10.** `Potts.lookup`, `Potts.D`, the module `Potts.Fields` and `CorePotts.link_store` become `public`; the docs import field names with `using Potts.Fields`. Why: the docs taught names Julia treats as internal.
+- **N11.** `@lattice Lattice(dims; neighborhood, spacing)` keeps its name; the docs say that the exported `Lattice` constructor does not take these keywords. Why: a rename would touch about 330 frozen lines for a small gain.
+- **N12.** The division state rule `Split()` becomes `Halve()`; the layout `Splits(layer, k)` stays.
+- **N13.** MakiePotts `CellTypeEncoding` becomes `KindEncoding`, the frame field `cell_type` becomes `kind`, and the default label becomes "Kind" (glossary: *kind*).
+- **N14.** CorePotts `Stencil(offsets)` stays until 0.6.
+- **N15.** PottsModels helpers follow one rule: `*_layout` returns an `AbstractLayout`, `*_state` an operating point. `fortuna_layout` becomes `fortuna_state`, `fortuna_lattice` becomes `fortuna_dims`, `merks2008_sprout` and `merks2008_denovo` get the `_layout` suffix; `graner_glazier_state` stays.
+- **N16.** `PottsModels.Analysis.components` becomes `contact_components` (distinct from `@components` and `Potts.component`).
+- **N17.** Layouts' `Fill` stays (`Potts.Layouts` is opt-in, D-288); FillArrays joins the export-clash probe list.
+- **`edge` scope keyword.** `rest(edge)` becomes `rest(link)`, completing D-394 N7.
+- **`Volume`.** The Potts energy term keeps its name; the docs point to `?Potts.Volume`, because after `using CairoMakie` the bare `?Volume` shows Makie's plot type.
+- **Rules.** As in D-394: hard renames with build-time errors naming the replacement (D-254), mechanical-only commits for frozen files, and an unchanged-generated-code check per PR.
+- **Performance phase guardrails (D-393 phase 5).** The hot-path audit (#267) is read-only and ranks opportunities; the maintainer picks what is built. A performance change lands in v0.5 only with a measured win from a paired A/B in the `ab` lane (D-390), unchanged results in the full gate, and no API change. Kernel fusion (#268, target #243) starts as a spike with a go/no-go; if it is not ready when the other phases are done, it moves to 0.6 and does not hold the release.
+- **Milestones.** #214, #215 (lifecycle trackers) and #123 (`@terminate`, `stop =`) move to 0.6.

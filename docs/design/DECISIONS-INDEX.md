@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-394`)
+# Decision Index (`D-001`–`D-395`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -14,7 +14,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-029`, `D-030`, `D-031`, `D-032`, `D-379` | Performance over exact playback (`D-029`), Julia-only coupling, legacy-spec adjudication, CC3D/Morpheus alignment, `per_length` normalization (`D-379`) | **Active** foundational principles (`D-379` records the Magno closed form, lattice-unit convention, and refusals; `D-030` amended by `D-387`: FBA solves go to an external dynamic-FBA library (#202), COBREXA/AbstractFBCModels for I/O only). |
 | `D-254`, `D-286`, `D-288`, `D-299` | Pre-paper zero-shim rule (`D-254`), DSL math aliases (`D-288`), Runic 92-col style (`D-299`) | **Active** (`D-299` line-length QA check removed by `D-371`; 92 columns is a review rule with a code stat). |
 | `D-287`, `D-290`, `D-293`, `D-294`, `D-298`, `D-371` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards), behavior tests, no prose or source scans, per-PR code stats (`D-371`) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container; `D-298` check-bounds and CompatHelper workflows target `main`). |
-| `D-393` | **v0.5 release plan**: feature freeze (exceptions only for a paper model or a named lab user, one DECISIONS line each), phases with exit criteria and no dates, fresh-modeler walkthrough as the release gate, GitHub milestones, CC3D/Morpheus layer deferred to 0.6 (#257) | **Active** (amends ROADMAP Phase 6 waves and AUTONOMY §7.2; performance guardrails pending). |
+| `D-393` | **v0.5 release plan**: feature freeze (exceptions only for a paper model or a named lab user, one DECISIONS line each), phases with exit criteria and no dates, fresh-modeler walkthrough as the release gate, GitHub milestones, CC3D/Morpheus layer deferred to 0.6 (#257) | **Active** (amends ROADMAP Phase 6 waves and AUTONOMY §7.2; performance guardrails set by D-395). |
 
 ## 2. Checkerboard, Read Layer & Kernels
 
@@ -25,6 +25,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-271`, `D-343`, `D-354`, `D-359`, `D-363`, `D-368`, `D-370`, `D-378`, `D-383`, `D-389`, `D-391` | Lockless block checkerboard & read-layer trajectory | **`D-271` & `D-370` Active** (CPU+GPU lockless everywhere, scan/inline cutoff/cluster-root claims deleted); `D-363` (`lp/rl1`) & `D-368` (`lp/cb-components`) **Superseded/Parked** by `D-370`; `D-378` (neighbor writes: write radius widens the spacing; `reach` counts a written site as read) **Active**; `D-383` (RL3, lockless per-pair contact store, G6b) **Active**; `D-343`/`D-354` read layer **Retired** by `D-389` (RL1/RL2 gone, `CPMFunction.reads` deleted, live reads are the one path, D-332 Q3 closed); `D-391` (`@on_copy` cell writes: only a non-`CellRef` write that reads the written cell adds atomically, every other cell write is a plain store, #208; amended 2026-12-10: per cell column, a column with a sum (the self-read as one bare term) adds every self-reading write, each from one load of the cell; other columns store, #229, #236) **Active**. |
 | `D-335`, `D-338`, `D-339`, `D-340`, `D-369` | Legal stencil fusion (`D-335`), no `BigFloat` on PoCL (`D-338`), Metal residency (`D-339`/`D-340`), `Rational` refusal (`D-369`) | **Active** (`D-335` supersedes `cutover/DESIGN.md §5`; `D-340` withdrew Metal-only hook). |
 | `D-394` | **v0.5 Tier 1 renames** N1–N8: `along =` named planes only and `normal = v`; `Pre(x, k)` → `lag(x, k)`; `@relations` → `@neighborhoods`; DSL `principal_axis()` removed; `AspherityConstraint` → `Aspherity`; `@retire` → `@remove`; `edges(rel)` → `links(rel)`; layout `Frame` → `Border`; mechanical-only renames in frozen files | **Active** (amends D-384, D-377, D-355, D-028, D-057, D-062, D-288, D-058, D-127; code in #258, #259, #260). |
+| `D-395` | **v0.5 Tier 2 renames** N9–N17: `@convert` → `@convert_sites`; documented names made `public`; `Split()` → `Halve()`; `CellTypeEncoding` → `KindEncoding`; PottsModels `*_layout`/`*_state` rule; `Analysis.components` → `contact_components`; `rest(edge)` → `rest(link)`; kept: `Lattice` keywords, `Stencil` (to 0.6), `Fill`, `Volume`; **performance-phase guardrails** for D-393 | **Active** (code in #260, #269; guardrails apply to #267, #268). |
 
 ## 3. Lifecycle, Ownership, Connectivity & DSL Semantics
 
