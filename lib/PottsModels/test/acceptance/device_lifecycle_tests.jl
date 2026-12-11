@@ -160,12 +160,12 @@ function cluster_problem(; T = Float64, lattice = (16, 16))
 end
 # ---------------------------------------------------------------------------------------
 # Fixture F3: links, removal and slot reuse, through CorePotts' public hand-written
-# `Lifecycle` (Potts has no `@remove` yet; installed with `remake(prob; f = …)` as in
-# `frozen_kind_mask_tests.jl`). Bonds 1–2, 1–3, 2–3. At MCS 1 cell 1 divides along (1, 0)
-# and cell 2 is removed; at MCS 3 cell 3 divides and its daughter takes the lowest free
-# slot, 2 (the removed cell's, generation 1 → 2). The daughter state rule halves `V_target`
-# (frozen at T = 0 after each event). The model's `@divide` never fires: it gives the
-# moments.
+# `Lifecycle`, on purpose: it scripts each event for a cell at a fixed MCS (installed with
+# `remake(prob; f = …)` as in `frozen_kind_mask_tests.jl`). Bonds 1–2, 1–3, 2–3. At MCS 1
+# cell 1 divides along (1, 0) and cell 2 is removed; at MCS 3 cell 3 divides and its
+# daughter takes the lowest free slot, 2 (the removed cell's, generation 1 → 2). The
+# daughter state rule halves `V_target` (frozen at T = 0 after each event). The model's
+# `@divide` never fires: it gives the moments.
 @potts_model Linked begin
     @structural_parameters begin
         lattice = (16, 16)
