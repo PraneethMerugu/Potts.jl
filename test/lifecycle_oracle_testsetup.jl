@@ -174,7 +174,7 @@ function fixture(name::Symbol, lattice; T = Float64, store = false)
     elseif name === :deferred
         prob = deferred_problem(OLife(; name, kw...), dims; T)
         stages = (
-            "a division waits for a slot (longest prefix); its transition runs" => 3,
+            "a division waits for a free slot (capacity 9); its transition runs" => 3,
             "removal; the division waits again" => 4,
             "the waited division takes the freed slot" => 5, "quiet MCS" => 6,
         )
@@ -242,13 +242,15 @@ function fixture(name::Symbol, lattice; T = Float64, store = false)
         stages = (
             "@convert: a chain, a cycle, a target of another kind" => 4, "quiet MCS" => 5,
         )
-        # each converting cell gives its first column (3 sites, 9 on three layers)
+        # each converting cell gives its first column (3 sites, 9 on three layers) to its
+        # `core`: the owners of the `sub` sites tell the cycle 4 ↔ 5 from no conversion
         k = 3 * (length(dims) == 3 ? 3 : 1)
+        moved(σ) = all(c -> all(==(CHAIN_OWNER[c]), σ[chain_sub(dims, c)]), 1:8)
         return (;
             prob, n = 4, stages, moves = (3,), oracle = (; contacts = KINDS_B),
             trackers = drop(DSL_TRACKERS),
             happened = r -> vol(r, 4)[1:8] ==
-                vol(r, 3)[1:8] .+ k .* [-1, 0, 1, 0, 0, -1, 1, 0],
+                vol(r, 3)[1:8] .+ k .* [-1, 0, 1, 0, 0, -1, 1, 0] && moved(r.sigma[4]),
         )
     elseif name === :create
         sys = (store ? OCreateStore : OCreate)(; name, kw..., create_centers(kw)...)
@@ -328,9 +330,9 @@ end
 
 """
 The store with no lifecycle: on a 2D lattice the DSL model `OStore` (an `interfaces` term),
-in 3D the CorePotts fixture without its lifecycle (the DSL keeps the store on 2D lattices
-only, D-381). Runs 3 MCSs of the null sweep and returns the run of `oracle_run`, with the
-store checked (`pairs = true`).
+in 3D the CorePotts fixture without its lifecycle (the DSL refuses `interfaces` off 2D
+lattices, src/compile.jl `_check_interface_term`). Runs 3 MCSs of the null sweep and
+returns the run of `oracle_run`, with the store checked (`pairs = true`).
 """
 function store_run(lattice, alg; backend = nothing, T = Float64)
     lname, kw = lattice

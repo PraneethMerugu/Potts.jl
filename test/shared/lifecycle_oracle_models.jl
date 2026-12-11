@@ -93,10 +93,10 @@ function life_problem(sys, dims; T = Float64)
 end
 
 """
-The deferred round on `OLife`'s blocks with capacity 9 (one free slot): at MCS 1 cells 1
-and 2 divide and only the first fits (the longest prefix of the list proceeds), so 2 waits
-and still transitions to B; at MCS 2 cell 3 is removed and 2 waits again (no slot is free
-at the count); at MCS 3 the division of 2 takes the slot that 3 freed.
+A division that waits for a free slot, on `OLife`'s blocks with capacity 9 (one free
+slot): at MCS 1 cells 1 and 2 divide and only the first gets the slot, so 2 waits and
+still transitions to B; at MCS 2 cell 3 is removed and 2 waits again (no slot is free at
+the count); at MCS 3 the division of 2 takes the slot that 3 freed.
 """
 function deferred_problem(sys, dims; T = Float64)
     #       1    2    3    4   5   6   7   8
@@ -343,16 +343,26 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
+"""The `sub` sites of tile `c` of `tile_blocks` (its first column), as indices of σ."""
+function chain_sub(dims, c)
+    i0, j0 = 2 + 3 * ((c - 1) % 5), 2 + 3 * ((c - 1) ÷ 5)
+    return CartesianIndices((i0:i0, j0:(j0 + 2), layer(dims)...))
+end
+
+#             1  2  3  4  5  6  7  8
+const CORE = [2, 3, 0, 5, 4, 7, 0, 0]
+# the owner of each tile's `sub` sites after the pass: its `core`, but 3 and 8 have no
+# target and 7 (kind B) is no entity
+const CHAIN_OWNER = [2, 3, 3, 5, 4, 7, 7, 8]
+
 """The 8 tiles of `tile_blocks` with the `sub` sites on the first column of each tile."""
 function chain_problem(sys, dims; T = Float64)
     σ = tile_blocks(dims, 8)
     sub = zeros(dims)
     for c in 1:8
-        i0, j0 = 2 + 3 * ((c - 1) % 5), 2 + 3 * ((c - 1) ÷ 5)
-        sub[i0, j0:(j0 + 2), layer(dims)...] .= 1.0
+        sub[chain_sub(dims, c)] .= 1.0
     end
-    #      1  2  3  4  5  6  7  8
-    core = [2, 3, 0, 5, 4, 7, 0, 0]
+    core = CORE
     kinds = [:A, :A, :A, :A, :A, :A, :B, :A]
     return PottsProblem(
         sys, [ownership => σ, kind => kinds, :core => core, :sub => sub], (0, 4); T,
@@ -433,7 +443,8 @@ function create_centers(kw)
 end
 
 # ---------------------------------------------------------------------------------------
-# The per-pair contact store (D-383; 2D only in the DSL, D-381)
+# The per-pair contact store (D-383; the DSL refuses `interfaces` off 2D lattices,
+# src/compile.jl `_check_interface_term`)
 
 # The store alone (an `interfaces` term), without a lifecycle rule: built at `init`
 @potts_model OStore begin

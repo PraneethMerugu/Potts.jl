@@ -8,7 +8,7 @@
 # (CorePotts: the DSL declares neither), the per-pair contact store. Events: division and
 # cluster division with re-rooting; removal to the medium; retirement into a cell with a
 # chain, a cycle and the held second round; kind-masked transitions; a division that waits
-# for a slot (the longest prefix proceeds) and walks in a later MCS; `@create`; `@convert`
+# for a free slot and walks in a later MCS; `@create`; `@convert`
 # into an existing target, into a fresh slot, with a deferred slot, and over cells with a
 # chain and a cycle. Square, hexagonal and 3D lattices (the 3D one closed on an axis);
 # `SequentialCPM` and `CheckerboardCPM`. This file runs on one thread (the Potts group);
@@ -94,7 +94,7 @@ end
     end
 end
 
-@testitem "lifecycle oracle: a division that waits for a slot (deferred round)" setup = [
+@testitem "lifecycle oracle: a division that waits for a free slot" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
     using Potts
@@ -206,15 +206,17 @@ end
     # rebuilt"): `pair_store_oracle` returns `:refused`, and any other error fails. Once
     # #215 lifts the refusal it runs the fixtures' events with the store and compares the
     # store rows with the rows of σ (`same_store`), with every other tracker; then turn
-    # `@test_broken` into `@test`. The DSL keeps the store on 2D lattices only (D-381): the
-    # 3D case is the CorePotts fixture.
+    # `@test_broken` into `@test`. The DSL refuses `interfaces` off 2D lattices
+    # (src/compile.jl `_check_interface_term`): the 3D case is the CorePotts fixture, in
+    # Float32, whose site minima are exact (#252 breaks the Float64 ones).
     L2 = LATTICES[1:2]
-    @testset "$name, $(lat[1]), $(nameof(typeof(alg)))" for (name, lats) in (
-                (:life, L2), (:create, L2), (:convert, L2), (:declared, LATTICES),
+    @testset "$name, $(lat[1]), $(nameof(typeof(alg)))" for (name, lats, T) in (
+                (:life, L2, Float64), (:create, L2, Float64), (:convert, L2, Float64),
+                (:declared, LATTICES, Float32),
             ),
             lat in lats, alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
-        r = pair_store_oracle(name, lat, alg)
+        r = pair_store_oracle(name, lat, alg; T)
         @test r === true || r === :refused
         @test_broken r === true
     end

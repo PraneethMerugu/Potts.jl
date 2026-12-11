@@ -25,11 +25,12 @@
         @test any(!=(0), res.cells[end].pair_cell)
         @test all(s -> s.pairs === true && isempty(failing(s)), res.stages)
     end
-    # the per-pair store under the lifecycle (pending #215; see lifecycle_oracle_tests.jl)
-    @testset "the per-pair store, $name, $(lat[1]) (pending #215)" for (name, lat) in (
-            (:life, LATTICES[1]), (:declared, LATTICES[3]),
+    # the per-pair store under the lifecycle (pending #215; see lifecycle_oracle_tests.jl;
+    # the CorePotts fixture in Float32, whose site minima are exact)
+    @testset "the per-pair store, $name, $(lat[1]) (pending #215)" for (name, lat, T) in (
+            (:life, LATTICES[1], Float64), (:declared, LATTICES[3], Float32),
         )
-        r = pair_store_oracle(name, lat, algs[2])
+        r = pair_store_oracle(name, lat, algs[2]; T)
         @test r === true || r === :refused
         @test_broken r === true
     end
