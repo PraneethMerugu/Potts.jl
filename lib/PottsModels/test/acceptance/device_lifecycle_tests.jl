@@ -176,7 +176,7 @@ end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
     @energy begin
         cells => 100 * (volume - V_target)^2 + 0.01 * surface
-        edges(bond) => 0.001 * distance
+        links(bond) => 0.001 * distance
     end
     @divide cells(A) when = volume >= 10000
     @sweep Metropolis(; temperature = 0.0)

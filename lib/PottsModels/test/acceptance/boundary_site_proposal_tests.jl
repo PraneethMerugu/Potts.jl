@@ -396,7 +396,7 @@ end
         J[kind, kind] = [0.0 4.0 6.0; 4.0 2.0 5.0; 6.0 5.0 3.0]
     end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -431,7 +431,7 @@ end
         J[kind, kind] = [0.0 8.0; 8.0 4.0]
     end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -485,7 +485,7 @@ end
     end
     @variables V_target(cell) = 16.0
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]

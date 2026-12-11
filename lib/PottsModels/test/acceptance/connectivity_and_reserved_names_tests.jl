@@ -354,7 +354,7 @@ end
                 @lattice Lattice((20, 20))
                 @energy begin
                     cells => (volume - 16)^2
-                    edges(bond) => k * (distance - rest)^2 + $bname
+                    links(bond) => k * (distance - rest)^2 + $bname
                 end
                 @sweep Metropolis(; temperature = 1.0)
             end

@@ -68,7 +68,7 @@ using Potts: CorePotts
         cells(blob) => λ * (volume - V₀)^2
         cells(doomed) => λd * volume^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - ℓ)^2
+        links(bond) => k * (distance - ℓ)^2
     end
     @sweep Metropolis(; temperature = T)
 end
@@ -92,7 +92,7 @@ end
         cells(blob) => λ * (volume - V₀)^2
         cells(doomed) => λd * volume * (volume - 2)
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - ℓ)^2
+        links(bond) => k * (distance - ℓ)^2
     end
     @sweep Metropolis(; temperature = T)
 end

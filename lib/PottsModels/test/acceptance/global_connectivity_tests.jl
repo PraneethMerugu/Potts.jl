@@ -421,7 +421,7 @@ for ((geom, periodic), (lat, prop, dims)) in GEOMS
     @eval @potts_model $(global_name("Twin", geom, periodic)) begin
         @kinds medium A B
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy cells => 0.0625 * (volume - $V0)^2
         @sweep Metropolis(; temperature = 2.0)
     end
@@ -438,7 +438,7 @@ for ((geom, periodic), (lat, prop, dims)) in GEOMS
         ) begin
             @kinds medium A B
             @lattice $lat
-            @relations proposal = $prop
+            @neighborhoods proposal = $prop
             @energy cells => 0.0625 * (volume - $V0)^2
             @constraint connectivity(A; rule = $rule)
             @sweep Metropolis(; temperature = 2.0)
@@ -448,7 +448,7 @@ for ((geom, periodic), (lat, prop, dims)) in GEOMS
     @eval @potts_model $(global_name("Pen", geom, periodic)) begin
         @kinds medium A B
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy cells => 0.0625 * (volume - $V0)^2
         @drive connectivity(A; rule = Global(), penalty = 2.0)
         @sweep Metropolis(; temperature = 2.0)
@@ -457,7 +457,7 @@ for ((geom, periodic), (lat, prop, dims)) in GEOMS
     @eval @potts_model $(global_name("Bits", geom, periodic)) begin
         @kinds medium A B
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @drive connectivity(A; rule = Global(), penalty = 1.0)
         @drive connectivity(A; rule = Global(; adjacency = :full), penalty = 2.0)
         @drive copy =>
@@ -480,7 +480,7 @@ for ((geom, periodic), (lat, prop, dims)) in GEOMS
             κ = 2.0
         end
         @lattice $lat
-        @relations proposal = $prop
+        @neighborhoods proposal = $prop
         @energy begin
             cells =>
                 0.0625 * (volume - $V0)^2 + μ * pieces(; adjacency = :full) +
@@ -502,7 +502,7 @@ end
 @potts_model Composed begin
     @kinds medium A B
     @lattice Lattice((10, 10); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy cells => 0.0625 * (volume - 25)^2
     @constraint connected(old; rule = Global()) | (kind[old] == B)
     @sweep Metropolis(; temperature = 2.0)
@@ -582,7 +582,7 @@ for ((geom, periodic, _), lat) in LOOP_LATS, W in (2, 3, nothing)
     @eval @potts_model $(loopname(W, geom, periodic)) begin
         @kinds medium A
         @lattice $lat
-        @relations proposal = Moore(1)
+        @neighborhoods proposal = Moore(1)
         @energy cells(A) => 4.0 * volume
         @constraint no_extinction
         @constraint connectivity(A; rule = $rule)
@@ -597,7 +597,7 @@ end
     @kinds medium A
     @parameters δ = 0.0
     @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy cells(A) => 0.0625 * (volume - 12)^2
     @drive copy => δ * (old != 0) + 64.0 * (new != 0)
     @constraint connectivity(A; rule = Global(; window = 2))
@@ -615,7 +615,7 @@ for (name, line) in (
     @eval @potts_model $name begin
         @kinds medium A
         @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
-        @relations proposal = VonNeumann(1)
+        @neighborhoods proposal = VonNeumann(1)
         @energy cells(A) => 0.0625 * (volume - 7)^2
         @drive copy => 1.0 / (1.0 * ((old == 0) | (pieces(old, shell(target)) < 2)))
         $(line === nothing ? :(@constraint no_extinction) : line)

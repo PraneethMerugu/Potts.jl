@@ -24,8 +24,8 @@ using Statistics: mean
     @energy begin
         cells(blob) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k₁ * (distance - ℓ₁)^2
-        edges(tether) => k₂ * (distance - ℓ₂)^2
+        links(bond) => k₁ * (distance - ℓ₁)^2
+        links(tether) => k₂ * (distance - ℓ₂)^2
     end
     @sweep Metropolis(; temperature = T)
 end
@@ -79,7 +79,7 @@ end
             @relationship bond(cell, cell) capacity = 1
             @relationship bond(cell, cell) capacity = 2
             @lattice Lattice((8, 8); neighborhood = Moore(1))
-            @energy edges(bond) => distance
+            @energy links(bond) => distance
             @sweep Metropolis(; temperature = 1.0)
         end
         @test mtkcompile(TwoSprings(; name = :two)) isa Potts.CompiledPottsSystem
