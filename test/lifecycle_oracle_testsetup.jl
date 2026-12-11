@@ -642,12 +642,5 @@ body with a model whose `@transition` reads its tracker, and the check that
 `mtkcompile` throws a `PottsCompileError`."""
 transition_tracker_read_refused() = false
 
-export Geo, geo, oracle, oracle_run, failing, null_sweep, contact_columns,
-    recount_volume, recount_moments, recount_pairs, recount_contacts, recount_euler,
-    recount_pieces, recount_clusters, recount_site_values,
-    OLife, ORetire, OCluster, OConvert, OCreate, LATTICES, create_centers,
-    life_blocks, life_problem, tile_blocks, retire_problem, cluster_blocks,
-    cluster_problem, convert_blocks, convert_problem, create_blocks, create_problem,
-    cp_problem, OPairs, pair_store_oracle, same_store, recount_pair_rows, fixture,
-    check_oracle, known_broken, transition_tracker_read_refused, DSL_TRACKERS
+include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
