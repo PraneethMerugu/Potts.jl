@@ -8,7 +8,7 @@
     using Potts
     backend = PottsDevices.device_backend()
     alg = CheckerboardCPM(; proposal = Moore(1))
-    @testset "$name, $(lat[1])" for name in (:life, :retire), lat in LATTICES
+    @testset "$name, $(lat[1])" for name in (:life, :deferred, :retire), lat in LATTICES
         broken = known_broken(name, Float32)
         check_oracle(name, lat, alg; backend, T = Float32, broken)
     end
@@ -20,13 +20,13 @@ end
     using Potts
     backend = PottsDevices.device_backend()
     alg = CheckerboardCPM(; proposal = Moore(1))
-    @testset "$name, $(lat[1])" for name in (:cluster, :convert), lat in LATTICES
+    @testset "$name, $(lat[1])" for name in (:cluster, :convert, :chain), lat in LATTICES
         broken = known_broken(name, Float32)
         check_oracle(name, lat, alg; backend, T = Float32, broken)
     end
 end
 
-@testitem "lifecycle oracle on the device: @create and declared trackers" setup = [
+@testitem "lifecycle oracle on the device: @create, declared trackers, the store" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :gpu, :device] begin
     using Potts
@@ -36,6 +36,17 @@ end
         broken = known_broken(name, Float32)
         check_oracle(name, lat, alg; backend, T = Float32, broken)
     end
-    # the per-pair store (pending #215; see lifecycle_oracle_tests.jl)
-    @test_broken pair_store_oracle(alg; backend, T = Float32)
+    @testset "the per-pair store without the lifecycle, $(lat[1])" for lat in LATTICES
+        res = store_run(lat, alg; backend, T = Float32)
+        @test any(!=(0), res.cells[end].pair_cell)
+        @test all(s -> s.pairs === true && isempty(failing(s)), res.stages)
+    end
+    # the per-pair store under the lifecycle (pending #215; see lifecycle_oracle_tests.jl)
+    @testset "the per-pair store, $name, $(lat[1]) (pending #215)" for (name, lat) in (
+            (:life, LATTICES[1]), (:declared, LATTICES[3]),
+        )
+        r = pair_store_oracle(name, lat, alg; backend, T = Float32)
+        @test r === true || r === :refused
+        @test_broken r === true
+    end
 end

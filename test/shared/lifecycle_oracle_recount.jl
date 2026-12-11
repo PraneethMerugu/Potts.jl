@@ -225,31 +225,58 @@ function recount_clusters(σ, cl, g::Geo, offs, cap)
     return V, S
 end
 
-"""The sum and the minimum of the site values `v` over every cell's sites (the minimum
-`nothing` for a cell without sites)."""
+"""The sum, the sum of the magnitudes and the minimum of the site values `v` over every
+cell's sites (the sums in `Float64`, exact for the integer and float values here; the
+minimum `nothing` for a cell without sites)."""
 function recount_site_values(σ, v, cap)
     s = zeros(Float64, cap)
+    a = zeros(Float64, cap)
     m = Vector{Any}(nothing, cap)
     for I in CartesianIndices(σ)
         c = σ[I]
         c == 0 && continue
         s[c] += v[I]
+        a[c] += abs(v[I])
         m[c] = m[c] === nothing ? v[I] : min(m[c], v[I])
     end
-    return s, m
+    return s, a, m
 end
 
-# ---------------------------------------------------------------------------------------
-# The oracle
+"""
+Whether the site sums `x` (a cell column) hold the sums `s` of the recount: exactly for an
+integer column; for a float column of type `T` within `4 n eps(T) Σ|v|` at each live cell,
+with `n` its volume and `Σ|v|` the sum of its values' magnitudes `a`. A sum of `n` terms in
+`T` is within `n eps(T) Σ|v|` of the exact sum (the standard bound of recursive
+summation), and the factor 4 covers the cell's events (the walk adds and subtracts partial
+sums). A cell without sites keeps the rounding residue of the sums it gave away: it takes
+the bound of the largest live cell, `4 max(n) eps(T) max(Σ|v|)`.
+"""
+function same_sums(x, s, a, vol)
+    T = eltype(x)
+    T <: Integer && return x == s
+    dead = 4 * maximum(vol) * eps(T) * maximum(a)
+    return all(eachindex(s)) do c
+        tol = vol[c] > 0 ? 4 * vol[c] * eps(T) * a[c] : dead
+        abs(Float64(x[c]) - s[c]) <= tol
+    end
+end
 
-column_name(::CorePotts.Part{:cell, K}) where {K} = K
+"""The contact count columns of the DSL in `cell` (named `contacts_…`)."""
+function dsl_contact_columns(cell)
+    return Tuple(k for k in keys(cell) if startswith(String(k), "contacts_"))
+end
 
-"""The contact counts of a problem: the cell column of each with the kind mask it counts
-(bit `k` for kind `k`, 0 the medium), from `prob.relations.contact_counts`."""
-function contact_columns(prob)
-    cc = get(prob.relations, :contact_counts, nothing)
-    cc === nothing && return ()
-    return map(x -> (; name = column_name(x.column), mask = x.mask), cc.counts)
+"""
+Whether the contact count columns `names` of `cell` are the counts of the partner kind sets
+`kinds` (each a tuple of kinds, 0 the medium) over the full neighbors: one column for each
+set, each column the recount of a set and each set the recount of a column. The kind sets
+are written in the test, not read from the problem, so a wrong kind mask fails.
+"""
+function same_contacts(cell, names, kinds, σ, g, offs, cap)
+    want = [recount_contacts(σ, cell.kind, g, offs, cap, ks) for ks in kinds]
+    return length(names) == length(want) &&
+        all(w -> any(n -> cell[n] == w, names), want) &&
+        all(n -> any(w -> cell[n] == w, want), names)
 end
 
 """
@@ -259,9 +286,13 @@ it): `volume`, `moments`, `contacts`, `surface`, `euler`, `euler_full`, `pieces`
 `pieces_full`, `clusters` (the volume and surface columns and the root labels), `sums`
 and `mins` (the declared site sums and minima, given as `(column, site field)` and
 `(column, stale, site field)`), and `pairs` (with `pairs = true`: the per-pair store,
-`same_store`).
+`same_store`). `contacts` are the partner kind sets of the contact counts (`same_contacts`),
+in the columns `contact_names` (default: the DSL's).
 """
-function oracle(u, g::Geo, contacts; sums = (), mins = (), pairs = false)
+function oracle(
+        u, g::Geo; contacts = (), contact_names = nothing, sums = (), mins = (),
+        pairs = false
+    )
     σ = Array(u.ownership)
     cell = map(Array, u.cell)
     cap = length(cell.kind)
@@ -283,10 +314,8 @@ function oracle(u, g::Geo, contacts; sums = (), mins = (), pairs = false)
             inrange && cell.m1 == m1 && cell.m2 == m2
         end,
         contacts = if !isempty(contacts)
-            all(contacts) do x
-                ks = [k for k in 0:63 if (x.mask >> k) & 1 == 1]
-                cell[x.name] == recount_contacts(σ, kind, g, full, cap, ks)
-            end
+            names = contact_names === nothing ? dsl_contact_columns(cell) : contact_names
+            same_contacts(cell, names, contacts, σ, g, full, cap)
         end,
         surface = has(:surface) ? cell.surface == recount_pairs(σ, g, full, cap) : nothing,
         euler = has(:euler) ? cell.euler == recount_euler(σ, g, cap, :face) : nothing,
@@ -303,12 +332,11 @@ function oracle(u, g::Geo, contacts; sums = (), mins = (), pairs = false)
         clusters = has(:cluster_volume) ? clusters_ok(σ, cell, g, full, cap, live) :
             nothing,
         sums = isempty(sums) ? nothing : all(sums) do (col, field)
-                s, _ = recount_site_values(σ, Array(getfield(u.site, field)), cap)
-                # float sums: each cell to rounding (the walk adds float deltas)
-                all(isapprox.(cell[col], s; rtol = 1.0e-5, atol = 1.0e-4))
+                s, a, _ = recount_site_values(σ, Array(getfield(u.site, field)), cap)
+                same_sums(cell[col], s, a, vol)
         end,
         mins = isempty(mins) ? nothing : all(mins) do (col, stale, field)
-                _, m = recount_site_values(σ, Array(getfield(u.site, field)), cap)
+                _, _, m = recount_site_values(σ, Array(getfield(u.site, field)), cap)
                 all(c -> !live[c] || (cell[col][c] == m[c] && !cell[stale][c]), 1:cap)
         end,
         pairs = pairs ? same_store(cell, σ, g) : nothing,
@@ -316,13 +344,15 @@ function oracle(u, g::Geo, contacts; sums = (), mins = (), pairs = false)
     return r
 end
 
-# the root labels (every live cell's root is live and its own root) and the totals
+# the root labels (every live cell's root is a live cell that is its own root) and the
+# totals; a label out of range (0, say) fails
 function clusters_ok(σ, cell, g, offs, cap, live)
     cl = cell.cluster
-    roots = all(c -> !live[c] || (live[cl[c]] && cl[cl[c]] == cl[c]), 1:cap)
+    rooted(c) = (r = Int(cl[c]); 1 <= r <= cap && live[r] && Int(cl[r]) == r)
+    all(c -> !live[c] || rooted(c), 1:cap) || return false
     V, S = recount_clusters(σ, cl, g, offs, cap)
     surf = haskey(cell, :cluster_surface) ? cell.cluster_surface == S : true
-    return roots && cell.cluster_volume == V && surf
+    return cell.cluster_volume == V && surf
 end
 
 """The trackers that fail the oracle in `r` (the names whose value is `false`)."""
@@ -341,15 +371,14 @@ function oracle_run(prob, alg, n; backend = nothing, kw...)
         (backend === nothing ? (;) : (; backend))...
     )
     g = geo(prob.lattice)
-    cc = contact_columns(prob)
     u = current_state(integ)
-    stages = [oracle(u, g, cc; kw...)]
+    stages = [oracle(u, g; kw...)]
     sigma = [Array(u.ownership)]
     cells = [map(Array, u.cell)]
     for _ in 1:n
         step!(integ)
         u = current_state(integ)
-        push!(stages, oracle(u, g, cc; kw...))
+        push!(stages, oracle(u, g; kw...))
         push!(sigma, Array(u.ownership))
         push!(cells, map(Array, u.cell))
     end
@@ -357,48 +386,54 @@ function oracle_run(prob, alg, n; backend = nothing, kw...)
 end
 
 # ---------------------------------------------------------------------------------------
-# The per-pair contact store (D-383): refused under the lifecycle today (#215 lifts it)
+# The per-pair contact store (D-383)
 
 """The store of σ: for each cell `c`, the set of its rows `(q, n, s)` over the full
-neighbors: `q` a partner cell (not the medium), `n` the links `(x, x + o)` with `σ(x) = c`
-and `σ(x + o) = q`, and `s` the sum over them of `2δ(x) + o`, `δ` the minimum image of `x`
-from `c`'s anchor (contact_pairs.jl)."""
+neighbors: `q` a partner cell (not the medium), `n` the links `(x, y)`, `y = x + o`, with
+`σ(x) = c` and `σ(y) = q`, and `s` the sum over them of `δ(x) + δ(y)`, `δ` the minimum
+image from `c`'s anchor (contact_pairs.jl)."""
 function recount_pair_rows(σ, g::Geo{N}, anchor, cap) where {N}
     rows = [Dict{Int, Tuple{Int, Vector{Int}}}() for _ in 1:cap]
     for x in sites(σ)
         c = owner(σ, x)
         c == 0 && continue
         a = ntuple(d -> Int(anchor[d, c]), N)
-        δ = [min_offset(g, x, a, d) for d in 1:N]
         for o in full_offsets(g)
             y = step_site(g, x, o)
             y === nothing && continue
             q = owner(σ, y)
             (q == 0 || q == c) && continue
             n, s = get(rows[c], q, (0, zeros(Int, N)))
-            rows[c][q] = (n + 1, s .+ 2 .* δ .+ collect(o))
+            δx = [min_offset(g, x, a, d) for d in 1:N]
+            δy = [min_offset(g, y, a, d) for d in 1:N]
+            rows[c][q] = (n + 1, s .+ δx .+ δy)
         end
     end
     return [Set((q, n, s) for (q, (n, s)) in r) for r in rows]
 end
 
 """
-`same_store`: the store columns of `cell` hold the rows of `recount_pair_rows` as sets.
-A slot with a partner and a count of 0 is a link that the next compaction removes, and is
-ignored; an empty slot (partner 0) holds zeros.
+`same_store`: the store columns of `cell` (`pair_cell`, `pair_count`, `pair_sum`) are a
+valid store and hold the rows of `recount_pair_rows`. Valid: in every row the filled slots
+(partner ≠ 0) come first, their partners are distinct cells other than the row's, every
+count is ≥ 0, an empty slot has count 0, and a slot with count 0 has zero sums. The rows
+with a count > 0 equal the recount as a set (a slot with a partner and count 0 is a link
+that the next compaction removes).
 """
 function same_store(cell, σ, g::Geo{N}) where {N}
     P, C, S = cell.pair_cell, cell.pair_count, cell.pair_sum
     D, cap = size(P)
     want = recount_pair_rows(σ, g, cell.anchor, cap)
     return all(1:cap) do c
-        sums(j) = S[((j - 1) * N + 1):(j * N), c]
-        free = all(j -> P[j, c] != 0 || (C[j, c] == 0 && all(iszero, sums(j))), 1:D)
-        got = Set(
-            (Int(P[j, c]), Int(C[j, c]), Int.(S[((j - 1) * N + 1):(j * N), c]))
-                for j in 1:D if P[j, c] != 0 && C[j, c] > 0
-        )
-        free && got == want[c]
+        sums(j) = Int.(S[((j - 1) * N + 1):(j * N), c])
+        filled = [j for j in 1:D if P[j, c] != 0]
+        partners = [Int(P[j, c]) for j in filled]
+        valid = filled == 1:length(filled) && allunique(partners) &&
+            all(q -> 1 <= q <= cap && q != c, partners) &&
+            all(j -> C[j, c] >= 0, 1:D) && all(j -> P[j, c] != 0 || C[j, c] == 0, 1:D) &&
+            all(j -> C[j, c] != 0 || all(iszero, sums(j)), 1:D)
+        got = Set((Int(P[j, c]), Int(C[j, c]), sums(j)) for j in filled if C[j, c] > 0)
+        valid && got == want[c]
     end
 end
 
