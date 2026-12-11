@@ -294,7 +294,7 @@ Chemotaxis(c; strength = μ)                           # a @drive, see §5
 2. Form `E(after) − E(before)` symbolically and simplify. Polynomial terms collapse
    to closed forms: `λ(V−V₀)²` becomes `λ(±2(V−V₀) + 1)`.
 3. Drop terms untouched by the proposal; classify the rest by domain.
-4. Fuse all neighbourhood loops of the same neighborhood into one loop.
+4. Fuse all neighborhood loops of the same neighborhood into one loop.
 5. Precompute pure kind tables (`J[kind, kind′]`) into constant memory; pure-kind
    contact terms plus integer-volume terms may additionally table Boltzmann factors.
 6. CSE across all terms; parameters marked structural become literals.
@@ -456,7 +456,7 @@ end
     `CheckerboardCPM` spaces its active sub-regions by the read plus the write distance:
     no two work items read or write each other's sites (exact per copy,
     `CorePotts.Footprint`). A minimal multi-seed case passes D-332 tier 2.
-- Neighbourhood expressions are generator comprehensions over a neighborhood, in any scope:
+- Neighborhood expressions are generator comprehensions over a neighborhood, in any scope:
   ```julia
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])
   ```
@@ -1201,7 +1201,7 @@ end
     model status word, and the run ends with `ReturnCode.Failure` and a warning naming
     `max_neighbors` and the MCS at the next host read (as D-150 and D-383).
   - Planned: `contact_point(a, b)` (per-pair sums of the contact points),
-    `Pre(neighbors)`, a `relation` keyword and `per_length`.
+    `Pre(neighbors)`, a `neighborhood` keyword and `per_length`.
 - Reductions over a cell's sites (`sum`, `mean`, `integral`, `maximum`, …) and over
   populations are maintained or recomputed at the boundary as the compiler decides.
   **Implemented: `integral(x)`.**

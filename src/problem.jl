@@ -2088,7 +2088,7 @@ So `ΔH == H(after) − H(before)` for every copy except a killing one: a copy t
 old owner `o`'s last site. Its ΔH pays `o`'s cell terms down to the empty state, and its
 cluster's terms if no alive member is left. There
 `ΔH == H(after) − H(before) + E_cell(o, empty) [+ E_cluster(empty)]`. Links carry no such
-credit: the killing copy's ΔH removes `o`'s edges at their energy before the copy. With
+credit: the killing copy's ΔH removes `o`'s links at their energy before the copy. With
 `E_cell(empty) = 0` (for example `λ·volume²`) and no cluster term with
 `E_cluster(empty) ≠ 0`, ΔH equals the difference of ``H`` for every copy.
 

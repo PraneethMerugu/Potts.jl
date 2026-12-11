@@ -1996,8 +1996,8 @@ function _copy_read_error(s, bare, where)
             "where the copy acts (its two cells with their own `volume`, `surface`, …; " *
             "their links; the pairs at the target), so the change would be missing from " *
             "it.$hint A fold over a neighborhood, its anchor and any explicit site in a " *
-            "cell, edge or contact energy may read static values only: a site variable " *
-            "no copy writes (a static field), a parameter, a constant, `id`, or the edge \
+            "cell, link or contact energy may read static values only: a site variable " *
+            "no copy writes (a static field), a parameter, a constant, `id`, or the link \
                 ends `a`, `b` compared with static values. To respond to the ownership \
                 around a copy, use a `@drive` (it reads `owner`, `kind` at the copy)"
     )

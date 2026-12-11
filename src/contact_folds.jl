@@ -173,7 +173,7 @@ function _contact_folds(sys::PottsSystem)
 end
 
 """
-The contact-count trackers of a compiled model: `(name, relation, mask)` per fold, the
+The contact-count trackers of a compiled model: `(name, relation, mask)` per fold, with
 the contact neighborhood `:contact` or a neighborhood declared in `@neighborhoods`.
 """
 _contact_trackers(c::CompiledPottsSystem) = getfield(c, :contact_trackers)

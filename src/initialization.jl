@@ -69,7 +69,7 @@ function initialization_system(c::CompiledPottsSystem, scope::Symbol)
     scope in _ODE_SCOPES || throw(
         ArgumentError(
             "initialization_system: the scope is `:cell` or `:model`; got `:$scope` " *
-                "(site, field and edge initialization reads across entities, which is not \
+                "(site, field and link initialization reads across entities, which is not \
                     supported yet)"
         )
     )

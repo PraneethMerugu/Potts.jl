@@ -1318,7 +1318,7 @@ under its name. A component's own CPM statements (energies, drives, …) are an
 `PottsProblem` and `extend` compile each component as a model-scope component
 (`@components model c = system`: its unknowns are model variables `c₊x`, its parameters
 model parameters `c₊k`). An `ArgumentError` names what a component cannot carry: inputs
-(field bindings are not compiled into components), quantities per site, cell, edge or field,
+(field bindings are not compiled into components), quantities per site, cell, link or field,
 kind tables, neighborhoods, kind classes, obstacle kinds, a schedule, field conditions, its
 own `@components`, kinds or a lattice other than the model's, or a name the model already
 uses (a component or a quantity). A component's PDESystem ([`Potts.component`](@ref) of a
@@ -1617,7 +1617,7 @@ end
 # `@potts_model` rejects them at expansion (`_declare!`), this at construction.
 const _ENDPOINT_NAMES = (:a, :b, :pivot, :angle, :curvature)
 function _endpoint_message(what, k)
-    return "$what `$k`: `$k` is reserved (`a` and `b` are the link endpoints in edge " *
+    return "$what `$k`: `$k` is reserved (`a` and `b` are the link endpoints in link " *
         "terms and link rules; `pivot`, `angle` and `curvature` are bound in angle terms); \
         choose another name, e.g. `$(k)₀`"
 end

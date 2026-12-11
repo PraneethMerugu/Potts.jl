@@ -115,7 +115,7 @@ logmsg("frozen gate passed in ", round(t_gate; digits = 1), " s")
         cy(cell) = 0.0                       # centroid y at the end of the previous MCS
     end
     @lattice Lattice(lattice; boundary = (Periodic(), Closed()), neighborhood = NeighborOrder(4))
-    @relations proposal = NeighborOrder(4)
+    @neighborhoods proposal = NeighborOrder(4)
     @energy begin
         contacts => J
         cells(bubble) => Γ * (volume - A)^2

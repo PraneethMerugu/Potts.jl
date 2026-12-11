@@ -1,7 +1,7 @@
 # Proposal laws and `attempts` from the symbolic front end (D-358): `@neighborhoods
 # proposal = UnlikeNeighbor(…)`, `@sweep …(; attempts = k)`, the fingerprint, and the
-# refusals. The
-# statistical checks of the laws are in lib/CorePotts/test/proposal_laws_tests.jl.
+# refusals. The statistical checks of the laws are in
+# lib/CorePotts/test/proposal_laws_tests.jl.
 
 @testsetup module LawsSetup
 using Potts, Test

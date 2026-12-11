@@ -293,7 +293,7 @@ function _check_edge_block(sys, us)
             _located(sys, u) do
                 throw(
                     PottsCompileError(
-                        "the edge update of `$me` reads `$n`, which the same block \
+                        "the link update of `$me` reads `$n`, which the same block \
                             writes " *
                             (
                             if pre
@@ -345,9 +345,9 @@ function _edge_stage_ranks(sys, us, isedge)
             _located(sys, us[j]) do
                 throw(
                     PottsCompileError(
-                        "the edge updates of $(join(("`$v`" for v in vars), ", ")) at " *
+                        "the link updates of $(join(("`$v`" for v in vars), ", ")) at " *
                             "cadences $(join(("Every($c)" for c in sort(left)), ", ")) " *
-                            "cannot run in declaration order: each cadence's edge " *
+                            "cannot run in declaration order: each cadence's link " *
                             "updates run together, and these writers alternate between \
                                 them; write each variable's updates at those cadences in \
                                 the same order"
