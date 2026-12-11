@@ -456,4 +456,13 @@ end
             d; when = true, along = Potts.DSL.minor_axis(), normal = (0.0, 1.0)
         )
     end
+    # an empty vector given to `along`: the hint is a normal that works, not `normal = ()`
+    e = try
+        Potts.divide(Potts.DSL.cells; when = true, along = ())
+        "built"
+    catch err
+        sprint(showerror, err)
+    end
+    @test occursin("`normal = (1.0, 0.0)`", e) && !occursin("`normal = ()`", e) ||
+        (println(e); false)
 end

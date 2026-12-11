@@ -116,7 +116,7 @@ end
     @sweep Metropolis(; temperature = T)
 end
 # Growth and division on planes from cell state (W2.4): a polarity `pol` points away from
-# the lattice center, kind A divides across it (`normal(pol)`, the daughter outward), and
+# the lattice center, kind A divides across it (`normal = pol`, the daughter outward), and
 # kind B by two rules of one kind with their own planes and sides
 @potts_model PolarGrowth begin
     @kinds medium A B

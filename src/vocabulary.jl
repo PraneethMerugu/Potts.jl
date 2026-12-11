@@ -2609,10 +2609,10 @@ rules `x => value` (applied to both parent and daughter) or `x => Split()`, and 
 one `kind => k`.
 
 The plane is given in one of two ways, not both (D-394):
-- `along`, a named plane, which names an axis that the plane contains: `minor_axis()`
-  (the default: the plane contains the minor axis and cuts across the long axis),
-  `major_axis()` (the plane contains the major axis and cuts along the long axis), or
-  `RandomPlane()`.
+- `along`, a named plane: `minor_axis()` (the default: the plane contains the minor axis
+  and cuts across the long axis), `major_axis()` (the plane contains the major axis and
+  cuts along the long axis), or `RandomPlane()` (the plane through the centroid whose
+  normal is a uniformly random unit vector, drawn for each division).
 - `normal`, the normal vector of the plane, one component per lattice axis: fixed, such as
   `normal = (1.0, 0.0)` (a cut across the x axis); a cell-scope vector, such as
   `normal = o` for `@variables o(cell)[1:2]` (only the direction counts, so `o` needs no
@@ -2623,7 +2623,10 @@ A vector given to `along` is refused with a message that names `normal`.
 `side` is `RandomSide()` (the default, as in CompuCell3D: a fair coin per division picks
 the half the daughter takes) or `CanonicalSide()`: the daughter takes the side the normal
 points to, the `normal` vector or, for a named plane, the principal axis across it (the
-major axis for `minor_axis()`, the minor axis for `major_axis()`). `kind => k` gives the
+major axis for `minor_axis()`, the minor axis for `major_axis()`) or the drawn normal (for
+`RandomPlane()`). A drawn normal points either way with equal probability, so with
+`RandomPlane()` both sides give the same distribution of divisions; `RandomSide()` adds a
+coin, so for one seed the divisions differ. `kind => k` gives the
 daughter's kind (a kind or an expression of the parent's variables, such as
 `ifelse(rand() < q, stem, progenitor)`; by default the parent's kind). The parent keeps its
 kind. `when`, the plane and `kind` read the parent before the division; the state rules run
@@ -2757,10 +2760,17 @@ _as_along(::CorePotts.AlongMinorAxis) = AlongMinor()
 _as_along(::CorePotts.AlongMajorAxis) = AlongMajor()
 _as_along(::CorePotts.RandomPlane) = AlongRandom()
 function _as_along(a)
-    vector = a isa Union{Tuple, AbstractVector}
+    hint = if !(a isa Union{Tuple, AbstractVector})
+        "got $(repr(a))"
+    elseif isempty(a)
+        # `normal = ()` is refused too: name a vector that works
+        "a vector is the normal of the plane, given with `normal`, such as \
+            `normal = (1.0, 0.0)`"
+    else
+        "a vector is the normal of the plane: write `normal = $(_plane_text(a))`"
+    end
     throw(ArgumentError("@divide: `along` takes a named plane, `minor_axis()`, \
-        `major_axis()` or `RandomPlane()`; " * (vector ? "a vector is the normal of \
-        the plane: write `normal = $(_plane_text(a))`" : "got $(repr(a))")))
+        `major_axis()` or `RandomPlane()`; " * hint))
 end
 _as_normal(v::AbstractVector) = _as_normal(Tuple(v))
 function _as_normal(v)

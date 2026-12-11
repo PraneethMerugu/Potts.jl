@@ -31,8 +31,8 @@ using Potts: CorePotts
     end
     if form === :normal
         @divide cells(A) when = mcs == 1, normal = o, side = side
-    elseif form === :vector
-        @divide cells(A) when = mcs == 1, normal = o, side = side
+    elseif form === :scaled
+        @divide cells(A) when = mcs == 1, normal = 2.0 .* o, side = side
     elseif form === :normalize
         @divide cells(A) when = mcs == 1, normal = normalize(o), side = side
     elseif form === :radial
@@ -215,16 +215,17 @@ end
         for (c, o) in zip(parents, offs)
             @test o[k(c)] > 0 && all(q -> q == k(c) || abs(o[q]) < 1.0e-12, 1:N)
         end
-        # oracle: the vector itself (W2.3), and its normalized form
-        for form in (:vector, :normalize)
+        # oracle: the same direction written another way, scaled or normalized (only the
+        # direction counts)
+        for form in (:scaled, :normalize)
             sys = DRNormal(; name = :dr, form, kw...)
             w = dr_split(dr_problem(sys, σ, fill(:A, n); u = u0), σ, n, alg)[1]
             @test Array(w.ownership) == Array(u.ownership)
         end
-        # RandomSide: the same split with W2.3's coin (`normal = o` with RandomSide)
+        # RandomSide: the same split from the scaled normal (the coin is keyed by the cell)
         for seed in 1:2
             r = DRNormal(; name = :dr, side = RandomSide(), kw...)
-            rv = DRNormal(; name = :dr, side = RandomSide(), form = :vector, kw...)
+            rv = DRNormal(; name = :dr, side = RandomSide(), form = :scaled, kw...)
             ur = dr_split(dr_problem(r, σ, fill(:A, n); u = u0, seed), σ, n, alg)[1]
             uv = dr_split(dr_problem(rv, σ, fill(:A, n); u = u0, seed), σ, n, alg)[1]
             @test Array(ur.ownership) == Array(uv.ownership)

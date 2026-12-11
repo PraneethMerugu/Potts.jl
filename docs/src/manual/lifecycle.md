@@ -10,18 +10,19 @@ side = s, x => rule, …`, or `normal = v` in place of `along = plane`:
 | `cells(k…)` | the kinds that divide by this rule (`cells`: every kind) |
 | `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
 | `when` | a cell-scope condition: `volume`, cell variables, component variables, `mcs`, `rand()` |
-| `along` | a named plane, which names an axis that the plane contains: `minor_axis()` (the default: the plane contains the minor axis and cuts across the long axis), `major_axis()` (the plane contains the major axis and cuts along the long axis), or `RandomPlane()` (uniformly random) |
+| `along` | a named plane: `minor_axis()` (the default: the plane contains the minor axis and cuts across the long axis), `major_axis()` (the plane contains the major axis and cuts along the long axis), or `RandomPlane()` (the plane through the centroid whose normal is a uniformly random unit vector, drawn for each division) |
 | `normal` | in place of `along`: the normal vector of the plane, one component per lattice axis: fixed `normal = (1.0, 0.0)` (the plane cuts across the x axis), a cell vector `normal = o` (for `@variables o(cell)[1:2]`) or `normal = centroid() .- c₀`, an expression of the cell `normal = (cos(θ), sin(θ))`, or drawn from a set `normal = rand(((1, 0), (0, 1)))`; only the direction counts, so the vector needs no `normalize` |
-| `side` | which side of the plane the daughter takes: `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to: the `normal` vector, or for a named plane the principal axis across it, the major axis for `minor_axis()` and the minor axis for `major_axis()`) |
+| `side` | which side of the plane the daughter takes: `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to: the `normal` vector, or for a named plane the principal axis across it, the major axis for `minor_axis()` and the minor axis for `major_axis()`, or the drawn normal for `RandomPlane()`; a drawn normal points either way with equal probability, so with `RandomPlane()` both sides give the same distribution of divisions, but `RandomSide()` adds a coin, so for one seed the divisions differ) |
 | `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `rand(set)`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter; a value that reads `daughter` is evaluated for each daughter with its own state (`daughter` is 1 for the cell that keeps the number, 2 for the new cell) |
 | `x => Split()` | halve the parent's `x` between the daughters |
 | `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
 
-`along` and `normal` describe a plane in two ways. A named plane names an axis that lies
-in the plane, while a vector is perpendicular to the plane. So `along = major_axis()` cuts
-along the long axis of the cell, and `normal = (1.0, 0.0)` cuts across the x axis. A rule
-gives `along` or `normal`, not both. A vector given to `along` is refused when the model is
-built, with a message that names `normal`. With neither, the plane is `minor_axis()`.
+`along` and `normal` describe a plane in two ways. `minor_axis()` and `major_axis()` name
+an axis that lies in the plane, `RandomPlane()` draws the plane, and a vector given to
+`normal` is perpendicular to the plane. So `along = major_axis()` cuts along the long axis
+of the cell, and `normal = (1.0, 0.0)` cuts across the x axis. A rule gives `along` or
+`normal`, not both. A vector given to `along` is refused when the model is built, with a
+message that names `normal`. With neither, the plane is `minor_axis()`.
 
 Rules run at the end of the MCS. The daughter takes a new cell number and its sites are
 on one side of the plane through the centroid; state without a rule is copied. Sites on

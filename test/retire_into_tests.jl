@@ -379,9 +379,10 @@ end
 @testitem "@remove sites => ref: a dividing destination takes its plane after the join \
     (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
     using Potts
-    # 2 joins 1, which divides on the normal centroid() .- c₀: the plane is taken again in the
-    # held round, from the joined moments (`_lc_replay_count!`). Cell 1 is i ∈ 2:6, cell 2
-    # i ∈ 8:12 (j ∈ 2:6 both): the centroid is (4, 4) before the join, (7, 4) after it.
+    # 2 joins 1, which divides on the normal centroid() .- c₀: the plane is taken again in
+    # the held round, from the joined moments (`_lc_replay_count!`). Cell 1 is i ∈ 2:6,
+    # cell 2 i ∈ 8:12 (j ∈ 2:6 both): the centroid is (4, 4) before the join, (7, 4) after
+    # it.
     @potts_model RIPlane begin
         @structural_parameters c₀ = (7.0, 10.0)
         @kinds medium A

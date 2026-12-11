@@ -674,8 +674,8 @@ gives them to a cell, such as the neighbor of longest interface,
 core events (`EVENT_TRANSITION`,
 `EVENT_REMOVE`). For models built without the macro, the public functions
 `Potts.transition(cells(k) => t; when, every)`, `Potts.remove(cells(k); when, every)` and
-`Potts.divide(cells(k); when, along, every)` make the rules; the target `t` is a kind
-number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
+`Potts.divide(cells(k); when, along | normal, every)` make the rules; the target `t` is a
+kind number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
 an `ArgumentError`.
 - Order per cell: a matching `@remove` wins; then the first matching `@transition` (none
   when the cell already has the target kind); then the `@divide` rules, matched on the
