@@ -175,16 +175,19 @@ end
 # changes `c[old]` between the two loads, and then at most `k c/V²` for `k` such copies,
 # second order in `1/V`. What remains is rounding, a few units in the last place per copy;
 # the errors of `N` copies add as a random walk, `≈ √N eps(T)` of the total (measured:
-# 0.9 to 2.4 times that on four threads in Float32 and Float64). The tolerance is 10 times
-# that. A dilution stored over a concurrent add instead loses about `c/V` per lost add:
-# 0.2 % to 17 % of the total on the per-write rule (4d0aec93d), far above the tolerance.
+# 0.9 to 2.4 times that on four threads in Float32 and Float64 on the NucBox). The
+# second-order term depends on how often a thread is interrupted between its two loads, so
+# it varies by machine: 3.8e-6 of the total on a GitHub-hosted runner in Float64. The
+# tolerance is 10 times the rounding term plus 1e-4 for it. A dilution stored over a
+# concurrent add instead loses about `c/V` per lost add: 0.2 % to 17 % of the total on the
+# per-write rule (4d0aec93d), at least 20 times the tolerance.
 function ocl_transfer_drift(sol)
     total(u) = sum(Float64, Array(u.cell.c))
     c0 = total(sol.u[1])
     drift = maximum(u -> abs(total(u) - c0) / c0, sol.u)
     n = sum(Float64, Array(sol.u[end].cell.moves))
     T = eltype(sol.u[1].cell.c)
-    return (; drift, tol = 10 * sqrt(n) * eps(T), moves = n)
+    return (; drift, tol = 10 * sqrt(n) * eps(T) + 1.0e-4, moves = n)
 end
 
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
