@@ -8,7 +8,7 @@
         lattice = (500, 300)
     end
     @lattice Lattice(lattice; boundary = (Periodic(), Closed()), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     #> kinds
     @kinds medium leader follower
     #> parameters

@@ -1319,9 +1319,9 @@ under its name. A component's own CPM statements (energies, drives, …) are an
 (`@components model c = system`: its unknowns are model variables `c₊x`, its parameters
 model parameters `c₊k`). An `ArgumentError` names what a component cannot carry: inputs
 (field bindings are not compiled into components), quantities per site, cell, edge or field,
-kind tables, relations, kind classes, obstacle kinds, a schedule, field conditions, its own
-`@components`, kinds or a lattice other than the model's, or a name the model already uses
-(a component or a quantity). A component's PDESystem ([`Potts.component`](@ref) of a
+kind tables, neighborhoods, kind classes, obstacle kinds, a schedule, field conditions, its
+own `@components`, kinds or a lattice other than the model's, or a name the model already
+uses (a component or a quantity). A component's PDESystem ([`Potts.component`](@ref) of a
 `PDESystem`) joins the model's fields: its fields, parameters, equations and conditions
 become the model's, named `c₊x`, and the result is rebuilt from its payload. A component's
 sweep and structural keywords are its constructor's and are not read. Units and guesses of a
@@ -1530,7 +1530,7 @@ function _check_component_part(
         )
     end
     for (f, label) in (
-            (:relations, "relations"), (:kind_classes, "kind classes"), (
+            (:relations, "neighborhoods"), (:kind_classes, "kind classes"), (
                 :frozen_kinds, "obstacle kinds",
             ),
             (:schedule, "a @schedule"), (:bcs, "field conditions"), (
@@ -1612,7 +1612,7 @@ function _component_systems(components)
     return out
 end
 
-# The link endpoints `a`, `b` (bound in edge terms and link rules) are reserved globally
+# The link endpoints `a`, `b` (bound in link terms and link rules) are reserved globally
 # (D-075 Q8), and so are the names an angle term binds (`pivot`, `angle`, `curvature`);
 # `@potts_model` rejects them at expansion (`_declare!`), this at construction.
 const _ENDPOINT_NAMES = (:a, :b, :pivot, :angle, :curvature)
@@ -1650,7 +1650,7 @@ function _check_reserved_names(sys)
             )
         ), _p(sys, :observed)
     )
-    foreach(k -> check("relation", k), keys(_p(sys, :relations)))
+    foreach(k -> check("neighborhood", k), keys(_p(sys, :relations)))
     foreach(r -> check("relationship", r.name), _p(sys, :relationships))
     foreach(c -> check("component", c.name), _p(sys, :components))
     foreach(k -> check("structural parameter", k), keys(_p(sys, :structural)))
@@ -1752,7 +1752,7 @@ Return the lattice of a model.
 - `sys::PottsSystem`: the model.
 
 # Returns
-- `LatticeSpec`: the lattice specification (`dims`, relation, boundary, …).
+- `LatticeSpec`: the lattice specification (`dims`, neighborhood, boundary, …).
 
 See also [`Potts.LatticeSpec`](@ref).
 """
@@ -2315,7 +2315,7 @@ function _domain_string(d::ContactDomain)
     return "contacts($(d.relation)$pl)"
 end
 _domain_string(::SiteDomain) = "sites"
-_domain_string(d::EdgeDomain) = "edges($(d.relationship))"
+_domain_string(d::EdgeDomain) = "links($(d.relationship))"
 _domain_string(d::AngleDomain) = "angles($(d.relationship))"
 function _domain_string(d::InterfaceDomain, kinds = nothing)
     ks(k) = isempty(k) ? "cell" : length(k) == 1 ? _kind_list(k, kinds) :

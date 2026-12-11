@@ -138,7 +138,7 @@ needed). `op` maps `ownership` to the initial labels (an integer array over the 
 `kind` to the kinds of the labeled cells (names or numbers), `cluster` to their
 compartment groups (any ids; equal ids form one cluster; default: every cell alone),
 variables to initial values (scalars or arrays), parameters to values overriding their
-defaults, and a relationship's name to its initial links (`:bond => [(1, 2)]`). An edge
+defaults, and a relationship's name to its initial links (`:bond => [(1, 2)]`). A link
 variable takes one number (or a parameter expression, evaluated at construction: a later
 `remake` of parameters does not re-seed it), its initial value on every initial link of its
 relationship (both ends; default: its declared default); links made later by `@link` start
@@ -1965,7 +1965,7 @@ function _ref_column(name, v, ncell)
     return Int32.(vals)
 end
 
-# The initial value of edge variable `x` on the initial links of relationship `r`: its
+# The initial value of link variable `x` on the initial links of relationship `r`: its
 # operating-point value (one number for every initial link, both ends; D-127) or its
 # default. Per-link values are not guessed from arrays.
 function _edge_initial(x, opd, pvals, r)
@@ -1974,7 +1974,7 @@ function _edge_initial(x, opd, pvals, r)
     v = _evaluate(opd[_unwrap(x)], pvals, "the operating-point value of `$(i.name)`")
     v isa Real || throw(
         ArgumentError(
-            "edge variable `$(i.name)`: the operating point takes one number, " *
+            "link variable `$(i.name)`: the operating point takes one number, " *
                 "the initial value on every initial link of `$r`; \
                     got $(repr(v; context = :limit => true))"
         )
@@ -2081,7 +2081,7 @@ Return the authored energy ``H`` of state `u`, generated from the same terms as 
 ΔH and computed by brute force on the host.
 
 A dead cell (`volume == 0`) contributes nothing. Cell terms sum over alive cells, cluster
-terms over the roots of clusters with at least one alive member, and edge terms over links
+terms over the roots of clusters with at least one alive member, and link terms over links
 whose two ends are both alive. Free slots add nothing.
 
 So `ΔH == H(after) − H(before)` for every copy except a killing one: a copy that takes the

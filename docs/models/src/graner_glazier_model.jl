@@ -8,7 +8,7 @@
         lattice = (72, 72)
     end
     @lattice Lattice(lattice; boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     #> kinds
     @kinds medium dark light
     #> parameters

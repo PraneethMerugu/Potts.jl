@@ -119,17 +119,17 @@ end
             @variables q(site) = 0.0
             @lattice Lattice((12, 12); spacing = (1.0, 1.0))
             if rel === :spacing
-                @relations spacing = Moore(2)
+                @neighborhoods spacing = Moore(2)
             elseif rel === :lattice
-                @relations lattice = Moore(2)
+                @neighborhoods lattice = Moore(2)
             elseif rel === :mobility
-                @relations mobility = Moore(2)
+                @neighborhoods mobility = Moore(2)
             elseif rel === :far
-                @relations far = Moore(2)
+                @neighborhoods far = Moore(2)
             elseif rel === :contact
-                @relations contact = Moore(2)
+                @neighborhoods contact = Moore(2)
             else
-                @relations proposal = Moore(1)
+                @neighborhoods proposal = Moore(1)
             end
             if read && rel === :spacing
                 @energy cells => 0.1 * volume * sum(q[n] for n in spacing(40))
@@ -172,7 +172,7 @@ end
         expand(body) = Potts._potts_model(:X, body, @__MODULE__)
         for decl in (
                 :(@kinds medium a), :(@kinds medium A b), :(@observed b ~ volume),
-                :(@relations a = Moore(1)),
+                :(@neighborhoods a = Moore(1)),
                 :(@structural_parameters a = 1), :(@relationship b(cell, cell) capacity = 1)
             )
             body = if decl.args[1] === Symbol("@kinds")
@@ -683,7 +683,7 @@ end
             @kinds medium A
             @variables y(cell) = 0.0
             @lattice Lattice((12, 12))
-            @relations far = Moore(3)
+            @neighborhoods far = Moore(3)
             @energy cells => (volume - 9.0)^2
             @on_copy y[ifelse(count(owner[n] == 1 for n in far(target)) > 3, new, old)] ~
                 y[new] + 1.0

@@ -13,7 +13,7 @@ ModelingToolkit's `@mtkmodel` defines a constructor for a system.
 | `@kinds` | cell kinds; the first is the medium; `[frozen]` marks obstacles | [Kinds](@ref manual-kinds) |
 | `@parameters` | numbers of the model, scalars or kind-indexed tables | [Parameters](@ref manual-parameters) |
 | `@variables` | state with a scope: `x(site)`, `x(cell)`, `x(model)`, `e(rel)` | [Variables and scopes](@ref manual-variables) |
-| `@lattice`, `@relations` | the grid and the neighborhoods | [Lattices and relations](@ref manual-lattice) |
+| `@lattice`, `@neighborhoods` | the grid and the neighborhoods | [Lattices and neighborhoods](@ref manual-lattice) |
 | `@energy` | the terms of the Hamiltonian | [Energy](@ref manual-energy) |
 | `@drive` | non-energetic biases of copy attempts | [Drives](@ref manual-drive) |
 | `@constraint` | hard rules on copy attempts | [Constraints](@ref manual-constraint) |
@@ -113,7 +113,7 @@ end
 
 - `base = Blobs(; n = 50)` builds the base model with keyword overrides.
 - `λ, V₀, blob = …` binds names of the base for use in the extension: parameters, variables,
-  kinds, relations.
+  kinds, neighborhoods.
 - Terms, drives, constraints and rules accumulate, base first. An update or equation of
   the same variable replaces the base's.
 - An extension without `@lattice`, `@sweep` or `@kinds` inherits the base's. An extension

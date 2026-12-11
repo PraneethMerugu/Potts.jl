@@ -81,7 +81,7 @@ See also [`openvt_reference_state`](@ref),
         f(cell) = 1.0
     end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - A_star)^2
         contacts => J[kind, neighbor_kind]

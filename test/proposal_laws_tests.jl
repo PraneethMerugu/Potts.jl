@@ -1,5 +1,6 @@
-# Proposal laws and `attempts` from the symbolic front end (D-358): `@relations proposal =
-# UnlikeNeighbor(…)`, `@sweep …(; attempts = k)`, the fingerprint, and the refusals. The
+# Proposal laws and `attempts` from the symbolic front end (D-358): `@neighborhoods
+# proposal = UnlikeNeighbor(…)`, `@sweep …(; attempts = k)`, the fingerprint, and the
+# refusals. The
 # statistical checks of the laws are in lib/CorePotts/test/proposal_laws_tests.jl.
 
 @testsetup module LawsSetup
@@ -10,7 +11,7 @@ using SciMLBase: ReturnCode
 @potts_model LawsUnlike begin
     @kinds medium cell
     @lattice Lattice((12, 12); neighborhood = Moore(1))
-    @relations proposal = UnlikeNeighbor(Moore(1))
+    @neighborhoods proposal = UnlikeNeighbor(Moore(1))
     @energy begin
         Volume(cell; target = 16.0, strength = 1.0)
         contacts => 4.0 * (kind != neighbor_kind)
@@ -21,7 +22,7 @@ end
 @potts_model LawsUniform begin
     @kinds medium cell
     @lattice Lattice((12, 12); neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         Volume(cell; target = 16.0, strength = 1.0)
         contacts => 4.0 * (kind != neighbor_kind)
@@ -32,7 +33,7 @@ end
 @potts_model LawsOnce begin
     @kinds medium cell
     @lattice Lattice((12, 12); neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         Volume(cell; target = 16.0, strength = 1.0)
         contacts => 4.0 * (kind != neighbor_kind)

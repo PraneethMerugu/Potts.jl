@@ -40,8 +40,8 @@ isdefined(@__MODULE__, :stat_accept) ||
     @energy begin
         cells(blob) => (volume - 36)^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k₁ * (distance - rest)^2
-        edges(tether) => k₂ * (distance - len)^2
+        links(bond) => k₁ * (distance - rest)^2
+        links(tether) => k₂ * (distance - len)^2
     end
     @sweep Metropolis(; temperature = 10.0)
 end

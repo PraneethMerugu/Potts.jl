@@ -10,9 +10,9 @@ boundary that is heterotypic, measured on states annealed at ``T = 0``.
 
 `Potts.boundary_lengths(prob, u)` counts the bonds of state `u` whose two sites belong to
 different owners. A bond is an unordered pair of sites ``\{i, i + o\}``, where ``o`` is an
-offset of the problem's contact relation (or of `relation = …`, for example `VonNeumann(1)`).
+offset of the problem's contact neighborhood (or of `neighborhood = …`, for example `VonNeumann(1)`).
 Periodic axes wrap; closed axes and the edge of a lattice domain do not. Each bond counts
-once, with the relation's weight, so an unweighted relation gives integer counts.
+once, with the neighborhood's weight, so an unweighted neighborhood gives integer counts.
 
 Each bond is credited to the kinds of its two owners. The medium has the model's first
 kind. The result has a key `(a, b)` for every pair of kinds, with `a` declared no later than
@@ -47,7 +47,7 @@ from the unannealed state.
 `Potts.anneal(prob, u, mcs; seed = 0, alg = SequentialCPM())` returns that copy: `u` after
 `mcs` MCS of the problem's copy dynamics with the copy temperature 0 for every proposal,
 whatever the model's temperature expression (a parameter, `3θ`, a per-kind table). Everything
-else is the run's own: the parameters, the lattice and relations, the proposal, the
+else is the run's own: the parameters, the lattice and neighborhoods, the proposal, the
 acceptance law and the full ``\Delta H``, drives included. With the built-in laws
 (`Metropolis`, `Barker`) a copy at ``T = 0`` is accepted when ``\Delta H`` is below the
 law's offset, and with probability ½ when it equals it; a custom law receives temperature 0
@@ -104,7 +104,7 @@ Lc = Potts.boundary_lengths(contact)
 (ΣJL = sum(J[k] * v for (k, v) in Lc), H = total_energy(contact))
 ```
 
-With a weighted contact relation (`Weighted(Moore(1), w)` and
+With a weighted contact neighborhood (`Weighted(Moore(1), w)` and
 `contacts => weight * J[kind, neighbor_kind]`), the lengths carry the weights and the identity
 still holds.
 

@@ -93,7 +93,7 @@ See also [`akeeb_state`](@ref), [`akeeb_observables`](@ref), [`akeeb_phenotype`]
         cue(site) = 0.0
     end
     @lattice Lattice(lattice; boundary = (Periodic(), Closed()), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)     # CC3D Potts NeighborOrder 1
+    @neighborhoods proposal = VonNeumann(1)     # CC3D Potts NeighborOrder 1
     @energy begin
         cells => λᵥ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]

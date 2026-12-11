@@ -79,7 +79,7 @@ const BLOCK = (
         lattice; boundary = (Periodic(), Closed()),
         neighborhood = NeighborOrder(4)
     )
-    @relations proposal = NeighborOrder(4)
+    @neighborhoods proposal = NeighborOrder(4)
     @energy begin
         contacts => J
         cells(bubble) => Γ * (volume - A)^2
@@ -113,7 +113,7 @@ const SHEAR_EXPR = :(
             lattice; boundary = (Periodic(), Closed()),
             neighborhood = NeighborOrder(4)
         )
-        @relations proposal = NeighborOrder(4)
+        @neighborhoods proposal = NeighborOrder(4)
         @energy begin
             contacts => J
             cells(bubble) => Γ * (volume - A)^2

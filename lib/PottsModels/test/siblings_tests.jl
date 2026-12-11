@@ -39,7 +39,7 @@ end
     end
     @variables act(site) = 0.0
     @lattice Lattice((24, 24); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -62,7 +62,7 @@ end
     end
     @variables c(site) = 0.0
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy cells(cell) => λ * (volume - V₀)^2
     @drive Chemotaxis(c; strength = χ, response = saturating(s))
     @constraint connectivity(cell)
@@ -82,7 +82,7 @@ end
     end
     @variables cue(site) = 0.0
     @lattice Lattice((40, 30); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     @energy begin
         cells(leader, follower) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -106,7 +106,7 @@ end
     end
     @variables V_target(cell) = A₀
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -132,7 +132,7 @@ end
         pol(cell)[1:2] = 0.0
     end
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A, B) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -161,7 +161,7 @@ end
     end
     @variables V_target(cell) = A_c
     @lattice Lattice((60, 4); boundary = (Closed(), Periodic()), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -188,7 +188,7 @@ end
         free(cell) = 1.0
     end
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations begin
+    @neighborhoods begin
         proposal = Moore(1)
         vn = VonNeumann(1)
     end
@@ -227,7 +227,7 @@ end
         J[kind, kind] = [0.0 10.0; 10.0 20.0]
     end
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2 + λ_L * (major_length - L)^2
         contacts => J[kind, neighbor_kind]
@@ -250,7 +250,7 @@ end
     end
     @variables c(site) = 0.0
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -272,7 +272,7 @@ end
         J[kind, kind] = [0.0 4.0; 4.0 8.0]
     end
     @lattice Lattice((60, 20); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -766,7 +766,8 @@ end
             all(>(0), (L[k] for k in keys(L) if k != (:medium, :medium)))
         # Hex(2) bonds include second neighbours: more than the Hex(1) boundary of the same
         # state
-        @test sum(values(L)) > sum(values(Potts.boundary_lengths(prob; relation = Hex(1))))
+        L1 = Potts.boundary_lengths(prob; neighborhood = Hex(1))
+        @test sum(values(L)) > sum(values(L1))
         # the 4×4 blocks are far from the T = 0 minimum (V₀ = 20, rough Hex(2) edges):
         # annealing lowers H
         a = Potts.anneal(prob, 8; seed = 1)

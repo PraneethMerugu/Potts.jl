@@ -16,7 +16,7 @@
 # against the size of the terms, and a Jacobian that is not singular), so a condition
 # without a solution, or without a unique one, is an error rather than a least-squares
 # answer or the guess. Cross-entity reads (another cell, gathers, folds, site, field and
-# edge variables) are not supported yet.
+# link variables) are not supported yet.
 
 """
     Potts.initialization_system(csys::CompiledPottsSystem, scope::Symbol)
@@ -243,7 +243,7 @@ function _check_init_reads(x, what)
                 i.role in (:site, :field, :edge) && throw(
                     PottsCompileError(
                         "$what reads the $(i.role) variable `$(i.name)`; $(_INIT_LOCAL). " *
-                            "Initialization of site, field and edge variables reads across \
+                            "Initialization of site, field and link variables reads across \
                                 entities and is not supported yet"
                     )
                 )

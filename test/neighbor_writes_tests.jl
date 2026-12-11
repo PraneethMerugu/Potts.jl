@@ -233,7 +233,7 @@ end
         ).f.footprint.write == 1
         named = nw_system(
             :((cue[n] ~ 1.0 for n in ring(target)));
-            extra = :(@relations ring = VonNeumann(1))
+            extra = :(@neighborhoods ring = VonNeumann(1))
         )
         @test PottsProblem(named, nw_state(StableRNG(1)), (0, 1)).f.footprint.write == 1
         # without a neighbor write nothing is written away from the target

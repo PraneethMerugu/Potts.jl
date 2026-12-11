@@ -267,7 +267,7 @@ end
         @energy begin
             cells => (volume - 25)^2
             contacts => J[kind, neighbor_kind]
-            edges(chain) => (distance - 5)^2
+            links(chain) => (distance - 5)^2
             angles(chain) => ξ * curvature^2 + β * (π - angle)^2
         end
         @sweep Metropolis(; temperature = 8.0)
@@ -633,7 +633,7 @@ end
         @energy begin
             cells => (volume - 25)^2
             contacts => J[kind, neighbor_kind]
-            edges(chain) => (distance - 5)^2
+            links(chain) => (distance - 5)^2
             angles(chain) => 300.0 * curvature^2 + 2.0 * (π - angle)^2
         end
         @sweep Metropolis(; temperature = 8.0)

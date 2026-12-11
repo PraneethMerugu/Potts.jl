@@ -144,7 +144,7 @@ See also [`merks_state`](@ref), [`Merks2006`](@ref), [`Merks2008`](@ref).
         T = 50.0
         J[kind, kind] = [0.0 20.0; 20.0 40.0]
     end
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(endothelial) => λ * (volume - V₀)^2 + λ_L * (major_length - L)^2
         contacts => J[kind, neighbor_kind]
@@ -458,7 +458,7 @@ See also [`Merks2008`](@ref), [`MerksVasculogenesis`](@ref).
         MerksField.frame => kind == border,
     )
     @parameters J[kind, kind] = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0]
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(endothelial) => λ * (volume - A)^2 + λ_L * (major_length - L)^2
         contacts => J[kind, neighbor_kind]
@@ -554,7 +554,7 @@ See also [`Merks2006`](@ref), [`MerksVasculogenesis`](@ref).
         MerksField.frame => kind == border,
     )
     @parameters J[kind, kind] = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0]
-    @relations proposal = NeighborOrder(4)
+    @neighborhoods proposal = NeighborOrder(4)
     @energy begin
         cells(endothelial) => λ * (volume - A)^2
         contacts => J[kind, neighbor_kind]
