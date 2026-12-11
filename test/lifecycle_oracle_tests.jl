@@ -8,7 +8,7 @@
 # (CorePotts: the DSL declares neither), the per-pair contact store. Events: division and
 # cluster division with re-rooting; removal to the medium; retirement into a cell with a
 # chain, a cycle and the held second round; kind-masked transitions; a division that waits
-# for a free slot and walks in a later MCS; `@create`; `@convert`
+# for a free slot and walks in a later MCS; `@create`; `@convert_sites`
 # into an existing target, into a fresh slot, with a deferred slot, and over cells with a
 # chain and a cycle. Square, hexagonal and 3D lattices (the 3D one closed on an axis);
 # `SequentialCPM` and `CheckerboardCPM`. This file runs on one thread (the Potts group);
@@ -127,7 +127,7 @@ end
     end
 end
 
-@testitem "lifecycle oracle: @convert into existing, fresh and deferred targets" setup = [
+@testitem "lifecycle oracle: @convert_sites into existing, fresh and deferred targets" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
     using Potts
@@ -138,7 +138,7 @@ end
     end
 end
 
-@testitem "lifecycle oracle: @convert over cells with a chain and a cycle" setup = [
+@testitem "lifecycle oracle: @convert_sites over cells with a chain and a cycle" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
     using Potts

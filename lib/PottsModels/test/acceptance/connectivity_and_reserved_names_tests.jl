@@ -349,7 +349,7 @@ end
                     $bname = 5.0
                     k = 1.0
                 end
-                @variables rest(edge) = 3.0
+                @variables rest(link) = 3.0
                 @relationship bond(cell, cell) capacity = 1
                 @lattice Lattice((20, 20))
                 @energy begin

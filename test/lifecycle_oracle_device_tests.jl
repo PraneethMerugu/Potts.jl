@@ -14,7 +14,7 @@
     end
 end
 
-@testitem "lifecycle oracle on the device: clusters and @convert" setup = [
+@testitem "lifecycle oracle on the device: clusters and @convert_sites" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :gpu, :device] begin
     using Potts

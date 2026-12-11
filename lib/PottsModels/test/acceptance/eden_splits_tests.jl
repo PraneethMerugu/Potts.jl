@@ -608,10 +608,10 @@ end
             (:Eden, 2, 1, 1)
         @test rep[1].splits == 0 && rep[2].splits == 0
         @test_throws ArgumentError layout(l(:error), (6, 6))
-        # with a Frame first (TST's border): the frame is never grown into
+        # with a Border first (TST's border): the border is never grown into
         op = layout(
             overlay(
-                Frame(:border; width = 1),
+                Border(:border; width = 1),
                 Eden(Center(); rounds = 30, kinds = [:e], seed = 2)
             ),
             (12, 12)
@@ -773,7 +773,7 @@ end
         first_layer = if all(per)
             Tiling(ntuple(_ -> 2, N); region = ntuple(_ -> 1:2, N), kinds = [:t])
         else
-            Frame(:f; width = 1)
+            Border(:f; width = 1)
         end
         op0 = layout(first_layer, target)
         σ0 = Int.(eden_σ(op0))
@@ -918,7 +918,7 @@ end
         # 198² interior, 10 synchronous Eden rounds, no division.
         function denovo(s; sf = :allow)
             return overlay(
-                Frame(:border; width = 1),
+                Border(:border; width = 1),
                 Eden(
                     RandomPoints(360; region = (2:199, 2:199), replace = true, seed = s);
                     rounds = 10, kinds = [:endothelial], seed = 100 + s, shortfall = sf
@@ -947,11 +947,11 @@ end
         blob(s) = Eden(Center(); rounds = 50, kinds = [:endothelial], seed = s)
         sizes = Int[]
         for s in 1:8
-            σ = eden_σ(layout(overlay(Frame(:border; width = 1), blob(s)), (200, 200)))
+            σ = eden_σ(layout(overlay(Border(:border; width = 1), blob(s)), (200, 200)))
             push!(sizes, count(==(2), σ))
             @test σ[101, 101] == 2 && 1_500 <= sizes[end] <= 2_800
             op, rep = layout(
-                overlay(Frame(:border; width = 1), Splits(blob(s), 7; splits = :allow)),
+                overlay(Border(:border; width = 1), Splits(blob(s), 7; splits = :allow)),
                 (200, 200); report = true
             )
             σs = eden_σ(op)
@@ -964,7 +964,7 @@ end
         @test 1_900 <= sum(sizes) / 8 <= 2_400
         # negative control: a deterministic Eden fills the Chebyshev ball, 101² = 10 201
         # sites (rows 51:151 lie inside the 2:199 interior), far outside the band
-        σ0 = Int.(eden_σ(layout(Frame(:border; width = 1), (200, 200))))
+        σ0 = Int.(eden_σ(layout(Border(:border; width = 1), (200, 200))))
         allowed = σ0 .== 0
         det, _ = eden_growth(
             σ0, allowed, [(101, 101)], 50, 1, [:e],

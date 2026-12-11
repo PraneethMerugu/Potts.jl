@@ -247,7 +247,7 @@ end
 # ---------------------------------------------------------------------------------------
 # Site conversion
 
-# `@convert` at MCS 2: every `sub` site of a cytoplasm converts to the cluster's
+# `@convert_sites` at MCS 2: every `sub` site of a cytoplasm converts to the cluster's
 # lamellipodium. Cluster {1, 2} has one (cell 2: an existing target); cluster 3 has none
 # and takes a fresh slot (5); cluster 4 has none and no slot is left (capacity 5): its
 # allocation is deferred, and it converts nothing.
@@ -273,7 +273,7 @@ end
         o_cv(cell) ~ cluster_volume
         o_nl(cell) ~ count(neighbor_kind == lamellipodium for _ in contacts)
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 2, 1.0, 0.0)
@@ -309,7 +309,7 @@ function convert_problem(sys, dims; T = Float64)
     )
 end
 
-# `@convert` over cells at MCS 2, each cell's `sub` sites to the cell `core`: a chain 1 →
+# `@convert_sites` over cells at MCS 2, each cell's `sub` sites to the cell `core`: a chain 1 →
 # 2 → 3 (the sites 2 receives from 1 are `sub` sites too, and stay in 2: the pass reads
 # the state at its start), a cycle 4 ↔ 5, 6 into 7 (kind B: no entity of the pass), and 8
 # without a target (no conversion). A conversion pass keeps no `pieces` columns yet (the
@@ -335,7 +335,7 @@ end
         o_ef(cell) ~ euler(; adjacency = :full)
         o_nb(cell) ~ count(neighbor_kind == B for _ in contacts)
     end
-    @convert hand cells(A) begin
+    @convert_sites hand cells(A) begin
         to = core
         at = sub > 0.5
         p = ifelse(mcs == 2, 1.0, 0.0)
@@ -566,7 +566,7 @@ end
         o_cv(cell) ~ cluster_volume
         o_nl(cell) ~ count(neighbor_kind == lamellipodium for _ in contacts)
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 2, 1.0, 0.0)
