@@ -84,7 +84,7 @@ end
             "`$name` draws a 2D render frame, not a 3D `CorePotts.CPMState`",
             text
         )
-        @test occursin("`$name(renderframe(u, $slice))`", text)
+        @test occursin("`$name(renderframe(u, $slice))` (the plane z = k)", text)
         @test occursin("`pottsvolume(renderframe(u))`", text)
         text = message(() -> draw(solution3))
         @test occursin("not a 3D `CorePotts.PottsSolution`", text)
@@ -115,4 +115,5 @@ end
     @test pottsplot(renderframe(state3, request)).plot isa PottsPlot
     @test pottsboundaries(renderframe(solution3, request)).plot isa PottsBoundaries
     close(written)
+    rm(path; force = true)
 end

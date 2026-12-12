@@ -645,8 +645,8 @@ function _not_a_frame_error(P, given, u::String)
             "`renderframe(sol; index = i)` the `i`-th." : call
     elseif have == 3
         "Draw a slice, `$name(renderframe($u, " *
-            "RenderRequest(; extent = OrthogonalSlice(3, k))))`, or the whole state, " *
-            "`pottsvolume(renderframe($u))`."
+            "RenderRequest(; extent = OrthogonalSlice(3, k))))` (the plane z = k), or " *
+            "the whole state, `pottsvolume(renderframe($u))`."
     elseif have == 2
         "Draw it with `pottsplot(renderframe($u))`."
     else
