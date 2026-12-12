@@ -62,7 +62,7 @@ end
         @test CairoMakie.colorbuffer(figure) isa AbstractMatrix
 
         label = inspection_label(
-            foreign, CellTypeEncoding(), CartesianIndex(2, 1)
+            foreign, KindEncoding(), CartesianIndex(2, 1)
         )
         @test occursin("Cell 29", label)
         @test occursin("Generation 8", label)
@@ -78,7 +78,7 @@ end
         @test filesize(output) > 1_000
 
         categorical_figure, _, categorical_plot = Makie.plot(
-            foreign; encoding = CellTypeEncoding()
+            foreign; encoding = KindEncoding()
         )
         @test potts_legend(
             categorical_figure[1, 2], categorical_plot

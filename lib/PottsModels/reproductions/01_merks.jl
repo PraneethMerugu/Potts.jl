@@ -126,8 +126,8 @@ nothing #hide
 # ```
 #
 # The starting states are layouts: `merks2006_layout()` scatters 282 cells of 10 × 10 sites
-# over the central 333² sites of 500² inside a 1-site frame. `merks2008_sprout()` is one Eden
-# blob of 128 cells on 202² inside a 2-site frame. `merks2008_denovo()` gives the dispersed
+# over the central 333² sites of 500² inside a 1-site frame. `merks2008_sprout_layout()` is one Eden
+# blob of 128 cells on 202² inside a 2-site frame. `merks2008_denovo_layout()` gives the dispersed
 # start of 01b Fig. 2.
 #
 # ## 2. A minimal run
@@ -136,7 +136,7 @@ nothing #hide
 # solver is the papers' scheme: 15 explicit substeps of 2 s per MCS.
 
 prob = PottsProblem(
-    Merks2008(; name = :m8), layout(merks2008_sprout(; seed = 1), (202, 202)), (0, 600);
+    Merks2008(; name = :m8), layout(merks2008_sprout_layout(; seed = 1), (202, 202)), (0, 600);
     field_solver = ExplicitEuler(substeps = 15), seed = 1
 )
 sol = solve(prob, SequentialCPM(); saveat = 0:10:600)
@@ -550,12 +550,12 @@ deviations_md = """
 | 2006 seeding | 282 squares of 10² (= A), `merks2006_layout` (`Scattered`); any layout | 282 cells over 333² of 500², shape unstated; files: 100 point seeds × 10 Eden rounds on 200² | unstated in the paper (paper-vs-code item M11; spec A-15) | $(aq(1)) |
 | V-E5/V-E6 classification time (provisional) | 48 h (5760 MCS), the last Fig. 4 time | unstated (01a Figs. 6–7) | unstated | not asked (on our open question list: Details below) |
 | 2008 time origin | TST's loop counter, which includes the 100 relaxation MCS; every 2008 value also reported at N + 100 | — (relaxation not mentioned; Dataset S1 `relaxation = 100`) | unstated whether figure times include the relaxation (spec A-19; paper-vs-code item M6) | $(aq(2)) |
-| 01b Fig. 2 set-up | the paper's: `merks2008_denovo(; lattice = (502, 502), n = 1000, region = (85:417, 85:417))`; the files' as `merks2008_denovo()` | 1000 cells over 333² in a ~500² lattice; files: 360 seeds × 10 Eden rounds on 200² | the enclosing lattice is printed ambiguously (paper-vs-code item M10; spec A-9) | $(aq(5)) |
+| 01b Fig. 2 set-up | the paper's: `merks2008_denovo_layout(; lattice = (502, 502), n = 1000, region = (85:417, 85:417))`; the files' as `merks2008_denovo_layout()` | 1000 cells over 333² in a ~500² lattice; files: 360 seeds × 10 Eden rounds on 200² | the enclosing lattice is printed ambiguously (paper-vs-code item M10; spec A-9) | $(aq(5)) |
 | Field scheme | unsplit explicit Euler, 15 substeps, before the sweep | "finite-difference", 15 steps of 2 s; files: FTCS 5-point, split secretion/decay then diffusion, before the sweep | one MCS differs from the split scheme by $(round(100 * split_rel; digits = 2)) % of max c on a developed sprout, within the scheme's own first-order error (paper-vs-code item M5) | not an author question |
 | ΔH arithmetic | Float | real; files: integer, each term truncated | performance over exactness (paper-vs-code item M9) | not an author question |
 | χ(c,c) | a real parameter (`χcc`) | a continuous ratio swept (01b Fig. 5); files: boolean, χ(c,c) ∈ {0, χ(c,M)} | the sweep's code is not released (paper-vs-code item M7; spec A-20) | $(aq(4)) |
 | Parameter sets | `Merks2006`, `Merks2008`, no shared values; keywords on either | two papers, two sets (spec A-17); files: `longcells.par` (2006-labeled), Dataset S1 (2008) | none (paper-vs-code item M1) | not an author question |
-| 2008 seeding | one Eden blob, 50 rounds, 7 divisions → 128 cells (`merks2008_sprout`; variant `divisions = 8`, 256 cells) | "rounded clusters" (01b p.5); the files as ours | none (paper-vs-code item M11) | not an author question |
+| 2008 seeding | one Eden blob, 50 rounds, 7 divisions → 128 cells (`merks2008_sprout_layout`; variant `divisions = 8`, 256 cells) | "rounded clusters" (01b p.5); the files as ours | none (paper-vs-code item M11) | not an author question |
 | 2008 attempts per MCS | 39 204 = 198², one per mobile site of the framed 202² lattice, as TST (ca.cpp:385) | N = the number of lattice sites (01b p.11), 200² = 40 000 on the 200² lattice of the 01b parameter files (Dataset S1) | we followed TST; our MCS is 2 % shorter than the paper's, a 2 % difference in time scale. The paper is the target: the next full run uses its N through `attempts`, not a re-run for this alone | not an author question |
 | Border | 1-site frame (2006); 2-site frame on 202² (2008) | frozen pixels, J(c,B) = 100; files: a 1-px frame, the 20-site stencil reading the off-lattice ring as border | none: the same contacts and attempts (paper-vs-code item M4) | not an author question |
 | Copy proposal | random source, random target among its neighbors | source among the neighbors of a random target (files the same) | the same ordered-pair law away from the frame (spec D-8) | not an author question |
@@ -823,7 +823,7 @@ function run06(seed, saves; lattice = (500, 500), n = 282, p = Pair[])
 end
 function run08(seed, saves; p = Pair[], mode = :extension_retraction, denovo = false)
     lattice = denovo ? (502, 502) : (202, 202)
-    l = denovo ? merks2008_denovo(; lattice, n = 1000, region = (85:417, 85:417), seed) : merks2008_sprout(; seed)
+    l = denovo ? merks2008_denovo_layout(; lattice, n = 1000, region = (85:417, 85:417), seed) : merks2008_sprout_layout(; seed)
     prob = PottsProblem(
         Merks2008(; name = :m8, lattice, mode), [layout(l, lattice); p...], (0, maximum(saves));
         field_solver = SOLVER, seed
@@ -1056,7 +1056,7 @@ record_field(
 # structural keyword, so a new model):
 
 t08 = FULL ? 10_100 : 1000
-op08 = layout(merks2008_sprout(; seed = 1), (202, 202))
+op08 = layout(merks2008_sprout_layout(; seed = 1), (202, 202))
 prob_ci = PottsProblem(Merks2008(; name = :m8), op08, (0, t08); field_solver = SOLVER, seed = 1)
 prob_noci = remake(prob_ci; p = [:χcc => 500.0])
 prob_eo = PottsProblem(Merks2008(; name = :m8, mode = :extension_only), op08, (0, t08); field_solver = SOLVER, seed = 1)

@@ -88,7 +88,7 @@
 # (i) Rendering (D-156, D-172). No `boundaries = true`, no `pottsboundaries`, no
 #     `ChannelEncoding`; every `record_potts(` call passes `encoding =
 #     CellIdentityEncoding()`; every `pottsplot` call names CellIdentityEncoding or
-#     CellTypeEncoding.
+#     KindEncoding.
 # (j) Docs. The page parses; `docs/make.jl` renders every reproductions script. Opt-in
 #     (`POTTS_DOCS_BUILD=true`): the docs build succeeds and the built page has every
 #     check's ours and result and every video URL.
@@ -1237,7 +1237,7 @@ end
             @test ok
         end
         for c in calls("pottsplot")
-            @test occursin(r"CellIdentityEncoding|CellTypeEncoding", c)
+            @test occursin(r"CellIdentityEncoding|KindEncoding", c)
         end
     end
 end

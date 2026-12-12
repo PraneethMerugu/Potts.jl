@@ -120,7 +120,8 @@ end
         single_chromatic = fill(Makie.RGBAf(0.2, 0.6, 0.8, 1), expected_size...)
         @test !visual_properties_ok(single_chromatic, expected_size)
 
-        shifted = circshift(img, (25, 40))
+        # a half-image shift wraps the interior onto the border, whatever the legend width
+        shifted = circshift(img, expected_size .÷ 2)
         @test !visual_properties_ok(shifted, expected_size)
         @test !visual_properties_ok(img[1:(end - 10), :], expected_size)
     end

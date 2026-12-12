@@ -120,7 +120,7 @@ replicates(set) = set == PERSISTENCE_SET ? 30 : 10
 every(set) = set[3] in (150, 175, 200) ? 1 : 10
 seed(i, k) = 1_400_000_000 + 1000i + k
 qseed(block, k) = 1_490_000_000 + 1000block + k
-dims(R, φ) = fortuna_lattice(R, φ)
+dims(R, φ) = fortuna_dims(R, φ)
 set_id(s) = "R$(s[1])/φ$(s[2])/λ$(s[3])"
 # regime_map: Fig 6, R = 15
 const REGIME_MAP = Dict(
@@ -311,7 +311,9 @@ system(R, φ) = get!(
     () -> FortunaMigration(; name = :fortuna, lattice = dims(R, φ)), SYSTEMS, dims(R, φ)
 )
 # build `sys` and `layout` on the calling task (the cache is a plain Dict)
-function problem(R, φ, λ; c = 0.1, seed, T, sys = system(R, φ), layout = fortuna_layout(R, sys))
+function problem(
+        R, φ, λ; c = 0.1, seed, T, sys = system(R, φ), layout = fortuna_state(R, sys)
+    )
     op = [layout; :R => Float64(R); :φ_l => Float64(φ); :λ_F => Float64(λ); :c => Float64(c)]
     return PottsProblem(sys, op, (0, T); seed, field_solver = ExplicitEuler(substeps = 1))
 end
@@ -378,7 +380,7 @@ function threaded_map(f, xs)
 end
 function qruns(R, φ, λ, c, block; T = 20_000, n = 3)
     sys = system(R, φ)
-    layout = fortuna_layout(R, sys)
+    layout = fortuna_state(R, sys)
     return threaded_map(
         k -> record(problem(R, φ, λ; c, seed = qseed(block, k), T, sys, layout); T, every = 10),
         1:n

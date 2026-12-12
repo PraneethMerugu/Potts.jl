@@ -263,7 +263,7 @@ function merks2006_layout(; lattice = (500, 500), kw...)
 end
 
 """
-    merks2008_sprout(; rounds = 50, divisions = 7, seed = 1) -> AbstractLayout
+    merks2008_sprout_layout(; rounds = 50, divisions = 7, seed = 1) -> AbstractLayout
 
 Return the [`Merks2008`](@ref) sprouting start of the released parameter files
 (`sprout_*.par`): one Eden blob, divided, inside a frozen border two sites thick.
@@ -291,12 +291,12 @@ A few of the 128 cells are cut into pieces, as in the authors' code, so
 # Examples
 ```julia
 using PottsModels, Potts
-op = layout(merks2008_sprout(), (202, 202))
+op = layout(merks2008_sprout_layout(), (202, 202))
 ```
 
-See also [`merks2008_denovo`](@ref).
+See also [`merks2008_denovo_layout`](@ref).
 """
-function merks2008_sprout(; rounds = 50, divisions = 7, seed = 1)
+function merks2008_sprout_layout(; rounds = 50, divisions = 7, seed = 1)
     return overlay(
         Frame(:border; width = 2),
         Splits(
@@ -307,7 +307,7 @@ function merks2008_sprout(; rounds = 50, divisions = 7, seed = 1)
 end
 
 """
-    merks2008_denovo(; lattice = (202, 202), n = 360, rounds = 10,
+    merks2008_denovo_layout(; lattice = (202, 202), n = 360, rounds = 10,
         region = (3:(lattice[1] - 2), 3:(lattice[2] - 2)), seed = 1) -> AbstractLayout
 
 Return the [`Merks2008`](@ref) de novo start: `n` point seeds, each grown by Eden rounds,
@@ -324,7 +324,7 @@ overlay(Frame(:border; width = 2),
 
 The default is the released files' (`denovo_*.par`: 360 seeds on the 198² interior of 200²,
 about 355 cells of 47 sites). The 2008 paper's Fig. 2 geometry is
-`merks2008_denovo(; lattice = (502, 502), n = 1000, region = (85:417, 85:417))`.
+`merks2008_denovo_layout(; lattice = (502, 502), n = 1000, region = (85:417, 85:417))`.
 
 # Keywords
 - `lattice = (202, 202)`: the lattice size, used for the default `region`.
@@ -339,12 +339,12 @@ about 355 cells of 47 sites). The 2008 paper's Fig. 2 geometry is
 # Examples
 ```julia
 using PottsModels, Potts
-op = layout(merks2008_denovo(), (202, 202))
+op = layout(merks2008_denovo_layout(), (202, 202))
 ```
 
-See also [`merks2008_sprout`](@ref).
+See also [`merks2008_sprout_layout`](@ref).
 """
-function merks2008_denovo(;
+function merks2008_denovo_layout(;
         lattice = (202, 202), n = 360, rounds = 10, region = (
             3:(lattice[1] - 2), 3:(lattice[2] - 2),
         ),
@@ -484,8 +484,8 @@ Build the Merks 2008 model of contact-inhibited chemotaxis in de novo and sprout
 blood-vessel growth.
 
 The kinds are `medium`, `endothelial` and `border[frozen]`; start it with
-[`merks2008_sprout`](@ref) (Figs. 4–11) or [`merks2008_denovo`](@ref) (Fig. 2). The model
-follows Variant CI of `docs/design/research/model-specs/01_merks.md`.
+[`merks2008_sprout_layout`](@ref) (Figs. 4–11) or [`merks2008_denovo_layout`](@ref)
+(Fig. 2). The model follows Variant CI of `docs/design/research/model-specs/01_merks.md`.
 
 - Energy (Eq. 2): `Σ J(1 − δ)` over the 20 neighbors of `NeighborOrder(4)` (first to
   fourth order, the files' `neighbours = 3`), and `λ (a − A)²` for every endothelial cell.
@@ -525,7 +525,7 @@ substeps of 2 s per MCS.
 # Examples
 ```julia
 using PottsModels, Potts
-prob = PottsProblem(Merks2008(; name = :m), layout(merks2008_sprout(), (202, 202)),
+prob = PottsProblem(Merks2008(; name = :m), layout(merks2008_sprout_layout(), (202, 202)),
     (0, 10_100); field_solver = ExplicitEuler(substeps = 15))
 ```
 

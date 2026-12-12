@@ -298,7 +298,9 @@ end
                     Merks2008(; name, lattice = (16, 16)),
                     [
                         layout(
-                            merks2008_denovo(; lattice = (16, 16), n = 4, rounds = 2), (
+                            merks2008_denovo_layout(;
+                                lattice = (16, 16), n = 4, rounds = 2
+                            ), (
                                 16, 16,
                             )
                         ); :t_relax => 0.0

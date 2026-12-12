@@ -9,7 +9,7 @@ implicitly synchronizes a device, or reconstructs an unsaved channel.
 | Materialize frames | `RenderRequest`, `renderframe`, `renderframes`, `PottsRenderFrame` |
 | Select geometry | `FullDomain`, `OrthogonalSlice` |
 | Represent retained channels | `RenderChannel`, `SiteChannelKey`, `CellChannelKey`, `MediumChannelKey` |
-| Encode | `CellTypeEncoding`, `CellIdentityEncoding`, `ChannelEncoding` |
+| Encode | `KindEncoding`, `CellIdentityEncoding`, `ChannelEncoding` |
 | Plot | `pottsplot`, `pottsplot!`, `pottsboundaries!`, `pottsvolume!`, `potts_legend` |
 | Record | `record_potts` |
 
@@ -46,7 +46,7 @@ required = (
     :PottsRenderFrame,
     :RenderRequest,
     :renderframe,
-    :CellTypeEncoding,
+    :KindEncoding,
     :pottsplot,
 )
 all(name -> isdefined(MakiePotts, name), required)
