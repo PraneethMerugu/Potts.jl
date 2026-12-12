@@ -158,7 +158,7 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     # docstring hook and the binding it reads (documented in the manual, not declared public)
     :getdoc, :Binding,
     # the hint a leftover v0.5 name (`Frame`) gets in its `UndefVarError` (#265)
-    :register_error_hint,
+    :Experimental, :register_error_hint,
     # --- Potts -> Symbolics
     :rename,              # Symbolics.rename: renames a component system (`k.x` is `k₊x`)
     # what `Potts.kind ∈ (1, 2)` builds: a binding of it is refused by name
