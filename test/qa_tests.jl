@@ -154,9 +154,6 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     Symbol("@__doc__"),   # attaching docstrings to macro-generated components
     :setindex,            # non-mutating tuple `setindex`
     Symbol("@nospecializeinfer"),  # the remake hooks inferred once for every model
-    # `?PottsProblem` lists the model-level method first (#265 F20): the docsystem's dynamic
-    # docstring hook and the binding it reads (documented in the manual, not declared public)
-    :getdoc, :Binding,
     # the hint a leftover v0.5 name (`Frame`) gets in its `UndefVarError` (#265)
     :Experimental, :register_error_hint,
     # --- Potts -> Symbolics

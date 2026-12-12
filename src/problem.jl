@@ -226,26 +226,6 @@ function CorePotts.PottsProblem(sys::PottsSystem, op, tspan; kwargs...)
     return CorePotts.PottsProblem(ModelingToolkitBase.mtkcompile(sys), op, tspan; kwargs...)
 end
 
-# `?PottsProblem` shows the method above, the one every model uses, before the low-level
-# method of CorePotts (#265 F20). The docsystem lists the docstrings of a name by the module
-# that holds them, in load order, so CorePotts's would come first. This dynamic docstring
-# (`Docs.getdoc`, asked for the plain name) is the usual listing with this package's
-# docstrings moved to the front; a lookup by signature is left to the docsystem.
-const _DOCS_REORDERED = Base.ScopedValues.ScopedValue(false)
-function Base.Docs.getdoc(::Type{CorePotts.PottsProblem}, sig)
-    (sig === Union{} && !_DOCS_REORDERED[]) || return nothing
-    b = Base.Docs.Binding(CorePotts, :PottsProblem)
-    # `Docs.doc` has its methods only when the REPL stdlib is loaded
-    applicable(Base.Docs.doc, b) || return nothing
-    md = Base.ScopedValues.with(_DOCS_REORDERED => true) do
-        Base.Docs.doc(b)
-    end
-    hasproperty(md, :content) && md.content isa AbstractVector || return md
-    ours(x) = hasproperty(x, :meta) && get(x.meta, :module, nothing) === @__MODULE__
-    sort!(md.content; by = !ours)            # stable: each package keeps its order
-    return md
-end
-
 function CorePotts.PottsProblem(
         c::CompiledPottsSystem, op, tspan; backend = nothing,
         T::Type = backend === nothing ? Float64 : LatticeFields.Exec.default_float(backend),
