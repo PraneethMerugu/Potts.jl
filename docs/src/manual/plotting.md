@@ -85,9 +85,9 @@ save("plotting_field.png", fig)
 fig
 ```
 
-`renderframe(sol)` draws the last saved state; `sol[:c][end]` is the field at the same
-time. To show the cells over the field, add the translucent cell fill (the `heatmap!`) of
-the example above.
+`renderframe(sol)` makes the frame of the last saved state, and `sol[:c][end]` is the
+field at the same time. To show the cells over the field, add the translucent cell fill
+(the `heatmap!`) of the example above.
 
 A field array is indexed `[x, y]` (`[x, y, z]` in 3D), in the same order as the frame. The
 first index runs along the horizontal axis, so the array needs no transpose. In 3D, pass
