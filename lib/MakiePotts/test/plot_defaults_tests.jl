@@ -115,5 +115,5 @@ end
     @test pottsplot(renderframe(state3, request)).plot isa PottsPlot
     @test pottsboundaries(renderframe(solution3, request)).plot isa PottsBoundaries
     close(written)
-    rm(path; force = true)
+    rm(path; force = true, recursive = true)      # FrameFile writes a directory
 end
