@@ -343,10 +343,16 @@ function Makie.plot!(plot::PottsPlot)
         interpolate = false, visible = plot.visible, inspectable = false
     )
 
+    # GLMakie and WGLMakie draw each atomic plot by its own `visible`, so the outlines
+    # follow `visible` as well as `boundaries`
+    map!(
+        (shown, outlined) -> shown && outlined, plot, [:visible, :boundaries],
+        :outlines_visible
+    )
     pottsboundaries!(
         plot, plot.validated_frame;
         color = plot.boundary_color, linewidth = plot.boundary_width,
-        visible = plot.boundaries, inspectable = false
+        visible = plot.outlines_visible, inspectable = false
     )
     return plot
 end

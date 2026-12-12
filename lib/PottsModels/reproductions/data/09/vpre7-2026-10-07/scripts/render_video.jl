@@ -71,7 +71,7 @@ for (i, T) in enumerate(TS), r in rows[2:end]
 end
 @info "trajectory check" same length(check)
 
-## the grid video and stills (no outlines: pottsplot's default)
+## the grid video and stills (no outlines: boundaries = false, D-396)
 frame(i, j) = renderframe(sols[i]; index = j)
 function grid(j)
     fig = Figure(size = (1200, 640))
@@ -80,7 +80,7 @@ function grid(j)
         o = Observable(frame(i, j))
         ax = Axis(fig[fld1(i, 4), mod1(i, 4)]; aspect = DataAspect(), title = "T = $(Int(T))")
         hidedecorations!(ax); hidespines!(ax)
-        pottsplot!(ax, o)
+        pottsplot!(ax, o; boundaries = false)
         push!(obs, o)
     end
     lab = Label(fig[0, :], "t = $(round(Int, sols[1].t[j] / PAPER_MCS)) paper MCS"; fontsize = 18)

@@ -10,7 +10,7 @@ Scientific fidelity, publication policy, and current status of the 12 Potts.jl p
 - **Ship provisional (`D-155`):** Unresolved author questions never block a model; ship provisional and log questions in `docs/design/research/author-questions/` (gitignored; sent only by the maintainer). Reverse-engineer unstated details via arithmetic/screens first (`D-234`, `D-235`).
 - **Visuals & docs style (`STYLE.md`, `D-172`, `D-183`, `D-185`, `D-249`):**
   - American spelling everywhere (`STYLE.md` STE rules).
-  - Categorical per-cell colors separating neighbors (`D-172`); **no cell outlines** (`no-cell-outlines`; the OpenVT consortium-figure exception went with `D-372`).
+  - Categorical per-cell colors separating neighbors (`D-172`); **no cell outlines** in publication output: `pottsplot` outlines by default, so pages pass `boundaries = false` (`D-396`; the OpenVT consortium-figure exception went with `D-372`).
   - Runs shown as videos (stored as release assets, never edited after publish—immutable tags, `D-146`). FULL data goes under `lib/PottsModels/reproductions/data/<nn>/` with commit + Manifest.
   - Never name local paths, hostnames, IPs, `docs/references/`, or private sheets in public pages (`D-183`, `D-195`). Delete `published/.gitignore` and `models/.gitignore` before `gh-pages` deploys (`potts-workflow-pitfalls`).
 - **License (`D-181`):** MIT at root and in each `lib/` package.

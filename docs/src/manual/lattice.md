@@ -72,11 +72,13 @@ sol = solve(PottsProblem(hexsort, op, (0, 200); seed = 1), SequentialCPM(); save
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
-pottsplot!(ax, renderframe(sol))
+pottsplot!(ax, renderframe(sol); boundaries = false)
 fig
 ```
 
-The plot shows the axial array; the cells are compact on the hexagonal lattice.
+The plot shows the axial array; the cells are compact on the hexagonal lattice. The plot
+draws no cell outlines, because outlines follow the axial index grid and would show the
+cells as sheared staircases.
 
 ## Neighborhoods
 
