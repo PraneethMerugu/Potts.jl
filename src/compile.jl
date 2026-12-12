@@ -921,9 +921,10 @@ function _compile_bound(
                 u.every == 1 ||
                     throw(PottsCompileError("`Every` does not apply to @on_copy updates: \
                         they run at every accepted copy"))
-                # a neighbor write's filter is evaluated at the copy, as its right side
+                # a neighbor write's filter, and the index of a write at the copy's cells
+                # (D-129, #228), are evaluated at the copy, as its right side
                 w = _neighbor_write(u)
-                for x in (u.eq.rhs, (w === nothing ? () : (w.cond,))...)
+                for x in (u.eq.rhs, (w === nothing ? arguments(lhs)[2] : w.cond))
                     _check_names(x, _PROPOSAL_BUILTINS, "an on-copy update")
                     _check_copy_geometry(x, "an on-copy update")
                     _check_ref_sources(x, "on-copy updates")
