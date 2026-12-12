@@ -180,3 +180,26 @@ end
         @test du2 == du
     end
 end
+
+# Every GPU backend with a CorePotts extension has a LatticeFields one, which defines the
+# kernel-argument budget (#275): without it, a model with a field, an ODE or a PDE throws
+# when its problem is built on that backend. CPU only: reads the Project.toml files.
+@testitem "GPU backend extensions match CorePotts" tags = [:latticefields, :qa] begin
+    using TOML: TOML
+    lib = joinpath(@__DIR__, "..", "..", "..")
+    gpu = ("AMDGPU", "CUDA", "Metal")
+    function gpu_extensions(pkg)
+        ext = TOML.parsefile(joinpath(lib, pkg, "Project.toml"))["extensions"]
+        return Dict(
+            t => name for (name, ts) in ext for t in (ts isa String ? (ts,) : ts)
+                if t in gpu
+        )
+    end
+    core = gpu_extensions("CorePotts")
+    fields = gpu_extensions("LatticeFields")
+    @test sort!(collect(keys(core))) == sort!(collect(keys(fields))) == collect(gpu)
+    for (t, name) in fields
+        src = read(joinpath(lib, "LatticeFields", "ext", "$name.jl"), String)
+        @test occursin("Exec.kernel_argument_bytes(::", src)
+    end
+end
