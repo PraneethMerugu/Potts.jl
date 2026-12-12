@@ -1,6 +1,6 @@
 # Edge-scope `@before_mcs`/`@after_mcs` updates (D-169), beside the acceptance file
 # lib/PottsModels/test/acceptance/edge_after_mcs_tests.jl: several relationships in one
-# stage, `Pre` reads of another edge variable, model and parameter reads, the refusals the
+# stage, `Pre` reads of another link variable, model and parameter reads, the refusals the
 # acceptance file leaves to the implementer, and zero warm allocations.
 
 @testsetup module EdgeUpdatesSetup
@@ -52,8 +52,8 @@ end
     @energy begin
         cells(blob) => 1000.0 * (volume - 16.0)^2
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
-        edges(tether) => 0.01 * (distance - len)^2
+        links(bond) => 0.01 * (distance - rest)^2
+        links(tether) => 0.01 * (distance - len)^2
     end
     @after_mcs begin
         rest ~ Pre(rest) + Pre(age) + s * m
@@ -70,7 +70,7 @@ function eu_two_op()
     ]
 end
 
-# variants of an edge update: refusals, stored reads and cadence declaration order
+# variants of a link update: refusals, stored reads and cadence declaration order
 @potts_model EUCase begin
     @structural_parameters mode = :stored_read
     @kinds medium blob
@@ -84,7 +84,7 @@ end
     @lattice Lattice((30, 12); neighborhood = Moore(1))
     @energy begin
         cells(blob) => (volume - 16.0)^2
-        edges(bond) => (distance - rest)^2
+        links(bond) => (distance - rest)^2
     end
     if mode === :same_cadence_bare
         @after_mcs begin
@@ -143,7 +143,7 @@ eu_case(mode) = EUCase(; name = :r, mode)
     @energy begin
         cells(blob) => 1000.0 * (volume - 16.0)^2
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @after_mcs begin
         m ~ Pre(m) + 1
@@ -163,13 +163,13 @@ end
     @energy begin
         cells(blob) => 1000.0 * (volume - 16.0)^2
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @after_mcs rest ~ Pre(rest) + volume[a] + (kind[b] == blob) + 0.5 * a
     @sweep Metropolis(; temperature = T)
 end
 
-# a cell squeezed out by copies (volume 0) keeps its links; an edge update leaves them as
+# a cell squeezed out by copies (volume 0) keeps its links; a link update leaves them as
 # they are
 @potts_model EUDead begin
     @kinds medium blob tiny
@@ -181,7 +181,7 @@ end
         cells(blob) => 1000.0 * (volume - 16.0)^2
         cells(tiny) => 1000.0 * volume
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @after_mcs rest ~ Pre(rest) + 1
     @sweep Metropolis(; temperature = T)
@@ -247,7 +247,7 @@ end
     :edge_updates,
 ] begin
     @testset "edge updates: refusals" begin
-        # another edge variable of the block, bare (a new value) or at another cadence
+        # another link variable of the block, bare (a new value) or at another cadence
         @test eu_error(() -> mtkcompile(eu_case(:same_cadence_bare)), "rest", "age", "Pre")
         @test eu_error(
             () -> mtkcompile(eu_case(:other_cadence)), "rest", "age",
@@ -257,10 +257,10 @@ end
             () -> mtkcompile(eu_case(:mixed_other_cadence)), "rest", "age",
             "another cadence"
         )
-        # an edge variable not written in the block reads its stored value (no refusal)
+        # a link variable not written in the block reads its stored value (no refusal)
         @test mtkcompile(eu_case(:stored_read)) isa Potts.CompiledPottsSystem
-        # the vocabulary is that of `edges(rel)` and `@unlink`: no bare cell quantities
-        @test eu_error(() -> mtkcompile(eu_case(:bare_volume)), "volume", "edge update")
+        # the vocabulary is that of `links(rel)` and `@unlink`: no bare cell quantities
+        @test eu_error(() -> mtkcompile(eu_case(:bare_volume)), "volume", "link update")
         @test eu_error(() -> mtkcompile(eu_case(:bare_cell_var)), "g")
     end
 end
@@ -336,14 +336,14 @@ end
 ] begin
     @testset "edge updates: rand() names the edge update" begin
         @test eu_error(
-            () -> mtkcompile(eu_case(:rand_call)), "rand()", "an edge update",
+            () -> mtkcompile(eu_case(:rand_call)), "rand()", "a link update",
             "draws are not addressed per link"
         )
-        @test eu_error(() -> mtkcompile(eu_case(:randn_call)), "randn()", "an edge update")
+        @test eu_error(() -> mtkcompile(eu_case(:randn_call)), "randn()", "a link update")
     end
 end
 
-# several writers of one edge variable run in declaration order (D-042), whichever cadence
+# several writers of one link variable run in declaration order (D-042), whichever cadence
 # appears first in the block (the review repro: `age` puts Every(2) first)
 @testitem "edge updates: writers of one variable in declaration order" setup = [
     EdgeUpdatesSetup,

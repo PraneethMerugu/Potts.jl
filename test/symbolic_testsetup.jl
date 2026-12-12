@@ -92,13 +92,13 @@ end
         k = 2.0
         J[kind, kind] = [0 16; 16 2]
     end
-    @variables rest(edge) = 12.0
+    @variables rest(link) = 12.0
     @relationship bond(cell, cell) capacity = 1
     @lattice Lattice((60, 30); neighborhood = Moore(1))
     @energy begin
         cells(blob) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - rest)^2
+        links(bond) => k * (distance - rest)^2
     end
     @sweep Metropolis(; temperature = T)
 end
@@ -146,8 +146,8 @@ end
     @energy begin
         cells => (volume - 36)^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k₁ * (distance - rest)^2
-        edges(tether) => k₂ * (distance - len)^2
+        links(bond) => k₁ * (distance - rest)^2
+        links(tether) => k₂ * (distance - len)^2
     end
     @sweep Metropolis(; temperature = 8.0)
 end
@@ -170,25 +170,25 @@ const CHAIN_LINKS = (:bond => [(1, 2), (3, 4)], :tether => [(2, 3), (1, 4)])
 
 @potts_model AmbiguousEdge begin
     @kinds medium blob
-    @variables rest(edge) = 1.0
+    @variables rest(link) = 1.0
     @relationship bond(cell, cell) capacity = 1
     @relationship tether(cell, cell) capacity = 1
     @lattice Lattice((8, 8); neighborhood = Moore(1))
-    @energy edges(bond) => distance - rest
+    @energy links(bond) => distance - rest
     @sweep Metropolis(; temperature = 1.0)
 end
 
-# a base whose `rest(edge)` means its only relationship, extended by a second relationship
+# a base whose `rest(link)` means its only relationship, extended by a second relationship
 
-# a body built on its own (no @extend), whose `rest(edge)` binds to its only relationship
-# `tether`, then extended functionally over `Spring` (`rest(edge)` on `bond`)
+# a body built on its own (no @extend), whose `rest(link)` binds to its only relationship
+# `tether`, then extended functionally over `Spring` (`rest(link)` on `bond`)
 
-@potts_model RestOnTether begin                        # `rest(edge)`: `tether`
+@potts_model RestOnTether begin                        # `rest(link)`: `tether`
     @kinds medium blob
-    @variables rest(edge) = 5.0
+    @variables rest(link) = 5.0
     @relationship tether(cell, cell) capacity = 1
     @lattice Lattice((60, 30); neighborhood = Moore(1))
-    @energy edges(tether) => (distance - rest)^2
+    @energy links(tether) => (distance - rest)^2
     @sweep Metropolis(; temperature = 10.0)
 end
 
@@ -270,10 +270,10 @@ end
         clusters(cytoplasm) => λc * (cluster_volume - Vc)^2 + λs * (cluster_surface - Sc)^2
     end
     @constraint no_extinction
-    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), along = (
+    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), normal = (
             1.0, 0.0,
         ),
-        mass => Split()
+        mass => Halve()
     @sweep Metropolis(; temperature = T)
 end
 
@@ -317,11 +317,11 @@ end
         clusters(cytoplasm) => λc * (cluster_volume - Vc)^2
     end
     @constraint no_extinction
-    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), along = (
+    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), normal = (
             1.0, 0.0,
         ),
-        mass => Split()
-    @divide cells(nucleus) when = (mcs == 3) && (volume >= 2), along = (0.0, 1.0),
+        mass => Halve()
+    @divide cells(nucleus) when = (mcs == 3) && (volume >= 2), normal = (0.0, 1.0),
         ndiv => ndiv + 1
     @sweep Metropolis(; temperature = T)
 end
@@ -393,7 +393,7 @@ function component_model()
         @equations clock.r_c ~ volume / 25
         @lattice Lattice((20, 20))
         @energy cells => (volume - 25.0)^2
-        @divide cells(A) when = clock.m_c >= 1, along = (1.0, 0.0), clock.m_c => 0.0
+        @divide cells(A) when = clock.m_c >= 1, normal = (1.0, 0.0), clock.m_c => 0.0
         @sweep Metropolis(; temperature = T)
     end
     return Decaying(; name = :decaying)
@@ -474,13 +474,13 @@ end
     @lattice Lattice((8, 8))
     @after_mcs begin
         n ~ Pre(n) + 1
-        lag3 ~ Pre(n, 3)
+        lag3 ~ lag(n, 3)
         w ~ Pre(w) + 1
-        wlag ~ Pre(w, 2) - Pre(w, 1)
+        wlag ~ lag(w, 2) - lag(w, 1)
         u ~ Pre(u) + 0.3
         ub ~ window_mean(u > 0.5, 3)
         u1 ~ window_mean(u > 0.5, 1)
-        fu ~ sum(Pre(u, 2) for c in cells)
+        fu ~ sum(lag(u, 2) for c in cells)
     end
     @sweep Metropolis(; temperature = 1.0)
 end
@@ -524,7 +524,7 @@ end
         m ~ Pre(m) + d
         g ~ normalize(g)
     end
-    @divide cells(A) when = mcs == 1, q => Split()
+    @divide cells(A) when = mcs == 1, q => Halve()
     @sweep Metropolis(; temperature = T)
 end
 
@@ -543,7 +543,7 @@ end
     @after_mcs begin
         w ~ Pre(w) + 1
         n ~ Pre(n) + 1
-        d1 ~ Pre(n, 1) - Pre(n, 2)
+        d1 ~ lag(n, 1) - lag(n, 2)
     end
     @divide cells(A) when = volume > 40, along = RandomPlane()
     @observed begin
@@ -620,7 +620,7 @@ using Statistics: Statistics
     end
     @variables cue(site) = 0.0
     @lattice Lattice(dims; geometry, neighborhood = near)
-    @relations wide = far
+    @neighborhoods wide = far
     @energy begin
         cells(A, B) => λ * (volume - 16)^2
         # asymmetric in s/s′ and in the kinds: the compiler averages it with its mirror
@@ -872,9 +872,9 @@ end
         clusters(cytoplasm) => (cluster_volume - 64.0)^2
     end
     @constraint no_extinction
-    @divide clusters(cytoplasm) Every(3) when = cluster_volume >= 16, along = (1.0, 0.0),
+    @divide clusters(cytoplasm) Every(3) when = cluster_volume >= 16, normal = (1.0, 0.0),
         mass => 3.0
-    @divide clusters(cytoplasm) Every(2) when = cluster_volume >= 16, along = (1.0, 0.0),
+    @divide clusters(cytoplasm) Every(2) when = cluster_volume >= 16, normal = (1.0, 0.0),
         mass => 5.0
     @sweep Metropolis(; temperature = 10.0)
 end

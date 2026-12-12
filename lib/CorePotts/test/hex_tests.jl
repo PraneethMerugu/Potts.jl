@@ -47,7 +47,7 @@ end
         sq[8:16, 10:14] .= 1              # a lattice-coordinate box is a rhombus
         cs = merge((; volume = [count(==(1), sq)]), init_moments(sq, L, 1))
         @test cell_shape(Float64, cs, L, 1).elongation > 1.2
-        @test abs(hypot(principal_axis(Float64, cs, L, 1, 2)...) - 1) < 1.0e-12
+        @test abs(hypot(CorePotts.principal_axis(Float64, cs, L, 1, 2)...) - 1) < 1.0e-12
         # division through the embedded centroid: a Cartesian plane x = const splits the
         # disc evenly
         ellipse = zeros(Int32, 24, 24)

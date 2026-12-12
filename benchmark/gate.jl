@@ -225,6 +225,40 @@ end
     @sweep Metropolis(; temperature = T)
 end
 
+# Zajac 2003 (Model 12, W5.3d, D-386): 36 cells of 400 sites (P-Z5's nominal area) in a
+# 6 × 6 block on a closed 150 × 150 lattice, with the polar-moment shape constraint and the
+# `interfaces(cell, cell)` term at the mean contact point. P₀ = 31800 targets an ellipse of
+# aspect ratio about 2 (P-Z5's nominal is 1.6). The copy step reads the per-pair contact
+# store and the moment descriptors of both cells and of their partners.
+@potts_model GateZajac begin
+    @kinds medium cell
+    @parameters begin
+        λ = 1.0
+        V₀ = 400.0
+        κ = 1.0e-7
+        P₀ = 31800.0
+        α = 0.3
+        T = 10.0
+        J[kind, kind] = [0 16; 16 8]
+    end
+    @lattice Lattice((150, 150); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells(cell) => λ * (volume - V₀)^2 + κ * (polar_moment - P₀)^2
+        contacts => J[kind, neighbor_kind]
+        interfaces(cell, cell) => -common_surface_area *
+            (α * eccentricity[a] * axis_distance(a, interface_centroid)) *
+            (α * eccentricity[b] * axis_distance(b, interface_centroid))
+    end
+    @sweep Metropolis(; temperature = T)
+end
+function zajac_state()
+    σ = zeros(Int32, 150, 150)
+    for i in 0:5, j in 0:5
+        σ[15 + 20i .+ (1:20), 15 + 20j .+ (1:20)] .= 6i + j + 1
+    end
+    return [ownership => σ, kind => fill(:cell, 36)]
+end
+
 function cases(T)
     gg = graner_glazier_state()
     return [
@@ -289,7 +323,8 @@ function cases(T)
         "merks2008_202" =>
             () -> PottsProblem(
             Merks2008(; name = :m8),
-            [Potts.layout(merks2008_sprout(), (202, 202)); :t_relax => 0.0], (0, 10^6); T,
+            [Potts.layout(merks2008_sprout_layout(), (202, 202)); :t_relax => 0.0],
+            (0, 10^6); T,
             field_solver = ExplicitEuler(substeps = 15)
         ),
         "divisions_100" =>
@@ -314,12 +349,14 @@ function cases(T)
         ),
         "fortuna_80" =>
             () -> (
-            sys = FortunaMigration(; name = :f, lattice = fortuna_lattice(10, 0.05));
+            sys = FortunaMigration(; name = :f, lattice = fortuna_dims(10, 0.05));
             PottsProblem(
-                sys, [fortuna_layout(10, sys); :R => 10.0; :φ_l => 0.05], (0, 10^6); T,
+                sys, [fortuna_state(10, sys); :R => 10.0; :φ_l => 0.05], (0, 10^6); T,
                 field_solver = ExplicitEuler(substeps = 1)
             )
         ),
+        "zajac_150" =>
+            () -> PottsProblem(GateZajac(; name = :z), zajac_state(), (0, 10^6); T),
     ]
 end
 

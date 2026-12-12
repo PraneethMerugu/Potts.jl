@@ -1,7 +1,9 @@
 # Generality guardrail (D-051 R0, review §6 (e)): for every published model, a sibling built
 # only from public primitives. The sibling is another tool's variant of the model's defining
 # mechanism. It must build, pass the ΔH self-check and show its mechanism. A published
-# model without an entry in `SIBLINGS` or `SIBLING_FILES` fails.
+# model without an entry in `SIBLINGS` or `SIBLING_FILES` fails. The last items run
+# vocabulary that no published model uses yet (the moment-tensor descriptors and
+# `interfaces(k, k)`) on a small model of their own, ahead of the published model.
 
 @testsetup module SiblingsSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
@@ -37,7 +39,7 @@ end
     end
     @variables act(site) = 0.0
     @lattice Lattice((24, 24); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -60,7 +62,7 @@ end
     end
     @variables c(site) = 0.0
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy cells(cell) => λ * (volume - V₀)^2
     @drive Chemotaxis(c; strength = χ, response = saturating(s))
     @constraint connectivity(cell)
@@ -80,7 +82,7 @@ end
     end
     @variables cue(site) = 0.0
     @lattice Lattice((40, 30); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     @energy begin
         cells(leader, follower) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -104,7 +106,7 @@ end
     end
     @variables V_target(cell) = A₀
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -114,7 +116,7 @@ end
     @sweep Metropolis(; temperature = T)
 end
 # Growth and division on planes from cell state (W2.4): a polarity `pol` points away from
-# the lattice center, kind A divides across it (`normal(pol)`, the daughter outward), and
+# the lattice center, kind A divides across it (`normal = pol`, the daughter outward), and
 # kind B by two rules of one kind with their own planes and sides
 @potts_model PolarGrowth begin
     @kinds medium A B
@@ -130,18 +132,18 @@ end
         pol(cell)[1:2] = 0.0
     end
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A, B) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
     end
     @after_mcs V_target ~ Pre(V_target) + g
     @after_mcs pol ~ normalize(centroid() .- (20.5, 20.5))
-    @divide cells(A) when = volume >= 2A₀, along = normal(pol), side = CanonicalSide(),
+    @divide cells(A) when = volume >= 2A₀, normal = pol, side = CanonicalSide(),
         V_target => A₀
     @divide cells(B) when = (volume >= 2A₀) && (mcs < 60), along = major_axis(),
         V_target => A₀
-    @divide cells(B) when = volume >= 2A₀, along = normal((1.0, 0.0)),
+    @divide cells(B) when = volume >= 2A₀, normal = (1.0, 0.0),
         side = CanonicalSide(), V_target => A₀
     @sweep Metropolis(; temperature = T)
 end
@@ -159,7 +161,7 @@ end
     end
     @variables V_target(cell) = A_c
     @lattice Lattice((60, 4); boundary = (Closed(), Periodic()), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -186,7 +188,7 @@ end
         free(cell) = 1.0
     end
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations begin
+    @neighborhoods begin
         proposal = Moore(1)
         vn = VonNeumann(1)
     end
@@ -206,7 +208,7 @@ end
         )
         A_star ~ ifelse(free >= φ, Pre(A_star) + α, Pre(A_star))
     end
-    @divide cells(A, B) when = volume >= θ * A₀, along = RandomPlane(), A_star => Split(),
+    @divide cells(A, B) when = volume >= θ * A₀, along = RandomPlane(), A_star => Halve(),
         θ => 1.5 + rand()
     @sweep Metropolis(; temperature = T)
 end
@@ -225,7 +227,7 @@ end
         J[kind, kind] = [0.0 10.0; 10.0 20.0]
     end
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2 + λ_L * (major_length - L)^2
         contacts => J[kind, neighbor_kind]
@@ -248,7 +250,7 @@ end
     end
     @variables c(site) = 0.0
     @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -270,7 +272,7 @@ end
         J[kind, kind] = [0.0 4.0; 4.0 8.0]
     end
     @lattice Lattice((60, 20); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -590,6 +592,35 @@ end
     @observed align(cell) ~ eccentricity * cos(2 * (orientation - θ₀))
     @sweep Metropolis(; temperature = T)
 end
+# Zajac 2003 (Model 12) scaled down, before a published model uses `interfaces(k, k)`
+# (W5.3d, D-386): 9 cells of 64 sites with the area and polar-moment shape constraints and
+# the contact cost J − (α ε r sin θ)(α′ ε′ r′ sin θ′) at the mean contact point. P₀ = 820
+# targets an ellipse of aspect ratio about 2 (P-Z5's nominal is 1.6). The term turns
+# elongated neighbors side by side, which raises the nematic order of the long axes.
+@potts_model ZajacCells begin
+    @kinds medium cell
+    @parameters begin
+        T = 8.0
+        V₀ = 64.0
+        κ = 0.005
+        P₀ = 820.0
+        α = 1.0
+        J[kind, kind] = [0.0 16.0; 16.0 8.0]
+    end
+    @lattice Lattice((40, 40); boundary = Closed(), neighborhood = Moore(1))
+    @energy begin
+        cells(cell) => (volume - V₀)^2 + κ * (polar_moment - P₀)^2
+        contacts => J[kind, neighbor_kind]
+        interfaces(cell, cell) => -common_surface_area *
+            (α * eccentricity[a] * axis_distance(a, interface_centroid)) *
+            (α * eccentricity[b] * axis_distance(b, interface_centroid))
+    end
+    @observed begin
+        nx(cell) ~ eccentricity * cos(2 * orientation)
+        ny(cell) ~ eccentricity * sin(2 * orientation)
+    end
+    @sweep Metropolis(; temperature = T)
+end
 @potts_model SpreadCells begin
     @kinds medium cell
     @parameters begin
@@ -693,7 +724,7 @@ end
         σ = reshape(u.ownership, prob.lattice.dims)
         g = PottsModels.Analysis.cell_graph(σ, prob.lattice; neighborhood = Hex(1))
         @test all(c -> all(d -> c in g[d], g[c]), eachindex(g))          # symmetric
-        comps = PottsModels.Analysis.components(g, eachindex(g))
+        comps = PottsModels.Analysis.contact_components(g, eachindex(g))
         @test sort!(reduce(vcat, comps)) == collect(eachindex(g))
         @test all(c -> PottsModels.Analysis.reachable(g, [first(c)]) == c, comps)
         com = PottsModels.Analysis.centroids(σ)
@@ -735,7 +766,8 @@ end
             all(>(0), (L[k] for k in keys(L) if k != (:medium, :medium)))
         # Hex(2) bonds include second neighbours: more than the Hex(1) boundary of the same
         # state
-        @test sum(values(L)) > sum(values(Potts.boundary_lengths(prob; relation = Hex(1))))
+        L1 = Potts.boundary_lengths(prob; neighborhood = Hex(1))
+        @test sum(values(L)) > sum(values(L1))
         # the 4×4 blocks are far from the T = 0 minimum (V₀ = 20, rough Hex(2) edges):
         # annealing lowers H
         a = Potts.anneal(prob, 8; seed = 1)
@@ -978,7 +1010,7 @@ end
 ] tags = [
     :pottsmodels, :core,
 ] begin
-    @testset "normal(v) and per-rule planes (W2.4)" begin
+    @testset "normal = v and per-rule planes (W2.4)" begin
         σ = block((40, 40), (12:15, 18:21), (26:29, 18:21))
         function run(seed)
             p = PottsProblem(
@@ -994,12 +1026,13 @@ end
         # both kinds divided (the daughters keep their parent's kind)
         @test count(c -> u.cell.kind[c] == 1, live) >= 2
         @test count(c -> u.cell.kind[c] == 2, live) >= 2
-        # B also divided after MCS 60, by its second rule (`normal((1.0, 0.0))`)
+        # B also divided after MCS 60, by its second rule (`normal = (1.0, 0.0)`)
         nB(v) = count(
             c -> v.cell.kind[c] == 2 && v.cell.volume[c] > 0, eachindex(v.cell.kind)
         )
         @test length(sol.u) == 2 && nB(sol.u[2]) > nB(sol.u[1])
         @test sol.stats.lifecycle.empty_daughters == 0
+        @test sol.stats.lifecycle.zero_normal_skips == 0
         # seed determinism
         @test run(1)[2].u[end].ownership == u.ownership
     end
@@ -1056,5 +1089,42 @@ end
         wide, compact = spread(0.5), spread(0.0)
         @test abs(wide - 100) < 5
         @test wide > compact + 25                                          # control
+    end
+end
+
+@testitem "interfaces(k, k): the Zajac sibling, with α = 0 as the control" setup = [
+    SiblingsSetup,
+] tags = [
+    :pottsmodels, :core,
+] begin
+    @testset "interfaces(k, k): the Zajac sibling, with α = 0 as the control" begin
+        # a 3 × 3 block of 8 × 8 cells
+        σ = zeros(Int32, 40, 40)
+        for (k, (i, j)) in enumerate(Iterators.product(0:2, 0:2))
+            σ[8 + 8i .+ (1:8), 8 + 8j .+ (1:8)] .= k
+        end
+        p = PottsProblem(
+            ZajacCells(; name = :z), [ownership => σ, kind => fill(:cell, 9)], (0, 1)
+        )
+        @test selfcheck(p) < 1.0e-9
+        # The item shows the term's direct effect, the alignment of the long axes of
+        # neighbors. It does not test intercalation or array extension: those are Model 12's
+        # acceptance tests (V-Z1 to V-Z5).
+        # the nematic order |⟨ε e^{2iθ}⟩| of the cells, averaged over MCS 200 to 300 and 8
+        # seeds (calibration, three disjoint seed sets: 0.37, 0.41, 0.45 with the term
+        # against 0.18, 0.22, 0.28 without)
+        function order(α)
+            return mean(1:8) do seed
+                sol = solve(
+                    remake(p; tspan = (0, 300), p = [:α => α], seed), SequentialCPM();
+                    saveat = 200:20:300
+                )
+                mean(k -> hypot(mean(sol[:nx][k]), mean(sol[:ny][k])), eachindex(sol.u))
+            end
+        end
+        aligned, free = order(1.0), order(0.0)
+        @test aligned > 0.3
+        # control: without the term the axes order less
+        @test aligned > free + 0.1
     end
 end

@@ -40,7 +40,7 @@ lighter teaching example. The benchmark's reference model is `OpenVTReferenceMon
     end
     @variables V_target(cell) = A₀
     @lattice Lattice((80, 80); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -80,7 +80,11 @@ nothing # hide
 ```
 
 `capacity` is the number of cell slots that the state reserves. Every division takes a new
-slot. The written-out model is the shipped one: the same seed gives the same run, site for
+slot. The capacity is set when the problem is built: `remake` cannot change it. For more
+slots, build a new `PottsProblem` with a larger `capacity`. This is fast, because the
+model's code is reused (no recompilation).
+
+The written-out model is the shipped one: the same seed gives the same run, site for
 site. The result `true` below shows it.
 
 ```@example growth
@@ -188,9 +192,10 @@ fig
       `when = (clock > 75 + 50 * rand()) && (volume > V_max)`.
     - `Every(n)` after the domain checks a rule only every `n` MCS:
       `@divide cells(cell) Every(10) when = …`.
-    - `along` also takes `principal_axis()` (across the long axis), `major_axis()`, or a
-      fixed direction `(1.0, 0.0)`.
-    - State rules: `x => value` sets both daughters. `x => Split()` halves the parent's
+    - `along` also takes `minor_axis()` (across the long axis, the default) or
+      `major_axis()` (along the long axis). A plane can also be given by its normal
+      vector: `normal = (1.0, 0.0)` cuts across the x axis.
+    - State rules: `x => value` sets both daughters. `x => Halve()` halves the parent's
       value between them. Anything without a rule is copied.
     See [Lifecycle](@ref manual-lifecycle).
 

@@ -158,9 +158,9 @@ end
             @parameters T = 1.0
             @lattice Lattice((16, 16))
             @energy cells(A, B, C) => (volume - 9.0)^2
-            @divide cells(A) when = mcs == 2, along = (1.0, 0.0),
+            @divide cells(A) when = mcs == 2, normal = (1.0, 0.0),
                 kind => ifelse(rand() < 0.5, B, C)
-            @divide cells(B) when = mcs == 2, along = (1.0, 0.0), kind => A
+            @divide cells(B) when = mcs == 2, normal = (1.0, 0.0), kind => A
             @sweep Metropolis(; temperature = T)
         end
         σ = zeros(Int32, 16, 16)
@@ -190,8 +190,8 @@ end
             @variables tag(cell)
             @lattice Lattice((16, 16))
             @energy cells(A, B, C) => (volume - 9.0)^2
-            @divide cells(A) when = mcs == 2 && tag > 0.5, along = (1.0, 0.0), kind => B
-            @divide cells(A) when = mcs == 2, along = (1.0, 0.0), kind => C
+            @divide cells(A) when = mcs == 2 && tag > 0.5, normal = (1.0, 0.0), kind => B
+            @divide cells(A) when = mcs == 2, normal = (1.0, 0.0), kind => C
             @sweep Metropolis(; temperature = T)
         end
         prob = PottsProblem(
@@ -207,7 +207,7 @@ end
             @kinds medium A
             @lattice Lattice((8, 8))
             @energy cells(A) => volume
-            @divide cells(A) when = mcs == 2, kind => Split()
+            @divide cells(A) when = mcs == 2, kind => Halve()
             @sweep Metropolis(; temperature = 1.0)
         end
         @test_throws Potts.PottsCompileError mtkcompile(SplitKind(; name = :sk))
@@ -370,7 +370,7 @@ end
         @test u.model.m_1[1] == 3 && u.model.m_2[1] == 0
         @test all(x -> x ≈ sqrt(0.5), u.site.g_1) && all(x -> x ≈ -sqrt(0.5), u.site.g_2)
         live = findall(>(0), u.cell.volume)
-        # Split() per component
+        # Halve() per component
         @test length(live) == 2 && sum(u.cell.q_2[live]) ≈ 2.0
         q = remake(p; p = [:d => [0.0, 2.0]])
         @test q.p.d_1 == 0.0 && q.p.d_2 == 2.0
@@ -592,7 +592,7 @@ end
             elseif case === :energy_dir
                 @energy cells(A) => direction[1]
             elseif case === :drive_pre
-                @drive copy => Pre(u[target], 2)
+                @drive copy => lag(u[target], 2)
             elseif case === :ok_drive
                 @drive copy => direction[1] * position[target][2] + mcs
             elseif case === :ok_constraint

@@ -2,13 +2,13 @@
 # Decision: D-127 (amends D-058).
 #
 # The defects, measured on 18861b25:
-#  1. `_bind_edge_scope` (src/vocabulary.jl) binds every unscoped `x(edge)` of a body to the
+#  1. `_bind_link_scope` (src/vocabulary.jl) binds every unscoped `x(link)` of a body to the
 #     body's only relationship before `@extend` merges, and `extend` (src/compose.jl) keeps
 #     the extension's variable of each name. An extension that re-declares a base edge
-#     variable to change its default (`@variables rest(edge) = 9.0`, the D-114 override
+#     variable to change its default (`@variables rest(link) = 9.0`, the D-114 override
 #     idiom) while adding one relationship of its own (`tether`) therefore moves `rest` to
 #     `tether`, and `mtkcompile` fails on the BASE's term:
-#       "edges(bond) reads `rest`, an edge variable of relationship `tether`"
+#       "links(bond) reads `rest`, an edge variable of relationship `tether`"
 #     With no relationship of its own over a two-relationship base, or with two of its own,
 #     the re-declaration stays unscoped and `mtkcompile` calls it "ambiguous". An explicit
 #     re-scope (`rest(tether)` over a base `rest(bond)`) is accepted by the constructor and
@@ -19,7 +19,7 @@
 #     total energy as without it).
 #
 # Rule (D-127), pinned here:
-#  A. An unscoped `x(edge)` in an extension body that re-declares an edge variable the
+#  A. An unscoped `x(link)` in an extension body that re-declares an edge variable the
 #     extension inherits keeps the inherited relationship, whatever relationships the
 #     extension body declares (none, one or several); only its default (and anything else
 #     it re-declares) is the extension's (D-114). A NEW unscoped edge variable keeps D-058:
@@ -52,19 +52,19 @@
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "selfcheck.jl"))
 using Potts: CorePotts
-@potts_model Spring begin                      # base: `rest(edge)` means `bond`
+@potts_model Spring begin                      # base: `rest(link)` means `bond`
     @kinds medium blob
     @parameters begin
         T = 10.0
         k = 2.0
     end
-    @variables rest(edge) = 12.0
+    @variables rest(link) = 12.0
     @relationship bond(cell, cell) capacity = 1
     @lattice Lattice((60, 30); neighborhood = Moore(1))
     @energy begin
         cells(blob) => (volume - 36.0)^2
         contacts => 16.0
-        edges(bond) => k * (distance - rest)^2
+        links(bond) => k * (distance - rest)^2
     end
     @sweep Metropolis(; temperature = T)
 end
@@ -77,41 +77,41 @@ end
         len(tether) = 18.0
     end
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # a two-relationship base (the `relationships_tests.jl` SpringTether pattern; works today)
 @potts_model Two begin
     @extend base = Spring()
     @variables len(tether) = 18.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A, one relationship of its own: the reviewer's case
 @potts_model Redeclare begin
     @extend base = Spring()
     @variables begin
-        rest(edge) = 9.0
+        rest(link) = 9.0
         len(tether) = 18.0
     end
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A, the same with the base name bound (`@extend rest = …`, D-114)
 @potts_model RedeclareBound begin
     @extend rest = base = Spring()
     @variables begin
-        rest(edge) = 9.0
+        rest(link) = 9.0
         len(tether) = 18.0
     end
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A, no relationship of its own over a two-relationship base: both inherited variables
 @potts_model RedeclareOverTwo begin
     @extend base = Two()
     @variables begin
-        rest(edge) = 9.0
-        len(edge) = 20.0
+        rest(link) = 9.0
+        len(link) = 20.0
     end
 end
 @potts_model ExplicitOverTwo begin              # its oracle
@@ -125,20 +125,20 @@ end
 @potts_model RedeclareTwoOwn begin
     @extend base = Spring()
     @variables begin
-        rest(edge) = 9.0
+        rest(link) = 9.0
         len(tether) = 18.0
         w(glue) = 1.0
     end
     @relationship tether(cell, cell) capacity = 1
     @relationship glue(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 # A: the extension's own term reads the re-declared (still `bond`'s) variable
 @potts_model RedeclareOwnRead begin
     @extend base = Spring()
-    @variables rest(edge) = 9.0
+    @variables rest(link) = 9.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - rest)^2
+    @energy links(tether) => 1.5 * (distance - rest)^2
 end
 # A: explicit re-scope to another relationship, read by the base's term
 @potts_model Rescope begin
@@ -153,7 +153,7 @@ end
     @parameters begin
         T = 2.0
     end
-    @variables age(edge) = 1.5
+    @variables age(link) = 1.5
     @relationship bond(cell, cell) capacity = 2
     @lattice Lattice((40, 20); neighborhood = Moore(1))
     @energy begin
@@ -171,19 +171,19 @@ end
 # controls (D-058, unchanged): a NEW unscoped edge variable
 @potts_model NewUnscoped begin                  # one own relationship: binds to it
     @extend base = Spring()
-    @variables len(edge) = 18.0
+    @variables len(link) = 18.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 @potts_model NewAmbiguous begin                 # two own relationships: ambiguous
     @extend base = Spring()
-    @variables w(edge) = 1.0
+    @variables w(link) = 1.0
     @relationship tether(cell, cell) capacity = 1
     @relationship glue(cell, cell) capacity = 1
 end
 @potts_model RedeclareNoRel begin               # no own relationship over one: binds today
     @extend base = Spring()
-    @variables rest(edge) = 9.0
+    @variables rest(link) = 9.0
 end
 function three()
     σ = zeros(Int32, 60, 30)

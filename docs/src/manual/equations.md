@@ -28,12 +28,10 @@ does not read the cells. It reads **input fields**, declared `[input = true]`, a
 ```@example equations
 using Potts
 using Potts.Layouts
-using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-using Potts.LatticePDE: laplacian, lattice_domain
+using Potts.Fields     # PDESystem, laplacian, lattice_domain, t, x, y, …
 
-t = Potts.t
 Dt = Differential(t)
-@parameters x y Dc = 0.2 s = 0.5 kd = 0.1 av = 0.01
+@parameters Dc = 0.2 s = 0.5 kd = 0.1 av = 0.01
 @variables c(..) = 0.0 endo(..)::Bool [input = true] vol(..) [input = true]
 C = c(t, x, y)
 attractant = PDESystem([Dt(C) ~ Dc * laplacian(C) + s * endo(t, x, y) - kd * C + av * vol(t, x, y)], [],
@@ -100,7 +98,7 @@ problem whose span starts at MCS 2 reads 2 first. `step_index(t)` is the step in
   `tspan`.
 
 **A source on a site predicate.** A binding can be any predicate of the site: its `kind`, a
-fold over a relation of `site` (the neighbors), site variables or a helper function of
+fold over a neighborhood of `site` (the neighbors), site variables or a helper function of
 `site` defined in the model. F-actin made only at lamellipodium sites with a face neighbor
 in the substrate (Fortuna et al. 2020, Eq. 6) binds the input `edge` of its `PDESystem`:
 
@@ -140,7 +138,7 @@ the field spreads beyond the source sites. With one explicit substep the update 
     (`inner => kind == A`) keeps most kind tests out of the `PDESystem`.
 
 **The operators of a PDESystem.** A field equation takes every operator of LatticePDE
-(`using Potts.LatticePDE: DivKGrad, Advect, Upwind1`):
+(`using Potts.Fields` brings `DivKGrad`, `Advect` and `Upwind1`):
 
 - `DivKGrad(:harmonic)(K, c)` and `DivKGrad(:arithmetic)(K, c)`: the conservative diffusion
   `∇⋅(K ∇c)`, with the face mean of `K`;
@@ -323,7 +321,6 @@ A coupled field takes the conditions of its `PDESystem`, written as in
 closes the high one, and absorbs at an obstacle that the cells' kinds mark:
 
 ```@example equations
-using Potts.LatticePDE: masked
 @parameters Dd = 0.2 S = 1.0
 @variables wall(..)::Bool [input = true]
 adom = lattice_domain(t, (x, y), (30, 20))

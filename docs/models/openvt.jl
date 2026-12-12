@@ -66,7 +66,7 @@
 #         f(cell) = 1.0
 #     end
 #     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-#     @relations proposal = Moore(1)
+#     @neighborhoods proposal = Moore(1)
 #     @energy begin
 #         cells(cell) => λ * (volume - A_star)^2
 #         contacts => J[kind, neighbor_kind]
@@ -82,7 +82,7 @@
 #         A_star ~
 #             ifelse((volume / Pre(A_star) >= β) && (f >= γ), Pre(A_star) + α, Pre(A_star))
 #     end
-#     @divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), A_star => Split(),
+#     @divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), A_star => Halve(),
 #         X => randn(μ_X, σ_X; lower_bound = 0.0)
 #     @sweep Metropolis(; temperature = T)
 # end
@@ -104,7 +104,7 @@ mkpath("openvt") #hide
 # (see [Lifecycle](@ref manual-lifecycle)):
 #
 # ```julia
-# @divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), A_star => Split(),
+# @divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), A_star => Halve(),
 #     X => randn(μ_X, σ_X; lower_bound = 0.0)
 # ```
 #

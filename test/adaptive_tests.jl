@@ -160,7 +160,7 @@ end
             0.01 * y[max(id - 1, 1)] +
             0.01 * sum(v[owner[n]] * kind[n] for n in Moore(1)(64) if owner[n] != id)
         D(z) ~ -0.2 * z
-        D(g) ~ -0.1 * g + 0.01 * Pre(gm, 1) + 0.001 * sum(kind == 1 for s in sites)
+        D(g) ~ -0.1 * g + 0.01 * lag(gm, 1) + 0.001 * sum(kind == 1 for s in sites)
     end
     @after_mcs gm ~ gm + 1
     @sweep Metropolis(; temperature = 1.0)
@@ -503,7 +503,7 @@ end
         rs = Dict(ph.scope => ph.reads for (_, ph) in _sentinel_probe(pb))
         # the owner gather
         @test rs[:cell].ownership && issubset((:kind, :v), rs[:cell].cell)
-        # `Pre(gm, 1)`; the site fold's kinds
+        # `lag(gm, 1)`; the site fold's kinds
         @test rs[:model].history == (:gm,) && rs[:model].ownership
         # negative controls: poisoning a leaf the scan lists changes the result
         @test !all(first, _sentinel_probe(pa; drop = :w))

@@ -8,9 +8,9 @@
 # Models and starts (acceptance/merks_split_tests.jl pins them):
 #   2006: Merks2006() on 500² (1-site frame), merks2006_layout(; seed) = 282 cells of 10²
 #         over the central 333² (01a Fig. 4).
-#   2008: Merks2008() on 202² (2-site frame = TST 200²), merks2008_sprout(; seed) = 128
+#   2008: Merks2008() on 202² (2-site frame = TST 200²), merks2008_sprout_layout(; seed) = 128
 #         cells (Figs. 5–11); the paper's de novo geometry (V-C1, D-050 M10)
-#         merks2008_denovo(; lattice = (502, 502), n = 1000, region = (85:417, 85:417),
+#         merks2008_denovo_layout(; lattice = (502, 502), n = 1000, region = (85:417, 85:417),
 #         seed).
 #   Every run: SequentialCPM() (the model's own neighbourhood), field_solver =
 #   ExplicitEuler(substeps = 15), solver seed = layout seed = the run's seed.

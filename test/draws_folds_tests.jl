@@ -29,7 +29,7 @@ function _df_model(sections::Expr...; extra = false, temperature = :T)
                     z(model) = 0.0
                 end
                 @lattice Lattice((12, 12); boundary = Closed(), neighborhood = Moore(1))
-                @relations begin
+                @neighborhoods begin
                     proposal = Moore(1)
                     vn = VonNeumann(1)
                     big = $(extra ? :(Moore(2)) : :(VonNeumann(1)))
@@ -395,7 +395,7 @@ end
         @test (@allocated step!(integ)) == 0
     end
     # a lag of a range draw is refused as a draw (D-292), like `rand()`'s
-    for ex in (:(window_mean(rand(1:6), 10)), :(Pre(rand(1:6), 1)))
+    for ex in (:(window_mean(rand(1:6), 10)), :(lag(rand(1:6), 1)))
         e = try
             _df_build(:(@after_mcs x ~ $ex))
             nothing

@@ -26,8 +26,8 @@ end
 frame = benchmark_frame()
 
 suite = BenchmarkGroup()
-suite["encode"]["cell_type"] = @benchmarkable encode_frame(
-    $frame, CellTypeEncoding()
+suite["encode"]["kind"] = @benchmarkable encode_frame(
+    $frame, KindEncoding()
 )
 suite["encode"]["identity"] = @benchmarkable encode_frame(
     $frame, CellIdentityEncoding()

@@ -10,7 +10,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 |---|---|
 | Neighbor orders | `NeighborOrder(k)` gives CC3D's cumulative distance shells (2D: 4, 8, 12, 20, … neighbors) |
 | Contact energies | each pair of neighboring sites is counted **once**, as in CC3D and Morpheus. Contact energies `J` convert 1:1 at the same neighbor order. Exception: Morpheus divides by its `boundaryLengthScaling`; divide a Morpheus `J` by it |
-| Copy proposals | a uniform random target site and a uniform random neighbor as source, in the proposal relation (`@relations proposal = …`) |
+| Copy proposals | a uniform random target site and a uniform random neighbor as source, in the proposal neighborhood (`@neighborhoods proposal = …`) |
 | Monte Carlo step | one MCS is one attempt per site. A model that counts `n` attempts per site as a step needs `n` of our MCS per step |
 | Acceptance | Metropolis; at `T = 0` ties are accepted with probability ½ (CC3D) |
 | Temperature per kind | `temperature = Tk[kind]`, combined over source and target cells with `combine` (default `min`); the medium never contributes |
@@ -20,7 +20,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | CC3D | Potts.jl |
 |---|---|
 | `<Potts>` `Dimensions`, `Boundary_x` | `@lattice Lattice((nx, ny); boundary = (Periodic(), Closed()))` |
-| `<Potts>` `NeighborOrder` | `@lattice Lattice(…; neighborhood = NeighborOrder(k))` for contacts, `@relations proposal = NeighborOrder(k)` for copies |
+| `<Potts>` `NeighborOrder` | `@lattice Lattice(…; neighborhood = NeighborOrder(k))` for contacts, `@neighborhoods proposal = NeighborOrder(k)` for copies |
 | `<Potts>` `Temperature` / `FluctuationAmplitude` | `@sweep Metropolis(; temperature = T)`; per type `temperature = Tk[kind]`; see the note below |
 | `<Potts>` `Offset` | `@sweep Metropolis(; temperature = T, offset = δ)` |
 | `<Potts>` `Steps` | the time span of `PottsProblem(sys, op, (0, steps))` |
@@ -31,14 +31,15 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `<Plugin Name="ContactInternal">`, compartments | `contacts => ifelse(cluster[owner] == cluster[neighbor_owner], Jint, J[kind, neighbor_kind])`, `cluster =>` in the operating point |
 | `<Plugin Name="Connectivity">` | `@constraint connectivity(k)`, or the penalty form `@drive connectivity(k; penalty = P)` ([Connectivity](@ref manual-connectivity)) |
 | `<Plugin Name="LengthConstraint">` (2D) | `cells(k) => λL * (major_length - L)^2` |
+| `<Plugin Name="ExternalPotential">` `Algorithm="CenterOfMassBased"` | `@drive ExternalPotential((λx, λy); kinds = (k,))` |
 | `<Plugin Name="Chemotaxis">` `Lambda`, `SaturationCoef` | `@drive Chemotaxis(c; strength = λ, response = saturating(s), kinds = (k,))` |
 | `ChemotactTowards` (only into medium) | `Chemotaxis(c; strength = λ, when = old == 0)` |
-| `<Plugin Name="FocalPointPlasticity">` | `@relationship fpp(cell, cell) capacity = n`, `edges(fpp) => λ * (distance - L)^2`, `@link` / `@unlink` |
+| `<Plugin Name="FocalPointPlasticity">` | `@relationship fpp(cell, cell) capacity = n`, `links(fpp) => λ * (distance - L)^2`, `@link` / `@unlink` |
 | `<Steppable Type="DiffusionSolverFE">` | a `PDESystem` with `Dt(c) ~ Dc * laplacian(c) - δ * c + …`, `@fields c = sys (…)`, `field_solver = ExplicitEuler(substeps = n)` |
 | `SecretionData` (inside cells of a type) | `+ s * src` in the field equation, with the input bound as `src => kind == k` |
 | `UniformInitializer`, `BlobInitializer` | `Tiling`, `Scattered`, or your own layer (see [layouts](@ref tutorial-layouts)) |
 | PIF initializer / PIF dumper | `read_piff`, `write_piff` |
-| `MitosisSteppable` (`divide_cell_random_orientation`, along major/minor axis) | `@divide cells(k) when = …, along = RandomPlane()` / `major_axis()` / `principal_axis()` |
+| `MitosisSteppable` (`divide_cell_random_orientation`, along major/minor axis) | `@divide cells(k) when = …, along = RandomPlane()` / `major_axis()` / `minor_axis()` |
 | Python steppable updating `cell.dict` | a cell variable `x(cell)` and `@after_mcs x ~ …` |
 | Python steppable changing `targetVolume` | `V_target(cell)` in the volume term, updated in `@after_mcs` |
 | Steppable `frequency` | `@after_mcs Every(n) …`, `@divide cells(k) Every(n) …` |
@@ -76,7 +77,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `MetropolisKinetics temperature` | `@sweep Metropolis(; temperature = T)` |
 | `MetropolisKinetics yield = Y` | `@sweep Metropolis(; temperature = T, offset = -Y)` |
 | `MonteCarloSampler MCSDuration` | `@sweep Metropolis(; …, mcs_duration = Δt)` |
-| `MCS Neighborhood` (copy neighborhood) | `@relations proposal = …` |
+| `MCS Neighborhood` (copy neighborhood) | `@neighborhoods proposal = …` |
 | `Property` (cell scope) | `@variables x(cell) = x₀` |
 | `Field` with `Diffusion rate` | a `PDESystem` field `c` with `Dt(c) ~ rate * laplacian(c) + …`, coupled by `@fields` |
 | `System` with `DiffEqn` (cell scope) | `@equations D(x) ~ …` for a cell variable, or a `System` in `@components` |
@@ -85,11 +86,14 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `Chemotaxis field strength` | `@drive Chemotaxis(c; strength = …)` |
 | `Chemotaxis` with `saturation` | `Chemotaxis(c; strength, response = saturating_linear(s))` |
 | `Protrusion` (Act model) | a site variable with `@on_copy`, `@after_mcs` and a geometric-mean drive (see [Drives](@ref manual-drive) and `WortelAct`) |
-| `Haptotaxis` | `@drive copy => -μ * (a[target] - a[source])` for a site variable `a` |
-| `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …` |
+| `Haptotaxis` | `@drive Haptotaxis(a; strength = μ)` for a site variable or field `a` |
+| `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …` for a named plane (`minor_axis()`, `major_axis()`, `RandomPlane()`), or `normal = v` for an oriented plane |
 | `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` ([Connectivity](@ref manual-connectivity)) |
-| `FreezeMotion` | a `[frozen]` kind, or a constraint on `kind[old]` |
-| `MechanicalLink` | `@relationship` with `edges(…)`, `@link`, `@unlink` |
+| `FreezeMotion` with `condition` | `@constraint FreezeMotion(k; when = c -> cond)`; a static obstacle is a `[frozen]` kind |
+| `HomophilicAdhesion`, `HeterophilicAdhesion`, `AddonAdhesion` | `contacts(; per_length = true) => HomophilicAdhesion(a; strength = s)`, `HeterophilicAdhesion(a₁, a₂; …)`, `AdditiveAdhesion(a; …)`. Here a positive `strength` adheres. Morpheus's `HomophilicAdhesion` and `HeterophilicAdhesion` code adds `+s · min`, and its shipped examples use `strength="-500"` and `"-10"` to adhere, so their `strength = s` ports here as `strength = -s`. `AddonAdhesion` already returns `-(a s + a′ s′)/2`, so its `strength = s` ports as `s`. `AdditiveAdhesion` acts on every contact, the medium's too; filter it for one `Contact` pair (see [Energy](@ref manual-energy)) |
+| `SurfaceConstraint mode="aspherity"` | `Aspherity(k; target = a, strength = λ)` |
+| `DirectedMotion update-direction=…` | `@drive DirectedMotion(d; strength = μ, update_direction = …)`: `:copy` (default) for `source-to-target-norm`, `:centroid` for `cell-displacement-direction`, `:mass` for `cell-mass-displacement`. A Morpheus `DirectedMotion` without `update-direction` takes the sampler's (`CPM/MonteCarloSampler` `update-direction`, default `source-to-target-norm`): check that attribute before you rely on the `:copy` default |
+| `MechanicalLink` | `@relationship` with `links(…)`, `@link`, `@unlink` |
 | `InitRectangle`, `InitCircle` (random) | `Tiling`, `Scattered`, `InsertUntil` |
 | `rand_uni(a, b)` in rules | `a + (b - a) * rand()` |
 | `ParamSweep` | `remake` and `EnsembleProblem` |

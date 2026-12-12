@@ -6,7 +6,7 @@ module PottsDynamicQuantitiesExt
 using DynamicQuantities: DynamicQuantities as DQ
 using ModelingToolkitBase: ModelingToolkitBase as MTK, get_unit, VariableUnit,
     ValidationError
-using Potts: Potts, PottsSystem, Split, info
+using Potts: Potts, PottsSystem, Halve, info
 using Symbolics: Symbolics
 using SymbolicUtils: SymbolicUtils
 using TermInterface: TermInterface
@@ -166,7 +166,7 @@ function Potts._check_units(sys::PottsSystem)
         label = Potts._describe(d)
         _require(label, _unit(label, d.when), UNITLESS, "the condition")
         for (x, r) in d.rules
-            r isa Split || _literal_zero(r) ||
+            r isa Halve || _literal_zero(r) ||
                 _require(label, _unit(label, r), _unit(label, x), "the rule \
                     for $(info(x).name)")
         end

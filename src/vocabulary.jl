@@ -44,7 +44,7 @@ what it is in the model, its name, its default and options.
 - `:param`: scalar parameter (an MTK `@parameters` symbol, `default` value)
 - `:kindtable`: kind-indexed array parameter (`J[1:nk, 1:nk]`, read
   `J[kind, neighbor_kind]`), `default` an array over kinds including the medium
-- `:site`, `:cell`, `:model`, `:field`, `:edge`: scoped state variables `x(t)`
+- `:site`, `:cell`, `:model`, `:field`, `:link`: scoped state variables `x(t)`
 - `:builtin`: names bound by domains (`volume`, `neighbor_kind`, `source`, …), MTK inputs
   `x(t)`
 - `:bound`: the iteration variable of a relation gather (`options.relation`, `options.op`)
@@ -87,6 +87,7 @@ const BUILTIN_NAMES = (
     :euler_full, :pieces, :pieces_full,
     :largest_piece,
     :largest_piece_full, :birth, :pivot, :angle, :curvature, :daughter,
+    :common_surface_area, :interface_centroid,
 )
 
 # A built-in is an MTK input `name(t)`: the CPM supplies its value wherever it is read.
@@ -634,7 +635,21 @@ function _check_kind_table(name, A, kinds, symmetric::Bool)
     return nothing
 end
 
-const SCOPES = (:site, :cell, :model, :field, :edge)
+const SCOPES = (:site, :cell, :model, :field, :link)
+# The scope keywords a declaration writes, `x(scope)`: each is the role of its variables.
+# `x(link)` is a link variable of the model's only relationship (D-394, completing the link
+# rename of N7; the role was `:edge` before #265).
+const SCOPE_KEYWORDS = SCOPES
+# What a quantity of role `role` is, in a message: `a link variable`, `a field`
+function _role_noun(role::Symbol)
+    role === :field && return "a field"
+    role in SCOPES && return "a $role variable"
+    role === :param && return "a parameter"
+    role === :kindtable && return "a kind table"
+    role === :builtin && return "a built-in"
+    role === :observed && return "an observed quantity"
+    return "not a declared variable"
+end
 # A declared quantity written `x(t)`, a scoped variable or a built-in input: one leaf of an
 # expression (walks never descend into its call of `t`).
 _is_quantity_call(i) = i !== nothing && (i.role in SCOPES || i.role === :builtin)
@@ -642,9 +657,9 @@ _is_quantity_call(i) = i !== nothing && (i.role in SCOPES || i.role === :builtin
 """
 `variable(x, scope; default, guess, options...)`: tag an `x(t)` variable with its scope.
 Without `default` the variable starts at 0.0 and is free for `@initialization_equations`;
-`guess` (MTK's guess metadata) seeds its initialization solve. A scope outside `SCOPES`
-names a relationship: `rest(bond)` is an edge variable of `@relationship
-bond` (option `relationship = :bond`; `mtkcompile` checks the name). `rest(edge)` belongs to
+`guess` (MTK's guess metadata) seeds its initialization solve. A scope outside
+`SCOPE_KEYWORDS` names a relationship: `rest(bond)` is a link variable of `@relationship
+bond` (option `relationship = :bond`; `mtkcompile` checks the name). `rest(link)` belongs to
 the model's only relationship.
 
 A field takes `[lattice_level = Coarse(k)]` (LatticePDE's [`Coarse`](@ref)): it lives on
@@ -714,12 +729,12 @@ function variable(
             )
         )
         options = (; options..., relationship = scope)
-        scope = :edge
+        scope = :link
     end
     u = Symbolics.unwrap(x)
     name = SymbolicUtils.iscall(u) ? nameof(SymbolicUtils.operation(u)) : nameof(u)
-    haskey(options, :relationship) && scope !== :edge &&
-        throw(ArgumentError("variable `$name`: `relationship` applies to edge variables"))
+    haskey(options, :relationship) && scope !== :link &&
+        throw(ArgumentError("variable `$name`: `relationship` applies to link variables"))
     for (k, v) in pairs(options)
         k in _VARIABLE_OPTIONS || throw(
             ArgumentError(
@@ -1015,7 +1030,7 @@ _centroid() = Num[_centroid(k) for k in 1:_lattice_dim()]
 (`sibling(k)`, a `CellRef`, `root(cluster)`, a fold's cell), in `centroid(k)`'s convention:
 lattice units, embedded on a hexagonal lattice, periodic axes wrapped into [1, L + 1). A
 dead referent or 0 reads 0. Between sweeps: cell and site updates, field equations,
-`@convert` decisions (`sibling(owner, k)` names a site's cluster member), division
+`@convert_sites` decisions (`sibling(owner, k)` names a site's cluster member), division
 conditions and rules, `@observed`, folds. In copy scope only drives read it, as the centroid
 before the copy; not in energies (no ΔH), constraints or on-copy updates.
 """
@@ -1147,15 +1162,8 @@ Symbolics.@register_symbolic history_window(x, n)
 _is_history_op(op) = op === history_lag || op === history_window
 
 """
-`Pre(x)`: the value of `x` before the update being written (MTK). `Pre(x, k)`: the value of
-the site, field, cell or model quantity `x` at the end of the MCS `k` before the current one
-(the MCS boundary, after the lifecycle), read from a ring buffer of depth `k`. `Pre(x, 1)`
-is `Pre(x)` unless `x` changed earlier in the same MCS. Before the run started, the lag is
-the initial value. A cell made during the run (a division or `@convert`) starts its own
-history: until its first MCS boundary, its lags read its current value; after it, a lag
-that reaches back past that boundary reads the value there. A division daughter does not
-inherit the mother's history. Lags are available where the MCS clock is: updates,
-equations, division conditions and rules, link rules.
+`Pre(x)`: the value of `x` before the update being written (MTK). A two-argument
+`Pre(x, k)` is refused: the lag of `x` is `lag(x, k)` (renamed in v0.5, D-394).
 """
 _pre(x) = _builtin_now(ModelingToolkitBase.Pre(x))
 # MTK's `Pre` distributes over a call's arguments, and a built-in is a function of `t`, so
@@ -1176,18 +1184,57 @@ function _builtin_now(x)
     return x isa Num ? Symbolics.wrap(r) : r
 end
 _pre(v::AbstractVector) = [_pre(x) for x in v]
-_pre(v::AbstractVector, k::Integer) = [_pre(x, k) for x in v]
-function _pre(x, k::Integer)
-    (k >= 1 || throw(ArgumentError("Pre(x, k) needs k ≥ 1")); history_lag(x, Num(k)))
+# `Pre(x, k)` was renamed `lag(x, k)` in v0.5 (D-394)
+function _pre(x, k)
+    i = x isa AbstractVector ? nothing : info(x)
+    n = i === nothing ? "x" : string(i.name)
+    throw(
+        ArgumentError(
+            "`Pre($n, $k)`: the lag of a quantity is `lag($n, $k)` (renamed from \
+                `Pre(x, k)` in v0.5); `Pre(x)`, with one argument, is the value of `x` \
+                before the update"
+        )
+    )
+end
+
+"""
+`lag(x, k)`: the value of the site, field, cell or model quantity `x` at the end of the
+MCS `k` before the current one (the MCS boundary, after the lifecycle), read from a ring
+buffer of depth `k`. `lag(x, 1)` is `Pre(x)` unless `x` changed earlier in the same MCS.
+Before the run started, the lag is the initial value. A cell made during the run (a
+division or `@convert_sites`) starts its own history: until its first MCS boundary, its
+lags read its current value; after it, a lag that reaches back past that boundary reads
+the value there. A division daughter does not inherit the mother's history. Lags are
+available where the MCS clock is: updates, equations, division conditions and rules, link
+rules.
+"""
+_lag(v::AbstractVector, k::Integer) = [_lag(x, k) for x in v]
+function _lag(x, k::Integer)
+    (k >= 1 || throw(ArgumentError("lag(x, k) needs k ≥ 1")); history_lag(x, Num(k)))
+end
+# a lag names its depth: `lag(x)` and a non-integer `k` are refused with the form
+function _lag(x, k)
+    throw(ArgumentError("`lag(x, k)` takes an integer number of MCS k ≥ 1; got `$k`"))
+end
+function _lag(x)
+    i = x isa AbstractVector ? nothing : info(x)
+    n = i === nothing ? "x" : string(i.name)
+    throw(
+        ArgumentError(
+            "`lag($n)`: a lag names how many MCS back it reads, `lag($n, k)` with an \
+                integer k ≥ 1 (`lag($n, 1)` is the value at the end of the previous MCS); \
+                `Pre($n)`, with one argument, is the value before the update"
+        )
+    )
 end
 
 """
 `window_mean(x, n)`: the mean of `x` over the last `n` MCS, the current value included:
-`(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`, with `Pre(x, k)` the lag of `x` (so the window
+`(x + lag(x, 1) + … + lag(x, n - 1)) / n`, with `lag(x, k)` the lag of `x` (so the window
 counts MCS, whatever the cadence of the update that writes `x`). `x` is a site, field, cell
 or model quantity, or an expression of them; `n` is a literal integer ≥ 1. Early in the
-run, and early in a new cell's life, the lags read the values `Pre(x, k)` gives there, so
-the mean is always over `n` values. Available where `Pre(x, k)` is.
+run, and early in a new cell's life, the lags read the values `lag(x, k)` gives there, so
+the mean is always over `n` values. Available where `lag(x, k)` is.
 """
 function _window_mean(x, n::Integer)
     n >= 1 || throw(ArgumentError("window_mean(x, n) needs n ≥ 1"))
@@ -1296,7 +1343,7 @@ function _fold_or_gather(fold, body, R, s, cond; kws...)
     R isa ShellRelation && return _shell_fold(fold, body, Around(R, s), cond; kws...)
     R isa Union{CorePotts.AbstractRelationSpec, RelationRef} &&
         return _gather(fold, body, Around(R, s), cond; kws...)
-    (isempty(kws) || (_symbolic_kws(fold) && (R === cells || R === members))) ||
+    (isempty(kws) || (_symbolic_kws(fold) && (R in (cells, members, neighbors)))) ||
         return if cond === nothing
         _plain_fold(fold)((body(n) for n in R(s)); kws...)
     else
@@ -1307,6 +1354,8 @@ function _fold_or_gather(fold, body, R, s, cond; kws...)
     R === cells && return _population(fold, body, cells(s), cond; kws...)
     # a cluster's members (R6)
     R === members && return _population(fold, body, members(s), cond; kws...)
+    # a cell's neighbors (#172)
+    R === neighbors && return _neighbor_fold(fold, body, neighbors(s), cond; kws...)
     _plain_fold(fold)
     return if cond === nothing
         fold(body(n) for n in R(s))
@@ -1322,12 +1371,14 @@ plain Julia.
 function _fold_iter(fold, body, itr, cond; kws...)
     itr === cells && (itr = CellDomain(Int[]))
     pop = itr isa _Population
-    (isempty(kws) || (pop && _symbolic_kws(fold))) || return if cond === nothing
+    nb = itr isa NeighborsDomain
+    (isempty(kws) || ((pop || nb) && _symbolic_kws(fold))) || return if cond === nothing
         _plain_fold(fold)((body(n) for n in itr); kws...)
     else
         _plain_fold(fold)((body(n) for n in itr if cond(n)); kws...)
     end
     pop && return _population(fold, body, itr, cond; kws...)
+    nb && return _neighbor_fold(fold, body, itr, cond; kws...)
     # a cell's contacts (D-150)
     itr isa ContactDomain && return _contact_fold(fold, body, itr, cond)
     _plain_fold(fold)
@@ -1342,14 +1393,14 @@ end
     _plain_fold(fold) -> fold
 
 `fold` for a generator over a plain Julia iterator inside a model. `argmax` and `only` are
-refused: over a relation or a population they give the element, while Julia's generator
+refused: over a neighborhood or a population they give the element, while Julia's generator
 form gives a position, so the same spelling would mean two things.
 """
 function _plain_fold(fold::F) where {F}
     (fold === argmax || fold === only) && throw(
         ArgumentError(
             "`$fold(x for … in itr)` over a plain Julia iterator inside a \
-                model: inside models this spelling folds over a relation, `cells`, \
+                model: inside models this spelling folds over a neighborhood, `cells`, \
                 `members` or `sites` and gives the element; write `argmax(f, itr)` or \
                 `only(itr)` for a plain collection"
         )
@@ -1372,7 +1423,7 @@ function _fold_options(op, kws)
             ArgumentError(
                 "`$op(…; $k = $(repr(v)))`: " * (
                     op === :var ? "`var` takes only `corrected = true | false`" :
-                        "`$op` over a relation or a population takes no keywords"
+                        "`$op` over a neighborhood or a population takes no keywords"
                 )
             )
         )
@@ -1451,14 +1502,15 @@ end
 log1p_geomean(itr) = expm1(sum(v -> log1p(max(zero(v), v)), itr) / length(itr))
 """`geomean(itr)`: geometric mean, zero if any value is zero (Niculescu et al. 2015)."""
 geomean(itr) = any(iszero, itr) ? zero(first(itr)) : exp(sum(log, itr) / length(itr))
-"""`mean(itr)`: arithmetic mean (a fold over relations inside models)."""
+"""`mean(itr)`: arithmetic mean (a fold over neighborhoods inside models)."""
 mean(itr) = sum(itr) / length(itr)
 """
-`var(itr; corrected = true)`: the variance of `itr` (a fold over relations and populations
-inside models), as `Statistics.var`: the sample variance with `corrected = true` (divided
-by `n - 1`), the population variance with `corrected = false` (by `n`). `NaN` for fewer
-than two values, or for no value with `corrected = false`; an empty input of a float type
-gives that type's `NaN`. Welford's one-pass update, stable in `Float32`.
+`var(itr; corrected = true)`: the variance of `itr` (a fold over neighborhoods and
+populations inside models), as `Statistics.var`: the sample variance with
+`corrected = true` (divided by `n - 1`), the population variance with `corrected = false`
+(by `n`). `NaN` for fewer than two values, or for no value with `corrected = false`; an
+empty input of a float type gives that type's `NaN`. Welford's one-pass update, stable in
+`Float32`.
 """
 function var(itr; corrected::Bool = true)
     y = iterate(itr)
@@ -1487,11 +1539,11 @@ end
 function _gather(fold, body, a::Around, cond = nothing; adjacency = nothing, kws...)
     op = nameof(fold)
     op in FOLDS ||
-        throw(ArgumentError("`$op` is not a recognized fold over a relation; use one \
+        throw(ArgumentError("`$op` is not a recognized fold over a neighborhood; use one \
             of $FOLDS"))
     op === :pieces && !(a.relation isa ShellRelation) && _not_shell()
     adjacency === nothing || op === :pieces ||
-        throw(ArgumentError("`$op` over a relation takes no `adjacency`; only `pieces` \
+        throw(ArgumentError("`$op` over a neighborhood takes no `adjacency`; only `pieces` \
             does"))
     opts = if op === :pieces
         (;
@@ -1640,7 +1692,7 @@ const _KindArg = Union{Integer, KindClass}
 # ---------------------------------------------------------------------------------------
 # Domains, statements
 
-"""Energy domains: `cells(kinds...)`, `contacts`, `contacts(relation)`, `sites`."""
+"""Energy domains: `cells(kinds...)`, `contacts`, `contacts(neighborhood)`, `sites`."""
 struct CellDomain
     kinds::Vector{Int}
 end
@@ -1934,10 +1986,10 @@ end
 """
     shell(target)
 
-The target's neighbor shell as a relation for `pieces`, `distinct` and the other folds: the
-8 sites of the 3×3 box (square 2D), the 6 neighbors (hex), the 26 sites of the 3×3×3 box
-(3D), whatever the model's neighborhood. Periodic axes wrap; positions off a closed face are
-not part of it.
+The target's neighbor shell as a neighborhood for `pieces`, `distinct` and the other folds:
+the 8 sites of the 3×3 box (square 2D), the 6 neighbors (hex), the 26 sites of the 3×3×3
+box (3D), whatever the model's neighborhood. Periodic axes wrap; positions off a closed face
+are not part of it.
 """
 struct ShellRelation end
 const SHELL = ShellRelation()
@@ -1974,7 +2026,7 @@ The shell fold: the number of pieces (connected components) of the shell sites o
 (any cell expression; `0` for the medium), or of the shell sites where `cond` holds; two
 sites are joined when they are face neighbors (`:face`) or any neighbors (`:full`).
 `pieces(old, shell(target))` is the old `ring_arcs`/`local_components` for a cell. Only
-`shell` is a relation for `pieces` (no custom shells in v1).
+`shell` is a neighborhood for `pieces` (no custom shells in v1).
 
 The cell built-in: the number of connected components of the cell's sites under
 `adjacency` (0 for a dead cell), an exact tracker. In cell energies
@@ -2012,8 +2064,8 @@ end
 function _not_shell()
     throw(
         ArgumentError(
-            "pieces: the relation must be `shell` (`pieces(c, shell(target))`); " *
-                "no other relation is a shell in v1"
+            "pieces: the neighborhood must be `shell` (`pieces(c, shell(target))`); " *
+                "no other neighborhood is a shell in v1"
         )
     )
 end
@@ -2021,7 +2073,7 @@ end
 """
     distinct(body(n) for n in R(s) if cond(n))
 
-The number of distinct values of `body` over the in-domain sites of relation `R` (or
+The number of distinct values of `body` over the in-domain sites of neighborhood `R` (or
 `shell`) at `s` where `cond` holds; the medium's 0 is a value. `ring_cells` is
 `distinct(owner[n] for n in shell(target) if owner[n] != 0)`.
 """
@@ -2233,7 +2285,7 @@ move them (see `CheckerboardCPM`).
 @energy angles(chain) => ξ * curvature^2
 ```
 
-See also `edges`, `prev`, `next`.
+See also `links`, `prev`, `next`.
 """
 struct AngleDomain
     relationship::Symbol
@@ -2248,13 +2300,112 @@ function _angles(r)
     return AngleDomain(r.name)
 end
 """
-Energy domain `edges(rel)`: every link once; names `a`, `b` (cells), `distance`, edge
+Energy domain `links(rel)`: every link once; names `a`, `b` (cells), `distance`, link
 variables.
 """
 struct EdgeDomain
     relationship::Symbol
 end
-edges(r::RelationshipRef) = EdgeDomain(r.name)
+links(r::RelationshipRef) = EdgeDomain(r.name)
+
+"""
+    interfaces(k1, k2; max_neighbors = 16) => E
+
+Energy domain: sum `E` over every pair of touching cells `a`, `b` with `kind[a]` in `k1`
+and `kind[b]` in `k2`, once per pair (D-386, W5.3d).
+
+Two cells touch when at least one pair of their sites are neighbors over the model's
+`contact` neighborhood. In `E`:
+- `common_surface_area` is the shared interface of the pair: the sum of the neighborhood's
+  weights over the links between the two cells (each unordered site pair once). A
+  weighted `contact` neighborhood is refused, so here it is the number of such site pairs,
+  the value `common_surface_area(a, b)` gives between sweeps (D-392).
+  `common_surface_area(a, b)` is the same value.
+- `axis_distance(a, interface_centroid)` is the distance of the pair's mean contact point
+  from the long axis of `a` (the axis `orientation` reports), measured from the centroid
+  of `a`; `axis_distance(b, interface_centroid)` is the same for `b`. The mean contact
+  point is the mean of the midpoints of the site pairs. On a hexagonal lattice the
+  distance is Cartesian.
+- Cell reads are indexed: `eccentricity[a]`, `orientation[b]`, `α[kind[a]]`, `x[a]` for a
+  cell variable `x`. Every moment-tensor descriptor (D-381) and every cell variable of `a`
+  and `b` can be read. `volume`, `surface` and the other quantities a copy changes cannot.
+
+When a pair matches the filter in one order only, `E` is evaluated in that order. When it
+matches in both orders and `E` is not symmetric in `a` and `b`, the energy of the pair is
+the mean of the two orders.
+
+The model keeps a per-pair contact store of `max_neighbors` slots per cell (default 16;
+a between-sweep `neighbors(…)` read defaults to 16 in 2D and 32 in 3D). A cell must touch
+at most that many cells within one MCS: a full row fails the run with a message that
+names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
+have `@divide`, `@transition`, `@create`, `@remove` or `@convert_sites` yet. The energy
+change of a copy is exact on `SequentialCPM`, and on `CheckerboardCPM` on one thread or for
+a phase of at most 256 blocks (D-370). With more threads or on a device, concurrent work
+items read other cells live. On a device at the default `region`, work items about one cell
+apart read the moments of neighboring cells while those cells change, so the energy change
+is relatively exact only to about 10 % of the term's own energy change (about 1 % of the
+total on a 256² tiling of 18-site cells). `CheckerboardCPM(; region = 3)` keeps the work
+items 21 sites apart (default `parts`) and makes it exact to Float32 rounding, at about 10
+times the device time on that lattice.
+
+# Arguments
+- `k1`, `k2`: kinds or kind classes; the medium (kind 0) is not allowed.
+
+# Keywords
+- `max_neighbors::Integer = 16`: the slots of the store per cell (at least 1).
+
+# Returns
+- An energy domain (`InterfaceDomain`), used on the left of `=>` in `@energy`.
+
+# Examples
+```julia
+@energy interfaces(cell, cell) => -common_surface_area *
+    (α[kind[a]] * eccentricity[a] * axis_distance(a, interface_centroid)) *
+    (α[kind[b]] * eccentricity[b] * axis_distance(b, interface_centroid))
+```
+
+See also `contacts`, `links`.
+"""
+struct InterfaceDomain
+    kinds_a::Vector{Int}
+    kinds_b::Vector{Int}
+    max_neighbors::Int
+end
+function interfaces(k1::_KindArg, k2::_KindArg; max_neighbors::Integer = 16)
+    max_neighbors >= 1 || throw(
+        ArgumentError("interfaces: `max_neighbors = $max_neighbors`; use at least 1")
+    )
+    return InterfaceDomain(_flat_kinds((k1,)), _flat_kinds((k2,)), Int(max_neighbors))
+end
+
+"""
+    axis_distance(c, interface_centroid)
+
+In an `interfaces(k1, k2)` term: the distance of the pair's mean contact point from the
+long axis of cell `c` (`a` or `b`), measured from the centroid of `c`. See `interfaces`.
+"""
+axis_distance(c, p) = throw(
+    ArgumentError(
+        "`axis_distance` is symbolic-only: use it in an `interfaces(k1, k2)` term"
+    )
+)
+Symbolics.@register_symbolic axis_distance(c, p)
+
+# `interface_links`: reserved for a per-link reading of `interfaces` terms (D-386), so that
+# it can come later without breaking models. Every use is refused.
+struct _InterfaceLinks end
+function _interface_links_error()
+    return PottsCompileError(
+        "`interface_links` is reserved: an `interfaces` term reads each pair through its \
+            mean contact point (`axis_distance(a, interface_centroid)`), and a per-link \
+            reading is not available (D-386)"
+    )
+end
+Base.iterate(::_InterfaceLinks, _...) = throw(_interface_links_error())
+Base.length(::_InterfaceLinks) = throw(_interface_links_error())
+(::_InterfaceLinks)(_...; _...) = throw(_interface_links_error())
+const INTERFACE_LINKS = _InterfaceLinks()
+
 """
 `@link rel when = cond` / `@unlink rel when = cond`, checked every `every` MCS on the host.
 """
@@ -2272,27 +2423,27 @@ function link_rule(action::Symbol, r::RelationshipRef, args...; when, every = no
 end
 
 """
-Bind each unscoped edge variable `x(edge)` of one model body, when the body is built
-(before `@extend` merges it with others, so a base's `rest(edge)` stays its own
-relationship's). A re-declaration of an edge variable of one of `bases` (the body's
+Bind each unscoped link variable `x(link)` of one model body, when the body is built
+(before `@extend` merges it with others, so a base's `rest(link)` stays its own
+relationship's). A re-declaration of a link variable of one of `bases` (the body's
 `@extend`s) keeps that variable's relationship, whatever relationships the body declares;
 only its default is the body's. A new one binds to the body's only relationship (marked
 `implicit_relationship`, so a later functional `extend` over a base declaring it may still
 re-bind it); a body declaring several leaves it unscoped, and `mtkcompile` reports it as
-ambiguous. Two bases declaring one edge variable on different relationships is an
+ambiguous. Two bases declaring one link variable on different relationships is an
 `ArgumentError`.
 """
-function _bind_edge_scope(vars, rels, bases = ())
+function _bind_link_scope(vars, rels, bases = ())
     # D-127: a payload column belongs to one relationship, so a re-declaration inherits it
     inherited = Dict{Symbol, Symbol}()
-    # edge variable → the base declaring it
+    # link variable → the base declaring it
     from = Dict{Symbol, Symbol}()
     for b in bases, (n, r) in _edge_relationships(_p(b, :variables))
         old = get!(inherited, n, r)
         old === r || throw(
             ArgumentError(
-                "bases `$(from[n])` and `$(nameof(b))` both declare edge variable " *
-                    "`$n`, on `$old` and `$r`; rename one (an edge variable belongs to \
+                "bases `$(from[n])` and `$(nameof(b))` both declare link variable " *
+                    "`$n`, on `$old` and `$r`; rename one (a link variable belongs to \
                         one relationship)"
             )
         )
@@ -2302,11 +2453,11 @@ function _bind_edge_scope(vars, rels, bases = ())
     isempty(inherited) && own === nothing && return vars
     return map(vars) do x
         i = info(x)
-        (i !== nothing && i.role === :edge && !haskey(i.options, :relationship)) || return x
+        (i !== nothing && i.role === :link && !haskey(i.options, :relationship)) || return x
         r = get(inherited, i.name, nothing)
         r === nothing || return _tag(
             x, Entity(
-                :edge, i.name, i.default, (;
+                :link, i.name, i.default, (;
                     i.options..., relationship = r,
                 )
             )
@@ -2315,28 +2466,28 @@ function _bind_edge_scope(vars, rels, bases = ())
         return _tag(
             x,
             Entity(
-                :edge, i.name, i.default,
+                :link, i.name, i.default,
                 (; i.options..., relationship = own, implicit_relationship = true)
             )
         )
     end
 end
-"""Edge variable name → relationship, for the edge variables among `xs` bound to one."""
+"""Link variable name → relationship, for the link variables among `xs` bound to one."""
 function _edge_relationships(xs)
     out = Dict{Symbol, Symbol}()
     for x in xs
         i = info(x)
-        i !== nothing && i.role === :edge && haskey(i.options, :relationship) &&
+        i !== nothing && i.role === :link && haskey(i.options, :relationship) &&
             (out[i.name] = i.options.relationship)
     end
     return out
 end
 """`x` with its relationship settled: the `implicit_relationship` mark dropped."""
-function _settle_edge_scope(x)
+function _settle_link_scope(x)
     i = info(x)
-    (i !== nothing && i.role === :edge && haskey(i.options, :implicit_relationship)) ||
+    (i !== nothing && i.role === :link && haskey(i.options, :implicit_relationship)) ||
         return x
-    return _tag(x, Entity(:edge, i.name, i.default, _without_implicit(i.options)))
+    return _tag(x, Entity(:link, i.name, i.default, _without_implicit(i.options)))
 end
 function _without_implicit(o::NamedTuple)
     return (; (k => v for (k, v) in pairs(o) if k !== :implicit_relationship)...)
@@ -2440,8 +2591,9 @@ function _neighbor_update(phase, eq::F, R, s, cond::C) where {F, C}
     )
     R isa Union{CorePotts.AbstractRelationSpec, RelationRef, ShellRelation} || throw(
         ArgumentError(
-            "@on_copy: `for n in $R($s)` does not iterate a relation; a neighbor write " *
-                "loops over a relation at the target, e.g. `for n in Moore(1)(target)`"
+            "@on_copy: `for n in $R($s)` does not iterate a neighborhood; a neighbor " *
+                "write loops over a neighborhood at the target, e.g. " *
+                "`for n in Moore(1)(target)`"
         )
     )
     n = _tag(
@@ -2495,22 +2647,37 @@ function _neighbor_lhs_string(w)
 end
 
 """
-    @divide cells(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
-    @divide clusters(kinds) [Every(n)] when = cond, along = normal, side = s, x => rule, …
+    @divide cells(kinds) [Every(n)] when = cond, along = plane, side = s, x => rule, …
+    @divide cells(kinds) [Every(n)] when = cond, normal = v, side = s, x => rule, …
+    @divide clusters(kinds) [Every(n)] when = cond, along = plane, side = s, x => rule, …
+    @divide clusters(kinds) [Every(n)] when = cond, normal = v, side = s, x => rule, …
 
-A division rule: `when` (cell scope, may use `mcs`), `along` (`principal_axis()`,
-`major_axis()`, `minor_axis()` (the same plane as `principal_axis()`), `RandomPlane()`, or a
-normal vector: `normal(v)` of a cell-scope vector `v` such as `normal(o)` for
-`@variables o(cell)[1:2]` (only the direction counts, so `normal(o)` needs no
-`normalize(o)`), a vector expression such as `(cos(θ), sin(θ))`, or
-`rand(((1, 0), (0, 1)))`, a plane drawn from a set), `side` (`RandomSide()`, the default
-as in CompuCell3D: a fair coin per division picks the half the daughter takes;
-`CanonicalSide()`: the daughter takes the side the normal points to), daughter state
-rules `x => value`
-(applied to both parent and daughter) or `x => Split()`, and at most one `kind => k`: the
+A division rule: `when` (cell scope, may use `mcs`), the plane, `side`, daughter state
+rules `x => value` (applied to both parent and daughter) or `x => Halve()`, and at most
+one `kind => k`.
+
+The plane is given in one of two ways, not both (D-394):
+- `along`, a named plane: `minor_axis()` (the default: the plane contains the minor axis
+  and cuts across the long axis), `major_axis()` (the plane contains the major axis and
+  cuts along the long axis), or `RandomPlane()` (the plane through the centroid whose
+  normal is a uniformly random unit vector, drawn for each division).
+- `normal`, the normal vector of the plane, one component per lattice axis: fixed, such as
+  `normal = (1.0, 0.0)` (a cut across the x axis); a cell-scope vector, such as
+  `normal = o` for `@variables o(cell)[1:2]` (only the direction counts, so `o` needs no
+  `normalize`); a vector expression, such as `normal = (cos(θ), sin(θ))`; or a plane drawn
+  from a set, `normal = rand(((1, 0), (0, 1)))`.
+A vector given to `along` is refused with a message that names `normal`.
+
+`side` is `RandomSide()` (the default, as in CompuCell3D: a fair coin per division picks
+the half the daughter takes) or `CanonicalSide()`: the daughter takes the side the normal
+points to, the `normal` vector or, for a named plane, the principal axis across it (the
+major axis for `minor_axis()`, the minor axis for `major_axis()`) or the drawn normal (for
+`RandomPlane()`). A drawn normal points either way with equal probability, so with
+`RandomPlane()` both sides give the same distribution of divisions; `RandomSide()` adds a
+coin, so for one seed the divisions differ. `kind => k` gives the
 daughter's kind (a kind or an expression of the parent's variables, such as
 `ifelse(rand() < q, stem, progenitor)`; by default the parent's kind). The parent keeps its
-kind. `when`, `along` and `kind` read the parent before the division; the state rules run
+kind. `when`, the plane and `kind` read the parent before the division; the state rules run
 after the split, when the volume and the other trackers of parent and daughter are their
 own. A state rule value that reads `daughter` is evaluated once for each cell, with its own
 trackers and draws: `daughter` is 1 for the cell that keeps the parent's id and 2 for the
@@ -2519,10 +2686,15 @@ a compartment cluster whose root is of `kinds` divides as a unit when `when` hol
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
 cluster centroid and the state rules apply to every member. Each rule has its own plane
 and side, also among the rules of one domain. Only a literal zero vector is refused. A
-normal that is the zero vector at run time, or has a NaN component, moves no site, but the
-division still counts: the daughter is a slot with volume 0
-(`stats.lifecycle.empty_daughters`), and the state rules run, so `x => Split()` halves the
-parent's `x` and the other half goes with the empty slot.
+normal that is the zero vector at run time (every component exactly zero; a tiny normal
+splits as a unit one) skips the division (D-385): no daughter slot, no state rules, no
+count in `divisions` or `empty_daughters`. `stats.lifecycle.zero_normal_skips` counts the
+skips, the first skip of a solve warns, and the cell may divide in a later MCS. A
+transition of the same cell in that MCS still runs. A normal with a NaN or ±Inf component
+fails the run: `CorePotts.DivisionNormalError` is thrown at the next host read point. A
+division whose daughter gets no site (a 1-site cell) still counts in `empty_daughters`.
+A cluster division with a zero normal is skipped once, at the root, and no member divides
+in that MCS, neither with the cluster nor by its own `cells(…)` rule.
 
 `Every(n)` (or `every = n`) checks the rule only at MCS where `mcs % n == 0` (MCS are
 numbered from 0, as for updates); the default is `Every(1)`, every MCS. Each rule of a model
@@ -2539,12 +2711,26 @@ end
 struct AlongMinor end
 struct AlongMajor end
 struct AlongRandom end
-_principal_axis() = AlongMinor()     # divide across the long axis (CompuCell3D default)
 _major_axis() = AlongMajor()
 _minor_axis() = AlongMinor()
 _random_plane() = AlongRandom()
+# `principal_axis()` is not a plane name (D-394): the error names the default plane
+function _no_principal_axis(args...)
+    throw(ArgumentError("@divide: `principal_axis()` is not a plane name; the default \
+        plane, which contains the minor axis and cuts across the long axis, is \
+        `along = minor_axis()`"))
+end
 """Daughter state rule: halve the quantity between parent and daughter."""
-struct Split end
+struct Halve end
+# `Split()` was renamed `Halve()` in v0.5 (D-395); `Splits(layer, k)` is a layout layer
+function _old_split(args...)
+    throw(
+        ArgumentError(
+            "`Split()` is `Halve()` (renamed in v0.5): in `@divide`, `x => Halve()` halves \
+                `x` between the daughters"
+        )
+    )
+end
 
 function divide(d::Union{typeof(cells), typeof(clusters)}, args...; kw...)
     return divide(_domain(d), args...; kw...)
@@ -2578,30 +2764,32 @@ function _rule_cadence(what, args, every)
 end
 
 """
-    Potts.divide(domain, [Every(n)], x => rule, …; when, along = principal_axis(),
-        side = RandomSide(), every = nothing)
+    Potts.divide(domain, [Every(n)], x => rule, …; when, along = minor_axis(),
+        normal = nothing, side = RandomSide(), every = nothing)
 
 The division rule of `@divide`, for models built without the macro.
 
 # Arguments
 - `domain`: `cells(kinds…)` or `clusters(kinds…)`.
 - `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
-- `x => rule`: the daughter state rules (`Split()`, a value, or `kind => k`).
+- `x => rule`: the daughter state rules (`Halve()`, a value, or `kind => k`).
 - `when`: the condition, a cell-scope expression. It is required.
-- `along`: the division plane: an axis marker, `RandomPlane()`, or the normal as a tuple or
-  vector of numbers or cell-scope expressions, one per lattice axis (`@divide`'s
-  `along = normal(v)` passes `v`).
+- `along`: a named plane: `minor_axis()` (the default), `major_axis()` or `RandomPlane()`
+  (also the CorePotts plane types).
+- `normal`: in place of `along`, the normal of the plane as a tuple or vector of numbers
+  or cell-scope expressions, one per lattice axis. A normal that is the zero vector at run
+  time skips the division, and a NaN or ±Inf component fails the run (see `@divide`).
 - `side`: which side of the plane the daughter takes: `RandomSide()` (the default, a fair
   coin for each division) or `CanonicalSide()` (the side the normal points to).
 
 # Returns
 - A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
 
-See also [`Potts.transition`](@ref), [`Potts.retire`](@ref).
+See also [`Potts.transition`](@ref), [`Potts.remove`](@ref).
 """
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
-        when = nothing, along = AlongMinor(), side = CorePotts.RandomSide(),
+        when = nothing, along = nothing, normal = nothing, side = CorePotts.RandomSide(),
         every = nothing
     )
     when === nothing && throw(_missing_when("@divide", "cells(a)"))
@@ -2609,34 +2797,59 @@ function divide(
         throw(ArgumentError("@divide: `side` is `RandomSide()` or `CanonicalSide()`; \
             got $(repr(side))"))
     n, rest = _rule_cadence("@divide", args, every)
-    return DivideRule(d, when, _as_along(along), side, _state_rules("@divide", rest), n)
+    plane = _division_plane_of(along, normal)
+    return DivideRule(d, when, plane, side, _state_rules("@divide", rest), n)
 end
 
-# a division plane `along`: an axis marker or `RandomPlane()` (also the CorePotts types),
-# or the normal as a tuple of numbers or model expressions (a vector quantity converts)
+# The plane of a division rule (D-394): `along`, a named plane (an axis marker,
+# `RandomPlane()` or a CorePotts plane type), or `normal`, the normal as a tuple of numbers
+# or model expressions (a vector quantity converts); not both. Neither: `minor_axis()`.
+_division_plane_of(::Nothing, ::Nothing) = AlongMinor()
+_division_plane_of(along, ::Nothing) = _as_along(along)
+_division_plane_of(::Nothing, normal) = _as_normal(normal)
+function _division_plane_of(along, normal)
+    throw(ArgumentError("@divide: a rule gives one plane, `along` (a named plane) or \
+        `normal` (a normal vector), not both; got `along = $(_plane_text(along))` and \
+        `normal = $(_plane_text(normal))`"))
+end
 _as_along(a::Union{AlongMinor, AlongMajor, AlongRandom}) = a
 _as_along(::CorePotts.AlongMinorAxis) = AlongMinor()
 _as_along(::CorePotts.AlongMajorAxis) = AlongMajor()
 _as_along(::CorePotts.RandomPlane) = AlongRandom()
-_as_along(a::AbstractVector) = _as_along(Tuple(a))
 function _as_along(a)
-    a isa Tuple && !isempty(a) && all(_is_scalar_item, a) && return a
-    throw(ArgumentError("@divide: `along` is `principal_axis()`, `major_axis()`, \
-        `minor_axis()`, `RandomPlane()` or a normal vector, a tuple of numbers or model \
-            expressions such as `(cos(θ), sin(θ))`; got $(repr(a))"))
+    hint = if !(a isa Union{Tuple, AbstractVector})
+        "got $(repr(a))"
+    elseif isempty(a)
+        # `normal = ()` is refused too: name a vector that works
+        "a vector is the normal of the plane, given with `normal`, such as \
+            `normal = (1.0, 0.0)`"
+    else
+        "a vector is the normal of the plane: write `normal = $(_plane_text(a))`"
+    end
+    throw(ArgumentError("@divide: `along` takes a named plane, `minor_axis()`, \
+        `major_axis()` or `RandomPlane()`; " * hint))
 end
-# `along = normal(v)` (`@divide`): the plane with normal `v`, a vector of numbers or
-# cell-scope expressions, one per lattice axis (not normalized: the side needs only the
-# direction)
-function _along_normal(args...)
-    v = length(args) == 1 ? only(args) : nothing
-    v isa Union{Tuple, AbstractVector} && !isempty(v) && all(_is_scalar_item, v) &&
-        return _as_along(Tuple(v))
-    throw(ArgumentError("@divide: `along = normal(v)` takes one vector `v`, a tuple or \
-        vector quantity of numbers or cell-scope expressions such as `normal(o)` for \
-        `@variables o(cell)[1:2]` or `normal((cos(θ), sin(θ)))`; got \
-        `normal($(join(map(repr, args), ", ")))`"))
+_as_normal(v::AbstractVector) = _as_normal(Tuple(v))
+function _as_normal(v)
+    v isa Tuple && !isempty(v) && all(_is_scalar_item, v) && return v
+    v isa Union{
+        AlongMinor, AlongMajor, AlongRandom, CorePotts.AlongMinorAxis,
+        CorePotts.AlongMajorAxis, CorePotts.RandomPlane,
+    } &&
+        throw(ArgumentError("@divide: `normal` takes a vector; a named plane is \
+            `along = $(_plane_text(v))`"))
+    throw(ArgumentError("@divide: `normal` takes one vector, a tuple or vector quantity \
+        of numbers or cell-scope expressions, one per lattice axis, such as \
+        `normal = (1.0, 0.0)`, `normal = o` for `@variables o(cell)[1:2]` or \
+        `normal = (cos(θ), sin(θ))`; got $(repr(v))"))
 end
+# a plane as written in a model
+_plane_text(::Union{AlongMinor, CorePotts.AlongMinorAxis}) = "minor_axis()"
+_plane_text(::Union{AlongMajor, CorePotts.AlongMajorAxis}) = "major_axis()"
+_plane_text(::Union{AlongRandom, CorePotts.RandomPlane}) = "RandomPlane()"
+_plane_text(v::Tuple) = "(" * join(map(string, v), ", ") * (length(v) == 1 ? ",)" : ")")
+_plane_text(v::AbstractVector) = _plane_text(Tuple(v))
+_plane_text(v) = repr(v)
 # a model expression, not a plain number
 _is_expr_item(x) = !(x isa Real) || x isa Num
 """The model expressions of a division plane: its normal's components that are not
@@ -2647,7 +2860,7 @@ function _along_exprs(d::DivideRule)
 end
 
 # the state rules `x => value` of a lifecycle rule; vector quantities component-wise (a
-# scalar value or `Split()` applies to every component)
+# scalar value or `Halve()` applies to every component)
 function _state_rules(what, rest)
     rules = Pair{Any, Any}[]
     for a in rest
@@ -2688,7 +2901,7 @@ depend on the order in which the cells are processed: a variable that a transiti
 cells are reset at the same time), and a tracker, a contact count or another built-in
 quantity (the round's removals and divisions update them at the same time).
 
-`kind` is one kind, not the medium (a cell leaves the lattice with `@retire`). `when` is a
+`kind` is one kind, not the medium (a cell leaves the lattice with `@remove`). `when` is a
 cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or `every = n`) checks
 the rule only at MCS where `mcs % n == 0`; the default is every MCS.
 
@@ -2708,54 +2921,54 @@ struct TransitionRule
 end
 
 """
-    @retire cells(kinds) [Every(n)] when = cond [, sites => medium]
-    @retire cells(kinds) [Every(n)] when = cond, sites => ref [, x[ref] += value, …]
+    @remove cells(kinds) [Every(n)] when = cond [, sites => medium]
+    @remove cells(kinds) [Every(n)] when = cond, sites => ref [, x[ref] += value, …]
 
-A retirement rule: a live cell of `kinds` for which `when` holds leaves the lattice. Its
+A removal rule: a live cell of `kinds` for which `when` holds leaves the lattice. Its
 volume and other trackers drop to zero and its number becomes free. `when` is a
 cell-scope condition that may use `mcs` and `rand()`. `Every(n)` (or `every = n`) checks
 the rule only at MCS where `mcs % n == 0`; the default is every MCS.
 
 By default the sites go to the medium. With `sites => ref`, a cell reference of the
-retiring cell (such as a `CellRef` variable), they join the cell `ref` names, which keeps
+removed cell (such as a `CellRef` variable), they join the cell `ref` names, which keeps
 its kind and adds them to its volume and other trackers. A `ref` that is 0 or names a
-dead cell sends the sites to the medium. When `ref` retires in the same MCS, the sites go
+dead cell sends the sites to the medium. When `ref` is removed in the same MCS, the sites go
 on with it to its destination; a chain is followed over at most 16 links, and the sites
 of a cell left in a cycle or a longer chain go to the medium and are counted in
-`stats.lifecycle.retire_unresolved` (D-332 P1).
+`stats.lifecycle.remove_unresolved` (D-332 P1).
 
-The updates `x[ref] += value` (or `-=`) add the retiring cell's `value`, read from its
+The updates `x[ref] += value` (or `-=`) add the removed cell's `value`, read from its
 state before the MCS's lifecycle, to the cell variable `x` of `ref`'s destination. The
 updates of all the cells that join one destination are applied in increasing cell
 number, so a float sum repeats exactly (D-332 P2). Each update names `ref` itself, and a
 rule updates each variable at most once.
 
-Retirement comes before transitions and divisions: a cell that retires does neither. A
+Removal comes before transitions and divisions: a removed cell does neither. A
 destination that transitions or divides in the same MCS does so after the sites have
 joined it and the updates are applied, so its division plane uses the joined sites
 (D-344).
 """
-struct RetireRule
+struct RemoveRule
     domain::CellDomain
     when::Any
     every::Int
-    # the destination of the sites: 0 (the medium) or a cell reference of the retiring cell
+    # the destination of the sites: 0 (the medium) or a cell reference of the removed cell
     to::Any
     # the updates `x[to] => increment` of the destination
     writes::Vector{Pair{Any, Any}}
 end
-RetireRule(d::CellDomain, when, every::Integer) =
-    RetireRule(d, when, Int(every), 0, Pair{Any, Any}[])
+RemoveRule(d::CellDomain, when, every::Integer) =
+    RemoveRule(d, when, Int(every), 0, Pair{Any, Any}[])
 
-# the expressions of a retirement rule: its condition, its destination and its updates
-function _retire_exprs(r::RetireRule)
+# the expressions of a removal rule: its condition, its destination and its updates
+function _retire_exprs(r::RemoveRule)
     return Any[
         r.when; _retire_ref(r) ? Any[r.to] : Any[]; [x for (x, _) in r.writes];
         [v for (_, v) in r.writes]
     ]
 end
 # whether the rule hands its sites to a cell (`sites => ref`)
-_retire_ref(r::RetireRule) = !(r.to isa Integer && r.to == 0)
+_retire_ref(r::RemoveRule) = !(r.to isa Integer && r.to == 0)
 
 """
     Potts.transition(cells(kinds…) => kind, [Every(n)], x => value, …; when,
@@ -2773,7 +2986,7 @@ The transition rule of `@transition`, for models built without the macro.
 # Returns
 - A `TransitionRule`, for the `transitions` of a [`PottsSystem`](@ref).
 
-See also [`Potts.retire`](@ref), [`Potts.divide`](@ref).
+See also [`Potts.remove`](@ref), [`Potts.divide`](@ref).
 """
 function transition(p::Pair, args...; when = nothing, every = nothing)
     when === nothing && throw(_missing_when("@transition", "cells(a) => b"))
@@ -2799,15 +3012,15 @@ function transition(p::Pair, args...; when = nothing, every = nothing)
     to isa Integer && to == 0 && throw(
         ArgumentError(
             "@transition: the target is the medium; a cell leaves the lattice with \
-                `@retire cells(…) when = …`"
+                `@remove cells(…) when = …`"
         )
     )
     n, rest = _rule_cadence("@transition", args, every)
     rules = _state_rules("@transition", rest)
     for (x, r) in rules
-        r isa Split && throw(
+        r isa Halve && throw(
             ArgumentError(
-                "@transition: `$x => Split()` splits between daughters; a transition \
+                "@transition: `$x => Halve()` halves between daughters; a transition \
                     sets a value, such as `$x => 0.0`"
             )
         )
@@ -2823,10 +3036,10 @@ function transition(d, args...; kw...)
 end
 
 """
-    Potts.retire(cells(kinds…), [Every(n)], [sites => 0 | sites => ref];
+    Potts.remove(cells(kinds…), [Every(n)], [sites => 0 | sites => ref];
         when, every = nothing, writes = [])
 
-The removal rule of `@retire`, for models built without the macro.
+The removal rule of `@remove`, for models built without the macro.
 
 # Arguments
 - `cells(kinds…)`: the kinds whose cells the rule removes.
@@ -2835,32 +3048,32 @@ The removal rule of `@retire`, for models built without the macro.
   the cell that a cell reference `ref` of the removed cell names.
 - `when`: the condition, a cell-scope expression. It is required.
 - `writes`: the updates `x[ref] => increment` of the destination (`x[ref] += increment`
-  in `@retire`); they need `sites => ref`.
+  in `@remove`); they need `sites => ref`.
 
 # Returns
-- A `RetireRule`, for the `retirements` of a [`PottsSystem`](@ref).
+- A `RemoveRule`, for the `removals` of a [`PottsSystem`](@ref).
 
 See also [`Potts.transition`](@ref), [`Potts.divide`](@ref).
 """
-function retire(d, args...; when = nothing, every = nothing, writes = Any[])
-    when === nothing && throw(_missing_when("@retire", "cells(a)"))
+function remove(d, args...; when = nothing, every = nothing, writes = Any[])
+    when === nothing && throw(_missing_when("@remove", "cells(a)"))
     d isa typeof(cells) && (d = _domain(d))
     d isa CellDomain || throw(
         ArgumentError(
-            "@retire: the domain is `cells(kinds…)`; got `$(_domain_text(d))`"
+            "@remove: the domain is `cells(kinds…)`; got `$(_domain_text(d))`"
         )
     )
-    n, rest = _rule_cadence("@retire", args, every)
+    n, rest = _rule_cadence("@remove", args, every)
     to = nothing
     for a in rest
         if a isa Pair && a.first isa SiteDomain
             to === nothing || throw(
-                ArgumentError("@retire: `sites => …` is given twice")
+                ArgumentError("@remove: `sites => …` is given twice")
             )
             to = a.second
             to isa Integer && to != 0 && throw(
                 ArgumentError(
-                    "@retire: the sites go to the medium (`sites => medium`) or to the \
+                    "@remove: the sites go to the medium (`sites => medium`) or to the \
                         cell a reference names (`sites => ref`); got `sites => $to`"
                 )
             )
@@ -2868,8 +3081,8 @@ function retire(d, args...; when = nothing, every = nothing, writes = Any[])
         end
         throw(
             ArgumentError(
-                "@retire: `$a` is neither a cadence `Every(n)` nor `sites => …`; a \
-                    retiring cell has no state rules (its destination takes updates \
+                "@remove: `$a` is neither a cadence `Every(n)` nor `sites => …`; a \
+                    removed cell has no state rules (its destination takes updates \
                     `x[ref] += value`)"
             )
         )
@@ -2878,17 +3091,17 @@ function retire(d, args...; when = nothing, every = nothing, writes = Any[])
     ws = Pair{Any, Any}[]
     for w in writes
         w isa Pair || throw(
-            ArgumentError("@retire: an update is `x[ref] => increment`; got `$w`")
+            ArgumentError("@remove: an update is `x[ref] => increment`; got `$w`")
         )
         push!(ws, w)
     end
     !isempty(ws) && to isa Integer && throw(
         ArgumentError(
-            "@retire: the updates `x[ref] += …` change the cell that receives the sites; \
+            "@remove: the updates `x[ref] += …` change the cell that receives the sites; \
                 give it with `sites => ref`"
         )
     )
-    return RetireRule(d, when, n, to, ws)
+    return RemoveRule(d, when, n, to, ws)
 end
 
 """
@@ -2910,7 +3123,7 @@ event of the MCS used. Its cell variables start at their defaults for `kind`; th
 sites move to it one at a time, and the trackers of the new cell and of each donor stay
 exact. A donor (a cell, a collective or the medium) loses volume and keeps everything
 else, its target volume too. The sites of a cell in an event of the MCS (a cell that
-transitions, divides or retires, a daughter, or a cell created before) are skipped and
+transitions, divides or is removed, a daughter, or a cell created before) are skipped and
 counted in `stats.lifecycle.create_skipped`. `frozen` sets what happens to the frozen
 sites in the ball (the sites of `[frozen]` kinds): `frozen = :skip` (the default) keeps
 them with their owner and counts them in `create_skipped`; `frozen = :overwrite` gives
@@ -2982,7 +3195,7 @@ The creation rule of `@create`, for models built without the macro.
 # Returns
 - A `CreateRule`, for the `creates` of a [`PottsSystem`](@ref).
 
-See also [`Potts.retire`](@ref), [`Potts.transition`](@ref).
+See also [`Potts.remove`](@ref), [`Potts.transition`](@ref).
 """
 function create(
         k, args...; when = nothing, at = nothing, frozen = :skip, every = nothing
@@ -3020,9 +3233,9 @@ function create(
     n, rest = _rule_cadence("@create", args, every)
     rules = _state_rules("@create", rest)
     for (x, r) in rules
-        r isa Split && throw(
+        r isa Halve && throw(
             ArgumentError(
-                "@create: `$x => Split()` splits between daughters; a creation sets a \
+                "@create: `$x => Halve()` halves between daughters; a creation sets a \
                     value, such as `$x => 0.0`"
             )
         )
@@ -3063,7 +3276,7 @@ The lattice of a model, and the lattice that a layout is painted on.
 - `boundary`: the boundaries, one for all axes or one per axis (`Periodic()`, `Closed()`,
   …).
 - `spacing`: the site spacing, or `nothing`.
-- `neighborhood`: the contact relation spec (`Moore(1)`, …).
+- `neighborhood`: the contact neighborhood spec (`Moore(1)`, …).
 - `domain`: an irregular domain as a `Bool` mask (evaluated once from a predicate
   `x -> …`), or `nothing`.
 - `geometry`: `Square()` or `Hexagonal()`.
@@ -3390,6 +3603,412 @@ function Chemotaxis(
     )
 end
 
+# whether the cell `c` (a cell expression: `new`, `old`) is of one of the kinds `ks`
+_of_kinds(c, ks) = foldl(|, [_index(B.kind, c) == k for k in ks])
+
+"""
+    HomophilicAdhesion(a; strength)
+
+The contact energy of a homophilic adhesion molecule (a cadherin), Morpheus's
+`HomophilicAdhesion` in full saturation: a contact pair binds as many molecules as the
+side with fewer has. Use it in a contact term:
+
+`contacts => HomophilicAdhesion(a; strength = s)` ≡
+`contacts => -s * min(a[owner], a[neighbor_owner])`
+
+`a` is a cell variable, read at the two owners. A positive `strength` lowers the energy of
+contacts between cells that both express `a`, so cells rich in `a` sort together. Add it
+to the kind table `J` with `+`, and use `contacts(; per_length = true)` for an energy per
+boundary length, as Morpheus does:
+
+```julia
+@variables cad(cell) = 1.0
+@energy contacts => J[kind, neighbor_kind] + HomophilicAdhesion(cad; strength = 2.0)
+```
+
+Morpheus's documentation gives `E = -s · min(a, a′)`, which this follows; its source adds
+`+s · min(a, a′)`, so a Morpheus model that relies on the code has the opposite sign of `s`.
+See also [`HeterophilicAdhesion`](@ref), [`AdditiveAdhesion`](@ref).
+"""
+function HomophilicAdhesion(a; strength)
+    return -strength * min(_index(a, B.owner), _index(a, B.neighbor_owner))
+end
+
+"""
+    HeterophilicAdhesion(a₁, a₂; strength)
+
+The contact energy of a heterophilic adhesion pair (a receptor `a₁` that binds a ligand
+`a₂`), Morpheus's `HeterophilicAdhesion` in full saturation: each side's `a₁` binds the
+other side's `a₂`. Use it in a contact term:
+
+`contacts => HeterophilicAdhesion(a₁, a₂; strength = s)` ≡
+`contacts => -s * (min(a₁[owner], a₂[neighbor_owner]) + min(a₂[owner], a₁[neighbor_owner]))`
+
+`a₁` and `a₂` are cell variables. Cells that express only `a₁` do not bind each other;
+a cell with `a₁` binds a cell with `a₂`:
+
+```julia
+@variables begin
+    receptor(cell) = 0.0
+    ligand(cell) = 0.0
+end
+@energy contacts =>
+    J[kind, neighbor_kind] + HeterophilicAdhesion(receptor, ligand; strength = 2.0)
+```
+
+The sign follows Morpheus's documentation, as in [`HomophilicAdhesion`](@ref).
+"""
+function HeterophilicAdhesion(a₁, a₂; strength)
+    o, n = B.owner, B.neighbor_owner
+    return -strength *
+        (min(_index(a₁, o), _index(a₂, n)) + min(_index(a₂, o), _index(a₁, n)))
+end
+
+"""
+    AdditiveAdhesion(a; strength)
+
+The contact energy of an adhesion molecule that adds up over both sides of a contact,
+Morpheus's `AddonAdhesion`: each side contributes its own amount. Use it in a contact term:
+
+`contacts => AdditiveAdhesion(a; strength = s)` ≡
+`contacts => -s * (a[owner] + a[neighbor_owner]) / 2`
+
+`a` is a cell variable. Unlike [`HomophilicAdhesion`](@ref), a cell with much `a` also
+adheres to a cell with none:
+
+```julia
+@variables glue(cell) = 1.0
+@energy contacts => J[kind, neighbor_kind] + AdditiveAdhesion(glue; strength = 2.0)
+```
+
+It applies to every contact, the cell-medium contacts too: the medium reads `a = 0`, so a
+cell next to the medium gets `-s * a[cell] / 2` per pair. Morpheus attaches an
+`AddonAdhesion` to one `Contact` pair of kinds. To keep it to cell-cell contacts, filter it:
+
+```julia
+@energy contacts => ifelse(
+    (owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(glue; strength = 2.0), 0.0
+)
+```
+
+and use `kind == A` and `neighbor_kind == B` in the test for one pair of kinds.
+"""
+function AdditiveAdhesion(a; strength)
+    return -strength * (_index(a, B.owner) + _index(a, B.neighbor_owner)) / 2
+end
+
+"""
+    Aspherity(kinds...; target, strength = 1)
+
+A surface constraint whose target is a multiple of the surface of a disk (2D) or ball (3D)
+of the cell's own volume, Morpheus's `SurfaceConstraint` with `mode = "aspherity"`:
+
+`Aspherity(kinds...; target = a, strength = λ)` ≡
+`cells(kinds...) => λ * (surface(; per_length = true) - a * S(volume))^2`
+
+with `S(V) = 2√(πV)` on a 2D lattice and `S(V) = 4π (3V / 4π)^(2/3)` on a 3D lattice. The
+surface is in units of boundary length (`per_length = true`, as Morpheus's node lengths),
+so `target = 1` asks for a round cell and `target > 1` for a ruffled or elongated one.
+Declare the `@lattice` before the term, which reads the lattice's dimension:
+
+```julia
+@lattice Lattice((60, 60); neighborhood = NeighborOrder(2))
+@energy begin
+    Volume(cell; target = 100.0, strength = 1.0)
+    Aspherity(cell; target = 1.2, strength = 0.5)
+end
+```
+
+The restrictions of `per_length` apply: no 1D lattice, no anisotropic `spacing`.
+"""
+function Aspherity(kinds::_KindArg...; target, strength = 1)
+    d = _build().dim
+    d in (2, 3) || throw(
+        ArgumentError(
+            "`Aspherity` reads the dimension of the model's 2D or 3D lattice; \
+                declare `@lattice` before the `@energy` that uses it"
+        )
+    )
+    S = d == 2 ? 2 * sqrt(π * B.volume) : 4 * π * (3 * B.volume / (4 * π))^(2 / 3)
+    return cells(kinds...) => strength * (_surface(; per_length = true) - target * S)^2
+end
+# `AspherityConstraint` was renamed `Aspherity` in v0.5 (D-394)
+function _old_aspherity_constraint(args...; kw...)
+    throw(
+        ArgumentError(
+            "@energy: `AspherityConstraint` is `Aspherity` (renamed in v0.5): \
+                `Aspherity(kinds…; target = a, strength = λ)`"
+        )
+    )
+end
+
+# `x` read at the cell `c`: every cell quantity used bare in `x` becomes its value at `c`
+# (`θ` → `θ[c]`, so `cos(θ)` → `cos(θ[c])`, and `μ[kind]` → `μ[kind[c]]`); parameters and
+# numbers stay as they are. A cell quantity that `x` already reads at a cell (`θ[new]`,
+# `kind[new]`) is refused: the helper reads `x` at each of the copy's two cells, and
+# `θ[new]` would give the losing cell the gaining cell's value.
+function _at_cell(who, x, c)
+    x isa Num || return x
+    _reads_cell_quantity(x) && throw(
+        ArgumentError(
+            "`$who`: `$x` reads a cell quantity at a cell; write it bare (`θ`, not \
+                `θ[new]`; `μ[kind]`, not `μ[kind[new]]`): `$who` reads it at each of the \
+                copy's two cells"
+        )
+    )
+    sub = Dict{Any, Any}(
+        v => _unwrap(value_at(Symbolics.wrap(v), c)) for v in _bare_cell_quantities(x)
+    )
+    isempty(sub) && return x
+    return Symbolics.wrap(
+        Symbolics.substitute(
+            _unwrap(x), sub; fold = Val(false), filterer = _outside_population
+        )
+    )
+end
+# a vector of numbers stays numbers (so that `normalize((1.0, 1.0))` folds)
+function _at_cell(who, v::Union{AbstractVector, Tuple}, c)
+    xs = [_at_cell(who, x, c) for x in v]
+    return any(x -> x isa Num, xs) ? Num[x for x in xs] : xs
+end
+# A quantity of a cell: a cell variable, or a built-in that a cell index reads (`kind[c]`,
+# `volume[c]`, `surface[c]`, the shape descriptors, …).
+function _cell_quantity(x)
+    i = info(x)
+    i === nothing && return false
+    i.role === :cell && return true
+    return i.role === :builtin && (
+        i.name in (:kind, :volume, :surface, :generation, :birth, :euler, :euler_full) ||
+            i.name in _PIECES_NAMES || i.name in _SHAPE_NAMES
+    )
+end
+# the cell quantities that `x` uses bare: not as the array of `y[i]`, not inside a fold
+function _bare_cell_quantities(x, out = Set{Any}())
+    u = _unwrap(x)
+    u isa SymbolicUtils.BasicSymbolic || return out
+    _cell_quantity(u) && return push!(out, u)
+    iscall(u) || return out
+    op = operation(u)
+    op === population && return out
+    for (j, a) in enumerate(arguments(u))
+        (op === value_at && j == 1) || _bare_cell_quantities(a, out)
+    end
+    return out
+end
+# `x` holds `y[i]` for a cell quantity `y` (outside a fold)
+function _reads_cell_quantity(x)
+    u = _unwrap(x)
+    (u isa SymbolicUtils.BasicSymbolic && iscall(u)) || return false
+    _cell_quantity(u) && return false
+    op = operation(u)
+    op === population && return false
+    op === value_at && _cell_quantity(arguments(u)[1]) && return true
+    return any(_reads_cell_quantity, arguments(u))
+end
+
+# `v` is a tuple or vector with one component per lattice axis
+function _check_axes(who, v)
+    (v isa Union{AbstractVector, Tuple} && !isempty(v)) || throw(
+        ArgumentError("`$who`: the vector is a tuple or vector of components, got `$v`")
+    )
+    n = _lattice_dim()
+    length(v) == n || throw(
+        ArgumentError(
+            "`$who`: the vector has $(length(v)) components; the lattice has $n axes"
+        )
+    )
+    return nothing
+end
+# the copy's cell `c` (`new` or `old`) takes part: of `ks`, or any cell when `ks` is empty
+_takes_part(c, ks) = isempty(ks) ? (c != 0) : _of_kinds(c, ks)
+
+"""
+    DirectedMotion(d; strength, update_direction = :copy, kinds = ())
+
+Morpheus's `DirectedMotion`: a drive that favors copies that move a cell along the
+direction `d`. Each of the copy's two cells `c` (`new`, which gains the target, and `old`,
+which loses it) that is not the medium adds
+
+`-strength[c] * dot(u(c), normalize(d[c]))`
+
+where `u(c)` is the direction of the update, by `update_direction` (Morpheus's
+`update-direction` in parentheses):
+
+- `:copy` (the default; `source-to-target-norm`): `normalize(direction)`, the copy's
+  source→target offset, the same for both cells;
+- `:centroid` (`cell-displacement-direction`): `normalize(displacement(c))`, the shift of
+  `c`'s centroid;
+- `:mass` (`cell-mass-displacement`): `volume[c] * displacement(c)`, with the volume
+  before the copy.
+
+So in `:mass` mode ΔE = −μ·V·(d̂·Δc) for each cell. `normalize` of a zero vector is zero,
+as in Morpheus: a cell with `d = 0` takes no bias, and in `:centroid` mode a copy that does
+not move the centroid gets zero. `d` is a tuple or vector with one component per lattice
+axis, and `strength` a number or expression. Each cell quantity in them (a cell variable,
+or a cell built-in such as `kind` or `volume`) is read at each cell:
+`d = (cos(θ), sin(θ))` reads `θ[new]` for the gaining cell and `θ[old]` for the losing one,
+and `strength = μ[kind]` is per kind. Write `θ`, not `θ[new]`, and `μ[kind]`, not
+`μ[kind[new]]`. With `kinds`, only cells of those kinds take part
+(`kind[c] ∈ kinds` in place of `c != 0`):
+
+```julia
+@parameters μ = 20.0
+@variables θ(cell) = 0.0
+@drive DirectedMotion((1.0, 0.0); strength = μ, kinds = (leader,))    # along +x
+@drive DirectedMotion((cos(θ), sin(θ)); strength = 0.5, update_direction = :mass)
+```
+
+Morpheus's `protrusion = false`, `retraction = false`, `mode = "oriented"` and
+`surface-normal` direction are not built. The raw drive without normalization or volume is
+one line by hand: `copy => -μ * (dot(d[new], displacement(new)) + dot(d[old],
+displacement(old)))`. For persistent motion, keep `d` as a running mean of the cell's own
+displacement in an `@after_mcs` update (AUTHORING §12.2). See also
+[`ExternalPotential`](@ref).
+"""
+function DirectedMotion(d; strength, update_direction::Symbol = :copy, kinds = ())
+    who = "DirectedMotion"
+    update_direction in (:copy, :centroid, :mass) || throw(
+        ArgumentError(
+            "`$who`: `update_direction` is `:copy`, `:centroid` or `:mass`, got \
+                `$(repr(update_direction))`"
+        )
+    )
+    _check_axes(who, d)
+    _at_cell(who, strength, B.new)   # refuses a `strength` that reads `x[new]`
+    ks = _flat_kinds(kinds)
+    n = _lattice_dim()
+    copy_direction = _normalize(Num[_index(B.direction, k) for k in 1:n])
+    function u(c)
+        update_direction === :copy && return copy_direction
+        update_direction === :centroid && return _normalize(_displacement(c))
+        return _index(B.volume, c) .* _displacement(c)
+    end
+    function term(c)
+        bias = -_at_cell(who, strength, c) * _dot(u(c), _normalize(_at_cell(who, d, c)))
+        return ifelse(_takes_part(c, ks), bias, 0.0)
+    end
+    return COPY => term(B.new) + term(B.old)
+end
+
+"""
+    ExternalPotential(λ; kinds = ())
+
+CompuCell3D's `ExternalPotential` in its center-of-mass form: the potential energy
+`Σ_cells λ · centroid` of a uniform force, as the drive of its exact change by a copy:
+
+`ExternalPotential(λ)` ≡
+`copy => dot(λ[new], displacement(new)) + dot(λ[old], displacement(old))`
+
+`λ` is a tuple or vector with one component per lattice axis. Each cell quantity in a
+component (a cell variable, or a cell built-in such as `kind` or `volume`) is read at each
+cell (`λ[new]`, `λ[old]`), as CompuCell3D's per-cell `lambdaVec`; a component may be an
+expression such as `-g * mass` or `-g * volume` (write `mass`, not `mass[new]`). As in
+CompuCell3D, a positive component pushes cells toward lower coordinates on that axis:
+
+```julia
+@parameters λx = 5.0
+@drive ExternalPotential((λx, 0.0); kinds = (cell,))      # cells drift toward x = 1
+```
+
+It is a drive, not an energy, because an energy cannot read `centroid`: `total_energy`
+does not include it. CompuCell3D's default pixel-based form (a sum over the target's
+face neighbors) is a different law; this is its `CenterOfMassBased` algorithm.
+See also [`DirectedMotion`](@ref).
+"""
+function ExternalPotential(λ; kinds = ())
+    who = "ExternalPotential"
+    _check_axes(who, λ)
+    ks = _flat_kinds(kinds)
+    term(c) = _dot(_at_cell(who, λ, c), _displacement(c))
+    isempty(ks) && return COPY => term(B.new) + term(B.old)
+    return COPY => ifelse(_of_kinds(B.new, ks), term(B.new), 0.0) +
+        ifelse(_of_kinds(B.old, ks), term(B.old), 0.0)
+end
+
+"""
+    Haptotaxis(a; strength, kinds = (), protrusion = true, retraction = true)
+
+Morpheus's `Haptotaxis`: a drive toward high values of a substrate `a` (a site variable or
+a field) at the target site. A cell that gains the target gets `-strength * a[target]`,
+and a cell that loses it gets `+strength * a[target]`:
+
+`Haptotaxis(a; strength = s)` ≡
+`copy => ifelse(new != 0, -s * a[target], 0.0) + ifelse(old != 0, s * a[target], 0.0)`
+
+So a cell moves onto the substrate and resists leaving it, and a copy between two cells
+of the same `strength` gets zero. `strength` may be an expression of cell quantities (cell
+variables, `kind`, `volume`, …): each is read at the gaining cell in the first term and at
+the losing cell in the second (write `s` or `μ[kind]`, not `s[new]` or `μ[kind[new]]`).
+`protrusion = false` drops the gaining term and `retraction = false` the losing term. With
+`kinds`, only cells of those kinds take part (`kind[new] ∈ kinds` in place of `new != 0`,
+and the same for `old`):
+
+```julia
+@variables fibronectin(site) = 0.0
+@drive Haptotaxis(fibronectin; strength = 10.0, kinds = (cell,))
+```
+
+Unlike [`Chemotaxis`](@ref), it does not compare the target with the source.
+"""
+function Haptotaxis(
+        a; strength, kinds = (), protrusion::Bool = true, retraction::Bool = true
+    )
+    (protrusion || retraction) || throw(
+        ArgumentError(
+            "`Haptotaxis`: with `protrusion = false` and `retraction = false` it does \
+                nothing; drop the term"
+        )
+    )
+    who = "Haptotaxis"
+    ks = _flat_kinds(kinds)
+    A = _index(a, B.target)
+    gain = ifelse(_takes_part(B.new, ks), -_at_cell(who, strength, B.new) * A, 0.0)
+    lose = ifelse(_takes_part(B.old, ks), _at_cell(who, strength, B.old) * A, 0.0)
+    return COPY => (protrusion && retraction ? gain + lose : protrusion ? gain : lose)
+end
+
+"""
+    FreezeMotion(kinds...; when = nothing)
+
+Morpheus's `FreezeMotion`: a constraint that refuses every copy that changes a frozen cell,
+so the cell neither gains nor loses sites. A cell is frozen when it is of `kinds` and, with
+`when`, when `when(c)` holds for it; `when` is a function of the cell, which reads the
+cell's quantities at `c`:
+
+`FreezeMotion(kinds...; when = f)` ≡ `!(frozen(new) | frozen(old))`, where
+`frozen(c) = (kind[c] ∈ kinds) & f(c)` (`c != 0` in place of the kind test when `kinds` is
+empty, so the medium never freezes)
+
+```julia
+@constraint FreezeMotion(epithelium)                              # always
+@constraint FreezeMotion(epithelium; when = c -> volume[c] > 100) # once grown
+@constraint FreezeMotion(; when = c -> mcs >= 500)                # every cell, from MCS 500
+```
+
+A `[frozen]` kind (`@kinds medium cell wall[frozen]`) is a static obstacle that the sweep
+never moves. `FreezeMotion` freezes ordinary cells, of any kind, and only while `when`
+holds.
+"""
+function FreezeMotion(kinds::_KindArg...; when::F = nothing) where {F}
+    ks = _flat_kinds(kinds)
+    isempty(ks) && when === nothing && throw(
+        ArgumentError(
+            "`FreezeMotion()` would freeze every cell; name the kinds, or give `when`"
+        )
+    )
+    (when === nothing || when isa Function) || throw(
+        ArgumentError(
+            "`FreezeMotion`: `when` is a function of the cell, e.g. \
+                `when = c -> volume[c] > 100`; got `$when`"
+        )
+    )
+    function frozen(c)
+        k = _takes_part(c, ks)
+        return when === nothing ? k : k & when(c)
+    end
+    return !(frozen(B.new) | frozen(B.old))
+end
+
 # ---------------------------------------------------------------------------------------
 # Observed quantities
 
@@ -3442,7 +4061,7 @@ function Base.show(io::IO, r::ScheduleRepeat)
 end
 
 # the phases a sub-MCS repeat may hold: the sweep, the fields, the after-MCS updates, the
-# operators and the `@convert` passes (one step of a cell ODE spans a whole MCS)
+# operators and the `@convert_sites` passes (one step of a cell ODE spans a whole MCS)
 const _REPEAT_REFUSED = (:before_mcs, :components, :lifecycle, :end_mcs)
 
 """`repeat(n, sweep(fraction = 1//n), names…)` of `@schedule` (macro time)."""
@@ -3495,8 +4114,8 @@ function schedule_repeat(ex::Expr)
             a in _REPEAT_REFUSED && throw(
                 ArgumentError(
                     "@schedule: `$a` cannot be repeated within an MCS (`repeat` holds " *
-                        "the sweep, `fields`, `after_mcs`, `operators` and `@convert` \
-                            passes)"
+                        "the sweep, `fields`, `after_mcs`, `operators` and \
+                            `@convert_sites` passes)"
                 )
             )
             push!(names, a)
@@ -3528,7 +4147,7 @@ end
 
 The full phase order of `@schedule listed…`: the listed phases in the listed order;
 each unlisted phase, in default order, right after the last placed phase that precedes it in
-the default order (first if none). The `@convert` passes `converts` are phases
+the default order (first if none). The `@convert_sites` passes `converts` are phases
 too, by default in declaration order right before `lifecycle`. Checks the names and the
 order rules, naming the offender.
 """
@@ -3544,7 +4163,7 @@ function _placed_schedule(listed, converts = Symbol[])
                     if isempty(converts)
                         ""
                     else
-                        " (the `@convert` passes $(join(converts, ", ")) among them)"
+                        " (the `@convert_sites` passes $(join(converts, ", ")) among them)"
                     end
                 )
             )
@@ -3599,7 +4218,7 @@ function _placed_schedule(listed, converts = Symbol[])
     return seq
 end
 
-# the canonical phases with the `@convert` passes right before `lifecycle` (D-233)
+# the canonical phases with the `@convert_sites` passes right before `lifecycle` (D-233)
 function _default_order(converts)
     isempty(converts) && return collect(SCHEDULE_PHASES)
     k = findfirst(==(:lifecycle), SCHEDULE_PHASES)
@@ -3713,6 +4332,168 @@ struct MembersDomain
 end
 members(cl, kinds::_KindArg...) = MembersDomain(cl, _flat_kinds(kinds))
 
+"""
+    neighbors(r; medium = false, max_neighbors)
+
+The fold domain of the distinct alive cells that touch the cell that reference `r` names
+over the contact neighborhood (#172), in increasing cell number. A reference of 0 or of a
+dead cell gives no elements. The generator's variable is the neighbor, a reference: `x[n]`,
+`kind[n]`, `common_surface_area(id, n)`. Bare names in the body keep naming the enclosing
+cell, as in a fold over a neighborhood:
+`sum(common_surface_area(id, n) * (u[n] - u) for n in neighbors(id))`.
+
+By default the medium is not an element; `common_surface_area(r, 0)` is the interface with
+the medium. With `medium = true` the medium is one more element, the reference 0, first and
+only when the cell touches the medium: there `common_surface_area(id, n)` is the interface
+with the medium, a cell variable `x[n]` reads 0 and `kind[n]` is the medium kind. So
+`sum(common_surface_area(id, n) for n in neighbors(id; medium = true))` is the cell's
+perimeter on an unweighted contact neighborhood.
+
+`argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of longest
+interface, or 0 when the cell has no neighbor; ties go to the lowest number. With
+`medium = true` it may return 0 for the medium, when the interface with the medium is the
+longest (or tied for it).
+
+Over an empty set (a cell without neighbors, and without the medium when it is an element),
+`sum` and `count` are 0, `mean` is 0, `minimum` is `typemax` (`Inf`), `maximum` is
+`typemin` (`-Inf`), `any` is `false`, `all` is `true` and `argmax` is 0; `only` fails the
+run unless exactly one element matches.
+
+Porting notes: CompuCell3D's `NeighborTracker` lists the medium as a `None` entry, so a
+loop with an `if neighbor:` guard is the default form, and a loop that counts the list
+(`len`) or has a medium branch is `medium = true` (or `common_surface_area(id, 0)` for the
+medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
+`noflux-cell-medium` is set: its default is `medium = true`.
+
+Between sweeps only: cell updates and cell equations, lifecycle conditions, `@remove`
+destinations and values, `@transition` values, division planes, link rules and
+`@observed`. Division state rules and `@create` values refuse them: they run in a
+lifecycle round, which reads the table from before the round (the parent's row predates
+the split, a new cell has no row). In a model with a `@remove … sites => ref` rule,
+division planes and `@transition` values refuse them too: a destination that divides or
+changes kind in the same MCS does so in a second round, after the join, when its row still
+lists the removed cell. The neighbors come from a contact table rebuilt from σ when it is
+read (as `integral(x)` is), so they are exact there.
+`max_neighbors` (a positive integer; default 16 in 2D, 32 in 3D) is the number of neighbor
+cells a cell may have (the medium element does not count); the largest value among a
+model's reads applies. A cell with more fails the run with `ReturnCode.Failure` and a
+warning that names `max_neighbors`.
+"""
+struct NeighborsDomain
+    anchor::Any
+    medium::Bool
+    # 0: the lattice default
+    max_neighbors::Int
+end
+function neighbors(
+        r; medium::Bool = false, max_neighbors::Union{Integer, Nothing} = nothing
+    )
+    max_neighbors === nothing || max_neighbors > 0 || throw(
+        ArgumentError(
+            "`neighbors(…; max_neighbors = $max_neighbors)`: `max_neighbors` is a positive \
+                integer"
+        )
+    )
+    return NeighborsDomain(
+        _unwrap(_symarg(r)), medium, max_neighbors === nothing ? 0 : Int(max_neighbors)
+    )
+end
+"""
+`neighbor_fold(n, anchor, body, cond)`: fold of `body` over the neighbors `n` of the cell
+`anchor` names (`neighbors(anchor)`, #172).
+"""
+neighbor_fold(n, a, b, c) = throw(ArgumentError("`neighbors` is symbolic-only"))
+Symbolics.@register_symbolic neighbor_fold(n, a, b, c)
+"""`cell_contact(a, b)`: the contact measure of the cells two references name (#172)."""
+cell_contact(a, b) = throw(ArgumentError(_GEOMETRY_DEFAULT("common_surface_area(a, b)")))
+Symbolics.@register_symbolic cell_contact(a, b)
+"""
+    common_surface_area(a, b)
+
+The shared interface of the cells that references `a` and `b` name: the sum of the
+contact neighborhood's weights over the links `(s, s′)` with `s` in `a` and `s′` in `b`.
+On an unweighted neighborhood it is the number of contact links. It is symmetric.
+`common_surface_area(a, 0)` is `a`'s interface with the medium, and the value is 0 for
+cells that do not touch, a dead referent, or `a == b`. It is read where `neighbors` is
+(between sweeps, #172), from the same contact table: a cell keeps at most `max_neighbors`
+neighbors (default 16 in 2D, 32 in 3D), and a cell with more fails the run.
+
+In an `interfaces(k1, k2)` energy term, the bare `common_surface_area` (or
+`common_surface_area(a, b)`) is the same quantity for the term's pair `a`, `b`, read from
+the term's per-pair store (`max_neighbors` default 16; 2D only; an unweighted neighborhood).
+Elsewhere in copy-time scopes (energies, drives, constraints, `@on_copy`, the
+temperature) the name is refused (D-392). Between sweeps the bare name is refused: write
+`common_surface_area(a, b)`.
+"""
+function common_surface_area(a, b)
+    Threads.atomic_add!(_FOLDS_BUILT, 1)
+    return Symbolics.wrap(cell_contact(_symarg(a), _symarg(b)))
+end
+function common_surface_area(args...; kws...)
+    throw(
+        ArgumentError(
+            "`common_surface_area` takes two cell references, \
+                `common_surface_area(id, n)` (the medium is 0)"
+        )
+    )
+end
+"""A bare `common_surface_area` in a model body: in an `interfaces` term the `let` binds the
+built-in, which passes through; elsewhere it is this function, refused (#172)."""
+function _bare_csa(::typeof(common_surface_area))
+    throw(
+        ArgumentError(
+            "a bare `common_surface_area` is the pair quantity of an `interfaces` term \
+                only; between sweeps write `common_surface_area(a, b)` with two cell \
+                references, such as `common_surface_area(id, n)` (the medium is 0)"
+        )
+    )
+end
+_bare_csa(x) = x
+
+# `fold(body(n) for n in neighbors(r) if cond(n))`
+function _neighbor_fold(fold, body, d::NeighborsDomain, cond; kws...)
+    op = nameof(fold)
+    op in _POPULATION_FOLDS ||
+        throw(ArgumentError("`$op` over `neighbors` is not supported; use one \
+            of $_POPULATION_FOLDS"))
+    opts = _fold_options(op, kws)
+    Threads.atomic_add!(_FOLDS_BUILT, 1)
+    op in (:argmax, :only) && Threads.atomic_add!(_CHECKED_BUILT, 1)
+    name = Symbol(:nb_, _next_number!())
+    n = _tag(
+        _sym(name), Entity(
+            :bound_cell, :n, nothing,
+            (; op, kinds = Int[], neighbors = d.max_neighbors, medium = d.medium, opts...)
+        )
+    )
+    b = body(n)
+    c = cond === nothing ? true : cond(n)
+    _warn_unbound_neighbor_body(b, c, n, op)
+    return _picked(neighbor_fold(n, d.anchor, b, c), n, b)
+end
+
+# A body that reads a bare cell quantity and never names the neighbor is the enclosing
+# cell's value once per neighbor: almost always `x` written for `x[n]` (bare names do not
+# name the element in a neighbors fold, unlike a fold over `cells(k)`)
+function _warn_unbound_neighbor_body(b, c, n, op)
+    nn = _unwrap(n)
+    names(y) = (f = Ref(false); _walk(z -> (isequal(z, nn) && (f[] = true)), y); f[])
+    (names(b) || names(c)) && return nothing
+    bare = Any[
+        (info(v).name for v in _bare_vars(b) if info(v).role === :cell)...,
+        (k for k in _bare_builtins(b) if k in (:volume, :surface, :kind, :id))...,
+    ]
+    isempty(bare) && return nothing
+    @warn string(
+        "`", op, "(… for n in neighbors(…))`: the body reads `", first(bare),
+        "` of the enclosing cell and never names the neighbor `n`; in a neighbors fold a ",
+        "bare name is the enclosing cell's (write `x[n]` for the neighbor's value)"
+    )
+    return nothing
+end
+Base.argmax(f, d::NeighborsDomain) = _neighbor_fold(argmax, f, d, nothing)
+Base.only(d::NeighborsDomain) = _neighbor_fold(only, identity, d, nothing)
+
 # `argmax(f, cells(k))`, `only(cells(k))`: Julia's forms over a population, the element
 const _Population = Union{CellDomain, SiteDomain, MembersDomain}
 Base.argmax(f, d::_Population) = _population(argmax, f, d, nothing)
@@ -3721,21 +4502,23 @@ Base.only(d::_Population) = _population(only, identity, d, nothing)
 Base.only(::typeof(cells)) = only(CellDomain(Int[]))
 
 # ---------------------------------------------------------------------------------------
-# Site conversion (R8 `@convert`, D-233, D-075)
+# Site conversion (R8 `@convert_sites`, D-233, D-075)
 
-"""The kind a `@convert` target allocates when the entity has no `to` (`Fresh(k)`)."""
+"""The kind a `@convert_sites` target allocates when the entity has no `to` (`Fresh(k)`)."""
 struct FreshKind
     kind::Int
 end
 """
     Fresh(k)
 
-`to = sibling(k) | Fresh(k)` in a `@convert` block: when the entity has no alive `to`, the
-pass allocates a new cell of kind `k` for it on its first conversion (born on its
+`to = sibling(k) | Fresh(k)` in a `@convert_sites` block: when the entity has no alive
+`to`, the pass allocates a new cell of kind `k` for it on its first conversion (born on its
 first site). `to = sibling(k)` alone means the same.
 """
 Fresh(k) = FreshKind(_ref_kind("Fresh", k))
-"""A `@convert` target: a reference and the kind of the cell allocated when it is absent."""
+"""
+A `@convert_sites` target: a reference and the kind of the cell allocated when it is absent.
+"""
 struct ConvertTarget
     ref::Any
     fresh::Int
@@ -3743,13 +4526,14 @@ end
 Base.:|(r::Num, f::FreshKind) = ConvertTarget(_unwrap(r), f.kind)
 Base.:|(r::SymbolicUtils.BasicSymbolic, f::FreshKind) = ConvertTarget(r, f.kind)
 
-# The names a `@convert` block binds: its `from` and `to` cells (references, read in the
-# entity's scope) and `created` (in its writes: true for the conversion that allocated `to`)
+# The names a `@convert_sites` block binds: its `from` and `to` cells (references, read in
+# the entity's scope) and `created` (in its writes: true for the conversion that allocated
+# `to`)
 const CONVERT_FROM = _tag(_sym(:from), Entity(:builtin, :from, 0, (; reference = true)))
 const CONVERT_TO = _tag(_sym(:to), Entity(:builtin, :to, 0, (; reference = true)))
 const CONVERT_CREATED = _tag(_sym(:created), Entity(:builtin, :created, false, (;)))
 
-"""A `transfer(x, from => to; per_site)` of a `@convert` block."""
+"""A `transfer(x, from => to; per_site)` of a `@convert_sites` block."""
 struct ConvertTransfer
     var::Any
     from::Any
@@ -3759,9 +4543,9 @@ end
 """
     transfer(x, from => to; per_site)
 
-In a `@convert` block: once per entity and pass, with the pass's conversion count `n` of the
-entity, `x[from] -= per_site * n` and `x[to] += per_site * n` (`x` a cell variable; nothing
-when `n = 0`): Σ x over the two cells is conserved.
+In a `@convert_sites` block: once per entity and pass, with the pass's conversion count `n`
+of the entity, `x[from] -= per_site * n` and `x[to] += per_site * n` (`x` a cell variable;
+nothing when `n = 0`): Σ x over the two cells is conserved.
 """
 function transfer(x, pair::Pair; per_site)
     i = info(x)
@@ -3786,7 +4570,7 @@ function transfer(args...; per_site = nothing)
 end
 
 """
-    @convert name domain begin from = …; to = …; at = …; p = …; transfer(…); x[to] += … end
+    @convert_sites name domain begin from = …; to = …; at = …; p = …; transfer(…); … end
 
 One site conversion pass: a named phase of the MCS (`@schedule`; by default
 right before `lifecycle`). For each entity of `domain` (`clusters(k…)`: one per cluster
@@ -3837,28 +4621,31 @@ function _implicit_fresh(to)
     end
 end
 
-"""`@convert` (the macro's call): the pass `name` over `domain` (see `ConvertSpec`)."""
+"""
+`@convert_sites` (the macro's call): the pass `name` over `domain` (see `ConvertSpec`).
+"""
 function convert_pass(
         name::Symbol, domain; from = nothing, to = nothing,
         at = true, p = 1, transfers = Any[], writes = Any[]
     )
     d = _domain(domain)
     d isa Union{CellDomain, ClusterDomain} ||
-        throw(ArgumentError("@convert $name: the domain is `clusters(kind…)` or \
+        throw(ArgumentError("@convert_sites $name: the domain is `clusters(kind…)` or \
             `cells(kind…)`, got `$domain`"))
     0 in d.kinds &&
-        throw(ArgumentError("@convert $name: the domain cannot include the medium kind"))
+        throw(ArgumentError("@convert_sites $name: the domain cannot include the medium \
+            kind"))
     if from === nothing
         length(d.kinds) == 1 || throw(
             ArgumentError(
-                "@convert $name: give `from` (the default, the entity's member " *
+                "@convert_sites $name: give `from` (the default, the entity's member " *
                     "of the domain kind, needs a domain of one kind)"
             )
         )
         from = sibling(only(d.kinds))
     end
     to === nothing &&
-        throw(ArgumentError("@convert $name: give `to`, e.g. `to = sibling(k)`"))
+        throw(ArgumentError("@convert_sites $name: give `to`, e.g. `to = sibling(k)`"))
     fresh = 0
     if to isa ConvertTarget
         fresh = to.fresh
@@ -3869,7 +4656,7 @@ function convert_pass(
     for (what, r) in (("from", from), ("to", to))
         _is_ref(_unwrap(r)) || throw(
             ArgumentError(
-                "@convert $name: `$what` is a reference to a cell (`sibling(k)`, " *
+                "@convert_sites $name: `$what` is a reference to a cell (`sibling(k)`, " *
                     "a `CellRef` variable, `root(cluster)`), got `$r`"
             )
         )
@@ -3877,14 +4664,15 @@ function convert_pass(
     ts = ConvertTransfer[]
     for t in transfers
         t isa ConvertTransfer ||
-            throw(ArgumentError("@convert $name: `$t` is not `transfer(x, from => to, \
-                per_site = …)`"))
+            throw(ArgumentError("@convert_sites $name: `$t` is not `transfer(x, from => \
+                to, per_site = …)`"))
         push!(ts, t)
     end
     ws = Pair{Any, Any}[]
     for w in writes
         w isa Pair ||
-            throw(ArgumentError("@convert $name: a write is `x[to] += …` or `m += …`"))
+            throw(ArgumentError("@convert_sites $name: a write is `x[to] += …` or \
+                `m += …`"))
         push!(ws, _unwrap(w.first) => _unwrap(w.second))
     end
     return ConvertSpec(
@@ -3894,22 +4682,28 @@ end
 
 """Names bound inside `@potts_model` bodies (the modeling vocabulary, not exported)."""
 const DSL = (;
-    cells, clusters, contacts = CONTACTS, sites = SITES, edges, new_contact, connectivity,
+    cells, clusters, contacts = CONTACTS, sites = SITES, links, new_contact, connectivity,
     no_extinction = NO_EXTINCTION, Global, Local, ArcOrPair, Simple, connected,
     shell = SHELL,
     pieces = PIECES, distinct = DISTINCT,
     Volume, Surface, Adhesion, Chemotaxis, saturating, saturating_linear,
-    principal_axis = _principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
+    HomophilicAdhesion, HeterophilicAdhesion, AdditiveAdhesion, Aspherity,
+    AspherityConstraint = _old_aspherity_constraint,
+    DirectedMotion, ExternalPotential, Haptotaxis, FreezeMotion,
+    principal_axis = _no_principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
     RandomPlane = _random_plane, RandomSide = CorePotts.RandomSide,
-    CanonicalSide = CorePotts.CanonicalSide, Split, ExplicitEuler, RK4, Adaptive, Every,
+    CanonicalSide = CorePotts.CanonicalSide, Halve, Split = _old_split, ExplicitEuler, RK4,
+    Adaptive, Every,
     rand = _rand, randn = _randn, count = _Count(),
     centroid = _centroid, displacement = _displacement, integral = _integral,
     dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,
-    window_mean = _window_mean,
-    CellRef, alive, sibling, root, members, Fresh, created = CONVERT_CREATED, transfer,
+    window_mean = _window_mean, lag = _lag,
+    CellRef, alive, sibling, root, members, neighbors, common_surface_area, Fresh,
+    created = CONVERT_CREATED, transfer,
     minimum_image = _minimum_image, separation = _separation, ismember,
     neighbor = _primed, angles = _angles, prev = _rel_prev, next = _rel_next,
-    rank = _rel_rank, linked = _rel_linked,
+    rank = _rel_rank, linked = _rel_linked, interfaces, axis_distance,
+    interface_links = INTERFACE_LINKS,
 )
 
 # ---------------------------------------------------------------------------------------

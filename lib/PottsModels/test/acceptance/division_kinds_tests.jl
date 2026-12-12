@@ -25,12 +25,12 @@ using Potts: CorePotts
         clusters(cytoplasm) => λc * (cluster_volume - Vc)^2
     end
     @constraint no_extinction
-    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), along = (
+    @divide clusters(cytoplasm) when = (mcs == 2) && (cluster_volume >= 56), normal = (
             1.0, 0.0,
         ),
-        mass => Split()
-    @divide cells(free) when = (mcs == 2) && (volume >= 12), along = (0.0, 1.0),
-        mass => Split()
+        mass => Halve()
+    @divide cells(free) when = (mcs == 2) && (volume >= 12), normal = (0.0, 1.0),
+        mass => Halve()
     @sweep Metropolis(; temperature = T)
 end
 # nine 8×8 cytoplasm/nucleus clusters in 30×30, three free 5×5 cells in rows 32:36

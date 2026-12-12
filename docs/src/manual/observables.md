@@ -55,7 +55,7 @@ total_energy.(Ref(prob), sol.u)
 
 `PottsModels.Analysis` has plain-Julia functions for saved states: `centroids(σ)` of every
 cell (`periodic = (true, …)` takes each cell's minimum image on periodic axes), the cell
-adjacency graph `cell_graph(σ)` with `components` and `reachable`, profile helpers
+adjacency graph `cell_graph(σ)` with `contact_components` and `reachable`, profile helpers
 `column_tops` and `trapezoid_integral`, peak finding (`find_peaks`, `peak_prominences`, `peak_widths`),
 and chains of cells along a periodic axis with their relaxation curves (`chain_centroids`,
 `chain_width`, `crossing_time`, `relaxation_mse`), and a two-sample comparison of
@@ -68,7 +68,7 @@ Morphology helpers work on masks, such as `σ .> 0` or the sites of one kind:
 | `skeletonize(mask)` | the skeleton of a 2D mask (Zhang–Suen thinning, then a pass that removes 2 × 2 blocks); its lines end about half a width short of each tip |
 | `skeleton_counts(skel; min_length)` | the tips, junctions, branches (tip-to-junction edges of at least `min_length`, measured on the skeleton) and loops (independent cycles) of a skeleton; `skeleton_graph` has the nodes and edges |
 | `spanning_cluster(f, σ; axis, adjacency, periodic)`, `percolates` | the sites of the clusters where `f` holds that reach both ends of `axis` |
-| `pair_graph(pred, n)` | the graph of a pairwise predicate on items `1:n`; `components` of it are the clusters under its transitive closure |
+| `pair_graph(pred, n)` | the graph of a pairwise predicate on items `1:n`; `contact_components` of it are the clusters under its transitive closure |
 | `sprout_length(mask; axis, from)`, `width_profile`, `sprout_thickness` | how far a mask reaches past a base slice, and its mean width per slice |
 | `lineage(records)`, `clone_sizes` | the lineage forest of `child => parent` birth records, with each cell's founder and depth |
 | `lineage(sol)` | the lineage forest of a solution's divisions, from its division log |
@@ -87,8 +87,8 @@ skeleton_counts(skeletonize(mask)), percolates(mask; axis = 1)
 ```
 
 ```@example observables
-using PottsModels.Analysis: centroids, cell_graph, components
+using PottsModels.Analysis: centroids, cell_graph, contact_components
 σ = ownership(sol.u[end])
 g = cell_graph(σ)
-length(centroids(σ)), length(components(g, findall(==(1), sol[:kind][end])))   # dark cells' clusters
+length(centroids(σ)), length(contact_components(g, findall(==(1), sol[:kind][end])))   # dark cells' clusters
 ```

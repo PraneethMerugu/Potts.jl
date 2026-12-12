@@ -242,6 +242,87 @@ function _angle_env(T, p, q, n, θ, κ, relname)
         relname
     )
 end
+# An `interfaces` term's environment (D-386): the pair `(ia, ib)` of CorePotts
+# `interface_at` or `interface_pairs` (`swap`: `a` is `ib`), its kinds `ˍka`, `ˍkb`, and its
+# geometry `ˍg = (n, ℓa, ℓb, εa, εb)`. A moment descriptor of `a` or `b` is its value
+# before the copy, or after it (`after`): `eccentricity` from `ˍg`, the others of `old` and
+# `new` from the locals `_interface_prelude` binds (their names are added to `shapes`).
+function _interface_env(T, rn; after::Bool, swap::Bool = false, shapes = nothing)
+    a, b = swap ? (:ib, :ia) : (:ia, :ib)
+    shape = function (n, j)
+        n === :eccentricity && j === :ia && return :(ˍg[4])
+        n === :eccentricity && j === :ib && return :(ˍg[5])
+        stored = _shape_call(n, T, :ˍc)
+        val = if after
+            shapes === nothing || push!(shapes, n)
+            o, w = _interface_shape_local(n, :old), _interface_shape_local(n, :new)
+            :(ˍc == old ? $o : ˍc == new ? $w : $stored)
+        else
+            stored
+        end
+        # the medium (0) has no shape: 0
+        return :(
+            let ˍc = $j
+                ˍc == 0 ? zero($T) : $val
+            end
+        )
+    end
+    return LowerEnv(
+        T, :interface,
+        Dict{Symbol, Any}(
+            :a => a, :b => b, :common_surface_area => :($T(ˍg[1])),
+            :__interface => :ˍg, :__pair => (:ia, :ib),
+            :__kind_of => [(:ia, :ˍka), (:ib, :ˍkb)], :__shape => shape,
+        ),
+        rn
+    )
+end
+_interface_shape_local(n, side) = Symbol(:ˍ, n, :_, side)
+# The descriptors `shapes` of `old` and `new` after the copy, once per copy
+function _interface_prelude(T, shapes)
+    return Any[
+        :(
+            $(_interface_shape_local(n, side)) = $side == 0 ? zero($T) :
+                $(_shape_call(n, T, side, :(prop.x), dv))
+        ) for n in sort!(collect(shapes)) for (side, dv) in ((:old, -1), (:new, 1))
+    ]
+end
+# The energy of one pair `(ia, ib)` with kinds `ˍka`, `ˍkb` and geometry `ˍg`, summed over
+# the model's `interfaces` terms. A pair that matches a term's kinds in one order is
+# evaluated in that order; in both orders, the mean of the two (once when the term is
+# symmetric in `a` and `b`).
+function _interface_pair_energy(c::CompiledPottsSystem, T, rn; after::Bool, shapes)
+    swapped = Dict(_unwrap(B.a) => _unwrap(B.b), _unwrap(B.b) => _unwrap(B.a))
+    terms = Any[]
+    for (d, E) in getfield(c, :interface_terms)
+        Ka, Kb = d.kinds_a, d.kinds_b
+        fw = :($(_kindtest(:ˍka, Ka)) && $(_kindtest(:ˍkb, Kb)))
+        rv = :($(_kindtest(:ˍkb, Ka)) && $(_kindtest(:ˍka, Kb)))
+        ef = lower(E, _interface_env(T, rn; after, shapes))
+        sym = isequal(
+            _unwrap(Symbolics.substitute(_unwrap(E), swapped; fold = Val(false))),
+            _unwrap(E)
+        )
+        push!(
+            terms, if sym
+                :(($(Ka == Kb ? fw : :($fw || $rv))) ? $ef : zero($T))
+            else
+                er = lower(E, _interface_env(T, rn; after, swap = true, shapes))
+                if Ka == Kb
+                    :($fw ? ($ef + $er) / 2 : zero($T))
+                else
+                    quote
+                        ˍfw = $fw
+                        ˍrv = $rv
+                        ˍfw & ˍrv ? ($ef + $er) / 2 : ˍfw ? $ef : ˍrv ? $er : zero($T)
+                    end
+                end
+            end
+        )
+    end
+    return length(terms) == 1 ? only(terms) : Expr(:call, :+, terms...)
+end
+
 # Angle energies grouped by relationship, in declaration order.
 function _angle_energies(c::CompiledPottsSystem)
     return [
@@ -252,7 +333,7 @@ function _angle_energies(c::CompiledPottsSystem)
 end
 
 # Relationship `r`'s link store in cell state `cell` (CorePotts `relationships.jl`): a
-# NamedTuple view of its adjacency and, with `payloads`, its edge-variable columns.
+# NamedTuple view of its adjacency and, with `payloads`, its link-variable columns.
 _adjacency(r::Symbol, cell = :(st.cell)) = :($cell.$(CorePotts.adjacency_name(r)))
 function _link_store(
         c::CompiledPottsSystem, r::Symbol, cell = :(st.cell);
@@ -647,6 +728,41 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
             end
         )
     end
+    if !isempty(getfield(c, :interface_terms))
+        # every cell pair whose geometry the copy changes, before and after it (CorePotts
+        # `interface_at`, D-386); the energy inline, as for edges
+        shapes = Set{Symbol}()
+        Eafter = _interface_pair_energy(c, T, rn; after = true, shapes)
+        Ebefore = _interface_pair_energy(c, T, rn; after = false, shapes = nothing)
+        push!(
+            body, quote
+                dH += let ˍifr = CorePotts.interface_frame($T, st, ctx, prop),
+                        ˍdH = zero($T)
+
+                    $(_interface_prelude(T, shapes)...)
+                    for ˍside in 1:4, ˍik in 1:CorePotts.interface_slots(ˍifr, ˍside)
+                        (ia, ib, ˍm, ˍg0, ˍg1) = CorePotts.interface_at(
+                            $T, ˍifr, st.cell, ctx, ˍside, ˍik
+                        )
+                        ˍm == 0 && continue
+                        ˍka = Potts._cellkind(st, ia)
+                        ˍkb = Potts._cellkind(st, ib)
+                        ˍm & 1 == 0 || (
+                            ˍdH -= let ˍg = ˍg0
+                                $Ebefore
+                            end
+                        )
+                        ˍm & 2 == 0 || (
+                            ˍdH += let ˍg = ˍg1
+                                $Eafter
+                            end
+                        )
+                    end
+                    ˍdH
+                end
+            end
+        )
+    end
     for E in getfield(c, :site_terms)
         Eafter = lower(
             if isempty(after[:target])
@@ -887,6 +1003,7 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     neighbors = Any[]
     writes = Any[]
     us = copy ? get(getfield(c, :updates), (:on_copy, :proposal), Update[]) : Update[]
+    sums = _oncopy_sum_columns(us)
     for (j, u) in enumerate(us)
         # the commit may run in parallel (checkerboard): no whole-cell search there
         _reads_global(u.eq.rhs) &&
@@ -899,18 +1016,25 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
         end
         v = Symbol(:v_, j)
         ex = _with_ref_term(() -> lower(u.eq.rhs, env), _update_label(u))
-        push!(vals, :($v = $ex))
         x, idx = arguments(_unwrap(u.eq.lhs))
         xi = info(x)
-        if xi.role === :cell && (:cell, xi.name) in _uses(u.eq.rhs)
-            # a write that reads its own cell value: the lockless checkerboard adds the
-            # change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell all count
+        self = _oncopy_adds(u.eq.rhs, x, idx, sums)
+        if self !== nothing
+            # a self-reading write of a column that holds a sum: the lockless checkerboard
+            # adds the change (`CorePotts.oncopy_cell!`), so concurrent copies to one cell
+            # all count. Any other cell write is a plain store (`_write`): last writer wins
+            # (D-391)
             a, jj, pre = :(st.cell.$(xi.name)), Symbol(:j_, j), Symbol(:pre_, j)
             push!(vals, :($jj = $(lower(idx, env))))
             # bounds: jj ≠ 0 is a cell of the copy (compile checks the index), ≤ capacity
             push!(vals, :($pre = $jj == 0 ? zero(eltype($a)) : (@inbounds $a[$jj])))
+            # one load of the cell (#229): the value reads `pre`, so `v - pre` is this
+            # copy's change even when another copy adds between the loads. The read is
+            # replaced in the lowered code, so sums keep their operand order (D-107)
+            push!(vals, :($v = $(_bind_read(ex, lower(self, env), pre))))
             push!(writes, :(CorePotts.oncopy_cell!($a, $jj, $v, $pre, ctx)))
         else
+            push!(vals, :($v = $ex))
             push!(writes, _write(_unwrap(u.eq.lhs), v, env))
         end
     end
@@ -959,6 +1083,10 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     end
     getfield(c, :needs_moments) &&
         push!(body, :(CorePotts.commit_moments!(st.cell, ctx, prop)))
+    # the per-pair contact store of `interfaces` terms: its sums are relative to the moment
+    # anchors, so after the moments
+    isempty(getfield(c, :interface_terms)) ||
+        push!(body, :(CorePotts.commit_contact_pairs!(st, ctx, prop)))
     getfield(c, :uses_cluster_surface) && push!(
         body, :(
             CorePotts.commit_cluster_surface!(
@@ -984,8 +1112,129 @@ function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     return _share_shell(:((st, p, prop, ctx) -> $(Expr(:block, body...))))
 end
 
+"""
+The names of the cell columns that hold a sum among the on-copy updates `us`: a write
+`x[idx] ~ rhs` for which `_oncopy_sum_read` finds the self-read. On the lockless
+checkerboard every self-reading write of such a column adds its change (`_oncopy_adds`).
+"""
+function _oncopy_sum_columns(us)
+    out = Set{Symbol}()
+    for u in us
+        _neighbor_write(u) === nothing || continue
+        x, idx = arguments(_unwrap(u.eq.lhs))
+        _oncopy_sum_read(u.eq.rhs, x, idx) === nothing || push!(out, info(x).name)
+    end
+    return out
+end
+
+"""
+The bare self-read of the on-copy write `x[idx] ~ rhs` when the write is a sum, else
+`nothing` (D-391, amended 2026-12-10, #236).
+
+The write is a sum when `x` is a cell variable that is not a `CellRef`, and `rhs` is a
+`+` call with the written cell's own value as one bare term, read through the same index
+in no other term. That value is `x[idx]` with the left side's index, or `Pre(x)[idx]`,
+the read of `x[idx] += e`. These forms are sums:
+- `n[new] += e` and `n[new] ~ n[new] + e`, with any number of other terms, which may read
+  the column at another index (`n[new] + n[old]`);
+- `n[new] -= e` and `n[new] ~ n[new] - e`. Symbolics stores `a - e` as the sum
+  `a + (-1)e`, so the self-read stays a bare term with coefficient 1.
+These forms are not: `e - n[new]` (the term `(-1)n[new]` is a product), `2n[new] + e`,
+`n[new] *= f`, `n[new] /= f`, `max(n[new], m)`, `min`, `ifelse(c, n[new], v)`, and
+`n[new] + n[new] * f` (a second read). Only reads through the same index count: a read
+that reaches the same cell another way (a `CellRef`, a cluster root) is not detected.
+"""
+function _oncopy_sum_read(rhs, x, idx)
+    xi = info(x)
+    (xi.role === :cell && !_is_ref_var(x)) || return nothing
+    rhs = _unwrap(rhs)
+    (iscall(rhs) && operation(rhs) === (+)) || return nothing
+    terms = arguments(rhs)
+    bare = filter(t -> _is_self_read(t, x, idx), terms)
+    length(bare) == 1 || return nothing
+    # the bare term is the only term that reads the cell
+    count(t -> _reads_self(t, x, idx), terms) == 1 || return nothing
+    return only(bare)
+end
+
+"""
+A self-read through which the on-copy write `x[idx] ~ rhs` adds its change on the
+lockless checkerboard (`CorePotts.oncopy_cell!`), or `nothing` when the write is a plain
+store. `sums` names the columns that hold a sum (`_oncopy_sum_columns`).
+
+The rule is per column (D-391; maintainer rulings of 2026-12-09, #236, and 2026-12-10).
+A write adds when `x` is a cell variable that is not a `CellRef`, its column holds a sum,
+and `rhs` reads the written cell, `x[idx]` or `Pre(x)[idx]`, anywhere. Every other cell
+write is a plain store, last writer wins:
+- in a column with no sum, every write: `*=`, `/=`, `max`, `min`, `ifelse`, `e - n[new]`,
+  `2n[new] + e`. Concurrent copies into one cell leave a value that one of them wrote, and
+  the others' updates are lost;
+- a write that does not read the written cell (`n[new] ~ e`, `n[new] ~ n[old]`), also in
+  a column with a sum, where it can erase a concurrent add;
+- every write of a reference: the sum of two concurrent changes to a cell id is not a
+  cell id (#208).
+In a column with a sum, a write that is not itself a sum adds `v - pre`, its change to
+first order. For "update, then add" (`c[old] *= f` with a concurrent `c[old] += x`) that
+is exact: `p0 f + x`. Two concurrent updates leave an error of order `(Δ/p)²`: two
+`*= f` from `p0` give `p0(2f - 1)` for `p0 f²`, off by `p0 (1 - f)²`. `SequentialCPM`
+commits one copy at a time, so every form is exact there.
+"""
+function _oncopy_adds(rhs, x, idx, sums)
+    xi = info(x)
+    (xi.role === :cell && !_is_ref_var(x) && xi.name in sums) || return nothing
+    found = Ref{Any}(nothing)
+    _walk(rhs) do y
+        found[] === nothing && _is_self_read(y, x, idx) && (found[] = y)
+        return
+    end
+    return found[]
+end
+
+# whether `y` reads `x[idx]`: `value_at(x, idx)`, `value_at(Pre(x), idx)` (`x[idx] += e`
+# reads the value before this copy's writes) or `Pre(value_at(x, idx))`
+function _is_self_read(y, x, idx)
+    y = _unwrap(y)
+    y isa SymbolicUtils.BasicSymbolic || return false
+    _is_pre(y) && (y = _unwrap(only(arguments(y))))
+    (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return false
+    col, i = arguments(y)
+    _is_pre(col) && (col = only(arguments(col)))
+    return isequal(col, x) && isequal(i, idx)
+end
+_is_pre(y) =
+    iscall(y) && operation(y) isa ModelingToolkitBase.Pre && length(arguments(y)) == 1
+
+function _reads_self(t, x, idx)
+    found = Ref(false)
+    _walk(y -> (found[] = found[] || _is_self_read(y, x, idx)), t)
+    return found[]
+end
+
+# Lowered code `code` with the subexpression `read` (the lowered self-read of an additive
+# on-copy write) replaced by the symbol `pre`, at every occurrence: each loads the same
+# cell in the same copy. `_oncopy_adds` found the read in the right side, so it occurs at
+# least once
+function _bind_read(code, read, pre)
+    out, n = _replace_code(code, read, pre)
+    n >= 1 || error("internal: an additive on-copy write does not read `$read` in `$code`")
+    return out
+end
+function _replace_code(code, read, by)
+    code == read && return by, 1
+    code isa Expr || return code, 0
+    args = similar(code.args)
+    n = 0
+    for (k, a) in enumerate(code.args)
+        args[k], m = _replace_code(a, read, by)
+        n += m
+    end
+    return Expr(code.head, args...), n
+end
+
 # Write `v` into the target of an on-copy update `x[i] ~ …` (a cell index may be the
-# medium, 0: then there is nothing to write).
+# medium, 0: then there is nothing to write). On the lockless checkerboard a cell write is
+# a plain store of one aligned scalar: concurrent copies into one cell leave the value of
+# the last writer, never a mix of two (`_oncopy_adds` names the writes that add instead).
 function _write(lhs, v, env)
     x, i = arguments(lhs)
     xi = info(x)
@@ -1282,6 +1531,8 @@ end
 # The refresh of the integrals `js`: their hoisted folds (one model phase, each fold once),
 # then their reductions.
 function _integral_refresh(T, rn, reduces, folds, js)
+    # the contact table (#172) first: hoisted folds and integrands may read it
+    js = sort(collect(js); by = j -> !(reduces[j] isa CorePotts.ContactPhase))
     slots = Pair{Symbol, Any}[]
     for j in js, sl in folds[j]
         any(q -> q.first === sl.first, slots) || push!(slots, sl)
@@ -1296,9 +1547,10 @@ end
 
 # Indices (into `_integrals(sys)`) of the integrals `integral(x)` read in the expressions
 # `xs`.
-function _integrals_read(xs, ints)
+function _integrals_read(xs, ints, jt = 0)
     out = Int[]
     for x in xs
+        jt == 0 || jt in out || !_reads_neighbors(x) || push!(out, jt)
         _walk(x) do y
             iscall(y) && operation(y) === cell_integral || return
             a = _integral_operand(arguments(y)[1])
@@ -1340,8 +1592,20 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     rn = getfield(c, :gather_names)
     cand = nothing
     reduces, folds = _integral_reduces(c, T)
+    s = getfield(c, :sys)
+    ints = _integrals(s)
+    # the contact table of `neighbors` and `contact` (#172): one more refresh item, after
+    # the integrals, whose refresh rebuilds the table from σ; no update dirties it
+    table = _neighbor_capacity(s) > 0
+    if table
+        ints = Any[ints...; nothing]
+        reduces = Any[reduces...; CorePotts.ContactPhase(:contact)]
+        folds = Any[folds...; [Pair{Symbol, Any}[]]]
+    end
+    jt = length(ints)
+    rd(xs) = _integrals_read(xs, ints, table ? jt : 0)
     refresh(js) = _integral_refresh(T, rn, reduces, folds, js)
-    order = _phase_order(getfield(c, :sys))
+    order = _phase_order(s)
     groups = Dict{Symbol, Vector{Any}}(n => Any[] for n in order)
     # Integrals (D-042, D-120): fresh at every MCS boundary (and at init); the sweep and a
     # lifecycle with divisions move σ, and an update writing an integral's operand dirties
@@ -1352,8 +1616,6 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     # before an entry that reads it. In the default order this is exactly the earlier
     # placement: the refresh at the head of the after-MCS phases, the per-stage and
     # end-of-block refreshes, and none elsewhere.
-    s = getfield(c, :sys)
-    ints = _integrals(s)
     all_ints = Set{Int}(eachindex(ints))
     pde(eq) = _field_lhs(eq) !== nothing
     # every lifecycle rule moves σ or a cell's kind
@@ -1361,46 +1623,47 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     # what each non-block entry reads (the uncompiled ticks: the compiled ones read their
     # population folds through slots)
     reads = Dict{Symbol, Vector{Int}}(n => Int[] for n in order)
-    reads[:fields] = _integrals_read(
-        Any[eq.rhs for eq in _p(s, :equations) if pde(eq)],
-        ints
+    reads[:fields] = rd(
+        Any[eq.rhs for eq in _p(s, :equations) if pde(eq)]
     )
-    reads[:components] = _integrals_read(
+    reads[:components] = rd(
         Any[
             (eq.rhs for eq in _p(s, :equations) if !pde(eq))...,
             (r.when for r in _p(s, :link_rules))..., (
                 x for b in _p(s, :discrete)
                     for x in b.next
             )...,
-        ], ints
+        ]
     )
-    reads[:sweep] = _integrals_read(Any[_p(s, :sweep).temperature], ints)
+    reads[:sweep] = rd(Any[_p(s, :sweep).temperature])
     hasdiv && (
-        reads[:lifecycle] = _integrals_read(
+        reads[:lifecycle] = rd(
             Any[
                 (d.when for d in _p(s, :divisions))...,
-                (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+                (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Halve))...,
+                (x for d in _p(s, :divisions) for x in _along_exprs(d))...,
                 _event_rule_exprs(s)...,
-            ], ints
+            ]
         )
     )
-    # a `@convert` pass reads the integrals in its expressions, and moves σ (R8, D-233)
+    # a `@convert_sites` pass reads the integrals in its expressions, and moves σ (R8,
+    # D-233)
     convs = Dict{Symbol, ConvertSpec}(v.name => v for v in _p(s, :converts))
     for (n, v) in convs
-        reads[n] = _integrals_read(_convert_exprs(v), ints)
+        reads[n] = rd(_convert_exprs(v))
     end
     blocks = (:before_mcs, :after_mcs)
     function block_reads(n)
-        return _integrals_read(
-            Any[u.eq.rhs for u in _p(s, :updates) if u.phase === n], ints
+        return rd(
+            Any[u.eq.rhs for u in _p(s, :updates) if u.phase === n]
         )
     end
     # an operand's reads include those of its hoisted folds
     operands = [
-        Set(
-            n for y in Iterators.flatten(((x,), last.(folds[j])))
+        x === nothing ? Set{Symbol}() : Set(
+                n for y in Iterators.flatten(((x,), last.(folds[j])))
                 for (n, pre, _) in _reads(y) if !pre
-        ) for (j, x) in enumerate(ints)
+            ) for (j, x) in enumerate(ints)
     ]
     function written(phase)
         return Set{Symbol}(
@@ -1440,12 +1703,11 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
             end
         end
         for stage in getfield(c, :schedule)[phase]
-            for j in _integrals_read(
+            for j in rd(
                     Any[
                         (u.eq.rhs for u in stage.updates)...,
                         (x for (_, x) in stage.pops)...,
-                    ],
-                    ints
+                    ]
                 )
                 j in stale || continue
                 build && append!(
@@ -1476,7 +1738,7 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
                             )
                         )
                     )
-                elseif stage.scope === :edge
+                elseif stage.scope === :link
                     append!(dst, _edge_update_phases(c, T, stage.updates, stage.every, rn))
                 else
                     ex = _cell_update_expr(c, T, stage.updates, stage.every, rn)
@@ -1588,8 +1850,8 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         births = scope === :cell ? _history_births(n) : nothing
         push!(finish, CorePotts.HistoryPush(n => (scope, n); births))
     end
-    # the `@convert` passes (R8, D-233), compiled last (a model without them compiles as
-    # before)
+    # the `@convert_sites` passes (R8, D-233), compiled last (a model without them compiles
+    # as before)
     for v in _p(s, :converts)
         push!(groups[v.name], _convert_pass(c, T, v))
     end
@@ -1705,7 +1967,7 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
     fused = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, cand.phase.f!, lc.release, lc.owner_changed,
-        lc.daughter_kind, lc.transition!, lc.retire, lc.create
+        lc.daughter_kind, lc.transition!, lc.remove, lc.create
     )
     after = phases.after_mcs
     j = findlast(x -> x === cand.phase, after)
@@ -2669,8 +2931,8 @@ end
 
 # Edge-scope updates of one stage (D-169): once per existing link `(ea, eb)` of the written
 # variables' relationship, run by the link's lower-numbered end `ea` (one work item per
-# cell), in the environment of `edges(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
-# `mcs`, the relationship's edge variables at slot `ek` of `ea`'s row). Every new value of
+# cell), in the environment of `links(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
+# `mcs`, the relationship's link variables at slot `ek` of `ea`'s row). Every new value of
 # the link is computed before any is written, and each is written at both stored ends (`ek`
 # in `ea`'s row, its partner slot in `eb`'s): each slot is written and read by one work item
 # only, so the cells run in parallel. Links are neither created nor removed; empty slots and
@@ -2779,7 +3041,7 @@ end
 # (`Lifecycle.every`: the other MCS skip the trigger kernel and its host sync), and a rule
 # whose `n` is not `g` is gated inside the trigger by `_cadence_gate`. A model whose rules
 # share one cadence (the default `Every(1)` included) generates no modulo gate at all.
-# `@transition`, `@retire` and `@create` rules take the same path (`_lifecycle_rules`).
+# `@transition`, `@remove` and `@create` rules take the same path (`_lifecycle_rules`).
 _lifecycle_every(rules) = isempty(rules) ? 1 : gcd((r.every for r in rules)...)
 _cadence_gate(n, g) = n == g ? nothing : :(mcs % $n == 0)
 _gated(gate, test) = gate === nothing ? test : :($gate && $test)
@@ -2797,12 +3059,12 @@ function _overlapping_rules(divisions)
     return false
 end
 
-# The lifecycle rules of a model, each with its cadence: retirements, transitions,
+# The lifecycle rules of a model, each with its cadence: removals, transitions,
 # divisions, creations
 function _lifecycle_rules(c::CompiledPottsSystem)
     s = getfield(c, :sys)
     return Any[
-        _p(s, :retirements); _p(s, :transitions); getfield(c, :divisions); _p(s, :creates)
+        _p(s, :removals); _p(s, :transitions); getfield(c, :divisions); _p(s, :creates)
     ]
 end
 
@@ -2814,13 +3076,13 @@ _rule_base(c::CompiledPottsSystem) =
     isempty(_p(getfield(c, :sys), :transitions)) ? 0 : length(getfield(c, :divisions)) + 1
 _ruled(c::CompiledPottsSystem) =
     _rule_base(c) > 0 || _overlapping_rules(getfield(c, :divisions)) || _ref_retire(c)
-# whether a retirement hands its sites to a cell (`sites => ref`): its removals then name
+# whether a removal hands its sites to a cell (`sites => ref`): its removals then name
 # the rule that fired (`CorePotts.ruled_event(EVENT_REMOVE, j)`), read by the destination
-_ref_retire(c::CompiledPottsSystem) = any(_retire_ref, _p(getfield(c, :sys), :retirements))
+_ref_retire(c::CompiledPottsSystem) = any(_retire_ref, _p(getfield(c, :sys), :removals))
 # the test that division rule `i` fired, in a function of the rule index `rule`
 _division_fired(i, M) = M == 0 ? :(rule == $i) : :(rule % $M == $i)
 
-# The trigger: the event of cell `c`. A retirement wins; otherwise the first transition and
+# The trigger: the event of cell `c`. A removal wins; otherwise the first transition and
 # the first division that fire, a division with its transition (`transitioning`). Every
 # condition reads the state before the lifecycle.
 function _trigger_expr(c::CompiledPottsSystem, T)
@@ -2832,7 +3094,7 @@ function _trigger_expr(c::CompiledPottsSystem, T)
     M = _rule_base(c)
     kindtest(d) = _kindtest(:(Potts._cellkind(st, c)), d.kinds)
     refs = _ref_retire(c)
-    retires = map(enumerate(_p(s, :retirements))) do (j, r)
+    retires = map(enumerate(_p(s, :removals))) do (j, r)
         e = refs ? :(CorePotts.ruled_event(CorePotts.EVENT_REMOVE, Int32($j))) :
             :(CorePotts.EVENT_REMOVE)
         _gated(
@@ -2918,7 +3180,7 @@ function _lifecycle(c::CompiledPottsSystem, T)
         every = g, rules = ruled, release = _release(c),
         owner_changed = _ownership_hook(c, T),
         daughter_kind = _daughter_kind_rule(c, T, ruled), kind = _transition_kind(c),
-        transition! = _transition_rules(c, T), retire = _retire_to(c, T),
+        transition! = _transition_rules(c, T), remove = _retire_to(c, T),
         create = _create_cells(c, T)
     )
 end
@@ -2985,15 +3247,15 @@ function _create_cells(c::CompiledPottsSystem, T)
     )
 end
 
-# `@retire … sites => ref` (D-332 P1, P2): the destination of a removed cell `c` by the
-# retirement rule `j` that fired (`rule`; 0, the medium, for `sites => medium`), the
+# `@remove … sites => ref` (D-332 P1, P2): the destination of a removed cell `c` by the
+# removal rule `j` that fired (`rule`; 0, the medium, for `sites => medium`), the
 # values of its updates (`value!`, into row `k` of the buffers `vals`, read at `c` before
 # the lifecycle) and the updates of the destination `t` (`add!`, in cell order)
 function _retire_to(c::CompiledPottsSystem, T)
     _ref_retire(c) || return nothing
     rn = getfield(c, :gather_names)
     env = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
-    rs = _p(getfield(c, :sys), :retirements)
+    rs = _p(getfield(c, :sys), :removals)
     names = unique(
         Symbol[info(arguments(_unwrap(x))[1]).name for r in rs for (x, _) in r.writes]
     )
@@ -3022,10 +3284,10 @@ function _retire_to(c::CompiledPottsSystem, T)
     value! = fn(:((st, p, ctx, key, mcs, c, vals, k, rule)), vals)
     add! = fn(:((st, p, ctx, key, mcs, t, vals, k, rule)), adds)
     dest = Expr(:block, to..., :(return Int32(0)))
-    return CorePotts.RetireTo(
+    return CorePotts.RemoveTo(
         _rgf(:((st, p, ctx, key, mcs, c, rule) -> $dest));
-        value! = something(value!, CorePotts.no_retire_value),
-        add! = something(add!, CorePotts.no_retire_add), columns = Tuple(names)
+        value! = something(value!, CorePotts.no_remove_value),
+        add! = something(add!, CorePotts.no_remove_add), columns = Tuple(names)
     )
 end
 
@@ -3114,7 +3376,7 @@ function _daughter_kind_rule(c::CompiledPottsSystem, T, ruled)
 end
 
 # ---------------------------------------------------------------------------------------
-# Site conversion passes (R8 `@convert`, D-233): the model's functions of a
+# Site conversion passes (R8 `@convert_sites`, D-233): the model's functions of a
 # `CorePotts.ConvertPass` (its kernels are CorePotts')
 
 function _convert_pass(c::CompiledPottsSystem, T, v::ConvertSpec)
@@ -3123,7 +3385,7 @@ end
 
 # The cell variables of a new slot `d` of kind `k` at their declared defaults (E1), and
 # so its previous-value snapshot (`x__pre`) and its tick scratch (`x__tick`) where it has
-# them: statements of a function of `st`, `d` and `k` (`@convert`, `@create`)
+# them: statements of a function of `st`, `d` and `k` (`@convert_sites`, `@create`)
 function _cell_default_inits(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
     kenv = LowerEnv(T, :cell, Dict{Symbol, Any}(:kind => :k), rn)
@@ -3293,7 +3555,7 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
 end
 
 # The ownership hook (R8, D-075 clarify): at every site whose owner changes outside a copy
-# (the lifecycle, a `@convert` pass), each site variable declared
+# (the lifecycle, a `@convert_sites` pass), each site variable declared
 # `clear_on_ownership_change` resets to its default (as a copy's commit resets it);
 # `nothing` for a model without such variables. `@on_copy` updates never run there. the
 # value a `clear_on_ownership_change` site variable resets to: its numeric default, else 0
@@ -3355,24 +3617,26 @@ function _ref_count_labels(c::CompiledPottsSystem)
         push!(labels, _update_label(u))
     end
     push!(labels, _SIBLING_LABEL)
-    # `@convert` passes (D-233 ruling 6): their dereferences of dead referents, and their
-    # NaN p
+    # `@convert_sites` passes (D-233 ruling 6): their dereferences of dead referents, and
+    # their NaN p
     for v in _p(getfield(c, :sys), :converts)
         push!(labels, _convert_label(v), _convert_nan_label(v))
     end
     return unique!(labels)
 end
-_convert_label(v::ConvertSpec) = "@convert $(v.name)"
+_convert_label(v::ConvertSpec) = "@convert_sites $(v.name)"
 # the label of the lifecycle's code: the sections of its rules ("@divide" without any)
 function _lifecycle_label(sys::PottsSystem)
     secs = String[]
-    isempty(_p(sys, :retirements)) || push!(secs, "@retire")
+    isempty(_p(sys, :removals)) || push!(secs, "@remove")
     isempty(_p(sys, :transitions)) || push!(secs, "@transition")
     isempty(_p(sys, :creates)) || push!(secs, "@create")
     (isempty(secs) || !isempty(_p(sys, :divisions))) && push!(secs, "@divide")
     return join(secs, " or ")
 end
-_convert_nan_label(v::ConvertSpec) = "@convert $(v.name): p was NaN (it converts nothing)"
+function _convert_nan_label(v::ConvertSpec)
+    return "@convert_sites $(v.name): p was NaN (it converts nothing)"
+end
 function _ref_count_slots(c::CompiledPottsSystem)
     return Dict(l => j for (j, l) in enumerate(_ref_count_labels(c)))
 end
@@ -3509,8 +3773,8 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
             name = info(x).name
             role(x) === :cell ||
                 throw(ArgumentError("division rules set cell variables; `$name` \
-                    is $(role(x))"))
-            if r isa Split
+                    is $(_role_noun(role(x)))"))
+            if r isa Halve
                 # bounds: parent and daughter are cell ids ≤ capacity
                 push!(
                     block, :(@inbounds st.cell.$name[parent] /= 2),
@@ -3550,7 +3814,7 @@ end
 # ---------------------------------------------------------------------------------------
 # Total energy (host, brute force): the self-check of the derived ΔH. A dead cell leaves H
 # (D-066 item 4, D-083): cell terms sum over alive cells, cluster terms over roots of
-# clusters with an alive member, edge terms over links with two alive ends.
+# clusters with an alive member, link terms over links with two alive ends.
 
 # the cell terms of one model, summed per kind group
 function _cell_term_groups(c::CompiledPottsSystem)
@@ -3669,6 +3933,19 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
                         $T, st.cell, ctx.lattice, ap, aq, an
                     )
                     H += $Ecode
+                end
+            end
+        )
+    end
+    if !isempty(getfield(c, :interface_terms))
+        # every touching cell pair once, from σ (not from the live store)
+        e = _interface_pair_energy(c, T, rn; after = false, shapes = nothing)
+        push!(
+            body, quote
+                for (ia, ib, ˍg) in CorePotts.interface_pairs($T, st, ctx)
+                    ˍka = Potts._cellkind(st, ia)
+                    ˍkb = Potts._cellkind(st, ib)
+                    H += $e
                 end
             end
         )

@@ -158,13 +158,13 @@ end
         T = 10.0
         k = 2.0
     end
-    @variables rest(edge) = 12.0
+    @variables rest(link) = 12.0
     @relationship bond(cell, cell) capacity = 1
     @lattice Lattice((30, 20); neighborhood = Moore(1))
     @energy begin
         cells(host) => (volume - 9.0)^2
         contacts => 16.0
-        edges(bond) => k * (distance - rest)^2
+        links(bond) => k * (distance - rest)^2
     end
     @link bond when = new_contact(a, b)
     @sweep Metropolis(; temperature = T)
@@ -173,7 +173,7 @@ end
     @extend base = Spring()
     @variables len(tether) = 18.0
     @relationship tether(cell, cell) capacity = 1
-    @energy edges(tether) => 1.5 * (distance - len)^2
+    @energy links(tether) => 1.5 * (distance - len)^2
 end
 @potts_model SpringExt2 begin
     @extend host = base = SpringExt()
@@ -238,7 +238,7 @@ const EULER = (; field_solver = ExplicitEuler(substeps = 2, lower_bound = 0.0))
     end
     @on_copy act[target] ~ 1.0
     @after_mcs total ~ sum(act[s] for s in sites)
-    @divide cells(A) when = mcs == 0, m => Split()
+    @divide cells(A) when = mcs == 0, m => Halve()
     @divide cells(B) when = mcs == 1000, q => 0.0
     @constraint no_extinction
     @observed big ~ volume > 9

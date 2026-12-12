@@ -165,9 +165,9 @@ end
             Tiling((4, 4); region = (1:4, 1:4), kinds = [:a]),
             Tiling((4, 4); region = (6:9, 1:4), kinds = [:b])
         )
-        op, rep = layout(overlay(Frame(:w), Splits(inner, 2)), (12, 6); report = true)
+        op, rep = layout(overlay(Border(:w), Splits(inner, 2)), (12, 6); report = true)
         @test [(r.type, r.requested, r.painted, r.misses) for r in rep] ==
-            [(:Frame, 1, 1, 0), (:Splits, 8, 8, 0)]
+            [(:Border, 1, 1, 0), (:Splits, 8, 8, 0)]
         @test _op(op, kind) == [:w, :a, :b, :a, :b, :a, :b, :a, :b]
         # the inner layer cuts an earlier cell into two pieces: the overlay check (a later
         # layer cut it) counts it in the Splits row and warns; the Splits cells themselves

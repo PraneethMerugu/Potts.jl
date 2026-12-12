@@ -11,7 +11,7 @@ function _owner_label(frame, owner::RenderOwner)
         metadata = cell_metadata(frame, owner)
         return "Cell $(metadata.identity.id)\n" *
             "Generation $(metadata.identity.generation)\n" *
-            "Cell type $(metadata.cell_type)"
+            "Kind $(metadata.kind)"
     elseif owner.kind === ObstacleSite
         return "Obstacle medium $(owner.id)"
     else
@@ -48,7 +48,7 @@ julia> m = RenderOwner(MediumSite, 1);
 
 julia> frame = PottsRenderFrame(0, [m m; m m], RenderCellMetadata[]);
 
-julia> print(inspection_label(frame, CellTypeEncoding(), (1, 2)))
+julia> print(inspection_label(frame, KindEncoding(), (1, 2)))
 Site (1, 2) · source axes (1, 2)
 Medium 1
 ```

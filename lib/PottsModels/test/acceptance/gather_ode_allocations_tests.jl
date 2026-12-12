@@ -14,7 +14,7 @@
 #       - `XCross`: a conditioned maximum of the cell's own ODE unknown over the other cells
 #         around a site (the cross-cell, Jacobi-scratch path of `cell_ode_jacobi_tests.jl`,
 #         D-078);
-#       - `XRing`: a `count` over a named relation (`@relations ring = VonNeumann(1)`)
+#       - `XRing`: a `count` over a named relation (`@neighborhoods ring = VonNeumann(1)`)
 #         anchored at a site computed from the cell's `id`.
 #     `XPlain` (the same kind of rate without a gather) is the control: zero today.
 #     Adaptive solvers are not in the zero-allocation targets: they allocate without a
@@ -73,7 +73,7 @@ end
     @kinds medium A
     @variables y(cell) = 0.0
     @lattice Lattice((12, 8))
-    @relations ring = VonNeumann(1)
+    @neighborhoods ring = VonNeumann(1)
     @energy cells => (volume - 16.0)^2
     @equations D(y) ~ 0.1 * count(owner[n] == id for n in ring(36 + 4id)) - 0.2y
     @sweep Metropolis(; temperature = 1.0)

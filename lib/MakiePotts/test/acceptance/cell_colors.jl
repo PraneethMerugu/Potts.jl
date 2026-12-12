@@ -29,7 +29,7 @@
 #     16-id windows of consecutive ids touch ≥ 6 of the 12 hue bins;
 # (e) negative control: the metric run on a local copy of the old formula fails (a), (d)
 #     and the high-id case, and passes on a local good reference (splitmix64, then hue);
-# (f) regression guard: `CellTypeEncoding` colours for types 1..8 stay pairwise distinct
+# (f) regression guard: `KindEncoding` colours for types 1..8 stay pairwise distinct
 #     (ΔE ≥ 15; the current palette gives ≥ 23).
 using Test
 using MakiePotts
@@ -251,7 +251,7 @@ const HIGH_WINDOWS = ((2^20):(2^20 + 2000), 4_000_000_000:4_000_002_000)
     @testset "(f) cell-type colours stay distinct" begin
         owners = reshape([RenderOwner(CellSite, t) for t in 1:8], :, 1)
         cells = [RenderCellMetadata(RenderCellIdentity(t, 1), t) for t in 1:8]
-        types = package_colours(PottsRenderFrame(0, owners, cells), CellTypeEncoding())
+        types = package_colours(PottsRenderFrame(0, owners, cells), KindEncoding())
         labs = [_lab(types[t]) for t in UInt32(1):UInt32(8)]
         @test minimum(_delta_e(labs[i], labs[j]) for i in 1:8 for j in (i + 1):8) >= 15
     end

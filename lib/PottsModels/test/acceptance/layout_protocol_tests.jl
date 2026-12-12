@@ -7,7 +7,7 @@
 #   Potts.paint!(op::Potts.LayoutState, l, lat)                     (public, the one method)
 #       The extension method of every layer. `op` is opaque: a layer reads and writes it
 #       only through the accessors below, and reads the lattice only through the lattice
-#       queries (no `LatticeSpec` field). `Tiling`, `Scattered`, `Frame`, `InsertUntil`,
+#       queries (no `LatticeSpec` field). `Tiling`, `Scattered`, `Border`, `InsertUntil`,
 #       `overlay` and PottsModels' `VoronoiBall` are rewritten on it. The return value is
 #       ignored. `paint!(σ, kinds, l, lat)` is removed with no alias (D-028): no 4-argument
 #       `paint!` method is left in Potts or PottsModels.
@@ -30,14 +30,14 @@
 #       one per LEAF layer in paint order (an `overlay` contributes its flattened leaves).
 #       Every row has the properties
 #         type       nameof the leaf layer's type, a Symbol (`:Tiling`, `:InsertUntil`, …)
-#         requested  Tiling: boxes placed; Scattered: n; Frame: 1; InsertUntil with
+#         requested  Tiling: boxes placed; Scattered: n; Border: 1; InsertUntil with
 #                    `number = n`: n; a custom layer: what it passed to `record!`
 #         painted    cells the layer created
 #         dropped    of those, the cells left with no site after the whole layout
 #         misses     InsertUntil: missed draws (both modes); a custom layer: its `record!`
 #                    value (default 0); other layers 0
 #         counted    InsertUntil: what its stop rule counted (painted, + misses under
-#                    :count); Tiling, Scattered, Frame: painted
+#                    :count); Tiling, Scattered, Border: painted
 #         splits     cells cut ONLY by this layer (a cut = this layer took at least one of
 #                    the cell's sites) whose remaining sites are disconnected after the
 #                    whole layout, counted whatever the layer's `splits` setting
@@ -50,7 +50,7 @@
 #       also starts boxes up to the end of the region and keeps the part of each box inside
 #       region ∩ lattice (a region may then reach beyond the lattice). Any other value
 #       throws an ArgumentError.
-#   splits = :warn | :allow on Tiling, Scattered, Frame and InsertUntil (default :warn; any
+#   splits = :warn | :allow on Tiling, Scattered, Border and InsertUntil (default :warn; any
 #       other value throws an ArgumentError). `layout` warns (a message matching
 #       r"split cell") once per cell that later layers cut into disconnected pieces, unless
 #       EVERY layer that cut that cell has `splits = :allow`.
@@ -481,11 +481,11 @@ end
         @test splitwarns(() -> layout(l(:allow), (8, 4))) == 0
         @test protocol_row.(rows(l(:allow), (8, 4))) == protocol_row.(rep)
         # a single leaf is one row; a nested overlay is flattened
-        @test protocol_row.(rows(Frame(:w), (5, 5))) == [(1, 1, 0, 0, 1, 0)]
+        @test protocol_row.(rows(Border(:w), (5, 5))) == [(1, 1, 0, 0, 1, 0)]
         @test length(
             rows(
                 overlay(
-                    overlay(Frame(:w), Tiling((1, 1); region = (3:3, 3:3), kinds = [:a])),
+                    overlay(Border(:w), Tiling((1, 1); region = (3:3, 3:3), kinds = [:a])),
                     Scattered(1, (1, 1); region = (2:2, 2:2), kinds = [:z], seed = 1)
                 ), (5, 5)
             )
@@ -636,14 +636,14 @@ end
         @test Tiling((1, 1); kinds = [:a], splits = :allow) isa AbstractLayout
         @test Scattered(1, (1, 1); kinds = [:a], seed = 1, splits = :allow) isa
             AbstractLayout
-        @test Frame(:w; splits = :allow) isa AbstractLayout
+        @test Border(:w; splits = :allow) isa AbstractLayout
         @test InsertUntil(:x; into = [:a], number = 1, seed = 1, splits = :allow) isa
             AbstractLayout
         @test_throws ArgumentError Tiling((1, 1); kinds = [:a], splits = :maybe)
         @test_throws ArgumentError Scattered(
             1, (1, 1); kinds = [:a], seed = 1, splits = :maybe
         )
-        @test_throws ArgumentError Frame(:w; splits = :maybe)
+        @test_throws ArgumentError Border(:w; splits = :maybe)
         @test_throws ArgumentError InsertUntil(
             :x; into = [:a], number = 1, seed = 1, splits = :maybe
         )
@@ -712,7 +712,7 @@ end
         @test length(protocol_kinds(layout(remake(t; partial = :clip), (7, 3)))) == 3
         @test length(protocol_kinds(layout(t, (7, 3)))) == 2
         @test_throws ArgumentError remake(t; partial = :bogus)
-        @test_throws ArgumentError remake(Frame(:w); width = 0)
+        @test_throws ArgumentError remake(Border(:w); width = 0)
     end
 end
 
@@ -737,14 +737,14 @@ end
         )
         @test Base.ispublic(Potts, :paint!)
         ms = [m for m in methods(Potts.paint!) if m.module in (Potts, PottsModels)]
-        # Tiling, Scattered, Frame, InsertUntil, overlay, Voronoi (VoronoiBall's successor,
+        # Tiling, Scattered, Border, InsertUntil, overlay, Voronoi (VoronoiBall's successor,
         # D-138)
         @test length(ms) >= 6
         # #self#, op, l, lat: no paint!(σ, kinds, l, lat)
         @test all(m -> m.nargs == 4, ms)
         for T in (
-                Tiling, Scattered, Frame, InsertUntil,
-                typeof(overlay(Frame(:w), Frame(:v))), Potts.Voronoi,
+                Tiling, Scattered, Border, InsertUntil,
+                typeof(overlay(Border(:w), Border(:v))), Potts.Voronoi,
             )
             @test isempty(methods(Potts.paint!, (AbstractArray, Any, T, Any)))
             @test any(

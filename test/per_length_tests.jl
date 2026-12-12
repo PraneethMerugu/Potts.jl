@@ -14,7 +14,7 @@ const C2 = 4 * (1 + sqrt(2)) / π    # NeighborOrder(2)
 @potts_model PLNormalized begin
     @kinds medium A
     @lattice Lattice((12, 12); boundary = Closed(), neighborhood = NeighborOrder(2))
-    @relations near = NeighborOrder(1)
+    @neighborhoods near = NeighborOrder(1)
     @energy begin
         contacts(; per_length = true) => 2.0
         contacts(near; per_length = true) => 0.5
@@ -28,7 +28,7 @@ end
 @potts_model PLByHand begin
     @kinds medium A
     @lattice Lattice((12, 12); boundary = Closed(), neighborhood = NeighborOrder(2))
-    @relations near = NeighborOrder(1)
+    @neighborhoods near = NeighborOrder(1)
     @energy begin
         contacts => 2.0 / C2
         contacts(near) => 0.5 / C1
@@ -42,7 +42,7 @@ end
 @potts_model PLRaw begin
     @kinds medium A
     @lattice Lattice((12, 12); boundary = Closed(), neighborhood = NeighborOrder(2))
-    @relations near = NeighborOrder(1)
+    @neighborhoods near = NeighborOrder(1)
     @energy begin
         contacts => 2.0
         contacts(near) => 0.5
@@ -129,7 +129,7 @@ const K2 = 1.5 + 3 * sqrt(2)
 @potts_model PL3D begin
     @kinds medium A
     @lattice Lattice((7, 7, 7); boundary = Closed(), neighborhood = NeighborOrder(2))
-    @relations near = NeighborOrder(1)
+    @neighborhoods near = NeighborOrder(1)
     @energy begin
         contacts(; per_length = true) => 2.0
         contacts(near; per_length = true) => 0.5
@@ -142,7 +142,7 @@ end
 @potts_model PL3DByHand begin
     @kinds medium A
     @lattice Lattice((7, 7, 7); boundary = Closed(), neighborhood = NeighborOrder(2))
-    @relations near = NeighborOrder(1)
+    @neighborhoods near = NeighborOrder(1)
     @energy begin
         contacts => 2.0 / K2
         contacts(near) => 0.5 / K1
@@ -174,7 +174,7 @@ function pl_eval_model(body::Expr; spacing = nothing)
             @potts_model PLE begin
                 @kinds medium A
                 @variables x(cell) = 0.0
-                @relations vn = VonNeumann(1)
+                @neighborhoods vn = VonNeumann(1)
                 @lattice $lat
                 $body
                 @sweep Metropolis(; temperature = 1.0)
@@ -300,7 +300,7 @@ end
         @potts_model PLWeighted begin
             @kinds medium A
             @lattice Lattice((12, 12); boundary = Closed())
-            @relations wd = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+            @neighborhoods wd = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
             @energy contacts(wd; per_length = true) => 1.0
             @sweep Metropolis(; temperature = 1.0)
         end

@@ -70,7 +70,7 @@
 # - **Connectivity** (p. 49): the soft penalty. A copy that breaks the losing cell's
 #   8-site ring costs ``E_0 = 5000`` (`rule = :soft`, the default; under Metropolis this is
 #   the authors' dissipation threshold). `rule = :hard` vetoes those copies instead.
-# - **Border:** a frozen border cell one site thick around the lattice (`Frame(:border)`),
+# - **Border:** a frozen border cell one site thick around the lattice (`Border(:border)`),
 #   with ``J(c, B) = 100``, and the field held at ``c = 0`` on it (the authors' absorbing
 #   ring).
 # - **Field** (Eq. 6): ``\partial c/\partial t = D \nabla^2 c + \alpha[\text{cell}] -
@@ -115,7 +115,7 @@
 #         MerksField.frame => kind == border,
 #     )
 #     @parameters J[kind, kind] = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0]
-#     @relations proposal = Moore(1)
+#     @neighborhoods proposal = Moore(1)
 #     @energy begin
 #         cells(endothelial) => λ * (volume - A)^2 + λ_L * (major_length - L)^2
 #         contacts => J[kind, neighbor_kind]
@@ -183,13 +183,13 @@ nothing #hide
 # ``\alpha = \varepsilon = 0.03``, and no field for the first ``t_\text{relax} = 100`` MCS
 # (the authors' relaxation). Its time origin is the authors' loop counter, which includes
 # those 100 MCS; reproduction 01 reports both clocks. `mode = :extension_only` gives the
-# extension-only chemotaxis of 01b Eq. 4. The sprouting start is `merks2008_sprout()`: one
-# Eden blob divided into 128 cells on 202 × 202. Here it runs 600 MCS (500 after
-# relaxation):
+# extension-only chemotaxis of 01b Eq. 4. The sprouting start is
+# `merks2008_sprout_layout()`: one Eden blob divided into 128 cells on 202 × 202. Here it
+# runs 600 MCS (500 after relaxation):
 
 @named m8 = Merks2008()
 prob08 = PottsProblem(
-    m8, layout(merks2008_sprout(; seed = 1), (202, 202)), (0, 600);
+    m8, layout(merks2008_sprout_layout(; seed = 1), (202, 202)), (0, 600);
     seed = 1, field_solver = ExplicitEuler(substeps = 15)
 )
 sol08 = solve(prob08, SequentialCPM(); saveat = 0:10:600)
@@ -206,8 +206,8 @@ nothing #hide
 #
 # ```@docs
 # Merks2008
-# merks2008_sprout
-# merks2008_denovo
+# merks2008_sprout_layout
+# merks2008_denovo_layout
 # ```
 #
 # ## Variant: `MerksVasculogenesis`, built step by step

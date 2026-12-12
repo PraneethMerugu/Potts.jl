@@ -144,7 +144,7 @@ See also [`merks_state`](@ref), [`Merks2006`](@ref), [`Merks2008`](@ref).
         T = 50.0
         J[kind, kind] = [0.0 20.0; 20.0 40.0]
     end
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(endothelial) => λ * (volume - V₀)^2 + λ_L * (major_length - L)^2
         contacts => J[kind, neighbor_kind]
@@ -240,7 +240,7 @@ end
 Return the [`Merks2006`](@ref) start: [`merks_layout`](@ref) inside a frozen border one
 site thick.
 
-It is `overlay(Frame(:border; width = 1), merks_layout(; lattice, kw...))`. The default is
+It is `overlay(Border(:border; width = 1), merks_layout(; lattice, kw...))`. The default is
 the paper's Fig. 4 geometry: 282 cells of 10² over the central 333² of 500².
 
 # Keywords
@@ -259,11 +259,11 @@ op = layout(merks2006_layout(), (500, 500))
 See also [`Merks2006`](@ref).
 """
 function merks2006_layout(; lattice = (500, 500), kw...)
-    return overlay(Frame(:border; width = 1), merks_layout(; lattice, kw...))
+    return overlay(Border(:border; width = 1), merks_layout(; lattice, kw...))
 end
 
 """
-    merks2008_sprout(; rounds = 50, divisions = 7, seed = 1) -> AbstractLayout
+    merks2008_sprout_layout(; rounds = 50, divisions = 7, seed = 1) -> AbstractLayout
 
 Return the [`Merks2008`](@ref) sprouting start of the released parameter files
 (`sprout_*.par`): one Eden blob, divided, inside a frozen border two sites thick.
@@ -272,7 +272,7 @@ The blob grows for `rounds` rounds from the lattice center with 8 neighbors and 
 `divisions` times (7 gives 128 cells, 8 the 256 of the 2008 paper's Fig. 12):
 
 ```julia
-overlay(Frame(:border; width = 2),
+overlay(Border(:border; width = 2),
     Splits(Eden(Center(); rounds, kinds = [:endothelial], seed,
         neighborhood = Moore(1)), divisions; splits = :allow))
 ```
@@ -291,14 +291,14 @@ A few of the 128 cells are cut into pieces, as in the authors' code, so
 # Examples
 ```julia
 using PottsModels, Potts
-op = layout(merks2008_sprout(), (202, 202))
+op = layout(merks2008_sprout_layout(), (202, 202))
 ```
 
-See also [`merks2008_denovo`](@ref).
+See also [`merks2008_denovo_layout`](@ref).
 """
-function merks2008_sprout(; rounds = 50, divisions = 7, seed = 1)
+function merks2008_sprout_layout(; rounds = 50, divisions = 7, seed = 1)
     return overlay(
-        Frame(:border; width = 2),
+        Border(:border; width = 2),
         Splits(
             Eden(Center(); rounds, kinds = [:endothelial], seed, neighborhood = Moore(1)),
             divisions; splits = :allow
@@ -307,7 +307,7 @@ function merks2008_sprout(; rounds = 50, divisions = 7, seed = 1)
 end
 
 """
-    merks2008_denovo(; lattice = (202, 202), n = 360, rounds = 10,
+    merks2008_denovo_layout(; lattice = (202, 202), n = 360, rounds = 10,
         region = (3:(lattice[1] - 2), 3:(lattice[2] - 2)), seed = 1) -> AbstractLayout
 
 Return the [`Merks2008`](@ref) de novo start: `n` point seeds, each grown by Eden rounds,
@@ -317,14 +317,14 @@ The seeds are drawn with replacement in `region`, so coinciding seeds merge, and
 for `rounds` Eden rounds with 8 neighbors:
 
 ```julia
-overlay(Frame(:border; width = 2),
+overlay(Border(:border; width = 2),
     Eden(RandomPoints(n; region, replace = true, seed); rounds,
         kinds = [:endothelial], seed, neighborhood = Moore(1), shortfall = :allow))
 ```
 
 The default is the released files' (`denovo_*.par`: 360 seeds on the 198² interior of 200²,
 about 355 cells of 47 sites). The 2008 paper's Fig. 2 geometry is
-`merks2008_denovo(; lattice = (502, 502), n = 1000, region = (85:417, 85:417))`.
+`merks2008_denovo_layout(; lattice = (502, 502), n = 1000, region = (85:417, 85:417))`.
 
 # Keywords
 - `lattice = (202, 202)`: the lattice size, used for the default `region`.
@@ -339,19 +339,19 @@ about 355 cells of 47 sites). The 2008 paper's Fig. 2 geometry is
 # Examples
 ```julia
 using PottsModels, Potts
-op = layout(merks2008_denovo(), (202, 202))
+op = layout(merks2008_denovo_layout(), (202, 202))
 ```
 
-See also [`merks2008_sprout`](@ref).
+See also [`merks2008_sprout_layout`](@ref).
 """
-function merks2008_denovo(;
+function merks2008_denovo_layout(;
         lattice = (202, 202), n = 360, rounds = 10, region = (
             3:(lattice[1] - 2), 3:(lattice[2] - 2),
         ),
         seed = 1
     )
     return overlay(
-        Frame(:border; width = 2),
+        Border(:border; width = 2),
         Eden(
             RandomPoints(n; region, replace = true, seed); rounds, kinds = [:endothelial],
             seed,
@@ -391,7 +391,7 @@ The kinds are `medium`, `endothelial` and `border[frozen]`; start it with
 - Connectivity: `rule = :soft` adds `E₀` to every copy that breaks the losing endothelial
   cell's 8-site ring (TST's `ConnectivityPreservedP`; under Metropolis this is TST's
   threshold shift); `rule = :hard` vetoes those copies instead.
-- A frozen border (`Frame(:border)`, one site thick) with `J(c,B) = 100`, `J(M,B) = 0`.
+- A frozen border (`Border(:border)`, one site thick) with `J(c,B) = 100`, `J(M,B) = 0`.
 - The field (Eq. 6): `∂c/∂t = Dc Δc + α[endothelial] − ε c [medium]`, 5-point
   `laplacian`, held at `c = 0` on the border after every substep (the masked condition
   `c ~ masked(frame, 0.0)`), stepped before each MCS's sweep
@@ -458,7 +458,7 @@ See also [`Merks2008`](@ref), [`MerksVasculogenesis`](@ref).
         MerksField.frame => kind == border,
     )
     @parameters J[kind, kind] = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0]
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(endothelial) => λ * (volume - A)^2 + λ_L * (major_length - L)^2
         contacts => J[kind, neighbor_kind]
@@ -484,8 +484,8 @@ Build the Merks 2008 model of contact-inhibited chemotaxis in de novo and sprout
 blood-vessel growth.
 
 The kinds are `medium`, `endothelial` and `border[frozen]`; start it with
-[`merks2008_sprout`](@ref) (Figs. 4–11) or [`merks2008_denovo`](@ref) (Fig. 2). The model
-follows Variant CI of `docs/design/research/model-specs/01_merks.md`.
+[`merks2008_sprout_layout`](@ref) (Figs. 4–11) or [`merks2008_denovo_layout`](@ref)
+(Fig. 2). The model follows Variant CI of `docs/design/research/model-specs/01_merks.md`.
 
 - Energy (Eq. 2): `Σ J(1 − δ)` over the 20 neighbors of `NeighborOrder(4)` (first to
   fourth order, the files' `neighbours = 3`), and `λ (a − A)²` for every endothelial cell.
@@ -495,7 +495,7 @@ follows Variant CI of `docs/design/research/model-specs/01_merks.md`.
   `χcc` at cell–cell copies. `χcc = 0` is contact inhibition; `χcc = χcM` removes it, and
   any value between is the continuous ratio of Fig. 5. `mode = :extension_only` (Eq. 4)
   drops the term when the source is the medium (a retraction).
-- A frozen border (`Frame(:border; width = 2)`; the authors' 1-site frame on 200², whose
+- A frozen border (`Border(:border; width = 2)`; the authors' 1-site border on 200², whose
   20-site stencil reaches one site further) with `J(c,B) = 100`, `J(M,B) = 0`.
 - The field (Eq. 1): `∂c/∂t = Dc Δc + α[endothelial] − ε c [medium]`, 5-point
   `laplacian`, `c = 0` on the border after every substep, stepped before each MCS's
@@ -525,7 +525,7 @@ substeps of 2 s per MCS.
 # Examples
 ```julia
 using PottsModels, Potts
-prob = PottsProblem(Merks2008(; name = :m), layout(merks2008_sprout(), (202, 202)),
+prob = PottsProblem(Merks2008(; name = :m), layout(merks2008_sprout_layout(), (202, 202)),
     (0, 10_100); field_solver = ExplicitEuler(substeps = 15))
 ```
 
@@ -554,7 +554,7 @@ See also [`Merks2006`](@ref), [`MerksVasculogenesis`](@ref).
         MerksField.frame => kind == border,
     )
     @parameters J[kind, kind] = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0]
-    @relations proposal = NeighborOrder(4)
+    @neighborhoods proposal = NeighborOrder(4)
     @energy begin
         cells(endothelial) => λ * (volume - A)^2
         contacts => J[kind, neighbor_kind]

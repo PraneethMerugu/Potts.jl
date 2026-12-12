@@ -20,7 +20,7 @@
 
 """A group of updates of one scope and cadence, run as one phase after the folds `pops`."""
 struct Stage
-    scope::Symbol                         # :cell, :site, :model, :edge
+    scope::Symbol                         # :cell, :site, :model, :link
     every::Int
     updates::Vector{Update}               # right-hand sides rewritten (snapshots, slots)
     pops::Vector{Pair{Symbol, Any}}       # model slot => population fold, before the stage
@@ -259,33 +259,33 @@ function _written(u::Update)
 end
 _update_name(u::Update) = info(_unwrap(u.eq.lhs)).name
 
-# Edge-variable reads in `x` as (name, through Pre). Edge variables are not in `_reads`: an
+# Link-variable reads in `x` as (name, through Pre). Link variables are not in `_reads`: an
 # edge stage computes every new value of a link before writing any, so within a stage a read
 # is the value before the block, and there is nothing to snapshot.
 function _edge_reads!(out, x, pre::Bool = false)
     x = _unwrap(x)
     x isa SymbolicUtils.BasicSymbolic || return out
     i = info(x)
-    i !== nothing && i.role === :edge && return push!(out, (i.name, pre))
+    i !== nothing && i.role === :link && return push!(out, (i.name, pre))
     iscall(x) || return out
     p = pre || operation(x) isa ModelingToolkitBase.Pre
     foreach(a -> _edge_reads!(out, a, p), arguments(x))
     return out
 end
 
-# An edge update (D-169) reads the other edge variables its block writes only through `Pre`
+# A link update (D-169) reads the other link variables its block writes only through `Pre`
 # and only when they are written at its own cadence alone (so in its own stage, where every
 # new value of a link is computed before any is written): those reads see the values before
 # the block. A bare read (a new value) or a read across cadences is refused rather than
 # given a value that depends on the stage order.
 function _check_edge_block(sys, us)
-    cadences = Dict{Symbol, Set{Int}}()               # edge variable => cadences writing it
+    cadences = Dict{Symbol, Set{Int}}()               # link variable => cadences writing it
     for u in us
-        _update_scope(u) === :edge &&
+        _update_scope(u) === :link &&
             push!(get!(cadences, _update_name(u), Set{Int}()), u.every)
     end
     for u in us
-        _update_scope(u) === :edge || continue
+        _update_scope(u) === :link || continue
         me = _update_name(u)
         for (n, pre) in _edge_reads!(Tuple{Symbol, Bool}[], u.eq.rhs)
             (n === me || !haskey(cadences, n)) && continue
@@ -293,7 +293,7 @@ function _check_edge_block(sys, us)
             _located(sys, u) do
                 throw(
                     PottsCompileError(
-                        "the edge update of `$me` reads `$n`, which the same block \
+                        "the link update of `$me` reads `$n`, which the same block \
                             writes " *
                             (
                             if pre
@@ -302,7 +302,7 @@ function _check_edge_block(sys, us)
                                 "(a bare read is its new value)"
                             end
                         ) *
-                            "; an edge update reads the edge variables its block writes " *
+                            "; a link update reads the link variables its block writes " *
                             "only as `Pre(x)`, written at the update's own cadence"
                     )
                 )
@@ -313,7 +313,7 @@ function _check_edge_block(sys, us)
 end
 
 # The run order of a block's edge stages (one per cadence) as `every => rank`: writer j of
-# an edge variable before its writer k > j (declaration order, D-042), otherwise the order
+# a link variable before its writer k > j (declaration order, D-042), otherwise the order
 # in which the cadences first appear. Writers whose order no cadence order can keep (`x` at
 # 1 then 2, `y` at 2 then 1) are an error naming the variables.
 function _edge_stage_ranks(sys, us, isedge)
@@ -345,9 +345,9 @@ function _edge_stage_ranks(sys, us, isedge)
             _located(sys, us[j]) do
                 throw(
                     PottsCompileError(
-                        "the edge updates of $(join(("`$v`" for v in vars), ", ")) at " *
+                        "the link updates of $(join(("`$v`" for v in vars), ", ")) at " *
                             "cadences $(join(("Every($c)" for c in sort(left)), ", ")) " *
-                            "cannot run in declaration order: each cadence's edge " *
+                            "cannot run in declaration order: each cadence's link " *
                             "updates run together, and these writers alternate between \
                                 them; write each variable's updates at those cadences in \
                                 the same order"
@@ -438,20 +438,20 @@ function _schedule_block(sys, us::Vector{Update}, rn, popslots::Vector{Pair{Symb
         n => _unwrap(_tag(_sym(Symbol(n, :__pre)), snapinfo(n)))
             for n in snapnames
     )
-    order = Dict(:model => 1, :cell => 2, :site => 3, :edge => 4)
-    # Edge updates (D-169): nothing reads an edge variable's new value
+    order = Dict(:model => 1, :cell => 2, :site => 3, :link => 4)
+    # Edge updates (D-169): nothing reads a link variable's new value
     # (`_check_edge_block`), so all edge updates of one cadence form one stage, after every
     # other update of the block. The edge stages run in a topological order: for each edge
     # variable written at several cadences, its writers in declaration order (D-042);
     # otherwise in the order their cadences first appear (`_edge_stage_ranks`). Other stages
     # keep their keys `(level, scope order, 0, every)`.
-    isedge = [_update_scope(u) === :edge for u in us]
+    isedge = [_update_scope(u) === :link for u in us]
     last_level = 1 + maximum((level[j] for j in eachindex(us) if !isedge[j]); init = 0)
     rank = _edge_stage_ranks(sys, us, isedge)
     groups = Dict{NTuple{4, Int}, Vector{Int}}()
     for (j, u) in enumerate(us)
         key = if isedge[j]
-            (last_level, order[:edge], rank[u.every], u.every)
+            (last_level, order[:link], rank[u.every], u.every)
         else
             (level[j], order[_update_scope(u)], 0, u.every)
         end

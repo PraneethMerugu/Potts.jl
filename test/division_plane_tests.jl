@@ -1,4 +1,4 @@
-# Division planes and sides (G11b): `along` as a vector expression or drawn from a set,
+# Division planes and sides (G11b): `normal` as a vector expression or drawn from a set,
 # `side = RandomSide()` / `CanonicalSide()`, and `daughter` in division state rules. Every
 # model holds its cells still (at this temperature every copy raises the energy), so the
 # lifecycle alone changes the state.
@@ -23,7 +23,7 @@ using Potts: CorePotts
         cells => 20.0 * (volume - vt)^2
         contacts => jc * (kind != neighbor_kind)
     end
-    @divide cells(A) when = mcs == 1, along = normal, side = side
+    @divide cells(A) when = mcs == 1, normal = normal, side = side
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -44,7 +44,7 @@ end
         cells => 20.0 * (volume - 25.0)^2
         contacts => 4.0 * (kind != neighbor_kind)
     end
-    @divide cells(A) when = mcs == 1, along = (cos(θ), sin(θ)), side = side,
+    @divide cells(A) when = mcs == 1, normal = (cos(θ), sin(θ)), side = side,
         tag => daughter, vb => ifelse(daughter > 0, volume, -1.0), vw => volume,
         who => ifelse(daughter > 0, id, 0), clock => ifelse(daughter == 1, 0.0, rand())
     @sweep Metropolis(; temperature = 1.0e-9)
@@ -60,7 +60,7 @@ end
         cells => 20.0 * (volume - 25.0)^2
         contacts => 4.0 * (kind != neighbor_kind)
     end
-    @divide cells(A) when = mcs == 1, along = rand(((1.0, 0.0), (0.0, 1.0))),
+    @divide cells(A) when = mcs == 1, normal = rand(((1.0, 0.0), (0.0, 1.0))),
         side = side, tag => ifelse(daughter == 1, rand((1, 2, 3)), 0)
     @sweep Metropolis(; temperature = 1.0e-9)
 end
@@ -264,21 +264,21 @@ end
         @lattice Lattice((12, 12))
         @energy cells => (volume - 9.0)^2
         if what === :when
-            @divide cells(A) when = daughter == 1, along = (1.0, 0.0)
+            @divide cells(A) when = daughter == 1, normal = (1.0, 0.0)
         elseif what === :kind
-            @divide cells(A) when = mcs == 1, along = (1.0, 0.0),
+            @divide cells(A) when = mcs == 1, normal = (1.0, 0.0),
                 kind => ifelse(daughter == 2, B, A)
         elseif what === :update
             @after_mcs x ~ daughter
         elseif what === :along_daughter
-            @divide cells(A) when = mcs == 1, along = (1.0 * daughter, 0.0)
+            @divide cells(A) when = mcs == 1, normal = (1.0 * daughter, 0.0)
         elseif what === :along_length
-            @divide cells(A) when = mcs == 1, along = (1.0, 0.0, 0.0)
+            @divide cells(A) when = mcs == 1, normal = (1.0, 0.0, 0.0)
         elseif what === :along_zero
-            @divide cells(A) when = mcs == 1, along = (0.0, 0.0)
+            @divide cells(A) when = mcs == 1, normal = (0.0, 0.0)
         elseif what === :along_ref
             @divide cells(A) when = mcs == 1,
-                along = (ifelse(alive(partner), 1.0, 0.0), 1.0)
+                normal = (ifelse(alive(partner), 1.0, 0.0), 1.0)
         end
         @sweep Metropolis(; temperature = 1.0)
     end
@@ -297,7 +297,7 @@ end
     @test_throws ArgumentError Potts.divide(Potts.DSL.cells; when = true, side = :left)
     @test_throws "side" Potts.divide(Potts.DSL.cells; when = true, side = 1)
     @test_throws "along" Potts.divide(Potts.DSL.cells; when = true, along = "x")
-    @test_throws "along" Potts.divide(Potts.DSL.cells; when = true, along = ())
+    @test_throws "normal" Potts.divide(Potts.DSL.cells; when = true, normal = ())
     @test_throws "empty" Potts.DSL.rand(())
     @test_throws "one length" Potts.DSL.rand(((1.0, 0.0), (1.0, 0.0, 0.0)))
     @test_throws "rand(set)" Potts.DSL.rand(((1.0, "a"),))
@@ -307,8 +307,8 @@ end
         @kinds medium A B
         @lattice Lattice((12, 12))
         @energy cells => (volume - 9.0)^2
-        @divide cells(A) when = mcs == 1, along = (1.0, 0.0)
-        @divide cells(B) when = mcs == 1, along = (1.0, 0.0), side = CanonicalSide()
+        @divide cells(A) when = mcs == 1, normal = (1.0, 0.0)
+        @divide cells(B) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide()
         # the cells start at the target volume, so every copy costs energy: they hold still
         @sweep Metropolis(; temperature = 1.0e-9)
     end
@@ -381,4 +381,88 @@ end
             @test Array(getproperty(gpu.cell, c)) == Array(getproperty(cpu.cell, c))
         end
     end
+end
+
+@testitem "division plane: `along` takes a named plane, `normal` a vector (D-394)" tags = [
+    :potts, :symbolic,
+] begin
+    using Potts
+    # the message of the error that a model definition or its construction throws, or
+    # "built"
+    function build_err(div)
+        mod = Module(:DPKeywords)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model DPKw begin
+                @kinds medium A
+                @variables o(cell)[1:2] = 0.0
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                $div
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            DPKw(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    # the new forms build
+    for div in (
+            :(@divide cells(A) when = mcs == 1),
+            :(@divide cells(A) when = mcs == 1, along = minor_axis()),
+            :(@divide cells(A) when = mcs == 1, along = major_axis()),
+            :(@divide cells(A) when = mcs == 1, along = RandomPlane()),
+            :(@divide cells(A) when = mcs == 1, normal = (1.0, 0.0)),
+            :(@divide cells(A) when = mcs == 1, normal = o),
+            :(@divide cells(A) when = mcs == 1, normal = rand(((1, 0), (0, 1)))),
+        )
+        @test build_err(div) == "built"
+    end
+    # a vector given to `along` names the `normal` keyword
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = (1.0, 0.0)))
+    @test occursin("named plane", e) && occursin("`normal = (1.0, 0.0)`", e) ||
+        (println(e); false)
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = o))
+    @test occursin("named plane", e) && occursin("`normal = ", e) || (println(e); false)
+    # the `normal(v)` wrapper is gone: `normal = v`
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = normal(o)))
+    @test occursin("`normal(v)`", e) && occursin("`normal = o`", e) || (println(e); false)
+    e = build_err(:(@divide cells(A) when = mcs == 1, normal = normal(o)))
+    @test occursin("`normal(v)`", e) && occursin("`normal = o`", e) || (println(e); false)
+    # one plane: `along` or `normal`, not both
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = minor_axis(), normal = o))
+    @test occursin("not both", e) || (println(e); false)
+    # a named plane given to `normal` names `along`
+    e = build_err(:(@divide cells(A) when = mcs == 1, normal = major_axis()))
+    @test occursin("`along = major_axis()`", e) || (println(e); false)
+    # `principal_axis()` is not a plane name: the default plane is `minor_axis()`
+    e = build_err(:(@divide cells(A) when = mcs == 1, along = principal_axis()))
+    @test occursin("`principal_axis()`", e) && occursin("`along = minor_axis()`", e) &&
+        !occursin("UndefVarError", e) || (println(e); false)
+    # the same rules without the macro, for `cells` and `clusters`
+    for d in (Potts.DSL.cells, Potts.DSL.clusters)
+        @test Potts.divide(d; when = true, normal = (0.0, 1.0)).along == (0.0, 1.0)
+        @test_throws "`normal = (0.0, 1.0)`" Potts.divide(
+            d; when = true, along = (0.0, 1.0)
+        )
+        @test_throws "not both" Potts.divide(
+            d; when = true, along = Potts.DSL.minor_axis(), normal = (0.0, 1.0)
+        )
+    end
+    # an empty vector given to `along`: the hint is a normal that works, not `normal = ()`
+    e = try
+        Potts.divide(Potts.DSL.cells; when = true, along = ())
+        "built"
+    catch err
+        sprint(showerror, err)
+    end
+    @test occursin("`normal = (1.0, 0.0)`", e) && !occursin("`normal = ()`", e) ||
+        (println(e); false)
 end

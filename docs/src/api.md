@@ -83,7 +83,7 @@ Private = false
 
 ## CorePotts
 
-The numerical layer: lattices and relations, the algorithms, solutions, ensembles,
+The numerical layer: lattices and neighborhoods, the algorithms, solutions, ensembles,
 callbacks and checkpoints.
 
 ```@autodocs

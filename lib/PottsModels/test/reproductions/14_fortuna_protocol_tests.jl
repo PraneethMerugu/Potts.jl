@@ -133,7 +133,7 @@ end
     @test count(==("confined"), values(P.REGIME_MAP)) == 3
     @test count(==("detachment"), values(P.REGIME_MAP)) == 5
     @test length(P.LOG_LAGS) == 49 && last(P.LOG_LAGS) == 1000 && length(P.LAGS) == 214
-    @test all(s -> P.dims(s[1], s[2]) == fortuna_lattice(s[1], s[2]), S)
+    @test all(s -> P.dims(s[1], s[2]) == fortuna_dims(s[1], s[2]), S)
 end
 
 @testitem "Fortuna protocol: the FULL cost estimate" setup = [

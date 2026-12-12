@@ -105,6 +105,7 @@ end
 ] begin
     using .MP_fields: spot2d, coarse2d
     using CairoMakie, MakiePotts, LatticePDE
+    import Makie
     prob, c, x, y = spot2d(; spacing = 0.5)
     sol = solve(prob, ExplicitEuler(); dt = 0.05, saveat = 1.0)
     fig, ax, plt = fieldplot(sol, c)
@@ -116,8 +117,13 @@ end
     # a coarse node covers a block of 4 sites: its center is the block's middle
     cprob, cc, m, cx = coarse2d()
     csol = solve(cprob, BackwardEuler(); dt = 0.5)
-    _, _, cplt = fieldplot(csol, m)
+    cfig, cax, cplt = fieldplot(csol, m)
     @test size(cplt.plots[1][3][]) == (4, 2)
+    # a new axis keeps the data's aspect ratio: 8 × 4 drawn 2:1 (the figure is 4:3)
+    @test cax.aspect[] isa Makie.DataAspect
+    CairoMakie.colorbuffer(cfig)
+    width, height = Makie.widths(cax.scene.viewport[])
+    @test isapprox(width / height, 2; atol = 0.02)
     @test cplt.xs[] ≈ [1.0, 3.0, 5.0, 7.0]
     @test cplt.ys[] ≈ [1.0, 3.0]
     _, _, fplt = fieldplot(csol, cc)

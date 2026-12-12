@@ -43,7 +43,7 @@ end
         act(site) = 0.0
     end
     @lattice Lattice((12, 8); neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells => (volume - 16.0)^2
         contacts => J[kind, neighbor_kind]
@@ -71,16 +71,16 @@ end
     @energy cells => (volume - 16.0)^2
     @drive copy => 1.0e9
     @before_mcs h ~ 2.0
-    @divide cells(A) when = integral(h) > 20.0, along = (1.0, 0.0)
+    @divide cells(A) when = integral(h) > 20.0, normal = (1.0, 0.0)
     @schedule lifecycle, sweep
     @sweep Metropolis(; temperature = 1.0)
 end
 
-# a relationship between cells with an edge variable and link and unlink rules
+# a relationship between cells with a link variable and link and unlink rules
 @potts_model MPLinks begin
     @kinds medium leader follower
     @parameters J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
-    @variables age(edge) = 0.0
+    @variables age(link) = 0.0
     @relationship bond(cell, cell) capacity = 8
     @lattice Lattice((30, 30); neighborhood = Moore(1))
     @energy contacts => J[kind, neighbor_kind]
@@ -141,7 +141,7 @@ end
         cells(cytoplasm, lamellipodium) => (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.0
         p = ifelse(mcs == 1, 1.0, 0.0)

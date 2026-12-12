@@ -206,7 +206,7 @@ error; an invalid value set later throws when the plot next resolves, wrapped in
 
 # Keywords
 
-  - `encoding = CellTypeEncoding()`: [`CellTypeEncoding`](@ref),
+  - `encoding = KindEncoding()`: [`KindEncoding`](@ref),
     [`CellIdentityEncoding`](@ref) or [`ChannelEncoding`](@ref).
   - `category_palette = automatic`: the cell colors of a categorical encoding.
     `automatic` gives each category a fixed color from its key. A palette must have a
@@ -244,7 +244,7 @@ See also [`renderframe`](@ref), [`potts_legend`](@ref), [`potts_theme`](@ref).
 """
 Makie.@recipe(PottsPlot, frame) do scene
     Makie.Attributes(
-        encoding = CellTypeEncoding(),
+        encoding = KindEncoding(),
         colormap = Makie.theme(scene, :colormap; default = :viridis),
         category_palette = Makie.automatic,
         colorrange = Makie.automatic,
@@ -365,10 +365,8 @@ function Makie.used_attributes(
 end
 Makie.preferred_axis_type(::Type{<:PottsPlot}) = Makie.Axis
 Makie.preferred_axis_type(::AbstractPottsRenderFrame{2}) = Makie.Axis
-function Makie.preferred_axis_attributes(
-        ::Type{Makie.Axis},
-        ::Type{<:PottsPlot}
-    )
+# Makie asks with the plot, not its type: a new axis gets `DataAspect()`
+function Makie.preferred_axis_attributes(::Type{Makie.Axis}, ::PottsPlot)
     return (aspect = Makie.DataAspect(),)
 end
 
@@ -535,7 +533,7 @@ See also [`pottsplot`](@ref).
 """
 Makie.@recipe(PottsVolume, frame) do scene
     Makie.Attributes(
-        encoding = CellTypeEncoding(),
+        encoding = KindEncoding(),
         colormap = Makie.theme(scene, :colormap; default = :viridis),
         category_palette = Makie.automatic,
         colorrange = Makie.automatic,
@@ -617,4 +615,55 @@ Makie.preferred_axis_type(::AbstractPottsRenderFrame{3}) = Makie.LScene
 function Makie.extract_colormap(plot::PottsVolume)
     isempty(plot.plots) && return nothing
     return Makie.extract_colormap(plot.plots[1])
+end
+
+# A state or a solution given in place of a render frame: name `renderframe` in the error,
+# not Makie's conversion failure (#265, F22). The hint follows the dimension of the state
+# (of the last saved state for a run): a 3D state in a 2D recipe gets a slice or
+# `pottsvolume`, a 2D state in `pottsvolume` gets `pottsplot`.
+_recipe_name(::Type{<:PottsPlot}) = "pottsplot"
+_recipe_name(::Type{<:PottsBoundaries}) = "pottsboundaries"
+_recipe_name(::Type{<:PottsVolume}) = "pottsvolume"
+_recipe_ndims(::Type{<:Union{PottsPlot, PottsBoundaries}}) = 2
+_recipe_ndims(::Type{<:PottsVolume}) = 3
+
+_given_ndims(state::CorePotts.CPMState) = ndims(CorePotts.ownership(state))
+function _given_ndims(run::SavedRun)
+    isempty(run.t) && return nothing
+    return ndims(CorePotts.ownership(run.u[end]))
+end
+
+function _not_a_frame_error(P, given, u::String)
+    name = _recipe_name(P)
+    want = _recipe_ndims(P)
+    have = _given_ndims(given)
+    type = "`CorePotts.$(nameof(typeof(given)))`"
+    given_text = have === nothing ? type : "$(have)D $type"
+    hint = if have === nothing || have == want
+        call = "Call `renderframe($u)` first: `$name(renderframe($u))`."
+        u == "sol" ? call * " It takes the last saved state, and " *
+            "`renderframe(sol; index = i)` the `i`-th." : call
+    elseif have == 3
+        "Draw a slice, `$name(renderframe($u, " *
+            "RenderRequest(; extent = OrthogonalSlice(3, k))))` (the plane z = k), or " *
+            "the whole state, `pottsvolume(renderframe($u))`."
+    elseif have == 2
+        "Draw it with `pottsplot(renderframe($u))`."
+    else
+        "MakiePotts draws 2D and 3D states only."
+    end
+    return ArgumentError("`$name` draws a $(want)D render frame, not a $given_text. $hint")
+end
+
+function Makie.convert_arguments(
+        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}},
+        state::CorePotts.CPMState
+    )
+    throw(_not_a_frame_error(P, state, "u"))
+end
+
+function Makie.convert_arguments(
+        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}}, run::SavedRun
+    )
+    throw(_not_a_frame_error(P, run, "sol"))
 end

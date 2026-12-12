@@ -156,7 +156,7 @@ end
     @kinds medium A
     @lattice Lattice((24, 24))
     @energy cells => (volume - 9.0)^2
-    @divide cells(A) Every(n) when = volume >= 4, along = (1.0, 0.0)
+    @divide cells(A) Every(n) when = volume >= 4, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 1.0e-6)
 end
 @potts_model Link begin

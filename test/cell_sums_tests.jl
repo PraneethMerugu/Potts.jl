@@ -14,9 +14,9 @@
 # The same for the other sums over sites, in Float32 with CheckerboardCPM and
 # the lifecycle pipeline on the CPU: `surface` over a weighted lattice
 # neighborhood after divisions, `cluster_surface` of weighted compartments that divide, and
-# the compound writes of a `@convert` pass (`cs_site_sum_digests`). Their negative control
-# is on ROCm (gpu_fields_tests.jl), where the float atomics differ run to run; here it only
-# shows that the fixed-point path is the one taken.
+# the compound writes of a `@convert_sites` pass (`cs_site_sum_digests`). Their negative
+# control is on ROCm (gpu_fields_tests.jl), where the float atomics differ run to run; here
+# it only shows that the fixed-point path is the one taken.
 
 @testsetup module CellSumsSetup
 using Potts, Test
@@ -70,12 +70,12 @@ end
     end
 end
 
-@testitem "weighted surfaces, cluster surfaces and @convert writes" setup = [
+@testitem "weighted surfaces, cluster surfaces and @convert_sites writes" setup = [
     CellSumsSetup,
 ] tags = [
     :potts, :cell_sums,
 ] begin
-    @testset "weighted surfaces, cluster surfaces and @convert writes" begin
+    @testset "weighted surfaces, cluster surfaces and @convert_sites writes" begin
         r1, (nw, nc) = CS_SITE_SUMS
         # both models divide
         @test nw > 100 && nc > 10

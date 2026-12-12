@@ -40,7 +40,7 @@ end
         @test frame_size(frame) == (5, 4)
         @test frame_geometry(frame).spacing == (1.0, 1.0)
         @test owner_at(frame, CartesianIndex(1, 1)).kind === MediumSite
-        @test cell_metadata(frame, RenderCellIdentity(1, 1)).cell_type == 1
+        @test cell_metadata(frame, RenderCellIdentity(1, 1)).kind == 1
         @test isempty(available_channels(frame))
         @test frame_provenance(frame).source === :saved_state
         @test Base.isvalid(render_frame_conformance(frame))
@@ -87,7 +87,7 @@ end
             end
             frame = PottsRenderFrame(rand(rng, 0:10_000), owners, cells)
             @test assert_render_frame_conformance(frame) === frame
-            @test size(encode_frame(frame, CellTypeEncoding()).values) == dims
+            @test size(encode_frame(frame, KindEncoding()).values) == dims
             @test size(encode_frame(frame, CellIdentityEncoding()).values) == dims
         end
     end
@@ -136,7 +136,7 @@ end
             channels = (RenderChannel(key, values; label = "Signal", units = "a.u."),)
         )
 
-        types = encode_frame(frame, CellTypeEncoding())
+        types = encode_frame(frame, KindEncoding())
         @test encoding_kind(types.encoding) === CategoricalEncoding
         @test length(legend_entries(types)) == 3
         @test types.values[1, 1] == 1
@@ -346,7 +346,7 @@ end
         @test_opt target_modules = (MakiePotts,) frame_size(frame)
         @test_opt target_modules = (MakiePotts,) frame_mcs(frame)
         @test_opt target_modules = (MakiePotts,) owner_at(frame, CartesianIndex(1, 1))
-        @test_opt target_modules = (MakiePotts,) encode_frame(frame, CellTypeEncoding())
+        @test_opt target_modules = (MakiePotts,) encode_frame(frame, KindEncoding())
         @test_opt target_modules = (MakiePotts,) encode_frame(frame, CellIdentityEncoding())
         @test isempty(check_allocs(frame_size, (typeof(frame),)))
         @test isempty(check_allocs(frame_mcs, (typeof(frame),)))

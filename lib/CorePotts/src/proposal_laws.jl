@@ -15,7 +15,7 @@ then draws the source uniformly. A target without such a neighbor makes a null a
 one MCS still counts one attempt per mobile site, and the attempts are not concentrated on
 the cell boundaries. Pass it wherever a proposal relation goes:
 `PottsProblem(…; proposal = UnlikeNeighbor(Moore(1)))`, `SequentialCPM(; proposal)`,
-`CheckerboardCPM(; proposal)`, or `@relations proposal = UnlikeNeighbor(Moore(1))` in a
+`CheckerboardCPM(; proposal)`, or `@neighborhoods proposal = UnlikeNeighbor(Moore(1))` in a
 model.
 
 A plain relation draws each neighbor with probability `1/K`, so a copy that has no effect

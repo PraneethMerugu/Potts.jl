@@ -330,3 +330,91 @@ end
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end
 end
+
+@testitem "division plane: _lc_normal, the zero test and the exact rescaling" setup = [
+    CP_division_plane,
+] tags = [:corepotts, :lifecycle] begin
+    using CorePotts: _lc_normal, _NORMAL_OK, _NORMAL_ZERO, _NORMAL_BAD
+    @testset "$T" for T in (Float64, Float32)
+        # zero means every component exactly zero (also -0); NaN or ±Inf is bad
+        @test last(_lc_normal(T, (zero(T), -zero(T)))) == _NORMAL_ZERO
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            @test last(_lc_normal(T, (one(T), bad))) == _NORMAL_BAD
+            @test last(_lc_normal(T, (zero(T), bad))) == _NORMAL_BAD
+        end
+        # any nonzero normal, however small, is kept, scaled by a power of two to a
+        # largest component in [1/2, 1)
+        for x in (floatmin(T), nextfloat(zero(T)), T(1.0e-20), T(3), floatmax(T))
+            v, code = _lc_normal(T, (x, -x / 4))
+            @test code == _NORMAL_OK
+            @test 0.5 <= maximum(abs, v) < 1
+            @test v[2] == -v[1] / 4 || x == nextfloat(zero(T))
+        end
+        # a normal of another type converts first (an integer tuple, a literal plane)
+        @test _lc_normal(T, (2, 0)) == ((T(0.5), zero(T)), _NORMAL_OK)
+    end
+    # the rescaling is exact: every side decision of a normal-range normal is unchanged
+    lat = Lattice((12, 12))
+    c = (5.3, 4.7)
+    for n in ((0.3, 0.7), (1.0e-20, 3.0e-20), (7.0e15, -2.0e15))
+        v = first(_lc_normal(Float64, n))
+        @test all(
+            _daughter_side(lat, (i, j), c, v, 0.0) == _daughter_side(lat, (i, j), c, n, 0.0)
+                for i in 0:11, j in 0:11
+        )
+    end
+    # negative control (Float32, a device's type): an unscaled subnormal normal loses the
+    # half-site offsets to underflow (0.5 × 2^-149 rounds to 0), so the sites at offset
+    # 0.5 from the centroid stay; scaled, it splits as the unit normal does
+    tiny = (nextfloat(0.0f0), 0.0f0)
+    ctr = (2.5f0, 2.0f0)
+    unit = (1.0f0, 0.0f0)
+    sites = [(i, j) for i in 0:5, j in 0:4]
+    want = [_daughter_side(lat, x, ctr, unit, 0.0f0) for x in sites]
+    @test [_daughter_side(lat, x, ctr, tiny, 0.0f0) for x in sites] != want
+    scaled = first(_lc_normal(Float32, tiny))
+    @test [_daughter_side(lat, x, ctr, scaled, 0.0f0) for x in sites] == want
+end
+
+@testitem "division plane: a zero normal skips, a NaN normal throws (Lifecycle)" setup = [
+    CP_division_plane,
+] tags = [:corepotts, :lifecycle] begin
+    """`e₁` for odd cells; for even cells `bad` (both components)."""
+    struct HalfZero{T, N}
+        bad::T
+    end
+    function (h::HalfZero{T, N})(st, p, ctx, key, mcs, c) where {T, N}
+        isodd(c) && return ntuple(q -> q == 1 ? one(T) : zero(T), Val(N))
+        return ntuple(_ -> h.bad, Val(N))
+    end
+    n = 8
+    σ = dp_blocks((26, 26), n)
+    lat = Lattice(size(σ))
+    function run(bad, alg, T)
+        st = lc_state(σ, fill(Int32(1), n), lat; capacity = 2n)
+        f = CPMFunction(
+            gg_delta_H; commit! = gg_commit!, temperature = gg_temperature,
+            constraint = frozen_dynamics,
+            lifecycle = Lifecycle(divide_at(0); normal = HalfZero{T, 2}(T(bad)))
+        )
+        prob = PottsProblem(f, st, lat, (0, 1), gg_params(Float64); seed = 1)
+        return solve(prob, alg)
+    end
+    @testset "$(nameof(typeof(alg))) ($T)" for alg in (
+                SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)),
+            ), T in (Float64, Float32)
+
+        sol = @test_logs (:warn, r"zero vector") run(0, alg, T)
+        s = sol.stats.lifecycle
+        @test s.zero_normal_skips == n ÷ 2 && s.divisions == n ÷ 2
+        @test s.empty_daughters == 0
+        vol = Array(sol.u[end].cell.volume)
+        # the even cells keep their 25 sites and take no slot
+        @test vol[2:2:n] == fill(25, n ÷ 2)
+        @test findall(>(0), vol) == 1:(n + n ÷ 2)
+        # control: a nonzero normal divides every cell
+        @test run(1, alg, T).stats.lifecycle.divisions == n
+        @test_throws CorePotts.DivisionNormalError run(NaN, alg, T)
+        @test_throws CorePotts.DivisionNormalError run(Inf, alg, T)
+    end
+end

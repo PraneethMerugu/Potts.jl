@@ -61,7 +61,7 @@ inner System). Everything the macro does is also available as the plain construc
 | `@structural_parameters` | values baked into generated code (lattice size, orders) | same |
 | `@kinds` | cell kinds; the first is the medium (kind 0); `[frozen]` marks obstacles; `name = (kind, …)` declares a kind class (D-135) | — |
 | `@parameters` | numeric parameters, incl. kind-indexed arrays `J[kind, kind]` | same |
-| `@variables` | state with a **scope** in the signature: `x(site)`, `x(cell)`, `x(model)`, `c(field)`, `e(edge)` or `e(rel)` (an edge variable of `@relationship rel`) | `@variables`, scope is Potts |
+| `@variables` | state with a **scope** in the signature: `x(site)`, `x(cell)`, `x(model)`, `c(field)`, `e(link)` (a link variable of the model's only relationship) or `e(rel)` (a link variable of `@relationship rel`) | `@variables`, scope is Potts |
 | `@lattice` | `Lattice(dims; boundary, neighborhood, spacing)` | — |
 | `@energy` | Hamiltonian terms as `domain => expression` pairs | — |
 | `@drive` | non-energetic proposal biases (`copy => expr`) | — |
@@ -69,8 +69,9 @@ inner System). Everything the macro does is also available as the plain construc
 | `@equations` | differential equations (`D(x) ~ …`, `∂t`) for fields, per-cell ODEs, model ODEs | same |
 | `@initialization_equations` | conditions on initial cell and model values (`Vt ~ 2volume`, `D(x) ~ 0`), solved per cell before the first MCS (D-170) | `initialization_eqs` |
 | `@before_mcs`, `@after_mcs`, `@on_copy` | discrete updates as equations with `Pre` | discrete events |
-| `@divide`, `@retire`, `@create`, `@transition` | lifecycle rules | — |
-| `@relationship`, `@link`, `@unlink` | cell–cell edges | — |
+| `@divide`, `@remove`, `@create`, `@transition` | lifecycle rules | — |
+| `@convert_sites` | a site conversion pass: single sites move from one cell to another, each with a probability (D-233) | — |
+| `@relationship`, `@link`, `@unlink` | cell–cell links | — |
 | `@components` | MTK subsystems (ODE, or discrete-time clocked `Shift` systems such as Boolean networks) coupled to the model | same |
 | `@observed` | derived quantities | `observed` |
 | `@sweep` | protocol: `Metropolis(; temperature, offset)` (1 MCS = N attempts) | solver options |
@@ -116,8 +117,8 @@ end
   a class no statement reads changes nothing.
 - A class is not an index: `J[g, kind′]` and `γ[g]` are errors naming the class, and so is
   `kind == g` / `kind != g` (use `∈`/`∉`). Operating points and layouts (`Tiling`,
-  `Scattered`, `Frame`, `InsertUntil` `kind`/`into`) take kinds, not classes: `layout(l, sys)`
-  rejects a class name.
+  `Scattered`, `Border`, `InsertUntil` `kind`/`into`) take kinds, not classes:
+  `layout(l, sys)` rejects a class name.
 - Rejected at construction (`ArgumentError`): an empty class, a member listed twice (also
   after flattening), the medium as a member (write `kind[x] == medium || kind[x] ∈ g`), a
   member that is not a kind or an earlier class, a name used by another declaration (D-113:
@@ -135,7 +136,7 @@ end
 @lattice Lattice((128, 128, 64);
     boundary     = (Periodic(), Periodic(), Closed()),   # per axis, or one for all
     spacing      = (1.0, 1.0, 2.0),                       # anisotropic voxels
-    neighborhood = Moore(2))                              # default relation for `contacts`
+    neighborhood = Moore(2))                              # default neighborhood for `contacts`
 ```
 
 - Dimension comes from `dims`; all generated code is `N`-generic. 1D, 2D and 3D are
@@ -144,7 +145,7 @@ end
   field domains. `volume`, `surface` and contact pairs count sites and pairs, and
   `per_length` (§12.1) is in lattice units.
 - `geometry = Square()` (default, cubic in 3D) or `Hexagonal()` (2D; 7 published
-  Morpheus models use it). Relations are defined per geometry.
+  Morpheus models use it). Neighborhoods are defined per geometry.
   **Hexagonal (implemented).**
   - Sites are axial `(q, r)` on the usual array, placed at `(q + r/2, r·√3/2)`.
   - `Hex(k)` is the hex-distance ball: 6, 18, 36 neighbours. `Moore(k)` and
@@ -160,23 +161,23 @@ end
 - `domain = mask` (Bool array or image via TiffImages.jl) or `domain = x -> expr`
   restricts the lattice to an irregular region; the domain edge is a boundary for both
   copies and fields.
-- **Relation roles are separate.** `neighborhood` sets the contact and surface
-  relations. The proposal relation defaults to the first shell (`VonNeumann(1)`: 4 in
-  2D, 6 in 3D) unless the model sets `@relations proposal = …`. That becomes the
+- **Neighborhood roles are separate.** `neighborhood` sets the contact and surface
+  neighborhoods. The proposal neighborhood defaults to the first shell (`VonNeumann(1)`: 4 in
+  2D, 6 in 3D) unless the model sets `@neighborhoods proposal = …`. That becomes the
   problem's proposal; `SequentialCPM(; proposal)` and `CheckerboardCPM(; proposal)`
   override it per solve (D-049 F-1). Widening contact never widens proposals.
-- **Neighborhoods** are relations with an order or radius:
+- **Neighborhoods** have an order or a radius:
   - `Moore(k)`: Chebyshev distance ≤ k (order 1 = 8 neighbours in 2D, 26 in 3D)
   - `VonNeumann(k)`: Manhattan distance ≤ k
   - `Ball(r)`: Euclidean distance ≤ r, in lattice spacing units
   - `NeighborOrder(k)`: all offsets in the first k distinct distance shells, cumulative
     (CompuCell3D `NeighborOrder`; 2D counts 4, 8, 12, 20, 24, 28; 3D 6, 18, 26, 32, 56, 80)
   - `Stencil([(1,0), (0,1), …])`: explicit offsets
-  - `Moore(2; weights = inverse_distance)` weighted relations for contact energies
+  - `Moore(2; weights = inverse_distance)` weighted neighborhoods for contact energies
   - `include_self = true` adds the zero offset (e.g. Artistoo's Act geometric mean)
-- Named relations can be declared and referenced:
+- Named neighborhoods can be declared and referenced:
   ```julia
-  @relations begin
+  @neighborhoods begin
       proposal = Moore(1)
       contact  = Moore(2; weights = inverse_distance)
       act      = VonNeumann(1)
@@ -200,8 +201,9 @@ expression may refer to:
 |---|---|---|
 | `cells(kinds…)` | every cell of those kinds (kinds or kind classes, flattened) | `volume`, `surface`, `centroid`, `inertia`, `elongation`, `kind`, `id`, `generation`, any `x(cell)`; `x[c]` explicit |
 | `sites` | every lattice site | `owner`, `kind`, `position`, any `x(site)`, fields `c` at the site |
-| `contacts` / `contacts(relation)` | every **unordered** neighbouring pair `{s, s′}` with `owner[s] ≠ owner[s′]`, counted once (CompuCell3D convention) | `kind`, `kind′`, `owner`, `owner′`, `weight`; any site or field variable as `x` (its value at `s`) and `x′` (at `s′`), read where the term is evaluated (see below); and **cell state of both owners** `y[owner]`, `y[owner′]` (makes the term non-local: its cells join the checkerboard claim set) |
-| `edges(relationship)` | every edge of that relationship | `a`, `b` (cells; reserved: no declaration (kind, kind class, parameter, variable, observed, relation, relationship, component) may be named `a` or `b`, D-075 Q8, D-076), `distance`, that relationship's edge variables |
+| `contacts` / `contacts(neighborhood)` | every **unordered** neighbouring pair `{s, s′}` with `owner[s] ≠ owner[s′]`, counted once (CompuCell3D convention) | `kind`, `kind′`, `owner`, `owner′`, `weight`; any site or field variable as `x` (its value at `s`) and `x′` (at `s′`), read where the term is evaluated (see below); and **cell state of both owners** `y[owner]`, `y[owner′]` (makes the term non-local: its cells join the checkerboard claim set) |
+| `links(relationship)` | every link of that relationship | `a`, `b` (cells; reserved: no declaration (kind, kind class, parameter, variable, observed, neighborhood, relationship, component) may be named `a` or `b`, D-075 Q8, D-076), `distance`, that relationship's link variables |
+| `interfaces(k₁, k₂; max_neighbors = 16)` | every pair of touching cells `a`, `b` of those kinds (not the medium), once; 2D lattices only (§12.4) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, `axis_distance(b, interface_centroid)`; the moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `α[kind[b]]`, `x[a]`) |
 | `clusters(kinds…)` | every compartment cluster whose root cell is of those kinds (§12.7a) | `cluster_volume`, `cluster_surface`, `kind`, `id` |
 
 There is no `model` energy domain (earlier drafts listed one; D-209).
@@ -216,7 +218,7 @@ Examples:
     contacts           => J[kind, kind′]
     contacts(contact)  => weight * J[kind, kind′]              # weighted, order 2
     sites              => μ * c * (kind == tumor)              # field-coupled site energy
-    edges(bond)        => k * (distance - ℓ₀)^2                # spring between linked cells
+    links(bond)        => k * (distance - ℓ₀)^2                # spring between linked cells
 end
 ```
 
@@ -242,15 +244,15 @@ built by `@potts_model`, `@extend` or programmatically (D-061).
 @variables cue(site) = 0.0
 @energy begin
     contacts        => J[kind, kind′] + β * (kind != kind′) * (cue + cue′) / 2   # cue-gated adhesion
-    contacts(outer) => weight * γ * (cue - cue′)^2                               # any contact relation
+    contacts(outer) => weight * γ * (cue - cue′)^2                               # any contact neighborhood
 end
 ```
 
 Copy-varying reads in energies (D-209). ΔH evaluates a cell term for the copy's two cells
-(with their own bare `volume`, `surface`, …, and cell variables, substituted), an edge term on
+(with their own bare `volume`, `surface`, …, and cell variables, substituted), a link term on
 their links, and a contact term on the pairs at the target. So:
 
-- A fold over a relation around a site (`sum(q[n] for n in far(s))`) in a `cells`, `edges`
+- A fold over a neighborhood around a site (`sum(q[n] for n in far(s))`) in a `cells`, `links`
   or `contacts` term may read, in its body and filter, only values no copy changes: site and
   field variables that no `@on_copy` update writes and that are not
   `clear_on_ownership_change` (static fields, or values updated at MCS boundaries),
@@ -289,11 +291,11 @@ Chemotaxis(c; strength = μ)                           # a @drive, see §5
 
 1. For each term, determine which quantities a copy changes (tracker deltas
    `δvolume = ∓1`, `δsurface`, `δcentroid`, site values at the target, contact pairs
-   around the target, incident edges) and substitute `q → q + δq`.
+   around the target, incident links) and substitute `q → q + δq`.
 2. Form `E(after) − E(before)` symbolically and simplify. Polynomial terms collapse
    to closed forms: `λ(V−V₀)²` becomes `λ(±2(V−V₀) + 1)`.
 3. Drop terms untouched by the proposal; classify the rest by domain.
-4. Fuse all neighbourhood loops of the same relation into one loop.
+4. Fuse all neighborhood loops of the same neighborhood into one loop.
 5. Precompute pure kind tables (`J[kind, kind′]`) into constant memory; pure-kind
    contact terms plus integer-volume terms may additionally table Boltzmann factors.
 6. CSE across all terms; parameters marked structural become literals.
@@ -306,13 +308,13 @@ Chemotaxis(c; strength = μ)                           # a @drive, see §5
    when a test calls it (D-209).
    - **A dead cell leaves `H`** (D-066 item 4, D-083): `total_energy` sums cell terms
      over alive cells (`volume > 0`), cluster terms over roots of clusters with an alive
-     member, and edge terms over links with both ends alive; free slots add nothing.
+     member, and link terms over links with both ends alive; free slots add nothing.
    - **Killing copies.** A copy that takes the old owner `o`'s last site pays o's cell
      terms down to the empty state (and its cluster's terms, when no alive member is
      left), while `H(after)` no longer contains them. So the check is
      `ΔH == H(after) − H(before) + E_cell(o, empty) [+ E_cluster(empty)]`; the test
      helpers add this credit with the internal `Potts._killing_credit(prob, u, prop, a)`.
-     Links carry no credit: the killing copy's ΔH removes o's edges at their pre-copy
+     Links carry no credit: the killing copy's ΔH removes o's links at their pre-copy
      energy (`link_delta`). A term with `E(empty) = 0` (e.g. `λ·volume²`) needs no credit.
 
 ---
@@ -384,10 +386,10 @@ end
 ```
 
 - Updates are equations; the left side is the variable at the new MCS, `Pre(x)` the
-  previous value, `Pre(x, k)` k steps back (histories are inferred).
+  previous value, `lag(x, k)` k steps back (histories are inferred).
   **Implemented:**
-  - `Pre(x, k)` is the value at the end of the MCS `k` before the current one, i.e. at
-    the MCS boundary after the lifecycle. `Pre(x, 1)` differs from `Pre(x)` when `x`
+  - `lag(x, k)` is the value at the end of the MCS `k` before the current one, i.e. at
+    the MCS boundary after the lifecycle. `lag(x, 1)` differs from `Pre(x)` when `x`
     changed earlier in the same MCS.
   - It works for site, field and model quantities, anywhere the MCS clock is available:
     updates, equations, division conditions and rules, and link rules.
@@ -406,15 +408,40 @@ end
   cadence is an error that suggests `+=`. In `extend`, an extension's update of a target
   replaces the base's, and its equation or observed quantity of the same name replaces the
   base's. Structural replacement is therefore explicit: redeclare the target.
+- **Cell writes at a copy on `CheckerboardCPM` (implemented, D-271, D-391).** Copies in
+  flight at the same time can write one cell. The rule is per cell column (#236, rulings of
+  2026-12-09 and 2026-12-10). A write is a sum when its right side is a `+` call with the
+  written cell's own value, `x[idx]` with the left side's index, as one bare term that no
+  other term reads through the same index: `n[new] += e`, `n[new] -= e`,
+  `n[new] ~ n[new] + e`, `n[new] ~ n[new] - e` (Symbolics stores `a - e` as `a + (-1)e`).
+  - If a write of the column is a sum, every write of the column that reads the written
+    cell adds its change atomically (`CorePotts.oncopy_cell!`), each from one load of the
+    cell (#229). A write that is not a sum, such as the dilution `c[old] *= f` beside the
+    transfer `c[new] += c[old] / volume[old]`, then adds `v - pre`: exact for "update,
+    then add", with an error of order `(Δ/p)²` between two such updates (two `*= f` from
+    `p0` give `p0(2f - 1)` for `p0 f²`).
+  - If no write of the column is a sum, every write is a plain store of one aligned
+    scalar: `*=`, `/=`, `max`, `min`, `ifelse`, `e - n[new]`, `2n[new] + e`. When two
+    copies write one cell, the last writer's value stays, never a mix of the two, and the
+    other copy's update is lost.
+  - A write that does not read the written cell (`n[new] ~ e`, `n[new] ~ n[old]`) and
+    every write of a `CellRef` are plain stores, in every column. In a column with a sum,
+    such a store can erase a concurrent add.
+  - A read of the same cell through another index (a `CellRef`, a cluster root) is not
+    detected as a self-read.
+
+  Before #208 any read of the column, at any row, took the additive path, and a reference
+  could end as a cell id that no copy wrote; before #236 every numeric self-read did, so
+  two `*= 2` copies from `p0` could leave `3p0`.
 - **Neighbor writes at a copy (implemented, D-051 Q7).** An `@on_copy` line can write a site
-  or field variable at the sites of a relation around the target:
+  or field variable at the sites of a neighborhood around the target:
   ```julia
   @on_copy begin
       (O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)
       O2[target] ~ ifelse(nfree > 0, 0, O2[target])
   end
   ```
-  - The form is a parenthesized generator over one relation at `target`, with an optional
+  - The form is a parenthesized generator over one neighborhood at `target`, with an optional
     `if` filter. The body is `x[n] ~ e` or a compound write (`x[n] += e`, read as
     `x[n] ~ Pre(x[n]) + e`).
   - The commit computes every value from the state before its writes. So a neighbor
@@ -423,31 +450,31 @@ end
   - A variable has one neighbor write. Besides that write it may be written only at the
     target (`x[target] ~ …`), not at the source.
   - Only site and field variables can be written: not cell or model variables, and not
-    `lattice_level` fields. The relation must not include the target (`include_self`).
+    `lattice_level` fields. The neighborhood must not include the target (`include_self`).
   - No energy may read a neighbor-written variable, because ΔH does not apply the write.
-  - `SequentialCPM` runs neighbor writes exactly. The relation's radius is the
+  - `SequentialCPM` runs neighbor writes exactly. The neighborhood's radius is the
     footprint's write distance, and a written site also counts as read, so
     `CheckerboardCPM` spaces its active sub-regions by the read plus the write distance:
     no two work items read or write each other's sites (exact per copy,
     `CorePotts.Footprint`). A minimal multi-seed case passes D-332 tier 2.
-- Neighbourhood expressions are generator comprehensions over a relation, in any scope:
+- Neighborhood expressions are generator comprehensions over a neighborhood, in any scope:
   ```julia
   geomean_act(s) = geomean(act[n] for n in Moore(1)(s) if owner[n] == owner[s])
   ```
   `sum`, `prod`, `mean`, `var`, `geomean`, `minimum`, `maximum`, `argmax`, `only`,
   `count`, `any`, `all` are recognized and lowered to unrolled loops with the right fold;
   `if` filters become masks. Inline comprehensions work everywhere an expression does,
-  including division conditions and rules, `@link`/`@unlink` conditions, `edges(name) =>`
+  including division conditions and rules, `@link`/`@unlink` conditions, `links(name) =>`
   energies, the index of an `@on_copy` update and `@observed` quantities (D-132).
 - **Picking folds and the variance (implemented).** `argmax`, `only` and `var` fold over a
-  relation, over `cells(k…)`, `members(cluster)` and `sites`, as the other folds do:
+  neighborhood, over `cells(k…)`, `members(cluster)` and `sites`, as the other folds do:
   - `argmax(x for c in cells(k))` and Julia's `argmax(c -> x[c], cells(k))` give the
     element with the largest value: a cell (a reference, so `cx[argmax(…)]` reads 0 for
-    none), or a site over a relation or `sites`. This differs from Julia's generator form,
+    none), or a site over a neighborhood or `sites`. This differs from Julia's generator form,
     which gives a position. So `argmax`/`only` over a plain Julia generator in a model is
     an `ArgumentError`; `argmax(f, v)` and `only(v)` on a collection stay Julia's. Ties go
     to the first element: the lowest cell id or site index, or the first offset of the
-    relation. The order is `isless`, as in Julia, so NaN is the largest value.
+    neighborhood. The order is `isless`, as in Julia, so NaN is the largest value.
   - `only(cells(k))` is the one cell of kind `k`, and `only(n for n in R(s) if …)` the one
     site. `only(x[n] for … if …)` is the body's value at the one element. A body that is a
     cell (`only(owner[n] for n in …)`) gives a reference.
@@ -460,14 +487,14 @@ end
     with `corrected = false`. It is NaN for fewer than two values, or for no value with
     `corrected = false`.
     It uses Welford's one-pass update, which is stable in `Float32`. Any other keyword on
-    a fold over a relation or a population is an `ArgumentError` when the model is built.
+    a fold over a neighborhood or a population is an `ArgumentError` when the model is built.
 - `rand(dist)` inside any expression is an addressed draw: reproducible, backend
   independent, keyed to the site/cell/MCS it belongs to.
 - **After-MCS order (D-130; INTERNALS §1.6).** After the copy sweep, every MCS runs, in
   this order: the after-MCS updates (`@after_mcs`), the field steps, the cell ODEs, the
   model ODEs, the discrete ticks (discrete `@components`), and the link rules
   (`@link`/`@unlink`); then the lifecycle (division, removal, …) and the MCS boundary
-  (integrals refreshed, `Pre(x, k)` rings pushed). Each stage sees what the earlier ones
+  (integrals refreshed, `lag(x, k)` rings pushed). Each stage sees what the earlier ones
   wrote in the same MCS (the ODEs see the updated values, the ticks the stepped unknowns).
 - **Reserved suffixes (D-130).** Names ending in `__ode`, `__tick` or `__next` are Potts'
   internal state slots: any declared name with one is an `ArgumentError` naming the
@@ -605,9 +632,9 @@ stencils.
 
 ```julia
 @divide  cells(tumor)  when = volume >= 2V₀,
-                        along = principal_axis(),        # or RandomPlane(), Normal((0,0,1))
-                        clock => 0.0, act => Split()      # state rules for daughters
-@retire  cells(tumor)  when = volume == 0
+                        along = minor_axis(),            # or RandomPlane(), or normal = (0,0,1)
+                        clock => 0.0, act => Halve()      # state rules for daughters
+@remove  cells(tumor)  when = volume == 0
 @create  medium        when = rand(Bernoulli(p_seed)), kind = tumor, at = RandomSite()
 @transition cells(follower) => leader  when = distance_to(front) < 2
 
@@ -636,20 +663,22 @@ extension's), and the first rule whose cadence, kinds and `when` all hold for a 
 it divides the cell, and only its daughter state rules run. A rule that was not checked, or
 did not fire, never writes the daughters' state, even when it names the same kind.
 
-Daughter state rules: `Split()` (conservative), `Copy()`, `Reset(v)`,
+Daughter state rules: `Halve()` (conservative), `Copy()`, `Reset(v)`,
 `Redraw(dist)`; the default is `Copy()`.
 
 **Transitions and removals (implemented).** `@transition cells(k…) => target [Every(n)]
 when = cond, x => value, …` changes a cell's kind; the cell keeps its number, sites and
-state. `@retire cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
-medium and zeroes its trackers (`sites => medium` states the default; `sites =>
-neighbors` is planned). Both lower onto the core events (`EVENT_TRANSITION`,
+state. `@remove cells(k…) [Every(n)] when = cond` removes a cell, gives its sites to the
+medium and zeroes its trackers (`sites => medium` states the default; `sites => ref`
+gives them to a cell, such as the neighbor of longest interface,
+`argmax(common_surface_area(id, n) for n in neighbors(id))`, #172). Both lower onto the
+core events (`EVENT_TRANSITION`,
 `EVENT_REMOVE`). For models built without the macro, the public functions
-`Potts.transition(cells(k) => t; when, every)`, `Potts.retire(cells(k); when, every)` and
-`Potts.divide(cells(k); when, along, every)` make the rules; the target `t` is a kind
-number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
+`Potts.transition(cells(k) => t; when, every)`, `Potts.remove(cells(k); when, every)` and
+`Potts.divide(cells(k); when, along | normal, every)` make the rules; the target `t` is a
+kind number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
 an `ArgumentError`.
-- Order per cell: a matching `@retire` wins; then the first matching `@transition` (none
+- Order per cell: a matching `@remove` wins; then the first matching `@transition` (none
   when the cell already has the target kind); then the `@divide` rules, matched on the
   kind before the transition. A dividing cell transitions first, so both daughters get the
   new kind and the transition's values.
@@ -662,8 +691,8 @@ an `ArgumentError`.
   sets, a cell reference (the planner resets references to removed cells in the same
   launch), and a tracker, contact count or other built-in quantity (the walk updates them
   as it applies the removals and divisions).
-- The target is one kind: the medium (use `@retire`) and kind classes are refused, as are
-  `Split()`, `kind => …` and non-cell targets in the values. Transitions cannot be
+- The target is one kind: the medium (use `@remove`) and kind classes are refused, as are
+  `Halve()`, `kind => …` and non-cell targets in the values. Transitions cannot be
   combined with `@divide clusters(…)` rules (cluster members take their root's rule).
 - Kind-scoped components rest outside their kinds: their columns keep their values and
   are not integrated, and they resume from them on return unless the transition sets them
@@ -706,43 +735,43 @@ freeze = DiscreteCallback((u, t, integ) -> t == 100,
 ### Relationships
 
 A model declares any number of named relationships (P6.0b). Each has its own link store,
-capacity, edge variables, `edges(name)` terms, `@link`/`@unlink` rules and claim set:
+capacity, link variables, `links(name)` terms, `@link`/`@unlink` rules and claim set:
 
 ```julia
 @variables begin
-    rest(bond) = 12.0            # an edge variable of `bond`
+    rest(bond) = 12.0            # a link variable of `bond`
     len(tether) = 18.0           # … of `tether`
 end
 @relationship bond(cell, cell)   capacity = 1
 @relationship tether(cell, cell) capacity = 2
 @energy begin
-    edges(bond)   => k₁ * (distance - rest)^2
-    edges(tether) => k₂ * (distance - len)^2
+    links(bond)   => k₁ * (distance - rest)^2
+    links(tether) => k₂ * (distance - len)^2
 end
 @link   tether when = new_contact(a, b) && kind[a] == follower, every = 10
 @unlink bond   when = distance > 30.0
 ```
 
-- **Edge variables name their relationship as their scope**: `rest(bond)`. With exactly
-  one relationship `rest(edge)` still means that one; with several it is an error
-  ("ambiguous"), as is a scope that is neither a scope nor a relationship. An edge term or
-  link rule reads only its own relationship's edge variables (another relationship's
+- **Link variables name their relationship as their scope**: `rest(bond)`. With exactly
+  one relationship `rest(link)` still means that one; with several it is an error
+  ("ambiguous"), as is a scope that is neither a scope nor a relationship. A link term or
+  link rule reads only its own relationship's link variables (another relationship's
   payload has no slot for its links).
-- **Re-declared edge variables keep their relationship** (D-127). An extension that
-  re-declares an inherited edge variable to change its default (`@variables rest(edge) =
-  9.0` over a base's `rest(bond)`) changes only the default: an unscoped `x(edge)` takes
+- **Re-declared link variables keep their relationship** (D-127). An extension that
+  re-declares an inherited link variable to change its default (`@variables rest(link) =
+  9.0` over a base's `rest(bond)`) changes only the default: an unscoped `x(link)` takes
   the inherited relationship, whatever relationships the extension declares (none, one or
-  several). A new unscoped edge variable follows the rule above. Re-declaring it scoped to
+  several). A new unscoped link variable follows the rule above. Re-declaring it scoped to
   another relationship (`rest(tether)`) is an `ArgumentError` when the extension is built
   (`@extend` or `extend`), naming the variable and both relationships: a payload column
   belongs to one relationship. So is re-declaring it in another scope (`rest(cell)`), or a
-  base's other variable as an edge variable, and two `@extend` bases declaring one edge
-  variable on different relationships. A body built on its own binds its `rest(edge)` to
+  base's other variable as a link variable, and two `@extend` bases declaring one link
+  variable on different relationships. A body built on its own binds its `rest(link)` to
   its only relationship, but a functional `extend(body, base)` over a base declaring `rest`
   re-binds it to the base's relationship, as `@extend` would.
 - **Initial links** are given per name in the operating point:
   `PottsProblem(sys, [ownership => σ, :bond => [(1, 2)], :tether => [(2, 3)]], tspan)`. An
-  edge variable's operating-point value (`:rest => 9.0`, one number, or a parameter
+  link variable's operating-point value (`:rest => 9.0`, one number, or a parameter
   expression evaluated at construction: a later `remake` of parameters does not re-seed
   it) is its initial value
   on every initial link of its relationship, both ends, converted to `T`, at construction
@@ -751,8 +780,8 @@ end
   made by `@link` starts at the declared default (compiled into the rule); the operating
   point is state and never changes the fingerprint.
 - **Storage.** Relationship `r` keeps its adjacency in the cell column `links__r`
-  (`maxdeg × capacity`, 0 = empty slot; `CorePotts.adjacency_name(r)`), and each edge
-  variable `x` its payload in `link_x` (edge variable names are unique per model, so a
+  (`maxdeg × capacity`, 0 = empty slot; `CorePotts.adjacency_name(r)`), and each link
+  variable `x` its payload in `link_x` (link variable names are unique per model, so a
   payload column belongs to one relationship). The columns are flat cell quantities, so
   capacity growth, division, checkpoints, device transfer and host phases treat them like
   any other. Generated code works on a *link store view*, a NamedTuple
@@ -814,7 +843,7 @@ effect from the next MCS without recompiling; a problem's parameters change with
 **Extending models (implemented).** `@extend λ, dark = base = Sorting()` works like
 MTK's `@extend`:
 - It builds the base model (keywords override its parameters).
-- It binds the listed names: parameters, variables, kinds, relations.
+- It binds the listed names: parameters, variables, kinds, neighborhoods.
 - It merges the base into the model being defined. Terms accumulate base first, and
   same-named parameters and variables are redeclared by the extension.
 - An extension that declares no `@lattice`, `@sweep` or `@kinds` inherits the base's.
@@ -852,12 +881,12 @@ and `all`. Without units, or without DynamicQuantities, the check is skipped.
 | `HamiltonianTerm(:name; domain, anchor, expression)` | `@energy domain => expression` |
 | `ProposalDrive(:name, expr; drive_scale)` | `@drive copy => expr` |
 | `ProposalConstraint`, `LocalConnectivity(kind)` | `@constraint`, `connectivity(kind)` |
-| `SiteState`, `CellState`, `FieldState`, `ModelState`, `HistoryState` | `@variables x(site)`, `x(cell)`, `c(field)`, `x(model)`, `Pre(x, k)` |
+| `SiteState`, `CellState`, `FieldState`, `ModelState`, `HistoryState` | `@variables x(site)`, `x(cell)`, `c(field)`, `x(model)`, `lag(x, k)` |
 | `Synchronous(:name, Assign(x, e); phase = AfterMCS())` | `@after_mcs x ~ e` |
 | `AcceptedCopy(:name, Assign(x, e); when)` | `@on_copy x[target] ~ e` (optionally `when = …`) |
-| `LifecycleProcess(Divide(...))`, `RetireAtZero()` | `@divide`, `@retire` |
-| `RelationshipState/Energy/Process` | `@relationship`, `edges(name) =>`, `@link/@unlink` |
-| `gather(...; bind, at, over, where)` + `LocalMath.fold(...)` | generator comprehensions over relations |
+| `LifecycleProcess(Divide(...))`, `RetireAtZero()` | `@divide`, `@remove` |
+| `RelationshipState/Energy/Process` | `@relationship`, `links(name) =>`, `@link/@unlink` |
+| `gather(...; bind, at, over, where)` + `LocalMath.fold(...)` | generator comprehensions over neighborhoods |
 | `ProposalContext(:copy)`, `SiteBinding`, `CellBinding` | bound names `source`, `target`, `owner[·]` |
 | `Observation(:name, expr)` | `@observed name ~ expr` |
 | `NativeComponent`/`ODEComponent(...)` | `@components` + coupling equations |
@@ -935,7 +964,7 @@ field = pdesystem([Differential(t)(c(t, x, y)) ~ Δ(c(t, x, y)) - 0.1c(t, x, y) 
     @energy begin
         cells(leader, follower) => λ * (volume - V₀)^2
         contacts                => J[kind, kind′]
-        edges(bond)             => k * (distance - ℓ₀)^2
+        links(bond)             => k * (distance - ℓ₀)^2
     end
     @drive copy => -μ * (c[target] - c[source]) * (kind[source] == leader)
     @relationship bond(cell, cell)  distance = centroid_distance, capacity = 4
@@ -953,7 +982,7 @@ end
 
 - **New energy or drive terms:** write the expression. No registry needed.
 - **New library helpers:** functions returning `domain => expr` pairs.
-- **New relations:** `Stencil(offsets)` or a subtype of `AbstractRelation` with
+- **New neighborhoods:** `Stencil(offsets)` or a subtype of `AbstractRelation` with
   `offsets(rel, N)`.
 - **New lifecycle rules or state rules:** subtypes with an `expand` method (the one
   registry that remains).
@@ -973,25 +1002,25 @@ Sources: `research/morpheus-gaps.md` (50 published Morpheus models surveyed),
 @energy begin
     contacts(; per_length = true) => J[kind, kind′]       # Magno et al. 2015 normalization
     cells(tumor) => λₛ * (surface(; per_length = true) - S₀)^2
-    contacts => Homophilic(cad; strength = α)              # min(cad[owner], cad[owner′])
+    contacts => HomophilicAdhesion(cad; strength = α)      # min(cad[owner], cad[owner′])
     contacts => J[kind, kind′] - α * cad[owner] * cad[owner′]   # any adhesion-molecule law
-    cells(tumor) => -dot(λ⃗, centroid)                      # external potential (CC3D exact form)
 end
+@drive ExternalPotential(λ⃗; kinds = (tumor,))             # CC3D center-of-mass form: ΔE = λ⃗·(Δc_new + Δc_old)
 @sweep Metropolis(; temperature = T[kind], combine = min,  # per-kind/per-cell T; medium never contributes
                   offset = 0.0)                          # accept if ΔH ≤ offset; Morpheus yield Y ≡ offset = -Y
 ```
 
 - `per_length = true` divides by the lattice/neighborhood constant so energies are per unit
-  boundary length (square orders 1–4: 1.273, 3.074, 5.620, 11.31; computed for any relation).
+  boundary length (square orders 1–4: 1.273, 3.074, 5.620, 11.31; computed for any neighborhood).
   The constant is `CorePotts.per_length_scale(spec, lattice)`: the mean number of unordered
   pairs that cross a unit length (2D) or unit area (3D) of a straight interface,
   `ρ ⟨|cos θ|⟩ Σₒ ‖o‖ / 2`, with `⟨|cos θ|⟩ = 2/π` in 2D and `1/2` in 3D and site density
   `ρ` (1 square and cubic, `2/√3` hex). Compilation folds `1/c` into the term as a number.
   For `NeighborOrder` 1–8 it is within 0.05 % of Morpheus's square, hex and cubic
   tables (§12.9).
-  `contacts(r; per_length = true)` uses relation `r`; `surface(; per_length = true)` and
-  `surface(c; per_length = true)` use the surface relation. A `Weighted` or asymmetric
-  relation and a 1D lattice are compile errors.
+  `contacts(r; per_length = true)` uses neighborhood `r`; `surface(; per_length = true)` and
+  `surface(c; per_length = true)` use the surface neighborhood. A `Weighted` or asymmetric
+  neighborhood and a 1D lattice are compile errors.
 - `per_length` lengths are in **lattice units** (one site spacing is 1), as Morpheus's
   node lengths are. `surface`, `volume` and contact pairs count sites and pairs, so an
   isotropic `@lattice spacing = (h, h)` does not change them or `per_length`; to get a
@@ -1003,8 +1032,36 @@ end
   `combine(T_source, T_target)` (default `min`), and medium never contributes.
 - At `T ≤ 0`: accept if `ΔH < offset`, reject if `>`, accept with probability ½ at equality
   (CompuCell3D convention).
-- Library one-liners: `Homophilic`, `Heterophilic`, `AdditiveAdhesion`, `Aspherity`,
-  `ExternalPotential`, `FreezeMotion(kind)`, `Haptotaxis(field)`.
+- Library one-liners: `HomophilicAdhesion`, `HeterophilicAdhesion`, `AdditiveAdhesion`,
+  `Aspherity`, `ExternalPotential`, `FreezeMotion(kind)`, `Haptotaxis(field)`.
+  **Implemented (#216)**, in `src/vocabulary.jl` beside `Volume` and `Chemotaxis`, under
+  full names as Morpheus and CompuCell3D use them (maintainer, 2026-12-09); each
+  generates the same code as its hand-written expansion (manual: Energy, Drives,
+  Constraints):
+  - `HomophilicAdhesion(a; strength = s)` ≡ `-s * min(a[owner], a[owner′])`,
+    `HeterophilicAdhesion(a₁, a₂; strength = s)` ≡ `-s * (min(a₁[owner], a₂[owner′]) +
+    min(a₂[owner], a₁[owner′]))`, `AdditiveAdhesion(a; strength = s)` ≡
+    `-s * (a[owner] + a[owner′]) / 2`: expressions for a contact term. The sign follows
+    Morpheus's documentation (`E = -s · min`; maintainer, 2026-12-09); Morpheus's
+    homophilic and heterophilic source adds `+s · min`, so their `strength = s` ports as
+    `-s`. Morpheus's `AddonAdhesion` returns `-(a s + a′ s′)/2`, the sign here, so its
+    `strength = s` ports as `s`. `AdditiveAdhesion` acts on
+    cell-medium contacts too (the medium reads 0); filter it with
+    `ifelse((owner != 0) & (neighbor_owner != 0), …, 0.0)` for Morpheus's one `Contact`
+    pair. The equilibrium-binding form (`equilibriumConstant`) is not built.
+  - `Aspherity(kinds…; target = α, strength = λ)` ≡
+    `cells(kinds…) => λ * (surface(; per_length = true) - α S(volume))^2`, with
+    `S = 2√(πV)` (2D) or `4π (3V/4π)^(2/3)` (3D), Morpheus's aspherity mode.
+  - `ExternalPotential(λ⃗; kinds)` ≡ `copy => Σ_{c ∈ new, old} λ⃗[c] · displacement(c)`
+    (gated by `kind[c] ∈ kinds`): a drive, because `centroid` is refused in energies. The
+    sign is CompuCell3D's (`ExternalPotentialPlugin.cpp`, center-of-mass form): a positive
+    component pushes toward lower coordinates. (An earlier draft of this section wrote
+    `-dot(λ⃗, centroid)`, the opposite sign.)
+  - `Haptotaxis(a; strength = s, kinds, protrusion, retraction)` ≡
+    `copy => ifelse(new != 0, -s a[target], 0) + ifelse(old != 0, s a[target], 0)`,
+    Morpheus's `haptotaxis.cpp`.
+  - `FreezeMotion(kinds…; when = c -> cond)` ≡ `!(frozen(new) | frozen(old))`, a
+    constraint, Morpheus's `freeze_motion.cpp`.
 
 ### 12.2 Motility and proposal-scope names
 
@@ -1012,9 +1069,9 @@ In `@drive`/`@bias`, in addition to `source`, `target`, `direction`:
 
 | Name | Meaning |
 |---|---|
-| `δcentroid[new]`, `δcentroid[old]` | centroid shift of the gaining / losing cell if the copy is accepted |
-| `normal` | outward surface normal at the target, from the contact relation |
-| `velocity[c]`, `displacement[c]` | tracked motility quantities (per MCS, since birth) |
+| `δcentroid[new]`, `δcentroid[old]` | centroid shift of the gaining / losing cell if the copy is accepted. **Implemented** as the vector `displacement(new)`, `displacement(old)` (no second name) |
+| `normal` | outward surface normal at the target, from the contact neighborhood |
+| `velocity[c]`, `displacement[c]` | tracked motility quantities (per MCS, since birth). Not built: they need a per-cell store of past centroids kept through division (engine work, #216). `displacement(c)` already names the copy's shift, so the since-birth quantity needs another name |
 
 ```julia
 @variables polarity(cell)::SVector{2,Float64} = zeros(2)
@@ -1041,10 +1098,24 @@ Either one switches the moment trackers on. Axes are checked against the lattice
 end
 ```
 
-(On periodic axes use a wrapped difference for the velocity.) The vector-valued names in
-the table and the library motility terms are still to come.
+(On periodic axes use a wrapped difference for the velocity.) `displacement(c)` without an
+axis is the vector of the shifts (the table's `δcentroid[c]`). `normal`, `velocity[c]`
+and `PersistentMotion` are still to come.
 
-Library: `DirectedMotion(direction; strength)`, `PersistentMotion(; memory, strength)`,
+Library: `DirectedMotion(d; strength, update_direction, kinds)` (**implemented**, #216,
+Morpheus's `directed_motion.cpp`: `copy => Σ_{c ∈ new, old, c ≠ 0} -μ[c] · u(c) ·
+normalize(d[c])`, with `u(c)` by `update_direction`: `:copy` (default,
+`source-to-target-norm`) `normalize(direction)`; `:centroid`
+(`cell-displacement-direction`) `normalize(displacement(c))`; `:mass`
+(`cell-mass-displacement`) `volume[c] · displacement(c)`, the volume before the copy.
+`normalize(0) = 0`, as Morpheus's `VDOUBLE::norm`. Each cell quantity in `d` and `μ` (a
+cell variable, or a built-in such as `kind` or `volume`) is read at each cell, so
+`strength = μ[kind]` is per kind; `θ[new]` and `kind[new]` there are refused. Morpheus's `protrusion`, `retraction`, `mode = "oriented"` and
+`surface-normal` are not built. The raw law
+`copy => -μ * Σ_c dot(d[c], displacement(c))` stays a hand-written line),
+`PersistentMotion(; memory, strength)` (not built: it
+needs per-cell state and an `@after_mcs` rule, so it is not one term; write the memory
+update and use `DirectedMotion(p; …)`),
 `Chemotaxis(c; law = Linear() | Saturating(s) | MichaelisMenten(K) | LogScaled(),
 mode = Extension() | Retraction() | Reciprocal() | Interface(filter))`.
 
@@ -1052,8 +1123,9 @@ mode = Extension() | Retraction() | Reciprocal() | Interface(filter))`.
 
 ```julia
 @observed begin
-    exposure(cell)  ~ sum(contact(c, n) for n in neighbors(c) if kind[n] == medium)
-    signal(cell)    ~ sum(delta[n] * contact(c, n) for n in neighbors(c)) / surface   # juxtacrine
+    exposure(cell)  ~ common_surface_area(id, 0)        # the interface with the medium
+    signal(cell)    ~ sum(delta[n] * common_surface_area(id, n)
+                          for n in neighbors(id)) / surface               # juxtacrine
     c_total(cell)   ~ integral(c)            # field integrated over the cell's sites
     c_mean(cell)    ~ mean(c)
     c_center(cell)  ~ c[centroid]
@@ -1061,9 +1133,76 @@ mode = Extension() | Retraction() | Reciprocal() | Interface(filter))`.
 end
 ```
 
-- `neighbors(c)` iterates distinct neighbouring cells (face-sharing under the contact
-  relation); `contact(c, n)` is their shared interface length. Built once per MCS at the
-  boundary, so there is no hot-path cost.
+- **Implemented (#172): `neighbors(r)` and `common_surface_area(a, b)`.** The name
+  `common_surface_area` follows the maintainer ruling of 2026-12-09: the shared-interface
+  quantity has this one name, here and in the `interfaces(cell, cell)` terms of #173
+  (earlier drafts wrote `contact(c, n)`).
+  - `neighbors(r; medium = false, max_neighbors)` is a fold domain: the distinct alive
+    cells that touch the cell reference `r` names (`id`, a `CellRef` variable,
+    `sibling(k)`, a fold's cell) over the contact neighborhood. The folds are those of a
+    population (`sum`, `mean`, `count`, `any`, `all`, `minimum`, `maximum`, `argmax`,
+    `only`); the elements come in increasing cell number.
+  - **The medium (ruling of 2026-12-09).** By default the medium is not an element, and
+    `common_surface_area(id, 0)` reads the interface with it. With `medium = true` the
+    medium is one more element, the reference 0, first, and only when the cell touches
+    the medium. There `common_surface_area(id, n)` is the interface with the medium, a cell
+    variable `x[n]` reads 0 and `kind[n]` is the medium kind; so
+    `sum(common_surface_area(id, n) for n in neighbors(id; medium = true))` is the
+    perimeter on an unweighted neighborhood. An `argmax` over it may return 0 (the medium).
+    `max_neighbors` counts cells only; the medium element takes no slot.
+  - **Porting notes.** CompuCell3D's `NeighborTracker` lists the medium as a `None` entry:
+    a loop with an `if neighbor:` guard is the default form, and a loop that counts the
+    list (`len`) or has a medium branch is `medium = true` (or `common_surface_area(id, 0)`
+    for the medium alone). Morpheus's `NeighborhoodReporter` includes the medium unless
+    `noflux-cell-medium` is set: its default is `medium = true`.
+  - **Scope: a neighbors fold reads like a fold over a neighborhood (a site gather), not like
+    `cells(k)`.** Bare names in the body keep naming the enclosing cell, and the neighbor
+    is read through the bound reference: `x[n]`, `kind[n]`,
+    `common_surface_area(id, n)`. So
+    `sum(common_surface_area(id, n) * (u[n] - u) for n in neighbors(id))` is a flux
+    between touching cells. In a fold over `cells(k)` the bare names and `id` name the
+    element instead; read that way, `u[n] - u` and `common_surface_area(id, n)` would be
+    0 for every neighbor, without an error. A body that reads a bare cell quantity and
+    never names `n` (`sum(volume for n in neighbors(id))`) gets a construction warning,
+    because it is the cell's own value times its neighbor count.
+  - `argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of
+    longest interface (the lowest number among ties, so the medium wins a tie when it is
+    an element), or 0 for a cell without neighbors. Over an empty set (no neighbors, and
+    no medium element), `sum` and `count` are 0, `mean` is 0, `minimum` is `typemax`
+    (`Inf`), `maximum` is `typemin` (`-Inf`), `any` is `false` and `all` is `true`;
+    `only` fails the run unless exactly one element matches.
+  - `common_surface_area(a, b)` is the sum of the contact neighborhood's weights over the
+    links between the two cells; on an unweighted neighborhood it is the number of contact
+    links. `common_surface_area(a, 0)` is the interface with the medium. On the contact
+    neighborhood that `surface` uses,
+    `sum(common_surface_area(id, n) for n in neighbors(id)) + common_surface_area(id, 0)`
+    equals `surface`.
+  - They are read between sweeps only: cell updates and cell equations, lifecycle
+    conditions, `@remove` destinations (`@remove … sites => heir` with
+    `heir ~ argmax(common_surface_area(id, n) for n in neighbors(id))`, or the `argmax`
+    written in the rule), `@remove` and `@transition` values, division planes, link rules,
+    `@observed`; cell equations include `Adaptive` integration. In energies, drives,
+    constraints, on-copy updates and the temperature they are a `PottsCompileError`.
+    Division state rules and `@create` values are a `PottsCompileError` too: they run in a
+    lifecycle round, which reads the table from before the round, so the parent's row
+    predates the split and a new cell has no row. In a model with a
+    `@remove … sites => ref` rule, division planes and `@transition` values are a
+    `PottsCompileError` as well: a destination that divides or changes kind in the same
+    MCS does so in a replay round after the join, when its row still lists the removed
+    cell (D-392).
+  - The engine is the CorePotts contact table (`empty_contacts`, `ContactPhase`), one
+    lockless launch on every backend, with rows sorted by neighbor number. It is rebuilt
+    from σ as `integral(x)` is refreshed: after each σ-moving entry (the sweep, the
+    lifecycle, a `@convert_sites` pass) when a later entry of the MCS reads it, at the MCS
+    boundary and at init. A model that reads neither name has no table and compiles as
+    before; one that reads them only in `@observed` stores none (`getu` rebuilds it from
+    the saved σ).
+  - `max_neighbors` defaults to 16 in 2D and 32 in 3D; the largest value among a model's
+    reads applies. A cell that touches more cells sets `STATUS_CONTACT_OVERFLOW` in the
+    model status word, and the run ends with `ReturnCode.Failure` and a warning naming
+    `max_neighbors` and the MCS at the next host read (as D-150 and D-383).
+  - Planned: `contact_point(a, b)` (per-pair sums of the contact points),
+    `Pre(neighbors)`, a `neighborhood` keyword and `per_length`.
 - Reductions over a cell's sites (`sum`, `mean`, `integral`, `maximum`, …) and over
   populations are maintained or recomputed at the boundary as the compiler decides.
   **Implemented: `integral(x)`.**
@@ -1119,12 +1258,17 @@ covariance:
 - `eccentricity`: `√(1 − λ_min/λ₁)`, 0 for a round cell or a single site. It is defined
   on the covariance only. In 2D the in-plane inertia tensor has the same two eigenvalues
   (its axes exchanged), so the value is the same. In 3D the inertia tensor has the
-  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio.
+  eigenvalues `λ₂ + λ₃`, `λ₁ + λ₃`, `λ₁ + λ₂`, which give a different ratio. In 2D it is
+  computed as `ε² = 2R/(τ + R)`, with `τ = C_xx + C_yy` and
+  `R = √((C_xx − C_yy)² + 4C_xy²)` formed from the exact integer sums, because the direct
+  form cancels near a round cell (D-381, amended for #173).
 - `orientation`: the angle of the major axis to the x axis, `atan(2C_xy, C_xx − C_yy)/2`, in
   `(−π/2, π/2]`. An axis has no sign, so the angle jumps at ±π/2; write terms in `2θ`
   (`ε cos(2(orientation − θ₀))`) to be continuous. It is 0 when the axis is undefined. 2D
   only: a model on a 3D lattice that reads it is refused at `mtkcompile`, and a query
-  `sol[orientation]` is refused too.
+  `sol[orientation]` is refused too. Both arguments of `atan` are formed from the exact
+  integer sums, so the angle keeps its precision near a round cell and is the long axis
+  that `axis_distance` measures from (D-381, amended for #225).
 - `polar_moment`: `Σ |x − x̄|²` over the cell's sites (each site counts once), the moment of
   inertia about the axis normal to the plane through the centroid in 2D. For a filled
   ellipse with semi-axes `a`, `b` it is about `A(a² + b²)/4`, `A = πab`. Its numerator is
@@ -1132,7 +1276,10 @@ covariance:
 
 The four descriptors form `V m2 − m1 m1ᵀ` in `Int64`. It holds a compact cell of up to
 about 4·10⁶ sites in 2D and 2·10⁷ in 3D, and a one-site-wide rod up to about 10⁵ sites
-long. A larger cell overflows without a warning (a kernel cannot throw).
+long. The stable 2D `eccentricity` also adds these terms (up to about twice their trace),
+which lowers its bounds to about 3·10⁶ sites for a compact cell on a hexagonal lattice and
+about 8·10⁴ sites for a one-site-wide rod. A larger cell overflows without a warning (a
+kernel cannot throw).
 
 Each is exact per copy in a cell energy (`CorePotts.<name>_after`, the target site added to
 `new` and removed from `old`). In the copy scope (drives, constraints, on-copy updates),
@@ -1140,6 +1287,45 @@ Each is exact per copy in a cell energy (`CorePotts.<name>_after`, the target si
 descriptor before the copy, 0 for the medium. A reference (`x[partner]`) cannot read them;
 keep the value in a cell variable between sweeps. A query of a descriptor on a model that
 reads none (so keeps no moment trackers) is refused with that remedy.
+
+**Implemented (W5.3d, D-386):** an `interfaces(k₁, k₂) => E` term sums `E` over every pair
+of touching cells `a`, `b` of those kinds, once, on a 2D lattice. The model keeps a
+per-pair contact store (D-383) of `max_neighbors` slots per cell, and in `E`:
+
+- `common_surface_area` (or `common_surface_area(a, b)`): the number of links of the pair
+  in the `contact` neighborhood.
+- `interface_centroid`: the pair's mean contact point, the mean of the midpoints of its
+  links. It is read only as the argument of `axis_distance`.
+- `axis_distance(c, interface_centroid)`, for `c` = `a` or `b`: the distance of that point
+  from the long axis of `c` through its centroid, `|r × â|`, with `r` the offset of the
+  point from the centroid and `â` the unit major axis that `orientation` reports. It is
+  Zajac's `r sin θ` (12b Eq. 2), taken at the mean contact point, the provisional reading
+  of D-386; a per-link average of `r sin θ` is only a test reference.
+
+Zajac's contact cost is
+`interfaces(cell, cell) => -common_surface_area * (α * eccentricity[a] *
+axis_distance(a, interface_centroid)) * (α * eccentricity[b] * axis_distance(b,
+interface_centroid))`. The energy change of a copy recomputes every pair of `old` and
+`new`, before and after, from the store and the moment sums. It is exact on
+`SequentialCPM`, and on `CheckerboardCPM` on one thread or for a phase of at most 256
+blocks (D-370). With more threads or on a device, `CheckerboardCPM` reads other cells
+live. On 4 CPU threads the accepted energy change matched the trajectory's to 2e-12.
+
+On a device at the default settings, an `interfaces` term is relatively exact only to
+about 10 % of the term's own energy change. The reason: a copy changes the moments of its
+cells, and with them every pair of those cells. A work item about one cell away reads
+those moments live in the same phase, and neither copy counts the joint change of a pair
+they share. On a 256² tiling of 18-site cells (ROCm, 20 MCS, 16 seeds) the error was 4.7
+to 13 % of the term's own change, or 0.6 to 1.4 % of the total; on a 36 × 30 tiling it
+reached 11 % of the total. The workaround is `CheckerboardCPM(; region = 3)`, which keeps
+the work items 21 sites apart: the error falls to Float32 rounding, and a run takes about
+10 times as long on that lattice (2.1 s against 0.2 s for 20 MCS).
+
+The limits are enforced: a model with an `interfaces` term cannot have `@divide`,
+`@transition`, `@create`, `@remove` or `@convert_sites` yet; a cell that touches more than
+`max_neighbors` cells within one MCS fails the run; a weighted `contact` neighborhood is
+refused; and a term that is not symmetric in `a` and `b` takes the mean of its two orders
+when a pair matches the filter in both orders.
 
 ### 12.5 Fields
 
@@ -1275,17 +1461,30 @@ end
 
 ```julia
 @divide cells(tumor) when = clock >= τ,
-    along = normal(o),                       # plane from a cell vector o(cell)[1:2]
+    normal = o,                              # plane from a cell vector o(cell)[1:2]
     clock => (daughter == 1 ? 0.0 : rand(Uniform(0, 1)))   # `daughter` index; parent via Pre
 @create tumor at = density(ρ(position)), when = rand(Bernoulli(p))
-@retire cells(tumor) when = volume < 2, sites => neighbors    # planned; => medium works
+@remove cells(tumor) when = volume < 2,
+    sites => argmax(common_surface_area(id, n) for n in neighbors(id))   # longest interface
 @terminate when = count(cells(tumor)) == 0
 ```
 
-`side = RandomSide()` (default, CompuCell3D) or `CanonicalSide()`; `along =
-minor_axis()` / `major_axis()` / `RandomPlane()` / `normal(v)`, with `v` a cell-scope
-vector expression (`normal(o)`, `normal(centroid() .- c₀)`; not normalized). Each
+`side = RandomSide()` (default, CompuCell3D) or `CanonicalSide()`; a named plane `along =
+minor_axis()` / `major_axis()` / `RandomPlane()` (an axis the plane contains), or its normal
+`normal = v`, with `v` a cell-scope vector expression (`normal = o`, `normal = centroid() .-
+c₀`; not normalized), not both (D-394). Each
 `@divide` rule has its own plane and side, also among rules of one kind (W2.4).
+The normal is evaluated before a daughter slot is allocated (D-385):
+- **Zero normal.** Every component exactly zero (in the plane's float type) skips the
+  division: no slot, no state rules, no count in `divisions` or `empty_daughters`.
+  `stats.lifecycle.zero_normal_skips` counts it, and the first skip of a solve warns.
+  The cell may divide in a later MCS; a transition in the same MCS still runs. A tiny
+  nonzero normal splits as the unit one (its scale is removed exactly, by a power of
+  two).
+- **NaN or ±Inf component.** The run fails: `CorePotts.DivisionNormalError` at the next
+  host read point.
+- **Empty daughter.** A daughter that gets no site (a 1-site cell) is known only after
+  the split; it still counts in `divisions` and `empty_daughters`.
 
 ### 12.7a Compartments (D-036, implemented)
 
@@ -1294,7 +1493,7 @@ vector expression (`normal(o)`, `normal(centroid() .- c₀)`; not normalized). E
     contacts => ifelse(cluster[owner] == cluster[owner′], Jint, J[kind, kind′])
     clusters(cytoplasm) => λc * (cluster_volume - Vc)^2 + λs * (cluster_surface - Sc)^2
 end
-@divide clusters(cytoplasm) when = cluster_volume >= 2Vc, mass => Split()
+@divide clusters(cytoplasm) when = cluster_volume >= 2Vc, mass => Halve()
 PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
 ```
 
@@ -1322,17 +1521,24 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     (the members already divide with the cluster).
   - Each `@divide` rule has its own plane (`along`) and side, also among the rules of one
     domain (W2.4).
+  - A cluster's plane is evaluated at its root from the cluster's moments, before slots
+    are allocated. A zero normal skips the whole cluster division (D-385, §12.7), counted
+    once at the root. The fired rule still claims the members, as a deferred cluster
+    division does: no member divides in that MCS, neither with the cluster nor by its own
+    `cells(…)` rule (maintainer, 2026-12-09), and the members' dropped divisions are not
+    counted. Their transitions run. A NaN or ±Inf component fails the run.
 
 ### 12.7b `sibling` and `birth` serials (D-066, D-245)
 
 - `sibling(k)` is the alive member of kind `k` of the cell's cluster; with several, the
   one with the lowest `birth` (the oldest).
 - `birth` is a cell's monotone serial, never reused. A model without divisions or
-  `@convert` has none: `birth` is the slot.
+  `@convert_sites` has none: `birth` is the slot.
 - **Kept only when read.** A dividing model keeps serials only when it reads them: bare
-  `birth`, `birth[ref]`, `sibling`, or any `@convert`. `members` and `root` do not count.
-  Otherwise the state has no `birth` column, and reading `birth` or `sibling` after the
-  run (`sol[birth]`) is an `ArgumentError`. To record serials, declare them in the model:
+  `birth`, `birth[ref]`, `sibling`, or any `@convert_sites`. `members` and `root` do not
+  count. Otherwise the state has no `birth` column, and reading `birth` or `sibling` after
+  the run (`sol[birth]`) is an `ArgumentError`. To record serials, declare them in the
+  model:
 
   ```julia
   @observed bth(cell) ~ birth
@@ -1346,7 +1552,7 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
   ```julia
   tiles = Tiling((5, 5); spacing = 1, region = (3:28, 3:28), kinds = [:dark, :light])
   seeds = Scattered(6, (3, 3); region = (2:29, 2:29), kinds = [:dark], seed = 1)
-  op = layout(overlay(Frame(:wall), seeds), (30, 30))  # [ownership => σ, kind => kinds]
+  op = layout(overlay(Border(:wall), seeds), (30, 30))  # [ownership => σ, kind => kinds]
   prob = PottsProblem(sys, op, (0, 100))              # or layout(…, sys): its lattice
   ```
 
@@ -1362,9 +1568,9 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     `StableRNG(seed)` (`seed` is a `UInt64`). It throws an `ArgumentError` when the boxes
     cannot fit, and also when placement jams: that happens near half of the densest
     packing, so a feasible dense request can throw. Like every layer it overwrites
-    earlier ones, so keep it off a `Frame` with a `region` (as above).
-  - `Frame(kind; width = 1)`: one cell owning every site within `width` of the edge of
-    each closed axis. Periodic axes have no edge: on `(Periodic(), Closed())` the frame is
+    earlier ones, so keep it off a `Border` with a `region` (as above).
+  - `Border(kind; width = 1)`: one cell owning every site within `width` of the edge of
+    each closed axis. Periodic axes have no edge: on `(Periodic(), Closed())` the border is
     two walls that are still one (frozen) cell; all-periodic is an error. On a lattice
     with a domain (P6.1a2) it paints the domain boundary instead: every in-domain site
     within Chebyshev distance `width` (lattice indices, through the wrap on periodic axes)
@@ -1427,9 +1633,9 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
 | Topic | Rule |
 |---|---|
 | Neighbor order | `NeighborOrder(k)` cumulative distance shells |
-| Proposals | `SequentialCPM`: a uniform **mobile target** site, then a uniform **offset** from the proposal relation gives the **source**; an off-lattice, frozen or same-owner source consumes the attempt, and one MCS is `N_mobile` attempts. `SequentialCPM(; skip_interior = true)`: the same law, with the interior (null) picks skipped exactly. `CheckerboardCPM`: every site is a target once per MCS (colours in random order; frozen targets are null), with the same uniform source offset |
+| Proposals | `SequentialCPM`: a uniform **mobile target** site, then a uniform **offset** from the proposal neighborhood gives the **source**; an off-lattice, frozen or same-owner source consumes the attempt, and one MCS is `N_mobile` attempts. `SequentialCPM(; skip_interior = true)`: the same law, with the interior (null) picks skipped exactly. `CheckerboardCPM`: every site is a target once per MCS (colours in random order; frozen targets are null), with the same uniform source offset |
 | Contact H | unordered pairs counted once |
-| Surface | unlike-neighbour pairs within the surface relation, no lattice factor |
+| Surface | unlike-neighbour pairs within the surface neighborhood, no lattice factor |
 | Acceptance | `ΔH ≤ offset` → accept, else `exp(-(ΔH - offset)/T)`; T ≤ 0 tie → ½ |
 | Temperature | per-cell ≥ per-kind ≥ global precedence; `combine` default `min` |
 | External potential | `H = Σ λ⃗·x_COM`; positive component pushes toward negative coordinates |
@@ -1441,7 +1647,7 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
 **Pair-counting notes (topology audit §2.4, §7).** Potts counts each unordered
 unlike-owner pair once and applies no lattice factor, to contacts or to `surface`.
 - **CC3D, Artistoo, TST, Chaste** also count each pair once in contact ΔH, so their `J`
-  maps 1:1 to `contacts => J` at the same relation (CC3D `NeighborOrder(k)` ↔ ours).
+  maps 1:1 to `contacts => J` at the same neighborhood (CC3D `NeighborOrder(k)` ↔ ours).
 - **Morpheus `boundaryLengthScaling`.** Morpheus counts once but divides by a
   lattice- and order-specific constant (Magno, Grieneisen & Marée 2015), so `J` and
   `surface` are per node length. The default is `norm` since Morpheus 2.3, with

@@ -10,11 +10,11 @@ PrecompileTools.@setup_workload begin
     )
 
     PrecompileTools.@compile_workload begin
-        encode_frame(frame, CellTypeEncoding())
+        encode_frame(frame, KindEncoding())
         encode_frame(frame, CellIdentityEncoding())
         encode_frame(frame, ChannelEncoding(key))
         _boundary_segments(frame)
-        inspection_label(frame, CellTypeEncoding(), CartesianIndex(2, 2))
+        inspection_label(frame, KindEncoding(), CartesianIndex(2, 2))
         render_frame_conformance(frame)
     end
 end

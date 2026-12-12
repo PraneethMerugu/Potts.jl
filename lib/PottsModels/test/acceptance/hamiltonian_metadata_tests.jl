@@ -37,7 +37,7 @@
 #     properties `hamiltonian`, `drives`, `constraints`, `temperature` and `proposal` are
 #     the system's: `hamiltonian` and `drives` equal the accessors, `constraints` has one
 #     entry per `@constraint`, `temperature` is the `@sweep` temperature as written (the
-#     declared symbol `T`), `proposal` the `@relations proposal` relation. It is present on
+#     declared symbol `T`), `proposal` the `@neighborhoods proposal` relation. It is present on
 #     `mtkcompile(sys)` (the `CompiledPottsSystem` itself) and on its `.sys`'s inner System,
 #     and describes the merged model after `extend` (never the base's stale payload). `show`
 #     of the payload names `PottsSweepSpec`. Other metadata keys behave as before on the
@@ -112,7 +112,7 @@ const BUILTINS = Set(
         μ = 0.25
     end
     @lattice Lattice((6, 6); boundary = Periodic(), neighborhood = VonNeumann(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(dark) => λd * (volume - Vd)^2
         cells(light) => λl * (volume - Vl)^2

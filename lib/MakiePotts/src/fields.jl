@@ -242,7 +242,8 @@ See also [`fieldplot`](@ref).
 function Makie.preferred_axis_type(::Type{<:FieldPlot}, solution, field)
     return ndims(field_frames(solution, field).series) == 4 ? Makie.LScene : Makie.Axis
 end
-function Makie.preferred_axis_attributes(::Type{Makie.Axis}, ::Type{<:FieldPlot})
+# Makie asks with the plot, not its type: a new axis gets `DataAspect()`
+function Makie.preferred_axis_attributes(::Type{Makie.Axis}, ::FieldPlot)
     return (aspect = Makie.DataAspect(),)
 end
 

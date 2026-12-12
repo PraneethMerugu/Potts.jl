@@ -460,7 +460,7 @@ end
     elseif mode == :energy
         @energy cells(A) => μ * volume
     else
-        @relations proposal = Moore(1)
+        @neighborhoods proposal = Moore(1)
     end
     @sweep Metropolis(; temperature = 1.0)
 end

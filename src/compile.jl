@@ -52,7 +52,9 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     edge_terms::Vector{Tuple{Symbol, Any}}
     # (ordered relationship, E(a, pivot, b, angle, curvature))
     angle_terms::Vector{Tuple{Symbol, Any}}
-    edge_vars::Dict{Symbol, Vector{Any}}              # relationship → its edge variables
+    # (domain with resolved kinds, E(a, b, common_surface_area, axis distances, …)), D-386
+    interface_terms::Vector{Tuple{InterfaceDomain, Any}}
+    edge_vars::Dict{Symbol, Vector{Any}}              # relationship → its link variables
     link_rules::Vector{LinkRule}
     uses_surface::Bool
     # `st.cell.cluster` and `cluster_volume`
@@ -68,7 +70,7 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     # ctx relation name → spec (excl. contact)
     relations::Dict{Symbol, Any}
     contact_spec::Any
-    # `@relations proposal = …`, or `VonNeumann(1)`
+    # `@neighborhoods proposal = …`, or `VonNeumann(1)`
     proposal_spec::Any
     gather_names::Dict{Any, Symbol}
     footprint::Footprint
@@ -106,9 +108,9 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     pieces_hex::Bool
     # cell serials (D-066 item 3): whether the model reads `birth`, directly
     # (`birth`, `birth[ref]`) or through `sibling` (its lowest-birth rule, E5) or a
-    # `@convert` pass (whose `from`/`to` default to `sibling(k)`). A dividing model that
-    # reads none of them carries no `birth` column, so neither the lifecycle nor a
-    # `@convert` pass runs the serial pass (`_tracks_births`)
+    # `@convert_sites` pass (whose `from`/`to` default to `sibling(k)`). A dividing model
+    # that reads none of them carries no `birth` column, so neither the lifecycle nor a
+    # `@convert_sites` pass runs the serial pass (`_tracks_births`)
     uses_birth::Bool
     # the lowered field groups (`GroupSpec`s, fields.jl), by partition and state type: the
     # group of all fields in Float64 is lowered here, and problems reuse it; never read by
@@ -213,6 +215,7 @@ const _PROPOSAL_BUILTINS = (
 const _EDGE_BUILTINS = (:a, :b, :distance)
 const _ANGLE_BUILTINS = (:a, :b, :pivot, :angle, :curvature)
 const _LINK_BUILTINS = (:a, :b, :distance, :mcs)
+const _INTERFACE_BUILTINS = (:a, :b, :common_surface_area, :interface_centroid)
 # bound only in an angle term
 const _ANGLE_ONLY = (:pivot, :angle, :curvature)
 # Whether `x` reads the moment trackers (`m1`, `m2`): a centroid or a shape descriptor
@@ -238,6 +241,15 @@ end
 function _angle_only_error(n, what)
     return PottsCompileError(
         "`$n` is bound only in angle terms (`angles(rel) => …`), not in $what"
+    )
+end
+# The names of the pair of an `interfaces` term, bound there only. Between sweeps
+# `common_surface_area` is left to its between-sweep meaning (#172).
+_interface_only(n, between_copies) =
+    n === :interface_centroid || (n === :common_surface_area && !between_copies)
+function _interface_only_error(n, what)
+    return PottsCompileError(
+        "`$n` is bound only in interfaces terms (`interfaces(k1, k2) => …`), not in $what"
     )
 end
 
@@ -296,6 +308,15 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
         )
         x = Symbolics.substitute(_unwrap(x), ints; fold = Val(false))
     end
+    # neighbor folds and `common_surface_area` (#172) read the contact table, exact between
+    # sweeps
+    between_copies || !_reads_neighbors(x) || throw(
+        PottsCompileError(
+            "`neighbors(…)` and `common_surface_area(a, b)` are not available in $what: \
+                they read the contact table, exact between sweeps, for cell updates and \
+                equations, lifecycle rules, link rules and @observed"
+        )
+    )
     x, pops = _strip_populations(x)
     for p in pops                                  # population bodies have their own scope
         n, body, cond = arguments(p)
@@ -314,6 +335,8 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
             throw(PottsCompileError("a primed site variable `x′` (its value at the pair's \
                 other site) is only available in contact terms, not in $what"))
         n in _ANGLE_ONLY && !(n in allowed) && throw(_angle_only_error(n, what))
+        _interface_only(n, between_copies) && !(n in allowed) &&
+            throw(_interface_only_error(n, what))
         n in allowed ||
             throw(PottsCompileError("`$n` is not available in $what \
                 (available: $(join(_visible(allowed), ", ")); index `owner`, `kind`, \
@@ -322,6 +345,8 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
     for (r, n) in _uses(x)
         r === :builtin && n in _ANGLE_ONLY && !(n in allowed) &&
             throw(_angle_only_error(n, what))
+        r === :builtin && _interface_only(n, between_copies) && !(n in allowed) &&
+            throw(_interface_only_error(n, what))
         r === :builtin && !(n in allowed) && !(n in _INDEXABLE) &&
             throw(PottsCompileError("`$n` is not available in $what \
                 (available: $(join(_visible(allowed), ", ")))"))
@@ -337,33 +362,36 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
     return nothing
 end
 
-# Relationships: names are unique; each edge variable belongs to one relationship,
-# named by its scope (`rest(bond)`) or, with a single relationship, `rest(edge)`.
+# Relationships: names are unique; each link variable belongs to one relationship,
+# named by its scope (`rest(bond)`) or, with a single relationship, `rest(link)`.
 function _relationships(sys::PottsSystem)
     rels = _p(sys, :relationships)
     names = [r.name for r in rels]
     for (i, n) in enumerate(names)
         n in view(names, 1:(i - 1)) &&
             throw(PottsCompileError("@relationship `$n` is declared twice"))
-        n in SCOPES && throw(
+        # `edge` was the link scope keyword before v0.5 (D-394): it stays refused, so that
+        # `x(edge)` never names a relationship
+        (n in SCOPE_KEYWORDS || n === :edge) && throw(
             PottsCompileError(
                 "@relationship `$n`: the name is a variable scope " *
-                    "($(join(SCOPES, ", "))); choose another"
+                    "($(join(SCOPE_KEYWORDS, ", ")), and `edge` before v0.5); choose " *
+                    "another"
             )
         )
     end
     edge_vars = Dict{Symbol, Vector{Any}}(n => Any[] for n in names)
-    edge_rel = Dict{Symbol, Symbol}()                 # edge variable name → relationship
+    edge_rel = Dict{Symbol, Symbol}()                 # link variable name → relationship
     for x in _p(sys, :variables)
         i = info(x)
-        i.role === :edge || continue
+        i.role === :link || continue
         r = get(i.options, :relationship, nothing)
         if r === nothing
             isempty(names) &&
-                throw(PottsCompileError("edge variable `$(i.name)` needs a @relationship"))
+                throw(PottsCompileError("link variable `$(i.name)` needs a @relationship"))
             length(names) == 1 || throw(
                 PottsCompileError(
-                    "edge variable `$(i.name)(edge)` is ambiguous: the model has " *
+                    "link variable `$(i.name)(link)` is ambiguous: the model has " *
                         "relationships $(join(names, ", ")); name one as its scope, e.g. \
                             `$(i.name)($(first(names)))`"
                 )
@@ -373,7 +401,7 @@ function _relationships(sys::PottsSystem)
             r in names || throw(
                 PottsCompileError(
                     "variable `$(i.name)($r)`: `$r` is neither a scope \
-                        ($(join(SCOPES, ", "))) nor a @relationship" *
+                        ($(join(SCOPE_KEYWORDS, ", "))) nor a @relationship" *
                         (isempty(names) ? "" : " (the model has $(join(names, ", ")))")
                 )
             )
@@ -384,7 +412,7 @@ function _relationships(sys::PottsSystem)
     return rels, edge_vars, edge_rel
 end
 
-# An angle term reads the triple's static values and its geometry: no edge variable (a
+# An angle term reads the triple's static values and its geometry: no link variable (a
 # triple has two links), nothing a copy changes, no references
 function _check_angle_term(E, d, relationships)
     r = findfirst(x -> x.name === d.relationship, relationships)
@@ -401,10 +429,10 @@ function _check_angle_term(E, d, relationships)
     _check_names(E, _ANGLE_BUILTINS, "an angle term")
     _check_static(_strip_populations(E)[1], "an angle term")
     for (role, n) in _uses(E)
-        role === :edge && throw(
+        role === :link && throw(
             PottsCompileError(
-                "angles($(d.relationship)) reads the edge variable `$n`; an angle term \
-                    spans two links, so it reads no edge variable"
+                "angles($(d.relationship)) reads the link variable `$n`; an angle term \
+                    spans two links, so it reads no link variable"
             )
         )
     end
@@ -412,6 +440,129 @@ function _check_angle_term(E, d, relationships)
         PottsCompileError(
             "angle terms reading neighbors are not supported; read neighbors in a \
                 `cells(…)` or `contacts` term instead"
+        )
+    )
+    return nothing
+end
+
+# An `interfaces` term reads the pair's link count, its mean contact point through
+# `axis_distance(a|b, interface_centroid)`, and static values and moment descriptors of `a`
+# and `b` (D-386): no link variable, nothing else a copy changes, no fold over a relation.
+# 2D only (a long axis needs `orientation`, D-381).
+function _check_interface_term(E, d::InterfaceDomain, ndims::Int)
+    ndims == 2 || throw(
+        PottsCompileError(
+            "interfaces(…) is defined on 2D lattices only: `axis_distance` reads a cell's \
+                long axis, the axis of `orientation` (D-381)"
+        )
+    )
+    (0 in d.kinds_a || 0 in d.kinds_b) && throw(
+        PottsCompileError(
+            "interfaces(…) cannot include the medium kind (kind 0); list only cell kinds \
+                (a contact with the medium is a `contacts` term)"
+        )
+    )
+    _check_names(E, _INTERFACE_BUILTINS, "an interfaces term")
+    _check_static(_strip_populations(E)[1], "an interfaces term")
+    for (role, n) in _uses(E)
+        role === :link && throw(
+            PottsCompileError(
+                "an interfaces term reads the link variable `$n`; link variables belong \
+                    to the links of a relationship, read in `links(…)` terms"
+            )
+        )
+    end
+    isempty(_gathers(E)) || throw(
+        PottsCompileError(
+            "interfaces terms reading neighbors are not supported; read neighbors in a \
+                `cells(…)` or `contacts` term instead"
+        )
+    )
+    # `interface_centroid` only as the point of `axis_distance(a|b, interface_centroid)`
+    ic = _unwrap(B.interface_centroid)
+    _walk(_unwrap(E)) do y
+        iscall(y) || return
+        operation(y) === axis_distance || return
+        c, q = arguments(y)
+        (isequal(c, _unwrap(B.a)) || isequal(c, _unwrap(B.b))) &&
+            isequal(q, ic) && return
+        throw(
+            PottsCompileError(
+                "`axis_distance($(Symbolics.wrap(c)), $(Symbolics.wrap(q)))`: write \
+                    `axis_distance(a, interface_centroid)` or \
+                    `axis_distance(b, interface_centroid)`, the distance of the pair's \
+                    mean contact point from the long axis of `a` or `b`"
+            )
+        )
+    end
+    bare = Ref(false)
+    _walk_bare_centroid(_unwrap(E), ic, bare)
+    bare[] && throw(
+        PottsCompileError(
+            "`interface_centroid` is the pair's mean contact point: read it through \
+                `axis_distance(a, interface_centroid)` or \
+                `axis_distance(b, interface_centroid)`"
+        )
+    )
+    return nothing
+end
+# whether `interface_centroid` appears outside `axis_distance`
+function _walk_bare_centroid(x, ic, found::Ref{Bool})
+    found[] && return nothing
+    isequal(x, ic) && (found[] = true; return nothing)
+    x isa SymbolicUtils.BasicSymbolic && iscall(x) || return nothing
+    operation(x) === axis_distance && return nothing
+    foreach(y -> _walk_bare_centroid(_unwrap(y), ic, found), arguments(x))
+    return nothing
+end
+
+# A model with an `interfaces` term keeps a per-pair contact store (CorePotts
+# `ContactPairs`) over its `contact` relation, which no lifecycle event or conversion pass
+# rebuilds yet, and whose columns and relation take reserved names. The store counts each
+# link once, so the relation must be unweighted.
+function _check_interface_model(sys::PottsSystem, contact_spec, converts)
+    # every source of a lifecycle phase (`_has_lifecycle_rules`, the test that builds
+    # `prob.f.lifecycle`) and `@convert_sites`; #215 lifts this
+    if _has_lifecycle_rules(sys) || !isempty(converts)
+        what = [
+            isempty(_p(sys, :divisions)) ? nothing : "@divide",
+            isempty(_p(sys, :transitions)) ? nothing : "@transition",
+            isempty(_p(sys, :creates)) ? nothing : "@create",
+            isempty(_p(sys, :removals)) ? nothing : "@remove",
+            isempty(converts) ? nothing : "@convert_sites",
+        ]
+        filter!(!isnothing, what)
+        throw(
+            PottsCompileError(
+                "a model with an `interfaces(…)` term cannot have $(join(what, ", ")) \
+                    yet: the per-pair contact store it reads is not rebuilt when cells \
+                    are divided, created, removed or change their kind"
+            )
+        )
+    end
+    haskey(_p(sys, :relations), :contact_pairs) && throw(
+        PottsCompileError(
+            "the neighborhood name `contact_pairs` is reserved for the per-pair contact \
+                store of `interfaces(…)` terms; choose another name"
+        )
+    )
+    for x in _p(sys, :variables)
+        i = info(x)
+        i !== nothing && i.name in (:pair_cell, :pair_count, :pair_sum) && throw(
+            PottsCompileError(
+                "variable `$(i.name)`: the names `pair_cell`, `pair_count` and `pair_sum` \
+                    are the columns of the per-pair contact store of `interfaces(…)` \
+                    terms; choose another name"
+            )
+        )
+    end
+    lat = core_lattice(_p(sys, :lattice))
+    r = CP.relation(contact_spec, lat)
+    (r.weights === nothing || all(isone, r.weights)) || throw(
+        PottsCompileError(
+            "interfaces(…) reads the per-pair contact store, which counts each link of the \
+                `contact` neighborhood once, but the neighborhood is weighted; use an \
+                unweighted `contact` neighborhood"
         )
     )
     return nothing
@@ -453,13 +604,13 @@ function _check_relationship_queries(exprs, relationships)
     return nothing
 end
 
-# An edge term or link rule of relationship `r` reads only `r`'s edge variables (another
+# A link term or link rule of relationship `r` reads only `r`'s link variables (another
 # relationship's payload has no slot for this link).
 function _check_edge_vars(x, r, edge_rel, what)
     for (role, n) in _uses(x)
-        role === :edge && edge_rel[n] !== r && throw(
+        role === :link && edge_rel[n] !== r && throw(
             PottsCompileError(
-                "$what reads `$n`, an edge variable of relationship `$(edge_rel[n])`"
+                "$what reads `$n`, a link variable of relationship `$(edge_rel[n])`"
             )
         )
     end
@@ -516,7 +667,7 @@ function _fold_per_length(sys::PottsSystem)
         else
             throw(
                 PottsCompileError(
-                    "$what: relation `$r` is not declared in @relations"
+                    "$what: neighborhood `$r` is not declared in @neighborhoods"
                 )
             )
         end
@@ -524,7 +675,7 @@ function _fold_per_length(sys::PottsSystem)
             CP.per_length_scale(spec, core_lattice(lat))
         catch err
             err isa ArgumentError || rethrow()
-            throw(PottsCompileError("$what (relation `$r`): $(err.msg)"))
+            throw(PottsCompileError("$what (neighborhood `$r`): $(err.msg)"))
         end
     end
     marker = _unwrap(PER_LENGTH_SURFACE)
@@ -599,14 +750,16 @@ function _compile_bound(
     site_terms = Any[]
     edge_terms = Tuple{Symbol, Any}[]
     angle_terms = Tuple{Symbol, Any}[]
+    interface_terms = Tuple{InterfaceDomain, Any}[]
     relationships, edge_vars, edge_rel = _relationships(sys)
     copy_sites, copy_cells = _copy_written_vars(sys)
     for e in _p(sys, :energies)
         d = e.domain
         _located(sys, e) do
             _check_energy_geometry(e.expr)
-            d isa Union{CellDomain, EdgeDomain, ContactDomain, AngleDomain} &&
-                _check_copy_reads(e.expr, d, copy_sites, copy_cells)
+            d isa Union{
+                CellDomain, EdgeDomain, ContactDomain, AngleDomain, InterfaceDomain,
+            } && _check_copy_reads(e.expr, d, copy_sites, copy_cells)
             _check_energy_refs(e.expr, d)
             if d isa CellDomain
                 0 in d.kinds &&
@@ -637,18 +790,29 @@ function _compile_bound(
                 end
             elseif d isa EdgeDomain
                 haskey(edge_vars, d.relationship) ||
-                    throw(PottsCompileError("edges($(d.relationship)): no \
+                    throw(PottsCompileError("links($(d.relationship)): no \
                         @relationship $(d.relationship)"))
-                _check_names(e.expr, _EDGE_BUILTINS, "an edge term")
-                _check_static(_strip_populations(e.expr)[1], "an edge term")
+                _check_names(e.expr, _EDGE_BUILTINS, "a link term")
+                _check_static(_strip_populations(e.expr)[1], "a link term")
                 _check_edge_vars(
                     e.expr, d.relationship, edge_rel,
-                    "edges($(d.relationship))"
+                    "links($(d.relationship))"
                 )
                 push!(edge_terms, (d.relationship, e.expr))
             elseif d isa AngleDomain
                 _check_angle_term(e.expr, d, relationships)
                 push!(angle_terms, (d.relationship, e.expr))
+            elseif d isa InterfaceDomain
+                _check_interface_term(e.expr, d, length(_p(sys, :lattice).dims))
+                push!(
+                    interface_terms, (
+                        InterfaceDomain(
+                            _all_kinds(sys, d.kinds_a), _all_kinds(sys, d.kinds_b),
+                            d.max_neighbors,
+                        ),
+                        e.expr,
+                    )
+                )
             elseif d isa SiteDomain
                 _check_names(e.expr, _SITE_BUILTINS, "a site term")
                 _check_static(_strip_populations(e.expr)[1], "a site term")
@@ -661,7 +825,8 @@ function _compile_bound(
                 push!(site_terms, e.expr)
             else
                 throw(PottsCompileError("unknown energy domain `$d`; expected `cells(…)`, \
-                    `clusters(…)`, `contacts(…)`, `edges(…)`, `angles(…)` or `sites`"))
+                    `clusters(…)`, `contacts(…)`, `links(…)`, `angles(…)`, \
+                    `interfaces(…)` or `sites`"))
             end
         end
     end
@@ -678,6 +843,7 @@ function _compile_bound(
         i === nothing && continue
         readers = Any[
             (E for (_, E) in cluster_terms)..., last.(edge_terms)..., last.(angle_terms)...,
+            last.(interface_terms)...,
             (
                 if i.role === :cell
                     (site_terms..., values(contact_terms)...)
@@ -755,9 +921,20 @@ function _compile_bound(
                 u.every == 1 ||
                     throw(PottsCompileError("`Every` does not apply to @on_copy updates: \
                         they run at every accepted copy"))
-                _check_names(u.eq.rhs, _PROPOSAL_BUILTINS, "an on-copy update")
-                _check_copy_geometry(u.eq.rhs, "an on-copy update")
-                _check_ref_sources(u.eq.rhs, "on-copy updates")
+                # a neighbor write's filter is evaluated at the copy, as its right side
+                w = _neighbor_write(u)
+                for x in (u.eq.rhs, (w === nothing ? () : (w.cond,))...)
+                    _check_names(x, _PROPOSAL_BUILTINS, "an on-copy update")
+                    _check_copy_geometry(x, "an on-copy update")
+                    _check_ref_sources(x, "on-copy updates")
+                    # the commit may run in parallel (checkerboard): no whole-cell search
+                    _reads_global(x) && throw(
+                        PottsCompileError(
+                            "@on_copy: `connected(…; rule = Global())` reads the whole \
+                                cell; use it in @constraint or @drive"
+                        )
+                    )
+                end
                 _is_ref(arguments(lhs)[2]) && throw(
                     PottsCompileError(
                         "@on_copy writes `$(_indexed_string(lhs))` through a reference; " *
@@ -773,16 +950,16 @@ function _compile_bound(
                 (i !== nothing && i.role in SCOPES) ||
                     throw(PottsCompileError("update target `$lhs` is not a declared \
                         variable"))
-                if i.role === :edge
-                    # once per existing link, in the environment of `edges(rel)` and
+                if i.role === :link
+                    # once per existing link, in the environment of `links(rel)` and
                     # `@unlink` (D-169)
                     _check_names(
-                        u.eq.rhs, _LINK_BUILTINS, "an edge update";
+                        u.eq.rhs, _LINK_BUILTINS, "a link update";
                         between_copies = true
                     )
                     _has_op(u.eq.rhs, random_uniform) && throw(
                         PottsCompileError(
-                            "`rand()` is not available in an edge update: draws are not \
+                            "`rand()` is not available in a link update: draws are not \
                                 addressed per link"
                         )
                     )
@@ -791,13 +968,13 @@ function _compile_bound(
                             _has_op(u.eq.rhs, random_normal_above)
                     ) && throw(
                         PottsCompileError(
-                            "`randn()` is not available in an edge update: draws are not \
+                            "`randn()` is not available in a link update: draws are not \
                                 addressed per link"
                         )
                     )
                     _check_edge_vars(
                         u.eq.rhs, edge_rel[i.name], edge_rel,
-                        "an edge update of `$(i.name)($(edge_rel[i.name]))`"
+                        "a link update of `$(i.name)($(edge_rel[i.name]))`"
                     )
                 else
                     allowed = if i.role === :cell
@@ -890,7 +1067,7 @@ function _compile_bound(
                 push!(model_odes, (x, eq.rhs))
             else
                 throw(PottsCompileError("equations are for field, site, cell and model \
-                    variables; `$x` is $(i.role)"))
+                    variables; `$(i.name)` is $(_role_noun(i.role))"))
             end
         end
     end
@@ -906,23 +1083,23 @@ function _compile_bound(
                 PottsCompileError("@divide: one `kind => …` per rule; got $kinds")
             )
             for (x, r) in d.rules
-                _is_kind_target(x) && !(r isa Split) && _uses_builtin(r, :daughter) &&
+                _is_kind_target(x) && !(r isa Halve) && _uses_builtin(r, :daughter) &&
                     throw(
                     PottsCompileError(
                         "@divide: `kind => …` reads `daughter`; the daughter's kind is " *
                             "the new cell's (the parent keeps its kind)"
                     )
                 )
-                _is_kind_target(x) && r isa Split && throw(
+                _is_kind_target(x) && r isa Halve && throw(
                     PottsCompileError(
-                        "@divide: `kind => Split()`; the daughter's kind is a kind, " *
+                        "@divide: `kind => Halve()`; the daughter's kind is a kind, " *
                             "`kind => k` or an expression of one"
                     )
                 )
                 _is_ref_var(x) || continue
-                r isa Split && throw(
+                r isa Halve && throw(
                     PottsCompileError(
-                        "@divide: `$(info(x).name) => Split()` halves a number; " *
+                        "@divide: `$(info(x).name) => Halve()` halves a number; " *
                             "`$(info(x).name)` is a reference (a `CellRef`)"
                     )
                 )
@@ -997,14 +1174,18 @@ function _compile_bound(
         writers[k] = u
     end
     geometric(x) = _reads_moments(x) || _has_op(x, copy_displacement)
+    # an `interfaces` term reads the moments and keeps the contact-point sums about the
+    # moment anchors
     needs_moments = !isempty(_p(sys, :divisions)) || !isempty(relationships) ||
-        !isempty(converts) || any(
+        !isempty(converts) || !isempty(interface_terms) || any(
         geometric, Any[
             (e.expr for e in _p(sys, :energies))..., (
                 d.expr
                     for d in _p(sys, :drives)
             )...,
-            (u.eq.rhs for u in _p(sys, :updates))..., (
+            (u.eq.rhs for u in _p(sys, :updates))...,
+            # a neighbor write's filter is in its left side (`x[gather(n, …, cond)]`)
+            (u.eq.lhs for u in _p(sys, :updates) if u.phase === :on_copy)..., (
                 eq.rhs
                     for eq in _p(sys, :equations)
             )...,
@@ -1015,7 +1196,7 @@ function _compile_bound(
             (r.when for r in _p(sys, :link_rules))..., _p(sys, :sweep).temperature,
             (
                 r for d in _p(sys, :divisions)
-                    for (_, r) in d.rules if !(r isa Split)
+                    for (_, r) in d.rules if !(r isa Halve)
             )..., _event_rule_exprs(sys)..., tick_exprs...,
             _bcs_exprs(sys)...,
         ]
@@ -1023,6 +1204,7 @@ function _compile_bound(
 
     # relations: contact (ctx.contact), surface, named, gathers
     contact_spec = get(_p(sys, :relations), :contact, _p(sys, :lattice).neighborhood)
+    isempty(interface_terms) || _check_interface_model(sys, contact_spec, converts)
     proposal_spec = _proposal_spec(sys)
     relations = Dict{Symbol, Any}()
     for (k, v) in _p(sys, :relations)
@@ -1031,16 +1213,16 @@ function _compile_bound(
         # fingerprint resolves every relation the code reads by its context name, D-124)
         k in (:lattice, :mobility, :spacing) && throw(
             PottsCompileError(
-                "relation names `contact`, `proposal`, `lattice`, `mobility`, `spacing` \
-                    are reserved"
+                "neighborhood names `contact`, `proposal`, `lattice`, `mobility`, \
+                    `spacing` are reserved"
             )
         )
         k in (:contact, :proposal) || (relations[k] = v)
     end
     for r in keys(contact_terms)
         r === :contact || haskey(relations, r) ||
-            throw(PottsCompileError("contacts($r): relation `$r` is not declared in \
-                @relations"))
+            throw(PottsCompileError("contacts($r): neighborhood `$r` is not declared in \
+                @neighborhoods"))
     end
     gather_names = Dict{Any, Symbol}()
     all_exprs = Any[
@@ -1065,10 +1247,11 @@ function _compile_bound(
     # are not fingerprinted, D-124), so the two always cover the same sites.
     scanned = Any[
         all_exprs..., (d.when for d in _p(sys, :divisions))...,
-        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Halve))...,
         (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., last.(edge_terms)...,
+        last.(interface_terms)...,
         (u.eq.lhs for u in _p(sys, :updates) if u.phase === :on_copy)..., (
             o.rhs
                 for o in _p(sys, :observed)
@@ -1104,7 +1287,7 @@ function _compile_bound(
     if hex && uses_pieces_full
         uses_pieces, uses_pieces_full = true, false
     end
-    # cell serials: read by `birth`, `sibling` (lowest birth) and every `@convert`
+    # cell serials: read by `birth`, `sibling` (lowest birth) and every `@convert_sites`
     # pass; the algebraic and initialization equations, the authored energies and drives
     # and the division planes are scanned too (lowered elsewhere, so a reader there keeps
     # the serials)
@@ -1123,18 +1306,18 @@ function _compile_bound(
     )
     (uses_pieces || uses_pieces_full) && !isempty(converts) && throw(
         PottsCompileError(
-            "@convert $(first(converts).name): cell-scope `pieces`/`largest_piece` " *
+            "@convert_sites $(first(converts).name): cell-scope `pieces`/`largest_piece` " *
                 "trackers are not maintained by a conversion pass yet; a model with \
-                    `@convert` cannot read them"
+                    `@convert_sites` cannot read them"
         )
     )
-    ref_retire = findfirst(_retire_ref, _p(sys, :retirements))
+    ref_retire = findfirst(_retire_ref, _p(sys, :removals))
     if (uses_pieces || uses_pieces_full) && ref_retire !== nothing
-        _located(sys, _p(sys, :retirements)[ref_retire]) do
+        _located(sys, _p(sys, :removals)[ref_retire]) do
             throw(
                 PottsCompileError(
-                    "@retire: cell-scope `pieces`/`largest_piece` trackers are not \
-                        maintained when a retiring cell's sites join another cell; a \
+                    "@remove: cell-scope `pieces`/`largest_piece` trackers are not \
+                        maintained when a removed cell's sites join another cell; a \
                         model with `sites => ref` cannot read them"
                 )
             )
@@ -1174,7 +1357,7 @@ function _compile_bound(
         )
         # D-130
         ckeys = map(
-            r -> _canonical_checked(() -> "the relation `$(_key_string(r))`", r),
+            r -> _canonical_checked(() -> "the neighborhood `$(_key_string(r))`", r),
             specs
         )
         for spec in specs[sortperm(ckeys)]
@@ -1197,8 +1380,12 @@ function _compile_bound(
     )
     (uses_surface || uses_cluster_surface) &&
         (radius_read = max(radius_read, rad(relations[:surface])))
+    # `interfaces`: the store's commit reads and writes the target's neighbors over the
+    # contact relation
+    isempty(interface_terms) || (radius_read = max(radius_read, rad(contact_spec)))
     # D-150
     fold_radius, contact_trackers = _check_contact_folds(sys, relations, contact_spec, lat)
+    _check_neighbor_folds(sys, contact_spec, lat)
     radius_read = max(radius_read, fold_radius)
     # per-copy reads anchored at the target count from it; at the source, from the source
     # (CorePotts adds the proposal radius: `reach`)
@@ -1254,6 +1441,9 @@ function _compile_bound(
     site_terms = Any[snap(E) for E in site_terms]
     edge_terms = Any[snap(E) for E in edge_terms]
     angle_terms = Any[snap(E) for E in angle_terms]
+    interface_terms = Tuple{InterfaceDomain, Any}[
+        (d, snap(E)) for (d, E) in interface_terms
+    ]
     update_pops = Pair{Symbol, Any}[]
     schedule = Dict{Symbol, Vector{Stage}}()
     pre_snapshots = Dict{Symbol, Vector{Tuple{Symbol, Symbol}}}()
@@ -1315,7 +1505,8 @@ function _compile_bound(
     return CompiledPottsSystem(
         sys, cell_terms, cluster_terms, contact_terms, site_terms, drive,
         _p(sys, :constraints), updates, fields, cell_odes, model_odes,
-        _p(sys, :divisions), relationships, edge_terms, angle_terms, edge_vars,
+        _p(sys, :divisions), relationships, edge_terms, angle_terms, interface_terms,
+        edge_vars,
         _p(sys, :link_rules), uses_surface, uses_clusters, uses_cluster_surface, uses_euler,
         uses_euler_full,
         euler_full_column, cluster_division,
@@ -1347,8 +1538,8 @@ end
 
 const _CONVERT_SITE_BUILTINS = (_SITE_BUILTINS..., :from, :to)
 
-# Names, scopes and kinds of the `@convert` passes: each pass is a phase of the MCS, so its
-# name is none of the canonical phases and no two passes share one; `from`/`to` are
+# Names, scopes and kinds of the `@convert_sites` passes: each pass is a phase of the MCS,
+# so its name is none of the canonical phases and no two passes share one; `from`/`to` are
 # references in the entity's scope; `at`/`p` site expressions (with `from`, `to`); the
 # writes add to a model variable or to a cell variable of a cell (with `created`); no draws
 # (the pass's one draw per site is its own). With frozen kinds, the cells a pass moves sites
@@ -1360,26 +1551,27 @@ function _check_converts(sys::PottsSystem)
         _located(sys, v) do
             v.name in SCHEDULE_PHASES && throw(
                 PottsCompileError(
-                    "@convert $(v.name): `$(v.name)` is a phase of the MCS (the phases " *
-                        "are $(join(SCHEDULE_PHASES, ", "))); name the pass otherwise"
+                    "@convert_sites $(v.name): `$(v.name)` is a phase of the MCS (the " *
+                        "phases are $(join(SCHEDULE_PHASES, ", "))); name the pass " *
+                        "otherwise"
                 )
             )
             v.name in seen &&
-                throw(PottsCompileError("@convert $(v.name): two passes are named \
+                throw(PottsCompileError("@convert_sites $(v.name): two passes are named \
                     `$(v.name)`; name each once"))
             push!(seen, v.name)
             for k in v.domain.kinds
                 1 <= k < length(kinds) || throw(
                     PottsCompileError(
-                        "@convert $(v.name): kind number $k is not a cell kind (cell \
+                        "@convert_sites $(v.name): kind number $k is not a cell kind (cell \
                             kinds are 1:$(length(kinds) - 1))"
                     )
                 )
             end
             v.fresh == 0 || 1 <= v.fresh < length(kinds) || throw(
                 PottsCompileError(
-                    "@convert $(v.name): `Fresh($(v.fresh))` is not a cell kind (cell \
-                        kinds are 1:$(length(kinds) - 1))"
+                    "@convert_sites $(v.name): `Fresh($(v.fresh))` is not a cell kind \
+                        (cell kinds are 1:$(length(kinds) - 1))"
                 )
             )
             for x in _convert_exprs(v)
@@ -1388,34 +1580,34 @@ function _check_converts(sys::PottsSystem)
                         _has_op(x, random_normal_above)
                 ) && throw(
                     PottsCompileError(
-                        "@convert $(v.name): `rand()`/`randn()` are not available in a " *
-                            "conversion pass (each candidate's draw is the pass's own, `u \
-                                < p`)"
+                        "@convert_sites $(v.name): `rand()`/`randn()` are not available " *
+                            "in a conversion pass (each candidate's draw is the pass's \
+                                own, `u < p`)"
                     )
                 )
             end
             for (what, r) in (("from", v.from), ("to", v.to))
                 _check_names(
-                    r, _CELL_BUILTINS, "`$what` of @convert $(v.name)";
+                    r, _CELL_BUILTINS, "`$what` of @convert_sites $(v.name)";
                     between_copies = true
                 )
             end
             v.at isa Bool ||
                 _check_names(v.at, _CONVERT_SITE_BUILTINS, "`at` of \
-                    @convert $(v.name)"; between_copies = true)
+                    @convert_sites $(v.name)"; between_copies = true)
             _check_names(
-                v.p, _CONVERT_SITE_BUILTINS, "`p` of @convert $(v.name)";
+                v.p, _CONVERT_SITE_BUILTINS, "`p` of @convert_sites $(v.name)";
                 between_copies = true
             )
             for t in v.transfers
                 _check_names(
                     t.per_site, (_CELL_BUILTINS..., :from, :to),
-                    "a transfer of @convert $(v.name)"; between_copies = true
+                    "a transfer of @convert_sites $(v.name)"; between_copies = true
                 )
                 for r in (t.from, t.to)
                     _is_ref(r) ||
-                        throw(PottsCompileError("@convert $(v.name): a transfer moves \
-                            between cells, `from => to`; got `$r`"))
+                        throw(PottsCompileError("@convert_sites $(v.name): a transfer \
+                            moves between cells, `from => to`; got `$r`"))
                 end
             end
             for (lhs, d) in v.writes
@@ -1423,7 +1615,7 @@ function _check_converts(sys::PottsSystem)
                 if i !== nothing
                     i.role === :model || throw(
                         PottsCompileError(
-                            "@convert $(v.name): `$(i.name) += …` writes a model " *
+                            "@convert_sites $(v.name): `$(i.name) += …` writes a model " *
                                 "variable; write a cell variable at a cell, \
                                     `$(i.name)[to] += …`"
                         )
@@ -1440,26 +1632,27 @@ function _check_converts(sys::PottsSystem)
                         )
                     ) || throw(
                         PottsCompileError(
-                            "@convert $(v.name): a write adds to a model variable (`m += " *
-                                "…`) or to a cell variable at a cell (`x[to] += …`); got \
-                                    `$(_indexed_string(lhs))`"
+                            "@convert_sites $(v.name): a write adds to a model variable " *
+                                "(`m += …`) or to a cell variable at a cell (`x[to] += \
+                                    …`); got `$(_indexed_string(lhs))`"
                         )
                     )
                     _check_names(
                         arguments(lhs)[2], _CONVERT_SITE_BUILTINS,
-                        "a write of @convert $(v.name)"; between_copies = true
+                        "a write of @convert_sites $(v.name)"; between_copies = true
                     )
                     _is_ref(arguments(lhs)[2]) || throw(
                         PottsCompileError(
-                            "@convert $(v.name): a write adds to a cell variable at a " *
-                                "cell named by a reference (`from`, `to`, `sibling(k)`, a \
-                                    `CellRef`); got `$(_indexed_string(lhs))`"
+                            "@convert_sites $(v.name): a write adds to a cell variable " *
+                                "at a cell named by a reference (`from`, `to`, \
+                                    `sibling(k)`, a `CellRef`); got \
+                                    `$(_indexed_string(lhs))`"
                         )
                     )
                 end
                 _check_names(
                     d, (_CONVERT_SITE_BUILTINS..., :created),
-                    "a write of @convert $(v.name)"; between_copies = true
+                    "a write of @convert_sites $(v.name)"; between_copies = true
                 )
             end
             _check_convert_order(v)
@@ -1474,9 +1667,9 @@ function _check_converts(sys::PottsSystem)
                         !any(in(fz), ks)
                 ) || throw(
                     PottsCompileError(
-                        "@convert $(v.name): with frozen kinds, `from` and `to` are " *
-                            "`sibling(k)` of kinds that are not frozen (a conversion must \
-                                not change the frozen sites)"
+                        "@convert_sites $(v.name): with frozen kinds, `from` and `to` " *
+                            "are `sibling(k)` of kinds that are not frozen (a conversion \
+                                must not change the frozen sites)"
                     )
                 )
             end
@@ -1509,8 +1702,8 @@ function _check_convert_order(v::ConvertSpec)
             (i !== nothing && i.role in (:cell, :model) && i.name in written) || return
             throw(
                 PottsCompileError(
-                    "@convert $(v.name): a transfer or write reads `$(i.name)`, which " *
-                        "the pass itself transfers or writes; the value read would " *
+                    "@convert_sites $(v.name): a transfer or write reads `$(i.name)`, " *
+                        "which the pass itself transfers or writes; the value read would " *
                         "depend on the order of the parallel updates. Read a snapshot \
                             (`@after_mcs`) or another variable instead"
                 )
@@ -1520,7 +1713,7 @@ function _check_convert_order(v::ConvertSpec)
     return nothing
 end
 
-# the proposal neighbourhood: `@relations proposal = …`, or `VonNeumann(1)`
+# the proposal neighbourhood: `@neighborhoods proposal = …`, or `VonNeumann(1)`
 function _proposal_spec(sys::PottsSystem)
     return get(_p(sys, :relations), :proposal, CorePotts.VonNeumann(1))
 end
@@ -1639,7 +1832,7 @@ function _all_kinds(sys::PottsSystem, kinds)
     return sort(unique(kinds)) == 1:(length(_p(sys, :kinds)) - 1) ? Int[] : kinds
 end
 
-# Quantities a copy changes cannot appear in contact, site or edge terms: their deltas are
+# Quantities a copy changes cannot appear in contact, site or link terms: their deltas are
 # derived only for cell terms.
 function _check_static(x, what)
     for n in (
@@ -1655,7 +1848,7 @@ end
 
 # Cell, edge and contact energies read only what a copy changes in ways ΔH applies (D-209).
 # ΔH evaluates a cell term for the copy's two cells with their own `volume`, `surface`, …
-# substituted, an edge term on their links, and a contact term on the pairs at the target.
+# substituted, a link term on their links, and a contact term on the pairs at the target.
 # So σ read anywhere else (`owner[i]`, `kind[i]`, `x[owner[i]]`, in a gather body, filter or
 # anchor, or at an explicit site), an indexed copy-varying cell quantity (`volume[id]`,
 # `y[id]` with `@on_copy y[…]`), or a copy-written site variable in a gather would change
@@ -1807,9 +2000,9 @@ function _copy_read_error(s, bare, where)
         "this energy reads `$s`$where, which a copy changes; ΔH evaluates the term only " *
             "where the copy acts (its two cells with their own `volume`, `surface`, …; " *
             "their links; the pairs at the target), so the change would be missing from " *
-            "it.$hint A fold over a relation, its anchor and any explicit site in a " *
-            "cell, edge or contact energy may read static values only: a site variable " *
-            "no copy writes (a static field), a parameter, a constant, `id`, or the edge \
+            "it.$hint A fold over a neighborhood, its anchor and any explicit site in a " *
+            "cell, link or contact energy may read static values only: a site variable " *
+            "no copy writes (a static field), a parameter, a constant, `id`, or the link \
                 ends `a`, `b` compared with static values. To respond to the ownership \
                 around a copy, use a `@drive` (it reads `owner`, `kind` at the copy)"
     )
@@ -1818,13 +2011,16 @@ end
 # D-209: refuse a term of domain `d` that reads something a copy changes beyond what ΔH
 # applies
 function _check_copy_reads(E, d, sites, cells)
-    # σ at an explicit site, anywhere in the term (cell and edge terms have no site of their
-    # own; a contact term's pair is the bare `owner`, `neighbor_owner`, `kind`,
+    # `kind[a]`, `kind[b]` of an `interfaces` pair read the cells' kind column, not σ
+    d isa InterfaceDomain && (E = _without_pair_kinds(E))
+    # σ at an explicit site, anywhere in the term (cell and link terms have no site of
+    # their own; a contact term's pair is the bare `owner`, `neighbor_owner`, `kind`,
     # `neighbor_kind`), indexed copy-varying cell quantities in cell terms, and copy-written
     # site variables at an explicit site, in every domain (a contact term's bare `x`, `x′`
     # read the pair and stay allowed)
     r = _copy_varying_read(
-        E, sites, d isa Union{CellDomain, AngleDomain} ? cells : nothing; mode = :explicit
+        E, sites, d isa Union{CellDomain, AngleDomain, InterfaceDomain} ? cells : nothing;
+        mode = :explicit
     )
     r === nothing || throw(_copy_read_error(r..., ""))
     # gather bodies and filters: also copy-written site variables
@@ -1835,9 +2031,23 @@ function _check_copy_reads(E, d, sites, cells)
             _copy_varying_read(body, sites, nothing),
             _copy_varying_read(cond, sites, nothing), Some(nothing)
         )
-        r === nothing || throw(_copy_read_error(r..., " in a fold over a relation"))
+        r === nothing || throw(_copy_read_error(r..., " in a fold over a neighborhood"))
     end
     return nothing
+end
+
+# `E` with every `kind[a]` and `kind[b]` replaced by 0
+function _without_pair_kinds(E)
+    ends = (_unwrap(B.a), _unwrap(B.b))
+    subs = Dict{Any, Any}()
+    _walk(_unwrap(E)) do y
+        iscall(y) && operation(y) === value_at && length(arguments(y)) == 2 || return
+        i = info(arguments(y)[1])
+        i !== nothing && i.role === :builtin && i.name === :kind &&
+            any(e -> isequal(arguments(y)[2], e), ends) && (subs[y] = 0)
+    end
+    isempty(subs) && return E
+    return Symbolics.substitute(_unwrap(E), subs; fold = Val(false))
 end
 
 # Cell references in energies (R6, D-231): a cell term reads its referents' static values
@@ -1875,7 +2085,7 @@ end
 
 # A `CellRef` is written with a cell id: a reference, `id`, `old`/`new`, `cluster`, an
 # integer (0: none), or a choice between them
-# `@transition` and `@retire`: cell-scope conditions; a transition's target is a kind of
+# `@transition` and `@remove`: cell-scope conditions; a transition's target is a kind of
 # the model and its state rules set distinct cell variables
 # What a division plane may not read: it is evaluated for each dividing cell inside the
 # lifecycle, which maintains no gathers, folds, integrals, histories, bounded draws or cell
@@ -1885,7 +2095,7 @@ const _ALONG_REFUSED = Any[
     random_normal_above, cell_alive, cluster_sibling, as_ref, ref_centroid, ref_separation,
 ]
 """
-A division plane `along = (n₁, …)`: one component per lattice axis, not the zero vector,
+A division plane `normal = (n₁, …)`: one component per lattice axis, not the zero vector,
 each a number or a cell-scope expression of the dividing cell (its variables, built-ins,
 parameters, `mcs`, `centroid` and `rand()`).
 """
@@ -1893,18 +2103,18 @@ function _check_along(d::DivideRule, N)
     d.along isa Tuple || return nothing
     length(d.along) == N || throw(
         PottsCompileError(
-            "@divide: `along` has $(length(d.along)) components; the lattice has $N axes"
+            "@divide: `normal` has $(length(d.along)) components; the lattice has $N axes"
         )
     )
     all(v -> v isa Real && !(v isa Num) && iszero(v), d.along) && throw(
         PottsCompileError(
-            "@divide: `along = $(d.along)` is the zero vector; a plane needs a normal"
+            "@divide: `normal = $(d.along)` is the zero vector; a plane needs a normal"
         )
     )
     for v in d.along
         v isa Real && !(v isa Num) && continue
         _check_names(
-            v, _CELL_BUILTINS, "a division plane (`along`)"; between_copies = true
+            v, _CELL_BUILTINS, "a division plane (`normal`)"; between_copies = true
         )
         found = Ref{Any}(nothing)
         _walk(_unwrap(v)) do y
@@ -1915,7 +2125,7 @@ function _check_along(d::DivideRule, N)
         end
         found[] === nothing || throw(
             PottsCompileError(
-                "@divide: `along` reads " *
+                "@divide: `normal` reads " *
                     (found[] isa Function ? "`$(nameof(found[]))`" : "a relationship") *
                     "; a division plane is an expression of the dividing cell's own \
                     variables, built-ins, parameters, `mcs`, `centroid` and `rand()`"
@@ -1923,7 +2133,7 @@ function _check_along(d::DivideRule, N)
         )
         any(((r, _),) -> r === :contact_count, _uses(v)) && throw(
             PottsCompileError(
-                "@divide: `along` reads `count(… for _ in contacts)`; a division plane \
+                "@divide: `normal` reads `count(… for _ in contacts)`; a division plane \
                     does not read contact folds"
             )
         )
@@ -1933,10 +2143,10 @@ end
 
 function _check_event_rules(sys::PottsSystem)
     nk = length(_p(sys, :kinds)) - 1
-    for r in _p(sys, :retirements)
+    for r in _p(sys, :removals)
         _located(sys, r) do
             _check_names(
-                r.when, _CELL_BUILTINS, "a retirement condition"; between_copies = true
+                r.when, _CELL_BUILTINS, "a removal condition"; between_copies = true
             )
             _check_retire_target(r)
         end
@@ -1958,7 +2168,7 @@ function _check_event_rules(sys::PottsSystem)
             to == 0 && throw(
                 PottsCompileError(
                     "@transition: the target is the medium; a cell leaves the lattice " *
-                        "with `@retire cells(…) when = …`"
+                        "with `@remove cells(…) when = …`"
                 )
             )
             1 <= to <= nk || throw(
@@ -1978,8 +2188,11 @@ function _check_event_rules(sys::PottsSystem)
                 i = info(x)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
-                        "@transition: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                        "@transition: a state rule sets a cell variable; " *
+                            (
+                            i === nothing ? "`$x` is not a model quantity" :
+                                "`$(i.name)` is $(_role_noun(i.role))"
+                        )
                     )
                 )
                 i.name in seen && throw(
@@ -2032,8 +2245,11 @@ function _check_create_rules(sys::PottsSystem)
                 i = info(x)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
-                        "@create: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                        "@create: a state rule sets a cell variable; " *
+                            (
+                            i === nothing ? "`$x` is not a model quantity" :
+                                "`$(i.name)` is $(_role_noun(i.role))"
+                        )
                     )
                 )
                 i.name in seen && throw(
@@ -2066,18 +2282,18 @@ function _create_kind(sys::PottsSystem, r::CreateRule)
     )
 end
 
-# `@retire … sites => ref`: `ref` is a reference of the retiring cell, read at that cell
+# `@remove … sites => ref`: `ref` is a reference of the removed cell, read at that cell
 # (the count evaluates it while `release` resets the references of other cells), with no
 # draw. Each update adds to a cell variable at `ref` itself, a variable that is not a
 # reference; a rule updates each variable once, and a value is a cell-scope expression of
-# the retiring cell.
-function _check_retire_target(r::RetireRule)
+# the removed cell.
+function _check_retire_target(r::RemoveRule)
     _retire_ref(r) || return nothing
-    _check_names(r.to, _CELL_BUILTINS, "`sites => …` of @retire"; between_copies = true)
+    _check_names(r.to, _CELL_BUILTINS, "`sites => …` of @remove"; between_copies = true)
     _is_ref(r.to) || throw(
         PottsCompileError(
-            "@retire: `sites => …` names the medium (`medium`) or a reference of the \
-                retiring cell (a `CellRef` variable, `sibling(k)`, `root(…)`); got \
+            "@remove: `sites => …` names the medium (`medium`) or a reference of the \
+                removed cell (a `CellRef` variable, `sibling(k)`, `root(…)`); got \
                 `$(r.to)`"
         )
     )
@@ -2085,8 +2301,8 @@ function _check_retire_target(r::RetireRule)
     _walk(y -> (hop[] |= iscall(y) && operation(y) === value_at), r.to)
     hop[] && throw(
         PottsCompileError(
-            "@retire: `sites => $(r.to)` reads another cell; the destination is a \
-                reference of the retiring cell itself, read at that cell"
+            "@remove: `sites => $(r.to)` reads another cell; the destination is a \
+                reference of the removed cell itself, read at that cell"
         )
     )
     (
@@ -2094,7 +2310,7 @@ function _check_retire_target(r::RetireRule)
             _has_op(r.to, random_normal_above)
     ) && throw(
         PottsCompileError(
-            "@retire: `sites => $(r.to)` draws a random number; the destination is a \
+            "@remove: `sites => $(r.to)` draws a random number; the destination is a \
                 reference"
         )
     )
@@ -2108,25 +2324,25 @@ function _check_retire_target(r::RetireRule)
                 get(xi.options, :reference, false) !== true
         ) || throw(
             PottsCompileError(
-                "@retire: an update adds to a cell variable of the destination, \
+                "@remove: an update adds to a cell variable of the destination, \
                     `x[$(r.to)] += …`, of a variable `x` that is not a reference; got \
                     `$(_indexed_string(lhs))`"
             )
         )
         isequal(_unwrap(arguments(lhs)[2]), _unwrap(r.to)) || throw(
             PottsCompileError(
-                "@retire: an update adds to the destination, `$(xi.name)[$(r.to)] += …`; \
+                "@remove: an update adds to the destination, `$(xi.name)[$(r.to)] += …`; \
                     got `$(_indexed_string(lhs))`"
             )
         )
         xi.name in seen && throw(
             PottsCompileError(
-                "@retire: `$(xi.name)[$(r.to)]` is updated twice in one rule; add the \
+                "@remove: `$(xi.name)[$(r.to)]` is updated twice in one rule; add the \
                     values in one update"
             )
         )
         push!(seen, xi.name)
-        _check_names(v, _CELL_BUILTINS, "an update of @retire"; between_copies = true)
+        _check_names(v, _CELL_BUILTINS, "an update of @remove"; between_copies = true)
     end
     return nothing
 end
@@ -2507,7 +2723,7 @@ function _paren_conditions(x)
     return isempty(reps) ? x : Symbolics.substitute(x, reps; fold = Val(false))
 end
 function _describe_text(v::ConvertSpec, kinds = nothing)
-    return "@convert $(v.name) $(_domain_string(v.domain, kinds))"
+    return "@convert_sites $(v.name) $(_domain_string(v.domain, kinds))"
 end
 function _describe_text(d::DivideRule, kinds = nothing)
     return "@divide $(_domain_string(d.domain, kinds))$(_cadence_string(d.every)) when \
@@ -2517,9 +2733,9 @@ function _describe_text(r::TransitionRule, kinds = nothing)
     return "@transition $(_domain_string(r.domain, kinds)) => \
         $(_kind_list((r.to,), kinds))$(_cadence_string(r.every)) when = $(r.when)"
 end
-function _describe_text(r::RetireRule, kinds = nothing)
+function _describe_text(r::RemoveRule, kinds = nothing)
     to = _retire_ref(r) ? ", sites => $(r.to)" : ""
-    return "@retire $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
+    return "@remove $(_domain_string(r.domain, kinds))$(_cadence_string(r.every)) when \
         = $(r.when)$to"
 end
 function _describe_text(r::CreateRule, kinds = nothing)
@@ -2562,6 +2778,8 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                 lower(e.expr, _edge_env(T, :ea, :eb, :ek, :ed, rn))
             elseif d isa AngleDomain
                 lower(e.expr, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+            elseif d isa InterfaceDomain
+                lower(e.expr, _interface_env(T, rn; after = true))
             else
                 nothing
             end
@@ -2611,7 +2829,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                     cellenv
                 elseif r === :model
                     _model_env(T, rn; key = :key)
-                elseif r === :edge
+                elseif r === :link
                     _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs, mode = :edge_update)
                 else
                     _site_env(T, :i, rn; mcs = :mcs, key = :key)
@@ -2642,7 +2860,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             lower(d.when, cellenv)
             foreach(x -> lower(x, cellenv), _along_exprs(d))
             foreach(
-                ((x, r),) -> r isa Split || _division_values(r, T, rn),
+                ((x, r),) -> r isa Halve || _division_values(r, T, rn),
                 d.rules
             )
         end
@@ -2655,7 +2873,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             foreach(((_, v),) -> lower(v, env), r.rules)
         end
     end
-    for r in _p(sys, :retirements)
+    for r in _p(sys, :removals)
         _located(sys, r) do
             lower(r.when, cellenv)
             _retire_ref(r) && lower(r.to, cellenv)
@@ -2700,15 +2918,20 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             (d -> d.expr, _p(sys, :drives)), (
                 c -> c.kind === :expr ? c.expr : 0, _p(sys, :constraints),
             ),
-            (u -> u.eq.rhs, _p(sys, :updates)), (eq -> eq.rhs, _p(sys, :equations)),
+            # an on-copy left side holds a neighbor write's filter
+            (
+                u -> u.phase === :on_copy ? Any[u.eq.rhs, u.eq.lhs] : u.eq.rhs,
+                _p(sys, :updates),
+            ),
+            (eq -> eq.rhs, _p(sys, :equations)),
             (
                 d -> [
-                    d.when; _along_exprs(d); [r for (_, r) in d.rules if !(r isa Split)]
+                    d.when; _along_exprs(d); [r for (_, r) in d.rules if !(r isa Halve)]
                 ],
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
+            (_retire_exprs, _p(sys, :removals)), (_create_exprs, _p(sys, :creates)),
             (_convert_exprs, _p(sys, :converts)), (r -> r.when, _p(sys, :link_rules)),
         )
         foreach(
@@ -2731,11 +2954,11 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     # blocks `Pre(x)` is the stored value, so the integral would silently be another one.
     for (x, items) in (
             (eq -> eq.rhs, _p(sys, :equations)), (
-                d -> [d.when; [r for (_, r) in d.rules if !(r isa Split)]],
+                d -> [d.when; [r for (_, r) in d.rules if !(r isa Halve)]],
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
-            (_retire_exprs, _p(sys, :retirements)), (_create_exprs, _p(sys, :creates)),
+            (_retire_exprs, _p(sys, :removals)), (_create_exprs, _p(sys, :creates)),
             (r -> r.when, _p(sys, :link_rules)), (b -> b.next, _p(sys, :discrete)), (
                 o -> o.rhs, _p(sys, :observed),
             ),
@@ -2754,7 +2977,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
         _located(sys, o) do
             _check_geometry(o.rhs, N; hex)
             (_has_op(o.rhs, history_lag) || _has_op(o.rhs, history_window)) &&
-                throw(PottsCompileError("`Pre(x, k)` and `window_mean` are not available \
+                throw(PottsCompileError("`lag(x, k)` and `window_mean` are not available \
                     in @observed; keep the lag in a variable updated @after_mcs"))
             _has_op(o.rhs, random_uniform) &&
                 throw(PottsCompileError("`rand()` is not available in @observed (observed \
@@ -2830,8 +3053,9 @@ function _check_neighbor_writes(sys, oncopy, lat)
             i.role in (:site, :field) || throw(
                 PottsCompileError(
                     "@on_copy `$lhs`: a neighbor write sets a site variable or field at \
-                        the sites around the target; `$(i.name)` is a $(i.role) variable \
-                        (write a cell variable at `new` or `old`)"
+                        the sites around the target; `$(i.name)` is \
+                        $(_role_noun(i.role)) (write a cell variable at `new` \
+                        or `old`)"
                 )
             )
             haskey(i.options, :lattice_level) && throw(
@@ -2843,7 +3067,7 @@ function _check_neighbor_writes(sys, oncopy, lat)
             )
             isequal(_unwrap(w.anchor), _unwrap(B.target)) || throw(
                 PottsCompileError(
-                    "@on_copy `$lhs`: a neighbor write runs over a relation at the \
+                    "@on_copy `$lhs`: a neighbor write runs over a neighborhood at the \
                         target, `for n in R(target)`; the spacing of the checkerboard is \
                         counted from the target"
                 )
@@ -2853,16 +3077,17 @@ function _check_neighbor_writes(sys, oncopy, lat)
                     w.relation
                 any(o -> all(iszero, o), CP.relation(spec, lat).offsets) && throw(
                     PottsCompileError(
-                        "@on_copy `$lhs`: the relation includes the target itself \
+                        "@on_copy `$lhs`: the neighborhood includes the target itself \
                             (`include_self = true`); write the target with `$(i.name)\
-                            [target] ~ …` and the neighbors over a relation without it"
+                            [target] ~ …` and the neighbors over a neighborhood without \
+                            it"
                     )
                 )
             end
             haskey(written, i.name) && throw(
                 PottsCompileError(
                     "@on_copy `$lhs`: `$(i.name)` already has a neighbor write; write it \
-                        over one relation, in one equation"
+                        over one neighborhood, in one equation"
                 )
             )
         end

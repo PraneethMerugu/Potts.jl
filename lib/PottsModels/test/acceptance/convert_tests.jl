@@ -1,20 +1,20 @@
 # Site conversion, part 1 of 2:
-# `@convert`, site conversion as a per-MCS kernel pass.
+# `@convert_sites`, site conversion as a per-MCS kernel pass.
 # Part 2, `ownership_delta_tests.jl`, holds the shared ownership-delta routine (priority),
 # the ownership hooks (`clear_on_ownership_change`, no `@on_copy`) and A-17.
 #
-# Decisions: D-233 (the maintainer's and spec owner's scope for `@convert`,
+# Decisions: D-233 (the maintainer's and spec owner's scope for `@convert_sites`,
 # 2026-10-13: independent per-site conversion with p evaluated at the START of
 # the pass, counter-addressed draws, generated kernels, no host round trip per MCS; it
 # supersedes api-synthesis §2.9's `order = Shuffled()` and per-candidate re-evaluation),
-# D-075 (`@convert` block form, `Fresh`, `created`, named `@schedule` phase; D-035 as
+# D-075 (`@convert_sites` block form, `Fresh`, `created`, named `@schedule` phase; D-035 as
 # amended), D-145 (`@schedule` placement rule), D-066 (liveness, X2 "born on its first
 # site", `birth`, references reset before allocation, item 5 (b)), D-089 (device lifecycle,
 # lowest-first allocation), D-231 (`cell_references_tests.jl` references), D-209,
 # D-048 (oracles and negative controls), D-016 (fingerprint).
 #
 # Scope: "R8: the shared ownership-delta routine (priority remove > convert > transition >
-# divide > create); `@convert` (block form with `Fresh`, `created`, `budget`, each one a
+# divide > create); `@convert_sites` (block form with `Fresh`, `created`, `budget`, each one a
 # named `@schedule` phase costed per D-035 as amended by D-075); ownership hooks apply
 # `clear_on_ownership_change`, and `@on_copy` never fires from the lifecycle (D-075
 # clarify). Fixes A-17."
@@ -31,7 +31,7 @@
 #
 # A. The section. Inside `@potts_model`:
 #
-#        @convert name domain begin
+#        @convert_sites name domain begin
 #            from = <reference expression>                 # default: see below
 #            to   = <reference expression>                 # `sibling(k)`, `… | Fresh(k)`
 #            at   = <site condition>                       # default: all of from's sites
@@ -44,7 +44,7 @@
 #      cluster whose root is of kind k, visited in root order) or `cells(k…)` (one per alive
 #      cell of kind k, in slot order). Only `clusters(…)` is exercised here.
 #    - New DSL names (the implementer documents them for guardrails_tests.jl's DSL docs
-#      check, and adds `@convert` to SECTIONS): `@convert`, `Fresh`, `created`, `transfer`
+#      check, and adds `@convert_sites` to SECTIONS): `@convert_sites`, `Fresh`, `created`, `transfer`
 #      (`from`, `to`, `at`, `p`, `per_site` are keys of the block).
 #    - `from`, `to` are cell references in the entity's scope (`cell_references_tests.jl`:
 #      `sibling(k)`, …); the entity's names (`cluster`, `id`, cell quantities of the entity)
@@ -97,16 +97,16 @@
 #    - Draws are counter-addressed, so results do not depend on the order of the work
 #      items, the algorithm (`SequentialCPM`/`CheckerboardCPM`) or the backend beyond the
 #      float type.
-# C. Schedule (D-075, D-145). Each `@convert name` is a named phase: `@schedule` may list
+# C. Schedule (D-075, D-145). Each `@convert_sites name` is a named phase: `@schedule` may list
 #    `name` among the canonical phases (`@schedule sweep, protrusion, after_mcs`). An
-#    unlisted `@convert` runs, in declaration order, right before `lifecycle` (its default
+#    unlisted `@convert_sites` runs, in declaration order, right before `lifecycle` (its default
 #    place in the canonical order: `before_mcs, sweep, after_mcs, fields, components,
 #    operators, <converts>, lifecycle, end_mcs`), so the D-145 placement rule extends
 #    unchanged. Errors (`ArgumentError` naming the offender, when the constructor runs or at
-#    `mtkcompile`): an unknown schedule name, a `@convert` named like a canonical phase,
-#    two `@convert`s with one name. The schedule and the pass are hashed (D-016): a
+#    `mtkcompile`): an unknown schedule name, a `@convert_sites` named like a canonical phase,
+#    two `@convert_sites`s with one name. The schedule and the pass are hashed (D-016): a
 #    different `p` or placement gives a different fingerprint.
-# D. `@extend` replacement. Redeclaring `@convert name …` in an extension REPLACES the
+# D. `@extend` replacement. Redeclaring `@convert_sites name …` in an extension REPLACES the
 #    base's pass of that name as a whole (14c replaces 14a's `protrusion`): only the
 #    extension's statements run.
 # E. Cost (D-035 as amended by D-075, made stricter by D-233). The pass is generated
@@ -119,7 +119,7 @@
 #    CPU (0 bytes per warm `step!`, apart from the task spawns of a threaded launch).
 # F. Not pinned here: `budget` (see the report: per-entity budgets need an order among
 #    independent candidates, which D-233 removed; it needs a ruling), `gate`,
-#    `when`, `order`, `Every(n)` on `@convert`, `cells(…)` domains with allocation, `to = 0`
+#    `when`, `order`, `Every(n)` on `@convert_sites`, `cells(…)` domains with allocation, `to = 0`
 #    (conversion to medium), `Fresh(k)` without a reference, a pass whose `from` dies.
 # G. Kind-conditional, expression-valued cell-variable defaults (ergonomics review E1; NOT
 #    supported on the base commit: `ifelse(kind == nucleus, …)` in a default is
@@ -129,7 +129,7 @@
 #                                      V_cell
 #    The default is evaluated PER SLOT from the slot's kind and the parameters: at problem
 #    construction for every initial cell the operating point gives no value (an explicit
-#    `:V_target => …` still wins), and for every slot a `@convert` allocates. Division
+#    `:V_target => …` still wins), and for every slot a `@convert_sites` allocates. Division
 #    daughters keep COPYING the parent's cell variables (D-066 item 5, existing behaviour,
 #    not re-pinned here). A dereference of a dead referent (or 0) reads the default for kind
 #    0 (the medium); the fixture's medium branch is nonzero, and only `volume[to] = 0` ⇒ p =
@@ -192,10 +192,10 @@ const KINDS = (:cytoplasm, :lamellipodium, :nucleus)
 # kind indices 1, 2, 3
 const CYTO, LAMEL, NUC = 1, 2, 3
 const STREAM = "Potts.convert.protrusion"
-# The model body. `convert`: the `@convert` statements (or nothing); `schedule`: a
+# The model body. `convert`: the `@convert_sites` statements (or nothing); `schedule`: a
 # `@schedule` statement (or nothing); `refs`: the reference variables and their updates.
 const CONVERT = quote
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         from = sibling(cytoplasm)
         to = sibling(lamellipodium) | Fresh(lamellipodium)
         at = sub > 0.5
@@ -307,7 +307,7 @@ define(
         @potts_model Replaced begin
             @extend cytoplasm, lamellipodium, sub, nconv, V_target = base = Convert()
             # `from` and `at` by default
-            @convert protrusion clusters(cytoplasm) begin
+            @convert_sites protrusion clusters(cytoplasm) begin
                 to = sibling(lamellipodium)
                 p = ifelse(sub > 1.5, 1.0, 0.0)
                 transfer(V_target, from => to, per_site = 0.5)
@@ -500,7 +500,7 @@ const FORTUNA_BODY = quote
         contacts => ifelse(cluster[owner] == cluster[neighbor_owner], 1.0, 3.0)
     end
     @constraint mobile > 0.5
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = touches_substrate(site)
         p = c * (1 - volume[to] / V_target[to])
@@ -519,7 +519,7 @@ define(
 let body = Base.deepcopy(FORTUNA_BODY)
     blk = only(
         filter(
-            a -> a isa Expr && a.head === :macrocall && a.args[1] === Symbol("@convert"),
+            a -> a isa Expr && a.head === :macrocall && a.args[1] === Symbol("@convert_sites"),
             body.args
         )
     ).args[end]
@@ -566,7 +566,7 @@ end
     @testset "convert convert: the fixtures build" begin
         # the Fortuna fixtures are checked in section 12, after their definition
         for name in (:Convert, :Early, :Replaced)
-            # DEFECT CHECK: `@convert`, `Fresh`, `created` unknown today
+            # DEFECT CHECK: `@convert_sites`, `Fresh`, `created` unknown today
             @test isdefined(@__MODULE__, name)
         end
         # controls build today
@@ -835,12 +835,12 @@ end
     end
 end
 
-@testitem "convert convert: `@convert name` is a named @schedule phase" setup = [
+@testitem "convert convert: `@convert_sites name` is a named @schedule phase" setup = [
     ConvertSetup,
 ] tags = [:pottsmodels, :acceptance] begin
     # --------------------------------------------------------------------------------------
     # 7. Schedule: a named phase, its default place, errors, fingerprints
-    @testset "convert convert: `@convert name` is a named @schedule phase" begin
+    @testset "convert convert: `@convert_sites name` is a named @schedule phase" begin
         # default place: after `after_mcs` (right before `lifecycle`): the update of MCS 1
         # sees no lamellipodium yet; listed before `after_mcs`, it sees the 8 sites
         d = solve(problem(:Convert; tspan = (0, 1)), SequentialCPM()).u[end]
@@ -921,12 +921,12 @@ end
     end
 end
 
-@testitem "convert convert: zero cost when no @convert is declared" setup = [
+@testitem "convert convert: zero cost when no @convert_sites is declared" setup = [
     ConvertSetup,
 ] tags = [:pottsmodels, :acceptance] begin
     # --------------------------------------------------------------------------------------
     # 9. Zero cost when off
-    @testset "convert convert: zero cost when no @convert is declared" begin
+    @testset "convert convert: zero cost when no @convert_sites is declared" begin
         # a quiet pass (p ≤ 0 everywhere: c = 0): our code allocates nothing on a warm
         # CPU step (`own_allocated`)
         prob = problem(; c = 0.0, tspan = (0, 50))
@@ -997,7 +997,7 @@ end
         σ0 = Array(u0.ownership)
         want = [s for s in LinearIndices(σ0)[15, 4:11] if convert_u(1, 0, s, Float64) < 0.5]
         @test Set(findall(vec(σ0 .!= Array(sh.u[2].ownership)))) == Set(want)
-        # E1 on its own (no `@convert`): a kind-conditional default builds and compiles
+        # E1 on its own (no `@convert_sites`): a kind-conditional default builds and compiles
         @test build_error(
             Expr(
                 :macrocall, Symbol("@potts_model"), LineNumberNode(0, :convert), :E1Only,

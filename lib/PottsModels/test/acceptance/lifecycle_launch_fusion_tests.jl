@@ -30,7 +30,7 @@ const ON_DEVICE = PottsDevices.on_device()
     @kinds medium A
     @variables g(cell) = 0.0
     @lattice Lattice((48, 48); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A) => 2.0 * (volume - 30.0)^2
         contacts => 4.0
@@ -43,7 +43,7 @@ end
     @kinds medium A
     @variables g(cell) = 0.0
     @lattice Lattice((48, 48); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A) => 2.0 * (volume - 30.0)^2
         contacts => 4.0
@@ -103,7 +103,7 @@ function unfuse(prob; extra = ())
     lc0 = CorePotts.Lifecycle(
         lc.trigger, lc.normal, lc.cluster_normal, lc.kind, lc.divide!, lc.cluster_divide!,
         lc.trackers, lc.every, lc.rules, nothing, nothing, nothing, lc.daughter_kind,
-        lc.transition!, lc.retire, lc.create
+        lc.transition!, lc.remove, lc.create
     )
     ph = f.phases
     ph0 = CorePotts.Phases(

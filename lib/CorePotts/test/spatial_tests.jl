@@ -160,8 +160,10 @@ end
                 g = contact_graph(u.ownership, lat, relation(spec, lat), n)
                 @test all(iszero, u.cell.contact_overflow)
                 for a in 1:n
-                    @test sort(filter(!=(0), u.cell.contact_nbr[:, a])) ==
-                        collect(contact_neighbors(g, a))
+                    # a row holds its neighbors in increasing number, then empty slots
+                    k = count(!=(0), u.cell.contact_nbr[:, a])
+                    @test u.cell.contact_nbr[1:k, a] == collect(contact_neighbors(g, a))
+                    @test all(iszero, u.cell.contact_nbr[(k + 1):end, a])
                     @test contact_measure(u.cell, a, 0) ≈ contact_measure(g, a, 0)
                     for b in 1:n
                         a == b && continue
@@ -172,6 +174,20 @@ end
                 v = solve(remake(prob; u0 = small), CheckerboardCPM()).u[end]
                 # rows too short are reported
                 @test any(>(0), v.cell.contact_overflow)
+                # and set the model status word when the state has one (#172)
+                word = (; CorePotts.MODEL_STATUS => zeros(UInt32, 1))
+                w = solve(
+                    remake(
+                        prob; u0 = CorePotts.CPMState(
+                            small.ownership, small.cell, small.site,
+                            merge(small.model, word), small.history
+                        )
+                    ),
+                    CheckerboardCPM()
+                )
+                @test w.u[end].model[CorePotts.MODEL_STATUS][1] &
+                    CorePotts.STATUS_CONTACT_OVERFLOW != 0
+                @test w.retcode == SciMLBase.ReturnCode.Failure
             end
         end
     end

@@ -61,7 +61,7 @@ const ON_DEVICE = PottsDevices.on_device()
     @variables m(cell) = 1.0
     @lattice Lattice((16, 8))
     @energy cells => 100 * (volume - 8)^2
-    @divide cells(A) when = mcs == 0, along = (1.0, 0.0)
+    @divide cells(A) when = mcs == 0, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 0.0)
 end
 const CAPACITY = 6

@@ -69,7 +69,7 @@ See also [`graner_glazier_state`](@ref), [`graner_glazier_aggregate`](@ref).
         J[light, light] = 14
     end
     @lattice Lattice(lattice; boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)          # the paper copies from the 8 neighbours
+    @neighborhoods proposal = Moore(1)          # the paper copies from the 8 neighbours
     @energy begin
         cells(dark, light) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]

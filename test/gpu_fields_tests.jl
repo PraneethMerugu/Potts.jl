@@ -334,9 +334,9 @@ end
 
 # The other sums over sites on ROCm. `surface` over a weighted lattice
 # neighborhood after divisions (the device lifecycle's recompute), `cluster_surface` of
-# weighted compartments that divide, and the compound writes of a `@convert` pass are sums
-# in integer units, so a device run and its recount from `σ` agree to a few Float32 ulps
-# (rtol 1e-5).
+# weighted compartments that divide, and the compound writes of a `@convert_sites` pass are
+# sums in integer units, so a device run and its recount from `σ` agree to a few Float32
+# ulps (rtol 1e-5).
 #
 # D-271 (the lockless checkerboard) changed what is reproducible across runs and backends:
 # the per-copy `commit_surface!` adds `Float32` deltas atomically across concurrent GPU
@@ -348,14 +348,16 @@ end
 # threads, stay on the CPU in cell_sums_tests.jl. Negative control:
 # `CorePotts._FLOAT_ATOMICS`, the float atomics of the earlier code: its sums differ from
 # the fixed-point ones.
-@testitem "weighted surfaces and @convert writes on ROCm agree with a recount" setup = [
+@testitem "weighted surfaces and @convert_sites writes on ROCm agree with a \
+    recount" setup = [
     GpuSetup,
 ] tags = [
     :potts, :gpu, :device,
 ] begin
     if PottsDevices.device_name() == "rocm"
         isdefined(@__MODULE__, :CsWSurf)||include(joinpath(@__DIR__, "cell_sums_models.jl"))
-        @testset "weighted surfaces and @convert writes on ROCm agree with a recount" begin
+        @testset "weighted surfaces and @convert_sites writes on ROCm agree with a \
+            recount" begin
             backend = PottsDevices.device_backend()
             a, (nw, nc), (sw_w, sc_w) = cs_site_sum_digests(backend)
             b, _ = cs_site_sum_digests(backend)
@@ -379,14 +381,14 @@ end
             # cluster_surface
             b[3] == a[3] && @test b[4] == a[4]
             b[5] == a[5] ||
-                @info "two ROCm runs' @convert model left σ (lockless \
+                @info "two ROCm runs' @convert_sites model left σ (lockless \
                     order)" a = a[5] b = b[5]
             # the compound writes
             b[5] == a[5] && @test b[6:7] == a[6:7]
             conv = [cs_conv_digests(backend) for _ in 1:5]
             same_conv_σ = all(c -> c[1] == conv[1][1], conv)
             same_conv_σ ||
-                @info "the five ROCm @convert runs left σ (lockless order)" σ =
+                @info "the five ROCm @convert_sites runs left σ (lockless order)" σ =
                 first.(conv)
             same_conv_σ && @test allequal(conv)
             # the compartments' cluster surface against a recount from `σ`, on the run

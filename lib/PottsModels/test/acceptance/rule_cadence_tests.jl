@@ -15,8 +15,8 @@ include(joinpath(@__DIR__, "..", "shared", "selfcheck.jl"))
     @lattice Lattice((60, 40); neighborhood = Moore(1))
     @energy cells => λ * (volume - V₀[kind])^2
     @constraint no_extinction
-    @divide cells(ka) Every(2) when = volume >= 4, along = (1.0, 0.0)
-    @divide cells(kb) Every(3) when = volume >= 4, along = (1.0, 0.0)
+    @divide cells(ka) Every(2) when = volume >= 4, normal = (1.0, 0.0)
+    @divide cells(kb) Every(3) when = volume >= 4, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = T)
 end
 # one 16×16 cell of each kind

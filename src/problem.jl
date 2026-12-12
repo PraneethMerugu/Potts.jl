@@ -127,18 +127,17 @@ function _generated_code(c, T, field_solver, ode_solver, solvers, discretization
     )
 end
 """
-    PottsProblem(sys, op, tspan; field_solver = ExplicitEuler(),
-        ode_solver = ExplicitEuler(), solvers = [],
-                 discretization = nothing, backend = nothing, T, capacity, seed = 0,
-                     replica = 0, repeat = 0, track = (),
-                 initializealg = nothing, expression = Val(false))
+    PottsProblem(sys, op, tspan; capacity, seed = 0, replica = 0, repeat = 0,
+                 field_solver = ExplicitEuler(), ode_solver = ExplicitEuler(),
+                 solvers = [], discretization = nothing, backend = nothing, T,
+                 track = (), initializealg = nothing, expression = Val(false))
 
 Build the numerical problem from a `PottsSystem` (compiled with `mtkcompile` if
 needed). `op` maps `ownership` to the initial labels (an integer array over the lattice),
 `kind` to the kinds of the labeled cells (names or numbers), `cluster` to their
 compartment groups (any ids; equal ids form one cluster; default: every cell alone),
 variables to initial values (scalars or arrays), parameters to values overriding their
-defaults, and a relationship's name to its initial links (`:bond => [(1, 2)]`). An edge
+defaults, and a relationship's name to its initial links (`:bond => [(1, 2)]`). A link
 variable takes one number (or a parameter expression, evaluated at construction: a later
 `remake` of parameters does not re-seed it), its initial value on every initial link of its
 relationship (both ends; default: its declared default); links made later by `@link` start
@@ -273,10 +272,12 @@ function CorePotts.PottsProblem(
         _ode_layout(_initial_state(c, opd, T, capacity, values, init), c, spec), c, track
     )
     lat = core_lattice(_p(sys, :lattice))
-    relations = _with_contact_counts(
-        c, NamedTuple(
-            k => v
-                for (k, v) in _sorted(getfield(c, :relations))
+    relations = _with_contact_pairs(
+        c, _with_contact_counts(
+            c, NamedTuple(
+                k => v
+                    for (k, v) in _sorted(getfield(c, :relations))
+            )
         )
     )
     spacing = if _p(sys, :lattice).spacing === nothing
@@ -810,6 +811,16 @@ function CorePotts.remake_function(
         ode_solver = mi.solvers.ode_solver, solvers = nothing,
         discretization = mi.solvers.discretization,
         track = _track_names(prob), kwargs...
+    )
+    # the cell slots are laid out when the problem is built (#265 F6)
+    haskey(kwargs, :capacity) && throw(
+        ArgumentError(
+            "remake: `capacity` (the number of cell slots) is set when the problem is \
+                built, and `remake` keeps the problem's state layout. Build a new \
+                problem instead, `PottsProblem(sys, op, tspan; capacity = \
+                $(kwargs[:capacity]), …)`: it is fast, as the model's code is reused \
+                (no recompilation)"
+        )
     )
     isempty(kwargs) || throw(
         ArgumentError(
@@ -1655,7 +1666,7 @@ function _initial_state(
             else
                 push!(cell, i.name => (v isa AbstractArray ? T.(v) : fill(T(v), ncell)))
             end
-        elseif i.role === :edge
+        elseif i.role === :link
             continue                                   # link payloads, below
         elseif i.role === :model
             v === nothing &&
@@ -1709,9 +1720,19 @@ function _initial_state(
     end
     # contact folds (D-150)
     append!(cell, _contact_count_columns(c, σ, kinds, lat, ncell))
+    # the contact table of `neighbors` and `contact` (#172), filled at init
+    append!(cell, _neighbor_columns(sys, T, getfield(c, :contact_spec), lat, ncell))
     _has_status_word(sys) && push!(model, CorePotts.MODEL_STATUS => zeros(UInt32, 1))
-    getfield(c, :needs_moments) &&
-        append!(cell, pairs(CorePotts.init_moments(σ, lat, ncell)))
+    if getfield(c, :needs_moments)
+        moments = CorePotts.init_moments(σ, lat, ncell)
+        append!(cell, pairs(moments))
+        # the per-pair contact store of `interfaces` terms, its sums about the anchors
+        if !isempty(getfield(c, :interface_terms))
+            store = _interface_store(c, σ, lat, ncell, moments.anchor)
+            append!(cell, pairs(store.cell))
+            append!(model, pairs(store.model))
+        end
+    end
     ckey = _unwrap(B.cluster)
     if getfield(c, :uses_clusters)
         ids = haskey(opd, ckey) ? opd[ckey] : 1:ncell
@@ -1842,14 +1863,14 @@ function _cell_history(st::CorePotts.CPMState, depths)
     )
 end
 
-# Cell serials and spare slots: a model that divides or allocates by `@convert`
+# Cell serials and spare slots: a model that divides or allocates by `@convert_sites`
 function _numbers_cells(c::CompiledPottsSystem)
     return !isempty(getfield(c, :divisions)) || !isempty(_p(getfield(c, :sys), :converts))
 end
 # Cell serials kept: a model that allocates cells and reads `birth` (`uses_birth`:
-# `birth`, `sibling`, `@convert`). Decided when the model is compiled; the state's `birth`
-# column and `NEXT_BIRTH` counter carry it to the lifecycle and the `@convert` passes
-# (`births = nothing` without them, the serial pass skipped).
+# `birth`, `sibling`, `@convert_sites`). Decided when the model is compiled; the state's
+# `birth` column and `NEXT_BIRTH` counter carry it to the lifecycle and the `@convert_sites`
+# passes (`births = nothing` without them, the serial pass skipped).
 _tracks_births(c::CompiledPottsSystem) = _numbers_cells(c) && getfield(c, :uses_birth)
 
 # a cell-variable default that reads the built-in `kind` (E1)
@@ -1860,9 +1881,9 @@ function _kind_default(v)
 end
 _substitute_kind(v, k) = Symbolics.substitute(v, Dict(_unwrap(B.kind) => k))
 
-# The scratch of `@convert` passes (`CorePotts.convert_scratch`), made where the state
-# lives; a model without `@convert`, or a state that has all of it, is returned as is. A
-# state saved by an earlier version (with the pass flags but without the compound writes'
+# The scratch of `@convert_sites` passes (`CorePotts.convert_scratch`), made where the state
+# lives; a model without `@convert_sites`, or a state that has all of it, is returned as is.
+# A state saved by an earlier version (with the pass flags but without the compound writes'
 # sum columns, or with fewer rows than the model's writes) gets the missing cell columns:
 # they are scratch, zero between passes, so nothing of the run is lost; the flags' counts
 # are kept.
@@ -1953,7 +1974,7 @@ function _ref_column(name, v, ncell)
     return Int32.(vals)
 end
 
-# The initial value of edge variable `x` on the initial links of relationship `r`: its
+# The initial value of link variable `x` on the initial links of relationship `r`: its
 # operating-point value (one number for every initial link, both ends; D-127) or its
 # default. Per-link values are not guessed from arrays.
 function _edge_initial(x, opd, pvals, r)
@@ -1962,7 +1983,7 @@ function _edge_initial(x, opd, pvals, r)
     v = _evaluate(opd[_unwrap(x)], pvals, "the operating-point value of `$(i.name)`")
     v isa Real || throw(
         ArgumentError(
-            "edge variable `$(i.name)`: the operating point takes one number, " *
+            "link variable `$(i.name)`: the operating point takes one number, " *
                 "the initial value on every initial link of `$r`; \
                     got $(repr(v; context = :limit => true))"
         )
@@ -2069,14 +2090,14 @@ Return the authored energy ``H`` of state `u`, generated from the same terms as 
 ΔH and computed by brute force on the host.
 
 A dead cell (`volume == 0`) contributes nothing. Cell terms sum over alive cells, cluster
-terms over the roots of clusters with at least one alive member, and edge terms over links
+terms over the roots of clusters with at least one alive member, and link terms over links
 whose two ends are both alive. Free slots add nothing.
 
 So `ΔH == H(after) − H(before)` for every copy except a killing one: a copy that takes the
 old owner `o`'s last site. Its ΔH pays `o`'s cell terms down to the empty state, and its
 cluster's terms if no alive member is left. There
 `ΔH == H(after) − H(before) + E_cell(o, empty) [+ E_cluster(empty)]`. Links carry no such
-credit: the killing copy's ΔH removes `o`'s edges at their energy before the copy. With
+credit: the killing copy's ΔH removes `o`'s links at their energy before the copy. With
 `E_cell(empty) = 0` (for example `λ·volume²`) and no cluster term with
 `E_cluster(empty) ≠ 0`, ΔH equals the difference of ``H`` for every copy.
 
@@ -2152,7 +2173,12 @@ Base.@nospecializeinfer function _set_parameter_map(
     for (k, v) in p
         key = k isa Symbol ? k : _unwrap(k)
         haskey(names, key) ||
-            throw(ArgumentError("`$k` is not a parameter of $(nameof(info.csys))"))
+            throw(
+            ArgumentError(
+                "`$k` is not a parameter of $(nameof(info.csys))" *
+                    _names_text(k, _parameter_names(getfield(info.csys, :sys)))
+            )
+        )
         i = names[key]
         # a computed parameter is read-only: the whole change is refused, nothing is set
         _is_symbolic(i.default) &&
@@ -2301,7 +2327,12 @@ end
 # (A-53)
 function CorePotts.set_parameter(info::PottsModelInfo, p::PottsParameters, v, i::Symbol)
     x = findfirst(x -> Potts.info(x).name === i, _p(getfield(info.csys, :sys), :parameters))
-    x === nothing && throw(ArgumentError("`$i` is not a parameter of $(nameof(info.csys))"))
+    x === nothing && throw(
+        ArgumentError(
+            "`$i` is not a parameter of $(nameof(info.csys))" *
+                _names_text(i, _parameter_names(getfield(info.csys, :sys)))
+        )
+    )
     e = Potts.info(_p(getfield(info.csys, :sys), :parameters)[x])
     _is_symbolic(e.default) &&
         throw(
@@ -2352,8 +2383,12 @@ function CorePotts.set_parameters(info::PottsModelInfo, p::PottsParameters, vals
     new = Dict{Symbol, Any}()
     for (v, i) in zip(vals, names)
         x = findfirst(x -> Potts.info(x).name === i, params)
-        x === nothing &&
-            throw(ArgumentError("`$i` is not a parameter of $(nameof(info.csys))"))
+        x === nothing && throw(
+            ArgumentError(
+                "`$i` is not a parameter of $(nameof(info.csys))" *
+                    _names_text(i, _parameter_names(getfield(info.csys, :sys)))
+            )
+        )
         e = Potts.info(params[x])
         _is_symbolic(e.default) && throw(ArgumentError(_computed_message(params, e)))
         v = _table_change(getfield(info.csys, :sys), e, v, getproperty(p, i))
@@ -2390,7 +2425,7 @@ function CorePotts.remake_state(
     )
 end
 
-# `@convert`: the allocations deferred for want of a free slot and the candidates that
+# `@convert_sites`: the allocations deferred for want of a free slot and the candidates that
 # waited for the site walk's bound, as `stats.lifecycle` counts them over the run
 # (reported once per solve, as the lifecycle's deferrals)
 function _report_converts(info::PottsModelInfo, integ)
@@ -2398,13 +2433,14 @@ function _report_converts(info::PottsModelInfo, integ)
     deferred, waited = s.conversions_deferred, s.conversions_waited
     name = nameof(info.csys)
     deferred > 0 &&
-        @warn "@convert in $name: $deferred allocation(s) deferred: all " *
+        @warn "@convert_sites in $name: $deferred allocation(s) deferred: all " *
         "$(length(integ.state.cell.kind)) cell slots are in use (only entities that " *
         "convert a site take a slot, in the order of their cell ids; the others convert \
             nothing that MCS). Pass a larger `capacity`."
     waited > 0 &&
-        @warn "@convert in $name: $waited candidate(s) waited: the round's cells span \
-            more sites than the site walk takes in one round; they convert nothing that MCS"
+        @warn "@convert_sites in $name: $waited candidate(s) waited: the round's cells \
+            span more sites than the site walk takes in one round; they convert nothing \
+            that MCS"
     return nothing
 end
 

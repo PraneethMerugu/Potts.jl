@@ -1,7 +1,7 @@
 # Split from test/symbolic_tests.jl
 
-@testitem "history lags: Pre(x, k)" setup = [SymbolicSetup] tags = [:potts, :symbolic] begin
-    @testset "history lags: Pre(x, k)" begin
+@testitem "history lags: lag(x, k)" setup = [SymbolicSetup] tags = [:potts, :symbolic] begin
+    @testset "history lags: lag(x, k)" begin
         σ = zeros(Int32, 8, 8)
         σ[3:5, 3:5] .= 1
         p = PottsProblem(Lags(; name = :l), [ownership => σ, kind => [1]], (0, 8))
@@ -28,11 +28,11 @@
             end
             @lattice Lattice((8, 8))
             if case == 1
-                @after_mcs u ~ Pre(u, 2)
+                @after_mcs u ~ lag(u, 2)
             elseif case == 2
-                @energy cells => Pre(volume, 2)
+                @energy cells => lag(volume, 2)
             else
-                @observed q ~ Pre(n, 2)
+                @observed q ~ lag(n, 2)
             end
             @sweep Metropolis(; temperature = 1.0)
         end
@@ -151,7 +151,7 @@ end
             @test all(n -> getfield(u.cell, n) ≈ getfield(fresh.cell, n), names)
         end
         @test sol.stats.lifecycle.divisions >= 1
-        # Pre(n, 1) - Pre(n, 2) = 1
+        # lag(n, 1) - lag(n, 2) = 1
         @test sol.u[3].model.n[1] == 2 && all(==(1), sol.u[3].site.d1)
         # before-MCS reads see the state at the MCS boundary (at init: the initial state),
         # also after remake

@@ -2,7 +2,7 @@
 # `mtkcompile`.
 #
 # The defect, measured on 405915dc: `@before_mcs`/`@after_mcs` statements that write an edge
-# variable (`rest(edge)`, `rest(bond)`) are accepted by `@potts_model` and listed by
+# variable (`rest(link)`, `rest(bond)`) are accepted by `@potts_model` and listed by
 # `Potts.updates(sys)` with scope `:edge` (D-164), but `mtkcompile` fails with an opaque
 #     KeyError: key :edge not found
 # from `_schedule_block` (src/schedule.jl: the stage order knows `:model`, `:cell` and
@@ -10,9 +10,9 @@
 #
 # Rule (supported, not refused): an edge-scope MCS update runs once per existing link of
 # the written variable's relationship, with the meaning the existing edge machinery already
-# gives an edge (the `edges(rel) => …` term and `@unlink` condition environment):
+# gives an edge (the `links(rel) => …` term and `@unlink` condition environment):
 #  C. `mtkcompile` accepts it, and `Potts.updates(csys)` on the
-#     compiled form equals the authored listing (phase, scope `:edge`, cadence and the
+#     compiled form equals the authored listing (phase, scope `:link`, cadence and the
 #     `isequal` equation; the `update_rules_tests.jl` F check extended to the compiled
 #     form).
 #  B. Behaviour, on a frozen configuration (every copy costs ≥ ~990 at T = 1, so σ and the
@@ -23,7 +23,7 @@
 #         centroid distance, applied once per link per MCS (not once per stored end), the
 #         same value at both ends of the link;
 #       - `Pre(rest)` is the value before the block; `distance` and parameters read as in
-#         `edges(rel)`;
+#         `links(rel)`;
 #       - cadence and phase as D-164: `@before_mcs Every(3) age ~ Pre(age) + 1` runs before
 #         MCS 0 and 3, so its saved value steps at t = 1, 4 (2 at t = 6);
 #       - a cell update in the same block still runs (`g += 1`: 6 after 6 MCS);
@@ -77,13 +77,13 @@ end
 @potts_model Edge begin
     @kinds medium blob
     @parameters T = 1.0
-    @variables rest(edge) = 12.0
+    @variables rest(link) = 12.0
     @relationship bond(cell, cell) capacity = 1
     @lattice Lattice((20, 20); neighborhood = Moore(1))
     @energy begin
         cells(blob) => (volume - 36.0)^2
         contacts => 16.0
-        edges(bond) => (distance - rest)^2
+        links(bond) => (distance - rest)^2
     end
     @after_mcs rest ~ Pre(rest) * 0.9
     @sweep Metropolis(; temperature = T)
@@ -97,8 +97,8 @@ end
         κ = 0.25
     end
     @variables begin
-        rest(edge) = 12.0
-        age(edge) = 0.0
+        rest(link) = 12.0
+        age(link) = 0.0
         g(cell) = 0.0
     end
     @relationship bond(cell, cell) capacity = 2
@@ -106,7 +106,7 @@ end
     @energy begin
         cells(blob) => 1000.0 * (volume - 16.0)^2
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @after_mcs begin
         rest ~ Pre(rest) + κ * (distance - Pre(rest))
@@ -123,8 +123,8 @@ end
         κ = 0.25
     end
     @variables begin
-        rest(edge) = 12.0
-        age(edge) = 0.0
+        rest(link) = 12.0
+        age(link) = 0.0
         g(cell) = 0.0
     end
     @relationship bond(cell, cell) capacity = 2
@@ -132,7 +132,7 @@ end
     @energy begin
         cells(blob) => 1000.0 * (volume - 16.0)^2
         contacts => 1.0
-        edges(bond) => 0.01 * (distance - rest)^2
+        links(bond) => 0.01 * (distance - rest)^2
     end
     @after_mcs g += 1
     @sweep Metropolis(; temperature = T)
@@ -150,8 +150,8 @@ end
     @lattice Lattice((30, 12); neighborhood = Moore(1))
     @energy begin
         cells(blob) => (volume - 16.0)^2
-        edges(bond) => (distance - rest)^2
-        edges(tether) => (distance - len)^2
+        links(bond) => (distance - rest)^2
+        links(tether) => (distance - len)^2
     end
     @after_mcs rest ~ Pre(rest) + len
     @sweep Metropolis(; temperature = T)
@@ -211,19 +211,19 @@ end
         sys = Edge(; name = :pe)
         U = Potts.updates(sys)
         # as `update_rules_tests.jl` (control)
-        @test length(U) == 1 && only(U).scope === :edge
+        @test length(U) == 1 && only(U).scope === :link
         cs = mtkcompile(sys)
         @test cs isa Potts.CompiledPottsSystem
         @test same(Potts.updates(cs), U)
         u = only(Potts.updates(cs))
-        @test u.phase === :after_mcs && u.scope === :edge && u.every == Potts.Every(1)
+        @test u.phase === :after_mcs && u.scope === :link && u.every == Potts.Every(1)
         @test lhsname(u) === :rest
         # both phases, a cadence and a cell statement in the same block
         r = Relax(; name = :pr)
         Ur = Potts.updates(r)
         @test [row(u) for u in Ur] == [
-            (:after_mcs, :edge, Potts.Every(1)), (:after_mcs, :cell, Potts.Every(1)),
-            (:before_mcs, :edge, Potts.Every(3)),
+            (:after_mcs, :link, Potts.Every(1)), (:after_mcs, :cell, Potts.Every(1)),
+            (:before_mcs, :link, Potts.Every(3)),
         ]
         @test same(Potts.updates(mtkcompile(r)), Ur)
         # the compiled system still has no MTK events (D-162)
@@ -292,7 +292,7 @@ end
         variable" begin
         sys = Cross(; name = :px)
         # listed (control)
-        @test only(Potts.updates(sys)).scope === :edge
+        @test only(Potts.updates(sys)).scope === :link
         @test clear(() -> mtkcompile(sys), "len", "tether")
     end
 end

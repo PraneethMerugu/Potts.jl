@@ -85,7 +85,7 @@ model of Graner and Glazier (1992), with the parameters of the paper:
         J[light, light] = 14
     end
     @lattice Lattice((72, 72); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(dark, light) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -111,7 +111,7 @@ Line by line:
   `J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]`.
 - `@lattice` declares a 72×72 lattice. `Periodic()` wraps the edges around.
   `Moore(1)` makes the 8 surrounding sites the neighbors of a site.
-- `@relations proposal = Moore(1)` lets the source site be any of these 8 neighbors, as in
+- `@neighborhoods proposal = Moore(1)` lets the source site be any of these 8 neighbors, as in
   the paper. The default is the 4 nearest neighbors.
 - `@energy` lists the terms of ``H``, each as `domain => expression`:
   - `cells(dark, light) => λ * (volume - V₀)^2` sums over every dark and light cell.
