@@ -106,10 +106,11 @@ end
 Return the connected components of the subgraph of `g` induced by `cells`.
 
 Edges to cells outside `cells` are ignored. Each component is sorted, and the components
-are ordered by their smallest member.
+are ordered by their smallest member. Any adjacency list works, not only a contact graph:
+for example a [`pair_graph`](@ref) or the site graph of a skeleton.
 
 # Arguments
-- `g`: adjacency lists, as from [`cell_graph`](@ref).
+- `g`: adjacency lists, as from [`cell_graph`](@ref) or [`pair_graph`](@ref).
 - `cells`: the cells of the subgraph.
 
 # Returns

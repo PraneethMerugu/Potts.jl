@@ -311,7 +311,9 @@ system(R, φ) = get!(
     () -> FortunaMigration(; name = :fortuna, lattice = dims(R, φ)), SYSTEMS, dims(R, φ)
 )
 # build `sys` and `layout` on the calling task (the cache is a plain Dict)
-function problem(R, φ, λ; c = 0.1, seed, T, sys = system(R, φ), layout = fortuna_state(R, sys))
+function problem(
+        R, φ, λ; c = 0.1, seed, T, sys = system(R, φ), layout = fortuna_state(R, sys)
+    )
     op = [layout; :R => Float64(R); :φ_l => Float64(φ); :λ_F => Float64(λ); :c => Float64(c)]
     return PottsProblem(sys, op, (0, T); seed, field_solver = ExplicitEuler(substeps = 1))
 end

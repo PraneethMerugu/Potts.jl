@@ -14,7 +14,8 @@ end
     KindEncoding(; label = "Kind")
 
 Color cells by kind (the frame's `kind`). This is the default encoding of the plot
-recipes.
+recipes. Not to be confused with [`EncodingKind`](@ref), which says whether an encoding is
+categorical or continuous.
 
 Categorical: medium and obstacle sites take the first category, and each kind
 present in the frame takes the next ones in increasing order.
@@ -305,14 +306,14 @@ julia> encode_frame(PottsRenderFrame(0, [c m; c m], [cell]), KindEncoding()).val
 See also [`legend_entries`](@ref).
 """
 function encode_frame(frame::AbstractPottsRenderFrame, encoding::KindEncoding)
-    type_ids = UInt32[]
+    kinds = UInt32[]
     for site in CartesianIndices(frame_size(frame))
         owner = owner_at(frame, site)
         owner.kind === CellSite || continue
-        push!(type_ids, cell_metadata(frame, owner).kind)
+        push!(kinds, cell_metadata(frame, owner).kind)
     end
-    sort!(unique!(type_ids))
-    code = Dict(type_id => index + 1 for (index, type_id) in pairs(type_ids))
+    sort!(unique!(kinds))
+    code = Dict(kind => index + 1 for (index, kind) in pairs(kinds))
     values = Array{Float64}(undef, frame_size(frame))
     for site in CartesianIndices(values)
         owner = owner_at(frame, site)
@@ -325,8 +326,8 @@ function encode_frame(frame::AbstractPottsRenderFrame, encoding::KindEncoding)
     entries = LegendEntry[LegendEntry(:medium, "Medium", 0)]
     append!(
         entries, [
-            LegendEntry(type_id, "Kind $type_id", UInt64(type_id))
-                for type_id in type_ids
+            LegendEntry(kind, "Kind $kind", UInt64(kind))
+                for kind in kinds
         ]
     )
     return EncodedPottsFrame(

@@ -183,9 +183,9 @@ nothing #hide
 # ``\alpha = \varepsilon = 0.03``, and no field for the first ``t_\text{relax} = 100`` MCS
 # (the authors' relaxation). Its time origin is the authors' loop counter, which includes
 # those 100 MCS; reproduction 01 reports both clocks. `mode = :extension_only` gives the
-# extension-only chemotaxis of 01b Eq. 4. The sprouting start is `merks2008_sprout_layout()`: one
-# Eden blob divided into 128 cells on 202 × 202. Here it runs 600 MCS (500 after
-# relaxation):
+# extension-only chemotaxis of 01b Eq. 4. The sprouting start is
+# `merks2008_sprout_layout()`: one Eden blob divided into 128 cells on 202 × 202. Here it
+# runs 600 MCS (500 after relaxation):
 
 @named m8 = Merks2008()
 prob08 = PottsProblem(

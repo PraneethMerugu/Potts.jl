@@ -470,7 +470,8 @@ end
 
 # the fast recorder records exactly what the observe-based one does (60 MCS at R = 10, 15)
 for (R, φ) in ((10, 0.05), (15, 0.05))
-    sys, lay = haskey(SYS, (R, φ)) ? SYS[(R, φ)] : (s = P.system(R, φ); (s, fortuna_state(R, s)))
+    sys, lay = haskey(SYS, (R, φ)) ? SYS[(R, φ)] :
+        (s = P.system(R, φ); (s, fortuna_state(R, s)))
     L, _, Lz = P.dims(R, φ)
     ok = check_recorder(P.problem(R, φ, 150; c = C, seed = 7, T = 60, sys, layout = lay); T = 60, L, Lz)
     ok || error("run_full.jl: the fast recorder disagrees with the observe-based one at R = $R; not running")

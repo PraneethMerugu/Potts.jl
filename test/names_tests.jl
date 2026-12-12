@@ -190,7 +190,7 @@ end
         end
         @test Base.isexported(PottsModels.Analysis, :contact_components)
         # D-395 N10: names the docs teach are public, not exported
-        for n in (:lookup, :D, :Fields)
+        for n in (:lookup, :t, :D, :Fields)
             @test Base.ispublic(Potts, n) && !Base.isexported(Potts, n)
         end
         @test Base.ispublic(CorePotts, :link_store) &&

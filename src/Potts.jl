@@ -30,8 +30,7 @@ using LatticeFields.Solvers: LatticePCG, LatticeGMRES, LatticeMultigrid, Lattice
 using LatticePDE: LatticePDE, laplacian, value_at, ismember, Coarse
 using LinearAlgebra: Symmetric, eigen, svdvals
 using ModelingToolkitBase: ModelingToolkitBase, Differential, Equation, Pre, @named,
-    mtkcompile, complete, compose, extend,
-    t_nounits as t
+    mtkcompile, complete, compose, extend
 using PrecompileTools: PrecompileTools
 using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions
 using SciMLBase: SciMLBase
@@ -48,6 +47,18 @@ using SymbolicIndexingInterface: SymbolicIndexingInterface
 using GeometryBasics: HyperSphere, Point
 
 RuntimeGeneratedFunctions.init(@__MODULE__)
+
+"""
+    Potts.t
+
+The time of a model: ModelingToolkit's unitless independent variable
+(`ModelingToolkitBase.t_nounits`). One MCS is `mcs_duration` units of it (default 1). Cell
+and model ODEs and the fields are written in it: `@variables x(Potts.t)`,
+`Potts.D(x) ~ …`. `using Potts.Fields` brings it in as `t`.
+
+Public, not exported: `t` is a common name.
+"""
+const t = ModelingToolkitBase.t_nounits
 
 """
     Potts.D
@@ -122,9 +133,9 @@ include("solvers.jl")
 include("fields.jl")
 include("field_components.jl")
 include("field_vocabulary.jl")       # `using Potts.Fields`
-# names the docs teach, public and not exported (D-395): the field vocabulary, the time
-# derivative and the name lookup of `@extend`
-public Fields, D, lookup
+# names the docs teach, public and not exported (D-395): the field vocabulary, the time,
+# the time derivative and the name lookup of `@extend`
+public Fields, t, D, lookup
 include("codegen.jl")
 include("problem.jl")
 include("analysis.jl")
