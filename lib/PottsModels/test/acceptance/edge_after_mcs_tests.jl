@@ -2,7 +2,7 @@
 # `mtkcompile`.
 #
 # The defect, measured on 405915dc: `@before_mcs`/`@after_mcs` statements that write an edge
-# variable (`rest(edge)`, `rest(bond)`) are accepted by `@potts_model` and listed by
+# variable (`rest(link)`, `rest(bond)`) are accepted by `@potts_model` and listed by
 # `Potts.updates(sys)` with scope `:edge` (D-164), but `mtkcompile` fails with an opaque
 #     KeyError: key :edge not found
 # from `_schedule_block` (src/schedule.jl: the stage order knows `:model`, `:cell` and
@@ -77,7 +77,7 @@ end
 @potts_model Edge begin
     @kinds medium blob
     @parameters T = 1.0
-    @variables rest(edge) = 12.0
+    @variables rest(link) = 12.0
     @relationship bond(cell, cell) capacity = 1
     @lattice Lattice((20, 20); neighborhood = Moore(1))
     @energy begin
@@ -97,8 +97,8 @@ end
         κ = 0.25
     end
     @variables begin
-        rest(edge) = 12.0
-        age(edge) = 0.0
+        rest(link) = 12.0
+        age(link) = 0.0
         g(cell) = 0.0
     end
     @relationship bond(cell, cell) capacity = 2
@@ -123,8 +123,8 @@ end
         κ = 0.25
     end
     @variables begin
-        rest(edge) = 12.0
-        age(edge) = 0.0
+        rest(link) = 12.0
+        age(link) = 0.0
         g(cell) = 0.0
     end
     @relationship bond(cell, cell) capacity = 2

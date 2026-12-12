@@ -62,7 +62,7 @@ end
         Bar(6, 2); kinds = [:f], number = 10, angles = [0.0], occupied = [:wall], seed = 2,
         splits = :allow
     )
-    op = layout(overlay(Fill(:fluid), Frame(:wall), f), (30, 30))
+    op = layout(overlay(Fill(:fluid), Border(:wall), f), (30, 30))
     σ, ks = _op(op, ownership), _op(op, kind)
     @test count(i -> ks[σ[i]] == :wall, eachindex(σ)) == 30 * 30 - 28 * 28
     @test count(i -> ks[σ[i]] == :f, eachindex(σ)) == 10 * 12

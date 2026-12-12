@@ -188,7 +188,7 @@ The module of the initial-state vocabulary.
 `using Potts.Layouts` brings these names into scope:
 
 - [`layout`](@ref) and its layers: [`Tiling`](@ref), [`Scattered`](@ref),
-  [`Frame`](@ref), [`InsertUntil`](@ref) and [`overlay`](@ref).
+  [`Border`](@ref), [`InsertUntil`](@ref) and [`overlay`](@ref).
 - Shapes and point patterns: GeometryBasics' `HyperSphere`, `Circle`, `Sphere` and
   `Point`, the lattice [`Center`](@ref), [`RandomPoints`](@ref) and [`Voronoi`](@ref).
 - Seed-and-grow and divisions: [`Eden`](@ref) and [`Splits`](@ref).
@@ -203,12 +203,12 @@ Each layout name is also public as `Potts.name`.
 """
 module Layouts
 
-    using ..Potts: AbstractLayout, Tiling, Scattered, Frame, InsertUntil, overlay, layout,
+    using ..Potts: AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout,
         Center, RandomPoints,
         Voronoi, Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
     using GeometryBasics: HyperSphere, Circle, Sphere, Point
 
-    export AbstractLayout, Tiling, Scattered, Frame, InsertUntil, overlay, layout
+    export AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout
     export HyperSphere, Circle, Sphere, Point, Center, RandomPoints, Voronoi
     export Eden, Splits
     export Interior, Fill, Objects, Group
@@ -217,7 +217,7 @@ module Layouts
 end
 # the layout words, also public on Potts; `set_column!` is the custom layer's seam for
 # per-cell columns
-public AbstractLayout, Tiling, Scattered, Frame, InsertUntil, overlay, layout, Center,
+public AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout, Center,
     RandomPoints, Voronoi,
     Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
 public set_column!, link!

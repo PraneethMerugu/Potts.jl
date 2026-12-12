@@ -179,7 +179,10 @@ const BUILD_ORDER = [
         "Cell nucleus and migration, 3D (model 14)",
         [
             ("Cell references", "done", "cell references; liveness"),
-            ("Ownership changes", "done", "the shared ownership-delta routine; `@convert`"),
+            (
+                "Ownership changes", "done",
+                "the shared ownership-delta routine; `@convert_sites`",
+            ),
             (
                 "Object geometry", "done",
                 "`Fill`, `Objects`, `Group`; predicate-sourced PDEs; MSD fits",

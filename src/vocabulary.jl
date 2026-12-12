@@ -636,6 +636,14 @@ function _check_kind_table(name, A, kinds, symmetric::Bool)
 end
 
 const SCOPES = (:site, :cell, :model, :field, :edge)
+# The scope keywords a declaration writes, `x(scope)`: `x(link)` is a link variable of the
+# model's only relationship, stored with the role `:edge` (D-394, completing the link
+# rename of N7)
+const SCOPE_KEYWORDS = (:site, :cell, :model, :field, :link)
+_scope_role(scope::Symbol) = scope === :link ? :edge : scope
+# The word a message uses for a role: the role `:edge` is a link (the scope keyword `link`);
+# the internal symbol stays `:edge` until #265
+_role_word(role::Symbol) = role === :edge ? "link" : string(role)
 # A declared quantity written `x(t)`, a scoped variable or a built-in input: one leaf of an
 # expression (walks never descend into its call of `t`).
 _is_quantity_call(i) = i !== nothing && (i.role in SCOPES || i.role === :builtin)
@@ -643,9 +651,9 @@ _is_quantity_call(i) = i !== nothing && (i.role in SCOPES || i.role === :builtin
 """
 `variable(x, scope; default, guess, options...)`: tag an `x(t)` variable with its scope.
 Without `default` the variable starts at 0.0 and is free for `@initialization_equations`;
-`guess` (MTK's guess metadata) seeds its initialization solve. A scope outside `SCOPES`
-names a relationship: `rest(bond)` is a link variable of `@relationship
-bond` (option `relationship = :bond`; `mtkcompile` checks the name). `rest(edge)` belongs to
+`guess` (MTK's guess metadata) seeds its initialization solve. A scope outside
+`SCOPE_KEYWORDS` names a relationship: `rest(bond)` is a link variable of `@relationship
+bond` (option `relationship = :bond`; `mtkcompile` checks the name). `rest(link)` belongs to
 the model's only relationship.
 
 A field takes `[lattice_level = Coarse(k)]` (LatticePDE's [`Coarse`](@ref)): it lives on
@@ -707,6 +715,7 @@ function variable(
         )
         options = (; options..., reference = true)
     end
+    scope = _scope_role(scope)
     if !(scope in SCOPES)
         haskey(options, :relationship) && throw(
             ArgumentError(
@@ -1016,7 +1025,7 @@ _centroid() = Num[_centroid(k) for k in 1:_lattice_dim()]
 (`sibling(k)`, a `CellRef`, `root(cluster)`, a fold's cell), in `centroid(k)`'s convention:
 lattice units, embedded on a hexagonal lattice, periodic axes wrapped into [1, L + 1). A
 dead referent or 0 reads 0. Between sweeps: cell and site updates, field equations,
-`@convert` decisions (`sibling(owner, k)` names a site's cluster member), division
+`@convert_sites` decisions (`sibling(owner, k)` names a site's cluster member), division
 conditions and rules, `@observed`, folds. In copy scope only drives read it, as the centroid
 before the copy; not in energies (no ΔH), constraints or on-copy updates.
 """
@@ -1148,15 +1157,8 @@ Symbolics.@register_symbolic history_window(x, n)
 _is_history_op(op) = op === history_lag || op === history_window
 
 """
-`Pre(x)`: the value of `x` before the update being written (MTK). `Pre(x, k)`: the value of
-the site, field, cell or model quantity `x` at the end of the MCS `k` before the current one
-(the MCS boundary, after the lifecycle), read from a ring buffer of depth `k`. `Pre(x, 1)`
-is `Pre(x)` unless `x` changed earlier in the same MCS. Before the run started, the lag is
-the initial value. A cell made during the run (a division or `@convert`) starts its own
-history: until its first MCS boundary, its lags read its current value; after it, a lag
-that reaches back past that boundary reads the value there. A division daughter does not
-inherit the mother's history. Lags are available where the MCS clock is: updates,
-equations, division conditions and rules, link rules.
+`Pre(x)`: the value of `x` before the update being written (MTK). A two-argument
+`Pre(x, k)` is refused: the lag of `x` is `lag(x, k)` (renamed in v0.5, D-394).
 """
 _pre(x) = _builtin_now(ModelingToolkitBase.Pre(x))
 # MTK's `Pre` distributes over a call's arguments, and a built-in is a function of `t`, so
@@ -1177,18 +1179,57 @@ function _builtin_now(x)
     return x isa Num ? Symbolics.wrap(r) : r
 end
 _pre(v::AbstractVector) = [_pre(x) for x in v]
-_pre(v::AbstractVector, k::Integer) = [_pre(x, k) for x in v]
-function _pre(x, k::Integer)
-    (k >= 1 || throw(ArgumentError("Pre(x, k) needs k ≥ 1")); history_lag(x, Num(k)))
+# `Pre(x, k)` was renamed `lag(x, k)` in v0.5 (D-394)
+function _pre(x, k)
+    i = x isa AbstractVector ? nothing : info(x)
+    n = i === nothing ? "x" : string(i.name)
+    throw(
+        ArgumentError(
+            "`Pre($n, $k)`: the lag of a quantity is `lag($n, $k)` (renamed from \
+                `Pre(x, k)` in v0.5); `Pre(x)`, with one argument, is the value of `x` \
+                before the update"
+        )
+    )
+end
+
+"""
+`lag(x, k)`: the value of the site, field, cell or model quantity `x` at the end of the
+MCS `k` before the current one (the MCS boundary, after the lifecycle), read from a ring
+buffer of depth `k`. `lag(x, 1)` is `Pre(x)` unless `x` changed earlier in the same MCS.
+Before the run started, the lag is the initial value. A cell made during the run (a
+division or `@convert_sites`) starts its own history: until its first MCS boundary, its
+lags read its current value; after it, a lag that reaches back past that boundary reads
+the value there. A division daughter does not inherit the mother's history. Lags are
+available where the MCS clock is: updates, equations, division conditions and rules, link
+rules.
+"""
+_lag(v::AbstractVector, k::Integer) = [_lag(x, k) for x in v]
+function _lag(x, k::Integer)
+    (k >= 1 || throw(ArgumentError("lag(x, k) needs k ≥ 1")); history_lag(x, Num(k)))
+end
+# a lag names its depth: `lag(x)` and a non-integer `k` are refused with the form
+function _lag(x, k)
+    throw(ArgumentError("`lag(x, k)` takes an integer number of MCS k ≥ 1; got `$k`"))
+end
+function _lag(x)
+    i = x isa AbstractVector ? nothing : info(x)
+    n = i === nothing ? "x" : string(i.name)
+    throw(
+        ArgumentError(
+            "`lag($n)`: a lag names how many MCS back it reads, `lag($n, k)` with an \
+                integer k ≥ 1 (`lag($n, 1)` is the value at the end of the previous MCS); \
+                `Pre($n)`, with one argument, is the value before the update"
+        )
+    )
 end
 
 """
 `window_mean(x, n)`: the mean of `x` over the last `n` MCS, the current value included:
-`(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`, with `Pre(x, k)` the lag of `x` (so the window
+`(x + lag(x, 1) + … + lag(x, n - 1)) / n`, with `lag(x, k)` the lag of `x` (so the window
 counts MCS, whatever the cadence of the update that writes `x`). `x` is a site, field, cell
 or model quantity, or an expression of them; `n` is a literal integer ≥ 1. Early in the
-run, and early in a new cell's life, the lags read the values `Pre(x, k)` gives there, so
-the mean is always over `n` values. Available where `Pre(x, k)` is.
+run, and early in a new cell's life, the lags read the values `lag(x, k)` gives there, so
+the mean is always over `n` values. Available where `lag(x, k)` is.
 """
 function _window_mean(x, n::Integer)
     n >= 1 || throw(ArgumentError("window_mean(x, n) needs n ≥ 1"))
@@ -2292,15 +2333,15 @@ The model keeps a per-pair contact store of `max_neighbors` slots per cell (defa
 a between-sweep `neighbors(…)` read defaults to 16 in 2D and 32 in 3D). A cell must touch
 at most that many cells within one MCS: a full row fails the run with a message that
 names `max_neighbors`. 2D lattices only. A model with an `interfaces` term cannot
-have `@divide`, `@transition`, `@create`, `@remove` or `@convert` yet. The energy change
-of a copy is exact on `SequentialCPM`, and on `CheckerboardCPM` on one thread or for a
-phase of at most 256 blocks (D-370). With more threads or on a device, concurrent work
-items read other cells live. On a device at the default `region`, work items about one
-cell apart read the moments of neighboring cells while those cells change, so the energy
-change is relatively exact only to about 10 % of the term's own energy change (about 1 %
-of the total on a 256² tiling of 18-site cells). `CheckerboardCPM(; region = 3)` keeps
-the work items 21 sites apart (default `parts`) and makes it exact to Float32 rounding,
-at about 10 times the device time on that lattice.
+have `@divide`, `@transition`, `@create`, `@remove` or `@convert_sites` yet. The energy
+change of a copy is exact on `SequentialCPM`, and on `CheckerboardCPM` on one thread or for
+a phase of at most 256 blocks (D-370). With more threads or on a device, concurrent work
+items read other cells live. On a device at the default `region`, work items about one cell
+apart read the moments of neighboring cells while those cells change, so the energy change
+is relatively exact only to about 10 % of the term's own energy change (about 1 % of the
+total on a 256² tiling of 18-site cells). `CheckerboardCPM(; region = 3)` keeps the work
+items 21 sites apart (default `parts`) and makes it exact to Float32 rounding, at about 10
+times the device time on that lattice.
 
 # Arguments
 - `k1`, `k2`: kinds or kind classes; the medium (kind 0) is not allowed.
@@ -2377,8 +2418,8 @@ function link_rule(action::Symbol, r::RelationshipRef, args...; when, every = no
 end
 
 """
-Bind each unscoped link variable `x(edge)` of one model body, when the body is built
-(before `@extend` merges it with others, so a base's `rest(edge)` stays its own
+Bind each unscoped link variable `x(link)` of one model body, when the body is built
+(before `@extend` merges it with others, so a base's `rest(link)` stays its own
 relationship's). A re-declaration of a link variable of one of `bases` (the body's
 `@extend`s) keeps that variable's relationship, whatever relationships the body declares;
 only its default is the body's. A new one binds to the body's only relationship (marked
@@ -2607,7 +2648,7 @@ end
     @divide clusters(kinds) [Every(n)] when = cond, normal = v, side = s, x => rule, …
 
 A division rule: `when` (cell scope, may use `mcs`), the plane, `side`, daughter state
-rules `x => value` (applied to both parent and daughter) or `x => Split()`, and at most
+rules `x => value` (applied to both parent and daughter) or `x => Halve()`, and at most
 one `kind => k`.
 
 The plane is given in one of two ways, not both (D-394):
@@ -2675,7 +2716,16 @@ function _no_principal_axis(args...)
         `along = minor_axis()`"))
 end
 """Daughter state rule: halve the quantity between parent and daughter."""
-struct Split end
+struct Halve end
+# `Split()` was renamed `Halve()` in v0.5 (D-395); `Splits(layer, k)` is a layout layer
+function _old_split(args...)
+    throw(
+        ArgumentError(
+            "`Split()` is `Halve()` (renamed in v0.5): in `@divide`, `x => Halve()` halves \
+                `x` between the daughters"
+        )
+    )
+end
 
 function divide(d::Union{typeof(cells), typeof(clusters)}, args...; kw...)
     return divide(_domain(d), args...; kw...)
@@ -2717,7 +2767,7 @@ The division rule of `@divide`, for models built without the macro.
 # Arguments
 - `domain`: `cells(kinds…)` or `clusters(kinds…)`.
 - `Every(n)` or `every = n`: the cadence; the default checks the rule every MCS.
-- `x => rule`: the daughter state rules (`Split()`, a value, or `kind => k`).
+- `x => rule`: the daughter state rules (`Halve()`, a value, or `kind => k`).
 - `when`: the condition, a cell-scope expression. It is required.
 - `along`: a named plane: `minor_axis()` (the default), `major_axis()` or `RandomPlane()`
   (also the CorePotts plane types).
@@ -2805,7 +2855,7 @@ function _along_exprs(d::DivideRule)
 end
 
 # the state rules `x => value` of a lifecycle rule; vector quantities component-wise (a
-# scalar value or `Split()` applies to every component)
+# scalar value or `Halve()` applies to every component)
 function _state_rules(what, rest)
     rules = Pair{Any, Any}[]
     for a in rest
@@ -2963,9 +3013,9 @@ function transition(p::Pair, args...; when = nothing, every = nothing)
     n, rest = _rule_cadence("@transition", args, every)
     rules = _state_rules("@transition", rest)
     for (x, r) in rules
-        r isa Split && throw(
+        r isa Halve && throw(
             ArgumentError(
-                "@transition: `$x => Split()` splits between daughters; a transition \
+                "@transition: `$x => Halve()` halves between daughters; a transition \
                     sets a value, such as `$x => 0.0`"
             )
         )
@@ -3178,9 +3228,9 @@ function create(
     n, rest = _rule_cadence("@create", args, every)
     rules = _state_rules("@create", rest)
     for (x, r) in rules
-        r isa Split && throw(
+        r isa Halve && throw(
             ArgumentError(
-                "@create: `$x => Split()` splits between daughters; a creation sets a \
+                "@create: `$x => Halve()` halves between daughters; a creation sets a \
                     value, such as `$x => 0.0`"
             )
         )
@@ -3643,12 +3693,12 @@ function AdditiveAdhesion(a; strength)
 end
 
 """
-    AspherityConstraint(kinds...; target, strength = 1)
+    Aspherity(kinds...; target, strength = 1)
 
 A surface constraint whose target is a multiple of the surface of a disk (2D) or ball (3D)
 of the cell's own volume, Morpheus's `SurfaceConstraint` with `mode = "aspherity"`:
 
-`AspherityConstraint(kinds...; target = a, strength = λ)` ≡
+`Aspherity(kinds...; target = a, strength = λ)` ≡
 `cells(kinds...) => λ * (surface(; per_length = true) - a * S(volume))^2`
 
 with `S(V) = 2√(πV)` on a 2D lattice and `S(V) = 4π (3V / 4π)^(2/3)` on a 3D lattice. The
@@ -3660,22 +3710,31 @@ Declare the `@lattice` before the term, which reads the lattice's dimension:
 @lattice Lattice((60, 60); neighborhood = NeighborOrder(2))
 @energy begin
     Volume(cell; target = 100.0, strength = 1.0)
-    AspherityConstraint(cell; target = 1.2, strength = 0.5)
+    Aspherity(cell; target = 1.2, strength = 0.5)
 end
 ```
 
 The restrictions of `per_length` apply: no 1D lattice, no anisotropic `spacing`.
 """
-function AspherityConstraint(kinds::_KindArg...; target, strength = 1)
+function Aspherity(kinds::_KindArg...; target, strength = 1)
     d = _build().dim
     d in (2, 3) || throw(
         ArgumentError(
-            "`AspherityConstraint` reads the dimension of the model's 2D or 3D lattice; \
+            "`Aspherity` reads the dimension of the model's 2D or 3D lattice; \
                 declare `@lattice` before the `@energy` that uses it"
         )
     )
     S = d == 2 ? 2 * sqrt(π * B.volume) : 4 * π * (3 * B.volume / (4 * π))^(2 / 3)
     return cells(kinds...) => strength * (_surface(; per_length = true) - target * S)^2
+end
+# `AspherityConstraint` was renamed `Aspherity` in v0.5 (D-394)
+function _old_aspherity_constraint(args...; kw...)
+    throw(
+        ArgumentError(
+            "@energy: `AspherityConstraint` is `Aspherity` (renamed in v0.5): \
+                `Aspherity(kinds…; target = a, strength = λ)`"
+        )
+    )
 end
 
 # `x` read at the cell `c`: every cell quantity used bare in `x` becomes its value at `c`
@@ -3997,7 +4056,7 @@ function Base.show(io::IO, r::ScheduleRepeat)
 end
 
 # the phases a sub-MCS repeat may hold: the sweep, the fields, the after-MCS updates, the
-# operators and the `@convert` passes (one step of a cell ODE spans a whole MCS)
+# operators and the `@convert_sites` passes (one step of a cell ODE spans a whole MCS)
 const _REPEAT_REFUSED = (:before_mcs, :components, :lifecycle, :end_mcs)
 
 """`repeat(n, sweep(fraction = 1//n), names…)` of `@schedule` (macro time)."""
@@ -4050,8 +4109,8 @@ function schedule_repeat(ex::Expr)
             a in _REPEAT_REFUSED && throw(
                 ArgumentError(
                     "@schedule: `$a` cannot be repeated within an MCS (`repeat` holds " *
-                        "the sweep, `fields`, `after_mcs`, `operators` and `@convert` \
-                            passes)"
+                        "the sweep, `fields`, `after_mcs`, `operators` and \
+                            `@convert_sites` passes)"
                 )
             )
             push!(names, a)
@@ -4083,7 +4142,7 @@ end
 
 The full phase order of `@schedule listed…`: the listed phases in the listed order;
 each unlisted phase, in default order, right after the last placed phase that precedes it in
-the default order (first if none). The `@convert` passes `converts` are phases
+the default order (first if none). The `@convert_sites` passes `converts` are phases
 too, by default in declaration order right before `lifecycle`. Checks the names and the
 order rules, naming the offender.
 """
@@ -4099,7 +4158,7 @@ function _placed_schedule(listed, converts = Symbol[])
                     if isempty(converts)
                         ""
                     else
-                        " (the `@convert` passes $(join(converts, ", ")) among them)"
+                        " (the `@convert_sites` passes $(join(converts, ", ")) among them)"
                     end
                 )
             )
@@ -4154,7 +4213,7 @@ function _placed_schedule(listed, converts = Symbol[])
     return seq
 end
 
-# the canonical phases with the `@convert` passes right before `lifecycle` (D-233)
+# the canonical phases with the `@convert_sites` passes right before `lifecycle` (D-233)
 function _default_order(converts)
     isempty(converts) && return collect(SCHEDULE_PHASES)
     k = findfirst(==(:lifecycle), SCHEDULE_PHASES)
@@ -4438,21 +4497,23 @@ Base.only(d::_Population) = _population(only, identity, d, nothing)
 Base.only(::typeof(cells)) = only(CellDomain(Int[]))
 
 # ---------------------------------------------------------------------------------------
-# Site conversion (R8 `@convert`, D-233, D-075)
+# Site conversion (R8 `@convert_sites`, D-233, D-075)
 
-"""The kind a `@convert` target allocates when the entity has no `to` (`Fresh(k)`)."""
+"""The kind a `@convert_sites` target allocates when the entity has no `to` (`Fresh(k)`)."""
 struct FreshKind
     kind::Int
 end
 """
     Fresh(k)
 
-`to = sibling(k) | Fresh(k)` in a `@convert` block: when the entity has no alive `to`, the
-pass allocates a new cell of kind `k` for it on its first conversion (born on its
+`to = sibling(k) | Fresh(k)` in a `@convert_sites` block: when the entity has no alive
+`to`, the pass allocates a new cell of kind `k` for it on its first conversion (born on its
 first site). `to = sibling(k)` alone means the same.
 """
 Fresh(k) = FreshKind(_ref_kind("Fresh", k))
-"""A `@convert` target: a reference and the kind of the cell allocated when it is absent."""
+"""
+A `@convert_sites` target: a reference and the kind of the cell allocated when it is absent.
+"""
 struct ConvertTarget
     ref::Any
     fresh::Int
@@ -4460,13 +4521,14 @@ end
 Base.:|(r::Num, f::FreshKind) = ConvertTarget(_unwrap(r), f.kind)
 Base.:|(r::SymbolicUtils.BasicSymbolic, f::FreshKind) = ConvertTarget(r, f.kind)
 
-# The names a `@convert` block binds: its `from` and `to` cells (references, read in the
-# entity's scope) and `created` (in its writes: true for the conversion that allocated `to`)
+# The names a `@convert_sites` block binds: its `from` and `to` cells (references, read in
+# the entity's scope) and `created` (in its writes: true for the conversion that allocated
+# `to`)
 const CONVERT_FROM = _tag(_sym(:from), Entity(:builtin, :from, 0, (; reference = true)))
 const CONVERT_TO = _tag(_sym(:to), Entity(:builtin, :to, 0, (; reference = true)))
 const CONVERT_CREATED = _tag(_sym(:created), Entity(:builtin, :created, false, (;)))
 
-"""A `transfer(x, from => to; per_site)` of a `@convert` block."""
+"""A `transfer(x, from => to; per_site)` of a `@convert_sites` block."""
 struct ConvertTransfer
     var::Any
     from::Any
@@ -4476,9 +4538,9 @@ end
 """
     transfer(x, from => to; per_site)
 
-In a `@convert` block: once per entity and pass, with the pass's conversion count `n` of the
-entity, `x[from] -= per_site * n` and `x[to] += per_site * n` (`x` a cell variable; nothing
-when `n = 0`): Σ x over the two cells is conserved.
+In a `@convert_sites` block: once per entity and pass, with the pass's conversion count `n`
+of the entity, `x[from] -= per_site * n` and `x[to] += per_site * n` (`x` a cell variable;
+nothing when `n = 0`): Σ x over the two cells is conserved.
 """
 function transfer(x, pair::Pair; per_site)
     i = info(x)
@@ -4503,7 +4565,7 @@ function transfer(args...; per_site = nothing)
 end
 
 """
-    @convert name domain begin from = …; to = …; at = …; p = …; transfer(…); x[to] += … end
+    @convert_sites name domain begin from = …; to = …; at = …; p = …; transfer(…); … end
 
 One site conversion pass: a named phase of the MCS (`@schedule`; by default
 right before `lifecycle`). For each entity of `domain` (`clusters(k…)`: one per cluster
@@ -4554,28 +4616,31 @@ function _implicit_fresh(to)
     end
 end
 
-"""`@convert` (the macro's call): the pass `name` over `domain` (see `ConvertSpec`)."""
+"""
+`@convert_sites` (the macro's call): the pass `name` over `domain` (see `ConvertSpec`).
+"""
 function convert_pass(
         name::Symbol, domain; from = nothing, to = nothing,
         at = true, p = 1, transfers = Any[], writes = Any[]
     )
     d = _domain(domain)
     d isa Union{CellDomain, ClusterDomain} ||
-        throw(ArgumentError("@convert $name: the domain is `clusters(kind…)` or \
+        throw(ArgumentError("@convert_sites $name: the domain is `clusters(kind…)` or \
             `cells(kind…)`, got `$domain`"))
     0 in d.kinds &&
-        throw(ArgumentError("@convert $name: the domain cannot include the medium kind"))
+        throw(ArgumentError("@convert_sites $name: the domain cannot include the medium \
+            kind"))
     if from === nothing
         length(d.kinds) == 1 || throw(
             ArgumentError(
-                "@convert $name: give `from` (the default, the entity's member " *
+                "@convert_sites $name: give `from` (the default, the entity's member " *
                     "of the domain kind, needs a domain of one kind)"
             )
         )
         from = sibling(only(d.kinds))
     end
     to === nothing &&
-        throw(ArgumentError("@convert $name: give `to`, e.g. `to = sibling(k)`"))
+        throw(ArgumentError("@convert_sites $name: give `to`, e.g. `to = sibling(k)`"))
     fresh = 0
     if to isa ConvertTarget
         fresh = to.fresh
@@ -4586,7 +4651,7 @@ function convert_pass(
     for (what, r) in (("from", from), ("to", to))
         _is_ref(_unwrap(r)) || throw(
             ArgumentError(
-                "@convert $name: `$what` is a reference to a cell (`sibling(k)`, " *
+                "@convert_sites $name: `$what` is a reference to a cell (`sibling(k)`, " *
                     "a `CellRef` variable, `root(cluster)`), got `$r`"
             )
         )
@@ -4594,14 +4659,15 @@ function convert_pass(
     ts = ConvertTransfer[]
     for t in transfers
         t isa ConvertTransfer ||
-            throw(ArgumentError("@convert $name: `$t` is not `transfer(x, from => to, \
-                per_site = …)`"))
+            throw(ArgumentError("@convert_sites $name: `$t` is not `transfer(x, from => \
+                to, per_site = …)`"))
         push!(ts, t)
     end
     ws = Pair{Any, Any}[]
     for w in writes
         w isa Pair ||
-            throw(ArgumentError("@convert $name: a write is `x[to] += …` or `m += …`"))
+            throw(ArgumentError("@convert_sites $name: a write is `x[to] += …` or \
+                `m += …`"))
         push!(ws, _unwrap(w.first) => _unwrap(w.second))
     end
     return ConvertSpec(
@@ -4616,15 +4682,17 @@ const DSL = (;
     shell = SHELL,
     pieces = PIECES, distinct = DISTINCT,
     Volume, Surface, Adhesion, Chemotaxis, saturating, saturating_linear,
-    HomophilicAdhesion, HeterophilicAdhesion, AdditiveAdhesion, AspherityConstraint,
+    HomophilicAdhesion, HeterophilicAdhesion, AdditiveAdhesion, Aspherity,
+    AspherityConstraint = _old_aspherity_constraint,
     DirectedMotion, ExternalPotential, Haptotaxis, FreezeMotion,
     principal_axis = _no_principal_axis, major_axis = _major_axis, minor_axis = _minor_axis,
     RandomPlane = _random_plane, RandomSide = CorePotts.RandomSide,
-    CanonicalSide = CorePotts.CanonicalSide, Split, ExplicitEuler, RK4, Adaptive, Every,
+    CanonicalSide = CorePotts.CanonicalSide, Halve, Split = _old_split, ExplicitEuler, RK4,
+    Adaptive, Every,
     rand = _rand, randn = _randn, count = _Count(),
     centroid = _centroid, displacement = _displacement, integral = _integral,
     dot = _dot, norm = _norm, normalize = _normalize, geomean, log1p_geomean, mean, var,
-    window_mean = _window_mean,
+    window_mean = _window_mean, lag = _lag,
     CellRef, alive, sibling, root, members, neighbors, common_surface_area, Fresh,
     created = CONVERT_CREATED, transfer,
     minimum_image = _minimum_image, separation = _separation, ismember,

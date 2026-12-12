@@ -88,7 +88,7 @@ nothing #hide
     ## a fresh uniform draw every MCS, as in the authors' code
     @divide cells(follower) when = (clock >= 0) && (volume > V_max) &&
         (clock > clock_min + clock_spread * rand()),
-        along = RandomPlane(), V_target => Split(), clock => 0.0
+        along = RandomPlane(), V_target => Halve(), clock => 0.0
     @sweep Metropolis(; temperature = T)
 end
 
@@ -568,7 +568,7 @@ Markdown.parse(join(dev_rows, "\n")) #hide
 # | Metropolis at T = 10, Eq. (2), p.4 | `@sweep Metropolis(; temperature = T)` |
 # | followers' target grows 0.015 per MCS while below 20 (S:111–115) | `@after_mcs V_target ~ ifelse(Pre(V_target) < V_max, Pre(V_target) + rate, Pre(V_target))` |
 # | clock +1 per MCS; divide when volume > 20 and clock > 75 + U{0…49}, redrawn every MCS (S:136–147) | `@after_mcs clock ~ …` and `@divide cells(follower) when = … (clock > clock_min + clock_spread * rand())` |
-# | random division plane; target halved, clocks reset (S:151–163) | `along = RandomPlane(), V_target => Split(), clock => 0.0` |
+# | random division plane; target halved, clocks reset (S:151–163) | `along = RandomPlane(), V_target => Halve(), clock => 0.0` |
 #
 # The authors' 2D XMLs set the connectivity `<Penalty>` to 10⁵, which CompuCell3D 4.3.1 and
 # 4.6.0 honor, so it acts as a veto at T = 10; CompuCell3D 4.7.0 and later ignore the value

@@ -106,8 +106,8 @@ Return the lineage forest of the divisions of solution `sol`, from its division 
 The labels are `birth` serials. Each division record is the pair `daughter => parent`
 (see `division_log`). The founders are the live cells of the initial state `sol.prob.u0`:
 each is a root, also when it never divides. So every cell of the run is a node, except a
-cell that a cell conversion (`@convert`) made and that never divides (it has no record).
-The result is that of [`lineage(records)`](@ref lineage).
+cell that a site conversion (`@convert_sites`) made and that never divides (it has no
+record). The result is that of [`lineage(records)`](@ref lineage).
 
 Throws an `ArgumentError` when the run kept no cell serials (declare
 `@observed bth(cell) ~ birth` in the model), and an `AssertionError` when it lost records

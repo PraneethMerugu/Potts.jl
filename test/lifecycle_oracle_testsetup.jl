@@ -226,7 +226,7 @@ function fixture(name::Symbol, lattice; T = Float64, store = false)
         )
     elseif name === :convert
         prob = convert_problem((store ? OConvertStore : OConvert)(; name, kw...), dims; T)
-        stages = ("@convert: existing, fresh and deferred targets" => 4, "quiet MCS" => 5)
+        stages = ("@convert_sites: existing, fresh and deferred targets" => 4, "quiet MCS" => 5)
         return (;
             prob, n = 4, stages, moves = (3,),
             oracle = (; contacts = KINDS_LAMELLIPODIUM, pairs = store),
@@ -240,7 +240,7 @@ function fixture(name::Symbol, lattice; T = Float64, store = false)
     elseif name === :chain
         prob = chain_problem(OChain(; name, kw...), dims; T)
         stages = (
-            "@convert: a chain, a cycle, a target of another kind" => 4, "quiet MCS" => 5,
+            "@convert_sites: a chain, a cycle, a target of another kind" => 4, "quiet MCS" => 5,
         )
         # each converting cell gives its first column (3 sites, 9 on three layers) to its
         # `core`: the owners of the `sub` sites tell the cycle 4 ↔ 5 from no conversion

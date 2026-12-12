@@ -74,7 +74,7 @@ Write *neighbor*, *neighborhood*, *color*, *center*, *gray*, *modeling*, *behavi
 | **target site**, **source site** | the site that changes, and the site whose cell number is copied | — | destination, origin |
 | **neighborhood** | a set of neighbor offsets (`@neighborhoods`, `@lattice … neighborhood =`) | *relation*, only in CorePotts, where it names the resolved type (`Relation`, `CorePotts.relation(spec, lattice)`, the `relation =` keyword); known exceptions in public Potts names, to be decided in the export split: the `relations` field and keyword of `Potts.PottsPart` (`Potts.part(sys)`, the `PottsSystem` constructor) and the `relation` argument of `Potts.count_contacts(contact_partner, pred, relation)` | stencil, kernel |
 | **proposal neighborhood**, **contact neighborhood** | the neighborhood for copy sources, and the neighborhood for contact energy | *copy neighborhood*, in `coming_from.md` only | — |
-| **link**, **link variable** | a tie between two cells of a `@relationship`, and a variable with one value per link (`rest(bond)`) | — | edge, edge variable (outside the `edge` scope keyword) |
+| **link**, **link variable** | a tie between two cells of a `@relationship`, and a variable with one value per link (`rest(bond)`, or `rest(link)` for the model's only relationship) | known exception, until #265 renames it: the internal role symbol `:edge` of a link variable, which public Potts names show (`u.scope === :edge` in `Potts.updates(sys)`, `get_potts_entity(x).role`) | edge, edge variable |
 | **temperature** `T` | the Metropolis temperature | *motility*, only in a paper that uses it | noise, fluctuation amplitude |
 | **Metropolis rule** | accept with probability ``\min(1, e^{-\Delta H / T})`` | — | Boltzmann acceptance, Glauber (unless that rule is used) |
 | **MCS** | one Monte Carlo step: as many copy attempts as there are sites | *Monte Carlo step*, at first use on a page | sweep (see below), time step, step, iteration, tick |
@@ -86,6 +86,10 @@ Write *neighbor*, *neighborhood*, *color*, *center*, *gray*, *modeling*, *behavi
 | **backend** | the KernelAbstractions device (`CPU()`, `MetalBackend()`, `ROCBackend()`) | *GPU*, when only GPUs are meant | device (outside code), accelerator |
 | **remove** (a cell) | take a cell out of the model (`@remove`); its sites go to the medium or to a cell | *removal*, for the event (`stats.lifecycle.removals`) | retire, delete |
 | **division plane** | the plane that splits a dividing cell: a named plane (`along = minor_axis()`) contains the named axis, and a normal (`normal = v`) is perpendicular to the plane | — | division axis (for a normal) |
+| **site conversion** | a pass (`@convert_sites`) that moves single sites from one cell to another, each with a probability | *conversion*, for the event (`stats.lifecycle.conversions_deferred`) | convert (alone, it reads as Julia's type conversion) |
+| **halve** | the division state rule `x => Halve()`: the parent's `x` is split equally between the two daughters | — | split (`Splits` is a layout layer) |
+| **lag** | `lag(x, k)`: the value of `x` at the end of the MCS `k` before the current one | *history*, for the stored values | `Pre(x, k)` (`Pre(x)` is the value before the update) |
+| **border** | the layout layer `Border(kind; width)`: one cell that owns the sites near the lattice edge | — | frame (a frame is a saved snapshot) |
 | **ModelingToolkit** | the SciML package | *MTK*, after the first use on a page | ModelingToolKit |
 
 ### Adding a term

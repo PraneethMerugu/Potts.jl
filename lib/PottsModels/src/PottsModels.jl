@@ -11,7 +11,7 @@ module PottsModels
 using Potts: Potts, @potts_model, Closed, DiscreteCallback, Lattice, Metropolis, Moore,
     NeighborOrder, Periodic,
     RandomPlane, VonNeumann, kind, major_length, ownership, terminate!
-using Potts.Layouts: Center, Circle, Eden, Fill, Frame, Group, InsertUntil, Interior,
+using Potts.Layouts: Border, Center, Circle, Eden, Fill, Group, InsertUntil, Interior,
     Objects, Point, RandomPoints, Scattered, Sphere, Splits, Tiling, Voronoi,
     layout, overlay
 # for the compile workload (end of this file)

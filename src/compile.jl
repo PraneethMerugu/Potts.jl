@@ -108,9 +108,9 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     pieces_hex::Bool
     # cell serials (D-066 item 3): whether the model reads `birth`, directly
     # (`birth`, `birth[ref]`) or through `sibling` (its lowest-birth rule, E5) or a
-    # `@convert` pass (whose `from`/`to` default to `sibling(k)`). A dividing model that
-    # reads none of them carries no `birth` column, so neither the lifecycle nor a
-    # `@convert` pass runs the serial pass (`_tracks_births`)
+    # `@convert_sites` pass (whose `from`/`to` default to `sibling(k)`). A dividing model
+    # that reads none of them carries no `birth` column, so neither the lifecycle nor a
+    # `@convert_sites` pass runs the serial pass (`_tracks_births`)
     uses_birth::Bool
     # the lowered field groups (`GroupSpec`s, fields.jl), by partition and state type: the
     # group of all fields in Float64 is lowered here, and problems reuse it; never read by
@@ -363,17 +363,20 @@ function _check_names(x, allowed, what; between_copies::Bool = false)
 end
 
 # Relationships: names are unique; each link variable belongs to one relationship,
-# named by its scope (`rest(bond)`) or, with a single relationship, `rest(edge)`.
+# named by its scope (`rest(bond)`) or, with a single relationship, `rest(link)`.
 function _relationships(sys::PottsSystem)
     rels = _p(sys, :relationships)
     names = [r.name for r in rels]
     for (i, n) in enumerate(names)
         n in view(names, 1:(i - 1)) &&
             throw(PottsCompileError("@relationship `$n` is declared twice"))
-        n in SCOPES && throw(
+        # `edge` was the link scope keyword before v0.5 (D-394): it stays refused, so that
+        # `x(edge)` never names a relationship
+        (n in SCOPE_KEYWORDS || n === :edge) && throw(
             PottsCompileError(
                 "@relationship `$n`: the name is a variable scope " *
-                    "($(join(SCOPES, ", "))); choose another"
+                    "($(join(SCOPE_KEYWORDS, ", ")), and `edge` before v0.5); choose " *
+                    "another"
             )
         )
     end
@@ -388,7 +391,7 @@ function _relationships(sys::PottsSystem)
                 throw(PottsCompileError("link variable `$(i.name)` needs a @relationship"))
             length(names) == 1 || throw(
                 PottsCompileError(
-                    "link variable `$(i.name)(edge)` is ambiguous: the model has " *
+                    "link variable `$(i.name)(link)` is ambiguous: the model has " *
                         "relationships $(join(names, ", ")); name one as its scope, e.g. \
                             `$(i.name)($(first(names)))`"
                 )
@@ -398,7 +401,7 @@ function _relationships(sys::PottsSystem)
             r in names || throw(
                 PottsCompileError(
                     "variable `$(i.name)($r)`: `$r` is neither a scope \
-                        ($(join(SCOPES, ", "))) nor a @relationship" *
+                        ($(join(SCOPE_KEYWORDS, ", "))) nor a @relationship" *
                         (isempty(names) ? "" : " (the model has $(join(names, ", ")))")
                 )
             )
@@ -519,14 +522,14 @@ end
 # link once, so the relation must be unweighted.
 function _check_interface_model(sys::PottsSystem, contact_spec, converts)
     # every source of a lifecycle phase (`_has_lifecycle_rules`, the test that builds
-    # `prob.f.lifecycle`) and `@convert`; #215 lifts this
+    # `prob.f.lifecycle`) and `@convert_sites`; #215 lifts this
     if _has_lifecycle_rules(sys) || !isempty(converts)
         what = [
             isempty(_p(sys, :divisions)) ? nothing : "@divide",
             isempty(_p(sys, :transitions)) ? nothing : "@transition",
             isempty(_p(sys, :creates)) ? nothing : "@create",
             isempty(_p(sys, :removals)) ? nothing : "@remove",
-            isempty(converts) ? nothing : "@convert",
+            isempty(converts) ? nothing : "@convert_sites",
         ]
         filter!(!isnothing, what)
         throw(
@@ -982,7 +985,7 @@ function _compile_bound(
                         _SITE_BUILTINS
                     end
                     _check_names(
-                        u.eq.rhs, allowed, "a $(i.role) update";
+                        u.eq.rhs, allowed, "a $(_role_word(i.role)) update";
                         between_copies = true
                     )
                     _is_ref_var(lhs) && _check_ref_value(i.name, u.eq.rhs)
@@ -1064,7 +1067,7 @@ function _compile_bound(
                 push!(model_odes, (x, eq.rhs))
             else
                 throw(PottsCompileError("equations are for field, site, cell and model \
-                    variables; `$x` is $(i.role)"))
+                    variables; `$x` is $(_role_word(i.role))"))
             end
         end
     end
@@ -1080,23 +1083,23 @@ function _compile_bound(
                 PottsCompileError("@divide: one `kind => …` per rule; got $kinds")
             )
             for (x, r) in d.rules
-                _is_kind_target(x) && !(r isa Split) && _uses_builtin(r, :daughter) &&
+                _is_kind_target(x) && !(r isa Halve) && _uses_builtin(r, :daughter) &&
                     throw(
                     PottsCompileError(
                         "@divide: `kind => …` reads `daughter`; the daughter's kind is " *
                             "the new cell's (the parent keeps its kind)"
                     )
                 )
-                _is_kind_target(x) && r isa Split && throw(
+                _is_kind_target(x) && r isa Halve && throw(
                     PottsCompileError(
-                        "@divide: `kind => Split()`; the daughter's kind is a kind, " *
+                        "@divide: `kind => Halve()`; the daughter's kind is a kind, " *
                             "`kind => k` or an expression of one"
                     )
                 )
                 _is_ref_var(x) || continue
-                r isa Split && throw(
+                r isa Halve && throw(
                     PottsCompileError(
-                        "@divide: `$(info(x).name) => Split()` halves a number; " *
+                        "@divide: `$(info(x).name) => Halve()` halves a number; " *
                             "`$(info(x).name)` is a reference (a `CellRef`)"
                     )
                 )
@@ -1193,7 +1196,7 @@ function _compile_bound(
             (r.when for r in _p(sys, :link_rules))..., _p(sys, :sweep).temperature,
             (
                 r for d in _p(sys, :divisions)
-                    for (_, r) in d.rules if !(r isa Split)
+                    for (_, r) in d.rules if !(r isa Halve)
             )..., _event_rule_exprs(sys)..., tick_exprs...,
             _bcs_exprs(sys)...,
         ]
@@ -1244,7 +1247,7 @@ function _compile_bound(
     # are not fingerprinted, D-124), so the two always cover the same sites.
     scanned = Any[
         all_exprs..., (d.when for d in _p(sys, :divisions))...,
-        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Halve))...,
         (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
         (r.when for r in _p(sys, :link_rules))..., last.(edge_terms)...,
@@ -1284,7 +1287,7 @@ function _compile_bound(
     if hex && uses_pieces_full
         uses_pieces, uses_pieces_full = true, false
     end
-    # cell serials: read by `birth`, `sibling` (lowest birth) and every `@convert`
+    # cell serials: read by `birth`, `sibling` (lowest birth) and every `@convert_sites`
     # pass; the algebraic and initialization equations, the authored energies and drives
     # and the division planes are scanned too (lowered elsewhere, so a reader there keeps
     # the serials)
@@ -1303,9 +1306,9 @@ function _compile_bound(
     )
     (uses_pieces || uses_pieces_full) && !isempty(converts) && throw(
         PottsCompileError(
-            "@convert $(first(converts).name): cell-scope `pieces`/`largest_piece` " *
+            "@convert_sites $(first(converts).name): cell-scope `pieces`/`largest_piece` " *
                 "trackers are not maintained by a conversion pass yet; a model with \
-                    `@convert` cannot read them"
+                    `@convert_sites` cannot read them"
         )
     )
     ref_retire = findfirst(_retire_ref, _p(sys, :removals))
@@ -1535,8 +1538,8 @@ end
 
 const _CONVERT_SITE_BUILTINS = (_SITE_BUILTINS..., :from, :to)
 
-# Names, scopes and kinds of the `@convert` passes: each pass is a phase of the MCS, so its
-# name is none of the canonical phases and no two passes share one; `from`/`to` are
+# Names, scopes and kinds of the `@convert_sites` passes: each pass is a phase of the MCS,
+# so its name is none of the canonical phases and no two passes share one; `from`/`to` are
 # references in the entity's scope; `at`/`p` site expressions (with `from`, `to`); the
 # writes add to a model variable or to a cell variable of a cell (with `created`); no draws
 # (the pass's one draw per site is its own). With frozen kinds, the cells a pass moves sites
@@ -1548,26 +1551,27 @@ function _check_converts(sys::PottsSystem)
         _located(sys, v) do
             v.name in SCHEDULE_PHASES && throw(
                 PottsCompileError(
-                    "@convert $(v.name): `$(v.name)` is a phase of the MCS (the phases " *
-                        "are $(join(SCHEDULE_PHASES, ", "))); name the pass otherwise"
+                    "@convert_sites $(v.name): `$(v.name)` is a phase of the MCS (the " *
+                        "phases are $(join(SCHEDULE_PHASES, ", "))); name the pass " *
+                        "otherwise"
                 )
             )
             v.name in seen &&
-                throw(PottsCompileError("@convert $(v.name): two passes are named \
+                throw(PottsCompileError("@convert_sites $(v.name): two passes are named \
                     `$(v.name)`; name each once"))
             push!(seen, v.name)
             for k in v.domain.kinds
                 1 <= k < length(kinds) || throw(
                     PottsCompileError(
-                        "@convert $(v.name): kind number $k is not a cell kind (cell \
+                        "@convert_sites $(v.name): kind number $k is not a cell kind (cell \
                             kinds are 1:$(length(kinds) - 1))"
                     )
                 )
             end
             v.fresh == 0 || 1 <= v.fresh < length(kinds) || throw(
                 PottsCompileError(
-                    "@convert $(v.name): `Fresh($(v.fresh))` is not a cell kind (cell \
-                        kinds are 1:$(length(kinds) - 1))"
+                    "@convert_sites $(v.name): `Fresh($(v.fresh))` is not a cell kind \
+                        (cell kinds are 1:$(length(kinds) - 1))"
                 )
             )
             for x in _convert_exprs(v)
@@ -1576,34 +1580,34 @@ function _check_converts(sys::PottsSystem)
                         _has_op(x, random_normal_above)
                 ) && throw(
                     PottsCompileError(
-                        "@convert $(v.name): `rand()`/`randn()` are not available in a " *
-                            "conversion pass (each candidate's draw is the pass's own, `u \
-                                < p`)"
+                        "@convert_sites $(v.name): `rand()`/`randn()` are not available " *
+                            "in a conversion pass (each candidate's draw is the pass's \
+                                own, `u < p`)"
                     )
                 )
             end
             for (what, r) in (("from", v.from), ("to", v.to))
                 _check_names(
-                    r, _CELL_BUILTINS, "`$what` of @convert $(v.name)";
+                    r, _CELL_BUILTINS, "`$what` of @convert_sites $(v.name)";
                     between_copies = true
                 )
             end
             v.at isa Bool ||
                 _check_names(v.at, _CONVERT_SITE_BUILTINS, "`at` of \
-                    @convert $(v.name)"; between_copies = true)
+                    @convert_sites $(v.name)"; between_copies = true)
             _check_names(
-                v.p, _CONVERT_SITE_BUILTINS, "`p` of @convert $(v.name)";
+                v.p, _CONVERT_SITE_BUILTINS, "`p` of @convert_sites $(v.name)";
                 between_copies = true
             )
             for t in v.transfers
                 _check_names(
                     t.per_site, (_CELL_BUILTINS..., :from, :to),
-                    "a transfer of @convert $(v.name)"; between_copies = true
+                    "a transfer of @convert_sites $(v.name)"; between_copies = true
                 )
                 for r in (t.from, t.to)
                     _is_ref(r) ||
-                        throw(PottsCompileError("@convert $(v.name): a transfer moves \
-                            between cells, `from => to`; got `$r`"))
+                        throw(PottsCompileError("@convert_sites $(v.name): a transfer \
+                            moves between cells, `from => to`; got `$r`"))
                 end
             end
             for (lhs, d) in v.writes
@@ -1611,7 +1615,7 @@ function _check_converts(sys::PottsSystem)
                 if i !== nothing
                     i.role === :model || throw(
                         PottsCompileError(
-                            "@convert $(v.name): `$(i.name) += …` writes a model " *
+                            "@convert_sites $(v.name): `$(i.name) += …` writes a model " *
                                 "variable; write a cell variable at a cell, \
                                     `$(i.name)[to] += …`"
                         )
@@ -1628,26 +1632,27 @@ function _check_converts(sys::PottsSystem)
                         )
                     ) || throw(
                         PottsCompileError(
-                            "@convert $(v.name): a write adds to a model variable (`m += " *
-                                "…`) or to a cell variable at a cell (`x[to] += …`); got \
-                                    `$(_indexed_string(lhs))`"
+                            "@convert_sites $(v.name): a write adds to a model variable " *
+                                "(`m += …`) or to a cell variable at a cell (`x[to] += \
+                                    …`); got `$(_indexed_string(lhs))`"
                         )
                     )
                     _check_names(
                         arguments(lhs)[2], _CONVERT_SITE_BUILTINS,
-                        "a write of @convert $(v.name)"; between_copies = true
+                        "a write of @convert_sites $(v.name)"; between_copies = true
                     )
                     _is_ref(arguments(lhs)[2]) || throw(
                         PottsCompileError(
-                            "@convert $(v.name): a write adds to a cell variable at a " *
-                                "cell named by a reference (`from`, `to`, `sibling(k)`, a \
-                                    `CellRef`); got `$(_indexed_string(lhs))`"
+                            "@convert_sites $(v.name): a write adds to a cell variable " *
+                                "at a cell named by a reference (`from`, `to`, \
+                                    `sibling(k)`, a `CellRef`); got \
+                                    `$(_indexed_string(lhs))`"
                         )
                     )
                 end
                 _check_names(
                     d, (_CONVERT_SITE_BUILTINS..., :created),
-                    "a write of @convert $(v.name)"; between_copies = true
+                    "a write of @convert_sites $(v.name)"; between_copies = true
                 )
             end
             _check_convert_order(v)
@@ -1662,9 +1667,9 @@ function _check_converts(sys::PottsSystem)
                         !any(in(fz), ks)
                 ) || throw(
                     PottsCompileError(
-                        "@convert $(v.name): with frozen kinds, `from` and `to` are " *
-                            "`sibling(k)` of kinds that are not frozen (a conversion must \
-                                not change the frozen sites)"
+                        "@convert_sites $(v.name): with frozen kinds, `from` and `to` " *
+                            "are `sibling(k)` of kinds that are not frozen (a conversion \
+                                must not change the frozen sites)"
                     )
                 )
             end
@@ -1697,8 +1702,8 @@ function _check_convert_order(v::ConvertSpec)
             (i !== nothing && i.role in (:cell, :model) && i.name in written) || return
             throw(
                 PottsCompileError(
-                    "@convert $(v.name): a transfer or write reads `$(i.name)`, which " *
-                        "the pass itself transfers or writes; the value read would " *
+                    "@convert_sites $(v.name): a transfer or write reads `$(i.name)`, " *
+                        "which the pass itself transfers or writes; the value read would " *
                         "depend on the order of the parallel updates. Read a snapshot \
                             (`@after_mcs`) or another variable instead"
                 )
@@ -2184,7 +2189,7 @@ function _check_event_rules(sys::PottsSystem)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
                         "@transition: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                            (i === nothing ? "not a model quantity" : _role_word(i.role))
                     )
                 )
                 i.name in seen && throw(
@@ -2238,7 +2243,7 @@ function _check_create_rules(sys::PottsSystem)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
                         "@create: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                            (i === nothing ? "not a model quantity" : _role_word(i.role))
                     )
                 )
                 i.name in seen && throw(
@@ -2712,7 +2717,7 @@ function _paren_conditions(x)
     return isempty(reps) ? x : Symbolics.substitute(x, reps; fold = Val(false))
 end
 function _describe_text(v::ConvertSpec, kinds = nothing)
-    return "@convert $(v.name) $(_domain_string(v.domain, kinds))"
+    return "@convert_sites $(v.name) $(_domain_string(v.domain, kinds))"
 end
 function _describe_text(d::DivideRule, kinds = nothing)
     return "@divide $(_domain_string(d.domain, kinds))$(_cadence_string(d.every)) when \
@@ -2849,7 +2854,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             lower(d.when, cellenv)
             foreach(x -> lower(x, cellenv), _along_exprs(d))
             foreach(
-                ((x, r),) -> r isa Split || _division_values(r, T, rn),
+                ((x, r),) -> r isa Halve || _division_values(r, T, rn),
                 d.rules
             )
         end
@@ -2915,7 +2920,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
             (eq -> eq.rhs, _p(sys, :equations)),
             (
                 d -> [
-                    d.when; _along_exprs(d); [r for (_, r) in d.rules if !(r isa Split)]
+                    d.when; _along_exprs(d); [r for (_, r) in d.rules if !(r isa Halve)]
                 ],
                 _p(sys, :divisions),
             ),
@@ -2943,7 +2948,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     # blocks `Pre(x)` is the stored value, so the integral would silently be another one.
     for (x, items) in (
             (eq -> eq.rhs, _p(sys, :equations)), (
-                d -> [d.when; [r for (_, r) in d.rules if !(r isa Split)]],
+                d -> [d.when; [r for (_, r) in d.rules if !(r isa Halve)]],
                 _p(sys, :divisions),
             ),
             (r -> [r.when; last.(r.rules)], _p(sys, :transitions)),
@@ -2966,7 +2971,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
         _located(sys, o) do
             _check_geometry(o.rhs, N; hex)
             (_has_op(o.rhs, history_lag) || _has_op(o.rhs, history_window)) &&
-                throw(PottsCompileError("`Pre(x, k)` and `window_mean` are not available \
+                throw(PottsCompileError("`lag(x, k)` and `window_mean` are not available \
                     in @observed; keep the lag in a variable updated @after_mcs"))
             _has_op(o.rhs, random_uniform) &&
                 throw(PottsCompileError("`rand()` is not available in @observed (observed \
@@ -3042,8 +3047,9 @@ function _check_neighbor_writes(sys, oncopy, lat)
             i.role in (:site, :field) || throw(
                 PottsCompileError(
                     "@on_copy `$lhs`: a neighbor write sets a site variable or field at \
-                        the sites around the target; `$(i.name)` is a $(i.role) variable \
-                        (write a cell variable at `new` or `old`)"
+                        the sites around the target; `$(i.name)` is a \
+                        $(_role_word(i.role)) variable (write a cell variable at `new` \
+                        or `old`)"
                 )
             )
             haskey(i.options, :lattice_level) && throw(

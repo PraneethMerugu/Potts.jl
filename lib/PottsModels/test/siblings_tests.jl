@@ -208,7 +208,7 @@ end
         )
         A_star ~ ifelse(free >= φ, Pre(A_star) + α, Pre(A_star))
     end
-    @divide cells(A, B) when = volume >= θ * A₀, along = RandomPlane(), A_star => Split(),
+    @divide cells(A, B) when = volume >= θ * A₀, along = RandomPlane(), A_star => Halve(),
         θ => 1.5 + rand()
     @sweep Metropolis(; temperature = T)
 end

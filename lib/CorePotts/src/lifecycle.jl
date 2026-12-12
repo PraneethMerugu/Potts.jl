@@ -1079,7 +1079,7 @@ over its MCS.
 - `removals`, `transitions`: removed cells and kind transitions.
 - `deferred`: events that waited for a later MCS (no free slot, or the round's site walk
   was full).
-- The other fields count `@convert` slot events, lost division records, removal chains
+- The other fields count `@convert_sites` slot events, lost division records, removal chains
   that did not resolve, and `@create` outcomes (see the comments in the source).
 """
 Base.@kwdef mutable struct LifecycleStats
@@ -1090,8 +1090,9 @@ Base.@kwdef mutable struct LifecycleStats
     empty_daughters::Int = 0
     # divisions skipped because their plane's normal was the zero vector (D-385)
     zero_normal_skips::Int = 0
-    # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, and
-    # the candidates that waited because the round's regions passed the site walk's bound
+    # `@convert_sites` (`ConvertPass`): the slot events deferred because no slot was free,
+    # and the candidates that waited because the round's regions passed the site walk's
+    # bound
     conversions_deferred::Int = 0
     conversions_waited::Int = 0
     # division records lost because the event log was full (an internal error;

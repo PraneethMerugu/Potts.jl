@@ -61,7 +61,7 @@ inner System). Everything the macro does is also available as the plain construc
 | `@structural_parameters` | values baked into generated code (lattice size, orders) | same |
 | `@kinds` | cell kinds; the first is the medium (kind 0); `[frozen]` marks obstacles; `name = (kind, …)` declares a kind class (D-135) | — |
 | `@parameters` | numeric parameters, incl. kind-indexed arrays `J[kind, kind]` | same |
-| `@variables` | state with a **scope** in the signature: `x(site)`, `x(cell)`, `x(model)`, `c(field)`, `e(edge)` or `e(rel)` (a link variable of `@relationship rel`) | `@variables`, scope is Potts |
+| `@variables` | state with a **scope** in the signature: `x(site)`, `x(cell)`, `x(model)`, `c(field)`, `e(link)` (a link variable of the model's only relationship) or `e(rel)` (a link variable of `@relationship rel`) | `@variables`, scope is Potts |
 | `@lattice` | `Lattice(dims; boundary, neighborhood, spacing)` | — |
 | `@energy` | Hamiltonian terms as `domain => expression` pairs | — |
 | `@drive` | non-energetic proposal biases (`copy => expr`) | — |
@@ -70,6 +70,7 @@ inner System). Everything the macro does is also available as the plain construc
 | `@initialization_equations` | conditions on initial cell and model values (`Vt ~ 2volume`, `D(x) ~ 0`), solved per cell before the first MCS (D-170) | `initialization_eqs` |
 | `@before_mcs`, `@after_mcs`, `@on_copy` | discrete updates as equations with `Pre` | discrete events |
 | `@divide`, `@remove`, `@create`, `@transition` | lifecycle rules | — |
+| `@convert_sites` | a site conversion pass: single sites move from one cell to another, each with a probability (D-233) | — |
 | `@relationship`, `@link`, `@unlink` | cell–cell links | — |
 | `@components` | MTK subsystems (ODE, or discrete-time clocked `Shift` systems such as Boolean networks) coupled to the model | same |
 | `@observed` | derived quantities | `observed` |
@@ -116,8 +117,8 @@ end
   a class no statement reads changes nothing.
 - A class is not an index: `J[g, kind′]` and `γ[g]` are errors naming the class, and so is
   `kind == g` / `kind != g` (use `∈`/`∉`). Operating points and layouts (`Tiling`,
-  `Scattered`, `Frame`, `InsertUntil` `kind`/`into`) take kinds, not classes: `layout(l, sys)`
-  rejects a class name.
+  `Scattered`, `Border`, `InsertUntil` `kind`/`into`) take kinds, not classes:
+  `layout(l, sys)` rejects a class name.
 - Rejected at construction (`ArgumentError`): an empty class, a member listed twice (also
   after flattening), the medium as a member (write `kind[x] == medium || kind[x] ∈ g`), a
   member that is not a kind or an earlier class, a name used by another declaration (D-113:
@@ -385,10 +386,10 @@ end
 ```
 
 - Updates are equations; the left side is the variable at the new MCS, `Pre(x)` the
-  previous value, `Pre(x, k)` k steps back (histories are inferred).
+  previous value, `lag(x, k)` k steps back (histories are inferred).
   **Implemented:**
-  - `Pre(x, k)` is the value at the end of the MCS `k` before the current one, i.e. at
-    the MCS boundary after the lifecycle. `Pre(x, 1)` differs from `Pre(x)` when `x`
+  - `lag(x, k)` is the value at the end of the MCS `k` before the current one, i.e. at
+    the MCS boundary after the lifecycle. `lag(x, 1)` differs from `Pre(x)` when `x`
     changed earlier in the same MCS.
   - It works for site, field and model quantities, anywhere the MCS clock is available:
     updates, equations, division conditions and rules, and link rules.
@@ -493,7 +494,7 @@ end
   this order: the after-MCS updates (`@after_mcs`), the field steps, the cell ODEs, the
   model ODEs, the discrete ticks (discrete `@components`), and the link rules
   (`@link`/`@unlink`); then the lifecycle (division, removal, …) and the MCS boundary
-  (integrals refreshed, `Pre(x, k)` rings pushed). Each stage sees what the earlier ones
+  (integrals refreshed, `lag(x, k)` rings pushed). Each stage sees what the earlier ones
   wrote in the same MCS (the ODEs see the updated values, the ticks the stepped unknowns).
 - **Reserved suffixes (D-130).** Names ending in `__ode`, `__tick` or `__next` are Potts'
   internal state slots: any declared name with one is an `ArgumentError` naming the
@@ -632,7 +633,7 @@ stencils.
 ```julia
 @divide  cells(tumor)  when = volume >= 2V₀,
                         along = minor_axis(),            # or RandomPlane(), or normal = (0,0,1)
-                        clock => 0.0, act => Split()      # state rules for daughters
+                        clock => 0.0, act => Halve()      # state rules for daughters
 @remove  cells(tumor)  when = volume == 0
 @create  medium        when = rand(Bernoulli(p_seed)), kind = tumor, at = RandomSite()
 @transition cells(follower) => leader  when = distance_to(front) < 2
@@ -662,7 +663,7 @@ extension's), and the first rule whose cadence, kinds and `when` all hold for a 
 it divides the cell, and only its daughter state rules run. A rule that was not checked, or
 did not fire, never writes the daughters' state, even when it names the same kind.
 
-Daughter state rules: `Split()` (conservative), `Copy()`, `Reset(v)`,
+Daughter state rules: `Halve()` (conservative), `Copy()`, `Reset(v)`,
 `Redraw(dist)`; the default is `Copy()`.
 
 **Transitions and removals (implemented).** `@transition cells(k…) => target [Every(n)]
@@ -691,7 +692,7 @@ an `ArgumentError`.
   launch), and a tracker, contact count or other built-in quantity (the walk updates them
   as it applies the removals and divisions).
 - The target is one kind: the medium (use `@remove`) and kind classes are refused, as are
-  `Split()`, `kind => …` and non-cell targets in the values. Transitions cannot be
+  `Halve()`, `kind => …` and non-cell targets in the values. Transitions cannot be
   combined with `@divide clusters(…)` rules (cluster members take their root's rule).
 - Kind-scoped components rest outside their kinds: their columns keep their values and
   are not integrated, and they resume from them on return unless the transition sets them
@@ -752,20 +753,20 @@ end
 ```
 
 - **Link variables name their relationship as their scope**: `rest(bond)`. With exactly
-  one relationship `rest(edge)` still means that one; with several it is an error
+  one relationship `rest(link)` still means that one; with several it is an error
   ("ambiguous"), as is a scope that is neither a scope nor a relationship. A link term or
   link rule reads only its own relationship's link variables (another relationship's
   payload has no slot for its links).
 - **Re-declared link variables keep their relationship** (D-127). An extension that
-  re-declares an inherited link variable to change its default (`@variables rest(edge) =
-  9.0` over a base's `rest(bond)`) changes only the default: an unscoped `x(edge)` takes
+  re-declares an inherited link variable to change its default (`@variables rest(link) =
+  9.0` over a base's `rest(bond)`) changes only the default: an unscoped `x(link)` takes
   the inherited relationship, whatever relationships the extension declares (none, one or
   several). A new unscoped link variable follows the rule above. Re-declaring it scoped to
   another relationship (`rest(tether)`) is an `ArgumentError` when the extension is built
   (`@extend` or `extend`), naming the variable and both relationships: a payload column
   belongs to one relationship. So is re-declaring it in another scope (`rest(cell)`), or a
   base's other variable as a link variable, and two `@extend` bases declaring one link
-  variable on different relationships. A body built on its own binds its `rest(edge)` to
+  variable on different relationships. A body built on its own binds its `rest(link)` to
   its only relationship, but a functional `extend(body, base)` over a base declaring `rest`
   re-binds it to the base's relationship, as `@extend` would.
 - **Initial links** are given per name in the operating point:
@@ -880,7 +881,7 @@ and `all`. Without units, or without DynamicQuantities, the check is skipped.
 | `HamiltonianTerm(:name; domain, anchor, expression)` | `@energy domain => expression` |
 | `ProposalDrive(:name, expr; drive_scale)` | `@drive copy => expr` |
 | `ProposalConstraint`, `LocalConnectivity(kind)` | `@constraint`, `connectivity(kind)` |
-| `SiteState`, `CellState`, `FieldState`, `ModelState`, `HistoryState` | `@variables x(site)`, `x(cell)`, `c(field)`, `x(model)`, `Pre(x, k)` |
+| `SiteState`, `CellState`, `FieldState`, `ModelState`, `HistoryState` | `@variables x(site)`, `x(cell)`, `c(field)`, `x(model)`, `lag(x, k)` |
 | `Synchronous(:name, Assign(x, e); phase = AfterMCS())` | `@after_mcs x ~ e` |
 | `AcceptedCopy(:name, Assign(x, e); when)` | `@on_copy x[target] ~ e` (optionally `when = …`) |
 | `LifecycleProcess(Divide(...))`, `RetireAtZero()` | `@divide`, `@remove` |
@@ -1032,7 +1033,7 @@ end
 - At `T ≤ 0`: accept if `ΔH < offset`, reject if `>`, accept with probability ½ at equality
   (CompuCell3D convention).
 - Library one-liners: `HomophilicAdhesion`, `HeterophilicAdhesion`, `AdditiveAdhesion`,
-  `AspherityConstraint`, `ExternalPotential`, `FreezeMotion(kind)`, `Haptotaxis(field)`.
+  `Aspherity`, `ExternalPotential`, `FreezeMotion(kind)`, `Haptotaxis(field)`.
   **Implemented (#216)**, in `src/vocabulary.jl` beside `Volume` and `Chemotaxis`, under
   full names as Morpheus and CompuCell3D use them (maintainer, 2026-12-09); each
   generates the same code as its hand-written expansion (manual: Energy, Drives,
@@ -1048,7 +1049,7 @@ end
     cell-medium contacts too (the medium reads 0); filter it with
     `ifelse((owner != 0) & (neighbor_owner != 0), …, 0.0)` for Morpheus's one `Contact`
     pair. The equilibrium-binding form (`equilibriumConstant`) is not built.
-  - `AspherityConstraint(kinds…; target = α, strength = λ)` ≡
+  - `Aspherity(kinds…; target = α, strength = λ)` ≡
     `cells(kinds…) => λ * (surface(; per_length = true) - α S(volume))^2`, with
     `S = 2√(πV)` (2D) or `4π (3V/4π)^(2/3)` (3D), Morpheus's aspherity mode.
   - `ExternalPotential(λ⃗; kinds)` ≡ `copy => Σ_{c ∈ new, old} λ⃗[c] · displacement(c)`
@@ -1192,7 +1193,7 @@ end
   - The engine is the CorePotts contact table (`empty_contacts`, `ContactPhase`), one
     lockless launch on every backend, with rows sorted by neighbor number. It is rebuilt
     from σ as `integral(x)` is refreshed: after each σ-moving entry (the sweep, the
-    lifecycle, a `@convert` pass) when a later entry of the MCS reads it, at the MCS
+    lifecycle, a `@convert_sites` pass) when a later entry of the MCS reads it, at the MCS
     boundary and at init. A model that reads neither name has no table and compiles as
     before; one that reads them only in `@observed` stores none (`getu` rebuilds it from
     the saved σ).
@@ -1321,7 +1322,7 @@ the work items 21 sites apart: the error falls to Float32 rounding, and a run ta
 10 times as long on that lattice (2.1 s against 0.2 s for 20 MCS).
 
 The limits are enforced: a model with an `interfaces` term cannot have `@divide`,
-`@transition`, `@create`, `@remove` or `@convert` yet; a cell that touches more than
+`@transition`, `@create`, `@remove` or `@convert_sites` yet; a cell that touches more than
 `max_neighbors` cells within one MCS fails the run; a weighted `contact` neighborhood is
 refused; and a term that is not symmetric in `a` and `b` takes the mean of its two orders
 when a pair matches the filter in both orders.
@@ -1492,7 +1493,7 @@ The normal is evaluated before a daughter slot is allocated (D-385):
     contacts => ifelse(cluster[owner] == cluster[owner′], Jint, J[kind, kind′])
     clusters(cytoplasm) => λc * (cluster_volume - Vc)^2 + λs * (cluster_surface - Sc)^2
 end
-@divide clusters(cytoplasm) when = cluster_volume >= 2Vc, mass => Split()
+@divide clusters(cytoplasm) when = cluster_volume >= 2Vc, mass => Halve()
 PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
 ```
 
@@ -1532,11 +1533,12 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
 - `sibling(k)` is the alive member of kind `k` of the cell's cluster; with several, the
   one with the lowest `birth` (the oldest).
 - `birth` is a cell's monotone serial, never reused. A model without divisions or
-  `@convert` has none: `birth` is the slot.
+  `@convert_sites` has none: `birth` is the slot.
 - **Kept only when read.** A dividing model keeps serials only when it reads them: bare
-  `birth`, `birth[ref]`, `sibling`, or any `@convert`. `members` and `root` do not count.
-  Otherwise the state has no `birth` column, and reading `birth` or `sibling` after the
-  run (`sol[birth]`) is an `ArgumentError`. To record serials, declare them in the model:
+  `birth`, `birth[ref]`, `sibling`, or any `@convert_sites`. `members` and `root` do not
+  count. Otherwise the state has no `birth` column, and reading `birth` or `sibling` after
+  the run (`sol[birth]`) is an `ArgumentError`. To record serials, declare them in the
+  model:
 
   ```julia
   @observed bth(cell) ~ birth
@@ -1550,7 +1552,7 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
   ```julia
   tiles = Tiling((5, 5); spacing = 1, region = (3:28, 3:28), kinds = [:dark, :light])
   seeds = Scattered(6, (3, 3); region = (2:29, 2:29), kinds = [:dark], seed = 1)
-  op = layout(overlay(Frame(:wall), seeds), (30, 30))  # [ownership => σ, kind => kinds]
+  op = layout(overlay(Border(:wall), seeds), (30, 30))  # [ownership => σ, kind => kinds]
   prob = PottsProblem(sys, op, (0, 100))              # or layout(…, sys): its lattice
   ```
 
@@ -1566,9 +1568,9 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
     `StableRNG(seed)` (`seed` is a `UInt64`). It throws an `ArgumentError` when the boxes
     cannot fit, and also when placement jams: that happens near half of the densest
     packing, so a feasible dense request can throw. Like every layer it overwrites
-    earlier ones, so keep it off a `Frame` with a `region` (as above).
-  - `Frame(kind; width = 1)`: one cell owning every site within `width` of the edge of
-    each closed axis. Periodic axes have no edge: on `(Periodic(), Closed())` the frame is
+    earlier ones, so keep it off a `Border` with a `region` (as above).
+  - `Border(kind; width = 1)`: one cell owning every site within `width` of the edge of
+    each closed axis. Periodic axes have no edge: on `(Periodic(), Closed())` the border is
     two walls that are still one (frozen) cell; all-periodic is an error. On a lattice
     with a domain (P6.1a2) it paints the domain boundary instead: every in-domain site
     within Chebyshev distance `width` (lattice indices, through the wrap on periodic axes)

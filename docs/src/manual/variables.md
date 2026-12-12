@@ -10,6 +10,7 @@ argument, that says where it lives:
 | `V_target(cell) = 25.0` | cell | cell | target sizes, clocks, protein levels |
 | `g(model) = 0.0` | model | whole model | global signals, counters |
 | `rest(bond) = 6.0` | link of relationship `bond` | link | rest lengths of links |
+| `rest(link) = 6.0` | link of the model's only relationship | link | rest lengths of links |
 
 A field is a dependent variable of a `PDESystem`, which `@fields` couples into the model;
 it is not declared in `@variables`. The value after `=` is the default initial value. Initial values can also be given in the

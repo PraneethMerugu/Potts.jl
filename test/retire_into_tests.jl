@@ -54,7 +54,7 @@ end
     @remove cells(A, B) when = (mcs == 2) && (go > 0.5), sites => core, vt[core] += volume
     @transition cells(A) => B when = (mcs == 2) && (tr > 0.5), seen => vt
     @divide cells(A, B) when = (mcs == 2) && (dv > 0.5), normal = (1.0, 0.0),
-        vt => Split()
+        vt => Halve()
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 
@@ -89,7 +89,7 @@ end
         clusters(C) => 1.0e-3 * (cluster_volume - 60.0)^2
     end
     @remove cells(X) when = mcs == 2, sites => core, vt[core] += volume
-    @divide clusters(C) when = mcs == 2, normal = (1.0, 0.0), vt => Split()
+    @divide clusters(C) when = mcs == 2, normal = (1.0, 0.0), vt => Halve()
     @sweep Metropolis(; temperature = 1.0e-9)
 end
 

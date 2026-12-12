@@ -75,7 +75,7 @@ device_lifecycle_host(u) = (; ownership = Array(u.ownership), cell = map(Array, 
 # quantities. Cells 1, 2 (kind A, 4×2) divide along (1, 0) at MCS S and only then; cell 3
 # (kind B) never divides. T = 0 and weight 100 on (volume − V_target)² with every cell at
 # its target reject every copy (the 0.01·surface term moves ΔH by < 0.1), so the cells split
-# 4 | 4 whatever the RNG; `V_target => Split()` puts both halves at their new target, so the
+# 4 | 4 whatever the RNG; `V_target => Halve()` puts both halves at their new target, so the
 # state stays frozen after the event. Closed lattice: centroids are plain means.
 const DEVICE_LIFECYCLE_S = 2
 const CELLS = ((3:6, 2:3), (10:13, 5:6), (3:6, 6:7))
@@ -97,7 +97,7 @@ for Q in (1, 8)
         @energy cells => 100 * (volume - V_target)^2 + 0.01 * surface
         # the parent keeps the low-x half: the fixed side, not the RandomSide default
         @divide cells(A) when = mcs == $DEVICE_LIFECYCLE_S, normal = (1.0, 0.0),
-            side = CanonicalSide(), V_target => Split()
+            side = CanonicalSide(), V_target => Halve()
         @sweep Metropolis(; temperature = 0.0)
     end
 end
@@ -137,9 +137,9 @@ end
     end
     # the parents keep the low halves: the fixed side, not the RandomSide default
     @divide clusters(cyto) when = mcs == 1, normal = (1.0, 0.0), side = CanonicalSide(),
-        V_target => Split()
+        V_target => Halve()
     @divide cells(free) when = mcs == 1, normal = (0.0, 1.0), side = CanonicalSide(),
-        V_target => Split()
+        V_target => Halve()
     @sweep Metropolis(; temperature = 0.0)
 end
 function cluster_problem(; T = Float64, lattice = (16, 16))

@@ -79,10 +79,10 @@ end
 ```
 
 `sibling` and `members` scan the whole cluster. They are available between sweeps: in
-updates, field equations, division conditions and rules, `@convert` and `@observed`. Copy
-steps (energies, drives, constraints, on-copy updates) cannot use them. To read a sibling
-during the copy step, store it in a `CellRef` variable after each MCS and read through
-that variable.
+updates, field equations, division conditions and rules, `@convert_sites` and `@observed`.
+Copy steps (energies, drives, constraints, on-copy updates) cannot use them. To read a
+sibling during the copy step, store it in a `CellRef` variable after each MCS and read
+through that variable.
 
 ### Where references can be read
 
@@ -158,8 +158,8 @@ end
   - Plain `integral(x)` stays the sum over the cell's own sites.
 
 The helpers also work in site scope between sweeps: the bindings of `@fields`, site
-updates and the decisions of a `@convert` pass. For example, here is the x offset of a site
-from its cytoplasm's centroid, bound to the input `q` of a `PDESystem` with
+updates and the decisions of a `@convert_sites` pass. For example, here is the x offset of a
+site from its cytoplasm's centroid, bound to the input `q` of a `PDESystem` with
 `Dt(signal) ~ q - signal`:
 
 ```julia

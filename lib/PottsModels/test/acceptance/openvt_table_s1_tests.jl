@@ -55,7 +55,7 @@
 #       (volume / A_star ≥ β) && (f ≥ γ)       (C9: ≥; a_i = A_i / A*_i, the current A*)
 #     else unchanged.
 #     Division (C13: actual area): at the MCS boundary, a cell divides iff
-#       volume ≥ X · A₀, along RandomPlane(); A_star => Split() (C14); BOTH daughters draw
+#       volume ≥ X · A₀, along RandomPlane(); A_star => Halve() (C14); BOTH daughters draw
 #       a fresh X ~ N(μ_X, σ_X) redrawn while ≤ 0 (C3), at birth. The first cell's X is
 #       drawn the same way (from the run's seed) before the first division check.
 #       σ_X = 0 is the deterministic mode X ≡ μ_X = 2 (case (f)).
@@ -95,7 +95,7 @@
 #   - Model: Table S1 values; the growth law against σ after every MCS on an inhibited
 #     colony (both inhibitions exercised, and the alternative a = A/A₀ shown to differ);
 #     C9 at exact equality (β = 1 and γ = 1 grow; nextfloat does not); the division law
-#     (no cell above threshold survives an MCS; Split halves; both daughters redraw);
+#     (no cell above threshold survives an MCS; Halve halves; both daughters redraw);
 #     X statistics; truncation in a regime where 5.5 % of raw draws are ≤ 0.
 #   - Deterministic mode: X ≡ 2 and synchronous doublings (N = 1, 2, 4, 8 in windows at
 #     t ≈ 1, 2, 3 cycles); control: the stochastic mode fails the same windows.
@@ -282,7 +282,7 @@ define(
                 w ~ rand()
             end
             @divide cells(A) when = mcs == 0, along = RandomPlane(),
-                d => randn(), h => rand(), e => 7.0, tag => Split()
+                d => randn(), h => rand(), e => 7.0, tag => Halve()
             @sweep Metropolis(; temperature = T)
         end
     )
@@ -391,7 +391,7 @@ function monolayer_prob(;
     return PottsProblem(sys, [st; p...], tspan; capacity = 512, seed, kw...)
 end
 """Division-free MCS k (host states `us`, save index i = k + 1): the same live ids and no
-A_star decrease (A_star only grows, except at a division's Split)."""
+A_star decrease (A_star only grows, except at a division's Halve)."""
 function monolayer_quiet(us, i)
     a, b = us[i - 1], us[i]
     monolayer_live(a) == monolayer_live(b) || return false
@@ -947,11 +947,11 @@ end
     end
 end
 
-@testitem "openvt table s1 model: division at X·A₀, Split, both daughters redraw X (M \
+@testitem "openvt table s1 model: division at X·A₀, Halve, both daughters redraw X (M \
     §2.1, C13, C14)" setup = [OpenVTTableS1Setup] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "openvt table s1 model: division at X·A₀, Split, both daughters redraw X (M \
+    @testset "openvt table s1 model: division at X·A₀, Halve, both daughters redraw X (M \
         §2.1, C13, C14)" begin
         @test monolayer_sys() !== nothing
         if monolayer_sys() !== nothing

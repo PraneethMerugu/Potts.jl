@@ -70,7 +70,7 @@
 # - **Connectivity** (p. 49): the soft penalty. A copy that breaks the losing cell's
 #   8-site ring costs ``E_0 = 5000`` (`rule = :soft`, the default; under Metropolis this is
 #   the authors' dissipation threshold). `rule = :hard` vetoes those copies instead.
-# - **Border:** a frozen border cell one site thick around the lattice (`Frame(:border)`),
+# - **Border:** a frozen border cell one site thick around the lattice (`Border(:border)`),
 #   with ``J(c, B) = 100``, and the field held at ``c = 0`` on it (the authors' absorbing
 #   ring).
 # - **Field** (Eq. 6): ``\partial c/\partial t = D \nabla^2 c + \alpha[\text{cell}] -

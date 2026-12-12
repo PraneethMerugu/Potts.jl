@@ -6,7 +6,7 @@
 # Spec: docs/design/research/p6-5c-brief.md §1.B, §3.B, §4.B. Spec 14 Eq. 6 (l.73) with the
 # code's source (§2.9.2, l.166): F-actin is produced only at lamellipodium sites with a face
 # neighbour in the substrate. Decisions: D-145 (fields after `after_mcs`, `@schedule`
-# placement), D-233 (`@convert`, its default place before `lifecycle`), D-085 (the device
+# placement), D-233 (`@convert_sites`, its default place before `lifecycle`), D-085 (the device
 # transfer counters), D-016 (fingerprints), D-048 (oracles and negative controls), D-242
 # (no A/B unless field codegen changes).
 #
@@ -31,7 +31,7 @@
 # - Explicit Euler, n substeps of dt/n; n = max(requested, stable_substeps(D, dt, h, k)),
 #   k the bound on |∂rate/∂F|. With one substep F ← F + D·ΔF − k_d·F + k_s·[pred], so
 #   F → k_s/k_d at a persistent source. A closed axis without a face condition is zero flux.
-# - Phase order: fields run after `after_mcs` and before every `@convert` (default
+# - Phase order: fields run after `after_mcs` and before every `@convert_sites` (default
 #   schedule): sweep, then the PDE, then conversion (spec 14 §2.9.6).
 # - Device: the same rate runs in the generated field kernel on Metal (Float32) and ROCm, no
 #   host round trip in a quiet MCS, bitwise equal to the CPU Float32 run on an exact-binary
@@ -51,7 +51,7 @@
 #
 # Sections: 1 the fixtures build; 2 gating; 3 mass balance and the stencil oracle;
 # 4 negative controls; 5 spellings; 6 Fortuna's values; 7 phase order with
-# `@convert`; 8 the device; 9 fingerprints.
+# `@convert_sites`; 8 the device; 9 fingerprints.
 
 @testsetup module PredicateSourceSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
@@ -245,7 +245,7 @@ function predicate_oracle(src, nsteps; D, kd = 0.5, ks = 0.5, T = Float64)
     return out
 end
 # ---------------------------------------------------------------------------------------
-# 7. Phase order with `@convert`: fields run before the conversion pass
+# 7. Phase order with `@convert_sites`: fields run before the conversion pass
 const CONVERT_BODY = quote
     @kinds medium substrate[frozen] cyto lam
     @lattice Lattice(
@@ -260,7 +260,7 @@ const CONVERT_BODY = quote
         contacts => ifelse(cluster[owner] == cluster[neighbor_owner], 1.0, 3.0)
     end
     @constraint mobile > 0.5
-    @convert protrusion clusters(cyto) begin
+    @convert_sites protrusion clusters(cyto) begin
         to = sibling(lam)
         at = touches_substrate(site)
     end
@@ -491,11 +491,11 @@ end
     end
 end
 
-@testitem "initial state predicate source: fields run before @convert (default \
+@testitem "initial state predicate source: fields run before @convert_sites (default \
     schedule)" setup = [PredicateSourceSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "initial state predicate source: fields run before @convert (default \
+    @testset "initial state predicate source: fields run before @convert_sites (default \
         schedule)" begin
         sol = convert_run(:Convert)
         conv = [CartesianIndex(x, y, 2) for x in 4:5, y in 2:3]

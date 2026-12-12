@@ -57,7 +57,7 @@
     #> division
     @divide cells(follower) when = (clock >= 0) && (volume > V_max) &&
         (clock > clock_min + clock_spread * rand()),
-        along = RandomPlane(), V_target => Split(), clock => 0.0
+        along = RandomPlane(), V_target => Halve(), clock => 0.0
     #> sweep
     @sweep Metropolis(; temperature = T)
 end

@@ -32,7 +32,7 @@ through them; this page is the reference. The names on this page come from
 |---|---|
 | `Tiling(size; spacing = 0, region, kinds, partial = :skip, jitter = 0, seed)` | boxes of `size` filling `region` (default: the lattice), `spacing` apart, in column-major order; `kinds` is cycled; `partial = :clip` keeps the part of a box that sticks out of the region; `jitter = j` moves each box by a random offset of at most `j` sites per axis (`2j ≤ spacing`, so boxes never overlap) |
 | `Scattered(n, size; region, kinds, seed, gap = 1)` | `n` boxes at random positions, at least `gap` sites apart; throws when they cannot be placed |
-| `Frame(kind; width = 1)` | one cell owning every site within `width` of a closed edge (or of the domain boundary) |
+| `Border(kind; width = 1)` | one cell owning every site within `width` of a closed edge (or of the domain boundary) |
 | `InsertUntil(kind; into, number \| fraction, seed, region, misses = :retry)` | one-site cells of `kind` at random sites of cells of the kinds `into`, until `number` are made or `kind` is a `fraction` of all cells; `misses = :count` counts draws that miss |
 | `InsertUntil(shape; kinds, density \| number, angles, occupied = :all, collective = false, partial = :reject, seed, region)` | copies of a `Bar`, a `Rod` or a round shape at random anchors and directions, until they cover a `density` of the region's sites or `number` are placed; a copy that covers a blocking cell (`occupied`) is redrawn |
 | `Fibers(kind; length, width = 1, angles, density \| number, seed)` | straight bundles of `length` × `width` as one cell, crossing each other and painted over a background |
@@ -98,7 +98,7 @@ the layout asks for `shortfall = :allow`; its report row says how many cells it 
 ```@example mlayouts
 using Potts
 using Potts.Layouts
-denovo = overlay(Frame(:border),
+denovo = overlay(Border(:border),
     Eden(RandomPoints(360; region = (2:199, 2:199), replace = true, seed = 1);
         rounds = 10, kinds = [:endothelial], seed = 1, shortfall = :allow))
 op, report = layout(denovo, (200, 200); report = true)
@@ -110,7 +110,12 @@ The sprout start grows one blob at the center for 50 rounds and divides it 7 tim
 `splits = :allow`:
 
 ```@example mlayouts
-sprout = overlay(Frame(:border), Splits(Eden(Center(); rounds = 50, kinds = [:endothelial], seed = 1), 7; splits = :allow))
+sprout = overlay(
+    Border(:border),
+    Splits(
+        Eden(Center(); rounds = 50, kinds = [:endothelial], seed = 1), 7; splits = :allow
+    ),
+)
 op, report = layout(sprout, (200, 200); report = true)
 report[2]
 ```

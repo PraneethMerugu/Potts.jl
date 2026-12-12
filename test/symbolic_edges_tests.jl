@@ -10,7 +10,7 @@
                 T = 10.0
                 J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
             end
-            @variables age(edge) = 0.0
+            @variables age(link) = 0.0
             @relationship bond(cell, cell) capacity = 8
             @lattice Lattice((30, 30); neighborhood = Moore(1))
             @energy contacts => J[kind, neighbor_kind]
@@ -309,11 +309,11 @@ end
     end
 end
 
-@testitem "several relationships: @extend keeps a base's `x(edge)` bound to its \
+@testitem "several relationships: @extend keeps a base's `x(link)` bound to its \
     relationship" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "several relationships: @extend keeps a base's `x(edge)` bound to its \
+    @testset "several relationships: @extend keeps a base's `x(link)` bound to its \
         relationship" begin
         @potts_model SpringTether begin
             @extend base = Spring()
@@ -341,7 +341,7 @@ end
         @test prob.u0.cell.link_rest[1, 1] == 12.0 && prob.u0.cell.link_len[1, 2] == 18.0
         @test selfcheck(prob) < 1.0e-9
         # the rule is per body: one body declaring two relationships still may not use
-        # `x(edge)`
+        # `x(link)`
         @test_throws Potts.PottsCompileError mtkcompile(AmbiguousEdge(; name = :a))
     end
 end
@@ -352,7 +352,7 @@ end
 ] begin
     @testset "programmatic extend: a re-declared link variable keeps the base's \
         relationship" begin
-        base = Spring(; name = :s)                       # `rest(edge)`: `bond`
+        base = Spring(; name = :s)                       # `rest(link)`: `bond`
         rest_sym = only(Potts.Symbolics.@variables rest(Potts.t))
         function ext(scope; rels = [Potts.relationship(:tether; capacity = 1)])
             return Potts.PottsSystem(;
@@ -413,7 +413,7 @@ end
         @potts_model EdgeBody begin
             @kinds medium blob
             @variables begin
-                rest(edge) = 9.0
+                rest(link) = 9.0
                 len(tether) = 18.0
             end
             @relationship tether(cell, cell) capacity = 1
@@ -426,7 +426,7 @@ end
         @potts_model EdgeBodyExtend begin
             @extend base = Spring()
             @variables begin
-                rest(edge) = 9.0
+                rest(link) = 9.0
                 len(tether) = 18.0
             end
             @relationship tether(cell, cell) capacity = 1
@@ -441,7 +441,7 @@ end
             ownership => σ, kind => [:blob, :blob, :blob],
             :bond => [(1, 2)], :tether => [(2, 3)],
         ]
-        # alone, the body's `rest(edge)` is its only relationship's (control)
+        # alone, the body's `rest(link)` is its only relationship's (control)
         body = EdgeBody(; name = :x)
         @test sort(
             [
@@ -531,7 +531,7 @@ end
         # an inherited cell variable as a link variable
         @potts_model GoalAsEdge begin
             @extend base = VolumeGoalBase()
-            @variables goal(edge) = 1.0
+            @variables goal(link) = 1.0
             @relationship bond(cell, cell) capacity = 1
         end
 
@@ -589,7 +589,7 @@ end
         @test isequal(
             getfield(mtkcompile(Spring(; name = :s)), :edge_vars)[:bond],
             Potts.declared_variables(Spring(; name = :s))
-        )   # `rest(edge)`: the only one
+        )   # `rest(link)`: the only one
         @test_throws Potts.PottsCompileError mtkcompile(CellRelationship(; name = :cr))
     end
 end
@@ -699,7 +699,7 @@ end
             @potts_model LinkRename begin
                 @kinds medium cell
                 @parameters J[kind, kind] = [0 16; 16 2]
-                @variables rest(edge) = 5.0
+                @variables rest(link) = 5.0
                 @relationship bond(cell, cell) capacity = 2
                 @lattice Lattice((12, 12); neighborhood = Moore(1))
                 $(Expr(:macrocall, section, LineNumberNode(0), :(proposal = Moore(1))))
@@ -719,4 +719,73 @@ end
         @test occursin("`edges(bond)` is not an energy domain", e) &&
             occursin("links(bond) =>", e) || (println(e); false)
     end
+end
+
+@testitem "link variables: the scope keyword is `link`; the old `x(edge)` is refused \
+    (D-394)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(decl; rel = :bond)
+        mod = Module(:LinkScopeRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model LkRn begin
+                @kinds medium A
+                @variables $decl
+                @relationship $rel(cell, cell) capacity = 2
+                @lattice Lattice((16, 16))
+                @energy cells => (volume - 9.0)^2
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            mtkcompile(LkRn(; name = :m))
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    # `rest(link)` is a link variable of the model's only relationship
+    @test build_err(:(rest(link) = 12.0)) == "built"
+    e = build_err(:(rest(edge) = 12.0))
+    @test occursin("`rest(edge)`", e) && occursin("`rest(link)`", e) || (println(e); false)
+    # a relationship may not take the name of a scope keyword
+    e = build_err(:(rest(bond) = 12.0); rel = :link)
+    @test occursin("variable scope", e) || (println(e); false)
+end
+
+@testitem "link variables: messages name the role `link`, not the internal `:edge` \
+    (D-394, #265)" tags = [:potts, :symbolic] begin
+    using Potts
+    @test Potts._role_word(:edge) == "link"
+    @test Potts._role_word(:cell) == "cell" && Potts._role_word(:site) == "site"
+    mod = Module(:LinkRoleWord)
+    Core.eval(mod, :(using Potts))
+    ex = quote
+        @potts_model LkRw begin
+            @kinds medium A B
+            @variables rest(link) = 12.0
+            @relationship bond(cell, cell) capacity = 2
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 9.0)^2
+            @transition cells(A) => B when = mcs == 2, rest => 1.0
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        mtkcompile(LkRw(; name = :m))
+    end
+    e = try
+        Core.eval(mod, ex)
+        "built"
+    catch err
+        while err isa LoadError
+            err = err.error
+        end
+        sprint(showerror, err)
+    end
+    # the state rule of `@transition` sets a cell variable; `rest` is a link variable (the
+    # message ends with the location, this file, whose name holds "edge")
+    @test occursin("is link", e) && !occursin("is edge", e) || (println(e); false)
 end

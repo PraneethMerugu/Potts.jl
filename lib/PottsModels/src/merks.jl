@@ -240,7 +240,7 @@ end
 Return the [`Merks2006`](@ref) start: [`merks_layout`](@ref) inside a frozen border one
 site thick.
 
-It is `overlay(Frame(:border; width = 1), merks_layout(; lattice, kw...))`. The default is
+It is `overlay(Border(:border; width = 1), merks_layout(; lattice, kw...))`. The default is
 the paper's Fig. 4 geometry: 282 cells of 10² over the central 333² of 500².
 
 # Keywords
@@ -259,7 +259,7 @@ op = layout(merks2006_layout(), (500, 500))
 See also [`Merks2006`](@ref).
 """
 function merks2006_layout(; lattice = (500, 500), kw...)
-    return overlay(Frame(:border; width = 1), merks_layout(; lattice, kw...))
+    return overlay(Border(:border; width = 1), merks_layout(; lattice, kw...))
 end
 
 """
@@ -272,7 +272,7 @@ The blob grows for `rounds` rounds from the lattice center with 8 neighbors and 
 `divisions` times (7 gives 128 cells, 8 the 256 of the 2008 paper's Fig. 12):
 
 ```julia
-overlay(Frame(:border; width = 2),
+overlay(Border(:border; width = 2),
     Splits(Eden(Center(); rounds, kinds = [:endothelial], seed,
         neighborhood = Moore(1)), divisions; splits = :allow))
 ```
@@ -298,7 +298,7 @@ See also [`merks2008_denovo_layout`](@ref).
 """
 function merks2008_sprout_layout(; rounds = 50, divisions = 7, seed = 1)
     return overlay(
-        Frame(:border; width = 2),
+        Border(:border; width = 2),
         Splits(
             Eden(Center(); rounds, kinds = [:endothelial], seed, neighborhood = Moore(1)),
             divisions; splits = :allow
@@ -317,7 +317,7 @@ The seeds are drawn with replacement in `region`, so coinciding seeds merge, and
 for `rounds` Eden rounds with 8 neighbors:
 
 ```julia
-overlay(Frame(:border; width = 2),
+overlay(Border(:border; width = 2),
     Eden(RandomPoints(n; region, replace = true, seed); rounds,
         kinds = [:endothelial], seed, neighborhood = Moore(1), shortfall = :allow))
 ```
@@ -351,7 +351,7 @@ function merks2008_denovo_layout(;
         seed = 1
     )
     return overlay(
-        Frame(:border; width = 2),
+        Border(:border; width = 2),
         Eden(
             RandomPoints(n; region, replace = true, seed); rounds, kinds = [:endothelial],
             seed,
@@ -391,7 +391,7 @@ The kinds are `medium`, `endothelial` and `border[frozen]`; start it with
 - Connectivity: `rule = :soft` adds `E₀` to every copy that breaks the losing endothelial
   cell's 8-site ring (TST's `ConnectivityPreservedP`; under Metropolis this is TST's
   threshold shift); `rule = :hard` vetoes those copies instead.
-- A frozen border (`Frame(:border)`, one site thick) with `J(c,B) = 100`, `J(M,B) = 0`.
+- A frozen border (`Border(:border)`, one site thick) with `J(c,B) = 100`, `J(M,B) = 0`.
 - The field (Eq. 6): `∂c/∂t = Dc Δc + α[endothelial] − ε c [medium]`, 5-point
   `laplacian`, held at `c = 0` on the border after every substep (the masked condition
   `c ~ masked(frame, 0.0)`), stepped before each MCS's sweep
@@ -495,7 +495,7 @@ The kinds are `medium`, `endothelial` and `border[frozen]`; start it with
   `χcc` at cell–cell copies. `χcc = 0` is contact inhibition; `χcc = χcM` removes it, and
   any value between is the continuous ratio of Fig. 5. `mode = :extension_only` (Eq. 4)
   drops the term when the source is the medium (a retraction).
-- A frozen border (`Frame(:border; width = 2)`; the authors' 1-site frame on 200², whose
+- A frozen border (`Border(:border; width = 2)`; the authors' 1-site border on 200², whose
   20-site stencil reaches one site further) with `J(c,B) = 100`, `J(M,B) = 0`.
 - The field (Eq. 1): `∂c/∂t = Dc Δc + α[endothelial] − ε c [medium]`, 5-point
   `laplacian`, `c = 0` on the border after every substep, stepped before each MCS's

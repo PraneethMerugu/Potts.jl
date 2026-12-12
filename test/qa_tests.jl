@@ -189,7 +189,7 @@ const POTTS_NONPUBLIC_QUALIFIED = (
 
 # Names imported with `using M: x` that are not public in `M`.
 const POTTS_NONPUBLIC_EXPLICIT = (
-    :Split, :info,                # ext -> Potts internals (system splitting, model info)
+    :Halve, :info,                # ext -> Potts internals (system splitting, model info)
     :get_unit, :ValidationError,  # ext -> MTK's unit-inference API; not declared public
 )
 

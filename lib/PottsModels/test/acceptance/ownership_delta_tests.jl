@@ -1,7 +1,7 @@
 # Site conversion, part 2 of 2:
 # the shared ownership-delta routine, its priority, the ownership hooks and A-17.
-# Part 1, `convert_tests.jl`, pins `@convert` itself (its header states the
-# `@convert` API used below).
+# Part 1, `convert_tests.jl`, pins `@convert_sites` itself (its header states the
+# `@convert_sites` API used below).
 #
 # Decisions: D-075 (api-synthesis §2.9: one host routine, priority remove > convert >
 # transition > divide > create; "ownership hooks apply `clear_on_ownership_change`;
@@ -13,7 +13,7 @@
 # over." Group 3b (AUDIT fix log) carried a MEMBER's transition over
 # (`_EVENT_DIVIDE_CLUSTER_TRANSITION`), but applied it AFTER the split and after the
 # daughter state rules: the transition's `kind` hook then reads the post-split cell (a
-# `Split()` quantity already halved) and the daughter rules read the pre-transition kind;
+# `Halve()` quantity already halved) and the daughter rules read the pre-transition kind;
 # and the cluster ROOT, whose trigger must return its cluster's division, still cannot
 # transition in that MCS (one event code per cell). R8's priority "transition > divide"
 # fixes both: transitions are applied before the split.
@@ -36,8 +36,8 @@
 #      halves carry it (A-17);
 #    - allocation is lowest-first in that order: cells created by conversions before
 #      division daughters, daughters before `@create` cells (later work).
-#    Rounds: the lifecycle entry of the schedule is one round; each firing of a `@convert`
-#    pass is one round. Rounds run in `@schedule` order; an unlisted `@convert` runs right
+#    Rounds: the lifecycle entry of the schedule is one round; each firing of a `@convert_sites`
+#    pass is one round. Rounds run in `@schedule` order; an unlisted `@convert_sites` runs right
 #    before `lifecycle` (convert_tests.jl C), so by default a conversion is applied before
 #    the transitions and divisions of the same MCS, as the priority says, and those see the
 #    converted state (a lamellipodium created in an MCS divides with its cluster in that
@@ -138,7 +138,7 @@ function own_src(name, schedule)
         :(@on_copy act[target] ~ 5.0),
         :(@on_copy hits[new] ~ Pre(hits[new]) + 1),
         :(
-            @convert protrusion clusters(cytoplasm) begin
+            @convert_sites protrusion clusters(cytoplasm) begin
                 from = sibling(cytoplasm)
                 to = sibling(lamellipodium) | Fresh(lamellipodium)
                 at = sub > 0.5
@@ -296,7 +296,7 @@ end
     # --------------------------------------------------------------------------------------
     # 1. Fixtures
     @testset "convert ownership: the fixtures build" begin
-        # DEFECT CHECK: `@convert` unknown today
+        # DEFECT CHECK: `@convert_sites` unknown today
         @test isdefined(@__MODULE__, :Own)
         @test isdefined(@__MODULE__, :OwnLate)
         u = a17_problem(Trigger(EVENT_NONE, EVENT_NONE, EVENT_NONE)).u0

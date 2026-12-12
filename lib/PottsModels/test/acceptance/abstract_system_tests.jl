@@ -158,7 +158,7 @@ end
         T = 10.0
         k = 2.0
     end
-    @variables rest(edge) = 12.0
+    @variables rest(link) = 12.0
     @relationship bond(cell, cell) capacity = 1
     @lattice Lattice((30, 20); neighborhood = Moore(1))
     @energy begin
@@ -238,7 +238,7 @@ const EULER = (; field_solver = ExplicitEuler(substeps = 2, lower_bound = 0.0))
     end
     @on_copy act[target] ~ 1.0
     @after_mcs total ~ sum(act[s] for s in sites)
-    @divide cells(A) when = mcs == 0, m => Split()
+    @divide cells(A) when = mcs == 0, m => Halve()
     @divide cells(B) when = mcs == 1000, q => 0.0
     @constraint no_extinction
     @observed big ~ volume > 9

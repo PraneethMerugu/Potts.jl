@@ -8,7 +8,7 @@
 #   Scattered(n, size; region = <whole lattice>, kinds, seed, gap = 1)   `n` boxes at random
 #       positions, at least `gap` medium sites apart; deterministic in `seed`; throws an
 #       ArgumentError when they cannot be placed
-#   Frame(kind; width = 1)   one cell of `kind` owning every site within `width` of the edge
+#   Border(kind; width = 1)   one cell of `kind` owning every site within `width` of the edge
 #   overlay(layers...)   later layers overwrite earlier ones; ids follow layer order
 #   layout(l, dims) -> [ownership => σ, kind => kinds]   (an operating point for
 #                                                        PottsProblem)
@@ -35,12 +35,12 @@ end
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
-@testitem "layouts: Tiling and Frame, overlaid" setup = [LayoutsSetup] tags = [
+@testitem "layouts: Tiling and Border, overlaid" setup = [LayoutsSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "layouts: Tiling and Frame, overlaid" begin
+    @testset "layouts: Tiling and Border, overlaid" begin
         tiles = Tiling((5, 5); spacing = 1, region = (3:28, 3:28), kinds = [:dark, :light])
-        op = layout(overlay(Frame(:wall), tiles), (30, 30))
+        op = layout(overlay(Border(:wall), tiles), (30, 30))
         σ, kinds = opget(op, ownership), opget(op, kind)
         @test size(σ) == (30, 30)
         # the frame is layer 1

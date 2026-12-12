@@ -56,7 +56,7 @@ function _check_neighbor_folds(sys::PottsSystem, contact_spec, lat)
     # a lifecycle round reads the table refreshed before it: a division state rule runs
     # after the split (the parent's row predates it, the daughter slot's row is empty)
     for d in _p(sys, :divisions), (_, r) in d.rules
-        r isa Split || !_reads_neighbors(r) || throw(_lifecycle_value_error("a division \
+        r isa Halve || !_reads_neighbors(r) || throw(_lifecycle_value_error("a division \
             state rule", "the rule runs after the split: the parent's row lists the \
             neighbors before it, and the daughter's row is empty until the next refresh"))
     end

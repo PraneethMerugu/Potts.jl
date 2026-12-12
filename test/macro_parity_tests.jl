@@ -80,7 +80,7 @@ end
 @potts_model MPLinks begin
     @kinds medium leader follower
     @parameters J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
-    @variables age(edge) = 0.0
+    @variables age(link) = 0.0
     @relationship bond(cell, cell) capacity = 8
     @lattice Lattice((30, 30); neighborhood = Moore(1))
     @energy contacts => J[kind, neighbor_kind]
@@ -141,7 +141,7 @@ end
         cells(cytoplasm, lamellipodium) => (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.0
         p = ifelse(mcs == 1, 1.0, 0.0)

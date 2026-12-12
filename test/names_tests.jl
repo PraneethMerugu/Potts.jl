@@ -205,7 +205,7 @@ end
     using .NamesSetup: Potts
     @testset "packages: the layout words are opt-in" begin
         words = (
-            :AbstractLayout, :Tiling, :Scattered, :Frame, :InsertUntil,
+            :AbstractLayout, :Tiling, :Scattered, :Border, :InsertUntil,
             :overlay, :layout, :HyperSphere, :Circle,
             :Sphere, :Point, :Center, :RandomPoints, :Voronoi, :Eden,
             :Splits, :Interior, :Fill, :Objects, :Group,

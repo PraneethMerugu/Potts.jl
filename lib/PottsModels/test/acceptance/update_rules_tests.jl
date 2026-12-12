@@ -228,7 +228,7 @@ end
 @potts_model Edge begin
     @kinds medium blob
     @parameters T = 1.0
-    @variables rest(edge) = 12.0
+    @variables rest(link) = 12.0
     @relationship bond(cell, cell) capacity = 1
     @lattice Lattice((20, 20); neighborhood = Moore(1))
     @energy begin

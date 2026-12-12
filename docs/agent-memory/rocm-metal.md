@@ -18,7 +18,7 @@ Hardware details, backend workarounds, and KA 0.10 migration conditions.
 ## 3. Metal Hard Limits (`D-007`, `D-253`, `D-339`, `D-340`, `D-342`)
 
 - **No `Float64`:** Metal has no hardware doubles—zero `Float64` literals, fields, or IR instructions in device code (`D-007`).
-- **No `Int64` atomics (`D-253`, `D-342`, `D-364`):** Lifecycle sums use paired 32-bit atomics everywhere (`_FORCE_PAIRED[]` tests the paired path on CPU/ROCm). Metal refuses `@convert` and varying masks above `2³¹ - 1` sites.
+- **No `Int64` atomics (`D-253`, `D-342`, `D-364`):** Lifecycle sums use paired 32-bit atomics everywhere (`_FORCE_PAIRED[]` tests the paired path on CPU/ROCm). Metal refuses `@convert_sites` and varying masks above `2³¹ - 1` sites.
 - **Buffer residency (`D-339`, `D-340`):** Checkerboard converted-once `_LaunchArgs` residency on Metal is unverified. `D-340` withdrew the Metal-only residency hook: if `MTL_SHADER_VALIDATION=1` fails on `mac-studio`, the fix must be backend-neutral.
 
 ## 4. KA 0.10 Migration Conditions (`lp/ka010`, `W1.8`, `D-338`)

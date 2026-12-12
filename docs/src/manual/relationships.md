@@ -7,6 +7,7 @@ cell. A model can declare several.
 |---|---|
 | `@relationship bond(cell, cell) capacity = 4` | declare `bond` |
 | `@variables rest(bond) = 6.0` | a link variable: one value per link (default for new links) |
+| `@variables rest(link) = 6.0` | a link variable of the model's only relationship |
 | `@energy links(bond) => k * (distance - rest)^2` | an energy summed over the links |
 | `@link bond when = cond` | link touching, unlinked pairs (`new_contact(a, b)`) where `cond` holds |
 | `@unlink bond when = cond` | remove links where `cond` holds |
@@ -40,7 +41,7 @@ that age, are
 ```
 
 An extension (`@extend`) may re-declare an inherited link variable to change its default:
-`@variables rest(edge) = 9.0` over a base's `rest(bond)` stays a link variable of `bond`,
+`@variables rest(link) = 9.0` over a base's `rest(bond)` stays a link variable of `bond`,
 whatever relationships the extension adds. Re-declaring it as a link variable of another
 relationship is an error: each link variable belongs to one relationship.
 

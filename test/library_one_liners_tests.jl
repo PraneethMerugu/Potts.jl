@@ -1,5 +1,5 @@
 # The library one-liners of AUTHORING §12.1-12.2 (issue #216): `HomophilicAdhesion`,
-# `HeterophilicAdhesion`, `AdditiveAdhesion`, `AspherityConstraint`, `DirectedMotion`,
+# `HeterophilicAdhesion`, `AdditiveAdhesion`, `Aspherity`, `DirectedMotion`,
 # `ExternalPotential`, `Haptotaxis` and `FreezeMotion`. Each is sugar: a model written with
 # it generates the same code as the model written by hand (and a sign-flipped hand model
 # does not, the control).
@@ -127,7 +127,7 @@ end
     @lattice Lattice(dims; neighborhood = NeighborOrder(2))
     @energy begin
         cells(A) => (volume - 20.0)^2
-        AspherityConstraint(A; target = 1.2, strength = 0.5)
+        Aspherity(A; target = 1.2, strength = 0.5)
     end
     @sweep Metropolis(; temperature = 4.0)
 end
@@ -152,12 +152,12 @@ end
     @sweep Metropolis(; temperature = 4.0)
 end
 
-# `AspherityConstraint` alone, for the energy oracle
+# `Aspherity` alone, for the energy oracle
 @potts_model LibAspherityOnly begin
     @structural_parameters dims = (16, 16)
     @kinds medium A
     @lattice Lattice(dims; boundary = Closed(), neighborhood = NeighborOrder(2))
-    @energy AspherityConstraint(A; target = 1.2, strength = 0.5)
+    @energy Aspherity(A; target = 1.2, strength = 0.5)
     @sweep Metropolis(; temperature = 4.0)
 end
 
@@ -169,7 +169,7 @@ end
     @lattice Lattice((24, 24); geometry = Hexagonal(), neighborhood = Hex(1))
     @energy begin
         cells(A) => (volume - 20.0)^2
-        AspherityConstraint(A; target = 1.2, strength = 0.5)
+        Aspherity(A; target = 1.2, strength = 0.5)
     end
     @drive ExternalPotential((λx, 0.0))
     @drive DirectedMotion((1.0, 1.0); strength = 2.0, update_direction = :centroid)
@@ -377,7 +377,7 @@ end
     @sweep Metropolis(; temperature = 6.0)
 end
 
-# refused: three components on a 2D lattice; `AspherityConstraint` before `@lattice`
+# refused: three components on a 2D lattice; `Aspherity` before `@lattice`
 @potts_model LibBadLength begin
     @kinds medium A
     @lattice Lattice((8, 8))
@@ -405,7 +405,7 @@ end
 end
 @potts_model LibEarlyAspherity begin
     @kinds medium A
-    @energy AspherityConstraint(A; target = 1.0)
+    @energy Aspherity(A; target = 1.0)
     @lattice Lattice((8, 8))
     @sweep Metropolis(; temperature = 1.0)
 end
@@ -596,7 +596,7 @@ end
         @test same_code(LibAdhesion, HandAdhesion)
         @test !same_code(LibAdhesion, FlipAdhesion)               # control
     end
-    @testset "AspherityConstraint (2D and 3D)" begin
+    @testset "Aspherity (2D and 3D)" begin
         @test code(HandAspherity2) == _strip(generated_code(LibAspherity(; name = :m)))
         @test code(HandAspherity3) ==
             _strip(generated_code(LibAspherity(; name = :m, dims = (10, 10, 10))))
@@ -607,7 +607,7 @@ end
         @test same_code(LibMotion, HandMotion)
         @test !same_code(LibMotion, FlipMotion)                    # control
     end
-    @testset "hexagonal lattice: the drives and AspherityConstraint" begin
+    @testset "hexagonal lattice: the drives and Aspherity" begin
         @test same_code(LibHex, HandHex)
     end
     @testset "a per-kind strength, read at each cell" begin
@@ -727,7 +727,7 @@ end
         @test all_pairs < cell_pairs                     # control: medium pairs count
         @test total_energy(prob) ≈ (cells_only ? cell_pairs : all_pairs)
     end
-    @testset "AspherityConstraint ($(length(dims))D)" for (dims, side) in
+    @testset "Aspherity ($(length(dims))D)" for (dims, side) in
         (((16, 16), 6), ((10, 10, 10), 4))
         # a square or cube of `side`: E = λ·(S_len − a·S(V))², with S_len the surface
         # pairs over the pairs per unit boundary length of NeighborOrder(2), averaged over
@@ -995,4 +995,38 @@ end
     )
     own = Array(dev(prob).ownership)
     @test count(i -> own[i] == 1 && fn0[i] > 0, eachindex(own)) > 0.8 * count(==(1), own)
+end
+
+@testitem "Aspherity: the old name `AspherityConstraint` is refused with the new name \
+    (D-394)" tags = [:potts, :library] begin
+    using Potts
+    function build_err(term)
+        mod = Module(:AspherityRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model AsRn begin
+                @kinds medium A
+                @lattice Lattice((16, 16); neighborhood = NeighborOrder(2))
+                @energy begin
+                    cells(A) => (volume - 20.0)^2
+                    $term
+                end
+                @sweep Metropolis(; temperature = 4.0)
+            end
+            AsRn(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    @test build_err(:(Aspherity(A; target = 1.2, strength = 0.5))) == "built"
+    e = build_err(:(AspherityConstraint(A; target = 1.2, strength = 0.5)))
+    @test occursin("`AspherityConstraint`", e) && occursin("`Aspherity(", e) &&
+        !occursin("UndefVarError", e) || (println(e); false)
 end

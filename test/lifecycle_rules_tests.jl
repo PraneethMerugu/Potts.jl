@@ -241,11 +241,11 @@ end
         @kinds medium A B
         @variables x(cell) = 1.0
         @lattice Lattice((8, 8))
-        @transition cells(A) => B when = volume < 2, x => Split()
+        @transition cells(A) => B when = volume < 2, x => Halve()
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws ArgumentError LRSplitRule(; name = :e)
-    @test_throws "Split()" LRSplitRule(; name = :e)
+    @test_throws "Halve()" LRSplitRule(; name = :e)
     @potts_model LRRemoveTo begin
         @kinds medium A B
         @lattice Lattice((8, 8))
@@ -680,4 +680,37 @@ end
     @test occursin("`@retire` is not a section of a model body", e) &&
         occursin("`@remove cells(", e) && !occursin("UndefVarError", e) ||
         (println(e); false)
+end
+
+@testitem "@divide: the old state rule `Split()` is refused with the new name `Halve()` \
+    (D-395)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(rule)
+        mod = Module(:HalveRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model HvRn begin
+                @kinds medium A
+                @variables m(cell) = 4.0
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                @divide cells(A) when = volume > 30, $rule
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            HvRn(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    @test build_err(:(m => Halve())) == "built"
+    e = build_err(:(m => Split()))
+    @test occursin("`Split()` is `Halve()`", e) && occursin("`x => Halve()`", e) &&
+        !occursin("UndefVarError", e) || (println(e); false)
 end

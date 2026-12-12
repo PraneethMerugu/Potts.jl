@@ -1640,13 +1640,14 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         reads[:lifecycle] = rd(
             Any[
                 (d.when for d in _p(s, :divisions))...,
-                (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+                (r for d in _p(s, :divisions) for (_, r) in d.rules if !(r isa Halve))...,
                 (x for d in _p(s, :divisions) for x in _along_exprs(d))...,
                 _event_rule_exprs(s)...,
             ]
         )
     )
-    # a `@convert` pass reads the integrals in its expressions, and moves σ (R8, D-233)
+    # a `@convert_sites` pass reads the integrals in its expressions, and moves σ (R8,
+    # D-233)
     convs = Dict{Symbol, ConvertSpec}(v.name => v for v in _p(s, :converts))
     for (n, v) in convs
         reads[n] = rd(_convert_exprs(v))
@@ -1849,8 +1850,8 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         births = scope === :cell ? _history_births(n) : nothing
         push!(finish, CorePotts.HistoryPush(n => (scope, n); births))
     end
-    # the `@convert` passes (R8, D-233), compiled last (a model without them compiles as
-    # before)
+    # the `@convert_sites` passes (R8, D-233), compiled last (a model without them compiles
+    # as before)
     for v in _p(s, :converts)
         push!(groups[v.name], _convert_pass(c, T, v))
     end
@@ -3375,7 +3376,7 @@ function _daughter_kind_rule(c::CompiledPottsSystem, T, ruled)
 end
 
 # ---------------------------------------------------------------------------------------
-# Site conversion passes (R8 `@convert`, D-233): the model's functions of a
+# Site conversion passes (R8 `@convert_sites`, D-233): the model's functions of a
 # `CorePotts.ConvertPass` (its kernels are CorePotts')
 
 function _convert_pass(c::CompiledPottsSystem, T, v::ConvertSpec)
@@ -3384,7 +3385,7 @@ end
 
 # The cell variables of a new slot `d` of kind `k` at their declared defaults (E1), and
 # so its previous-value snapshot (`x__pre`) and its tick scratch (`x__tick`) where it has
-# them: statements of a function of `st`, `d` and `k` (`@convert`, `@create`)
+# them: statements of a function of `st`, `d` and `k` (`@convert_sites`, `@create`)
 function _cell_default_inits(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
     kenv = LowerEnv(T, :cell, Dict{Symbol, Any}(:kind => :k), rn)
@@ -3554,7 +3555,7 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
 end
 
 # The ownership hook (R8, D-075 clarify): at every site whose owner changes outside a copy
-# (the lifecycle, a `@convert` pass), each site variable declared
+# (the lifecycle, a `@convert_sites` pass), each site variable declared
 # `clear_on_ownership_change` resets to its default (as a copy's commit resets it);
 # `nothing` for a model without such variables. `@on_copy` updates never run there. the
 # value a `clear_on_ownership_change` site variable resets to: its numeric default, else 0
@@ -3616,14 +3617,14 @@ function _ref_count_labels(c::CompiledPottsSystem)
         push!(labels, _update_label(u))
     end
     push!(labels, _SIBLING_LABEL)
-    # `@convert` passes (D-233 ruling 6): their dereferences of dead referents, and their
-    # NaN p
+    # `@convert_sites` passes (D-233 ruling 6): their dereferences of dead referents, and
+    # their NaN p
     for v in _p(getfield(c, :sys), :converts)
         push!(labels, _convert_label(v), _convert_nan_label(v))
     end
     return unique!(labels)
 end
-_convert_label(v::ConvertSpec) = "@convert $(v.name)"
+_convert_label(v::ConvertSpec) = "@convert_sites $(v.name)"
 # the label of the lifecycle's code: the sections of its rules ("@divide" without any)
 function _lifecycle_label(sys::PottsSystem)
     secs = String[]
@@ -3633,7 +3634,9 @@ function _lifecycle_label(sys::PottsSystem)
     (isempty(secs) || !isempty(_p(sys, :divisions))) && push!(secs, "@divide")
     return join(secs, " or ")
 end
-_convert_nan_label(v::ConvertSpec) = "@convert $(v.name): p was NaN (it converts nothing)"
+function _convert_nan_label(v::ConvertSpec)
+    return "@convert_sites $(v.name): p was NaN (it converts nothing)"
+end
 function _ref_count_slots(c::CompiledPottsSystem)
     return Dict(l => j for (j, l) in enumerate(_ref_count_labels(c)))
 end
@@ -3770,8 +3773,8 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
             name = info(x).name
             role(x) === :cell ||
                 throw(ArgumentError("division rules set cell variables; `$name` \
-                    is $(role(x))"))
-            if r isa Split
+                    is $(_role_word(role(x)))"))
+            if r isa Halve
                 # bounds: parent and daughter are cell ids ≤ capacity
                 push!(
                     block, :(@inbounds st.cell.$name[parent] /= 2),

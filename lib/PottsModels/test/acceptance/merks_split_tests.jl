@@ -52,14 +52,14 @@
 #   merks_state(; lattice = (500, 500), kw...) == layout(merks_layout(; lattice, kw...),
 #       lattice)
 #   merks2006_layout(; lattice = (500, 500), kw...) =
-#       overlay(Frame(:border; width = 1), merks_layout(; lattice, kw...))
+#       overlay(Border(:border; width = 1), merks_layout(; lattice, kw...))
 #   merks2008_sprout_layout(; rounds = 50, divisions = 7, seed = 1) =
-#       overlay(Frame(:border; width = 2), Splits(Eden(Center(); rounds, kinds =
+#       overlay(Border(:border; width = 2), Splits(Eden(Center(); rounds, kinds =
 #       [:endothelial],
 #               seed, neighborhood = Moore(1)), divisions; splits = :allow))    (D-141, M11)
 #   merks2008_denovo_layout(; lattice = (202, 202), n = 360, rounds = 10,
 #       region = (3:(lattice[1] − 2), 3:(lattice[2] − 2)), seed = 1) =
-#       overlay(Frame(:border; width = 2), Eden(RandomPoints(n; region, replace = true,
+#       overlay(Border(:border; width = 2), Eden(RandomPoints(n; region, replace = true,
 #       seed);
 #               rounds, kinds = [:endothelial], seed, neighborhood = Moore(1), shortfall =
 #               :allow))
@@ -787,7 +787,7 @@ end
             l = merks2008_sprout_layout(; seed)
             op = quiet(() -> layout(l, (202, 202)))
             ref = overlay(
-                Frame(:border; width = 2),
+                Border(:border; width = 2),
                 Splits(
                     Eden(
                         Center(); rounds = 50, kinds = [:endothelial],
@@ -829,7 +829,7 @@ end
         for seed in 1:3
             op, rep = layout(merks2008_denovo_layout(; seed), (202, 202); report = true)
             ref = overlay(
-                Frame(:border; width = 2),
+                Border(:border; width = 2),
                 Eden(
                     RandomPoints(360; region = (3:200, 3:200), replace = true, seed);
                     rounds = 10, kinds = [:endothelial],
