@@ -89,6 +89,27 @@ mutable struct PottsProblem{
     const kwargs::K                     # the problem's `solve` keywords (a NamedTuple)
 end
 
+# `?PottsProblem` lists the methods of a symbolic layer first (#265 F20): Potts's
+# `PottsProblem(sys, op, tspan; …)`, the one every model is built with, before the
+# low-level method above. The docsystem lists the docstrings of a name by the module that
+# holds them, in load order, so this package's would come first. This dynamic docstring
+# (`Docs.getdoc`, asked for the plain name) is the usual listing with this package's
+# docstrings moved to the end; a lookup by signature is left to the docsystem.
+const _DOCS_REORDERED = Base.ScopedValues.ScopedValue(false)
+function Base.Docs.getdoc(::Type{PottsProblem}, sig)
+    (sig === Union{} && !_DOCS_REORDERED[]) || return nothing
+    b = Base.Docs.Binding(@__MODULE__, :PottsProblem)
+    # `Docs.doc` has its methods only when the REPL stdlib is loaded
+    applicable(Base.Docs.doc, b) || return nothing
+    md = Base.ScopedValues.with(_DOCS_REORDERED => true) do
+        Base.Docs.doc(b)
+    end
+    hasproperty(md, :content) && md.content isa AbstractVector || return md
+    ours(x) = hasproperty(x, :meta) && get(x.meta, :module, nothing) === @__MODULE__
+    sort!(md.content; by = ours)             # stable: each package keeps its order
+    return md
+end
+
 function PottsProblem(
         f::CPMFunction, u0::CPMState, lattice::Lattice, tspan, p;
         contact = Moore(1), proposal = VonNeumann(1),
@@ -2696,10 +2717,13 @@ function _unknown_name(sys, x, fn)
             and cannot be set")
     return ArgumentError(
         "$fn: `$x` is neither a parameter nor a state variable" *
-            _names_hint(sys)
+            _names_hint(sys, x)
     )
 end
+# The names a container has, as the end of an error about the unknown name `x` (`""`: none
+# to give). A symbolic layer adds a method for its model description (#265 F23).
 _names_hint(sys) = ""
+_names_hint(sys, x) = _names_hint(sys)
 """
     readonly_message(container, x) -> Union{String, Nothing}
 
@@ -2726,6 +2750,26 @@ function _readonly(sys, x)
 end
 function _names_hint(x::Union{PottsIntegrator, PottsProblem, CPMFunction})
     return _names_hint(SymbolicIndexingInterface.symbolic_container(x))
+end
+function _names_hint(x::Union{PottsSolution, PottsIntegrator, PottsProblem, CPMFunction}, n)
+    return _names_hint(SymbolicIndexingInterface.symbolic_container(x), n)
+end
+
+# `sol[:x]`, `prob[:x]`, `integ[:x]` with a name that is no quantity: an `ArgumentError`
+# with the container's names, in place of SymbolicIndexingInterface's "Invalid symbol"
+# (#265 F23). A known name reads as before (the same queries, in `getsym`'s order).
+function SymbolicIndexingInterface.getsym(
+        x::Union{PottsSolution, PottsIntegrator, PottsProblem}, sym::Symbol
+    )
+    S = SymbolicIndexingInterface
+    S.is_variable(x, sym) || S.is_parameter(x, sym) || S.is_independent_variable(x, sym) ||
+        S.is_observed(x, sym) || throw(
+        ArgumentError(
+            "`$sym` is not a state variable, parameter or observed quantity" *
+                _names_hint(x, sym)
+        )
+    )
+    return invoke(S.getsym, Tuple{Any, Any}, x, sym)
 end
 
 # `setsym(integ, [x, y, w])`: the parameters of the list are set as one change (as `setp`),

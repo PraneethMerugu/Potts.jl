@@ -263,6 +263,18 @@ public divide, transition, remove, create
 # task RNG states as they were, so a seeded run draws the same numbers with or without it.
 function __init__()
     _SESSION_TOKEN[] = hash((time_ns(), getpid(), objectid(Ref(0))))
+    Base.Experimental.register_error_hint(_renamed_hint, UndefVarError)
+    return nothing
+end
+
+# A name renamed in v0.5 that a script may still use: the `UndefVarError` names the new
+# one. The hint only adds to the message; the old name stays undefined (no shim, D-254).
+const _RENAMED = Dict(
+    :Frame => "`Border` (`Border(kind; width)`, from `using Potts.Layouts`)",
+)
+function _renamed_hint(io::IO, e::UndefVarError)
+    new = get(_RENAMED, e.var, nothing)
+    new === nothing || print(io, "\nHint: Potts v0.5 renamed `", e.var, "` to ", new, ".")
     return nothing
 end
 

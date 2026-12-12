@@ -12,7 +12,7 @@
 # the written variable's relationship, with the meaning the existing edge machinery already
 # gives an edge (the `links(rel) => …` term and `@unlink` condition environment):
 #  C. `mtkcompile` accepts it, and `Potts.updates(csys)` on the
-#     compiled form equals the authored listing (phase, scope `:edge`, cadence and the
+#     compiled form equals the authored listing (phase, scope `:link`, cadence and the
 #     `isequal` equation; the `update_rules_tests.jl` F check extended to the compiled
 #     form).
 #  B. Behaviour, on a frozen configuration (every copy costs ≥ ~990 at T = 1, so σ and the
@@ -211,19 +211,19 @@ end
         sys = Edge(; name = :pe)
         U = Potts.updates(sys)
         # as `update_rules_tests.jl` (control)
-        @test length(U) == 1 && only(U).scope === :edge
+        @test length(U) == 1 && only(U).scope === :link
         cs = mtkcompile(sys)
         @test cs isa Potts.CompiledPottsSystem
         @test same(Potts.updates(cs), U)
         u = only(Potts.updates(cs))
-        @test u.phase === :after_mcs && u.scope === :edge && u.every == Potts.Every(1)
+        @test u.phase === :after_mcs && u.scope === :link && u.every == Potts.Every(1)
         @test lhsname(u) === :rest
         # both phases, a cadence and a cell statement in the same block
         r = Relax(; name = :pr)
         Ur = Potts.updates(r)
         @test [row(u) for u in Ur] == [
-            (:after_mcs, :edge, Potts.Every(1)), (:after_mcs, :cell, Potts.Every(1)),
-            (:before_mcs, :edge, Potts.Every(3)),
+            (:after_mcs, :link, Potts.Every(1)), (:after_mcs, :cell, Potts.Every(1)),
+            (:before_mcs, :link, Potts.Every(3)),
         ]
         @test same(Potts.updates(mtkcompile(r)), Ur)
         # the compiled system still has no MTK events (D-162)
@@ -292,7 +292,7 @@ end
         variable" begin
         sys = Cross(; name = :px)
         # listed (control)
-        @test only(Potts.updates(sys)).scope === :edge
+        @test only(Potts.updates(sys)).scope === :link
         @test clear(() -> mtkcompile(sys), "len", "tether")
     end
 end

@@ -571,7 +571,7 @@ end
     @testset "initialization S: scope and form errors" begin
         sys = initialization_build(:Target)
         cs = mtkcompile(sys)
-        for sc in (:site, :field, :edge, :nonsense)
+        for sc in (:site, :field, :link, :nonsense)
             @test clear(() -> Potts.initialization_system(cs, sc), String(sc))
         end
         @test clear(() -> Potts.initialization_system(sys, :cell), "mtkcompile")

@@ -20,7 +20,7 @@
 
 """A group of updates of one scope and cadence, run as one phase after the folds `pops`."""
 struct Stage
-    scope::Symbol                         # :cell, :site, :model, :edge
+    scope::Symbol                         # :cell, :site, :model, :link
     every::Int
     updates::Vector{Update}               # right-hand sides rewritten (snapshots, slots)
     pops::Vector{Pair{Symbol, Any}}       # model slot => population fold, before the stage
@@ -266,7 +266,7 @@ function _edge_reads!(out, x, pre::Bool = false)
     x = _unwrap(x)
     x isa SymbolicUtils.BasicSymbolic || return out
     i = info(x)
-    i !== nothing && i.role === :edge && return push!(out, (i.name, pre))
+    i !== nothing && i.role === :link && return push!(out, (i.name, pre))
     iscall(x) || return out
     p = pre || operation(x) isa ModelingToolkitBase.Pre
     foreach(a -> _edge_reads!(out, a, p), arguments(x))
@@ -281,11 +281,11 @@ end
 function _check_edge_block(sys, us)
     cadences = Dict{Symbol, Set{Int}}()               # link variable => cadences writing it
     for u in us
-        _update_scope(u) === :edge &&
+        _update_scope(u) === :link &&
             push!(get!(cadences, _update_name(u), Set{Int}()), u.every)
     end
     for u in us
-        _update_scope(u) === :edge || continue
+        _update_scope(u) === :link || continue
         me = _update_name(u)
         for (n, pre) in _edge_reads!(Tuple{Symbol, Bool}[], u.eq.rhs)
             (n === me || !haskey(cadences, n)) && continue
@@ -438,20 +438,20 @@ function _schedule_block(sys, us::Vector{Update}, rn, popslots::Vector{Pair{Symb
         n => _unwrap(_tag(_sym(Symbol(n, :__pre)), snapinfo(n)))
             for n in snapnames
     )
-    order = Dict(:model => 1, :cell => 2, :site => 3, :edge => 4)
+    order = Dict(:model => 1, :cell => 2, :site => 3, :link => 4)
     # Edge updates (D-169): nothing reads a link variable's new value
     # (`_check_edge_block`), so all edge updates of one cadence form one stage, after every
     # other update of the block. The edge stages run in a topological order: for each edge
     # variable written at several cadences, its writers in declaration order (D-042);
     # otherwise in the order their cadences first appear (`_edge_stage_ranks`). Other stages
     # keep their keys `(level, scope order, 0, every)`.
-    isedge = [_update_scope(u) === :edge for u in us]
+    isedge = [_update_scope(u) === :link for u in us]
     last_level = 1 + maximum((level[j] for j in eachindex(us) if !isedge[j]); init = 0)
     rank = _edge_stage_ranks(sys, us, isedge)
     groups = Dict{NTuple{4, Int}, Vector{Int}}()
     for (j, u) in enumerate(us)
         key = if isedge[j]
-            (last_level, order[:edge], rank[u.every], u.every)
+            (last_level, order[:link], rank[u.every], u.every)
         else
             (level[j], order[_update_scope(u)], 0, u.every)
         end

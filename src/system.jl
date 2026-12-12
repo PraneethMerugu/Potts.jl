@@ -1199,7 +1199,7 @@ function _lower_inner(sys::PottsSystem, what::AbstractString)
             # a composed component is one instance for the model: a quantity declared per
             # site, cell, link or field would silently become one model-wide value
             i = info(u)
-            w = i === nothing ? "" : _role_word(i.role)
+            w = i === nothing ? "" : string(i.role)
             i !== nothing && i.role in SCOPES && i.role !== :model && throw(
                 E(
                     "$what: component `$(nameof(s))` of `$(nameof(sys))` declares `$u` " *
@@ -1618,10 +1618,70 @@ end
 # `@potts_model` rejects them at expansion (`_declare!`), this at construction.
 const _ENDPOINT_NAMES = (:a, :b, :pivot, :angle, :curvature)
 function _endpoint_message(what, k)
-    return "$what `$k`: `$k` is reserved (`a` and `b` are the link endpoints in link " *
-        "terms and link rules; `pivot`, `angle` and `curvature` are bound in angle terms); \
-        choose another name, e.g. `$(k)₀`"
+    why = if k in (:a, :b)
+        "`a` and `b` are the two cells of a link: link terms and link rules read them, \
+            as in `links(bond) => k * (distance - rest)^2` or `@unlink bond when = \
+            kind[a] != kind[b]`"
+    else
+        "`pivot`, `angle` and `curvature` are bound in angle terms, `angles(rel) => …`"
+    end
+    return "$what `$k`: `$k` is reserved in every model ($why); choose another name, \
+        e.g. `$(k)₀` or a longer name"
 end
+
+# ---------------------------------------------------------------------------------------
+# An unknown name (#265 F23): the error lists the names the model has, the close ones first
+
+# the edit distance of two names: insertions, deletions and substitutions of characters
+function _edit_distance(a::AbstractString, b::AbstractString)
+    x, y = collect(a), collect(b)
+    d = collect(0:length(y))
+    for i in eachindex(x)
+        prev = d[1]
+        d[1] = i
+        for j in eachindex(y)
+            cur = d[j + 1]
+            d[j + 1] = min(cur + 1, d[j] + 1, prev + (x[i] != y[j]))
+            prev = cur
+        end
+    end
+    return d[end]
+end
+
+"""
+    _names_text(name, groups; also = ()) -> String
+
+The end of an error about the unknown name `name`: the names close to it (`(a misspelling
+of `volume`?)`), then the names of each group, `"kinds" => [:medium, …]` written `; the
+kinds are `medium`, …` (an empty group is left out). The names in `also` (the built-ins)
+are only offered when they are close.
+"""
+function _names_text(name, groups; also = ())
+    s = string(name)
+    pool = unique!(Symbol[n for (_, ns) in groups for n in ns])
+    append!(pool, (n for n in also if !(n in pool)))
+    tol = clamp(length(s) ÷ 2, 1, 2)
+    dist(n) = _edit_distance(s, string(n))
+    near = sort!(filter(n -> string(n) != s && dist(n) <= tol, pool); by = dist)
+    out = isempty(near) ? "" :
+        " (a misspelling of $(join(("`$n`" for n in near), " or "))?)"
+    for (label, ns) in groups
+        isempty(ns) || (out *= "; the $label are $(join(("`$n`" for n in ns), ", "))")
+    end
+    return out
+end
+
+# the names of model `m` a quantity is read by (`sol[:x]`, `observe`), as `_names_text`
+# groups
+function _quantity_names(m)
+    named(xs) = Symbol[info(x).name for x in xs if info(x) !== nothing]
+    return [
+        "variables" => named(_p(m, :variables)),
+        "observed quantities" => named(o.lhs for o in _p(m, :observed)),
+        "parameters" => named(_p(m, :parameters)),
+    ]
+end
+_parameter_names(m) = ["parameters" => Symbol[info(x).name for x in _p(m, :parameters)]]
 
 function _check_reserved_names(sys)
     function check(what, n)

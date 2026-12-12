@@ -52,6 +52,9 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # CorePotts' own float-parts interface of the exact sums (spatial.jl), which
     # `CorePottsForwardDiffExt` extends for a Dual of a float; internal, not modeling API
     :_PartFloat, :_nparts, :_part_type, :_get_part, :_set_part,
+    # `?PottsProblem` lists a symbolic layer's method first (#265 F20): the docsystem's
+    # dynamic docstring hook and the binding it reads (in the manual, not declared public)
+    :getdoc, :Binding,
 )
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "qa_common.jl"))
 include("shared/export_all.jl")

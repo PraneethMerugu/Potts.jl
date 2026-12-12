@@ -520,3 +520,22 @@ end
         end
     end
 end
+
+@testitem "LifecycleStats prints its field names (#265 F7)" tags = [
+    :corepotts, :lifecycle,
+] begin
+    using CorePotts: LifecycleStats
+    s = LifecycleStats(; divisions = 149, removals = 33, deferred = 8326)
+    # one line: `name = value` for every field, so that `repr` builds the same counters
+    line = sprint(show, s)
+    @test startswith(line, "LifecycleStats(divisions = 149, removals = 33, ")
+    @test occursin("deferred = 8326", line) && !occursin('\n', line)
+    @test all(f -> occursin("$f = ", line), fieldnames(LifecycleStats))
+    # the REPL form: one counter per line, the names aligned
+    text = sprint(show, MIME("text/plain"), s)
+    lines = split(text, '\n')
+    @test lines[1] == "LifecycleStats:"
+    @test length(lines) == 1 + fieldcount(LifecycleStats)
+    @test any(l -> occursin(r"^\s+divisions\s+149$", l), lines)
+    @test any(l -> occursin(r"^\s+create_deferred\s+0$", l), lines)
+end

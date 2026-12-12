@@ -15,7 +15,7 @@
 #     declaration order across all three phases (not grouped by phase or scope). Each
 #     element `u` has the properties
 #       - `u.phase`: `:before_mcs`, `:after_mcs` or `:on_copy`;
-#       - `u.scope`: `:cell`, `:site`, `:model` or `:edge`, the declared scope of the
+#       - `u.scope`: `:cell`, `:site`, `:model` or `:link`, the declared scope of the
 #         variable written (for `@on_copy x[target] ~ …` the scope of `x`);
 #       - `u.every`: the cadence, `Potts.Every(n)` (`Every(1)` when none is written, and
 #         always for `@on_copy`);
@@ -451,7 +451,7 @@ end
         U = update_updates(sys)
         @test length(U) == 1
         u = only(U)
-        @test u.phase === :after_mcs && u.scope === :edge && u.every == Potts.Every(1)
+        @test u.phase === :after_mcs && u.scope === :link && u.every == Potts.Every(1)
         @test update_target(u) === :rest && pre_args(u.eq.rhs) == Set([:rest])
         @test update_eval(u.eq.rhs, Dict(:Pre_rest => 10.0)) == 9.0
     end

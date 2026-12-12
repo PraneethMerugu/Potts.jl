@@ -240,9 +240,9 @@ function _check_init_reads(x, what)
                             the cell's own kind (`$(i.name)[kind]`)"
                     )
                 )
-                i.role in (:site, :field, :edge) && throw(
+                i.role in (:site, :field, :link) && throw(
                     PottsCompileError(
-                        "$what reads the $(_role_word(i.role)) variable `$(i.name)`; " *
+                        "$what reads the $(i.role) variable `$(i.name)`; " *
                             "$(_INIT_LOCAL). Initialization of site, field and link \
                                 variables reads across entities and is not supported yet"
                     )
@@ -255,7 +255,7 @@ function _check_init_reads(x, what)
                 )
                 throw(
                     PottsCompileError(
-                        "$what reads `$(i.name)` (a $(_role_word(i.role)) quantity); " *
+                        "$what reads `$(i.name)` (a $(i.role) quantity); " *
                             "$(_INIT_LOCAL)"
                     )
                 )

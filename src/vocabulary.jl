@@ -44,7 +44,7 @@ what it is in the model, its name, its default and options.
 - `:param`: scalar parameter (an MTK `@parameters` symbol, `default` value)
 - `:kindtable`: kind-indexed array parameter (`J[1:nk, 1:nk]`, read
   `J[kind, neighbor_kind]`), `default` an array over kinds including the medium
-- `:site`, `:cell`, `:model`, `:field`, `:edge`: scoped state variables `x(t)`
+- `:site`, `:cell`, `:model`, `:field`, `:link`: scoped state variables `x(t)`
 - `:builtin`: names bound by domains (`volume`, `neighbor_kind`, `source`, …), MTK inputs
   `x(t)`
 - `:bound`: the iteration variable of a relation gather (`options.relation`, `options.op`)
@@ -635,15 +635,21 @@ function _check_kind_table(name, A, kinds, symmetric::Bool)
     return nothing
 end
 
-const SCOPES = (:site, :cell, :model, :field, :edge)
-# The scope keywords a declaration writes, `x(scope)`: `x(link)` is a link variable of the
-# model's only relationship, stored with the role `:edge` (D-394, completing the link
-# rename of N7)
-const SCOPE_KEYWORDS = (:site, :cell, :model, :field, :link)
-_scope_role(scope::Symbol) = scope === :link ? :edge : scope
-# The word a message uses for a role: the role `:edge` is a link (the scope keyword `link`);
-# the internal symbol stays `:edge` until #265
-_role_word(role::Symbol) = role === :edge ? "link" : string(role)
+const SCOPES = (:site, :cell, :model, :field, :link)
+# The scope keywords a declaration writes, `x(scope)`: each is the role of its variables.
+# `x(link)` is a link variable of the model's only relationship (D-394, completing the link
+# rename of N7; the role was `:edge` before #265).
+const SCOPE_KEYWORDS = SCOPES
+# What a quantity of role `role` is, in a message: `a link variable`, `a field`
+function _role_noun(role::Symbol)
+    role === :field && return "a field"
+    role in SCOPES && return "a $role variable"
+    role === :param && return "a parameter"
+    role === :kindtable && return "a kind table"
+    role === :builtin && return "a built-in"
+    role === :observed && return "an observed quantity"
+    return "not a declared variable"
+end
 # A declared quantity written `x(t)`, a scoped variable or a built-in input: one leaf of an
 # expression (walks never descend into its call of `t`).
 _is_quantity_call(i) = i !== nothing && (i.role in SCOPES || i.role === :builtin)
@@ -715,7 +721,6 @@ function variable(
         )
         options = (; options..., reference = true)
     end
-    scope = _scope_role(scope)
     if !(scope in SCOPES)
         haskey(options, :relationship) && throw(
             ArgumentError(
@@ -724,11 +729,11 @@ function variable(
             )
         )
         options = (; options..., relationship = scope)
-        scope = :edge
+        scope = :link
     end
     u = Symbolics.unwrap(x)
     name = SymbolicUtils.iscall(u) ? nameof(SymbolicUtils.operation(u)) : nameof(u)
-    haskey(options, :relationship) && scope !== :edge &&
+    haskey(options, :relationship) && scope !== :link &&
         throw(ArgumentError("variable `$name`: `relationship` applies to link variables"))
     for (k, v) in pairs(options)
         k in _VARIABLE_OPTIONS || throw(
@@ -2428,7 +2433,7 @@ re-bind it); a body declaring several leaves it unscoped, and `mtkcompile` repor
 ambiguous. Two bases declaring one link variable on different relationships is an
 `ArgumentError`.
 """
-function _bind_edge_scope(vars, rels, bases = ())
+function _bind_link_scope(vars, rels, bases = ())
     # D-127: a payload column belongs to one relationship, so a re-declaration inherits it
     inherited = Dict{Symbol, Symbol}()
     # link variable → the base declaring it
@@ -2448,11 +2453,11 @@ function _bind_edge_scope(vars, rels, bases = ())
     isempty(inherited) && own === nothing && return vars
     return map(vars) do x
         i = info(x)
-        (i !== nothing && i.role === :edge && !haskey(i.options, :relationship)) || return x
+        (i !== nothing && i.role === :link && !haskey(i.options, :relationship)) || return x
         r = get(inherited, i.name, nothing)
         r === nothing || return _tag(
             x, Entity(
-                :edge, i.name, i.default, (;
+                :link, i.name, i.default, (;
                     i.options..., relationship = r,
                 )
             )
@@ -2461,7 +2466,7 @@ function _bind_edge_scope(vars, rels, bases = ())
         return _tag(
             x,
             Entity(
-                :edge, i.name, i.default,
+                :link, i.name, i.default,
                 (; i.options..., relationship = own, implicit_relationship = true)
             )
         )
@@ -2472,17 +2477,17 @@ function _edge_relationships(xs)
     out = Dict{Symbol, Symbol}()
     for x in xs
         i = info(x)
-        i !== nothing && i.role === :edge && haskey(i.options, :relationship) &&
+        i !== nothing && i.role === :link && haskey(i.options, :relationship) &&
             (out[i.name] = i.options.relationship)
     end
     return out
 end
 """`x` with its relationship settled: the `implicit_relationship` mark dropped."""
-function _settle_edge_scope(x)
+function _settle_link_scope(x)
     i = info(x)
-    (i !== nothing && i.role === :edge && haskey(i.options, :implicit_relationship)) ||
+    (i !== nothing && i.role === :link && haskey(i.options, :implicit_relationship)) ||
         return x
-    return _tag(x, Entity(:edge, i.name, i.default, _without_implicit(i.options)))
+    return _tag(x, Entity(:link, i.name, i.default, _without_implicit(i.options)))
 end
 function _without_implicit(o::NamedTuple)
     return (; (k => v for (k, v) in pairs(o) if k !== :implicit_relationship)...)
