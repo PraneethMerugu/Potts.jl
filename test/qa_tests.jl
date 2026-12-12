@@ -154,6 +154,11 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     Symbol("@__doc__"),   # attaching docstrings to macro-generated components
     :setindex,            # non-mutating tuple `setindex`
     Symbol("@nospecializeinfer"),  # the remake hooks inferred once for every model
+    # `?PottsProblem` lists the model-level method first (#265 F20): the docsystem's dynamic
+    # docstring hook and the binding it reads (documented in the manual, not declared public)
+    :getdoc, :Binding,
+    # the hint a leftover v0.5 name (`Frame`) gets in its `UndefVarError` (#265)
+    :register_error_hint,
     # --- Potts -> Symbolics
     :rename,              # Symbolics.rename: renames a component system (`k.x` is `k₊x`)
     # what `Potts.kind ∈ (1, 2)` builds: a binding of it is refused by name
@@ -170,6 +175,9 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     # --- Potts -> CorePotts: the relation a proposal law draws from, which the problem
     # fingerprint names (the law is public, its relation accessor is not)
     :_proposal_relation,
+    # --- Potts -> CorePotts: the model's names in CorePotts's error about an unknown name
+    # (`sol[:x]`, `setp`; #265 F23), the seam its `NamedTuple` parameter objects use too
+    :_names_hint,
     # --- Potts -> MTKBase: discrete components. The clock of a compiled discrete
     # system is only available as this variable metadata; no public accessor exists.
     :VariableTimeDomain,  # metadata key holding a discrete variable's clock
