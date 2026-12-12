@@ -54,8 +54,8 @@ value is the parent's new volume (the new cell's in a rule that reads `daughter`
 Several rules are tried in order and the first that fires for a cell wins. Each rule
 divides on its own plane and side, also when several rules share a kind. A problem
 reserves `capacity` cell slots (by default twice the initial cells plus 64); pass a larger
-`capacity` for long growth runs. When the slots run out, divisions wait and a warning says
-so.
+`capacity` for long growth runs. When the slots run out, divisions wait and a warning gives
+the smallest `capacity` for that MCS: the cells in use plus the daughters it asked for.
 
 ```@example lifecycle
 using Potts
@@ -379,8 +379,8 @@ These rules apply:
   name.
 - An entity that needs a new cell when no cell number is free waits, and converts nothing
   in that MCS. `sol.stats.lifecycle.conversions_deferred` counts these, and a warning at
-  the end of the solve says to raise `capacity`. A candidate beyond the site walk's bound
-  for one round also waits (`conversions_waited`).
+  the end of the solve gives the `capacity` to raise it to. A candidate beyond the site
+  walk's bound for one round also waits (`conversions_waited`).
 - With `[frozen]` kinds, `from` and `to` must be `sibling(k)` of kinds that are not
   frozen.
 - A model that reads cell-scope `pieces` or `largest_piece`, or that has an

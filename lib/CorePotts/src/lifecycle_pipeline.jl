@@ -843,12 +843,33 @@ normal with a NaN or ±Inf component (`DivisionNormalError`) and an invalid roun
 count, the errors included, is reported once (`acc_seen`). `report = false` (`reinit!`)
 folds without warning or throwing: the old run's counts are dropped.
 """
-@noinline function _warn_capacity(n::Int)
+@noinline function _warn_capacity(n::Int, need::Int)
     @warn string(
         "lifecycle: all $n cell slots are in use; ",
-        "divisions are deferred until slots free up. Pass a larger `capacity`.",
+        "divisions are deferred until slots free up. Raise `capacity` to at least $need ",
+        "(the cells in use plus the daughters that MCS asked for); later divisions can ",
+        "need more.",
     )
     return nothing
+end
+
+"""
+    _slots_needed(stats, scan) -> Int
+
+The cell slots that the last round of allocation scan `scan` wanted: the slots in use when
+it ran plus the daughters (new cells) its events asked for, and at least one more than the
+capacity. The capacity messages call it once per run, after a round deferred an event for
+want of a free slot. It reads 8 bytes of the scan's totals (a transfer on a device,
+counted in `stats`). On the CPU the lifecycle folds after every event round, so the last
+round is the one that deferred and the number is exact; on a device it is the last round
+before the read point.
+"""
+@noinline function _slots_needed(stats, scan)
+    t = zeros(Int32, 2)
+    counted_copy!(stats, t, 1, scan.totals, _ALLOC_DAUGHTERS, 2)
+    # the daughters wanted (saturating at typemax(Int32)) and the free slots
+    wanted, free = Int(t[1]), Int(t[2])
+    return max(scan.capacity - free + wanted, scan.capacity + 1)
 end
 
 @noinline function _warn_zero_normal(t::Int)
@@ -874,7 +895,8 @@ function _fold_lifecycle!(
     deferred = δ(_ACC_DEFERRED)
     # of which because the round's regions did not fit (not a capacity limit)
     regions = δ(_ACC_REGIONS)
-    deferred > regions && s.deferred == 0 && report && _warn_capacity(length(D.events))
+    deferred > regions && s.deferred == 0 && report &&
+        _warn_capacity(length(D.events), _slots_needed(count_stats, D.scan))
     s.divisions += δ(_ACC_DIVISIONS)
     s.removals += δ(_ACC_REMOVALS)
     s.transitions += δ(_ACC_TRANSITIONS)

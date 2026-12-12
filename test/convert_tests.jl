@@ -325,6 +325,21 @@ end
     end
 end
 
+@testitem "@convert_sites: the deferral warning names the capacity the run needs" setup = [
+    ConvertSetup,
+] tags = [:potts, :convert] begin
+    using Logging: Logging
+    # 3 cells in use + 3 entities that each want a slot = 6 slots
+    @test_logs (:warn, r"Raise `capacity` to at least 6\b") match_mode = :any solve(
+        cv_many_problem(), SequentialCPM()
+    )
+    # control: the number it names is enough
+    sol = @test_logs min_level = Logging.Warn solve(
+        cv_many_problem(; capacity = 6), SequentialCPM()
+    )
+    @test sol.stats.lifecycle.conversions_deferred == 0
+end
+
 @testitem "@convert_sites: a dead root that still names its cluster is not a free \
     slot" setup = [
     ConvertSetup,

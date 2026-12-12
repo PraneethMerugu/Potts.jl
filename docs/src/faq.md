@@ -71,7 +71,7 @@ Potts.jl then checks the model for dimensional consistency when it compiles the 
 | an error naming `rand()` in an energy, drive or constraint | draw the random number in an update and store it in a variable |
 | `Scattered: could not place box …` | too many boxes for the region: use fewer, smaller boxes, a smaller `gap` or a larger region |
 | `layout: later layers split cell …` (warning) | an overlay cut a cell into pieces; change the layers, or pass `splits = :allow` to the cutting layer |
-| `lifecycle: all N cell slots are in use; divisions are deferred` (warning) | pass a larger `capacity` to `PottsProblem`: build a new problem (`remake` cannot change it; the model is not compiled again) |
+| `lifecycle: all N cell slots are in use; divisions are deferred` (warning) | raise `capacity` to at least the number the warning gives: build a new `PottsProblem` (`remake` cannot change it; the model is not compiled again). Leave room: later divisions can need more |
 | `SequentialCPM runs on the host` | use `CheckerboardCPM()` with a GPU backend |
 | a field with huge positive and negative values | the explicit field time step is unstable: increase `substeps` in `ExplicitEuler` |
 | `Constructor for type "X" was extended … refers to Makie.X` (warning) | your model's name clashes with a Makie name (`Toggle`, `Axis`, …); rename the model |

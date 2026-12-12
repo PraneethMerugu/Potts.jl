@@ -897,6 +897,23 @@ function _fold_converts!(integ; report::Bool = true, count_stats = _stats(integ)
     )
     return nothing
 end
+"""
+    convert_slots_needed(integ) -> Int
+
+The cell slots that the last round of `integ`'s `@convert_sites` passes wanted (the most
+over the passes): the slots in use plus the new cells the round's entities asked for, and
+at least one more than the capacity. The deferral warning at the end of a solve gives it;
+it reads 8 bytes of each pass's scan totals (`_slots_needed`), not counted in the run's
+statistics.
+"""
+function convert_slots_needed(integ)
+    ctx = integ.ctx
+    n = length(integ.state.cell.kind) + 1
+    ctx isa NamedTuple && haskey(ctx, _CV_CTX) || return n
+    pipes = values(getfield(ctx, _CV_CTX).pipes)
+    return max(n, maximum(D -> _slots_needed(nothing, D.scan), pipes; init = n))
+end
+
 function _fold_convert!(stats, D::ConvertPipeline, report, count_stats = stats)
     counted_copy!(count_stats, D.acc, D.bufs.acc)
     δ(i) = Int(D.acc[i] - D.acc_seen[i])
