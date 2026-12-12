@@ -110,7 +110,12 @@ The sprout start grows one blob at the center for 50 rounds and divides it 7 tim
 `splits = :allow`:
 
 ```@example mlayouts
-sprout = overlay(Border(:border), Splits(Eden(Center(); rounds = 50, kinds = [:endothelial], seed = 1), 7; splits = :allow))
+sprout = overlay(
+    Border(:border),
+    Splits(
+        Eden(Center(); rounds = 50, kinds = [:endothelial], seed = 1), 7; splits = :allow
+    ),
+)
 op, report = layout(sprout, (200, 200); report = true)
 report[2]
 ```

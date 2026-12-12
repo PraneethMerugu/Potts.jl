@@ -1,4 +1,4 @@
-# [Lifecycle: division, transition, removal, creation and site conversion](@id manual-lifecycle)
+# [Lifecycle: division, transition, removal, creation, conversion](@id manual-lifecycle)
 
 ## Division: `@divide`
 
@@ -284,11 +284,11 @@ These rules apply:
 
 ## Site conversion: `@convert_sites`
 
-A site conversion pass moves single sites from one cell to another (D-233 names this a
-site conversion). Each candidate site converts independently, with a probability. Use it
-when part of a cell changes, for example the sites of a cytoplasm that touch a substrate become its
-lamellipodium (`PottsModels.FortunaMigration`). To change the kind of a whole cell, use
-`@transition`. A pass reads:
+A site conversion pass moves single sites from one cell to another. Each candidate site
+converts independently, with a probability. Use it when part of a cell changes, for
+example the sites of a cytoplasm that touch a substrate become its lamellipodium
+(`PottsModels.FortunaMigration`). To change the kind of a whole cell, use `@transition`. A
+pass reads:
 
 ```julia
 @convert_sites name domain begin
@@ -336,7 +336,9 @@ end
 
 @named protrusion = Protrusion()
 op = layout(Tiling((8, 8); region = (17:24, 17:24), kinds = [:cytoplasm]), protrusion)
-sol = solve(PottsProblem(protrusion, op, (0, 20); seed = 1), SequentialCPM(); save_everystep = false)
+sol = solve(
+    PottsProblem(protrusion, op, (0, 20); seed = 1), SequentialCPM(); save_everystep = false
+)
 u = sol.u[end]
 (kind = u.cell.kind[1:2], volume = u.cell.volume[1:2], V_target = u.cell.V_target[1:2],
     births = u.model.births[1])

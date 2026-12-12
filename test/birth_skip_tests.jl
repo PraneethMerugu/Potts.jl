@@ -2,8 +2,7 @@
 # neither the lifecycle nor a `@convert_sites` pass runs the serial pass. Decided when the
 # model is compiled (`CompiledPottsSystem.uses_birth`: `birth`, `birth[ref]`, `sibling`,
 # `@convert_sites`); the state then has no `birth` column or `NEXT_BIRTH` counter and both
-# take
-# `births = nothing`.
+# take `births = nothing`.
 #
 # Oracle (D-048): the same problem with the serial column and counter installed by hand
 # (built through CorePotts, since `remake_state` refuses a state of another layout) runs the

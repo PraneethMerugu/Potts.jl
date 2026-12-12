@@ -96,8 +96,8 @@ then the fields over a quarter of the MCS, four times.
   64 by default in 2D and 3D). With nothing between the passes, the copies are exactly those
   of one plain sweep (on the CPU when the phases run inline).
 - Fields inside the repeat step `mcs_duration / n` per pass (their substep count follows).
-- A repeat holds the sweep, `fields`, `after_mcs`, `operators` and `@convert_sites` passes; at most
-  one repeat. `SequentialCPM(; skip_interior = true)` cannot split a sweep.
+- A repeat holds the sweep, `fields`, `after_mcs`, `operators` and `@convert_sites` passes;
+  at most one repeat. `SequentialCPM(; skip_interior = true)` cannot split a sweep.
 
 ```@example sweep
 using Potts

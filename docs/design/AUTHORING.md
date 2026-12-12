@@ -117,8 +117,8 @@ end
   a class no statement reads changes nothing.
 - A class is not an index: `J[g, kind′]` and `γ[g]` are errors naming the class, and so is
   `kind == g` / `kind != g` (use `∈`/`∉`). Operating points and layouts (`Tiling`,
-  `Scattered`, `Border`, `InsertUntil` `kind`/`into`) take kinds, not classes: `layout(l, sys)`
-  rejects a class name.
+  `Scattered`, `Border`, `InsertUntil` `kind`/`into`) take kinds, not classes:
+  `layout(l, sys)` rejects a class name.
 - Rejected at construction (`ArgumentError`): an empty class, a member listed twice (also
   after flattening), the medium as a member (write `kind[x] == medium || kind[x] ∈ g`), a
   member that is not a kind or an earlier class, a name used by another declaration (D-113:
@@ -1535,9 +1535,10 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
 - `birth` is a cell's monotone serial, never reused. A model without divisions or
   `@convert_sites` has none: `birth` is the slot.
 - **Kept only when read.** A dividing model keeps serials only when it reads them: bare
-  `birth`, `birth[ref]`, `sibling`, or any `@convert_sites`. `members` and `root` do not count.
-  Otherwise the state has no `birth` column, and reading `birth` or `sibling` after the
-  run (`sol[birth]`) is an `ArgumentError`. To record serials, declare them in the model:
+  `birth`, `birth[ref]`, `sibling`, or any `@convert_sites`. `members` and `root` do not
+  count. Otherwise the state has no `birth` column, and reading `birth` or `sibling` after
+  the run (`sol[birth]`) is an `ArgumentError`. To record serials, declare them in the
+  model:
 
   ```julia
   @observed bth(cell) ~ birth

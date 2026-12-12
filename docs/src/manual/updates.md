@@ -83,17 +83,16 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
 - **Lags.** `lag(x, k)` is the value of a site, field, cell or model variable at the end of
-  the MCS `k` before the current one (`k` ≥ 1). It is not `Pre(x)`: `lag(x, 1)` differs
-  from `Pre(x)` when `x` changed earlier in the same MCS. Before the run started, a lag is
-  the initial value. A cell made during the run (by a division or `@convert_sites`, also in a slot a dead cell
-  left) starts its own history: until its first MCS boundary, its lags read its current
-  value (as stored when the lag is read); after it, a lag that reaches back past that
-  boundary reads the value the cell had there. A division daughter does not inherit the
-  mother's history; the mother keeps hers. The operand of a lag reads variables,
-  parameters and constants only; a lag may sit in a fold, as in
-  `sum(lag(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), link
-  variables, `integral(…)`, folds over cells, random draws and references have no
-  history; store them in a variable and lag that.
+  the MCS `k` before the current one (`k` ≥ 1). It is not `Pre(x)`: `lag(x, 1)` differs from
+  `Pre(x)` when `x` changed earlier in the same MCS. Before the run started, a lag is the
+  initial value. A cell made during the run (by a division or `@convert_sites`, also in a
+  slot a dead cell left) starts its own history: until its first MCS boundary, its lags read
+  its current value (as stored when the lag is read); after it, a lag that reaches back past
+  that boundary reads the value the cell had there. A division daughter does not inherit the
+  mother's history; the mother keeps hers. The operand of a lag reads variables, parameters
+  and constants only; a lag may sit in a fold, as in `sum(lag(u, 2) for c in cells)`.
+  Built-ins (`volume`, `mcs`, `centroid(…)`, …), link variables, `integral(…)`, folds over
+  cells, random draws and references have no history; store them in a variable and lag that.
 - **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
   current value included: `(x + lag(x, 1) + … + lag(x, n - 1)) / n`. The window counts
   MCS, whatever the cadence of the update that writes `x`. Early in the run, and early in a
@@ -279,30 +278,29 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   `integral(x)` sums a site expression over the cell's sites. A fold inside `x` that does
   not read the site, such as `integral(w * mean(volume[c] for c in cells))`, is computed
   once per recomputation of the integral, not at every site: it costs what
-  `integral(w) * mean(volume[c] for c in cells)` costs. Folds that draw `rand()`, and
-  folds nested inside a fold that reads the site, stay per site.
-  The sum is exact fixed point, so `integral(x)` and the cell averages do not depend on
-  the order of the sites, and a rule that thresholds an average (`when = avg > θ`) does
-  not flip with that order. Each term is rounded to about
-  `m * N * 2^-62`, with `m` the largest `abs(x)` in the cell and `N` the lattice sites
-  (1.5e-11 m at 300³), so a cell average is within about that of the exact average. When a
-  cell's sum sits in values far below `m`, the sum's relative error can reach
-  `n_c * N * 2^-62` for a cell of `n_c` sites (3.7e-6 for one cell of 2048² with one site at
-  `m`): coarser than a Float64 sum, and no finer than a sequential Float32 sum. A NaN in `x`
-  makes the cell's sum NaN. In a derivative run, a `ForwardDiff.Dual` sum is summed part by
-  part: the value and each partial is such an exact sum. A sum beyond the problem's number
-  type is stored as `±Inf`, and the run warns and names the variable. The other sums over
-  sites are exact too, and also
-  the same on the CPU and on a device: `surface` and `cluster_surface` over a weighted
-  lattice neighborhood after a division or a `@convert_sites` pass, and the compound writes of a
-  `@convert_sites` pass. The weighted sums count each weight in integer units, so a weight is held
-  to within `4 * N * W * 2^-62` (with `W` the sum of the weights), and a weight below half a
-  unit counts as 0. Copies still add the weights themselves, so a weighted `surface`
-  tracker matches a recount from the sites only to within that bound per division; compare
-  them with a tolerance, not for equality.
-- **`@convert_sites` compound writes** (`x[to] += e`, `m += e`) add `e` once per converted site,
-  as an exact sum per target. Every `e` reads the state from before the pass's writes: an
-  `e` may not read a variable that the pass writes (refused when the model is built). The
+  `integral(w) * mean(volume[c] for c in cells)` costs. Folds that draw `rand()`, and folds
+  nested inside a fold that reads the site, stay per site. The sum is exact fixed point, so
+  `integral(x)` and the cell averages do not depend on the order of the sites, and a rule
+  that thresholds an average (`when = avg > θ`) does not flip with that order. Each term is
+  rounded to about `m * N * 2^-62`, with `m` the largest `abs(x)` in the cell and `N` the
+  lattice sites (1.5e-11 m at 300³), so a cell average is within about that of the exact
+  average. When a cell's sum sits in values far below `m`, the sum's relative error can
+  reach `n_c * N * 2^-62` for a cell of `n_c` sites (3.7e-6 for one cell of 2048² with one
+  site at `m`): coarser than a Float64 sum, and no finer than a sequential Float32 sum. A
+  NaN in `x` makes the cell's sum NaN. In a derivative run, a `ForwardDiff.Dual` sum is
+  summed part by part: the value and each partial is such an exact sum. A sum beyond the
+  problem's number type is stored as `±Inf`, and the run warns and names the variable. The
+  other sums over sites are exact too, and also the same on the CPU and on a device:
+  `surface` and `cluster_surface` over a weighted lattice neighborhood after a division or a
+  `@convert_sites` pass, and the compound writes of a `@convert_sites` pass. The weighted
+  sums count each weight in integer units, so a weight is held to within `4 * N * W * 2^-62`
+  (with `W` the sum of the weights), and a weight below half a unit counts as 0. Copies
+  still add the weights themselves, so a weighted `surface` tracker matches a recount from
+  the sites only to within that bound per division; compare them with a tolerance, not for
+  equality.
+- **`@convert_sites` compound writes** (`x[to] += e`, `m += e`) add `e` once per converted
+  site, as an exact sum per target. Every `e` reads the state from before the pass's writes:
+  an `e` may not read a variable that the pass writes (refused when the model is built). The
   writes are evaluated twice (an exponent pass and a sum pass), which is safe for `rand()`,
   whose draw depends only on the seed, the MCS, the site and the pass. A write into a
   `ForwardDiff.Dual` variable is summed part by part (the two passes run once per part).

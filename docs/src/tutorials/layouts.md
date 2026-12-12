@@ -161,7 +161,13 @@ merge into one cell, so `Eden` paints fewer cells than it was given points. By d
 
 ```@example layouts
 seeds = RandomPoints(60; region = (2:39, 2:39), replace = true, seed = 4)
-op = layout(overlay(Border(:wall), Eden(seeds; rounds = 2, kinds = [:dark, :light], seed = 1, shortfall = :allow)), tissue)
+op = layout(
+    overlay(
+        Border(:wall),
+        Eden(seeds; rounds = 2, kinds = [:dark, :light], seed = 1, shortfall = :allow),
+    ),
+    tissue,
+)
 show_layout(op)
 ```
 
@@ -184,15 +190,21 @@ Pass the operating point to `PottsProblem` like any other. The tiled tissue sort
 its frozen border:
 
 ```@example layouts
-op = layout(overlay(Border(:wall), Tiling((5, 5); region = (5:36, 5:36), kinds = [:dark, :light])), tissue)
+op = layout(
+    overlay(Border(:wall), Tiling((5, 5); region = (5:36, 5:36), kinds = [:dark, :light])),
+    tissue,
+)
 prob = PottsProblem(tissue, op, (0, 1500); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 25)
-record_potts("layouts_border.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+record_potts(
+    "layouts_border.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420))
+)
 nothing # hide
 ```
 
 ```@raw html
-<video src="../layouts_border.mp4" controls autoplay loop muted playsinline width="420"></video>
+<video src="../layouts_border.mp4" controls autoplay loop muted playsinline
+       width="420"></video>
 ```
 
 The operating point can also set other initial values. To set them, append pairs such as

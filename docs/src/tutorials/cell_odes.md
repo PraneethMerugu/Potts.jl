@@ -57,7 +57,8 @@ this system. Inside the model, `cycle.m` is the cell's phase and `cycle.r` its r
         cycle.r ~ volume / V₀           # squeezed cells cycle more slowly
         D(p) ~ 0.1 - 0.05 * p           # a protein made and degraded in every cell
     end
-    @divide cells(cell) when = cycle.m >= 1, along = RandomPlane(), cycle.m => 0.0, p => Halve()
+    @divide cells(cell) when = cycle.m >= 1, along = RandomPlane(), cycle.m => 0.0,
+        p => Halve()
     @sweep Metropolis(; temperature = T)
 end
 nothing # hide

@@ -173,7 +173,10 @@ keeps the description of the model it was compiled from.
 Some names are built in (`volume`, `surface`, `kind`, `neighbor_kind`, `owner`, `source`,
 `target`, `new`, `old`, `mcs`, `position`, `distance`, `id`, …) and cannot be declared. `a`
 and `b` are reserved for the two cells of a link. `t` and `D` are the time variable and
-derivative of ModelingToolkit. Declaring any of these is an error that names the clash.
+derivative of ModelingToolkit, and `Pre(x)` is the value of `x` before the update. The
+names of the functions and constructors a model body uses (`lag`, `window_mean`, `cells`,
+`Halve`, `Aspherity`, …) are reserved too. Declaring any of these is an error that names the
+clash.
 
 A model has one namespace: a name is a kind, a parameter, a variable, an observed quantity,
 a neighborhood, a relationship or a component, never two of these. This holds for the names a
