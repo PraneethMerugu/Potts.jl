@@ -495,6 +495,11 @@ end
     @test build_err(:(v ~ Pre(v) + u)) == "built"
     e = build_err(:(v ~ Pre(u, 2)))
     @test occursin("`lag(u, 2)`", e) && !occursin("MethodError", e) || (println(e); false)
+    # a lag names its depth: `lag(u)` and a non-integer depth state the form
+    e = build_err(:(v ~ lag(u)))
+    @test occursin("`lag(u, k)`", e) && !occursin("MethodError", e) || (println(e); false)
+    e = build_err(:(v ~ lag(u, 1.5)))
+    @test occursin("integer", e) && !occursin("MethodError", e) || (println(e); false)
     # `lag` is a DSL name: a variable may not take it
     mod = Module(:LagReserved)
     Core.eval(mod, :(using Potts))

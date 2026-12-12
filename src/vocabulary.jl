@@ -1207,6 +1207,21 @@ _lag(v::AbstractVector, k::Integer) = [_lag(x, k) for x in v]
 function _lag(x, k::Integer)
     (k >= 1 || throw(ArgumentError("lag(x, k) needs k ≥ 1")); history_lag(x, Num(k)))
 end
+# a lag names its depth: `lag(x)` and a non-integer `k` are refused with the form
+function _lag(x, k)
+    throw(ArgumentError("`lag(x, k)` takes an integer number of MCS k ≥ 1; got `$k`"))
+end
+function _lag(x)
+    i = x isa AbstractVector ? nothing : info(x)
+    n = i === nothing ? "x" : string(i.name)
+    throw(
+        ArgumentError(
+            "`lag($n)`: a lag names how many MCS back it reads, `lag($n, k)` with an \
+                integer k ≥ 1 (`lag($n, 1)` is the value at the end of the previous MCS); \
+                `Pre($n)`, with one argument, is the value before the update"
+        )
+    )
+end
 
 """
 `window_mean(x, n)`: the mean of `x` over the last `n` MCS, the current value included:
@@ -2706,8 +2721,8 @@ struct Halve end
 function _old_split(args...)
     throw(
         ArgumentError(
-            "@divide: `Split()` is `Halve()` (renamed in v0.5): `x => Halve()` halves `x` \
-                between the daughters"
+            "`Split()` is `Halve()` (renamed in v0.5): in `@divide`, `x => Halve()` halves \
+                `x` between the daughters"
         )
     )
 end
