@@ -144,20 +144,20 @@ end
     @test e isa UndefVarError && e.var === :undefined_in_helper
     # nor is the undefined name of a function in another module, when the body writes the
     # same name (here the keyword `temperature`): the `UndefVarError` passes unchanged
-    e = dx_build_error(
-        quote
-            module DxHelpers
-            dx_temperature() = temperature + 1.0
-            end
-            @potts_model DxOther begin
-                @kinds medium A
-                @lattice Lattice((16, 16))
-                @energy cells => (volume - DxHelpers.dx_temperature())^2
-                @sweep Metropolis(; temperature = 10.0)
-            end
-            DxOther(; name = :o)
+    # (`:toplevel`, as a `module` is not allowed inside a block)
+    ex = quote
+        module DxHelpers
+        dx_temperature() = temperature + 1.0
         end
-    )
+        @potts_model DxOther begin
+            @kinds medium A
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - DxHelpers.dx_temperature())^2
+            @sweep Metropolis(; temperature = 10.0)
+        end
+        DxOther(; name = :o)
+    end
+    e = dx_build_error(Expr(:toplevel, ex.args...))
     @test e isa UndefVarError && e.var === :temperature &&
         e.scope isa Module && nameof(e.scope) === :DxHelpers
 end
