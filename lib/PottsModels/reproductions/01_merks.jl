@@ -142,7 +142,7 @@ prob = PottsProblem(
 sol = solve(prob, SequentialCPM(); saveat = 0:10:600)
 record_potts(
     "01_merks_minimal.mp4", sol; framerate = 15, title = "Merks2008 sprout, 600 MCS",
-    encoding = CellIdentityEncoding(), plot = (; medium_color = :white), figure = (; size = (420, 440))
+    encoding = CellIdentityEncoding(), plot = (; medium_color = :white, boundaries = false), figure = (; size = (420, 440))
 )
 nothing #hide
 
@@ -994,7 +994,7 @@ Markdown.parse(
 
 record_potts(
     "01_merks_2006.mp4", sol06; framerate = 15, title = "Merks2006, $(lat06[1])²",
-    encoding = CellIdentityEncoding(), plot = (; medium_color = :white), figure = (; size = (600, 620))
+    encoding = CellIdentityEncoding(), plot = (; medium_color = :white, boundaries = false), figure = (; size = (600, 620))
 )
 # ```@raw html
 # <video src="../01_merks_2006.mp4" controls autoplay loop muted playsinline width="600"></video>
@@ -1077,7 +1077,7 @@ for (file, sol, title) in (
     )
     record_potts(
         file, sol; framerate = 15, title,
-        encoding = CellIdentityEncoding(), plot = (; medium_color = :white), figure = (; size = (520, 540))
+        encoding = CellIdentityEncoding(), plot = (; medium_color = :white, boundaries = false), figure = (; size = (520, 540))
     )
 end
 # ```@raw html
