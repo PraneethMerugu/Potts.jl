@@ -646,10 +646,19 @@ end
             "`m` is a cell variable; in a contact term"
         )
         @test rejects(() -> PrimeExtAnonBad(; name = :pp), "m′", "`m` is a cell variable")
-        # controls: a site variable's prime and an unrelated unbound name keep their
-        # behaviour
+        # controls: a site variable's prime builds; an unrelated unbound name gets the
+        # model's undefined-name error (#265 F23)
         @test PrimeExtSiteOk(; name = :pp) isa Potts.PottsSystem
-        @test_throws UndefVarError PrimeProbeLocal(; name = :pp, case = 9)
+        e = try
+            PrimeProbeLocal(; name = :pp, case = 9)
+            nothing
+        catch err
+            err
+        end
+        @test e isa ArgumentError
+        msg = sprint(showerror, e)
+        @test occursin("`zz′`", msg) && occursin("not defined", msg) ||
+            (println(msg); false)
         # an `@extend` base's arguments are the extension's own code: their primes are
         # translated
         @test rejects(() -> PrimeExtParamBad(; name = :pp), "q′", "`q` is a parameter")
