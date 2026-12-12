@@ -219,8 +219,9 @@ error; an invalid value set later throws when the plot next resolves, wrapped in
   - `medium_color = :gray18`: the medium color of a categorical encoding, and of a
     cell-channel encoding.
   - `obstacle_color = :gray45`: the color of obstacle sites.
-  - `boundaries = false`: draw [`pottsboundaries`](@ref) over the frame, with
-    `boundary_color` and `boundary_width` (the theme's line color and width by default).
+  - `boundaries = true`: draw [`pottsboundaries`](@ref) (the cell outlines) over the
+    frame, with `boundary_color` and `boundary_width` (the theme's line color and width by
+    default). `boundaries = false` draws no outlines.
   - `inspector_label = automatic`: the `DataInspector` text; `automatic` uses
     [`inspection_label`](@ref).
   - `colorscale = identity`, `nan_color = :transparent`, `lowclip = automatic`,
@@ -255,7 +256,7 @@ Makie.@recipe(PottsPlot, frame) do scene
         lowclip = Makie.automatic,
         highclip = Makie.automatic,
         interpolate = false,
-        boundaries = false,
+        boundaries = true,
         boundary_color = Makie.theme(scene, :linecolor; default = :black),
         boundary_width = Makie.theme(scene, :linewidth; default = 1.0),
         visible = true,

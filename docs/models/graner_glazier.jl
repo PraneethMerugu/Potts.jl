@@ -193,7 +193,7 @@ using MakiePotts, CairoMakie
 mkpath("graner_glazier") #hide
 record_potts(
     "graner_glazier/sorting.mp4", sol; framerate = 10, title = "Cell sorting, 200 cells",
-    figure = (; size = (400, 400))
+    figure = (; size = (400, 400)), plot = (; boundaries = false)
 )
 nothing #hide
 
