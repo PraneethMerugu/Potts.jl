@@ -365,10 +365,8 @@ function Makie.used_attributes(
 end
 Makie.preferred_axis_type(::Type{<:PottsPlot}) = Makie.Axis
 Makie.preferred_axis_type(::AbstractPottsRenderFrame{2}) = Makie.Axis
-function Makie.preferred_axis_attributes(
-        ::Type{Makie.Axis},
-        ::Type{<:PottsPlot}
-    )
+# Makie asks with the plot, not its type: a new axis gets `DataAspect()`
+function Makie.preferred_axis_attributes(::Type{Makie.Axis}, ::PottsPlot)
     return (aspect = Makie.DataAspect(),)
 end
 
@@ -617,4 +615,40 @@ Makie.preferred_axis_type(::AbstractPottsRenderFrame{3}) = Makie.LScene
 function Makie.extract_colormap(plot::PottsVolume)
     isempty(plot.plots) && return nothing
     return Makie.extract_colormap(plot.plots[1])
+end
+
+# A state or a solution given in place of a render frame: name `renderframe` in the error,
+# not Makie's conversion failure (#265, F22)
+_recipe_name(::Type{<:PottsPlot}) = "pottsplot"
+_recipe_name(::Type{<:PottsBoundaries}) = "pottsboundaries"
+_recipe_name(::Type{<:PottsVolume}) = "pottsvolume"
+
+function _not_a_frame_error(hint::F, P, given) where {F}
+    name = _recipe_name(P)
+    return ArgumentError(
+        "`$name` draws a render frame, not a `CorePotts.$(nameof(typeof(given)))`. " *
+            hint(name)
+    )
+end
+
+function Makie.convert_arguments(
+        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}},
+        state::CorePotts.CPMState
+    )
+    throw(
+        _not_a_frame_error(P, state) do name
+            "Call `renderframe(u)` first: `$name(renderframe(u))`."
+        end
+    )
+end
+
+function Makie.convert_arguments(
+        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}}, run::SavedRun
+    )
+    throw(
+        _not_a_frame_error(P, run) do name
+            "Call `renderframe(sol)` first: `$name(renderframe(sol))` draws the last " *
+                "saved state, and `renderframe(sol; index = i)` the `i`-th."
+        end
+    )
 end
