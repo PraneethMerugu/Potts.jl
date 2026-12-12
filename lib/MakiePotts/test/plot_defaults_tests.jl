@@ -1,6 +1,6 @@
-# Plot defaults and argument errors found by the first modeler walkthrough (#265 part B):
-# square axes (F4) and a clear error for a state or a solution given in place of a render
-# frame (F22).
+# Plot defaults and argument errors found by the first modeler walkthrough (#265):
+# square axes (F4), cell outlines by default (F5, D-396), and a clear error for a state or
+# a solution given in place of a render frame (F22).
 
 @testitem "pottsplot: a new axis keeps the frame's aspect ratio" setup = [
     MP_makiepotts,
@@ -27,6 +27,21 @@
     # an explicit axis aspect still wins
     figure, axis, _ = pottsplot(square; axis = (; aspect = 2))
     @test axis.aspect[] == 2
+end
+
+@testitem "pottsplot: cells are outlined by default" setup = [MP_makiepotts] tags = [
+    :makiepotts, :core,
+] begin
+    CairoMakie.activate!(type = "png")
+    frame = renderframe(render_fixture().state)
+    figure, _, plot = pottsplot(frame)
+    @test plot.boundaries[] === true
+    outlined = copy(CairoMakie.colorbuffer(figure))
+    with_outlines, _, _ = pottsplot(frame; boundaries = true)
+    without, _, _ = pottsplot(frame; boundaries = false)
+    @test outlined == CairoMakie.colorbuffer(with_outlines)
+    # control: turning the outlines off changes the image
+    @test outlined != CairoMakie.colorbuffer(without)
 end
 
 @testitem "plot recipes: a state or a solution names renderframe" setup = [
