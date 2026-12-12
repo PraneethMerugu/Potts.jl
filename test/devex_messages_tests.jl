@@ -89,8 +89,12 @@ end
     using Potts
     prob = dx_problem()
     sol = solve(prob, SequentialCPM(); save_everystep = false)
-    # a quantity read by name: `sol[:volum]`, `observe(sol, :volum)`
-    for f in (() -> sol[:volum], () -> observe(sol, :volum), () -> prob[:volum])
+    integ = init(prob, SequentialCPM())
+    # a quantity read by name: `sol[:volum]`, `observe(sol, :volum)`, `integ[:volum]`
+    for f in (
+            () -> sol[:volum], () -> observe(sol, :volum), () -> prob[:volum],
+            () -> integ[:volum],
+        )
         e = dx_error(f)
         @test e isa ArgumentError
         msg = sprint(showerror, e)
@@ -138,6 +142,24 @@ end
         end
     )
     @test e isa UndefVarError && e.var === :undefined_in_helper
+    # nor is the undefined name of a function in another module, when the body writes the
+    # same name (here the keyword `temperature`): the `UndefVarError` passes unchanged
+    e = dx_build_error(
+        quote
+            module DxHelpers
+            dx_temperature() = temperature + 1.0
+            end
+            @potts_model DxOther begin
+                @kinds medium A
+                @lattice Lattice((16, 16))
+                @energy cells => (volume - DxHelpers.dx_temperature())^2
+                @sweep Metropolis(; temperature = 10.0)
+            end
+            DxOther(; name = :o)
+        end
+    )
+    @test e isa UndefVarError && e.var === :temperature &&
+        e.scope isa Module && nameof(e.scope) === :DxHelpers
 end
 
 @testitem "a variable named `a` gives the reason for its name only (#265 F25)" setup = [
