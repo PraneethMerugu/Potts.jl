@@ -1197,13 +1197,14 @@ function _lower_inner(sys::PottsSystem, what::AbstractString)
                 )
             )
             # a composed component is one instance for the model: a quantity declared per
-            # site, cell, edge or field would silently become one model-wide value
+            # site, cell, link or field would silently become one model-wide value
             i = info(u)
+            w = i === nothing ? "" : _role_word(i.role)
             i !== nothing && i.role in SCOPES && i.role !== :model && throw(
                 E(
                     "$what: component `$(nameof(s))` of `$(nameof(sys))` declares `$u` " *
-                        "per $(i.role); a composed component is compiled once for the " *
-                        "model (model scope), so per-$(i.role) quantities are not " *
+                        "per $w; a composed component is compiled once for the " *
+                        "model (model scope), so per-$w quantities are not " *
                         "supported in it: declare them in the model, or use `@components \
                             cells(…) $(nameof(s)) = system` for a per-cell MTK system"
                 )

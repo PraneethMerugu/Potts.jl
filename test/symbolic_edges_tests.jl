@@ -756,3 +756,35 @@ end
     e = build_err(:(rest(bond) = 12.0); rel = :link)
     @test occursin("variable scope", e) || (println(e); false)
 end
+
+@testitem "link variables: messages name the role `link`, not the internal `:edge` \
+    (D-394, #265)" tags = [:potts, :symbolic] begin
+    using Potts
+    @test Potts._role_word(:edge) == "link"
+    @test Potts._role_word(:cell) == "cell" && Potts._role_word(:site) == "site"
+    mod = Module(:LinkRoleWord)
+    Core.eval(mod, :(using Potts))
+    ex = quote
+        @potts_model LkRw begin
+            @kinds medium A B
+            @variables rest(link) = 12.0
+            @relationship bond(cell, cell) capacity = 2
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 9.0)^2
+            @transition cells(A) => B when = mcs == 2, rest => 1.0
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        mtkcompile(LkRw(; name = :m))
+    end
+    e = try
+        Core.eval(mod, ex)
+        "built"
+    catch err
+        while err isa LoadError
+            err = err.error
+        end
+        sprint(showerror, err)
+    end
+    # the state rule of `@transition` sets a cell variable; `rest` is a link variable
+    @test occursin("is link", e) && !occursin("edge", e) || (println(e); false)
+end

@@ -641,6 +641,9 @@ const SCOPES = (:site, :cell, :model, :field, :edge)
 # rename of N7)
 const SCOPE_KEYWORDS = (:site, :cell, :model, :field, :link)
 _scope_role(scope::Symbol) = scope === :link ? :edge : scope
+# The word a message uses for a role: the role `:edge` is a link (the scope keyword `link`);
+# the internal symbol stays `:edge` until #265
+_role_word(role::Symbol) = role === :edge ? "link" : string(role)
 # A declared quantity written `x(t)`, a scoped variable or a built-in input: one leaf of an
 # expression (walks never descend into its call of `t`).
 _is_quantity_call(i) = i !== nothing && (i.role in SCOPES || i.role === :builtin)

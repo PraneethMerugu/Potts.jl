@@ -985,7 +985,7 @@ function _compile_bound(
                         _SITE_BUILTINS
                     end
                     _check_names(
-                        u.eq.rhs, allowed, "a $(i.role) update";
+                        u.eq.rhs, allowed, "a $(_role_word(i.role)) update";
                         between_copies = true
                     )
                     _is_ref_var(lhs) && _check_ref_value(i.name, u.eq.rhs)
@@ -1067,7 +1067,7 @@ function _compile_bound(
                 push!(model_odes, (x, eq.rhs))
             else
                 throw(PottsCompileError("equations are for field, site, cell and model \
-                    variables; `$x` is $(i.role)"))
+                    variables; `$x` is $(_role_word(i.role))"))
             end
         end
     end
@@ -2189,7 +2189,7 @@ function _check_event_rules(sys::PottsSystem)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
                         "@transition: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                            (i === nothing ? "not a model quantity" : _role_word(i.role))
                     )
                 )
                 i.name in seen && throw(
@@ -2243,7 +2243,7 @@ function _check_create_rules(sys::PottsSystem)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
                         "@create: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : "$(i.role)")
+                            (i === nothing ? "not a model quantity" : _role_word(i.role))
                     )
                 )
                 i.name in seen && throw(
@@ -3047,8 +3047,9 @@ function _check_neighbor_writes(sys, oncopy, lat)
             i.role in (:site, :field) || throw(
                 PottsCompileError(
                     "@on_copy `$lhs`: a neighbor write sets a site variable or field at \
-                        the sites around the target; `$(i.name)` is a $(i.role) variable \
-                        (write a cell variable at `new` or `old`)"
+                        the sites around the target; `$(i.name)` is a \
+                        $(_role_word(i.role)) variable (write a cell variable at `new` \
+                        or `old`)"
                 )
             )
             haskey(i.options, :lattice_level) && throw(

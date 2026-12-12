@@ -242,9 +242,9 @@ function _check_init_reads(x, what)
                 )
                 i.role in (:site, :field, :edge) && throw(
                     PottsCompileError(
-                        "$what reads the $(i.role) variable `$(i.name)`; $(_INIT_LOCAL). " *
-                            "Initialization of site, field and link variables reads across \
-                                entities and is not supported yet"
+                        "$what reads the $(_role_word(i.role)) variable `$(i.name)`; " *
+                            "$(_INIT_LOCAL). Initialization of site, field and link \
+                                variables reads across entities and is not supported yet"
                     )
                 )
                 i.role === :builtin && throw(
@@ -255,7 +255,8 @@ function _check_init_reads(x, what)
                 )
                 throw(
                     PottsCompileError(
-                        "$what reads `$(i.name)` (a $(i.role) quantity); $(_INIT_LOCAL)"
+                        "$what reads `$(i.name)` (a $(_role_word(i.role)) quantity); " *
+                            "$(_INIT_LOCAL)"
                     )
                 )
             end

@@ -3773,7 +3773,7 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
             name = info(x).name
             role(x) === :cell ||
                 throw(ArgumentError("division rules set cell variables; `$name` \
-                    is $(role(x))"))
+                    is $(_role_word(role(x)))"))
             if r isa Halve
                 # bounds: parent and daughter are cell ids ≤ capacity
                 push!(
