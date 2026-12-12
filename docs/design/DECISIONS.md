@@ -2589,6 +2589,8 @@ Amended by D-387 (2026-12-09): FBCA (08a, 08b) leaves the paper's model list and
 
 Amended by D-387 (2026-12-09): "Scope": FBCA no longer reproduces 08a or calibrates 08b for the paper; it is deferred to #202.
 
+Amended by D-396 (2026-12-12): "Rendering" covers publication output only (paper-model pages, paper-run videos, reproduction figures, which pass `boundaries = false`); `pottsplot` now defaults to `boundaries = true`.
+
 - **Compute (amended the same day).** Offline FULL reproductions and sweeps may run on the maintainer's faster PC over Tailscale.
   - Runs are launched detached, with replicates spread across the PC's cores. Outputs are copied back to `lib/PottsModels/reproductions/data/NN/` on this Mac.
   - Commits, merges and pushes happen only on this Mac, through the coordinator. Nothing is committed from the PC (D-025).
@@ -7451,3 +7453,14 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 - **Rules.** As in D-394: hard renames with build-time errors naming the replacement (D-254), mechanical-only commits for frozen files, and an unchanged-generated-code check per PR.
 - **Performance phase guardrails (D-393 phase 5).** The hot-path audit (#267) is read-only and ranks opportunities; the maintainer picks what is built. A performance change lands in v0.5 only with a measured win from a paired A/B in the `ab` lane (D-390), unchanged results in the full gate, and no API change. Kernel fusion (#268, target #243) starts as a spike with a go/no-go; if it is not ready when the other phases are done, it moves to 0.6 and does not hold the release.
 - **Milestones.** #214, #215 (lifecycle trackers) and #123 (`@terminate`, `stop =`) move to 0.6.
+
+## D-396 v0.5 dev-ex and scope rulings: outlines by default, export split accepted, #122 and #125 scope, CUDA, `plot(sol)` hint (2026-12-12; maintainer rulings on the coordinator's open-decisions list; amends D-156 "Rendering" and D-393 (phase 2 export split; one freeze exception); moves part of #122 to 0.6)
+
+- **Cell outlines (#265 F5).** `pottsplot` defaults to `boundaries = true`. D-156's rendering rule now covers publication output only: the paper-model pages (`docs/models`), the paper-run videos (`docs/paper_runs`) and the reproduction figures (`lib/PottsModels/reproductions`). These pass `boundaries = false` explicitly. Getting started, the tutorials and the manual may show outlines. Why: the first walkthrough's student could not tell cells of one kind apart in the default plot.
+- **Frozen reproductions 01, 09 and 10.** Their `pottsplot`/`record_potts` calls get `boundaries = false` in one separate commit that adds only that keyword. This is an exception to D-394's mechanical-only rule, approved for this change alone. Why: without it the published figures would gain outlines.
+- **Export split (D-393 phase 2).** The proposed statuses in the audit's export sheet (public, experimental, internal) are accepted in bulk. The maintainer rules only on an exceptions list that the coordinator prepares; that ruling, including how "experimental" is marked, gets its own entry.
+- **Capacity (#122).** v0.5 keeps the message part: a full lifecycle says how large a `capacity` the run needs. Growing the capacity during a run moves to 0.6 (#276). Why: it touches the zero-allocation hot path and every capacity-sized device buffer.
+- **#125.** All three items stay in v0.5: verify the copy-scope `time`, move the Akeeb `cue` and `clock` to `Potts.init.<var>` expression defaults, and staggered `Tiling`. Staggered `Tiling` is a freeze exception (D-393), recorded here.
+- **CUDA.** CUDA compat bumps (#186) wait until NVIDIA hardware is available to test on. The missing LatticeFields CUDA kernel-argument budget (#275) is fixed in v0.5, with a CPU test that keeps the backend extensions of CorePotts and LatticeFields in step.
+- **`plot(sol)` hint.** Plain `plot(sol)` and `plot(u)` get the same `renderframe` hint as `pottsplot` in v0.5, from a CorePotts Makie extension (no type piracy from MakiePotts).
+- **Nightly A/B.** The host gets no CPU isolation. The coordinator keeps the nightly window (about 03:00 to 05:30) free of its own commands, and a disturbed night is timed again (D-390).
