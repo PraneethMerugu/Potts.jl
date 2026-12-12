@@ -21,6 +21,7 @@ SymbolicIndexingInterface = "2efcf032-c050-4f8e-a9bb-153293bab1f5"
 
 [weakdeps]
 AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 DiffEqBase = "2b5f629d-d688-5b77-993f-72d75c75574e"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Metal = "dde4c033-4e86-420c-a63e-0dd931031962"
@@ -29,6 +30,7 @@ SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
 
 [extensions]
 LatticeFieldsAMDGPUExt = "AMDGPU"
+LatticeFieldsCUDAExt = "CUDA"
 LatticeFieldsDiffEqBaseExt = "DiffEqBase"
 LatticeFieldsForwardDiffExt = "ForwardDiff"
 LatticeFieldsMetalExt = "Metal"
@@ -37,6 +39,7 @@ LatticeFieldsSymbolicUtilsExt = "SymbolicUtils"
 
 [compat]
 AMDGPU = "2"
+CUDA = "5"
 DiffEqBase = "7"
 CommonSolve = "0.2"
 ForwardDiff = "0.10, 1"
