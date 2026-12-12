@@ -584,7 +584,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
                     __base_failed[] || $P._prime_error(__e, $targets, __bases)
                     __base_failed[] || $P._undefined_name_error(
                         __e, $(QuoteNode(name)), $(QuoteNode(_body_names(body, parts))),
-                        __bases
+                        __bases, $(parts.mod)
                     )
                     rethrow()
                 end
@@ -799,8 +799,9 @@ end
 
 # A name the model body reads that is not defined (a misspelled kind, `cells(drak)`) fails
 # the constructor with an `UndefVarError`; the constructor rethrows it as an error that
-# lists the model's names (#265 F23). Only a name written in the body is translated: an
-# undefined name in a function the body calls keeps its `UndefVarError`.
+# lists the model's names (#265 F23). Only a name written in the body and looked up as a
+# global of the module the model is defined in is translated: a local, or an undefined
+# name in a function of another module, keeps its `UndefVarError`.
 const _NAME_LABELS = (
     "kind" => "kinds", "kind class" => "kind classes", "parameter" => "parameters",
     "structural parameter" => "structural parameters", "variable" => "variables",
@@ -825,11 +826,13 @@ end
 
 """
 Called by a `@potts_model` constructor that failed with `e`: if `e` is the `UndefVarError`
-of a name the model body reads (`names.read`), throw an `ArgumentError` that lists the
-model's names, its bases' included. Otherwise return, and the caller rethrows `e`.
+of a name the model body reads (`names.read`), looked up as a global of `mod` (the module
+the model is defined in), throw an `ArgumentError` that lists the model's names, its
+bases' included. Otherwise return, and the caller rethrows `e`.
 """
-function _undefined_name_error(e, model::Symbol, names, bases)
-    (e isa UndefVarError && e.var isa Symbol && e.var in names.read) || return nothing
+function _undefined_name_error(e, model::Symbol, names, bases, mod::Module)
+    e isa UndefVarError && e.var isa Symbol && e.scope === mod && e.var in names.read ||
+        return nothing
     groups = map(names.groups) do (label, declared)
         ns = copy(declared)                   # (the constructor's constant)
         for b in bases
