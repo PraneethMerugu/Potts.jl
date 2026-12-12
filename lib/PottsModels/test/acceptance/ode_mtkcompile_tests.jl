@@ -499,7 +499,7 @@ end
     @testset "ode mtkcompile S: scope and form errors" begin
         sys = Alias(; name = :alias)
         cs = mtkcompile(sys)
-        for sc in (:site, :field, :edge, :nonsense)
+        for sc in (:site, :field, :link, :nonsense)
             @test clear(() -> Potts.ode_system(cs, sc), String(sc))
         end
         @test clear(() -> Potts.ode_system(sys, :cell), "mtkcompile")

@@ -2,7 +2,7 @@
 # Decision: D-127 (amends D-058).
 #
 # The defects, measured on 18861b25:
-#  1. `_bind_edge_scope` (src/vocabulary.jl) binds every unscoped `x(link)` of a body to the
+#  1. `_bind_link_scope` (src/vocabulary.jl) binds every unscoped `x(link)` of a body to the
 #     body's only relationship before `@extend` merges, and `extend` (src/compose.jl) keeps
 #     the extension's variable of each name. An extension that re-declares a base edge
 #     variable to change its default (`@variables rest(link) = 9.0`, the D-114 override
