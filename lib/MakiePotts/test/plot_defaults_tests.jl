@@ -34,10 +34,18 @@ end
 ] tags = [
     :makiepotts, :core,
 ] begin
+    using JLD2: JLD2      # loads the FrameFile writer
     fixture = render_fixture()
     state = fixture.state
     solution = CorePotts.solve(fixture.problem, CorePotts.SequentialCPM())
-    state3 = render_fixture(dimensions = 3).state
+    fixture3 = render_fixture(dimensions = 3)
+    state3 = fixture3.state
+    solution3 = CorePotts.solve(fixture3.problem, CorePotts.SequentialCPM())
+    path = tempname() * ".jld2"
+    problem = CorePotts.remake(fixture.problem; tspan = (0, 2))
+    writer = CorePotts.FrameWritingCallback(CorePotts.FrameFile(path); saveat = 1)
+    CorePotts.solve(problem, CorePotts.SequentialCPM(); saveat = 1, callback = writer)
+    written = CorePotts.PottsFrames(path; prob = problem)
     function message(f)
         try
             f()
@@ -46,27 +54,59 @@ end
         end
         return "no error"
     end
+    # a state or a run of the recipe's dimension: call renderframe first
     for (draw, name) in (
             (pottsplot, "pottsplot"), (pottsboundaries, "pottsboundaries"),
         )
         text = message(() -> draw(state))
-        @test occursin("`$name` draws a render frame", text)
-        @test occursin("renderframe(u)", text)
-        @test occursin("CPMState", text)
-        text = message(() -> draw(solution))
-        @test occursin("`$name` draws a render frame", text)
-        @test occursin("renderframe(sol)", text)
-        @test occursin("PottsSolution", text)
+        @test occursin("`$name` draws a 2D render frame, not a 2D `CorePotts.CPMState`",
+            text)
+        @test occursin("`$name(renderframe(u))`", text)
+        for run in (solution, written)
+            text = message(() -> draw(run))
+            @test occursin("`$name` draws a 2D render frame", text)
+            @test occursin("`CorePotts.$(nameof(typeof(run)))`", text)
+            @test occursin("`$name(renderframe(sol))`", text)
+        end
     end
     text = message(() -> pottsvolume(state3))
-    @test occursin("`pottsvolume` draws a render frame", text)
-    @test occursin("renderframe(u)", text)
+    @test occursin("`pottsvolume` draws a 3D render frame, not a 3D", text)
+    @test occursin("`pottsvolume(renderframe(u))`", text)
+    # a 3D state or run in a 2D recipe: draw a slice, or the volume
+    slice = "RenderRequest(; extent = OrthogonalSlice(3, k))"
+    for (draw, name) in (
+            (pottsplot, "pottsplot"), (pottsboundaries, "pottsboundaries"),
+        )
+        text = message(() -> draw(state3))
+        @test occursin("`$name` draws a 2D render frame, not a 3D `CorePotts.CPMState`",
+            text)
+        @test occursin("`$name(renderframe(u, $slice))`", text)
+        @test occursin("`pottsvolume(renderframe(u))`", text)
+        text = message(() -> draw(solution3))
+        @test occursin("not a 3D `CorePotts.PottsSolution`", text)
+        @test occursin("`$name(renderframe(sol, $slice))`", text)
+    end
+    # a 2D state or run in the 3D recipe: use pottsplot
+    text = message(() -> pottsvolume(state))
+    @test occursin("`pottsvolume` draws a 3D render frame, not a 2D `CorePotts.CPMState`",
+        text)
+    @test occursin("`pottsplot(renderframe(u))`", text)
+    @test !occursin("pottsvolume(renderframe", text)
+    @test occursin("`pottsplot(renderframe(sol))`", message(() -> pottsvolume(written)))
     # the mutating form and an Observable give the same error
     axis = Makie.Axis(Makie.Figure()[1, 1])
     @test occursin("renderframe(u)", message(() -> pottsplot!(axis, state)))
     observed = Makie.Observable(solution)
     @test occursin("renderframe(sol)", message(() -> pottsplot(observed)))
-    # control: a render frame still plots
+    # controls: every suggested call plots
+    k = 2
     @test pottsplot(renderframe(state)).plot isa PottsPlot
     @test pottsplot(renderframe(solution)).plot isa PottsPlot
+    @test pottsplot(renderframe(written)).plot isa PottsPlot
+    @test pottsvolume(renderframe(state3)).plot isa PottsVolume
+    @test pottsvolume(renderframe(solution3)).plot isa PottsVolume
+    request = RenderRequest(; extent = OrthogonalSlice(3, k))
+    @test pottsplot(renderframe(state3, request)).plot isa PottsPlot
+    @test pottsboundaries(renderframe(solution3, request)).plot isa PottsBoundaries
+    close(written)
 end
