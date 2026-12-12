@@ -15,7 +15,7 @@ backend: CairoMakie for files and notebooks, GLMakie for interactive windows.
 The fields of a LatticePDE solution have their own recipe, `fieldplot`, and video,
 `record_field`; [Getting started](@ref fields-getting-started) shows both.
 
-`pottsplot` attributes: `encoding` (`CellTypeEncoding()`, the default, colors by kind;
+`pottsplot` attributes: `encoding` (`KindEncoding()`, the default, colors by kind;
 `CellIdentityEncoding()` by cell; `ChannelEncoding(key)` by a channel), `boundaries`
 (cell outlines; off by default, and never used in these docs), `medium_color`,
 `obstacle_color`, `colormap`, `category_palette`.
@@ -23,12 +23,9 @@ The fields of a LatticePDE solution have their own recipe, `fieldplot`, and vide
 ```@example plotting
 using Potts, MakiePotts, CairoMakie
 using Potts.Layouts
-using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-using Potts.LatticePDE: laplacian, lattice_domain
+using Potts.Fields
 CairoMakie.activate!(type = "png") # hide
 
-t = Potts.t
-@parameters x y
 @variables c(..) = 0.0 isdark(..)::Bool [input = true]
 C = c(t, x, y)
 dye = PDESystem([Differential(t)(C) ~ 0.2 * laplacian(C) + 0.05 * isdark(t, x, y) - 0.01 * C], [],
@@ -54,7 +51,7 @@ u = sol.u[end]
 key = SiteChannelKey(:c, Float64)
 frame = renderframe(u; channels = (RenderChannel(key, sol[:c][end]; label = "c"),))
 fig = Figure(size = (900, 300))
-for (i, enc) in enumerate((CellTypeEncoding(), CellIdentityEncoding(), ChannelEncoding(key)))
+for (i, enc) in enumerate((KindEncoding(), CellIdentityEncoding(), ChannelEncoding(key)))
     ax = Axis(fig[1, i]; aspect = DataAspect())
     hidedecorations!(ax)
     pottsplot!(ax, frame; encoding = enc)

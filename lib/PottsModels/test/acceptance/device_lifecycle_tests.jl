@@ -426,7 +426,7 @@ function device_lifecycle_published(T)
             # D-153 amendment
             Merks2008(; name = :m8, lattice = (32, 32)),
             layout(
-                merks2008_denovo(; lattice = (32, 32), n = 12, rounds = 2), (
+                merks2008_denovo_layout(; lattice = (32, 32), n = 12, rounds = 2), (
                     32, 32,
                 )
             ), (0, 8); T,
@@ -434,10 +434,10 @@ function device_lifecycle_published(T)
         ),
         :FortunaMigration =>
             function ()
-            dims = fortuna_lattice(10, 0.05)
+            dims = fortuna_dims(10, 0.05)
             sys = FortunaMigration(; name = :fo, lattice = dims, R = 10.0)
             return PottsProblem(
-                sys, [fortuna_layout(10, sys); :R => 10.0; :φ_l => 0.05], (0, 8); T
+                sys, [fortuna_state(10, sys); :R => 10.0; :φ_l => 0.05], (0, 8); T
             )
         end,
         :ShearedFoam =>

@@ -88,6 +88,8 @@ public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_
     pieces_after!, pieces_defer, commit_pieces!, connectivity_ctx, NEXT_BIRTH, oncopy_cell!,
     ConvertPass, convert_scratch, CONVERT_FLAGS, reduce_scratch, REDUCE_STATUS, RemoveTo,
     CreateCells, no_create_init, no_create_set, PAIR_STATUS
+# The link store of one relationship in a cell state, for the link queries (D-395)
+public link_store
 # The moment-tensor descriptors of a cell, and their values after a copy (generic names, so
 # public and not exported: Potts re-exports every CorePotts export)
 public minor_length, minor_length_after, eccentricity, eccentricity_after, orientation,

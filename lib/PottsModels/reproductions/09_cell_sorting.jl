@@ -99,7 +99,7 @@ fig_demo = Figure(size = (720, 260))
 for (j, t) in enumerate((0, 10, 200))
     ax_j = Axis(fig_demo[1, j]; title = "$t paper MCS", aspect = DataAspect())
     hidedecorations!(ax_j)
-    pottsplot!(ax_j, renderframe(demo; index = j); encoding = CellTypeEncoding())
+    pottsplot!(ax_j, renderframe(demo; index = j); encoding = KindEncoding())
 end
 fig_demo
 

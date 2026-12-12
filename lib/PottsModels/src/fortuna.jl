@@ -36,7 +36,7 @@ lamellipodium makes where it touches the substrate.
 - **Lattice.** `lattice = (L, L, L_z)`, periodic in x and y, closed in z, with a frozen
   `substrate` plane at z = 1 and a frozen `lid` plane at z = L_z. Contacts reach the 32
   neighbors of the fourth shell (`NeighborOrder(4)`); copies go between face neighbors
-  (`VonNeumann(1)`). [`fortuna_lattice`](@ref) gives the lattice of a radius `R` and a
+  (`VonNeumann(1)`). [`fortuna_dims`](@ref) gives the lattice size of a radius `R` and a
   lamellipodium fraction `φ_l`.
 - **Energies.** Eq 5: `λ (volume − V_target)²` for each compartment, with targets fixed
   from t = 0 at `(1 − φ_n − φ_l)V`, `φ_n V` and `φ_l V`, `V = (4π/3)R³`. Eq 4: the
@@ -83,7 +83,7 @@ table):
   adds retractions, as in the authors' code;
 - targets: the paper's, fixed from t = 0;
 - start: the concentric spheres of the supplement (S1, p. 6): an outer ball of radius R
-  and a nucleus ball of 216 sites, relaxing to the targets (see [`fortuna_layout`](@ref));
+  and a nucleus ball of 216 sites, relaxing to the targets (see [`fortuna_state`](@ref));
   the authors' code instead puts a cube nucleus in a ball that rests on the substrate;
 - lattice: `8R`, or `10R` when `R ≥ 20` and `φ_l ≥ 0.2`, truncated, the rule of the
   authors' code inside the paper's range;
@@ -92,7 +92,7 @@ table):
 The polarization study of Thomas et al. (2022) restates the model with two differences,
 both options here: the F-actin source of their Eq 9 on every lamellipodium site
 (`factin_source = :all_lamellipodium`), and a start from a ball with a cubic nucleus
-(`fortuna_layout(R, sys; nucleus = :cube)`, the 6³ cube of the authors' code; the paper
+(`fortuna_state(R, sys; nucleus = :cube)`, the 6³ cube of the authors' code; the paper
 does not give its size). Their other parameters are those of Fortuna et al. (2020).
 
 # Keywords
@@ -120,8 +120,8 @@ does not give its size). Their other parameters are those of Fortuna et al. (202
 ```julia
 using PottsModels, Potts
 R, φ_l = 10, 0.05
-sys = FortunaMigration(; name = :fortuna, lattice = fortuna_lattice(R, φ_l))
-op = [fortuna_layout(R, sys); :R => Float64(R); :φ_l => φ_l]
+sys = FortunaMigration(; name = :fortuna, lattice = fortuna_dims(R, φ_l))
+op = [fortuna_state(R, sys); :R => Float64(R); :φ_l => φ_l]
 prob = PottsProblem(sys, op, (0, 1000); seed = 1,
     field_solver = ExplicitEuler(substeps = 1))
 sol = solve(prob, SequentialCPM(); saveat = 50)
@@ -133,7 +133,7 @@ sol = solve(prob, SequentialCPM(); saveat = 50)
 - Thomas, Fortuna, Perrone, Graner & de Almeida, Physica A 587, 126511 (2022): the
   polarization study, with the source of Eq 9 (`factin_source = :all_lamellipodium`).
 
-See also [`fortuna_lattice`](@ref), [`fortuna_layout`](@ref).
+See also [`fortuna_dims`](@ref), [`fortuna_state`](@ref).
 """
 @potts_model FortunaMigration begin
     @structural_parameters begin
@@ -251,9 +251,9 @@ See also [`fortuna_lattice`](@ref), [`fortuna_layout`](@ref).
 end
 
 """
-    fortuna_lattice(R, φ_l) -> (L, L, L_z)
+    fortuna_dims(R, φ_l) -> (L, L, L_z)
 
-Return the lattice of [`FortunaMigration`](@ref) at cell radius `R` and lamellipodium
+Return the lattice size of [`FortunaMigration`](@ref) at cell radius `R` and lamellipodium
 fraction `φ_l`.
 
 `L = int(8R)`, or `int(10R)` when `R ≥ 20` and `φ_l ≥ 0.2`, and `L_z = int(2.1R)`: the
@@ -262,16 +262,16 @@ truncates.
 
 # Examples
 ```julia
-fortuna_lattice(15, 0.10)   # (120, 120, 31)
+fortuna_dims(15, 0.10)   # (120, 120, 31)
 ```
 """
-function fortuna_lattice(R::Real, φ_l::Real)
+function fortuna_dims(R::Real, φ_l::Real)
     L = (R >= 20 && φ_l >= 0.2) ? trunc(Int, 10R) : trunc(Int, 8R)
     return (L, L, trunc(Int, 2.1R))
 end
 
 """
-    fortuna_layout(R, sys; nucleus = :ball)
+    fortuna_state(R, sys; nucleus = :ball)
         -> [ownership => σ, kind => kinds, cluster => ids]
 
 Return the start of [`FortunaMigration`](@ref) on the lattice of `sys`: the paper's two
@@ -310,14 +310,14 @@ The operating point holds no parameter values: add `:R => R, :φ_l => φ_l`.
 
 # Examples
 ```julia
-sys = FortunaMigration(; name = :fortuna, lattice = fortuna_lattice(10, 0.05))
-op = [fortuna_layout(10, sys); :R => 10.0; :φ_l => 0.05]
+sys = FortunaMigration(; name = :fortuna, lattice = fortuna_dims(10, 0.05))
+op = [fortuna_state(10, sys); :R => 10.0; :φ_l => 0.05]
 ```
 """
-function fortuna_layout(R::Real, sys; nucleus::Symbol = :ball)
+function fortuna_state(R::Real, sys; nucleus::Symbol = :ball)
     nucleus in (:ball, :cube) || throw(
         ArgumentError(
-            "fortuna_layout: `nucleus` must be :ball or :cube, got $(repr(nucleus))"
+            "fortuna_state: `nucleus` must be :ball or :cube, got $(repr(nucleus))"
         )
     )
     L, _, Lz = Potts.lattice(sys).dims

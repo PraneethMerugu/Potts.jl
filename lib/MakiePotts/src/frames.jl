@@ -112,14 +112,14 @@ function Base.hash(identity::RenderCellIdentity, seed::UInt)
 end
 
 """
-    RenderCellMetadata(identity, cell_type; label = "Cell \$(identity.id)")
+    RenderCellMetadata(identity, kind; label = "Cell \$(identity.id)")
 
 The metadata of one live cell in a frame: its identity, its kind and its name.
 
 # Arguments
 
   - `identity::RenderCellIdentity`: the cell.
-  - `cell_type::Integer`: the kind number, in `1:typemax(UInt32)`. Throws an
+  - `kind::Integer`: the kind number, in `1:typemax(UInt32)`. Throws an
     `ArgumentError` otherwise. [`renderframe`](@ref) uses the kind number of the cell.
 
 # Keywords
@@ -129,7 +129,7 @@ The metadata of one live cell in a frame: its identity, its kind and its name.
 
 # Fields
 
-  - `identity::RenderCellIdentity`, `cell_type::UInt32`, `label::String`: as given.
+  - `identity::RenderCellIdentity`, `kind::UInt32`, `label::String`: as given.
 
 # Examples
 
@@ -144,27 +144,27 @@ See also [`cell_metadata`](@ref), [`PottsRenderFrame`](@ref).
 """
 struct RenderCellMetadata
     identity::RenderCellIdentity
-    cell_type::UInt32
+    kind::UInt32
     label::String
 
     function RenderCellMetadata(
-            identity::RenderCellIdentity, cell_type::Integer;
+            identity::RenderCellIdentity, kind::Integer;
             label::AbstractString = "Cell $(identity.id)"
         )
-        0 < cell_type <= typemax(UInt32) ||
-            throw(ArgumentError("cell type must fit UInt32 and be positive"))
-        return new(identity, UInt32(cell_type), String(label))
+        0 < kind <= typemax(UInt32) ||
+            throw(ArgumentError("kind must fit UInt32 and be positive"))
+        return new(identity, UInt32(kind), String(label))
     end
 end
 function Base.:(==)(left::RenderCellMetadata, right::RenderCellMetadata)
     return left.identity == right.identity &&
-        left.cell_type == right.cell_type &&
+        left.kind == right.kind &&
         left.label == right.label
 end
 function Base.hash(metadata::RenderCellMetadata, seed::UInt)
     return hash(
         metadata.label,
-        hash(metadata.cell_type, hash(metadata.identity, seed))
+        hash(metadata.kind, hash(metadata.identity, seed))
     )
 end
 

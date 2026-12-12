@@ -977,7 +977,7 @@ Full runs are offline (D-146).
   - Remove the cell outlines (page lines ~179, 203, 234).
   - Add the four-column deviations table, seeded from D-153 Applied's rows. Drop the wrong "Attempts per MCS" row (CorePotts already matches TST's interior-site count) and fix §2 Units.
   - Make the relaxation-end time the primary axis, with the code-MCS offset noted.
-  - Add digitised 01b Figs 5, 7–10, 12 and 13 as targets through the M7 continuous-χ superset, with inferred parameters flagged. The model side is ready: `χcc`, `merks2008_sprout(; divisions = 8)` on 502², and `track = (:ΔH,)`.
+  - Add digitised 01b Figs 5, 7–10, 12 and 13 as targets through the M7 continuous-χ superset, with inferred parameters flagged. The model side is ready: `χcc`, `merks2008_sprout_layout(; divisions = 8)` on 502², and `track = (:ΔH,)`.
   - Run the FULL tier on the PC, with D-146 records; the FULL run decides V-C3's low plateau.
 - [x] (merge, 2026-10-09; D-193, D-195, D-196) **P6.3g** (D-189) Connectivity vocabulary, surface (research/connectivity-vocabulary.md §8, §14; rulings §13.1).
   - **Rule values.** `Local(; gain = true, adjacency = :face)`, `ArcOrPair()`, `Simple(; adjacency)` (2D square and hex, 3D cubic) and `connected(c; rule)`.

@@ -61,7 +61,7 @@ end
             RenderCellMetadata[]; geometry = one_geometry
         )
         @test Base.isvalid(render_frame_conformance(one_medium))
-        @test encode_frame(one_medium, CellTypeEncoding()).values == fill(1.0, 1, 1)
+        @test encode_frame(one_medium, KindEncoding()).values == fill(1.0, 1, 1)
 
         figure, _, one_plot = Makie.plot(one_medium; boundaries = true)
         @test Makie.data_limits(one_plot) == Makie.Rect3d(

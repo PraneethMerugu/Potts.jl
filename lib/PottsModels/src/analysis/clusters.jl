@@ -125,7 +125,7 @@ Return the graph on the items `1:n` with an edge between `i` and `j` wherever
 `pred(i, j)` holds, as adjacency lists.
 
 `pred` is called once per pair `i < j` and must be symmetric. Pass the result to
-[`components`](@ref) for the clusters under the transitive closure of `pred`, for
+[`contact_components`](@ref) for the clusters under the transitive closure of `pred`, for
 example cells whose centroids are close and whose directions align.
 
 # Arguments
@@ -141,13 +141,13 @@ julia> using PottsModels.Analysis
 
 julia> x = [0.0, 1.0, 5.0, 5.5];
 
-julia> components(pair_graph((i, j) -> abs(x[i] - x[j]) < 2, 4), 1:4)
+julia> contact_components(pair_graph((i, j) -> abs(x[i] - x[j]) < 2, 4), 1:4)
 2-element Vector{Vector{Int64}}:
  [1, 2]
  [3, 4]
 ```
 
-See also [`components`](@ref), [`cell_graph`](@ref).
+See also [`contact_components`](@ref), [`cell_graph`](@ref).
 """
 function pair_graph(pred::F, n::Integer) where {F}
     n >= 0 || throw(ArgumentError("pair_graph: `n` must be non-negative, got $n"))

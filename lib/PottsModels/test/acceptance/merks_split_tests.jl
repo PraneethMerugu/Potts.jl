@@ -53,11 +53,11 @@
 #       lattice)
 #   merks2006_layout(; lattice = (500, 500), kw...) =
 #       overlay(Border(:border; width = 1), merks_layout(; lattice, kw...))
-#   merks2008_sprout(; rounds = 50, divisions = 7, seed = 1) =
+#   merks2008_sprout_layout(; rounds = 50, divisions = 7, seed = 1) =
 #       overlay(Border(:border; width = 2), Splits(Eden(Center(); rounds, kinds =
 #       [:endothelial],
 #               seed, neighborhood = Moore(1)), divisions; splits = :allow))    (D-141, M11)
-#   merks2008_denovo(; lattice = (202, 202), n = 360, rounds = 10,
+#   merks2008_denovo_layout(; lattice = (202, 202), n = 360, rounds = 10,
 #       region = (3:(lattice[1] − 2), 3:(lattice[2] − 2)), seed = 1) =
 #       overlay(Border(:border; width = 2), Eden(RandomPoints(n; region, replace = true,
 #       seed);
@@ -82,7 +82,7 @@
 # from the port; a still-broken Splits cell is warned about.
 #
 # Today this fails with `UndefVarError: Merks2006` / `Merks2008` / `merks_layout` /
-# `merks2006_layout` / `merks2008_sprout` / `merks2008_denovo` (each testset), the
+# `merks2006_layout` / `merks2008_sprout_layout` / `merks2008_denovo_layout` (each testset), the
 # `merks_state` port test fails (it still draws from a MersenneTwister), and the repaired
 # Splits cell is still warned about. `@boundary`/`@schedule` come from
 # `boundary_schedule_tests.jl` (D-145).
@@ -346,7 +346,7 @@ end
         @test !all(x -> inside(x, 1, 202), ((i, j) for i in 2:201 for j in 2:201))
 
         # 2008 sprout: frame cell 1 owns exactly the sites within 2 of the edge
-        op = quiet(() -> layout(merks2008_sprout(; seed = 3), (202, 202)))
+        op = quiet(() -> layout(merks2008_sprout_layout(; seed = 3), (202, 202)))
         σ = merks_split_σ(op)
         ring2 = [min(i, j, 203 - i, 203 - j) <= 2 for i in 1:202, j in 1:202]
         @test (σ .== 1) == ring2 && merks_split_kinds(op)[1] === :border
@@ -784,7 +784,7 @@ end
     @testset "merks split M11: the 2008 sprout is one Eden blob split 7 times (128 \
         cells)" begin
         for seed in 1:4
-            l = merks2008_sprout(; seed)
+            l = merks2008_sprout_layout(; seed)
             op = quiet(() -> layout(l, (202, 202)))
             ref = overlay(
                 Border(:border; width = 2),
@@ -812,7 +812,7 @@ end
             merks_split_σ(
                 quiet(
                     () -> layout(
-                        merks2008_sprout(; divisions = 8, seed = 1), (202, 202)
+                        merks2008_sprout_layout(; divisions = 8, seed = 1), (202, 202)
                     )
                 )
             )
@@ -827,7 +827,7 @@ end
     @testset "merks split M10: the 2008 de novo starts (files: 360 seeds on 202²; paper: \
         1000 in 333² of 502²)" begin
         for seed in 1:3
-            op, rep = layout(merks2008_denovo(; seed), (202, 202); report = true)
+            op, rep = layout(merks2008_denovo_layout(; seed), (202, 202); report = true)
             ref = overlay(
                 Border(:border; width = 2),
                 Eden(
@@ -845,7 +845,7 @@ end
             # the paper geometry (D-050 M10): 1000 seeds over the central 333² of 502²
             σp = merks_split_σ(
                 layout(
-                    merks2008_denovo(;
+                    merks2008_denovo_layout(;
                         lattice = (502, 502), n = 1000, region = (
                             85:417, 85:417,
                         ), seed

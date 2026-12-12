@@ -1,6 +1,6 @@
 function _record_figure(
         first_frame::AbstractPottsRenderFrame{2};
-        encoding::AbstractPottsEncoding = CellTypeEncoding(),
+        encoding::AbstractPottsEncoding = KindEncoding(),
         title::AbstractString = "Potts model",
         figure = (;), axis = (;), plot = (;)
     )
@@ -82,7 +82,7 @@ so a failure leaves no file.
 
   - `request::RenderRequest = RenderRequest()`: as for [`renderframe`](@ref).
   - `framerate::Real = 30`: frames per second, positive and finite.
-  - `encoding::AbstractPottsEncoding = CellTypeEncoding()`: the encoding.
+  - `encoding::AbstractPottsEncoding = KindEncoding()`: the encoding.
   - `title::AbstractString = "Potts model"`: the axis title.
   - `figure = (;)`, `axis = (;)`, `plot = (;)`: keywords of the figure, the axis and
     [`pottsplot`](@ref).

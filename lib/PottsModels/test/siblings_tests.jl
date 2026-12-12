@@ -724,7 +724,7 @@ end
         σ = reshape(u.ownership, prob.lattice.dims)
         g = PottsModels.Analysis.cell_graph(σ, prob.lattice; neighborhood = Hex(1))
         @test all(c -> all(d -> c in g[d], g[c]), eachindex(g))          # symmetric
-        comps = PottsModels.Analysis.components(g, eachindex(g))
+        comps = PottsModels.Analysis.contact_components(g, eachindex(g))
         @test sort!(reduce(vcat, comps)) == collect(eachindex(g))
         @test all(c -> PottsModels.Analysis.reachable(g, [first(c)]) == c, comps)
         com = PottsModels.Analysis.centroids(σ)
