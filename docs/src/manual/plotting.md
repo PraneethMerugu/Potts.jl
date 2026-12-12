@@ -70,7 +70,7 @@ fig
 
 ## A field with a color bar
 
-A picture of a field with a color bar takes four lines. `save` writes it to a file.
+A picture of a field with a color bar takes three steps. `save` writes it to a file.
 
 1. Attach the field to the frame as a channel.
 2. Color the frame by that channel.

@@ -59,8 +59,10 @@ end
             (pottsplot, "pottsplot"), (pottsboundaries, "pottsboundaries"),
         )
         text = message(() -> draw(state))
-        @test occursin("`$name` draws a 2D render frame, not a 2D `CorePotts.CPMState`",
-            text)
+        @test occursin(
+            "`$name` draws a 2D render frame, not a 2D `CorePotts.CPMState`",
+            text
+        )
         @test occursin("`$name(renderframe(u))`", text)
         for run in (solution, written)
             text = message(() -> draw(run))
@@ -78,8 +80,10 @@ end
             (pottsplot, "pottsplot"), (pottsboundaries, "pottsboundaries"),
         )
         text = message(() -> draw(state3))
-        @test occursin("`$name` draws a 2D render frame, not a 3D `CorePotts.CPMState`",
-            text)
+        @test occursin(
+            "`$name` draws a 2D render frame, not a 3D `CorePotts.CPMState`",
+            text
+        )
         @test occursin("`$name(renderframe(u, $slice))`", text)
         @test occursin("`pottsvolume(renderframe(u))`", text)
         text = message(() -> draw(solution3))
@@ -88,8 +92,10 @@ end
     end
     # a 2D state or run in the 3D recipe: use pottsplot
     text = message(() -> pottsvolume(state))
-    @test occursin("`pottsvolume` draws a 3D render frame, not a 2D `CorePotts.CPMState`",
-        text)
+    @test occursin(
+        "`pottsvolume` draws a 3D render frame, not a 2D `CorePotts.CPMState`",
+        text
+    )
     @test occursin("`pottsplot(renderframe(u))`", text)
     @test !occursin("pottsvolume(renderframe", text)
     @test occursin("`pottsplot(renderframe(sol))`", message(() -> pottsvolume(written)))
