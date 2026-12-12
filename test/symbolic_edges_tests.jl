@@ -785,6 +785,7 @@ end
         end
         sprint(showerror, err)
     end
-    # the state rule of `@transition` sets a cell variable; `rest` is a link variable
-    @test occursin("is link", e) && !occursin("edge", e) || (println(e); false)
+    # the state rule of `@transition` sets a cell variable; `rest` is a link variable (the
+    # message ends with the location, this file, whose name holds "edge")
+    @test occursin("is link", e) && !occursin("is edge", e) || (println(e); false)
 end
