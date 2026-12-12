@@ -1,6 +1,6 @@
 # The float parts of a ForwardDiff `Dual` of a float, for the exact sums (cell sums and
-# `@convert` compound writes, spatial.jl): part 1 is the value, part k + 1 the partial k.
-# Each part is summed by the float path, and the Dual is rebuilt with the same tag.
+# `@convert_sites` compound writes, spatial.jl): part 1 is the value, part k + 1 the partial
+# k. Each part is summed by the float path, and the Dual is rebuilt with the same tag.
 module CorePottsForwardDiffExt
 
 using CorePotts: CorePotts

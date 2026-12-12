@@ -10,7 +10,7 @@
                 T = 10.0
                 J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
             end
-            @variables age(edge) = 0.0
+            @variables age(link) = 0.0
             @relationship bond(cell, cell) capacity = 8
             @lattice Lattice((30, 30); neighborhood = Moore(1))
             @energy contacts => J[kind, neighbor_kind]
@@ -100,8 +100,8 @@ end
             @energy begin
                 cells => (volume - 30)^2
                 contacts => 6.0
-                edges(bond) => 0.7 * (distance - rest)^2
-                edges(tether) => 1.3 * (distance - len)^2
+                links(bond) => 0.7 * (distance - rest)^2
+                links(tether) => 1.3 * (distance - len)^2
             end
             @sweep Metropolis(; temperature = 8.0)
         end
@@ -309,17 +309,17 @@ end
     end
 end
 
-@testitem "several relationships: @extend keeps a base's `x(edge)` bound to its \
+@testitem "several relationships: @extend keeps a base's `x(link)` bound to its \
     relationship" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "several relationships: @extend keeps a base's `x(edge)` bound to its \
+    @testset "several relationships: @extend keeps a base's `x(link)` bound to its \
         relationship" begin
         @potts_model SpringTether begin
             @extend base = Spring()
             @variables len(tether) = 18.0
             @relationship tether(cell, cell) capacity = 1
-            @energy edges(tether) => 1.5 * (distance - len)^2
+            @energy links(tether) => 1.5 * (distance - len)^2
         end
 
         c = mtkcompile(SpringTether(; name = :st))
@@ -341,18 +341,18 @@ end
         @test prob.u0.cell.link_rest[1, 1] == 12.0 && prob.u0.cell.link_len[1, 2] == 18.0
         @test selfcheck(prob) < 1.0e-9
         # the rule is per body: one body declaring two relationships still may not use
-        # `x(edge)`
+        # `x(link)`
         @test_throws Potts.PottsCompileError mtkcompile(AmbiguousEdge(; name = :a))
     end
 end
 
-@testitem "programmatic extend: a re-declared edge variable keeps the base's \
+@testitem "programmatic extend: a re-declared link variable keeps the base's \
     relationship" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "programmatic extend: a re-declared edge variable keeps the base's \
+    @testset "programmatic extend: a re-declared link variable keeps the base's \
         relationship" begin
-        base = Spring(; name = :s)                       # `rest(edge)`: `bond`
+        base = Spring(; name = :s)                       # `rest(link)`: `bond`
         rest_sym = only(Potts.Symbolics.@variables rest(Potts.t))
         function ext(scope; rels = [Potts.relationship(:tether; capacity = 1)])
             return Potts.PottsSystem(;
@@ -367,10 +367,10 @@ end
         σ[20:25, 12:17] .= 2
         op = [ownership => σ, kind => [:blob, :blob], :bond => [(1, 2)]]
         for (scope, rels) in (
-                (:edge, [Potts.relationship(:tether; capacity = 1)]), (
-                    :edge, Potts.RelationshipSpec[],
+                (:link, [Potts.relationship(:tether; capacity = 1)]), (
+                    :link, Potts.RelationshipSpec[],
                 ),
-                (:edge, [Potts.relationship(:tether), Potts.relationship(:glue)]), (
+                (:link, [Potts.relationship(:tether), Potts.relationship(:glue)]), (
                     :bond, Potts.RelationshipSpec[],
                 ),
             )
@@ -389,8 +389,8 @@ end
         # a nested extension (of an extension) keeps it too
         c = mtkcompile(
             extend(
-                ext(:edge; rels = Potts.RelationshipSpec[]),
-                extend(ext(:edge), base; name = :mid)
+                ext(:link; rels = Potts.RelationshipSpec[]),
+                extend(ext(:link), base; name = :mid)
             )
         )
         @test [Potts.info(x).name for x in getfield(c, :edge_vars)[:bond]] == [:rest] &&
@@ -404,21 +404,21 @@ end
     end
 end
 
-@testitem "extend: a body's implicitly bound edge variable takes the base's \
+@testitem "extend: a body's implicitly bound link variable takes the base's \
     relationship" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "extend: a body's implicitly bound edge variable takes the base's \
+    @testset "extend: a body's implicitly bound link variable takes the base's \
         relationship" begin
         @potts_model EdgeBody begin
             @kinds medium blob
             @variables begin
-                rest(edge) = 9.0
+                rest(link) = 9.0
                 len(tether) = 18.0
             end
             @relationship tether(cell, cell) capacity = 1
             @lattice Lattice((60, 30); neighborhood = Moore(1))
-            @energy edges(tether) => 1.5 * (distance - len)^2
+            @energy links(tether) => 1.5 * (distance - len)^2
             @sweep Metropolis(; temperature = 10.0)
         end
 
@@ -426,11 +426,11 @@ end
         @potts_model EdgeBodyExtend begin
             @extend base = Spring()
             @variables begin
-                rest(edge) = 9.0
+                rest(link) = 9.0
                 len(tether) = 18.0
             end
             @relationship tether(cell, cell) capacity = 1
-            @energy edges(tether) => 1.5 * (distance - len)^2
+            @energy links(tether) => 1.5 * (distance - len)^2
         end
 
         σ = zeros(Int32, 60, 30)
@@ -441,7 +441,7 @@ end
             ownership => σ, kind => [:blob, :blob, :blob],
             :bond => [(1, 2)], :tether => [(2, 3)],
         ]
-        # alone, the body's `rest(edge)` is its only relationship's (control)
+        # alone, the body's `rest(link)` is its only relationship's (control)
         body = EdgeBody(; name = :x)
         @test sort(
             [
@@ -456,7 +456,7 @@ end
                 f => Potts._p(body, f)
                     for f in fieldnames(Potts.PottsPart)
             )...,
-            variables = map(Potts._settle_edge_scope, Potts.declared_variables(body))
+            variables = map(Potts._settle_link_scope, Potts.declared_variables(body))
         )
         @test any(
             x -> haskey(Potts.info(x).options, :implicit_relationship),
@@ -503,18 +503,18 @@ end
     end
 end
 
-@testitem "extend: edge variables of bases and changes of scope are checked" setup = [
+@testitem "extend: link variables of bases and changes of scope are checked" setup = [
     SymbolicSetup,
 ] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "extend: edge variables of bases and changes of scope are checked" begin
+    @testset "extend: link variables of bases and changes of scope are checked" begin
         @potts_model TwoBasesOneEdgeName begin
             @extend a = Spring()
             @extend b = RestOnTether()
         end
 
-        # an inherited edge variable as a cell variable
+        # an inherited link variable as a cell variable
         @potts_model RestAsCell begin
             @extend base = Spring()
             @variables rest(cell) = 9.0
@@ -528,10 +528,10 @@ end
             @sweep Metropolis(; temperature = 10.0)
         end
 
-        # an inherited cell variable as an edge variable
+        # an inherited cell variable as a link variable
         @potts_model GoalAsEdge begin
             @extend base = VolumeGoalBase()
-            @variables goal(edge) = 1.0
+            @variables goal(link) = 1.0
             @relationship bond(cell, cell) capacity = 1
         end
 
@@ -550,7 +550,7 @@ end
             @variables rest(bnod) = 1.0
             @relationship bond(cell, cell) capacity = 1
             @lattice Lattice((8, 8); neighborhood = Moore(1))
-            @energy edges(bond) => distance - rest
+            @energy links(bond) => distance - rest
             @sweep Metropolis(; temperature = 1.0)
         end
 
@@ -560,7 +560,7 @@ end
             @relationship bond(cell, cell) capacity = 1
             @relationship tether(cell, cell) capacity = 1
             @lattice Lattice((8, 8); neighborhood = Moore(1))
-            @energy edges(bond) => distance - len
+            @energy links(bond) => distance - len
             @link tether when = len > 0.0
             @sweep Metropolis(; temperature = 1.0)
         end
@@ -589,7 +589,7 @@ end
         @test isequal(
             getfield(mtkcompile(Spring(; name = :s)), :edge_vars)[:bond],
             Potts.declared_variables(Spring(; name = :s))
-        )   # `rest(edge)`: the only one
+        )   # `rest(link)`: the only one
         @test_throws Potts.PottsCompileError mtkcompile(CellRelationship(; name = :cr))
     end
 end
@@ -605,7 +605,7 @@ end
             end
             @variables x(cell) = 1.0
             @lattice Lattice((24, 24); neighborhood = Moore(1))
-            @relations near = Moore(1)
+            @neighborhoods near = Moore(1)
             @energy begin
                 cells(A, B) => λ * (volume - 25)^2 + 0.3 * (surface - 20)^2
                 # bare cell variable: x[owner]
@@ -676,4 +676,119 @@ end
             )
         )
     end
+end
+
+@testitem "v0.5 renames: `@neighborhoods` and `links(rel)` build; the old names fail \
+    with the new name (D-394)" setup = [SymbolicSetup] tags = [:potts, :symbolic] begin
+    @testset "v0.5 renames: @neighborhoods, links(rel)" begin
+        # the error of building `ex` in a fresh module (macro expansion unwrapped)
+        function build_err(ex)
+            mod = Module(:RenameCheck)
+            Core.eval(mod, :(using Potts))
+            return try
+                Core.eval(mod, ex)
+                "built"
+            catch err
+                while err isa LoadError
+                    err = err.error
+                end
+                sprint(showerror, err)
+            end
+        end
+        model(section, domain) = quote
+            @potts_model LinkRename begin
+                @kinds medium cell
+                @parameters J[kind, kind] = [0 16; 16 2]
+                @variables rest(link) = 5.0
+                @relationship bond(cell, cell) capacity = 2
+                @lattice Lattice((12, 12); neighborhood = Moore(1))
+                $(Expr(:macrocall, section, LineNumberNode(0), :(proposal = Moore(1))))
+                @energy begin
+                    contacts => J[kind, neighbor_kind]
+                    $domain(bond) => (distance - rest)^2
+                end
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            mtkcompile(@named m = LinkRename())
+        end
+        @test build_err(model(Symbol("@neighborhoods"), :links)) == "built"
+        e = build_err(model(Symbol("@relations"), :links))
+        @test occursin("`@relations` is not a section of a model body", e) &&
+            occursin("@neighborhoods proposal = Moore(1)", e) || (println(e); false)
+        e = build_err(model(Symbol("@neighborhoods"), :edges))
+        @test occursin("`edges(bond)` is not an energy domain", e) &&
+            occursin("links(bond) =>", e) || (println(e); false)
+    end
+end
+
+@testitem "link variables: the scope keyword is `link`; the old `x(edge)` is refused \
+    (D-394)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(decl; rel = :bond)
+        mod = Module(:LinkScopeRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model LkRn begin
+                @kinds medium A
+                @variables $decl
+                @relationship $rel(cell, cell) capacity = 2
+                @lattice Lattice((16, 16))
+                @energy cells => (volume - 9.0)^2
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            mtkcompile(LkRn(; name = :m))
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    # `rest(link)` is a link variable of the model's only relationship
+    @test build_err(:(rest(link) = 12.0)) == "built"
+    e = build_err(:(rest(edge) = 12.0))
+    @test occursin("`rest(edge)`", e) && occursin("`rest(link)`", e) || (println(e); false)
+    # a relationship may not take the name of a scope keyword
+    e = build_err(:(rest(bond) = 12.0); rel = :link)
+    @test occursin("variable scope", e) || (println(e); false)
+end
+
+@testitem "link variables: messages name the role `link` (D-394, #265)" tags = [
+    :potts, :symbolic,
+] begin
+    using Potts
+    @test Potts._role_noun(:link) == "a link variable"
+    @test Potts._role_noun(:cell) == "a cell variable"
+    @test Potts._role_noun(:field) == "a field"
+    mod = Module(:LinkRoleWord)
+    Core.eval(mod, :(using Potts))
+    ex = quote
+        @potts_model LkRw begin
+            @kinds medium A B
+            @variables rest(link) = 12.0
+            @relationship bond(cell, cell) capacity = 2
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 9.0)^2
+            @transition cells(A) => B when = mcs == 2, rest => 1.0
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        mtkcompile(LkRw(; name = :m))
+    end
+    e = try
+        Core.eval(mod, ex)
+        "built"
+    catch err
+        while err isa LoadError
+            err = err.error
+        end
+        sprint(showerror, err)
+    end
+    # the state rule of `@transition` sets a cell variable; `rest` is a link variable (the
+    # message ends with the location, this file, whose name holds "edge")
+    @test occursin("`rest` is a link variable", e) && !occursin("is edge", e) ||
+        (println(e); false)
 end

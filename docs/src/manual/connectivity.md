@@ -73,13 +73,13 @@ connected through this copy". `c` is `old`, or `new` under `Simple()` and `Globa
 @drive copy => λ * !connected(old; rule = Simple())
 ```
 
-`shell(target)` is a relation for folds:
+`shell(target)` is a neighborhood for folds:
 
 | Fold | Value |
 |---|---|
 | `pieces(c, shell(target); adjacency = :face)` | the pieces of the shell sites owned by `c` (`0` is the medium) |
 | `pieces(n for n in shell(target) if cond(n); adjacency = :face)` | the pieces of the shell sites where `cond` holds |
-| `distinct(body(n) for n in R(s) if cond(n))` | the number of distinct values of `body` over relation `R` (or `shell`); the medium's 0 is a value |
+| `distinct(body(n) for n in R(s) if cond(n))` | the number of distinct values of `body` over neighborhood `R` (or `shell`); the medium's 0 is a value |
 
 `pieces` takes only `shell`; there are no custom shells. The shell is anchored at a site
 (`shell(target)`, `shell(source)`) and takes no options: `shell(old)` and
@@ -187,7 +187,7 @@ cannot decide reads `false`. A rule without a window is exact there too.
   64-bit atomics (the CPU, ROCm), the lifecycle labels the sites of the dividing and
   removed cells and of their daughters on the backend, in four extra launches per event
   round; only a model with these trackers pays for them. On Metal, the host recounts them
-  after every event round. A model with `@convert` cannot read them.
+  after every event round. A model with `@convert_sites` cannot read them.
 
 ## Ring builtins
 

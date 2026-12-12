@@ -51,7 +51,7 @@ end
         α = 0.0
     end
     @lattice Lattice(dims; boundary, neighborhood = VonNeumann(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     @energy begin
         contacts => J[kind, neighbor_kind]
         cells => λ * (volume - V₀)^2

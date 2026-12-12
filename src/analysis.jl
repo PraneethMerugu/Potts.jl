@@ -2,14 +2,15 @@
 # split by kind pair, and the annealed copy of a state (its copy dynamics at T = 0).
 
 """
-    Potts.boundary_lengths(prob, u = prob.u0; relation = nothing)
+    Potts.boundary_lengths(prob, u = prob.u0; neighborhood = nothing)
 
 Return the boundary length of state `u`, split by kind pair.
 
-A bond is an unordered pair of sites `{i, i + o}`, with `o` an offset of `relation`. The
-neighbor must lie inside the lattice and its domain: periodic axes wrap, closed axes and
-the domain edge do not. A bond counts when its two owners differ. Each bond counts once,
-with the relation's weight (1 for an unweighted relation, so the counts are integers).
+A bond is an unordered pair of sites `{i, i + o}`, with `o` an offset of `neighborhood`.
+The neighbor must lie inside the lattice and its domain: periodic axes wrap, closed axes
+and the domain edge do not. A bond counts when its two owners differ. Each bond counts
+once, with the neighborhood's weight (1 for an unweighted neighborhood, so the counts are
+integers).
 
 The bond is credited to the kinds of its two owners, and the medium has the model's first
 kind. The keys are `(a, b)`, with kind `a` declared no later than `b` in `@kinds`. Every
@@ -17,8 +18,8 @@ pair is a key, zeros included, and `(medium, medium)` is always 0. Two cells of 
 count under `(k, k)`. Kind classes are not keys.
 
 For a model whose only energy is `contacts => J[kind, neighbor_kind]` (times `weight` for a
-weighted relation), `Σ J[a, b] · L[(a, b)] == total_energy(prob, u)`. Square, hexagonal
-and 3D lattices are supported.
+weighted neighborhood), `Σ J[a, b] · L[(a, b)] == total_energy(prob, u)`. Square,
+hexagonal and 3D lattices are supported.
 
 # Arguments
 - `prob::PottsProblem`: a problem built from a compiled `@potts_model`. Throws an
@@ -26,13 +27,13 @@ and 3D lattices are supported.
 - `u = prob.u0`: a host state.
 
 # Keywords
-- `relation = nothing`: a symmetric relation spec such as `Moore(1)`, resolved on the
-  problem's lattice. `nothing` is the problem's contact relation. Throws an
-  `ArgumentError` for a relation that is not symmetric.
+- `neighborhood = nothing`: a symmetric neighborhood spec such as `Moore(1)`, resolved on
+  the problem's lattice. `nothing` is the problem's contact neighborhood. Throws an
+  `ArgumentError` for a neighborhood that is not symmetric.
 
 # Returns
 - `Dict{Tuple{Symbol, Symbol}, <:Real}`: the boundary length per kind pair (`Int` values
-  for an unweighted relation, `Float64` for a weighted one).
+  for an unweighted neighborhood, `Float64` for a weighted one).
 
 # Examples
 ```julia
@@ -43,19 +44,20 @@ L[(:dark, :light)]
 
 See also [`total_energy`](@ref), [`Potts.anneal`](@ref).
 """
-function boundary_lengths(prob::CorePotts.PottsProblem, u = prob.u0; relation = nothing)
+function boundary_lengths(prob::CorePotts.PottsProblem, u = prob.u0; neighborhood = nothing)
     info = prob.f.sys
     info isa PottsModelInfo ||
         throw(ArgumentError("boundary_lengths: not a problem of a Potts model; construct \
             `prob` from a compiled `@potts_model` with `PottsProblem`"))
     names = _p(getfield(info.csys, :sys), :kinds)
-    r = relation === nothing ? prob.contact : CorePotts.relation(relation, prob.lattice)
+    r = neighborhood === nothing ? prob.contact :
+        CorePotts.relation(neighborhood, prob.lattice)
     CorePotts.is_symmetric(r) || throw(
         ArgumentError(
-            "boundary_lengths: the relation is not symmetric " *
+            "boundary_lengths: the neighborhood is not symmetric " *
                 "(each offset needs its negation with the same weight), so its bonds are " *
-                "not unordered pairs; pass a symmetric relation such as `VonNeumann(1)` \
-                    or `Moore(1)`"
+                "not unordered pairs; pass a symmetric neighborhood such as \
+                    `VonNeumann(1)` or `Moore(1)`"
         )
     )
     # each unordered pair once: the offsets whose first non-zero component is positive
@@ -105,8 +107,8 @@ Return the annealed copy of state `u`: a new state, `u` after `mcs` MCS of `prob
 dynamics at copy temperature 0 for every proposal, whatever the model's temperature
 expression.
 
-Everything else is the run's own: the parameters `prob.p`, the lattice and relations, the
-proposal, the acceptance law and the full ΔH, drives included. The built-in laws
+Everything else is the run's own: the parameters `prob.p`, the lattice and neighborhoods,
+the proposal, the acceptance law and the full ΔH, drives included. The built-in laws
 (`Metropolis`, `Barker`) at T ≤ 0 accept ΔH below their offset, and accept ties
 with probability ½. A custom law receives temperature 0 and follows its own `accept`. A
 bias term vanishes at T = 0.

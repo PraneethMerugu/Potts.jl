@@ -257,7 +257,7 @@ flight.
 
 Every phase is one launch on every backend. Nothing checks whether two work items touch
 one cell. A cell wider than `(parts - 1) · region + 1` can hold active sites of two items,
-and a copy step can read cells away from its own two (the link partners of an edge energy,
+and a copy step can read cells away from its own two (the link partners of a link energy,
 the chain neighbors of an angle term, referenced cells, a fold over the cells). Such a read
 sees the cell as it is while another item may be changing it, so it and the energy change
 of the copy are not exact, and `stats.accepted_energy_change` can differ from the energy

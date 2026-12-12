@@ -1306,6 +1306,8 @@ Amended by D-257 (item 7) and D-324: Q5's `All()` coarse-grid clamp default is g
 
 Amended by D-311: a field with no solver gets the default `ExplicitEuler()`, so "no default solver" no longer holds; a published model's docstring still names its scheme.
 
+Amended by D-392 (2026-12-09): R11's `neighbors(c)` no longer includes the medium. `neighbors(r; medium = false)` yields only alive cells; `medium = true` adds the medium as ref 0, first and once, only when the cell touches it (#172).
+
 - **Source.** `research/api-synthesis.md` at round 3, written by the spec-owner session
   and reviewed adversarially three times by the coordinator's reviewer. Round 3 was
   approved for ratification with no blockers (`/tmp/api-synthesis-review-r3.md`).
@@ -4933,6 +4935,8 @@ Amended by D-342 (2026-11-27): Int64 values work on Metal; only 64-bit atomic ad
 ## D-271 The lockless block checkerboard replaces the claiming one; frozen tests follow (2026-11-05; maintainer-approved: "go ahead w the replacement, and u may repin", "drop the claims stripped arm"; under D-065 Q7, D-231, D-250)
 Amended by D-332 (`CheckerboardCPM(reads = :exact | :snapshot | :live)`: `:exact`, the CPU default, runs priority rounds for every model and is exact also for wide cells; `:snapshot` and `:live` keep the lockless scheme, and for models without extra read sets they run it unchanged).
 
+Amended by D-391 (2026-12-09): the lockless commit adds the change of an `@on_copy` cell write (`CorePotts.oncopy_cell!`) only when the column is not a `CellRef` and the right side reads the written cell's own value. Every other cell write is a plain store, and the last writer's value stays (#208).
+
 - **Why.** The lockless scheme (after Sultan et al., arXiv 2312.09317) claims nothing: per-cell totals change by atomic adds and are read live. Research note: `docs/design/research/checkerboard-kinetics.md`.
 - **p6_5a_cell_refs.jl.** The negative control of section 6 built the same problem with `reads`/`claims` stripped and required it to differ from SequentialCPM. Without claims, the stripped problem is the candidate itself (light tier |t| = 1.03 against > 3.89), so the arm is dropped from the light and FULL tiers. The null and the agreement test stay.
 - **Re-pins.** Recorded fingerprints, IR hashes, digests and trajectories of the old checkerboard are re-pinned to the new one (values from the PottsModels gate at 7a37a7e2, verified by rerunning each file). No SequentialCPM result changed; the fingerprint and IR-hash changes come from the codegen changes (pair-only hoisting, interior index path).
@@ -7066,6 +7070,12 @@ run. A run narrowed by a name pattern, tags, a file or a shard (for example Kaim
 
 ## D-381 Moment-tensor descriptors as cell built-ins: definitions, exact integer sums, copy semantics, refusals (2026-12-08; W5.3a G4a, issue #112, PR #193; splits ROADMAP G4 into G4a (this) and G4b `interfaces(k, k)` (W5.3d, #173))
 
+Amended (2026-12-09, #173 PR 1): the 2D `eccentricity` is computed in a stable form. The definition `√(1 − λ_min/λ₁)` is unchanged. With `P = C_xx − C_yy`, `Q = 2C_xy` and `τ = C_xx + C_yy` formed from the exact `Int64` sums, each rounded once, and `R = √(P² + Q²)`, `ε² = 2R/(τ + R)`; the direct form cancels near a round cell. `cell_shape` returns the same value, and the `interfaces(k, k)` leaves read the same function. 3D keeps the direct form. Checked in `lib/CorePotts/test/interfaces_tests.jl` against a BigFloat reference, on the same 94 grids read on both lattices (188 cells), down to ε = 6.8·10⁻⁴ on the square lattice (the grids are not near round on the hexagonal one): the direct form in `Float32` is off by up to 5.6·10⁻⁵ (8 % of ε, measured; the test asserts it exceeds 10⁻⁵ as the control), the stable form by at most 9·10⁻⁸ (measured; asserted < 10⁻⁶). `Float64` values move by at most 4.5·10⁻¹⁴ on those grids (measured; asserted < 10⁻⁸) and by at most 10⁻¹⁵ on the cells of the contact-pair fixtures after 4 MCS (asserted). A cell with equal eigenvalues (a square, a regular hexagon) stays exactly 0. Trajectories of models that read `eccentricity` change bit for bit; no published model or benchmark case reads it. On a hexagonal lattice the terms reach about twice the embedded trace, so the bounds there drop to about 3·10⁶ sites for a compact cell and about 8·10⁴ for a one-site-wide rod. `orientation` is not changed: it still reads `atan(2C_xy, C_xx − C_yy)` of the float covariance, which cancels near a round cell in `Float32`, so there it can differ from the long axis that the `interfaces(k, k)` leaves use (follow-up issue to be filed by the coordinator).
+
+Amended (2026-12-09, #225, #173 PR 2): the 2D `orientation` is `atan(Q, P)/2` on the same exact terms (`P = C_xx − C_yy`, `Q = 2C_xy`, formed from the `Int64` sums and rounded once), so it is the angle of the long axis that `axis_distance` uses. Before, `atan(2C_xy, C_xx − C_yy)/2` read the float covariance, whose difference `C_xx − C_yy` cancels near a round cell. `cell_shape` returns the same value. The range stays `(−π/2, π/2]` (Q is never `−0.0`), and a round cell stays exactly 0. Checked in `lib/CorePotts/test/interfaces_tests.jl` against a BigFloat reference, as the distance `|sin(θ − θ_ref)|`, on the 107 near-round grids of both lattices (187 cells with an axis): in `Float32` the old form is off by up to 4.4·10⁻⁶ (measured; asserted > 10⁻⁶ as the control) and the new one by at most 4.5·10⁻⁸ (measured; asserted < 2·10⁻⁷), and the new angle matches the axis of the leaves to the same bound. `Float64` values move by at most 9.1·10⁻¹⁵ on those grids (asserted < 10⁻¹³) and by at most 9.2·10⁻¹⁶ on the cells of the contact-pair fixtures after 4 MCS (asserted ≤ 2·10⁻¹⁵). Trajectories of models that read `orientation` change bit for bit. This resolves the `orientation` follow-up named in the PR 1 amendment above. The near-round grids of the PR 1 check are 107 since #225 added off-axis cases (94 before); the eccentricity values of the 94 earlier grids are unchanged.
+
+Amended (2026-12-09, #173 PR 2): the 2D `eccentricity` is total on sums that no cell has. A live read on the lockless checkerboard (D-370) can mix a partner's sums from before and after a copy that another block commits, and such sums can give `τ + R < 0`, where `√(2R/(τ + R))` threw a `DomainError` on the CPU (a NaN on a device). The eigenvalues `(τ ± R)/2` are now clamped to 0, as `_extreme_moments` does: `λ_min < 0` gives 1, as before, and `λ_max ≤ 0` gives 0, as for a cell with `λ_max = 0`. The value is then wrong but finite. Sums of a cell always have `τ ≥ R`, so no consistent value changes. Checked in `lib/CorePotts/test/interfaces_tests.jl` on every mix of the sums before and after a copy of small cells, for each moment leaf that a partner read reaches.
+
 - **Definitions.** `orientation`, `eccentricity`, `minor_length` and `polar_moment` are cell built-ins, computed from the integer moment sums, in Cartesian coordinates on hex lattices (`embed_covariance`), with covariance eigenvalues `λ₁ ≥ … ≥ λ_min`:
   - `minor_length = 4√λ_min` in 2D and `2√(5λ_min)` in 3D;
   - `eccentricity = √(1 − λ_min/λ₁)`, defined on the covariance, not on the inertia tensor (in 3D the two differ: the inertia eigenvalues are `(λ₂+λ₃, λ₁+λ₃, λ₁+λ₂)`);
@@ -7130,7 +7140,15 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **Zero normal.** When `along = normal(v)` gives the zero vector at run time, the division is skipped. It takes no slot and runs no state rules, and `divisions` and `empty_daughters` do not count it. A new `LifecycleStats` counter records each skip, and the host warns once per solve. The cell may divide in a later MCS.
 - **NaN component.** A normal with a NaN component fails the run. The kernel sets a status-word bit, and the host raises a typed error at the next sync.
 - **Unchanged.** The general empty-daughter case stays as D-384 and D-377 describe it: a division whose daughter gets no sites, for example a 1-site cell, is known only after the site walk, so it still counts in `divisions` and `empty_daughters`.
-- **Code (pending, #203).** Evaluate the normal in the event stage, before the slot prefix scan. Add the skip counter, the warn-once bit and the NaN status bit. Update the tests: today's test asserts the counted empty slot and the halved `m`. Update `docs/src/manual/lifecycle.md`, AUTHORING §12.7 and §12.7a and the `@divide` docstring. The event stage gains one cell-scope evaluation per dividing cell, so the change probably needs an A/B (not measured). Until #203 merges, the code keeps the D-384 behavior.
+- **Code (done, #203, PR #205).** The normal is evaluated in a plane stage before the slot prefix scan, on one code path for cells and clusters, `SequentialCPM` and `CheckerboardCPM`, CPU and device, Float64 and Float32. New public names: `CorePotts.DivisionNormalError` (public, not exported) and `LifecycleStats.zero_normal_skips`. The `lc0` field list of `lib/PottsModels/test/acceptance/device_lifecycle_tests.jl:649` gained `zero_normal_skips = 0` (acceptance edit approved by the maintainer, 2026-12-09; no assertion weakened).
+- **Amendments at the merge of PR #205 (2026-12-09).**
+  - **±Inf fails like NaN** (ratified by the maintainer, 2026-12-09). An Inf component cannot be scaled to a direction: normalizing gives NaN or a degenerate plane. The division is dropped, counted in the lifecycle's status word, and the host throws `DivisionNormalError` at the next read point (on the CPU, in the same MCS).
+  - **A skipped cluster division claims its members** (maintainer, 2026-12-09). When a root's cluster division fires and its normal is zero, the members do not divide in that MCS: their own `cells(…)` divisions are dropped and counted in neither `divisions` nor a deferral counter. The skip is counted once, at the root. The members' transitions run.
+  - **"Zero" is exact.** A normal is zero when `max|nᵢ| == 0` in the plane's float type (`Exec.default_float(backend)`: Float64 on the CPU, Float32 on a device), with no epsilon. The stored normal is scaled by an exact power of two so its largest component lies in [1/2, 1), so a tiny normal splits as its unit direction (the D-377 tie rule is scale-invariant).
+  - **A transition survives a skipped division** in the same MCS.
+  - **Several `@divide` rules: no fallback.** When the first rule that fires gives a zero normal, the division is skipped; the cell does not try the next rule in that MCS. No dedicated test covers this case.
+  - **Verification.** Full gate on `3741a2535` (task #60): every lane exited 0, gate=0 cpu=0 rocm=0. Paired A/Bs against 3c2fc3cfd, all cases: CPU (task #61) and ROCm (task #62) each reported one disturbed control run (a busy SMT sibling on CPU; a CI job on ROCm), exit 3; every candidate/base ratio was within its pass margin (CPU largest 1.0209 against 1.0240, division cases about 1.01; ROCm largest 1.0080 against 1.0346). The maintainer waived both clean re-runs (2026-12-09). Logs: `~/potts-ci/pr205-ab-{cpu,rocm}.log`.
+
 - **Evidence (side-thread survey, 2026-12-09; sources read outside the repo).** Of seven frameworks read in source, none creates an empty daughter on purpose:
   - CompuCell3D returns false for a zero orientation vector (`MitosisSteppable.cpp:534-536`).
   - Tissue Forge's cluster fission returns NULL unless both sides are non-empty.
@@ -7184,6 +7202,8 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **U5, membrane-restricted fields (#177), and U8, stochastic field noise (#179).** Deferred (label `deferred`). No paper model in the current plan needs them. They get no ROADMAP row and do not hold the D-353 runs. #179 carries a correction for when it is picked up: the noise scale is σ·sqrt(dt/hᵈ), not σ·sqrt(dt).
 
 ## D-389 The copy-time read layer (RL1, RL2) is retired; `CheckerboardCPM` keeps live reads (2026-12-09; maintainer ruling, issue #174, confirmed by the user on 2026-12-09; closes #109 (RL1) and #110 (RL2); amends D-332, D-343, D-353, D-354 and D-370; closes D-332 Q3)
+
+Amended by D-391 (2026-12-09): the #208 note under "Tests" no longer holds. An `@on_copy` reference write is a plain store on the checkerboard, so the checkerboard runs of "written and mixed references" and "values that reach a cell index" also check the written references and indices against the set the update can produce.
 
 - **Ruling.** RL1 (CPU `:exact` priority rounds, read sets and the accessor policy) and RL2
   (device `:exact`, rounds only, and the D-332 Q3 measurement) are retired and leave the
@@ -7256,3 +7276,178 @@ Decision (W2.4 build, coordinator record of the reviewed PR):
 - **Quiet windows.** They apply to targeted A/Bs unchanged.
 - **Not adopted.** Dropping the per-PR A/B and relying on the nightly batch alone. Attribution is lost when several hot-path PRs merge on one day, and a regression is found only after other work builds on it.
 - **Follow-up.** A tool that lists the gate cases whose generated sweep code differs between two checkouts, so the case set is computed rather than chosen (#222).
+
+## D-391 Lockless `@on_copy` cell writes: only a write that reads the written cell adds; references and other writes are plain stores (2026-12-09; maintainer ruling "fix a", issue #208; amends D-271 (the additive `oncopy_cell!` path of the lockless commit) and D-389 (its #208 test note))
+
+- **Ruling.** On the lockless `CheckerboardCPM`, an `@on_copy` cell write `x[idx] ~ rhs`
+  adds its change atomically (`CorePotts.oncopy_cell!`, `v - pre`) only when `x` is not a
+  `CellRef` and `rhs` reads the written cell itself: `x[idx]` with the left side's index
+  (`n[new] ~ n[new] + 1`; `n[new] += 1`, which is `n[new] ~ Pre(n[new]) + 1`). Every other
+  cell write is a plain store, last writer wins. A `CellRef` write is always a plain store,
+  whatever its right side reads.
+- **Why.** The old test, `(:cell, name) in _uses(rhs)`, took the additive path for a read
+  of the column at any row, so `partner[new] ~ partner[old]` and `idx[new] ~ idx[old]` were
+  additive. Two concurrent copies into one cell that write `a` and `b` from `p0` then end
+  at `a + b - p0`: a value neither wrote, and for a reference a cell id that may be outside
+  `1:capacity`. The sum is right only for a change of the written cell's own value.
+- **Storage.** A plain store, `@inbounds a[j] = convert(eltype(a), v)`, as `_write` already
+  stored every cell write that did not read its column. An atomic exchange would return
+  the old value, which nothing reads, and costs a read-modify-write. A cell column is a
+  vector of one aligned scalar type (`Bool`, `Int32`, `Float32`; `Float64` on the CPU
+  only), so a store and a concurrent load are each one memory access on x86-64, AArch64
+  and AMDGPU: no copy reads a torn value. The concurrent plain store is a data race in the
+  Julia memory model, as are the existing plain cell and site writes and the `pre` load of
+  the additive path; an `Atomix` relaxed store would make it formal if a backend ever
+  needs it.
+- **Known limit.** The additive path treats a numeric self-read as a change, whatever
+  the right side computes. A self-reading write that is not a sum adds `v - pre`, so two
+  concurrent copies from `p0` can leave a value that neither wrote. These forms take
+  that path:
+  - `n[new] ~ max(n[new], n[old])` (and `min`);
+  - the compound forms `n[new] *= f` and `n[new] /= f`, which are
+    `n[new] ~ Pre(n[new]) * f` and `n[new] ~ Pre(n[new]) / f`: two `*= 2` copies leave
+    `3p0`, not `4p0`;
+  - `ifelse(c, n[new], v)`, which adds `v - pre` on the branch that does not keep the
+    value: two such copies leave `v1 + v2 - p0`.
+
+  Under `SequentialCPM`, and on the checkerboard when a phase runs in order, every form
+  gives the written value.
+- **Generated code.** Only the commit function of a model with an `@on_copy` cell write
+  changes. Writes that read the written cell keep the `oncopy_cell!` path. Writes that read
+  their column at another row, and self-reading `CellRef` writes, change from
+  `pre` load + `oncopy_cell!` to the `_write` plain store. Other writes are unchanged.
+  `SequentialCPM` results are unchanged (`oncopy_cell!` stores without `lockless`).
+- **Tests.** `test/cell_refs_tests.jl`: the commit's write paths per column
+  (`cr_oncopy_paths`; a `max` self-read and `*= 2` pin the known limit as adds), and the
+  checkerboard runs of the #208 items keep written references and indices in the set the
+  update can produce. `cr_contended_problem` (four 128² cells tiling a periodic 256²
+  lattice) runs copies into one cell in one phase, on four CPU threads (`:multithreaded`)
+  and on the device; every saved state must hold only written values, and the counters
+  `gain[new] += 1` and `loss[old] += 1` must give each cell's volume change. On the old path the CPU run failed in 4 of 4 runs (`tag` at -6), and the ROCm
+  run left references such as 1943186023 and a NaN `tag`. The CorePotts unit test shows
+  the additive sum of two cell ids written from one old value.
+
+Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the column level by the ruling of 2026-12-10 after the PR #249 review; #229): the "Known limit" above is replaced by a rule per cell column.
+
+- **Sum.** A self-reading `@on_copy` cell write `x[idx] ~ rhs` is a sum when `rhs` is a `+` call that holds the self-read once, as a bare term, and reads it through the same index in no other term: the forms `x[idx] += e`, `x[idx] -= e`, `x[idx] ~ x[idx] + e` and `x[idx] ~ x[idx] - e` produce. Symbolics stores `a - e` as the sum `a + (-1)e`, so `-=` and `x[idx] - e` keep the self-read as a bare term, while `e - x[idx]` holds the product `(-1)x[idx]` and is no sum. Other terms may read the column at another index (`x[new] + x[old]`).
+- **Column rule.** If any write of a non-`CellRef` cell column is a sum, every write of that column that reads the written cell adds its change on the lockless checkerboard (`oncopy_cell!`, `a[j] += v - pre`). If none is a sum, every write of the column is a plain store, last writer wins. The ruling of 2026-12-09 set the rule per write: a sum adds, every other self-read stores. The review of PR #249 showed the cost: in a transfer `c[new] += c[old]/volume[old]` with the dilution `c[old] *= f`, a dilution stored over a concurrent add erases the add, and the total loses about `c/V` each time. With the dilution additive, a concurrent add `x` gives `p0 f + x`, exactly "dilute, then add".
+- **One load (#229).** Every additive write reads its own cell once: the commit loads `pre`, and the lowered right side reads `pre` in place of each self-read, so `v - pre` is the copy's own change. Before, the right side loaded the cell a second time, and a concurrent add between the two loads was lost or counted twice. The read is replaced in the lowered code, so sums keep their D-107 operand order. A read of the column at the other cell of the copy stays a live read.
+- **Limits.** A column with no sum leaves, under concurrent copies into one cell, a value that one copy wrote, and the other copies' updates are lost (`*= 2`, `max`/`min`, `ifelse`). In a column with a sum, a write that is not a sum merges to first order: exact for "update, then add", with an error of order `(Δ/p)²` between two such updates (two `*= f` from `p0` give `p0(2f - 1)`, not `p0 f²`, off by `p0 (1 - f)²`, which is `p0/V²` for the dilution `f = 1 - 1/V`). A write that does not read the written cell (`x[idx] ~ e`) stays a plain store, as in D-391, also in a column with a sum, where it can erase a concurrent add; a scan of the `@on_copy` blocks in the tracked `.jl` and `.md` files found no such column. A read of the written cell through another index (a `CellRef`, a cluster root) is not detected as a self-read. Nothing is refused at compile time, because the commit code is shared with `SequentialCPM`, where every form is exact.
+- **Generated code.** Only the commit function of a model with a self-reading `@on_copy` cell write changes. No gate case and no PottsModels model has one: their generated code and fingerprints are unchanged against `main` (checked in fresh processes). `SequentialCPM` trajectories are unchanged bit for bit (checked on a model with every form).
+- **Tests.** `test/oncopy_lockless_tests.jl`: the path of each form and of the column rule in the generated commit, and that each add reads its own cell only through `pre`; one commit of every form in the sequential and the lockless context; contended runs on four CPU threads and on the device, where `+=`/`-=`/`n ± 1` counters equal each cell's volume change, a transfer conserves `Σc` within `10 √N eps(T)` (the rounding of `N` copies; the race between a copy's two loads of `c[old]` adds only `O(c/V²)` per copy), and a column of `r[new] *= 2` and `r[old] /= 2` holds powers of two. The `CRWritePaths` pins in `test/cell_refs_tests.jl` move: `q[new] ~ max(q[new], q[old])` and `r[new] *= 2` are stores. Failing first: on `main` the per-form pins failed (11 passed, 17 failed) and the contended `*= 2` runs failed on four threads (5 of 5 runs, each cell at 0 at the end of every MCS, as two concurrent halvings from `p0` leave 0) and on ROCm; on the per-write rule (4d0aec93d) the column pins failed (2 of 34) and the transfer's total drifted by 15 % to 16 % on four threads, against tolerances of `1.3·10⁻¹²` (Float64) and `7.2·10⁻⁴` (Float32), and by 34 % on ROCm (Float32). The two loads of #229 did not show at run time: 0 of 100 four-thread runs (6.6·10⁷ counted copies) and the ROCm run missed no copy. LLVM merges the two loads when nothing sits between them, and with a `local_components` guard in the right side they stayed a few instructions apart (20 runs, no miss). The test therefore pins the one load in the generated code.
+
+## D-392 Between-sweep neighbor folds: `neighbors(r; medium, max_neighbors)` and `common_surface_area(a, b)` (2026-12-09; maintainer rulings on the #172 preflight and the PR #234 review; refines D-075 (api-synthesis R11: the medium in `neighbors`))
+
+- **Names.** `neighbors(r)` is a between-sweep fold domain: the distinct alive cells that
+  touch the cell `r` names over the `contact` relation. `common_surface_area(a, b)` is the
+  shared interface of two cells, and `common_surface_area(a, 0)` the interface with the
+  medium. One name with the `interfaces(k, k)` terms of #173 (maintainer, 2026-12-09; not
+  `contact(c, n)`). In cell scope, `id` names the current cell:
+  `sum(D[n] * common_surface_area(id, n) for n in neighbors(id)) / surface`. `c` stays free
+  for fields (`integral(c)`), and `cell` is the declaration syntax.
+- **One definition.** `common_surface_area` is the sum of the relation's weights over the
+  links between the two cells. On an unweighted relation (Neumann, Moore) it is the link
+  count. `interfaces` terms refuse a weighted contact relation (their D-383 store counts
+  links with integer atomics), so the two scopes give the same value wherever both apply.
+- **The medium.** `neighbors(r; medium = false)` yields only alive cells. With
+  `medium = true`, the medium is one more element, ref 0, first and once, and only when the
+  cell touches the medium. A cell variable reads 0 there, `kind[n]` is the medium kind, and
+  an `argmax` may return 0 (the medium wins ties). This refines R11 (D-075), which included
+  the medium as ref 0 with no option. Research of 2026-12-09: CompuCell3D's NeighborTracker
+  lists the medium as a `None` entry and its documented idiom skips it with `if neighbor:`;
+  Morpheus's NeighborhoodReporter includes the medium unless `noflux-cell-medium` is set;
+  Artistoo includes key 0; Chaste's Potts mesh excludes it. In Potts a cell variable reads
+  0 at the medium without an error, so a default that includes the medium would change
+  means and `argmax` heirs silently. The default therefore yields cells only, and
+  `medium = true` gives the literal port of CompuCell3D's list length and Morpheus's
+  default.
+- **Capacity.** `max_neighbors` is a keyword of `neighbors(...)`, default 16 in 2D and 32 in
+  3D; the largest value any read gives sets the row size, and values ≤ 0 are refused. The
+  medium element takes no slot. A cell with more neighbors than slots sets
+  `STATUS_CONTACT_OVERFLOW`; the run ends with `ReturnCode.Failure` and a warning that
+  names `max_neighbors`. Nothing throws during a run, so device kernels stay throw-free,
+  and no set is ever silently truncated. An `@observed` read of a saved state in a model
+  that stores no table rebuilds it on the host and throws an `ArgumentError` naming
+  `max_neighbors` on overflow.
+- **Freshness.** The table is rebuilt from σ after the sweep whenever a reader runs after
+  it: an after-MCS update, a lifecycle condition, a `@retire` destination, a division
+  plane or a `@transition` value. These reads are exact, and a `@retire` heir is never a
+  cell the sweep erased. The one exception is the replay round below. A model that reads
+  no neighbors builds no table and runs no rebuild. Copy-time scopes (energy terms,
+  drives, constraints, `@on_copy`, the temperature) refuse both names.
+- **Inside a lifecycle round.** Division state rules and `@create` values refuse neighbor
+  reads at build time: they would read the table from the start of the round. A division
+  state rule runs after the split, so the parent's row predates it and the daughter's row
+  is empty; a new cell has no row. A model with a `@retire … sites => ref` rule has a
+  replay round: a destination that divides or changes kind in the same MCS does so in a
+  second lifecycle round, after the join, with the table from before the first round, so
+  its row still lists the removed cell. In such a model, division planes and
+  `@transition` values refuse neighbor reads too (PR #234 review). `sites => ref` is the
+  only source of a replay round, so planes and transition values stay exact in every
+  other model. The lifecycle tracker work (#213-#215) can lift these refusals with a
+  refresh inside the round.
+- **Empty set.** Over no neighbors, `sum` and `count` give 0, `mean` gives 0, `minimum`
+  gives `typemax(T)`, `maximum` gives `typemin(T)`, and `argmax` gives 0 (no cell; as a
+  `@retire` destination, the medium).
+- **Deferred.** `contact_point(c, n)`, the mean contact point between sweeps, is its own
+  issue and shares #173's `interface_centroid` meaning (D-386). `Pre(neighbors(c))` and
+  `Pre(common_surface_area(c, n))` wait for a model that needs them (a second table). A
+  `relation =` keyword, `per_length`, and `mean(...; weights, default)` are follow-ups.
+- **Tests.** For this item the implementer wrote the spec tests as brute-force oracles from
+  σ (square, hexagonal, 3D, moving cells, each lifecycle reader, both algorithms), and an
+  independent review checked that they do not restate the code. This is an exception to
+  AUTONOMY §7.3.1, accepted by the maintainer for #172 only; from #213 on, acceptance tests
+  are frozen before the build again.
+- **Generated code.** The copy step is unchanged. No model on `main` before this change
+  launches `ContactPhase`; the row sort and the overflow status run between sweeps, only in
+  models that read the table. The gate cases keep their RGF ids (the 13 cases, and #239's
+  Zajac case after the merge of `main`; checked on the final head against `main`), so
+  D-390 asks for no A/B.
+
+## D-393 v0.5: a feature freeze and a phased roadmap to the first registered release (2026-12-11; maintainer; amends ROADMAP (the Phase 6 model waves move to the milestone "Paper models (toward 1.0)") and AUTONOMY §7.2 (work comes from the v0.5 milestones, not the first unchecked Phase 6 item))
+
+- **Goal.** Register the six packages in Julia's General registry, tag v0.5.0, and mint a Zenodo DOI. The focus is the most stable API and the best developer experience for modelers: Jiang lab members and new PhD students. Versions follow 0.x semver: a minor release may break, with a changelog. 1.0 is reserved for the reproduction paper.
+- **Freeze.** No new features unless a paper model or a named lab user needs one. The maintainer rules on each exception, and each exception gets one DECISIONS line. Agents do not start or propose other features.
+- **No dates.** Each phase ends on an exit criterion:
+  1. Friction: a fresh-modeler walkthrough and a name and export audit. Exit: every audit row is ruled and every friction item is triaged.
+  2. API: renames, the public / experimental / internal export split, and error messages. Exit: every exported name has a ruling and the renames are merged.
+  3. Correctness: #252, #242, #232, #240, #228, #201, #156, alongside phase 2. Exit: each is fixed, or documented as a known issue with a workaround.
+  4. Docs: one tutorial per model family, including a simplified 3D tumor (#253, #254); docs on the new names; `coming_from.md` graded (#255).
+  5. Performance: a hot-path audit and kernel fusion (#243). Guardrails: pending a maintainer ruling.
+  6. Release: #256.
+  The walkthrough's friction log orders the work inside phases 2 and 4.
+- **Release gate.** A second fresh-agent walkthrough of every tutorial, with the public docs only, logs no blocking friction (no undocumented error, no lookup in the source, no missing step). The maintainer makes the final call against that log.
+- **Milestones.** The GitHub milestones v0.5 · API & dev ex, v0.5 · Correctness, v0.5 · Docs & tutorials, v0.5 · Performance, v0.5 · Release, 0.6, Paper models (toward 1.0) and Backlog replace the wave milestones. `agent:build` is removed from issues outside v0.5.
+- **Deferred to 0.6.** The Potts.CC3D / Potts.Morpheus one-liner layer (#257): thin constructors that return the canonical terms, not exported from `Potts`, each with a generated-code hash equality test against the hand-written term. For v0.5, the rows of `coming_from.md` are graded Exact / Converted / Closest / None by code inspection only, against CC3D and Morpheus source at pinned versions, with file:line citations and two independent readers for every Exact or Converted row.
+- **Preprint.** A software paper after v0.5 that cites it.
+
+## D-394 v0.5 Tier 1 renames (N1-N8) and mechanical renames in frozen files (2026-12-11; maintainer rulings on the v0.5 name audit sheet (rows N1-N8; kept outside the repo); code in #258, #259 and #260; amends D-384, D-377, D-355, D-028 (AUTHORING §12 names), D-057, D-062, D-288 (Layouts), D-058, D-127, and the wording of D-344 and D-376)
+
+- **N1.** `@divide … along =` takes named planes only (`minor_axis()`, `major_axis()`, `RandomPlane()`). A vector plane is `normal = v` (`normal = (1.0, 0.0)`, `normal = o`), and the `normal(v)` wrapper goes. Why: a named plane names an axis the plane contains, while a vector was the plane's normal, so one keyword read two ways 90° apart.
+- **N2.** `Pre(x, k)` becomes `lag(x, k)`. One-argument `Pre(x)` stays ModelingToolkit's (the value before the update).
+- **N3.** `@relations` becomes `@neighborhoods`; `@relationship` stays. The STYLE glossary row changes with it.
+- **N4.** The DSL alias `principal_axis()` goes; the default plane stays `minor_axis()`. CorePotts `principal_axis` becomes public, not exported.
+- **N5.** `AspherityConstraint` becomes `Aspherity`: it is an energy term, not a `@constraint`.
+- **N6.** `@retire` becomes `@remove`, with `Potts.retire` to `Potts.remove` and `retire_unresolved` to `remove_unresolved`.
+- **N7.** `edges(rel)` becomes `links(rel)`, and "edge variable" becomes "link variable" in the docs.
+- **N8.** The layout `Frame` becomes `Border`: a frame is a saved snapshot everywhere else.
+- **No shims.** The old names are removed, not deprecated (D-254).
+- **Frozen files.** The acceptance tests, the reproduction pages (D-072, D-143) and the #213 lifecycle oracle may receive mechanical renames only, in a separate commit inside the rename PR. The reviewer checks that the commit changes nothing but names.
+- **Generated code.** Each rename PR checks that the generated code of every gate case is unchanged, so D-390 asks for no A/B.
+
+## D-395 v0.5 Tier 2 renames and the performance-phase guardrails (2026-12-11; maintainer rulings on the v0.5 name audit sheet, rows N9-N17 plus the `edge` scope keyword and the `Volume` name; code in #260 and #269; completes D-393 "Performance" (guardrails were pending); amends D-028 (AUTHORING §12 names), D-233 (`@convert` wording), D-172 (`CellTypeEncoding`) and the PottsModels helper names)
+
+- **N9.** `@convert` becomes `@convert_sites` and gets a manual section. Why: it read like `Base.convert`, and a novice who wants a cell to change kind needs `@transition`.
+- **N10.** `Potts.lookup`, `Potts.D`, the module `Potts.Fields` and `CorePotts.link_store` become `public`; the docs import field names with `using Potts.Fields`. Why: the docs taught names Julia treats as internal.
+- **N11.** `@lattice Lattice(dims; neighborhood, spacing)` keeps its name; the docs say that the exported `Lattice` constructor does not take these keywords. Why: a rename would touch about 330 frozen lines for a small gain.
+- **N12.** The division state rule `Split()` becomes `Halve()`; the layout `Splits(layer, k)` stays.
+- **N13.** MakiePotts `CellTypeEncoding` becomes `KindEncoding`, the frame field `cell_type` becomes `kind`, and the default label becomes "Kind" (glossary: *kind*).
+- **N14.** CorePotts `Stencil(offsets)` stays until 0.6.
+- **N15.** PottsModels helpers follow one rule: `*_layout` returns an `AbstractLayout`, `*_state` an operating point. `fortuna_layout` becomes `fortuna_state`, `fortuna_lattice` becomes `fortuna_dims`, `merks2008_sprout` and `merks2008_denovo` get the `_layout` suffix; `graner_glazier_state` stays.
+- **N16.** `PottsModels.Analysis.components` becomes `contact_components` (distinct from `@components` and `Potts.component`).
+- **N17.** Layouts' `Fill` stays (`Potts.Layouts` is opt-in, D-288); FillArrays joins the export-clash probe list.
+- **`edge` scope keyword.** `rest(edge)` becomes `rest(link)`, completing D-394 N7.
+- **`Volume`.** The Potts energy term keeps its name; the docs point to `?Potts.Volume`, because after `using CairoMakie` the bare `?Volume` shows Makie's plot type.
+- **Rules.** As in D-394: hard renames with build-time errors naming the replacement (D-254), mechanical-only commits for frozen files, and an unchanged-generated-code check per PR.
+- **Performance phase guardrails (D-393 phase 5).** The hot-path audit (#267) is read-only and ranks opportunities; the maintainer picks what is built. A performance change lands in v0.5 only with a measured win from a paired A/B in the `ab` lane (D-390), unchanged results in the full gate, and no API change. Kernel fusion (#268, target #243) starts as a spike with a go/no-go; if it is not ready when the other phases are done, it moves to 0.6 and does not hold the release.
+- **Milestones.** #214, #215 (lifecycle trackers) and #123 (`@terminate`, `stop =`) move to 0.6.

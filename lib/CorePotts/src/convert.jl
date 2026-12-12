@@ -1,4 +1,4 @@
-# Site conversion passes (`@convert`).
+# Site conversion passes (`@convert_sites`).
 #
 # A conversion pass moves sites from one cell of an entity (`from`) to another (`to`) at the
 # MCS boundary, outside the copy sweep. Every candidate decides independently on the state
@@ -113,7 +113,7 @@ end
 
 Construct one site conversion pass, a phase of the MCS order.
 
-Potts generates a `ConvertPass` from a `@convert` block. The pass runs as
+Potts generates a `ConvertPass` from a `@convert_sites` block. The pass runs as
 `phase(st, p, ctx, key, mcs, backend)`. It needs the scratch of
 [`convert_scratch`](@ref) in the state and the moment trackers. It makes no host round
 trip on a device.
@@ -346,7 +346,7 @@ function _cv_wscratch_check(wexp, J)
     throw(
         ArgumentError(
             string(
-                "the `@convert` pass has ", J,
+                "the `@convert_sites` pass has ", J,
                 " compound writes and the state's write scratch holds ", size(wexp, 1),
                 ": build the scratch with `convert_scratch(dims, ncell; writes = ", J,
                 ")`"
@@ -360,7 +360,7 @@ type has no float parts and is not an integer (`_check_sum_type`)."""
 function _cv_wtype_check(wcols::Tuple, st)
     for P in wcols
         _check_sum_type(
-            eltype(P(st)), "the `@convert` compound write", _part_name(typeof(P))
+            eltype(P(st)), "the `@convert_sites` compound write", _part_name(typeof(P))
         )
     end
     return nothing

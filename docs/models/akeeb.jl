@@ -132,7 +132,7 @@ using Potts.Layouts
 # every MCS (`rand()`). This is the authors' code. The paper's text describes one draw per
 # cycle from ``U(25, 125)``; the code's per-MCS test fires between clock 76 and 125. The
 # cell is cut along a random plane, the target volume is split between the daughters
-# (`Split()`), and both clocks restart at 0.
+# (`Halve()`), and both clocks restart at 0.
 #
 # ## Step 10: the sweep
 #

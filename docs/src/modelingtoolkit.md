@@ -32,8 +32,8 @@ initialization equation and a ModelingToolkit component in every cell:
 
 ```@example mtk
 using Potts
-using Potts.ModelingToolkitBase: System, PDESystem, Differential, @variables, @parameters
-using Potts.LatticePDE: laplacian, lattice_domain
+using Potts.ModelingToolkitBase: System
+using Potts.Fields: PDESystem, Differential, @variables, @parameters, laplacian, lattice_domain
 
 @variables y(Potts.t) = 1.0
 @parameters kc = 0.1

@@ -239,7 +239,7 @@ end
                     ),
                     "kind class",
                 ),
-                (Frame(:endothelial), "kind class"),
+                (Border(:endothelial), "kind class"),
                 (Scattered(2, (2, 2); kinds = [:endothelial], seed = 1), "kind class"),
             )
             @test has(kc_error(() -> layout(l, sys)), what)

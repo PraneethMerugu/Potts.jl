@@ -2,13 +2,13 @@
 # at `mtkcompile`. Decision: D-209 (follows D-150, D-041).
 #
 # The defect (D-208). A gather in a `cells(…)` or
-# `edges(…)` energy whose body reads something a copy changes is in `total_energy` but not
+# `links(…)` energy whose body reads something a copy changes is in `total_energy` but not
 # in the generated ΔH: `_cell_delta` substitutes only the cell's own volume, surface, … and
 # the gather cancels; edge terms are checked only by `_check_static`. Metropolis then
 # samples the wrong distribution. Measured on 487fda85 with the ΔH oracle below (12×12
 # periodic, two 3×3 cells of kind A side by side, Xoshiro(7), T = 2, 3000 draws ≈ 290
 # compared copies): `count(owner[n] == id for n in far(40))` 81 wrong ΔH (worst 0.1);
-# `kind[n]` 59 (0.2); a static body filtered by `if owner[n] == id` 35 (0.2); `edges(bond)
+# `kind[n]` 59 (0.2); a static body filtered by `if owner[n] == id` 35 (0.2); `links(bond)
 # => 0.1·count(owner[n] == a for n in far(40))` 64 (0.1). `volume[owner[n]]` fails at
 # `PottsProblem` with "cannot index `-1 + volume`"; a contact-scope gather fails at
 # `PottsProblem` with "cannot index `neighbor_owner`" (ErrorException); an
@@ -16,7 +16,7 @@
 # `mtkcompile`, but with the D-045 wording.
 #
 # Rule pinned here (D-209). A gather (`for n in R(site)`, named or inline) in a `cells(…)`,
-# `edges(…)` or `contacts` energy whose body or filter reads
+# `links(…)` or `contacts` energy whose body or filter reads
 #  - `owner[n]` or `kind[n]` (σ at the gathered site),
 #  - `x[owner[n]]` for any cell quantity x (a cell variable or a builtin such as `volume`),
 #  - a site variable written by an `@on_copy` update, or one declared
@@ -71,7 +71,7 @@
 # Refused, same message requirements: an explicit-site read of a copy-written site variable
 # outside any fold — `act[40]` in contacts with `@on_copy act[target] ~ act[target] + 1.0`,
 # and `tag[40]` for `tag(site) = 0.0, [clear_on_ownership_change = true]` in contacts, cells
-# and `edges(bond)`, with tag = 1 in the operating point so an accepted form shows the wrong
+# and `links(bond)`, with tag = 1 in the operating point so an accepted form shows the wrong
 # ΔH. `kind[id]` is refused with a message containing "bare" (fragment not required: kind
 # does not change with a copy). Accepted with an exact ΔH oracle: population folds over a
 # bound variable (D-041) — `sum(volume[c] for c in cells)`, `sum((owner[s] == 1) * 1.0 for s
@@ -108,7 +108,7 @@ const RELS = [
     "far(40)" => (FAR, :far), "EuclideanBall(2.0)(40)" => (nothing, :(EuclideanBall(2.0))),
     "Moore(1)(40)" => (nothing, :(Moore(1))),
 ]
-# label => (@relations body or nothing, statements, the refused statement's domain as
+# label => (@neighborhoods body or nothing, statements, the refused statement's domain as
 # printed)
 const REFUSED = Any[]
 for (bl, b) in BODIES, (rl, (rel, r)) in RELS
@@ -160,51 +160,51 @@ append!(
             ], "cells",
         ),
         # the `boundary_only_reach_tests.jl` copy-step edge fixture, named and inline
-        "edges(bond) owner[n] == a/b, far(40)" => (
+        "links(bond) owner[n] == a/b, far(40)" => (
             FAR, [
                 BOND,
                 :(
-                    @energy edges(bond) =>
+                    @energy links(bond) =>
                         0.1 * (
                         count(owner[n] == a for n in far(40)) +
                             count(owner[n] == b for n in far(40))
                     )
                 )
             ],
-            "edges(bond)",
+            "links(bond)",
         ),
-        "edges(bond) owner[n] == a/b, EuclideanBall(2.0)(40)" => (
+        "links(bond) owner[n] == a/b, EuclideanBall(2.0)(40)" => (
             nothing, [
                 BOND,
                 :(
-                    @energy edges(bond) =>
+                    @energy links(bond) =>
                         0.1 * (
                         count(owner[n] == a for n in EuclideanBall(2.0)(40)) +
                             count(owner[n] == b for n in EuclideanBall(2.0)(40))
                     )
                 )
             ],
-            "edges(bond)",
+            "links(bond)",
         ),
-        "edges(bond) kind[n]" => (
+        "links(bond) kind[n]" => (
             nothing,
             [
                 BOND, :(
-                    @energy edges(bond) =>
+                    @energy links(bond) =>
                         0.1 * count(kind[n] == A for n in Moore(1)(40))
                 )
             ],
-            "edges(bond)",
+            "links(bond)",
         ),
-        "edges(bond) y[owner[n]]" => (
+        "links(bond) y[owner[n]]" => (
             nothing,
             [
                 BOND, :(
-                    @energy edges(bond) =>
+                    @energy links(bond) =>
                         0.1 * sum(y[owner[n]] for n in Moore(1)(40))
                 )
             ],
-            "edges(bond)",
+            "links(bond)",
         ),
         # contacts (today an accidental "cannot index `neighbor_owner`" at PottsProblem)
         "contacts owner[n] == owner, far(40)" => (
@@ -229,7 +229,7 @@ append!(
         )
     ]
 )
-# accepted static gathers: label => (@relations body or nothing, statements, relation name
+# accepted static gathers: label => (@neighborhoods body or nothing, statements, relation name
 # read by ΔH or nothing)
 const ACCEPTED = [
     "cells volume·Σq, far(40)" =>
@@ -261,11 +261,11 @@ const ACCEPTED = [
         ],
         :far,
     ),
-    "edges(bond) distance·count(q[n] == a/b), far(40)" => (
+    "links(bond) distance·count(q[n] == a/b), far(40)" => (
         FAR, [
             BOND,
             :(
-                @energy edges(bond) =>
+                @energy links(bond) =>
                     0.1 * distance *
                     (count(q[n] == a for n in far(40)) + count(q[n] == b for n in far(40)))
             )
@@ -274,7 +274,7 @@ const ACCEPTED = [
     )
 ]
 # Widened after review (D-209 "Widened after review"): σ read outside gather bodies.
-# label => (@relations body or nothing, statements, domain as printed, bare form the message
+# label => (@neighborhoods body or nothing, statements, domain as printed, bare form the message
 # suggests or nothing). These fixtures start with y = [1, 5] (cell variable, from the
 # operating point).
 const ONCOPY_Y = :(@on_copy y[new] ~ y[new] + 1.0)
@@ -295,27 +295,27 @@ const WIDE = [
         FAR, [gather_energy_cells(:(sum(q[n] for n in far(owner[40]))))],
         "cells", nothing,
     ),
-    "anchor edges far(owner[40] + 39)" => (
+    "anchor links far(owner[40] + 39)" => (
         FAR, [
             BOND,
-            :(@energy edges(bond) => 0.1 * sum(q[n] for n in far(owner[40] + 39)))
+            :(@energy links(bond) => 0.1 * sum(q[n] for n in far(owner[40] + 39)))
         ],
-        "edges(bond)", nothing,
+        "links(bond)", nothing,
     ),
-    "anchor edges Moore(1)(owner[40] + 39)" => (
+    "anchor links Moore(1)(owner[40] + 39)" => (
         nothing, [
             BOND,
-            :(@energy edges(bond) => 0.1 * sum(q[n] for n in Moore(1)(owner[40] + 39)))
+            :(@energy links(bond) => 0.1 * sum(q[n] for n in Moore(1)(owner[40] + 39)))
         ],
-        "edges(bond)",
+        "links(bond)",
         nothing,
     ),
-    "anchor edges far(owner[40])" => (
+    "anchor links far(owner[40])" => (
         FAR, [
             BOND,
-            :(@energy edges(bond) => 0.1 * sum(q[n] for n in far(owner[40])))
+            :(@energy links(bond) => 0.1 * sum(q[n] for n in far(owner[40])))
         ],
-        "edges(bond)", nothing,
+        "links(bond)", nothing,
     ),
     # 2. σ at an explicit site, outside any gather
     "explicit cells owner[40] == id" =>
@@ -324,15 +324,15 @@ const WIDE = [
         (nothing, [gather_energy_cells(:(y[owner[40]]))], "cells", nothing),
     "explicit cells kind[40] == A" =>
         (nothing, [gather_energy_cells(:(kind[40] == A))], "cells", nothing),
-    "explicit edges owner[40] == a" =>
+    "explicit links owner[40] == a" =>
         (
-        nothing, [BOND, :(@energy edges(bond) => 0.1 * (owner[40] == a))],
-        "edges(bond)", nothing,
+        nothing, [BOND, :(@energy links(bond) => 0.1 * (owner[40] == a))],
+        "links(bond)", nothing,
     ),
-    "explicit edges y[owner[40]]" =>
+    "explicit links y[owner[40]]" =>
         (
-        nothing, [BOND, :(@energy edges(bond) => 0.1 * y[owner[40]])],
-        "edges(bond)", nothing,
+        nothing, [BOND, :(@energy links(bond) => 0.1 * y[owner[40]])],
+        "links(bond)", nothing,
     ),
     # 3. contacts with an explicit index
     "explicit contacts owner[40] == 1" =>
@@ -374,7 +374,7 @@ const WIDE = [
         "cells", "y",
     ),
 ]
-# controls of the widening: accepted, ΔH exact. label => (@relations body or nothing,
+# controls of the widening: accepted, ΔH exact. label => (@neighborhoods body or nothing,
 # statements, nothing)
 const WIDE_OK = [
     "control contacts bare owner, neighbor_owner, kind, neighbor_kind" => (
@@ -413,11 +413,11 @@ const SITE = [
         (nothing, [TAG, :(@energy contacts => 0.1 * tag[40])], "contacts", nothing),
     "site cells tag[40], clear_on_ownership_change" =>
         (nothing, [TAG, gather_energy_cells(:(tag[40]))], "cells", nothing),
-    "site edges(bond) tag[40], clear_on_ownership_change" => (
+    "site links(bond) tag[40], clear_on_ownership_change" => (
         nothing, [
             BOND, TAG,
-            :(@energy edges(bond) => 0.1 * tag[40])
-        ], "edges(bond)", nothing,
+            :(@energy links(bond) => 0.1 * tag[40])
+        ], "links(bond)", nothing,
     )
 ]
 # `kind[id]`: refused with a hint to read it bare (not a copy-changed read; no fragment
@@ -458,7 +458,7 @@ for (i, (label, fx)) in enumerate([REFUSED; ACCEPTED; WIDE; WIDE_OK; SITE; KIND_
     length(fx) == 4 && (BARE[label] = fx[4])
     name = Symbol(:Gather, i)
     ln = LineNumberNode(@__LINE__, Symbol(@__FILE__))
-    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@relations"), ln, rel)
+    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@neighborhoods"), ln, rel)
     @eval @potts_model $name begin
         @kinds medium A
         @variables y(cell) = 0.0 q(site) = 0.0
@@ -480,7 +480,7 @@ end
 function gather_energy_op(label)
     return Any[
         ownership => sigma(), kind => [:A, :A], :q => Float64.(sigma()),
-        (occursin("edges", label) ? [:bond => [(1, 2)]] : [])..., (
+        (occursin("links", label) ? [:bond => [(1, 2)]] : [])..., (
             if label in Y15
                 [:y => [1.0, 5.0]]
             else
@@ -649,7 +649,7 @@ end
         # of cell 1 and 3 of cell 2)
         p = problem("cells volume·Σq, far(40)")
         @test total_energy(p, p.u0) ≈ 2 * 0.01 * 9 * (5 * 1 + 3 * 2)
-        p = problem("edges(bond) distance·count(q[n] == a/b), far(40)")
+        p = problem("links(bond) distance·count(q[n] == a/b), far(40)")
         # centroids 3 apart, 5 + 3 sites
         @test total_energy(p, p.u0) ≈ 0.1 * 3.0 * 8
         p = problem("cells count(q[n] == id), Moore(2)(40)")

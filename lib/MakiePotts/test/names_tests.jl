@@ -13,12 +13,16 @@ end
         non_ascii_names
     @testset "MakiePotts: public names" begin
         @test non_ascii_names(MakiePotts) == Symbol[]
-        for n in (:channel, :encode)
+        for n in (:channel, :encode, :CellTypeEncoding)
             @test !isdefined(MakiePotts, n) ||
                 (println("MakiePotts.", n, " is still defined"); false)
         end
         @test Base.isexported(MakiePotts, :frame_channel) &&
             Base.isexported(MakiePotts, :encode_frame)
+        # D-395 N13: the glossary's *kind*
+        @test Base.isexported(MakiePotts, :KindEncoding)
+        @test fieldnames(MakiePotts.RenderCellMetadata) == (:identity, :kind, :label)
+        @test MakiePotts.KindEncoding().label == "Kind"
         @test Base.ispublic(MakiePotts, :LegendEntry) &&
             !Base.isexported(MakiePotts, :LegendEntry)
         others = [manifest_package(p) for p in [CLASH_PACKAGES; "Makie"; "CairoMakie"]]

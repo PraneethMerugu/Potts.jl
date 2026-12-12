@@ -7,13 +7,13 @@ dims = (72, 48)
 owners = fill(RenderOwner(MediumSite, 1), dims)
 cells = RenderCellMetadata[]
 
-for (id, center, radius, cell_type) in (
+for (id, center, radius, kind) in (
         (1, (20, 18), (13, 10), 1),
         (2, (43, 18), (14, 11), 2),
         (3, (31, 34), (15, 10), 3),
     )
     identity = RenderCellIdentity(id, 0)
-    push!(cells, RenderCellMetadata(identity, cell_type))
+    push!(cells, RenderCellMetadata(identity, kind))
     cx, cy = center
     rx, ry = radius
     for site in CartesianIndices(owners)

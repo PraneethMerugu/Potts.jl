@@ -7,13 +7,13 @@
 
 const SECTIONS = (
     Symbol("@structural_parameters"), Symbol("@kinds"), Symbol("@parameters"),
-    Symbol("@variables"), Symbol("@lattice"), Symbol("@relations"), Symbol("@energy"),
+    Symbol("@variables"), Symbol("@lattice"), Symbol("@neighborhoods"), Symbol("@energy"),
     Symbol("@drive"), Symbol("@constraint"), Symbol("@on_copy"), Symbol("@after_mcs"),
     Symbol("@before_mcs"), Symbol("@equations"), Symbol("@divide"), Symbol("@transition"),
-    Symbol("@retire"), Symbol("@create"), Symbol("@sweep"),
+    Symbol("@remove"), Symbol("@create"), Symbol("@sweep"),
     Symbol("@relationship"), Symbol("@link"), Symbol("@unlink"), Symbol("@observed"),
     Symbol("@extend"), Symbol("@components"), Symbol("@schedule"),
-    Symbol("@initialization_equations"), Symbol("@convert"), Symbol("@fields"),
+    Symbol("@initialization_equations"), Symbol("@convert_sites"), Symbol("@fields"),
     Symbol("@description"), Symbol("@metadata"),
 )
 
@@ -126,7 +126,7 @@ const _BOUND_BUILTINS = (
     :time, :site, :major_length, :minor_length, :eccentricity, :orientation,
     :polar_moment, :local_components, :ring_arcs,
     :ring_cells, :ring_medium, :direction, :euler,
-    :largest_piece, :birth, :pivot, :angle, :curvature, :daughter,
+    :largest_piece, :birth, :pivot, :angle, :curvature, :daughter, :interface_centroid,
 )
 # Primed spellings of `neighbor_kind` and `neighbor_owner`, bound as aliases in model bodies
 const _PRIMED_ALIASES = (
@@ -138,8 +138,8 @@ function _reserved_names()
     return Set{Symbol}(
         [
             _BOUND_BUILTINS..., first.(_PRIMED_ALIASES)..., keys(DSL)..., :t,
-            :D, :Pre, :name, :euler_full, :pieces_full,
-            :largest_piece_full,
+            :D, :Pre, :name, :euler_full, :pieces_full, :largest_piece_full,
+            :common_surface_area,
         ]
     )
 end
@@ -150,9 +150,9 @@ const _SHADOWABLE_DSL_NAMES = (
     :connected, :shell, :pieces, :distinct, :Local, :ArcOrPair, :Simple,
 )
 # The link endpoints `a`, `b` are reserved globally (D-075 Q8): no declaration (kind,
-# parameter, variable, observed quantity, relation, relationship, component) may take their
-# name, so nothing an edge term or link rule reads is shadowed (`_check_reserved_names`
-# applies the same rule to a programmatic `PottsSystem`).
+# parameter, variable, observed quantity, neighborhood, relationship, component) may take
+# their name, so nothing a link term or link rule reads is shadowed
+# (`_check_reserved_names` applies the same rule to a programmatic `PottsSystem`).
 """Record a declared name; reject built-in names and a second declaration of a name."""
 function _declare!(parts::_Parts, k::Symbol, what::String)
     k in _reserved_names() &&
@@ -233,9 +233,10 @@ function _check_field_body_names(name, body, parts)
     end
     return nothing
 end
-# The legacy section macros are not sections of a model body: a
-# field's conditions are the second argument of its PDESystem. A body that uses one meets
-# this error at expansion, with the route (a module that defines the macro uses its own)
+# The legacy section macros are not sections of a model body: a field's conditions are the
+# second argument of its PDESystem, and a removal rule is `@remove` (D-394). A body that
+# uses one meets this error at expansion, with the route (a module that defines the macro
+# uses its own)
 const _OLD_BCS_TEXT = string(
     "a field's conditions are the second argument of its PDESystem (`using \
         Potts.Fields`): ",
@@ -257,11 +258,25 @@ const _OLD_BOUNDARY_TEXT = string(
         y)) ~ 0`, ",
     "`α * c(t, L, y) + β * Differential(x)(c(t, L, y)) ~ g`"
 )
-function _check_old_condition_sections(name, body, mod)
+const _OLD_RETIRE_TEXT = "a removal rule is `@remove`, such as \
+    `@remove cells(a) when = volume < 2`"
+# `@relations` was renamed `@neighborhoods` in v0.5 (D-394)
+const _OLD_RELATIONS_TEXT = string(
+    "the neighborhoods of a model are declared in `@neighborhoods` (renamed from ",
+    "`@relations` in v0.5): `@neighborhoods proposal = Moore(1)`, or a block with ",
+    "`proposal`, `contact` and named neighborhoods (`far = EuclideanBall(3.0)`)"
+)
+# `@convert` was renamed `@convert_sites` in v0.5 (D-395)
+const _OLD_CONVERT_TEXT = string(
+    "a site conversion pass is `@convert_sites` (renamed from `@convert` in v0.5), such ",
+    "as `@convert_sites protrusion clusters(cytoplasm) begin to = sibling(lamellipodium); ",
+    "p = 0.1 end`"
+)
+function _check_old_sections(name, body, mod)
     for (s, text) in (
-            (Symbol("@bcs"), _OLD_BCS_TEXT), (
-                Symbol("@boundary"), _OLD_BOUNDARY_TEXT,
-            ),
+            (Symbol("@bcs"), _OLD_BCS_TEXT), (Symbol("@boundary"), _OLD_BOUNDARY_TEXT),
+            (Symbol("@relations"), _OLD_RELATIONS_TEXT),
+            (Symbol("@retire"), _OLD_RETIRE_TEXT), (Symbol("@convert"), _OLD_CONVERT_TEXT),
         )
         isdefined(mod, s) && continue
         _uses_macro(body, s) || continue
@@ -391,7 +406,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
                 "are integer division; give the helper another name"
         )
     )
-    _check_old_condition_sections(name, body, mod)
+    _check_old_sections(name, body, mod)
     parts = _Parts(Any[], Symbol[], Any[], mod, Dict{Symbol, String}())
     union!(parts.bound, _extend_bound_names(body))
     parts.extends[] = any(
@@ -433,11 +448,11 @@ function _potts_model(name::Symbol, body::Expr, mod)
     sched = _has_section(body, Symbol("@schedule"))
     # likewise `@initialization_equations` (D-170)
     inits = _has_section(body, Symbol("@initialization_equations"))
-    # likewise `@convert` (R8, D-233)
-    convs = _has_section(body, Symbol("@convert"))
-    # likewise `@transition` and `@retire`
+    # likewise `@convert_sites` (R8, D-233)
+    convs = _has_section(body, Symbol("@convert_sites"))
+    # likewise `@transition` and `@remove`
     trans = _has_section(body, Symbol("@transition"))
-    retires = _has_section(body, Symbol("@retire"))
+    removes = _has_section(body, Symbol("@remove"))
     creates = _has_section(body, Symbol("@create"))
     # likewise `@fields` (a plain PDESystem's fields; its conditions are stored, printed and
     # classified by the field compiler)
@@ -490,7 +505,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
         $(inits ? :(__init_eqs = $P.Equation[]) : nothing)
         $(convs ? :(__converts = $P.ConvertSpec[]) : nothing)
         $(trans ? :(__transitions = $P.TransitionRule[]) : nothing)
-        $(retires ? :(__retirements = $P.RetireRule[]) : nothing)
+        $(removes ? :(__removals = $P.RemoveRule[]) : nothing)
         $(creates ? :(__creates = $P.CreateRule[]) : nothing)
         $(described ? :(__description = nothing; __metadata = Pair{Any, Any}[]) : nothing)
         $(
@@ -523,7 +538,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
     finish = :(
         $P.PottsSystem(;
             name, kinds = __kinds, lattice = __lattice, parameters = __params,
-            variables = $P._bind_edge_scope(__vars, __relationships, __bases),
+            variables = $P._bind_link_scope(__vars, __relationships, __bases),
             relations = __relations, energies = __energies, drives = __drives,
             constraints = __constraints, updates = __updates, equations = __equations,
             divisions = __divisions, relationships = __relationships, link_rules = __links,
@@ -533,7 +548,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
             $((inits ? (Expr(:kw, :initialization_eqs, :__init_eqs),) : ())...),
             $((convs ? (Expr(:kw, :converts, :__converts),) : ())...),
             $((trans ? (Expr(:kw, :transitions, :__transitions),) : ())...),
-            $((retires ? (Expr(:kw, :retirements, :__retirements),) : ())...),
+            $((removes ? (Expr(:kw, :removals, :__removals),) : ())...),
             $((creates ? (Expr(:kw, :creates, :__creates),) : ())...),
             $((coupled ? (Expr(:kw, :bcs, :__bcs),) : ())...),
             structural = $structural, metadata = $(
@@ -567,6 +582,10 @@ function _potts_model(name::Symbol, body::Expr, mod)
                 catch __e
                     # an error from inside a base propagates as the base raised it (D-133)
                     __base_failed[] || $P._prime_error(__e, $targets, __bases)
+                    __base_failed[] || $P._undefined_name_error(
+                        __e, $(QuoteNode(name)), $(QuoteNode(_body_names(body, parts))),
+                        __bases, $(parts.mod)
+                    )
                     rethrow()
                 end
                 $(
@@ -616,7 +635,7 @@ end
 const _DECLARING = (
     Symbol("@structural_parameters"), Symbol("@kinds"), Symbol("@parameters"),
     Symbol("@variables"),
-    Symbol("@extend"), Symbol("@relations"), Symbol("@observed"),
+    Symbol("@extend"), Symbol("@neighborhoods"), Symbol("@observed"),
     Symbol("@components"), Symbol("@relationship"),
     Symbol("@fields"), Symbol("@lattice"),
 )
@@ -685,7 +704,11 @@ function _prime_targets(parts::_Parts, body::Expr)
         haskey(parts.declared, Symbol(x, '′')) && continue
         sc = get(scopes, x, nothing)
         out[x] = if sc isa Symbol
-            sc in SCOPES ? _scope_description(sc, nothing) : _scope_description(:edge, sc)
+            if sc in SCOPE_KEYWORDS
+                _scope_description(sc, nothing)
+            else
+                _scope_description(:link, sc)
+            end
         else
             _with_article(what)
         end
@@ -694,8 +717,8 @@ function _prime_targets(parts::_Parts, body::Expr)
 end
 _with_article(what) = (first(what) in "aeiou" ? "an " : "a ") * what
 function _scope_description(role, rel)
-    if role === :edge
-        return rel === nothing ? "an edge variable" : "an edge variable of `$rel`"
+    if role === :link
+        return rel === nothing ? "a link variable" : "a link variable of `$rel`"
     else
         return "a $role variable"
     end
@@ -739,7 +762,7 @@ function _base_description(bases, x::Symbol)
         any(p -> named(info(p)), _p(b, :parameters)) && return "a parameter"
         x in _p(b, :kinds) && return "a kind"
         any(o -> named(info(o.lhs)), _p(b, :observed)) && return "an observed quantity"
-        haskey(_p(b, :relations), x) && return "a relation"
+        haskey(_p(b, :relations), x) && return "a neighborhood"
         any(r -> r.name === x, _p(b, :relationships)) && return "a relationship"
     end
     return nothing
@@ -770,6 +793,59 @@ function _prime_error(e, targets::Dict{Symbol, String}, bases)
             "`$n`: primes exist only for site/field variables (`y′` is the value of a " *
                 "site or field variable `y` at the other site of a contact pair), and `$x` \
                     is $what$hint"
+        )
+    )
+end
+
+# A name the model body reads that is not defined (a misspelled kind, `cells(drak)`) fails
+# the constructor with an `UndefVarError`; the constructor rethrows it as an error that
+# lists the model's names (#265 F23). Only a name written in the body and looked up as a
+# global of the module the model is defined in is translated: a local, or an undefined
+# name in a function of another module, keeps its `UndefVarError`.
+const _NAME_LABELS = (
+    "kind" => "kinds", "kind class" => "kind classes", "parameter" => "parameters",
+    "structural parameter" => "structural parameters", "variable" => "variables",
+    "field" => "fields", "observed quantity" => "observed quantities",
+    "neighborhood" => "neighborhoods", "relationship" => "relationships",
+    "component" => "components",
+)
+"""The names of the model body `body` for `_undefined_name_error`: the names it reads, and
+its declared names as `_names_text` groups (kinds in `@kinds` order, others sorted)."""
+function _body_names(body, parts::_Parts)
+    read = Set{Symbol}()
+    walk(ex) = ex isa Symbol ? push!(read, ex) : ex isa Expr && foreach(walk, ex.args)
+    walk(body)
+    groups = Pair{String, Vector{Symbol}}[]
+    for (what, label) in _NAME_LABELS
+        ns = what == "kind" ? copy(parts.kinds) :
+            sort!([k for (k, w) in parts.declared if w == what])
+        push!(groups, label => ns)
+    end
+    return (; read = Tuple(setdiff(read, keys(parts.declared))), groups)
+end
+
+"""
+Called by a `@potts_model` constructor that failed with `e`: if `e` is the `UndefVarError`
+of a name the model body reads (`names.read`), looked up as a global of `mod` (the module
+the model is defined in), throw an `ArgumentError` that lists the model's names, its
+bases' included. Otherwise return, and the caller rethrows `e`.
+"""
+function _undefined_name_error(e, model::Symbol, names, bases, mod::Module)
+    e isa UndefVarError && e.var isa Symbol && e.scope === mod && e.var in names.read ||
+        return nothing
+    groups = map(names.groups) do (label, declared)
+        ns = copy(declared)                   # (the constructor's constant)
+        for b in bases
+            label == "kinds" && append!(ns, _p(b, :kinds))
+            label == "parameters" && append!(ns, (info(x).name for x in _p(b, :parameters)))
+            label == "variables" && append!(ns, (info(x).name for x in _p(b, :variables)))
+        end
+        label => unique(ns)
+    end
+    throw(
+        ArgumentError(
+            "@potts_model $model: `$(e.var)` is not defined; it is not a name the model \
+                declares or a built-in" * _names_text(e.var, groups; also = BUILTIN_NAMES)
         )
     )
 end
@@ -967,19 +1043,20 @@ the target where `cond` holds (D-051 Q7). Compound writes read the previous valu
 function _neighbor_gen(l, phase)
     form = "a neighbor write is `(x[n] ~ … for n in R(target) if …)`"
     length(l.args) == 2 ||
-        throw(ArgumentError("$form, over one relation; got `$l`"))
+        throw(ArgumentError("$form, over one neighborhood; got `$l`"))
     body, spec = l.args
     cond = nothing
     if spec isa Expr && spec.head === :filter
         length(spec.args) == 2 ||
-            throw(ArgumentError("$form, over one relation; got `$l`"))
+            throw(ArgumentError("$form, over one neighborhood; got `$l`"))
         cond, spec = spec.args[1], spec.args[2]
     end
     (spec isa Expr && spec.head === :(=) && spec.args[1] isa Symbol) ||
         throw(ArgumentError("$form; got `$l`"))
     n, iter = spec.args
-    (iter isa Expr && iter.head === :call && length(iter.args) == 2) ||
-        throw(ArgumentError("$form: `n` runs over a relation at the target; got `$iter`"))
+    (iter isa Expr && iter.head === :call && length(iter.args) == 2) || throw(
+        ArgumentError("$form: `n` runs over a neighborhood at the target; got `$iter`")
+    )
     body isa Expr && body.head in _COMPOUND &&
         (body = first(only(_combine_compound([(body, nothing)]))))
     isassign = body isa Expr && body.head === :call && body.args[1] === :~ &&
@@ -1145,13 +1222,21 @@ function _section!(parts, sec, args, ln = nothing)
             decl isa Expr && decl.head === :call && length(decl.args) == 2 || throw(
                 ArgumentError(
                     "variables are declared with a scope: `x(site)`, `x(cell)`, " *
-                        "`x(model)`, `e(edge)` or `e(rel)` for an edge variable of " *
+                        "`x(model)`, `e(link)` or `e(rel)` for a link variable of " *
                         "`@relationship rel`; a field is a dependent variable of a " *
                         "PDESystem, `@variables c(..) = 0.5 [bounds = (0, 1)]`, coupled \
                             into the model with `@fields`"
                 )
             )
             k, scope = decl.args
+            # the link scope keyword `edge` was renamed `link` in v0.5 (D-394)
+            scope === :edge && throw(
+                ArgumentError(
+                    "variable `$k(edge)`: the scope of a link variable is `link` (renamed \
+                        from `edge` in v0.5): `$k(link)` for the model's only \
+                        relationship, or `$k(rel)` for `@relationship rel`"
+                )
+            )
             _declare!(parts, k, "variable")
             # `= default, [options…]`; a tuple without an options vector is the default
             # itself
@@ -1280,10 +1365,10 @@ function _section!(parts, sec, args, ln = nothing)
             code, :(__lattice = $(_replace_call(only(args), :Lattice, :($P.lattice_spec)))),
             :($P._set_dim!(length(__lattice.dims)))
         )
-    elseif sec === Symbol("@relations")
+    elseif sec === Symbol("@neighborhoods")
         for l in _lines(args)
             k = l.args[1]
-            k === :contact || _declare!(parts, k, "relation")
+            k === :contact || _declare!(parts, k, "neighborhood")
             push!(
                 code, :(__relations[$(QuoteNode(k))] = $(l.args[2])),
                 :($k = $P.RelationRef($(QuoteNode(k))))
@@ -1291,9 +1376,21 @@ function _section!(parts, sec, args, ln = nothing)
         end
     elseif sec === Symbol("@energy")
         for (l, lln) in _lines_ln(args, ln)
+            _is_links(l, :edges) && throw(_old_edges_error(l))
+            _is_interfaces(l) && (l = _interface_calls(l))
             e = _located_push(:__energies, :($P.energy($(rewrite(l)))), lln)
             push!(
-                code, _is_edges(l) ? _edge_scope(e) : _is_angles(l) ? _angle_scope(e) : e
+                code, _copy_scope(
+                    if _is_links(l)
+                        _link_scope(e)
+                    elseif _is_angles(l)
+                        _angle_scope(e)
+                    elseif _is_interfaces(l)
+                        _interface_scope(e)
+                    else
+                        e
+                    end
+                )
             )
         end
     elseif sec === Symbol("@observed")
@@ -1332,7 +1429,7 @@ function _section!(parts, sec, args, ln = nothing)
         kw = [Expr(:kw, o, rewrite(v)) for (o, v) in opts]
         push!(
             code,
-            _edge_scope(
+            _link_scope(
                 _located_push(
                     :__links,
                     :(
@@ -1349,7 +1446,11 @@ function _section!(parts, sec, args, ln = nothing)
         foreach(
             ((l, lln),) -> push!(
                 code,
-                _located_push(:__drives, :($P.drive($(rewrite(_replace_copy(l))))), lln)
+                _copy_scope(
+                    _located_push(
+                        :__drives, :($P.drive($(rewrite(_replace_copy(l))))), lln
+                    )
+                )
             ),
             _lines_ln(args, ln)
         )
@@ -1358,7 +1459,9 @@ function _section!(parts, sec, args, ln = nothing)
             ((l, lln),) ->
             push!(
                 code,
-                _located_push(:__constraints, :($P.constraint($(rewrite(l)))), lln)
+                _copy_scope(
+                    _located_push(:__constraints, :($P.constraint($(rewrite(l)))), lln)
+                )
             ),
             _lines_ln(args, ln)
         )
@@ -1385,7 +1488,8 @@ function _section!(parts, sec, args, ln = nothing)
             else
                 :($P.update($phase, $every, $l))
             end
-            push!(code, _edge_scope(_located_push(:__updates, update, lln)))
+            e = _link_scope(_located_push(:__updates, update, lln))
+            push!(code, sec === Symbol("@on_copy") ? _copy_scope(e) : e)
         end
     elseif sec === Symbol("@equations")
         # cell and model equations; a field's equation is refused when the line is built
@@ -1504,7 +1608,7 @@ function _section!(parts, sec, args, ln = nothing)
     elseif sec === Symbol("@divide")
         domain = args[1]
         opts, rules = _options(args[2:end])
-        kw = [Expr(:kw, k, k === :along ? _divide_along(v) : rewrite(v)) for (k, v) in opts]
+        kw = [Expr(:kw, k, _divide_plane(k, v)) for (k, v) in opts]
         push!(
             code,
             _located_push(
@@ -1512,12 +1616,12 @@ function _section!(parts, sec, args, ln = nothing)
                 :($P.divide($domain, $(map(rewrite, rules)...); $(kw...))), ln
             )
         )
-    elseif sec === Symbol("@transition") || sec === Symbol("@retire")
+    elseif sec === Symbol("@transition") || sec === Symbol("@remove")
         isempty(args) && throw(
             ArgumentError(
                 "$sec takes a domain and `when = condition`, such as " *
                     (
-                    sec === Symbol("@retire") ? "`@retire cells(a) when = volume < 2`" :
+                    sec === Symbol("@remove") ? "`@remove cells(a) when = volume < 2`" :
                         "`@transition cells(a) => b when = volume > 50`"
                 )
             )
@@ -1525,10 +1629,10 @@ function _section!(parts, sec, args, ln = nothing)
         domain = args[1]
         opts, rules = _options(map(_lift_compound, args[2:end]))
         kw = [Expr(:kw, k, rewrite(v)) for (k, v) in opts]
-        # the updates `x[ref] += value` of `@retire` (`writes`)
+        # the updates `x[ref] += value` of `@remove` (`writes`)
         writes = Any[]
         for r in filter(_is_compound_write, rules)
-            sec === Symbol("@retire") || throw(
+            sec === Symbol("@remove") || throw(
                 ArgumentError(
                     "$sec: `$r` is a compound write; a transition sets a value with \
                         `x => value`"
@@ -1539,7 +1643,7 @@ function _section!(parts, sec, args, ln = nothing)
         end
         rules = filter(!_is_compound_write, rules)
         isempty(writes) || push!(kw, Expr(:kw, :writes, :(Any[$(writes...)])))
-        list, f = sec === Symbol("@retire") ? (:__retirements, :retire) :
+        list, f = sec === Symbol("@remove") ? (:__removals, :remove) :
             (:__transitions, :transition)
         push!(
             code,
@@ -1585,7 +1689,8 @@ function _section!(parts, sec, args, ln = nothing)
         end
         isempty(listed) && throw(ArgumentError("@schedule lists at least one phase"))
         # the canonical phases are checked here; a name that is none of them may be a
-        # `@convert` pass (this model's or a base's), checked when the model is compiled
+        # `@convert_sites` pass (this model's or a base's), checked when the model is
+        # compiled
         if all(n -> n in SCHEDULE_PHASES, _schedule_flat(listed))
             _placed_schedule(listed)
         else
@@ -1606,7 +1711,7 @@ function _section!(parts, sec, args, ln = nothing)
             ),
             :(append!(__schedule, Any[$(items...)]))
         )
-    elseif sec === Symbol("@convert")
+    elseif sec === Symbol("@convert_sites")
         push!(code, _convert_section(args, ln))
     elseif sec === Symbol("@description")
         length(args) == 1 ||
@@ -1628,14 +1733,14 @@ function _section!(parts, sec, args, ln = nothing)
         ex = _replace_call(
             ex, :MetropolisHastings, :($P.sweep_spec), QuoteNode(:metropolis_hastings)
         )
-        push!(code, :(__sweep = $(rewrite(ex))))
+        push!(code, :(__sweep = $(_copy_scope(rewrite(ex)))))
     end
     return parts
 end
 
-# `@convert name domain begin … end` (R8, D-233): the block's keys `from`, `to`, `at`, `p`,
-# its `transfer(…)` calls and compound writes, evaluated with `from` and `to` bound to the
-# pass's cells (`created` is a DSL name)
+# `@convert_sites name domain begin … end` (R8, D-233): the block's keys `from`, `to`, `at`,
+# `p`, its `transfer(…)` calls and compound writes, evaluated with `from` and `to` bound to
+# the pass's cells (`created` is a DSL name)
 function _convert_section(args, ln)
     P = :(Potts)
     (
@@ -1643,7 +1748,7 @@ function _convert_section(args, ln)
             args[3].head === :block
     ) || throw(
         ArgumentError(
-            "@convert takes a name, a domain and a block: `@convert protrusion \
+            "@convert_sites takes a name, a domain and a block: `@convert_sites protrusion \
                 clusters(cytoplasm) begin to = sibling(k); p = … end`"
         )
     )
@@ -1655,7 +1760,7 @@ function _convert_section(args, ln)
     for (l, _) in _lines_ln(Any[blk], ln)
         if l isa Expr && l.head === :(=) && l.args[1] in (:from, :to, :at, :p)
             k = l.args[1]
-            k in seen && throw(ArgumentError("@convert $name: `$k` is given twice"))
+            k in seen && throw(ArgumentError("@convert_sites $name: `$k` is given twice"))
             push!(seen, k)
             push!(kws, Expr(:kw, k, rewrite(_strip(l.args[2]))))
         elseif l isa Expr && l.head === :call && l.args[1] === :transfer
@@ -1666,7 +1771,8 @@ function _convert_section(args, ln)
         else
             throw(
                 ArgumentError(
-                    "@convert $name: `$l` is not a line of the block; write `from = …`, " *
+                    "@convert_sites $name: `$l` is not a line of the block; write " *
+                        "`from = …`, " *
                         "`to = …`, `at = …`, `p = …`, `transfer(x, from => to, per_site = \
                             …)` or a compound write `x[to] += …`"
                 )
@@ -1706,9 +1812,9 @@ function _replace_call(ex, from, to, extra...)
     return Expr(:call, to, params..., extra..., rest...)
 end
 
-# Edge-scoped statements see the link endpoints `a`, `b` (bound only there). No
+# Link-scoped statements see the link endpoints `a`, `b` (bound only there). No
 # declaration can be named `a`/`b` (`_ENDPOINT_NAMES`), so nothing is shadowed.
-function _edge_scope(ex)
+function _link_scope(ex)
     return :(
         let a = Potts.B.a, b = Potts.B.b
             $ex
@@ -1716,7 +1822,7 @@ function _edge_scope(ex)
     )
 end
 
-function _is_edges(l, domain = :edges)
+function _is_links(l, domain = :links)
     return l isa Expr && l.head === :call && l.args[1] === :(=>) &&
         l.args[2] isa Expr && l.args[2].head === :call && l.args[2].args[1] === domain
 end
@@ -1731,7 +1837,67 @@ function _angle_scope(ex)
         end
     )
 end
-_is_angles(l) = _is_edges(l, :angles)
+_is_angles(l) = _is_links(l, :angles)
+
+# `edges(rel) => E` was renamed `links(rel) => E` in v0.5 (D-394)
+function _old_edges_error(l)
+    d = l.args[2]
+    rel = length(d.args) == 2 ? string(d.args[2]) : "rel"
+    return ArgumentError(
+        "@energy: `$d` is not an energy domain; the links of a relationship are \
+            `links($rel) => …` (renamed from `edges` in v0.5)"
+    )
+end
+
+# `interfaces` terms see the pair `a`, `b`, its link count `common_surface_area` and its
+# mean contact point `interface_centroid` (bound only there; reserved like `a`, `b`)
+function _interface_scope(ex)
+    return :(
+        let a = Potts.B.a, b = Potts.B.b,
+                common_surface_area = Potts.B.common_surface_area,
+                interface_centroid = Potts.B.interface_centroid
+            $ex
+        end
+    )
+end
+_is_interfaces(l) = _is_links(l, :interfaces)
+# The copy-time scopes (energy terms, drives, constraints, @on_copy, the temperature) see
+# `common_surface_area` as the built-in of `interfaces` terms, which `_check_names` refuses
+# outside them. A call there (`common_surface_area(id, n)`, the between-sweep form of
+# #172) is read as the bare built-in, so it gets the same typed refusal; an `interfaces`
+# line has had its calls resolved already (`_interface_calls`). The between-sweep scopes
+# leave the name to `common_surface_area(a, b)` (#172, D-392).
+function _copy_scope(ex)
+    return :(
+        let common_surface_area = Potts.B.common_surface_area
+            $(_copy_calls(ex))
+        end
+    )
+end
+function _copy_calls(ex)
+    ex isa Expr || return ex
+    ex.head === :call && ex.args[1] === :common_surface_area && return :common_surface_area
+    return Expr(ex.head, map(_copy_calls, ex.args)...)
+end
+# In an `interfaces` term, `common_surface_area(a, b)` and `common_surface_area(b, a)` are
+# the bare `common_surface_area`; other arguments are refused when the model is built
+function _interface_calls(ex)
+    ex isa Expr || return ex
+    if ex.head === :call && ex.args[1] === :common_surface_area
+        length(ex.args) == 3 && Set(ex.args[2:3]) == Set([:a, :b]) &&
+            return :common_surface_area
+        return :(
+            throw(
+                ArgumentError(
+                    "in an `interfaces` term, `common_surface_area` is the link count of \
+                        the pair: write `common_surface_area` or \
+                        `common_surface_area(a, b)`"
+                )
+            )
+        )
+    end
+    return Expr(ex.head, map(_interface_calls, ex.args)...)
+end
 
 function _replace_copy(ex)
     if ex isa Expr && ex.head === :call && ex.args[1] === :(=>) && ex.args[2] === :copy
@@ -1741,7 +1907,7 @@ function _replace_copy(ex)
     end
 end
 
-# a compound write `x += v` or `x -= v` (the updates of `@retire`)
+# a compound write `x += v` or `x -= v` (the updates of `@remove`)
 _is_compound_write(x) = x isa Expr && x.head in (:+=, :-=) && length(x.args) == 2
 
 # `when = c, sites => r, x[r] += v` parses as `when = ((c, sites => r, x[r]) += v)`: an
@@ -1772,12 +1938,31 @@ function _create_at(v)
     return :(Potts._create_sphere($(rewrite(v.args[2])), $(rewrite(v.args[3]))))
 end
 
-# The plane of `@divide … along = normal(v)`: the normal vector `v`, a cell-scope vector
-# expression (`Potts._along_normal`). `normal` is syntax of `along` only, not a DSL name, so
-# a structural parameter may still be called `normal` (`along = normal`).
-function _divide_along(v)
-    v isa Expr && v.head === :call && v.args[1] === :normal || return rewrite(v)
-    return :(Potts._along_normal($(map(rewrite, v.args[2:end])...)))
+# The plane of `@divide`: `along = plane` or `normal = v` (D-394). The wrapper `normal(v)`
+# is not syntax: `along = normal(v)` and `normal = normal(v)` are refused with the keyword
+# `normal = v`. A structural parameter may still be called `normal` (`normal = normal`).
+function _divide_plane(k, v)
+    # `normal = ()` or `along = ()`: no plane (#265)
+    if k in (:along, :normal) && v == Expr(:tuple)
+        throw(
+            ArgumentError(
+                "@divide: `$k = ()` gives no plane; give the normal vector, one number \
+                    per lattice axis (`normal = (1.0, 0.0)`), or a named plane \
+                    (`along = minor_axis()`, the default, `major_axis()` or \
+                    `RandomPlane()`)"
+            )
+        )
+    end
+    if k in (:along, :normal) && v isa Expr && v.head === :call && v.args[1] === :normal
+        arg = length(v.args) == 2 ? string(v.args[2]) : "v"
+        throw(
+            ArgumentError(
+                "@divide: the wrapper `normal(v)` is not a plane; give the normal \
+                    vector with the keyword `normal`: `normal = $arg`"
+            )
+        )
+    end
+    return rewrite(v)
 end
 
 # `when = a, along = b, x => 1` arrives as nested `=`/tuple chains; flatten to options +
@@ -1793,6 +1978,8 @@ function _options(args)
     )
     function flatvalue(v)
         v isa Expr && v.head === :tuple || return flatitems(v)
+        # `k = ()`: the empty tuple is the value (no element would carry it)
+        isempty(v.args) && return push!(toks, v)
         i = something(findfirst(isrule, v.args), length(v.args) + 1)
         lead = v.args[1:(i - 1)]
         isempty(lead) || push!(toks, length(lead) == 1 ? lead[1] : Expr(:tuple, lead...))
@@ -2073,6 +2260,12 @@ Make user syntax symbolic: `x[i…]` → `_index`, `&&`/`||`/`!` → symbolic lo
 `fold(body for n in R(s) if cond)` → a relation gather.
 """
 function rewrite(ex)
+    # `interface_links` is reserved (D-386): every use, indexed or in arithmetic too, is
+    # the typed refusal when the model is built
+    ex === :interface_links && return :(throw(Potts._interface_links_error()))
+    # a bare `common_surface_area` is the built-in of `interfaces` terms (bound by their
+    # `let`) and a typed refusal elsewhere (`_bare_csa`); a call keeps its head (#172)
+    ex === :common_surface_area && return :(Potts._bare_csa(common_surface_area))
     ex isa Expr || return ex
     P = :(Potts)
     h = ex.head
@@ -2137,7 +2330,8 @@ function rewrite(ex)
         return ex
     elseif h === :call
         # a bare `pieces` argument is the cell-scope built-in; a call keeps its head
-        return Expr(h, rewrite(ex.args[1]), map(_rewrite_arg, ex.args[2:end])...)
+        f = ex.args[1] === :common_surface_area ? ex.args[1] : rewrite(ex.args[1])
+        return Expr(h, f, map(_rewrite_arg, ex.args[2:end])...)
     end
     return Expr(h, map(_rewrite_arg, ex.args)...)
 end
@@ -2220,7 +2414,7 @@ function _rewrite_gather(fold, gen, params = nothing)
     )
 end
 
-"""A named relation declared in `@relations`."""
+"""A named neighborhood declared in `@neighborhoods`."""
 struct RelationRef
     name::Symbol
 end

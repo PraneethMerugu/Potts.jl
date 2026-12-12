@@ -103,12 +103,12 @@ cs_site_op() = (op = cs_threshold_op(); [op[1], op[2], :h => cs_site_values()])
 
 # The other sums over sites. Weighted surfaces after divisions (the device
 # lifecycle's recomputes), cluster surfaces of a weighted relation, and the compound
-# writes of a `@convert` pass.
+# writes of a `@convert_sites` pass.
 const CS_W = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
 @potts_model CsWSurf begin
     @kinds medium A
     @lattice Lattice((120, 120); boundary = Periodic(), neighborhood = CS_W)
-    @relations contact = CS_W
+    @neighborhoods contact = CS_W
     @energy begin
         cells => (volume - 40.0)^2 + 0.2 * (surface - 70.0)^2
         contacts => 3.0 * weight * (kind != neighbor_kind)
@@ -141,7 +141,7 @@ end
             ifelse(cluster[owner] == cluster[neighbor_owner], 2.0, J[kind, neighbor_kind])
         clusters(cytoplasm) => 0.1 * (cluster_surface - 30.0)^2
     end
-    @divide clusters(cytoplasm) when = cluster_volume >= 60, along = (1.0, 0.0)
+    @divide clusters(cytoplasm) when = cluster_volume >= 60, normal = (1.0, 0.0)
     @sweep Metropolis(; temperature = 10.0)
 end
 function cs_wcomp_op()
@@ -161,8 +161,8 @@ function cs_wcomp_op()
     ]
 end
 
-# `@convert` compound writes with non-dyadic values over 6 decades, into a model and a cell
-# variable that the energy reads
+# `@convert_sites` compound writes with non-dyadic values over 6 decades, into a model and a
+# cell variable that the energy reads
 @potts_model CsConv begin
     @kinds medium cytoplasm lamellipodium
     @parameters J[kind, kind] = [0 16 16; 16 2 0; 16 0 2]
@@ -176,7 +176,7 @@ end
         cells(cytoplasm, lamellipodium) => (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.0
         p = ifelse(mcs == 3, 1.0, 0.0)
@@ -224,7 +224,7 @@ function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs =
         CorePotts._FLOAT_ATOMICS[] = false
     end
 end
-# [σ, tot, V_target] of the `@convert` model alone (the five-runs test on a device)
+# [σ, tot, V_target] of the `@convert_sites` model alone (the five-runs test on a device)
 function cs_conv_digests(backend = CorePotts.CPU(); ctl::Bool = false)
     CorePotts._FLOAT_ATOMICS[] = ctl
     try

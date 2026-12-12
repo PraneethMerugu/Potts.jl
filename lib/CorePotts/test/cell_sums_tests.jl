@@ -285,7 +285,7 @@ end
                 CorePotts._FLOAT_ATOMICS[] = ctl
                 try
                     @test ContactPhase(:touch)(st, nothing, ctx, RNGKey(0), 0, CPU()) ==
-                        (ctl ? 5 : 6)
+                        (ctl ? 6 : 7)
                 finally
                     CorePotts._FLOAT_ATOMICS[] = false
                 end

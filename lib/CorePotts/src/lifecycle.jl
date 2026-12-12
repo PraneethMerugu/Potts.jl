@@ -178,7 +178,7 @@ end
               sums = (), mins = (), every = 1,
               cluster_normal = normal, cluster_divide! = divide!, rules = false,
               before = nothing, release = nothing, owner_changed = nothing,
-              daughter_kind = parent_kind, retire = nothing, create = nothing)
+              daughter_kind = parent_kind, remove = nothing, create = nothing)
 
 Construct the lifecycle of a model: cell division, removal, kind transition and creation.
 
@@ -239,6 +239,14 @@ the copy order.
   [`CanonicalSide`](@ref)). Wrap a normal in [`SidedPlane`](@ref) with
   [`RandomSide()`](@ref RandomSide) to give the daughter a random side, or pass a
   [`RuledPlane`](@ref) (with `rules = true`) to give each rule its own plane and side.
+  The normal is evaluated before a slot is allocated (D-385). A zero normal skips the
+  division: no slot, no state rule, no count in `divisions`; it is counted in
+  `stats.lifecycle.zero_normal_skips` (the first skip of a run warns), and the cell may
+  divide in a later MCS. A NaN or ±Inf component also skips it, and the run throws a
+  [`DivisionNormalError`](@ref) at the next host read point. A transitioning cell whose
+  division is skipped still transitions. A skipped cluster division (`cluster_normal`)
+  is counted once, at the root, and still claims its members: none of them divides in
+  that MCS (their own divisions are dropped, not counted; their transitions run).
 - `kind`: `kind(st, p, ctx, key, mcs, c) -> Int32`, the destination kind of a transition.
   The default keeps the cell's kind. With `rules = true` it takes the rule index as a
   seventh argument.
@@ -302,7 +310,7 @@ the copy order.
   `i` whose owner the lifecycle changes (a removed cell's sites, a daughter's sites), for
   example to reset site variables declared `clear_on_ownership_change`. It writes only
   site `i`'s own site values. Copy hooks (`@on_copy`) never run from the lifecycle.
-- `retire = nothing`: a [`RetireTo`](@ref), the destination of a removed cell's sites
+- `remove = nothing`: a [`RemoveTo`](@ref), the destination of a removed cell's sites
   and the updates of that destination's columns. Without it, the sites of every removed
   cell go to the medium.
 - `create = nothing`: a [`CreateCells`](@ref), the cells created at site sets in their own
@@ -333,7 +341,7 @@ struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE, 
     owner_changed::OC
     daughter_kind::DK           # the kind of a division's daughter
     transition!::TX             # the state rule of a transitioning cell
-    retire::RE                  # the destination of a removed cell's sites, or `nothing`
+    remove::RE                  # the destination of a removed cell's sites, or `nothing`
     create::CR                  # the cells created at site sets, or `nothing`
 end
 function Lifecycle(
@@ -341,15 +349,15 @@ function Lifecycle(
         sums::Tuple = (), mins::Tuple = (), every::Integer = 1, cluster_normal = normal,
         cluster_divide! = divide!,
         rules::Bool = false, before = nothing, release = nothing, owner_changed = nothing,
-        daughter_kind = parent_kind, transition! = no_transition_rule, retire = nothing,
+        daughter_kind = parent_kind, transition! = no_transition_rule, remove = nothing,
         create = nothing
     )
     all(x -> x isa SiteSum, sums) ||
         throw(ArgumentError("`sums` must be a tuple of `SiteSum`"))
     all(x -> x isa SiteMin, mins) ||
         throw(ArgumentError("`mins` must be a tuple of `SiteMin`"))
-    retire === nothing || retire isa RetireTo ||
-        throw(ArgumentError("`retire` must be a `RetireTo` or `nothing`"))
+    remove === nothing || remove isa RemoveTo ||
+        throw(ArgumentError("`remove` must be a `RemoveTo` or `nothing`"))
     create === nothing || create isa CreateCells ||
         throw(ArgumentError("`create` must be a `CreateCells` or `nothing`"))
     rules || !(normal isa RuledPlane || cluster_normal isa RuledPlane) || throw(
@@ -367,7 +375,7 @@ function Lifecycle(
     return Lifecycle(
         trigger, normal, cluster_normal, kind, divide!, cluster_divide!,
         (; sums, mins), Int(every), Val(rules), before,
-        release, owner_changed, daughter_kind, transition!, retire, create
+        release, owner_changed, daughter_kind, transition!, remove, create
     )
 end
 
@@ -432,7 +440,7 @@ with declared `sums` and `mins` (an `ArgumentError`).
 # Returns
 - A `CreateCells`.
 
-See also [`Lifecycle`](@ref), [`RetireTo`](@ref).
+See also [`Lifecycle`](@ref), [`RemoveTo`](@ref).
 """
 struct CreateCells{K <: Tuple, F <: Tuple, TR, IN, SE, CO}
     kinds::K
@@ -470,10 +478,10 @@ The default `set!` of a [`CreateCells`](@ref): no rule value.
 @inline no_create_set(st, p, ctx, key, mcs, d, j) = nothing
 
 """
-    RetireTo(to; value! = no_retire_value, add! = no_retire_add, columns = ())
+    RemoveTo(to; value! = no_remove_value, add! = no_remove_add, columns = ())
 
-The destination of the sites of a removed cell, for `Lifecycle(…; retire)`, and the
-updates of that destination's columns (`@retire … sites => ref, x[ref] += value`).
+The destination of the sites of a removed cell, for `Lifecycle(…; remove)`, and the
+updates of that destination's columns (`@remove … sites => ref, x[ref] += value`).
 
 In each checked MCS, `to` gives the destination `t` of every cell `c` whose event is
 [`EVENT_REMOVE`](@ref), from the state before the round. The sites of `c` go to `t`,
@@ -483,7 +491,7 @@ which keeps its kind and adds them to its trackers. The medium (0), an id outsid
 Chains resolve at once: when `t` is also removed in the round, the sites go on to `t`'s
 destination. The lifecycle follows at most 16 links to the first cell that is not removed.
 When the 16th link still ends at a removed cell (a cycle, or a longer chain), the sites go
-to the medium, and `stats.lifecycle.retire_unresolved` counts the cell. The result does
+to the medium, and `stats.lifecycle.remove_unresolved` counts the cell. The result does
 not depend on cell numbers or on the schedule.
 
 The updates are applied in cell order. `value!` stores the increments of `c` (from its
@@ -499,47 +507,47 @@ uses the joined moments.
   `rule` is the rule index of `c`'s event (0 without rule-carrying events).
 
 # Keywords
-- `value! = no_retire_value`: `value!(st, p, ctx, key, mcs, c, vals, k, rule)`, writes
+- `value! = no_remove_value`: `value!(st, p, ctx, key, mcs, c, vals, k, rule)`, writes
   the increments of removed cell `c` at list position `k` into the buffers `vals` (a
   `NamedTuple` by column name, with the column's element type).
-- `add! = no_retire_add`: `add!(st, p, ctx, key, mcs, t, vals, k, rule)`, adds the
+- `add! = no_remove_add`: `add!(st, p, ctx, key, mcs, t, vals, k, rule)`, adds the
   increments at list position `k` to destination `t`'s columns. It writes only cell `t`'s
   columns.
 - `columns = ()`: the names of the cell columns that the updates write (one buffer each).
 
 # Returns
-- A `RetireTo`.
+- A `RemoveTo`.
 
-A model with the `pieces` trackers cannot use a `RetireTo`: the site walk labels only the
+A model with the `pieces` trackers cannot use a `RemoveTo`: the site walk labels only the
 destinations that are themselves walked (an `ArgumentError` when the pipeline is built).
 
 See also [`Lifecycle`](@ref), [`EVENT_REMOVE`](@ref).
 """
-struct RetireTo{TO, VA, AD, C <: Tuple}
+struct RemoveTo{TO, VA, AD, C <: Tuple}
     to::TO
     value!::VA
     add!::AD
     columns::C
 end
-function RetireTo(to; value! = no_retire_value, add! = no_retire_add, columns::Tuple = ())
+function RemoveTo(to; value! = no_remove_value, add! = no_remove_add, columns::Tuple = ())
     all(x -> x isa Symbol, columns) ||
         throw(ArgumentError("`columns` must be a tuple of cell column names"))
     allunique(columns) || throw(ArgumentError("`columns` names a column twice"))
-    return RetireTo(to, value!, add!, columns)
+    return RemoveTo(to, value!, add!, columns)
 end
 
 """
-    no_retire_value(st, p, ctx, key, mcs, c, vals, k, rule)
+    no_remove_value(st, p, ctx, key, mcs, c, vals, k, rule)
 
-The default `value!` of a [`RetireTo`](@ref): no increments.
+The default `value!` of a [`RemoveTo`](@ref): no increments.
 """
-@inline no_retire_value(st, p, ctx, key, mcs, c, vals, k, rule) = nothing
+@inline no_remove_value(st, p, ctx, key, mcs, c, vals, k, rule) = nothing
 """
-    no_retire_add(st, p, ctx, key, mcs, t, vals, k, rule)
+    no_remove_add(st, p, ctx, key, mcs, t, vals, k, rule)
 
-The default `add!` of a [`RetireTo`](@ref): no update.
+The default `add!` of a [`RemoveTo`](@ref): no update.
 """
-@inline no_retire_add(st, p, ctx, key, mcs, t, vals, k, rule) = nothing
+@inline no_remove_add(st, p, ctx, key, mcs, t, vals, k, rule) = nothing
 
 """
     SiteSum(sum::Symbol, values::Symbol)
@@ -873,10 +881,10 @@ A division plane that depends on the rule that fired: `f(st, p, ctx, key, mcs, c
 -> NTuple{N, T}` gets the index `rule` of the event (see [`ruled_event`](@ref)), so the
 rules of one [`Lifecycle`](@ref) can divide on different planes and sides. `T` is the
 state's float type (`Float32` on a device without doubles). The normal need not be a unit
-vector: only its direction counts, and a zero normal moves no site. `f` applies the side
-itself (for example with [`random_side`](@ref)); [`SidedPlane`](@ref) refuses a
-`RuledPlane`. A cluster division evaluates it at the
-root with the root's rule.
+vector: only its direction counts. A zero normal skips the division, and a NaN or ±Inf
+component fails the run (see the `normal` keyword of [`Lifecycle`](@ref)). `f` applies
+the side itself (for example with [`random_side`](@ref)); [`SidedPlane`](@ref) refuses a
+`RuledPlane`. A cluster division evaluates it at the root with the root's rule.
 
 It needs rule-carrying events: a `Lifecycle` with a `RuledPlane` as `normal` or
 `cluster_normal` needs `rules = true`.
@@ -947,7 +955,7 @@ julia> l = Lattice((5, 5)); σ = zeros(Int32, 5, 5); σ[2:4, 3] .= 1;
 
 julia> cell = merge((; volume = Int32[3]), init_moments(σ, l, 1));
 
-julia> principal_axis(Float64, cell, l, 1, 1)
+julia> CorePotts.principal_axis(Float64, cell, l, 1, 1)
 (1.0, 0.0)
 ```
 """
@@ -1056,22 +1064,43 @@ function LifecycleCache(backend, st, q)
     return LifecycleCache(D)
 end
 
+"""
+    LifecycleStats
+
+The lifecycle counters of a run (`stats.lifecycle` of a solution or an integrator), summed
+over its MCS.
+
+- `divisions`: divisions with a daughter. `empty_daughters` counts those whose daughter
+  got no site, for example a 1-site cell (known only after the split).
+- `zero_normal_skips`: divisions skipped because the normal of their plane was the zero
+  vector (D-385). A skipped division takes no slot, runs no state rule and is not in
+  `divisions`; the cell may divide in a later MCS. The first skip of a run warns. A
+  normal with a NaN or ±Inf component throws [`DivisionNormalError`](@ref) instead.
+- `removals`, `transitions`: removed cells and kind transitions.
+- `deferred`: events that waited for a later MCS (no free slot, or the round's site walk
+  was full).
+- The other fields count `@convert_sites` slot events, lost division records, removal chains
+  that did not resolve, and `@create` outcomes (see the comments in the source).
+"""
 Base.@kwdef mutable struct LifecycleStats
     divisions::Int = 0
     removals::Int = 0
     transitions::Int = 0
     deferred::Int = 0
     empty_daughters::Int = 0
-    # `@convert` (`ConvertPass`): the slot events deferred because no slot was free, and
-    # the candidates that waited because the round's regions passed the site walk's bound
+    # divisions skipped because their plane's normal was the zero vector (D-385)
+    zero_normal_skips::Int = 0
+    # `@convert_sites` (`ConvertPass`): the slot events deferred because no slot was free,
+    # and the candidates that waited because the round's regions passed the site walk's
+    # bound
     conversions_deferred::Int = 0
     conversions_waited::Int = 0
     # division records lost because the event log was full (an internal error;
     # `division_log` refuses an incomplete log)
     log_lost::Int = 0
-    # removed cells whose destination chain (`RetireTo`) did not end within 16 links (a
+    # removed cells whose destination chain (`RemoveTo`) did not end within 16 links (a
     # cycle or a longer chain): their sites went to the medium
-    retire_unresolved::Int = 0
+    remove_unresolved::Int = 0
     # `CreateCells` (`@create`): the cells created; the sites a creation skipped because
     # their owner was in an event of the MCS; the creations that took no site (not born,
     # D-066); and the creations that found no free slot
@@ -1079,6 +1108,48 @@ Base.@kwdef mutable struct LifecycleStats
     create_skipped::Int = 0
     create_empty::Int = 0
     create_deferred::Int = 0
+end
+
+# The counters with their names (#265 F7): on one line as the keyword constructor writes
+# them, in the REPL one per line
+function Base.show(io::IO, s::LifecycleStats)
+    print(io, "LifecycleStats(")
+    join(io, ("$f = $(getfield(s, f))" for f in fieldnames(LifecycleStats)), ", ")
+    return print(io, ")")
+end
+function Base.show(io::IO, ::MIME"text/plain", s::LifecycleStats)
+    print(io, "LifecycleStats:")
+    w = maximum(f -> textwidth(string(f)), fieldnames(LifecycleStats))
+    for f in fieldnames(LifecycleStats)
+        print(io, "\n  ", rpad(string(f), w), "  ", getfield(s, f))
+    end
+    return nothing
+end
+
+"""
+    DivisionNormalError(divisions, t)
+
+The exception thrown at a host read point when the normal of a division plane had a NaN or
+±Inf component (D-385). The kernels count such divisions instead of throwing; each was
+skipped. A zero normal is not an error: the division is skipped and counted in
+`stats.lifecycle.zero_normal_skips`.
+
+# Fields
+- `divisions::Int`: the divisions with a non-finite normal since the last read point.
+- `t::Int`: the MCS of the read point (the divisions happened at or before it).
+
+See also [`Lifecycle`](@ref).
+"""
+struct DivisionNormalError <: Exception
+    divisions::Int
+    t::Int
+end
+function Base.showerror(io::IO, e::DivisionNormalError)
+    return print(
+        io, "lifecycle: $(e.divisions) division(s) by MCS $(e.t) had a division-plane \
+        normal with a NaN or ±Inf component; the run fails (a zero normal skips the \
+        division instead)"
+    )
 end
 
 """

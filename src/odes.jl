@@ -130,8 +130,8 @@ function _compile_odes(sys::PottsSystem)
                 )
             )
             if !(i.role in _ODE_SCOPES)
-                role = if i.role in (:site, :field, :edge)
-                    "a $(i.role) variable"
+                role = if i.role in (:site, :field, :link)
+                    _role_noun(i.role)
                 elseif i.role === :param
                     "a parameter"
                 else
@@ -211,7 +211,7 @@ function _compile_odes(sys::PottsSystem)
     return _replace(
             sys; variables, equations, observed, energies = m.energies, drives = m.drives,
             constraints = m.constraints, updates = m.updates, divisions = m.divisions,
-            transitions = m.transitions, retirements = m.retirements, creates = m.creates,
+            transitions = m.transitions, removals = m.removals, creates = m.creates,
             converts = m.converts, link_rules = m.link_rules, discrete = m.discrete,
             sweep = m.sweep,
             sources = merge(srcs, m.sources, src)

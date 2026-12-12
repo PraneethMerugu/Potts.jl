@@ -163,15 +163,23 @@ function _observed_build(info::PottsModelInfo, c, T, x)
         _rgf(:((st, p, ctx, t) -> $code))
     end
     hctx = info.ctx
+    # `neighbors` and `common_surface_area` (#172) read a contact table rebuilt from the
+    # state's σ
+    fr = if _reads_neighbors(e)
+        D = _neighbor_capacity(getfield(c, :sys); observed = true)
+        (u, p, ctx, t) -> f(_fresh_contacts(T, u, ctx, D), p, ctx, t)
+    else
+        f
+    end
     # integrals of the state itself (not the stored refresh)
     return if _has_op(e, cell_integral)
         # observed-only integrals (D-120) have no stored column: computed here, with the
         # rest
         ph = _integral_phases(c, T; observed = true)
         names = [_integral_name(x) for x in _integrals(getfield(c, :sys); observed = true)]
-        (u, p, t) -> f(_fresh_integrals(T, u, p, hctx, t, ph, names), p, hctx, t)
+        (u, p, t) -> fr(_fresh_integrals(T, u, p, hctx, t, ph, names), p, hctx, t)
     else
-        (u, p, t) -> f(u, p, hctx, t)
+        (u, p, t) -> fr(u, p, hctx, t)
     end
 end
 
@@ -291,6 +299,10 @@ function _state_index(sys::PottsModelInfo, x)
     return nothing
 end
 SII.is_variable(sys::PottsModelInfo, x) = _state_index(sys, x) !== nothing
+# the model's names in an error about the unknown name `x` (`sol[:volum]`, `setp`; #265 F23)
+function CorePotts._names_hint(sys::PottsModelInfo, x)
+    return _names_text(x, _quantity_names(getfield(sys.csys, :sys)); also = BUILTIN_NAMES)
+end
 SII.variable_index(sys::PottsModelInfo, x) = _state_index(sys, x)
 function SII.variable_symbols(sys::PottsModelInfo)
     return filter(_state_var, _p(getfield(sys.csys, :sys), :variables))
@@ -581,6 +593,8 @@ function _observe_quantity(sys::PottsModelInfo, x::Symbol)
             ($(join((":" * string(n) for n in comps), ", ")))"
     elseif x === :t
         msg *= "; the times of a solution are `sol.t`"
+    else
+        msg *= _names_text(x, _quantity_names(m); also = BUILTIN_NAMES)
     end
     throw(ArgumentError(msg))
 end

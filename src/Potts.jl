@@ -30,8 +30,7 @@ using LatticeFields.Solvers: LatticePCG, LatticeGMRES, LatticeMultigrid, Lattice
 using LatticePDE: LatticePDE, laplacian, value_at, ismember, Coarse
 using LinearAlgebra: Symmetric, eigen, svdvals
 using ModelingToolkitBase: ModelingToolkitBase, Differential, Equation, Pre, @named,
-    mtkcompile, complete, compose, extend,
-    t_nounits as t
+    mtkcompile, complete, compose, extend
 using PrecompileTools: PrecompileTools
 using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions
 using SciMLBase: SciMLBase
@@ -49,6 +48,26 @@ using GeometryBasics: HyperSphere, Point
 
 RuntimeGeneratedFunctions.init(@__MODULE__)
 
+"""
+    Potts.t
+
+The time of a model: ModelingToolkit's unitless independent variable
+(`ModelingToolkitBase.t_nounits`). One MCS is `mcs_duration` units of it (default 1). Cell
+and model ODEs and the fields are written in it: `@variables x(Potts.t)`,
+`Potts.D(x) ~ …`. `using Potts.Fields` brings it in as `t`.
+
+Public, not exported: `t` is a common name.
+"""
+const t = ModelingToolkitBase.t_nounits
+
+"""
+    Potts.D
+
+The time derivative of ModelingToolkit, `Differential(t)` with the unitless time `t`
+(`ModelingToolkitBase.D_nounits`), for cell and model ODEs: `D(x) ~ …`.
+
+Public, not exported: `D` is a common name for a diffusion coefficient.
+"""
 const D = ModelingToolkitBase.D_nounits
 
 for name in names(CorePotts)
@@ -109,10 +128,14 @@ include("schedule.jl")
 include("compile.jl")
 include("sweep_spec.jl")
 include("contact_folds.jl")
+include("neighbor_folds.jl")
 include("solvers.jl")
 include("fields.jl")
 include("field_components.jl")
 include("field_vocabulary.jl")       # `using Potts.Fields`
+# names the docs teach, public and not exported (D-395): the field vocabulary, the time,
+# the time derivative and the name lookup of `@extend`
+public Fields, t, D, lookup
 include("codegen.jl")
 include("problem.jl")
 include("analysis.jl")
@@ -165,7 +188,7 @@ The module of the initial-state vocabulary.
 `using Potts.Layouts` brings these names into scope:
 
 - [`layout`](@ref) and its layers: [`Tiling`](@ref), [`Scattered`](@ref),
-  [`Frame`](@ref), [`InsertUntil`](@ref) and [`overlay`](@ref).
+  [`Border`](@ref), [`InsertUntil`](@ref) and [`overlay`](@ref).
 - Shapes and point patterns: GeometryBasics' `HyperSphere`, `Circle`, `Sphere` and
   `Point`, the lattice [`Center`](@ref), [`RandomPoints`](@ref) and [`Voronoi`](@ref).
 - Seed-and-grow and divisions: [`Eden`](@ref) and [`Splits`](@ref).
@@ -180,12 +203,12 @@ Each layout name is also public as `Potts.name`.
 """
 module Layouts
 
-    using ..Potts: AbstractLayout, Tiling, Scattered, Frame, InsertUntil, overlay, layout,
+    using ..Potts: AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout,
         Center, RandomPoints,
         Voronoi, Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
     using GeometryBasics: HyperSphere, Circle, Sphere, Point
 
-    export AbstractLayout, Tiling, Scattered, Frame, InsertUntil, overlay, layout
+    export AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout
     export HyperSphere, Circle, Sphere, Point, Center, RandomPoints, Voronoi
     export Eden, Splits
     export Interior, Fill, Objects, Group
@@ -194,7 +217,7 @@ module Layouts
 end
 # the layout words, also public on Potts; `set_column!` is the custom layer's seam for
 # per-cell columns
-public AbstractLayout, Tiling, Scattered, Frame, InsertUntil, overlay, layout, Center,
+public AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout, Center,
     RandomPoints, Voronoi,
     Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
 public set_column!, link!
@@ -230,9 +253,9 @@ public initialization_system
 # the update rules as written (D-164), with their cadence value and the contact-fold term
 # they print
 public updates, Every, count_contacts
-# the lifecycle rules of `@divide`, `@transition`, `@retire` and `@create`, for models built
+# the lifecycle rules of `@divide`, `@transition`, `@remove` and `@create`, for models built
 # without the macro
-public divide, transition, retire, create
+public divide, transition, remove, create
 
 # The session token (D-130, `_SESSION_TOKEN` in solvers.jl), made at every load: `__init__`
 # runs when Potts loads, never into the precompile image. It reads the clock and the process
@@ -240,6 +263,18 @@ public divide, transition, retire, create
 # task RNG states as they were, so a seeded run draws the same numbers with or without it.
 function __init__()
     _SESSION_TOKEN[] = hash((time_ns(), getpid(), objectid(Ref(0))))
+    Base.Experimental.register_error_hint(_renamed_hint, UndefVarError)
+    return nothing
+end
+
+# A name renamed in v0.5 that a script may still use: the `UndefVarError` names the new
+# one. The hint only adds to the message; the old name stays undefined (no shim, D-254).
+const _RENAMED = Dict(
+    :Frame => "`Border` (`Border(kind; width)`, from `using Potts.Layouts`)",
+)
+function _renamed_hint(io::IO, e::UndefVarError)
+    new = get(_RENAMED, e.var, nothing)
+    new === nothing || print(io, "\nHint: Potts v0.5 renamed `", e.var, "` to ", new, ".")
     return nothing
 end
 

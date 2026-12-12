@@ -396,7 +396,7 @@ end
         J[kind, kind] = [0.0 4.0 6.0; 4.0 2.0 5.0; 6.0 5.0 3.0]
     end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -431,7 +431,7 @@ end
         J[kind, kind] = [0.0 8.0; 8.0 4.0]
     end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -470,12 +470,12 @@ function centroids(σ, n)
     return [(s[c, 1] / v[c], s[c, 2] / v[c]) for c in 1:n]
 end
 # Item 4: copies, divisions, removals, a transition to a frozen kind and the removal of a
-# frozen cell, through CorePotts' public hand-written `Lifecycle` (Potts has no `@remove`;
-# installed with `remake(prob; f = …)` as in `device_lifecycle_tests.jl`). The model's
-# `@divide` never fires; it gives the moments. Events (trigger MCS): 2 cell 1 divides; 3
-# cell 2 is removed; 4 cell 3 becomes `wall` (frozen); 5 cell 4 divides (its daughter takes
-# the lowest free slot, 2); 7 cell 3 (the wall) is removed, so its sites become mobile
-# medium.
+# frozen cell, through CorePotts' public hand-written `Lifecycle`, on purpose: it scripts
+# each event for a cell at a fixed MCS (installed with `remake(prob; f = …)` as in
+# `device_lifecycle_tests.jl`). The model's `@divide` never fires; it gives the moments.
+# Events (trigger MCS): 2 cell 1 divides; 3 cell 2 is removed; 4 cell 3 becomes `wall`
+# (frozen); 5 cell 4 divides (its daughter takes the lowest free slot, 2); 7 cell 3 (the
+# wall) is removed, so its sites become mobile medium.
 @potts_model Life begin
     @kinds medium A wall[frozen]
     @parameters begin
@@ -485,7 +485,7 @@ end
     end
     @variables V_target(cell) = 16.0
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]

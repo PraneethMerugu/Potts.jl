@@ -93,7 +93,7 @@ See also [`akeeb_state`](@ref), [`akeeb_observables`](@ref), [`akeeb_phenotype`]
         cue(site) = 0.0
     end
     @lattice Lattice(lattice; boundary = (Periodic(), Closed()), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)     # CC3D Potts NeighborOrder 1
+    @neighborhoods proposal = VonNeumann(1)     # CC3D Potts NeighborOrder 1
     @energy begin
         cells => λᵥ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -111,7 +111,7 @@ See also [`akeeb_state`](@ref), [`akeeb_observables`](@ref), [`akeeb_phenotype`]
     end
     @divide cells(follower) when = (clock >= 0) && (volume > V_max) &&
         (clock > clock_min + clock_spread * rand()),
-        along = RandomPlane(), V_target => Split(), clock => 0.0
+        along = RandomPlane(), V_target => Halve(), clock => 0.0
     @sweep Metropolis(; temperature = T)
 end
 
@@ -329,8 +329,9 @@ leader). The metrics follow `docs/design/research/model-specs/10_akeeb_invasion.
   `cluster_leaders` and `cluster_followers` give each counted cluster's leaders and
   followers, clusters ordered by their smallest cell number.
 
-It is built from [`PottsModels.Analysis`](@ref): `cell_graph`, `reachable`, `components`,
-`centroids`, `column_tops`, `trapezoid_integral`, `find_peaks` and `merge_peaks`.
+It is built from [`PottsModels.Analysis`](@ref): `cell_graph`, `reachable`,
+`contact_components`, `centroids`, `column_tops`, `trapezoid_integral`, `find_peaks` and
+`merge_peaks`.
 
 # Arguments
 - `σ::AbstractMatrix{Integer}`: the ownership, with at least 2 rows in `y`.
@@ -390,7 +391,7 @@ function akeeb_observables(σ::AbstractMatrix{<:Integer}, kinds::AbstractVector{
     above(c) = alive[c] && ycom[c] > ymin
     singles = count(c -> above(c) && leader(c) && isempty(g[c]), 1:n)  # O6
     detached = count(c -> above(c) && !inM[c], 1:n)                    # O7
-    comps = A.components(g, [c for c in 1:n if alive[c] && !inM[c]])  # O8
+    comps = A.contact_components(g, [c for c in 1:n if alive[c] && !inM[c]])  # O8
     counted = filter(k -> length(k) >= 2 && !all(leader, k), comps)
     top_main = A.column_tops(c -> inM[c], σ)                            # O3
     top_out = A.column_tops(σ)

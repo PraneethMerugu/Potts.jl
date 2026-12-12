@@ -132,7 +132,7 @@ end
     end
     @variables ticks(cell) = 0.0
     @lattice Lattice((8, 8); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy contacts => J[kind, neighbor_kind]
     @drive copy => -μ
     @after_mcs ticks ~ Pre(ticks) + 1
@@ -143,7 +143,7 @@ end
     @kinds medium A B
     @parameters J[kind, kind] = [0.0 0.0 0.0; 0.0 0.0 1.0; 0.0 1.0 0.0]
     @lattice Lattice((8, 8); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy contacts => J[kind, neighbor_kind]
     @sweep Barker(; temperature = 5.0, offset = 3.0)
 end
@@ -168,7 +168,7 @@ end
         J[kind, kind] = [0.0 10.0; 10.0 10.0]
     end
     @lattice Lattice((20, 20); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - 2A₀)^2
         contacts => J[kind, neighbor_kind]
@@ -186,7 +186,7 @@ end
         λ = 1.0
     end
     @lattice Lattice((24, 24); boundary = Periodic())
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells => λ * (volume - 3 * mean(volume for c in cells))^2
         contacts => 1.0
@@ -199,7 +199,7 @@ end
 @potts_model AnBlowup begin
     @kinds medium A
     @lattice Lattice((16, 16); boundary = Periodic())
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy cells => 1 / (volume - 9)^2
     @sweep Metropolis(; temperature = 5.0)
 end
@@ -220,7 +220,7 @@ end
     :potts, :analysis,
 ] begin
     @testset "boundary_lengths against the all-pairs oracle" begin
-        relations = Dict(
+        neighborhoods = Dict(
             :sq_periodic => (
                 nothing, VonNeumann(2), Moore(2),
                 Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o))),
@@ -232,13 +232,13 @@ end
             :hex_periodic => (nothing, Hex(2)),
             :cube_mixed => (nothing, VonNeumann(1), NeighborOrder(2))
         )
-        for key in keys(AN_LATTICES), seed in 1:2, rel in relations[key]
+        for key in keys(AN_LATTICES), seed in 1:2, rel in neighborhoods[key]
             prob, kinds = an_random_problem(key, seed)
             lat = prob.lattice
             r = rel === nothing ? prob.contact : CorePotts.relation(rel, lat)
             # the initial state and a state the run has moved
             for u in (prob.u0, solve(prob, SequentialCPM(; proposal = Moore(1))).u[end])
-                L = Potts.boundary_lengths(prob, u; relation = rel)
+                L = Potts.boundary_lengths(prob, u; neighborhood = rel)
                 want = an_boundary_oracle(u.ownership, kinds, lat, r)
                 @test Set(keys(L)) == Set(keys(want))
                 @test all(isapprox(L[k], want[k]; rtol = 1.0e-12) for k in keys(want))
@@ -250,8 +250,8 @@ end
             # agree
             u = deepcopy(prob.u0)
             u.ownership[findfirst(!iszero, u.ownership)] = 0
-            L1 = Potts.boundary_lengths(prob, u; relation = rel)
-            @test L1 != Potts.boundary_lengths(prob; relation = rel)
+            L1 = Potts.boundary_lengths(prob, u; neighborhood = rel)
+            @test L1 != Potts.boundary_lengths(prob; neighborhood = rel)
             want1 = an_boundary_oracle(u.ownership, kinds, lat, r)
             @test all(isapprox(L1[k], want1[k]; rtol = 1.0e-12) for k in keys(want1))
         end
@@ -268,29 +268,32 @@ end
     end
 end
 
-@testitem "boundary_lengths: relations and rejections" setup = [AnalysisSetup] tags = [
+@testitem "boundary_lengths: neighborhoods and rejections" setup = [AnalysisSetup] tags = [
     :potts, :analysis,
 ] begin
-    @testset "boundary_lengths: relations and rejections" begin
+    @testset "boundary_lengths: neighborhoods and rejections" begin
         prob, kinds = an_random_problem(:sq_periodic, 3)
         # a two-offset stencil counts the horizontal bonds only, once each
-        h = Potts.boundary_lengths(prob; relation = Stencil([[1, 0], [-1, 0]]))
+        h = Potts.boundary_lengths(prob; neighborhood = Stencil([[1, 0], [-1, 0]]))
         @test h == an_boundary_oracle(
             prob.u0.ownership, kinds, prob.lattice,
             CorePotts.relation(Stencil([[1, 0], [-1, 0]]), prob.lattice)
         )
-        v = Potts.boundary_lengths(prob; relation = Stencil([[0, 1], [0, -1]]))
+        v = Potts.boundary_lengths(prob; neighborhood = Stencil([[0, 1], [0, -1]]))
         @test Dict(k => h[k] + v[k] for k in keys(h)) ==
-            Potts.boundary_lengths(prob; relation = VonNeumann(1))
-        # an asymmetric relation has no unordered bonds, and non-model problems are refused
+            Potts.boundary_lengths(prob; neighborhood = VonNeumann(1))
+        # an asymmetric neighborhood has no unordered bonds, and non-model problems are
+        # refused
         an_throws(
-            ArgumentError, ["the relation is not symmetric", "pass a symmetric relation"],
-            () -> Potts.boundary_lengths(prob; relation = Stencil([[1, 0]]))
+            ArgumentError,
+            ["the neighborhood is not symmetric", "pass a symmetric neighborhood"],
+            () -> Potts.boundary_lengths(prob; neighborhood = Stencil([[1, 0]]))
         )
         an_throws(
-            ArgumentError, ["the relation is not symmetric", "pass a symmetric relation"],
+            ArgumentError,
+            ["the neighborhood is not symmetric", "pass a symmetric neighborhood"],
             () -> Potts.boundary_lengths(
-                prob; relation = Weighted(
+                prob; neighborhood = Weighted(
                     Moore(1), o -> 1.0 +
                         o[1]
                 )

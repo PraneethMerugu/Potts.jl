@@ -62,7 +62,7 @@ using SHA: SHA
         lattice; boundary = (Periodic(), Closed()),
         neighborhood = NeighborOrder(4)
     )
-    @relations proposal = NeighborOrder(4)
+    @neighborhoods proposal = NeighborOrder(4)
     @energy begin
         contacts => J
         cells(bubble) => Γ * (volume - A)^2
@@ -79,7 +79,7 @@ end
         J[kind, kind] = [0.0 8.0 8.0; 8.0 3.0 9.0; 8.0 9.0 3.0]
     end
     @lattice Lattice((16, 16, 16); boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     @energy begin
         cells => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -96,7 +96,7 @@ end
         J[kind, kind] = [0.0 6.0 4.0; 6.0 3.0 6.0; 4.0 6.0 0.0]
     end
     @lattice Lattice((32, 32); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A) => λ * (volume - 16.0)^2
         contacts => J[kind, neighbor_kind]

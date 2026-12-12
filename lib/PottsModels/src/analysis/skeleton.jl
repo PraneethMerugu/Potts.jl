@@ -227,7 +227,7 @@ function _cycle_rank(nbr::Dict{CartesianIndex{2}, Vector{CartesianIndex{2}}})
     index = Dict(x => k for (k, x) in enumerate(sites))
     adj = [[index[y] for y in nbr[x]] for x in sites]
     pairs = sum(length, adj; init = 0) ÷ 2
-    return pairs - length(sites) + length(components(adj, eachindex(sites)))
+    return pairs - length(sites) + length(contact_components(adj, eachindex(sites)))
 end
 
 """

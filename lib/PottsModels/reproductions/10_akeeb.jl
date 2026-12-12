@@ -68,7 +68,7 @@ nothing #hide
     end
     ## x periodic, y a closed wall; contacts over 8 neighbors, copies from the 4 nearest
     @lattice Lattice(lattice; boundary = (Periodic(), Closed()), neighborhood = Moore(1))
-    @relations proposal = VonNeumann(1)
+    @neighborhoods proposal = VonNeumann(1)
     @energy begin
         cells => λᵥ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
@@ -88,7 +88,7 @@ nothing #hide
     ## a fresh uniform draw every MCS, as in the authors' code
     @divide cells(follower) when = (clock >= 0) && (volume > V_max) &&
         (clock > clock_min + clock_spread * rand()),
-        along = RandomPlane(), V_target => Split(), clock => 0.0
+        along = RandomPlane(), V_target => Halve(), clock => 0.0
     @sweep Metropolis(; temperature = T)
 end
 
@@ -564,11 +564,11 @@ Markdown.parse(join(dev_rows, "\n")) #hide
 # | chemotaxis: ΔH = −λ[c(target) − c(source)] when the copying or the replaced cell is a leader (CC3D 4.6.0 `ChemotaxisPlugin`, X:66–73) | `@drive copy => ifelse((kind[new] == leader) \|\| (kind[old] == leader), -μ * (cue[target] - cue[source]), 0.0)` |
 # | static cue c(x, y) = y (S:78–83; p.6) | the per-site variable `cue`, set to `y − 1` by `akeeb_state` (1-based) |
 # | `Connectivity` penalty 10⁵ (X:29–31), which also keeps one-site cells alive | `@constraint connectivity(leader, follower)` and `@constraint no_extinction` |
-# | copies from the 4 nearest neighbors (`<NeighborOrder>1</NeighborOrder>`, X:17) | `@relations proposal = VonNeumann(1)` |
+# | copies from the 4 nearest neighbors (`<NeighborOrder>1</NeighborOrder>`, X:17) | `@neighborhoods proposal = VonNeumann(1)` |
 # | Metropolis at T = 10, Eq. (2), p.4 | `@sweep Metropolis(; temperature = T)` |
 # | followers' target grows 0.015 per MCS while below 20 (S:111–115) | `@after_mcs V_target ~ ifelse(Pre(V_target) < V_max, Pre(V_target) + rate, Pre(V_target))` |
 # | clock +1 per MCS; divide when volume > 20 and clock > 75 + U{0…49}, redrawn every MCS (S:136–147) | `@after_mcs clock ~ …` and `@divide cells(follower) when = … (clock > clock_min + clock_spread * rand())` |
-# | random division plane; target halved, clocks reset (S:151–163) | `along = RandomPlane(), V_target => Split(), clock => 0.0` |
+# | random division plane; target halved, clocks reset (S:151–163) | `along = RandomPlane(), V_target => Halve(), clock => 0.0` |
 #
 # The authors' 2D XMLs set the connectivity `<Penalty>` to 10⁵, which CompuCell3D 4.3.1 and
 # 4.6.0 honor, so it acts as a veto at T = 10; CompuCell3D 4.7.0 and later ignore the value

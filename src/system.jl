@@ -67,7 +67,7 @@ classifies them), the `@schedule`, the sweep and the field bindings
 - `sweep`: the sweep protocol (acceptance law, temperature, MCS duration).
 - The other fields are optional and default to empty: `frozen_kinds`, `kind_classes`,
   `parameters`, `variables`, `relations`, `energies`, `drives`, `constraints`, `updates`,
-  `equations`, `initialization_eqs`, `divisions`, `transitions`, `retirements`,
+  `equations`, `initialization_eqs`, `divisions`, `transitions`, `removals`,
   `creates`, `converts`, `relationships`, `link_rules`, `observed`, `components`,
   `discrete`, `bcs`, `schedule`, `structural`, `sources`, `metadata` and `bindings`.
 
@@ -92,12 +92,12 @@ Base.@kwdef struct PottsPart
     # systems (initialization.jl)
     initialization_eqs::Vector{Equation} = Equation[]
     divisions::Vector{DivideRule} = DivideRule[]
-    # `@transition` and `@retire` rules, in declaration order
+    # `@transition` and `@remove` rules, in declaration order
     transitions::Vector{TransitionRule} = TransitionRule[]
-    retirements::Vector{RetireRule} = RetireRule[]
+    removals::Vector{RemoveRule} = RemoveRule[]
     # `@create` rules (D-345), in declaration order
     creates::Vector{CreateRule} = CreateRule[]
-    # `@convert` passes (R8, D-233), in declaration order
+    # `@convert_sites` passes (R8, D-233), in declaration order
     converts::Vector{ConvertSpec} = ConvertSpec[]
     relationships::Vector{RelationshipSpec} = RelationshipSpec[]
     link_rules::Vector{LinkRule} = LinkRule[]
@@ -217,21 +217,21 @@ end
 """`getfield(getfield(sys, :part), f)`: a Potts payload field of `sys`."""
 _p(sys::PottsSystem, f::Symbol) = getfield(getfield(sys, :part), f)
 
-# The expressions of the `@transition`, `@retire` and `@create` rules: their conditions,
+# The expressions of the `@transition`, `@remove` and `@create` rules: their conditions,
 # the values of their state rules, and a creation's ball (read wherever the division
 # expressions are read)
 function _event_rule_exprs(sys)
     return Any[
         (r.when for r in _p(sys, :transitions))...,
         (v for r in _p(sys, :transitions) for (_, v) in r.rules)...,
-        (x for r in _p(sys, :retirements) for x in _retire_exprs(r))...,
+        (x for r in _p(sys, :removals) for x in _retire_exprs(r))...,
         (x for r in _p(sys, :creates) for x in _create_exprs(r))...,
     ]
 end
-# whether the model has a lifecycle rule (`@divide`, `@transition`, `@retire`, `@create`)
+# whether the model has a lifecycle rule (`@divide`, `@transition`, `@remove`, `@create`)
 function _has_lifecycle_rules(sys)
     return !isempty(_p(sys, :divisions)) || !isempty(_p(sys, :transitions)) ||
-        !isempty(_p(sys, :retirements)) || !isempty(_p(sys, :creates))
+        !isempty(_p(sys, :removals)) || !isempty(_p(sys, :creates))
 end
 
 """
@@ -1197,13 +1197,14 @@ function _lower_inner(sys::PottsSystem, what::AbstractString)
                 )
             )
             # a composed component is one instance for the model: a quantity declared per
-            # site, cell, edge or field would silently become one model-wide value
+            # site, cell, link or field would silently become one model-wide value
             i = info(u)
+            w = i === nothing ? "" : string(i.role)
             i !== nothing && i.role in SCOPES && i.role !== :model && throw(
                 E(
                     "$what: component `$(nameof(s))` of `$(nameof(sys))` declares `$u` " *
-                        "per $(i.role); a composed component is compiled once for the " *
-                        "model (model scope), so per-$(i.role) quantities are not " *
+                        "per $w; a composed component is compiled once for the " *
+                        "model (model scope), so per-$w quantities are not " *
                         "supported in it: declare them in the model, or use `@components \
                             cells(…) $(nameof(s)) = system` for a per-cell MTK system"
                 )
@@ -1318,10 +1319,10 @@ under its name. A component's own CPM statements (energies, drives, …) are an
 `PottsProblem` and `extend` compile each component as a model-scope component
 (`@components model c = system`: its unknowns are model variables `c₊x`, its parameters
 model parameters `c₊k`). An `ArgumentError` names what a component cannot carry: inputs
-(field bindings are not compiled into components), quantities per site, cell, edge or field,
-kind tables, relations, kind classes, obstacle kinds, a schedule, field conditions, its own
-`@components`, kinds or a lattice other than the model's, or a name the model already uses
-(a component or a quantity). A component's PDESystem ([`Potts.component`](@ref) of a
+(field bindings are not compiled into components), quantities per site, cell, link or field,
+kind tables, neighborhoods, kind classes, obstacle kinds, a schedule, field conditions, its
+own `@components`, kinds or a lattice other than the model's, or a name the model already
+uses (a component or a quantity). A component's PDESystem ([`Potts.component`](@ref) of a
 `PDESystem`) joins the model's fields: its fields, parameters, equations and conditions
 become the model's, named `c₊x`, and the result is rebuilt from its payload. A component's
 sweep and structural keywords are its constructor's and are not read. Units and guesses of a
@@ -1507,7 +1508,7 @@ function _merge_fields(name, p, cs)
 end
 
 const _STATEMENT_FIELDS = (
-    :energies, :drives, :constraints, :updates, :divisions, :transitions, :retirements,
+    :energies, :drives, :constraints, :updates, :divisions, :transitions, :removals,
     :creates, :converts, :relationships, :link_rules, :discrete,
 )
 
@@ -1530,7 +1531,7 @@ function _check_component_part(
         )
     end
     for (f, label) in (
-            (:relations, "relations"), (:kind_classes, "kind classes"), (
+            (:relations, "neighborhoods"), (:kind_classes, "kind classes"), (
                 :frozen_kinds, "obstacle kinds",
             ),
             (:schedule, "a @schedule"), (:bcs, "field conditions"), (
@@ -1612,15 +1613,75 @@ function _component_systems(components)
     return out
 end
 
-# The link endpoints `a`, `b` (bound in edge terms and link rules) are reserved globally
+# The link endpoints `a`, `b` (bound in link terms and link rules) are reserved globally
 # (D-075 Q8), and so are the names an angle term binds (`pivot`, `angle`, `curvature`);
 # `@potts_model` rejects them at expansion (`_declare!`), this at construction.
 const _ENDPOINT_NAMES = (:a, :b, :pivot, :angle, :curvature)
 function _endpoint_message(what, k)
-    return "$what `$k`: `$k` is reserved (`a` and `b` are the link endpoints in edge " *
-        "terms and link rules; `pivot`, `angle` and `curvature` are bound in angle terms); \
-        choose another name, e.g. `$(k)₀`"
+    why = if k in (:a, :b)
+        "`a` and `b` are the two cells of a link: link terms and link rules read them, \
+            as in `links(bond) => k * (distance - rest)^2` or `@unlink bond when = \
+            kind[a] != kind[b]`"
+    else
+        "`pivot`, `angle` and `curvature` are bound in angle terms, `angles(rel) => …`"
+    end
+    return "$what `$k`: `$k` is reserved in every model ($why); choose another name, \
+        e.g. `$(k)₀` or a longer name"
 end
+
+# ---------------------------------------------------------------------------------------
+# An unknown name (#265 F23): the error lists the names the model has, the close ones first
+
+# the edit distance of two names: insertions, deletions and substitutions of characters
+function _edit_distance(a::AbstractString, b::AbstractString)
+    x, y = collect(a), collect(b)
+    d = collect(0:length(y))
+    for i in eachindex(x)
+        prev = d[1]
+        d[1] = i
+        for j in eachindex(y)
+            cur = d[j + 1]
+            d[j + 1] = min(cur + 1, d[j] + 1, prev + (x[i] != y[j]))
+            prev = cur
+        end
+    end
+    return d[end]
+end
+
+"""
+    _names_text(name, groups; also = ()) -> String
+
+The end of an error about the unknown name `name`: the names close to it (`(a misspelling
+of `volume`?)`), then the names of each group, `"kinds" => [:medium, …]` written `; the
+kinds are `medium`, …` (an empty group is left out). The names in `also` (the built-ins)
+are only offered when they are close.
+"""
+function _names_text(name, groups; also = ())
+    s = string(name)
+    pool = unique!(Symbol[n for (_, ns) in groups for n in ns])
+    append!(pool, (n for n in also if !(n in pool)))
+    tol = clamp(length(s) ÷ 2, 1, 2)
+    dist(n) = _edit_distance(s, string(n))
+    near = sort!(filter(n -> string(n) != s && dist(n) <= tol, pool); by = dist)
+    out = isempty(near) ? "" :
+        " (a misspelling of $(join(("`$n`" for n in near), " or "))?)"
+    for (label, ns) in groups
+        isempty(ns) || (out *= "; the $label are $(join(("`$n`" for n in ns), ", "))")
+    end
+    return out
+end
+
+# the names of model `m` a quantity is read by (`sol[:x]`, `observe`), as `_names_text`
+# groups
+function _quantity_names(m)
+    named(xs) = Symbol[info(x).name for x in xs if info(x) !== nothing]
+    return [
+        "variables" => named(_p(m, :variables)),
+        "observed quantities" => named(o.lhs for o in _p(m, :observed)),
+        "parameters" => named(_p(m, :parameters)),
+    ]
+end
+_parameter_names(m) = ["parameters" => Symbol[info(x).name for x in _p(m, :parameters)]]
 
 function _check_reserved_names(sys)
     function check(what, n)
@@ -1650,7 +1711,7 @@ function _check_reserved_names(sys)
             )
         ), _p(sys, :observed)
     )
-    foreach(k -> check("relation", k), keys(_p(sys, :relations)))
+    foreach(k -> check("neighborhood", k), keys(_p(sys, :relations)))
     foreach(r -> check("relationship", r.name), _p(sys, :relationships))
     foreach(c -> check("component", c.name), _p(sys, :components))
     foreach(k -> check("structural parameter", k), keys(_p(sys, :structural)))
@@ -1752,7 +1813,7 @@ Return the lattice of a model.
 - `sys::PottsSystem`: the model.
 
 # Returns
-- `LatticeSpec`: the lattice specification (`dims`, relation, boundary, …).
+- `LatticeSpec`: the lattice specification (`dims`, neighborhood, boundary, …).
 
 See also [`Potts.LatticeSpec`](@ref).
 """
@@ -2229,9 +2290,9 @@ function Base.show(io::IO, ::MIME"text/plain", sys::PottsSystem)
             _kind_list((r.to,), _p(sys, :kinds)), _cadence_string(r.every), " when ", r.when
         )
     end
-    for r in _p(sys, :retirements)
+    for r in _p(sys, :removals)
         println(
-            io, "  retire  ", _domain_string(r.domain, _p(sys, :kinds)),
+            io, "  remove  ", _domain_string(r.domain, _p(sys, :kinds)),
             _cadence_string(r.every), " when ", r.when,
             _retire_ref(r) ? ", sites => $(r.to)" : "",
             join(", $x += $v" for (x, v) in r.writes)
@@ -2315,6 +2376,11 @@ function _domain_string(d::ContactDomain)
     return "contacts($(d.relation)$pl)"
 end
 _domain_string(::SiteDomain) = "sites"
-_domain_string(d::EdgeDomain) = "edges($(d.relationship))"
+_domain_string(d::EdgeDomain) = "links($(d.relationship))"
 _domain_string(d::AngleDomain) = "angles($(d.relationship))"
+function _domain_string(d::InterfaceDomain, kinds = nothing)
+    ks(k) = isempty(k) ? "cell" : length(k) == 1 ? _kind_list(k, kinds) :
+        "(" * _kind_list(k, kinds) * ")"
+    return "interfaces($(ks(d.kinds_a)), $(ks(d.kinds_b)))"
+end
 _domain_string(d) = string(d)

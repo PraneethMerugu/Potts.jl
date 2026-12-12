@@ -11,7 +11,7 @@
 # targets below are copied from them, and the always tier checks that they still agree.
 #
 # Model and start. `Merks2008` (`mode = :extension_retraction` unless stated), started from
-# `merks2008_sprout(; rounds, divisions, seed)` inside its 2-site frame, `SequentialCPM()`,
+# `merks2008_sprout_layout(; rounds, divisions, seed)` inside its 2-site frame, `SequentialCPM()`,
 # `field_solver = ExplicitEuler(substeps = 15)`, solver seed = layout seed = the job's seed,
 # exactly as the 01 reproduction test's `run08`.
 # Time is the 01 convention: "N MCS" is our state after N MCS from the start of the
@@ -376,7 +376,7 @@ records and the integrator.
 """
 function figure_run(seed, set, saves; track = false)
     op = layout(
-        merks2008_sprout(; rounds = set.rounds, divisions = set.divisions, seed),
+        merks2008_sprout_layout(; rounds = set.rounds, divisions = set.divisions, seed),
         set.lattice
     )
     tend = maximum(saves)
@@ -873,7 +873,7 @@ end
                     141, 10, (402, 402), 1024,
                 ),
             )
-            σ = layout(merks2008_sprout(; rounds, divisions, seed = 90_103), G)[1].second
+            σ = layout(merks2008_sprout_layout(; rounds, divisions, seed = 90_103), G)[1].second
             @test length(unique(σ[σ .>= 2])) == n
         end
     end

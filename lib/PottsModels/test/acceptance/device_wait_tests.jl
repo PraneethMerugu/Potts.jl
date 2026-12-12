@@ -187,7 +187,7 @@ function cases(T, tspan)
         "merks2008_202" =>
             () -> PottsProblem(
             Merks2008(; name = :m8),
-            [layout(merks2008_sprout(), (202, 202)); :t_relax => 0.0], tspan; T,
+            [layout(merks2008_sprout_layout(), (202, 202)); :t_relax => 0.0], tspan; T,
             field_solver = ExplicitEuler(substeps = 15)
         ),
     ]

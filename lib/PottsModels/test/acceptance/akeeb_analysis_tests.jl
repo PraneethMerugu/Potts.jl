@@ -55,7 +55,7 @@
 #           (c in 1:maximum(σ); medium is not a cell). An adjacency-list view of
 #           CorePotts' `contact_graph` (a different name: that one is exported by CorePotts)
 #       reachable(g, seeds) -> Vector{Int}       sorted cells reachable from `seeds` (BFS)
-#       components(g, cells) -> Vector{Vector{Int}}   connected components of the subgraph
+#       contact_components(g, cells) -> Vector{Vector{Int}}   connected components of the subgraph
 #           induced by `cells`, each sorted, ordered by their smallest member
 #       centroids(σ) -> Vector{NTuple{N, Float64}}    mean site coordinate of each cell
 #
@@ -322,7 +322,7 @@ end
 ] begin
     @testset "akeeb analysis: contact graph, main tumour, clusters, singles (O1, O2, \
         O6–O8)" begin
-        (; cell_graph, reachable, components, centroids) = PottsModels.Analysis
+        (; cell_graph, reachable, contact_components, centroids) = PottsModels.Analysis
         σ = invasion_lattice(ROWS)
         @test size(σ) == (10, 7) && σ[10, 1] == 5 && σ[1, 3] == 11 && σ[4, 5] == 3
         # O1: von Neumann site pairs, x periodic. Edges: 1–2 (3,2)-(3,3); 2–3 (3,3)-(3,4);
@@ -346,17 +346,17 @@ end
         M = reachable(g, seeds)
         @test M == [1, 2, 3, 4]
         @test reachable(g, [8]) == [8, 9] && reachable(g, Int[]) == Int[]
-        comps = components(g, 1:12)
+        comps = contact_components(g, 1:12)
         @test comps == [[1, 2, 3], [4], [5], [6], [7], [8, 9], [10, 11], [12]]
         rest = setdiff(1:12, M)
-        @test components(g, rest) == [[5], [6], [7], [8, 9], [10, 11], [12]]
-        @test components(g, [2, 3, 8]) == [[2, 3], [8]]            # induced: 9 is left out
+        @test contact_components(g, rest) == [[5], [6], [7], [8, 9], [10, 11], [12]]
+        @test contact_components(g, [2, 3, 8]) == [[2, 3], [8]]            # induced: 9 is left out
 
         # O8 clusters: components outside M with ≥ 2 cells and ≥ 1 follower. {8, 9} counts;
         # the leader-only pair {10, 11} never does (D17).
         clusters = filter(
             c -> length(c) >= 2 && any(i -> !LEADER[i], c),
-            components(g, rest)
+            contact_components(g, rest)
         )
         @test clusters == [[8, 9]]
         @test [(sum(LEADER[c]), sum(.!LEADER[c])) for c in clusters] == [(1, 1)]

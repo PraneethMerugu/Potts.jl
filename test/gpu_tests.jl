@@ -881,7 +881,7 @@ end
         @energy begin
             cells => (volume - 25)^2
             contacts => J[kind, neighbor_kind]
-            edges(chain) => (distance - 5)^2
+            links(chain) => (distance - 5)^2
             angles(chain) => β * (π - angle)^2
         end
         @sweep Metropolis(; temperature = 8.0)

@@ -1,7 +1,8 @@
-# Lags of cell variables, `Pre(x, k)`, and windowed means, `window_mean(x, n)`, against a
+# Lags of cell variables, `lag(x, k)`, and windowed means, `window_mean(x, n)`, against a
 # host oracle that reads only the saved states: the value of `x` at the MCS boundary `k`
-# MCS back, or, for a cell made during the run (a division or `@convert`, possibly in a
-# slot a dead cell left), its value at its first boundary, and its current value before it.
+# MCS back, or, for a cell made during the run (a division or `@convert_sites`, possibly in
+# a slot a dead cell left), its value at its first boundary, and its current value before
+# it.
 
 @testsetup module CellLagSetup
 using Potts, Test
@@ -22,7 +23,7 @@ isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field
     @kinds medium A doomed
     @variables begin
         u(cell) = 0.25
-        lag(cell) = -1.0
+        lu(cell) = -1.0
         wm(cell) = -1.0
         n(model) = 0.0
         nwm(model) = -1.0
@@ -45,13 +46,13 @@ isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field
     @before_mcs u ~ rand()
     @after_mcs Every(3) e ~ Pre(e) + u
     @after_mcs begin
-        le ~ Pre(e, 2)
+        le ~ lag(e, 2)
         we ~ window_mean(e, 4)
-        lag ~ Pre(u, K)
+        lu ~ lag(u, K)
         wm ~ window_mean(u, N)
         n ~ Pre(n) + 1
         nwm ~ window_mean(n, N)
-        f ~ sum(Pre(u, 2) for c in cells)
+        f ~ sum(lag(u, 2) for c in cells)
         bt ~ window_mean(u > 0.5, 4)
         w1 ~ window_mean(u, 1)
     end
@@ -79,7 +80,7 @@ end
     @variables begin
         sub(site) = 0.0
         u(cell) = 0.25
-        lag(cell) = -1.0
+        lu(cell) = -1.0
         wm(cell) = -1.0
     end
     @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
@@ -92,10 +93,10 @@ end
     end
     @before_mcs u ~ rand()
     @after_mcs begin
-        lag ~ Pre(u, 2)
+        lu ~ lag(u, 2)
         wm ~ window_mean(u, 4)
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 3, 1.0, 0.0)
@@ -117,12 +118,12 @@ end
         contacts => 8.0 * (kind != neighbor_kind)
     end
     @after_mcs v ~ Pre(v) + 1
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(mcs == 3, 1.0, 0.0)
     end
-    @divide cells(lamellipodium) when = (mcs == 3) && (Pre(v, 2) > 2.5)
+    @divide cells(lamellipodium) when = (mcs == 3) && (lag(v, 2) > 2.5)
     @sweep Metropolis(; temperature = 0.5)
 end
 
@@ -150,7 +151,7 @@ function birth_index(us, c, m)
     return b
 end
 
-# `Pre(x, k)` of cell `c` read during the MCS that ends at saved index `m`
+# `lag(x, k)` of cell `c` read during the MCS that ends at saved index `m`
 function oracle_lag(us, x, c, m, k)
     j = max(m - k, birth_index(us, c, m))
     return host(getfield(us[j + 1].cell, x))[c]
@@ -251,11 +252,11 @@ end
     end
     @lattice Lattice((8, 8))
     if case == 1
-        @after_mcs q ~ Pre(volume, 2)
+        @after_mcs q ~ lag(volume, 2)
     elseif case == 2
         @after_mcs q ~ window_mean(integral(1.0), 3)
     elseif case == 3
-        @after_mcs q ~ Pre(r, 2)
+        @after_mcs q ~ lag(r, 2)
     elseif case == 4
         @observed w(cell) ~ window_mean(u, 3)
     elseif case == 5
@@ -263,19 +264,19 @@ end
     elseif case == 6
         @after_mcs n ~ window_mean(mcs, 3)
     elseif case == 7
-        @after_mcs q ~ Pre(centroid(1), 2)
+        @after_mcs q ~ lag(centroid(1), 2)
     elseif case == 8
-        @after_mcs q ~ Pre(u[r], 2)
+        @after_mcs q ~ lag(u[r], 2)
     elseif case == 9
-        @after_mcs q ~ Pre(id + u, 2)
+        @after_mcs q ~ lag(id + u, 2)
     elseif case == 11
         @after_mcs q ~ window_mean(volume, 1)
     elseif case == 12
         @observed v(cell) ~ window_mean(u, 1)
     elseif case == 13
-        @after_mcs q ~ Pre(minimum_image(u - 1.0, 1), 2)
+        @after_mcs q ~ lag(minimum_image(u - 1.0, 1), 2)
     else
-        @after_mcs q ~ Pre(k0 * u + n + 1, 2)
+        @after_mcs q ~ lag(k0 * u + n + 1, 2)
     end
     @sweep Metropolis(; temperature = 1.0)
 end
@@ -322,12 +323,12 @@ end
         cov = lag_coverage(sol, 3)
         # the run makes cells, reuses a dead cell's slot, and reads lags of young cells
         @test cov.divisions >= 3 && cov.reused >= 1 && cov.early >= 3
-        lags, means = lag_pairs(sol, :u, :lag, :wm, 3, 5)
+        lags, means = lag_pairs(sol, :u, :lu, :wm, 3, 5)
         @test length(lags) > 100
         @test agree(lags; rtol = 1.0e-12) && agree(means; rtol = 1.0e-12)
         # negative controls: the oracle one MCS off disagrees
         for dk in (-1, 1)
-            l, w = lag_pairs(sol, :u, :lag, :wm, 3, 5; dk)
+            l, w = lag_pairs(sol, :u, :lu, :wm, 3, 5; dk)
             @test !agree(l; rtol = 1.0e-6) && !agree(w; rtol = 1.0e-6)
         end
         # a variable written every third MCS: the window still counts MCS
@@ -356,9 +357,9 @@ end
         sol = solve(lag_divide_problem(; late = true), alg; saveat = 1)
         cov = lag_coverage(sol, 3)
         @test cov.born >= 3 && cov.born_reused >= 1
-        lags, means = lag_pairs(sol, :u, :lag, :wm, 3, 5; born = true)
+        lags, means = lag_pairs(sol, :u, :lu, :wm, 3, 5; born = true)
         @test agree(lags; rtol = 1.0e-12) && agree(means; rtol = 1.0e-12)
-        l, _ = lag_pairs(sol, :u, :lag, :wm, 3, 5; dk = 1, born = true)
+        l, _ = lag_pairs(sol, :u, :lu, :wm, 3, 5; dk = 1, born = true)
         @test !agree(l; rtol = 1.0e-6)
         folds, bools, _ = fold_pairs(sol; born = true)
         @test agree(folds; rtol = 1.0e-12) && agree(bools; rtol = 1.0e-12)
@@ -370,21 +371,21 @@ end
         saveat = 1
     )
     @test lag_coverage(sol, 2).born == 1
-    lags, means = lag_pairs(sol, :u, :lag, :wm, 2, 4; born = true)
+    lags, means = lag_pairs(sol, :u, :lu, :wm, 2, 4; born = true)
     @test agree(lags; rtol = 1.0e-12) && agree(means; rtol = 1.0e-12)
     # a division condition reads the lag of a cell converted earlier in the same MCS
     sol = solve(lag_convert_problem(LagTrigger(; name = :lt)), SequentialCPM(); saveat = 1)
     @test count(>(0), sol.u[4].cell.volume) == 1 && count(>(0), sol.u[5].cell.volume) == 3
 end
 
-@testitem "cell lags of cells made by @convert" setup = [CellLagSetup] tags = [
+@testitem "cell lags of cells made by @convert_sites" setup = [CellLagSetup] tags = [
     :potts, :symbolic,
 ] begin
     sol = solve(lag_convert_problem(), SequentialCPM(); saveat = 1)
     @test count(>(0), sol.u[end].cell.volume) == 2
-    lags, means = lag_pairs(sol, :u, :lag, :wm, 2, 4)
+    lags, means = lag_pairs(sol, :u, :lu, :wm, 2, 4)
     @test agree(lags; rtol = 1.0e-12) && agree(means; rtol = 1.0e-12)
-    l, _ = lag_pairs(sol, :u, :lag, :wm, 2, 4; dk = 1)
+    l, _ = lag_pairs(sol, :u, :lu, :wm, 2, 4; dk = 1)
     @test !agree(l; rtol = 1.0e-6)
 end
 
@@ -397,7 +398,7 @@ end
     # Float32 on the CPU, against the same oracle
     sol = solve(lag_divide_problem(; T = Float32), CheckerboardCPM(); saveat = 1)
     @test eltype(sol.u[end].history.u) == Float32
-    lags, means = lag_pairs(sol, :u, :lag, :wm, 3, 5)
+    lags, means = lag_pairs(sol, :u, :lu, :wm, 3, 5)
     @test agree(lags; rtol = 1.0e-6) && agree(means; rtol = 1.0e-5)
     # a Float64 field in a Float32 problem: the mean is taken in Float64 and rounded once.
     # The field steps after the updates, so they read it as of the previous boundary.
@@ -438,9 +439,9 @@ end
     )
     cov = lag_coverage(sol, 3)
     @test cov.divisions >= 3 && cov.early >= 3
-    lags, means = lag_pairs(sol, :u, :lag, :wm, 3, 5)
+    lags, means = lag_pairs(sol, :u, :lu, :wm, 3, 5)
     @test agree(lags; rtol = 1.0e-6) && agree(means; rtol = 1.0e-5)
-    l, w = lag_pairs(sol, :u, :lag, :wm, 3, 5; dk = 1)
+    l, w = lag_pairs(sol, :u, :lu, :wm, 3, 5; dk = 1)
     @test !agree(l; rtol = 1.0e-4) && !agree(w; rtol = 1.0e-4)
     folds, bools, ones = fold_pairs(sol)
     @test agree(folds; rtol = 1.0e-5) && agree(bools; rtol = 1.0e-6)
@@ -451,9 +452,66 @@ end
         saveat = 1
     )
     @test lag_coverage(sol, 3).born >= 3
-    lags, means = lag_pairs(sol, :u, :lag, :wm, 3, 5; born = true)
+    lags, means = lag_pairs(sol, :u, :lu, :wm, 3, 5; born = true)
     @test agree(lags; rtol = 1.0e-6) && agree(means; rtol = 1.0e-5)
     sol = solve(lag_convert_problem(; T = Float32), CheckerboardCPM(); backend, saveat = 1)
-    lags, means = lag_pairs(sol, :u, :lag, :wm, 2, 4)
+    lags, means = lag_pairs(sol, :u, :lu, :wm, 2, 4)
     @test agree(lags; rtol = 1.0e-6) && agree(means; rtol = 1.0e-5)
+end
+
+@testitem "lag(x, k): the two-argument `Pre(x, k)` is refused with the new name \
+    (D-394)" tags = [:potts, :symbolic] begin
+    using Potts
+    function build_err(upd)
+        mod = Module(:LagRename)
+        Core.eval(mod, :(using Potts))
+        ex = quote
+            @potts_model LagRn begin
+                @kinds medium A
+                @variables begin
+                    u(cell) = 0.25
+                    v(cell) = 0.0
+                end
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                @after_mcs $upd
+                @sweep Metropolis(; temperature = 1.0)
+            end
+            LagRn(; name = :m)
+        end
+        return try
+            Core.eval(mod, ex)
+            "built"
+        catch err
+            while err isa LoadError
+                err = err.error
+            end
+            sprint(showerror, err)
+        end
+    end
+    @test build_err(:(v ~ lag(u, 2))) == "built"
+    @test build_err(:(v ~ window_mean(u, 3))) == "built"
+    # one-argument `Pre(x)` (MTK's, the value before the update) stays
+    @test build_err(:(v ~ Pre(v) + u)) == "built"
+    e = build_err(:(v ~ Pre(u, 2)))
+    @test occursin("`lag(u, 2)`", e) && !occursin("MethodError", e) || (println(e); false)
+    # a lag names its depth: `lag(u)` and a non-integer depth state the form
+    e = build_err(:(v ~ lag(u)))
+    @test occursin("`lag(u, k)`", e) && !occursin("MethodError", e) || (println(e); false)
+    e = build_err(:(v ~ lag(u, 1.5)))
+    @test occursin("integer", e) && !occursin("MethodError", e) || (println(e); false)
+    # `lag` is a DSL name: a variable may not take it
+    mod = Module(:LagReserved)
+    Core.eval(mod, :(using Potts))
+    @test_throws "lag" Core.eval(
+        mod, :(
+            @potts_model LagVar begin
+                @kinds medium A
+                @variables lag(cell) = 0.0
+                @lattice Lattice((12, 12))
+                @energy cells => (volume - 9.0)^2
+                @sweep Metropolis(; temperature = 1.0)
+            end
+        )
+    )
 end

@@ -26,9 +26,10 @@ const _MODE_NAMES = Dict(
     :cell => "a cell term (`cells(…) => …`)", :site => "a site term or site update",
     :contact => "a contact term (`contacts => …`)",
     :model => "a model-scope expression (model update, observed)",
-    :edge => "an edge term or link rule (`edges(rel) => …`, `@link`)",
+    :edge => "a link term or link rule (`links(rel) => …`, `@link`)",
     :angle => "an angle term (`angles(rel) => …`)",
-    :edge_update => "an edge update (`@before_mcs`/`@after_mcs` writing an edge variable)",
+    :interface => "an interfaces term (`interfaces(k1, k2) => …`)",
+    :edge_update => "a link update (`@before_mcs`/`@after_mcs` writing a link variable)",
     :proposal => "a copy-scoped expression (drive, constraint, on-copy update, temperature)"
 )
 
@@ -96,7 +97,8 @@ function _symkey!(names, x)
         return string(
             i.role, ":", i.name,
             _canonical_checked(
-                () -> "the bound variable `$(i.name)` (its relation or options)", i.options
+                () -> "the bound variable `$(i.name)` (its neighborhood or options)",
+                i.options
             )
         )
     end
@@ -147,6 +149,8 @@ function lower(x, env::LowerEnv)
     op === gather && return _lower_gather(args, env)
     op === _connected && return _lower_connected(args, env)
     op === population && return _lower_population(args, env)
+    op === neighbor_fold && return _lower_neighbor_fold(args, env)
+    op === cell_contact && return _lower_cell_contact(args, env)
     op === laplacian && throw(
         PottsCompileError(
             "`laplacian` is a field operator: the field compiler lowers it in a field's " *
@@ -173,6 +177,22 @@ function lower(x, env::LowerEnv)
             throw(PottsCompileError("`members(…)` is a fold domain: write `sum(… for m in \
                 members(cluster))`"))
         return lower(args[1], env.bind[:__outer])
+    end
+    if op === axis_distance
+        # the distance of the pair's mean contact point from the long axis of `a` or `b`
+        # (`_check_interface_term` checks the arguments): an entry of the geometry `g` of
+        # CorePotts `interface_at`
+        haskey(env.bind, :__interface) || throw(
+            PottsCompileError(
+                "`axis_distance` is only available in interfaces terms \
+                    (`interfaces(k1, k2) => …`), not in $(_MODE_NAMES[env.mode])"
+            )
+        )
+        c = lower(args[1], env)
+        g = env.bind[:__interface]
+        c === env.bind[:__pair][1] && return :($g[2])
+        c === env.bind[:__pair][2] && return :($g[3])
+        throw(PottsCompileError("`axis_distance` takes `a` or `b`, got `$(args[1])`"))
     end
     if op === cell_centroid
         haskey(env.bind, :__cell) ||
@@ -221,16 +241,16 @@ function lower(x, env::LowerEnv)
     end
     if op === ref_centroid || op === ref_separation
         name = op === ref_centroid ? "centroid(c, k)" : "separation(a, b)"
-        # between sweeps (cell, model and site scope: updates, field equations, `@convert`
-        # decisions, @observed) and in drives, which read the centroids before the copy
-        # (D-330); energies are refused before lowering (`_check_energy_geometry`), and
-        # constraints, on-copy updates and the temperature in `mtkcompile`
-        # (`_check_copy_geometry`)
+        # between sweeps (cell, model and site scope: updates, field equations,
+        # `@convert_sites` decisions, @observed) and in drives, which read the centroids
+        # before the copy (D-330); energies are refused before lowering
+        # (`_check_energy_geometry`), and constraints, on-copy updates and the temperature
+        # in `mtkcompile` (`_check_copy_geometry`)
         env.mode in (:cell, :model, :site, :proposal) || throw(
             PottsCompileError(
                 "`$name` reads cell centroids, which a copy changes: it is available " *
                     "between sweeps (cell and site updates, field equations, division \
-                        conditions and rules, @convert, \
+                        conditions and rules, @convert_sites, \
                         @observed) and in drives, not in $(_MODE_NAMES[env.mode])"
             )
         )
@@ -257,7 +277,7 @@ function lower(x, env::LowerEnv)
     end
     if _is_history_op(op)
         (haskey(env.bind, :mcs) && env.mode !== :proposal) ||
-            throw(PottsCompileError("`Pre(x, k)` and `window_mean` need the MCS clock: use \
+            throw(PottsCompileError("`lag(x, k)` and `window_mean` need the MCS clock: use \
                 them in updates, equations, division conditions or link rules (not \
                     in $(_MODE_NAMES[env.mode]))"))
         names = _history_operand(args[1])
@@ -386,6 +406,10 @@ function _lower_named(x, i::Entity, env::LowerEnv)
             throw(PottsCompileError("`position` in $(_MODE_NAMES[env.mode]) needs a site: \
                 write `position[target][k]` or `position[source][k]`"))
         key = r === :delta ? Symbol(:δ, i.name) : i.name
+        # the pair of an `interfaces` term; the macro binds `common_surface_area` to this
+        # built-in in copy-time scopes only (`_copy_scope`), so this is one of them
+        r === :builtin && _interface_only(i.name, false) && !haskey(env.bind, key) &&
+            throw(_interface_only_error(i.name, _MODE_NAMES[env.mode]))
         haskey(env.bind, key) ||
             throw(PottsCompileError("`$(i.name)` is not available \
                 in $(_MODE_NAMES[env.mode])"))
@@ -404,9 +428,9 @@ function _lower_named(x, i::Entity, env::LowerEnv)
     elseif r === :model
         # bounds: every model column has one entry
         return :(@inbounds st.model.$(i.name)[1])
-    elseif r === :edge
+    elseif r === :link
         haskey(env.bind, :__edge) ||
-            throw(PottsCompileError("edge variable `$(i.name)` is only available in edge \
+            throw(PottsCompileError("link variable `$(i.name)` is only available in link \
                 terms and link rules"))
         k, a = env.bind[:__edge]
         return :(@inbounds st.cell.$(Symbol(:link_, i.name))[$k, $a])
@@ -446,7 +470,7 @@ end
 # A lag keeps the history of variables only. Its operand may read site, field, cell and
 # model variables (each gets a ring), parameters, constants and the index of an enclosing
 # fold, through arithmetic and Base functions. Any other read has no ring and is refused:
-# built-ins (`volume`, `mcs`, `centroid(…)`, …), edge variables, contact counts,
+# built-ins (`volume`, `mcs`, `centroid(…)`, …), link variables, contact counts,
 # references, `integral(…)`, folds over cells and random draws. Returns the names lagged.
 const _HISTORY_ROLES = (:site, :field, :model, :cell)
 const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)
@@ -465,7 +489,7 @@ function _history_op_text(op)
     return "`$(nameof(op))`"
 end
 function _history_refusal(what)
-    return PottsCompileError("`Pre(x, k)` and `window_mean` keep the history of site, \
+    return PottsCompileError("`lag(x, k)` and `window_mean` keep the history of site, \
         field, cell and model variables; $what has none: store it in a variable updated \
             @after_mcs and lag that")
 end
@@ -552,7 +576,7 @@ function _integrals_folds(sys::PottsSystem; observed = false)
         (u.eq.rhs for u in _p(sys, :updates))..., (eq.rhs for eq in _p(sys, :equations))...,
         (d.when for d in _p(sys, :divisions))..., (
             r for d in _p(sys, :divisions)
-                for (_, r) in d.rules if !(r isa Split)
+                for (_, r) in d.rules if !(r isa Halve)
         )...,
         _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))...,
     ]
@@ -592,7 +616,7 @@ function _integrals_folds(sys::PottsSystem; observed = false)
 end
 
 """
-Largest lag `k` of `Pre(x, k)` (and `n - 1` of `window_mean(x, n)`) per site, cell or model
+Largest lag `k` of `lag(x, k)` (and `n - 1` of `window_mean(x, n)`) per site, cell or model
 variable name in the model's statements.
 """
 function _history_depths(sys::PottsSystem)
@@ -602,7 +626,7 @@ function _history_depths(sys::PottsSystem)
             (eq.rhs for eq in _p(sys, :equations))...,
             (d.when for d in _p(sys, :divisions))..., (
                 r for d in _p(sys, :divisions)
-                    for (_, r) in d.rules if !(r isa Split)
+                    for (_, r) in d.rules if !(r isa Halve)
             )...,
             _event_rule_exprs(sys)..., (r.when for r in _p(sys, :link_rules))..., (
                 x for b in _p(sys, :discrete)
@@ -1349,6 +1373,8 @@ function _lower_at(args, env)
                 throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
                     `owner[s]`, `id`), not `$(args[2])`: a shape descriptor is read \
                     from the moments of a cell of the state"))
+            # an `interfaces` term: the value before or after the copy (`_interface_env`)
+            haskey(env.bind, :__shape) && return env.bind[:__shape](i.name, j)
             # the medium (0) has no shape: 0
             return :(
                 let ˍc = $j

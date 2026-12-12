@@ -163,7 +163,7 @@ const BUILD_ORDER = [
             ("Proposal laws", "open", "general proposal laws with Hastings acceptance"),
             (
                 "Cell lifecycle events", "open",
-                "`@retire`, `@transition`, discrete events, `@terminate`",
+                "`@remove`, `@transition`, discrete events, `@terminate`",
             ),
             (
                 "Brick-wall tilings", "open",
@@ -179,7 +179,10 @@ const BUILD_ORDER = [
         "Cell nucleus and migration, 3D (model 14)",
         [
             ("Cell references", "done", "cell references; liveness"),
-            ("Ownership changes", "done", "the shared ownership-delta routine; `@convert`"),
+            (
+                "Ownership changes", "done",
+                "the shared ownership-delta routine; `@convert_sites`",
+            ),
             (
                 "Object geometry", "done",
                 "`Fill`, `Objects`, `Group`; predicate-sourced PDEs; MSD fits",

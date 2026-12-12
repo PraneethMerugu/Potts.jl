@@ -14,12 +14,12 @@ function reference_frame()
     signal_values = Dict{RenderCellIdentity, Float64}()
     for (
             index,
-            ((cx, cy), (rx, ry), cell_type, signal),
+            ((cx, cy), (rx, ry), kind, signal),
         ) in enumerate(
             zip(centers, radii, types, signals)
         )
         identity = RenderCellIdentity(index, index == 4 ? 2 : 0)
-        push!(cells, RenderCellMetadata(identity, cell_type))
+        push!(cells, RenderCellMetadata(identity, kind))
         signal_values[identity] = signal
         for j in axes(owners, 2), i in axes(owners, 1)
             ((i - cx) / rx)^2 + ((j - cy) / ry)^2 <= 1 || continue
@@ -49,7 +49,7 @@ figure = Figure(size = (1240, 480), backgroundcolor = :white)
 
 type_axis = Axis(
     figure[1, 1];
-    title = "Cell type · categorical",
+    title = "Kind · categorical",
     xlabel = "x (μm)", ylabel = "y (μm)", aspect = DataAspect()
 )
 type_plot = pottsplot!(

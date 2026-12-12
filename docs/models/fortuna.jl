@@ -35,8 +35,8 @@ using PottsModels.Analysis: unwrap_track
 using CairoMakie
 
 R, φ_l = 10, 0.05
-sys = FortunaMigration(; name = :fortuna, lattice = fortuna_lattice(R, φ_l))
-op = [fortuna_layout(R, sys); :R => Float64(R); :φ_l => φ_l]
+sys = FortunaMigration(; name = :fortuna, lattice = fortuna_dims(R, φ_l))
+op = [fortuna_state(R, sys); :R => Float64(R); :φ_l => φ_l]
 prob = PottsProblem(
     sys, op, (0, 6000); seed = 1, field_solver = ExplicitEuler(substeps = 1)
 )
@@ -51,7 +51,7 @@ nothing #hide
 # displacement in units of R (the paper's runs are 10⁵ MCS long).
 
 CairoMakie.activate!(type = "png")
-L = fortuna_lattice(R, φ_l)[1]
+L = fortuna_dims(R, φ_l)[1]
 xy = [(observe(prob, :nx, u)[1], observe(prob, :ny, u)[1]) for u in sol.u]
 track = unwrap_track(xy, (L, L), true)
 lam_volume(u) = sum(
@@ -131,8 +131,8 @@ fig
 #
 # ```@docs
 # FortunaMigration
-# fortuna_lattice
-# fortuna_layout
+# fortuna_dims
+# fortuna_state
 # ```
 #
 # ```@raw html
@@ -149,9 +149,9 @@ fig
 # options of the same model:
 
 sys_p = FortunaMigration(;
-    name = :fortuna, lattice = fortuna_lattice(R, φ_l), factin_source = :all_lamellipodium,
+    name = :fortuna, lattice = fortuna_dims(R, φ_l), factin_source = :all_lamellipodium,
 )
-op_p = [fortuna_layout(R, sys_p; nucleus = :cube); :R => Float64(R); :φ_l => φ_l]
+op_p = [fortuna_state(R, sys_p; nucleus = :cube); :R => Float64(R); :φ_l => φ_l]
 prob_p = PottsProblem(
     sys_p, op_p, (0, 4000); seed = 2, field_solver = ExplicitEuler(substeps = 1)
 )
@@ -228,7 +228,7 @@ fig_p
 # | | Paper | Here |
 # |:--|:--|:--|
 # | F-actin source (Eq. 9) | every lamellipodium site | the same, `factin_source = :all_lamellipodium` (Fortuna et al. and the authors' code restrict it to lamellipodium sites on the substrate, the default) |
-# | Start | a spherical cell resting on the substrate with a cubic nucleus, no lamellipodium; cube size not stated | the outer ball of the model above with a 6³ nucleus cube (`fortuna_layout(R, sys; nucleus = :cube)`), the size of the authors' cube; with ``m = L/2 + 1`` it spans ``m-3{:}m+2`` in ``x`` and ``y`` (half a site off center) and ``R-1{:}R+4`` in ``z``; the authors' code centers it with `range(-3, 3)` on an integer point on all three axes, so ``z`` differs by half a site |
+# | Start | a spherical cell resting on the substrate with a cubic nucleus, no lamellipodium; cube size not stated | the outer ball of the model above with a 6³ nucleus cube (`fortuna_state(R, sys; nucleus = :cube)`), the size of the authors' cube; with ``m = L/2 + 1`` it spans ``m-3{:}m+2`` in ``x`` and ``y`` (half a site off center) and ``R-1{:}R+4`` in ``z``; the authors' code centers it with `range(-3, 3)` on an integer point on all three axes, so ``z`` differs by half a site |
 # | Drive (Eq. 8) | on the lamellipodium–medium boundary, direction not stated | extensions only, as Eq. 7 of Fortuna et al.; `drive = :extension_retraction` adds retractions |
 # | Other parameters | "as in Ref. [9]" | those of the model above, ``c`` included (the reproduction uses the calibrated ``c``) |
 # | Warm-up | 1000 MCS | the same, in the protocol |

@@ -8,7 +8,14 @@ Metropolis test. Each line is a condition in the copy scope (the names of
 |---|---|
 | `connectivity(k₁, k₂, …; rule = Local())` | the losing cell (of these kinds; all kinds if none) stays locally connected around the target; see [Connectivity](@ref manual-connectivity) for the rules (`Local()`, `ArcOrPair()`, `Simple()`) and the soft form in `@drive` |
 | `no_extinction` | no copy takes a cell's last site, so cells never disappear |
+| `FreezeMotion(k₁, k₂, …; when = c -> cond)` | no copy changes a frozen cell: a cell of these kinds (any cell if none) for which `when(c)` holds (always without `when`) |
 | any condition | e.g. `kind[target] != wall` or `volume[old] > 5` |
+
+`FreezeMotion` is Morpheus's plugin of that name. It expands to
+`!(frozen(new) | frozen(old))` with `frozen(c) = (kind[c] ∈ kinds) & when(c)`, so a
+frozen cell neither gains nor loses sites. `when` is a function of the cell, for example
+`c -> volume[c] > 100` or `c -> mcs >= 500`. A `[frozen]` kind is a static obstacle
+instead: the sweep never moves its sites.
 
 Conditions follow the rules of drives: `rand()` and `integral` are not allowed; keep an
 integral in a cell variable updated `@before_mcs` and read it as `s[new]`, `s[old]` (see

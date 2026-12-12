@@ -70,7 +70,7 @@ See also [`GranerGlazier`](@ref).
     end
     @variables act(site) = 0.0
     @lattice Lattice(lattice; boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V₀)^2 + λₛ * (surface - S₀)^2
         contacts => J[kind, neighbor_kind]

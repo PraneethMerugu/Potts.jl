@@ -134,14 +134,14 @@ The resumed run continues with the same random stream, so it equals the uninterr
 A checkpoint loads only into a problem built from the same model and solvers, with the same
 schedule, acceptance law and neighborhoods: the cadences of clocked components, `Every(n)`
 rules, `mcs_duration`, the `@sweep` law (`Metropolis` or `Barker`), its `offset` and
-`attempts`, and the `@relations proposal` and `@relations contact` neighborhoods (resolved on
+`attempts`, and the `@neighborhoods proposal` and `@neighborhoods contact` neighborhoods (resolved on
 the lattice, with the proposal law: `UnlikeNeighbor(VonNeumann(1))` checks unlike
 `VonNeumann(1)`) are part of the check. A neighborhood that resolves to its default
-(`VonNeumann(1)` for the proposal, the lattice's `neighborhood` for contact) checks like omitting it. Named relations
-(`@relations far = EuclideanBall(2.0)`, read by `contacts(far)` or a fold `for n in far(site)`) and
-inline relations (`Moore(1)(42)`) are part of the check too, each resolved on the lattice:
+(`VonNeumann(1)` for the proposal, the lattice's `neighborhood` for contact) checks like omitting it. Named neighborhoods
+(`@neighborhoods far = EuclideanBall(2.0)`, read by `contacts(far)` or a fold `for n in far(site)`) and
+inline neighborhoods (`Moore(1)(42)`) are part of the check too, each resolved on the lattice:
 specs that resolve to the same offsets and weights (`EuclideanBall(1.5)` and `Moore(1)` on a square
-lattice) check alike, and a relation nothing reads, or one read only by `@observed`
+lattice) check alike, and a neighborhood nothing reads, or one read only by `@observed`
 quantities, is not checked. The algorithm's `proposal` keyword (`SequentialCPM(; proposal)`)
 is a run choice and is not checked.
 

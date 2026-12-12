@@ -5,8 +5,8 @@ is the variable's new value, `Pre(x)` its value before the update.
 
 | Section | When | Scope of the left side |
 |---|---|---|
-| `@before_mcs` | at the start of every MCS | site, field, cell, model or edge variables |
-| `@after_mcs` | at the end of every MCS, after the copy attempts | site, field, cell, model or edge variables |
+| `@before_mcs` | at the start of every MCS | site, field, cell, model or link variables |
+| `@after_mcs` | at the end of every MCS, after the copy attempts | site, field, cell, model or link variables |
 | `@on_copy` | after every accepted copy | `x[target]` of a site variable, `x[new]`/`x[old]` of a cell variable, or a neighbor write `(x[n] ~ … for n in R(target))` |
 
 A bare variable on the left updates every site, every live cell, the model, or every link
@@ -35,7 +35,7 @@ using Potts.Layouts
     @on_copy hits[target] += 1                         # count accepted copies per site
     @after_mcs begin
         age ~ Pre(age) + 1
-        lagged ~ Pre(ticks, 3)                         # ticks, three MCS ago
+        lagged ~ lag(ticks, 3)                         # ticks, three MCS ago
         noise ~ rand()                                  # a fresh uniform number per cell
         smooth ~ window_mean(noise, 10)                 # its mean over the last 10 MCS
         mean_hits ~ integral(hits) / volume             # mean over the cell's sites
@@ -58,21 +58,43 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
 - **Compound assignments.** `x += e` means `x ~ Pre(x) + e`; also `-=`, `*=`, `/=`.
 - **One equation per variable** in a phase: two updates of the same variable are an error
   that suggests `+=`. In an extension, an update of a variable replaces the base's.
+- **Cell writes on `CheckerboardCPM`.** Two copies in flight at the same time can write the
+  same cell (see [Choosing an algorithm](@ref manual-algorithms)). Each cell variable that
+  `@on_copy` writes follows one rule, set by its writes:
+  - **A variable with a sum.** A write is a sum when it adds terms to the written cell's
+    own value: `n[new] += e`, `n[new] -= e`, `n[new] ~ n[new] + e` or
+    `n[new] ~ n[new] - e`. If one write of `n` is a sum, every write of `n` that reads the
+    written cell adds its change to the cell, so every copy counts. This includes a
+    dilution such as `n[old] *= f` beside `n[new] += n[old] / volume[old]`, so a transfer
+    keeps its total. A write that is not a sum adds its change to first order: when two
+    copies dilute one cell at the same time, the result is off by about `(1 - f)²` of the
+    value.
+  - **Other variables.** If no write of `n` is a sum, every write of `n` stores its value:
+    `n[new] *= f`, `n[new] /= f`, `max(n[new], n[old])`, `min`, `ifelse(c, n[new], v)`,
+    `e - n[new]`, `2 * n[new] + e`. When two copies write one cell, the value of one of
+    them stays, and the update of the other is lost.
+
+  A write that does not read the written cell (`n[new] ~ e`) stores its value, also in a
+  variable with a sum, where it can erase the change of another copy at the same time. A
+  `CellRef` is always stored, whatever its right side reads, so it names a cell that a
+  copy wrote. Only a read with the same index counts as a read of the written cell: a read
+  of the same cell through a reference or a cluster root is not detected. `SequentialCPM`
+  commits one copy at a time, so there every form gives the written value.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
-- **Lags.** `Pre(x, k)` is the value of a site, field, cell or model variable at the end of
-  the MCS `k` before the current one (`k` ≥ 1). Before the run started, a lag is the initial
-  value. A cell made during the run (by a division or `@convert`, also in a slot a dead cell
-  left) starts its own history: until its first MCS boundary, its lags read its current
-  value (as stored when the lag is read); after it, a lag that reaches back past that
-  boundary reads the value the cell had there. A division daughter does not inherit the
-  mother's history; the mother keeps hers. The operand of a lag reads variables,
-  parameters and constants only; a lag may sit in a fold, as in
-  `sum(Pre(u, 2) for c in cells)`. Built-ins (`volume`, `mcs`, `centroid(…)`, …), edge
-  variables, `integral(…)`, folds over cells, random draws and references have no
-  history; store them in a variable and lag that.
+- **Lags.** `lag(x, k)` is the value of a site, field, cell or model variable at the end of
+  the MCS `k` before the current one (`k` ≥ 1). It is not `Pre(x)`: `lag(x, 1)` differs from
+  `Pre(x)` when `x` changed earlier in the same MCS. Before the run started, a lag is the
+  initial value. A cell made during the run (by a division or `@convert_sites`, also in a
+  slot a dead cell left) starts its own history: until its first MCS boundary, its lags read
+  its current value (as stored when the lag is read); after it, a lag that reaches back past
+  that boundary reads the value the cell had there. A division daughter does not inherit the
+  mother's history; the mother keeps hers. The operand of a lag reads variables, parameters
+  and constants only; a lag may sit in a fold, as in `sum(lag(u, 2) for c in cells)`.
+  Built-ins (`volume`, `mcs`, `centroid(…)`, …), link variables, `integral(…)`, folds over
+  cells, random draws and references have no history; store them in a variable and lag that.
 - **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
-  current value included: `(x + Pre(x, 1) + … + Pre(x, n - 1)) / n`. The window counts
+  current value included: `(x + lag(x, 1) + … + lag(x, n - 1)) / n`. The window counts
   MCS, whatever the cadence of the update that writes `x`. Early in the run, and early in a
   new cell's life, the lags read the values above, so the mean is always over `n` values;
   gate on `mcs` (or on an age variable) to use another value until the window is full, for
@@ -92,17 +114,17 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   error when the model is built: they would run once, at build time, and become constants.
 - **Folds.** Updates can fold over the cells (`count(true for c in cells(k))`,
   `sum(volume for c in cells)`, `mean`, `var`, `minimum`, `maximum`, `argmax`, `only`,
-  `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a relation around a
+  `any`, `all`), over the sites (`sum(x[s] for s in sites)`) and over a neighborhood around a
   site (`sum(c[n] for n in Moore(1)(site))`).
 - **Picking folds.** `argmax` and `only` can give an element, not a value:
   - `argmax(cx for c in cells(k))`, or Julia's form `argmax(c -> cx[c], cells(k))`, is the
-    cell with the largest `cx`. Over a relation or `sites` it is a site.
+    cell with the largest `cx`. Over a neighborhood or `sites` it is a site.
   - This differs from Julia: there, `argmax(x for x in v)` is a position, not an element.
-    Inside a model the generator form must fold over a relation, `cells`, `members` or
+    Inside a model the generator form must fold over a neighborhood, `cells`, `members` or
     `sites`; over a plain Julia collection it is an error when the model is built. Write
     `argmax(f, v)` or `only(v)` for a plain collection.
   - A tie goes to the lowest cell id, the lowest site index, or the first offset of the
-    relation. The comparison is Julia's `isless`, so NaN counts as the largest value.
+    neighborhood. The comparison is Julia's `isless`, so NaN counts as the largest value.
   - `only(cells(k))` and `only(c for c in cells(k) if …)` are the one cell that passes.
     `only(n for n in R(site) if …)` is the one site. `only(x[n] for n in … if …)` is the
     value at that element, not the element.
@@ -144,9 +166,9 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   rules, cell observed quantities), `count(pred for _ in contacts)` is the number of the
   cell's contact pairs (s, s′), s in the cell and s′ a neighbor of s (inside the lattice)
   owned by another cell or the medium, for which `pred` holds; `contacts(rel)` uses a
-  relation declared in `@relations` instead of the contact neighborhood. `pred` reads the
+  neighborhood declared in `@neighborhoods` instead of the contact neighborhood. `pred` reads the
   partner's kind `neighbor_kind` (`medium` for the medium) and constants: `count(true for _ in
-  contacts)` is the unweighted `surface` over the contact relation, and the free-surface
+  contacts)` is the unweighted `surface` over the contact neighborhood, and the free-surface
   fraction `count(neighbor_kind == medium for _ in contacts) / count(true for _ in contacts)` is
   the share of a cell's contacts with the medium. Each count is a tracker kept exact by
   every accepted copy and every division, removal and kind change, so reading it costs
@@ -182,34 +204,103 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   free, touching = sol[:free][end], sol[:touching_b][end]
   (corner = free[1], inner = free[6], b_contacts = touching[1:4])
   ```
+- **Neighbor cells.** Between sweeps (cell updates and cell equations, lifecycle conditions,
+  `@remove` destinations and values, `@transition` values, division planes, link rules,
+  `@observed`), `neighbors(r)` is the fold domain of
+  the distinct cells that touch the cell `r` names (`id`, a `CellRef`, a fold's cell) over
+  the contact neighborhood; by default the medium is not an element, and with
+  `neighbors(r; medium = true)` it is one more element, the reference 0, when the cell
+  touches it (a cell variable `x[n]` reads 0 there). `common_surface_area(a, b)` is the
+  summed weight of the contact neighborhood's site pairs between two cells (the number of
+  contact links for unit weights), and `common_surface_area(a, 0)` the interface with the
+  medium, so `sum(common_surface_area(id, n) for n in neighbors(id))` plus
+  `common_surface_area(id, 0)` (or the `sum` over `neighbors(id; medium = true)`) is the
+  `surface` on the same neighborhood. Over an empty set, `sum` and `count` give 0, `mean` 0,
+  `minimum` `Inf`, `maximum` `-Inf` and `argmax` 0. A CompuCell3D loop over
+  `NeighborTracker` with an `if neighbor:` guard is the default form; a Morpheus
+  `NeighborhoodReporter` without `noflux-cell-medium` is `medium = true`.
+
+  A neighbors fold reads like a fold over a neighborhood, not like a fold over `cells(k)`:
+  the neighbor `n` is a reference (`x[n]`, `kind[n]`), and bare names and `id` keep naming
+  the enclosing cell. So `sum(common_surface_area(id, n) * (u[n] - u) for n in
+  neighbors(id))` is a flux between touching cells (in a `cells(k)` fold, `u` and `id`
+  would name the element, and this would be 0). A body that reads a bare cell quantity and
+  never names `n` gets a warning when the model is built.
+
+  `argmax(common_surface_area(id, n) for n in neighbors(id))` is the neighbor of longest
+  interface (the lowest number among ties; 0 without neighbors), which `@remove … sites =>
+  …` can take. The neighbors come from a contact table rebuilt from σ whenever it may be
+  stale before a read, so the values are exact; a model that reads neither name pays
+  nothing. `neighbors(r; max_neighbors = k)` sets the slots per cell (default 16 in 2D, 32
+  in 3D); a cell with more neighbors fails the run with a warning that names
+  `max_neighbors`. They are not available in energies, drives, constraints, on-copy
+  updates or the temperature, which are read during the sweep. Division state rules and
+  `@create` values refuse them too: they run in a lifecycle round, which reads the table
+  from before the round (the parent's row predates the split, a new cell has no row). In a
+  model with a `@remove … sites => ref` rule, division planes and `@transition` values
+  refuse them as well: a cell that takes the sites and divides or changes kind in the same
+  MCS does so in a second round, when its row still lists the removed cell.
+
+  ```@example updates
+  @potts_model LateralSignal begin
+      @kinds medium A
+      @variables begin
+          delta(cell) = 0.0
+          signal(cell) = 0.0
+          heir(cell)::CellRef
+      end
+      @lattice Lattice((30, 30); boundary = Closed(), neighborhood = Moore(1))
+      @energy begin
+          Volume(A; target = 25.0, strength = 1.0)
+          contacts => 8.0 * (kind != neighbor_kind)
+      end
+      @after_mcs begin
+          # the neighbors' Delta, weighted by the shared interface (Morpheus'
+          # NeighborhoodReporter with scaling = length, mapping = average)
+          signal ~ sum(delta[n] * common_surface_area(id, n) for n in neighbors(id)) /
+              surface
+          heir ~ argmax(common_surface_area(id, n) for n in neighbors(id))
+      end
+      @sweep Metropolis(; temperature = 8.0)
+  end
+
+  @named lateral = LateralSignal()
+  σ = zeros(Int32, 30, 30)                          # a 4 × 4 block of 5 × 5 cells
+  for (k, (a, b)) in enumerate(Iterators.product(0:3, 0:3))
+      σ[5 + 5a .+ (1:5), 5 + 5b .+ (1:5)] .= k
+  end
+  delta0 = [isodd(k) ? 1.0 : 0.0 for k in 1:16]
+  op = [ownership => σ, kind => fill(:A, 16), :delta => delta0]
+  sol = solve(PottsProblem(lateral, op, (0, 5); seed = 1), SequentialCPM())
+  (signal = sol[:signal][end][1:4], heir = sol[:heir][end][1:4])
+  ```
 - **Cell quantities.** `centroid(k)` is the `k`-th centroid coordinate of a cell;
   `integral(x)` sums a site expression over the cell's sites. A fold inside `x` that does
   not read the site, such as `integral(w * mean(volume[c] for c in cells))`, is computed
   once per recomputation of the integral, not at every site: it costs what
-  `integral(w) * mean(volume[c] for c in cells)` costs. Folds that draw `rand()`, and
-  folds nested inside a fold that reads the site, stay per site.
-  The sum is exact fixed point, so `integral(x)` and the cell averages do not depend on
-  the order of the sites, and a rule that thresholds an average (`when = avg > θ`) does
-  not flip with that order. Each term is rounded to about
-  `m * N * 2^-62`, with `m` the largest `abs(x)` in the cell and `N` the lattice sites
-  (1.5e-11 m at 300³), so a cell average is within about that of the exact average. When a
-  cell's sum sits in values far below `m`, the sum's relative error can reach
-  `n_c * N * 2^-62` for a cell of `n_c` sites (3.7e-6 for one cell of 2048² with one site at
-  `m`): coarser than a Float64 sum, and no finer than a sequential Float32 sum. A NaN in `x`
-  makes the cell's sum NaN. In a derivative run, a `ForwardDiff.Dual` sum is summed part by
-  part: the value and each partial is such an exact sum. A sum beyond the problem's number
-  type is stored as `±Inf`, and the run warns and names the variable. The other sums over
-  sites are exact too, and also
-  the same on the CPU and on a device: `surface` and `cluster_surface` over a weighted
-  lattice neighborhood after a division or a `@convert` pass, and the compound writes of a
-  `@convert` pass. The weighted sums count each weight in integer units, so a weight is held
-  to within `4 * N * W * 2^-62` (with `W` the sum of the weights), and a weight below half a
-  unit counts as 0. Copies still add the weights themselves, so a weighted `surface`
-  tracker matches a recount from the sites only to within that bound per division; compare
-  them with a tolerance, not for equality.
-- **`@convert` compound writes** (`x[to] += e`, `m += e`) add `e` once per converted site,
-  as an exact sum per target. Every `e` reads the state from before the pass's writes: an
-  `e` may not read a variable that the pass writes (refused when the model is built). The
+  `integral(w) * mean(volume[c] for c in cells)` costs. Folds that draw `rand()`, and folds
+  nested inside a fold that reads the site, stay per site. The sum is exact fixed point, so
+  `integral(x)` and the cell averages do not depend on the order of the sites, and a rule
+  that thresholds an average (`when = avg > θ`) does not flip with that order. Each term is
+  rounded to about `m * N * 2^-62`, with `m` the largest `abs(x)` in the cell and `N` the
+  lattice sites (1.5e-11 m at 300³), so a cell average is within about that of the exact
+  average. When a cell's sum sits in values far below `m`, the sum's relative error can
+  reach `n_c * N * 2^-62` for a cell of `n_c` sites (3.7e-6 for one cell of 2048² with one
+  site at `m`): coarser than a Float64 sum, and no finer than a sequential Float32 sum. A
+  NaN in `x` makes the cell's sum NaN. In a derivative run, a `ForwardDiff.Dual` sum is
+  summed part by part: the value and each partial is such an exact sum. A sum beyond the
+  problem's number type is stored as `±Inf`, and the run warns and names the variable. The
+  other sums over sites are exact too, and also the same on the CPU and on a device:
+  `surface` and `cluster_surface` over a weighted lattice neighborhood after a division or a
+  `@convert_sites` pass, and the compound writes of a `@convert_sites` pass. The weighted
+  sums count each weight in integer units, so a weight is held to within `4 * N * W * 2^-62`
+  (with `W` the sum of the weights), and a weight below half a unit counts as 0. Copies
+  still add the weights themselves, so a weighted `surface` tracker matches a recount from
+  the sites only to within that bound per division; compare them with a tolerance, not for
+  equality.
+- **`@convert_sites` compound writes** (`x[to] += e`, `m += e`) add `e` once per converted
+  site, as an exact sum per target. Every `e` reads the state from before the pass's writes:
+  an `e` may not read a variable that the pass writes (refused when the model is built). The
   writes are evaluated twice (an exponent pass and a sum pass), which is safe for `rand()`,
   whose draw depends only on the seed, the MCS, the site and the pass. A write into a
   `ForwardDiff.Dual` variable is summed part by part (the two passes run once per part).
@@ -218,16 +309,17 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   It runs inside the sweep, while `integral(x)` is refreshed only between sweeps, so an
   `integral` in an `@on_copy` right-hand side is an error at build; keep it in a cell
   variable updated `@before_mcs` (`s ~ integral(x)`) and read `s[new]`, `s[old]`.
-- **`@on_copy` neighbor writes** set a site or field variable at the sites of a relation
+- **`@on_copy` neighbor writes** set a site or field variable at the sites of a neighborhood
   around the target, where an optional filter holds:
   `(O2[n] += O2[target] / max(nfree, 1) for n in Moore(1)(target) if owner[n] == 0)`.
   Every value is computed from the state before the copy's writes, so the line may read a
-  neighbor-written variable only at `target`, or its own variable at its own `n`. A
-  variable has one neighbor write and otherwise only a write at the target, the relation
-  must not include the target, and no energy may read the variable. A relation that
-  aliases on a short periodic axis (shorter than twice its radius plus one) is an error at
-  build. The right side is evaluated once for each written site, so its cost scales with
-  the size of the relation. `SequentialCPM` runs the writes exactly. `CheckerboardCPM`
-  widens its spacing by the relation's radius, so no two work items read or write each
+  neighbor-written variable only at `target`, or its own variable at its own `n`. The
+  filter is evaluated with the right side, so a shape descriptor or `displacement(c, k)`
+  in it reads the cell before the copy, as in a drive. A variable has one neighbor write
+  and otherwise only a write at the target, the neighborhood must not include the target, and
+  no energy may read the variable. A neighborhood that aliases on a short periodic axis
+  (shorter than twice its radius plus one) is an error at build. The right side is evaluated once for each written site, so its cost scales with
+  the size of the neighborhood. `SequentialCPM` runs the writes exactly. `CheckerboardCPM`
+  widens its spacing by the neighborhood's radius, so no two work items read or write each
   other's sites (exact per copy); on a minimal multi-seed case its kinetics match
   `SequentialCPM` within 20 % of the effect of the write (D-332 tier 2).

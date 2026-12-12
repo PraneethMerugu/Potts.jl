@@ -24,14 +24,14 @@ const _CONTACT_PARTNER = _tag(
 A contact fold as [`Potts.updates`](@ref), [`Potts.hamiltonian`](@ref) and
 [`Potts.drives`](@ref) print it.
 
-The fold is `count(pred for _ in contacts(relation))` in cell scope: the number of the
+The fold is `count(pred for _ in contacts(neighborhood))` in cell scope: the number of the
 cell's contact pairs over `relation` whose partner satisfies `pred`. It is symbolic only:
 it describes the fold, and a call on numbers throws an `ArgumentError`.
 
 # Arguments
 - `contact_partner`: the fold's bound variable.
 - `pred`: `true`, or an expression of the partner's kind `neighbor_kind`.
-- `relation::Symbol`: the relation's name (`:contact` for `contacts`).
+- `relation::Symbol`: the neighborhood's name (`:contact` for `contacts`).
 
 # Returns
 - A symbolic term (on symbolic arguments).
@@ -173,8 +173,8 @@ function _contact_folds(sys::PottsSystem)
 end
 
 """
-The contact-count trackers of a compiled model: `(name, relation, mask)` per fold, the
-relation `:contact` (the contact neighborhood) or a relation declared in `@relations`.
+The contact-count trackers of a compiled model: `(name, relation, mask)` per fold, with
+the contact neighborhood `:contact` or a neighborhood declared in `@neighborhoods`.
 """
 _contact_trackers(c::CompiledPottsSystem) = getfield(c, :contact_trackers)
 
@@ -196,7 +196,7 @@ function _check_contact_folds(sys::PottsSystem, relations, contact_spec, lat)
     folds = _contact_folds(sys)
     isempty(folds) && return none
     haskey(relations, :contact_counts) &&
-        throw(PottsCompileError("the relation name `contact_counts` is reserved"))
+        throw(PottsCompileError("the neighborhood name `contact_counts` is reserved"))
     _walk(_p(sys, :sweep).temperature) do y
         i = info(y)
         i !== nothing && i.role === :contact_count && throw(
@@ -213,21 +213,21 @@ function _check_contact_folds(sys::PottsSystem, relations, contact_spec, lat)
     for (name, rel, pred) in folds
         rel === :contact || haskey(relations, rel) || throw(
             PottsCompileError(
-                "`count(… for _ in contacts($rel))`: relation `$rel` is not declared in \
-                    @relations"
+                "`count(… for _ in contacts($rel))`: neighborhood `$rel` is not declared \
+                    in @neighborhoods"
             )
         )
         r = CorePotts.relation(_fold_spec(rel, relations, contact_spec), lat)
         CorePotts.has_origin(r) && throw(
             PottsCompileError(
                 "`count(… for _ in contacts$(rel === :contact ? "" : "($rel)"))`: " *
-                    "the relation includes the origin (a site is not its own partner)"
+                    "the neighborhood includes the origin (a site is not its own partner)"
             )
         )
         CorePotts.is_symmetric(r) || throw(
             PottsCompileError(
                 "`count(… for _ in contacts$(rel === :contact ? "" : "($rel)"))`: " *
-                    "the relation is not symmetric (each offset needs its negation)"
+                    "the neighborhood is not symmetric (each offset needs its negation)"
             )
         )
         push!(trackers, (name, rel, _fold_mask(pred, nk, name)))
@@ -281,6 +281,44 @@ function _with_contact_counts(c::CompiledPottsSystem, @nospecialize(relations::N
     return merge(relations, (; contact_counts = cc))
 end
 
+"""
+`relations` with `contact_pairs`, the per-pair contact store over the `contact` relation,
+when the model has an `interfaces` term (D-386). As `_with_contact_counts`, not specialized
+on the relations' type.
+"""
+function _with_contact_pairs(c::CompiledPottsSystem, @nospecialize(relations::NamedTuple))
+    isempty(getfield(c, :interface_terms)) && return relations
+    return merge(
+        relations, (; contact_pairs = CorePotts.ContactPairs(getfield(c, :contact_spec)))
+    )
+end
+# The store's slots per cell: the largest `max_neighbors` of the model's `interfaces` terms
+_max_neighbors(c::CompiledPottsSystem) = maximum(
+    d.max_neighbors for (d, _) in getfield(c, :interface_terms)
+)
+
+# The store's initial columns; a cell with more partners than slots names `max_neighbors`
+function _interface_store(c::CompiledPottsSystem, σ, lat, ncell, anchor)
+    n = _max_neighbors(c)
+    try
+        return CorePotts.contact_pair_state(
+            σ, lat, getfield(c, :contact_spec), ncell; degree = n, anchor
+        )
+    catch err
+        err isa ArgumentError && occursin("slots of the contact pair store", err.msg) ||
+            rethrow()
+        throw(
+            ArgumentError(
+                replace(
+                    err.msg, "`degree = $n`" => "`max_neighbors = $n`",
+                    "contact_pair_state: pass a larger `degree`" =>
+                        "pass a larger `max_neighbors` to `interfaces(…)`"
+                )
+            )
+        )
+    end
+end
+
 # One walker for every op set: the ops sit in a `Vector{Any}`, so all calls share one
 # closure type and one compiled `_walk` (the precompile workload's `PottsProblem` compiles
 # it). A closure capturing a function would compile a fresh walk per function: +0.1 s on a
@@ -298,15 +336,19 @@ _is_one_of(op, ops::Vector{Any}) = any(o -> o === op, ops)
 """Whether `x` draws (`rand()`, `randn()`, `randn(μ, σ; lower_bound)`)."""
 _has_draw(x) = _has_any_op(x, _DRAW_OPS)
 
-"""Every expression of the model's statements, for walks that look for a feature."""
-function _statement_exprs(sys::PottsSystem)
+"""
+Every expression of the model's statements, for walks that look for a feature. With
+`observed = false` the `@observed` right sides are left out.
+"""
+function _statement_exprs(sys::PottsSystem; observed::Bool = true)
+    obs = observed ? _p(sys, :observed) : ()
     return Any[
         (u.eq.rhs for u in _p(sys, :updates))..., (u.eq.lhs for u in _p(sys, :updates))...,
         (eq.rhs for eq in _p(sys, :equations))..., (d.when for d in _p(sys, :divisions))...,
-        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Split))...,
+        (r for d in _p(sys, :divisions) for (_, r) in d.rules if !(r isa Halve))...,
         (x for d in _p(sys, :divisions) for x in _along_exprs(d))...,
         _event_rule_exprs(sys)...,
-        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in _p(sys, :observed))...,
+        (r.when for r in _p(sys, :link_rules))..., (o.rhs for o in obs)...,
         (e.expr for e in _p(sys, :energies))..., (d.expr for d in _p(sys, :drives))...,
         (c.expr for c in _p(sys, :constraints) if c.kind === :expr)...,
         _p(sys, :sweep).temperature,
@@ -319,14 +361,16 @@ end
 Whether the model's state carries a status word: it has a bounded draw or a fold that can
 fail (`argmax` over nothing, `only` over no element or several).
 """
-_has_status_word(sys::PottsSystem) = _has_bounded_draw(sys) || _has_checked_fold(sys)
+function _has_status_word(sys::PottsSystem)
+    return _has_bounded_draw(sys) || _has_checked_fold(sys) || _neighbor_capacity(sys) > 0
+end
 
 function _has_checked_fold(sys::PottsSystem)
     _may_have(sys, :checked) || return false
     found = Ref(false)
     for x in _statement_exprs(sys)
         _walk(x) do y
-            (iscall(y) && operation(y) in (gather, population)) || return
+            (iscall(y) && operation(y) in (gather, population, neighbor_fold)) || return
             get(info(arguments(y)[1]).options, :op, nothing) in (:argmax, :only) &&
                 (found[] = true)
         end
@@ -345,7 +389,7 @@ function _has_bounded_draw(sys::PottsSystem)
     any(eq -> hit(eq.rhs), _p(sys, :equations)) && return true
     for d in _p(sys, :divisions)
         hit(d.when) && return true
-        any(((_, r),) -> !(r isa Split) && hit(r), d.rules) && return true
+        any(((_, r),) -> !(r isa Halve) && hit(r), d.rules) && return true
     end
     any(hit, _event_rule_exprs(sys)) && return true
     any(r -> hit(r.when), _p(sys, :link_rules)) && return true

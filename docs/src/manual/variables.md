@@ -9,7 +9,8 @@ argument, that says where it lives:
 | `c(..) = 0.0` in a `PDESystem` | field | lattice site, integrated by a PDE | chemicals (see [`@fields`](@ref manual-equations)) |
 | `V_target(cell) = 25.0` | cell | cell | target sizes, clocks, protein levels |
 | `g(model) = 0.0` | model | whole model | global signals, counters |
-| `rest(bond) = 6.0` | edge of relationship `bond` | link | rest lengths of links |
+| `rest(bond) = 6.0` | link of relationship `bond` | link | rest lengths of links |
+| `rest(link) = 6.0` | link of the model's only relationship | link | rest lengths of links |
 
 A field is a dependent variable of a `PDESystem`, which `@fields` couples into the model;
 it is not declared in `@variables`. The value after `=` is the default initial value. Initial values can also be given in the
@@ -152,7 +153,7 @@ built, before the first MCS:
   (measured on an Apple M-series laptop); later problems pay a few milliseconds, plus about
   2 µs per cell.
 - Equations read one cell (or the model). Reads of another cell (`x[j]`), neighbor gathers,
-  folds over cells, and site, field and edge variables are errors for now.
+  folds over cells, and site, field and link variables are errors for now.
 
 ```@example vars
 using Potts
@@ -249,7 +250,7 @@ These names are always available where they make sense:
 | `volume`, `surface` | sites of the cell; bonds to other owners | cell |
 | `kind`, `id`, `generation` | kind, number and generation of the cell | cell |
 | `major_length`, `minor_length` | length of the cell's long and short axes, from its moment tensor (`4√λ` in 2D, `2√(5λ)` in 3D) | cell, energies; `major_length[c]` in drives |
-| `eccentricity` | `√(1 − λ_min/λ_max)` of the moment tensor: 0 round, towards 1 long | cell, energies; `eccentricity[c]` in drives |
+| `eccentricity` | `√(1 − λ_min/λ_max)` of the moment tensor: 0 round, towards 1 long (in 2D computed in a stable form from the exact moment sums, so a round cell gives exactly 0 and `Float32` keeps its precision near 0) | cell, energies; `eccentricity[c]` in drives |
 | `orientation` | angle of the long axis to the x axis, in `(−π/2, π/2]` (2D only; write terms in `2θ`) | cell, energies; `orientation[c]` in drives |
 | `polar_moment` | `Σ \|x − x̄\|²` over the cell's sites, the second polar moment about the centroid (in 2D, the moment of inertia about the axis normal to the plane) | cell, energies; `polar_moment[c]` in drives |
 | `euler`, `euler(; adjacency = :full)` | Euler characteristic of the cell (see [below](@ref "Euler characteristic")) | cell; `euler[c]`, `euler(c; adjacency)` in drives |
@@ -259,11 +260,11 @@ These names are always available where they make sense:
 | `centroid(c, k)`, `separation(a, b)` | another cell's centroid; the minimum-image centroid difference (see [Cell references](@ref manual-references)) | between sweeps, and in drives as the centroids before the copy (not energies, constraints or on-copy updates) |
 | `minimum_image(d, k)` | `d` wrapped to the image nearest 0 on axis `k` | everywhere (square lattices) |
 | `owner`, `kind`, `position` | owner, its kind, coordinates (`position[1]`) of a site | site |
-| `neighbor_kind`, `neighbor_owner`, `weight` | the other side of a contact pair, the relation weight | contacts |
+| `neighbor_kind`, `neighbor_owner`, `weight` | the other side of a contact pair, the neighborhood weight | contacts |
 | `source`, `target`, `new`, `old` | the sites and cells of a copy | drives, constraints, on-copy |
 | `direction[k]`, `position[target][k]` | the copy's source→target offset (minimum image on periodic axes), a copy site's coordinates | drives, constraints, on-copy |
-| `displacement(c, k)` | shift of cell `c`'s centroid along `k` if the copy is accepted | drives |
-| `a`, `b`, `distance` | the two cells of a link, their centroid distance | edges, link rules |
+| `displacement(c, k)` | shift of cell `c`'s centroid along `k` if the copy is accepted | drives, on-copy |
+| `a`, `b`, `distance` | the two cells of a link, their centroid distance | links, link rules |
 | `mcs`, `time` | the number of completed MCS, and the time (`mcs × mcs_duration`) | updates, equations, rules (`mcs`: also drives, constraints, on-copy) |
 | `cluster`, `cluster_volume`, `cluster_surface` | compartments (see [Energy](@ref manual-energy)) | cell |
 

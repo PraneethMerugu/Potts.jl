@@ -15,20 +15,20 @@ backend: CairoMakie for files and notebooks, GLMakie for interactive windows.
 The fields of a LatticePDE solution have their own recipe, `fieldplot`, and video,
 `record_field`; [Getting started](@ref fields-getting-started) shows both.
 
-`pottsplot` attributes: `encoding` (`CellTypeEncoding()`, the default, colors by kind;
+`pottsplot` attributes: `encoding` (`KindEncoding()`, the default, colors by kind;
 `CellIdentityEncoding()` by cell; `ChannelEncoding(key)` by a channel), `boundaries`
 (cell outlines; off by default, and never used in these docs), `medium_color`,
 `obstacle_color`, `colormap`, `category_palette`.
 
+`pottsplot(frame)` makes an axis with `aspect = DataAspect()`, so a square lattice gives a
+square plot. An axis that you make yourself needs `aspect = DataAspect()` too.
+
 ```@example plotting
 using Potts, MakiePotts, CairoMakie
 using Potts.Layouts
-using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-using Potts.LatticePDE: laplacian, lattice_domain
+using Potts.Fields
 CairoMakie.activate!(type = "png") # hide
 
-t = Potts.t
-@parameters x y
 @variables c(..) = 0.0 isdark(..)::Bool [input = true]
 C = c(t, x, y)
 dye = PDESystem([Differential(t)(C) ~ 0.2 * laplacian(C) + 0.05 * isdark(t, x, y) - 0.01 * C], [],
@@ -54,7 +54,7 @@ u = sol.u[end]
 key = SiteChannelKey(:c, Float64)
 frame = renderframe(u; channels = (RenderChannel(key, sol[:c][end]; label = "c"),))
 fig = Figure(size = (900, 300))
-for (i, enc) in enumerate((CellTypeEncoding(), CellIdentityEncoding(), ChannelEncoding(key)))
+for (i, enc) in enumerate((KindEncoding(), CellIdentityEncoding(), ChannelEncoding(key)))
     ax = Axis(fig[1, i]; aspect = DataAspect())
     hidedecorations!(ax)
     pottsplot!(ax, frame; encoding = enc)
@@ -67,6 +67,32 @@ for (i, enc) in enumerate((CellTypeEncoding(), CellIdentityEncoding(), ChannelEn
 end
 fig
 ```
+
+## A field with a color bar
+
+A picture of a field with a color bar takes three steps. `save` writes it to a file.
+
+1. Attach the field to the frame as a channel.
+2. Color the frame by that channel.
+3. Add a Makie `Colorbar` for the plot.
+
+```@example plotting
+key = SiteChannelKey(:c, Float64)
+frame = renderframe(sol; channels = (RenderChannel(key, sol[:c][end]; label = "c"),))
+fig, ax, plt = pottsplot(frame; encoding = ChannelEncoding(key))
+Colorbar(fig[1, 2], plt; label = "c")
+save("plotting_field.png", fig)
+fig
+```
+
+`renderframe(sol)` makes the frame of the last saved state, and `sol[:c][end]` is the
+field at the same time. To show the cells over the field, add the translucent cell fill
+(the `heatmap!`) of the example above.
+
+A field array is indexed `[x, y]` (`[x, y, z]` in 3D), in the same order as the frame. The
+first index runs along the horizontal axis, so the array needs no transpose. In 3D, pass
+the whole field array: a frame with an `OrthogonalSlice` cuts the channel and the cells
+the same way.
 
 ## Videos
 

@@ -493,7 +493,7 @@ define(
                 cells(doomed) => λd * volume^2
                 contacts => J[kind, neighbor_kind]
             end
-            @divide cells(blob) when = mcs == 20, along = (1.0, 0.0),
+            @divide cells(blob) when = mcs == 20, normal = (1.0, 0.0),
                 tq => q[partner] + 1.0
             @observed begin
                 bth(cell) ~ birth

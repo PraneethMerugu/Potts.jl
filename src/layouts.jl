@@ -26,7 +26,7 @@ opaque: the method reads and writes it only through [`new_cell!`](@ref),
 `core_lattice(lat)` for CorePotts' `shift`, `relation` and `embed`. Every name is
 `public`, so a layout in another package passes ExplicitImports' qualified-access check.
 
-Every built-in layer (`Tiling`, `Scattered`, `Frame`, `InsertUntil`, `Voronoi`, `Eden`,
+Every built-in layer (`Tiling`, `Scattered`, `Border`, `InsertUntil`, `Voronoi`, `Eden`,
 `Splits`, `Fill`, `Objects`) takes `splits = :warn | :allow`. `remake(l; kw...)` rebuilds
 it with changed keywords: it re-runs the keyword constructor, so it validates.
 
@@ -714,7 +714,7 @@ The gap is a Chebyshev distance: with `gap = 1` no two cells touch under `Moore(
 periodic axis the gap is measured through the wrap. On a hexagonal lattice the gap is
 Chebyshev in axial coordinates, which is conservative (hexagonal neighbors are a subset of
 `Moore(1)`). Like every layer it overwrites earlier layers: pass a `region` to keep clear
-of a [`Frame`](@ref).
+of a [`Border`](@ref).
 
 Placement is random sequential. Each box is drawn with a `StableRNG(seed)`, so placement is
 deterministic in `seed` across Julia versions. A draw is rejected while it is too close to
@@ -875,63 +875,63 @@ function paint!(op::LayoutState, l::Scattered{N}, lat) where {N}
 end
 
 # ------------------------------------------------------------------------------------------
-# Frame
+# Border
 # ------------------------------------------------------------------------------------------
 
 """
-    Frame(kind; width = 1, splits = :warn)
+    Border(kind; width = 1, splits = :warn)
 
 A layer of one cell of `kind` that owns every site within `width` of the lattice edge.
 
 Pair it with a frozen kind, so that its cell is an obstacle. Periodic axes have no edge: on
-a `(Periodic(), Closed())` lattice the frame is two strips, at both ends of y (a channel),
+a `(Periodic(), Closed())` lattice the border is two strips, at both ends of y (a channel),
 that are still one cell (one cell number, one kind). `layout` throws an `ArgumentError` on
 a lattice that is periodic along every axis.
 
-On a lattice with a domain the frame follows the domain boundary. It owns every in-domain
+On a lattice with a domain the border follows the domain boundary. It owns every in-domain
 site within Chebyshev distance `width`, in lattice indices, of a site outside the domain or
 of a closed lattice edge (through the wrap on periodic axes). Without a domain this is the
 rule above. Chebyshev distance is `Moore(1)` graph distance on a square lattice. On a
 hexagonal lattice it is measured in axial indices and is conservative (hexagonal neighbors
-are a subset of `Moore(1)`), so the frame seals the domain under any `Moore(1)` or
-hexagonal first-order relation. A domain whose only boundary is a periodic wrap throws, as
-above.
+are a subset of `Moore(1)`), so the border seals the domain under any `Moore(1)` or
+hexagonal first-order neighborhood. A domain whose only boundary is a periodic wrap
+throws, as above.
 
 # Arguments
-- `kind`: the kind of the frame cell.
+- `kind`: the kind of the border cell.
 
 # Keywords
-- `width::Integer = 1`: the frame width in sites (at least 1).
+- `width::Integer = 1`: the border width in sites (at least 1).
 - `splits = :warn`: `:warn` or `:allow` (see [`overlay`](@ref)).
 
 # Examples
 ```julia
-overlay(Frame(:border), Tiling((5, 5); spacing = 2, region = (3:48, 3:48), kinds = [:a]))
+overlay(Border(:border), Tiling((5, 5); spacing = 2, region = (3:48, 3:48), kinds = [:a]))
 ```
 
 See also [`Fill`](@ref), [`overlay`](@ref).
 """
-struct Frame{K} <: AbstractLayout
+struct Border{K} <: AbstractLayout
     kind::K
     width::Int
     splits::Symbol
 end
-function Frame(kind; width::Integer = 1, splits::Symbol = :warn)
-    width >= 1 || throw(ArgumentError("Frame: width must be at least 1, got $width"))
-    return Frame(kind, Int(width), _splits_arg(splits, "Frame"))
+function Border(kind; width::Integer = 1, splits::Symbol = :warn)
+    width >= 1 || throw(ArgumentError("Border: width must be at least 1, got $width"))
+    return Border(kind, Int(width), _splits_arg(splits, "Border"))
 end
-_splits(l::Frame) = l.splits
+_splits(l::Border) = l.splits
 
-function paint!(op::LayoutState, l::Frame, lat)
+function paint!(op::LayoutState, l::Border, lat)
     dims = size(lat)
     N = length(dims)
     per = ntuple(d -> isperiodic(lat, d), N)
     sites = CartesianIndices(dims)
     if !all(i -> indomain(lat, i), sites)
-        _paint_domain_frame!(op, l, BitArray(indomain(lat, i) for i in sites), dims, per)
+        _paint_domain_border!(op, l, BitArray(indomain(lat, i) for i in sites), dims, per)
     else
         all(per) &&
-            throw(ArgumentError("Frame: the lattice has no boundary (every axis is \
+            throw(ArgumentError("Border: the lattice has no boundary (every axis is \
                 periodic, so it has no edge); use `Closed()` or `Free()` on at least one \
                     axis"))
         id, w = new_cell!(op, l.kind), l.width
@@ -944,10 +944,10 @@ function paint!(op::LayoutState, l::Frame, lat)
     return nothing
 end
 
-# The frame on a domain: dilate the out-of-domain set (plus the virtual sites beyond each
+# The border on a domain: dilate the out-of-domain set (plus the virtual sites beyond each
 # closed edge) by a Chebyshev ball of radius `w`, one axis at a time (a box is the product
 # of its axis segments), and paint the in-domain sites it reaches. O(sites · w).
-function _paint_domain_frame!(op, l::Frame, mask, dims, per)
+function _paint_domain_border!(op, l::Border, mask, dims, per)
     w = l.width
     near = .!mask
     src = similar(near)
@@ -972,7 +972,7 @@ function _paint_domain_frame!(op, l::Frame, mask, dims, per)
         end
     end
     any(i -> mask[i] && near[i], eachindex(mask)) ||
-        throw(ArgumentError("Frame: the domain has no boundary (it fills a lattice that \
+        throw(ArgumentError("Border: the domain has no boundary (it fills a lattice that \
             is periodic along every axis); use a bounded domain or `Closed()`/`Free()` on \
                 at least one axis"))
     id = new_cell!(op, l.kind)
@@ -1529,7 +1529,7 @@ so earlier layers are never cut (Morpheus' InitVoronoi).
   reassigned. The result is a centroidal tessellation of compact cells of similar volume.
 - Then every cell is made one piece under the geometry's nearest-neighbor steps: the 2N
   axis steps on square lattices, the 6 neighbors on hexagonal ones, wrapping on periodic
-  axes. So each cell is one piece under any relation that contains these steps. A stray
+  axes. So each cell is one piece under any neighborhood that contains these steps. A stray
   piece joins the neighboring cell whose largest piece it touches most (ties: the lower
   cell number), and a cell's largest piece never moves.
 
@@ -1841,7 +1841,7 @@ rounds of synchronous random (Eden) growth into the medium.
   this layer at the start of the round, the site joins it at the end of the round. This is
   TST's law: every medium site draws one of its neighbors and copies it only from a growing
   cell. Sites with no growing neighbor cannot change, so they draw nothing. TST grows with
-  8 neighbors even on a lattice with a larger relation: pass `neighborhood = Moore(1)`
+  8 neighbors even on a lattice with a larger neighborhood: pass `neighborhood = Moore(1)`
   there.
 
 Eden only fills: it never paints a site that an earlier layer owns, nor a site outside
@@ -1863,8 +1863,8 @@ an empty point list and for a point or shape of another dimension than the latti
   `nothing` is the whole lattice.
 - `kinds`: a non-empty collection of kinds.
 - `seed::Integer`: the seed, in `0:typemax(UInt64)`.
-- `neighborhood = nothing`: a relation spec such as `Moore(1)`; `nothing` is the lattice's
-  own relation.
+- `neighborhood = nothing`: a neighborhood spec such as `Moore(1)`; `nothing` is the
+  lattice's own neighborhood.
 - `shortfall = :error`: what to do when fewer cells are painted than requested. `:error`
   throws, `:warn` warns and `:allow` accepts it. Seeds drawn with replacement
   (`RandomPoints(n; replace = true)`) merge by design.
@@ -1874,7 +1874,7 @@ an empty point list and for a point or shape of another dimension than the latti
 ```julia
 # TST's de novo vasculogenesis start: 360 seeds with replacement, 10 rounds
 seeds = RandomPoints(360; region = (2:199, 2:199), replace = true, seed = 1)
-overlay(Frame(:border),
+overlay(Border(:border),
     Eden(seeds; rounds = 10, kinds = [:endothelial], seed = 1, shortfall = :allow))
 ```
 
@@ -1898,7 +1898,7 @@ function Eden(
     rounds >= 0 || throw(ArgumentError("Eden: rounds must be non-negative, got $rounds"))
     _check_seed(seed, "Eden")
     (neighborhood === nothing || neighborhood isa CorePotts.AbstractRelationSpec) ||
-        throw(ArgumentError("Eden: `neighborhood` must be a relation spec such as \
+        throw(ArgumentError("Eden: `neighborhood` must be a neighborhood spec such as \
             Moore(1), got $(repr(neighborhood))"))
     return Eden(
         _pattern_arg(points, "Eden"), _place_arg(region, "Eden"), Int(rounds),
@@ -2044,7 +2044,7 @@ no trackers); it shares only the cut geometry with `CorePotts.AlongMinorAxis`.
   mother. A cell that spans more than half a periodic axis is unwrapped relative to its
   first site all the same, so its cut can be torn into pieces (deterministically).
 - After the passes, count every cell of this layer that is not one piece under the lattice
-  relation, whether a cut or `layer` itself left it so. Each counts once in the report
+  neighborhood, whether a cut or `layer` itself left it so. Each counts once in the report
   row's `splits`. Under `splits = :warn`, `layout` names it, by its cell number in the
   result, in a warning, unless later layers left it one piece in the final state.
   `splits = :allow` silences the warning, not the count.
@@ -2067,7 +2067,7 @@ cut, so fewer cells than requested is a shortfall. `remake(s; k = …)` works.
 ```julia
 # TST's sprout start: one Eden blob of 50 rounds at the center, divided 7 times (128 cells)
 blob = Eden(Center(); rounds = 50, kinds = [:endothelial], seed = 1)
-overlay(Frame(:border), Splits(blob, 7; splits = :allow))
+overlay(Border(:border), Splits(blob, 7; splits = :allow))
 ```
 
 See also [`Eden`](@ref), [`layout`](@ref).
@@ -2235,7 +2235,7 @@ function _layout_args(l::Scattered)
         (; l.n, l.size, l.region, l.kinds, l.seed, l.gap, l.splits),
     )
 end
-_layout_args(l::Frame) = (Frame, (:kind,), (; l.kind, l.width, l.splits))
+_layout_args(l::Border) = (Border, (:kind,), (; l.kind, l.width, l.splits))
 function _layout_args(l::InsertUntil{<:Any, Nothing})
     return (
         InsertUntil, (:kind,),
@@ -2299,9 +2299,9 @@ Compose layers that are painted in order: later layers overwrite earlier ones.
 Cell numbers follow layer order. Cells left with no site are dropped, and the cell
 numbers stay consecutive. A partly covered cell keeps its remaining sites, which may fall
 apart into pieces. `layout` warns, and names the cell, when later layers split a cell into
-pieces that are not connected under the lattice relation, unless every layer that cut that
-cell has `splits = :allow`. Nested overlays are flattened, so each leaf layer is one row
-of the layout report.
+pieces that are not connected under the lattice neighborhood, unless every layer that cut
+that cell has `splits = :allow`. Nested overlays are flattened, so each leaf layer is one
+row of the layout report.
 
 # Arguments
 - `layers::AbstractLayout...`: the layers, in paint order.
@@ -2406,7 +2406,7 @@ julia> last(Potts.layout(Potts.Fill(:a; region = (2:3, 2:3)), (4, 4))[1])
  0  0  0  0
 ```
 
-See also [`Objects`](@ref), [`Frame`](@ref).
+See also [`Objects`](@ref), [`Border`](@ref).
 """
 struct Fill{K, R} <: AbstractLayout
     kind::K
@@ -2749,7 +2749,7 @@ With `report = true`, `layout` also returns one row per leaf layer, in paint ord
 
 - `layer`: the leaf's position. `type`: `nameof` of its type (`:Tiling`, `:InsertUntil`,
   …).
-- `requested`: `Tiling` the boxes placed, `Scattered` `n`, `Frame` and `Fill` 1,
+- `requested`: `Tiling` the boxes placed, `Scattered` `n`, `Border` and `Fill` 1,
   `Objects` its copies, `InsertUntil` its `number` (`counted` under a `fraction` rule),
   `Voronoi` and `Eden` their points, `Splits` m·2ᵏ (m the inner layer's cells), and a
   custom layer what it passed to [`record!`](@ref).
@@ -2771,11 +2771,11 @@ With `report = true`, `layout` also returns one row per leaf layer, in paint ord
 
 # Arguments
 - `l::AbstractLayout`: the layout.
-- `x`: the lattice. A `dims` tuple is a closed square lattice with the `Moore(1)` relation.
-  For a hexagonal, periodic, domain-restricted or non-Moore lattice pass the
-  `PottsSystem` (or `CompiledPottsSystem`): the layouts use its boundaries, relation,
+- `x`: the lattice. A `dims` tuple is a closed square lattice with the `Moore(1)`
+  neighborhood. For a hexagonal, periodic, domain-restricted or non-Moore lattice pass the
+  `PottsSystem` (or `CompiledPottsSystem`): the layouts use its boundaries, neighborhood,
   domain and geometry. A CorePotts `Lattice` carries boundaries, domain and geometry but no
-  relation, so `Moore(1)` is assumed (it matters only for split cells).
+  neighborhood, so `Moore(1)` is assumed (it matters only for split cells).
 
 # Keywords
 - `report::Bool = false`: also return the layout report.
@@ -2899,7 +2899,7 @@ _layer_kinds(l::Scattered) = l.kinds
 _layer_kinds(l::Voronoi) = l.kinds
 _layer_kinds(l::Eden) = l.kinds
 _layer_kinds(l::Splits) = _layer_kinds(l.layer)
-_layer_kinds(l::Frame) = (l.kind,)
+_layer_kinds(l::Border) = (l.kind,)
 _layer_kinds(l::Fill) = (l.kind,)
 _layer_kinds(l::Objects) = l.kinds
 _layer_kinds(l::Group) = Any[k for x in l.layers for k in _layer_kinds(x)]

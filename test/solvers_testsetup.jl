@@ -227,7 +227,7 @@ md_field_model(md) = MdField(; name = :fd, md)
     end
     @kinds medium A
     @lattice Lattice(dims; neighborhood = nbhd)
-    @relations begin
+    @neighborhoods begin
         proposal = Stencil([[0, 1], [0, -1]])
         contact = contact
     end
@@ -277,7 +277,7 @@ end
     @kinds medium A
     @variables z(cell) = 0.0
     @lattice Lattice((12, 12))
-    @relations far = EuclideanBall(2.0)
+    @neighborhoods far = EuclideanBall(2.0)
     @energy cells => (volume - 9.0)^2
     @after_mcs z ~ count(owner[n] == id for n in far(40))
     @sweep Metropolis(; temperature = 2.0)

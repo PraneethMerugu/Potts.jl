@@ -25,8 +25,8 @@ end
 
 function allocation_measurements(frame = allocation_frame())
     return (
-        cell_type = _minimum_allocated(
-            () -> encode_frame(frame, CellTypeEncoding())
+        kind = _minimum_allocated(
+            () -> encode_frame(frame, KindEncoding())
         ),
         identity = _minimum_allocated(
             () -> encode_frame(frame, CellIdentityEncoding())

@@ -1154,7 +1154,7 @@ function site_index_type(nsite::Integer)
 end
 # Whether the backend's kernels have 64-bit atomics, which the Int64 mask counters and the
 # site walk's Int64 boxes and labels need. Metal's do not (its extension says so): there, a
-# lattice of 2³¹ − 1 sites or more whose mask follows the state, or with an `@convert`
+# lattice of 2³¹ − 1 sites or more whose mask follows the state, or with an `@convert_sites`
 # pass, is refused at `init` (`_mobility_scratch`, `_check_convert_atomics`).
 _atomic64(backend) = true
 

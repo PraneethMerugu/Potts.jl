@@ -89,6 +89,27 @@ mutable struct PottsProblem{
     const kwargs::K                     # the problem's `solve` keywords (a NamedTuple)
 end
 
+# `?PottsProblem` lists the methods of a symbolic layer first (#265 F20): Potts's
+# `PottsProblem(sys, op, tspan; …)`, the one every model is built with, before the
+# low-level method above. The docsystem lists the docstrings of a name by the module that
+# holds them, in load order, so this package's would come first. This dynamic docstring
+# (`Docs.getdoc`, asked for the plain name) is the usual listing with this package's
+# docstrings moved to the end; a lookup by signature is left to the docsystem.
+const _DOCS_REORDERED = Base.ScopedValues.ScopedValue(false)
+function Base.Docs.getdoc(::Type{PottsProblem}, sig)
+    (sig === Union{} && !_DOCS_REORDERED[]) || return nothing
+    b = Base.Docs.Binding(@__MODULE__, :PottsProblem)
+    # `Docs.doc` has its methods only when the REPL stdlib is loaded
+    applicable(Base.Docs.doc, b) || return nothing
+    md = Base.ScopedValues.with(_DOCS_REORDERED => true) do
+        Base.Docs.doc(b)
+    end
+    hasproperty(md, :content) && md.content isa AbstractVector || return md
+    ours(x) = hasproperty(x, :meta) && get(x.meta, :module, nothing) === @__MODULE__
+    sort!(md.content; by = ours)             # stable: each package keeps its order
+    return md
+end
+
 function PottsProblem(
         f::CPMFunction, u0::CPMState, lattice::Lattice, tspan, p;
         contact = Moore(1), proposal = VonNeumann(1),
@@ -1468,6 +1489,9 @@ const _STATUS_REASONS = (
     STATUS_DRAW_NEGATIVE_SD => "a bounded randn(μ, σ; lower_bound) draw was given σ < 0",
     STATUS_FOLD_SIZE => "an `only` fold found no element or several, or an `argmax` \
         fold found none",
+    STATUS_CONTACT_OVERFLOW => "a cell touched more cells than its row of the contact \
+        table holds: give more slots (`maxdeg` of `empty_contacts`; in a Potts model, \
+        `max_neighbors` of `neighbors(…)`)",
 )
 function _status_failure!(integ, st::UInt32)
     st == 0 && return nothing
@@ -1681,11 +1705,16 @@ end
 The host stage after the lifecycle pipeline, on the CPU and on event rounds only: the
 event count is host memory, so an event round folds the pipeline's counts at once
 (statistics, the mobile count and the `SequentialCPM` mobile-site list, so every CPU read
-of `stats.lifecycle` is current). A device folds them at its host read points only.
+of `stats.lifecycle` is current). A round whose only divisions were dropped for their
+normal (`_lc_plane_dropped`) folds too, so the skip warns and a NaN normal throws in its
+MCS. A device folds them at its host read points only.
 """
 function _host_stage!(integ, D, backend::CPU)
     # a round with an event, or a creation (`CreateCells`; `fire` is host memory here)
-    (_events_on(_stats(integ), backend, D) || _lcc_fired(D.rec.cr)) || return nothing
+    (
+        _events_on(_stats(integ), backend, D) || _lcc_fired(D.rec.cr) ||
+            _lc_plane_dropped(D)
+    ) || return nothing
     _fold_lifecycle!(integ; now = integ.t + 1)
     return nothing
 end
@@ -1717,8 +1746,8 @@ function _check_convert_atomics(backend, u0)
     haskey(u0.model, CONVERT_FLAGS) || return nothing
     (eltype(getfield(u0.model, CONVERT_FLAGS)) <: Int64 && !_atomic64(backend)) && throw(
         ArgumentError(
-            "this lattice has $(length(u0.ownership)) sites and an @convert pass: it " *
-                "keeps site indices in Int64 atomics, which $(nameof(typeof(backend))) \
+            "this lattice has $(length(u0.ownership)) sites and an @convert_sites pass: " *
+                "it keeps site indices in Int64 atomics, which $(nameof(typeof(backend))) \
                     does not have; run it on the CPU or on ROCm or CUDA"
         )
     )
@@ -2688,10 +2717,13 @@ function _unknown_name(sys, x, fn)
             and cannot be set")
     return ArgumentError(
         "$fn: `$x` is neither a parameter nor a state variable" *
-            _names_hint(sys)
+            _names_hint(sys, x)
     )
 end
+# The names a container has, as the end of an error about the unknown name `x` (`""`: none
+# to give). A symbolic layer adds a method for its model description (#265 F23).
 _names_hint(sys) = ""
+_names_hint(sys, x) = _names_hint(sys)
 """
     readonly_message(container, x) -> Union{String, Nothing}
 
@@ -2718,6 +2750,26 @@ function _readonly(sys, x)
 end
 function _names_hint(x::Union{PottsIntegrator, PottsProblem, CPMFunction})
     return _names_hint(SymbolicIndexingInterface.symbolic_container(x))
+end
+function _names_hint(x::Union{PottsSolution, PottsIntegrator, PottsProblem, CPMFunction}, n)
+    return _names_hint(SymbolicIndexingInterface.symbolic_container(x), n)
+end
+
+# `sol[:x]`, `prob[:x]`, `integ[:x]` with a name that is no quantity: an `ArgumentError`
+# with the container's names, in place of SymbolicIndexingInterface's "Invalid symbol"
+# (#265 F23). A known name reads as before (the same queries, in `getsym`'s order).
+function SymbolicIndexingInterface.getsym(
+        x::Union{PottsSolution, PottsIntegrator, PottsProblem}, sym::Symbol
+    )
+    S = SymbolicIndexingInterface
+    S.is_variable(x, sym) || S.is_parameter(x, sym) || S.is_independent_variable(x, sym) ||
+        S.is_observed(x, sym) || throw(
+        ArgumentError(
+            "`$sym` is not a state variable, parameter or observed quantity" *
+                _names_hint(x, sym)
+        )
+    )
+    return invoke(S.getsym, Tuple{Any, Any}, x, sym)
 end
 
 # `setsym(integ, [x, y, w])`: the parameters of the list are set as one change (as `setp`),

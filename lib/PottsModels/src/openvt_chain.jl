@@ -62,7 +62,7 @@ See also [`openvt_chain`](@ref), [`openvt_release`](@ref), [`spring_dashpot_widt
         J[kind, kind] = [0.0 10.0 10.0; 10.0 20.0 20.0; 10.0 20.0 20.0]
     end
     @lattice Lattice(lattice; boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(compressed) => λ * (volume - A_c)^2
         cells(relaxed) => λ * (volume - A)^2

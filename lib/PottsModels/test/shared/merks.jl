@@ -144,9 +144,9 @@ end
 function run08(seed, saves; p = Pair[], mode = :extension_retraction, denovo = false)
     lattice = denovo ? (502, 502) : (202, 202)
     l = if denovo
-        merks2008_denovo(; lattice, n = 1000, region = (85:417, 85:417), seed)
+        merks2008_denovo_layout(; lattice, n = 1000, region = (85:417, 85:417), seed)
     else
-        merks2008_sprout(; seed)
+        merks2008_sprout_layout(; seed)
     end
     op = layout(l, lattice)
     prob = PottsProblem(

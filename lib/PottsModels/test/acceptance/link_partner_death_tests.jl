@@ -60,7 +60,7 @@ const ELL = 12.0
         cells(blob) => λ * (volume - V₀)^2
         cells(doomed) => λd * volume^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - ℓ)^2
+        links(bond) => k * (distance - ℓ)^2
     end
     @sweep Metropolis(; temperature = T)
 end
@@ -82,7 +82,7 @@ end
         cells(blob) => λ * (volume - V₀)^2
         cells(doomed) => λd * volume^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - ℓ)^2
+        links(bond) => k * (distance - ℓ)^2
     end
     @unlink bond when = distance > 1000.0
     @sweep Metropolis(; temperature = T)
@@ -105,7 +105,7 @@ end
         cells(blob) => λ * (volume - V₀)^2
         cells(doomed) => λd * volume^2
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - ℓ)^2
+        links(bond) => k * (distance - ℓ)^2
     end
     @link bond when = distance < 0.0
     @sweep Metropolis(; temperature = T)

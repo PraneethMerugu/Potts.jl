@@ -65,7 +65,7 @@
 #       ball (VoronoiBall clipped there, a shape wraps). `graner_glazier_aggregate(n; seed,
 #       margin)` returns the same (σ, kinds) as at 8eb9d210.
 #   Report (amends D-091): every row gains `clipped` (0 for `Tiling` with `partial = :skip`,
-#       `Scattered`, `Frame`, `InsertUntil`); `record!(op; …, clipped = 0)` sets it for a
+#       `Scattered`, `Border`, `InsertUntil`); `record!(op; …, clipped = 0)` sets it for a
 #       custom layer.
 #   Potts.layer_rng(seed) / layer_rng(seed, stream)              (public, not exported)
 #       `StableRNG(UInt64(seed))` / `StableRNG(Potts._substream_seed(seed, stream))`
@@ -938,11 +938,11 @@ end
                 overlay(
                     Tiling((3, 3); region = (1:9, 1:9), kinds = [:t]),
                     Scattered(2, (2, 2); region = (12:19, 12:19), kinds = [:s], seed = 1),
-                    Frame(:w), InsertUntil(:i; into = [:t], number = 2, seed = 1)
+                    Border(:w), InsertUntil(:i; into = [:t], number = 2, seed = 1)
                 ), (20, 20); report = true
             )
         )
-        @test [x.type for x in rows] == [:Tiling, :Scattered, :Frame, :InsertUntil]
+        @test [x.type for x in rows] == [:Tiling, :Scattered, :Border, :InsertUntil]
         @test all(x -> x.clipped == 0, rows)
     end
 end

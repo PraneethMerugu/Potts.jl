@@ -1,7 +1,7 @@
 # named and inline gather relations are in the
 # fingerprint. Decision: D-124 (amends D-016, after D-122).
 #
-# The defect (D-122 "Follow-up"). A named relation (`@relations far =
+# The defect (D-122 "Follow-up"). A named relation (`@neighborhoods far =
 # EuclideanBall(2.0)`, read by `contacts(far)` or a fold `for n in far(site)`) and an inline
 # gather relation (`for n in Moore(1)(42)`) reach the generated code only as a field of the
 # run context (`ctx.far`, `ctx.gather1`: the compiler numbers inline gathers `gather1`,
@@ -36,7 +36,7 @@
 #  - a relation read only by `@observed` quantities: observed functions are built at query
 #    time and are not part of the fingerprint (an observed quantity changes no dynamics and
 #    no saved state), so neither is what they read;
-#  - `surface`: it cannot be declared (`@relations surface = …` is refused as a built-in
+#  - `surface`: it cannot be declared (`@neighborhoods surface = …` is refused as a built-in
 #    name) and is always the lattice's neighbourhood, already hashed through the lattice.
 #
 # Rule pinned here (D-124): every named or inline gather relation that the generated code
@@ -65,7 +65,7 @@
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
 # ---------------------------------------------------------------------------------------
-# Fixtures: one model per lattice, `@relations` content and use
+# Fixtures: one model per lattice, `@neighborhoods` content and use
 const LATTICES = Dict(
     :sq => :(Lattice((12, 12))),
     :hex => :(Lattice((12, 12); geometry = Hexagonal())),
@@ -89,7 +89,7 @@ function relation_drive(rs, rt)
         )
     )
 end
-# label => (lattice, @relations body or nothing, statements after the volume energy)
+# label => (lattice, @neighborhoods body or nothing, statements after the volume energy)
 const FIXTURES = [
     # relation-free and declared-but-unused
     "sq" => (:sq, nothing, []),
@@ -243,7 +243,7 @@ const LATTICE_OF = Dict{String, Symbol}()
 for (i, (label, (lk, rel, body))) in enumerate(FIXTURES)
     name = Symbol(:Rel, i)
     ln = LineNumberNode(@__LINE__, Symbol(@__FILE__))
-    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@relations"), ln, rel)
+    relx = rel === nothing ? nothing : Expr(:macrocall, Symbol("@neighborhoods"), ln, rel)
     lat = LATTICES[lk]
     @eval @potts_model $name begin
         @kinds medium A

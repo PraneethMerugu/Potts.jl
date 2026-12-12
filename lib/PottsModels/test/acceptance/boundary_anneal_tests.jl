@@ -4,7 +4,7 @@
 #
 # The surface (D-139):
 #
-#   Potts.boundary_lengths(prob, u = prob.u0; relation = nothing)
+#   Potts.boundary_lengths(prob, u = prob.u0; neighborhood = nothing)
 #           -> AbstractDict{Tuple{Symbol, Symbol}, <:Real}                 (public in Potts)
 #       The boundary length of state `u` decomposed by kind pair. A bond is an unordered
 #       pair of sites {i, j} with j = i + o for an offset o of `relation` (a
@@ -80,7 +80,7 @@ for (i, (key, lat)) in enumerate(sort!(collect(LATTICES); by = first))
             @kinds medium A B
             @parameters J[kind, kind] = [0.0 1.0 1.0e3; 1.0 1.0e6 1.0e9; 1.0e3 1.0e9 1.0e12]
             @lattice $lat
-            @relations contact = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+            @neighborhoods contact = Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
             @energy contacts => weight * J[kind, neighbor_kind]
             @sweep Metropolis(; temperature = 1.0)
         end
@@ -183,7 +183,7 @@ const FILLED = Int32[x <= 4 ? 1 : 2 for x in 1:8, y in 1:8]
         J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
     end
     @lattice Lattice((8, 8); boundary = Periodic(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     @energy begin
         cells(A, B) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -226,7 +226,7 @@ end
         @test total_energy(prob) == 3_004_007_006
         @test anneal_energy(L) == total_energy(prob)
         # another relation than the contact one: VonNeumann(1) keeps the axial bonds only
-        @test Dict(Potts.boundary_lengths(prob; relation = VonNeumann(1))) ==
+        @test Dict(Potts.boundary_lengths(prob; neighborhood = VonNeumann(1))) ==
             expect(; MA = 3, MB = 4, AA = 2, AB = 1)
         # negative control: kinds swapped (cells 1, 2 B and 3 A) move the counts to the
         # swapped keys
@@ -354,7 +354,7 @@ end
         σc[2:3, 2:3, 2:3] .= 1
         cube = anneal_prob(:cube_closed, σc, [:A])
         @test Dict(Potts.boundary_lengths(cube)) == expect(; MA = 152)
-        @test Dict(Potts.boundary_lengths(cube; relation = VonNeumann(1))) ==
+        @test Dict(Potts.boundary_lengths(cube; neighborhood = VonNeumann(1))) ==
             expect(; MA = 24)
         @test total_energy(cube) == 152
     end

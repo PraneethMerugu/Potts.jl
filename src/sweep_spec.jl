@@ -15,11 +15,11 @@ term, in declaration order.
 of the model it was compiled from, as written, before `@components` are lowered.
 
 `domain` is the DSL domain value (`cells(k…)`, `clusters(k…)`, `contacts`, `contacts(r)`,
-`sites`, `edges(r)`). `expr` is the term's energy density: a number for a constant term,
+`sites`, `links(r)`). `expr` is the term's energy density: a number for a constant term,
 or a Symbolics expression over the declared parameters and variables (the declared
 symbols, as `sys.x`) and the DSL built-ins (`volume`, `neighbor_kind`, …). The energy of a
 state is the sum of each density over its domain (cells of the term's kinds, unordered
-pairs of the relation with different owners, …), with the conventions of
+pairs of the neighborhood with different owners, …), with the conventions of
 [`total_energy`](@ref). Drives ([`Potts.drives`](@ref)), constraints (the
 `PottsSweepSpec` payload's `constraints`) and the temperature are not terms. An algebraic
 variable (`y ~ expr` in `@equations`) appears by name. Its definition is among the
@@ -98,9 +98,9 @@ statements of the model it was compiled from, as written, before `@components` a
 lowered. Each element `u` has the properties:
 
 - `u.phase`: `:before_mcs`, `:after_mcs` or `:on_copy`.
-- `u.scope`: `:cell`, `:site`, `:model` or `:edge`, the declared scope of the variable
-  that the statement writes. For `@on_copy x[target] ~ …` it is the scope of `x`, and a
-  field variable is `:site`.
+- `u.scope`: `:cell`, `:site`, `:model` or `:link` (a link variable, `x(link)` or
+  `x(rel)`), the declared scope of the variable that the statement writes. For
+  `@on_copy x[target] ~ …` it is the scope of `x`, and a field variable is `:site`.
 - `u.every`: the cadence, a [`Potts.Every`](@ref). It is `Every(1)` when none is written,
   and always for `@on_copy`.
 - `u.eq`: the statement as a Symbolics `Equation` in ModelingToolkit's `Pre` form. The new
@@ -171,7 +171,7 @@ entries with the model: read it, do not mutate it.
 - `constraints`: one entry per `@constraint` (the entry type is not public).
 - `temperature`: the `@sweep` temperature as written (a declared symbol or an expression,
   wrapped; or a number).
-- `proposal`: the `@relations proposal` relation or proposal law (default
+- `proposal`: the `@neighborhoods proposal` neighborhood or proposal law (default
   `VonNeumann(1)`; `UnlikeNeighbor(rel)` for the unlike-neighbor law).
 - `attempts`: the copy attempts per mobile site per MCS (`@sweep Metropolis(; attempts)`,
   default 1).

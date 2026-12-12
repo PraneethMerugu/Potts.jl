@@ -36,7 +36,7 @@ length of 6 is shorter than the distance between the cells, so the chain contrac
     @energy begin
         Volume(cell; target = 25.0, strength = 2.0)
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - rest)^2
+        links(bond) => k * (distance - rest)^2
     end
     @sweep Metropolis(; temperature = 10.0)
 end
@@ -45,8 +45,8 @@ nothing # hide
 
 - `@relationship bond(cell, cell) capacity = 2` declares a set of links between cells.
   Each cell has at most 2 links.
-- `rest(bond)` is an **edge variable**: one value per link of `bond`.
-- `edges(bond) => …` is an energy term summed over every link. Inside it, `a` and `b` are
+- `rest(bond)` is a **link variable**: one value per link of `bond`.
+- `links(bond) => …` is an energy term summed over every link. Inside it, `a` and `b` are
   the two linked cells. `distance` is the distance between their centroids.
 
 The initial links go into the operating point under the relationship's name, as pairs of
@@ -128,7 +128,7 @@ Here motile cells stick together when they meet. A link breaks when it stretches
     @energy begin
         Volume(cell; target = 25.0, strength = 2.0)
         contacts => J[kind, neighbor_kind]
-        edges(bond) => k * (distance - ℓ₀)^2
+        links(bond) => k * (distance - ℓ₀)^2
     end
     @link bond when = new_contact(a, b)
     @unlink bond when = distance > ℓmax
@@ -163,12 +163,12 @@ The conditions can use:
 - the kinds of the two cells (`kind[a] == leader`);
 - cell variables (`x[a]`);
 - the `distance`;
-- edge variables;
+- link variables;
 - `mcs`.
 
 To run a rule less often, add `every`: `@link bond when = …, every = 10`.
 
-A model can declare several relationships. Each has its own capacity, edge variables,
+A model can declare several relationships. Each has its own capacity, link variables,
 energy and rules.
 
 Cells removed by the lifecycle lose their links. A cell squeezed out by copies keeps its
@@ -177,7 +177,7 @@ links until the next link rule. Daughters start unlinked. See
 
 ## What you learned
 
-- `@relationship name(cell, cell) capacity = k` declares links. `edges(name) => …` gives
+- `@relationship name(cell, cell) capacity = k` declares links. `links(name) => …` gives
   them an energy with `a`, `b` and `distance`.
 - Initial links go in the operating point as `:name => [(1, 2), …]`.
 - `@link` and `@unlink` make and break links during a run.

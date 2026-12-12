@@ -161,7 +161,7 @@ function rh_device_problem(hex; T = Float64)
     )
 end
 
-# --- between-sweep site scope (the Fortuna model's forms): a @convert gate, a field
+# --- between-sweep site scope (the Fortuna model's forms): a @convert_sites gate, a field
 # equation, site updates Sketch 14c's gate Q = minimum_image(position[1] −
 # centroid(sibling(owner, cytoplasm), 1), 1) (14_nucleus_migration.md) with a `separation`
 # factor S. Fixture on 20 × 12, axis 1 periodic: cytoplasm 1 across the seam (x ∈ {18, 19,
@@ -185,7 +185,7 @@ end
         cells => 1.0e6 * (volume - V_target)^2
         contacts => 1.0
     end
-    @convert protrusion clusters(cytoplasm) begin
+    @convert_sites protrusion clusters(cytoplasm) begin
         to = sibling(lamellipodium)
         at = sub > 0.5
         p = ifelse(Q > 0, ifelse(S > 0, 1.0, 0.0), 0.0)
@@ -285,8 +285,8 @@ function rh_over_sigma()
     return σ
 end
 
-# axis and hexagonal refusals in every context: @convert `at`, `p` and writes, the sweep
-# temperature (each built to the problem, so a refusal at either stage counts)
+# axis and hexagonal refusals in every context: @convert_sites `at`, `p` and writes, the
+# sweep temperature (each built to the problem, so a refusal at either stage counts)
 @potts_model RHCtxCase begin
     @structural_parameters begin
         hex = false
@@ -303,49 +303,49 @@ end
     )
     @energy cells => (volume - 4.0)^2
     if mode === :ctrl_at
-        @convert cv clusters(ka) begin
+        @convert_sites cv clusters(ka) begin
             to = sibling(kb)
             at = minimum_image(position[1] - 3.0, 1) > -100.0
             p = 0.0
             n += 1
         end
     elseif mode === :bad_at_axis
-        @convert cv clusters(ka) begin
+        @convert_sites cv clusters(ka) begin
             to = sibling(kb)
             at = minimum_image(position[1] - 3.0, 3) > -100.0
             p = 0.0
             n += 1
         end
     elseif mode === :bad_p_mi_axis
-        @convert cv clusters(ka) begin
+        @convert_sites cv clusters(ka) begin
             to = sibling(kb)
             at = F > 0.5
             p = ifelse(minimum_image(position[1], 3) > 0, 1.0, 0.0)
             n += 1
         end
     elseif mode === :bad_w_mi_axis
-        @convert cv clusters(ka) begin
+        @convert_sites cv clusters(ka) begin
             to = sibling(kb)
             at = F > 0.5
             p = 0.0
             n += minimum_image(1.0, 3)
         end
     elseif mode === :bad_p_cent_axis
-        @convert cv clusters(ka) begin
+        @convert_sites cv clusters(ka) begin
             to = sibling(kb)
             at = F > 0.5
             p = ifelse(centroid(from, 3) > 0, 1.0, 0.0)
             n += 1
         end
     elseif mode === :hex_p_mi
-        @convert cv clusters(ka) begin
+        @convert_sites cv clusters(ka) begin
             to = sibling(kb)
             at = F > 0.5
             p = ifelse(minimum_image(position[1], 1) > 100, 1.0, 0.0)
             n += 1
         end
     elseif mode === :hex_p_sep
-        @convert cv clusters(ka) begin
+        @convert_sites cv clusters(ka) begin
             to = sibling(kb)
             at = F > 0.5
             p = ifelse(separation(from, from)[1] > 100, 1.0, 0.0)
@@ -521,12 +521,12 @@ end
     end
 end
 
-@testitem "geometry helpers in a @convert gate" setup = [
+@testitem "geometry helpers in a @convert_sites gate" setup = [
     RefHelpersSetup,
 ] tags = [
     :potts, :ref_helpers,
 ] begin
-    @testset "geometry helpers in a @convert gate" begin
+    @testset "geometry helpers in a @convert_sites gate" begin
         sol = solve(rh_conv_problem(4), SequentialCPM())
         @test Symbol(sol.retcode) === :Success
         ok, n, k3 = rh_conv_check(sol.u[end], 4; converted = true)
@@ -564,11 +564,11 @@ end
     end
 end
 
-@testitem "geometry helpers in a @convert gate and a field equation on the device \
+@testitem "geometry helpers in a @convert_sites gate and a field equation on the device \
     (PottsDevices)" setup = [RefHelpersSetup] tags = [
     :potts, :ref_helpers, :device,
 ] begin
-    @testset "geometry helpers in a @convert gate and a field equation on the device \
+    @testset "geometry helpers in a @convert_sites gate and a field equation on the device \
         (PottsDevices)" begin
         if isdefined(@__MODULE__, :PottsDevices) && PottsDevices.on_device()
             backend = PottsDevices.device_backend()

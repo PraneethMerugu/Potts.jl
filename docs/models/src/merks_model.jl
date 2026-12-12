@@ -2,8 +2,8 @@
 # each `#> name` marker, up to the next marker or `#<`) and then runs the whole file;
 # lib/PottsModels/test/tutorial_models_tests.jl checks that it compiles to the same problem
 # as `PottsModels.MerksVasculogenesis`.
-using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-using Potts.LatticePDE: laplacian, lattice_domain
+using Potts.Fields: PDESystem, Differential, @variables, @parameters, laplacian,
+    lattice_domain
 
 #> equation
 function chemoattractant(lattice)
@@ -26,7 +26,7 @@ end
         contact_inhibited = false
     end
     @lattice Lattice(lattice; boundary = Closed(), neighborhood = Moore(1))
-    @relations proposal = Moore(1)
+    @neighborhoods proposal = Moore(1)
     #> kinds
     @kinds medium endothelial
     #> parameters

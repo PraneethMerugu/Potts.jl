@@ -12,9 +12,9 @@ function visual_reference_frame()
         (3, (12, 15), (7, 4), 1, missing),
         (4, (24, 15), (6, 4), 3, 0.86),
     )
-    for (id, (cx, cy), (rx, ry), cell_type, value) in specifications
+    for (id, (cx, cy), (rx, ry), kind, value) in specifications
         identity = RenderCellIdentity(id, id == 3 ? 2 : 0)
-        push!(cells, RenderCellMetadata(identity, cell_type))
+        push!(cells, RenderCellMetadata(identity, kind))
         values[identity] = value
         for site in CartesianIndices(owners)
             x, y = Tuple(site)
@@ -53,7 +53,7 @@ function visual_reference_figure()
 
     categorical_axis = Axis(
         figure[1, 1];
-        title = "Cell type",
+        title = "Kind",
         xlabel = "x (μm)", ylabel = "y (μm)", aspect = DataAspect()
     )
     categorical = pottsplot!(

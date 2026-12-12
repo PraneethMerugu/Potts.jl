@@ -254,11 +254,12 @@ end
     aligned(i, j) = abs(dir[i] - dir[j]) < π / 4
     g = AN.pair_graph((i, j) -> near(i, j) && aligned(i, j), 6)
     @test g[1] == [2] && g[2] == [1, 3]
-    @test AN.components(g, 1:6) == [[1, 2, 3], [4], [5], [6]]
+    @test AN.contact_components(g, 1:6) == [[1, 2, 3], [4], [5], [6]]
     # without the alignment test, 4 and 5 join
-    @test AN.components(AN.pair_graph(near, 6), 1:6) == [[1, 2, 3], [4, 5], [6]]
+    @test AN.contact_components(AN.pair_graph(near, 6), 1:6) == [[1, 2, 3], [4, 5], [6]]
     # negative control: a predicate that never holds leaves singletons
-    @test AN.components(AN.pair_graph((i, j) -> false, 4), 1:4) == [[1], [2], [3], [4]]
+    @test AN.contact_components(AN.pair_graph((i, j) -> false, 4), 1:4) ==
+        [[1], [2], [3], [4]]
     @test AN.pair_graph((i, j) -> true, 0) == Vector{Int}[]
     @test_throws TypeError AN.pair_graph((i, j) -> 1, 2)
     @test_throws ArgumentError AN.pair_graph((i, j) -> true, -1)

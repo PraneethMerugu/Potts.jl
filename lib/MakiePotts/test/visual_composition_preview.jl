@@ -107,7 +107,7 @@ foreign_frame = downstream_frame()
 foreign_encoding = DownstreamFixture.RootSignalEncoding()
 
 category_keys = map(frames) do frame
-    map(entry -> entry.color_key, legend_entries(frame, CellTypeEncoding()))
+    map(entry -> entry.color_key, legend_entries(frame, KindEncoding()))
 end
 all(keys -> keys == first(category_keys), category_keys) ||
     error("categorical identity keys drifted across the MCS sequence")
@@ -135,7 +135,7 @@ hero = GridLayout()
 figure[1, 1] = hero
 hero_axis = Axis(
     hero[1, 1];
-    title = "Canonical frame · categorical cell type",
+    title = "Canonical frame · categorical kind",
     xlabel = "x (μm)", ylabel = "y (μm)", aspect = DataAspect()
 )
 hero_plot = pottsplot!(
@@ -146,7 +146,7 @@ hero_plot = pottsplot!(
 )
 potts_legend(
     hero[1, 2], hero_plot;
-    title = "Cell type", framevisible = false, patchsize = (26, 18)
+    title = "Kind", framevisible = false, patchsize = (26, 18)
 )
 
 foreign = GridLayout()

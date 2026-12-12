@@ -63,7 +63,7 @@ _rand(args...) = _rng_error(:rand, args, (;))
 `rand(set)` inside a model: an element of `set` drawn with equal probability, fresh per MCS
 and per cell (or site), from one `rand()` draw. `set` is a tuple or vector of numbers or
 model expressions (such as kinds, `rand((stem, progenitor))`), or of vectors of one length
-(such as division planes, `along = rand(((1, 0), (0, 1)))`); the vectors' components share
+(such as division planes, `normal = rand(((1, 0), (0, 1)))`); the vectors' components share
 the draw. A set of one element is that element, with no draw. A range of numbers lowers to
 arithmetic on the draw (below). Available where `rand()` is.
 """
