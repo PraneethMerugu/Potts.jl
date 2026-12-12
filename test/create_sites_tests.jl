@@ -391,7 +391,7 @@ end
         @sweep Metropolis(; temperature = 1.0)
     end
     @test_throws ArgumentError CSSplit(; name = :e)
-    @test_throws "splits between daughters" CSSplit(; name = :e)
+    @test_throws "halves between daughters" CSSplit(; name = :e)
     @potts_model CSClass begin
         @kinds begin
             medium
