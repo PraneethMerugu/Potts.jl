@@ -384,7 +384,7 @@ function _relationships(sys::PottsSystem)
     edge_rel = Dict{Symbol, Symbol}()                 # link variable name → relationship
     for x in _p(sys, :variables)
         i = info(x)
-        i.role === :edge || continue
+        i.role === :link || continue
         r = get(i.options, :relationship, nothing)
         if r === nothing
             isempty(names) &&
@@ -429,7 +429,7 @@ function _check_angle_term(E, d, relationships)
     _check_names(E, _ANGLE_BUILTINS, "an angle term")
     _check_static(_strip_populations(E)[1], "an angle term")
     for (role, n) in _uses(E)
-        role === :edge && throw(
+        role === :link && throw(
             PottsCompileError(
                 "angles($(d.relationship)) reads the link variable `$n`; an angle term \
                     spans two links, so it reads no link variable"
@@ -465,7 +465,7 @@ function _check_interface_term(E, d::InterfaceDomain, ndims::Int)
     _check_names(E, _INTERFACE_BUILTINS, "an interfaces term")
     _check_static(_strip_populations(E)[1], "an interfaces term")
     for (role, n) in _uses(E)
-        role === :edge && throw(
+        role === :link && throw(
             PottsCompileError(
                 "an interfaces term reads the link variable `$n`; link variables belong \
                     to the links of a relationship, read in `links(…)` terms"
@@ -608,7 +608,7 @@ end
 # relationship's payload has no slot for this link).
 function _check_edge_vars(x, r, edge_rel, what)
     for (role, n) in _uses(x)
-        role === :edge && edge_rel[n] !== r && throw(
+        role === :link && edge_rel[n] !== r && throw(
             PottsCompileError(
                 "$what reads `$n`, a link variable of relationship `$(edge_rel[n])`"
             )
@@ -950,7 +950,7 @@ function _compile_bound(
                 (i !== nothing && i.role in SCOPES) ||
                     throw(PottsCompileError("update target `$lhs` is not a declared \
                         variable"))
-                if i.role === :edge
+                if i.role === :link
                     # once per existing link, in the environment of `links(rel)` and
                     # `@unlink` (D-169)
                     _check_names(
@@ -985,7 +985,7 @@ function _compile_bound(
                         _SITE_BUILTINS
                     end
                     _check_names(
-                        u.eq.rhs, allowed, "a $(_role_word(i.role)) update";
+                        u.eq.rhs, allowed, "a $(i.role) update";
                         between_copies = true
                     )
                     _is_ref_var(lhs) && _check_ref_value(i.name, u.eq.rhs)
@@ -1067,7 +1067,7 @@ function _compile_bound(
                 push!(model_odes, (x, eq.rhs))
             else
                 throw(PottsCompileError("equations are for field, site, cell and model \
-                    variables; `$x` is $(_role_word(i.role))"))
+                    variables; `$(i.name)` is $(_role_noun(i.role))"))
             end
         end
     end
@@ -2188,8 +2188,11 @@ function _check_event_rules(sys::PottsSystem)
                 i = info(x)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
-                        "@transition: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : _role_word(i.role))
+                        "@transition: a state rule sets a cell variable; " *
+                            (
+                            i === nothing ? "`$x` is not a model quantity" :
+                                "`$(i.name)` is $(_role_noun(i.role))"
+                        )
                     )
                 )
                 i.name in seen && throw(
@@ -2242,8 +2245,11 @@ function _check_create_rules(sys::PottsSystem)
                 i = info(x)
                 (i !== nothing && i.role === :cell) || throw(
                     PottsCompileError(
-                        "@create: a state rule sets a cell variable; `$x` is " *
-                            (i === nothing ? "not a model quantity" : _role_word(i.role))
+                        "@create: a state rule sets a cell variable; " *
+                            (
+                            i === nothing ? "`$x` is not a model quantity" :
+                                "`$(i.name)` is $(_role_noun(i.role))"
+                        )
                     )
                 )
                 i.name in seen && throw(
@@ -2823,7 +2829,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                     cellenv
                 elseif r === :model
                     _model_env(T, rn; key = :key)
-                elseif r === :edge
+                elseif r === :link
                     _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs, mode = :edge_update)
                 else
                     _site_env(T, :i, rn; mcs = :mcs, key = :key)
@@ -3047,8 +3053,8 @@ function _check_neighbor_writes(sys, oncopy, lat)
             i.role in (:site, :field) || throw(
                 PottsCompileError(
                     "@on_copy `$lhs`: a neighbor write sets a site variable or field at \
-                        the sites around the target; `$(i.name)` is a \
-                        $(_role_word(i.role)) variable (write a cell variable at `new` \
+                        the sites around the target; `$(i.name)` is \
+                        $(_role_noun(i.role)) (write a cell variable at `new` \
                         or `old`)"
                 )
             )

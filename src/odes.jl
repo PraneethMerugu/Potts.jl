@@ -130,12 +130,12 @@ function _compile_odes(sys::PottsSystem)
                 )
             )
             if !(i.role in _ODE_SCOPES)
-                role = if i.role in (:site, :field, :edge)
-                    "a $(_role_word(i.role)) variable"
+                role = if i.role in (:site, :field, :link)
+                    _role_noun(i.role)
                 elseif i.role === :param
                     "a parameter"
                 else
-                    "not a declared variable ($(_role_word(i.role)))"
+                    "not a declared variable ($(i.role))"
                 end
                 throw(
                     PottsCompileError(

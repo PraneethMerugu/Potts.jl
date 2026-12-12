@@ -299,6 +299,10 @@ function _state_index(sys::PottsModelInfo, x)
     return nothing
 end
 SII.is_variable(sys::PottsModelInfo, x) = _state_index(sys, x) !== nothing
+# the model's names in an error about the unknown name `x` (`sol[:volum]`, `setp`; #265 F23)
+function CorePotts._names_hint(sys::PottsModelInfo, x)
+    return _names_text(x, _quantity_names(getfield(sys.csys, :sys)); also = BUILTIN_NAMES)
+end
 SII.variable_index(sys::PottsModelInfo, x) = _state_index(sys, x)
 function SII.variable_symbols(sys::PottsModelInfo)
     return filter(_state_var, _p(getfield(sys.csys, :sys), :variables))
@@ -589,6 +593,8 @@ function _observe_quantity(sys::PottsModelInfo, x::Symbol)
             ($(join((":" * string(n) for n in comps), ", ")))"
     elseif x === :t
         msg *= "; the times of a solution are `sol.t`"
+    else
+        msg *= _names_text(x, _quantity_names(m); also = BUILTIN_NAMES)
     end
     throw(ArgumentError(msg))
 end

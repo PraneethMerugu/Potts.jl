@@ -428,7 +428,7 @@ function _lower_named(x, i::Entity, env::LowerEnv)
     elseif r === :model
         # bounds: every model column has one entry
         return :(@inbounds st.model.$(i.name)[1])
-    elseif r === :edge
+    elseif r === :link
         haskey(env.bind, :__edge) ||
             throw(PottsCompileError("link variable `$(i.name)` is only available in link \
                 terms and link rules"))

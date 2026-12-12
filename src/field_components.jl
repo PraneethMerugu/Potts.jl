@@ -191,7 +191,7 @@ function _pde_content(
     for x in _p(sys, :variables)
         i = info(x)
         i === nothing && continue
-        taken[i.name] = i.role === :field ? "a field" : "a $(_role_word(i.role)) variable"
+        taken[i.name] = _role_noun(i.role)
     end
     function fresh(n, what2)
         q = qname(n)

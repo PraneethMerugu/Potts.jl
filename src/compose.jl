@@ -72,7 +72,7 @@ function ModelingToolkitBase.extend(
         what == old || throw(_category_clash(name, n, what, "$old $inbase"))
     end
     # a link variable keeps its relationship (D-127)
-    svars = _inherit_edge_scope(name, inbase, _p(sys, :variables), _p(base, :variables))
+    svars = _inherit_link_scope(name, inbase, _p(sys, :variables), _p(base, :variables))
     # a vector replaces the base's vector of its name as a whole, so it may not be shorter
     # (the base's statements may read the components it would drop)
     key(x) = (i = info(x); something(get(i.options, :vector, nothing), i.name))
@@ -112,7 +112,7 @@ function ModelingToolkitBase.extend(
         kind_classes = classes,
         lattice = _p(sys, :lattice),
         parameters = byname(_p(base, :parameters), _p(sys, :parameters)),
-        variables = map(_settle_edge_scope, byname(_p(base, :variables), svars)),
+        variables = map(_settle_link_scope, byname(_p(base, :variables), svars)),
         relations = merge(
             _p(base, :relations), _p(sys, :relations)
         ),
@@ -241,10 +241,10 @@ The variables `xs` of an extension, each link variable that re-declares one of t
 (`bxs`) bound to that variable's relationship: an unscoped one, or one bound only because
 its body had one relationship (`implicit_relationship`), takes it; one scoped to another
 relationship is an `ArgumentError` (a payload column belongs to one relationship; moving it
-would strip the base's terms and rules of it), and so is a re-declaration that turns an
+would strip the base's terms and rules of it), and so is a re-declaration that turns a
 link variable into another scope, or another variable into a link variable.
 """
-function _inherit_edge_scope(model, inbase, xs, bxs)
+function _inherit_link_scope(model, inbase, xs, bxs)
     inherited = _edge_relationships(bxs)
     roles = Dict{Symbol, Symbol}()
     for x in bxs
@@ -255,7 +255,7 @@ function _inherit_edge_scope(model, inbase, xs, bxs)
         i = info(x)
         i === nothing && return x
         old = get(roles, i.name, nothing)
-        (old === :edge) == (i.role === :edge) || old === nothing || throw(
+        (old === :link) == (i.role === :link) || old === nothing || throw(
             ArgumentError(
                 "$model: `$(i.name)` is " *
                     "$(_scope_description(old, get(inherited, i.name, nothing))) " *
@@ -267,12 +267,12 @@ function _inherit_edge_scope(model, inbase, xs, bxs)
                     "keep its scope or choose another name"
             )
         )
-        (i.role === :edge && haskey(inherited, i.name)) || return x
+        (i.role === :link && haskey(inherited, i.name)) || return x
         rb = inherited[i.name]
         r = get(i.options, :relationship, nothing)
         if r === nothing || get(i.options, :implicit_relationship, false) === true
             opts = _without_implicit(i.options)
-            return _tag(x, Entity(:edge, i.name, i.default, (; opts..., relationship = rb)))
+            return _tag(x, Entity(:link, i.name, i.default, (; opts..., relationship = rb)))
         end
         r === rb || throw(
             ArgumentError(

@@ -98,7 +98,7 @@ statements of the model it was compiled from, as written, before `@components` a
 lowered. Each element `u` has the properties:
 
 - `u.phase`: `:before_mcs`, `:after_mcs` or `:on_copy`.
-- `u.scope`: `:cell`, `:site`, `:model` or `:edge` (a link variable, `x(link)` or
+- `u.scope`: `:cell`, `:site`, `:model` or `:link` (a link variable, `x(link)` or
   `x(rel)`), the declared scope of the variable that the statement writes. For
   `@on_copy x[target] ~ …` it is the scope of `x`, and a field variable is `:site`.
 - `u.every`: the cadence, a [`Potts.Every`](@ref). It is `Every(1)` when none is written,

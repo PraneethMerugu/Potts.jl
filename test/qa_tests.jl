@@ -638,9 +638,10 @@ end
 end
 
 # our exported names do not clash with each other or with the upstream packages users load
-# alongside: Makie, Symbolics, ModelingToolkitBase (ModelingToolkit re-exports it) and the
+# alongside: Makie, Symbolics, ModelingToolkitBase (ModelingToolkit re-exports it), the
 # OrdinaryDiffEq solver libraries with SciMLBase and DiffEqBase, which OrdinaryDiffEq
-# re-exports (D-298)
+# re-exports (D-298), and FillArrays (`Fill`; Layouts' `Fill` is not exported by Potts,
+# D-395 N17)
 @testitem "QA: exported names do not clash" setup = [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: exported names do not clash" begin
         pkg(name, uuid) = Base.require(Base.PkgId(Base.UUID(uuid), name))
@@ -661,6 +662,7 @@ end
             pkg("OrdinaryDiffEqSDIRK", "2d112036-d095-4a1e-ab9a-08536f3ecdbf"),
             pkg("DiffEqBase", "2b5f629d-d688-5b77-993f-72d75c75574e"),
             pkg("SciMLBase", "0bca4576-84f4-4d90-8ffe-ffa030f20462"),
+            pkg("FillArrays", "1a297f60-69ca-5386-bcde-b61e274b549b"),
         )
         @test isempty(Base.invokelatest(qa_export_clashes, ours, upstream))
         qa_export_clash_control()

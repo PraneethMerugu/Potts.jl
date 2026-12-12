@@ -2696,10 +2696,13 @@ function _unknown_name(sys, x, fn)
             and cannot be set")
     return ArgumentError(
         "$fn: `$x` is neither a parameter nor a state variable" *
-            _names_hint(sys)
+            _names_hint(sys, x)
     )
 end
+# The names a container has, as the end of an error about the unknown name `x` (`""`: none
+# to give). A symbolic layer adds a method for its model description (#265 F23).
 _names_hint(sys) = ""
+_names_hint(sys, x) = _names_hint(sys)
 """
     readonly_message(container, x) -> Union{String, Nothing}
 
@@ -2726,6 +2729,26 @@ function _readonly(sys, x)
 end
 function _names_hint(x::Union{PottsIntegrator, PottsProblem, CPMFunction})
     return _names_hint(SymbolicIndexingInterface.symbolic_container(x))
+end
+function _names_hint(x::Union{PottsSolution, PottsIntegrator, PottsProblem, CPMFunction}, n)
+    return _names_hint(SymbolicIndexingInterface.symbolic_container(x), n)
+end
+
+# `sol[:x]`, `prob[:x]`, `integ[:x]` with a name that is no quantity: an `ArgumentError`
+# with the container's names, in place of SymbolicIndexingInterface's "Invalid symbol"
+# (#265 F23). A known name reads as before (the same queries, in `getsym`'s order).
+function SymbolicIndexingInterface.getsym(
+        x::Union{PottsSolution, PottsIntegrator, PottsProblem}, sym::Symbol
+    )
+    S = SymbolicIndexingInterface
+    S.is_variable(x, sym) || S.is_parameter(x, sym) || S.is_independent_variable(x, sym) ||
+        S.is_observed(x, sym) || throw(
+        ArgumentError(
+            "`$sym` is not a state variable, parameter or observed quantity" *
+                _names_hint(x, sym)
+        )
+    )
+    return invoke(S.getsym, Tuple{Any, Any}, x, sym)
 end
 
 # `setsym(integ, [x, y, w])`: the parameters of the list are set as one change (as `setp`),

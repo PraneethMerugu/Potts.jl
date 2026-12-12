@@ -1110,6 +1110,22 @@ Base.@kwdef mutable struct LifecycleStats
     create_deferred::Int = 0
 end
 
+# The counters with their names (#265 F7): on one line as the keyword constructor writes
+# them, in the REPL one per line
+function Base.show(io::IO, s::LifecycleStats)
+    print(io, "LifecycleStats(")
+    join(io, ("$f = $(getfield(s, f))" for f in fieldnames(LifecycleStats)), ", ")
+    return print(io, ")")
+end
+function Base.show(io::IO, ::MIME"text/plain", s::LifecycleStats)
+    print(io, "LifecycleStats:")
+    w = maximum(f -> textwidth(string(f)), fieldnames(LifecycleStats))
+    for f in fieldnames(LifecycleStats)
+        print(io, "\n  ", rpad(string(f), w), "  ", getfield(s, f))
+    end
+    return nothing
+end
+
 """
     DivisionNormalError(divisions, t)
 

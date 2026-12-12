@@ -367,10 +367,10 @@ end
         σ[20:25, 12:17] .= 2
         op = [ownership => σ, kind => [:blob, :blob], :bond => [(1, 2)]]
         for (scope, rels) in (
-                (:edge, [Potts.relationship(:tether; capacity = 1)]), (
-                    :edge, Potts.RelationshipSpec[],
+                (:link, [Potts.relationship(:tether; capacity = 1)]), (
+                    :link, Potts.RelationshipSpec[],
                 ),
-                (:edge, [Potts.relationship(:tether), Potts.relationship(:glue)]), (
+                (:link, [Potts.relationship(:tether), Potts.relationship(:glue)]), (
                     :bond, Potts.RelationshipSpec[],
                 ),
             )
@@ -389,8 +389,8 @@ end
         # a nested extension (of an extension) keeps it too
         c = mtkcompile(
             extend(
-                ext(:edge; rels = Potts.RelationshipSpec[]),
-                extend(ext(:edge), base; name = :mid)
+                ext(:link; rels = Potts.RelationshipSpec[]),
+                extend(ext(:link), base; name = :mid)
             )
         )
         @test [Potts.info(x).name for x in getfield(c, :edge_vars)[:bond]] == [:rest] &&
@@ -456,7 +456,7 @@ end
                 f => Potts._p(body, f)
                     for f in fieldnames(Potts.PottsPart)
             )...,
-            variables = map(Potts._settle_edge_scope, Potts.declared_variables(body))
+            variables = map(Potts._settle_link_scope, Potts.declared_variables(body))
         )
         @test any(
             x -> haskey(Potts.info(x).options, :implicit_relationship),
@@ -757,11 +757,13 @@ end
     @test occursin("variable scope", e) || (println(e); false)
 end
 
-@testitem "link variables: messages name the role `link`, not the internal `:edge` \
-    (D-394, #265)" tags = [:potts, :symbolic] begin
+@testitem "link variables: messages name the role `link` (D-394, #265)" tags = [
+    :potts, :symbolic,
+] begin
     using Potts
-    @test Potts._role_word(:edge) == "link"
-    @test Potts._role_word(:cell) == "cell" && Potts._role_word(:site) == "site"
+    @test Potts._role_noun(:link) == "a link variable"
+    @test Potts._role_noun(:cell) == "a cell variable"
+    @test Potts._role_noun(:field) == "a field"
     mod = Module(:LinkRoleWord)
     Core.eval(mod, :(using Potts))
     ex = quote
@@ -787,5 +789,6 @@ end
     end
     # the state rule of `@transition` sets a cell variable; `rest` is a link variable (the
     # message ends with the location, this file, whose name holds "edge")
-    @test occursin("is link", e) && !occursin("is edge", e) || (println(e); false)
+    @test occursin("`rest` is a link variable", e) && !occursin("is edge", e) ||
+        (println(e); false)
 end

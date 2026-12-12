@@ -538,7 +538,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
     finish = :(
         $P.PottsSystem(;
             name, kinds = __kinds, lattice = __lattice, parameters = __params,
-            variables = $P._bind_edge_scope(__vars, __relationships, __bases),
+            variables = $P._bind_link_scope(__vars, __relationships, __bases),
             relations = __relations, energies = __energies, drives = __drives,
             constraints = __constraints, updates = __updates, equations = __equations,
             divisions = __divisions, relationships = __relationships, link_rules = __links,
@@ -582,6 +582,10 @@ function _potts_model(name::Symbol, body::Expr, mod)
                 catch __e
                     # an error from inside a base propagates as the base raised it (D-133)
                     __base_failed[] || $P._prime_error(__e, $targets, __bases)
+                    __base_failed[] || $P._undefined_name_error(
+                        __e, $(QuoteNode(name)), $(QuoteNode(_body_names(body, parts))),
+                        __bases
+                    )
                     rethrow()
                 end
                 $(
@@ -701,9 +705,9 @@ function _prime_targets(parts::_Parts, body::Expr)
         sc = get(scopes, x, nothing)
         out[x] = if sc isa Symbol
             if sc in SCOPE_KEYWORDS
-                _scope_description(_scope_role(sc), nothing)
+                _scope_description(sc, nothing)
             else
-                _scope_description(:edge, sc)
+                _scope_description(:link, sc)
             end
         else
             _with_article(what)
@@ -713,7 +717,7 @@ function _prime_targets(parts::_Parts, body::Expr)
 end
 _with_article(what) = (first(what) in "aeiou" ? "an " : "a ") * what
 function _scope_description(role, rel)
-    if role === :edge
+    if role === :link
         return rel === nothing ? "a link variable" : "a link variable of `$rel`"
     else
         return "a $role variable"
@@ -789,6 +793,56 @@ function _prime_error(e, targets::Dict{Symbol, String}, bases)
             "`$n`: primes exist only for site/field variables (`y′` is the value of a " *
                 "site or field variable `y` at the other site of a contact pair), and `$x` \
                     is $what$hint"
+        )
+    )
+end
+
+# A name the model body reads that is not defined (a misspelled kind, `cells(drak)`) fails
+# the constructor with an `UndefVarError`; the constructor rethrows it as an error that
+# lists the model's names (#265 F23). Only a name written in the body is translated: an
+# undefined name in a function the body calls keeps its `UndefVarError`.
+const _NAME_LABELS = (
+    "kind" => "kinds", "kind class" => "kind classes", "parameter" => "parameters",
+    "structural parameter" => "structural parameters", "variable" => "variables",
+    "field" => "fields", "observed quantity" => "observed quantities",
+    "neighborhood" => "neighborhoods", "relationship" => "relationships",
+    "component" => "components",
+)
+"""The names of the model body `body` for `_undefined_name_error`: the names it reads, and
+its declared names as `_names_text` groups (kinds in `@kinds` order, others sorted)."""
+function _body_names(body, parts::_Parts)
+    read = Set{Symbol}()
+    walk(ex) = ex isa Symbol ? push!(read, ex) : ex isa Expr && foreach(walk, ex.args)
+    walk(body)
+    groups = Pair{String, Vector{Symbol}}[]
+    for (what, label) in _NAME_LABELS
+        ns = what == "kind" ? copy(parts.kinds) :
+            sort!([k for (k, w) in parts.declared if w == what])
+        push!(groups, label => ns)
+    end
+    return (; read = Tuple(setdiff(read, keys(parts.declared))), groups)
+end
+
+"""
+Called by a `@potts_model` constructor that failed with `e`: if `e` is the `UndefVarError`
+of a name the model body reads (`names.read`), throw an `ArgumentError` that lists the
+model's names, its bases' included. Otherwise return, and the caller rethrows `e`.
+"""
+function _undefined_name_error(e, model::Symbol, names, bases)
+    (e isa UndefVarError && e.var isa Symbol && e.var in names.read) || return nothing
+    groups = map(names.groups) do (label, declared)
+        ns = copy(declared)                   # (the constructor's constant)
+        for b in bases
+            label == "kinds" && append!(ns, _p(b, :kinds))
+            label == "parameters" && append!(ns, (info(x).name for x in _p(b, :parameters)))
+            label == "variables" && append!(ns, (info(x).name for x in _p(b, :variables)))
+        end
+        label => unique(ns)
+    end
+    throw(
+        ArgumentError(
+            "@potts_model $model: `$(e.var)` is not defined; it is not a name the model \
+                declares or a built-in" * _names_text(e.var, groups; also = BUILTIN_NAMES)
         )
     )
 end
@@ -1325,7 +1379,7 @@ function _section!(parts, sec, args, ln = nothing)
             push!(
                 code, _copy_scope(
                     if _is_links(l)
-                        _edge_scope(e)
+                        _link_scope(e)
                     elseif _is_angles(l)
                         _angle_scope(e)
                     elseif _is_interfaces(l)
@@ -1372,7 +1426,7 @@ function _section!(parts, sec, args, ln = nothing)
         kw = [Expr(:kw, o, rewrite(v)) for (o, v) in opts]
         push!(
             code,
-            _edge_scope(
+            _link_scope(
                 _located_push(
                     :__links,
                     :(
@@ -1431,7 +1485,7 @@ function _section!(parts, sec, args, ln = nothing)
             else
                 :($P.update($phase, $every, $l))
             end
-            e = _edge_scope(_located_push(:__updates, update, lln))
+            e = _link_scope(_located_push(:__updates, update, lln))
             push!(code, sec === Symbol("@on_copy") ? _copy_scope(e) : e)
         end
     elseif sec === Symbol("@equations")
@@ -1755,9 +1809,9 @@ function _replace_call(ex, from, to, extra...)
     return Expr(:call, to, params..., extra..., rest...)
 end
 
-# Edge-scoped statements see the link endpoints `a`, `b` (bound only there). No
+# Link-scoped statements see the link endpoints `a`, `b` (bound only there). No
 # declaration can be named `a`/`b` (`_ENDPOINT_NAMES`), so nothing is shadowed.
-function _edge_scope(ex)
+function _link_scope(ex)
     return :(
         let a = Potts.B.a, b = Potts.B.b
             $ex
@@ -1885,6 +1939,17 @@ end
 # is not syntax: `along = normal(v)` and `normal = normal(v)` are refused with the keyword
 # `normal = v`. A structural parameter may still be called `normal` (`normal = normal`).
 function _divide_plane(k, v)
+    # `normal = ()` or `along = ()`: no plane (#265)
+    if k in (:along, :normal) && v == Expr(:tuple)
+        throw(
+            ArgumentError(
+                "@divide: `$k = ()` gives no plane; give the normal vector, one number \
+                    per lattice axis (`normal = (1.0, 0.0)`), or a named plane \
+                    (`along = minor_axis()`, the default, `major_axis()` or \
+                    `RandomPlane()`)"
+            )
+        )
+    end
     if k in (:along, :normal) && v isa Expr && v.head === :call && v.args[1] === :normal
         arg = length(v.args) == 2 ? string(v.args[2]) : "v"
         throw(
@@ -1910,6 +1975,8 @@ function _options(args)
     )
     function flatvalue(v)
         v isa Expr && v.head === :tuple || return flatitems(v)
+        # `k = ()`: the empty tuple is the value (no element would carry it)
+        isempty(v.args) && return push!(toks, v)
         i = something(findfirst(isrule, v.args), length(v.args) + 1)
         lead = v.args[1:(i - 1)]
         isempty(lead) || push!(toks, length(lead) == 1 ? lead[1] : Expr(:tuple, lead...))

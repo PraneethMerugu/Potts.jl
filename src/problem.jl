@@ -127,11 +127,10 @@ function _generated_code(c, T, field_solver, ode_solver, solvers, discretization
     )
 end
 """
-    PottsProblem(sys, op, tspan; field_solver = ExplicitEuler(),
-        ode_solver = ExplicitEuler(), solvers = [],
-                 discretization = nothing, backend = nothing, T, capacity, seed = 0,
-                     replica = 0, repeat = 0, track = (),
-                 initializealg = nothing, expression = Val(false))
+    PottsProblem(sys, op, tspan; capacity, seed = 0, replica = 0, repeat = 0,
+                 field_solver = ExplicitEuler(), ode_solver = ExplicitEuler(),
+                 solvers = [], discretization = nothing, backend = nothing, T,
+                 track = (), initializealg = nothing, expression = Val(false))
 
 Build the numerical problem from a `PottsSystem` (compiled with `mtkcompile` if
 needed). `op` maps `ownership` to the initial labels (an integer array over the lattice),
@@ -225,6 +224,26 @@ derivative parts along the run's CPM path, which is held fixed (see
 """
 function CorePotts.PottsProblem(sys::PottsSystem, op, tspan; kwargs...)
     return CorePotts.PottsProblem(ModelingToolkitBase.mtkcompile(sys), op, tspan; kwargs...)
+end
+
+# `?PottsProblem` shows the method above, the one every model uses, before the low-level
+# method of CorePotts (#265 F20). The docsystem lists the docstrings of a name by the module
+# that holds them, in load order, so CorePotts's would come first. This dynamic docstring
+# (`Docs.getdoc`, asked for the plain name) is the usual listing with this package's
+# docstrings moved to the front; a lookup by signature is left to the docsystem.
+const _DOCS_REORDERED = Base.ScopedValues.ScopedValue(false)
+function Base.Docs.getdoc(::Type{CorePotts.PottsProblem}, sig)
+    (sig === Union{} && !_DOCS_REORDERED[]) || return nothing
+    b = Base.Docs.Binding(CorePotts, :PottsProblem)
+    # `Docs.doc` has its methods only when the REPL stdlib is loaded
+    applicable(Base.Docs.doc, b) || return nothing
+    md = Base.ScopedValues.with(_DOCS_REORDERED => true) do
+        Base.Docs.doc(b)
+    end
+    hasproperty(md, :content) && md.content isa AbstractVector || return md
+    ours(x) = hasproperty(x, :meta) && get(x.meta, :module, nothing) === @__MODULE__
+    sort!(md.content; by = !ours)            # stable: each package keeps its order
+    return md
 end
 
 function CorePotts.PottsProblem(
@@ -812,6 +831,16 @@ function CorePotts.remake_function(
         ode_solver = mi.solvers.ode_solver, solvers = nothing,
         discretization = mi.solvers.discretization,
         track = _track_names(prob), kwargs...
+    )
+    # the cell slots are laid out when the problem is built (#265 F6)
+    haskey(kwargs, :capacity) && throw(
+        ArgumentError(
+            "remake: `capacity` (the number of cell slots) is set when the problem is \
+                built, and `remake` keeps the problem's state layout. Build a new \
+                problem instead, `PottsProblem(sys, op, tspan; capacity = \
+                $(kwargs[:capacity]), …)`: it is fast, as the model's code is reused \
+                (no recompilation)"
+        )
     )
     isempty(kwargs) || throw(
         ArgumentError(
@@ -1657,7 +1686,7 @@ function _initial_state(
             else
                 push!(cell, i.name => (v isa AbstractArray ? T.(v) : fill(T(v), ncell)))
             end
-        elseif i.role === :edge
+        elseif i.role === :link
             continue                                   # link payloads, below
         elseif i.role === :model
             v === nothing &&
@@ -2164,7 +2193,12 @@ Base.@nospecializeinfer function _set_parameter_map(
     for (k, v) in p
         key = k isa Symbol ? k : _unwrap(k)
         haskey(names, key) ||
-            throw(ArgumentError("`$k` is not a parameter of $(nameof(info.csys))"))
+            throw(
+            ArgumentError(
+                "`$k` is not a parameter of $(nameof(info.csys))" *
+                    _names_text(k, _parameter_names(getfield(info.csys, :sys)))
+            )
+        )
         i = names[key]
         # a computed parameter is read-only: the whole change is refused, nothing is set
         _is_symbolic(i.default) &&
@@ -2313,7 +2347,12 @@ end
 # (A-53)
 function CorePotts.set_parameter(info::PottsModelInfo, p::PottsParameters, v, i::Symbol)
     x = findfirst(x -> Potts.info(x).name === i, _p(getfield(info.csys, :sys), :parameters))
-    x === nothing && throw(ArgumentError("`$i` is not a parameter of $(nameof(info.csys))"))
+    x === nothing && throw(
+        ArgumentError(
+            "`$i` is not a parameter of $(nameof(info.csys))" *
+                _names_text(i, _parameter_names(getfield(info.csys, :sys)))
+        )
+    )
     e = Potts.info(_p(getfield(info.csys, :sys), :parameters)[x])
     _is_symbolic(e.default) &&
         throw(
@@ -2364,8 +2403,12 @@ function CorePotts.set_parameters(info::PottsModelInfo, p::PottsParameters, vals
     new = Dict{Symbol, Any}()
     for (v, i) in zip(vals, names)
         x = findfirst(x -> Potts.info(x).name === i, params)
-        x === nothing &&
-            throw(ArgumentError("`$i` is not a parameter of $(nameof(info.csys))"))
+        x === nothing && throw(
+            ArgumentError(
+                "`$i` is not a parameter of $(nameof(info.csys))" *
+                    _names_text(i, _parameter_names(getfield(info.csys, :sys)))
+            )
+        )
         e = Potts.info(params[x])
         _is_symbolic(e.default) && throw(ArgumentError(_computed_message(params, e)))
         v = _table_change(getfield(info.csys, :sys), e, v, getproperty(p, i))

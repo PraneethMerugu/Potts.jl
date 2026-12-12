@@ -1738,7 +1738,7 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
                             )
                         )
                     )
-                elseif stage.scope === :edge
+                elseif stage.scope === :link
                     append!(dst, _edge_update_phases(c, T, stage.updates, stage.every, rn))
                 else
                     ex = _cell_update_expr(c, T, stage.updates, stage.every, rn)
@@ -3773,7 +3773,7 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
             name = info(x).name
             role(x) === :cell ||
                 throw(ArgumentError("division rules set cell variables; `$name` \
-                    is $(_role_word(role(x)))"))
+                    is $(_role_noun(role(x)))"))
             if r isa Halve
                 # bounds: parent and daughter are cell ids ≤ capacity
                 push!(

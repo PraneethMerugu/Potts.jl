@@ -80,7 +80,9 @@ nothing # hide
 ```
 
 `capacity` is the number of cell slots that the state reserves. Every division takes a new
-slot. The written-out model is the shipped one: the same seed gives the same run, site for
+slot. The capacity is set when the problem is built: `remake` cannot change it. For more
+slots, build a new `PottsProblem` with a larger `capacity`. This is fast, because the
+model's code is reused (no recompilation). The written-out model is the shipped one: the same seed gives the same run, site for
 site. The result `true` below shows it.
 
 ```@example growth
