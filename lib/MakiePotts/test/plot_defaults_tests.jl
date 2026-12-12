@@ -44,6 +44,30 @@ end
     @test outlined != CairoMakie.colorbuffer(without)
 end
 
+@testitem "pottsplot: the outlines follow visible and boundaries" setup = [
+    MP_makiepotts,
+] tags = [
+    :makiepotts, :core,
+] begin
+    # GLMakie and WGLMakie draw each atomic plot by its own `visible`: the outline child
+    # must be hidden when the plot is, not only when `boundaries = false`
+    frame = renderframe(render_fixture().state)
+    _, _, plot = pottsplot(frame)
+    outlines = only(filter(child -> child isa PottsBoundaries, plot.plots))
+    segments = only(outlines.plots)
+    @test outlines.visible[] && segments.visible[]
+    plot.visible = false
+    @test !outlines.visible[]
+    @test !segments.visible[]
+    plot.visible = true
+    @test outlines.visible[]
+    plot.boundaries = false
+    @test !outlines.visible[]
+    @test !segments.visible[]
+    plot.boundaries = true
+    @test outlines.visible[] && segments.visible[]
+end
+
 @testitem "plot recipes: a state or a solution names renderframe" setup = [
     MP_makiepotts,
 ] tags = [

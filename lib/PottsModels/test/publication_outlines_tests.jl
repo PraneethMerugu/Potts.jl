@@ -1,8 +1,16 @@
-# Publication figures stay outline-free (D-396, amending D-156's rendering rule): `pottsplot`
-# draws cell outlines by default, so every `pottsplot`, `pottsplot!` and `record_potts` call
-# of the paper-model pages (docs/models), the paper runs (docs/paper_runs) and the
-# reproduction pages (lib/PottsModels/reproductions) passes `boundaries = false`. A source
-# scan: no model is built and nothing is drawn.
+# Publication figures stay outline-free (D-396, amending D-156's rendering rule):
+# `pottsplot` draws cell outlines by default, so every `pottsplot`, `pottsplot!` and
+# `record_potts` call of the paper-model pages (docs/models), the paper runs
+# (docs/paper_runs) and the reproduction pages with their re-render scripts
+# (lib/PottsModels/reproductions, recursively) passes `boundaries = false`. A source scan:
+# no model is built and nothing is drawn.
+#
+# Limits of the scan (a text match, not a parse):
+#   - a parenthesis inside a string literal in the call can end the call early or late;
+#   - a trailing comment inside the call that contains `boundaries = false` passes;
+#   - the keyword is found anywhere in the call, also in the wrong tuple (`axis = (; …)`);
+#   - `explore_potts` and `plot(frame)` calls are not scanned;
+#   - keywords splatted in (`p.plot...`) are not seen.
 
 @testitem "publication figures pass boundaries = false" tags = [:pottsmodels, :core] begin
     root = normpath(joinpath(@__DIR__, "..", "..", ".."))
@@ -29,15 +37,19 @@
     code_of(file) = join(filter(l -> !startswith(lstrip(l), "#"), readlines(file)), "\n")
     outline_free(call) = occursin(r"\bboundaries\s*=\s*false\b", call)
     found = Pair{String, String}[]
-    for dir in dirs, file in readdir(dir; join = true)
-        endswith(file, ".jl") || continue
+    files = String[]
+    for dir in dirs, (path, _, names) in walkdir(dir), name in names
+        endswith(name, ".jl") && push!(files, joinpath(path, name))
+    end
+    for file in files
         code = code_of(file)
         for name in ("pottsplot!", "pottsplot", "record_potts"), call in calls(code, name)
             push!(found, relpath(file, root) => call)
         end
     end
-    # the scan reaches the pages: the 19 calls of 2026-12-12 (11 + 2 + 6)
-    @test length(found) >= 19
+    # the scan reaches the pages and the scripts: the 22 calls of 2026-12-12 (docs/models
+    # 11, docs/paper_runs 2, reproduction pages 6, re-render scripts under data/ 3)
+    @test length(found) >= 22
     for (file, call) in found
         ok = outline_free(call)
         ok || @info "outlined publication figure" file first(call, 160)
