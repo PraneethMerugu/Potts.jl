@@ -120,8 +120,11 @@ bubbles of `side²` sites in common bond.
 
 Brick row `r = 0, 1, …` covers `y = side·r + 1 … side·(r + 1)`; odd rows are shifted by
 `side ÷ 2` along `x`, wrapping around the periodic `x` axis. Bubble numbers run along each
-row: `r · (L_x ÷ side) + column + 1`. The lattice sides should be multiples of `side`; on
-256² that is the paper's 256 bubbles of 16².
+row: `r · (L_x ÷ side) + column + 1`. The lattice sides must be multiples of `side`; on
+256² that is the paper's 256 bubbles of 16². The wall is the staggered
+`Tiling((side, side); stagger = (side ÷ 2, 0), partial = :wrap)` of `Potts.Layouts`.
+
+Throws an `ArgumentError` when a lattice side is not a multiple of `side`.
 
 # Keywords
 - `lattice = (256, 256)`: the lattice size.
@@ -145,14 +148,11 @@ See also [`ShearedFoam`](@ref).
 """
 function sheared_foam_state(; lattice = (256, 256), side::Integer = 16)
     L = Tuple(lattice)
-    σ = Int32[
-        (
-            r = (y - 1) ÷ side;
-            r * (L[1] ÷ side) + mod(x - 1 - (isodd(r) ? side ÷ 2 : 0), L[1]) ÷ side +
-                1
-        )
-            for x in 1:L[1], y in 1:L[2]
-    ]
+    all(n -> n % side == 0, L) ||
+        throw(ArgumentError("sheared_foam_state: the lattice sides $L must be multiples \
+            of `side` = $side"))
+    wall = Tiling((side, side); stagger = (side ÷ 2, 0), partial = :wrap, kinds = [:bubble])
+    σ = last(layout(wall, Lattice(L; boundary = (Periodic(), Closed())))[1])
     n = Int(maximum(σ))
     return [ownership => σ, kind => fill(:bubble, n), :A => fill(Float64(side)^2, n)]
 end

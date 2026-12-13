@@ -30,7 +30,7 @@ through them; this page is the reference. The names on this page come from
 
 | Layer | Paints |
 |---|---|
-| `Tiling(size; spacing = 0, region, kinds, partial = :skip, jitter = 0, seed)` | boxes of `size` filling `region` (default: the lattice), `spacing` apart, in column-major order; `kinds` is cycled; `partial = :clip` keeps the part of a box that sticks out of the region; `jitter = j` moves each box by a random offset of at most `j` sites per axis (`2j ≤ spacing`, so boxes never overlap) |
+| `Tiling(size; spacing = 0, region, kinds, partial = :skip, jitter = 0, seed, stagger)` | boxes of `size` filling `region` (default: the lattice), `spacing` apart, in column-major order; `kinds` is cycled; `partial = :clip` keeps the part of a box that sticks out of the region; `jitter = j` moves each box by a random offset of at most `j` sites per axis (`2j ≤ spacing`, so boxes never overlap); `stagger = (s, 0)` shifts every odd row by `s` along x (2D), and `partial = :wrap` wraps the shifted boxes around a periodic axis (see [Brick wall](@ref manual-layouts-brick)) |
 | `Scattered(n, size; region, kinds, seed, gap = 1)` | `n` boxes at random positions, at least `gap` sites apart; throws when they cannot be placed |
 | `Border(kind; width = 1)` | one cell owning every site within `width` of a closed edge (or of the domain boundary) |
 | `InsertUntil(kind; into, number \| fraction, seed, region, misses = :retry)` | one-site cells of `kind` at random sites of cells of the kinds `into`, until `number` are made or `kind` is a `fraction` of all cells; `misses = :count` counts draws that miss |
@@ -54,6 +54,25 @@ Box coordinates are lattice indices, so layouts work in 1D, 2D and 3D. On a hexa
 they are axial and a box is a rhombus. `remake(layer; kw...)` rebuilds a layer with some
 keywords changed (`remake(Scattered(…); seed = 2)`). Random layers own their seed, so
 adding a layer never changes another layer's draws.
+
+### [Brick wall](@id manual-layouts-brick)
+
+A brick wall is a staggered `Tiling`: every second row of boxes is shifted by half a box
+along x, and the shifted boxes wrap around the periodic x axis. This is the start of the
+sheared foam of Jiang et al. (1999), `sheared_foam_state` in PottsModels:
+
+```@example layouts_brick
+using Potts, Potts.Layouts
+lat = Lattice((32, 32); boundary = (Periodic(), Closed()))
+wall = Tiling((8, 8); stagger = (4, 0), partial = :wrap, kinds = [:bubble])
+σ = last(layout(wall, lat)[1])
+σ[:, [1, 9]]          # row 0 starts at x = 1, row 1 at x = 5
+```
+
+Row `r` (counted from 0 at the region start) covers `y = 8r + 1 … 8(r + 1)`, and the boxes
+are numbered along each row. `partial = :wrap` needs a periodic x axis, a region that
+covers it, and a lattice width that is a multiple of `size + spacing`. `stagger = (0, s)`
+shifts the odd columns along y instead.
 
 ## Shapes and points
 

@@ -525,7 +525,7 @@ _splits(::AbstractLayout) = :warn
 
 """
     Tiling(size; spacing = 0, region = nothing, kinds, partial = :skip, jitter = 0,
-        seed = nothing, splits = :warn)
+        seed = nothing, splits = :warn, stagger = nothing)
 
 A layer of boxes of `size`, `spacing` medium sites apart, that fill `region` in
 column-major order from its lower corner.
@@ -541,6 +541,13 @@ whole). Each box moves at most `j` sites, so with `2j ≤ spacing` along every a
 boxes overlap: neighbors keep at least `spacing - 2j` medium sites between them. A jittered
 box never wraps through a periodic edge.
 
+`stagger = (s, 0)` (2D only) shifts along x, by `s` sites, the boxes of every row whose
+grid index along y is odd; `stagger = (0, s)` shifts along y the columns whose grid index
+along x is odd. Grid indices count from 0 at the region start, so the first row is not
+shifted. Offsets are in array index space (axial coordinates on a `Hexagonal()` lattice).
+With `partial = :wrap` the shifted boxes wrap around the periodic axis: a brick wall. The
+boxes are numbered in column-major order of their grid indices.
+
 # Arguments
 - `size`: the box size, a tuple with one positive entry per axis.
 
@@ -555,10 +562,17 @@ box never wraps through a periodic edge.
   `jitter` is positive.
 - `partial = :skip`: `:skip` places whole boxes only, and `region` must lie on the lattice.
   `:clip` also starts boxes up to the end of the region and keeps the part of each box
-  inside region ∩ lattice (`region` may reach beyond the lattice). Unlike CompuCell3D's
-  uniform initializer, which clips at the lattice only, `:clip` clips boxes at the region
-  too.
+  inside region ∩ lattice (`region` may reach beyond the lattice); a shifted row then also
+  keeps the part of the box before its first one. Unlike CompuCell3D's uniform
+  initializer, which clips at the lattice only, `:clip` clips boxes at the region too.
+  `:wrap` places whole boxes as `:skip` does, and the shifted boxes wrap around the
+  staggered axis. That axis must be periodic, the region must cover the whole axis, and
+  the axis length must be a multiple of `size + spacing` along it. `layout` throws an
+  `ArgumentError` that names the condition otherwise.
 - `splits = :warn`: `:warn` or `:allow` (see [`overlay`](@ref)).
+- `stagger = nothing`: no shift, or a tuple `(s, 0)` or `(0, s)` with
+  `0 ≤ s < size + spacing` along the shifted axis (2D only). It cannot be combined with
+  `jitter`. Throws an `ArgumentError` otherwise, also for a bare integer.
 
 # Examples
 ```jldoctest
@@ -575,6 +589,26 @@ julia> last(op[1])
  2  2  0  4  4
 ```
 
+A brick wall: the odd rows along y are shifted by 1 along the periodic x axis.
+```jldoctest
+julia> using Potts
+
+julia> lat = Potts.Lattice((8, 4); boundary = (Potts.Periodic(), Potts.Closed()));
+
+julia> l = Potts.Tiling((2, 2); stagger = (1, 0), partial = :wrap, kinds = [:a]);
+
+julia> last(Potts.layout(l, lat)[1])
+8×4 Matrix{Int32}:
+ 1  1  8  8
+ 1  1  5  5
+ 2  2  5  5
+ 2  2  6  6
+ 3  3  6  6
+ 3  3  7  7
+ 4  4  7  7
+ 4  4  8  8
+```
+
 See also [`Scattered`](@ref), [`layout`](@ref).
 """
 struct Tiling{N, K} <: AbstractLayout
@@ -586,10 +620,12 @@ struct Tiling{N, K} <: AbstractLayout
     jitter::NTuple{N, Int}
     seed::Union{Nothing, UInt64}
     splits::Symbol
+    stagger::NTuple{N, Int}
 end
 function Tiling(
         size; spacing = 0, region = nothing, kinds,
-        partial::Symbol = :skip, jitter = 0, seed = nothing, splits::Symbol = :warn
+        partial::Symbol = :skip, jitter = 0, seed = nothing, splits::Symbol = :warn,
+        stagger = nothing
     )
     N = length(size)
     sz = _check_size(_tuple(size, N), "Tiling")
@@ -597,9 +633,10 @@ function Tiling(
     all(>=(0), sp) ||
         throw(ArgumentError("Tiling: spacing must be non-negative, got $sp; pass spacing \
             >= 0"))
-    partial in (:skip, :clip) ||
-        throw(ArgumentError("Tiling: `partial` must be :skip or :clip, \
+    partial in (:skip, :clip, :wrap) ||
+        throw(ArgumentError("Tiling: `partial` must be :skip, :clip or :wrap, \
             got $(repr(partial))"))
+    sg = _stagger_arg(stagger, N, sz, sp)
     jt = _tuple(jitter, N)
     all(>=(0), jt) ||
         throw(ArgumentError("Tiling: jitter must be non-negative, got $jt"))
@@ -608,11 +645,41 @@ function Tiling(
             keep 2·jitter <= spacing along every axis"))
     any(>(0), jt) && seed === nothing &&
         throw(ArgumentError("Tiling: a positive jitter needs a `seed`"))
+    any(>(0), jt) && any(>(0), sg) &&
+        throw(ArgumentError("Tiling: `jitter` and `stagger` cannot be combined; pass one \
+            of them"))
     seed === nothing || _check_seed(seed, "Tiling")
     return Tiling(
         sz, sp, _region_arg(region, N, "Tiling"), _kinds_arg(kinds, "Tiling"), partial,
-        jt, seed === nothing ? nothing : UInt64(seed), _splits_arg(splits, "Tiling")
+        jt, seed === nothing ? nothing : UInt64(seed), _splits_arg(splits, "Tiling"), sg
     )
+end
+
+# `stagger`: `nothing` (no shift) or a tuple with one non-negative entry per axis, at most
+# one of them positive (2D only) and less than the box step `size + spacing` along its axis
+function _stagger_arg(stagger, N, size, spacing)
+    stagger === nothing && return ntuple(_ -> 0, N)
+    stagger isa Integer &&
+        throw(ArgumentError("Tiling: `stagger` is a tuple with one entry per axis, got \
+            $stagger; for a shift along x of the odd rows write `stagger = ($stagger, 0)`"))
+    (stagger isa Tuple && length(stagger) == N && all(x -> x isa Integer, stagger)) ||
+        throw(ArgumentError("Tiling: `stagger` must be a tuple of $N integers, got \
+            $(repr(stagger))"))
+    sg = Int.(stagger)
+    all(>=(0), sg) ||
+        throw(ArgumentError("Tiling: `stagger` must be non-negative, got $sg"))
+    any(>(0), sg) || return sg
+    N == 2 ||
+        throw(ArgumentError("Tiling: `stagger` is supported on 2D lattices only, got a \
+            $(N)D box size $size"))
+    count(>(0), sg) == 1 ||
+        throw(ArgumentError("Tiling: `stagger` shifts along one axis only, got $sg; pass \
+            `(s, 0)` or `(0, s)`"))
+    step = size .+ spacing
+    all(map(<, sg, step)) ||
+        throw(ArgumentError("Tiling: `stagger` $sg must be less than the box step \
+            `size + spacing` = $step along its axis"))
+    return sg
 end
 _splits(l::Tiling) = l.splits
 
@@ -658,6 +725,7 @@ function paint!(op::LayoutState, l::Tiling{N}, lat) where {N}
     any(isempty, starts) &&
         throw(ArgumentError("Tiling: no box of size $(l.size) fits the region $reg; use a \
             smaller box size or a larger region"))
+    any(>(0), l.stagger) && return _paint_staggered!(op, l, lat, reg, starts)
     n = 0
     rng = l.seed === nothing ? nothing : layer_rng(l.seed)
     for o in Iterators.product(starts...)
@@ -668,6 +736,77 @@ function paint!(op::LayoutState, l::Tiling{N}, lat) where {N}
     end
     record!(op; requested = n, painted = n)
     return nothing
+end
+
+# A staggered 2D Tiling: the boxes of the odd rows along the other axis `b` start `s` sites
+# later along the shifted axis `a`. Placement is column-major in the grid indices (x index
+# fastest), so a row-shifted wall numbers its boxes along each row.
+function _paint_staggered!(op::LayoutState, l::Tiling{2}, lat, reg, starts)
+    a = findfirst(>(0), l.stagger)
+    b, s = 3 - a, l.stagger[a]
+    shifted = _shifted_starts(l, lat, reg[a], a, s)
+    isempty(shifted) &&
+        throw(ArgumentError("Tiling: no shifted box of size $(l.size) fits the region \
+            $reg; use a smaller stagger or a larger region"))
+    # (grid index along y, along x, start) of every box
+    boxes = Tuple{Int, Int, NTuple{2, Int}}[]
+    for (j, ob) in enumerate(starts[b])
+        row = isodd(j - 1) ? shifted : starts[a]
+        for (i, oa) in enumerate(row)
+            push!(boxes, a == 1 ? (j, i, (oa, ob)) : (i, j, (ob, oa)))
+        end
+    end
+    sort!(boxes; by = x -> (x[1], x[2]))
+    n = size(lat)[a]
+    for (k, (_, _, o)) in enumerate(boxes)
+        id = new_cell!(op, l.kinds[mod1(k, length(l.kinds))])
+        for r in _box_pieces(o, l.size, reg, a, n, l.partial === :wrap)
+            assign!(op, r, id)
+        end
+    end
+    record!(op; requested = length(boxes), painted = length(boxes))
+    return nothing
+end
+
+# The box starts along the shifted axis `a` (region range `r`, shift `s`): under `:wrap` as
+# many as the unshifted row, each `s` later (they wrap); under `:skip` the whole boxes from
+# `first(r) + s`; under `:clip` also the leading box that starts before the region, when it
+# reaches into it (`s` > the spacing).
+function _shifted_starts(l::Tiling, lat, r, a, s)
+    sz, sp, n = l.size[a], l.spacing[a], size(lat)[a]
+    step = sz + sp
+    if l.partial === :wrap
+        isperiodic(lat, a) ||
+            throw(ArgumentError("Tiling: `partial = :wrap` needs a periodic axis $a (the \
+                staggered axis); use a periodic boundary or `partial = :skip`"))
+        r == 1:n ||
+            throw(ArgumentError("Tiling: `partial = :wrap` needs a region that covers the \
+                whole axis $a (1:$n), got $r"))
+        n % step == 0 ||
+            throw(ArgumentError("Tiling: `partial = :wrap` needs the axis length $n to be \
+                a multiple of the box step `size + spacing` = $step along axis $a"))
+        return (first(r) + s):step:(first(r) + s + (n ÷ step - 1) * step)
+    end
+    clip, wrap = l.partial === :clip, isperiodic(lat, a)
+    st = collect(_tiling_starts((first(r) + s):last(r), sz, sp, n, wrap, clip))
+    (clip && s > sp) || return st
+    # the leading box: it covers the region from `first(r)`, so on a periodic axis the
+    # trailing boxes keep `spacing` to `first(r)` through the wrap
+    while wrap && length(st) > 1 && n - min(last(st) + sz - 1, last(r)) + first(r) - 1 < sp
+        pop!(st)
+    end
+    return [first(r) + s - step; st]
+end
+
+# The ranges that paint one box starting at `o`: cut to the region along every axis, and
+# along the shifted axis `a` under `:wrap` split at the seam of the axis of length `n`.
+function _box_pieces(o, sz, reg, a, n, wrap)
+    wrap || return (map((o, s, r) -> max(o, first(r)):min(o + s - 1, last(r)), o, sz, reg),)
+    whole = map((o, s) -> o:(o + s - 1), o, sz)
+    hi = last(whole[a])
+    hi <= n && return (whole,)
+    lo = Base.setindex(whole, first(whole[a]):n, a)
+    return (lo, Base.setindex(whole, 1:(hi - n), a))
 end
 
 # A box start moved by a draw from `-j:j` per axis, then clamped into the region: whole
@@ -2226,7 +2365,10 @@ end
 function _layout_args(l::Tiling)
     return (
         Tiling, (:size,),
-        (; l.size, l.spacing, l.region, l.kinds, l.partial, l.jitter, l.seed, l.splits),
+        (;
+            l.size, l.spacing, l.region, l.kinds, l.partial, l.jitter, l.seed, l.splits,
+            l.stagger,
+        ),
     )
 end
 function _layout_args(l::Scattered)
