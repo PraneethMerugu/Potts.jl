@@ -188,7 +188,13 @@ function _pieces_column(name::Symbol)
     end
 end
 
-function _proposal_env(T, relname)
+# the MCS duration of system `sys` (`@sweep`'s `mcs_duration`), as the run clock: Float64
+_mcs_duration(sys) = Float64(_p(sys, :sweep).mcs_duration)
+# the copy scope of compiled system `c` with relation names `rn`
+_copy_env(T, c, rn) = _proposal_env(T, rn, _mcs_duration(getfield(c, :sys)))
+
+# `dt`: the MCS duration (`mcs_duration` of `@sweep`), the clock of copy-scope `time`
+function _proposal_env(T, relname, dt::Float64)
     return LowerEnv(
         T, :proposal,
         Dict{Symbol, Any}(
@@ -202,9 +208,11 @@ function _proposal_env(T, relname)
             :ring_medium => :(Int32(CorePotts.ring_medium(st.ownership, ctx, prop))),
             # D-188: functions of (source, target) and of the sweep's MCS alone; code is
             # emitted only where a model reads them (`direction[k]`, `position[s][k]`,
-            # `mcs`)
+            # `mcs`, `time`). `time` is `mcs × mcs_duration`, as the ODE clock at a step's
+            # start (P6.4a)
             :direction => :(Potts._direction($T, ctx, source, target)), :mcs =>
-                :(Potts._copy_mcs(ctx))
+                :(Potts._copy_mcs(ctx)),
+            :time => :($T(Potts._copy_mcs(ctx)) * $(T(dt)))
         ),
         relname
     )
@@ -797,7 +805,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         :(
             dH += $(
                 _with_ref_term(
-                    () -> lower(getfield(c, :drive), _proposal_env(T, rn)),
+                    () -> lower(getfield(c, :drive), _copy_env(T, c, rn)),
                     "@drive"
                 )
             )
@@ -972,7 +980,7 @@ function _oncopy_after(c::CompiledPottsSystem, T, rn)
             _tag(_sym(name), Entity(:builtin, name, nothing, opts))
         )
         push!(binds, name => Symbol(:v_oncopy_, j))
-        ex = _with_ref_term(() -> lower(u.eq.rhs, _proposal_env(T, rn)), _update_label(u))
+        ex = _with_ref_term(() -> lower(u.eq.rhs, _copy_env(T, c, rn)), _update_label(u))
         push!(vals, :($(Symbol(:v_oncopy_, j)) = $ex))
     end
     return after, binds, vals
@@ -997,7 +1005,7 @@ end
 # writes (a site that `@create` moves is not a copy)
 function _commit_expr(c::CompiledPottsSystem, T; copy::Bool = true)
     rn = getfield(c, :gather_names)
-    env = _proposal_env(T, rn)
+    env = _copy_env(T, c, rn)
     body = Any[_PROP_LOCALS]
     vals = Any[]
     neighbors = Any[]
@@ -1294,7 +1302,7 @@ function _constraint_expr(c::CompiledPottsSystem, T)
     # the `Global` veto runs after the draw (`_post_expr`)
     cons = filter(!_is_global_veto, getfield(c, :constraints))
     isempty(cons) && return nothing
-    env = _proposal_env(T, getfield(c, :gather_names))
+    env = _copy_env(T, c, getfield(c, :gather_names))
     tests = Any[]
     for k in cons
         if k.kind === :expr
@@ -1493,7 +1501,7 @@ function _temperature_expr(c::CompiledPottsSystem, T)
             (st, p, prop, ctx) -> $(
                 Expr(
                     :block, _PROP_LOCALS,
-                    :(return $T($(lower(sw.temperature, _proposal_env(T, rn)))))
+                    :(return $T($(lower(sw.temperature, _copy_env(T, c, rn)))))
                 )
             )
         )
