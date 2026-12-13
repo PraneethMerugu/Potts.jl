@@ -833,17 +833,6 @@ function run_lifecycle!(
     return _run_pipeline!(D, lc, st, p, ctx, key, mcs, backend, stats)
 end
 
-"""
-Fold the lifecycle pipeline's statistics and frozen-mask counts into `integ.stats` (and
-`integ.nmobile`, and the host mobile-site list): one transfer each on a device, at a host
-read point that synchronizes anyway; on the CPU also after every event round (`now`: the
-MCS the next sweep runs, `integ.t + 1` there). Warns on the first deferred division of the
-run and on the first division skipped for a zero normal; throws on a cluster event without
-cluster state, a bad transition, a division in a state without moment trackers, a division
-normal with a NaN or ±Inf component (`DivisionNormalError`) and an invalid round. Every
-count, the errors included, is reported once (`acc_seen`). `report = false` (`reinit!`)
-folds without warning or throwing: the old run's counts are dropped.
-"""
 @noinline function _warn_capacity(n::Int, need::Int, exact::Bool)
     @warn string(
         "lifecycle: all $n cell slots are in use; ",
@@ -857,8 +846,8 @@ end
 
 The advice of a capacity warning: raise `capacity` to at least `need` slots. With `exact`,
 `need` is the slots in use plus the new cells requested in the MCS that deferred; without,
-it is a lower bound (a device run, a `RemoveTo` removal or `@convert_sites` read it after
-that MCS), and the advice says so.
+it is a lower bound (a device run, a model with a `RemoveTo` rule, or `@convert_sites`
+read it after that MCS), and the advice says so.
 
 # Arguments
 - `need::Integer`: the slots needed, at least one more than the capacity.
@@ -872,8 +861,8 @@ function capacity_advice(need::Integer, exact::Bool)
         "Raise `capacity` to at least $need (the slots in use plus the daughters " *
             "requested in the MCS that deferred); later divisions can need more."
     else
-        "Raise `capacity` to at least $need; this count can be low (GPU runs, " *
-            "`RemoveTo` removals, `@convert_sites`), so leave headroom."
+        "Raise `capacity` to at least $need; this count can be low (GPU runs, a " *
+            "`RemoveTo` rule, `@convert_sites`), so leave headroom."
     end
 end
 
@@ -885,9 +874,10 @@ it ran plus the new cells its events requested, and at least one more than the c
 The capacity warnings call it once per run, after a deferral. It reads 8 bytes of the
 scan's totals (a transfer on a device, counted in `stats`). The value is exact for the
 MCS that deferred only when that MCS's round is the last one the scan ran: on the CPU,
-where the lifecycle folds after every event round, and without a `RemoveTo` (whose second
-round overwrites the totals). Otherwise (a device, a `RemoveTo`, `@convert_sites` at the
-end of a solve) it is a lower bound, at least the capacity plus 1.
+where the lifecycle folds after every event round, and in a model without a `RemoveTo`
+rule: with one, round 2 of the same MCS overwrites the totals, also when it removes
+nothing. Otherwise (a device, a `RemoveTo` rule, `@convert_sites` at the end of a solve)
+it is a lower bound, at least the capacity plus 1 (`_capacity_exact`).
 """
 @noinline function _slots_needed(stats, scan)
     t = zeros(Int32, 2)
@@ -896,6 +886,15 @@ end of a solve) it is a lower bound, at least the capacity plus 1.
     wanted, free = Int(t[1]), Int(t[2])
     return max(scan.capacity - free + wanted, scan.capacity + 1)
 end
+
+"""
+    _capacity_exact(backend, rec) -> Bool
+
+Whether the lifecycle capacity warning's slot count is exact: on the host backend (the
+lifecycle folds after every event round there) and when the model has no `RemoveTo` rule
+(`rec.rt === nothing`; with one, round 2 of the same MCS overwrites the scan totals).
+"""
+_capacity_exact(backend, rec) = Exec.ishost(backend) && rec.rt === nothing
 
 @noinline function _warn_zero_normal(t::Int)
     @warn string(
@@ -906,6 +905,18 @@ end
     return nothing
 end
 
+"""
+Fold the lifecycle pipeline's statistics and frozen-mask counts into `integ.stats` (and
+`integ.nmobile`, and the host mobile-site list): one transfer each on a device, at a host
+read point that synchronizes anyway; on the CPU also after every event round (`now`: the
+MCS the next sweep runs, `integ.t + 1` there). Warns on the first deferral of the run for
+want of slots (a region wait does not warn) and on the first division skipped for a zero
+normal; throws on a cluster event without cluster state, a bad transition, a division in a
+state without moment trackers, a division normal with a NaN or ±Inf component
+(`DivisionNormalError`) and an invalid round. Every
+count, the errors included, is reported once (`acc_seen`). `report = false` (`reinit!`)
+folds without warning or throwing: the old run's counts are dropped.
+"""
 function _fold_lifecycle!(
         integ; report::Bool = true, now::Int = integ.t, count_stats = _stats(integ)
     )
@@ -925,7 +936,7 @@ function _fold_lifecycle!(
     report || (D.capacity_warned = false)
     if deferred > regions && !D.capacity_warned && report
         D.capacity_warned = true
-        exact = Exec.ishost(getfield(integ, :backend)) && D.rec.rt === nothing
+        exact = _capacity_exact(getfield(integ, :backend), D.rec)
         _warn_capacity(length(D.events), _slots_needed(count_stats, D.scan), exact)
     end
     s.divisions += δ(_ACC_DIVISIONS)

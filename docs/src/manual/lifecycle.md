@@ -55,10 +55,10 @@ Several rules are tried in order and the first that fires for a cell wins. Each 
 divides on its own plane and side, also when several rules share a kind. A problem
 reserves `capacity` cell slots (by default twice the initial cells plus 64); pass a larger
 `capacity` for long growth runs. When the slots run out, divisions wait and a warning gives
-a `capacity` to raise it to. On the CPU without `RemoveTo` removals that number is exact
-for the MCS that deferred: the slots in use plus the daughters it requested. On a GPU, or
-with `RemoveTo` removals, it is a lower bound, and the warning says so. Later divisions can
-need more slots in both cases.
+a `capacity` to raise it to. On the CPU, when the model has no `RemoveTo` rule, that number
+is exact for the MCS that deferred: the slots in use plus the daughters it requested. On a
+GPU, or when the model has a `RemoveTo` rule (even if nothing is removed), it is a lower
+bound, and the warning says so. Later divisions can need more slots in both cases.
 
 ```@example lifecycle
 using Potts

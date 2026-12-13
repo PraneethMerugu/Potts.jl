@@ -146,3 +146,39 @@ end
         integ
     )
 end
+
+
+@testitem "capacity message: the count is exact only on the host without RemoveTo" setup = [
+    CP_capacity,
+] tags = [:corepotts, :lifecycle] begin
+    using CorePotts: RemoveTo
+    I = CorePotts
+    CPU = CorePotts.KernelAbstractions.CPU
+    lat = Lattice((30, 30))
+    σ = zeros(Int32, 30, 30)
+    σ[3:8, 3:8] .= 1
+    σ[15:24, 15:20] .= 2
+    function records(lc)
+        f = CPMFunction(
+            gg_delta_H; commit! = gg_commit!, temperature = gg_temperature,
+            constraint = frozen_dynamics, lifecycle = lc
+        )
+        st = lc_state(σ, [1, 2], lat; capacity = 4)
+        integ = init(PottsProblem(f, st, lat, (0, 1), gg_params()), SequentialCPM())
+        return integ.lcache.device.rec
+    end
+    to(st, p, ctx, key, mcs, c, rule) = Int32(0)
+    # a device backend stands in as an object that is not the host CPU
+    struct NotHostBackend end
+    plain = records(Lifecycle(divide_at(100)))
+    removing = records(Lifecycle(divide_at(100); remove = RemoveTo(to)))
+    @test plain.rt === nothing && removing.rt !== nothing
+    # the host, no RemoveTo rule: exact
+    @test I._capacity_exact(CPU(), plain)
+    # a RemoveTo rule: a lower bound, also on the host
+    @test !I._capacity_exact(CPU(), removing)
+    # any backend that is not the host CPU: a lower bound
+    @test !I.Exec.ishost(NotHostBackend())
+    @test !I._capacity_exact(NotHostBackend(), plain)
+    @test !I._capacity_exact(NotHostBackend(), removing)
+end
