@@ -156,3 +156,58 @@ end
     close(written)
     rm(path; force = true, recursive = true)      # FrameFile writes a directory
 end
+
+@testitem "plot: a state or a solution goes to a Potts recipe that names renderframe" setup = [
+    MP_makiepotts,
+] tags = [
+    :makiepotts, :core,
+] begin
+    using JLD2: JLD2      # loads the FrameFile writer
+    fixture = render_fixture()
+    state = fixture.state
+    solution = CorePotts.solve(fixture.problem, CorePotts.SequentialCPM())
+    fixture3 = render_fixture(dimensions = 3)
+    state3 = fixture3.state
+    solution3 = CorePotts.solve(fixture3.problem, CorePotts.SequentialCPM())
+    path = tempname() * ".jld2"
+    problem = CorePotts.remake(fixture.problem; tspan = (0, 2))
+    writer = CorePotts.FrameWritingCallback(CorePotts.FrameFile(path); saveat = 1)
+    CorePotts.solve(problem, CorePotts.SequentialCPM(); saveat = 1, callback = writer)
+    written = CorePotts.PottsFrames(path; prob = problem)
+    function message(f)
+        try
+            f()
+        catch error
+            return error isa ArgumentError ? sprint(showerror, error) : "other error"
+        end
+        return "no error"
+    end
+    # the recipe follows the dimension of the state (of the last saved state for a run);
+    # SciMLBase's `Lines` default for a solution does not apply
+    @test Makie.plottype(state) === PottsPlot
+    @test Makie.plottype(solution) === PottsPlot
+    @test Makie.plottype(written) === PottsPlot
+    @test Makie.plottype(state3) === PottsVolume
+    @test Makie.plottype(solution3) === PottsVolume
+    # so plain `plot` gives the recipe's renderframe hint
+    text = message(() -> Makie.plot(state))
+    @test occursin("`pottsplot` draws a 2D render frame, not a 2D `CorePotts.CPMState`", text)
+    @test occursin("`pottsplot(renderframe(u))`", text)
+    for run in (solution, written)
+        text = message(() -> Makie.plot(run))
+        @test occursin("`CorePotts.$(nameof(typeof(run)))`", text)
+        @test occursin("`pottsplot(renderframe(sol))`", text)
+    end
+    @test occursin("`pottsvolume(renderframe(u))`", message(() -> Makie.plot(state3)))
+    @test occursin("`pottsvolume(renderframe(sol))`", message(() -> Makie.plot(solution3)))
+    axis = Makie.Axis(Makie.Figure()[1, 1])
+    @test occursin("`pottsplot(renderframe(u))`", message(() -> Makie.plot!(axis, state)))
+    observed = Makie.Observable(solution)
+    @test occursin("`pottsplot(renderframe(sol))`", message(() -> Makie.plot(observed)))
+    # controls: plain `plot` of the suggested frame draws
+    @test Makie.plot(renderframe(state)).plot isa PottsPlot
+    @test Makie.plot(renderframe(solution)).plot isa PottsPlot
+    @test Makie.plot(renderframe(solution3)).plot isa PottsVolume
+    close(written)
+    rm(path; force = true, recursive = true)      # FrameFile writes a directory
+end

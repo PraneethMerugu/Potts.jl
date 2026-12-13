@@ -322,7 +322,10 @@ end
     :qa,
 ] begin
     @testset "MakiePotts package quality" begin
-        qa_aqua(MakiePotts)
+        # MakiePotts is the plotting package of these CorePotts types: Makie's default
+        # plot type for a state or a run (#265, F22) can only be set here.
+        own = [CorePotts.CPMState, CorePotts.PottsSolution, CorePotts.PottsFrames]
+        qa_aqua(MakiePotts; piracies = (; treat_as_own = own))
         qa_api_docs(MakiePotts; docs_dir = joinpath(@__DIR__, "..", "..", "..", "docs"))
     end
 end

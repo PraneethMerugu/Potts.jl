@@ -674,3 +674,9 @@ function Makie.convert_arguments(
     )
     throw(_not_a_frame_error(P, run, "sol"))
 end
+
+# Plain `plot(u)` and `plot(sol)` go to the recipe of the state's dimension, so they get
+# the same hint. SciMLBase's `Lines` default for a solution cannot draw a CPM run.
+function Makie.plottype(given::Union{CorePotts.CPMState, SavedRun})
+    return _given_ndims(given) == 3 ? PottsVolume : PottsPlot
+end
