@@ -17,10 +17,11 @@ written in the **copy scope**:
 | `direction[k]` | component `k` of the copy's offset ``x_\text{target} − x_\text{source}``: the minimum image along periodic axes, the plain difference along closed ones, in the units of `position` |
 | `position[target][k]`, `position[source][k]` | component `k` of a site's position (lattice coordinates times the `spacing`) |
 | `mcs` | the number of completed MCS: `n − 1` during the `n`-th MCS, as in `@before_mcs` |
+| `time` | the time at the start of the MCS: `mcs × mcs_duration` (`mcs_duration` of `@sweep`) |
 
-`direction`, `position[s][k]` and `mcs` are read everywhere in the copy scope: drives,
-constraints (`@constraint direction[1]^2 + direction[2]^2 <= 1.5` forbids diagonal copies),
-on-copy updates and a copy-scope `@sweep` temperature.
+`direction`, `position[s][k]`, `mcs` and `time` are read everywhere in the copy scope:
+drives, constraints (`@constraint direction[1]^2 + direction[2]^2 <= 1.5` forbids diagonal
+copies), on-copy updates and a copy-scope `@sweep` temperature.
 `direction` is a function of the two sites alone, not of the proposal neighborhood, and
 reads no state; on a hexagonal lattice it is the embedded offset ``(q + r/2, r√3/2)``. It
 is not available in energies: the offset belongs to the copy, not to the state, so a term
@@ -28,7 +29,14 @@ that reads it is a drive. The shear field ``γ(y, t)·(x_i − x_j)`` of Jiang e
 with ``i`` the target and ``j`` the source, is
 `copy => γ0 * sin(ω * mcs) * (position[target][2] - y0) * direction[1]`; across a periodic
 x seam `direction[1]` is the short way round. Outside a run (`prob.f.delta_H` called by
-hand) `mcs` is 0.
+hand) `mcs` and `time` are 0.
+
+`mcs` and `time` count from MCS 0, not from the start of `tspan`, as the clock of the
+equations does: over `tspan = (2, 4)` the first MCS reads `mcs = 2` and
+`time = 2 × mcs_duration`. Copy-scope `time` changes once per MCS. Under
+`@schedule repeat(n, sweep(fraction = 1//n), fields)` the fields advance
+`mcs_duration / n` per pass within the MCS, but copy-scope `time` stays at
+`mcs × mcs_duration` for the whole MCS: a staircase.
 
 A drive is added with weight 1: a negative value favors the copy. A drive can stand for a
 soft constraint, e.g. the `E₀` connectivity threshold of Merks et al.:

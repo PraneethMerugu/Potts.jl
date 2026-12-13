@@ -265,7 +265,8 @@ These names are always available where they make sense:
 | `direction[k]`, `position[target][k]` | the copy's source→target offset (minimum image on periodic axes), a copy site's coordinates | drives, constraints, on-copy |
 | `displacement(c, k)` | shift of cell `c`'s centroid along `k` if the copy is accepted | drives, on-copy |
 | `a`, `b`, `distance` | the two cells of a link, their centroid distance | links, link rules |
-| `mcs`, `time` | the number of completed MCS, and the time (`mcs × mcs_duration`) | updates, equations, rules (`mcs`: also drives, constraints, on-copy) |
+| `mcs` | the number of completed MCS | updates, equations, rules, drives, constraints, on-copy (not energies) |
+| `time` | the time, `mcs × mcs_duration` | equations, drives, constraints, on-copy (not energies, updates or rules) |
 | `cluster`, `cluster_volume`, `cluster_surface` | compartments (see [Energy](@ref manual-energy)) | cell |
 
 ### Euler characteristic

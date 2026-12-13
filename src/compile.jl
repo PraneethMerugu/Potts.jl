@@ -207,10 +207,11 @@ const _CONTACT_BUILTINS = (
 )   # `neighbor_site`: from `x′`
 const _SITE_BUILTINS = (:owner, :kind, :position, :site, :mcs)
 # `direction`, `position[s][k]` and `mcs` (D-188): the copy's source→target offset,
-# a site's position, and the number of completed MCS
+# a site's position, and the number of completed MCS; `time` is `mcs × mcs_duration`
+# (P6.4a)
 const _PROPOSAL_BUILTINS = (
     :source, :target, :old, :new, :local_components, :ring_arcs, :ring_cells, :ring_medium,
-    :direction, :position, :mcs,
+    :direction, :position, :mcs, :time,
 )
 const _EDGE_BUILTINS = (:a, :b, :distance)
 const _ANGLE_BUILTINS = (:a, :b, :pivot, :angle, :curvature)
@@ -2798,7 +2799,8 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     for d in _p(sys, :drives)
         _located(
             () -> (
-                _check_copy_integral(d.expr, "drives"); lower(d.expr, _proposal_env(T, rn))
+                _check_copy_integral(d.expr, "drives");
+                lower(d.expr, _proposal_env(T, rn, _mcs_duration(sys)))
             ), sys, d
         )
     end
@@ -2806,7 +2808,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
         c.kind === :expr && _located(
             () -> (
                 _check_copy_integral(c.expr, "constraints");
-                lower(c.expr, _proposal_env(T, rn))
+                lower(c.expr, _proposal_env(T, rn, _mcs_duration(sys)))
             ),
             sys,
             c
@@ -2824,7 +2826,7 @@ function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
                     ),
                     (u.eq.lhs, u.eq.rhs)
                 )
-                env = _proposal_env(T, rn)
+                env = _proposal_env(T, rn, _mcs_duration(sys))
                 if _neighbor_write(u) === nothing
                     lower(u.eq.rhs, env)
                     _write(_unwrap(u.eq.lhs), :v, env)
