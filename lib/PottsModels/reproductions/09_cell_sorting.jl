@@ -99,7 +99,7 @@ fig_demo = Figure(size = (720, 260))
 for (j, t) in enumerate((0, 10, 200))
     ax_j = Axis(fig_demo[1, j]; title = "$t paper MCS", aspect = DataAspect())
     hidedecorations!(ax_j)
-    pottsplot!(ax_j, renderframe(demo; index = j); encoding = KindEncoding())
+    pottsplot!(ax_j, renderframe(demo; index = j); encoding = KindEncoding(), boundaries = false)
 end
 fig_demo
 
@@ -914,7 +914,7 @@ FULL && (q1 = remake(q1; u0 = [ownership => starts[1][1], kind => starts[1][2]])
 video = solve(q1, alg; saveat = video_t)
 record_potts(
     "09_cell_sorting_replicate1.mp4", video; framerate = 12, title = "",
-    figure = (; size = (420, 420))
+    figure = (; size = (420, 420)), plot = (; boundaries = false)
 )
 @assert ownership(video.u[end]) == state_at(sol1, last(ts))
 # ```@raw html

@@ -2436,7 +2436,8 @@ function _report_converts(info::PottsModelInfo, integ)
         @warn "@convert_sites in $name: $deferred allocation(s) deferred: all " *
         "$(length(integ.state.cell.kind)) cell slots are in use (only entities that " *
         "convert a site take a slot, in the order of their cell ids; the others convert \
-            nothing that MCS). Pass a larger `capacity`."
+            nothing that MCS). \
+            $(CorePotts.capacity_advice(CorePotts.convert_slots_needed(integ), false))"
     waited > 0 &&
         @warn "@convert_sites in $name: $waited candidate(s) waited: the round's cells \
             span more sites than the site walk takes in one round; they convert nothing \

@@ -1238,7 +1238,12 @@ See also [`Lifecycle`](@ref).
 """
 function with_capacity(st::CPMState, capacity::Integer)
     n = length(st.cell.kind)
-    capacity >= n || throw(ArgumentError("capacity $capacity < $n existing cells"))
+    capacity >= n || throw(
+        ArgumentError(
+            "capacity $capacity is less than the $n existing cells: pass a `capacity` of \
+            at least $n"
+        )
+    )
     function grow(a::AbstractVector)
         b = similar(a, capacity)
         fill!(b, zero(eltype(a)))

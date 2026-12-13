@@ -204,7 +204,9 @@ mkpath("akeeb") #hide
 record_potts(
     "akeeb/invasion.mp4", sol; framerate = 15, title = "Leader–follower invasion",
     figure = (; size = (640, 420)),
-    plot = (; category_palette = [:red3, :forestgreen], medium_color = :white)
+    plot = (;
+        category_palette = [:red3, :forestgreen], medium_color = :white, boundaries = false,
+    )
 )
 nothing #hide
 

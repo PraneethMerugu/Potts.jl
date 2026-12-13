@@ -73,14 +73,15 @@ sol = solve(PottsProblem(hexsort, op, (0, 200); seed = 1), SequentialCPM(); save
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
-pottsplot!(ax, renderframe(sol))
+pottsplot!(ax, renderframe(sol); boundaries = false)
 fig
 ```
 
-The plot shows the axial array. The dark cells gather in the middle and the light cells
-surround them. With `Hex(2)` contacts, each site has 18 contact neighbors, so the contact
-energy is large. With a volume strength of 1, the cells shrink and disappear. A strength of 4
-keeps them.
+The plot shows the axial array. The plot draws no cell outlines, because outlines follow the
+axial index grid and would show the cells as sheared staircases. The dark cells gather in
+the middle and the light cells surround them. With `Hex(2)` contacts, each site has 18
+contact neighbors, so the contact energy is large. With a volume strength of 1, the cells
+shrink and disappear. A strength of 4 keeps them.
 
 ## Neighborhoods
 

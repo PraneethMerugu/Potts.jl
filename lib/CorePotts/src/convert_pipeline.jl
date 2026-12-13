@@ -897,6 +897,30 @@ function _fold_converts!(integ; report::Bool = true, count_stats = _stats(integ)
     )
     return nothing
 end
+"""
+    convert_slots_needed(integ) -> Int
+
+A lower bound on the cell slots that `integ`'s `@convert_sites` passes need: for each pass,
+the slots in use plus the new cells its entities requested in its last round, and at least
+one more than the capacity. It is a lower bound, not the exact need of the MCS that
+deferred: the deferral warning reads it at the end of the solve, after that MCS, and a pass
+sees only the slots that earlier passes left free. It reads 8 bytes of each pass's
+allocation scan, not counted in the run's statistics.
+
+# Arguments
+- `integ`: the integrator, after its solve.
+
+# Returns
+- `Int`: the bound, the largest over the passes.
+"""
+function convert_slots_needed(integ)
+    ctx = integ.ctx
+    n = length(integ.state.cell.kind) + 1
+    ctx isa NamedTuple && haskey(ctx, _CV_CTX) || return n
+    pipes = values(getfield(ctx, _CV_CTX).pipes)
+    return max(n, maximum(D -> _slots_needed(nothing, D.scan), pipes; init = n))
+end
+
 function _fold_convert!(stats, D::ConvertPipeline, report, count_stats = stats)
     counted_copy!(count_stats, D.acc, D.bufs.acc)
     δ(i) = Int(D.acc[i] - D.acc_seen[i])

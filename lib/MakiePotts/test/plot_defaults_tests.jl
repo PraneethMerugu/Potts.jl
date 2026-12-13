@@ -1,6 +1,6 @@
-# Plot defaults and argument errors found by the first modeler walkthrough (#265 part B):
-# square axes (F4) and a clear error for a state or a solution given in place of a render
-# frame (F22).
+# Plot defaults and argument errors found by the first modeler walkthrough (#265):
+# square axes (F4), cell outlines by default (F5, D-396), and a clear error for a state or
+# a solution given in place of a render frame (F22).
 
 @testitem "pottsplot: a new axis keeps the frame's aspect ratio" setup = [
     MP_makiepotts,
@@ -27,6 +27,45 @@
     # an explicit axis aspect still wins
     figure, axis, _ = pottsplot(square; axis = (; aspect = 2))
     @test axis.aspect[] == 2
+end
+
+@testitem "pottsplot: cells are outlined by default" setup = [MP_makiepotts] tags = [
+    :makiepotts, :core,
+] begin
+    CairoMakie.activate!(type = "png")
+    frame = renderframe(render_fixture().state)
+    figure, _, plot = pottsplot(frame)
+    @test plot.boundaries[] === true
+    outlined = copy(CairoMakie.colorbuffer(figure))
+    with_outlines, _, _ = pottsplot(frame; boundaries = true)
+    without, _, _ = pottsplot(frame; boundaries = false)
+    @test outlined == CairoMakie.colorbuffer(with_outlines)
+    # control: turning the outlines off changes the image
+    @test outlined != CairoMakie.colorbuffer(without)
+end
+
+@testitem "pottsplot: the outlines follow visible and boundaries" setup = [
+    MP_makiepotts,
+] tags = [
+    :makiepotts, :core,
+] begin
+    # GLMakie and WGLMakie draw each atomic plot by its own `visible`: the outline child
+    # must be hidden when the plot is, not only when `boundaries = false`
+    frame = renderframe(render_fixture().state)
+    _, _, plot = pottsplot(frame)
+    outlines = only(filter(child -> child isa PottsBoundaries, plot.plots))
+    segments = only(outlines.plots)
+    @test outlines.visible[] && segments.visible[]
+    plot.visible = false
+    @test !outlines.visible[]
+    @test !segments.visible[]
+    plot.visible = true
+    @test outlines.visible[]
+    plot.boundaries = false
+    @test !outlines.visible[]
+    @test !segments.visible[]
+    plot.boundaries = true
+    @test outlines.visible[] && segments.visible[]
 end
 
 @testitem "plot recipes: a state or a solution names renderframe" setup = [

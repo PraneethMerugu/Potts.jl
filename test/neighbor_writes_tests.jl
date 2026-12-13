@@ -711,3 +711,37 @@ end
     @test u.cell.tag == r.cell.tag
     @test 0 < sum(u.cell.tag)
 end
+
+# #228: the index of a write at the copy's cells (D-129) is checked as its right side is,
+# and the refusal names the index. Before the fix, each of these compiled; all but the last
+# ran (the last failed untyped).
+@testitem "neighbor writes: the refusals read an on-copy write's index (#228)" setup = [
+    NeighborWritesSetup,
+] tags = [:potts, :neighbor_writes] begin
+    refused(i) = nw_error(() -> nw_system(:(tag[ifelse($i, new, old)] ~ tag[new] + 1.0)))
+    says(e, word) = e isa Potts.PottsCompileError && occursin(word, sprint(showerror, e))
+    # a contact-table read: exact between sweeps only
+    @test says(
+        refused(:(count(true for c in neighbors(new)) > 0)),
+        "`neighbors(…)` and `common_surface_area(a, b)` are not available in the index \
+            of an on-copy write"
+    )
+    # `centroid(c, k)` and `separation`: in copy scope only in drives (D-330)
+    @test says(
+        refused(:(centroid(new, 1) > 3.0)),
+        "`centroid(c, k)` is not available in the index of an on-copy write"
+    )
+    @test says(
+        refused(:(separation(new, old)[1] > 3.0)),
+        "`separation` is not available in the index of an on-copy write"
+    )
+    # `members(…)` reads every cell of a cluster, which a copy changes
+    e = refused(:(count(true for m in members(cluster[new])) > 1))
+    @test says(e, "`sibling(…)` and `members(…)`")
+    @test says(e, "not in the index of an on-copy write")
+    # the commit may run in parallel (checkerboard): no whole-cell search
+    @test says(refused(:(connected(old; rule = Global()))), "rule = Global()")
+    # control: a moment read in the index compiles (#197)
+    valid = :(tag[ifelse(eccentricity[new] > 0.5, new, old)] ~ tag[new] + 1.0)
+    @test nw_system(valid) isa Potts.CompiledPottsSystem
+end

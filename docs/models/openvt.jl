@@ -131,7 +131,7 @@ sol_ref = solve(prob_ref, SequentialCPM(); saveat = 0:15:(3 * 775), callback = g
 record_potts(
     "openvt/reference.mp4", sol_ref; framerate = 15, title = "Table S1 monolayer",
     encoding = CellIdentityEncoding(), figure = (; size = (440, 440)),
-    axis = (; limits = (20, 100, 20, 100))
+    axis = (; limits = (20, 100, 20, 100)), plot = (; boundaries = false)
 )
 nothing #hide
 
@@ -287,7 +287,7 @@ sol = solve(prob, SequentialCPM(); saveat = 0:8:840)
 record_potts(
     "openvt/monolayer.mp4", sol; framerate = 15, title = "Growing monolayer",
     encoding = CellIdentityEncoding(), figure = (; size = (440, 440)),
-    axis = (; limits = (110, 290, 110, 290))
+    axis = (; limits = (110, 290, 110, 290)), plot = (; boundaries = false)
 )
 nothing #hide
 

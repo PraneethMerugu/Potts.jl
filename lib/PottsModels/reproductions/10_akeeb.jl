@@ -928,7 +928,7 @@ for name in (:P1, :P4, :P5, :P6)
     file = "10_akeeb_$(name).mp4"
     record_potts(
         file, v; framerate = 12, title = "$name $(POINTS[name]): $(ROLE[name])",
-        plot = (; category_palette = [:red3, :forestgreen], medium_color = :white),
+        plot = (; category_palette = [:red3, :forestgreen], medium_color = :white, boundaries = false),
         figure = (; size = (640, 420))
     )
     haskey(runs, name) && @assert ownership(v.u[end]) == runs[name][1].final

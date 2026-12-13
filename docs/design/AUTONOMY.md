@@ -235,8 +235,9 @@ must justify it in the diff: a name in `Potts.DSL`, a keyword in its constructor
   worktrees, and these inflate timings. On 2026-09-30, P6.0a saw wortel at 3.07× on
   Metal; the base commit under the same load also failed. So a gate failure counts only
   if it reproduces:
-  - rerun it under `tools/exclusive.sh` while `pgrep -fl julia` shows no other busy
-    Julia process, then compare with the same run of the base commit;
+  - rerun it under `tools/exclusive.sh` while `ps -eo pid,pcpu,args | grep '[j]ulia'`
+    shows no other busy Julia process (never `pgrep -f`/`pkill -f`: they match their own
+    command line), then compare with the same run of the base commit;
   - the pre-merge CPU suites run on GitHub-hosted runners (`pr-tests.yml`, the check "CPU
     tests"), and a decoupled trigger runs targeted ROCm verification
     (`github-pr-gate-gpu.yml`, `D-374`), so every stage finishes strictly within
