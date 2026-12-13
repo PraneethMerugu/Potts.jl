@@ -61,7 +61,7 @@ site itself (zero flux). The face conditions of a `PDESystem` are an error there
     @lattice Lattice((30, 30); geometry = Hexagonal(), neighborhood = Hex(2))
     @neighborhoods proposal = Hex(1)
     @energy begin
-        cells(dark, light) => (volume - 19)^2
+        cells(dark, light) => 4 * (volume - 19)^2
         contacts => J[kind, neighbor_kind]
     end
     @sweep Metropolis(; temperature = 8.0)
@@ -69,6 +69,7 @@ end
 @named hexsort = HexSorting()
 op = layout(Tiling((4, 4); region = (5:26, 5:26), kinds = [:dark, :light]), hexsort)
 sol = solve(PottsProblem(hexsort, op, (0, 200); seed = 1), SequentialCPM(); save_everystep = false)
+@assert count(>(0), unique(ownership(sol.u[end]))) == 25 # hide
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
@@ -76,7 +77,10 @@ pottsplot!(ax, renderframe(sol))
 fig
 ```
 
-The plot shows the axial array; the cells are compact on the hexagonal lattice.
+The plot shows the axial array. The dark cells gather in the middle and the light cells
+surround them. With `Hex(2)` contacts, each site has 18 contact neighbors, so the contact
+energy is large. With a volume strength of 1, the cells shrink and disappear. A strength of 4
+keeps them.
 
 ## Neighborhoods
 
