@@ -566,9 +566,10 @@ boxes are numbered in column-major order of their grid indices.
   keeps the part of the box before its first one. Unlike CompuCell3D's uniform
   initializer, which clips at the lattice only, `:clip` clips boxes at the region too.
   `:wrap` places whole boxes as `:skip` does, and the shifted boxes wrap around the
-  staggered axis. That axis must be periodic, the region must cover the whole axis, and
-  the axis length must be a multiple of `size + spacing` along it. `layout` throws an
-  `ArgumentError` that names the condition otherwise.
+  staggered axis. It needs a nonzero `stagger` and no `jitter`. The staggered axis must be
+  periodic, the region must cover the whole axis, and the axis length must be a multiple
+  of `size + spacing` along it. `Tiling` and `layout` throw an `ArgumentError` that names
+  the condition otherwise.
 - `splits = :warn`: `:warn` or `:allow` (see [`overlay`](@ref)).
 - `stagger = nothing`: no shift, or a tuple `(s, 0)` or `(0, s)` with
   `0 ≤ s < size + spacing` along the shifted axis (2D only). It cannot be combined with
@@ -648,6 +649,12 @@ function Tiling(
     any(>(0), jt) && any(>(0), sg) &&
         throw(ArgumentError("Tiling: `jitter` and `stagger` cannot be combined; pass one \
             of them"))
+    any(>(0), jt) && partial === :wrap &&
+        throw(ArgumentError("Tiling: `jitter` cannot be combined with `partial = :wrap`; \
+            pass `jitter = 0` or `partial = :skip`"))
+    partial === :wrap && !any(>(0), sg) &&
+        throw(ArgumentError("Tiling: `partial = :wrap` needs a nonzero stagger; pass \
+            `stagger = (s, 0)` or `(0, s)`, or `partial = :skip`"))
     seed === nothing || _check_seed(seed, "Tiling")
     return Tiling(
         sz, sp, _region_arg(region, N, "Tiling"), _kinds_arg(kinds, "Tiling"), partial,
@@ -659,6 +666,9 @@ end
 # one of them positive (2D only) and less than the box step `size + spacing` along its axis
 function _stagger_arg(stagger, N, size, spacing)
     stagger === nothing && return ntuple(_ -> 0, N)
+    stagger isa Integer && N != 2 &&
+        throw(ArgumentError("Tiling: `stagger` is supported on 2D lattices only, got a \
+            $(N)D box size $size"))
     stagger isa Integer &&
         throw(ArgumentError("Tiling: `stagger` is a tuple with one entry per axis, got \
             $stagger; for a shift along x of the odd rows write `stagger = ($stagger, 0)`"))

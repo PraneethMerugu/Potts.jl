@@ -47,6 +47,7 @@ end
 xper(dims) = Lattice(dims; boundary = (Periodic(), Closed()))
 yper(dims) = Lattice(dims; boundary = (Closed(), Periodic()))
 closed(dims) = Lattice(dims; boundary = Closed())
+xper_hex(dims) = Lattice(dims; boundary = (Periodic(), Closed()), geometry = Hexagonal())
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
@@ -75,9 +76,16 @@ end
         σ[x, y] == 0 || σ[mod1(x + 1, dims[1]), y] in (0, σ[x, y])
             for x in 1:dims[1], y in 1:dims[2]
     )
-    # the columns: `stagger = (0, s)` shifts the odd x columns along y
-    l = Tiling((4, 4); stagger = (0, 2), partial = :wrap, kinds = [:a])
-    @test _σ(l, yper((16, 24))) == brick_y((16, 24), (4, 4), 2)
+    # the columns: `stagger = (0, s)` shifts the odd x columns along y. The boxes are
+    # pushed column by column but numbered x index fastest, and the kinds cycle in id order
+    l = Tiling((4, 4); stagger = (0, 2), partial = :wrap, kinds = [:a, :b, :c])
+    op = layout(l, yper((16, 24)))
+    @test _op(op, ownership) == brick_y((16, 24), (4, 4), 2)
+    n = maximum(_op(op, ownership))
+    @test _op(op, kind) == [:a, :b, :c][mod1.(1:n, 3)]
+    # a hexagonal lattice: the same wall in axial index space
+    l = Tiling((2, 2); stagger = (1, 0), partial = :wrap, kinds = [:a])
+    @test _σ(l, xper_hex((8, 4))) == brick((8, 4), (2, 2), 1)
 end
 
 @testitem "staggered Tiling: shifted rows under :skip and :clip" setup = [
@@ -108,6 +116,33 @@ end
         closed((8, 4))
     )
     @test σ[:, 3] == Int32[0, 3, 3, 0, 0, 4, 4, 0]
+    # :clip on a periodic x axis: the leading box (x = 1:2) keeps `spacing` to the last
+    # box through the seam, so the box that would start at x = 9 is dropped
+    σ = _σ(
+        Tiling((4, 4); spacing = (1, 0), stagger = (3, 0), partial = :clip, kinds = [:a]),
+        xper((10, 10))
+    )
+    @test all(σ[:, y] == Int32[3, 3, 0, 4, 4, 4, 4, 0, 0, 0] for y in 5:8)
+    # the columns, `stagger = (0, 2)` on 8 × 10, boxes 4 × 4: column 0 (x = 1:4) starts at
+    # y = 1, 5; column 1 (x = 5:8, shifted by 2) at y = 3, 7. Ids x index fastest
+    σ = _σ(Tiling((4, 4); stagger = (0, 2), kinds = [:a]), closed((8, 10)))
+    ref = zeros(Int32, 8, 10)
+    ref[1:4, 1:4] .= 1
+    ref[5:8, 3:6] .= 2
+    ref[1:4, 5:8] .= 3
+    ref[5:8, 7:10] .= 4
+    @test σ == ref
+    # :clip: column 0 also keeps y = 9:10; column 1 also the leading part y = 1:2, whose
+    # grid index along y is 0, so it is numbered before column 0's second box
+    σ = _σ(Tiling((4, 4); stagger = (0, 2), partial = :clip, kinds = [:a]), closed((8, 10)))
+    ref = zeros(Int32, 8, 10)
+    ref[1:4, 1:4] .= 1
+    ref[5:8, 1:2] .= 2
+    ref[1:4, 5:8] .= 3
+    ref[5:8, 3:6] .= 4
+    ref[1:4, 9:10] .= 5
+    ref[5:8, 7:10] .= 6
+    @test σ == ref
 end
 
 @testitem "staggered Tiling: no stagger is today's Tiling" setup = [StaggerSetup] tags = [
@@ -122,11 +157,10 @@ end
         @test _σ(Tiling((3, 2); kinds = [:a], kw...), lat) ==
             _σ(Tiling((3, 2); stagger = (0, 0), kinds = [:a], kw...), lat)
     end
-    # :wrap without a stagger, on a periodic axis that the region covers: no box crosses
-    # the seam, so it is today's (unwrapped) Tiling
-    lat = xper((24, 12))
-    @test _σ(Tiling((4, 3); spacing = (2, 0), partial = :wrap, kinds = [:a]), lat) ==
-        _σ(Tiling((4, 3); spacing = (2, 0), kinds = [:a]), lat)
+    # :wrap without a stagger is refused, on any lattice
+    @test_throws "nonzero stagger" Tiling(
+        (4, 3); spacing = (2, 0), partial = :wrap, kinds = [:a]
+    )
 end
 
 @testitem "staggered Tiling: remake and repr keep the stagger" setup = [
@@ -136,9 +170,10 @@ end
     lat = xper((16, 16))
     @test _σ(remake(l), lat) == _σ(l, lat)
     @test _σ(eval(Meta.parse(repr(l))), lat) == _σ(l, lat)
-    # remake changes the stagger
-    @test _σ(remake(l; stagger = (0, 0)), lat) ==
-        _σ(Tiling((4, 4); partial = :wrap, kinds = [:a, :b]), lat)
+    # remake changes the stagger; dropping it needs a `partial` other than :wrap
+    @test _σ(remake(l; stagger = (0, 0), partial = :skip), lat) ==
+        _σ(Tiling((4, 4); kinds = [:a, :b]), lat)
+    @test_throws "nonzero stagger" remake(l; stagger = (0, 0))
 end
 
 @testitem "staggered Tiling: refused arguments name the fix" setup = [StaggerSetup] tags = [
@@ -147,8 +182,12 @@ end
     # a bare integer: which axis?
     @test_throws "stagger = (2, 0)" Tiling((4, 4); stagger = 2, kinds = [:a])
     @test_throws ArgumentError Tiling((4, 4); stagger = 2, kinds = [:a])
-    # 2D only
+    # not a tuple of one integer per axis
+    @test_throws "tuple of 2 integers" Tiling((4, 4); stagger = (2,), kinds = [:a])
+    @test_throws "tuple of 2 integers" Tiling((4, 4); stagger = (2.0, 0), kinds = [:a])
+    # 2D only, also for a bare integer
     @test_throws "2D lattices only" Tiling((4, 4, 4); stagger = (2, 0, 0), kinds = [:a])
+    @test_throws "2D lattices only" Tiling((4, 4, 4); stagger = 2, kinds = [:a])
     # one axis at a time
     @test_throws "one axis" Tiling((4, 4); stagger = (2, 2), kinds = [:a])
     @test_throws "non-negative" Tiling((4, 4); stagger = (-1, 0), kinds = [:a])
@@ -158,6 +197,15 @@ end
         (4, 4); spacing = 2, jitter = 1, seed = 1, stagger = (2, 0), kinds = [:a]
     )
     @test_throws "`partial`" Tiling((4, 4); partial = :bad, kinds = [:a])
+    # :wrap: no jitter, and a nonzero stagger
+    @test_throws "`jitter` cannot be combined with `partial = :wrap`" Tiling(
+        (4, 4); spacing = 2, jitter = 1, seed = 1, partial = :wrap, kinds = [:a]
+    )
+    @test_throws "nonzero stagger" Tiling((4, 4); partial = :wrap, kinds = [:a])
+    # no shifted box fits: 6 wide, boxes 4 wide shifted by 3
+    @test_throws "no shifted box" layout(
+        Tiling((4, 4); stagger = (3, 0), kinds = [:a]), closed((6, 8))
+    )
     # :wrap needs a periodic staggered axis, covered whole, a multiple of the box step
     l = Tiling((4, 4); stagger = (2, 0), partial = :wrap, kinds = [:a])
     @test_throws "periodic" layout(l, closed((16, 16)))

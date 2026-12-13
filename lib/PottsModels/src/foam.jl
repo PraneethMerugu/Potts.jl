@@ -151,7 +151,11 @@ function sheared_foam_state(; lattice = (256, 256), side::Integer = 16)
     all(n -> n % side == 0, L) ||
         throw(ArgumentError("sheared_foam_state: the lattice sides $L must be multiples \
             of `side` = $side"))
-    wall = Tiling((side, side); stagger = (side ÷ 2, 0), partial = :wrap, kinds = [:bubble])
+    # `side = 1`: no shift (a half bubble is 0 sites), so a plain tiling
+    h = side ÷ 2
+    wall = Tiling(
+        (side, side); stagger = (h, 0), partial = h > 0 ? :wrap : :skip, kinds = [:bubble]
+    )
     σ = last(layout(wall, Lattice(L; boundary = (Periodic(), Closed())))[1])
     n = Int(maximum(σ))
     return [ownership => σ, kind => fill(:bubble, n), :A => fill(Float64(side)^2, n)]
