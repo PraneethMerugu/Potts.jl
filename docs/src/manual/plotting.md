@@ -17,7 +17,7 @@ The fields of a LatticePDE solution have their own recipe, `fieldplot`, and vide
 
 `pottsplot` attributes: `encoding` (`KindEncoding()`, the default, colors by kind;
 `CellIdentityEncoding()` by cell; `ChannelEncoding(key)` by a channel), `boundaries`
-(cell outlines; off by default, and never used in these docs), `medium_color`,
+(cell outlines; on by default, `boundaries = false` draws none), `medium_color`,
 `obstacle_color`, `colormap`, `category_palette`.
 
 `pottsplot(frame)` makes an axis with `aspect = DataAspect()`, so a square lattice gives a
@@ -58,12 +58,6 @@ for (i, enc) in enumerate((KindEncoding(), CellIdentityEncoding(), ChannelEncodi
     ax = Axis(fig[1, i]; aspect = DataAspect())
     hidedecorations!(ax)
     pottsplot!(ax, frame; encoding = enc)
-    if enc isa ChannelEncoding       # show the cells over the field as a translucent fill, not outlines
-        nx, ny = frame_size(frame)
-        ox, oy = frame_geometry(frame).origin
-        heatmap!(ax, ox .+ (0:nx), oy .+ (0:ny), [c != 0 ? 1.0 : NaN for c in Array(ownership(u))];
-            colormap = [(:white, 0.35), (:white, 0.35)], colorrange = (0, 1), nan_color = :transparent)
-    end
 end
 fig
 ```
@@ -86,8 +80,7 @@ fig
 ```
 
 `renderframe(sol)` makes the frame of the last saved state, and `sol[:c][end]` is the
-field at the same time. To show the cells over the field, add the translucent cell fill
-(the `heatmap!`) of the example above.
+field at the same time. `pottsplot` draws the cell outlines over the field.
 
 A field array is indexed `[x, y]` (`[x, y, z]` in 3D), in the same order as the frame. The
 first index runs along the horizontal axis, so the array needs no transpose. In 3D, pass
@@ -98,8 +91,9 @@ the same way.
 
 `record_potts(file, sol; framerate, title, figure, axis, plot, encoding)` writes one frame
 per saved state; save every `k` MCS with `saveat` to control the length. `figure`, `axis`
-and `plot` are named tuples passed to the Makie figure, axis and `pottsplot`. To record a
-field, pass a vector of frames with channels, as in [Tutorial 2](@ref tutorial-chemotaxis).
+and `plot` are named tuples passed to the Makie figure, axis and `pottsplot`; for example,
+`plot = (; boundaries = false)` records without cell outlines. To record a field, pass a
+vector of frames with channels, as in [Tutorial 2](@ref tutorial-chemotaxis).
 
 ```@example plotting
 record_potts("plotting_mix.mp4", sol; framerate = 10, title = "Mix",

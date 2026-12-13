@@ -103,9 +103,10 @@ Rules:
 ### 4. Build and run: public API only
 
 - Load, build, seed, solve. Show the variant switch (`remake`, keyword or `@extend`).
-- Show one snapshot plot (MakiePotts) next to the paper's snapshot description. Cells are
-  never drawn with outlines: no `boundaries = true` and no `pottsboundaries` overlay in
-  plots, videos or figures (D-156). Runs are shown as videos.
+- Show one snapshot plot (MakiePotts) next to the paper's snapshot description.
+  `pottsplot` outlines cells by default (D-396); publication output passes
+  `boundaries = false` (`plot = (; boundaries = false)` for `record_potts`) and adds no
+  `pottsboundaries` overlay. Runs are shown as videos.
 - State the cost: wall time for one replicate at paper size. Every timing names the machine
   (CPU or GPU model) and the backend (CPU or device, solver, thread count) that produced it.
 
@@ -199,7 +200,7 @@ using Potts, PottsModels
 prob = PottsProblem(gg, [ownership => σ0, kind => kinds], (0, 16 * 10_000); seed = 1)
 t = @elapsed sol = solve(prob, SequentialCPM())
 # "⟨t⟩ s on ⟨CPU model⟩, CPU backend, one thread" (every timing names machine and backend)
-record_potts("09_replicate1.mp4", sol)       # no `boundaries = true` (D-156)
+record_potts("09_replicate1.mp4", sol; plot = (; boundaries = false))   # D-396
 
 # A variant is ordinary model code: symmetric contacts as the negative control.
 prob_ctrl = remake(prob; p = [:J => [0 16 16; 16 11 11; 16 11 11]])

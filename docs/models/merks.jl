@@ -157,7 +157,7 @@ sol06 = solve(prob06, SequentialCPM(); saveat = 0:10:480)
 record_potts(
     "merks/merks2006.mp4", sol06; framerate = 15, title = "Merks2006, 200², to 4 h",
     encoding = CellIdentityEncoding(), figure = (; size = (420, 420)),
-    axis = (; limits = (1.5, 199.5, 1.5, 199.5))
+    axis = (; limits = (1.5, 199.5, 1.5, 199.5)), plot = (; boundaries = false)
 )
 nothing #hide
 
@@ -196,7 +196,7 @@ sol08 = solve(prob08, SequentialCPM(); saveat = 0:10:600)
 record_potts(
     "merks/merks2008.mp4", sol08; framerate = 15, title = "Merks2008 sprout, 600 MCS",
     encoding = CellIdentityEncoding(), figure = (; size = (420, 420)),
-    axis = (; limits = (2.5, 200.5, 2.5, 200.5))
+    axis = (; limits = (2.5, 200.5, 2.5, 200.5)), plot = (; boundaries = false)
 )
 nothing #hide
 
@@ -370,11 +370,13 @@ round_cells = solve(remake(prob; p = [:λ_L => 0.0]), SequentialCPM(); saveat = 
 
 record_potts(
     "merks/elongated.mp4", sol; framerate = 15, title = "elongated cells (λ_L = 5)",
-    encoding = CellIdentityEncoding(), figure = (; size = (400, 400))
+    encoding = CellIdentityEncoding(), figure = (; size = (400, 400)),
+    plot = (; boundaries = false)
 )
 record_potts(
     "merks/round.mp4", round_cells; framerate = 15, title = "round cells (λ_L = 0)",
-    encoding = CellIdentityEncoding(), figure = (; size = (400, 400))
+    encoding = CellIdentityEncoding(), figure = (; size = (400, 400)),
+    plot = (; boundaries = false)
 )
 nothing #hide
 
