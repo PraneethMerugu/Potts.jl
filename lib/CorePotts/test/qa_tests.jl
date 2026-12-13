@@ -10,6 +10,8 @@ using CorePotts: Proposal
 include("shared/gg_model.jl")
 include("shared/phases.jl")
 using JET, AllocCheck, Aqua
+# loads CorePottsMakieExt, so the extension piracy hunt and ExplicitImports cover it
+using Makie: Makie
 
 # ExplicitImports guardrails (CLAUDE.md code rules). Every name CorePotts uses is
 # imported explicitly and by its owner. The allowlist names each non-public access the
@@ -55,6 +57,9 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # `?PottsProblem` lists a symbolic layer's method first (#265 F20): the docsystem's
     # dynamic docstring hook and the binding it reads (in the manual, not declared public)
     :getdoc, :Binding,
+    # Makie.plottype: Makie's documented default-plot-type hook (not declared public), which
+    # `CorePottsMakieExt` extends so that plain `plot(u)` names `renderframe` (D-396)
+    :plottype,
 )
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "qa_common.jl"))
 include("shared/export_all.jl")
@@ -172,8 +177,9 @@ end
 @testitem "QA: Aqua (CorePotts)" setup = [CP_qa] tags = [:corepotts, :qa] begin
     @testset "QA: Aqua (CorePotts)" begin
         qa_aqua(CorePotts)
-        # inside the GPU extensions, when loaded
-        qa_extension_piracies(CorePotts)
+        # inside the extensions whose triggers are loaded (Makie always is here)
+        exts = qa_extension_piracies(CorePotts)
+        @test Base.get_extension(CorePotts, :CorePottsMakieExt) in exts
     end
 end
 
@@ -209,6 +215,7 @@ end
         for (ext_sym, trigger) in (
                 (:CorePottsAMDGPUExt, "AMDGPU"), (:CorePottsCUDAExt, "CUDA"),
                 (:CorePottsMetalExt, "Metal"), (:CorePottsForwardDiffExt, "ForwardDiff"),
+                (:CorePottsMakieExt, "Makie"),
             )
             if any(k -> k.name == trigger, keys(Base.loaded_modules))
                 @test Base.get_extension(CorePotts, ext_sym) !== nothing

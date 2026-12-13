@@ -23,6 +23,9 @@ The fields of a LatticePDE solution have their own recipe, `fieldplot`, and vide
 `pottsplot(frame)` makes an axis with `aspect = DataAspect()`, so a square lattice gives a
 square plot. An axis that you make yourself needs `aspect = DataAspect()` too.
 
+A state or a solution is not a frame: `plot(u)`, `plot(sol)` and `pottsplot(sol)` throw an
+error that names `renderframe`.
+
 ```@example plotting
 using Potts, MakiePotts, CairoMakie
 using Potts.Layouts
