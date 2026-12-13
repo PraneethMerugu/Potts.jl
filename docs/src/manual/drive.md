@@ -31,6 +31,13 @@ with ``i`` the target and ``j`` the source, is
 x seam `direction[1]` is the short way round. Outside a run (`prob.f.delta_H` called by
 hand) `mcs` and `time` are 0.
 
+`mcs` and `time` count from MCS 0, not from the start of `tspan`, as the clock of the
+equations does: over `tspan = (2, 4)` the first MCS reads `mcs = 2` and
+`time = 2 × mcs_duration`. Copy-scope `time` changes once per MCS. Under
+`@schedule repeat(n, sweep(fraction = 1//n), fields)` the fields advance
+`mcs_duration / n` per pass within the MCS, but copy-scope `time` stays at
+`mcs × mcs_duration` for the whole MCS: a staircase.
+
 A drive is added with weight 1: a negative value favors the copy. A drive can stand for a
 soft constraint, e.g. the `E₀` connectivity threshold of Merks et al.:
 `@drive connectivity(A; rule = ArcOrPair(), penalty = E₀)` (see
