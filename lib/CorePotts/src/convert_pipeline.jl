@@ -900,11 +900,18 @@ end
 """
     convert_slots_needed(integ) -> Int
 
-The cell slots that the last round of `integ`'s `@convert_sites` passes wanted (the most
-over the passes): the slots in use plus the new cells the round's entities asked for, and
-at least one more than the capacity. The deferral warning at the end of a solve gives it;
-it reads 8 bytes of each pass's scan totals (`_slots_needed`), not counted in the run's
-statistics.
+A lower bound on the cell slots that `integ`'s `@convert_sites` passes need: for each pass,
+the slots in use plus the new cells its entities requested in its last round, and at least
+one more than the capacity. It is a lower bound, not the exact need of the MCS that
+deferred: the deferral warning reads it at the end of the solve, after that MCS, and a pass
+sees only the slots that earlier passes left free. It reads 8 bytes of each pass's
+allocation scan, not counted in the run's statistics.
+
+# Arguments
+- `integ`: the integrator, after its solve.
+
+# Returns
+- `Int`: the bound, the largest over the passes.
 """
 function convert_slots_needed(integ)
     ctx = integ.ctx

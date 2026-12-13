@@ -323,6 +323,7 @@ mutable struct LifecyclePipeline{S, W, H, A, K, X, Q, C, DV, E, R, G, L}
     const mask::Vector{Int64}
     const mask_seen::Vector{Int64}
     const flagh::Vector{Int32}
+    capacity_warned::Bool   # the capacity warning of this run was given (`reinit!` resets)
 end
 
 function LifecyclePipeline(
@@ -385,7 +386,7 @@ function LifecyclePipeline(
         walk.chunks * walk.lanes, dv, events, rec, log, 0,
         zeros(Int64, _LOG_FIELDS, log === nothing ? 0 : L), _LogRecord[],
         merge(o, (; dv)), current_task(), zeros(Int32, _NACC),
-        zeros(Int32, _NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1)
+        zeros(Int32, _NACC), zeros(Int64, 4), zeros(Int64, 4), zeros(Int32, 1), false
     )
 end
 
@@ -843,26 +844,50 @@ normal with a NaN or ±Inf component (`DivisionNormalError`) and an invalid roun
 count, the errors included, is reported once (`acc_seen`). `report = false` (`reinit!`)
 folds without warning or throwing: the old run's counts are dropped.
 """
-@noinline function _warn_capacity(n::Int, need::Int)
+@noinline function _warn_capacity(n::Int, need::Int, exact::Bool)
     @warn string(
         "lifecycle: all $n cell slots are in use; ",
-        "divisions are deferred until slots free up. Raise `capacity` to at least $need ",
-        "(the cells in use plus the daughters that MCS asked for); later divisions can ",
-        "need more.",
+        "divisions are deferred until slots free up. ", capacity_advice(need, exact),
     )
     return nothing
+end
+
+"""
+    capacity_advice(need, exact) -> String
+
+The advice of a capacity warning: raise `capacity` to at least `need` slots. With `exact`,
+`need` is the slots in use plus the new cells requested in the MCS that deferred; without,
+it is a lower bound (a device run, a `RemoveTo` removal or `@convert_sites` read it after
+that MCS), and the advice says so.
+
+# Arguments
+- `need::Integer`: the slots needed, at least one more than the capacity.
+- `exact::Bool`: whether `need` is exact.
+
+# Returns
+- `String`: one sentence for the warning.
+"""
+function capacity_advice(need::Integer, exact::Bool)
+    return if exact
+        "Raise `capacity` to at least $need (the slots in use plus the daughters " *
+            "requested in the MCS that deferred); later divisions can need more."
+    else
+        "Raise `capacity` to at least $need; this count can be low (GPU runs, " *
+            "`RemoveTo` removals, `@convert_sites`), so leave headroom."
+    end
 end
 
 """
     _slots_needed(stats, scan) -> Int
 
 The cell slots that the last round of allocation scan `scan` wanted: the slots in use when
-it ran plus the daughters (new cells) its events asked for, and at least one more than the
-capacity. The capacity messages call it once per run, after a round deferred an event for
-want of a free slot. It reads 8 bytes of the scan's totals (a transfer on a device,
-counted in `stats`). On the CPU the lifecycle folds after every event round, so the last
-round is the one that deferred and the number is exact; on a device it is the last round
-before the read point.
+it ran plus the new cells its events requested, and at least one more than the capacity.
+The capacity warnings call it once per run, after a deferral. It reads 8 bytes of the
+scan's totals (a transfer on a device, counted in `stats`). The value is exact for the
+MCS that deferred only when that MCS's round is the last one the scan ran: on the CPU,
+where the lifecycle folds after every event round, and without a `RemoveTo` (whose second
+round overwrites the totals). Otherwise (a device, a `RemoveTo`, `@convert_sites` at the
+end of a solve) it is a lower bound, at least the capacity plus 1.
 """
 @noinline function _slots_needed(stats, scan)
     t = zeros(Int32, 2)
@@ -895,8 +920,14 @@ function _fold_lifecycle!(
     deferred = δ(_ACC_DEFERRED)
     # of which because the round's regions did not fit (not a capacity limit)
     regions = δ(_ACC_REGIONS)
-    deferred > regions && s.deferred == 0 && report &&
-        _warn_capacity(length(D.events), _slots_needed(count_stats, D.scan))
+    # the first deferral of the run for want of slots warns (a region wait does not);
+    # `reinit!` (`report = false`) starts a new run
+    report || (D.capacity_warned = false)
+    if deferred > regions && !D.capacity_warned && report
+        D.capacity_warned = true
+        exact = Exec.ishost(getfield(integ, :backend)) && D.rec.rt === nothing
+        _warn_capacity(length(D.events), _slots_needed(count_stats, D.scan), exact)
+    end
     s.divisions += δ(_ACC_DIVISIONS)
     s.removals += δ(_ACC_REMOVALS)
     s.transitions += δ(_ACC_TRANSITIONS)

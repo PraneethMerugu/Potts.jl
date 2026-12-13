@@ -111,7 +111,7 @@ const MODEL_COMPILER_INTERFACE = (
     :host_buffer, :adjacency_name, :always, :is_symmetric, :has_origin,
     :MODEL_STATUS, :STATUS_FOLD_SIZE, :STATUS_CONTACT_OVERFLOW, :contact_scratch,
     :fold_failed!, :bump!,
-    :atomic_add!, :cv_write!, :convert_slots_needed,
+    :atomic_add!, :cv_write!, :convert_slots_needed, :capacity_advice,
     :to_host, :report_run, :no_bias, :no_divide_rule, :no_transition_rule, :keep_kind,
     :no_remove_value, :no_remove_add,
     :remake_function, :remake_parameters, :remake_state,

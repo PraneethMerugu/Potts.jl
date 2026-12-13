@@ -5,9 +5,12 @@
 using Test, CorePotts, Logging
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")
-# the warning's key words and number
-const NEED4 = r"deferred.*Raise `capacity` to at least 4\b"
-const NEED8 = r"deferred.*Raise `capacity` to at least 8\b"
+# the warning's key words and number: exact on the CPU without `RemoveTo`
+const EXACT = "(the slots in use plus the daughters requested in the MCS that deferred)"
+const NEED4 = Regex("deferred.*Raise `capacity` to at least 4 \\Q$(EXACT)\\E")
+const NEED8 = Regex("deferred.*Raise `capacity` to at least 8 \\Q$(EXACT)\\E")
+# a lower bound: the warning says so
+const LOW = r"deferred.*Raise `capacity` to at least \d+; this count can be low"
 include("shared/export_all.jl")
 end
 
@@ -83,4 +86,63 @@ end
     @test_throws ArgumentError with_capacity(st, 2)
     # control: the number it names is enough
     @test length(with_capacity(st, 3).cell.kind) == 3
+end
+
+@testitem "capacity message: with RemoveTo the number is a lower bound" setup = [
+    CP_capacity,
+] tags = [:corepotts, :lifecycle] begin
+    using CorePotts: RemoveTo
+    lat = Lattice((30, 30))
+    σ = zeros(Int32, 30, 30)
+    σ[3:8, 3:8] .= 1
+    σ[15:24, 15:20] .= 2
+    # a removal rule makes a second round that overwrites the scan's totals
+    to(st, p, ctx, key, mcs, c, rule) = Int32(0)
+    lc = Lifecycle(divide_at(0); remove = RemoveTo(to))
+    sol = @test_logs (:warn, LOW) match_mode = :any run_lifecycle(
+        σ, [1, 2], lat, lc; capacity = 2
+    )
+    @test sol.stats.lifecycle.deferred == 2
+    # control: room for both daughters
+    sol = @test_logs min_level = Logging.Warn run_lifecycle(
+        σ, [1, 2], lat, lc; capacity = 4
+    )
+    @test sol.stats.lifecycle.divisions == 2
+end
+
+@testitem "capacity message: a region wait does not use up the capacity warning" setup = [
+    CP_capacity,
+] tags = [:corepotts, :lifecycle] begin
+    I = CorePotts
+    lat = Lattice((30, 30))
+    σ = zeros(Int32, 30, 30)
+    σ[3:8, 3:8] .= 1
+    σ[15:24, 15:20] .= 2
+    f = CPMFunction(
+        gg_delta_H; commit! = gg_commit!, temperature = gg_temperature,
+        constraint = frozen_dynamics, lifecycle = Lifecycle(divide_at(100))
+    )
+    st = lc_state(σ, [1, 2], lat; capacity = 4)
+    integ = init(PottsProblem(f, st, lat, (0, 1), gg_params()), SequentialCPM())
+    # the device counts the fold reads (host memory on the CPU)
+    acc = integ.lcache.device.dv.acc
+    # a wait for regions only: counted, no capacity warning
+    acc[I._ACC_DEFERRED] += Int32(1)
+    acc[I._ACC_REGIONS] += Int32(1)
+    @test_logs min_level = Logging.Warn I._fold_lifecycle!(integ)
+    @test integ.stats.lifecycle.deferred == 1
+    # a later wait for slots warns, although the run already counted a deferral
+    acc[I._ACC_DEFERRED] += Int32(1)
+    @test_logs (:warn, r"deferred.*Raise `capacity`") match_mode = :any I._fold_lifecycle!(
+        integ
+    )
+    # once per run
+    acc[I._ACC_DEFERRED] += Int32(1)
+    @test_logs min_level = Logging.Warn I._fold_lifecycle!(integ)
+    # `reinit!` starts a new run, which warns again
+    reinit!(integ)
+    acc[I._ACC_DEFERRED] += Int32(1)
+    @test_logs (:warn, r"deferred.*Raise `capacity`") match_mode = :any I._fold_lifecycle!(
+        integ
+    )
 end

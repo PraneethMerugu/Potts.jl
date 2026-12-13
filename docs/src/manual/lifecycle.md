@@ -55,7 +55,10 @@ Several rules are tried in order and the first that fires for a cell wins. Each 
 divides on its own plane and side, also when several rules share a kind. A problem
 reserves `capacity` cell slots (by default twice the initial cells plus 64); pass a larger
 `capacity` for long growth runs. When the slots run out, divisions wait and a warning gives
-the smallest `capacity` for that MCS: the cells in use plus the daughters it asked for.
+a `capacity` to raise it to. On the CPU without `RemoveTo` removals that number is exact
+for the MCS that deferred: the slots in use plus the daughters it requested. On a GPU, or
+with `RemoveTo` removals, it is a lower bound, and the warning says so. Later divisions can
+need more slots in both cases.
 
 ```@example lifecycle
 using Potts
@@ -379,8 +382,8 @@ These rules apply:
   name.
 - An entity that needs a new cell when no cell number is free waits, and converts nothing
   in that MCS. `sol.stats.lifecycle.conversions_deferred` counts these, and a warning at
-  the end of the solve gives the `capacity` to raise it to. A candidate beyond the site
-  walk's bound for one round also waits (`conversions_waited`).
+  the end of the solve gives a lower bound on the `capacity` the run needs. A candidate
+  beyond the site walk's bound for one round also waits (`conversions_waited`).
 - With `[frozen]` kinds, `from` and `to` must be `sibling(k)` of kinds that are not
   frozen.
 - A model that reads cell-scope `pieces` or `largest_piece`, or that has an
