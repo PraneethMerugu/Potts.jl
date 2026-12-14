@@ -444,6 +444,27 @@ end
             end
         end
     end
+    # the same when only a fold over the cells reads `a`: a fold in a rule or update reads
+    # the link's ends. n(c) = the cells with a larger y: 5, 2, 4, 0, 3, 1 for cells 1:6.
+    n = [count(>(Y[c]), Y) for c in 1:6]
+    @testset "a fold that reads `a`" begin
+        unlink = (:(@unlink chain when = count(y[c] > y[a] for c in cells) >= 3),)
+        # predecessors 3, 1, 2, 4, 6 have n = 4, 5, 2, 0, 1: 3 → 1 and 1 → 2 go
+        @test linkset(after_one(unlink; ordered = true)) == Set([(2, 4), (4, 6), (6, 5)])
+        # lower numbers 1, 1, 2, 4, 5 have n = 5, 5, 2, 0, 3
+        @test linkset(after_one(unlink; ordered = false)) == Set([(2, 4), (4, 6)])
+        update = (
+            :(@variables w(chain) = 0.0), :(@after_mcs w ~ count(y[c] > y[a] for c in cells)),
+        )
+        for ordered in (true, false)
+            u = after_one(update; ordered)
+            S = CorePotts.link_store(u.cell, :chain)
+            for (p, q) in MIXED
+                @test u.cell.link_w[CorePotts.link_slot(S, p, q), p] ==
+                    n[ordered ? p : min(p, q)]
+            end
+        end
+    end
     # which terms count as symmetric: those keep their code
     @testset "symmetric terms" begin
         for (E, sym) in (
@@ -515,4 +536,42 @@ end
         e = refusal(body)
         @test e isa Potts.PottsCompileError && occursin("`$n`", sprint(showerror, e))
     end
+    # a fixed cell id: ΔH evaluates only the links and triples of the copy's two cells
+    for (body, n) in (
+            (
+                quote
+                    links(chain) => eccentricity[3] * distance
+                end, "eccentricity",
+            ),
+            (
+                quote
+                    links(chain) => volume[2] * distance
+                end, "volume",
+            ),
+            (
+                quote
+                    angles(chain) => surface[1] * curvature
+                end, "surface",
+            ),
+        )
+        e = refusal(body)
+        @test says(e, "reads `$n` of a cell that is not one of the term's own cells")
+    end
+    @test refusal(
+        quote
+            links(chain) => eccentricity[a] * distance
+        end
+    ) === nothing
+    # random draws: not in a link term, link rule or link update, so the mean of a term's
+    # two orders never draws twice
+    @test refusal(
+        quote
+            links(chain) => rand() * distance
+        end
+    ) isa Potts.PottsCompileError
+    @test refusal(quote end; extra = (:(@unlink chain when = rand() < 0.5),)) isa
+        Potts.PottsCompileError
+    @test refusal(
+        quote end; extra = (:(@variables w(chain) = 0.0), :(@after_mcs w ~ rand()))
+    ) isa Potts.PottsCompileError
 end
