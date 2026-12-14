@@ -429,6 +429,7 @@ function _check_angle_term(E, d, relationships)
     )
     _check_names(E, _ANGLE_BUILTINS, "an angle term")
     _check_static(_strip_populations(E)[1], "an angle term")
+    _check_shape_reads(E, "an angle term")
     for (role, n) in _uses(E)
         role === :link && throw(
             PottsCompileError(
@@ -795,6 +796,7 @@ function _compile_bound(
                         @relationship $(d.relationship)"))
                 _check_names(e.expr, _EDGE_BUILTINS, "a link term")
                 _check_static(_strip_populations(e.expr)[1], "a link term")
+                _check_shape_reads(e.expr, "a link term")
                 _check_edge_vars(
                     e.expr, d.relationship, edge_rel,
                     "links($(d.relationship))"
@@ -1851,6 +1853,25 @@ function _check_static(x, what)
         _uses_builtin(x, n) &&
             throw(PottsCompileError("`$n` changes with the copy; it can only appear in \
                 cell terms, not in $what"))
+    end
+    return nothing
+end
+
+# A cell's shape descriptors (D-381) change with every copy of the cell. ΔH evaluates a
+# link or angle term on the copy's two cells with their stored values, not the values after
+# the copy (cell and `interfaces` terms use those, #231), so a descriptor there would make
+# ΔH wrong (#232, D-397).
+function _check_shape_reads(x, what)
+    for n in _SHAPE_NAMES
+        _uses_builtin(x, n) && throw(
+            PottsCompileError(
+                "`$n` changes with every copy of the cell it reads; ΔH evaluates $what " *
+                    "with the stored `$n` of the copy's cells, not its value after the " *
+                    "copy, so the energy change would be wrong. Read `$n` in a cell or " *
+                    "`interfaces` term, or keep it in a cell variable updated between \
+                        sweeps (`@after_mcs e ~ $n`) and read that"
+            )
+        )
     end
     return nothing
 end
