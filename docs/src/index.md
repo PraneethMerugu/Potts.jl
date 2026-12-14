@@ -50,10 +50,10 @@ below and Getting started use, and MakiePotts with CairoMakie draws the figures.
 [Fields](@ref fields-getting-started) section, which uses LatticePDE on its own, also add
 its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
 
-The first `using Potts` after the install compiles the packages. This takes several minutes
-(about 4.5 minutes in one measurement) and prints almost nothing, so let it run. It happens
-once, and again after an update of the packages. The first problem that you build in a
-session then takes about a minute to compile its model.
+`Pkg.add` compiles the packages before it returns. This takes several minutes (about 9
+minutes in one measurement), so let it finish. It happens once, and again after an update
+of the packages. After that, `using Potts` takes seconds, and the first problem that you
+build in a session takes about a minute to compile its model.
 
 Potts.jl is six packages:
 

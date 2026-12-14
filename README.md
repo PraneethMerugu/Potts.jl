@@ -41,7 +41,7 @@ Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
 Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on its own
 ```
 
-The first `using Potts` after the install compiles the packages for several minutes.
+`Pkg.add` compiles the packages for several minutes before it returns.
 
 GPU runs use any KernelAbstractions backend (Metal is tested): load the backend package and
 pass `backend = MetalBackend()` to `solve`.
