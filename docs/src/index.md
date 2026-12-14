@@ -28,11 +28,10 @@ Time is counted in **Monte Carlo steps** (MCS): one MCS is one copy attempt per 
 
 ## Installation
 
-Potts.jl needs [Julia 1.12](https://julialang.org/downloads/) or later. The packages are
-not registered yet, so you install them from a clone of the repository. In a terminal:
+Potts.jl needs [Julia 1.12](https://julialang.org/downloads/) or later. Make a folder for
+your work and start Julia in it from a terminal:
 
 ```
-git clone https://github.com/PraneethMerugu/Potts.jl
 julia --project=.
 ```
 
@@ -43,18 +42,20 @@ Start Julia this way each time you use them. In a session that is already open,
 
 ```
 using Pkg
-Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts"),
-             PackageSpec(path = "Potts.jl/lib/LatticePDE")])
-Pkg.add(["CairoMakie", "ModelingToolkitBase"])
+Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
 ```
+
+Potts is the modeling language, PottsModels holds the published models that the example
+below and Getting started use, and MakiePotts with CairoMakie draws the figures. For the
+[Fields](@ref fields-getting-started) section, which uses LatticePDE on its own, also add
+its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
 
 The first `using Potts` after the install compiles the packages. This takes several minutes
 (about 4.5 minutes in one measurement) and prints almost nothing, so let it run. It happens
 once, and again after an update of the packages. The first problem that you build in a
 session then takes about a minute to compile its model.
 
-The repository holds six packages:
+Potts.jl is six packages:
 
 | Package | What it is |
 |---|---|

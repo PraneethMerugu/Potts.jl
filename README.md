@@ -29,19 +29,16 @@ This repository holds six Julia packages:
 
 ## Install
 
-The packages are not registered yet. With Julia 1.12:
+With Julia 1.12 or later, in a folder for your work:
 
 ```bash
-git clone https://github.com/PraneethMerugu/Potts.jl
 julia --project=.   # this folder's project, not the global environment
 ```
 
 ```julia
 using Pkg
-Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts"),
-             PackageSpec(path = "Potts.jl/lib/LatticePDE")])
-Pkg.add(["CairoMakie", "ModelingToolkitBase"])   # a Makie backend; the equations of fields
+Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
+Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on its own
 ```
 
 The first `using Potts` after the install compiles the packages for several minutes.
