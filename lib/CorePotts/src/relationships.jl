@@ -308,6 +308,10 @@ It is the norm of [`centroid_separation`](@ref). Both cells must be alive.
 - `T`: the distance, in embedded lattice units.
 
 See also [`centroid_separation`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function centroid_distance(::Type{T}, cell, l::Lattice{N}, a, b) where {T, N}
     ca = centroid(T, cell, l, a)
@@ -334,6 +338,10 @@ lattice it is the nearest image on the rhombic torus. Its norm is
 - `NTuple{N, T}`: the separation vector.
 
 See also [`centroid_distance`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function centroid_separation(::Type{T}, cell, l::Lattice{N}, a, b) where {T, N}
     ca = centroid(T, cell, l, a)
@@ -572,6 +580,10 @@ are never written back.
 HostPhase((cell, st, p, ctx, mcs) -> (cell.y .+= cell.x; nothing);
           reads = (:x,), writes = (:y,))
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct HostPhase{F, R, W}
     f!::F

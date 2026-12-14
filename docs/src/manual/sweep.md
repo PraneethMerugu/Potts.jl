@@ -56,6 +56,9 @@ probability `min(R, 1)/2` under `MetropolisHastings` (`R` its proposal ratio).
 
 ## The order of one MCS: `@schedule`
 
+`@schedule fields, sweep` is public. Every other form of `@schedule` is experimental: it
+can change in a 0.x release (see [Experimental API](@ref experimental-api)).
+
 One MCS runs its phases in this order:
 
 | Phase | What runs |

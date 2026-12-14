@@ -222,6 +222,46 @@ end
     end
 end
 
+@testitem "packages: the Experimental API page and the experimental notes agree" setup = [
+    NamesSetup,
+] tags = [:potts, :names] begin
+    using .NamesSetup: Potts, CorePotts, PottsModels, LF, LP
+    include(joinpath(@__DIR__, "shared", "experimental_checks.jl"))
+    @testset "packages: the Experimental API page and the experimental notes agree" begin
+        roots = Dict(
+            :Potts => Potts, :CorePotts => CorePotts, :LatticePDE => LP,
+            :LatticeFields => LF, :PottsModels => PottsModels,
+        )
+        mods = unique!(
+            reduce(vcat, own_modules.((Potts, CorePotts, LP, LF, PottsModels)))
+        )
+        rows = experimental_rows()
+        listed = Set{Base.Docs.Binding}()
+        # the model language: a word with a binding of our own is that binding (`neighbors`
+        # can be another package's function)
+        for w in rows["The model language"]
+            startswith(w, "@") && continue
+            isdefined(Potts, Symbol(w)) || continue
+            b = Base.Docs.Binding(Potts, Symbol(w))
+            b.mod in mods && push!(listed, b)
+        end
+        for (section, ns) in rows, q in ns
+            section == "The model language" && continue
+            b = experimental_binding(roots, q)
+            b === nothing && continue  # MakiePotts: its own names test
+            @test isdefined(b.mod, b.var)
+            push!(listed, b)
+        end
+        for b in listed
+            has_docstring(b) || continue
+            @test (b, has_experimental_note(b)) == (b, true)
+        end
+        for b in noted_bindings(mods)
+            @test (b, b in listed) == (b, true)
+        end
+    end
+end
+
 @testitem "packages: the DSL names are ASCII, primes are aliases" setup = [
     NamesSetup,
 ] tags = [

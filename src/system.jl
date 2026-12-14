@@ -255,6 +255,10 @@ algebraic variable that it eliminated is among its observed equations.
 - `System`: the inner System.
 
 See also [`Potts.fields`](@ref), [`Potts.PottsSweepSpec`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 inner(sys::PottsSystem) = getfield(sys, :inner)
 
@@ -445,6 +449,10 @@ inputs = [endo => Potts.is_kind(model, :A)]
 ```
 
 See also [`Potts.couple`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function is_kind(model::PottsSystem, names::Symbol...)
     ks = _p(model, :kinds)

@@ -145,6 +145,10 @@ true
 ```
 
 See also [`launch_argument_bytes`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 kernel_argument_bytes(::KernelAbstractions.CPU) = nothing
 function kernel_argument_bytes(backend)

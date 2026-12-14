@@ -232,6 +232,9 @@ these functions:
 - `Potts.assign!(op, x, id)` paints a site or a box of sites;
 - `Potts.record!` fills the layer's report row.
 
+These functions are experimental: they can change in a 0.x release (see [Experimental
+API](@ref experimental-api)).
+
 This layer paints a disk of one kind:
 
 ```@example layouts

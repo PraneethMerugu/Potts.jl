@@ -8,6 +8,27 @@ using MakiePotts
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "names_checks.jl"))
 end
 
+@testitem "MakiePotts: the Experimental API page and the experimental notes agree" setup = [
+    MP_names,
+] tags = [:makiepotts, :core] begin
+    using .MP_names: MakiePotts
+    include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "experimental_checks.jl"))
+    @testset "MakiePotts: the Experimental API page and the experimental notes agree" begin
+        listed = Set(
+            experimental_binding(Dict(:MakiePotts => MakiePotts), q)
+                for q in experimental_rows()["MakiePotts"]
+        )
+        for b in listed
+            @test isdefined(b.mod, b.var)
+            has_docstring(b) || continue
+            @test (b, has_experimental_note(b)) == (b, true)
+        end
+        for b in noted_bindings(own_modules(MakiePotts))
+            @test (b, b in listed) == (b, true)
+        end
+    end
+end
+
 @testitem "MakiePotts: public names" setup = [MP_names] tags = [:makiepotts, :core] begin
     using .MP_names: MakiePotts, CLASH_PACKAGES, manifest_package, export_clashes,
         non_ascii_names

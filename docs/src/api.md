@@ -8,6 +8,9 @@ Pages = ["api.md"]
 Depth = 2
 ```
 
+Some names are experimental: they can change in a 0.x release without deprecation. Their
+docstrings say so, and the [Experimental API](@ref experimental-api) page lists them.
+
 ## Potts
 
 The modeling language: `@potts_model`, `PottsProblem` for symbolic models, layouts,

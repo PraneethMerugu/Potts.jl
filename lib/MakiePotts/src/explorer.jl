@@ -19,6 +19,10 @@ slider subscription and its `DataInspector`; closing again does nothing, and
   - `closed::Base.RefValue{Bool}`: whether it is closed.
 
 See also [`explore_potts`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct PottsExplorer{F, A, P, S, I, O, D}
     figure::F
@@ -70,6 +74,10 @@ display(explorer)
 ```
 
 See also [`record_potts`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function explore_potts(
         frames::AbstractVector{<:AbstractPottsRenderFrame{2}};

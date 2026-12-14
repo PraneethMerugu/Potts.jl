@@ -234,6 +234,10 @@ a problem's parameters do.
 - `linearity::Dict`: the class of every rate term, by field key.
 - other fields: the Robin coefficients that vary by site or in time, and the blending
   coarse fields.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct CompiledField{N}
     program::Program{N}
@@ -697,6 +701,10 @@ IR handles). Map equations `Shift(t, 1)(c) ~ rhs` become kernels `map:c` that st
 in `c`; algebraic `K ~ expr` become kernels `aux:K`. Masked conditions declare a mask field
 `mask:c`, its predicate kernel and a node-value rule; face conditions become face rules
 (a face with no condition has zero flux).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function symbolic_discretize(
         sys::PDESystem, disc::LatticeDiscretization{N};

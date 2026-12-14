@@ -32,6 +32,10 @@ phases = Phases(; after_mcs = (decay,))
 ```
 
 See also [`CellPhase`](@ref), [`ModelPhase`](@ref), [`Phases`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct SitePhase{F}
     f!::F
@@ -55,6 +59,10 @@ grow = CellPhase((st, p, ctx, key, mcs, c) -> (st.cell.target[c] += 0.1; nothing
 ```
 
 See also [`SitePhase`](@ref), [`CellReduce`](@ref), [`Phases`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct CellPhase{F}
     f!::F
@@ -134,6 +142,10 @@ reductions.
 - `f!`: the model function.
 
 See also [`CellPhase`](@ref), [`Phases`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct ModelPhase{F}
     f!::F
@@ -196,6 +208,10 @@ publish = CopyPhase((:site, :u) => (:site, :u_next))
 ```
 
 See also [`SitePhase`](@ref), [`Part`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct CopyPhase{D <: Part, S <: Part}
     dst::D
@@ -244,6 +260,10 @@ phases = Phases(; end_mcs = (HistoryPush(:u_hist => (:site, :u)),))
 ```
 
 See also [`history_buffer`](@ref), [`history_slot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct HistoryPush{D <: Part, S <: Part, B <: Union{Nothing, Part}}
     ring::D
@@ -381,6 +401,10 @@ where the order lists it. The order lists it exactly once, possibly inside a
 [`Repeat`](@ref).
 
 See also [`Phases`](@ref), [`LifecyclePhase`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct SweepPhase end
 
@@ -414,6 +438,10 @@ phases = Phases(; mcs = order)
 ```
 
 See also [`Phases`](@ref), [`SweepPhase`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Repeat{E}
     n::Int
@@ -442,6 +470,10 @@ Nothing runs at it when the model has no lifecycle. The order lists it exactly o
 inside a [`Repeat`](@ref).
 
 See also [`Phases`](@ref), [`Lifecycle`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct LifecyclePhase end
 
@@ -487,6 +519,10 @@ julia> length(ph.mcs), ph.mcs[2]
 ```
 
 See also [`CPMFunction`](@ref), [`SweepPhase`](@ref), [`Repeat`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Phases{B, A, E, I, M}
     before_mcs::B
