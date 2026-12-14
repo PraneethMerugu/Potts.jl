@@ -627,7 +627,9 @@ end
 # A state or a solution given in place of a render frame: name `renderframe` in the error,
 # not Makie's conversion failure (#265, F22). The hint follows the dimension of the state
 # (of the last saved state for a run): a 3D state in a 2D recipe gets a slice or
-# `pottsvolume`, a 2D state in `pottsvolume` gets `pottsplot`.
+# `pottsvolume`, a 2D state in `pottsvolume` gets `pottsplot`. The conversions ignore the
+# keywords that SciMLBase's `used_attributes` forwards for a solution (`idxs`, `tspan`).
+# Plain `plot(u)` and `plot(sol)` get the same hint from CorePotts' Makie extension (D-396).
 _recipe_name(::Type{<:PottsPlot}) = "pottsplot"
 _recipe_name(::Type{<:PottsBoundaries}) = "pottsboundaries"
 _recipe_name(::Type{<:PottsVolume}) = "pottsvolume"
@@ -645,8 +647,10 @@ function _not_a_frame_error(P, given, u::String)
     want = _recipe_ndims(P)
     have = _given_ndims(given)
     type = "`CorePotts.$(nameof(typeof(given)))`"
-    given_text = have === nothing ? type : "$(have)D $type"
-    hint = if have === nothing || have == want
+    given_text = have === nothing ? "$type with no saved states" : "$(have)D $type"
+    hint = if have === nothing
+        "The run saved no states, so there is nothing to draw."
+    elseif have == want
         call = "Call `renderframe($u)` first: `$name(renderframe($u))`."
         u == "sol" ? call * " It takes the last saved state, and " *
             "`renderframe(sol; index = i)` the `i`-th." : call
@@ -664,13 +668,13 @@ end
 
 function Makie.convert_arguments(
         P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}},
-        state::CorePotts.CPMState
+        state::CorePotts.CPMState; _...
     )
     throw(_not_a_frame_error(P, state, "u"))
 end
 
 function Makie.convert_arguments(
-        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}}, run::SavedRun
+        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}}, run::SavedRun; _...
     )
     throw(_not_a_frame_error(P, run, "sol"))
 end

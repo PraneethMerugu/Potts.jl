@@ -339,6 +339,29 @@ end
     end
 end
 
+# CorePotts' Makie extension (D-396) is checked here, where Makie is loaded: the CorePotts
+# test environment does not load Makie. Its piracy hunt, its imports, and no ambiguity of
+# its `plottype` methods with the other loaded ones (Makie's, SciMLBase's, MakiePotts').
+@testitem "QA: CorePotts' Makie extension" setup = [MP_makiepotts] tags = [
+    :makiepotts,
+    :qa,
+] begin
+    @testset "QA: CorePotts' Makie extension" begin
+        ext = Base.get_extension(CorePotts, :CorePottsMakieExt)
+        @test ext !== nothing
+        @test ext in qa_extension_piracies(CorePotts)
+        # Makie.plottype: Makie's documented default-plot-type hook, not declared public
+        qa_explicit_imports(ext; nonpublic_qualified = (:plottype,))
+        ours = [m for m in methods(Makie.plottype) if parentmodule(m) === ext]
+        @test length(ours) == 4
+        ambiguous = [
+            (m.sig, other.sig) for m in ours for other in methods(Makie.plottype)
+                if m !== other && Base.isambiguous(m, other)
+        ]
+        @test isempty(ambiguous)
+    end
+end
+
 @testitem "QA: JET (MakiePotts)" setup = [MP_makiepotts] tags = [:makiepotts, :qa] begin
     @testset "QA: JET (MakiePotts)" begin
         fixture = render_fixture()
