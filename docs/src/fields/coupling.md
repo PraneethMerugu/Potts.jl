@@ -18,7 +18,7 @@ This page lists what changes when it does, and where each step is shown.
 ## Where it is shown
 
 1. Couple a field to cells with `@fields`, then let the cells follow its gradient:
-   [Tutorial 2: fields and chemotaxis](@ref tutorial-chemotaxis). Its note "Two kinds of
+   [Tutorial 2: fields and chemotaxis](@ref tutorial-chemotaxis). Its note "Two sets of
    `@parameters` and `@variables`" says which macros are ModelingToolkit's and which are
    sections of `@potts_model`.
 2. Write the coupled equations, their bindings and the solver keywords:

@@ -45,16 +45,21 @@ using Pkg
 Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
 ```
 
-Potts is the modeling language, PottsModels holds the published models that the example
-below and Getting started use, and MakiePotts with CairoMakie draws the figures. For the
-[Fields](@ref fields-getting-started) section, which uses LatticePDE on its own, also add
-its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
+The packages:
+
+- Potts is the modeling language.
+- PottsModels holds the published models that the example below and Getting started use.
+- MakiePotts with CairoMakie draws the figures.
+
+The [Fields](@ref fields-getting-started) section uses LatticePDE on its own. For it, also
+add its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
 
 `Pkg.add` compiles the packages before it returns. This takes several minutes, so let it
-finish. In one measurement it took about 10 minutes: a new Julia depot, with 4 compile
-tasks on a desktop computer. A slower computer takes longer. It happens once, and again
-after an update of the packages. After that, `using Potts` takes seconds, and the first
-problem that you build in a session takes about a minute to compile its model.
+finish. In one measurement, the `Pkg.add` line above took about 10 minutes: Julia 1.13.4,
+a new Julia depot, 4 compile tasks, on an AMD Ryzen AI Max+ 395. A slower computer takes
+longer. It happens once, and again after an update of the packages. After that,
+`using Potts, PottsModels, MakiePotts, CairoMakie` takes about 9 s, and the first problem
+that you build in a session takes about a minute to compile its model.
 
 Potts.jl is six packages:
 

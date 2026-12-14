@@ -96,7 +96,7 @@ ownership(sol_shipped.u[end]) == ownership(sol.u[end])
 ## Counting cells
 
 Dividing cells take new cell numbers. A cell that disappears leaves its slot with volume 0
-until a later division reuses it (see [How a cell dies](#Cell-death) below). So the live
+until a later division reuses it (see [Cell death](#Cell-death) below). So the live
 cells are those with a positive volume:
 
 ```@example growth

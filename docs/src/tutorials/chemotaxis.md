@@ -82,7 +82,7 @@ New pieces:
 - `@drive Chemotaxis(c; strength = χ)` biases copies towards higher `c` (more below).
 - The periodic `y` axis is the lattice's: every field takes the lattice's boundary.
 
-!!! note "Two kinds of `@parameters` and `@variables`"
+!!! note "Two sets of `@parameters` and `@variables`"
     The `@parameters` and `@variables` lines outside `@potts_model` are ModelingToolkit's
     macros, which `using Potts.Fields` brings in. They make the symbolic names of the
     `PDESystem`: `@parameters Dc = 1.0` binds the Julia name `Dc` to a parameter with the
