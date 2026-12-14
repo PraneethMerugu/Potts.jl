@@ -192,7 +192,11 @@ function reference_cluster_round!(
         center[c] = ntuple(q -> T(pre.m1[q, c]) / T(pre.volume[c]), N)
         if clus
             view = ref_cluster_view(σ0, pre, lat, cl, r)
-            stK = (; ownership = σ0, cell = view)
+            # the state with only the cell columns replaced by the cluster's (the
+            # `cluster_normal` contract, as `_with_cell`); `st` is the host copy, a
+            # `NamedTuple` (`ownership`, `cell`, `model`), so it is merged, not rebuilt as a
+            # `CPMState`
+            stK = merge(st, (; ownership = σ0, cell = view))
             n = Tuple(ref_plane(cplane, stK, p, ctx, key, mcs, Int32(r), raw[r]))
             cK = _RC.centroid(T, view, lat, r)
             cm = _RC.centroid(T, pre, lat, c)
