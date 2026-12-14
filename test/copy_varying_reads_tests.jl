@@ -63,13 +63,27 @@
             )
             @test says(e, "`$n` changes with every copy", "a link term", "@after_mcs")
         end
-        # read bare, it gets the same message
-        e = refusal(
-            quote
+    end
+    # read bare, a descriptor gets the same message, with the `@after_mcs` hint
+    @testset "a bare shape descriptor" begin
+        cases = (
+            "a link term" => quote
                 @energy links(chain) => eccentricity * (distance - 5)^2
-            end
+            end,
+            "an angle term" => quote
+                @energy angles(chain) => eccentricity * curvature
+            end,
+            "a contact term" => quote
+                @energy contacts => eccentricity * (owner != neighbor_owner)
+            end,
+            "a site term" => quote
+                @energy sites => 0.5 * eccentricity
+            end,
         )
-        @test says(e, "`eccentricity` changes with every copy", "a link term", "@after_mcs")
+        for (what, body) in cases
+            e = refusal(body)
+            @test says(e, "`eccentricity` changes with every copy", what, "@after_mcs")
+        end
     end
     @testset "a shape descriptor in an angle term" begin
         e = refusal(
@@ -127,6 +141,16 @@
             e = refusal(body)
             @test says(e, "`eccentricity` changes with every copy", what)
         end
+    end
+    # the fold exemption is safe: a fold whose body reads the current cell is not a
+    # snapshot, and the strict hoist (`_hoist_populations`) refuses it (D-041)
+    @testset "a population fold that reads the current cell" begin
+        e = refusal(
+            quote
+                @energy links(chain) => sum(eccentricity[c] * (c == a) for c in cells)
+            end
+        )
+        @test says(e, "computed once per MCS", "must not read the current cell")
     end
     @testset "an @on_copy-written cell variable in a link or angle term" begin
         oncopy = :(@on_copy y[new] ~ y[old] + 1.0)
