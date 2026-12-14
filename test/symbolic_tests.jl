@@ -680,6 +680,24 @@ end
     end
 end
 
+@testitem "a base parameter given in the operating point as an expression (D-117)" setup = [
+    SymbolicSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "a base parameter given in the operating point as an expression (D-117)" begin
+        σ = zeros(Int32, 6, 6)
+        σ[2:3, 2:3] .= 1
+        sys = ParamDiamond(; name = :pd)
+        p₁ = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :p₁)
+        vals(q) = map(n -> getp(q, n)(q), (p₁ = :p₁, p₃ = :p₃, p₄ = :p₄, p₅ = :p₅))
+        op = Any[ownership => σ, kind => [:A]]
+        # evaluated once with the other values, then the computed parameters derived
+        @test vals(PottsProblem(sys, [op; :p₃ => 4p₁], (0, 1))) ==
+            (p₁ = 1.0, p₃ = 4.0, p₄ = 6.0, p₅ = 20.0)
+        @test vals(PottsProblem(sys, [op; :p₁ => 0.5; :p₃ => 4p₁], (0, 1))) ==
+            (p₁ = 0.5, p₃ = 2.0, p₄ = 3.0, p₅ = 10.0)
+    end
+end
+
 # `setp` with several names is one change, whatever the order of the names and whatever it
 # was built on (integrator, problem, function, model description); `integ.ps[[x, y]] = v`
 # too.

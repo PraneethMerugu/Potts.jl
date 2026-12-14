@@ -1120,7 +1120,8 @@ function _parameter_values(c::CompiledPottsSystem, opd)
                 operating point"))
         values[u] = v
     end
-    any(_is_symbolic, values) && _resolve_defaults!(values)
+    # (`values` is a `Dict`: its values, not its pairs)
+    any(kv -> _is_symbolic(last(kv)), values) && _resolve_defaults!(values)
     return _derive_values!(values, ps)
 end
 # `values` (keyed by the parameters' variables) with the computed parameters derived from
