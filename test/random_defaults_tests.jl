@@ -436,6 +436,23 @@ end
         # negative control: with the raw 0.1 some values round otherwise
         @test x != Float32.(u .* 0.1)
         @test eltype(x) === Float32
+        # the constructor's operating point reused, with a parameter written as an
+        # expression: evaluated from the raw values and rounded once, as the constructor
+        # does (`Float32(0.3 / 11)` is not `0.3f0 / 11`), so accepted
+        a0 = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :a0)
+        ope = [op; :a0 => 0.3; :pp => a0 / 11]
+        pe = PottsProblem(sys, ope, (0, 1); seed = 1, T = Float32)
+        @test pe.p.pp === Float32(0.3 / 11) && pe.p.pp != 0.3f0 / 11
+        for q in (remake(pe; u0 = ope), remake(pe; u0 = ope, seed = 2))
+            @test rd_same(
+                q.u0, PottsProblem(sys, ope, (0, 1); seed = q.seed, T = Float32).u0
+            )
+        end
+        # the parameter the expression reads changed by the remake: refused
+        opd = [op; :pp => a0 / 11]
+        pd = PottsProblem(sys, opd, (0, 1); seed = 1, T = Float32)
+        @test rd_same(remake(pd; u0 = opd).u0, pd.u0)
+        @test_throws "as an expression of `a0`" remake(pd; u0 = opd, p = [:a0 => 0.5])
     end
 end
 
@@ -489,11 +506,84 @@ end
         fresh = PottsProblem(sys, op, (0, 3); seed = 2, field_solver = start)
         # the steady start changes the field (the case is not vacuous)
         @test Array(fresh.u0.site.c) != Array(prob.u0.site.c)
-        for q in (
-                remake(prob; seed = 2, field_solver = start),
-                remake(prob; u0 = op, seed = 2, field_solver = start),
-            )
-            @test rd_same(q.u0, fresh.u0)
+        q = remake(prob; u0 = op, seed = 2, field_solver = start)
+        @test rd_same(q.u0, fresh.u0)
+        # without `u0` a redraw cannot start the steady solve as a new state does: refused
+        @test_throws "init = :steady" remake(prob; seed = 2, field_solver = start)
+    end
+end
+
+@testitem "random defaults: a redraw refuses at-init field phases it cannot repeat" setup =
+    [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
+    @testset "random defaults: a redraw refuses at-init field phases it cannot repeat" begin
+        # six cells of kind A on the fields' lattice
+        function six(dims, side, step)
+            σ = zeros(Int32, dims)
+            for (c, (i, j)) in enumerate(Iterators.product(0:2, 0:1))
+                x, y = 2 + step * i, 2 + step * j
+                σ[x:(x + side - 1), y:(y + side - 1)] .= c
+            end
+            return [ownership => σ, kind => fill(:A, 6)]
+        end
+        # a steady start, with and without a field input that reads the drawn column
+        @potts_model RDSteady begin
+            @structural_parameters reads = true
+            @kinds medium A[frozen]
+            @variables u(cell) = rand()
+            @lattice Lattice((12, 10); boundary = Closed())
+            @energy cells(A) => (volume - 4.0)^2
+            if reads
+                @fields FsPDE.steady() (FsPDE.kA => u[owner] > 0.5)
+            else
+                @fields FsPDE.steady() (FsPDE.kA => kind == A)
+            end
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        op = six((12, 10), 2, 4)
+        start = BackwardEuler(; init = :steady)
+        for reads in (true, false)
+            sys = RDSteady(; name = :rs, reads)
+            prob = PottsProblem(sys, op, (0, 3); seed = 1, field_solver = start)
+            fresh = PottsProblem(sys, op, (0, 3); seed = 2, field_solver = start)
+            @test_throws "init = :steady" remake(prob; seed = 2)
+            @test_throws "u0 = op" remake(prob; replica = 2)
+            # the exact route: a new state from the operating point
+            @test rd_same(remake(prob; u0 = op, seed = 2).u0, fresh.u0)
+        end
+        # a masked condition (`c ~ masked(kA, 1.0)`) whose input reads the drawn column, and
+        # controls: the input reads no drawn column, or the field has no masked condition
+        @potts_model RDMasked begin
+            @structural_parameters case = :mask
+            @kinds medium A[frozen]
+            @variables u(cell) = rand()
+            @lattice Lattice((24, 24); boundary = Closed())
+            @energy cells(A) => (volume - 4.0)^2
+            if case === :mask
+                @fields FsPDE.move() (FsPDE.kA => u[owner] > 0.5)
+            elseif case === :kind
+                @fields FsPDE.move() (FsPDE.kA => kind == A)
+            else
+                @fields FsPDE.secrete() (FsPDE.kA => u[owner] > 0.5)
+            end
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        opm = six((24, 24), 3, 6)
+        ee = ExplicitEuler()
+        build(case, seed) = PottsProblem(
+            RDMasked(; name = :rm, case), opm, (0, 3); seed, field_solver = ee
+        )
+        prob = build(:mask, 1)
+        # the masked sites differ between the keys (the case is not vacuous)
+        @test Array(prob.u0.site.c) != Array(build(:mask, 2).u0.site.c)
+        @test_throws "the field input `field1__in` reads `u`" remake(prob; seed = 2)
+        @test rd_same(remake(prob; u0 = opm, seed = 2).u0, build(:mask, 2).u0)
+        for case in (:kind, :secrete)
+            p1, p2 = build(case, 1), build(case, 2)
+            q = remake(p1; seed = 2)
+            @test Array(q.u0.cell.u) != Array(p1.u0.cell.u)
+            @test rd_same(q.u0, p2.u0)
+            run(pr) = solve(pr, SequentialCPM()).u[end]
+            @test rd_same(run(q), run(p2))
         end
     end
 end
@@ -519,6 +609,11 @@ end
         q = remake(prob; p = [:g => [0.0, 3.0, 5.0]], seed = 4)
         fresh = PottsProblem(sys, [rr_op(; kinds); :g => [0.0, 3.0, 5.0]], (0, 2); seed = 4)
         @test rd_same(q.u0, fresh.u0)
+        # the host functions' cache drops the entries of dead models when it inserts
+        dead = (UInt(0), :drawn, :gone)
+        Potts._HOST_DEFAULT_CACHE[dead] = (WeakRef(nothing), nothing)
+        PottsProblem(RandReads(; name = :rr2), rr_op(; kinds), (0, 2))
+        @test !haskey(Potts._HOST_DEFAULT_CACHE, dead)
     end
 end
 
@@ -551,6 +646,11 @@ end
         )
         @test_throws "p = [:pp => …]" remake(prob; u0 = [rr_op(); :pp => 0.3])
         @test_throws ArgumentError remake(prob; u0 = [rr_op(); :c0 => 4.0], seed = 3)
+        # the remade problem's `solve` keywords reach the at-init phases, which check the
+        # tolerances (a redraw and a new state alike)
+        @test_throws "abstol" PottsProblem(sys, rr_op(), (0, 4); seed = 2, abstol = -1.0)
+        @test_throws "abstol" remake(prob; seed = 2, abstol = -1.0)
+        @test_throws "abstol" remake(prob; u0 = rr_op(), abstol = -1.0)
         # a state given in place: edits to a drawn column are kept
         st = deepcopy(prob.u0)
         st.cell.u[1:9] .= 0.25
@@ -602,6 +702,9 @@ end
                 sc(site) = case === :clear ? position[1] : 0.0,
                     [clear_on_ownership_change = true]
                 iu(cell) = case === :init ? rand() : k
+                # a draw numbered among the model's (not made by the default's `rand()`)
+                ru(cell) = case === :rule ? Potts.random_uniform(Potts.Symbolics.Num(3)) :
+                    0.0
                 iy(cell)
             end
             @lattice Lattice((16, 16))
@@ -619,6 +722,7 @@ end
         @test rd_compile_error(bad(:sitereads), "reads `s0`")
         @test rd_compile_error(bad(:clear), "cleared on ownership change")
         @test rd_compile_error(bad(:init), "@initialization_equations read `iu`")
+        @test rd_compile_error(bad(:rule), "reads a draw numbered among the model's")
         # read through the rate of a `D(x)` or through an algebraic variable
         @potts_model RDInitRate begin
             @structural_parameters case = :none
@@ -675,6 +779,18 @@ end
         q = PottsProblem(alg, [ownership => σa, :a2 => 4.0, :du => 0.5], (0, 1))
         @test q.drawn == Symbol[] && Array(q.u0.cell.k)[1] ≈ 1.5
         @test pa.drawn == [:du]
+        # `NoInit()` solves nothing: the value is kept, at every key, and not refused
+        ni = PottsProblem(
+            alg, [ownership => σa, :a2 => 4.0], (0, 1);
+            initializealg = Potts.SciMLBase.NoInit()
+        )
+        @test ni.drawn == [:du]
+        @test rd_same(
+            remake(ni; seed = 2).u0, PottsProblem(
+                alg, [ownership => σa, :a2 => 4.0], (0, 1); seed = 2,
+                initializealg = Potts.SciMLBase.NoInit()
+            ).u0
+        )
         rate(case) = () -> mtkcompile(RDInitRate(; name = :ir, case))
         @test mtkcompile(RDInitRate(; name = :ir)) isa Potts.CompiledPottsSystem
         @test rd_compile_error(rate(:rate), "@initialization_equations read `du`")

@@ -120,7 +120,10 @@ when the state is built, never during the run:
   `volume` or other variables.
 - The draws have their own random stream per variable. Draw `k` of the default of `x` for
   cell `id` is `draw(RNGKey(seed, replica, repeat), 0, cell_entity(id, 1),
-  stream_id("Potts.init.x"), k)`, with `k = 0, 1, …` in source order. Each value is a
+  stream_id("Potts.init.x"), k)`, with `k = 0, 1, …` in source order. For a vector
+  variable, each component has its own stream (`Potts.init.pv_1`, `Potts.init.pv_2`), but
+  `k` counts the draws of the whole default: in `pv(cell)[1:2] = [rand(), 2rand()]`,
+  `pv_2` reads draw `k = 1` of its stream. Each value is a
   function of the problem's `seed`, `replica` and `repeat`, the cell and the parameters.
   So it is the same on the CPU and on every device, for any number of threads.
 - The default is evaluated in `Float64`, with the problem's parameter values (in `T`),
@@ -143,9 +146,18 @@ when the state is built, never during the run:
     including those whose defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to
     evaluate every default again.
   - `remake(prob; p)` alone keeps the state.
+  - The redraw keeps the fields' values and runs the at-init phases again. Two of them
+    start from the field as it was built, so a redraw refuses them (an `ArgumentError`):
+    a field that starts at its steady state (`init = :steady` on the field solver), and a
+    masked condition (`c ~ masked(pred, v)`) in a model whose field input reads a drawn
+    column. For these models, `remake(prob; u0 = op, seed = 2)` builds the state again
+    from the operating point and equals a fresh build at that key exactly. In an ensemble,
+    give a `prob_func` that remakes with `u0 = op`.
 - `remake(prob; u0 = op)` takes the parameters from `p`, not from `op`. A parameter in
   `op` with a value other than the remade problem's is an error: give it with
-  `remake(prob; u0 = op, p = [:pp => 0.3])`.
+  `remake(prob; u0 = op, p = [:pp => 0.3])`. A parameter that `op` gives as an expression
+  (`:pp => a0 / 11`) is evaluated as the constructor evaluates it. If the remade problem
+  changes a parameter that the expression reads, that is an error too.
 - In v0.5 a model with `@create` or `@convert_sites` cannot have a random default: a cell
   made during the run takes its declared default in the run's kernels, where it cannot be
   drawn yet (planned for 0.6). `randn()`, a random default on a `::CellRef` variable, and a

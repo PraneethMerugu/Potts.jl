@@ -1706,8 +1706,8 @@ function _initial_state(
             _masked_fields(sys)
         )
     end
-    # `@initialization_equations` and operating-point values of algebraic variables (D-170)
-    _check_drawn_conditions(c, opd)
+    # operating-point values of algebraic variables (D-170), solved for unless `NoInit()`
+    init.mode === :none || _check_drawn_conditions(c, opd)
     _initialize!(c, opd, σ, kinds, ncell, cell, model, pvals, init)
     for x in _integrals(sys)
         push!(cell, _integral_name(x) => zeros(T, ncell))
@@ -1878,7 +1878,8 @@ _host_rgf(ex) = RuntimeGeneratedFunctions.drop_expr(
 # The host functions, built once per model's variable list and variable (`kind`: `:drawn`
 # or `:position`), under one lock: the trajectories of a threaded ensemble draw their
 # columns at once, and lowering and building a function are not thread-safe. Keyed by the
-# list's identity, as `_DERIVATION_CACHE` (a dead list's entry is replaced).
+# list's identity, as `_DERIVATION_CACHE` (a dead list's entry is replaced; an insert drops
+# the entries of every dead list, so the cache does not grow with the models built).
 const _HOST_DEFAULT_CACHE = Dict{Tuple{UInt, Symbol, Symbol}, Tuple{WeakRef, Any}}()
 const _HOST_DEFAULT_LOCK = ReentrantLock()
 function _host_default(
@@ -1890,6 +1891,7 @@ function _host_default(
         e = get(_HOST_DEFAULT_CACHE, k, nothing)
         e !== nothing && e[1].value === vs && return e[2]
         f = build()
+        filter!(kv -> last(kv)[1].value !== nothing, _HOST_DEFAULT_CACHE)
         _HOST_DEFAULT_CACHE[k] = (WeakRef(vs), f)
         return f
     end
@@ -1973,7 +1975,8 @@ end
 # An operating-point value of an algebraic variable (D-170) is solved for when the state is
 # built, from the variable's definition. A redraw (`remake` at another key) does not solve
 # it again, so a definition that reads a drawn variable (directly or through other algebraic
-# variables) is refused.
+# variables) is refused. Not under `NoInit()` (the caller): nothing is solved, and a state
+# built at the new key keeps the given value too.
 function _check_drawn_conditions(c::CompiledPottsSystem, opd)
     sys = getfield(c, :sys)
     alg = _algebraic_observed(sys)
@@ -2701,17 +2704,29 @@ end
 # A parameter in the operating point of `remake(prob; u0 = op)`: the remade problem takes
 # its parameters from `p` (else the problem's), so a value there that differs from the
 # remade problem's would be dropped, and is refused naming `p = …`. An equal value (an
-# operating point reused from the constructor) is accepted.
+# operating point reused from the constructor) is accepted. An entry written as an
+# expression of parameters (`:c => a / 11`) is evaluated as the constructor evaluates it:
+# from the raw values, then converted to `T` once (in `Float32`, `Float32(0.3 / 11)` is not
+# `0.3f0 / 11`); the parameters it reads must then hold their values in the remade problem.
 function _check_remake_parameters(mi::PottsModelInfo, opd, p)
     sys = getfield(mi.csys, :sys)
+    ps = _p(sys, :parameters)
     values = _parameter_dict(mi.csys, p)
-    for x in _p(sys, :parameters)
-        u = _unwrap(x)
-        haskey(opd, u) || continue
-        i = info(x)
+    given(x) = haskey(opd, _unwrap(x))
+    raw = any(x -> given(x) && _is_symbolic(opd[_unwrap(x)]), ps) ?
+        _parameter_values(mi.csys, opd) : nothing
+    as_remade(w, j) = isequal(_param_value_unchecked(mi.T, raw[w], j), values[w])
+    for x in ps
+        given(x) || continue
+        u, i = _unwrap(x), info(x)
+        symbolic = _is_symbolic(opd[u])
         same = try
-            v = _evaluate(_table_change(sys, i, opd[u], values[u]), values)
-            isequal(_param_value_unchecked(mi.T, v, i), values[u])
+            if symbolic
+                as_remade(u, i)
+            else
+                v = _evaluate(_table_change(sys, i, opd[u], values[u]), values)
+                isequal(_param_value_unchecked(mi.T, v, i), values[u])
+            end
         catch err
             err isa ArgumentError || rethrow()
             false
@@ -2722,6 +2737,62 @@ function _check_remake_parameters(mi::PottsModelInfo, opd, p)
                     `$(i.name)` a value other than the remade problem's; a remade problem \
                     takes its parameters from `p`: give `remake(prob; u0 = …, \
                     p = [:$(i.name) => …])`"
+            )
+        )
+        symbolic || continue
+        for w in _default_inputs(opd[u])
+            j = info(w)
+            (j === nothing || !haskey(raw, w) || as_remade(w, j)) && continue
+            throw(
+                ArgumentError(
+                    "`remake(prob; u0 = …)`: the operating point gives parameter \
+                        `$(i.name)` as an expression of `$(j.name)`, whose value the \
+                        remade problem changes; a remade problem takes its parameters \
+                        from `p`: give `remake(prob; u0 = …, p = [:$(i.name) => …])`"
+                )
+            )
+        end
+    end
+    return nothing
+end
+
+# A redraw keeps the fields' values, which the at-init phases computed when the state was
+# built, and runs the at-init phases again. Two of them read the field as it was before
+# them, so they would not give what a state built at the new key holds; a redraw refuses
+# them, naming `u0 = op` (the exact route):
+# - a steady start (`init = :steady`): its solve starts from the old steady field, not the
+#   built one, so it differs within the solve's tolerance (CPM runs diverge from that);
+# - a masked condition (`c ~ masked(pred, v)`) with a field input that reads a drawn column:
+#   the old key's clamped sites stay (conservative: any input that reads a drawn column).
+# The other at-init phases are functions of the kept state: the input fill, a clamp whose
+# inputs read no drawn column (the same sites, the same values), the aux fields, the
+# boundary refresh and the energy snapshots.
+function _check_redraw_fields(c::CompiledPottsSystem, f, drawn)
+    hint = "Give `u0 = op` to build the state again (in an ensemble, a `prob_func` that \
+        remakes with `u0 = op`)"
+    any(ph -> ph isa CorePotts.FieldPhase && ph.start, f.phases.at_init) && throw(
+        ArgumentError(
+            "`remake(prob; seed | replica | repeat)` without `u0`: a field starts at its \
+                steady state (`init = :steady`), solved when the state was built; a \
+                redraw would start that solve from the old field, not from the field a \
+                state built at the new key starts from, and differ from it. " * hint
+        )
+    )
+    isempty(_masked_fields(getfield(c, :sys))) && return nothing
+    for (name, ex, _) in _field_inputs(c)
+        ex isa Symbol && continue                     # (`domain__in`: the lattice's mask)
+        hit = Ref(:none)
+        _walk(ex) do z
+            j = info(z)
+            j !== nothing && j.role === :cell && j.name in drawn && (hit[] = j.name)
+        end
+        hit[] === :none && continue
+        throw(
+            ArgumentError(
+                "`remake(prob; seed | replica | repeat)` without `u0`: the field input \
+                    `$name` reads `$(hit[])`, drawn when the state was built, and a masked \
+                    condition clamped the fields then; a redraw keeps the fields' values, \
+                    so the old clamped sites would stay. " * hint
             )
         )
     end
@@ -2736,6 +2807,7 @@ end
 function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState, to)
     c = m.csys
     sys = getfield(c, :sys)
+    _check_redraw_fields(c, to.f, prob.drawn)
     σ = Array(u0.ownership)
     n = Int(maximum(σ; init = zero(eltype(σ))))       # the cells the state was built with
     kinds = Array(u0.cell.kind)[1:n]

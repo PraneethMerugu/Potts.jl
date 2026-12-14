@@ -1572,6 +1572,9 @@ function _check_variable_defaults(sys::PottsSystem)
             )
         )
         if draws
+            _has_rule_draw(d) && throw(PottsCompileError("$what reads a draw numbered \
+                among the model's (a `rand()` made outside the default); write `rand()` \
+                in the default itself"))
             (_has_draw_op(d, random_normal) || _has_draw_op(d, random_normal_above)) &&
                 throw(PottsCompileError("$what draws `randn()`; a default may draw \
                     `rand()` or `rand(set)`"))
@@ -1654,6 +1657,18 @@ function _init_reads(sys::PottsSystem)
 end
 _has_draw_op(v::AbstractArray, op::F) where {F} = any(e -> _has_draw_op(e, op), v)
 _has_draw_op(v, op::F) where {F} = _is_symbolic(v) && _has_op(v, op)
+# a `rand()` with a draw number of the model's rules (0, 1, …), not the default's own (-1,
+# -2, …, `_init_draws_begin`)
+_has_rule_draw(v::AbstractArray) = any(_has_rule_draw, v)
+function _has_rule_draw(v)
+    _is_symbolic(v) || return false
+    hit = Ref(false)
+    _walk_all(_unwrap(v)) do y
+        iscall(y) && operation(y) === random_uniform &&
+            SymbolicUtils.unwrap_const(_unwrap(arguments(y)[1])) >= 0 && (hit[] = true)
+    end
+    return hit[]
+end
 
 # Names, scopes and kinds of the `@convert_sites` passes: each pass is a phase of the MCS,
 # so its name is none of the canonical phases and no two passes share one; `from`/`to` are

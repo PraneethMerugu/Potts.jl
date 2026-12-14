@@ -417,3 +417,17 @@ Review of PR A (2026-12-14), the fixes:
   variable are refused, as direct reads are;
 - an operating-point value of an algebraic variable (D-170) whose definition reads a drawn
   variable is refused when the state is built (a redraw would not solve it again).
+
+Review of PR A, round 2 (2026-12-14), the fixes:
+- a parameter that the operating point of `remake(prob; u0 = op)` gives as an expression
+  is evaluated as the constructor evaluates it: from the raw values, then converted to `T`
+  once. A remake that changes a parameter that the expression reads is refused. Building
+  such an operating point at all needed a fix to the constructor (D-117; broken since
+  F2-15, `acb772e5d`);
+- a redraw (`remake` at another key, no `u0`) refuses the at-init field phases it cannot
+  repeat from the kept state: a steady start (`init = :steady`) and a masked condition
+  whose field input reads a drawn column. `u0 = op` is the exact route. Keeping the
+  pre-init field arrays would lift this; it needs a new problem field (a follow-up);
+- the D-170 refusal does not apply under `NoInit()` (nothing is solved);
+- a default that reads a draw numbered among the model's draws is refused;
+- the host-function cache drops the entries of dead models when it inserts.
