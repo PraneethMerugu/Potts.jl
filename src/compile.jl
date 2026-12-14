@@ -116,9 +116,9 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     # group of all fields in Float64 is lowered here, and problems reuse it; never read by
     # codegen
     field_specs::Dict{Any, Any}
-    # whether a chain's link term, `@unlink` condition or link update is symmetric in `a` and
-    # `b` (`_symmetric_ends`), by expression: filled when the model is compiled, so codegen
-    # does not simplify again for each float type (D-398)
+    # whether a chain's link term, `@unlink` condition or link update is symmetric in `a`
+    # and `b` (`_symmetric_ends`), by expression: filled when the model is compiled, so
+    # codegen does not simplify again for each float type (D-398)
     ends_symmetric::Dict{Any, Bool}
 end
 

@@ -454,7 +454,8 @@ end
         # lower numbers 1, 1, 2, 4, 5 have n = 5, 5, 2, 0, 3
         @test linkset(after_one(unlink; ordered = false)) == Set([(2, 4), (4, 6)])
         update = (
-            :(@variables w(chain) = 0.0), :(@after_mcs w ~ count(y[c] > y[a] for c in cells)),
+            :(@variables w(chain) = 0.0),
+            :(@after_mcs w ~ count(y[c] > y[a] for c in cells)),
         )
         for ordered in (true, false)
             u = after_one(update; ordered)
