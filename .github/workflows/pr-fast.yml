@@ -67,10 +67,11 @@ jobs:
       - name: Restore the lock and the main depot, resolve and instantiate
         uses: ./.github/actions/julia-depot
       - name: Runner CPU (#238)
-        # Compile caches are kept only for the CPU they were built for: this records the CPU
-        # of each run, to compare with the packages that precompile rebuilds.
+        # A compile cache may be rejected on a CPU other than the one it was built for
+        # (#238): this records each run's CPU, to compare with the packages that precompile
+        # rebuilds.
         run: |
-          lscpu | grep -m1 'Model name'
+          lscpu | grep -m1 'Model name' || true
           julia --startup-file=no -e 'println("Julia CPU target: ", Sys.CPU_NAME)'
       - name: Build docs and run doctests
         run: |
