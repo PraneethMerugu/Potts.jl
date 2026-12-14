@@ -33,6 +33,8 @@ by [`add_link!`](@ref add_link!).
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: add_chain_link!, chain_next, chain_prev, chain_rank, empty_links
+
 julia> s = empty_links(2, 4);
 
 julia> add_chain_link!(s, 1, 2), add_chain_link!(s, 2, 3), add_chain_link!(s, 3, 1)

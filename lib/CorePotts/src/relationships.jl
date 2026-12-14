@@ -38,6 +38,8 @@ matrix of the same shape for each payload. Being cell columns, links grow with t
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: empty_links
+
 julia> keys(empty_links(4, 10, :bond; rest = Float64))
 (:links__bond, :link_rest)
 ```
@@ -152,6 +154,8 @@ Return `true` if cells `a` and `b` are nonzero and linked in the link store `sto
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: add_link!, empty_links
+
 julia> s = empty_links(2, 3);
 
 julia> add_link!(s, 1, 2), linked(s, 2, 1), linked(s, 1, 3), link_count(s, 1)
@@ -209,6 +213,8 @@ while it holds a link.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: add_link!, empty_links
 
 julia> s = empty_links(2, 3; rest = Float64);
 

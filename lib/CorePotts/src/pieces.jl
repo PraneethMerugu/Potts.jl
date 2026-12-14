@@ -794,6 +794,8 @@ dead cell has `(0, 0)`.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: recompute_pieces
+
 julia> σ = Int32[1 0; 0 1]; l = Lattice((2, 2); boundary = Closed());
 
 julia> recompute_pieces(σ, l, Val(false), 1), recompute_pieces(σ, l, Val(true), 1)

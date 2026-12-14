@@ -36,6 +36,8 @@ the result can lie outside `(-n/2, n/2]`.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: min_image
+
 julia> l = Lattice((10,));
 
 julia> min_image(l, (9,), (1,)), min_image(l, (6,), (1,))
@@ -90,6 +92,8 @@ trackers stay valid while every cell spans less than half of each periodic axis.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: init_moments
 
 julia> l = Lattice((10, 10); boundary = Closed()); σ = zeros(Int32, 10, 10);
 
@@ -293,6 +297,8 @@ not be empty.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: init_moments
+
 julia> l = Lattice((10, 10)); σ = zeros(Int32, 10, 10); σ[[1, 10], 1] .= 1;
 
 julia> cell = merge((; volume = Int32[2]), init_moments(σ, l, 1));
@@ -404,6 +410,8 @@ The entries are in row order over the pairs `d ≤ e`: `(xx, xy, yy)` in 2D, and
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: init_moments
+
 julia> l = Lattice((10, 10); boundary = Closed()); σ = zeros(Int32, 10, 10);
 
 julia> σ[3:6, 4:5] .= 1; cell = merge((; volume = Int32[8]), init_moments(σ, l, 1));
@@ -514,6 +522,8 @@ Negative eigenvalues from rounding are clamped to 0. `eccentricity` is 0 when `�
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: init_moments
 
 julia> l = Lattice((10, 10); boundary = Closed()); σ = zeros(Int32, 10, 10);
 

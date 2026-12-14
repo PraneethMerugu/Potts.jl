@@ -60,6 +60,8 @@ the model.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: chemotaxis_delta
+
 julia> prop = CorePotts.Proposal{1}(1, 2, (1,), 1, Int32(0), Int32(1));
 
 julia> chemotaxis_delta([1.0, 3.0], prop, 2.0)

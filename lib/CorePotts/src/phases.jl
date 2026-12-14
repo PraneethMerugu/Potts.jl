@@ -334,6 +334,8 @@ Return the ring-buffer slot that holds the value pushed `lag` MCS before MCS `mc
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: history_slot
+
 julia> history_slot(4, 10, 0), history_slot(4, 10, 1)
 (3, 2)
 ```
@@ -360,6 +362,8 @@ Every slot starts as a copy of `x`.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: history_buffer
 
 julia> size(history_buffer(zeros(3, 2), 4))
 (3, 2, 4)

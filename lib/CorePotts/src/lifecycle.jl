@@ -88,6 +88,8 @@ and throws an `ArgumentError` at the MCS's read point.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: EVENT_DIVIDE
+
 julia> CorePotts.transitioning(EVENT_DIVIDE)
 17
 ```
@@ -139,6 +141,8 @@ daughter state rule runs. When no rule fires, return [`EVENT_NONE`](@ref) itself
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: EVENT_DIVIDE
 
 julia> CorePotts.ruled_event(EVENT_DIVIDE, 2)
 513
@@ -951,6 +955,8 @@ A bar of three sites along axis 1:
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: init_moments
+
 julia> l = Lattice((5, 5)); σ = zeros(Int32, 5, 5); σ[2:4, 3] .= 1;
 
 julia> cell = merge((; volume = Int32[3]), init_moments(σ, l, 1));
@@ -1227,6 +1233,8 @@ error). Lifecycle models preallocate capacity this way.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: with_capacity
 
 julia> st = with_capacity(initial_state(Int32[1 0; 2 2], [1, 2]), 4);
 
