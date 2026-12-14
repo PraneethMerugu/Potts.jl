@@ -24,45 +24,23 @@ using StaticArrays: MVector, SMatrix
 using SymbolicIndexingInterface: SymbolicIndexingInterface, getu, setu, getp, setp
 
 export Lattice, Periodic, Closed, nsites, Moore, VonNeumann, NeighborOrder, EuclideanBall,
-    Stencil,
-    Square, Hexagonal, Hex, embed, embed_covariance, centroid_position,
-    Weighted, OnIndices, relation, AllMobile, MaskMobility, is_mobile, in_domain,
-    host_lattice
+    Stencil, Square, Hexagonal, Hex, embed, Weighted, OnIndices, relation
 export CPMState, ownership, cell_kinds, cell_generations, volumes, initial_state, Proposal,
-    Footprint, CPMFunction, commit_volume!,
-    contact_delta, volume_delta, surface_change, surface_delta, commit_surface!,
-    recompute_surface, site_delta
-export euler_change, commit_euler!, recompute_euler
-export recompute_pieces
-export ContactCount, ContactCounts, commit_contact_count!, recompute_contact_count
-export ContactPairs, contact_pair_state, commit_contact_pairs!, pair_slot, pair_contacts,
-    pair_point
-export init_moments, commit_moments!, centroid, centroid_shift, covariance,
-    principal_moments, cell_shape, major_length, major_length_after, min_image
-export commit_site_sum!, recompute_site_sum, commit_site_min!, recompute_site_min!
+    Footprint, CPMFunction
+export centroid, covariance, principal_moments, cell_shape, major_length, major_length_after
 export Phases, SweepPhase, LifecyclePhase, Repeat, SitePhase, CellPhase, ModelPhase,
-    CopyPhase, HistoryPush, history_buffer, history_slot,
-    clear_on_copy!
-export is_extension, is_retraction, chemotaxis_delta, saturating, saturating_linear,
-    neighborhood_mean, AbstractNeighborhoodMean, ArithmeticMean, GeometricMean,
-    Log1pGeometricMean,
-    local_components, locally_connected, ring_arcs, ring_cells, ring_medium,
-    forbid_extinction
-export is_boundary_site, count_neighbors, CellReduce, ContactGraph, contact_graph,
-    contact_neighbors, empty_contacts, ContactPhase, contact_slot, contact_measure
-export Lifecycle, SiteSum, SiteMin, EVENT_NONE, EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER,
-    EVENT_REMOVE,
-    EVENT_TRANSITION, AlongMinorAxis,
-    AlongMajorAxis, RandomPlane, RandomSide, CanonicalSide, SidedPlane,
-    rebuild_trackers!, with_capacity
-export empty_links, linked, link_count, link_slot, add_link!, remove_link!,
-    remove_incident!,
-    centroid_distance, centroid_separation, link_delta, HostPhase, add_chain_link!,
-    chain_prev, chain_next, chain_rank, pivot_angle, menger_curvature
-export cluster_of, same_cluster, init_clusters, recompute_cluster_volume,
-    recompute_cluster_surface, commit_cluster_volume!, cluster_volume_delta,
-    cluster_surface_change, cluster_surface_delta, commit_cluster_surface!
-export FieldPhase, owner_kind
+    CopyPhase, HistoryPush
+export saturating, saturating_linear, neighborhood_mean, AbstractNeighborhoodMean,
+    ArithmeticMean, GeometricMean, Log1pGeometricMean, local_components, locally_connected,
+    ring_arcs, ring_cells, ring_medium
+export is_boundary_site, count_neighbors, CellReduce, contact_graph, contact_neighbors,
+    ContactPhase
+export Lifecycle, SiteSum, SiteMin, AlongMinorAxis, AlongMajorAxis, RandomPlane, RandomSide,
+    CanonicalSide, SidedPlane
+export linked, link_count, centroid_distance, centroid_separation, HostPhase, pivot_angle,
+    menger_curvature
+export cluster_of, same_cluster
+export FieldPhase
 export Metropolis, Barker, MetropolisHastings, UnlikeNeighbor
 export SequentialCPM, CheckerboardCPM
 export PottsProblem, PottsIntegrator, PottsSolution, current_state, refresh_frozen!,
@@ -75,11 +53,31 @@ export PottsCheckpoint, checkpoint, save_checkpoint, load_checkpoint, reinit!
 export read_piff, write_piff
 export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameWriteError,
     open_frames!, write_frame!, frame_times, read_frame
+# Public but not exported (D-397, audit row N28): the tracker commit, recompute and delta
+# hooks, the link-store hooks and the trigger codes that generated code and hand-written
+# models call, the lattice and mobility plumbing, and `in_domain` and `min_image` (rows N20,
+# N21). Potts re-exports every CorePotts export, so these stay out of `using Potts`.
+public embed_covariance, centroid_position, AllMobile, MaskMobility, is_mobile, in_domain,
+    host_lattice, commit_volume!, contact_delta, volume_delta, surface_change,
+    surface_delta, commit_surface!, recompute_surface, site_delta, euler_change,
+    commit_euler!, recompute_euler, recompute_pieces, ContactCount, ContactCounts,
+    commit_contact_count!, recompute_contact_count, ContactPairs, contact_pair_state,
+    commit_contact_pairs!, pair_slot, pair_contacts, pair_point, init_moments,
+    commit_moments!, centroid_shift, min_image, commit_site_sum!, recompute_site_sum,
+    commit_site_min!, recompute_site_min!, history_buffer, history_slot, clear_on_copy!,
+    is_extension, is_retraction, chemotaxis_delta, forbid_extinction, ContactGraph,
+    empty_contacts, contact_slot, contact_measure, EVENT_NONE, EVENT_DIVIDE,
+    EVENT_DIVIDE_CLUSTER, EVENT_REMOVE, EVENT_TRANSITION, rebuild_trackers!, with_capacity,
+    empty_links, link_slot, add_link!, remove_link!, remove_incident!, link_delta,
+    add_chain_link!, chain_prev, chain_next, chain_rank, init_clusters,
+    recompute_cluster_volume, recompute_cluster_surface, commit_cluster_volume!,
+    cluster_volume_delta, cluster_surface_change, cluster_surface_delta,
+    commit_cluster_surface!, owner_kind
 # Public but not exported: generic lattice and randomness primitives for hand-written models
 # and generated code, and the frozen-kinds hook a model system extends (ExplicitImports
 # checks qualified accesses against this list).
 public Part, BindingScratch, coordinates, shift, interior, neighbor_index, fold_neighbors,
-    linear_index, draw, cell_entity, uniform, normal, bounded_normal, radius, weight,
+    linear_index, draw, cell_entity, uniform, gaussian, bounded_gaussian, radius, weight,
     RNGKey,
     frozen_kinds, DeviceTimeoutError, DivisionNormalError, isfatal,
     TrackEnergyChange, track_eltype, phase_contexts, field_clamp, shell_offsets,

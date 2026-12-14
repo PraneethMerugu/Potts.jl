@@ -303,6 +303,8 @@ On a closed lattice, two diagonal sites are two components under `:face` and one
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: recompute_euler
+
 julia> σ = Int32[1 0; 0 1]; l = Lattice((2, 2); boundary = Closed());
 
 julia> recompute_euler(σ, l, Val(:face), 1), recompute_euler(σ, l, Val(:full), 1)

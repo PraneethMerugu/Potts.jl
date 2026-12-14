@@ -1,6 +1,7 @@
 # Benchmark models, hand-written against CorePotts (the symbolic layer will generate the
 # same).
 using CorePotts, StaticArrays, DelimitedFiles
+using CorePotts: contact_delta, volume_delta
 
 kindidx(st, c) = c == 0 ? 1 : Int(@inbounds st.cell.kind[c]) + 1
 function graner_delta_H(st, p, prop, ctx)

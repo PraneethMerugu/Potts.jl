@@ -40,6 +40,8 @@ it is the unweighted surface over `relation`. Pass the trackers to a problem in 
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: ContactCount
+
 julia> ContactCount(:n_medium, Moore(1), 0b1; kinds = 3).mask
 0x0000000000000001
 ```
@@ -197,6 +199,8 @@ Compute a contact count from scratch: for initialization, lifecycle rebuilds and
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: recompute_contact_count
 
 julia> l = Lattice((4, 4)); σ = zeros(Int32, 4, 4); σ[2:3, 2:3] .= 1;
 

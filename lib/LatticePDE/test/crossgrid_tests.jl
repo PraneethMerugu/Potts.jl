@@ -10,6 +10,7 @@
 
 @testsetup module LP_crossgrid
 using Test, LatticePDE
+using LatticePDE: HEX
 using ModelingToolkitBase: ModelingToolkitBase as MTKB, @parameters, @variables,
     Differential, PDESystem,
     System, mtkcompile, ODEProblem, unknowns, parameters, ShiftIndex,

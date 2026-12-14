@@ -147,6 +147,8 @@ state, and give the problem a [`ContactPairs`](@ref) over the same relation.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: contact_pair_state
+
 julia> l = Lattice((4, 4); boundary = Closed());
 
 julia> σ = Int32[1 1 2 2; 1 1 2 2; 0 0 3 3; 0 0 3 3];

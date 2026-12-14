@@ -832,6 +832,8 @@ other cells (including the medium). The medium itself has no entry.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: recompute_surface
+
 julia> l = Lattice((4, 4)); σ = zeros(Int32, 4, 4); σ[2:3, 2:3] .= 1;
 
 julia> recompute_surface(σ, l, relation(VonNeumann(), l), 1)

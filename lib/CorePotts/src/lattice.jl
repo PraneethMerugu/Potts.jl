@@ -269,6 +269,8 @@ Return `true` if site `i` is in the domain of `lattice` (always `true` without a
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: in_domain
+
 julia> l = Lattice((3,); domain = Bool[1, 0, 1]);
 
 julia> in_domain(l, 2)

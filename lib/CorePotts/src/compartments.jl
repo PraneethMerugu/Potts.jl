@@ -97,6 +97,8 @@ lowest live member of the same kind if there is one.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: init_clusters
+
 julia> σ = Int32[1 2; 3 0]; l = Lattice((2, 2); boundary = Closed());
 
 julia> init_clusters(σ, [2, 2, 3], l; relation = VonNeumann(), T = Int)
@@ -259,6 +261,8 @@ A volume constraint on clusters, with target volume 4 and strength 2. The copy m
 site from cluster 3 (volume 1) to cluster 1 (volume 2):
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: cluster_volume_delta
 
 julia> cell = (; cluster = Int32[1, 1, 3], cluster_volume = Int32[2, 0, 1]);
 

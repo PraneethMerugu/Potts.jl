@@ -1,6 +1,7 @@
 #     julia --project=lib/CorePotts/test -t 4 benchmark/kinetics/gpu_cost.jl <repo>   # ROCm
 # Warm wall time per MCS of CheckerboardCPM variants on ROCm, Graner–Glazier tiles.
 using AMDGPU, KernelAbstractions, CorePotts, StaticArrays
+using CorePotts: contact_delta, volume_delta
 # models.jl without DelimitedFiles (not in this environment)
 function readtsv(f)
     return permutedims(

@@ -160,7 +160,7 @@ end
         @test isabstracttype(CorePotts.AbstractAcceptanceLaw) &&
             isabstracttype(CorePotts.AbstractRelationSpec)
         @test isabstracttype(CorePotts.AbstractNeighborhoodMean)
-        for n in (:cell_shape, :contact_neighbors, :contact_measure, :EuclideanBall)
+        for n in (:cell_shape, :contact_neighbors, :EuclideanBall)
             @test Base.isexported(CorePotts, n)
         end
         @test Base.ispublic(CorePotts, :TrackEnergyChange)
@@ -287,5 +287,59 @@ end
             Pair{Symbol, Symbol}[]
         # `contact_components` (D-395 N16) clashes with no package
         @test export_clashes(PottsModels.Analysis, others) == Pair{Symbol, Symbol}[]
+    end
+end
+
+@testitem "packages: the v0.5 export split of CorePotts and LatticePDE" setup = [
+    NamesSetup,
+] tags = [:potts, :names] begin
+    using .NamesSetup: Potts, CorePotts, LP
+    @testset "packages: the v0.5 export split of CorePotts and LatticePDE" begin
+        # D-397 (D-393 phase 2): the internal hooks of CorePotts (audit row N28) and the
+        # Tier 3 names N19-N21 leave `export` and stay public, so `using Potts` no longer
+        # brings them into scope and they stay reachable qualified
+        internal = (
+            :embed_covariance, :centroid_position, :AllMobile, :MaskMobility, :is_mobile,
+            :in_domain, :host_lattice, :commit_volume!, :contact_delta, :volume_delta,
+            :surface_change, :surface_delta, :commit_surface!, :recompute_surface,
+            :site_delta, :euler_change, :commit_euler!, :recompute_euler,
+            :recompute_pieces, :ContactCount, :ContactCounts, :commit_contact_count!,
+            :recompute_contact_count, :ContactPairs, :contact_pair_state,
+            :commit_contact_pairs!, :pair_slot, :pair_contacts, :pair_point,
+            :init_moments, :commit_moments!, :centroid_shift, :commit_site_sum!,
+            :recompute_site_sum, :commit_site_min!, :recompute_site_min!,
+            :history_buffer, :history_slot, :clear_on_copy!, :is_extension,
+            :is_retraction, :chemotaxis_delta, :forbid_extinction, :ContactGraph,
+            :empty_contacts, :contact_slot, :contact_measure, :EVENT_NONE,
+            :EVENT_DIVIDE, :EVENT_DIVIDE_CLUSTER, :EVENT_REMOVE, :EVENT_TRANSITION,
+            :rebuild_trackers!, :with_capacity, :empty_links, :link_slot, :add_link!,
+            :remove_link!, :remove_incident!, :link_delta, :add_chain_link!,
+            :chain_prev, :chain_next, :chain_rank, :init_clusters,
+            :recompute_cluster_volume, :recompute_cluster_surface,
+            :commit_cluster_volume!, :cluster_volume_delta, :cluster_surface_change,
+            :cluster_surface_delta, :commit_cluster_surface!, :owner_kind, :min_image,
+        )
+        @test length(internal) == 74
+        user = Module()
+        Core.eval(user, :(using Potts))
+        for n in internal
+            @test (
+                Base.ispublic(CorePotts, n) && !Base.isexported(CorePotts, n) &&
+                    !Base.isexported(Potts, n) && !isdefined(user, n)
+            ) || (println("CorePotts.", n, " is still exported or not public"); false)
+        end
+        # user-level analysis functions stay exported (D-397)
+        for n in (:contact_graph, :contact_neighbors)
+            @test Base.isexported(CorePotts, n) && Base.isexported(Potts, n) &&
+                isdefined(user, n)
+        end
+        # N19: `HEX` is public, not exported (`Grid` takes `geometry = LatticePDE.HEX`)
+        @test Base.ispublic(LP, :HEX) && !Base.isexported(LP, :HEX)
+        # N23: the standard normal draws of the RNG are `gaussian` and `bounded_gaussian`,
+        # so `normal` means a plane normal only
+        for (new, old) in ((:gaussian, :normal), (:bounded_gaussian, :bounded_normal))
+            @test Base.ispublic(CorePotts, new) && !Base.isexported(CorePotts, new)
+            @test !isdefined(CorePotts, old)
+        end
     end
 end

@@ -720,6 +720,8 @@ Any resolved relation works, weighted or not. A face-sharing graph uses the rela
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: contact_measure
+
 julia> l = Lattice((2, 2); boundary = Closed()); σ = Int32[1 2; 0 2];
 
 julia> g = contact_graph(σ, l, relation(VonNeumann(), l), 2);
@@ -1033,6 +1035,8 @@ It works on the device and on the host.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: contact_slot
 
 julia> cell = (; contact_nbr = Int32[3 1; 0 0]);
 

@@ -16,6 +16,7 @@
 
 @testsetup module CP_lifecycle_clusters
 include("shared/lifecycle_clusters.jl")
+using CorePotts: EVENT_DIVIDE_CLUSTER, EVENT_NONE
 include("shared/export_all.jl")
 end
 

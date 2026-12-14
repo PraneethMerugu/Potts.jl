@@ -30,6 +30,8 @@
 # It returns the counts of the round. `st` is a host copy of the state (`ownership`, `cell`
 # and `model`), changed in place.
 
+using CorePotts: EVENT_TRANSITION, min_image, recompute_pieces, EVENT_DIVIDE, EVENT_REMOVE,
+    recompute_surface, recompute_contact_count, recompute_euler
 """
 The normal of the division plane `n` at cell `c` whose trigger value is `raw`, written out
 here rather than taken from the pipeline (`CorePotts._plane_of`): a `RuledPlane` gets the

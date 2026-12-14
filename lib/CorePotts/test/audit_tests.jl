@@ -2,6 +2,9 @@
 
 @testsetup module CP_audit
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: with_capacity, history_buffer, recompute_site_min!, recompute_site_sum,
+    init_moments, commit_volume!, commit_moments!, commit_site_min!, commit_site_sum!,
+    EVENT_DIVIDE, EVENT_NONE, init_clusters, EVENT_DIVIDE_CLUSTER, EVENT_TRANSITION
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

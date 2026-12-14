@@ -74,7 +74,10 @@ export get_lattice_placement, get_lattice_storage, get_lattice_level, get_lattic
     get_lattice_input_name
 export vocabulary_issues, check_vocabulary
 export LatticeDiscretization, FiniteVolume, CompiledField, discretize, symbolic_discretize,
-    parse_bcs, linearity, Grid, HEX, Interval, lattice_domain
+    parse_bcs, linearity, Grid, Interval, lattice_domain
+# the hexagonal geometry of a `Grid` (`geometry = LatticePDE.HEX`): public, not exported
+# (D-397, audit row N19)
+public HEX
 export ExplicitEuler, ExplicitMap, LatticeNewton, BackwardEuler, CrankNicolson, BDF2,
     QuasiSteady, FieldGroups, solve, init, step!, solve!, stability_bound,
     substep_counts, steady_fields, field_series, field_report

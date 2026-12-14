@@ -6,6 +6,7 @@
 #
 # Needs `observed_orders` and `observed_order` (test/shared/convergence_helpers.jl).
 using LatticePDE
+using LatticePDE: HEX
 using ModelingToolkitBase: @parameters, @variables, Differential, PDESystem,
     t_nounits as t, D_nounits as D
 using Symbolics: Num
