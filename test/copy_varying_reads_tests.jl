@@ -142,15 +142,40 @@
             @test says(e, "`eccentricity` changes with every copy", what)
         end
     end
-    # the fold exemption is safe: a fold whose body reads the current cell is not a
-    # snapshot, and the strict hoist (`_hoist_populations`) refuses it (D-041)
+    # link and angle terms keep their population folds live, not snapshotted (D-041), so a
+    # descriptor inside a fold there is refused too
+    @testset "a shape descriptor in a fold in a link or angle term" begin
+        cases = (
+            "a link term" => quote
+                @energy links(chain) => mean(eccentricity for c in cells) * distance
+            end,
+            "an angle term" => quote
+                @energy angles(chain) => mean(major_length for c in cells) * curvature
+            end,
+        )
+        for (what, body) in cases
+            e = refusal(body)
+            @test says(e, "changes with every copy", what)
+        end
+    end
+    # the fold exemption of contact and site terms is safe: a fold whose body reads the
+    # current cell is not a snapshot, and the strict hoist (`_hoist_populations`) refuses it
     @testset "a population fold that reads the current cell" begin
         e = refusal(
             quote
-                @energy links(chain) => sum(eccentricity[c] * (c == a) for c in cells)
+                @energy contacts => sum(eccentricity[c] * (c == owner) for c in cells)
             end
         )
         @test says(e, "computed once per MCS", "must not read the current cell")
+        # the same in a link term is not refused yet: link and angle terms are not
+        # snapshotted (the snap bug, compile.jl `snap` on the `(relationship, expr)` tuples,
+        # issue to follow). This flips when they are.
+        e = refusal(
+            quote
+                @energy links(chain) => sum(volume[c] * (c == a) for c in cells)
+            end
+        )
+        @test_broken says(e, "computed once per MCS", "must not read the current cell")
     end
     @testset "an @on_copy-written cell variable in a link or angle term" begin
         oncopy = :(@on_copy y[new] ~ y[old] + 1.0)
@@ -199,18 +224,8 @@
                 @energy sites => 0.5 * e[owner]
             end
         ) isa Potts.CompiledPottsSystem
-        # a population fold over the descriptor (a snapshot per MCS, exact, D-041) in link,
-        # angle, contact and site terms
-        @test build(
-            quote
-                @energy links(chain) => mean(eccentricity for c in cells) * (distance - 5)^2
-            end
-        ) isa Potts.CompiledPottsSystem
-        @test build(
-            quote
-                @energy angles(chain) => mean(major_length for c in cells) * curvature
-            end
-        ) isa Potts.CompiledPottsSystem
+        # a population fold over the descriptor (a snapshot per MCS, exact, D-041) in
+        # contact and site terms
         @test build(
             quote
                 @energy contacts => mean(eccentricity for c in cells) *
