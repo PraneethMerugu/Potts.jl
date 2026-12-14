@@ -68,8 +68,38 @@ end
     @test outlines.visible[] && segments.visible[]
 end
 
+# Two user recipes on CorePotts types, as a package or a script would write them. Makie
+# asks the two-argument `plottype(P, arg)` for every recipe call; it must keep `P` and not
+# reach the extension's throwing `plottype(arg)` (D-396).
+@testsetup module MP_user_recipes
+using Makie: Makie, @recipe, Point2f, scatter!
+import CorePotts
+export CellSites, cellsites, cellsites!, FrameTimes, frametimes
+
+@recipe CellSites (state,) begin
+    color = :black
+end
+function Makie.plot!(p::CellSites)
+    map!(p, [:state], :sites) do u
+        σ = CorePotts.ownership(u)
+        return Point2f[Point2f(Tuple(I)) for I in CartesianIndices(σ) if σ[I] > 0]
+    end
+    scatter!(p, p.sites; color = p.color)
+    return p
+end
+
+@recipe FrameTimes (frames,) begin
+    color = :black
+end
+function Makie.plot!(p::FrameTimes)
+    map!(f -> Point2f[Point2f(i, t) for (i, t) in enumerate(f.t)], p, [:frames], :times)
+    scatter!(p, p.times; color = p.color)
+    return p
+end
+end
+
 @testitem "plot recipes: a state or a solution names renderframe" setup = [
-    MP_makiepotts,
+    MP_makiepotts, MP_user_recipes,
 ] tags = [
     :makiepotts, :core,
 ] begin
@@ -191,6 +221,43 @@ end
         @test occursin(phrase, message(() -> recipe(given)))
         @test occursin(phrase, message(() -> Makie.plot(given)))
     end
+
+    # plain `plot` names MakiePotts, and throws from `plottype` before any keyword or
+    # conversion: `plottype` itself, `plot(sol; idxs)`, `plot!` and an Observable
+    @test occursin("(`using MakiePotts`)", message(() -> Makie.plot(state)))
+    @test occursin("`pottsplot(renderframe(u))`", message(() -> Makie.plottype(state)))
+    text = message(() -> Makie.plot(solution; idxs = 1))
+    @test occursin("`pottsplot(renderframe(sol))`", text)
+    @test occursin("`pottsplot(renderframe(u))`", message(() -> Makie.plot!(axis, state)))
+    @test occursin("`pottsplot(renderframe(sol))`", message(() -> Makie.plot(observed)))
+    text = message(() -> Makie.plot(solution3))
+    @test occursin("Call `renderframe(sol)` first: `pottsvolume(renderframe(sol))`", text)
+    text = message(() -> pottsplot(written; idxs = 1))
+    @test occursin("`pottsplot(renderframe(sol))`", text)
+    # a 1D state: MakiePotts draws 2D and 3D states only
+    state1 = CorePotts.initial_state(Int32[1, 1, 0, 2, 2], Int32[1, 1])
+    for draw in (pottsplot, Makie.plot)
+        text = message(() -> draw(state1))
+        @test occursin("not a 1D `CorePotts.CPMState`", text)
+        @test occursin("MakiePotts draws 2D and 3D states only.", text)
+    end
+    # a recipe call does not get the hint: `lines(sol; idxs)` still reaches SciMLBase's
+    # time-series recipe (whatever it then does with a CPM run)
+    err = try
+        Makie.lines(solution; idxs = 1)
+        nothing
+    catch error
+        error
+    end
+    @test !(err isa ArgumentError && occursin("renderframe", sprint(showerror, err)))
+    # and a user's recipe on a state or a run builds and draws
+    drawn = cellsites(state)
+    @test drawn.plot isa CellSites
+    @test size(Makie.colorbuffer(drawn.figure), 1) > 0
+    @test cellsites!(Makie.Axis(Makie.Figure()[1, 1]), state) isa CellSites
+    drawn = frametimes(written)
+    @test drawn.plot isa FrameTimes
+    @test size(Makie.colorbuffer(drawn.figure), 1) > 0
 
     # controls: every suggested call draws
     k = 2

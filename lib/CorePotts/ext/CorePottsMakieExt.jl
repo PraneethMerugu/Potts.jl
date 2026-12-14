@@ -1,9 +1,12 @@
 # Plain Makie `plot(u)`, `plot(sol)` and `plot!(ax, u)` of a state or a run: an error that
 # names `renderframe` and the MakiePotts recipe of the state's dimension, not Makie's
-# "No recipe" or SciMLBase's time-series recipe (#265 F22, D-396). Makie asks `plottype`
-# before it converts the arguments; recipe calls such as `pottsplot(u)` or `lines(sol)` do
-# not ask it. The wording follows MakiePotts' `_not_a_frame_error` (a MakiePotts test pins
-# the phrases they share).
+# "No recipe" or SciMLBase's time-series recipe (#265 F22, D-396). Plain `plot` asks the
+# one-argument `plottype(arg)` for the plot type; that method throws. Every recipe call
+# (`pottsplot(u)`, `lines(sol)`, a user's `@recipe` on a state) asks the two-argument
+# `plottype(P, args...)`, which for one argument falls back to `plottype(P, plottype(arg))`;
+# the two-argument method below keeps the recipe's own type and never reaches the throw.
+# The wording follows MakiePotts' `_not_a_frame_error` (a MakiePotts test pins the phrases
+# they share).
 module CorePottsMakieExt
 
 using CorePotts: CPMState, PottsFrames, PottsSolution, ownership
@@ -40,7 +43,13 @@ function _plot_hint(given, u::String)
     return ArgumentError("$text MakiePotts defines $names (`using MakiePotts`).")
 end
 
+const Given = Union{CPMState, PottsSolution, PottsFrames}
+
 Makie.plottype(state::CPMState) = throw(_plot_hint(state, "u"))
 Makie.plottype(run::Union{PottsSolution, PottsFrames}) = throw(_plot_hint(run, "sol"))
+Makie.plottype(P::Type{<:Makie.Plot{F}}, ::Given) where {F} = P
+# as Makie's `plottype(::Type{<:QQNorm}, args...)`, which is otherwise ambiguous with the
+# method above
+Makie.plottype(::Type{<:Makie.QQNorm}, ::Given) = Makie.QQPlot
 
 end
