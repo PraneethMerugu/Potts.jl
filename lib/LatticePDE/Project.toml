@@ -11,18 +11,18 @@ LatticeFields = "27141c10-c94d-4a11-8a68-94c33ddb5bc4"
 ModelingToolkitBase = "7771a370-6774-4173-bd38-47e70ca0b839"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
-SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
 SymbolicIndexingInterface = "2efcf032-c050-4f8e-a9bb-153293bab1f5"
+SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
 Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 TermInterface = "8ea1fca8-c5ef-4a55-8b96-4e9afe9c9a3c"
 
-[sources]
-LatticeFields = {path = "../LatticeFields"}
+[sources.LatticeFields]
+path = "../LatticeFields"
 
 [compat]
 CommonSolve = "0.2"
 DomainSets = "0.8"
-KernelAbstractions = "0.9.42"
+KernelAbstractions = "0.9.42, 0.10"
 LatticeFields = "0.1"
 ModelingToolkitBase = "1.81"
 PrecompileTools = "1"
