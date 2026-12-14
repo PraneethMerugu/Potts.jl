@@ -429,7 +429,7 @@ function _check_angle_term(E, d, relationships)
     )
     _check_names(E, _ANGLE_BUILTINS, "an angle term")
     _check_static(_strip_populations(E)[1], "an angle term")
-    _check_shape_reads(E, "an angle term")
+    _check_shape_reads(_strip_populations(E)[1], "an angle term")
     for (role, n) in _uses(E)
         role === :link && throw(
             PottsCompileError(
@@ -784,7 +784,7 @@ function _compile_bound(
             elseif d isa ContactDomain
                 _check_names(e.expr, _CONTACT_BUILTINS, "a contact term")
                 _check_static(_strip_populations(e.expr)[1], "a contact term")
-                _check_shape_reads(e.expr, "a contact term")
+                _check_shape_reads(_strip_populations(e.expr)[1], "a contact term")
                 E = _symmetrize(_cellvars_at_owner(e.expr))
                 contact_terms[d.relation] = if haskey(contact_terms, d.relation)
                     contact_terms[d.relation] + E
@@ -797,7 +797,7 @@ function _compile_bound(
                         @relationship $(d.relationship)"))
                 _check_names(e.expr, _EDGE_BUILTINS, "a link term")
                 _check_static(_strip_populations(e.expr)[1], "a link term")
-                _check_shape_reads(e.expr, "a link term")
+                _check_shape_reads(_strip_populations(e.expr)[1], "a link term")
                 _check_edge_vars(
                     e.expr, d.relationship, edge_rel,
                     "links($(d.relationship))"
@@ -820,6 +820,7 @@ function _compile_bound(
             elseif d isa SiteDomain
                 _check_names(e.expr, _SITE_BUILTINS, "a site term")
                 _check_static(_strip_populations(e.expr)[1], "a site term")
+                _check_shape_reads(_strip_populations(e.expr)[1], "a site term")
                 isempty(_gathers(e.expr)) || throw(
                     PottsCompileError(
                         "site terms reading neighbors are not supported yet; use a \
@@ -1860,9 +1861,10 @@ end
 
 # A cell's shape descriptors (D-381) change with every copy of the cell. ΔH evaluates a
 # link or angle term on the copy's two cells with their stored values, not the values after
-# the copy (cell and `interfaces` terms use those, #231), and a contact term only on the
-# pairs at the target, while the cell's other contacts change too; so a descriptor there
-# would make ΔH wrong (#232, D-397).
+# the copy (cell and `interfaces` terms use those, #231), a contact term only on the pairs
+# at the target and a site term only at the target, while the cell's other contacts and
+# sites change too; so a descriptor there would make ΔH wrong (#232, D-397). Callers strip
+# population folds first: a fold reads a snapshot taken once per MCS (D-041).
 function _check_shape_reads(x, what)
     for n in _SHAPE_NAMES
         _uses_builtin(x, n) && throw(

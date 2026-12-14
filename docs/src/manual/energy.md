@@ -8,7 +8,7 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 |---|---|---|
 | `cells(k₁, k₂, …)`, `cells` | every live cell of those kinds (all kinds) | `volume`, `surface`, `major_length`, `minor_length`, `eccentricity`, `orientation`, `polar_moment`, `kind`, `id`, cell variables (`x`, or `x[c]`) |
 | `contacts`, `contacts(rel)` | every unordered pair of neighboring sites with different owners, once | `kind`, `neighbor_kind`, `owner`, `neighbor_owner`, `weight`; site and field variables as `x` and `neighbor(x)`; cell variables of both sides as `y[owner]`, `y[neighbor_owner]`; not shape descriptors, which change with every copy (keep one in a cell variable updated by `@after_mcs`) |
-| `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables |
+| `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables; not shape descriptors, which change with every copy (keep one in a cell variable updated by `@after_mcs`) |
 | `links(rel)` | every link of a relationship | `a`, `b`, `distance`, link variables, cell variables of `a` and `b` that no `@on_copy` update writes (`x[a]`); not shape descriptors, which change with every copy (keep one in a cell variable updated by `@after_mcs`) |
 | `interfaces(k₁, k₂)` | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
 | `clusters(k…)` | every compartment cluster whose root cell is of kind `k` | `cluster_volume`, `cluster_surface` |
