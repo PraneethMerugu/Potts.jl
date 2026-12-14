@@ -248,7 +248,6 @@ end
 # state `st` with the cell columns `cell` (the cluster plane's view of the state)
 @inline _with_cell(st::CPMState, cell) =
     CPMState(st.ownership, cell, st.site, st.model, st.history)
-@inline _with_cell(st::NamedTuple, cell) = merge(st, (; cell))
 
 # `_copy_column!` mapped over the columns: a functor, not a per-call closure
 struct _CopyColumn{C, D}
