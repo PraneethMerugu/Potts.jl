@@ -40,8 +40,9 @@
 #     counted cluster, clusters ordered by their smallest cell id).
 #
 # Time mapping (spec 10 §5.3.2): the authors' "MCS t" is our state after t + 1 MCS. Every
-# run is `SequentialCPM(; proposal = VonNeumann(1))` from `akeeb_state(; pp, seed)` with
-# `capacity = 4000`, solver seed = state seed.
+# run is `SequentialCPM(; proposal = VonNeumann(1))` from `akeeb_state(; seed)` with the
+# parameter `pp` and `capacity = 4000`, solver seed = state seed. D-397: the engine's cell
+# default draws the clocks from the problem seed (before, `akeeb_state(; pp, seed)` did).
 #
 # Tiers. SMOKE runs in the PottsModels suite (about 1 min on one thread). FULL runs with
 # POTTS_FULL_REPRODUCTION=true (or REPRO=full): the spec's CI tier (9 points × 10 runs) and
@@ -219,8 +220,8 @@ function akeeb_run(point, seeds; tmax = 701, saves = SAVES)
     function prob_func(q, ctx)
         s = seeds[ctx.sim_id]
         return remake(
-            q; u0 = akeeb_state(; pp, seed = s),
-            p = [:μ => μ, :J => akeeb_contacts(jlf)], seed = s,
+            q; u0 = akeeb_state(; seed = s),
+            p = [:μ => μ, :J => akeeb_contacts(jlf), :pp => pp], seed = s,
             tspan = (0, tmax)
         )
     end

@@ -37,6 +37,14 @@
 #     instead of StableRNG(seed + 1). The clocks therefore change per seed (expected); the
 #     law does not.
 #
+#   D-397 (amends the above): `akeeb_state(; lattice, seed, slab, seeding)` returns
+#     `[ownership => σ, kind => kinds]` and draws no clocks. The clocks are the default of
+#     `AkeebInvasion`'s `clock`, drawn per cell when the problem is built from CorePotts'
+#     Philox `RNGKey(seed, replica, repeat)` (a top-level seed, not a derivation): a leader
+#     gets −1; a follower's clock is −1 if u₀ > pp, else Float64(floor(75 u₁)), where u_k
+#     is `draw(key, 0, cell_entity(id, 1), stream_id("Potts.init.clock"), k)`. `pp` is a
+#     model parameter. So akeeb.jl derives no sub-stream seed, and the law is unchanged.
+#
 # How the structural check works (a). It parses the source files (Meta.parseall) and walks
 # the syntax trees, so comments and docstrings never match and formatting does not matter.
 # It flags (1) an RNG constructor or `seed!` whose seed argument is anything but a name, a
@@ -270,6 +278,26 @@ function recipe(kinds, pp, rng)
             for k in kinds
     ]
 end
+# D-397: the clocks of `AkeebInvasion`'s default at the stream address `(seed, 0, 0)` (an
+# oracle written with CorePotts' draws), and the clocks of the built problem
+function engine_clocks(kinds, pp, seed)
+    key = CorePotts.RNGKey(seed, 0, 0)
+    s = CorePotts.stream_id("Potts.init.clock")
+    function u(c, k)
+        w = CorePotts.draw(key, 0, CorePotts.cell_entity(c, 1), s, k)[1]
+        return CorePotts.uniform(Float64, w)
+    end
+    return [
+        k === :follower && u(c, 0) <= pp ? Float64(min(floor(Int, 75u(c, 1)), 74)) : -1.0
+            for (c, k) in enumerate(kinds)
+    ]
+end
+function problem_u0(op, lat, pp, seed)
+    sys = AkeebInvasion(; name = :akeeb, lattice = lat)
+    return PottsProblem(sys, [op; :pp => pp], (0, 1); seed).u0
+end
+problem_clocks(op, lat, pp, seed) =
+    Array(problem_u0(op, lat, pp, seed).cell.clock)[eachindex(substream_get(op, kind))]
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
@@ -334,8 +362,9 @@ end
         hits = [(relpath(f, ROOT), h...) for f in files for h in scan(read(f, String))]
         @test isempty(hits)
         isempty(hits) || @info "substream seeds: seed derivations by arithmetic" hits
-        # akeeb_state's clocks go through the mixer (directly, or through the public
-        # `Potts.layer_rng(seed, stream)` that wraps it, D-138)
+        # akeeb_state's clocks went through the mixer (directly, or through the public
+        # `Potts.layer_rng(seed, stream)` that wraps it, D-138); since D-397 it draws no
+        # clocks, so it uses neither
         akeeb = Meta.parseall(
             read(joinpath(pkgdir(PottsModels), "src", "akeeb.jl"), String)
         )
@@ -362,7 +391,7 @@ end
             )
         end
         count_uses(body)
-        @test uses[] >= 1
+        @test uses[] == 0
 
         # negative controls: the scan flags today's derivation, the two-step form and the
         # field form, and passes the mixer, plain seeds and the mixer's own body
@@ -445,13 +474,22 @@ end
 ] begin
     @testset "substream seeds: akeeb_state's clocks at consecutive seeds are \
         uncorrelated" begin
-        # At pp = 1 every follower draws u (never > 1) and then its clock from 0:74; id 1 is
-        # a follower, so clock[1] is the clock stream's second draw. 4001 seeds of the 99 ×
-        # 60 slab.
+        # At pp = 1 every follower has a clock from 0:74; id 1 is a follower. 4001 seeds of
+        # the 99 × 60 slab. Since D-397 the clocks are the model's default, drawn at the
+        # problem's key: the built problem's clock equals the oracle (`engine_clocks`) at a
+        # few seeds, and the oracle gives the 4001.
         lat, N = (99, 60), 4000
-        sts = [akeeb_state(; lattice = lat, pp = 1.0, seed = s) for s in 0:N]
+        sts = [akeeb_state(; lattice = lat, seed = s) for s in 0:N]
         @test all(o -> substream_get(o, kind)[1] === :follower, sts)
-        v = [substream_get(o, :clock)[1] for o in sts]
+        for s in 0:3
+            o = sts[s + 1]
+            @test problem_clocks(o, lat, 1.0, s) ==
+                engine_clocks(substream_get(o, kind), 1.0, s)
+        end
+        v = [
+            engine_clocks(substream_get(o, kind)[1:1], 1.0, s)[1]
+                for (s, o) in zip(0:N, sts)
+        ]
         @test all(x -> x in 0:74, v)
         r = discrete_pair(v[1:(end - 1)], v[2:end], 75)
         @test r.ok
@@ -479,32 +517,29 @@ end
                     (99, 60), 3, 1.0, :retry,
                 ),
             )
-            a = akeeb_state(; lattice = lat, seed, pp, seeding)
-            b = akeeb_state(; lattice = lat, seed, pp, seeding)
-            # deterministic per seed
-            @test all(i -> isequal(a[i], b[i]), 1:5)
-            @test [first(p) for p in a[3:5]] == [:clock, :rate, :cue]
+            a = akeeb_state(; lattice = lat, seed, seeding)
+            b = akeeb_state(; lattice = lat, seed, seeding)
+            # deterministic per seed (D-397: the slab alone)
+            @test length(a) == 2 && all(i -> isequal(a[i], b[i]), 1:2)
             # σ and kinds: still the layout from the top-level seed (the leader stream is
             # not moved)
             point = layout(akeeb_layout(; lattice = lat, seed, seeding), lat)
             @test substream_get(a, ownership) == point[1].second &&
                 substream_get(a, kind) == point[2].second
             ks = substream_get(a, kind)
-            clocks = substream_get(a, :clock)
-            # the law: today's recipe, in id order, on the mixed clock stream
-            if has()
-                @test clocks == recipe(ks, pp, StableRNG(mix(seed, :clock)))
-                # negative control: the oracle sees the stream (another sub-stream name
-                # differs)
-                pp > 0 && @test clocks != recipe(ks, pp, StableRNG(mix(seed, :clocks)))
-            else
-                @test has()
-            end
-            # no longer today's stream
+            u = problem_u0(a, lat, pp, seed)
+            clocks = Array(u.cell.clock)[eachindex(ks)]
+            @test Array(problem_u0(b, lat, pp, seed).cell.clock)[eachindex(ks)] == clocks
+            # the law (D-397): the model's default, in id order, at the problem's key
+            @test clocks == engine_clocks(ks, pp, seed)
+            # negative control: the oracle sees the key (another seed differs)
+            pp > 0 && @test clocks != engine_clocks(ks, pp, seed + 1)
+            # no longer the earlier streams
             pp > 0 && @test clocks != recipe(ks, pp, StableRNG(seed + 1))
-            @test substream_get(a, :rate) == [k === :leader ? 0.0 : 0.015 for k in ks]
-            @test substream_get(a, :cue) ==
-                [Float64(y - 1) for x in 1:lat[1], y in 1:lat[2]]
+            pp > 0 && @test clocks != recipe(ks, pp, StableRNG(mix(seed, :clock)))
+            @test Array(u.cell.rate)[eachindex(ks)] ==
+                [k === :leader ? 0.0 : 0.015 for k in ks]
+            @test Array(u.site.cue) == [Float64(y - 1) for x in 1:lat[1], y in 1:lat[2]]
             @test all(c -> c == -1.0 || (isinteger(c) && 0 <= c <= 74), clocks)
             @test all(i -> ks[i] !== :leader || clocks[i] == -1.0, eachindex(ks))
             pp == 0 && @test all(==(-1.0), clocks)
@@ -512,7 +547,7 @@ end
         end
         # distinct seeds give distinct clocks
         cs = [
-            substream_get(akeeb_state(; lattice = (99, 60), seed), :clock)
+            problem_clocks(akeeb_state(; lattice = (99, 60), seed), (99, 60), 0.5, seed)
                 for seed in 1:4
         ]
         @test length(unique(cs)) == 4
@@ -522,8 +557,8 @@ end
         # clocks) at tail 1e-6.
         pooled = Float64[]
         for seed in 1:8
-            o = akeeb_state(; lattice = (500, 300), pp = 0.5, seed)
-            ks, cl = substream_get(o, kind), substream_get(o, :clock)
+            o = akeeb_state(; lattice = (500, 300), seed)
+            ks, cl = substream_get(o, kind), problem_clocks(o, (500, 300), 0.5, seed)
             f = [cl[i] for i in eachindex(ks) if ks[i] === :follower]
             @test abs(count(>=(0), f) / length(f) - 0.5) <= 5 * sqrt(0.25 / length(f))
             append!(pooled, filter(>=(0), f))
