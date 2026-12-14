@@ -6345,6 +6345,12 @@ Amended by D-370 (2026-11-30): a CPU checkerboard run on more than one thread no
   ROCm because its `init` saved every MCS (`save_everystep` defaults to
   `isempty(saveat)`). It now passes `save_everystep = false`, as the `@convert` check does,
   and expects 0 / 0 / 0 as before. No assertion changed.
+- **Test edit (2026-12-13, D-397, #156).** The quiet-MCS checks in
+  `predicate_source_tests.jl` and `convert_tests.jl` get a second positive control, on the
+  `step!` path: an integrator with `save_everystep = true` must count syncs and transfers
+  in a warm `step!`. The old control passed through the counted snapshot of
+  `current_state`, so it could not show that the per-MCS counts detect a host copy. Added
+  only: no assertion, seed, `tspan` or run length changed.
 
 ## D-366 `@convert` on the pipeline: pieces, cluster surfaces, weighted counts and exact write types (2026-11-28; user ruling on the planner removal plan)
 
