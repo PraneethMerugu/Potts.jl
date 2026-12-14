@@ -81,6 +81,12 @@ jobs:
         uses: ./.github/actions/julia-depot
         with:
           update-deps: ${{ inputs.update_deps == true && 'true' || 'false' }}
+      - name: Runner CPU (#238)
+        # Compile caches are kept only for the CPU they were built for: this records the CPU
+        # of each run, to compare with the packages that precompile rebuilds.
+        run: |
+          lscpu | grep -m1 'Model name'
+          julia --startup-file=no -e 'println("Julia CPU target: ", Sys.CPU_NAME)'
       - name: Drop the compile caches of the workspace packages
         # A depot keeps up to 10 caches per package; a fresh build keeps one, and the
         # warm depot always has the head of `main`.
