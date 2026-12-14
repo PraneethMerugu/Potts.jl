@@ -130,8 +130,19 @@ end
 @testitem "paired words: sums and minima on the device" setup = [
     CP_paired_words,
 ] tags = [:corepotts, :paired_words, :gpu, :device, :gpu_only] begin
+    using CorePotts: _walk_min_key, _min_slot_empty
     if PottsDevices.on_device()
         check_paired(PottsDevices.device_backend(), PottsDevices.device_array, Xoshiro(42))
+        # #252 on the device: one slot from the site walk's empty value gives the key; from
+        # the Float64 empty key itself, the low word stays 0
+        z = _walk_min_key(Inf)
+        k = _walk_min_key(0.1)
+        e = _min_slot_empty(z)
+        dev = PottsDevices.device_array
+        one_slot(start) =
+            paired_mins(PottsDevices.device_backend(), dev, [1], [k], 1; start)[1]
+        @test one_slot(e) == k
+        @test one_slot(z) == (k >> 32) << 32 < k
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end
