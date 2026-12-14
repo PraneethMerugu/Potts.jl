@@ -2796,6 +2796,10 @@ _ordered(c::CompiledPottsSystem, r::Symbol) =
 # `a` and `b`, so that the order of a link's cells matters (an unordered relationship's
 # terms are symmetrized at compile time)
 _ordered_ends(c::CompiledPottsSystem, r::Symbol, E) = _ordered(c, r) && !_symmetric_ends(E)
+# The test that visits each link of a loop over `ea` and its slots `ek` once: from its lower
+# cell, or (`ends`, a chain term that is not symmetric) from its predecessor `a`, whose slot
+# 2 holds the successor `b` (D-398)
+_link_once(ends::Bool) = ends ? :(ek == 2 && eb != 0) : :(eb > ea)
 
 function _link_phases(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
@@ -2808,12 +2812,13 @@ function _link_phases(c::CompiledPottsSystem, T)
         ]
         body = if r.action === :unlink
             cond = lower(r.when, _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs))
+            once = _link_once(_ordered_ends(c, r.relationship, r.when))
             quote
                 store = $store
                 $(_drop_dead_links())
                 for ea in 1:length(cell.kind), ek in 1:size(store.links, 1)
                     eb = store.links[ek, ea]
-                    eb > ea || continue
+                    $once || continue
                     ed = CorePotts.centroid_distance($T, cell, ctx.lattice, ea, eb)
                     $cond && CorePotts.remove_link!(store, ea, eb)
                 end
@@ -3068,6 +3073,7 @@ function _edge_update_expr(c, T, r::Symbol, us, every, rn)
             for (j, n) in enumerate(names)
     ]
     gate = every == 1 ? nothing : :(mcs % $every == 0 || return nothing)
+    once = _link_once(any(u -> _ordered_ends(c, r, u.eq.rhs), us))
     return :(
         (st, p, ctx, key, mcs, c) -> $(
             Expr(
@@ -3079,7 +3085,7 @@ function _edge_update_expr(c, T, r::Symbol, us, every, rn)
                     for ek in 1:size(store.links, 1)
                         eb = @inbounds store.links[ek, ea]
                         # empty (0) or counted from `eb`
-                        eb > ea || continue
+                        $once || continue
                         @inbounds st.cell.volume[eb] > 0 || continue
                         ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)
                         $(vals...)
@@ -3988,9 +3994,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
     for (r, E) in _edge_energies(c)
         Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
         L = _adjacency(r)
-        # each link once: from its lower cell, or on a chain whose term is not symmetric,
-        # from the predecessor `a` (its slot 2 holds the successor `b`; D-398)
-        once = _ordered_ends(c, r, E) ? :(ek == 2 && eb != 0) : :(eb > ea)
+        once = _link_once(_ordered_ends(c, r, E))
         push!(
             body, quote
                 for ea in 1:length(st.cell.kind), ek in 1:size($L, 1)

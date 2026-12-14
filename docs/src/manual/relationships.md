@@ -21,10 +21,10 @@ the cells' `volume`, `surface` and moment descriptors (`eccentricity[a]`) after 
 and the other end's values as stored, which the copy does not change (D-398). A link term
 reads these values only of `a` and `b`, and no cell variable that an `@on_copy` update
 writes. A link has no first cell, so a link term that is not symmetric in `a` and `b`
-(`y[a] * distance`) adds the mean of its two orders, as a contact term does. On an ordered
-relationship (below), `a` is the cell ahead: the predecessor, with `b` its successor. Link
-rules
-run at the end of the MCS. Initial links go in the operating point as
+(`y[a] * distance`) adds the mean of its two orders, as a contact term does. An `@unlink`
+condition or a link-variable update cannot be averaged: there `a` is the cell with the
+lower number. On an ordered relationship (below), `a` is the predecessor and `b` its
+successor in every link term, rule and update. Link rules run at the end of the MCS. Initial links go in the operating point as
 `:bond => [(1, 2), (2, 3)]`, and a link variable's value there (`:rest => 9.0`, one number,
 or a parameter expression evaluated at construction: a later `remake` of parameters does
 not re-seed it) is its initial value on every initial link of its relationship; without it the initial
@@ -132,8 +132,9 @@ relationship with no `@link` or `@unlink` rule never drops it, as for any relati
 cell removed by the lifecycle loses its links at once, and daughters start unlinked.
 
 In an angle term, `pivot` is the member, `a` its predecessor and `b` its successor. In a
-link term, `a` is the predecessor and `b` the successor, so a term such as `y[a] *
-distance` reads `y` of the cell ahead on each link.
+link term, an `@unlink` condition and a link-variable update, `a` is the predecessor and
+`b` the successor, as in `@link`. So a term such as `y[a] * distance` reads `y` of the
+cell ahead on each link.
 `angle` is the angle at the pivot between the centroids of `a` and `b`, in `[0, π]`, so a
 straight triple has `angle = π`. `curvature` is `1/R`, the inverse radius of the circle
 through the three centroids, which is `2 sin(angle) / |a − b|`. Both use minimum-image
