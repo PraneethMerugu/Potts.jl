@@ -48,9 +48,9 @@ function paired_sums(backend, arr, slot, v, n)
 end
 
 """The least key of `k` by slot on `backend`: the high-word pass, then the low-word pass
-in a second launch."""
-function paired_mins(backend, arr, slot, k, n)
-    m = _key_fill(backend, typemax(Int64), n)
+in a second launch. The slots start at `start`."""
+function paired_mins(backend, arr, slot, k, n; start = typemax(Int64))
+    m = _key_fill(backend, start, n)
     s, kd = arr(slot), arr(k)
     min_high_kernel!(backend)(m, s, kd; ndrange = length(k))
     KernelAbstractions.synchronize(backend)
@@ -135,4 +135,26 @@ end
     else
         @test_skip "device (POTTS_GPU=metal|rocm)"
     end
+end
+
+# #252: a slot of the site walk's 64-bit minima starts at `_min_slot_empty(z)`, the high
+# word of the empty key `z` and the low word 0xFFFFFFFF, so the two passes give the least
+# key. A slot that starts at `z` itself keeps the low word of `z`: 0 for the Float64 empty
+# key (the key of Inf), below the low word of most keys.
+@testitem "paired words: a minimum slot's empty value (#252)" setup = [
+    CP_paired_words,
+] tags = [:corepotts, :paired_words] begin
+    using CorePotts: _walk_min_key, _min_slot_empty
+    z = _walk_min_key(Inf)
+    k = _walk_min_key(0.1)
+    @test k % UInt32 != 0 && z % UInt32 == 0
+    e = _min_slot_empty(z)
+    @test e > z && e >> 32 == z >> 32 && e % UInt32 == typemax(UInt32)
+    # a key whose low word is all ones is its own slot value; 32-bit keys are unchanged
+    @test _min_slot_empty(typemax(Int64)) == typemax(Int64)
+    @test _min_slot_empty(_walk_min_key(Inf32)) === _walk_min_key(Inf32)
+    one_slot(start) = paired_mins(CorePotts.CPU(), copy, [1], [k], 1; start)[1]
+    @test one_slot(e) == k
+    # negative control: from the empty key itself, the low word stays 0
+    @test one_slot(z) == (k >> 32) << 32 < k
 end
