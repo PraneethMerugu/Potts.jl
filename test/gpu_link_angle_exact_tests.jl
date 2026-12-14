@@ -56,7 +56,14 @@
         dH = total_energy(host, sol.u[end]) - total_energy(host, sol.u[1])
         rel = (sol.stats.accepted_energy_change - dH) / abs(dH)
         @info "link and angle terms on the device: the energy bookkeeping" seed dH rel
-        @test abs(dH) > 100
-        @test abs(rel) <= 1.0e-4
+        # the run changes the energy by far more than round-off (|dH| was 85 to 273 over
+        # seeds 1:8 on ROCm)
+        @test abs(dH) > 50
+        # Float32 ΔH summed over the accepted copies against the Float64 host totals:
+        # |rel| was at most 6.9e-7 (about 6 eps(Float32)) over seeds 1:8 on ROCm. The
+        # bound leaves a factor of about 14; a link or angle term evaluated without the
+        # after-copy values is off by O(1) per copy on the CPU oracle (8.6 to 394 for the
+        # descriptor terms on main), far above it.
+        @test abs(rel) <= 1.0e-5
     end
 end
