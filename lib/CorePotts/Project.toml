@@ -25,8 +25,8 @@ JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 Metal = "dde4c033-4e86-420c-a63e-0dd931031962"
 
-[sources]
-LatticeFields = {path = "../LatticeFields"}
+[sources.LatticeFields]
+path = "../LatticeFields"
 
 [extensions]
 CorePottsAMDGPUExt = "AMDGPU"
@@ -46,7 +46,7 @@ CommonSolve = "0.2"
 DiffEqBase = "7"
 ForwardDiff = "0.10, 1"
 JLD2 = "0.6"
-KernelAbstractions = "0.9.42"
+KernelAbstractions = "0.9.42, 0.10"
 LatticeFields = "0.1"
 Logging = "1"
 Makie = "0.24"
