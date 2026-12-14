@@ -427,9 +427,9 @@ function _check_angle_term(E, d, relationships)
                 member has a predecessor and a successor"
         )
     )
+    _check_shape_reads(E, "an angle term")
     _check_names(E, _ANGLE_BUILTINS, "an angle term")
     _check_static(_strip_populations(E)[1], "an angle term")
-    _check_shape_reads(_strip_populations(E)[1], "an angle term")
     for (role, n) in _uses(E)
         role === :link && throw(
             PottsCompileError(
@@ -782,9 +782,9 @@ function _compile_bound(
                 )
                 push!(cluster_terms, (_all_kinds(sys, d.kinds), e.expr))
             elseif d isa ContactDomain
+                _check_shape_reads(e.expr, "a contact term")
                 _check_names(e.expr, _CONTACT_BUILTINS, "a contact term")
                 _check_static(_strip_populations(e.expr)[1], "a contact term")
-                _check_shape_reads(_strip_populations(e.expr)[1], "a contact term")
                 E = _symmetrize(_cellvars_at_owner(e.expr))
                 contact_terms[d.relation] = if haskey(contact_terms, d.relation)
                     contact_terms[d.relation] + E
@@ -795,9 +795,9 @@ function _compile_bound(
                 haskey(edge_vars, d.relationship) ||
                     throw(PottsCompileError("links($(d.relationship)): no \
                         @relationship $(d.relationship)"))
+                _check_shape_reads(e.expr, "a link term")
                 _check_names(e.expr, _EDGE_BUILTINS, "a link term")
                 _check_static(_strip_populations(e.expr)[1], "a link term")
-                _check_shape_reads(_strip_populations(e.expr)[1], "a link term")
                 _check_edge_vars(
                     e.expr, d.relationship, edge_rel,
                     "links($(d.relationship))"
@@ -818,9 +818,9 @@ function _compile_bound(
                     )
                 )
             elseif d isa SiteDomain
+                _check_shape_reads(e.expr, "a site term")
                 _check_names(e.expr, _SITE_BUILTINS, "a site term")
                 _check_static(_strip_populations(e.expr)[1], "a site term")
-                _check_shape_reads(_strip_populations(e.expr)[1], "a site term")
                 isempty(_gathers(e.expr)) || throw(
                     PottsCompileError(
                         "site terms reading neighbors are not supported yet; use a \
@@ -1863,11 +1863,13 @@ end
 # link or angle term on the copy's two cells with their stored values, not the values after
 # the copy (cell and `interfaces` terms use those, #231), a contact term only on the pairs
 # at the target and a site term only at the target, while the cell's other contacts and
-# sites change too; so a descriptor there would make ΔH wrong (#232, D-397). Callers strip
-# population folds first: a fold reads a snapshot taken once per MCS (D-041).
+# sites change too; so a descriptor there would make ΔH wrong (#232, D-397). A population
+# fold reads a snapshot taken once per MCS (D-041), so a descriptor inside one is exact.
+# Runs before `_check_names`, so a bare descriptor gets this message too.
 function _check_shape_reads(x, what)
+    used = _builtins_outside_populations(x)
     for n in _SHAPE_NAMES
-        _uses_builtin(x, n) && throw(
+        n in used && throw(
             PottsCompileError(
                 "`$n` changes with every copy of the cell it reads; ΔH evaluates $what " *
                     "only where the copy acts, with the stored `$n`, so the change of " *
@@ -1878,6 +1880,28 @@ function _check_shape_reads(x, what)
         )
     end
     return nothing
+end
+
+# The built-in names that `x` reads outside its population folds. It walks `x` itself, not
+# `_strip_populations(x)[1]`: that sets each fold to 0, and rebuilding a product with a 0
+# factor simplifies the whole product to 0, so a read beside the fold would be lost.
+function _builtins_outside_populations(x)
+    out = Set{Symbol}()
+    _walk_outside_populations(x) do y
+        i = info(y)
+        i !== nothing && i.role === :builtin && push!(out, i.name)
+    end
+    return out
+end
+function _walk_outside_populations(f::F, x) where {F}
+    x = _unwrap(x)
+    x isa SymbolicUtils.BasicSymbolic || return
+    iscall(x) && operation(x) === population && return
+    f(x)
+    if iscall(x) && !_is_quantity_call(info(x))
+        foreach(a -> _walk_outside_populations(f, a), arguments(x))
+    end
+    return
 end
 
 # Cell, edge and contact energies read only what a copy changes in ways ΔH applies (D-209).
