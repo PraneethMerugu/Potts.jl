@@ -7464,3 +7464,24 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 - **CUDA.** CUDA compat bumps (#186) wait until NVIDIA hardware is available to test on. The missing LatticeFields CUDA kernel-argument budget (#275) is fixed in v0.5, with a CPU test that keeps the backend extensions of CorePotts and LatticeFields in step.
 - **`plot(sol)` hint.** Plain `plot(sol)` and `plot(u)` get the same `renderframe` hint as `pottsplot` in v0.5, from a CorePotts Makie extension (no type piracy from MakiePotts).
 - **Nightly A/B.** The host gets no CPU isolation. The coordinator keeps the nightly window (about 03:00 to 05:30) free of its own commands, and a disturbed night is timed again (D-390).
+
+## D-397 v0.5 rulings: Akeeb defaults migration, correctness scope, export exceptions, Tier 3 names (2026-12-13; maintainer rulings on the coordinator's second open-decisions list; exceptions to D-143 and D-394 for the Akeeb migration and the export split)
+
+- **Akeeb `cue` and `clock` (#125 item 2).** The migration ships in v0.5 (option b). The engine first gains random per-cell initial-value defaults (`rand()`, drawn from the counter RNG) and `position` in site defaults, after a design note that the coordinator reviews. Then `akeeb_state` stops drawing `cue` and `clock`, and the model's `Potts.init` expression defaults supply them. The clock values of every run change; their distribution does not.
+  - Approved edits to frozen files, in one separate commit: `acceptance/substream_seeds_tests.jl`, `acceptance/akeeb_inventory_tests.jl`, `reproductions/10_akeeb.jl` and `test/reproductions/10_akeeb_tests.jl`.
+  - Required evidence: a same-distribution equivalence test in the style of D-082, a new papers-test band computed on the `heavy-models` lane, and a provenance note on the reproduction 10 FULL record.
+- **Correctness (D-393 phase 3).**
+  - #201: a cluster division plane may read model-scope and site variables, as a single cell's plane can.
+  - #252: fixed. Flipping its `known_broken` entry in `test/lifecycle_oracle_testsetup.jl` to a passing test is approved.
+  - #156: the additive control in the two frozen acceptance files is approved.
+  - #232: link and angle terms refuse shape-descriptor reads of `old`/`new`, and link terms refuse reads of `@on_copy`-written cell variables, at build time. A fix that computes them correctly can lift the refusal later.
+  - #242: a known issue in v0.5, with the workaround `CheckerboardCPM(; region = 3)` on a device. The fix moves to 0.6, or to the Zajac model if that comes first.
+  - #240: profile the allocations first. If KernelAbstractions 0.9's per-launch task spawning causes them, v0.5 states the limit: a warm `step!` allocates zero bytes on one thread. Revisit with KernelAbstractions 0.10.
+  - The Docs phase adds a known-issues page for #242 and #240.
+- **Export exceptions (D-396).** The coordinator's exceptions list (`research/v05/export-exceptions-2026-12-12.md`) is accepted as recommended:
+  - `contact_graph` and `contact_neighbors` stay exported.
+  - Public: `link_store`, `linked` and `link_count`; the DSL cell built-ins; `@schedule fields, sweep`; `LatticeSpec`; `graner_glazier_state`.
+  - Experimental: the DSL built-ins `minor_length`, `eccentricity`, `orientation` and `polar_moment`; `transfer`, `created`, `RandomSide` and `CanonicalSide`; `hamiltonian`, `drives`, `updates`, `inner` and `field_inputs`; the MakiePotts render-frame types (they stay exported); `kernel_argument_bytes`.
+  - An experimental name gets a note in its docstring and a row in an "Experimental API" section of the docs.
+  - Internal names leave `export` and stay reachable as qualified names. Frozen tests that relied on them get one separate commit that only adds explicit `using X: name` lines (D-394).
+- **Tier 3 names (N18 to N36).** The audit's recommendations are accepted, with one exception: `Grid` does not gain `Hexagonal()` in v0.5, because that is a new feature. From N19, only "`HEX` public, not exported" applies.
