@@ -219,8 +219,9 @@ random-stream address, which the remade problem keeps (`prob.drawn`).
 - `kwargs`: the `solve` keywords of the remade problem.
 
 # Keywords
-- `to = nothing`: the remade problem's `(; p, seed, replica, repeat)`, which the new state
-  is built with. `nothing`: those of `prob`.
+- `to = nothing`: the remade problem's `(; p, seed, replica, repeat, f, kwargs)`, which the
+  new state is built with (its defaults and its at-init phases). `nothing`: those of `prob`,
+  with `kwargs` the given `kwargs`.
 
 # Returns
 - The state, or a `DrawnState`.
@@ -235,6 +236,11 @@ remake_state(sys, prob, u0, kwargs = prob.kwargs; to = nothing) = u0
 A state built by the symbolic layer ([`remake_state`](@ref)) with the names of its cell
 columns drawn from the random-stream address. `remake` stores `state` as the problem's
 `u0` and `drawn` as its `drawn`.
+
+# Fields
+- `state`: the state.
+- `drawn::Vector{Symbol}`: the names of the cell columns of `state` drawn from the
+  random-stream address.
 """
 struct DrawnState{S}
     state::S
@@ -248,7 +254,7 @@ _drawn_of(st) = (st, missing)
     redraw_state(sys, prob, u0, to)
 
 Return the state `u0` of `prob` with the cell columns `prob.drawn` drawn again for the
-remade problem `to = (; p, seed, replica, repeat)`.
+remade problem `to = (; p, seed, replica, repeat, f, kwargs)`.
 
 `remake` calls it when it keeps the problem's state and changes `seed`, `replica` or
 `repeat`, and `prob.drawn` is not empty. It is a hook for the symbolic layer. The default
@@ -258,7 +264,7 @@ returns `u0` itself.
 - `sys`: the model description (`prob.f.sys`).
 - `prob::PottsProblem`: the problem being remade.
 - `u0`: the state the remade problem keeps.
-- `to`: the remade problem's parameters and stream address.
+- `to`: the remade problem's parameters, stream address, functions and `solve` keywords.
 
 # Returns
 - The state.
@@ -380,7 +386,8 @@ end
 """
     remake(prob::PottsProblem; f, u0, tspan, p, seed, replica, repeat, kwargs, …)
 
-A new problem with the given parts changed and every other part kept. `p` is a parameter
+A new problem with the given parts changed and every other part kept (`u0 = nothing` or
+`missing`: the problem's state, as without `u0`). `p` is a parameter
 object or a map (`[T => 5.0]`, also `[:T => 5.0]` for the fields of a `NamedTuple` parameter
 object). A `solve` keyword (`saveat = 10`) joins the problem's `kwargs`; `kwargs = (; …)`
 replaces them, but keeps the problem's `initializealg` unless they set one. `initializealg`
@@ -394,6 +401,8 @@ function SciMLBase.remake(
         seed = prob.seed,
         replica = prob.replica, repeat = prob.repeat, kwargs = missing, rest...
     )
+    # `u0 = nothing` or `missing`: not given (the problem's state, its drawn columns kept)
+    (u0 === nothing || u0 === missing) && (u0 = prob.u0)
     kept(k) = k in SOLVE_KEYWORDS || k in (:abstol, :reltol, :initializealg)
     solvekw = NamedTuple(k => v for (k, v) in rest if kept(k))
     other = NamedTuple(k => v for (k, v) in rest if !kept(k))
@@ -448,8 +457,13 @@ Base.@nospecializeinfer function _remake(
         tangent = remake_tangent(f.sys, prob, pgiven, p)
     end
     frozen = prob.frozen
-    drawn = prob.drawn
-    to = (; p, seed = UInt64(seed), replica = UInt32(replica), repeat = UInt32(repeat))
+    # (a remade problem owns its list)
+    drawn = copy(prob.drawn)
+    # the remade problem's parameters, stream address, functions and `solve` keywords
+    to = (;
+        p, seed = UInt64(seed), replica = UInt32(replica), repeat = UInt32(repeat), f,
+        kwargs = solvekw,
+    )
     if u0 !== prob.u0
         # the new state is built with the remade problem's parameters and stream address
         u0, d = _drawn_of(remake_state(f.sys, prob, u0, solvekw; to))

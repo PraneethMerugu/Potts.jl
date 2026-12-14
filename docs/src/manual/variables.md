@@ -123,18 +123,36 @@ when the state is built, never during the run:
   stream_id("Potts.init.x"), k)`, with `k = 0, 1, …` in source order. Each value is a
   function of the problem's `seed`, `replica` and `repeat`, the cell and the parameters.
   So it is the same on the CPU and on every device, for any number of threads.
-- The default is evaluated in `Float64` and stored in the problem's type `T`.
+- The default is evaluated in `Float64`, with the problem's parameter values (in `T`),
+  and stored in `T`. `rand()` is in (0, 1) in `Float64`. Stored in a `Float32` problem, a
+  draw within about 3e-8 of 1 rounds to `1.0f0`, so a stored `rand()` is in (0, 1] there.
+  Comparisons inside the default (`rand() <= pp`) are made in `Float64`, before rounding.
 - The model's other draws keep their streams: adding a random default changes none of the
   run's other draws.
 - `remake(prob; seed)`, `remake(prob; replica)` and `remake(prob; repeat)` without a
-  `u0` draw these columns again at the new key, as a state built at that key holds them.
-  Ensemble trajectories therefore each get their own draws. A column given in the
-  operating point is never drawn again. `remake(prob; p)` alone keeps the state.
-  `prob.drawn` lists the drawn columns.
+  `u0` (or with `u0 = nothing` or `missing`) draw these columns again at the new key, as a
+  state built at that key holds them. Ensemble trajectories therefore each get their own
+  draws. `prob.drawn` lists the drawn columns.
+  - A column given in the operating point is never drawn again.
+  - The redraw replaces the drawn columns of `prob.u0`, so values written into them in
+    place are not kept. To keep them, pass the state itself:
+    `remake(prob; u0 = deepcopy(prob.u0), seed = 2)`. A state given as `u0` is never
+    drawn again.
+  - With a new `p` as well (`remake(prob; p = [:pp => 0.3], seed = 2)`), the drawn
+    columns are drawn with the new parameter values. The other columns keep their values,
+    including those whose defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to
+    evaluate every default again.
+  - `remake(prob; p)` alone keeps the state.
+- `remake(prob; u0 = op)` takes the parameters from `p`, not from `op`. A parameter in
+  `op` with a value other than the remade problem's is an error: give it with
+  `remake(prob; u0 = op, p = [:pp => 0.3])`.
 - In v0.5 a model with `@create` or `@convert_sites` cannot have a random default: a cell
   made during the run takes its declared default in the run's kernels, where it cannot be
   drawn yet (planned for 0.6). `randn()`, a random default on a `::CellRef` variable, and a
-  random default of a variable that `@initialization_equations` read are also refused.
+  random default of a variable that `@initialization_equations` read (directly, through
+  the rate of a `D(x)`, or through an algebraic variable) are also refused. So is an
+  operating-point value of an algebraic variable whose definition reads a drawn variable:
+  give that variable in the operating point too.
 
 **A site variable's default may read `position`**, the site's coordinates (1-based, with
 the lattice spacing and the hexagonal embedding), and parameters:

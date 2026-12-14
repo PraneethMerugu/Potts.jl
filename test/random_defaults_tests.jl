@@ -129,6 +129,53 @@ function rr_op(; kinds = [1, 2, 1, 2, 1, 2, 1, 2, 1])
     return Any[ownership => σ, kind => kinds]
 end
 
+# a `Float32` problem reads its parameters in `Float32` (`a0 = 0.1` is not representable)
+@potts_model RandF32 begin
+    @kinds medium A B
+    @parameters begin
+        a0 = 0.1
+        pp = 0.3
+    end
+    @variables begin
+        x(cell) = rand() * a0
+        c(cell) = ifelse(rand() <= pp, rand(0:74), -1.0)
+    end
+    @lattice Lattice((200, 100))
+    @energy cells => (volume - 1.0)^2
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+# drawn ODE variables: their solver scratch (`__ode`, with two solver groups)
+@potts_model RandODE begin
+    @kinds medium A B
+    @parameters k0 = 0.2
+    @variables begin
+        y(cell) = rand() + 1.0
+        s(cell) = rand()
+    end
+    @lattice Lattice((24, 24))
+    @energy cells => (volume - 16.0)^2
+    @equations begin
+        D(y) ~ -k0 * s
+        D(s) ~ y - s
+    end
+    @sweep Metropolis(; temperature = 2.0)
+end
+
+# a kind table, `id`, and a vector variable in random defaults
+@potts_model RandReads begin
+    @kinds medium A B
+    @parameters g[kind] = [0.0, 2.0, 5.0]
+    @variables begin
+        v(cell) = g[kind] * rand()
+        q(cell) = id + rand()
+        pv(cell)[1:2] = [rand(), 2rand()]
+    end
+    @lattice Lattice((24, 24))
+    @energy cells => (volume - 16.0)^2
+    @sweep Metropolis(; temperature = 2.0)
+end
+
 # every array of two states, equal (NaN equal to NaN)
 function rd_same(a, b)
     Array(a.ownership) == Array(b.ownership) || return false
@@ -262,9 +309,11 @@ end
                 PosDefaults(; name = :pd, geometry, spacing), [ownership => σ], (0, 1)
             )
             h = spacing === nothing ? (1.0, 1.0) : spacing
-            cl = CorePotts.Lattice((12, 8); geometry)
+            # the embedding, written here: square (i, j); hexagonal (axial coordinates)
+            # (i + j/2, j√3/2)
+            embed(i, j) = geometry isa Hexagonal ? (i + j / 2, j * sqrt(3) / 2) : (i, j)
             for I in CartesianIndices((12, 8))
-                e = CorePotts.embed(cl, Float64.(Tuple(I))) .* h
+                e = Float64.(embed(Tuple(I)...)) .* h
                 @test prob.u0.site.px[I] == 2e[1] + 0.5
                 @test prob.u0.site.cue[I] == e[2] - 1.0
             end
@@ -367,6 +416,173 @@ end
     end
 end
 
+@testitem "random defaults: a Float32 problem's remake equals a fresh build" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random defaults: a Float32 problem's remake equals a fresh build" begin
+        op = rd_op(200, 100)
+        sys = RandF32(; name = :f32)
+        n = 20_000
+        fresh(seed) = PottsProblem(sys, op, (0, 1); seed, T = Float32)
+        prob = fresh(1)
+        for q in (remake(prob; seed = 2), remake(prob; u0 = op, seed = 2))
+            @test rd_same(q.u0, fresh(2).u0)
+        end
+        # the column is drawn with the parameter in `Float32` (`Float64(0.1f0)`), as the
+        # problem holds it
+        x = Array(fresh(2).u0.cell.x)[1:n]
+        u = [rd_u(:x, id, 0; seed = 2) for id in 1:n]
+        @test x == Float32.(u .* Float64(0.1f0))
+        # negative control: with the raw 0.1 some values round otherwise
+        @test x != Float32.(u .* 0.1)
+        @test eltype(x) === Float32
+    end
+end
+
+@testitem "random defaults: remake with another solver" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random defaults: remake with another solver" begin
+        sys = RandODE(; name = :ro)
+        prob = PottsProblem(sys, rr_op(), (0, 3); seed = 1)
+        for kw in ((; ode_solver = Potts.RK4()), (; solvers = [:s => Potts.RK4()]))
+            fresh = PottsProblem(sys, rr_op(), (0, 3); seed = 2, kw...)
+            for q in (
+                    remake(prob; seed = 2, kw...),
+                    remake(prob; u0 = rr_op(), seed = 2, kw...),
+                )
+                @test rd_same(q.u0, fresh.u0)
+                a = solve(q, SequentialCPM()).u[end]
+                @test rd_same(a, solve(fresh, SequentialCPM()).u[end])
+            end
+        end
+        # two solver groups: the ODE scratch columns are drawn again with their variables
+        split = PottsProblem(sys, rr_op(), (0, 3); seed = 1, solvers = [:s => Potts.RK4()])
+        @test haskey(split.u0.cell, :s__ode) && haskey(split.u0.cell, :y__ode)
+        r = remake(split; seed = 5)
+        f5 = PottsProblem(sys, rr_op(), (0, 3); seed = 5, solvers = [:s => Potts.RK4()])
+        @test rd_same(r.u0, f5.u0)
+        @test Array(r.u0.cell.s__ode) == Array(r.u0.cell.s) != Array(split.u0.cell.s)
+        @test Array(r.u0.cell.y__ode) == Array(r.u0.cell.y)
+    end
+end
+
+@testitem "random defaults: remake with another field solver" setup = [
+    RandomDefaultsSetup, ImplicitSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random defaults: remake with another field solver" begin
+        # `init = :steady` starts the field at its steady state (an at-init phase that a
+        # plain `BackwardEuler` does not have): a remade problem at a new key with that
+        # solver runs the remade functions' at-init phases, as a fresh build does
+        @potts_model RandSteady begin
+            @kinds medium A[frozen]
+            @variables u(cell) = rand()
+            @lattice Lattice((12, 10); boundary = Closed())
+            @energy cells(A) => (volume - 4.0)^2
+            @fields FsPDE.steady() (FsPDE.kA => kind == A)
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        op = fi_op((12, 10))
+        sys = RandSteady(; name = :rs)
+        prob = PottsProblem(sys, op, (0, 3); seed = 1, field_solver = BackwardEuler())
+        start = BackwardEuler(; init = :steady)
+        fresh = PottsProblem(sys, op, (0, 3); seed = 2, field_solver = start)
+        # the steady start changes the field (the case is not vacuous)
+        @test Array(fresh.u0.site.c) != Array(prob.u0.site.c)
+        for q in (
+                remake(prob; seed = 2, field_solver = start),
+                remake(prob; u0 = op, seed = 2, field_solver = start),
+            )
+            @test rd_same(q.u0, fresh.u0)
+        end
+    end
+end
+
+@testitem "random defaults: kind tables, id and vector variables" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random defaults: kind tables, id and vector variables" begin
+        sys = RandReads(; name = :rr)
+        kinds = [1, 2, 1, 2, 1, 2, 1, 2, 1]
+        prob = PottsProblem(sys, rr_op(; kinds), (0, 2); seed = 3)
+        u0 = prob.u0
+        g = [0.0, 2.0, 5.0]                        # medium first
+        @test Array(u0.cell.v)[1:9] ==
+            [g[kinds[c] + 1] * rd_u(:v, c, 0; seed = 3) for c in 1:9]
+        @test Array(u0.cell.q)[1:9] == [c + rd_u(:q, c, 0; seed = 3) for c in 1:9]
+        # a vector variable: each component its own stream, its draws numbered within the
+        # default
+        @test Array(u0.cell.pv_1)[1:9] == [rd_u(:pv_1, c, 0; seed = 3) for c in 1:9]
+        @test Array(u0.cell.pv_2)[1:9] == [2rd_u(:pv_2, c, 1; seed = 3) for c in 1:9]
+        @test prob.drawn == [:v, :q, :pv_1, :pv_2]
+        # a kind table changed with the key: drawn with the new table
+        q = remake(prob; p = [:g => [0.0, 3.0, 5.0]], seed = 4)
+        fresh = PottsProblem(sys, [rr_op(; kinds); :g => [0.0, 3.0, 5.0]], (0, 2); seed = 4)
+        @test rd_same(q.u0, fresh.u0)
+    end
+end
+
+@testitem "random defaults: remake semantics" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random defaults: remake semantics" begin
+        sys = RandRemake(; name = :rr)
+        prob = PottsProblem(sys, rr_op(), (0, 4); seed = 1)
+        # `u0 = nothing` or `missing` is no `u0`: the drawn columns are drawn again
+        for none in (nothing, missing)
+            q = remake(prob; u0 = none, seed = 7)
+            @test q.drawn == prob.drawn
+            @test rd_same(q.u0, PottsProblem(sys, rr_op(), (0, 4); seed = 7).u0)
+        end
+        # a remade problem owns its list
+        @test remake(prob; seed = 7).drawn !== prob.drawn
+        # `p` with the key: the drawn columns at the new `p`; the other columns keep their
+        # values (`w = 2c0` is not evaluated again)
+        q = remake(prob; p = [:pp => 0.9, :c0 => 5.0], seed = 2)
+        fresh = PottsProblem(sys, [rr_op(); :pp => 0.9], (0, 4); seed = 2)
+        @test Array(q.u0.cell.clock) == Array(fresh.u0.cell.clock)
+        @test all(==(6.0), Array(q.u0.cell.w)[1:9])
+        # a parameter in a remake's operating point: equal to the remade problem's,
+        # accepted; another value, refused naming `p = …`
+        @test rd_same(remake(prob; u0 = [rr_op(); :pp => 0.5]).u0, prob.u0)
+        @test rd_same(
+            remake(prob; u0 = [rr_op(); :pp => 0.3], p = [:pp => 0.3]).u0,
+            PottsProblem(sys, [rr_op(); :pp => 0.3], (0, 4); seed = 1).u0
+        )
+        @test_throws "p = [:pp => …]" remake(prob; u0 = [rr_op(); :pp => 0.3])
+        @test_throws ArgumentError remake(prob; u0 = [rr_op(); :c0 => 4.0], seed = 3)
+        # a state given in place: edits to a drawn column are kept
+        st = deepcopy(prob.u0)
+        st.cell.u[1:9] .= 0.25
+        @test Array(remake(prob; u0 = st, seed = 2).u0.cell.u)[1:9] == fill(0.25, 9)
+    end
+end
+
+@testitem "random defaults: threaded ensembles" setup = [
+    RandomDefaultsSetup,
+] tags = [:multithreaded] begin
+    Threads.nthreads() >= 4 ||
+        error("This testitem requires at least 4 Julia threads (julia -t 4)")
+    @testset "random defaults: threaded ensembles" begin
+        sys = RandRemake(; name = :rr)
+        prob = PottsProblem(sys, rr_op(), (0, 2); seed = 1)
+        vs = Potts._p(getfield(prob.f.sys.csys, :sys), :variables)
+        host(x) = Potts._HOST_DEFAULT_CACHE[(objectid(vs), :drawn, x)][2]
+        before = (host(:clock), host(:u))
+        n = 4 * Threads.nthreads()
+        ens = solve(
+            EnsembleProblem(prob), SequentialCPM(), EnsembleThreads(); trajectories = n
+        )
+        for i in 1:n
+            fresh = PottsProblem(sys, rr_op(), (0, 2); seed = 1, replica = i)
+            @test rd_same(ens.u[i].prob.u0, fresh.u0)
+            @test rd_same(ens.u[i].u[end], solve(fresh, SequentialCPM()).u[end])
+        end
+        # each column's host function is built once per model
+        @test (host(:clock), host(:u)) === before
+    end
+end
+
 @testitem "random and position defaults: refusals" setup = [RandomDefaultsSetup] tags = [
     :potts, :symbolic,
 ] begin
@@ -403,6 +619,66 @@ end
         @test rd_compile_error(bad(:sitereads), "reads `s0`")
         @test rd_compile_error(bad(:clear), "cleared on ownership change")
         @test rd_compile_error(bad(:init), "@initialization_equations read `iu`")
+        # read through the rate of a `D(x)` or through an algebraic variable
+        @potts_model RDInitRate begin
+            @structural_parameters case = :none
+            @kinds medium A
+            @variables begin
+                du(cell) = case === :none ? 0.5 : rand()
+                x(cell) = 1.0
+                al(cell)
+                iy(cell)
+            end
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 16.0)^2
+            @equations begin
+                D(x) ~ -du * x
+                al ~ 2du
+            end
+            if case === :alg
+                @initialization_equations iy ~ al
+            else
+                @initialization_equations iy ~ D(x)
+            end
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        # an operating-point value of an algebraic variable (D-170) whose definition reads
+        # a drawn variable (through another algebraic variable): refused at build time
+        @potts_model RDAlgebraic begin
+            @kinds medium A
+            @variables begin
+                du(cell) = rand()
+                k(cell)                                 # solved for from `a2`'s value
+                a1(cell)
+                a2(cell)
+            end
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 16.0)^2
+            @equations begin
+                a1 ~ du + k
+                a2 ~ 2a1
+            end
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        σa = zeros(Int32, 16, 16)
+        σa[3:6, 3:6] .= 1
+        alg = RDAlgebraic(; name = :al)
+        @test_throws "algebraic variable `a2`" PottsProblem(
+            alg, [ownership => σa, :a2 => 4.0], (0, 1)
+        )
+        @test_throws "reads `du`" PottsProblem(alg, [ownership => σa, :a2 => 4.0], (0, 1))
+        pa = PottsProblem(alg, [ownership => σa], (0, 1))
+        @test_throws "algebraic variable `a2`" remake(
+            pa; u0 = [ownership => σa, :a2 => 4.0]
+        )
+        # negative controls: `du` given (nothing drawn), and no algebraic value given
+        q = PottsProblem(alg, [ownership => σa, :a2 => 4.0, :du => 0.5], (0, 1))
+        @test q.drawn == Symbol[] && Array(q.u0.cell.k)[1] ≈ 1.5
+        @test pa.drawn == [:du]
+        rate(case) = () -> mtkcompile(RDInitRate(; name = :ir, case))
+        @test mtkcompile(RDInitRate(; name = :ir)) isa Potts.CompiledPottsSystem
+        @test rd_compile_error(rate(:rate), "@initialization_equations read `du`")
+        @test rd_compile_error(rate(:alg), "@initialization_equations read `du`")
         # a reference takes a cell number
         @potts_model RDCellRef begin
             @kinds medium A

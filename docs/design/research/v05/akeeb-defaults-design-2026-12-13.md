@@ -1,7 +1,8 @@
 # #125 item 2: random cell defaults, `position` in site defaults, and the Akeeb migration (design note, D-397)
 
-Status: proposed, for the coordinator's review. No code is written yet. It is based on main
-4f70d6b94 and the D-397 text on `docs/d397-v05-rulings` (4a75b4ee8).
+Status: agreed (answers in §5). PR A (#296) implements §1 and is in review; its review
+fixes (2026-12-14) are noted where they change this text. PR B (Akeeb, §2) is stacked on
+it. Based on main 4f70d6b94 and the D-397 text on `docs/d397-v05-rulings` (4a75b4ee8).
 
 ## 1. The engine feature (PR A)
 
@@ -54,8 +55,9 @@ Status: proposed, for the coordinator's review. No code is written yet. It is ba
   This saves the model's draw counter, numbers the default's draws locally, and restores
   the counter. Adding a random default therefore leaves the address of every other draw
   in the model unchanged. For Akeeb, the `@divide` threshold keeps its stream.
-- **Evaluation.** One compiled host function per model that has random defaults, built
-  with `lower` like `_cell_default_inits` but in `Float64`. It binds `kind`, `id` and
+- **Evaluation.** One compiled host function per variable with a random default, built
+  once per model (cached under a lock, so the trajectories of a threaded ensemble share
+  it), with `lower` like `_cell_default_inits` but in `Float64`. It binds `kind`, `id` and
   `__draw = (key, 0, cell_entity(id, 1))`, and maps the stream to `Potts.init.<var>`. It
   loops over cells serially. It reads parameters, `kind`, `id` and `rand()`. A read of
   `volume` or of other variables is refused in v0.5. A model without random defaults
@@ -67,7 +69,9 @@ Status: proposed, for the coordinator's review. No code is written yet. It is ba
 - **Float32.** The default is evaluated in `Float64` (draws included) and stored as `T`,
   as today's defaults are. A Float32 problem's column is `Float32.(the Float64 problem's
   column)`. For Akeeb's integer clocks, the two are equal. A Float32 problem's parameters
-  are stored in Float32, so `rand() <= pp` differs between T only for a draw between
+  are stored in Float32, and the defaults read the parameters as the problem holds them
+  (in `T`, on every path: the constructor, `remake` with `u0` and the redraw; review fix).
+  So `rand() <= pp` differs between T only for a draw between
   `pp` and `Float32(pp)`, with probability |pp − Float32(pp)| ≤ 3e-8. That is 0 for
   pp = 0.5. No Float64 reaches device code,
   because none of this runs there.
@@ -387,14 +391,29 @@ This is where the change is. Over seeds 1:40 at 500 × 300 (46,760 followers), f
     record note, and the D-397 evidence lines.
   - Gate: in-process cost (or A/B).
 
-## 5. Decisions I need
+## 5. Decisions (answered)
 
-1. Should rekeying redraw the `drawn` columns, as I recommend, or keep the state and
-   document `u0` in `prob_func`?
-2. May `acceptance/voronoi_shapes_tests.jl:486–496` (and its comment at 72–73) join the
-   frozen commit? Without it, PR B cannot keep that test green.
-3. Should `rate` move to a kind default, as I recommend, or stay in `akeeb_state`?
-4. Should a random default in a model with `@create`/`@convert_sites` be refused in v0.5,
-   as I recommend, or should PR A add the device draw?
-5. Should `randn()` in defaults be included or left out (my default is out)?
-6. Gate for PR B: an in-process cost check, as in D-082, or an A/B?
+1. Rekeying redraws the `drawn` columns; a column given in the operating point is never
+   drawn again (agreed).
+2. `acceptance/voronoi_shapes_tests.jl:486–496` and its comment at 72–73 join PR B's
+   frozen commit (maintainer, 2026-12-14).
+3. `rate` moves to a kind default (agreed).
+4. A random default in a model with `@create`/`@convert_sites` is refused in v0.5, naming
+   0.6 (agreed).
+5. `randn()` is left out (agreed).
+6. PR B's gate follows D-390: the i173 code hash, main against the branch. Identical
+   Akeeb sweep and kernel code: the full gate, no A/B. Otherwise an A/B on akeeb_99x60
+   (CPU and ROCm) in the ab lane (agreed).
+
+Review of PR A (2026-12-14), the fixes:
+- the defaults read the parameters in `T` on every path (§1.2);
+- `remake` builds and redraws with the remade problem's functions and `solve` keywords
+  (`to` carries `f` and `kwargs`);
+- the host functions are cached once per model and variable (§1.2);
+- `u0 = nothing` or `missing` is no `u0`; a remade problem owns its `drawn` list;
+- a parameter in the operating point of `remake(prob; u0 = op)` with a value other than
+  the remade problem's is refused, naming `p = …`;
+- `@initialization_equations` that read a random default through `D(x)` or an algebraic
+  variable are refused, as direct reads are;
+- an operating-point value of an algebraic variable (D-170) whose definition reads a drawn
+  variable is refused when the state is built (a redraw would not solve it again).

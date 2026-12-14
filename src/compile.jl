@@ -1553,13 +1553,7 @@ const _CONVERT_SITE_BUILTINS = (_SITE_BUILTINS..., :from, :to)
 # variable's may read `position` (with parameters). Every other default is a number or an
 # expression of parameters (and `kind` for a cell variable, E1), as before.
 function _check_variable_defaults(sys::PottsSystem)
-    init_reads = Set{Symbol}()
-    for eq in _p(sys, :initialization_eqs), side in (eq.lhs, eq.rhs)
-        _walk(_unwrap(side)) do y
-            j = info(y)
-            j === nothing || push!(init_reads, j.name)
-        end
-    end
+    init_reads = _init_reads(sys)
     for x in _p(sys, :variables)
         i = info(x)
         d = i.default
@@ -1595,7 +1589,9 @@ function _check_variable_defaults(sys::PottsSystem)
             i.name in init_reads && throw(
                 PottsCompileError(
                     "$what draws `rand()`, and @initialization_equations read \
-                        `$(i.name)`; a variable read there needs a default without `rand()`"
+                        `$(i.name)` (directly, through the rate of a `D(x)` they read or \
+                        through an algebraic variable); a variable read there needs a \
+                        default without `rand()`"
                 )
             )
         end
@@ -1625,8 +1621,39 @@ function _check_variable_defaults(sys::PottsSystem)
     end
     return nothing
 end
-_has_draw_op(v::AbstractArray, op) = any(e -> _has_draw_op(e, op), v)
-_has_draw_op(v, op) = _is_symbolic(v) && _has_op(v, op)
+# The names `@initialization_equations` read: directly, through the rate of an ODE variable
+# whose `D(x)` they read, and through the definitions of algebraic variables (as they are
+# solved, `_compile_initialization`). A redraw (`remake` at another key) does not solve
+# them again, so none may read a random default.
+function _init_reads(sys::PottsSystem)
+    names = Set{Symbol}()
+    eqs = _p(sys, :initialization_eqs)
+    isempty(eqs) && return names
+    defs = Dict{Symbol, Any}(
+        info(o.lhs).name => _unwrap(o.rhs) for o in _algebraic_observed(sys)
+    )
+    rates = _init_rates(sys)
+    seen = Set{Symbol}()                  # the variables whose rate is walked
+    todo = Any[_unwrap(side) for eq in eqs for side in (eq.lhs, eq.rhs)]
+    while !isempty(todo)
+        _walk(pop!(todo)) do y
+            if iscall(y) && operation(y) isa Differential
+                j = info(_unwrap(arguments(y)[1]))
+                (j !== nothing && haskey(rates, j.name) && !(j.name in seen)) || return
+                push!(seen, j.name)
+                push!(todo, rates[j.name][2])
+                return
+            end
+            j = info(y)
+            (j === nothing || j.name in names) && return
+            push!(names, j.name)
+            haskey(defs, j.name) && push!(todo, defs[j.name])
+        end
+    end
+    return names
+end
+_has_draw_op(v::AbstractArray, op::F) where {F} = any(e -> _has_draw_op(e, op), v)
+_has_draw_op(v, op::F) where {F} = _is_symbolic(v) && _has_op(v, op)
 
 # Names, scopes and kinds of the `@convert_sites` passes: each pass is a phase of the MCS,
 # so its name is none of the canonical phases and no two passes share one; `from`/`to` are

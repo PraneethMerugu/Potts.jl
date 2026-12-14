@@ -269,9 +269,13 @@ function CorePotts.PottsProblem(
         )
     )
     key = CorePotts.RNGKey(seed, replica, repeat)
+    # the per-entity defaults read the problem's parameters (in `T`), as `remake` does
     st = _track_layout(
-        _ode_layout(_initial_state(c, opd, T, capacity, values, init; key), c, spec), c,
-        track
+        _ode_layout(
+            _initial_state(
+                c, opd, T, capacity, values, init; key, dvals = _parameter_dict(c, p)
+            ), c, spec
+        ), c, track
     )
     lat = core_lattice(_p(sys, :lattice))
     relations = _with_contact_pairs(
@@ -1588,7 +1592,7 @@ end
 function _initial_state(
         c::CompiledPottsSystem, opd, T, capacity,
         pvals = Dict{Any, Any}(), init = _init_options(nothing);
-        key::CorePotts.RNGKey
+        key::CorePotts.RNGKey, dvals = pvals
     )
     sys = getfield(c, :sys)
     haskey(opd, ownership) ||
@@ -1629,9 +1633,9 @@ function _initial_state(
         # default that draws `rand()` (cells) or reads `position` (sites) per entity, by
         # one compiled host function (D-397)
         v = if i.role === :cell && !given && _default_draws(i.default)
-            _drawn_column(c, i, kinds, pvals, key)
+            _drawn_column(c, i, kinds, dvals, key)
         elseif i.role === :site && !given && _reads_position(i.default)
-            _position_column(c, i, lat, pvals)
+            _position_column(c, i, lat, dvals)
         elseif i.role === :cell && !given && _kind_default(i.default)
             [
                 _evaluate(
@@ -1702,6 +1706,7 @@ function _initial_state(
         )
     end
     # `@initialization_equations` and operating-point values of algebraic variables (D-170)
+    _check_drawn_conditions(c, opd)
     _initialize!(c, opd, σ, kinds, ncell, cell, model, pvals, init)
     for x in _integrals(sys)
         push!(cell, _integral_name(x) => zeros(T, ncell))
@@ -1858,16 +1863,36 @@ function _initial_state(
 end
 
 # ---------------------------------------------------------------------------------------
-# Defaults evaluated per entity when the state is built (D-397). Each is compiled once into
-# a host function, lowered like the model's code in `Float64`, and run serially on the
-# host before any backend sees the state: the values are the same on every backend and
-# thread count, and a `Float32` problem stores the `Float64` values rounded. These
-# functions are not the run's code: they are not recorded (`_rgf`), so they enter neither
-# the fingerprint nor `generated_code`.
+# Defaults evaluated per entity when the state is built (D-397). Each variable's default is
+# compiled once per model into a host function, lowered like the model's code in `Float64`
+# with the problem's parameter values, and run serially on the host before any backend sees
+# the state: the values are the same on every backend and thread count, and a `Float32`
+# problem stores the `Float64` values rounded. These functions are not the run's code: they
+# are not recorded (`_rgf`), so they enter neither the fingerprint nor `generated_code`.
 
 _host_rgf(ex) = RuntimeGeneratedFunctions.drop_expr(
     RuntimeGeneratedFunctions.RuntimeGeneratedFunction(@__MODULE__, @__MODULE__, ex)
 )
+
+# The host functions, built once per model's variable list and variable (`kind`: `:drawn`
+# or `:position`), under one lock: the trajectories of a threaded ensemble draw their
+# columns at once, and lowering and building a function are not thread-safe. Keyed by the
+# list's identity, as `_DERIVATION_CACHE` (a dead list's entry is replaced).
+const _HOST_DEFAULT_CACHE = Dict{Tuple{UInt, Symbol, Symbol}, Tuple{WeakRef, Any}}()
+const _HOST_DEFAULT_LOCK = ReentrantLock()
+function _host_default(
+        build::F, c::CompiledPottsSystem, kind::Symbol, name::Symbol
+    ) where {F}
+    vs = _p(getfield(c, :sys), :variables)
+    return lock(_HOST_DEFAULT_LOCK) do
+        k = (objectid(vs), kind, name)
+        e = get(_HOST_DEFAULT_CACHE, k, nothing)
+        e !== nothing && e[1].value === vs && return e[2]
+        f = build()
+        _HOST_DEFAULT_CACHE[k] = (WeakRef(vs), f)
+        return f
+    end
+end
 
 # the parameter values of `pvals` (variable → value) by name, as the lowered code reads
 # them (`p.name`)
@@ -1883,48 +1908,51 @@ end
 # `draw(key, 0, cell_entity(c, 1), stream_id("Potts.init.<name>"), k - 1)`, in `Float64`
 # (cells are built at generation 1)
 function _drawn_column(c::CompiledPottsSystem, i, kinds, pvals, key::CorePotts.RNGKey)
-    stream = CorePotts.stream_id("Potts.init.$(i.name)")
-    env = LowerEnv(
-        Float64, :cell, Dict{Symbol, Any}(
-            :kind => :k, :id => :c,
-            :__draw => (:key, 0, :(CorePotts.cell_entity(c, 1))),
-            :__init_stream => stream
-        ), getfield(c, :gather_names)
-    )
-    f = _host_rgf(
-        :(
-            (p, key, kinds) -> begin
-                out = Vector{Float64}(undef, length(kinds))
-                for c in eachindex(kinds)
-                    k = kinds[c]
-                    out[c] = Float64($(lower(i.default, env)))
-                end
-                return out
-            end
+    f = _host_default(c, :drawn, i.name) do
+        env = LowerEnv(
+            Float64, :cell, Dict{Symbol, Any}(
+                :kind => :k, :id => :c,
+                :__draw => (:key, 0, :(CorePotts.cell_entity(c, 1))),
+                :__init_stream => CorePotts.stream_id("Potts.init.$(i.name)")
+            ), getfield(c, :gather_names)
         )
-    )
+        _host_rgf(
+            :(
+                (p, key, kinds) -> begin
+                    out = Vector{Float64}(undef, length(kinds))
+                    for c in eachindex(kinds)
+                        k = kinds[c]
+                        out[c] = Float64($(lower(i.default, env)))
+                    end
+                    return out
+                end
+            )
+        )
+    end
     return f(_default_params(c, pvals), key, Int32.(kinds))
 end
 
 # The array of site variable `i`, whose default reads `position`, over the lattice `lat`
 # (the position as the model's code reads it: embedded, times the spacing), in `Float64`
 function _position_column(c::CompiledPottsSystem, i, lat, pvals)
-    env = LowerEnv(
-        Float64, :site,
-        Dict{Symbol, Any}(:position => :(Potts._position(Float64, ctx, s))),
-        getfield(c, :gather_names)
-    )
-    f = _host_rgf(
-        :(
-            (p, ctx, n) -> begin
-                out = Vector{Float64}(undef, n)
-                for s in 1:n
-                    out[s] = Float64($(lower(i.default, env)))
-                end
-                return out
-            end
+    f = _host_default(c, :position, i.name) do
+        env = LowerEnv(
+            Float64, :site,
+            Dict{Symbol, Any}(:position => :(Potts._position(Float64, ctx, s))),
+            getfield(c, :gather_names)
         )
-    )
+        _host_rgf(
+            :(
+                (p, ctx, n) -> begin
+                    out = Vector{Float64}(undef, n)
+                    for s in 1:n
+                        out[s] = Float64($(lower(i.default, env)))
+                    end
+                    return out
+                end
+            )
+        )
+    end
     h = _p(getfield(c, :sys), :lattice).spacing
     ctx = h === nothing ? (; lattice = lat) : (; lattice = lat, spacing = map(Float64, h))
     return reshape(f(_default_params(c, pvals), ctx, prod(lat.dims)), lat.dims)
@@ -1939,6 +1967,44 @@ function _drawn_names(c::CompiledPottsSystem, opd)
             if info(x).role === :cell && !haskey(opd, _unwrap(x)) &&
             _default_draws(info(x).default)
     ]
+end
+
+# An operating-point value of an algebraic variable (D-170) is solved for when the state is
+# built, from the variable's definition. A redraw (`remake` at another key) does not solve
+# it again, so a definition that reads a drawn variable (directly or through other algebraic
+# variables) is refused.
+function _check_drawn_conditions(c::CompiledPottsSystem, opd)
+    sys = getfield(c, :sys)
+    alg = _algebraic_observed(sys)
+    any(o -> haskey(opd, _unwrap(o.lhs)), alg) || return nothing
+    drawn = Set(_drawn_names(c, opd))
+    isempty(drawn) && return nothing
+    defs = Dict{Symbol, Any}(info(o.lhs).name => _unwrap(o.rhs) for o in alg)
+    for o in alg
+        haskey(opd, _unwrap(o.lhs)) || continue
+        y = info(o.lhs).name
+        seen = Set{Symbol}([y])
+        todo = Any[defs[y]]
+        while !isempty(todo)
+            _walk(pop!(todo)) do z
+                j = info(z)
+                (j === nothing || j.name in seen) && return
+                push!(seen, j.name)
+                j.name in drawn && throw(
+                    ArgumentError(
+                        "the operating point gives the algebraic variable `$y` a value, \
+                            which is solved for from its definition when the state is \
+                            built; the definition reads `$(j.name)`, whose default draws \
+                            `rand()` and is drawn again by `remake` at another key, which \
+                            does not solve it again. Give `$(j.name)` in the operating \
+                            point too, or leave `$y` out of it"
+                    )
+                )
+                haskey(defs, j.name) && push!(todo, defs[j.name])
+            end
+        end
+    end
+    return nothing
 end
 
 # The rings of lagged cell variables, built at full capacity (free slots hold zeros), with
@@ -2596,13 +2662,15 @@ end
 CorePotts.check_initializealg(::PottsModelInfo, a) = (_init_options(a); nothing)
 
 # `kw`: the remade problem's keywords (its `initializealg`); `to`: the remade problem's
-# `p`, `seed`, `replica` and `repeat` (`nothing`: the problem's own), which the defaults and
-# the at-init phases of the new state read
+# `p`, `seed`, `replica`, `repeat`, `f` and `kwargs` (`nothing`: the problem's own, with
+# `kw`), which the defaults and the at-init phases of the new state read
 function CorePotts.remake_state(
         info::PottsModelInfo, prob, u0::_SymbolicMap,
         kw = prob.kwargs; to = nothing
     )
-    to = to === nothing ? (; prob.p, prob.seed, prob.replica, prob.repeat) : to
+    if to === nothing
+        to = (; prob.p, prob.seed, prob.replica, prob.repeat, prob.f, kwargs = kw)
+    end
     any(x -> _has_dual(last(x)), u0) && throw(
         ArgumentError(
             "`remake(prob; u0 = …)` takes plain values: give initial " *
@@ -2611,6 +2679,7 @@ function CorePotts.remake_state(
         )
     )
     opd = _operating_point(getfield(info.csys, :sys), u0)
+    _check_remake_parameters(info, opd, to.p)
     # keep the old capacity and the old number of free slots (room for divisions)
     old = length(prob.u0.cell.kind)
     free = count(iszero, prob.u0.cell.volume)
@@ -2624,10 +2693,38 @@ function CorePotts.remake_state(
         ),
         info.csys, info.solvers
     )
-    st = _host_init!(
-        prob.f, st, to.p, info.ctx, to.seed, to.replica, to.repeat, prob.kwargs
-    )
+    st = _host_init!(to.f, st, to.p, info.ctx, to.seed, to.replica, to.repeat, to.kwargs)
     return CorePotts.DrawnState(st, _drawn_names(info.csys, opd))
+end
+
+# A parameter in the operating point of `remake(prob; u0 = op)`: the remade problem takes
+# its parameters from `p` (else the problem's), so a value there that differs from the
+# remade problem's would be dropped, and is refused naming `p = …`. An equal value (an
+# operating point reused from the constructor) is accepted.
+function _check_remake_parameters(mi::PottsModelInfo, opd, p)
+    sys = getfield(mi.csys, :sys)
+    values = _parameter_dict(mi.csys, p)
+    for x in _p(sys, :parameters)
+        u = _unwrap(x)
+        haskey(opd, u) || continue
+        i = info(x)
+        same = try
+            v = _evaluate(_table_change(sys, i, opd[u], values[u]), values)
+            isequal(_param_value_unchecked(mi.T, v, i), values[u])
+        catch err
+            err isa ArgumentError || rethrow()
+            false
+        end
+        same || throw(
+            ArgumentError(
+                "`remake(prob; u0 = …)`: the operating point gives parameter \
+                    `$(i.name)` a value other than the remade problem's; a remade problem \
+                    takes its parameters from `p`: give `remake(prob; u0 = …, \
+                    p = [:$(i.name) => …])`"
+            )
+        )
+    end
+    return nothing
 end
 
 # `remake` with another seed, replica or repeat and the problem's own state: the cell
@@ -2670,5 +2767,5 @@ function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState,
         copy(u0.ownership), NamedTuple(cell), map(copy, u0.site), map(copy, u0.model),
         merge(map(copy, u0.history), NamedTuple(history))
     )
-    return _host_init!(prob.f, st, to.p, m.ctx, to.seed, to.replica, to.repeat, prob.kwargs)
+    return _host_init!(to.f, st, to.p, m.ctx, to.seed, to.replica, to.repeat, to.kwargs)
 end
