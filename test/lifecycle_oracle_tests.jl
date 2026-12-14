@@ -16,8 +16,9 @@
 # device. The recount (shared/lifecycle_oracle_recount.jl) is independent of the tracker
 # code.
 #
-# Known failures on `main` are `@test_broken` (`known_broken`: #252). Pending: the per-pair
-# contact store under the lifecycle and the conversion passes (refused until #215).
+# Known failures on `main` are `@test_broken` (`known_broken`; none since the #252 fix).
+# Pending: the per-pair contact store under the lifecycle and the conversion passes
+# (refused until #215).
 
 @testitem "lifecycle oracle: the recount detects a wrong tracker" setup = [
     LifecycleOracleSetup,
@@ -27,7 +28,7 @@
     # the oracle, and each tracker column off at one live cell (a flag flipped, a number
     # off by one; the cluster totals at the cell's root) fails it, as does a root label
     # of 0 or a root that is not its own root. Three fixtures on the three lattices; the
-    # declared fixture in Float32, whose minima are exact (`known_broken`).
+    # declared fixture in Float32 (since the #252 fix its Float64 minima are exact too).
     cols = Dict(
         :volume => (:volume,), :moments => (:m1, :m2, :anchor), :surface => (:surface,),
         :euler => (:euler,), :euler_full => (:euler_full,),
@@ -208,7 +209,7 @@ end
     # store rows with the rows of σ (`same_store`), with every other tracker; then turn
     # `@test_broken` into `@test`. The DSL refuses `interfaces` off 2D lattices
     # (src/compile.jl `_check_interface_term`): the 3D case is the CorePotts fixture, in
-    # Float32, whose site minima are exact (#252 breaks the Float64 ones).
+    # Float32 (since the #252 fix its Float64 site minima are exact too).
     L2 = LATTICES[1:2]
     @testset "$name, $(lat[1]), $(nameof(typeof(alg)))" for (name, lats, T) in (
                 (:life, L2, Float64), (:create, L2, Float64), (:convert, L2, Float64),
