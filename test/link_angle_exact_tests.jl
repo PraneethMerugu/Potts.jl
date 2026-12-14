@@ -12,9 +12,13 @@ using Potts: CorePotts, PottsCompileError
 using Random: Xoshiro
 
 const NMODEL = Ref(0)
-# A chain model: cells near 25 sites, an ordered relationship `chain`, the energy terms
-# `body` (a `quote` of `domain => energy` lines) and the lattice `lattice`
-function chain_model(body; lattice = :(Lattice((40, 24); boundary = Closed())), extra = ())
+# A chain model: cells near 25 sites, an ordered relationship `chain` (unordered when
+# `ordered = false`), the energy terms `body` (a `quote` of `domain => energy` lines) and the
+# lattice `lattice`
+function chain_model(
+        body; lattice = :(Lattice((40, 24); boundary = Closed())), extra = (),
+        ordered = true
+    )
     m = Module()
     Core.eval(m, :(using Potts))
     name = Symbol(:LinkExact, NMODEL[] += 1)
@@ -27,7 +31,7 @@ function chain_model(body; lattice = :(Lattice((40, 24); boundary = Closed())), 
                     V₀ = 25.0
                 end
                 @variables y(cell) = 0.0
-                @relationship chain(cell, cell) ordered = true
+                @relationship chain(cell, cell) ordered = $ordered
                 @lattice $lattice
                 $(extra...)
                 @energy begin
@@ -316,6 +320,96 @@ end
             worst = max(worst, abs(energy_change(prob, u, prop) - dtot) / tol)
         end
         @test worst <= 1
+    end
+end
+
+@testitem "link terms: the order of `a` and `b` (D-398)" setup = [
+    LinkExactSetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # each cell its own `y`, so a term that reads `y[a]` and not `y[b]` sees the order
+    Y = [1.0, 4.0, 2.0, 8.0, 3.0, 5.0]
+    # a chain whose links run from the lower cell and from the higher one: 3 → 1 → 2 → 4 →
+    # 6 → 5
+    MIXED = [(3, 1), (1, 2), (2, 4), (4, 6), (6, 5)]
+    function problem(body; ordered, links = MIXED)
+        sys = chain_model(body; ordered)
+        op = [ownership => zigzag((40, 24)), :chain => links, :y => Y]
+        return PottsProblem(sys, op, (0, 4))
+    end
+    lat(prob) = prob.lattice
+    dist(prob, u, p, q) = CorePotts.centroid_distance(Float64, u.cell, lat(prob), p, q)
+    alive(u, c) = u.cell.volume[c] > 0
+    # Σ over the alive links (p, q) of f(p, q) d_pq, written here
+    function H(prob, u, f)
+        return sum(
+            f(p, q) * dist(prob, u, p, q) for (p, q) in MIXED if alive(u, p) && alive(u, q);
+            init = 0.0
+        )
+    end
+    # the largest error of the link energy of `prob` (its energy with k = 0 taken away),
+    # in the total energy and in ΔH, against `H` with `f`
+    function oracle(prob, f)
+        flat = remake(prob; p = [:k => 0.0])
+        total = ΔH = 0.0
+        for (u, prop) in copies(prob)
+            a = after(prob, u, prop)
+            total = max(
+                total, abs(total_energy(prob, u) - total_energy(flat, u) - H(prob, u, f))
+            )
+            d = energy_change(prob, u, prop) - energy_change(flat, u, prop)
+            ΔH = max(ΔH, abs(d - (H(prob, a, f) - H(prob, u, f))))
+        end
+        return (; total, ΔH)
+    end
+    term = quote
+        links(chain) => k * y[a] * distance
+    end
+    # an unordered relationship: the mean of both orders
+    @testset "an unordered relationship" begin
+        prob = problem(term; ordered = false)
+        r = oracle(prob, (p, q) -> (Y[p] + Y[q]) / 2)
+        @test r.total < 1.0e-8
+        @test r.ΔH < 1.0e-8
+        @test selfcheck(prob, copies(prob)).worst < 1.0e-8
+    end
+    # a chain: `a` is the predecessor, also where the copy's cell is a link's successor,
+    # and where the predecessor has the higher number
+    @testset "a chain" begin
+        prob = problem(term; ordered = true)
+        r = oracle(prob, (p, q) -> Y[p])
+        @test r.total < 1.0e-8
+        @test r.ΔH < 1.0e-8
+        pairs = copies(prob)
+        @test selfcheck(prob, pairs).worst < 1.0e-8
+        # copies of the head 3 (only a predecessor) and of the tail 5 (only a successor)
+        @test count(((_, p),) -> 3 in (p.old, p.new), pairs) > 5
+        @test count(((_, p),) -> 5 in (p.old, p.new), pairs) > 5
+    end
+    # after-copy values on both sides of an uneven chain term
+    @testset "a chain, after-copy values" begin
+        prob = problem(
+            quote
+                links(chain) => k * (eccentricity[a] + volume[b] / 25) * distance
+            end; ordered = true
+        )
+        r = selfcheck(prob, copies(prob))
+        @test r.finite && r.worst < 1.0e-8
+    end
+    # which terms count as symmetric: those keep their code
+    @testset "symmetric terms" begin
+        for (E, sym) in (
+                (:(k * y[a] * distance), false),
+                (:(k * (y[a] + y[b]) * distance), true),
+                (:(k * y[a] * y[b] * distance), true),
+                (:(k * (y[a] - y[b])^2 * distance), true),
+                (:(k * (y[a] - y[b]) * distance), false),
+            )
+            sys = chain_model(Expr(:block, :(links(chain) => $E)))
+            e = only(e for e in Potts._p(sys, :energies) if e.domain isa Potts.EdgeDomain)
+            @test Potts._symmetric_ends(e.expr) == sym
+        end
     end
 end
 
