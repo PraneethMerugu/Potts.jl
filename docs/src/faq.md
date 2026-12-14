@@ -3,10 +3,12 @@
 ## Questions
 
 **Why is the first run of a session slow?**
-Julia compiles code the first time it runs. `PottsProblem` also generates and compiles code
-for your model. The first problem of a fresh session takes about a minute. Later problems of
-the same model, `remake`, and new solves take a fraction of a second. Keep one Julia session
-open while you work (the REPL, a notebook, or VS Code).
+Julia compiles code the first time it runs. The first `using Potts` after an install or an
+update of the packages compiles them, which takes several minutes. `PottsProblem` also
+generates and compiles code for your model. The first problem of a fresh session takes
+about a minute. Later problems of the same model, `remake`, and new solves take a fraction
+of a second. Keep one Julia session open while you work (the REPL, a notebook, or VS
+Code).
 
 **How long is a Monte Carlo step in real time?**
 One MCS (Monte Carlo step) is one copy attempt per site. Its biological duration depends on

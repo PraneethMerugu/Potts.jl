@@ -12,6 +12,9 @@ The tutorial uses these packages:
 - MakiePotts and CairoMakie, for the video;
 - OrdinaryDiffEqTsit5, for the last step.
 
+The [installation](@ref "Installation") gives the first three. Add the solver packages
+that a page uses with `Pkg.add`, here `Pkg.add("OrdinaryDiffEqTsit5")`.
+
 ## Step 1: Write the PDE system
 
 1. Declare the coordinates, the parameters and the field.

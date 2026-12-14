@@ -14,6 +14,11 @@ grid:
 | `domain` | a `Bool` array, or a function `x -> condition`, restricting the lattice | whole box |
 | `geometry` | `Square()` (cubic in 3D) or `Hexagonal()` (2D) | `Square()` |
 
+`neighborhood` and `spacing` are keywords of `@lattice` only. The exported `Lattice`
+constructor, which builds a CorePotts lattice outside a model, takes `boundary`, `domain`
+and `geometry`. There, the neighborhood and the spacing are the `contact` and `spacing`
+keywords of the CorePotts `PottsProblem`.
+
 A closed boundary has no copies across it; fields have zero flux there. Sites outside a
 `domain` belong to no cell and act as a closed boundary for copies and fields.
 

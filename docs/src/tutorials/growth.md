@@ -95,8 +95,9 @@ ownership(sol_shipped.u[end]) == ownership(sol.u[end])
 
 ## Counting cells
 
-Dividing cells take new cell numbers. Cells that disappear keep their cell number with
-volume 0. So the live cells are those with a positive volume:
+Dividing cells take new cell numbers. A cell that disappears leaves its slot with volume 0
+until a later division reuses it (see [How a cell dies](#Cell-death) below). So the live
+cells are those with a positive volume:
 
 ```@example growth
 ncells = [count(>(0), v) for v in sol[:volume]]
@@ -142,7 +143,10 @@ nothing # hide
 ```
 
 - `@extend V_target, A₀, τ, β = base = GrowingMonolayer()` includes the base model and makes
-  its names usable here.
+  its names usable here. `base` is the variable (and the name) that holds the base model
+  while the extension is built. The names before it are the base's names that the new
+  sections read. The base's other names stay in the model, with their terms and updates,
+  but the new sections cannot use them (see [Extending a model](@ref "Extending a model")).
 - The new `@after_mcs` update of `V_target` **replaces** the base's (one equation per
   variable). `dying` is new.
 - `rand()` is a uniform random number. It is drawn fresh for every cell at every MCS from
@@ -150,6 +154,9 @@ nothing # hide
 - `deaths(model)` is one number for the whole model. Its update counts the cells that
   started dying in this MCS (a fold over the cells with a condition). It adds them up, so
   it counts every death of the run.
+- In a fold over `cells`, a bare cell quantity is the value of the cell that the fold
+  visits: `dying` in `count(true for c in cells if (dying > 0) && …)` is the `dying` of each
+  cell `c` in turn. The name `c` only marks the fold: the body does not have to use it.
 
 This extension starts from four cells (a `Tiling` layout, see [Tutorial 4](@ref
 tutorial-layouts)). With four cells, the colony survives early deaths:
@@ -180,7 +187,7 @@ fig
 !!! note "How a cell dies"
     A cell is gone when it has no site left. Any rule that drives its volume to zero does
     it: a zero target, as here, or a contact term that makes the cell lose every copy. The
-    dead cell's number is then free, and a later division may give it to a daughter.
+    dead cell's slot keeps volume 0 until a later division gives it to a daughter.
     So count deaths as they happen (as `deaths` does), not from the dead cells of a saved
     state.
 
@@ -189,7 +196,9 @@ fig
 
 !!! details "Advanced: more division rules"
     - `when` can use any cell quantity, `mcs` and `rand()`:
-      `when = (clock > 75 + 50 * rand()) && (volume > V_max)`.
+      `when = (clock > 75 + 50 * rand()) && (volume > V_max)`. Here `clock` is a cell
+      variable of the model (`@variables clock(cell) = 0.0`, with an update that advances
+      it), not a built-in.
     - `Every(n)` after the domain checks a rule only every `n` MCS:
       `@divide cells(cell) Every(10) when = …`.
     - `along` also takes `minor_axis()` (across the long axis, the default) or

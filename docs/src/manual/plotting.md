@@ -110,3 +110,16 @@ nothing # hide
 
 3D states are drawn as 2D slices: `renderframe(u, RenderRequest(; extent = OrthogonalSlice(3, k)))`
 is the plane `z = k`.
+
+For a 3D view, use a Makie backend that draws in 3D, such as GLMakie (CairoMakie does not
+draw volumes). `MakiePotts.pottsvolume(renderframe(sol))` draws a whole 3D frame
+([experimental](@ref experimental-api)). Makie's own `volume` draws the surface of a set of
+sites, here the sites of the first cell kind:
+
+```julia
+using GLMakie
+u = sol.u[end]
+σ, k = ownership(u), cell_kinds(u)
+mask = Float32[σ[i] != 0 && k[σ[i]] == 1 for i in CartesianIndices(σ)]
+volume(mask; algorithm = :iso, isovalue = 0.5, isorange = 0.1)
+```

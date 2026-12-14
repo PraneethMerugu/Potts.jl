@@ -16,7 +16,7 @@ sol = solve(prob, SequentialCPM(); saveat = 2)
 record_potts("cell_sorting.mp4", sol; framerate = 15) # a video of the sorting
 ```
 
-This repository holds four Julia packages:
+This repository holds six Julia packages:
 
 | Package | Path | What it is |
 |---|---|---|
@@ -24,6 +24,8 @@ This repository holds four Julia packages:
 | **CorePotts** | `lib/CorePotts` | The numerical layer: lattices, `SequentialCPM` and `CheckerboardCPM`, solutions, ensembles, callbacks, GPU kernels |
 | **PottsModels** | `lib/PottsModels` | Published models as ordinary `@potts_model` constructors, with reproductions |
 | **MakiePotts** | `lib/MakiePotts` | Plotting of states and solutions with Makie |
+| **LatticePDE** | `lib/LatticePDE` | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice |
+| **LatticeFields** | `lib/LatticeFields` | The field grids, stencils and solvers that LatticePDE and CorePotts use |
 
 ## Install
 
@@ -31,14 +33,18 @@ The packages are not registered yet. With Julia 1.12:
 
 ```bash
 git clone https://github.com/PraneethMerugu/Potts.jl
+julia --project=.   # this folder's project, not the global environment
 ```
 
 ```julia
 using Pkg
 Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts")])
-Pkg.add("CairoMakie")   # a Makie backend, for figures and videos
+             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts"),
+             PackageSpec(path = "Potts.jl/lib/LatticePDE")])
+Pkg.add(["CairoMakie", "ModelingToolkitBase"])   # a Makie backend; the equations of fields
 ```
+
+The first `using Potts` after the install compiles the packages for several minutes.
 
 GPU runs use any KernelAbstractions backend (Metal is tested): load the backend package and
 pass `backend = MetalBackend()` to `solve`.

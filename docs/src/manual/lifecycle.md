@@ -428,7 +428,7 @@ sol = solve(PottsProblem(apoptosis, op, (0, 100); seed = 1), SequentialCPM(); sa
 ```
 
 Cells 1 and 2 are doomed at MCS 20 and gone soon after. A dead cell has volume 0 and drops out of
-energies, folds and plots. Its number becomes free: a later division may reuse it for a
+energies, folds and plots. Its slot keeps volume 0 until a later division reuses it for a
 daughter (which starts from the parent's state), so count deaths when they happen, for
 example with a `model` variable updated in `@after_mcs` (see [Tutorial 3](@ref
 tutorial-growth)), not by counting empty cells in a saved state. `@constraint no_extinction` forbids

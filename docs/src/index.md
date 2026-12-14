@@ -33,18 +33,28 @@ not registered yet, so you install them from a clone of the repository. In a ter
 
 ```
 git clone https://github.com/PraneethMerugu/Potts.jl
+julia --project=.
 ```
 
-Then start Julia in the same folder and run:
+`--project=.` makes the folder you are in the project of the Julia session. The packages go
+into that project, not into your global environment, so they do not change other work.
+Start Julia this way each time you use them. In a session that is already open,
+`using Pkg; Pkg.activate(".")` does the same. Then run:
 
 ```
 using Pkg
 Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts")])
-Pkg.add("CairoMakie")
+             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts"),
+             PackageSpec(path = "Potts.jl/lib/LatticePDE")])
+Pkg.add(["CairoMakie", "ModelingToolkitBase"])
 ```
 
-The repository holds four packages:
+The first `using Potts` after the install compiles the packages. This takes several minutes
+(about 4.5 minutes in one measurement) and prints almost nothing, so let it run. It happens
+once, and again after an update of the packages. The first problem that you build in a
+session then takes about a minute to compile its model.
+
+The repository holds six packages:
 
 | Package | What it is |
 |---|---|
@@ -52,6 +62,8 @@ The repository holds four packages:
 | **CorePotts** | The numerical layer: lattices, solvers, solutions, ensembles, callbacks, GPU kernels. |
 | **PottsModels** | Published models as ordinary `@potts_model` constructors. |
 | **MakiePotts** | Plotting of states and solutions with [Makie](https://docs.makie.org). |
+| **LatticePDE** | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice (see [Fields](@ref fields-getting-started)). |
+| **LatticeFields** | The field grids, stencils and solvers that LatticePDE and CorePotts use. |
 
 ## A complete example
 

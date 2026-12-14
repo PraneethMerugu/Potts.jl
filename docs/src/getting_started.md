@@ -205,7 +205,16 @@ nothing # hide
 The dark cells (blue) gather into a growing cluster. The light cells (green) cover them.
 
 For a single picture, `renderframe` turns one saved state into a frame, and `pottsplot`
-draws it: `pottsplot(renderframe(sol.u[end]))`.
+draws it. The cells are outlined (`boundaries = false` turns the outlines off).
+`potts_legend` adds a legend of the kinds. It numbers them in the order of `@kinds` after
+the medium (Kind 1 = dark, Kind 2 = light). Makie's `save` writes the figure to a file:
+
+```@example start
+fig, ax, plt = pottsplot(renderframe(sol.u[end]); figure = (; size = (420, 340)))
+potts_legend(fig[1, 2], plt)
+save("sorting.png", fig)
+fig
+```
 
 Our run stops at 200 of the paper's MCS. The run below is the same model, run as long as in
 the paper (10⁴ of its MCS). We made it offline:
