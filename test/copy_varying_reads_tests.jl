@@ -5,9 +5,9 @@
 # which every copy of its cell changes, is refused there, as an `@on_copy`-written cell
 # variable is. Each refusal has a valid control: a static cell variable, a descriptor kept
 # in a cell variable between sweeps, the descriptor in a cell term, and a population fold
-# over the descriptor (exact, D-041).
+# over the descriptor (exact, D-041). A descriptor beside a fold is still refused.
 
-@testitem "link and angle terms: copy-varying reads are refused (#232)" tags = [
+@testitem "link, angle, contact, site terms: copy-varying reads refused (#232)" tags = [
     :potts, :symbolic,
 ] begin
     using Potts
@@ -16,7 +16,7 @@
     function build(body)
         m = Module()
         Core.eval(m, :(using Potts))
-        name = Symbol(:LinkAngleReads, nmodel[] += 1)
+        name = Symbol(:CopyVaryingReads, nmodel[] += 1)
         return mtkcompile(
             Core.eval(
                 m, quote
@@ -52,8 +52,10 @@
     says(e, words...) = e isa PottsCompileError &&
         all(w -> occursin(w, sprint(showerror, e)), words)
 
+    names = (:eccentricity, :orientation, :major_length, :minor_length, :polar_moment)
+    @test Set(Potts._SHAPE_NAMES) == Set(names)
     @testset "a shape descriptor in a link term" begin
-        for n in (:eccentricity, :orientation, :major_length, :minor_length, :polar_moment)
+        for n in names
             e = refusal(
                 quote
                     @energy links(chain) => $n[a] * (distance - 5)^2
@@ -61,6 +63,13 @@
             )
             @test says(e, "`$n` changes with every copy", "a link term", "@after_mcs")
         end
+        # read bare, it gets the same message
+        e = refusal(
+            quote
+                @energy links(chain) => eccentricity * (distance - 5)^2
+            end
+        )
+        @test says(e, "`eccentricity` changes with every copy", "a link term", "@after_mcs")
     end
     @testset "a shape descriptor in an angle term" begin
         e = refusal(
@@ -79,7 +88,7 @@
     # the same in a contact term: a copy changes the cell's shape and the cost of all its
     # contacts, but ΔH sees only the pairs at the target
     @testset "a shape descriptor in a contact term" begin
-        for n in (:eccentricity, :orientation, :major_length, :minor_length, :polar_moment)
+        for n in names
             e = refusal(
                 quote
                     @energy contacts => 2.0 * $n[owner] * (owner != neighbor_owner)
@@ -96,6 +105,28 @@
             end
         )
         @test says(e, "`eccentricity` changes with every copy", "a site term")
+    end
+    # a descriptor beside a population fold, in a product: the fold does not hide it
+    @testset "a shape descriptor times a population fold" begin
+        fold = :(mean(volume for c in cells))
+        cases = (
+            "a link term" => quote
+                @energy links(chain) => 2.0 * eccentricity[a] * $fold
+            end,
+            "an angle term" => quote
+                @energy angles(chain) => eccentricity[pivot] * $fold * curvature
+            end,
+            "a contact term" => quote
+                @energy contacts => eccentricity[owner] * $fold * (owner != neighbor_owner)
+            end,
+            "a site term" => quote
+                @energy sites => eccentricity[owner] * $fold
+            end,
+        )
+        for (what, body) in cases
+            e = refusal(body)
+            @test says(e, "`eccentricity` changes with every copy", what)
+        end
     end
     @testset "an @on_copy-written cell variable in a link or angle term" begin
         oncopy = :(@on_copy y[new] ~ y[old] + 1.0)
@@ -145,13 +176,26 @@
             end
         ) isa Potts.CompiledPottsSystem
         # a population fold over the descriptor (a snapshot per MCS, exact, D-041) in link,
-        # angle and contact terms
+        # angle, contact and site terms
         @test build(
             quote
                 @energy links(chain) => mean(eccentricity for c in cells) * (distance - 5)^2
+            end
+        ) isa Potts.CompiledPottsSystem
+        @test build(
+            quote
                 @energy angles(chain) => mean(major_length for c in cells) * curvature
+            end
+        ) isa Potts.CompiledPottsSystem
+        @test build(
+            quote
                 @energy contacts => mean(eccentricity for c in cells) *
                     (owner != neighbor_owner)
+            end
+        ) isa Potts.CompiledPottsSystem
+        @test build(
+            quote
+                @energy sites => 0.5 * mean(eccentricity for c in cells)
             end
         ) isa Potts.CompiledPottsSystem
         # the descriptor in a cell term (ΔH uses its value after the copy)
