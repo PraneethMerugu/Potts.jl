@@ -28,7 +28,7 @@ renderframe(saved_state, request;
 ```
 
 Site-channel arrays must cover the complete saved domain and are projected by
-the same `FullDomain` or `OrthogonalSlice` mapping as ownership. Cell and medium
+the same `MakiePotts.FullDomain` or `OrthogonalSlice` mapping as ownership. Cell and medium
 channels remain generation-aware or domain-ID-keyed dictionaries. Each returned
 frame defensively owns its projected data.
 

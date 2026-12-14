@@ -65,5 +65,20 @@ end
             )
             @test Base.isexported(MakiePotts, n) && isdefined(user, n)
         end
+        # the whole export list: a name added to or dropped from `export` shows here
+        exported = (
+            :PottsRenderFrame, :RenderOwner, :CellSite, :MediumSite, :ObstacleSite,
+            :RenderCellIdentity, :RenderCellMetadata, :RenderGeometry, :frame_size,
+            :frame_geometry, :OrthogonalSlice, :RenderChannel, :SiteChannelKey,
+            :RenderRequest, :renderframe, :renderframes, :KindEncoding,
+            :CellIdentityEncoding, :ChannelEncoding, :PottsPlot, :pottsplot, :pottsplot!,
+            :PottsBoundaries, :pottsboundaries, :pottsboundaries!, :PottsVolume,
+            :pottsvolume, :pottsvolume!, :potts_theme, :potts_legend, :inspection_label,
+            :record_potts, :PottsExplorer, :explore_potts, :FieldPlot, :fieldplot,
+            :fieldplot!, :record_field,
+        )
+        @test length(exported) == 38
+        isexp(n) = n !== :MakiePotts && Base.isexported(MakiePotts, n)
+        @test Set(filter(isexp, names(MakiePotts))) == Set(exported)
     end
 end

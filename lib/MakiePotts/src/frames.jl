@@ -332,6 +332,8 @@ None public. Use the accessors above.
 ```jldoctest
 julia> using MakiePotts
 
+julia> using MakiePotts: frame_mcs
+
 julia> c, m = RenderOwner(CellSite, 1), RenderOwner(MediumSite, 1);
 
 julia> cell = RenderCellMetadata(RenderCellIdentity(1, 1), 1);
@@ -673,6 +675,8 @@ that throws is reported as an issue, not rethrown (except for fatal errors such 
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: render_frame_conformance
 
 julia> m = RenderOwner(MediumSite, 1);
 
