@@ -483,6 +483,7 @@ function _renumber_draws(sys::PottsSystem, base::PottsSystem)
         _walk_all(x) do y
             iscall(y) && operation(y) === random_uniform || return
             k = Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[1])))
+            k < 0 && return                     # a default's own draw (`_init_draws`)
             sub[y] = _unwrap(random_uniform(Num(k + off)))
         end
         return isempty(sub) ? x : Symbolics.substitute(x, sub; fold = Val(false))

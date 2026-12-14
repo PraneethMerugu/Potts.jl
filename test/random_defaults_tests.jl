@@ -1,0 +1,495 @@
+# Defaults evaluated per entity when the state is built (D-397): `rand()` and `rand(set)` in
+# a cell variable's default, drawn once per cell at the address `draw(RNGKey(seed, replica,
+# repeat), 0, cell_entity(id, 1), stream_id("Potts.init.<x>"), k)`, and `position` in a
+# site variable's default. Their law against an oracle written with `CorePotts.draw`, their
+# reproducibility, the model's draw numbers they leave alone, the `remake` contract (the
+# remade problem's parameters and key, the drawn columns drawn again at another key) and
+# the refusals.
+
+@testsetup module RandomDefaultsSetup
+using Potts, Test
+using Potts: CorePotts
+isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
+using Statistics: mean, cor
+
+# every site its own cell: `n` cells of kinds alternating A, B
+function rd_op(nx, ny; kinds = [isodd(c) ? :A : :B for c in 1:(nx * ny)])
+    return Any[ownership => reshape(Int32.(1:(nx * ny)), nx, ny), kind => kinds]
+end
+
+@potts_model RandDefaults begin
+    @kinds medium A B
+    @parameters pp = 0.5
+    @variables begin
+        u(cell) = rand()
+        r(cell) = rand(0:74)
+        # the Akeeb clock: kind-conditional, two draws in source order
+        c(cell) = ifelse(kind == A, ifelse(rand() <= pp, rand(0:74), -1.0), -1.0)
+        w(cell) = rand(0:9) + rand()
+        z(cell) = 1.0
+    end
+    @lattice Lattice((200, 100))
+    @energy cells => (volume - 1.0)^2
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+# the oracle: draw `k` of variable `x`'s default for cell `id`
+function rd_u(x, id, k; seed = 0, replica = 0, repeat = 0)
+    key = CorePotts.RNGKey(seed, replica, repeat)
+    s = CorePotts.stream_id("Potts.init.$x")
+    w = CorePotts.draw(key, 0, CorePotts.cell_entity(id, 1), s, k)[1]
+    return CorePotts.uniform(Float64, w)
+end
+rd_index(u, n) = min(floor(Int, n * u), n - 1)
+
+# chi-square statistic of `xs` (integers 0:(n - 1)) against the uniform law, and its
+# 1 - 1e-3 quantile (Wilson-Hilferty)
+function rd_chisq(xs, n)
+    e = length(xs) / n
+    stat = sum((count(==(j), xs) - e)^2 / e for j in 0:(n - 1))
+    df = n - 1
+    q = df * (1 - 2 / (9df) + 3.090232306167813 * sqrt(2 / (9df)))^3
+    return stat, q
+end
+
+# a rule's draws, with an unused random default (`with = :default`), without it
+# (`:none`), or with one more rule draw before it (`:rule`, the negative control)
+@potts_model RandNumbering begin
+    @structural_parameters with = :default
+    @kinds medium A
+    @variables begin
+        x(cell) = with === :default ? rand() : 0.5
+        y(cell) = 0.0
+        e(cell) = 0.0
+    end
+    @lattice Lattice((16, 16))
+    @energy cells => (volume - 16.0)^2
+    if with === :rule
+        @after_mcs e ~ rand()
+    end
+    @after_mcs y ~ rand()
+    @divide cells(A) when = (volume >= 20) && (rand() < 0.2), along = RandomPlane()
+    @sweep Metropolis(; temperature = 4.0)
+end
+
+# `position` in site defaults, on the lattice `lat`
+@potts_model PosDefaults begin
+    @structural_parameters begin
+        geometry = Square()
+        spacing = nothing
+    end
+    @kinds medium A
+    @parameters a0 = 0.5
+    @variables begin
+        px(site) = 2position[1] + a0
+        cue(site) = position[2] - 1.0
+        plain(site) = 3.0
+    end
+    @lattice Lattice((12, 8); geometry, spacing)
+    @energy cells => (volume - 4.0)^2
+    @sweep Metropolis(; temperature = 1.0)
+end
+@potts_model PosDefaults3 begin
+    @kinds medium A
+    @variables pz(site) = position[3] + position[1]
+    @lattice Lattice((6, 5, 4))
+    @energy cells => (volume - 4.0)^2
+    @sweep Metropolis(; temperature = 1.0)
+end
+
+# the `remake` contract: a drawn column with a lag ring and a previous-value snapshot, a
+# parameter default, a parameter the at-init phases read
+@potts_model RandRemake begin
+    @kinds medium A B
+    @parameters begin
+        c0 = 3.0
+        pp = 0.5
+    end
+    @variables begin
+        clock(cell) = ifelse(kind == A, ifelse(rand() <= pp, rand(0:74), -1.0), -1.0)
+        u(cell) = rand()
+        w(cell) = 2c0
+        lu(cell) = 0.0
+        n(cell) = 0.0
+    end
+    @lattice Lattice((24, 24))
+    @energy cells => (volume - 16.0)^2
+    @after_mcs begin
+        lu ~ lag(u, 2)
+        n ~ Pre(n) + u
+        u ~ Pre(u) + 0.0
+    end
+    @sweep Metropolis(; temperature = 2.0)
+end
+function rr_op(; kinds = [1, 2, 1, 2, 1, 2, 1, 2, 1])
+    σ = zeros(Int32, 24, 24)
+    for (c, (i, j)) in enumerate(Iterators.product(0:2, 0:2))
+        σ[(2 + 7i):(5 + 7i), (2 + 7j):(5 + 7j)] .= c
+    end
+    return Any[ownership => σ, kind => kinds]
+end
+
+# every array of two states, equal (NaN equal to NaN)
+function rd_same(a, b)
+    Array(a.ownership) == Array(b.ownership) || return false
+    for part in (:cell, :site, :model, :history)
+        x, y = getproperty(a, part), getproperty(b, part)
+        propertynames(x) == propertynames(y) || return false
+        for k in propertynames(x)
+            isequal(collect(getproperty(x, k)), collect(getproperty(y, k))) || return false
+        end
+    end
+    return true
+end
+
+function rd_compile_error(f, words)
+    return try
+        f()
+        false
+    catch err
+        e = err isa LoadError ? err.error : err
+        msg = sprint(showerror, e)
+        ok = e isa Potts.PottsCompileError && occursin(words, msg)
+        ok || @info "expected a PottsCompileError with \"$words\"" exception = e
+        ok
+    end
+end
+include(joinpath(@__DIR__, "shared", "export_visible.jl"))
+end
+
+@testitem "random cell defaults: the address and the law" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random cell defaults: the address and the law" begin
+        op = rd_op(200, 100)
+        prob = PottsProblem(RandDefaults(; name = :rd), op, (0, 1); seed = 11)
+        n = 20_000
+        kinds = [isodd(id) ? 1 : 2 for id in 1:n]
+        u, r, c, w, z = (
+            Array(getproperty(prob.u0.cell, x))[1:n] for x in (:u, :r, :c, :w, :z)
+        )
+        # every value is the oracle's
+        @test u == [rd_u(:u, id, 0; seed = 11) for id in 1:n]
+        @test r == [rd_index(rd_u(:r, id, 0; seed = 11), 75) for id in 1:n]
+        @test c == [
+            kinds[id] == 1 && rd_u(:c, id, 0; seed = 11) <= 0.5 ?
+                rd_index(rd_u(:c, id, 1; seed = 11), 75) : -1.0
+                for id in 1:n
+        ]
+        @test w == [
+            rd_index(rd_u(:w, id, 0; seed = 11), 10) + rd_u(:w, id, 1; seed = 11)
+                for id in 1:n
+        ]
+        @test all(==(1.0), z)
+        # the law: uniform on (0, 1) (50 bins) and on 0:74
+        s, q = rd_chisq([floor(Int, 50x) for x in u], 50)
+        @test s < q
+        s, q = rd_chisq(Int.(r), 75)
+        @test s < q
+        # kind-conditional: B cells keep -1; A cells are clocked with probability pp
+        @test all(==(-1.0), c[kinds .== 2])
+        a = c[kinds .== 1]
+        @test abs(mean(a .>= 0) - 0.5) < 4 * sqrt(0.25 / length(a))
+        s, q = rd_chisq(Int.(a[a .>= 0]), 75)
+        @test s < q
+        # two defaults, and two draws in one default, are uncorrelated
+        @test abs(cor(u, r)) < 4 / sqrt(n)
+        @test abs(cor(floor.(w), w .- floor.(w))) < 4 / sqrt(n)
+        @test 0 < minimum(u) && maximum(u) < 1
+        @test sort(unique(r)) == 0:74
+        # the columns given in the operating point are not drawn
+        given = PottsProblem(
+            RandDefaults(; name = :rd), [op; :u => 0.25], (0, 1); seed = 11
+        )
+        @test all(==(0.25), Array(given.u0.cell.u)[1:n])
+        @test Array(given.u0.cell.r) == Array(prob.u0.cell.r)
+        @test given.drawn == [:r, :c, :w] && prob.drawn == [:u, :r, :c, :w]
+    end
+end
+
+@testitem "random cell defaults: one column per key, Float32 rounds it" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random cell defaults: one column per key, Float32 rounds it" begin
+        op = rd_op(200, 100)
+        sys = RandDefaults(; name = :rd)
+        col(; T = Float64, kw...) = Array(PottsProblem(sys, op, (0, 1); T, kw...).u0.cell.c)
+        base = col(; seed = 4, replica = 2, repeat = 1)
+        @test col(; seed = 4, replica = 2, repeat = 1) == base
+        @test col(; seed = 5, replica = 2, repeat = 1) != base
+        @test col(; seed = 4, replica = 3, repeat = 1) != base
+        @test col(; seed = 4, replica = 2, repeat = 2) != base
+        @test col(; T = Float32, seed = 4, replica = 2, repeat = 1) == Float32.(base)
+        u64 = Array(PottsProblem(sys, op, (0, 1); seed = 4).u0.cell.u)
+        u32 = Array(PottsProblem(sys, op, (0, 1); seed = 4, T = Float32).u0.cell.u)
+        @test eltype(u32) === Float32 && u32 == Float32.(u64)
+    end
+end
+
+@testitem "random cell defaults leave the model's draw numbers" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random cell defaults leave the model's draw numbers" begin
+        σ = zeros(Int32, 16, 16)
+        σ[3:6, 3:6] .= 1
+        σ[9:12, 9:12] .= 2
+        op = [ownership => σ, kind => [1, 1]]
+        run(with) = solve(
+            PottsProblem(
+                RandNumbering(; name = :n, with), op, (0, 30); seed = 3, capacity = 8
+            ),
+            SequentialCPM()
+        ).u[end]
+        a, b, c = run(:default), run(:none), run(:rule)
+        @test Array(a.ownership) == Array(b.ownership)
+        @test Array(a.cell.y) == Array(b.cell.y)
+        @test Array(a.cell.kind) == Array(b.cell.kind)
+        # the negative control: a draw that does take a number moves the others
+        @test Array(c.cell.y) != Array(b.cell.y)
+    end
+end
+
+@testitem "position in a site default" setup = [RandomDefaultsSetup] tags = [
+    :potts, :symbolic,
+] begin
+    @testset "position in a site default" begin
+        σ = zeros(Int32, 12, 8)
+        σ[3:4, 3:4] .= 1
+        for (geometry, spacing) in (
+                (Square(), nothing), (Hexagonal(), nothing), (Square(), (0.5, 0.25)),
+            )
+            prob = PottsProblem(
+                PosDefaults(; name = :pd, geometry, spacing), [ownership => σ], (0, 1)
+            )
+            h = spacing === nothing ? (1.0, 1.0) : spacing
+            cl = CorePotts.Lattice((12, 8); geometry)
+            for I in CartesianIndices((12, 8))
+                e = CorePotts.embed(cl, Float64.(Tuple(I))) .* h
+                @test prob.u0.site.px[I] == 2e[1] + 0.5
+                @test prob.u0.site.cue[I] == e[2] - 1.0
+            end
+            @test all(==(3.0), prob.u0.site.plain)
+        end
+        # a parameter given in the operating point
+        op = [ownership => σ, :a0 => 2.0]
+        prob = PottsProblem(PosDefaults(; name = :pd), op, (0, 1))
+        @test prob.u0.site.px[3, 1] == 8.0
+        # 3D, and given in the operating point
+        σ3 = zeros(Int32, 6, 5, 4)
+        σ3[2:3, 2:3, 2:3] .= 1
+        p3 = PottsProblem(PosDefaults3(; name = :p3), [ownership => σ3], (0, 1))
+        @test p3.u0.site.pz == [Float64(k + i) for i in 1:6, j in 1:5, k in 1:4]
+        g = PottsProblem(PosDefaults3(; name = :p3), [ownership => σ3, :pz => 1.0], (0, 1))
+        @test all(==(1.0), g.u0.site.pz)
+    end
+end
+
+@testitem "remake builds the state with the remade problem's p and key" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "remake builds the state with the remade problem's p and key" begin
+        sys = RandRemake(; name = :rr)
+        prob = PottsProblem(sys, rr_op(), (0, 4); seed = 1)
+        # a default that reads a parameter takes the new value
+        q = remake(prob; u0 = rr_op(), p = [:c0 => 5.0])
+        @test all(==(10.0), Array(q.u0.cell.w)[1:9])
+        # a new key draws the new state's columns at that key
+        q = remake(prob; u0 = rr_op(), seed = 9, p = [:pp => 0.9])
+        fresh = PottsProblem(sys, [rr_op(); :pp => 0.9], (0, 4); seed = 9)
+        @test rd_same(q.u0, fresh.u0)
+        @test q.drawn == [:clock, :u]
+        # a state given as a state is not drawn again
+        s = remake(prob; u0 = deepcopy(prob.u0), seed = 2)
+        @test s.drawn == Symbol[]
+        @test rd_same(s.u0, prob.u0)
+        @test rd_same(remake(s; seed = 3).u0, s.u0)
+    end
+end
+
+@testitem "remake at another key draws the drawn columns again" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "remake at another key draws the drawn columns again" begin
+        sys = RandRemake(; name = :rr)
+        prob = PottsProblem(sys, rr_op(), (0, 4); seed = 1)
+        # the state of a fresh build at the new key, field by field (snapshots, rings)
+        for kw in ((; seed = 7), (; replica = 3), (; repeat = 2), (; seed = 7, replica = 1))
+            q = remake(prob; kw...)
+            fresh = PottsProblem(sys, rr_op(), (0, 4); seed = 1, kw...)
+            @test rd_same(q.u0, fresh.u0)
+            @test q.drawn == prob.drawn
+            @test solve(q, SequentialCPM()).u[end].cell.n ==
+                solve(fresh, SequentialCPM()).u[end].cell.n
+        end
+        # the problem's own state is not changed
+        @test rd_same(prob.u0, PottsProblem(sys, rr_op(), (0, 4); seed = 1).u0)
+        # a column given in the operating point is never drawn again
+        given = PottsProblem(sys, [rr_op(); :clock => fill(5.0, 9)], (0, 4); seed = 1)
+        @test given.drawn == [:u]
+        g = remake(given; seed = 8)
+        @test Array(g.u0.cell.clock)[1:9] == fill(5.0, 9)
+        @test Array(g.u0.cell.u) != Array(given.u0.cell.u)
+        # `p` alone keeps the state; the same key draws nothing
+        @test remake(prob; p = [:pp => 0.1]).u0.cell.clock == prob.u0.cell.clock
+        @test remake(prob; seed = 1).u0.cell.u == prob.u0.cell.u
+    end
+end
+
+@testitem "ensembles of a model with random defaults" setup = [RandomDefaultsSetup] tags = [
+    :potts, :symbolic,
+] begin
+    @testset "ensembles of a model with random defaults" begin
+        sys = RandRemake(; name = :rr)
+        prob = PottsProblem(sys, rr_op(), (0, 2); seed = 1)
+        clocks(ens) = [Array(s.prob.u0.cell.u)[1:9] for s in ens.u]
+        # replicas (the default `prob_func`): each its own draws
+        ens = solve(
+            EnsembleProblem(prob), SequentialCPM(), EnsembleSerial(); trajectories = 4
+        )
+        @test length(unique(clocks(ens))) == 4
+        # a `prob_func` that changes the seed: trajectory i is the problem at seed 10 + i
+        bys = solve(
+            EnsembleProblem(
+                prob; prob_func = (p, ctx) -> remake(p; seed = 10 + ctx.sim_id)
+            ),
+            SequentialCPM(), EnsembleSerial(); trajectories = 4
+        )
+        @test length(unique(clocks(bys))) == 4
+        for i in 1:4
+            fresh = PottsProblem(sys, rr_op(), (0, 2); seed = 10 + i)
+            @test clocks(bys)[i] == Array(fresh.u0.cell.u)[1:9]
+        end
+        # two problems with the same seed draw the same values
+        @test rd_same(
+            PottsProblem(sys, rr_op(), (0, 2); seed = 5).u0,
+            PottsProblem(sys, rr_op(), (0, 2); seed = 5).u0
+        )
+    end
+end
+
+@testitem "random and position defaults: refusals" setup = [RandomDefaultsSetup] tags = [
+    :potts, :symbolic,
+] begin
+    @testset "random and position defaults: refusals" begin
+        @potts_model RDBad begin
+            @structural_parameters case = :site
+            @kinds medium A B
+            @parameters k = 1.0
+            @variables begin
+                s(site) = case === :site ? rand() : 0.0
+                m(model) = case === :model ? rand() : 0.0
+                cp(cell) = case === :cellpos ? position[1] : 0.0
+                f(field) = case === :field ? position[1] : 0.0
+                cv(cell) = case === :reads ? volume * rand() : 0.0
+                s0(site) = 1.0
+                s1(site) = case === :sitereads ? position[1] + s0 : 0.0
+                sc(site) = case === :clear ? position[1] : 0.0,
+                    [clear_on_ownership_change = true]
+                iu(cell) = case === :init ? rand() : k
+                iy(cell)
+            end
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 16.0)^2
+            @initialization_equations iy ~ iu + 1
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        bad(case) = () -> mtkcompile(RDBad(; name = :b, case))
+        @test mtkcompile(RDBad(; name = :b, case = :none)) isa Potts.CompiledPottsSystem
+        @test rd_compile_error(bad(:site), "only a cell variable's default may draw")
+        @test rd_compile_error(bad(:model), "only a cell variable's default may draw")
+        @test rd_compile_error(bad(:cellpos), "only a site variable's default may read it")
+        @test rd_compile_error(bad(:field), "only a site variable's default may read it")
+        @test rd_compile_error(bad(:reads), "reads `volume`")
+        @test rd_compile_error(bad(:sitereads), "reads `s0`")
+        @test rd_compile_error(bad(:clear), "cleared on ownership change")
+        @test rd_compile_error(bad(:init), "@initialization_equations read `iu`")
+        # a reference takes a cell number
+        @potts_model RDCellRef begin
+            @kinds medium A
+            @variables partner(cell)::CellRef = rand(0:2)
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 16.0)^2
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        @test_throws "a `CellRef` defaults to a cell id or 0" RDCellRef(; name = :r)
+        # `randn()`: refused where the default is written
+        @potts_model RDRandn begin
+            @kinds medium A
+            @variables g(cell) = randn()
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 16.0)^2
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        @test_throws "`randn()` is not available in a variable's default" RDRandn(;
+            name = :g
+        )
+        # a model that makes cells during a run: refused, naming 0.6
+        @potts_model RDCreate begin
+            @kinds medium A B
+            @variables begin
+                cu(cell) = rand()
+            end
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 16.0)^2
+            @create B when = mcs == 2, at = Sphere((8.0, 8.0), 2.5)
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        @test rd_compile_error(() -> mtkcompile(RDCreate(; name = :c)), "planned for 0.6")
+        @test rd_compile_error(() -> mtkcompile(RDCreate(; name = :c)), "@create")
+        @potts_model RDConvert begin
+            @kinds medium cytoplasm lamellipodium
+            @variables begin
+                sub(site) = 0.0
+                cu(cell) = rand()
+            end
+            @lattice Lattice((24, 24); boundary = Closed(), neighborhood = Moore(1))
+            @energy cells => (volume - 16.0)^2
+            @convert_sites protrusion clusters(cytoplasm) begin
+                to = sibling(lamellipodium)
+                at = sub > 0.5
+                p = 0.0
+            end
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        @test rd_compile_error(() -> mtkcompile(RDConvert(; name = :v)), "@convert_sites")
+        # a random default read through a reference: a dead referent has no value
+        @potts_model RDRef begin
+            @kinds medium A
+            @variables begin
+                ru(cell) = rand()
+                partner(cell)::CellRef
+                y(cell) = 0.0
+            end
+            @lattice Lattice((16, 16))
+            @energy cells => (volume - 16.0)^2
+            @after_mcs y ~ ru[partner]
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        σ = zeros(Int32, 16, 16)
+        σ[3:6, 3:6] .= 1
+        σ[9:12, 9:12] .= 2
+        @test rd_compile_error(
+            () -> PottsProblem(
+                RDRef(; name = :r), [ownership => σ, :partner => [2, 1]], (0, 1)
+            ), "drawn once per cell"
+        )
+    end
+end
+
+@testitem "random cell defaults on the device" setup = [RandomDefaultsSetup] tags = [
+    :potts, :gpu, :device,
+] begin
+    @testset "random cell defaults on the device" begin
+        backend = PottsDevices.device_backend()
+        sys = RandRemake(; name = :rr)
+        prob = PottsProblem(sys, rr_op(), (0, 3); seed = 6, T = Float32)
+        integ = init(prob, CheckerboardCPM(); backend)
+        for x in (:clock, :u)
+            @test Array(getproperty(integ.state.cell, x)) ==
+                Array(getproperty(prob.u0.cell, x))
+        end
+        cpu = PottsProblem(sys, rr_op(), (0, 3); seed = 6)
+        @test Array(prob.u0.cell.clock) == Float32.(Array(cpu.u0.cell.clock))
+        @test Symbol(solve(prob, CheckerboardCPM(); backend).retcode) === :Success
+    end
+end

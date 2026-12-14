@@ -949,7 +949,12 @@ mutable struct _Build
     count::Int
     dim::Int
     enter::Bool
+    # inside a variable's default (`_init_draws`): its draws, numbered -1, -2, … there and
+    # not in `count`
+    indefault::Bool
+    initcount::Int
 end
+_Build(count, dim, enter) = _Build(count, dim, enter, false, 0)
 const _BUILD = Base.ScopedValues.ScopedValue{Union{Nothing, _Build}}(nothing)
 """The current build's state (task-local outside a constructor, e.g. at the REPL)."""
 function _build()
@@ -980,6 +985,26 @@ function _nested(f, args...; kws...)
 end
 _set_dim!(d) = (_build().dim = d)
 _next_number!() = (_build().count += 1)
+
+"""
+`f()`, a variable's default, with its draws numbered within it (-1, -2, … in order) and
+not counted among the model's draws (D-397). A default's `k`-th draw is addressed by its
+variable's `Potts.init.<name>` stream and `k - 1`, so a random default never moves the
+address of another draw.
+"""
+function _init_draws(f)
+    b = _build()
+    was, n = b.indefault, b.initcount
+    b.indefault, b.initcount = true, 0
+    try
+        return f()
+    finally
+        b.indefault, b.initcount = was, n
+    end
+end
+# the number of a new `rand()` draw: the model's next, or (in a default) the default's next
+_draw_number!() = (b = _build(); b.indefault ? -(b.initcount += 1) : _next_number!())
+_in_default() = _build().indefault
 function _lattice_dim()
     if (d = _build().dim) > 0
         return d
@@ -1261,9 +1286,10 @@ Symbolics.@register_symbolic random_uniform(n)
 `rand()` inside a model: a uniform draw in (0, 1), fresh per MCS and per cell (or site),
 from its own counter-based stream (reproducible on any backend and schedule). Available in
 updates, equations, division conditions and rules; not in energies, drives or constraints
-(a random ΔH would break detailed balance).
+(a random ΔH would break detailed balance). In a cell variable's default
+(`clock(cell) = rand(0:74)`) it is drawn once per cell when the state is built (D-397).
 """
-_rand() = random_uniform(Num(_next_number!()))
+_rand() = random_uniform(Num(_draw_number!()))
 
 # ---------------------------------------------------------------------------------------
 # Helpers the macro rewrites user syntax into

@@ -101,6 +101,50 @@ Options go in brackets after the default. The field options (`bounds`, `lattice_
 A vector variable `p(cell)[1:2] = [0.0, 0.0]` has components `p_1`, `p_2`; `p ~ …`, `Pre(p)`,
 `dot`, `norm` and `normalize` work component-wise.
 
+## Initial values that differ per cell or per site
+
+A default is evaluated when the state is built (`PottsProblem(sys, op, tspan)`, or
+`remake(prob; u0 = op)`). A value in the operating point replaces it. Besides numbers and
+parameter expressions, two kinds of default give each entity its own value.
+
+**A cell variable's default may draw `rand()` or `rand(set)`.** It is drawn once per cell
+when the state is built, never during the run:
+
+```julia
+@parameters pp = 0.5
+@variables clock(cell) =
+    ifelse(kind == follower, ifelse(rand() <= pp, rand(0:74), -1.0), -1.0)
+```
+
+- Such a default may read parameters, kind tables, `kind` and `id`. It may not read
+  `volume` or other variables.
+- The draws have their own random stream per variable. Draw `k` of the default of `x` for
+  cell `id` is `draw(RNGKey(seed, replica, repeat), 0, cell_entity(id, 1),
+  stream_id("Potts.init.x"), k)`, with `k = 0, 1, …` in source order. Each value is a
+  function of the problem's `seed`, `replica` and `repeat`, the cell and the parameters.
+  So it is the same on the CPU and on every device, for any number of threads.
+- The default is evaluated in `Float64` and stored in the problem's type `T`.
+- The model's other draws keep their streams: adding a random default changes none of the
+  run's other draws.
+- `remake(prob; seed)`, `remake(prob; replica)` and `remake(prob; repeat)` without a
+  `u0` draw these columns again at the new key, as a state built at that key holds them.
+  Ensemble trajectories therefore each get their own draws. A column given in the
+  operating point is never drawn again. `remake(prob; p)` alone keeps the state.
+  `prob.drawn` lists the drawn columns.
+- In v0.5 a model with `@create` or `@convert_sites` cannot have a random default: a cell
+  made during the run takes its declared default in the run's kernels, where it cannot be
+  drawn yet (planned for 0.6). `randn()`, a random default on a `::CellRef` variable, and a
+  random default of a variable that `@initialization_equations` read are also refused.
+
+**A site variable's default may read `position`**, the site's coordinates (1-based, with
+the lattice spacing and the hexagonal embedding), and parameters:
+
+```julia
+@variables cue(site) = position[2] - 1.0
+```
+
+A site variable that is cleared on ownership change needs a number as its default.
+
 ## Initialization equations: `@initialization_equations`
 
 Some initial values follow from others: a target volume twice the starting volume, a

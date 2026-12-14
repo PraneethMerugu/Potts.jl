@@ -114,7 +114,7 @@ const MODEL_COMPILER_INTERFACE = (
     :atomic_add!, :cv_write!, :convert_slots_needed, :capacity_advice,
     :to_host, :report_run, :no_bias, :no_divide_rule, :no_transition_rule, :keep_kind,
     :no_remove_value, :no_remove_add,
-    :remake_function, :remake_parameters, :remake_state,
+    :remake_function, :remake_parameters, :remake_state, :redraw_state, :DrawnState,
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,
     :parameter_setter, :name_setter, :symbol_setter, :stream_id, :praw, :table_values,

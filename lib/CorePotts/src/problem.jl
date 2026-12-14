@@ -8,7 +8,7 @@ const STATUS_NONFINITE = UInt32(1)
     PottsProblem(f::CPMFunction, u0::CPMState, lattice::Lattice, tspan, p;
                  contact = Moore(1), proposal = VonNeumann(1), relations = (;),
                  spacing = nothing, frozen = nothing, seed = 0, replica = 0, repeat = 0,
-                 tangent = nothing, kwargs...)
+                 tangent = nothing, drawn = Symbol[], kwargs...)
 
 Construct a cellular Potts problem: the model `f`, the initial state `u0` on `lattice`, the
 time span and the parameters.
@@ -50,6 +50,9 @@ the state, and a different `frozen` mask is an `ArgumentError`.
 - `tangent = nothing`: a `CorePotts.ParameterTangent` that holds the parameters with
   derivative parts, for a run that differentiates its fields. `p` stays the primal object
   that the CPM reads, and the field groups also step the derivative parts along the run.
+- `drawn = Symbol[]`: the names of the cell columns of `u0` that the symbolic layer drew
+  from the random-stream address when it built the state. `remake` with another `seed`,
+  `replica` or `repeat` and no new `u0` draws them again ([`redraw_state`](@ref)).
 - `kwargs...`: `solve` keywords stored in `prob.kwargs`.
 
 # Examples
@@ -87,6 +90,8 @@ mutable struct PottsProblem{
     const repeat::UInt32
     const tangent::TG
     const kwargs::K                     # the problem's `solve` keywords (a NamedTuple)
+    # the cell columns of `u0` drawn from the stream address (`redraw_state`)
+    const drawn::Vector{Symbol}
 end
 
 # `?PottsProblem` lists the methods of a symbolic layer first (#265 F20): Potts's
@@ -114,12 +119,12 @@ function PottsProblem(
         f::CPMFunction, u0::CPMState, lattice::Lattice, tspan, p;
         contact = Moore(1), proposal = VonNeumann(1),
         relations = (;), spacing = nothing, frozen = nothing, seed = 0,
-        replica = 0, repeat = 0, tangent = nothing, kwargs...
+        replica = 0, repeat = 0, tangent = nothing, drawn = Symbol[], kwargs...
     )
     return _problem(
         f, u0, lattice, tspan, p, contact, proposal, relations,
         spacing, frozen, seed, replica, repeat, tangent,
-        NamedTuple(kwargs)
+        NamedTuple(kwargs), collect(Symbol, drawn)
     )
 end
 
@@ -132,7 +137,8 @@ Base.@nospecializeinfer function _problem(
         @nospecialize(contact),
         @nospecialize(proposal), @nospecialize(relations), @nospecialize(spacing),
         @nospecialize(frozen), seed, replica,
-        repeat, @nospecialize(tangent), @nospecialize(kwargs::NamedTuple)
+        repeat, @nospecialize(tangent), @nospecialize(kwargs::NamedTuple),
+        drawn::Vector{Symbol}
     )
     size(u0.ownership) == lattice.dims ||
         throw(ArgumentError("state size $(size(u0.ownership)) ≠ lattice $(lattice.dims)"))
@@ -174,7 +180,7 @@ Base.@nospecializeinfer function _problem(
     relation(proposal_relation(proposal), lattice)
     return PottsProblem(
         f, u0, lattice, relation(contact, lattice), proposal, rs, h, frozen, (t0, t1), p,
-        UInt64(seed), UInt32(replica), UInt32(repeat), tangent, kwargs
+        UInt64(seed), UInt32(replica), UInt32(repeat), tangent, kwargs, drawn
     )
 end
 
@@ -198,11 +204,13 @@ See also [`remake_state`](@ref), [`remake_tangent`](@ref).
 """
 remake_parameters(sys, prob, p) = p
 """
-    remake_state(sys, prob, u0, kwargs = prob.kwargs)
+    remake_state(sys, prob, u0, kwargs = prob.kwargs; to = nothing)
 
 Return the state of a problem remade with the `u0` given to `remake`.
 
-It is a hook for the symbolic layer. The default returns `u0` itself.
+It is a hook for the symbolic layer. The default returns `u0` itself. A method may return a
+[`DrawnState`](@ref): the state with the names of the cell columns it drew from the
+random-stream address, which the remade problem keeps (`prob.drawn`).
 
 # Arguments
 - `sys`: the model description (`prob.f.sys`).
@@ -210,12 +218,54 @@ It is a hook for the symbolic layer. The default returns `u0` itself.
 - `u0`: the state as the user gave it.
 - `kwargs`: the `solve` keywords of the remade problem.
 
+# Keywords
+- `to = nothing`: the remade problem's `(; p, seed, replica, repeat)`, which the new state
+  is built with. `nothing`: those of `prob`.
+
+# Returns
+- The state, or a `DrawnState`.
+
+See also [`remake_parameters`](@ref), [`redraw_state`](@ref).
+"""
+remake_state(sys, prob, u0, kwargs = prob.kwargs; to = nothing) = u0
+
+"""
+    DrawnState(state, drawn::Vector{Symbol})
+
+A state built by the symbolic layer ([`remake_state`](@ref)) with the names of its cell
+columns drawn from the random-stream address. `remake` stores `state` as the problem's
+`u0` and `drawn` as its `drawn`.
+"""
+struct DrawnState{S}
+    state::S
+    drawn::Vector{Symbol}
+end
+# a hook's state, and the drawn columns it reports (`missing`: none reported)
+_drawn_of(st::DrawnState) = (st.state, st.drawn)
+_drawn_of(st) = (st, missing)
+
+"""
+    redraw_state(sys, prob, u0, to)
+
+Return the state `u0` of `prob` with the cell columns `prob.drawn` drawn again for the
+remade problem `to = (; p, seed, replica, repeat)`.
+
+`remake` calls it when it keeps the problem's state and changes `seed`, `replica` or
+`repeat`, and `prob.drawn` is not empty. It is a hook for the symbolic layer. The default
+returns `u0` itself.
+
+# Arguments
+- `sys`: the model description (`prob.f.sys`).
+- `prob::PottsProblem`: the problem being remade.
+- `u0`: the state the remade problem keeps.
+- `to`: the remade problem's parameters and stream address.
+
 # Returns
 - The state.
 
-See also [`remake_parameters`](@ref).
+See also [`remake_state`](@ref).
 """
-remake_state(sys, prob, u0, kwargs = prob.kwargs) = u0
+redraw_state(sys, prob, u0, to) = u0
 """
     check_initializealg(sys, alg) -> nothing
 
@@ -398,19 +448,26 @@ Base.@nospecializeinfer function _remake(
         tangent = remake_tangent(f.sys, prob, pgiven, p)
     end
     frozen = prob.frozen
+    drawn = prob.drawn
+    to = (; p, seed = UInt64(seed), replica = UInt32(replica), repeat = UInt32(repeat))
     if u0 !== prob.u0
-        u0 = remake_state(f.sys, prob, u0, solvekw)
+        # the new state is built with the remade problem's parameters and stream address
+        u0, d = _drawn_of(remake_state(f.sys, prob, u0, solvekw; to))
+        drawn = d === missing ? Symbol[] : d
         # frozen kinds: the standard rule on the new state; else the static mask stays
         (k = frozen_kinds(f.sys)) === nothing || (frozen = _standard_frozen(k, u0))
         # (the initial fields' derivative parts were the old state's)
         tangent = without_initial(tangent)
     else
         u0 = relaid
+        # the problem's state at another stream address: its drawn columns drawn again
+        same = (to.seed, to.replica, to.repeat) == (prob.seed, prob.replica, prob.repeat)
+        (isempty(drawn) || same) || (u0 = redraw_state(f.sys, prob, u0, to))
     end
     return _problem(
         f, u0, prob.lattice, tspan, p, prob.contact,
         prob.proposal, prob.relations, prob.spacing, frozen,
-        seed, replica, repeat, tangent, solvekw
+        seed, replica, repeat, tangent, solvekw, drawn
     )
 end
 

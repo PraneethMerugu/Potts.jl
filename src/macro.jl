@@ -1252,7 +1252,11 @@ function _section!(parts, sec, args, ln = nothing)
             else
                 [Expr(:kw, o.args[1], o.args[2]) for o in opts.args]
             end
-            default === nothing || push!(kw, Expr(:kw, :default, default))
+            # a default is model code (`position[2]`); its draws are its own (D-397),
+            # numbered within it, not the model's
+            default === nothing || push!(
+                kw, Expr(:kw, :default, :($P._init_draws(() -> $(rewrite(default)))))
+            )
             if type !== nothing
                 range === nothing ||
                     throw(ArgumentError("variable `$k`: a typed variable (`::$type`) is a \

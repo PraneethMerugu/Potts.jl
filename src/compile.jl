@@ -1164,6 +1164,7 @@ function _compile_bound(
     # site conversion passes (R8, D-233)
     converts = _p(sys, :converts)
     _check_converts(sys)
+    _check_variable_defaults(sys)
     convert_exprs = Any[x for v in converts for x in _convert_exprs(v)]
 
     # one writer per target, phase and cadence (combine contributions with `+=`)
@@ -1546,6 +1547,86 @@ function _convert_exprs(v::ConvertSpec)
 end
 
 const _CONVERT_SITE_BUILTINS = (_SITE_BUILTINS..., :from, :to)
+
+# Variable defaults evaluated per entity when the state is built (D-397): a cell variable's
+# default may draw `rand()` (with parameters, kind tables, `kind` and `id`), a site
+# variable's may read `position` (with parameters). Every other default is a number or an
+# expression of parameters (and `kind` for a cell variable, E1), as before.
+function _check_variable_defaults(sys::PottsSystem)
+    init_reads = Set{Symbol}()
+    for eq in _p(sys, :initialization_eqs), side in (eq.lhs, eq.rhs)
+        _walk(_unwrap(side)) do y
+            j = info(y)
+            j === nothing || push!(init_reads, j.name)
+        end
+    end
+    for x in _p(sys, :variables)
+        i = info(x)
+        d = i.default
+        draws, pos = _default_draws(d), _reads_position(d)
+        draws || pos || continue
+        what = "the default of `$(i.name)($(i.role))`"
+        draws && i.role !== :cell && throw(
+            PottsCompileError(
+                "$what draws `rand()`; only a cell variable's default may draw (once per \
+                    cell, when the state is built)"
+            )
+        )
+        pos && i.role !== :site && throw(
+            PottsCompileError(
+                "$what reads `position`; only a site variable's default may read it"
+            )
+        )
+        if draws
+            (_has_draw_op(d, random_normal) || _has_draw_op(d, random_normal_above)) &&
+                throw(PottsCompileError("$what draws `randn()`; a default may draw \
+                    `rand()` or `rand(set)`"))
+            for (rules, name) in ((:creates, "@create"), (:converts, "@convert_sites"))
+                isempty(_p(sys, rules)) || throw(
+                    PottsCompileError(
+                        "$what draws `rand()`, and the model makes cells during a run \
+                            with $name: a new cell takes its declared default in the \
+                            run's kernels, where v0.5 cannot draw it (planned for 0.6); \
+                            give `$(i.name)` a default without `rand()`, or set it in \
+                            the rule"
+                    )
+                )
+            end
+            i.name in init_reads && throw(
+                PottsCompileError(
+                    "$what draws `rand()`, and @initialization_equations read \
+                        `$(i.name)`; a variable read there needs a default without `rand()`"
+                )
+            )
+        end
+        pos && get(i.options, :clear_on_ownership_change, false) === true &&
+            throw(PottsCompileError("$what reads `position`, and `$(i.name)` is cleared \
+                on ownership change, which resets it to a number; give it a number"))
+        # the quantities the default reads
+        allowed = i.role === :cell ? (:kind, :id) : (:position,)
+        for e in (d isa AbstractArray ? d : (d,))
+            _walk(e) do y
+                j = info(y)
+                j === nothing && return
+                (
+                    j.role === :param || j.role === :kindtable ||
+                        (j.role === :builtin && j.name in allowed)
+                ) && return
+                throw(
+                    PottsCompileError(
+                        "$what reads `$(j.name)`; a default that " *
+                            (draws ? "draws `rand()`" : "reads `position`") *
+                            " may read parameters, kind tables and " *
+                            join(("`$a`" for a in allowed), " and ")
+                    )
+                )
+            end
+        end
+    end
+    return nothing
+end
+_has_draw_op(v::AbstractArray, op) = any(e -> _has_draw_op(e, op), v)
+_has_draw_op(v, op) = _is_symbolic(v) && _has_op(v, op)
 
 # Names, scopes and kinds of the `@convert_sites` passes: each pass is a phase of the MCS,
 # so its name is none of the canonical phases and no two passes share one; `from`/`to` are

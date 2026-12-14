@@ -36,6 +36,9 @@ are errors when the model is built. Note that `randn(a, b)` is the mean and the 
 dimensions.
 """
 function _randn(args...; lower_bound = nothing)
+    _in_default() &&
+        throw(ArgumentError("`randn()` is not available in a variable's default; a cell \
+            variable's default may draw `rand()` or `rand(set)`"))
     isempty(args) && lower_bound === nothing && return random_normal(Num(_next_number!()))
     length(args) == 2 ||
         _rng_error(:randn, args, lower_bound === nothing ? (;) : (; lower_bound))
