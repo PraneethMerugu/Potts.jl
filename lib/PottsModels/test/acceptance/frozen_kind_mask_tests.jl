@@ -36,6 +36,7 @@
 @testsetup module FrozenKindMaskSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
+using Potts.CorePotts: EVENT_NONE, EVENT_TRANSITION
 const FROZEN_S = 20
 # the transition fires at the lifecycle of MCS 20
 const FROZEN_T1 = 60
