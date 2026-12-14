@@ -6,7 +6,8 @@
     GpuSetup,
 ] tags = [:potts, :gpu, :device] begin
     # chains of six cells in rows; the cells start at 25 sites and grow towards 30, so the
-    # descriptors, volumes and surfaces of the linked cells change through the run
+    # descriptors, volumes and surfaces of the linked cells change through the run. The
+    # link term reads `volume[a]` alone too, so `a` is the predecessor (D-398).
     @potts_model DeviceLinkExact begin
         @kinds medium seg
         @parameters begin
@@ -19,7 +20,7 @@
             cells => (volume - V₀)^2
             contacts => 4.0
             links(chain) => k * (eccentricity[a] + eccentricity[b]) * distance +
-                (volume[a] + volume[b]) / 30 * (distance - 5)^2
+                (volume[a] + volume[b]) / 30 * (distance - 5)^2 + volume[a] / 30 * distance
             angles(chain) => k * (major_length[pivot] / 10 + surface[a] / 100) * curvature^2
         end
         @sweep Metropolis(; temperature = 6.0)
