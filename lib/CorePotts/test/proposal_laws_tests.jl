@@ -6,6 +6,7 @@
 
 @testsetup module CP_laws
 using Test, CorePotts, StaticArrays, Statistics, Random, LinearAlgebra
+using CorePotts: contact_delta, volume_delta
 using SciMLBase: SciMLBase, ReturnCode, remake
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "devices.jl"))
 include("shared/gg_model.jl")

@@ -141,6 +141,14 @@ function corepotts_interface(x)
     return any(n -> getfield(CorePotts, n) === x, CorePotts.MODEL_COMPILER_INTERFACE)
 end
 
+# the CorePotts names that `using Potts` brings in (Potts re-exports the CorePotts exports)
+function corepotts_exported(x)
+    return any(names(CorePotts)) do n
+        Base.isexported(CorePotts, n) && isdefined(CorePotts, n) &&
+            getfield(CorePotts, n) === x
+    end
+end
+
 # The sections of LatticePDE's names on the fields API page (`fields/api.md`): the exported
 # names by topic; the public, unexported names are the interface for front ends.
 const LATTICEPDE_VOCABULARY = [

@@ -35,14 +35,14 @@ is refused, `BigFloat` included: kernels take isbits numbers only, so BigFloat s
 host-side setup (parameter defaults and values, rounded once to the compute type).
 After `discretize`, the eltype of `u0` (and Dual parameters) decide; see `remake`.
 
-A hexagonal grid (`Grid(dims; geometry = HEX)`, 2D, axial coordinates: the neighbors of
-`(q, r)` are `(q ± 1, r)`, `(q, r ± 1)`, `(q + 1, r − 1)` and `(q − 1, r + 1)`) lowers
-`laplacian(c)` to `2/(3h²) Σₙ (cₙ − c)` over the six neighbors (`h` the spacing of axis 1;
-the axes must have equal spacing). A neighbor outside the domain reads the site itself (zero
-flux); a neighbor outside the box reads the ghost of the face condition its link leaves
-through (a diagonal link `±(e₁ − e₂)` takes axis 1's face when it leaves along axis 1, else
-axis 2's), with the condition applied along the link in lattice units. Only `laplacian` is
-defined there.
+A hexagonal grid (`Grid(dims; geometry = LatticePDE.HEX)`, 2D, axial coordinates: the
+neighbors of `(q, r)` are `(q ± 1, r)`, `(q, r ± 1)`, `(q + 1, r − 1)` and `(q − 1, r + 1)`)
+lowers `laplacian(c)` to `2/(3h²) Σₙ (cₙ − c)` over the six neighbors (`h` the spacing of
+axis 1; the axes must have equal spacing). A neighbor outside the domain reads the site
+itself (zero flux); a neighbor outside the box reads the ghost of the face condition its
+link leaves through (a diagonal link `±(e₁ − e₂)` takes axis 1's face when it leaves along
+axis 1, else axis 2's), with the condition applied along the link in lattice units. Only
+`laplacian` is defined there.
 
 `domain` names a `Bool` input field (the variable `dom`, or its key `"dom"` or `:dom`) that
 marks an irregular domain inside the box; give its values like any input

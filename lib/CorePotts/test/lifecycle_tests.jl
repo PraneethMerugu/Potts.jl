@@ -2,6 +2,9 @@
 
 @testsetup module CP_lifecycle
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: EVENT_REMOVE, EVENT_NONE, EVENT_TRANSITION, EVENT_DIVIDE, contact_delta,
+    volume_delta, commit_volume!, commit_moments!, init_moments, init_clusters,
+    with_capacity, EVENT_DIVIDE_CLUSTER, AllMobile
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

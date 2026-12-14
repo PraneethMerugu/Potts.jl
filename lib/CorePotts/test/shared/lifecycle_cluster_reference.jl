@@ -37,6 +37,9 @@
 # dividing cluster by its root's rule; `root_first = false` gives the daughters in id
 # order.
 
+using CorePotts: min_image, recompute_cluster_volume, recompute_cluster_surface,
+    EVENT_DIVIDE_CLUSTER, EVENT_TRANSITION, EVENT_NONE, EVENT_REMOVE, EVENT_DIVIDE,
+    recompute_surface, recompute_contact_count
 const _RC = CorePotts
 
 """The cluster's moments about its root `r`'s anchor from the sites of `σ0`, with `cell`

@@ -1,7 +1,7 @@
 # `lattice_domain(t, (x, y), dims; spacing, tspan)` gives a PDESystem
 # the domain of its lattice (the discretization derives the spacing back from it), and `HEX`
-# is exported. Negative control at 8c3f01cf: `lattice_domain` is not
-# defined (11 of 11 checks fail or error) and `HEX` is not exported (2 of 2).
+# is public, not exported (D-397, audit row N19). Negative control at 8c3f01cf:
+# `lattice_domain` is not defined (11 of 11 checks fail or error).
 
 @testsetup module LP_latticedomain
 using Test, LatticePDE
@@ -99,14 +99,16 @@ end
     end
 end
 
-@testitem "HEX is exported" setup = [LP_latticedomain] tags = [
+@testitem "HEX is public, not exported" setup = [LP_latticedomain] tags = [
     :latticepde,
     :latticedomain,
 ] begin
-    @testset "HEX is exported" begin
-        @test Base.isexported(LatticePDE, :HEX)
+    @testset "HEX is public, not exported" begin
+        @test Base.ispublic(LatticePDE, :HEX) && !Base.isexported(LatticePDE, :HEX)
         m = Module(:TiHex)
         Core.eval(m, :(using LatticePDE))
-        @test Core.eval(m, :(Grid((4, 4); geometry = HEX).geometry)) == LatticeFields.IR.HEX
+        @test !isdefined(m, :HEX)
+        @test Core.eval(m, :(Grid((4, 4); geometry = LatticePDE.HEX).geometry)) ==
+            LatticeFields.IR.HEX
     end
 end

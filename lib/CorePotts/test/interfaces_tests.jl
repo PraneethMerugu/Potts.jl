@@ -7,6 +7,8 @@
 
 @testsetup module CP_interfaces
 using Test, CorePotts, Random
+using CorePotts: ContactPairs, init_moments, contact_pair_state, commit_volume!,
+    commit_moments!, commit_contact_pairs!
 using CorePotts: coordinates, linear_index, shift, min_image, eccentricity, orientation
 using JET: @test_opt
 include("shared/gg_model.jl")

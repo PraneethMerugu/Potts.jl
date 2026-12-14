@@ -3,6 +3,7 @@
 
 @testsetup module CP_sciml
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: with_capacity
 using SciMLBase: SciMLBase, ReturnCode, remake, solve, solve!, init, step!, reinit!
 const SII = CorePotts.SymbolicIndexingInterface
 using ForwardDiff: ForwardDiff, Dual

@@ -1,6 +1,9 @@
 # Hand-written CorePotts ports of the published models (small configurations): an
 # independent oracle for the generated code (test/symbolic.jl compares them exactly).
 using CorePotts, StaticArrays
+using CorePotts: contact_delta, volume_delta, chemotaxis_delta, commit_volume!,
+    commit_moments!, owner_kind, init_moments, surface_delta, surface_change,
+    commit_surface!, recompute_surface, EVENT_DIVIDE, EVENT_NONE, with_capacity
 
 endo(st, c) = c != 0 && @inbounds(st.cell.kind[c]) == 1
 function one_arc_connectivity(st, p, prop, ctx)

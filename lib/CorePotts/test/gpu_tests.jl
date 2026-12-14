@@ -4,6 +4,12 @@
 
 @testsetup module CP_gpu
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: init_moments, recompute_surface, commit_volume!, commit_surface!,
+    surface_change, commit_moments!, contact_delta, volume_delta, surface_delta,
+    history_buffer, EVENT_DIVIDE, EVENT_NONE, with_capacity, is_extension, chemotaxis_delta,
+    forbid_extinction, empty_links, add_link!, link_delta, empty_contacts, contact_measure,
+    init_clusters, recompute_cluster_volume, recompute_cluster_surface,
+    EVENT_DIVIDE_CLUSTER, EVENT_REMOVE, recompute_pieces, min_image
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

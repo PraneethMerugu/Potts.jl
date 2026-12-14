@@ -1,4 +1,7 @@
 # Definitions of compartments_tests.jl that other test files use.
+using CorePotts: contact_delta, volume_delta, cluster_volume_delta, cluster_surface_delta,
+    cluster_surface_change, commit_volume!, commit_cluster_volume!, commit_cluster_surface!,
+    commit_moments!, forbid_extinction, init_moments
 """Nucleus/cytoplasm pairs: a `side`-box of kind 1 with a central nucleus of kind 2."""
 function compartment_cells(dims, side, core)
     σ, kinds = blocks(dims, side; gap = 2)

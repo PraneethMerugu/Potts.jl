@@ -6,6 +6,7 @@
 @testsetup module FramesThreadsSetup
 using Test
 using CorePotts
+using CorePotts: contact_delta, volume_delta
 
 kindidx(st, c) = c == 0 ? 1 : Int(@inbounds st.cell.kind[c]) + 1
 function dH(st, p, prop, ctx)
@@ -57,6 +58,7 @@ end
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
     using CorePotts
+    using CorePotts: contact_delta, volume_delta
     prob = threads_problem()
     sol = solve(prob, SequentialCPM())
     w = SlowWriter()

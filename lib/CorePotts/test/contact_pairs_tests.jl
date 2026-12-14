@@ -6,6 +6,8 @@
 
 @testsetup module CP_contact_pairs
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: pair_slot, pair_contacts, pair_point, contact_pair_state, EVENT_NONE,
+    rebuild_trackers!, init_moments, ContactPairs
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift, min_image

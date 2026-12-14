@@ -1,4 +1,6 @@
 # Definitions of euler_tests.jl that other test files use.
+using CorePotts: commit_volume!, commit_moments!, commit_euler!, euler_change, EVENT_DIVIDE,
+    EVENT_NONE, init_moments, recompute_euler, with_capacity
 function euler_brute(X::AbstractArray{Bool}, adj, hex::Bool = false)
     N = ndims(X)
     L = size(X)

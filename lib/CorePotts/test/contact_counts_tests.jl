@@ -1,12 +1,13 @@
 # Contact counts with a kind predicate (D-150 G1, `src/contact_counts.jl`) and the normal
-# draws (`normal`, `bounded_normal`, the model status word): ordinary tests (D-048) against
-# a brute-force count from σ, on both algorithms and under the lifecycle.
+# draws (`gaussian`, `bounded_gaussian`, the model status word): ordinary tests (D-048)
+# against a brute-force count from σ, on both algorithms and under the lifecycle.
 
 # brute force: per cell, the pairs (s, s′) over `offs` with σ(s′) ≠ σ(s) and the partner's
 # kind (0 for the medium) in `kinds`
 
 @testsetup module CP_contact_counts
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: recompute_contact_count, recompute_surface, ContactCount, rebuild_trackers!
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift
@@ -85,14 +86,14 @@ end
     @testset "normal draws" begin
         key = RNGKey(11)
         z = [
-            CorePotts.normal(Float64, draw(key, 3, e, stream_id("t.normal")))
+            CorePotts.gaussian(Float64, draw(key, 3, e, stream_id("t.normal")))
                 for e in 1:20_000
         ]
         n = length(z)
         @test abs(sum(z) / n) < 4 / sqrt(n) && abs(var(z) - 1) < 4 * sqrt(2 / n)
         @test abs(count(x -> abs(x) > 1.959964, z) / n - 0.05) < 4 * sqrt(0.05 * 0.95 / n)
         z32 = [
-            CorePotts.normal(Float32, draw(key, 3, e, stream_id("t.normal")))
+            CorePotts.gaussian(Float32, draw(key, 3, e, stream_id("t.normal")))
                 for e in 1:2000
         ]
         @test eltype(z32) === Float32 && all(isfinite, z32) &&
@@ -100,7 +101,7 @@ end
         # bounded: the redraws stay on the address (local index = attempt), the bound holds
         status = zeros(UInt32, 1)
         b = [
-            CorePotts.bounded_normal(
+            CorePotts.bounded_gaussian(
                 Float64, key, 3, e, stream_id("t.b"), 2.0, 1.25, 0.0, status
             )
                 for e in 1:20_000
@@ -108,26 +109,24 @@ end
         @test all(>(0), b) && status[1] == 0
         # N(2, 1.25²) truncated at 0
         @test abs(sum(b) / length(b) - 2.1467) < 4 * 1.25 / sqrt(length(b))
-        @test b[1] == CorePotts.bounded_normal(
+        @test b[1] == CorePotts.bounded_gaussian(
             Float64, key, 3, 1, stream_id("t.b"), 2.0, 1.25, 0.0, nothing
         )
         # the first attempt is the unbounded draw's value when it is above the bound
-        first_ok = findfirst(
-            e -> 2.0 + 1.25 * CorePotts.normal(Float64, draw(key, 3, e, stream_id("t.b"))) >
-                0,
-            1:10
-        )
+        first_ok = findfirst(1:10) do e
+            2.0 + 1.25 * CorePotts.gaussian(Float64, draw(key, 3, e, stream_id("t.b"))) > 0
+        end
         @test b[first_ok] ==
             2.0 +
-            1.25 * CorePotts.normal(Float64, draw(key, 3, first_ok, stream_id("t.b")))
+            1.25 * CorePotts.gaussian(Float64, draw(key, 3, first_ok, stream_id("t.b")))
         # exhaustion: NaN and the status bit, no throw
-        x = CorePotts.bounded_normal(
+        x = CorePotts.bounded_gaussian(
             Float64, key, 3, 1, stream_id("t.b"), 0.0, 1.0, 50.0, status
         )
         @test isnan(x) && status[1] == CorePotts.STATUS_DRAW_EXHAUSTED
         neg = zeros(UInt32, 1)
         @test isnan(
-            CorePotts.bounded_normal(
+            CorePotts.bounded_gaussian(
                 Float64, key, 3, 1, stream_id("t.b"), 0.0, -1.0, -5.0, neg
             )
         ) &&
