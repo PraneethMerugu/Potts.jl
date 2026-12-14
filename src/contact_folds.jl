@@ -37,6 +37,10 @@ it describes the fold, and a call on numbers throws an `ArgumentError`.
 - A symbolic term (on symbolic arguments).
 
 See also [`Potts.updates`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 count_contacts(n, pred, rel) = throw(ArgumentError("`count_contacts` is symbolic-only"))
 # `rel::Symbol`, so that a literal `pred = true` still builds the symbolic term

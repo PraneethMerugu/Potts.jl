@@ -115,6 +115,10 @@ pottsboundaries!(ax, frame; color = :white)
 ```
 
 See also [`pottsplot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 Makie.@recipe(PottsBoundaries, frame) do scene
     Makie.Attributes(
@@ -135,6 +139,10 @@ The Makie plot type of [`pottsboundaries`](@ref).
   - `frame`: the render frame, read as `plt.frame`.
 
 See also [`pottsboundaries`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ PottsBoundaries
 @doc """
     pottsboundaries!(ax, frame; kwargs...) -> PottsBoundaries
@@ -155,6 +163,10 @@ Add a [`pottsboundaries`](@ref) plot to an existing Makie axis or scene.
   - [`PottsBoundaries`](@ref): the plot.
 
 See also [`pottsboundaries`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ pottsboundaries!
 
 # The recipes compute their children's inputs with `map!` on the plot's compute graph, so a
@@ -424,6 +436,10 @@ end
 ```
 
 See also [`pottsplot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function potts_theme(;
         medium_color = :gray18, obstacle_color = :gray45,
@@ -537,6 +553,10 @@ pottsvolume(renderframe(sol))
 ```
 
 See also [`pottsplot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 Makie.@recipe(PottsVolume, frame) do scene
     Makie.Attributes(
@@ -561,6 +581,10 @@ The Makie plot type of [`pottsvolume`](@ref). `plot(frame)` uses it for a 3D fra
   - `frame`: the render frame, read as `plt.frame`.
 
 See also [`pottsvolume`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ PottsVolume
 @doc """
     pottsvolume!(ax, frame; kwargs...) -> PottsVolume
@@ -581,6 +605,10 @@ Add a [`pottsvolume`](@ref) plot to an existing Makie scene.
   - [`PottsVolume`](@ref): the plot.
 
 See also [`pottsvolume`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ pottsvolume!
 
 function Makie.plot!(plot::PottsVolume)

@@ -328,6 +328,7 @@ append!(
         "FAQ and common errors" => "faq.md",
         "Relation to ModelingToolkit" => "modelingtoolkit.md",
         "API" => "api.md",
+        "Experimental API" => "experimental.md",
         "Roadmap" => "roadmap.md",
     ]
 )

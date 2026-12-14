@@ -29,6 +29,10 @@ the grid is not 2D or 3D.
   - `centers::Tuple`: the centers on each axis.
 
 See also [`MakiePotts.field_frames`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct FieldFrames{TT, S <: AbstractArray, C}
     t::Vector{TT}
@@ -81,6 +85,10 @@ when the solution has no coordinates, the centers are the site counts `1:n`.
   - [`MakiePotts.FieldFrames`](@ref): the saves.
 
 See also [`fieldplot`](@ref), [`record_field`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function field_frames(sol::Union{FieldSolution, LatticeSolution}, field)
     series = field_series(sol, field)

@@ -41,6 +41,10 @@ true
 julia> LatticeFields.isfatal(ErrorException("x"))
 false
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 isfatal(e) = e isa Union{InterruptException, StackOverflowError, OutOfMemoryError}
 

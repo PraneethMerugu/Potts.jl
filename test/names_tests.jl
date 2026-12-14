@@ -222,6 +222,54 @@ end
     end
 end
 
+@testitem "packages: the Experimental API page and the experimental notes agree" setup = [
+    NamesSetup,
+] tags = [:potts, :names] begin
+    using .NamesSetup: Potts, CorePotts, PottsModels, LF, LP
+    include(joinpath(@__DIR__, "shared", "experimental_checks.jl"))
+    @testset "packages: the Experimental API page and the experimental notes agree" begin
+        roots = Dict(
+            :Potts => Potts, :CorePotts => CorePotts, :LatticePDE => LP,
+            :LatticeFields => LF, :PottsModels => PottsModels,
+        )
+        mods = unique!(
+            reduce(vcat, own_modules.((Potts, CorePotts, LP, LF, PottsModels)))
+        )
+        rows = experimental_rows()
+        listed = Set{Base.Docs.Binding}()
+        # the model language: every word is a section macro, a DSL entry or a built-in; a
+        # word with a binding of our own is that binding (`neighbors` can be another
+        # package's function)
+        for w in rows["The model language"]
+            s = Symbol(w)
+            known = s in Potts.SECTIONS || hasproperty(Potts.DSL, s) ||
+                s in Potts.BUILTIN_NAMES
+            @test (w, known) == (w, true)
+            (startswith(w, "@") || !isdefined(Potts, s)) && continue
+            b = Base.Docs.Binding(Potts, s)
+            b.mod in mods && has_docstring(b) && push!(listed, b)
+        end
+        for (section, ns) in rows, q in ns
+            section == "The model language" && continue
+            b = experimental_binding(roots, q)
+            # MakiePotts: its own names test; any other root is a typo
+            if b === nothing
+                @test (q, startswith(q, "MakiePotts.")) == (q, true)
+                continue
+            end
+            @test (q, isdefined(b.mod, b.var) && has_docstring(b)) == (q, true)
+            push!(listed, b)
+        end
+        @test length(listed) >= 150
+        for b in listed
+            @test (b, has_experimental_note(b)) == (b, true)
+        end
+        for b in noted_bindings(mods)
+            @test (b, b in listed) == (b, true)
+        end
+    end
+end
+
 @testitem "packages: the DSL names are ASCII, primes are aliases" setup = [
     NamesSetup,
 ] tags = [

@@ -159,6 +159,10 @@ julia> count(l.mask)
 ```
 
 See also [`Lattice`](@ref), [`Weighted`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct OnIndices{F}
     f::F
@@ -219,6 +223,10 @@ julia> embed(Lattice((4, 4); geometry = Hexagonal()), (2, 2))
 ```
 
 See also [`embed_covariance`](@ref), [`centroid_position`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline embed(::Lattice{N, M, Square}, v) where {N, M} = v
 @inline function embed(::Lattice{2, M, Hexagonal}, v) where {M}
@@ -343,6 +351,10 @@ julia> using CorePotts
 julia> nsites(Lattice((10, 20)))
 200
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 nsites(l::Lattice) = prod(l.dims)
 Base.size(l::Lattice) = l.dims
@@ -839,6 +851,10 @@ julia> CorePotts.weight(r, 1), CorePotts.weight(r, 8)
 ```
 
 See also [`relation`](@ref), [`weight`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Weighted{S <: AbstractRelationSpec, F} <: AbstractRelationSpec
     spec::S
@@ -868,6 +884,10 @@ julia> length(relation(Stencil([(1, 0), (-1, 0)]), Lattice((10, 10))))
 ```
 
 See also [`relation`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Stencil <: AbstractRelationSpec
     offsets::Vector{Vector{Int}}
@@ -984,6 +1004,10 @@ julia> length(r), r.offsets[1]
 ```
 
 See also [`Moore`](@ref), [`VonNeumann`](@ref), [`weight`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function relation(spec::AbstractRelationSpec, l::Lattice{N}) where {N}
     offs = _offsets(spec, l)

@@ -10,7 +10,7 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 | `contacts`, `contacts(rel)` | every unordered pair of neighboring sites with different owners, once | `kind`, `neighbor_kind`, `owner`, `neighbor_owner`, `weight`; site and field variables as `x` and `neighbor(x)`; cell variables of both sides as `y[owner]`, `y[neighbor_owner]` |
 | `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables |
 | `links(rel)` | every link of a relationship | `a`, `b`, `distance`, link variables |
-| `interfaces(k₁, k₂)` | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
+| `interfaces(k₁, k₂)` (experimental) | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
 | `clusters(k…)` | every compartment cluster whose root cell is of kind `k` | `cluster_volume`, `cluster_surface` |
 
 ```@example energy
@@ -84,8 +84,8 @@ Notes:
 
   2D lattices only. A model with an `interfaces` term cannot have `@divide`,
   `@transition`, `@create`, `@remove` or `@convert_sites` yet, and its `contact`
-  neighborhood must be unweighted. `interface_links` is
-  reserved for a per-link reading.
+  neighborhood must be unweighted. `interface_links`
+  (experimental) is reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,
   strength)` and `Adhesion(J)` expand to the terms above. The library terms below do the
   same.

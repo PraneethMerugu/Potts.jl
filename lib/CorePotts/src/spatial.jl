@@ -32,6 +32,10 @@ julia> is_boundary_site(σ, ctx, 1), is_boundary_site(σ, ctx, 2)
 ```
 
 See also [`count_neighbors`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function is_boundary_site(σ, ctx, i; relation = ctx.contact)
     lat = ctx.lattice
@@ -77,6 +81,10 @@ julia> count_neighbors(==(1), σ, ctx, 2)
 ```
 
 See also [`is_boundary_site`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function count_neighbors(pred::F, σ, ctx, i; relation = ctx.contact) where {F}
     lat = ctx.lattice
@@ -138,6 +146,10 @@ every model with an `integral`.
 - `op = +`: the reduction, `+`, `max` or `min`.
 
 See also [`reduce_scratch`](@ref), [`REDUCE_STATUS`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct CellReduce{D <: Part, F, O}
     dst::D
@@ -876,6 +888,10 @@ run at the next host read.
 - `relation::Symbol = :contact`: the name of the relation in the run context.
 
 See also [`empty_contacts`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct ContactPhase{R} end
 ContactPhase(relation::Symbol = :contact) = ContactPhase{relation}()

@@ -204,7 +204,7 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   free, touching = sol[:free][end], sol[:touching_b][end]
   (corner = free[1], inner = free[6], b_contacts = touching[1:4])
   ```
-- **Neighbor cells.** Between sweeps (cell updates and cell equations, lifecycle conditions,
+- **Neighbor cells** (experimental). Between sweeps (cell updates and cell equations, lifecycle conditions,
   `@remove` destinations and values, `@transition` values, division planes, link rules,
   `@observed`), `neighbors(r)` is the fold domain of
   the distinct cells that touch the cell `r` names (`id`, a `CellRef`, a fold's cell) over

@@ -49,6 +49,10 @@ cannot read, such as a model's cell quantities).
 
 # Returns
 - The `PDESystem`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function pdesystem(eqs, bcs = Equation[]; name, domain = Any[], kwargs...)
     eqs isa AbstractVector || (eqs = [eqs])
