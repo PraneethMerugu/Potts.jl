@@ -323,7 +323,7 @@ end
     end
 end
 
-@testitem "link terms: the order of `a` and `b` (D-398)" setup = [
+@testitem "links: the order of `a` and `b` in terms, rules and updates (D-398)" setup = [
     LinkExactSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
@@ -396,6 +396,41 @@ end
         )
         r = selfcheck(prob, copies(prob))
         @test r.finite && r.worst < 1.0e-8
+    end
+    # rules and link-variable updates: on a chain `a` is the predecessor, as in `@link`; on
+    # an unordered relationship the cell with the lower number (a condition is not
+    # averaged). One MCS, from links of which two have the predecessor with the higher
+    # number, (3, 1) and (6, 5).
+    function after_one(extra; ordered)
+        sys = chain_model(quote end; ordered, extra)
+        op = [ownership => zigzag((40, 24)), :chain => MIXED, :y => Y]
+        prob = PottsProblem(sys, op, (0, 1))
+        return solve(prob, SequentialCPM(; proposal = prob.contact)).u[end]
+    end
+    linkset(u) = Set(
+        (p, q) for (p, q) in MIXED
+            if CorePotts.linked(CorePotts.link_store(u.cell, :chain), p, q)
+    )
+    @testset "@unlink" begin
+        unlink = (:(@unlink chain when = y[a] > y[b]),)
+        # y of 3, 1, 2, 4, 6, 5 is 2, 1, 4, 8, 5, 3: 3 → 1, 4 → 6 and 6 → 5 go
+        @test linkset(after_one(unlink; ordered = true)) == Set([(1, 2), (2, 4)])
+        # a = the lower number: (1, 3) stays, (4, 6) goes, (5, 6) stays
+        @test linkset(after_one(unlink; ordered = false)) ==
+            Set([(3, 1), (1, 2), (2, 4), (6, 5)])
+    end
+    @testset "a link-variable update" begin
+        update = (:(@variables w(chain) = 0.0), :(@after_mcs w ~ y[a]))
+        for ordered in (true, false)
+            u = after_one(update; ordered)
+            S = CorePotts.link_store(u.cell, :chain)
+            for (p, q) in MIXED
+                want = ordered ? Y[p] : Y[min(p, q)]
+                # both stored ends hold the value
+                @test u.cell.link_w[CorePotts.link_slot(S, p, q), p] == want
+                @test u.cell.link_w[CorePotts.link_slot(S, q, p), q] == want
+            end
+        end
     end
     # which terms count as symmetric: those keep their code
     @testset "symmetric terms" begin
