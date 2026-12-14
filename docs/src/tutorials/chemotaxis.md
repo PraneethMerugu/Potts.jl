@@ -94,11 +94,12 @@ New pieces:
     `@parameters Dc = … s = … k = …` again for a second `PDESystem`. That gives the Julia
     names new defaults for the new system. It does not change `strip`.
 
+The field's time `t` advances by `mcs_duration` per MCS (Monte Carlo step; default 1, set
+in `@sweep`). So here `Dc` is in squared site spacings per MCS and `k` is per MCS (see the
+[FAQ](@ref faq) and [Sweep](@ref manual-sweep)).
+
 The problem must say how to integrate the field. `ExplicitEuler(substeps = 8, lower_bound = 0.0)`
-takes 8 explicit Euler time steps per MCS (Monte Carlo step). It clips negative values.
-The field's time `t` advances by `mcs_duration` per MCS (default 1, set in `@sweep`). So
-here `Dc` is in squared site spacings per MCS and `k` is per MCS (see the [FAQ](@ref faq)
-and [Sweep](@ref manual-sweep)):
+takes 8 explicit Euler time steps per MCS. It clips negative values:
 
 ```@example chemo
 @named gradient = Gradient()

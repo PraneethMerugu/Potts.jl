@@ -28,7 +28,7 @@ Time is counted in **Monte Carlo steps** (MCS): one MCS is one copy attempt per 
 
 ## Installation
 
-Potts.jl needs [Julia 1.12](https://julialang.org/downloads/) or later. Make a folder for
+Potts.jl needs [Julia](https://julialang.org/downloads/) 1.12 or 1.13. Make a folder for
 your work and start Julia in it from a terminal:
 
 ```
@@ -38,7 +38,7 @@ julia --project=.
 `--project=.` makes the folder you are in the project of the Julia session. The packages go
 into that project, not into your global environment, so they do not change other work.
 Start Julia this way each time you use them. In a session that is already open,
-`using Pkg; Pkg.activate(".")` does the same. Then run:
+`using Pkg; Pkg.activate("path/to/folder")` does the same. Then run:
 
 ```
 using Pkg
@@ -50,10 +50,11 @@ below and Getting started use, and MakiePotts with CairoMakie draws the figures.
 [Fields](@ref fields-getting-started) section, which uses LatticePDE on its own, also add
 its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
 
-`Pkg.add` compiles the packages before it returns. This takes several minutes (about 9
-minutes in one measurement), so let it finish. It happens once, and again after an update
-of the packages. After that, `using Potts` takes seconds, and the first problem that you
-build in a session takes about a minute to compile its model.
+`Pkg.add` compiles the packages before it returns. This takes several minutes, so let it
+finish. In one measurement it took about 10 minutes: a new Julia depot, with 4 compile
+tasks on a desktop computer. A slower computer takes longer. It happens once, and again
+after an update of the packages. After that, `using Potts` takes seconds, and the first
+problem that you build in a session takes about a minute to compile its model.
 
 Potts.jl is six packages:
 

@@ -40,7 +40,8 @@
 end
 
 # #264 F26: a bare read of a variable written in the same phase is its new value whatever
-# the line order: above the writer, in another `@after_mcs` section, from another scope
+# the line order: above the writer, in another `@after_mcs` section, from another scope; a
+# bare self-reference is the previous value
 @testitem "bare reads are new values whatever the line order (D-042, #264 F26)" setup = [
     AuditSetup,
 ] tags = [:potts, :audit] begin
@@ -51,6 +52,7 @@ end
             above(model) = 0.0
             below(model) = 0.0
             other(model) = 0.0
+            self(model) = 0.0
             seen(cell) = 0.0
         end
         @lattice Lattice((20, 20))
@@ -61,6 +63,7 @@ end
             seen ~ ctr + 0.5                   # a cell update reads the model variable
             ctr ~ Pre(ctr) + 1
             below ~ ctr
+            self ~ self + 1                    # a bare self-reference is `Pre(self)`
         end
         @sweep Metropolis(; temperature = 5.0)
     end
@@ -73,6 +76,7 @@ end
     @test sol[:above] == sol[:ctr]
     @test sol[:below] == sol[:ctr]
     @test sol[:other] == [0.0, 1.0, 3.0, 5.0]
+    @test sol[:self] == [0.0, 1.0, 2.0, 3.0]
     @test all(u -> all(==(u.model.ctr[1] + 0.5), u.cell.seen[1:16]), sol.u[2:end])
 end
 

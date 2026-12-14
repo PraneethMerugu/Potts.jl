@@ -145,7 +145,7 @@ nothing # hide
 - `@extend V_target, A₀, τ, β = base = GrowingMonolayer()` includes the base model and makes
   its names usable here. `base` is the variable (and the name) that holds the base model
   while the extension is built. The names before it are the base's names that the new
-  sections read. The base's other names stay in the model, with their terms and updates,
+  sections use. The base's other names stay in the model, with their terms and updates,
   but the new sections cannot use them (see [Extending a model](@ref "Extending a model")).
 - The new `@after_mcs` update of `V_target` **replaces** the base's (one equation per
   variable). `dying` is new.

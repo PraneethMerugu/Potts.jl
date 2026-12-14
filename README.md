@@ -29,7 +29,7 @@ This repository holds six Julia packages:
 
 ## Install
 
-With Julia 1.12 or later, in a folder for your work:
+With Julia 1.12 or 1.13, in a folder for your work:
 
 ```bash
 julia --project=.   # this folder's project, not the global environment
@@ -41,7 +41,8 @@ Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
 Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on its own
 ```
 
-`Pkg.add` compiles the packages for several minutes before it returns.
+`Pkg.add` compiles the packages for several minutes before it returns. To work on Potts.jl
+itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 GPU runs use any KernelAbstractions backend (Metal is tested): load the backend package and
 pass `backend = MetalBackend()` to `solve`.

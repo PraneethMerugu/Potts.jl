@@ -114,7 +114,7 @@ is the plane `z = k`.
 For a 3D view, use a Makie backend that draws in 3D, such as GLMakie (CairoMakie does not
 draw volumes). `MakiePotts.pottsvolume(renderframe(sol))` draws a whole 3D frame
 ([experimental](@ref experimental-api)). Makie's own `volume` draws the surface of a set of
-sites, here the sites of the first cell kind:
+sites, here the sites of the first cell kind, for a 3D solution `sol`:
 
 ```julia
 using GLMakie
