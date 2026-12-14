@@ -803,7 +803,14 @@ function _compile_bound(
                     e.expr, d.relationship, edge_rel,
                     "links($(d.relationship))"
                 )
-                push!(edge_terms, (d.relationship, e.expr))
+                # a chain reads `a` as the predecessor and `b` as the successor (D-398)
+                ordered = relationships[
+                    findfirst(x -> x.name === d.relationship, relationships)
+                ].ordered
+                push!(
+                    edge_terms,
+                    (d.relationship, ordered ? e.expr : _symmetrize_ends(e.expr)),
+                )
             elseif d isa AngleDomain
                 _check_angle_term(e.expr, d, relationships)
                 push!(angle_terms, (d.relationship, e.expr))
@@ -2585,6 +2592,27 @@ function _symmetrize(E)
     M = isempty(flips) ? M : Symbolics.substitute(M, flips; fold = Val(false))
     return isequal(Symbolics.simplify(E - M), 0) ? E : (E + M) / 2
 end
+
+# A link term `E` with its two cells swapped (`a ↔ b`), and whether `E` equals it. Only
+# reads outside population folds are swapped (a fold body does not read the term's cells:
+# its snapshot is refused otherwise).
+function _swap_ends(E)
+    swap = Dict(_unwrap(B.a) => _unwrap(B.b), _unwrap(B.b) => _unwrap(B.a))
+    return Symbolics.substitute(
+        _unwrap(E), swap; fold = Val(false), filterer = _outside_population
+    )
+end
+function _symmetric_ends(E)
+    M = _swap_ends(E)
+    isequal(_unwrap(E), M) && return true
+    D = _unwrap(E) - M
+    return isequal(Symbolics.simplify(D), 0) ||
+        isequal(Symbolics.simplify(D; expand = true), 0)
+end
+# A link of an unordered relationship has no first cell: a term that is not symmetric in `a`
+# and `b` is the mean of both orders, as a contact term (D-398). A symmetric term is kept
+# as written, so its code does not change.
+_symmetrize_ends(E) = _symmetric_ends(E) ? E : (_unwrap(E) + _swap_ends(E)) / 2
 
 """Kind tables referenced by contact terms (their values must be symmetric)."""
 function _contact_tables(c::CompiledPottsSystem)

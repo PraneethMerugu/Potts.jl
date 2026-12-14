@@ -232,12 +232,15 @@ function _contact_env(T, a, ka, n, kn, w, site, neighbor_site, relname; extra = 
     )
 end
 
-# (`after`: the bindings of `_after_copy_binds`, for the link energy after a copy)
-function _edge_env(T, a, b, k, d, relname; mcs = nothing, mode = :edge, after = ())
+# (`after`: the bindings of `_after_copy_binds`, for the link energy after a copy; `edge`:
+# the slot `(k, c)` that holds the link variables, by default `a`'s)
+function _edge_env(
+        T, a, b, k, d, relname; mcs = nothing, mode = :edge, after = (), edge = (k, a)
+    )
     return LowerEnv(
         T, mode,
         Dict{Symbol, Any}(
-            :a => a, :b => b, :distance => d, :__edge => (k, a),
+            :a => a, :b => b, :distance => d, :__edge => edge,
             (mcs === nothing ? () : (:mcs => mcs,))..., after...
         ), relname
     )
@@ -729,9 +732,18 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         return used[] ? Ea : nothing
     end
     for (r, E) in _edge_energies(c)
-        Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
+        # `ea` is the copy's cell, `eb` its partner. On a chain, a term that is not
+        # symmetric reads `a` as the predecessor: `eb` when `ek` is the slot of `ea`'s
+        # predecessor, 1 (D-398).
+        ends = _ordered_ends(c, r, E)
+        la, lb = ends ? (:ˍla, :ˍlb) : (:ea, :eb)
+        order = ends ? Any[:((ˍla, ˍlb) = ek == 1 ? (eb, ea) : (ea, eb))] : Any[]
+        Ecode = lower(E, _edge_env(T, la, lb, :ek, :ed, rn; edge = (:ek, :ea)))
         Eafter = something(
-            after_code(E, a -> _edge_env(T, :ea, :eb, :ek, :ed, rn; after = a)), Ecode
+            after_code(
+                E, a -> _edge_env(T, la, lb, :ek, :ed, rn; after = a, edge = (:ek, :ea))
+            ),
+            Ecode
         )
         # `CorePotts.link_delta` with the edge energy inline, not as a closure (a closure
         # here becomes an opaque closure, which a downstream package cannot precompile)
@@ -745,6 +757,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                             $T, ˍfr, st.cell, ctx, ˍstore, ˍside, ek
                         )
                         ˍm == 0 && continue
+                        $(order...)
                         ˍe0 = let ed = ˍd0
                             $Ecode
                         end
@@ -2779,6 +2792,10 @@ end
 
 _ordered(c::CompiledPottsSystem, r::Symbol) =
     any(x -> x.name === r && x.ordered, getfield(c, :relationships))
+# Whether the link energy `E` of relationship `r` is a chain term that is not symmetric in
+# `a` and `b`, so that the order of a link's cells matters (an unordered relationship's
+# terms are symmetrized at compile time)
+_ordered_ends(c::CompiledPottsSystem, r::Symbol, E) = _ordered(c, r) && !_symmetric_ends(E)
 
 function _link_phases(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
@@ -3971,11 +3988,14 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
     for (r, E) in _edge_energies(c)
         Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
         L = _adjacency(r)
+        # each link once: from its lower cell, or on a chain whose term is not symmetric,
+        # from the predecessor `a` (its slot 2 holds the successor `b`; D-398)
+        once = _ordered_ends(c, r, E) ? :(ek == 2 && eb != 0) : :(eb > ea)
         push!(
             body, quote
                 for ea in 1:length(st.cell.kind), ek in 1:size($L, 1)
                     eb = $L[ek, ea]
-                    eb > ea || continue
+                    $once || continue
                     # both ends alive (D-066 item 5)
                     (st.cell.volume[ea] > 0 && st.cell.volume[eb] > 0) || continue
                     ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)
