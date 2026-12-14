@@ -1,9 +1,11 @@
-# Link, angle and contact terms read only what a copy does not change, or what ΔH applies
-# (#232, D-397). ΔH evaluates a `links(…)` or `angles(…)` term on the copy's two cells with
-# their stored values, and a `contacts` term on the pairs at the target, so a shape
-# descriptor (`eccentricity`, `orientation`, …, D-381), which every copy of its cell
-# changes, is refused there, as an `@on_copy`-written cell variable is. Each refusal has a valid control: a static cell variable, a descriptor kept in a cell
-# variable between sweeps, and the descriptor in a cell term.
+# Link, angle, contact and site terms read only what a copy does not change, or what ΔH
+# applies (#232, D-397). ΔH evaluates a `links(…)` or `angles(…)` term on the copy's two
+# cells with their stored values, and a `contacts` or `sites` term on the pairs or the
+# site at the target, so a shape descriptor (`eccentricity`, `orientation`, …, D-381),
+# which every copy of its cell changes, is refused there, as an `@on_copy`-written cell
+# variable is. Each refusal has a valid control: a static cell variable, a descriptor kept
+# in a cell variable between sweeps, the descriptor in a cell term, and a population fold
+# over the descriptor (exact, D-041).
 
 @testitem "link and angle terms: copy-varying reads are refused (#232)" tags = [
     :potts, :symbolic,
@@ -77,12 +79,23 @@
     # the same in a contact term: a copy changes the cell's shape and the cost of all its
     # contacts, but ΔH sees only the pairs at the target
     @testset "a shape descriptor in a contact term" begin
+        for n in (:eccentricity, :orientation, :major_length, :minor_length, :polar_moment)
+            e = refusal(
+                quote
+                    @energy contacts => 2.0 * $n[owner] * (owner != neighbor_owner)
+                end
+            )
+            @test says(e, "`$n` changes with every copy", "a contact term")
+        end
+    end
+    # and in a site term: ΔH evaluates it at the target only
+    @testset "a shape descriptor in a site term" begin
         e = refusal(
             quote
-                @energy contacts => 2.0 * eccentricity[owner] * (owner != neighbor_owner)
+                @energy sites => 0.5 * eccentricity[owner]
             end
         )
-        @test says(e, "`eccentricity` changes with every copy", "a contact term")
+        @test says(e, "`eccentricity` changes with every copy", "a site term")
     end
     @testset "an @on_copy-written cell variable in a link or angle term" begin
         oncopy = :(@on_copy y[new] ~ y[old] + 1.0)
@@ -122,6 +135,23 @@
             quote
                 @after_mcs e ~ eccentricity
                 @energy contacts => 2.0 * e[owner] * (owner != neighbor_owner)
+            end
+        ) isa Potts.CompiledPottsSystem
+        # the descriptor kept in a cell variable, read in a site term
+        @test build(
+            quote
+                @after_mcs e ~ eccentricity
+                @energy sites => 0.5 * e[owner]
+            end
+        ) isa Potts.CompiledPottsSystem
+        # a population fold over the descriptor (a snapshot per MCS, exact, D-041) in link,
+        # angle and contact terms
+        @test build(
+            quote
+                @energy links(chain) => mean(eccentricity for c in cells) * (distance - 5)^2
+                @energy angles(chain) => mean(major_length for c in cells) * curvature
+                @energy contacts => mean(eccentricity for c in cells) *
+                    (owner != neighbor_owner)
             end
         ) isa Potts.CompiledPottsSystem
         # the descriptor in a cell term (ΔH uses its value after the copy)
