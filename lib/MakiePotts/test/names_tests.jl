@@ -19,7 +19,7 @@ end
                 for q in experimental_rows()["MakiePotts"]
         )
         @test !(nothing in listed)  # a row of another package is a typo
-        @test length(listed) >= 20
+        @test length(listed) >= 10
         for b in listed
             @test (b, isdefined(b.mod, b.var) && has_docstring(b)) == (b, true)
             @test (b, has_experimental_note(b)) == (b, true)

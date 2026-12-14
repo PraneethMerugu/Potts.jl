@@ -1,9 +1,8 @@
 # [Experimental API](@id experimental-api)
 
-The names on this page are experimental (D-397). An experimental name works and is
-tested, but it can change or be removed in any 0.x release, without deprecation. A name
-on the [API](@ref api) page that is not listed here is not experimental. The hook sections
-for model compilers on that page are internal: they can change in any release.
+The names on this page are experimental (D-397): each can change or be removed in any 0.x
+release, without deprecation. A name on the [API](@ref api) page that is not listed here
+is not experimental.
 
 The docstring of each experimental name ends with this note:
 
@@ -155,12 +154,12 @@ it calls is experimental, as are the other CorePotts shape functions.
 
 ## Fields (LatticePDE and LatticeFields)
 
-A name that Potts also re-exports has one row, with the Potts name in brackets.
+A name that Potts also re-exports has one row, with the Potts name in parentheses.
 
 | Name | What it is |
 |:-- | :-- |
 | `LatticeFields.Exec.kernel_argument_bytes` | The kernel-argument budget of a backend, in bytes. |
-| `LatticeFields.isfatal` | True for the fatal runtime exceptions that are always rethrown. |
+| `LatticeFields.isfatal` (also `CorePotts.isfatal`) | True for the fatal runtime exceptions that are always rethrown. |
 | `LatticePDE.AbstractAdvectionScheme` | The supertype of the discretization schemes of an `Advect` term. |
 | `LatticePDE.check_vocabulary` | Check the system against the LatticePDE surface. |
 | `LatticePDE.CompiledField` | The lowered field system, made by `symbolic_discretize`. |
