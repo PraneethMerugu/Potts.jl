@@ -116,6 +116,10 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     # group of all fields in Float64 is lowered here, and problems reuse it; never read by
     # codegen
     field_specs::Dict{Any, Any}
+    # whether a chain's link term, `@unlink` condition or link update is symmetric in `a` and
+    # `b` (`_symmetric_ends`), by expression: filled when the model is compiled, so codegen
+    # does not simplify again for each float type (D-398)
+    ends_symmetric::Dict{Any, Bool}
 end
 
 Base.nameof(c::CompiledPottsSystem) = nameof(getfield(c, :sys))
@@ -1523,7 +1527,7 @@ function _compile_bound(
         )
     )
     sys = _wrap_payload(nameof(sys), fsys, getfield(sys, :part))
-    return CompiledPottsSystem(
+    compiled = CompiledPottsSystem(
         sys, cell_terms, cluster_terms, contact_terms, site_terms, drive,
         _p(sys, :constraints), updates, fields, cell_odes, model_odes,
         _p(sys, :divisions), relationships, edge_terms, angle_terms, interface_terms,
@@ -1536,8 +1540,9 @@ function _compile_bound(
         scratch, schedule, pre_snapshots, update_pops, energy_snapshots,
         cell_ode_pops, discrete, discrete_pops,
         contact_trackers, authored, ode_systems, initialization, uses_pieces,
-        uses_pieces_full, hex, uses_birth, field_specs
+        uses_pieces_full, hex, uses_birth, field_specs, Dict{Any, Bool}()
     )
+    return _ends_symmetric!(compiled)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -2593,14 +2598,13 @@ function _symmetrize(E)
     return isequal(Symbolics.simplify(E - M), 0) ? E : (E + M) / 2
 end
 
-# A link term `E` with its two cells swapped (`a ↔ b`), and whether `E` equals it. Only
-# reads outside population folds are swapped (a fold body does not read the term's cells:
-# its snapshot is refused otherwise).
+# A link term, condition or update `E` with its two cells swapped (`a ↔ b`), and whether
+# `E` equals it. Reads inside population folds are swapped too: a fold in a link rule or
+# update reads the link's `a` and `b` (a population binds only its own variable), and one in
+# a link term may not read them (its snapshot is refused otherwise).
 function _swap_ends(E)
     swap = Dict(_unwrap(B.a) => _unwrap(B.b), _unwrap(B.b) => _unwrap(B.a))
-    return Symbolics.substitute(
-        _unwrap(E), swap; fold = Val(false), filterer = _outside_population
-    )
+    return Symbolics.substitute(_unwrap(E), swap; fold = Val(false))
 end
 function _symmetric_ends(E)
     M = _swap_ends(E)
@@ -2613,6 +2617,26 @@ end
 function _is_zero(x)
     return isequal(x, 0) ||
         SymbolicUtils.isconst(x) && iszero(SymbolicUtils.unwrap_const(x))
+end
+# The symmetry of `E`, cached in `c` (`_ends_symmetric!` fills it when `c` is compiled)
+function _symmetric_ends(c::CompiledPottsSystem, E)
+    return get!(() -> _symmetric_ends(E), getfield(c, :ends_symmetric), _unwrap(E))
+end
+# The symmetry of every chain link term (summed per relationship), `@unlink` condition and
+# link update of `c`, as codegen reads them; returns `c`
+function _ends_symmetric!(c::CompiledPottsSystem)
+    any(r -> r.ordered, getfield(c, :relationships)) || return c
+    for (r, E) in _edge_energies(c)
+        _ordered(c, r) && _symmetric_ends(c, E)
+    end
+    for r in getfield(c, :link_rules)
+        _ordered(c, r.relationship) && _symmetric_ends(c, r.when)
+    end
+    for stages in values(getfield(c, :schedule)), stage in stages
+        stage.scope === :link || continue
+        foreach(u -> _symmetric_ends(c, u.eq.rhs), stage.updates)
+    end
+    return c
 end
 # A link of an unordered relationship has no first cell: a term that is not symmetric in `a`
 # and `b` is the mean of both orders, as a contact term (D-398). A symmetric term is kept

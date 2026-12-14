@@ -2795,7 +2795,9 @@ _ordered(c::CompiledPottsSystem, r::Symbol) =
 # Whether the link energy `E` of relationship `r` is a chain term that is not symmetric in
 # `a` and `b`, so that the order of a link's cells matters (an unordered relationship's
 # terms are symmetrized at compile time)
-_ordered_ends(c::CompiledPottsSystem, r::Symbol, E) = _ordered(c, r) && !_symmetric_ends(E)
+function _ordered_ends(c::CompiledPottsSystem, r::Symbol, E)
+    return _ordered(c, r) && !_symmetric_ends(c, E)
+end
 # The test that visits each link of a loop over `ea` and its slots `ek` once: from its lower
 # cell, or (`ends`, a chain term that is not symmetric) from its predecessor `a`, whose slot
 # 2 holds the successor `b` (D-398)
