@@ -72,6 +72,8 @@ channel per key. [`SiteChannelKey`](@ref), [`CellChannelKey`](@ref) and
 ```jldoctest
 julia> using MakiePotts
 
+julia> using MakiePotts: CellChannelKey, CellChannelScope, RenderChannelKey
+
 julia> key = RenderChannelKey(CellChannelScope(), :area, Float64);
 
 julia> key == CellChannelKey(:area, Float64)
@@ -137,6 +139,8 @@ Return the key of a cell channel: one value per cell, keyed by
 ```jldoctest
 julia> using MakiePotts
 
+julia> using MakiePotts: CellChannelKey
+
 julia> CellChannelKey(:volume, Int)
 cell channel :volume::Int64
 ```
@@ -164,6 +168,8 @@ Return the key of a medium channel: one value per medium, keyed by its positive 
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: MediumChannelKey
 
 julia> MediumChannelKey(:c, Float64)
 medium channel :c::Float64

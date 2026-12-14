@@ -33,6 +33,8 @@ present in the frame takes the next ones in increasing order.
 ```jldoctest
 julia> using MakiePotts
 
+julia> using MakiePotts: encoding_label
+
 julia> encoding_label(KindEncoding())
 "Kind"
 ```
@@ -67,6 +69,8 @@ The default colors depend only on the identity, so a cell keeps its color across
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: CategoricalEncoding, encoding_kind
 
 julia> encoding_kind(CellIdentityEncoding()) == CategoricalEncoding
 true
@@ -108,6 +112,8 @@ scope and `missing` values are `NaN` (drawn in the plot's `nan_color`).
 ```jldoctest
 julia> using MakiePotts
 
+julia> using MakiePotts: required_channels
+
 julia> required_channels(ChannelEncoding(SiteChannelKey(:c, Float64)))
 (site channel :c::Float64,)
 ```
@@ -142,6 +148,8 @@ Return whether an encoding is categorical or continuous.
 ```jldoctest
 julia> using MakiePotts
 
+julia> using MakiePotts: CategoricalEncoding, encoding_kind
+
 julia> encoding_kind(KindEncoding()) == CategoricalEncoding
 true
 ```
@@ -168,6 +176,8 @@ Return the keys of the channels a frame must have for `encoding`.
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: required_channels
 
 julia> required_channels(KindEncoding())
 ()
@@ -196,6 +206,8 @@ Return the title of an encoding.
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: encoding_label
 
 julia> encoding_label(ChannelEncoding(SiteChannelKey(:c, Float64)))
 "c"
@@ -292,6 +304,8 @@ those of [`CellIdentityEncoding`](@ref) are named `"Medium"` and
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: encode_frame
 
 julia> c, m = RenderOwner(CellSite, 1), RenderOwner(MediumSite, 1);
 
@@ -431,6 +445,8 @@ Return a copy of the categories of an encoded frame, or of `encode_frame(frame, 
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: legend_entries
 
 julia> c, m = RenderOwner(CellSite, 1), RenderOwner(MediumSite, 1);
 

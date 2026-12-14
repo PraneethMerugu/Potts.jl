@@ -1,5 +1,6 @@
 using CairoMakie
 using MakiePotts
+using MakiePotts: CellChannelKey
 
 function visual_reference_frame()
     dims = (32, 20)

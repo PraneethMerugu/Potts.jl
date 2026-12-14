@@ -3,6 +3,8 @@ using Test
 using Aqua
 using CairoMakie
 using MakiePotts
+# the encoding and conformance calls of allocation_fixture.jl
+using MakiePotts: encode_frame, render_frame_conformance
 using Random
 import Makie
 import CorePotts

@@ -33,6 +33,7 @@
 #     (ΔE ≥ 15; the current palette gives ≥ 23).
 using Test
 using MakiePotts
+using MakiePotts: legend_entries
 import Makie
 
 const CONFUSABLE_DE = 10.0     # ΔE*76 below this reads as "the same colour" at cell scale

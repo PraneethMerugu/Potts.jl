@@ -3,6 +3,7 @@ using Test
 using Aqua
 using CairoMakie
 using MakiePotts
+using MakiePotts: CellChannelKey, MediumChannelKey, frame_channel, frame_mcs
 using Random
 import Makie
 import CorePotts
