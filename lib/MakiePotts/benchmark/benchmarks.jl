@@ -1,5 +1,6 @@
 using BenchmarkTools
 using MakiePotts
+using MakiePotts: encode_frame, render_frame_conformance
 using TOML
 
 function benchmark_frame(dims = (512, 512); cell_width = 16)

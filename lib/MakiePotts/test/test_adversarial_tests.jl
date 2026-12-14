@@ -3,6 +3,9 @@ using Test
 using Aqua
 using CairoMakie
 using MakiePotts
+using MakiePotts: FullDomain, render_frame_conformance, encode_frame, owner_at,
+    cell_metadata, legend_entries, frame_mcs, frame_provenance, CellChannelKey,
+    MediumChannelKey, frame_channel
 using Random
 import Makie
 import CorePotts

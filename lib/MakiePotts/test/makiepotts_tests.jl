@@ -5,6 +5,10 @@ using Aqua
 using CairoMakie
 using JET: @test_opt
 using MakiePotts
+using MakiePotts: AbstractPottsRenderFrame, frame_mcs, owner_at, cell_metadata,
+    available_channels, frame_provenance, render_frame_conformance,
+    assert_render_frame_conformance, encode_frame, CellChannelKey, encoding_kind,
+    CategoricalEncoding, legend_entries, ContinuousEncoding
 using Random
 import Makie
 import CorePotts

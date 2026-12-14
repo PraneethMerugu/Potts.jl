@@ -21,23 +21,29 @@ include("fields.jl")
 include("explorer.jl")
 include("precompile.jl")
 
-export AbstractPottsRenderFrame, PottsRenderFrame
-export RenderOwner, RenderOwnerKind, CellSite, MediumSite, ObstacleSite
-export RenderCellIdentity, RenderCellMetadata, RenderGeometry, RenderProvenance
-export frame_mcs, frame_size, frame_geometry, owner_at, cell_metadata
-export available_channels, frame_channel, frame_provenance
-export RenderFrameConformance, render_frame_conformance
-export assert_render_frame_conformance
+export PottsRenderFrame
+export RenderOwner, CellSite, MediumSite, ObstacleSite
+export RenderCellIdentity, RenderCellMetadata, RenderGeometry
+export frame_size, frame_geometry
 
-export AbstractRenderExtent, FullDomain, OrthogonalSlice
-export AbstractRenderChannelScope, SiteChannelScope, CellChannelScope, MediumChannelScope
-export RenderChannelKey, RenderChannel, SiteChannelKey, CellChannelKey, MediumChannelKey
+export OrthogonalSlice
+export RenderChannel, SiteChannelKey
 export RenderRequest, renderframe, renderframes
 
-export AbstractPottsEncoding, KindEncoding, CellIdentityEncoding, ChannelEncoding
-export EncodingKind, CategoricalEncoding, ContinuousEncoding
-export encoding_kind, required_channels, encoding_label, encode_frame
-export EncodedPottsFrame, legend_entries
+export KindEncoding, CellIdentityEncoding, ChannelEncoding
+
+# Public but not exported (D-397, audit row N27): the render-frame interface for other
+# frame types (the abstract types, accessors and conformance checks), the channel scopes,
+# the cell and medium channel keys, and the encoding interface that `pottsplot` calls. Write
+# them qualified (`MakiePotts.encode_frame`) or import them.
+public AbstractPottsRenderFrame, RenderOwnerKind, RenderProvenance, frame_mcs, owner_at,
+    cell_metadata, available_channels, frame_channel, frame_provenance,
+    RenderFrameConformance, render_frame_conformance, assert_render_frame_conformance
+public AbstractRenderExtent, FullDomain, AbstractRenderChannelScope, SiteChannelScope,
+    CellChannelScope, MediumChannelScope, RenderChannelKey, CellChannelKey, MediumChannelKey
+public AbstractPottsEncoding, EncodingKind, CategoricalEncoding, ContinuousEncoding,
+    encoding_kind, required_channels, encoding_label, encode_frame, EncodedPottsFrame,
+    legend_entries
 # `LegendEntry` clashes with Makie's: public only
 public LegendEntry, RecordingError
 

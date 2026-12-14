@@ -7,8 +7,8 @@ implicitly synchronizes a device, or reconstructs an unsaved channel.
 | Task | Primary names |
 |:--|:--|
 | Materialize frames | `RenderRequest`, `renderframe`, `renderframes`, `PottsRenderFrame` |
-| Select geometry | `FullDomain`, `OrthogonalSlice` |
-| Represent retained channels | `RenderChannel`, `SiteChannelKey`, `CellChannelKey`, `MediumChannelKey` |
+| Select geometry | `MakiePotts.FullDomain`, `OrthogonalSlice` |
+| Represent retained channels | `RenderChannel`, `SiteChannelKey`, `MakiePotts.CellChannelKey`, `MakiePotts.MediumChannelKey` |
 | Encode | `KindEncoding`, `CellIdentityEncoding`, `ChannelEncoding` |
 | Plot | `pottsplot`, `pottsplot!`, `pottsboundaries!`, `pottsvolume!`, `potts_legend` |
 | Record | `record_potts` |
