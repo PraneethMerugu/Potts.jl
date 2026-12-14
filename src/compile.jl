@@ -784,6 +784,7 @@ function _compile_bound(
             elseif d isa ContactDomain
                 _check_names(e.expr, _CONTACT_BUILTINS, "a contact term")
                 _check_static(_strip_populations(e.expr)[1], "a contact term")
+                _check_shape_reads(e.expr, "a contact term")
                 E = _symmetrize(_cellvars_at_owner(e.expr))
                 contact_terms[d.relation] = if haskey(contact_terms, d.relation)
                     contact_terms[d.relation] + E
@@ -1859,15 +1860,16 @@ end
 
 # A cell's shape descriptors (D-381) change with every copy of the cell. ΔH evaluates a
 # link or angle term on the copy's two cells with their stored values, not the values after
-# the copy (cell and `interfaces` terms use those, #231), so a descriptor there would make
-# ΔH wrong (#232, D-397).
+# the copy (cell and `interfaces` terms use those, #231), and a contact term only on the
+# pairs at the target, while the cell's other contacts change too; so a descriptor there
+# would make ΔH wrong (#232, D-397).
 function _check_shape_reads(x, what)
     for n in _SHAPE_NAMES
         _uses_builtin(x, n) && throw(
             PottsCompileError(
                 "`$n` changes with every copy of the cell it reads; ΔH evaluates $what " *
-                    "with the stored `$n` of the copy's cells, not its value after the " *
-                    "copy, so the energy change would be wrong. Read `$n` in a cell or " *
+                    "only where the copy acts, with the stored `$n`, so the change of " *
+                    "`$n` would be missing from it. Read `$n` in a cell or " *
                     "`interfaces` term, or keep it in a cell variable updated between \
                         sweeps (`@after_mcs e ~ $n`) and read that"
             )
