@@ -949,8 +949,8 @@ mutable struct _Build
     count::Int
     dim::Int
     enter::Bool
-    # inside a variable's default (`_init_draws`): its draws, numbered -1, -2, … there and
-    # not in `count`
+    # inside a variable's default (`_init_draws_begin`): its draws, numbered -1, -2, …
+    # there and not in `count`
     indefault::Bool
     initcount::Int
 end
@@ -987,20 +987,23 @@ _set_dim!(d) = (_build().dim = d)
 _next_number!() = (_build().count += 1)
 
 """
-`f()`, a variable's default, with its draws numbered within it (-1, -2, … in order) and
-not counted among the model's draws (D-397). A default's `k`-th draw is addressed by its
-variable's `Potts.init.<name>` stream and `k - 1`, so a random default never moves the
-address of another draw.
+A variable's default is evaluated between `_init_draws_begin()` and
+`_init_draws_end(saved)` (`@variables`, in a `try … finally`, with no closure: a closure
+would capture the constructor's locals). Its draws are numbered within it (-1, -2, … in
+order) and not counted among the model's draws (D-397). A default's `k`-th draw is
+addressed by its variable's `Potts.init.<name>` stream and `k - 1`, so a random default
+never moves the address of another draw.
 """
-function _init_draws(f)
+function _init_draws_begin()
     b = _build()
-    was, n = b.indefault, b.initcount
+    saved = (b.indefault, b.initcount)
     b.indefault, b.initcount = true, 0
-    try
-        return f()
-    finally
-        b.indefault, b.initcount = was, n
-    end
+    return saved
+end
+function _init_draws_end(saved::Tuple{Bool, Int})
+    b = _build()
+    b.indefault, b.initcount = saved
+    return nothing
 end
 # the number of a new `rand()` draw: the model's next, or (in a default) the default's next
 _draw_number!() = (b = _build(); b.indefault ? -(b.initcount += 1) : _next_number!())

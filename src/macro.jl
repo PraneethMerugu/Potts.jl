@@ -1253,10 +1253,24 @@ function _section!(parts, sec, args, ln = nothing)
                 [Expr(:kw, o.args[1], o.args[2]) for o in opts.args]
             end
             # a default is model code (`position[2]`); its draws are its own (D-397),
-            # numbered within it, not the model's
-            default === nothing || push!(
-                kw, Expr(:kw, :default, :($P._init_draws(() -> $(rewrite(default)))))
-            )
+            # numbered within it, not the model's (no closure: one would capture the
+            # constructor's locals, the parameters it reads)
+            if default !== nothing
+                saved = gensym(:saved)
+                push!(
+                    kw, Expr(
+                        :kw, :default, quote
+                            let $saved = $P._init_draws_begin()
+                                try
+                                    $(rewrite(default))
+                                finally
+                                    $P._init_draws_end($saved)
+                                end
+                            end
+                        end
+                    )
+                )
+            end
             if type !== nothing
                 range === nothing ||
                     throw(ArgumentError("variable `$k`: a typed variable (`::$type`) is a \

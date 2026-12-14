@@ -304,8 +304,8 @@ function lower(x, env::LowerEnv)
         key, mcs, entity = env.bind[:__draw]
         n = SymbolicUtils.unwrap_const(_unwrap(args[1]))
         if n < 0
-            # a draw of a cell variable's default (`_init_draws`, D-397): the variable's
-            # `Potts.init.<name>` stream, the default's own draw index
+            # a draw of a cell variable's default (`_init_draws_begin`, D-397): the
+            # variable's `Potts.init.<name>` stream, the default's own draw index
             haskey(env.bind, :__init_stream) ||
                 throw(PottsCompileError("a variable's default that draws `rand()` is \
                     drawn once per cell when the state is built; it cannot be read in \
@@ -1088,8 +1088,9 @@ function _ref_default(i::Entity, env)
                 "reads its declared default; give `$(i.name)` a scalar default (a number \
                     or an expression of parameters)" *
                 (
-                _default_draws(v) ? "; a default that draws `rand()` is drawn once per cell \
-                    when the state is built, so a dead referent has no value to read" : ""
+                _default_draws(v) ? "; a default that draws `rand()` is drawn once per \
+                    cell when the state is built, so a dead referent has no value to read" :
+                    ""
             )
         )
     )
