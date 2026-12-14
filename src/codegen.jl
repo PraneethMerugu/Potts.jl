@@ -232,23 +232,63 @@ function _contact_env(T, a, ka, n, kn, w, site, neighbor_site, relname; extra = 
     )
 end
 
-function _edge_env(T, a, b, k, d, relname; mcs = nothing, mode = :edge)
+# (`after`: the bindings of `_after_copy_binds`, for the link energy after a copy)
+function _edge_env(T, a, b, k, d, relname; mcs = nothing, mode = :edge, after = ())
     return LowerEnv(
         T, mode,
         Dict{Symbol, Any}(
             :a => a, :b => b, :distance => d, :__edge => (k, a),
-            (mcs === nothing ? () : (:mcs => mcs,))...
+            (mcs === nothing ? () : (:mcs => mcs,))..., after...
         ), relname
     )
 end
 
-# An angle term's environment: the triple `a – pivot – b` and its geometry
-function _angle_env(T, p, q, n, θ, κ, relname)
+# An angle term's environment: the triple `a – pivot – b` and its geometry (`after` as for
+# `_edge_env`)
+function _angle_env(T, p, q, n, θ, κ, relname; after = ())
     return LowerEnv(
         T, :angle,
-        Dict{Symbol, Any}(:a => p, :b => n, :pivot => q, :angle => θ, :curvature => κ),
+        Dict{Symbol, Any}(
+            :a => p, :b => n, :pivot => q, :angle => θ, :curvature => κ, after...
+        ),
         relname
     )
+end
+# A link or angle term after a copy (D-398): a cell value of the copy's two cells `old` and
+# `new` is its value after the copy, of any other cell its stored value, which the copy
+# does not change. The moment descriptors of `old` and `new` come from the locals
+# `_interface_prelude` binds once per copy (their names are added to `shapes`); `volume` is
+# `V ∓ 1`, `surface` adds the copy's surface changes `δs_old`, `δs_new` (computed in the ΔH
+# body whenever a term reads `surface`). The medium (0) has no shape: 0. `used[]` is set
+# when the term reads any of them.
+function _after_copy_binds(T, shapes, used)
+    shape = function (n, j)
+        push!(shapes, n)
+        used[] = true
+        o, w = _interface_shape_local(n, :old), _interface_shape_local(n, :new)
+        stored = _shape_call(n, T, :ˍc)
+        return :(
+            let ˍc = $j
+                ˍc == 0 ? zero($T) : ˍc == old ? $o : ˍc == new ? $w : $stored
+            end
+        )
+    end
+    cellval = function (n, j)
+        used[] = true
+        n === :volume && return :(
+            let ˍc = $j
+                $T(Potts._cellval(st.cell.volume, ˍc)) +
+                    (ˍc == old ? -one($T) : ˍc == new ? one($T) : zero($T))
+            end
+        )
+        return :(
+            let ˍc = $j
+                Potts._cellval(st.cell.surface, ˍc) +
+                    (ˍc == old ? δs_old : ˍc == new ? δs_new : zero(δs_old))
+            end
+        )
+    end
+    return (:__shape => shape, :__after_cell => cellval)
 end
 # An `interfaces` term's environment (D-386): the pair `(ia, ib)` of CorePotts
 # `interface_at` or `interface_pairs` (`swap`: `a` is `ib`), its kinds `ˍka`, `ˍkb`, and its
@@ -678,12 +718,25 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         isempty(terms) || push!(body, Expr(:&&, :($side != 0), Expr(:block, terms...)))
     end
     append!(body, _cluster_delta_code(c, T))
+    # link and angle terms: the energy before the copy with stored cell values, after it
+    # with the values after it of `old` and `new` (D-398; a term that reads none of them
+    # lowers once, as before)
+    links = Any[]
+    link_shapes = Set{Symbol}()
+    function after_code(E, env::F) where {F}
+        used = Ref(false)
+        Ea = lower(E, env(_after_copy_binds(T, link_shapes, used)))
+        return used[] ? Ea : nothing
+    end
     for (r, E) in _edge_energies(c)
         Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
+        Eafter = something(
+            after_code(E, a -> _edge_env(T, :ea, :eb, :ek, :ed, rn; after = a)), Ecode
+        )
         # `CorePotts.link_delta` with the edge energy inline, not as a closure (a closure
         # here becomes an opaque closure, which a downstream package cannot precompile)
         push!(
-            body, quote
+            links, quote
                 dH += let ˍfr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop),
                         ˍstore = $(_link_store(c, r)), ˍdH = zero($T)
 
@@ -697,7 +750,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                         end
                         ˍdH += ˍm == 1 ? -ˍe0 : (
                                 let ed = ˍd1
-                                    $Ecode
+                                    $Eafter
                             end
                             ) - ˍe0
                     end
@@ -708,13 +761,17 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
     end
     # one frame for every angle relationship
     isempty(_angle_energies(c)) ||
-        push!(body, :(ˍafr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop)))
+        push!(links, :(ˍafr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop)))
     for (r, E) in _angle_energies(c)
         Ecode = lower(E, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+        Eafter = something(
+            after_code(E, a -> _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn; after = a)),
+            Ecode
+        )
         # every triple containing `old` or `new`, with both centroid shifts (CorePotts
         # `angle_at`); the energy inline, as for edges
         push!(
-            body, quote
+            links, quote
                 dH += let ˍfr = ˍafr, ˍstore = $(_link_store(c, r)), ˍdH = zero($T)
 
                     for ˍj in 1:6
@@ -727,7 +784,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                         end
                         ˍdH += ˍm == 1 ? -ˍe0 : (
                                 let (aθ, aκ) = ˍg1
-                                    $Ecode
+                                    $Eafter
                             end
                             ) - ˍe0
                     end
@@ -736,6 +793,9 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
             end
         )
     end
+    # the descriptors of `old` and `new` after the copy, once per copy, for the link and
+    # angle terms that read them
+    append!(body, _interface_prelude(T, link_shapes), links)
     if !isempty(getfield(c, :interface_terms))
         # every cell pair whose geometry the copy changes, before and after it (CorePotts
         # `interface_at`, D-386); the energy inline, as for edges

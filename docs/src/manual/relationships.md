@@ -15,7 +15,12 @@ cell. A model can declare several.
 | `@after_mcs rest ~ Pre(rest) + κ * (distance - Pre(rest))` | update a link variable on every link |
 
 In link terms and link rules, `a` and `b` are the two cells, `distance` the distance between
-their centroids, and cell quantities are read as `kind[a]`, `volume[b]`, `x[a]`. Link rules
+their centroids, and cell quantities are read as `kind[a]`, `volume[b]`, `x[a]`. In a link
+term, the energy change of a copy is exact: a link of `old` or `new` is evaluated again with
+the cells' `volume`, `surface` and moment descriptors (`eccentricity[a]`) after the copy,
+and the other end's values as stored, which the copy does not change (D-398). A link term
+reads these values only of `a` and `b`, and no cell variable that an `@on_copy` update
+writes. Link rules
 run at the end of the MCS. Initial links go in the operating point as
 `:bond => [(1, 2), (2, 3)]`, and a link variable's value there (`:rest => 9.0`, one number,
 or a parameter expression evaluated at construction: a later `remake` of parameters does
@@ -140,9 +145,11 @@ end
 ```
 
 The energy change of a copy is exact: the copy moves the centroids of `old` and `new`, and
-every triple that contains either is evaluated again with both shifts. An angle term reads
-parameters and the cell variables of its three cells that no `@on_copy` update writes
-(`stiffness[pivot]`), but no link variable, nothing a copy changes and no references.
+every triple that contains either is evaluated again with both shifts and with the
+`volume`, `surface` and moment descriptors of `old` and `new` after the copy (D-398). An
+angle term reads parameters, the cell variables of its three cells that no `@on_copy`
+update writes (`stiffness[pivot]`), and their `volume`, `surface` and moment descriptors
+(`eccentricity[pivot]`), but no link variable and no references.
 Every solver runs a model with an angle term. `CheckerboardCPM` reads the centroids of
 the chain members live, on the CPU and on a GPU: a copy can read the centroid of a member
 that another block moves at the same time. Its energy change is exact when the copies of
