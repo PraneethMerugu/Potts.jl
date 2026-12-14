@@ -805,7 +805,7 @@ function _compile_bound(
                 )
                 # a chain reads `a` as the predecessor and `b` as the successor (D-398)
                 ordered = relationships[
-                    findfirst(x -> x.name === d.relationship, relationships)
+                    findfirst(x -> x.name === d.relationship, relationships),
                 ].ordered
                 push!(
                     edge_terms,
@@ -2606,8 +2606,13 @@ function _symmetric_ends(E)
     M = _swap_ends(E)
     isequal(_unwrap(E), M) && return true
     D = _unwrap(E) - M
-    return isequal(Symbolics.simplify(D), 0) ||
-        isequal(Symbolics.simplify(D; expand = true), 0)
+    return _is_zero(Symbolics.simplify(D)) ||
+        _is_zero(Symbolics.simplify(D; expand = true))
+end
+# (`simplify` may return 0 as a symbolic constant)
+function _is_zero(x)
+    return isequal(x, 0) ||
+        SymbolicUtils.isconst(x) && iszero(SymbolicUtils.unwrap_const(x))
 end
 # A link of an unordered relationship has no first cell: a term that is not symmetric in `a`
 # and `b` is the mean of both orders, as a contact term (D-398). A symmetric term is kept
