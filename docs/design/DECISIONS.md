@@ -7494,7 +7494,7 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 
 ## D-398 Exact link and angle terms before v0.5, in place of the #232 refusal (2026-12-14; maintainer ruling; amends D-397 "#232")
 
-- **Ruling.** Link and angle terms evaluate the copy's after side with the after-copy values of the copy's two cells, as `interfaces` terms do (D-386). The moment descriptors are exact there, and `volume` and `surface` too if the PR binds them. D-397's refusal of descriptor reads in link and angle terms is not added. A cell that is not one of the copy's two cells keeps its stored value, which the copy does not change.
+- **Ruling.** Link and angle terms evaluate the copy's after side with the after-copy values of the copy's two cells, as `interfaces` terms do (D-386). The moment descriptors are exact there, and so are `volume` and `surface`, which are bound the same way. D-397's refusal of descriptor reads in link and angle terms is not added. A cell that is not one of the copy's two cells keeps its stored value, which the copy does not change.
 - **Population folds.** A population fold in a link or angle term is snapshotted once per MCS (D-041), as in every other term. Before this, those terms skipped the snapshot and evaluated the fold live at every copy.
 - **Kept.** Reads of `@on_copy`-written cell variables in link terms stay refused, as in cell and angle terms.
 - **Fixed cell ids.** In link and angle terms, `volume`, `surface` and the moment descriptors are read only of the term's own cells (`a`, `b`, `pivot`). A fixed id such as `eccentricity[3]` is refused at build time, because ΔH evaluates only the links and triples that contain the copy's two cells (maintainer approval 2026-12-14).

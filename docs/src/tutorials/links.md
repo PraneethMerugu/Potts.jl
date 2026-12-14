@@ -47,8 +47,8 @@ nothing # hide
   Each cell has at most 2 links.
 - `rest(bond)` is a **link variable**: one value per link of `bond`.
 - `links(bond) => …` is an energy term summed over every link. Inside it, `a` and `b` are
-  the two linked cells, in either order (a term that reads them unevenly adds the mean
-  of both orders). `distance` is the distance between their centroids.
+  the two linked cells, in either order (a term that reads them unevenly is the mean of
+  its two orders). `distance` is the distance between their centroids.
 
 The initial links go into the operating point under the relationship's name, as pairs of
 cell numbers:
