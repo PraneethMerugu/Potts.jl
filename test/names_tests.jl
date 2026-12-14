@@ -237,23 +237,31 @@ end
         )
         rows = experimental_rows()
         listed = Set{Base.Docs.Binding}()
-        # the model language: a word with a binding of our own is that binding (`neighbors`
-        # can be another package's function)
+        # the model language: every word is a section macro, a DSL entry or a built-in; a
+        # word with a binding of our own is that binding (`neighbors` can be another
+        # package's function)
         for w in rows["The model language"]
-            startswith(w, "@") && continue
-            isdefined(Potts, Symbol(w)) || continue
-            b = Base.Docs.Binding(Potts, Symbol(w))
-            b.mod in mods && push!(listed, b)
+            s = Symbol(w)
+            known = s in Potts.SECTIONS || hasproperty(Potts.DSL, s) ||
+                s in Potts.BUILTIN_NAMES
+            @test (w, known) == (w, true)
+            (startswith(w, "@") || !isdefined(Potts, s)) && continue
+            b = Base.Docs.Binding(Potts, s)
+            b.mod in mods && has_docstring(b) && push!(listed, b)
         end
         for (section, ns) in rows, q in ns
             section == "The model language" && continue
             b = experimental_binding(roots, q)
-            b === nothing && continue  # MakiePotts: its own names test
-            @test isdefined(b.mod, b.var)
+            # MakiePotts: its own names test; any other root is a typo
+            if b === nothing
+                @test (q, startswith(q, "MakiePotts.")) == (q, true)
+                continue
+            end
+            @test (q, isdefined(b.mod, b.var) && has_docstring(b)) == (q, true)
             push!(listed, b)
         end
+        @test length(listed) >= 150
         for b in listed
-            has_docstring(b) || continue
             @test (b, has_experimental_note(b)) == (b, true)
         end
         for b in noted_bindings(mods)

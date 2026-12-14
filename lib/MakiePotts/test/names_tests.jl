@@ -18,9 +18,10 @@ end
             experimental_binding(Dict(:MakiePotts => MakiePotts), q)
                 for q in experimental_rows()["MakiePotts"]
         )
+        @test !(nothing in listed)  # a row of another package is a typo
+        @test length(listed) >= 20
         for b in listed
-            @test isdefined(b.mod, b.var)
-            has_docstring(b) || continue
+            @test (b, isdefined(b.mod, b.var) && has_docstring(b)) == (b, true)
             @test (b, has_experimental_note(b)) == (b, true)
         end
         for b in noted_bindings(own_modules(MakiePotts))

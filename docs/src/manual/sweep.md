@@ -54,7 +54,7 @@ then one paper step, and drives, equations and `@after_mcs` updates run once per
 step. At `T ≤ 0` ties are accepted with probability ½, as in CompuCell3D, and with
 probability `min(R, 1)/2` under `MetropolisHastings` (`R` its proposal ratio).
 
-## The order of one MCS: `@schedule`
+## [The order of one MCS: `@schedule`](@id manual-schedule)
 
 `@schedule fields, sweep` is public. Every other form of `@schedule` is experimental: it
 can change in a 0.x release (see [Experimental API](@ref experimental-api)).

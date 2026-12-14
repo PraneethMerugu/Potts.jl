@@ -56,9 +56,11 @@ end
         λ = 50.0, V₀ = 100.0, λ_L = 5.0, L = 50.0, χ = 1000.0, T = 50.0,
         J = [0.0 20.0; 20.0 40.0])
 
-Build the Merks 2006 vasculogenesis model on a closed lattice with no border cells:
-chemotaxis to an autocrine chemoattractant, with elongated cells. [`Merks2006`](@ref) is
-the form with the paper's frozen border and the 2008 code's parameter values.
+Build the Merks 2006 vasculogenesis model, chemotaxis of elongated cells to an autocrine
+chemoattractant, on a closed lattice with no border cells and a zero-flux field.
+Connectivity is a hard veto, chemotaxis has one strength `χ` (optionally
+`contact_inhibited`), and the target area is `V₀`. [`Merks2006`](@ref) is the form with the
+paper's frozen border.
 
 - `H = Σ J + λ Σ (a − V₀)² + λ_L Σ (l − L)²` (Eqs. 1, 4), with the cell length
   `l = 4√(λ_max(I)/a)` (Eq. 5, the `major_length` built-in). Elongation is what turns the
@@ -375,8 +377,10 @@ end
         λ_L = 5.0, L = 50.0, E₀ = 5000.0, χcM = 1000.0, χcc = 1000.0, s = 0.0,
         J = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0])
 
-Build the Merks 2006 vasculogenesis model with the paper's frozen border and the 2008
-code's parameter values: autocrine chemotaxis of elongated cells.
+Build the Merks 2006 vasculogenesis model, autocrine chemotaxis of elongated cells, with
+the paper's frozen border (`J(c,B) = 100`) and the field held at `c = 0` on it.
+Connectivity is a soft penalty `E₀` (`rule = :soft`; `rule = :hard` is a veto), chemotaxis
+has the strengths `χcM` and `χcc` with the saturation `s`, and the target area is `A`.
 [`MerksVasculogenesis`](@ref) is the form on a closed lattice with no border cells.
 
 The kinds are `medium`, `endothelial` and `border[frozen]`; start it with

@@ -1,8 +1,9 @@
 # [Experimental API](@id experimental-api)
 
 The names on this page are experimental (D-397). An experimental name works and is
-tested, but it can change or be removed in any 0.x release, without deprecation. Every
-other documented name on the [API](@ref api) page is public and stable for v0.5.
+tested, but it can change or be removed in any 0.x release, without deprecation. A name
+on the [API](@ref api) page that is not listed here is not experimental. The hook sections
+for model compilers on that page are internal: they can change in any release.
 
 The docstring of each experimental name ends with this note:
 
@@ -16,18 +17,19 @@ example `Potts.hamiltonian`. The tables give the qualified name.
 
 ## The model language
 
-These words of `@potts_model` are experimental. Their manual sections mark them.
+These words of `@potts_model` are experimental. The manual marks each of them, or the term
+it belongs to, as experimental.
 
 | Word | What it is |
 |:-- | :-- |
-| `@schedule` | The order of one MCS ([`@schedule`](@ref manual-sweep)). Only `@schedule fields, sweep` is public; every other form is experimental. |
+| `@schedule` | The order of one MCS ([`@schedule`](@ref manual-schedule)). Only `@schedule fields, sweep` is public; every other form is experimental. |
 | `@create` | A rule that creates cells when a condition holds. |
 | `@convert_sites` | A site conversion pass: single sites move from one cell to another, each with a probability. |
 | `transfer` | In `@convert_sites`, moves an amount of a cell variable from `from` to `to`, once per entity and pass. |
 | `created` | In a `@convert_sites` write, true for the conversion that made `to`. |
 | `neighbors` | The fold domain of the cells that touch a cell. |
 | `interfaces` | The energy domain of every pair of touching cells of two kinds. |
-| `interface_links` | Reserved for a per-link reading of an `interfaces` term. |
+| `interface_links` | Reserved: every use is refused at build time (D-386). |
 | `axis_distance` | In an `interfaces` term, the distance of a point from a cell's major axis. |
 | `common_surface_area` | The shared interface of two cells. |
 | `angles` | The energy domain of each chain member with both neighbors. |
@@ -46,8 +48,6 @@ These words of `@potts_model` are experimental. Their manual sections mark them.
 | `Potts.create` | The creation rule of `@create`, for models built without the macro. |
 | `Potts.divide` | The division rule of `@divide`, for models built without the macro. |
 | `Potts.drives` | Return the `@drive copy => expr` expressions of a model, in declaration order. |
-| `Potts.Every` | The cadence of an update or rule. |
-| `Potts.ExplicitMap` | The field algorithm of discrete maps `Shift(t, 1)(c) ~ rhs`. |
 | `Potts.Fibers` | A layer of straight fiber bundles at random positions and directions. |
 | `Potts.field_inputs` | Return the current values of the CPM inputs of a model's fields. |
 | `Potts.generated_code` | Return the code that Potts generates for model `sys`, as expressions. |
@@ -59,8 +59,6 @@ These words of `@potts_model` are experimental. Their manual sections mark them.
 | `Potts.isperiodic` | Return whether an axis of the layout lattice is periodic. |
 | `Potts.KindClass` | A named set of cell kinds, declared in `@kinds` as `name = (kind, …)`. |
 | `Potts.kindof` | Return the kind given to `new_cell!` for a cell. |
-| `Potts.LatticeBlockSolve` | The block-diagonal preconditioner of a `LatticeGMRES` solve. |
-| `Potts.LatticeNewton` | The nonlinear solver of the implicit field algorithms. |
 | `Potts.layer_rng` | Return the random stream of a randomized layout layer or initial-state builder. |
 | `Potts.LayoutState` | The paint so far, handed to `Potts.paint!(op::LayoutState, l, lat)`. |
 | `Potts.link!` | Record a link between two cells in the operating point that `layout` returns. |
@@ -75,10 +73,8 @@ These words of `@potts_model` are experimental. Their manual sections mark them.
 | `Potts.remove` | The removal rule of `@remove`, for models built without the macro. |
 | `Potts.Rod` | A straight rod of `n` segments, each `length` long and `width` wide, a shape for `InsertUntil`. |
 | `Potts.set_column!` | Record a per-cell value in a column of the operating point that `layout` returns. |
-| `Potts.steady_fields` | The state fields written as steady rows `0 ~ rhs`, which `QuasiSteady` solves. |
 | `Potts.transition` | The transition rule of `@transition`, for models built without the macro. |
 | `Potts.updates` | Return the update rules of a model as written. |
-| `Potts.VCycle` | A multigrid V-cycle with Chebyshev smoothing steps. |
 
 ## CorePotts
 
@@ -159,8 +155,7 @@ it calls is experimental, as are the other CorePotts shape functions.
 
 ## Fields (LatticePDE and LatticeFields)
 
-Potts re-exports some of these names, so `Potts.ExplicitMap` and `LatticePDE.ExplicitMap`
-are the same name.
+A name that Potts also re-exports has one row, with the Potts name in brackets.
 
 | Name | What it is |
 |:-- | :-- |
@@ -170,32 +165,34 @@ are the same name.
 | `LatticePDE.check_vocabulary` | Check the system against the LatticePDE surface. |
 | `LatticePDE.CompiledField` | The lowered field system, made by `symbolic_discretize`. |
 | `LatticePDE.derivation` | The computed parameters of a field system and how they derive from the others. |
-| `LatticePDE.ExplicitMap` | The field algorithm of discrete maps `Shift(t, 1)(c) ~ rhs`. |
+| `LatticePDE.ExplicitMap` (also `Potts.ExplicitMap`) | The field algorithm of discrete maps `Shift(t, 1)(c) ~ rhs`. |
 | `LatticePDE.field_jacobian_sparsity` | The sparsity pattern of the Jacobian `∂f/∂u` of the right side of `prob`, read off its IR. |
 | `LatticePDE.get_lattice_input_name` | The `lattice_input_name` metadata of the input `x`, or of its operation. |
 | `LatticePDE.get_lattice_level` | The `lattice_level` metadata of the symbolic variable `x`. |
 | `LatticePDE.get_lattice_placement` | The `lattice_placement` metadata of the symbolic variable `x`. |
 | `LatticePDE.get_lattice_spacing` | The `lattice_spacing` metadata of the parameter `x`. |
 | `LatticePDE.get_lattice_storage` | The `lattice_storage` metadata of the symbolic variable `x`. |
-| `LatticePDE.LatticeBlockSolve` | The block-diagonal preconditioner of a `LatticeGMRES` solve. |
+| `LatticePDE.LatticeBlockSolve` (also `Potts.LatticeBlockSolve`) | The block-diagonal preconditioner of a `LatticeGMRES` solve. |
 | `LatticePDE.LatticeInputName` | Metadata key `lattice_input_name`. |
 | `LatticePDE.LatticeLevel` | Metadata key `lattice_level`. |
-| `LatticePDE.LatticeNewton` | The nonlinear solver of the implicit field algorithms. |
+| `LatticePDE.LatticeNewton` (also `Potts.LatticeNewton`) | The nonlinear solver of the implicit field algorithms. |
 | `LatticePDE.LatticePlacement` | Metadata key `lattice_placement`. |
 | `LatticePDE.LatticeSpacing` | Metadata key `lattice_spacing`. |
 | `LatticePDE.LatticeStorage` | Metadata key `lattice_storage`. |
 | `LatticePDE.linearity` | The class of each additive term of a right side with respect to a field. |
 | `LatticePDE.parse_bcs` | Classify every boundary condition of a system. |
-| `LatticePDE.pdesystem` | A plain ModelingToolkit `PDESystem` of equations and conditions. |
+| `LatticePDE.pdesystem` (also `Potts.Fields.pdesystem`) | A plain ModelingToolkit `PDESystem` of equations and conditions. |
 | `LatticePDE.stability_bound` | The `StabilityBound` of the rate fields of `cf`. |
-| `LatticePDE.steady_fields` | The state fields written as steady rows `0 ~ rhs`, which `QuasiSteady` solves. |
+| `LatticePDE.steady_fields` (also `Potts.steady_fields`) | The state fields written as steady rows `0 ~ rhs`, which `QuasiSteady` solves. |
 | `LatticePDE.symbolic_discretize` | Lower `pdesys` to a `CompiledField`. |
-| `LatticePDE.VCycle` | A multigrid V-cycle with Chebyshev smoothing steps. |
+| `LatticePDE.VCycle` (also `Potts.VCycle`) | A multigrid V-cycle with Chebyshev smoothing steps. |
 | `LatticePDE.vocabulary_issues` | The refusals of the LatticePDE surface, one message per offending term, empty when the system is clean. |
 
 ## MakiePotts
 
-The render-frame types (`PottsRenderFrame` and the types it holds) stay exported.
+The render-frame types stay exported: `PottsRenderFrame`, `RenderOwner`, `CellSite`,
+`MediumSite`, `ObstacleSite`, `RenderCellIdentity`, `RenderCellMetadata` and
+`RenderGeometry`.
 
 | Name | What it is |
 |:-- | :-- |
