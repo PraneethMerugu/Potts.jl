@@ -3,6 +3,9 @@ uuid = "e4c62a4c-8889-4cc8-ad3a-75efc86c53b9"
 version = "0.4.0-DEV"
 authors = ["Praneeth Merugu <merugufam@gmail.com>"]
 
+[workspace]
+projects = ["test", "benchmark", "docs", "lib/CorePotts", "lib/CorePotts/test", "lib/LatticeFields", "lib/LatticeFields/test", "lib/LatticePDE", "lib/LatticePDE/test", "lib/MakiePotts", "lib/MakiePotts/test", "lib/PottsModels", "lib/PottsModels/test"]
+
 [deps]
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
 ConstructionBase = "187b0558-2788-49d3-abe0-74a17ed4e7c9"
@@ -30,33 +33,37 @@ AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
 DynamicQuantities = "06fc5a27-2a28-4c7c-a15d-362465fb6821"
 TermInterface = "8ea1fca8-c5ef-4a55-8b96-4e9afe9c9a3c"
 
+[sources.CorePotts]
+path = "lib/CorePotts"
+
+[sources.LatticeFields]
+path = "lib/LatticeFields"
+
+[sources.LatticePDE]
+path = "lib/LatticePDE"
+
 [extensions]
 PottsAMDGPUExt = "AMDGPU"
 PottsDynamicQuantitiesExt = ["DynamicQuantities", "TermInterface"]
 
-[sources]
-CorePotts = {path = "lib/CorePotts"}
-LatticeFields = {path = "lib/LatticeFields"}
-LatticePDE = {path = "lib/LatticePDE"}
-
 [compat]
-AMDGPU = "2"
 ADTypes = "1"
+AMDGPU = "2"
 ConstructionBase = "1.5"
 CorePotts = "0.3"
+DynamicQuantities = "1"
 GeometryBasics = "0.5"
 JumpProcesses = "10.2"
-KernelAbstractions = "0.9.42"
+KernelAbstractions = "0.9.42, 0.10"
 LatticeFields = "0.1"
 LatticePDE = "0.1"
 LinearAlgebra = "1"
-SciMLBase = "3"
-SciMLStructures = "1.10.3"
-SimpleNonlinearSolve = "2.14"
-DynamicQuantities = "1"
 ModelingToolkitBase = "1.81"
 PrecompileTools = "1"
 RuntimeGeneratedFunctions = "0.5"
+SciMLBase = "3"
+SciMLStructures = "1.10.3"
+SimpleNonlinearSolve = "2.14"
 StableRNGs = "1"
 StaticArrays = "1"
 SymbolicIndexingInterface = "0.3"
@@ -64,20 +71,3 @@ SymbolicUtils = "4"
 Symbolics = "7"
 TermInterface = "2"
 julia = "1.12 - 1.13"
-
-[workspace]
-projects = [
-    "test",
-    "benchmark",
-    "docs",
-    "lib/CorePotts",
-    "lib/CorePotts/test",
-    "lib/LatticeFields",
-    "lib/LatticeFields/test",
-    "lib/LatticePDE",
-    "lib/LatticePDE/test",
-    "lib/MakiePotts",
-    "lib/MakiePotts/test",
-    "lib/PottsModels",
-    "lib/PottsModels/test",
-]
