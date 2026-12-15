@@ -342,6 +342,40 @@ end
         end
         @test says(lag_refusal(bare; extra), "`q[232]`", "which a copy changes")
     end
+    @testset "contacts and sites: a lag of a cell variable written on copy" begin
+        # a copy writes `y` of the cell that gains the target; ΔH applies that write only
+        # in cell terms (D-045), so a contact or site term may not read the bare `y`. A
+        # lag reads the ring, which the write does not change: it builds and is exact.
+        # Lags of 2: at a saved boundary a lag of 1 equals the current value
+        extra = (
+            :(@variables y(cell) = 0.5), :(@before_mcs y ~ rand()),
+            :(@on_copy y[new] ~ y[old] + 1.0),
+        )
+        body = quote
+            contacts => 0.1 * lag(y[owner], 2)
+            sites => lag(y[owner], 2) * (owner > 0)
+        end
+        prob = lag_problem(lag_model(body; extra))
+        sol, us = late_states(prob)
+        @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+        pairs = copies(prob, us)
+        # the copies write `y`, so the after states differ from the before states in `y`
+        @test any(((u, p),) -> after(prob, u, p).cell.y != u.cell.y, pairs)
+        r = selfcheck(prob, pairs)
+        @test r.finite && r.worst < 1.0e-8
+        # the current `y`, bare or in the window's current term, stays refused (D-045)
+        for refused in (
+                quote
+                    contacts => y[owner] + lag(y[owner], 2)
+                end,
+                quote
+                    contacts => window_mean(y[owner], 2)
+                end,
+            )
+            e = lag_refusal(refused; extra)
+            @test says(e, "`y`", "which this on-copy update writes")
+        end
+    end
     @testset "Float32" begin
         body = quote
             cells(A) => λ * (volume - lag(volume, 2))^2 +
@@ -380,8 +414,9 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     # a chain of six cells in a zigzag (`order`: the chain's links; `ordered`: a chain or a
-    # plain relationship); the third cell divides at MCS 2 (its daughter has no links)
-    function chain(body; ordered = true, divide = true)
+    # plain relationship); the third cell divides at MCS 2 (its daughter has no links);
+    # `extra`: more statements
+    function chain(body; ordered = true, divide = true, extra = ())
         m = Module()
         Core.eval(m, :(using Potts))
         name = Symbol(:LagChain, LagEnergySetup.NMODEL[] += 1)
@@ -395,6 +430,7 @@ end
                     @relationship chain(cell, cell) ordered = $ordered
                     @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
                     @before_mcs y ~ rand()
+                    $(extra...)
                     $(dv...)
                     @energy begin
                         cells => (volume - 25)^2
@@ -494,6 +530,21 @@ end
             )
         )
         sol, us = late_states(prob; from = 3, divisions = 0)
+        @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+        r = selfcheck(prob, copies(prob, us))
+        @test r.finite && r.worst < 1.0e-8
+    end
+    @testset "links: a lag of a cell variable written on copy" begin
+        # a link term may not read the bare `y`, which the copy writes (D-045); its lag
+        # reads the ring, which the write does not change
+        prob = problem(
+            chain(
+                quote
+                    links(chain) => k * lag(y[a], 2) * distance
+                end; extra = (:(@on_copy y[new] ~ y[old] + 1.0),)
+            )
+        )
+        sol, us = late_states(prob; from = 3, divisions = 1)
         @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
         r = selfcheck(prob, copies(prob, us))
         @test r.finite && r.worst < 1.0e-8
@@ -798,6 +849,16 @@ end
         )
     )
     @test says(e, "`u[3]`, read at a cell that a value names")
+    # also a discrete component's Bool node (`grn.gA[3]` is `value_at(_nonzero(gA), 3)`)
+    kd = Potts.ModelingToolkitBase.ShiftIndex(Potts.t, 0)
+    Potts.ModelingToolkitBase.@variables gA(Potts.t)::Bool = false
+    grn = Potts.ModelingToolkitBase.System([gA(kd) ~ !gA(kd - 1)], Potts.t; name = :grn)
+    e = lag_refusal(
+        quote
+            cells(A) => lag(grn.gA[3], 2) * volume
+        end; extra = (:(@components cells(A) grn = $grn),)
+    )
+    @test says(e, "[3]`, read at a cell that a value names")
     # copy-scope expressions: no lag, with the reason
     e = lag_refusal(
         quote end; extra = (
@@ -962,7 +1023,9 @@ end
         rel = (acc - dH) / abs(dH)
         @info "lags in energies on the device: the MCS of the divisions" seed dH acc rel
         # measured on ROCm (2026-12-15): rel 2.1e-8 (|dH| 610.1, seed 1) and 4.8e-10
-        # (|dH| 325.8, seed 2); the tolerance is the Float32 sum of the accepted changes
+        # (|dH| 325.8, seed 2), the Float32 sum of the accepted changes in one MCS. 1e-5
+        # is about 500 times the worst of the two seeds: room for another device's
+        # order of summation
         @test abs(dH) > 1
         @test abs(rel) <= 1.0e-5
     end
