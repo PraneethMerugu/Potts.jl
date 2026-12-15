@@ -267,6 +267,7 @@ These names are always available where they make sense:
 | `a`, `b`, `distance` | the two cells of a link, their centroid distance | links, link rules |
 | `mcs` | the number of completed MCS | updates, equations, rules, drives, constraints, on-copy (not energies) |
 | `time` | the time, `mcs × mcs_duration` | equations, drives, constraints, on-copy (not energies, updates or rules) |
+| `lag(x, k)`, `window_mean(x, n)` | `x` at the end of the MCS `k` back; the mean over the last `n` MCS. `x` reads variables, `volume`, `surface` and the moment descriptors ([Updates](@ref manual-updates), [Lags in energies](@ref lag-in-energies)) | energies, updates, equations, rules (not drives, constraints or on-copy) |
 | `cluster`, `cluster_volume`, `cluster_surface` | compartments (see [Energy](@ref manual-energy)) | cell |
 
 ### Euler characteristic

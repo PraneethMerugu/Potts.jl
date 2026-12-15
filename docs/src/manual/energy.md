@@ -145,6 +145,35 @@ prob = PottsProblem(cadherins, [op; cadherins.cad => cad], (0, 50); seed = 1)
 total_energy(prob)
 ```
 
+## [Lags in energies](@id lag-in-energies)
+
+An energy term can read `lag(x, k)` and `window_mean(x, n)` (D-399). `x` is a variable,
+`volume`, `surface` or a moment descriptor of the term's own cells and sites: for example
+`lag(volume, 1)` in a cell term, `lag(u[owner], 1)` in a contact term or
+`lag(eccentricity[a], 2)` in a link term. The value comes from a ring buffer that changes
+only at the MCS boundary. Inside one MCS, every lag that an energy reads is a constant, so
+``\Delta H`` stays the exact difference of ``H`` for every term kind.
+
+```julia
+@energy begin
+    cells => λ * (volume - V₀)^2
+    cells => μ * (volume - lag(volume, 1))^2     # resists a fast change of volume
+end
+```
+
+- A copy does not change a lag. On the after side of a link term, `lag(volume[a], 1)` is
+  the value in the ring, not `volume[a]` after the copy.
+- A cell made during the run reads its value at birth until its first MCS boundary. So a
+  lag stays constant in a sweep that follows a division in the same MCS (`@schedule
+  lifecycle, sweep`).
+- The state stores the MCS clock that the energies read. `total_energy(prob, u)` and
+  `energy_change` on a saved state read the same ring slots as the run did.
+- Each lagged quantity has one ring, as deep as its largest lag, pushed at every MCS
+  boundary. The moment descriptors share the rings of `volume` and of the moment sums.
+  `lag(surface, k)` turns on surface tracking.
+- Not available: references (`volume[3]`), `integral(…)`, `kind`, `centroid(…)`, and lags
+  in drives, constraints, `@on_copy` updates and the copy-scope temperature.
+
 ## Compartments
 
 Cells can form **clusters**, for example a nucleus and its cytoplasm. Give each cell a
