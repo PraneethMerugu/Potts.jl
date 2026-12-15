@@ -40,13 +40,13 @@ LatticeFields = {path = "lib/LatticeFields"}
 LatticePDE = {path = "lib/LatticePDE"}
 
 [compat]
-AMDGPU = "2"
+AMDGPU = "2.13"
 ADTypes = "1"
 ConstructionBase = "1.5"
 CorePotts = "0.3"
 GeometryBasics = "0.5"
-JumpProcesses = "10.2"
-KernelAbstractions = "0.9.42"
+JumpProcesses = "10.2.1"
+KernelAbstractions = "0.10"
 LatticeFields = "0.1"
 LatticePDE = "0.1"
 LinearAlgebra = "1"
