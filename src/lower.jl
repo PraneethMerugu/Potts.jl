@@ -299,9 +299,22 @@ function lower(x, env::LowerEnv)
             throw(PottsCompileError("`rand()` is only available in updates, equations, \
                 division conditions and rules (not in $(_MODE_NAMES[env.mode]))"))
         key, mcs, entity = env.bind[:__draw]
-        stream = CorePotts.stream_id(
-            "Potts.draw.$(SymbolicUtils.unwrap_const(_unwrap(args[1])))"
-        )
+        n = SymbolicUtils.unwrap_const(_unwrap(args[1]))
+        if n < 0
+            # a draw of a cell variable's default (`_init_draws_begin`, D-397): the
+            # variable's `Potts.init.<name>` stream, the default's own draw index
+            haskey(env.bind, :__init_stream) ||
+                throw(PottsCompileError("a variable's default that draws `rand()` is \
+                    drawn once per cell when the state is built; it cannot be read in \
+                    $(_MODE_NAMES[env.mode])"))
+            s = env.bind[:__init_stream]
+            return :(
+                CorePotts.uniform(
+                    $(env.T), CorePotts.draw($key, $mcs, $entity, $s, $(-n - 1))[1]
+                )
+            )
+        end
+        stream = CorePotts.stream_id("Potts.draw.$n")
         return :(
             CorePotts.uniform($(env.T), CorePotts.draw($key, $mcs, $entity, $stream)[1])
         )
@@ -1234,9 +1247,29 @@ function _ref_default(i::Entity, env)
         PottsCompileError(
             "cell variable `$(i.name)` is read through a reference, so a dead referent " *
                 "reads its declared default; give `$(i.name)` a scalar default (a number \
-                    or an expression of parameters)"
+                    or an expression of parameters)" *
+                (
+                _default_draws(v) ? "; a default that draws `rand()` is drawn once per \
+                    cell when the state is built, so a dead referent has no value to read" :
+                    ""
+            )
         )
     )
+end
+
+# whether a default (scalar, or a vector of entries) draws (D-397)
+_default_draws(v::AbstractArray) = any(_default_draws, v)
+_default_draws(v) = _is_symbolic(v) && _has_draw(v)
+# whether a default reads the built-in `position` (D-397: site defaults)
+_reads_position(v::AbstractArray) = any(_reads_position, v)
+function _reads_position(v)
+    _is_symbolic(v) || return false
+    found = Ref(false)
+    _walk(v) do y
+        i = info(y)
+        i !== nothing && i.role === :builtin && i.name === :position && (found[] = true)
+    end
+    return found[]
 end
 
 # The reads of a referent `r`: `ctx` is the copy step's context, whose reads of another

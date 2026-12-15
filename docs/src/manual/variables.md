@@ -101,6 +101,85 @@ Options go in brackets after the default. The field options (`bounds`, `lattice_
 A vector variable `p(cell)[1:2] = [0.0, 0.0]` has components `p_1`, `p_2`; `p ~ …`, `Pre(p)`,
 `dot`, `norm` and `normalize` work component-wise.
 
+## Initial values that differ per cell or per site
+
+A default is evaluated when the state is built (`PottsProblem(sys, op, tspan)`, or
+`remake(prob; u0 = op)`). A value in the operating point replaces it. Besides numbers and
+parameter expressions, two kinds of default give each entity its own value.
+
+**A cell variable's default may draw `rand()` or `rand(set)`.** It is drawn once per cell
+when the state is built, never during the run:
+
+```julia
+@parameters pp = 0.5
+@variables clock(cell) =
+    ifelse(kind == follower, ifelse(rand() <= pp, rand(0:74), -1.0), -1.0)
+```
+
+- Such a default may read parameters, kind tables, `kind` and `id`. It may not read
+  `volume` or other variables.
+- The draws have their own random stream per variable. Draw `k` of the default of `x` for
+  cell `id` is `draw(RNGKey(seed, replica, repeat), 0, cell_entity(id, 1),
+  stream_id("Potts.init.x"), k)`, with `k = 0, 1, …` in source order. For a vector
+  variable, each component has its own stream (`Potts.init.pv_1`, `Potts.init.pv_2`), but
+  `k` counts the draws of the whole default: in `pv(cell)[1:2] = [rand(), 2rand()]`,
+  `pv_2` reads draw `k = 1` of its stream. Each value is a
+  function of the problem's `seed`, `replica` and `repeat`, the cell and the parameters.
+  So it is the same on the CPU and on every device, for any number of threads.
+- The default is evaluated in `Float64`, with the problem's parameter values (in `T`),
+  and stored in `T`. `rand()` is in (0, 1) in `Float64`. Stored in a `Float32` problem, a
+  draw within about 3e-8 of 1 rounds to `1.0f0`, so a stored `rand()` is in (0, 1] there.
+  Comparisons inside the default (`rand() <= pp`) are made in `Float64`, before rounding.
+- The model's other draws keep their streams: adding a random default changes none of the
+  run's other draws.
+- `remake(prob; seed)`, `remake(prob; replica)` and `remake(prob; repeat)` without a
+  `u0` (or with `u0 = nothing` or `missing`) draw these columns again at the new key, as a
+  state built at that key holds them. Ensemble trajectories therefore each get their own
+  draws. `prob.drawn` lists the drawn columns. It also holds a copy of the state as it
+  was built, before the initialization (one more copy of the state in memory).
+  - A column given in the operating point is never drawn again.
+  - The redraw starts from that copy: it draws the columns again, then runs the remade
+    problem's initialization (the masked conditions, a steady start, the aux fields, the
+    integrals and the energy snapshots), as a state built at the new key does. This also
+    holds for a remake that changes the field solvers or the discretization.
+  - Values written in place into `prob.u0`, the drawn columns, the fields or any other
+    array, are therefore lost on a redraw. To keep them, pass the state itself:
+    `remake(prob; u0 = deepcopy(prob.u0), seed = 2)`. A state given as `u0` is never
+    drawn again.
+  - With a new `p` as well (`remake(prob; p = [:pp => 0.3], seed = 2)`), the drawn
+    columns are drawn and the state initialized with the new parameter values. The other
+    columns and the fields keep the values they were built with, including those whose
+    defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to evaluate every default
+    again.
+  - `remake(prob; p)` alone keeps the state.
+- `remake(prob; u0 = op)` takes the parameters from `p`, not from `op`. A parameter in
+  `op` with a value other than the remade problem's is an error: give it with
+  `remake(prob; u0 = op, p = [:pp => 0.3])`. A parameter that `op` gives as an expression
+  (`:pp => a0 / 11`) is evaluated as the constructor evaluates it. If the remade problem
+  changes a parameter that the expression reads, that is an error too.
+  - In `Float32`, the state can differ from a fresh build in the last bit, for a default
+    that is not drawn and reads a parameter expression (`w(cell) = c0 / 11`). The
+    constructor evaluates such a default from the raw parameter values (as given, such
+    as `Float64`) and rounds the result once. `remake` evaluates it from the problem's
+    stored `Float32` values, so `c0` is rounded before the division. Drawn defaults are
+    evaluated from the `Float32` values in both, and agree.
+- In v0.5 a model with `@create` or `@convert_sites` cannot have a random default: a cell
+  made during the run takes its declared default in the run's kernels, where it cannot be
+  drawn yet (planned for 0.6). `randn()`, a random default on a `::CellRef` variable, and a
+  random default of a variable that `@initialization_equations` read (directly, through
+  the rate of a `D(x)`, or through an algebraic variable) are also refused. So is an
+  operating-point value of an algebraic variable whose definition reads a drawn variable:
+  give that variable in the operating point too.
+
+**A site variable's default may read `position`**, the site's coordinates (1-based, with
+the lattice spacing and the hexagonal embedding), and parameters:
+
+```julia
+@variables cue(site) = position[2] - 1.0
+```
+
+A site variable that is cleared on ownership change needs a number as its default.
+
 ## Initialization equations: `@initialization_equations`
 
 Some initial values follow from others: a target volume twice the starting volume, a
