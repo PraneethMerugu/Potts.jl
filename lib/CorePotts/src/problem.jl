@@ -122,8 +122,8 @@ mutable struct PottsProblem{
     const repeat::UInt32
     const tangent::TG
     const kwargs::K                     # the problem's `solve` keywords (a NamedTuple)
-    # the cell columns of `u0` drawn from the stream address, and its site arrays before
-    # the at-init phases (`redraw_state`)
+    # the cell columns of `u0` drawn from the stream address, and the whole state as it was
+    # built, before the at-init phases (`redraw_state`)
     const drawn::Drawn
 end
 
