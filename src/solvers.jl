@@ -467,6 +467,19 @@ function _resolve_discretized(
             )
         )
     )
+    # (the at-init clamp of a masked condition, D-145 and D-270, is a phase of the fused
+    # lattice fields; a discretization's problem takes no mask)
+    masked = _masked_fields(sys)
+    isempty(masked) || throw(
+        ArgumentError(
+            string(
+                "`discretization = ", repr(disc), "`: model `", nameof(sys),
+                "` has masked conditions (`", first(masked), " ~ masked(cond, v)`), which ",
+                "the fused lattice fields apply, also to the initial state; leave ",
+                "`discretization` out"
+            )
+        )
+    )
     fields = [_solver_name(x) for (x, _) in getfield(c, :fields)]
     odes = [
         _solver_name(x)

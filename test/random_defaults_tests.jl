@@ -620,50 +620,9 @@ end
 @testitem "random defaults: a redraw runs the initialization as a build does" setup =
     [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
     using OrdinaryDiffEqTsit5: Tsit5
-    const SII = Potts.SymbolicIndexingInterface
-    # a discretization of `FsPDE.move()` on 24 × 24 sites (`Dt(c) ~ 4Δc - 2c`, zero flux;
-    # its masked condition is not applied: a discretization has no at-init clamp)
+    # a discretization other than the lattice fields: refused for a masked model, so its
+    # problem is never built
     struct MoveFD <: Potts.SciMLBase.AbstractDiscretization end
-    struct MoveIndex
-        ins::Vector{Symbol}
-    end
-    struct MoveParams
-        ins::Dict{Symbol, Any}
-    end
-    SII.is_variable(::MoveIndex, s) = s === :c
-    SII.variable_index(::MoveIndex, s) = s === :c ? (1:576) : nothing
-    SII.variable_symbols(::MoveIndex) = [:c]
-    SII.is_parameter(ix::MoveIndex, s) = s in ix.ins
-    SII.parameter_index(ix::MoveIndex, s) = s in ix.ins ? s : nothing
-    SII.parameter_symbols(ix::MoveIndex) = ix.ins
-    SII.is_independent_variable(::MoveIndex, s) = s === :t
-    SII.independent_variable_symbols(::MoveIndex) = [:t]
-    SII.is_observed(::MoveIndex, s) = false
-    SII.is_time_dependent(::MoveIndex) = true
-    SII.constant_structure(::MoveIndex) = true
-    SII.all_variable_symbols(::MoveIndex) = [:c]
-    SII.all_symbols(ix::MoveIndex) = [:c; ix.ins; :t]
-    SII.default_values(::MoveIndex) = Dict()
-    SII.parameter_values(p::MoveParams, i::Symbol) = p.ins[i]
-    SII.set_parameter!(p::MoveParams, v, i::Symbol) = (p.ins[i] = copy(v); v)
-    function move_rhs!(du, u, p, t)
-        c, dc = reshape(u, 24, 24), reshape(du, 24, 24)
-        for j in 1:24, i in 1:24
-            x = c[i, j]
-            lap = (i > 1 ? c[i - 1, j] : x) + (i < 24 ? c[i + 1, j] : x) +
-                (j > 1 ? c[i, j - 1] : x) + (j < 24 ? c[i, j + 1] : x) - 4x
-            dc[i, j] = 4 * lap - 2x
-        end
-        return nothing
-    end
-    function Potts.SciMLBase.discretize(
-            ::Potts.ModelingToolkitBase.PDESystem, ::MoveFD; inputs
-        )
-        ins = Dict{Symbol, Any}(Symbol(k) => copy(v) for (k, v) in inputs)
-        ix = MoveIndex(collect(keys(ins)))
-        f = Potts.SciMLBase.ODEFunction{true}(move_rhs!; sys = ix)
-        return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), MoveParams(ins))
-    end
     @testset "random defaults: a redraw runs the initialization as a build does" begin
         # six cells of kind A on the fields' lattice
         function six(dims, side, step)
@@ -768,20 +727,17 @@ end
             @test rd_same(s.prob.u0, bm(:mask, 1; replica = s.prob.replica).u0)
         end
         @test length(unique(Array(s.prob.u0.site.c) for s in ens.u)) == 3
-        # new functions: another field solver; a discretization, which applies no masked
-        # condition (a state built with it holds the declared field)
+        # new functions: another field solver; a discretization, refused for a masked
+        # model (its problem would not apply the masked condition at init)
         be = BackwardEuler()
         q = remake(bm(:mask, 1); seed = 2, field_solver = be)
         @test rd_same(q.u0, bm(:mask, 2; field_solver = be).u0)
-        p1 = bm(:kind, 1)
-        fd = PottsProblem(
+        @test_throws "masked conditions" PottsProblem(
             RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
             discretization = MoveFD(), field_solver = Tsit5()
         )
-        @test Array(fd.u0.site.c) != Array(bm(:kind, 2).u0.site.c)
-        @test rd_same(
-            remake(p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()).u0,
-            fd.u0
+        @test_throws "masked conditions" remake(
+            bm(:kind, 1); seed = 2, discretization = MoveFD(), field_solver = Tsit5()
         )
         # masked conditions that read a parameter, each other or an aux field: a clamp run
         # again on a clamped state differs from one run on the built state

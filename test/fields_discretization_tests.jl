@@ -303,6 +303,21 @@ end
             build(CpRepeat(; name = :m); discretization = d, field_solver = Tsit5())
         )
     )
+    # a masked condition, which the fused lattice fields also apply to the initial state
+    # (D-145, D-270): refused when the problem is built and when `remake` switches to the
+    # discretization
+    mm = FbSelfMaskBcs(; name = :f)
+    mop = [fd_empty((8, 6)); :c => fill(0.9, 8, 6)]
+    @test occursin(
+        "masked conditions (`c ~ masked",
+        cp_msg(() -> build(mm, mop; discretization = RefFD((8, 6)), field_solver = Tsit5()))
+    )
+    pm = build(mm, mop; field_solver = ExplicitEuler())
+    @test all(==(0.8), Array(pm.u0.site.c))
+    @test occursin(
+        "masked conditions",
+        cp_msg(() -> remake(pm; discretization = RefFD((8, 6)), field_solver = Tsit5()))
+    )
     # the host only
     @test occursin(
         "CPU",
