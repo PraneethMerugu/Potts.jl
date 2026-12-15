@@ -2088,6 +2088,8 @@ end
 # D-209: refuse a term of domain `d` that reads something a copy changes beyond what ΔH
 # applies
 function _check_copy_reads(E, d, sites, cells)
+    # a lag reads its ring, which no copy changes (D-399); `_history_operand` checks it
+    E = _strip_history(E)
     # `kind[a]`, `kind[b]` of an `interfaces` pair read the cells' kind column, not σ
     d isa InterfaceDomain && (E = _without_pair_kinds(E))
     # σ at an explicit site, anywhere in the term (cell and link terms have no site of
