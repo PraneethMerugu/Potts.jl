@@ -2675,7 +2675,7 @@ function _cell_delta(E, dv::Int; after = Dict{Any, Any}())
         _unwrap(B.pieces_full) => DPIECES_FULL, _unwrap(B.largest_piece_full) =>
             DLARGEST_FULL, after...
     )
-    naive = Symbolics.substitute(E, sub; fold = Val(false)) - E
+    naive = Symbolics.substitute(E, sub; fold = Val(false), filterer = _outside_history) - E
     # `expand` rebuilds call terms, which strips the metadata of scoped variables and
     # built-ins `x(t)`: expand over placeholders instead
     hide, show = Dict{Any, Any}(), Dict{Any, Any}()
@@ -2696,6 +2696,12 @@ function _cell_delta(E, dv::Int; after = Dict{Any, Any}())
     )
     isempty(show) || (expanded = Symbolics.substitute(expanded, show; fold = Val(false)))
     return _nops(expanded) <= _nops(naive) ? expanded : naive
+end
+# a lag reads its ring, which a copy does not change: its operand keeps the stored values
+# (D-399)
+function _outside_history(ex)
+    return !(iscall(ex) && _is_history_op(operation(ex))) &&
+        SymbolicUtils.default_substitute_filter(ex)
 end
 function _nops(x)
     n = Ref(0)
@@ -2877,29 +2883,32 @@ end
 function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     T = Float64
     cellenv = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
-    for e in _p(sys, :energies)
-        _located(sys, e) do
-            d = e.domain
-            if d isa CellDomain
-                lower(e.expr, _cell_env(T, :c, rn))
-            elseif d isa ClusterDomain
-                lower(e.expr, _cluster_env(T, :r, rn))
-            elseif d isa ContactDomain
-                lower(
-                    _cellvars_at_owner(e.expr), _contact_env(
-                        T, :a, :ka, :n, :kn, :w, :i, :j, rn
+    # an energy's lags read the state's MCS clock (D-399)
+    _with_energy_clock() do
+        for e in _p(sys, :energies)
+            _located(sys, e) do
+                d = e.domain
+                if d isa CellDomain
+                    lower(e.expr, _cell_env(T, :c, rn))
+                elseif d isa ClusterDomain
+                    lower(e.expr, _cluster_env(T, :r, rn))
+                elseif d isa ContactDomain
+                    lower(
+                        _cellvars_at_owner(e.expr), _contact_env(
+                            T, :a, :ka, :n, :kn, :w, :i, :j, rn
+                        )
                     )
-                )
-            elseif d isa SiteDomain
-                lower(e.expr, _site_env(T, :i, rn))
-            elseif d isa EdgeDomain
-                lower(e.expr, _edge_env(T, :ea, :eb, :ek, :ed, rn))
-            elseif d isa AngleDomain
-                lower(e.expr, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
-            elseif d isa InterfaceDomain
-                lower(e.expr, _interface_env(T, rn; after = true))
-            else
-                nothing
+                elseif d isa SiteDomain
+                    lower(e.expr, _site_env(T, :i, rn))
+                elseif d isa EdgeDomain
+                    lower(e.expr, _edge_env(T, :ea, :eb, :ek, :ed, rn))
+                elseif d isa AngleDomain
+                    lower(e.expr, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+                elseif d isa InterfaceDomain
+                    lower(e.expr, _interface_env(T, rn; after = true))
+                else
+                    nothing
+                end
             end
         end
     end

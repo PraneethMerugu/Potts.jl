@@ -571,6 +571,8 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
 end
 
 function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
+    # a lag in an energy reads the state's MCS clock (D-399)
+    _ENERGY_CLOCK[] || return _with_energy_clock(() -> _delta_H_expr(c, T; drives))
     rn = getfield(c, :gather_names)
     body = Any[_PROP_LOCALS, :(dH = zero($T))]
     surf_rel = getfield(c, :uses_surface) ? :surface : nothing
@@ -1929,8 +1931,14 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     for (n, _) in sort!(collect(_history_depths(getfield(c, :sys))); by = first)
         scope = _history_scope(getfield(c, :sys), n)
         births = scope === :cell ? _history_births(n) : nothing
-        push!(finish, CorePotts.HistoryPush(n => (scope, n); births))
+        push!(finish, CorePotts.HistoryPush(n => (scope, _history_source(n)); births))
     end
+    # the clock that energies read their lags at, after the pushes (D-399)
+    clock = _energy_lags(getfield(c, :sys)) ? Any[_clock_phase(1)] : Any[]
+    append!(finish, clock)
+    # each phase that makes cells fills the new cells' rings (D-399)
+    fills = _history_fills(getfield(c, :sys))
+    lifefills = isempty(_p(s, :divisions)) && isempty(_p(s, :creates)) ? Any[] : fills
     # the `@convert_sites` passes (R8, D-233), compiled last (a model without them compiles
     # as before)
     for v in _p(s, :converts)
@@ -1972,9 +1980,11 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         elseif n === :lifecycle
             push!(entries, CorePotts.LifecyclePhase())
             append!(entries, postlife)
+            append!(entries, lifefills)
         elseif haskey(convs, n)
             append!(entries, groups[n])
             append!(entries, postconv[n])
+            append!(entries, fills)
         else
             append!(entries, groups[n])
         end
@@ -2019,14 +2029,45 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         groups[:operators]...,
         (
             ph for v in _p(s, :converts)
-                for ph in (groups[v.name]..., postconv[v.name]...)
-        )..., postlife..., extra...,
+                for ph in (groups[v.name]..., postconv[v.name]..., fills...)
+        )..., postlife..., lifefills..., extra...,
     ]
+    # a new run starts the clock at its first MCS
+    start = isempty(clock) ? () : (_clock_phase(0),)
     phases = CorePotts.Phases(;
         before_mcs = Tuple(before), after_mcs = Tuple(after), end_mcs = Tuple(finish),
-        at_init = (clamps..., boundary..., snapshots...), mcs = Tuple(mcs)
+        at_init = (clamps..., boundary..., snapshots..., start...), mcs = Tuple(mcs)
     )
     return phases, cand
+end
+
+# The MCS clock of energy lags (D-399): `st.history.#clock` set to `mcs + shift`. At the
+# boundary (`shift = 1`) it becomes the next MCS's `mcs`; at the start of a run (`0`) the
+# first MCS's.
+function _clock_phase(shift::Int)
+    ring = Expr(:., :(st.history), QuoteNode(_CLOCK))
+    # bounds: the clock has one entry
+    return CorePotts.ModelPhase(
+        _rgf(
+            :(
+                (st, p, ctx, key, mcs) -> begin
+                    @inbounds $ring[1] = mcs + $shift
+                    return nothing
+                end
+            )
+        )
+    )
+end
+# The fills of the cell rings of `sys` (`CorePotts.HistoryFill`), run after each phase that
+# makes cells: a new cell's lags read its value at birth until its first push (D-399)
+function _history_fills(sys::PottsSystem)
+    return Any[
+        CorePotts.HistoryFill(
+                n => (:cell, _history_source(n)); filled = _history_filled(n)
+            )
+            for (n, _) in sort!(collect(_history_depths(sys)); by = first)
+            if _history_scope(sys, n) === :cell
+    ]
 end
 
 # D-101: when the phase right before the lifecycle in the MCS order is a cell
@@ -3942,6 +3983,8 @@ function _chain_triple_geometry(::Type{T}, cell, l, p, q, n) where {T}
 end
 
 function _total_energy_expr(c::CompiledPottsSystem, T)
+    # a lag in an energy reads the state's MCS clock (D-399)
+    _ENERGY_CLOCK[] || return _with_energy_clock(() -> _total_energy_expr(c, T))
     rn = getfield(c, :gather_names)
     body = Any[:(H = zero($T))]
     for (kinds, E) in _cell_term_groups(c)
@@ -4065,6 +4108,8 @@ end
 # while H drops the dead cell, so ΔH == H(after) − H(before) + this (D-083; edges carry no
 # credit). Host, internal: for the self-check helpers (`Potts._killing_credit`).
 function _vacated_energy_expr(c::CompiledPottsSystem, T)
+    # a lag in an energy reads the state's MCS clock (D-399)
+    _ENERGY_CLOCK[] || return _with_energy_clock(() -> _vacated_energy_expr(c, T))
     rn = getfield(c, :gather_names)
     body = Any[:(H = zero($T))]
     groups = _cell_term_groups(c)

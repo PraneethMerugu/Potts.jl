@@ -1208,13 +1208,16 @@ end
 """
 `lag(x, k)`: the value of the site, field, cell or model quantity `x` at the end of the
 MCS `k` before the current one (the MCS boundary, after the lifecycle), read from a ring
-buffer of depth `k`. `lag(x, 1)` is `Pre(x)` unless `x` changed earlier in the same MCS.
-Before the run started, the lag is the initial value. A cell made during the run (a
-division or `@convert_sites`) starts its own history: until its first MCS boundary, its
-lags read its current value; after it, a lag that reaches back past that boundary reads
-the value there. A division daughter does not inherit the mother's history. Lags are
-available where the MCS clock is: updates, equations, division conditions and rules, link
-rules.
+buffer of depth `k`. `x` reads variables, `volume`, `surface` and the moment descriptors
+(D-399), indexed by the term's own cells and sites. `lag(x, 1)` is `Pre(x)` unless `x`
+changed earlier in the same MCS. Before the run started, the lag is the initial value. A
+cell made during the run (a division, `@create` or `@convert_sites`) starts its own
+history: a cell made during the run reads its value at birth until its first MCS boundary;
+after it, a lag that reaches back past that boundary reads the value there. Inside
+`divide!` and an `@create` `init!`, a new cell's lags read its current value; its birth
+value is fixed when the phase that made it ends. A division daughter does not inherit the
+mother's history. Lags are available where the MCS clock is: energies, updates, equations,
+division conditions and rules, link rules; not in copy-step code.
 """
 _lag(v::AbstractVector, k::Integer) = [_lag(x, k) for x in v]
 function _lag(x, k::Integer)
@@ -1240,7 +1243,8 @@ end
 `window_mean(x, n)`: the mean of `x` over the last `n` MCS, the current value included:
 `(x + lag(x, 1) + … + lag(x, n - 1)) / n`, with `lag(x, k)` the lag of `x` (so the window
 counts MCS, whatever the cadence of the update that writes `x`). `x` is a site, field, cell
-or model quantity, or an expression of them; `n` is a literal integer ≥ 1. Early in the
+or model quantity (a variable, `volume`, `surface` or a moment descriptor), or an
+expression of them; `n` is a literal integer ≥ 1. Early in the
 run, and early in a new cell's life, the lags read the values `lag(x, k)` gives there, so
 the mean is always over `n` values. Available where `lag(x, k)` is.
 """
