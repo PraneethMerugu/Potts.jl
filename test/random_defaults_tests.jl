@@ -578,6 +578,45 @@ end
     end
 end
 
+@testitem "random defaults: a redraw starts from the status words of a build" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random defaults: a redraw starts from the status words of a build" begin
+        # an energy snapshot (D-041) with a checked fold over the drawn column: `only`
+        # fails at init (the status word's fold bit) at a key with two cells at 0, not at
+        # a key with one; a redraw must not keep the old key's bit
+        @potts_model RDOnly begin
+            @kinds medium A[frozen]
+            @variables flag(cell) = rand(0:2)
+            @lattice Lattice((24, 24); boundary = Closed())
+            @energy cells(A) => (volume - 9.0)^2 +
+                1.0e-6 * only(volume for c in cells if flag == 0)
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        σ = zeros(Int32, 24, 24)
+        for (c, (i, j)) in enumerate(Iterators.product(0:2, 0:1))
+            x, y = 2 + 6i, 2 + 6j
+            σ[x:(x + 2), y:(y + 2)] .= c
+        end
+        op = [ownership => σ, kind => fill(:A, 6)]
+        sys = RDOnly(; name = :ro)
+        build(seed) = PottsProblem(sys, op, (0, 2); seed)
+        zeros_at(seed) = count(==(0), Array(build(seed).u0.cell.flag)[1:6])
+        s1 = findfirst(s -> zeros_at(s) == 2, 1:200)
+        s2 = findfirst(s -> zeros_at(s) == 1, 1:200)
+        status(u) = Array(u.model[CorePotts.MODEL_STATUS])[1]
+        p1, f2 = build(s1), build(s2)
+        @test status(p1.u0) & CorePotts.STATUS_FOLD_SIZE != 0
+        @test status(f2.u0) == 0
+        q = remake(p1; seed = s2)
+        @test status(q.u0) == 0
+        @test rd_same(q.u0, f2.u0)
+        a, b = solve(q, SequentialCPM()), solve(f2, SequentialCPM())
+        @test Symbol(a.retcode) === Symbol(b.retcode) === :Success
+        @test rd_same(a.u[end], b.u[end])
+    end
+end
+
 @testitem "random defaults: a redraw runs the initialization as a build does" setup =
     [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
     using OrdinaryDiffEqTsit5: Tsit5
@@ -655,15 +694,17 @@ end
         op = six((12, 10), 2, 4)
         start = BackwardEuler(; init = :steady)
         plain = BackwardEuler()
-        probes = Any[]
         for reads in (true, false)
             sys = RDSteady(; name = :rs, reads)
             bs(seed; replica = 0, field_solver = start) = PottsProblem(
                 sys, op, (0, 3); seed, replica, field_solver
             )
             prob = bs(1)
-            push!(probes, prob)
             @test rd_same(remake(prob; seed = 2).u0, bs(2).u0)
+            # a problem remade with `u0 = op` keeps its own built state for a redraw
+            r = remake(remake(prob; u0 = op); seed = 2)
+            @test rd_same(r.u0, bs(2).u0)
+            @test same_run(r, bs(2))
             @test rd_same(remake(prob; replica = 2).u0, bs(1; replica = 2).u0)
             # the steady start dropped or added by the remade solver
             @test Array(bs(2).u0.site.c) != Array(bs(2; field_solver = plain).u0.site.c)
@@ -702,12 +743,22 @@ end
         @test Array(bm(:mask, 1).u0.site.c) != Array(bm(:mask, 2).u0.site.c)
         for case in (:mask, :kind, :secrete)
             p1, p2 = bm(case, 1), bm(case, 2)
-            push!(probes, p1)
             q = remake(p1; seed = 2)
             @test Array(q.u0.cell.u) != Array(p1.u0.cell.u)
             @test rd_same(q.u0, p2.u0)
             @test same_run(q, p2)
         end
+        # a problem remade with `u0 = op` keeps its own built state for a redraw; a chain of
+        # redraws with a run between them
+        pm = bm(:mask, 1)
+        r = remake(remake(pm; u0 = opm); seed = 2)
+        @test rd_same(r.u0, bm(:mask, 2).u0)
+        @test same_run(r, bm(:mask, 2))
+        q = remake(pm; seed = 2)
+        solve(q, SequentialCPM())
+        r = remake(q; seed = 3)
+        @test rd_same(r.u0, bm(:mask, 3).u0)
+        @test same_run(r, bm(:mask, 3))
         # the default ensemble (a replica per trajectory) of the masked, drawn model
         ens = solve(
             EnsembleProblem(bm(:mask, 1)), SequentialCPM(), EnsembleSerial();
@@ -727,7 +778,6 @@ end
             RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
             discretization = MoveFD(), field_solver = Tsit5()
         )
-        push!(probes, fd)
         @test Array(fd.u0.site.c) != Array(bm(:kind, 2).u0.site.c)
         @test rd_same(
             remake(p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()).u0,
@@ -760,37 +810,12 @@ end
         @test rd_same(remake(p1; seed = 2, p = [:t_on => 5.0]).u0, f2.u0)
         for case in (:mutual, :aux)
             p1 = bc(case, 1)
-            push!(probes, p1)
             @test rd_same(remake(p1; seed = 2).u0, bc(case, 2).u0)
         end
         # `prob.drawn` lists the drawn columns; no site arrays kept without a drawn column
         @test p1.drawn == [:q] && sprint(show, p1.drawn) == sprint(show, [:q])
         given = bc(:aux, 1, [opm; :q => fill(0.7, 6)])
-        @test isempty(given.drawn) && isempty(given.drawn.pre)
-        @testset "random defaults: `pre` holds every site array written at init" begin
-            # the site arrays the at-init field phases bind and the filled CPM inputs,
-            # against the arrays `prob.drawn` keeps (`_drawn_pre`)
-            parts(x) = x isa CorePotts.Part ? Any[x] :
-                x isa Tuple ? reduce(vcat, map(parts, x); init = Any[]) : Any[]
-            site_name(::CorePotts.Part{S, N}) where {S, N} = S === :site ? N : nothing
-            function written(prob)
-                ws = Set{Symbol}()
-                for ph in prob.f.phases.at_init
-                    ph isa CorePotts.FieldPhase || continue
-                    for q in parts(ph.arrays)
-                        n = site_name(q)
-                        n === nothing || push!(ws, n)
-                    end
-                end
-                foreach(x -> push!(ws, first(x)), Potts._field_inputs(prob.f.sys.csys))
-                return ws
-            end
-            for prob in probes
-                ws = written(prob)
-                @test !isempty(ws)
-                @test ws ⊆ Set(first.(prob.drawn.pre))
-            end
-        end
+        @test isempty(given.drawn) && given.drawn.pre === nothing
     end
 end
 
@@ -861,6 +886,12 @@ end
         st = deepcopy(prob.u0)
         st.cell.u[1:9] .= 0.25
         @test Array(remake(prob; u0 = st, seed = 2).u0.cell.u)[1:9] == fill(0.25, 9)
+        # a problem from the low-level constructor keeps no built state to redraw from
+        low = CorePotts.PottsProblem(
+            prob.f, prob.u0, prob.lattice, prob.tspan, prob.p; seed = 1, drawn = [:u]
+        )
+        @test low.drawn == [:u]
+        @test_throws "holds no state from before" remake(low; seed = 2)
     end
 end
 

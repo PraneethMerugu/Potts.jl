@@ -135,25 +135,22 @@ when the state is built, never during the run:
 - `remake(prob; seed)`, `remake(prob; replica)` and `remake(prob; repeat)` without a
   `u0` (or with `u0 = nothing` or `missing`) draw these columns again at the new key, as a
   state built at that key holds them. Ensemble trajectories therefore each get their own
-  draws. `prob.drawn` lists the drawn columns. It also holds a copy of the state's site
-  arrays from before the initialization, which a redraw puts back (one more copy of the
-  fields in memory).
+  draws. `prob.drawn` lists the drawn columns. It also holds a copy of the state as it
+  was built, before the initialization (one more copy of the state in memory).
   - A column given in the operating point is never drawn again.
-  - The redraw replaces the drawn columns of `prob.u0`, so values written into them in
-    place are not kept. To keep them, pass the state itself:
+  - The redraw starts from that copy: it draws the columns again, then runs the remade
+    problem's initialization (the masked conditions, a steady start, the aux fields, the
+    integrals and the energy snapshots), as a state built at the new key does. This also
+    holds for a remake that changes the field solvers or the discretization.
+  - Values written in place into `prob.u0`, the drawn columns, the fields or any other
+    array, are therefore lost on a redraw. To keep them, pass the state itself:
     `remake(prob; u0 = deepcopy(prob.u0), seed = 2)`. A state given as `u0` is never
     drawn again.
-  - The fields start again from the values they were built with, before the
-    initialization (the masked conditions, a steady start, the aux fields) ran. The
-    redraw then runs the remade problem's initialization on them, as a state built at the
-    new key does. This also holds for a remake that changes the field solvers or the
-    discretization. Values written in place into the field arrays of `prob.u0` are
-    therefore lost on a redraw, as those in the drawn columns are.
   - With a new `p` as well (`remake(prob; p = [:pp => 0.3], seed = 2)`), the drawn
-    columns are drawn and the fields initialized with the new parameter values. The other
-    columns and the fields' declared initial values keep their values, including those
-    whose defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to evaluate every
-    default again.
+    columns are drawn and the state initialized with the new parameter values. The other
+    columns and the fields keep the values they were built with, including those whose
+    defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to evaluate every default
+    again.
   - `remake(prob; p)` alone keeps the state.
 - `remake(prob; u0 = op)` takes the parameters from `p`, not from `op`. A parameter in
   `op` with a value other than the remade problem's is an error: give it with

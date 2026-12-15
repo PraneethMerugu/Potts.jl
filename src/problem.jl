@@ -1978,24 +1978,28 @@ function _drawn_names(c::CompiledPottsSystem, opd)
 end
 
 # The drawn columns of state `st` (built from `opd`, before its at-init phases run), with a
-# host copy of each of its site arrays as they are now: a redraw puts them back and runs the
-# at-init phases again, as a state built at the new key runs them on these values (which no
-# drawn column reaches: a site or field default reads parameters and positions, the inputs
-# and masks start at zero). The at-init phases write these site arrays (`at_init` in
-# codegen.jl):
-# - the fill: the CPM inputs of the fields (`_field_inputs`, `field1__in`, `kind__in`, …);
-# - a field clamp, steady start or aux evaluation (`_field_phases`): the group's state and
-#   aux fields, their scratch (`c__next`) and masks (`c__mask`);
-# - (the boundary refresh and the energy snapshots write cell and model columns only.)
-# Every site array is copied, so an at-init phase that writes another one needs no change
-# here (the test "the redraw puts back every site array an at-init phase writes" checks the
-# list). None is kept for a state with no drawn column: it is never drawn again.
+# host copy of the whole state as it is now: a redraw starts from it, draws the drawn
+# columns again and runs the at-init phases, as a state built at the new key runs them on
+# the same values. No array of it depends on the key or on a drawn column, besides the drawn
+# columns themselves and their snapshots, scratch and lag rings, which the redraw draws
+# again (`_initial_state`):
+# - site arrays: a site or field default reads parameters and positions; the CPM inputs
+#   and masks start at zero;
+# - cell columns: a default that does not draw reads parameters, `kind` and `id`; the
+#   initialization (D-170) reads no drawn column (`_check_drawn_conditions`); integrals,
+#   fold slots and snapshots start at zero; `volume`, `surface` and the stores follow σ;
+# - model columns: defaults read parameters; the status words and counters start at zero;
+# - history rings: the values above.
+# The at-init phases write site arrays (the fill: the CPM inputs; a field clamp, steady
+# start or aux evaluation: the fields, their scratch and masks), cell columns (the integral
+# refresh, the energy snapshots and their fold slots) and model columns (the status words:
+# a checked fold, `only` or `argmax`, that fails at init sets its bit). The whole state is
+# kept, so an at-init phase that writes another array needs no change here. None is kept
+# for a state with no drawn column: it is never drawn again.
 function _drawn_pre(c::CompiledPottsSystem, opd, st::CorePotts.CPMState)
     names = _drawn_names(c, opd)
     isempty(names) && return CorePotts.Drawn(names)
-    return CorePotts.Drawn(
-        names, Pair{Symbol, Any}[k => copy(a) for (k, a) in pairs(st.site)]
-    )
+    return CorePotts.Drawn(names, deepcopy(st))
 end
 
 # An operating-point value of an algebraic variable (D-170) is solved for when the state is
@@ -2698,6 +2702,8 @@ function CorePotts.remake_state(
         info::PottsModelInfo, prob, u0::_SymbolicMap,
         kw = prob.kwargs; to = nothing
     )
+    # (`reinit!(integ, op)` gives no `to` and keeps only the state: no pre-init copy)
+    keep = to !== nothing
     if to === nothing
         to = (; prob.p, prob.seed, prob.replica, prob.repeat, prob.f, kwargs = kw)
     end
@@ -2723,7 +2729,11 @@ function CorePotts.remake_state(
         ),
         info.csys, info.solvers
     )
-    drawn = _drawn_pre(info.csys, opd, st)
+    drawn = if keep
+        _drawn_pre(info.csys, opd, st)
+    else
+        CorePotts.Drawn(_drawn_names(info.csys, opd))
+    end
     st = _host_init!(to.f, st, to.p, info.ctx, to.seed, to.replica, to.repeat, to.kwargs)
     return CorePotts.DrawnState(st, drawn)
 end
@@ -2805,22 +2815,38 @@ end
 # `remake` with another seed, replica or repeat and the problem's own state: the cell
 # columns its random defaults filled (`prob.drawn`), drawn again with the new key, as a
 # state built from the same operating point with that key holds them (with their
-# previous-value snapshots, tick scratch and lag rings), and the site arrays put back as
-# they were before the at-init phases (`prob.drawn.pre`); then the remade problem's at-init
-# phases, so the state is the one a build at the new key gives (a steady start, a masked
-# clamp, an aux evaluation run on the values a build runs them on). Columns given in the
-# operating point are not in `prob.drawn` and keep their values; so do the other cell and
-# model columns (the at-init phases recompute those they write).
+# previous-value snapshots, tick scratch and lag rings), over the state as it was built
+# before its at-init phases (`prob.drawn.pre`: every site, cell, model and history array);
+# then the remade problem's at-init phases, so the state is the one a build at the new key
+# gives (a steady start, a masked clamp, an aux evaluation, an energy snapshot or an
+# integral refresh run on the values a build runs them on, with the status words a build
+# starts with). Columns given in the operating point are not in `prob.drawn` and keep their
+# built values.
 function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState, to)
     c = m.csys
     sys = getfield(c, :sys)
-    σ = Array(u0.ownership)
+    pre = prob.drawn.pre
+    pre isa CorePotts.CPMState || throw(
+        ArgumentError(
+            "`remake(prob; seed | replica | repeat)` without `u0`: `prob.drawn` holds no \
+                state from before the at-init phases (a problem built with the low-level \
+                `PottsProblem(f, u0, …; drawn)`), so its drawn columns cannot be drawn \
+                again as a build does. Give `u0 = op` to build the state again"
+        )
+    )
+    # the state as it was built, before its at-init phases (`_drawn_pre`), laid out as
+    # `u0` (the remade functions' ODE scratch and `track` counters): each array by name
+    # from `pre`, else (a column the remade layout adds) from `u0`
+    take(now, old) = NamedTuple{keys(now)}(
+        Tuple(copy(haskey(old, k) ? old[k] : now[k]) for k in keys(now))
+    )
+    σ = Array(pre.ownership)
     n = Int(maximum(σ; init = zero(eltype(σ))))       # the cells the state was built with
-    kinds = Array(u0.cell.kind)[1:n]
+    kinds = Array(pre.cell.kind)[1:n]
     values = _parameter_dict(c, to.p)
     key = CorePotts.RNGKey(to.seed, to.replica, to.repeat)
     depths = Dict(_history_depths(sys))
-    cell = Pair{Symbol, Any}[k => copy(a) for (k, a) in pairs(u0.cell)]
+    cell = Pair{Symbol, Any}[k => a for (k, a) in pairs(take(u0.cell, pre.cell))]
     history = Pair{Symbol, Any}[]
     for x in _p(sys, :variables)
         i = info(x)
@@ -2842,14 +2868,10 @@ function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState,
             )
         )
     end
-    # the site arrays as the state had them before its at-init phases (`_drawn_pre`)
-    pre = Dict{Symbol, Any}(prob.drawn.pre)
-    site = NamedTuple{keys(u0.site)}(
-        Tuple(copy(get(pre, k, a)) for (k, a) in pairs(u0.site))
-    )
     st = CorePotts.CPMState(
-        copy(u0.ownership), NamedTuple(cell), site, map(copy, u0.model),
-        merge(map(copy, u0.history), NamedTuple(history))
+        copy(pre.ownership), NamedTuple(cell), take(u0.site, pre.site),
+        take(u0.model, pre.model),
+        merge(take(u0.history, pre.history), NamedTuple(history))
     )
     return _host_init!(to.f, st, to.p, m.ctx, to.seed, to.replica, to.repeat, to.kwargs)
 end

@@ -5,30 +5,30 @@
 const STATUS_NONFINITE = UInt32(1)
 
 """
-    Drawn(names::Vector{Symbol}, pre = Pair{Symbol, Any}[])
+    Drawn(names::Vector{Symbol}, pre = nothing)
 
 The cell columns of a problem's state drawn from the random-stream address (`prob.drawn`),
-with the state's site arrays as they were before its at-init phases ran.
+with the state as it was before its at-init phases ran.
 
 A `Drawn` is a vector of the column names: it prints, iterates and compares as `names`.
-[`redraw_state`](@ref) draws the columns again and puts the site arrays back before it
-runs the at-init phases again, as a state built at the new address has them. The arrays
-are host arrays, never written: a redraw copies them.
+[`redraw_state`](@ref) starts from `pre`, draws the columns again and runs the at-init
+phases again, as a state built at the new address has them. `pre` holds host arrays and is
+never written: a redraw copies it.
 
 # Fields
 - `names::Vector{Symbol}`: the names of the drawn cell columns.
-- `pre::Vector{Pair{Symbol, Any}}`: `name => array` for site arrays of the state before
-  the at-init phases (empty: none kept).
+- `pre`: the state before the at-init phases (a [`CPMState`](@ref)), or `nothing` (none
+  kept).
 """
 struct Drawn <: AbstractVector{Symbol}
     names::Vector{Symbol}
-    pre::Vector{Pair{Symbol, Any}}
+    pre::Any
 end
-Drawn(names::Vector{Symbol}) = Drawn(names, Pair{Symbol, Any}[])
+Drawn(names::Vector{Symbol}) = Drawn(names, nothing)
 Base.size(d::Drawn) = size(d.names)
 Base.getindex(d::Drawn, i::Int) = d.names[i]
 Base.IndexStyle(::Type{Drawn}) = IndexLinear()
-# a remake's own list; the arrays are shared (never written)
+# a remake's own list; the state before the at-init phases is shared (never written)
 Base.copy(d::Drawn) = Drawn(copy(d.names), d.pre)
 Base.show(io::IO, d::Drawn) = show(io, d.names)
 Base.show(io::IO, m::MIME"text/plain", d::Drawn) = show(io, m, d.names)
@@ -83,7 +83,7 @@ the state, and a different `frozen` mask is an `ArgumentError`.
   that the CPM reads, and the field groups also step the derivative parts along the run.
 - `drawn = Symbol[]`: the names of the cell columns of `u0` that the symbolic layer drew
   from the random-stream address when it built the state, or a [`Drawn`](@ref) that also
-  holds the state's site arrays before its at-init phases. `remake` with another `seed`,
+  holds the state as it was before its at-init phases. `remake` with another `seed`,
   `replica` or `repeat` and no new `u0` draws them again ([`redraw_state`](@ref)).
 - `kwargs...`: `solve` keywords stored in `prob.kwargs`.
 
@@ -273,7 +273,7 @@ as its `drawn`.
 # Fields
 - `state`: the state.
 - `drawn::Drawn`: the names of the cell columns of `state` drawn from the random-stream
-  address, and the state's site arrays before its at-init phases.
+  address, and the state before its at-init phases.
 """
 struct DrawnState{S}
     state::S
@@ -287,9 +287,9 @@ _drawn_of(st) = (st, missing)
     redraw_state(sys, prob, u0, to)
 
 Return the state `u0` of `prob` with the cell columns `prob.drawn` drawn again for the
-remade problem `to = (; p, seed, replica, repeat, f, kwargs)`, its site arrays put back
-as they were before the at-init phases (`prob.drawn.pre`), and the at-init phases of
-`to.f` run again.
+remade problem `to = (; p, seed, replica, repeat, f, kwargs)`: the state as it was before
+its at-init phases (`prob.drawn.pre`) with those columns drawn again, then the at-init
+phases of `to.f`.
 
 `remake` calls it when it keeps the problem's state and changes `seed`, `replica` or
 `repeat`, and `prob.drawn` is not empty. It is a hook for the symbolic layer. The default
