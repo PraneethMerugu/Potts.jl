@@ -1847,12 +1847,14 @@ function _initial_state(
     end
     sitent, modelnt = NamedTuple(site), NamedTuple(model)
     depths = sort!(collect(_history_depths(sys)); by = first)
-    cellnt = NamedTuple(cell)
+    oncell(n) = _history_scope(sys, n) === :cell
     history = (;
         (
             n => CorePotts.history_buffer(haskey(sitent, n) ? sitent[n] : modelnt[n], d)
-                for (n, d) in depths if !haskey(cellnt, n)
+                for (n, d) in depths if !oncell(n)
         )...,
+        # the MCS clock of energy lags (D-399); each run sets it at its start
+        (_energy_lags(sys) ? (_CLOCK => Int64[0],) : ())...,
     )
     st = CorePotts.initial_state(
         σ, kinds; cell = NamedTuple(cell), site = sitent, model = modelnt, history,
@@ -1864,7 +1866,7 @@ function _initial_state(
         capacity
     end
     st = cap > ncell ? CorePotts.with_capacity(st, cap) : st
-    st = _cell_history(st, [(n, d) for (n, d) in depths if haskey(cellnt, n)])
+    st = _cell_history(st, [(n, d) for (n, d) in depths if oncell(n)])
     return _reduce_layout(_convert_layout(st, c), c)
 end
 
@@ -2041,16 +2043,18 @@ function _check_drawn_conditions(c::CompiledPottsSystem, opd)
     return nothing
 end
 
-# The rings of lagged cell variables, built at full capacity (free slots hold zeros), with
-# one birth stamp each: every slot's generation now (`CorePotts.HistoryPush`)
+# The rings of lagged cell quantities, built at full capacity (free slots hold zeros), with
+# one birth stamp and one fill stamp each: every slot's generation now
+# (`CorePotts.HistoryPush`, `CorePotts.HistoryFill`)
 function _cell_history(st::CorePotts.CPMState, depths)
     isempty(depths) && return st
     rings = (;
         (
             p for (n, d) in depths
                 for p in (
-                    n => CorePotts.history_buffer(getfield(st.cell, n), d),
+                    n => CorePotts.history_buffer(getfield(st.cell, _history_source(n)), d),
                     _history_births(n) => copy(st.cell.generation),
+                    _history_filled(n) => copy(st.cell.generation),
                 )
         )...,
     )

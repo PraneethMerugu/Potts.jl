@@ -512,9 +512,15 @@ end
 # outside the branch that used it is safe (`log`, `sqrt` and powers stay in their branch)
 const _HOIST_SAFE = (+, -, *, /, exp, max, min, abs, ifelse)
 
+# `x` with the subexpressions in `sub` replaced, outside the operands of `lag` and
+# `window_mean`: an operand names the ring the lag reads (D-399)
+function _replace_live(x, sub)
+    return Symbolics.substitute(x, sub; fold = Val(false), filterer = _outside_history)
+end
+
 # A pair-only expression: parameters, constants, the bond weight and site values at the two
-# sites (`value_at(x, site)`, `value_at(x, neighbor_site)`), combined by `_HOIST_SAFE`
-# operations
+# sites (`value_at(x, site)`, `value_at(x, neighbor_site)`) and their lags, combined by
+# `_HOIST_SAFE` operations
 function _pair_only(x)
     x = _unwrap(x)
     x isa SymbolicUtils.BasicSymbolic || return true
@@ -530,6 +536,8 @@ function _pair_only(x)
         v, w = arguments(x)
         return role(v) in (:site, :field) && _pair_only(w)
     end
+    # a lag reads the ring of its operand's sites (D-399)
+    _is_history_op(op) && return _pair_only(arguments(x)[1])
     any(f -> op === f, _HOIST_SAFE) || return false
     return all(_pair_only, arguments(x))
 end
@@ -538,7 +546,8 @@ end
 # children before parents, each bound to a fresh name: returns both energies with those
 # subtrees replaced, and `[(name, subtree with its children replaced)]` in binding order.
 # The names are fixed (`__pair_<relation>_<k>`), so the generated code hashes the same every
-# build
+# build. A lag is bound whole or not at all: its operand names the ring it reads, so no
+# part of it is replaced (D-399).
 function _hoist_pair_terms(Ea, E, rel::Symbol)
     found = Any[]
     seen = Set{Any}()
@@ -548,7 +557,7 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
         # plain symbol is: only its uses are bound
         (x isa SymbolicUtils.BasicSymbolic && iscall(x) && info(x) === nothing) ||
             return nothing
-        foreach(visit, arguments(x))
+        _is_history_op(operation(x)) || foreach(visit, arguments(x))
         _pair_only(x) && !(x in seen) && (push!(seen, x); push!(found, x))
         return nothing
     end
@@ -559,18 +568,16 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
     binds = Tuple{Any, Any}[]
     for (k, x) in enumerate(found)
         v = _tag(_sym(Symbol(:__pair_, rel, :_, k)), Entity(:bound, :pair, nothing, (;)))
-        push!(
-            binds, (
-                v, isempty(sub) ? x : Symbolics.substitute(x, sub; fold = Val(false)),
-            )
-        )
+        keep = isempty(sub) || _is_history_op(operation(x))
+        push!(binds, (v, keep ? x : _replace_live(x, sub)))
         sub[x] = _unwrap(v)
     end
-    return Symbolics.substitute(_unwrap(Ea), sub; fold = Val(false)),
-        Symbolics.substitute(_unwrap(E), sub; fold = Val(false)), binds
+    return _replace_live(_unwrap(Ea), sub), _replace_live(_unwrap(E), sub), binds
 end
 
 function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
+    # a lag in an energy reads the state's MCS clock (D-399)
+    _ENERGY_CLOCK[] || return _with_energy_clock(() -> _delta_H_expr(c, T; drives))
     rn = getfield(c, :gather_names)
     body = Any[_PROP_LOCALS, :(dH = zero($T))]
     surf_rel = getfield(c, :uses_surface) ? :surface : nothing
@@ -596,7 +603,8 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         Ea = if isempty(contact_after)
             E
         else
-            Symbolics.substitute(E, contact_after; fold = Val(false))
+            # a lag reads the ring, not the copy's writes (D-399)
+            _replace_live(E, contact_after)
         end
         # the pair-only parts (no kind, owner or cell value) are the same for the old and
         # the new owner: bound once per neighbor, before the energy's branches (found by
@@ -846,11 +854,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
     end
     for E in getfield(c, :site_terms)
         Eafter = lower(
-            if isempty(after[:target])
-                E
-            else
-                Symbolics.substitute(E, after[:target]; fold = Val(false))
-            end,
+            isempty(after[:target]) ? E : _replace_live(E, after[:target]),
             LowerEnv(
                 T, :site,
                 Dict{Symbol, Any}(
@@ -885,6 +889,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         )
     )
     push!(body, :(return $T(dH)))
+    _bind_clock!(body)
     return _share_shell(:((st, p, prop, ctx) -> $(Expr(:block, body...))))
 end
 
@@ -1018,6 +1023,8 @@ function _oncopy_after(c::CompiledPottsSystem, T, rn)
     )
     binds = Pair{Symbol, Any}[]
     vals = Any[]
+    # the variables the terms read outside their lags: a lag reads the ring, which a copy
+    # does not write (D-399)
     read = Set{Symbol}(
         n
             for E in Any[
@@ -1027,7 +1034,7 @@ function _oncopy_after(c::CompiledPottsSystem, T, rn)
                     )
                 )...,
             ]
-            for (r, n) in _uses(E) if r in SCOPES
+            for (r, n) in _uses(_strip_history(E)) if r in SCOPES
     )
     # `commit!` resets these before the writes
     for x in _p(getfield(c, :sys), :variables)
@@ -1929,8 +1936,14 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
     for (n, _) in sort!(collect(_history_depths(getfield(c, :sys))); by = first)
         scope = _history_scope(getfield(c, :sys), n)
         births = scope === :cell ? _history_births(n) : nothing
-        push!(finish, CorePotts.HistoryPush(n => (scope, n); births))
+        push!(finish, CorePotts.HistoryPush(n => (scope, _history_source(n)); births))
     end
+    # the clock that energies read their lags at, after the pushes (D-399)
+    clock = _energy_lags(getfield(c, :sys)) ? Any[_clock_phase(1)] : Any[]
+    append!(finish, clock)
+    # each phase that makes cells fills the new cells' rings (D-399)
+    fills = _history_fills(getfield(c, :sys))
+    lifefills = isempty(_p(s, :divisions)) && isempty(_p(s, :creates)) ? Any[] : fills
     # the `@convert_sites` passes (R8, D-233), compiled last (a model without them compiles
     # as before)
     for v in _p(s, :converts)
@@ -1972,9 +1985,11 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         elseif n === :lifecycle
             push!(entries, CorePotts.LifecyclePhase())
             append!(entries, postlife)
+            append!(entries, lifefills)
         elseif haskey(convs, n)
             append!(entries, groups[n])
             append!(entries, postconv[n])
+            append!(entries, fills)
         else
             append!(entries, groups[n])
         end
@@ -2019,14 +2034,45 @@ function _phases_parts(c::CompiledPottsSystem, T, values, spec::SolverSpec)
         groups[:operators]...,
         (
             ph for v in _p(s, :converts)
-                for ph in (groups[v.name]..., postconv[v.name]...)
-        )..., postlife..., extra...,
+                for ph in (groups[v.name]..., postconv[v.name]..., fills...)
+        )..., postlife..., lifefills..., extra...,
     ]
+    # a new run starts the clock at its first MCS
+    start = isempty(clock) ? () : (_clock_phase(0),)
     phases = CorePotts.Phases(;
         before_mcs = Tuple(before), after_mcs = Tuple(after), end_mcs = Tuple(finish),
-        at_init = (clamps..., boundary..., snapshots...), mcs = Tuple(mcs)
+        at_init = (clamps..., boundary..., snapshots..., start...), mcs = Tuple(mcs)
     )
     return phases, cand
+end
+
+# The MCS clock of energy lags (D-399): `st.history.#clock` set to `mcs + shift`. At the
+# boundary (`shift = 1`) it becomes the next MCS's `mcs`; at the start of a run (`0`) the
+# first MCS's.
+function _clock_phase(shift::Int)
+    ring = Expr(:., :(st.history), QuoteNode(_CLOCK))
+    # bounds: the clock has one entry
+    return CorePotts.ModelPhase(
+        _rgf(
+            :(
+                (st, p, ctx, key, mcs) -> begin
+                    @inbounds $ring[1] = mcs + $shift
+                    return nothing
+                end
+            )
+        )
+    )
+end
+# The fills of the cell rings of `sys` (`CorePotts.HistoryFill`), run after each phase that
+# makes cells: a new cell's lags read its value at birth until its first push (D-399)
+function _history_fills(sys::PottsSystem)
+    return Any[
+        CorePotts.HistoryFill(
+            n => (:cell, _history_source(n)); filled = _history_filled(n)
+        )
+            for (n, _) in sort!(collect(_history_depths(sys)); by = first)
+            if _history_scope(sys, n) === :cell
+    ]
 end
 
 # D-101: when the phase right before the lifecycle in the MCS order is a cell
@@ -3942,6 +3988,8 @@ function _chain_triple_geometry(::Type{T}, cell, l, p, q, n) where {T}
 end
 
 function _total_energy_expr(c::CompiledPottsSystem, T)
+    # a lag in an energy reads the state's MCS clock (D-399)
+    _ENERGY_CLOCK[] || return _with_energy_clock(() -> _total_energy_expr(c, T))
     rn = getfield(c, :gather_names)
     body = Any[:(H = zero($T))]
     for (kinds, E) in _cell_term_groups(c)
@@ -4056,6 +4104,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
         )
     end
     push!(body, :(return H))
+    _bind_clock!(body)
     return :((st, p, ctx) -> $(Expr(:block, body...)))
 end
 
@@ -4065,6 +4114,8 @@ end
 # while H drops the dead cell, so ΔH == H(after) − H(before) + this (D-083; edges carry no
 # credit). Host, internal: for the self-check helpers (`Potts._killing_credit`).
 function _vacated_energy_expr(c::CompiledPottsSystem, T)
+    # a lag in an energy reads the state's MCS clock (D-399)
+    _ENERGY_CLOCK[] || return _with_energy_clock(() -> _vacated_energy_expr(c, T))
     rn = getfield(c, :gather_names)
     body = Any[:(H = zero($T))]
     groups = _cell_term_groups(c)
@@ -4117,6 +4168,7 @@ function _vacated_energy_expr(c::CompiledPottsSystem, T)
         end
     end
     push!(body, :(return H))
+    _bind_clock!(body)
     return if refs
         :((st, sr, p, ctx, c) -> $(Expr(:block, body...)))
     else
