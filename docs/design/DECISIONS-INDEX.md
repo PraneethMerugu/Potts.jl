@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-398`)
+# Decision Index (`D-001`–`D-402`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -29,6 +29,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-396` | **v0.5 dev-ex and scope rulings**: `pottsplot` outlines on by default, D-156 narrowed to publication output (frozen 01/09/10 get `boundaries = false`); export sheet statuses accepted in bulk (exceptions ruled separately); #122 capacity message in v0.5, auto-grow to 0.6 (#276); #125 all in v0.5 (staggered `Tiling` a freeze exception); CUDA compat waits for NVIDIA hardware, #275 fixed; `plot(sol)` hint in v0.5 | **Active** |
 | `D-397` | **v0.5 rulings, second list**: Akeeb `cue`/`clock` move to `Potts.init` defaults in v0.5 (frozen edits, re-baseline); correctness scope (#201 allowed, #252/#156 frozen edits approved, #232 refused (amended by `D-398`), #242/#240 known issues); export exceptions accepted, "experimental" marked in docstrings and an Experimental API section; Tier 3 names accepted except `Grid` accepting `Hexagonal()` | **Active** |
 | `D-398` | **Exact link and angle terms** in place of the #232 refusal: the after side reads the after-copy moment descriptors, `volume` and `surface` of the copy's two cells, as `interfaces` terms do; population folds in link and angle terms snapshotted (D-041); `@on_copy` reads in link terms stay refused; fixed cell ids refused in link and angle terms; an uneven term on an unordered relationship is the mean of its two orders, and on a chain `a` is the predecessor in terms, `@unlink` conditions and link updates; contact and site terms open (#290 holds the refusal) | **Active** |
+| `D-402` | **Masked conditions refused under a non-lattice `discretization`** at `PottsProblem` and `remake`: the fused lattice fields apply a mask during the run and at init (D-145, D-270), a discretization's problem takes no mask; amends D-294's refusal list; build-time check only | **Active** |
 
 ## 3. Lifecycle, Ownership, Connectivity & DSL Semantics
 
