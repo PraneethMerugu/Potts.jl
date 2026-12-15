@@ -300,6 +300,29 @@ end
             @test r.finite && r.worst < 1.0e-8
         end
     end
+    @testset "a lag of a copy-written site variable at a given site" begin
+        # a copy writes `q` at its target, so a term may not read `q[232]` (D-209); its lag
+        # reads the ring, which no copy changes, so `lag(q[232], 2)` builds and is exact.
+        # Site 232 is a corner of cell 1, where copies write; site 40 is in the medium
+        extra = (
+            :(@variables q(site) = 0.5), :(@before_mcs q ~ rand()),
+            :(@on_copy q[target] ~ q[target] + 1.0),
+        )
+        body = quote
+            cells(A) => 0.1 * (lag(q[40], 2) + lag(q[232], 2)) * volume
+            contacts => 0.05 * lag(q[232], 2)
+        end
+        prob = lag_problem(lag_model(body; extra))
+        sol, us = late_states(prob)
+        @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+        r = selfcheck(prob, copies(prob, us))
+        @test r.finite && r.worst < 1.0e-8
+        # the bare read stays refused
+        bare = quote
+            cells(A) => 0.1 * q[232] * volume
+        end
+        @test says(lag_refusal(bare; extra), "`q[232]`", "which a copy changes")
+    end
     @testset "Float32" begin
         body = quote
             cells(A) => λ * (volume - lag(volume, 2))^2 +
