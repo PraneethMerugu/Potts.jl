@@ -492,24 +492,29 @@ end
     end
 end
 
-@testitem "defaults in a Float32 problem read its parameters in Float32 (D-401)" setup = [
+@testitem "defaults read a Float32 problem's parameters in Float64 math (D-401)" setup = [
     RandomDefaultsSetup,
 ] tags = [:potts, :symbolic] begin
-    @testset "defaults in a Float32 problem read its parameters in Float32 (D-401)" begin
-        # each kind of value a state is built from, reading `c0 = 0.73` (not exact in
-        # Float32): a scalar default, a literal times a parameter, a kind-conditional
-        # default, a kind table, a computed parameter, an operating-point expression, an
-        # initialization condition (D-170), model and site defaults, a link payload
+    @testset "defaults read a Float32 problem's parameters in Float64 math (D-401)" begin
+        # each kind of value a state is built from, reading parameters that are not exact
+        # in Float32: a scalar default, a literal times a parameter, arithmetic among
+        # parameters, a kind-conditional default, a kind table, a computed parameter, an
+        # operating-point expression, an initialization condition (D-170), model and site
+        # defaults, a link payload. Each reads the parameters in `T`, widened to Float64,
+        # computes in Float64 and rounds once
         @potts_model RDF32All begin
             @kinds medium A B
             @parameters begin
                 c0 = 0.73
+                a0 = 0.239
+                b0 = 0.267
                 k0 = c0 / 7
                 g[kind] = [0.0, 0.33, 0.65]
             end
             @variables begin
                 w(cell) = c0 / 11
-                lit(cell) = 0.1 * c0
+                lit(cell) = 0.1 * a0
+                s(cell) = 1 - a0 - b0
                 kc(cell) = ifelse(kind == A, c0 / 13, c0 / 17)
                 kt(cell) = g[kind] / 3
                 kp(cell) = k0 / 11
@@ -540,29 +545,32 @@ end
         end
         for T in (Float32, Float64)
             prob = PottsProblem(sys, op, (0, 1); seed = 1, T)
-            c = prob.p.c0
-            @test c === T(0.73)
-            # computed parameters: still the raw values rounded once (D-117)
+            # the parameters: the raw values rounded once (D-117), computed ones included
+            @test prob.p.c0 === T(0.73) && prob.p.a0 === T(0.239) && prob.p.b0 === T(0.267)
             @test prob.p.k0 === T(0.73 / 7)
-            # `c0 / 11` divides in `T`; `0.1 * c0` multiplies in Float64 (a Float64
-            # literal) and rounds the result once
-            @test col(prob, :w) == fill(c / 11, 9)
+            # what an initial value reads: those values in Float64
+            c, a, b = Float64(prob.p.c0), Float64(prob.p.a0), Float64(prob.p.b0)
+            @test col(prob, :w) == fill(T(c / 11), 9)
             @test eltype(col(prob, :w)) === T
-            @test col(prob, :lit) == fill(T(0.1 * Float64(c)), 9)
-            @test col(prob, :kc) == [k == 1 ? c / 13 : c / 17 for k in kinds]
-            @test col(prob, :kt) == [prob.p.g[k + 1] / 3 for k in kinds]
-            @test col(prob, :kp) == fill(prob.p.k0 / 11, 9)
-            @test col(prob, :z) == fill(c / 11, 9)
-            # the initialization solves in Float64 from the parameters in `T`, and rounds
-            # the solution once (in Float64, to the solver's tolerance)
+            @test col(prob, :lit) == fill(T(0.1 * a), 9)
+            # (in Float64 the sum's order can move the last bit; in Float32 both orders
+            # round to one value)
+            @test allequal(col(prob, :s))
+            @test col(prob, :s)[1] in (T(1 - a - b), T(1 - b - a))
+            @test col(prob, :kc) == [k == 1 ? T(c / 13) : T(c / 17) for k in kinds]
+            @test col(prob, :kt) == [T(Float64(prob.p.g[k + 1]) / 3) for k in kinds]
+            @test col(prob, :kp) == fill(T(Float64(prob.p.k0) / 11), 9)
+            @test col(prob, :z) == fill(T(c / 11), 9)
+            # the initialization solves in Float64 and rounds the solution once (in
+            # Float64, to the solver's tolerance)
             if T === Float32
-                @test col(prob, :yi) == fill(T(Float64(c) / 11), 9)
+                @test col(prob, :yi) == fill(T(c / 11), 9)
             else
                 @test col(prob, :yi) ≈ fill(c / 11, 9) rtol = 1.0e-12
             end
-            @test prob.u0.model.m == [c / 11]
-            @test all(==(c / 11), prob.u0.site.sv)
-            @test payload(prob) === c / 11
+            @test prob.u0.model.m == [T(c / 11)]
+            @test all(==(T(c / 11)), prob.u0.site.sv)
+            @test payload(prob) === T(c / 11)
             # `remake(prob; u0 = op)` builds the same state, at this key and another
             @test rd_same(remake(prob; u0 = op).u0, prob.u0)
             @test rd_same(
@@ -570,16 +578,23 @@ end
                 PottsProblem(sys, op, (0, 1); seed = 2, T).u0
             )
         end
-        # negative controls: in Float32 each value differs from the value computed from the
-        # raw parameters and rounded once (as the constructor did before D-401), and the
-        # literal is not made a Float32
-        c, k0, g = 0.73f0, Float32(0.73 / 7), Float32[0.33, 0.65]
-        @test c / 11 != Float32(0.73 / 11)
-        @test Float32(Float64(c) / 11) != Float32(0.73 / 11)
-        @test Float32(0.1 * Float64(c)) != 0.1f0 * c
-        @test c / 13 != Float32(0.73 / 13) && c / 17 != Float32(0.73 / 17)
-        @test all(g ./ 3 .!= Float32.([0.33, 0.65] ./ 3))
-        @test k0 / 11 != Float32(0.73 / 7 / 11)
+        # negative controls, in Float32: each value differs from the value computed from
+        # the raw parameters and rounded once (the constructor before D-401), so every case
+        # separates the rules
+        c, a, b = Float64(0.73f0), Float64(0.239f0), Float64(0.267f0)
+        k0, g = Float64(Float32(0.73 / 7)), Float64.(Float32[0.33, 0.65])
+        @test Float32(c / 11) != Float32(0.73 / 11)
+        @test Float32(0.1 * a) != Float32(0.1 * 0.239)
+        @test Float32(1 - a - b) != Float32(1 - 0.239 - 0.267)
+        @test Float32(c / 13) != Float32(0.73 / 13) && Float32(c / 17) != Float32(0.73 / 17)
+        @test all(Float32.(g ./ 3) .!= Float32.([0.33, 0.65] ./ 3))
+        @test Float32(k0 / 11) != Float32(0.73 / 7 / 11)
+        # … and arithmetic among parameters differs from Float32 math, in either order (as
+        # the problems built before this rule's Float64 math, D-401); the literal is not
+        # made a Float32
+        @test Float32(1 - a - b) != 1 - 0.239f0 - 0.267f0
+        @test Float32(1 - a - b) != 1 - 0.267f0 - 0.239f0
+        @test Float32(0.1 * a) != 0.1f0 * 0.239f0
     end
 end
 
