@@ -3,16 +3,19 @@
 #
 # At a frame, the callback copies the state (or the leaves of `save_idxs`) into one of two
 # reused host buffers and hands the buffer to a writer task (`Threads.@spawn`), which
-# appends it to the file and gives the buffer back. On ROCm the buffers are pinned
-# (`KernelInterface.pagelock!`) and the copy is enqueued without a wait, with an event
-# that the writer task waits for (the AMDGPU extension); on other backends the copy is
-# finished when the callback returns. The run waits only when both buffers are still in
-# use. A failure of the writer task is raised on the run's task at the next frame or at the
-# end of the run (`FrameWriteError`); the writer task closes the writer whatever happens,
-# and `solve!` stops the writer task when the run fails or is interrupted. Before the
-# buffers are unpinned, the run's device queue is waited for, so that no copy is still
-# writing into them. `FrameFile` writes segment files that it closes every `checkpoint`
-# frames, so that a killed process keeps the frames of the closed segments (D-300).
+# appends it to the file and gives the buffer back. The buffers are pinned where the
+# backend can (`KernelInterface.pagelock!`). The copy is `KernelInterface.copyto!`, which a
+# backend may run asynchronously or not (AMDGPU 2.13 uses `hipMemcpyWithStream`, which
+# blocks the host until the copy is done), followed by an event (`record_event`) that the
+# writer task waits for (`wait_event`, then `synchronize`) before it writes. So the design
+# moves the file write off the run's thread; whether the copy also overlaps the run is up
+# to the backend. The run waits for a buffer only when both are still in use. A failure of
+# the writer task is raised on the run's task at the next frame or at the end of the run
+# (`FrameWriteError`); the writer task closes the writer whatever happens, and `solve!`
+# stops the writer task when the run fails or is interrupted. Before the buffers are
+# unpinned, the run's device queue is waited for, so that no copy is still writing into
+# them. `FrameFile` writes segment files that it closes every `checkpoint` frames, so that
+# a killed process keeps the frames of the closed segments (D-300).
 
 """
     AbstractFrameWriter
@@ -230,18 +233,27 @@ function Base.showerror(io::IO, e::FrameWriteError)
 end
 
 # ---------------------------------------------------------------------------------------
-# Backend hooks (the AMDGPU extension overrides them)
+# Device copies and their wait (KernelInterface, every backend)
 
-# `dst` (a host buffer) gets the values of `src`: on a device, enqueued (finished when the
-# token of `_frame_copied` is waited for); here finished on return
-_frame_copy_async!(dst::Array, src::AbstractArray) = (_copy_to_host!(dst, src); nothing)
-# a token for the copies enqueued so far on this task's queue, or nothing when they are done
-_frame_copied(backend) = nothing
-# wait (on the writer task) until the copies of `token` are done
-_wait_frame_copied(::Nothing) = nothing
-# pin a host buffer for fast device copies, and release it (only backends that can do both
-# pin: the AMDGPU extension)
-_pin!(backend, a::Array) = nothing
+# `dst` (a host buffer) gets the values of `src`: enqueued on this task's queue, finished
+# once the token of `_frame_copied` is waited for (on the CPU, finished on return)
+function _frame_copy_async!(backend, dst::Array, src::AbstractArray)
+    KernelInterface.copyto!(backend, dst, src)
+    return nothing
+end
+# a token for the work enqueued so far on this task's queue (`record_event`)
+_frame_copied(backend) = KernelInterface.record_event(backend)
+# wait (on the writer task) until the work of `token` is done: the writer's queue is
+# ordered after it, then waited for
+function _wait_frame_copied(backend, token)
+    KernelInterface.wait_event(backend, token)
+    KernelAbstractions.synchronize(backend)
+    return nothing
+end
+# pin a host buffer for fast device copies (`pagelock!`: a no-op where it is not
+# implemented), and release it. KernelInterface has no release, so the backends that pin
+# release in their extension (AMDGPU)
+_pin!(backend, a::Array) = (KernelInterface.pagelock!(backend, a); nothing)
 _unpin!(backend, a::Array) = nothing
 
 # ---------------------------------------------------------------------------------------
@@ -267,14 +279,17 @@ function _frame_leaves(st::CPMState)
     )
 end
 
-struct _LeafCopy{S}
+struct _LeafCopy{B, S}
+    backend::B
     stats::S
 end
 (c::_LeafCopy)(::Nothing, ::Nothing) = nothing
 function (c::_LeafCopy)(dst::Array, src::AbstractArray)
     if _ondevice(src)
+        # No drain before the copy, unlike `to_host`: the library's kernels make no
+        # hostcalls, and a drain would stop a truly async copy from overlapping the run
         _count_transfer!(c.stats, 0, 1, _nbytes(src))
-        _frame_copy_async!(dst, src)
+        _frame_copy_async!(c.backend, dst, src)
     else
         copyto!(dst, src)
     end
@@ -529,7 +544,7 @@ function _send_frame!(fw::_FrameWriting, integ)
     end
     try
         map(
-            _LeafCopy(_stats(integ)), _frame_leaves(s.buffers[i]),
+            _LeafCopy(integ.backend, _stats(integ)), _frame_leaves(s.buffers[i]),
             _frame_leaves(_select(integ.state, fw.leaves))
         )
         token = _frame_copied(integ.backend)
@@ -548,7 +563,7 @@ end
 function _frame_writer_loop(w::W, s::_FrameSession) where {W}
     try
         for (i, t, token) in s.work
-            _wait_frame_copied(token)
+            _wait_frame_copied(s.backend, token)
             write_frame!(w, t, s.buffers[i])
             put!(s.free, i)
         end
@@ -578,7 +593,8 @@ end
 # writer; a failure of it is raised here. Does nothing when no run writes. Runs on the
 # run's task: the device wait covers every copy that the run enqueued into the buffers,
 # also those that the writer task never waited for (after its failure, or a copy whose
-# frame was not handed over), before the buffers are unpinned and can be freed.
+# frame was not handed over), before the buffers are unpinned and can be freed. The buffers
+# are unpinned also when that wait fails.
 function _finish_frames!(fw::_FrameWriting)
     s = fw.session
     s === nothing && return nothing
@@ -588,8 +604,11 @@ function _finish_frames!(fw::_FrameWriting)
     try
         s.task === nothing || wait(s.task)
     finally
-        _device_wait(s.backend)
-        _unpin_buffers!(s.backend, s.buffers)
+        try
+            _device_wait(s.backend)
+        finally
+            _unpin_buffers!(s.backend, s.buffers)
+        end
     end
     f = @atomic s.failure
     f === nothing || throw(FrameWriteError(f))
