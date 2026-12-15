@@ -1866,9 +1866,12 @@ function _first_leak(d::Tuple, cur)
     j = findfirst(out)
     return j === nothing ? 0 : j
 end
+# (in the array's own type, as stored: a `Float32` field at `0.3f0` is inside (0, 0.3))
 function _outside(a::Array, lo::Float64, hi::Float64)
+    E = eltype(a)
+    l, h = convert(E, lo), convert(E, hi)
     @inbounds for i in eachindex(a)                    # (the array's own indices)
-        lo <= a[i] <= hi || return true
+        l <= a[i] <= h || return true
     end
     return false
 end
@@ -1882,7 +1885,8 @@ end
     rt.totals.leaked = true
     x = rt.declared[j]
     a = Array(x.bufs[min(rt.store.cur[x.fid], length(x.bufs))])
-    i = something(findfirst(v -> !(x.lo <= v <= x.hi), a), 1)
+    l, h = convert(eltype(a), x.lo), convert(eltype(a), x.hi)      # (as `_outside`)
+    i = something(findfirst(v -> !(l <= v <= h), a), 1)
     f = rt.program.fields[x.fid]
     site = Tuple(CartesianIndices(Tuple(leveldims(rt.program, f.levels[1])))[i])
     w = max(rt.totals.windows, 1)

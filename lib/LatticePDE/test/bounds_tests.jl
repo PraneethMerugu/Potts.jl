@@ -550,6 +550,48 @@ end
     end
 end
 
+# A Float32 field at the top of its bounds, as stored (D-401): `0.3f0` is 0.30000001192…,
+# above 0.3 in Float64, so a run that compared it in Float64 found a leak at its first check
+# and ended `Unstable`, and a write of `0.3f0` was refused. Both compare in the state's type
+# now, as the device path did; so does a parameter's bound.
+@testitem "bounds: a Float32 field at its bound, as stored" setup = [LP_bounds] tags = [
+    :latticepde, :bounds,
+] begin
+    @testset "bounds: a Float32 field at its bound, as stored" begin
+        RC = SciMLBase.ReturnCode
+        # (and a parameter at the top of its bounds, `fqb = 0.3`, stored as `0.3f0`)
+        @variables fq(..) [bounds = (0.0, 0.3)]
+        @parameters fqb = 0.3 [bounds = (0.0, 0.3)]
+        fqe = fq(t, x, y)
+        sys = fsys(
+            [D(fqe) ~ DivKGrad(:harmonic)(fqe, fqe) + 0.01 * (fqb - fqe)],
+            [fq(0, x, y) ~ 0.3], [fqe], Any[fqb]
+        )
+        for T in (Float32, Float64)
+            pr = LFP.field_problem(
+                discretize(sys, LatticeDiscretization(Grid((16, 16)); T))
+            )
+            @test eltype(pr.u0) === T && all(==(T(0.3)), pr.u0)
+            @test remake(pr; p = [fqb => 0.3]).u0 == pr.u0
+            # the run rests at the bound: no leak, no warning
+            s = @test_logs solve(pr, ExplicitEuler(); dt = 0.01, saveat = 0.05)
+            @test s.retcode == RC.Success && s.t[end] == 1.0
+            @test all(u -> all(==(T(0.3)), u), s.u)
+            # a write and a start at the bound, as stored, are accepted
+            ig = init(pr, ExplicitEuler(); dt = 0.01)
+            ig[fqe] = fill(T(0.3), 16, 16)
+            @test all(==(T(0.3)), ig[fqe])
+            SciMLBase.reinit!(ig, fill(T(0.3), 256))
+            @test all(==(T(0.3)), ig[fqe])
+            @test remake(pr; u0 = fill(T(0.3), 256)).u0 == pr.u0
+            # above the bound as stored: still refused
+            @test_throws ArgumentError (ig[fqe] = fill(T(0.31), 16, 16))
+        end
+        # `0.3f0` is above 0.3: a comparison in Float64 refuses it
+        @test 0.3f0 > 0.3
+    end
+end
+
 # F3-ghost (user OK 2026-10-26): at a Dirichlet face, a face coefficient that reads the
 # field takes the field's ghost value `2g − c`, the value the face rule gives the gradient,
 # not the boundary site's value. The porous-medium equation `∂c/∂t = ∇·(c³ ∇c)` from `c = 0`

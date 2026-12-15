@@ -58,8 +58,10 @@ Options go in brackets after the default. The field options (`bounds`, `lattice_
   (`DivKGrad(:harmonic)(c, c)`, a nonlinear reaction), so such a rate gets an automatic
   substep count (see [Equations and solvers](@ref manual-equations)). A field that starts outside
   its bounds is an error, and so is a constant boundary or masked value outside them. The
-  start is compared as stored, in the field's storage type: `c0 = 0.3` with
-  `bounds = (0, 0.3)` is in its bounds in a `Float32` problem. During
+  bounds are compared as stored, in the field's storage type, at the build and in the run:
+  a `Float32` field at `0.3f0` is in `bounds = (0, 0.3)`. A field stored as `Float64` in a
+  `Float32` problem that starts at `:c => c0` with `c0 = 0.3` holds `Float64(0.3f0)`
+  (0.30000001192092896), which is outside: give `:c => 0.3`. During
   the run, a field whose bounds the stability bound used is checked after each MCS on the
   CPU. On a device it is checked at the saves and at the end, so a run stepped with `step!`
   and no saves finds a leak only at its next save. A field that leaves its bounds gets one

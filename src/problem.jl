@@ -1206,10 +1206,11 @@ function _parameter_dict(c::CompiledPottsSystem, p)
     )
 end
 # The parameter values every initial value of a state reads (D-401): the values of `p` (in
-# `T`) widened to `Float64` (a wider `T` stays), so a default, an operating-point
-# expression or a link payload is evaluated in `Float64` and its result is rounded once to
-# its variable's storage type. One rule for the constructor, `remake(prob; u0 = op)`,
-# `reinit!(integ, op)` and the redraw
+# `T`) widened to `Float64`, so a default, an operating-point expression or a link payload
+# is evaluated in `Float64` and its result is rounded once to its variable's storage type.
+# One rule for the constructor, `remake(prob; u0 = op)`, `reinit!(integ, op)` and the
+# redraw. (A `T` wider than `Float64` is not narrowed here, but the drawn and `position`
+# defaults and the initialization compute in `Float64` whatever `T` is.)
 function _state_parameter_dict(c::CompiledPottsSystem, p)
     return Dict{Any, Any}(k => _widen_float(v) for (k, v) in _parameter_dict(c, p))
 end
@@ -1889,8 +1890,9 @@ end
 # compiled once per model into a host function, lowered like the model's code in `Float64`
 # with the problem's parameter values widened to `Float64` (D-401), and run serially on the
 # host before any backend sees the state: the values are the same on every backend and
-# thread count, and a `Float32` problem stores the `Float64` values rounded. These functions are not the run's code: they
-# are not recorded (`_rgf`), so they enter neither the fingerprint nor `generated_code`.
+# thread count, and a `Float32` problem stores the `Float64` values rounded. These functions
+# are not the run's code: they are not recorded (`_rgf`), so they enter neither the
+# fingerprint nor `generated_code`.
 
 _host_rgf(ex) = RuntimeGeneratedFunctions.drop_expr(
     RuntimeGeneratedFunctions.RuntimeGeneratedFunction(@__MODULE__, @__MODULE__, ex)

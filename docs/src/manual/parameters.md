@@ -226,8 +226,9 @@ A parameter takes ModelingToolkit's metadata `tunable`, `bounds` and `descriptio
 - `tunable = false` moves the parameter from `SciMLStructures.Tunable` to `Constants`.
 - `bounds = (lo, hi)` holds at every value the parameter takes: a value outside it, at
   build, in `remake`, in a setter or in `SciMLStructures.replace`, is an `ArgumentError` that
-  names the bound, and nothing changes. A LatticePDE problem checks the bounds of a
-  `PDESystem`'s parameters the same way.
+  names the bound, and nothing changes. The value is compared as stored, in the problem's
+  number type: `0.3f0` is in `bounds = (0, 0.3)`. A LatticePDE problem checks the bounds of
+  a `PDESystem`'s parameters the same way.
 - `description` is a string that `show` prints with the model's parameters.
 
 A component's parameters keep their metadata. A component's ModelingToolkit binding of

@@ -768,11 +768,14 @@ function check_bounds(p, index)
         )
         lo, hi = index.parambounds[i]
         v = primal(p[i])
-        isnan(v) || lo <= v <= hi ||
+        isnan(v) || _in_bounds(v, lo, hi) ||
             throw(ArgumentError(_bounds_message(index, i, v, lo, hi)))
     end
     return nothing
 end
+# a float in its own type, as stored: `0.3f0` is inside (0, 0.3)
+_in_bounds(v::AbstractFloat, lo, hi) = oftype(v, lo) <= v <= oftype(v, hi)
+_in_bounds(v, lo, hi) = lo <= v <= hi
 function _bounds_message(index, i, v, lo, hi)
     head = string(
         "parameter `", parameter_name(index, i), "` = ", v,

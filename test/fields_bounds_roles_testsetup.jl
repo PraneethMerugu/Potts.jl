@@ -23,13 +23,16 @@ module FbrPDE
     iv_no_bounds() = field1(DivKGrad(:harmonic)(C, C), (16, 16); c0 = 0.5)
     iv_out() = bounded(c -> DivKGrad(:harmonic)(c, c), 1.5)
     # a field that relaxes to parameter `cb = 0.3`, the top of its bounds (not exact in
-    # Float32)
-    function iv_top()
+    # Float32), through a coefficient that reads the interval (the run checks the bounds)
+    function iv_top(storage = nothing)
         @parameters cb = 0.3
-        return bounded(
-            c -> 0.1 * laplacian(c) + 0.05 * (cb - c), 0.0; b = (0, 0.3), ps = [cb]
-        )
+        rate(c) = DivKGrad(:harmonic)(c, c) + 0.05 * (cb - c)
+        storage === nothing && return bounded(rate, 0.0; b = (0, 0.3), ps = [cb])
+        @variables c(..) [bounds = (0, 0.3), lattice_storage = storage]
+        Cs = c(X...)
+        return pdesys([Dt(Cs) ~ rate(Cs)], [ic(c, 0.0)], (16, 16), [Cs], [cb])
     end
+    iv_top64() = iv_top(Float64)
     function iv_aux()
         @parameters k = 2.0
         return pdesys(
@@ -102,6 +105,7 @@ function FbIvNoBounds(; name = :FbIvNoBounds, kw...)
 end
 FbIvOut(; name = :FbIvOut, kw...) = _Fb16x16(; sys_fn = FbrPDE.iv_out, name, kw...)
 FbIvTop(; name = :FbIvTop, kw...) = _Fb16x16(; sys_fn = FbrPDE.iv_top, name, kw...)
+FbIvTop64(; name = :FbIvTop64, kw...) = _Fb16x16(; sys_fn = FbrPDE.iv_top64, name, kw...)
 FbIvAux(; name = :FbIvAux, kw...) = _Fb16x16(; sys_fn = FbrPDE.iv_aux, name, kw...)
 FbDir3(; name = :FbDir3, kw...) = _Fb16x16(; sys_fn = FbrPDE.dir3, name, kw...)
 FbDrift(; name = :FbDrift, kw...) = _Fb16x16(; sys_fn = FbrPDE.drift, name, kw...)

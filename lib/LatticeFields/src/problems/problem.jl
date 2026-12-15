@@ -2497,13 +2497,17 @@ function check_declared_state(prob::FieldProblem, vals, idx, what::AbstractStrin
     end
     # (a device array: one copy, cold)
     vals isa AbstractArray && !(vals isa Array) && (vals = Array(vals))
+    # (compared as stored, in the state's value type: `0.3` written to a `Float32` state is
+    # `0.3f0`, inside (0, 0.3))
+    E = value_type(eltype(prob.u0))
     for (k, (lo, hi)) in decl
         slot = get(prob.index.vars, prob.index.key(Symbol(k)), nothing)
         slot isa FieldSlot || continue
+        l, h = convert(E, lo), convert(E, hi)
         for (j, q) in enumerate(is)
             q isa Integer && q in slot.range || continue
             v = primal(vals isa AbstractArray ? vals[firstindex(vals) + j - 1] : vals)
-            lo <= v <= hi && continue
+            l <= convert(E, v) <= h && continue
             site = Tuple(CartesianIndices(Tuple(slot.dims))[q - first(slot.range) + 1])
             throw(
                 ArgumentError(

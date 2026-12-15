@@ -75,13 +75,16 @@ end
     end
 end
 
-@testitem "a field's start is checked against its bounds as stored (D-401)" setup = [
+@testitem "a field is checked against its bounds as stored (D-401)" setup = [
     FieldsSetup, FieldsBoundsRolesSetup,
 ] tags = [:potts, :fields] begin
-    @testset "a field's start is checked against its bounds as stored (D-401)" begin
-        # `c` starts at parameter `cb = 0.3`, the top of `bounds = (0, 0.3)`. In Float32 the
-        # start is evaluated in Float64 from `0.3f0` (0.30000001192…, above 0.3) and stored
-        # as `0.3f0`, which is in its bounds: the check compares in the storage type
+    @testset "a field is checked against its bounds as stored (D-401)" begin
+        RC = Potts.SciMLBase.ReturnCode
+        # `c` starts and rests at parameter `cb = 0.3`, the top of `bounds = (0, 0.3)`, and
+        # `DivKGrad(:harmonic)(c, c)` reads the interval, so the run checks it too. In
+        # Float32 the start is evaluated in Float64 from `0.3f0` (0.30000001192…, above
+        # 0.3) and stored as `0.3f0`, which is in its bounds: the build and the run compare
+        # in the storage type
         dims = (16, 16)
         sys = FbIvTop(; name = :f)
         cb = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :cb)
@@ -91,6 +94,9 @@ end
             @test prob.p.cb === T(0.3)
             @test all(==(T(0.3)), prob.u0.site.c)
             @test remake(prob; u0 = op).u0.site.c == prob.u0.site.c
+            s = solve(prob, SequentialCPM())
+            @test s.retcode == RC.Success
+            @test all(==(T(0.3)), s.u[end].site.c)
         end
         # a start above the top as stored is still refused, naming the stored value
         e = something(
@@ -103,6 +109,30 @@ end
             ""
         )
         @test occursin("field `c` starts at 0.31, outside its declared bounds (0, 0.3)", e)
+        # a field stored as Float64 in a Float32 problem keeps the Float64 value of `0.3f0`
+        # (0.30000001192), above 0.3 as stored: refused at the build, as the run would find
+        # it in the same type; `:c => 0.3` starts it at 0.3
+        s64 = FbIvTop64(; name = :f)
+        cb64 = only(x for x in Potts._p(s64, :parameters) if Potts.info(x).name === :cb)
+        e = something(
+            fd_err(
+                () -> PottsProblem(
+                    s64, [fd_empty(dims); :c => cb64], (0, 2);
+                    field_solver = ExplicitEuler(), T = Float32
+                )
+            ),
+            ""
+        )
+        @test occursin(
+            "field `c` starts at 0.30000001192092896, outside its declared bounds (0, 0.3)",
+            e
+        )
+        prob = PottsProblem(
+            s64, [fd_empty(dims); :c => 0.3], (0, 2); field_solver = ExplicitEuler(),
+            T = Float32
+        )
+        @test eltype(prob.u0.site.c) === Float64 && all(==(0.3), prob.u0.site.c)
+        @test solve(prob, SequentialCPM()).retcode == RC.Success
     end
 end
 

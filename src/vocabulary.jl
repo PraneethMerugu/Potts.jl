@@ -323,12 +323,13 @@ function _meta_options(name, tunable, bounds, description)
     return (; opts..., bounds = (Float64(bounds[1]), Float64(bounds[2])))
 end
 # a value of parameter `i` outside its declared bounds (every entry of a kind table); `ps`,
-# the model's parameters, lets a computed parameter name the inputs to change
+# the model's parameters, lets a computed parameter name the inputs to change. A float is
+# compared in its own type, as stored: `0.3f0` is inside (0, 0.3)
 function _check_bounds(i::Entity, v, ps = nothing)
     b = get(i.options, :bounds, nothing)
     b === nothing && return v
     for x in (v isa AbstractArray ? v : (v,))
-        b[1] <= x <= b[2] && continue
+        _in_bounds(x, b[1], b[2]) && continue
         head = string(
             "parameter `", i.name, "` = ", v isa AbstractArray ? "$v (entry $x)" : x,
             " is outside its declared bounds (", _bnum(b[1]), ", ", _bnum(b[2]), ")"
@@ -347,6 +348,8 @@ function _check_bounds(i::Entity, v, ps = nothing)
     return v
 end
 _bnum(x) = isinteger(x) && isfinite(x) ? string(Int(x)) : string(x)
+_in_bounds(x::AbstractFloat, lo, hi) = oftype(x, lo) <= x <= oftype(x, hi)
+_in_bounds(x, lo, hi) = lo <= x <= hi
 
 """
 `kind_parameter(name, values; symmetric = nothing, …)`: a parameter indexed by kind (medium
