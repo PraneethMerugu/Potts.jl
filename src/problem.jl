@@ -2708,18 +2708,20 @@ end
 # expression of parameters (`:c => a / 11`) is evaluated as the constructor evaluates it:
 # from the raw values, then converted to `T` once (in `Float32`, `Float32(0.3 / 11)` is not
 # `0.3f0 / 11`); the parameters it reads must then hold their values in the remade problem.
+# A kind table's entries (`:J => [(:A, :B) => a0 / 3]`) count as such an entry when one of
+# them is an expression.
 function _check_remake_parameters(mi::PottsModelInfo, opd, p)
     sys = getfield(mi.csys, :sys)
     ps = _p(sys, :parameters)
     values = _parameter_dict(mi.csys, p)
     given(x) = haskey(opd, _unwrap(x))
-    raw = any(x -> given(x) && _is_symbolic(opd[_unwrap(x)]), ps) ?
+    raw = any(x -> given(x) && _is_symbolic(_op_values(opd[_unwrap(x)])), ps) ?
         _parameter_values(mi.csys, opd) : nothing
     as_remade(w, j) = isequal(_param_value_unchecked(mi.T, raw[w], j), values[w])
     for x in ps
         given(x) || continue
         u, i = _unwrap(x), info(x)
-        symbolic = _is_symbolic(opd[u])
+        symbolic = _is_symbolic(_op_values(opd[u]))
         same = try
             if symbolic
                 as_remade(u, i)
@@ -2740,7 +2742,7 @@ function _check_remake_parameters(mi::PottsModelInfo, opd, p)
             )
         )
         symbolic || continue
-        for w in _default_inputs(opd[u])
+        for w in _default_inputs(_op_values(opd[u]))
             j = info(w)
             (j === nothing || !haskey(raw, w) || as_remade(w, j)) && continue
             throw(
@@ -2756,28 +2758,62 @@ function _check_remake_parameters(mi::PottsModelInfo, opd, p)
     return nothing
 end
 
+# the values an operating-point entry for a parameter gives: a kind table's entries
+# (`[(:A, :B) => v, …]`, a `Dict` or one `Pair`) by their values
+function _op_values(v)
+    _is_entry_change(v) || return v
+    es = v isa Pair ? (v,) : v isa AbstractDict ? collect(pairs(v)) : v
+    return Any[last(e) for e in es]
+end
+
 # A redraw keeps the fields' values, which the at-init phases computed when the state was
-# built, and runs the at-init phases again. Two of them read the field as it was before
-# them, so they would not give what a state built at the new key holds; a redraw refuses
-# them, naming `u0 = op` (the exact route):
-# - a steady start (`init = :steady`): its solve starts from the old steady field, not the
-#   built one, so it differs within the solve's tolerance (CPM runs diverge from that);
+# built, and runs the at-init phases of the remade problem's functions again. Where those
+# would not give what a state built at the new key holds, a redraw is refused, naming
+# `u0 = op` (the exact route):
+# - a steady start (`init = :steady`) in the problem or the remade problem: the kept field
+#   is the problem's solved one, not the built one (a restarted solve differs within its
+#   tolerance, a dropped one keeps the old key's steady field);
+# - new functions (`field_solver`, `discretization`, `solvers`, `f`) whose at-init field
+#   phases do not include all of the problem's: the values those wrote stay (a masked
+#   clamp's sites, aux fields);
 # - a masked condition (`c ~ masked(pred, v)`) with a field input that reads a drawn column:
 #   the old key's clamped sites stay (conservative: any input that reads a drawn column).
 # The other at-init phases are functions of the kept state: the input fill, a clamp whose
 # inputs read no drawn column (the same sites, the same values), the aux fields, the
 # boundary refresh and the energy snapshots.
-function _check_redraw_fields(c::CompiledPottsSystem, f, drawn)
+_phase_name(::CorePotts.FieldPhase{K}) where {K} = K
+# the at-init field phases of problem function `f`: each by name, kind and arrays
+function _init_field_phases(f)
+    return Set(
+        (_phase_name(ph), ph.init, ph.start, ph.aux_only, string(ph.arrays))
+            for ph in f.phases.at_init if ph isa CorePotts.FieldPhase
+    )
+end
+function _check_redraw_fields(c::CompiledPottsSystem, old, new, drawn)
     hint = "Give `u0 = op` to build the state again (in an ensemble, a `prob_func` that \
         remakes with `u0 = op`)"
-    any(ph -> ph isa CorePotts.FieldPhase && ph.start, f.phases.at_init) && throw(
+    starts(f) = any(ph -> ph isa CorePotts.FieldPhase && ph.start, f.phases.at_init)
+    (starts(old) || starts(new)) && throw(
         ArgumentError(
-            "`remake(prob; seed | replica | repeat)` without `u0`: a field starts at its \
-                steady state (`init = :steady`), solved when the state was built; a \
-                redraw would start that solve from the old field, not from the field a \
-                state built at the new key starts from, and differ from it. " * hint
+            "`remake(prob; seed | replica | repeat)` without `u0`: a field of the problem \
+                or of the remade problem starts at its steady state (`init = :steady`), \
+                solved from the field as it was built; the kept state holds the solved \
+                field, so a redraw would differ from a state built at the new key. " * hint
         )
     )
+    if new !== old
+        gone = setdiff(_init_field_phases(old), _init_field_phases(new))
+        names = join(sort!(unique([string(g[1]) for g in gone])), ", ")
+        isempty(gone) || throw(
+            ArgumentError(
+                "`remake(prob; seed | replica | repeat)` without `u0`, with new functions \
+                    (`field_solver`, `discretization`, `solvers` or `f`): the problem's \
+                    at-init field phases ($names) wrote field values that the kept state \
+                    holds, and the remade problem's do not write them again, so a redraw \
+                    would differ from a state built at the new key. " * hint
+            )
+        )
+    end
     isempty(_masked_fields(getfield(c, :sys))) && return nothing
     for (name, ex, _) in _field_inputs(c)
         ex isa Symbol && continue                     # (`domain__in`: the lattice's mask)
@@ -2807,7 +2843,7 @@ end
 function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState, to)
     c = m.csys
     sys = getfield(c, :sys)
-    _check_redraw_fields(c, to.f, prob.drawn)
+    _check_redraw_fields(c, prob.f, to.f, prob.drawn)
     σ = Array(u0.ownership)
     n = Int(maximum(σ; init = zero(eltype(σ))))       # the cells the state was built with
     kinds = Array(u0.cell.kind)[1:n]

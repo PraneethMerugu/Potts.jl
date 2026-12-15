@@ -431,3 +431,12 @@ Review of PR A, round 2 (2026-12-14), the fixes:
 - the D-170 refusal does not apply under `NoInit()` (nothing is solved);
 - a default that reads a draw numbered among the model's draws is refused;
 - the host-function cache drops the entries of dead models when it inserts.
+
+Review of PR A, round 3 (2026-12-14), the fixes:
+- the redraw checks the problem's at-init field phases as well as the remade problem's: a
+  steady start in either is refused, and new functions whose at-init field phases do not
+  include all of the problem's (a solver change that drops a steady start, a
+  `discretization`, which runs no masked clamp at init) are refused;
+- a kind table's entry given as an expression in a remake operating point is evaluated as
+  the constructor evaluates it;
+- variables.md names the Float32 exception to the `u0 = op` route (a follow-up issue).

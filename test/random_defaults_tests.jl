@@ -453,6 +453,28 @@ end
         pd = PottsProblem(sys, opd, (0, 1); seed = 1, T = Float32)
         @test rd_same(remake(pd; u0 = opd).u0, pd.u0)
         @test_throws "as an expression of `a0`" remake(pd; u0 = opd, p = [:a0 => 0.5])
+        # a kind table's entry given as an expression: evaluated as the constructor does
+        @potts_model RDTableF32 begin
+            @kinds medium A B
+            @parameters begin
+                a0 = 0.3
+                g[kind] = [0.0, 2.0, 5.0]
+            end
+            @variables v(cell) = g[kind] * rand()
+            @lattice Lattice((24, 24))
+            @energy cells => (volume - 16.0)^2
+            @sweep Metropolis(; temperature = 2.0)
+        end
+        tsys = RDTableF32(; name = :tf)
+        ta0 = only(x for x in Potts._p(tsys, :parameters) if Potts.info(x).name === :a0)
+        opt = [rr_op(); :g => [:A => ta0 / 11]]
+        pt = PottsProblem(tsys, opt, (0, 1); seed = 1, T = Float32)
+        @test pt.p.g[2] === Float32(0.3 / 11)
+        for q in (remake(pt; u0 = opt), remake(pt; u0 = opt, seed = 2))
+            @test rd_same(
+                q.u0, PottsProblem(tsys, opt, (0, 1); seed = q.seed, T = Float32).u0
+            )
+        end
     end
 end
 
@@ -513,8 +535,82 @@ end
     end
 end
 
+@testitem "random defaults: a redraw with an integral and an energy snapshot" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "random defaults: a redraw with an integral and an energy snapshot" begin
+        # the energy reads a population fold of the drawn column (its snapshot, D-041) and
+        # an update reads a cell integral: both refreshed at init from the kept state
+        @potts_model RDIntegral begin
+            @kinds medium A B
+            @variables begin
+                u(cell) = rand()
+                w(site) = position[1] / 24
+                mass(cell) = 0.0
+            end
+            @lattice Lattice((24, 24))
+            @energy cells => (volume - 16.0 * u / mean(u for c in cells))^2
+            @after_mcs mass ~ integral(w) + u
+            @sweep Metropolis(; temperature = 2.0)
+        end
+        sys = RDIntegral(; name = :ri)
+        prob = PottsProblem(sys, rr_op(), (0, 4); seed = 1)
+        fresh = PottsProblem(sys, rr_op(), (0, 4); seed = 2)
+        q = remake(prob; seed = 2)
+        @test Array(q.u0.cell.u) != Array(prob.u0.cell.u)
+        @test rd_same(q.u0, fresh.u0)
+        run(pr) = solve(pr, SequentialCPM()).u[end]
+        @test rd_same(run(q), run(fresh))
+    end
+end
+
 @testitem "random defaults: a redraw refuses at-init field phases it cannot repeat" setup =
     [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
+    using OrdinaryDiffEqTsit5: Tsit5
+    const SII = Potts.SymbolicIndexingInterface
+    # a discretization of `FsPDE.move()` on 24 × 24 sites (`Dt(c) ~ 4Δc - 2c`, zero flux;
+    # its masked condition is not applied: a discretization has no at-init clamp)
+    struct MoveFD <: Potts.SciMLBase.AbstractDiscretization end
+    struct MoveIndex
+        ins::Vector{Symbol}
+    end
+    struct MoveParams
+        ins::Dict{Symbol, Any}
+    end
+    SII.is_variable(::MoveIndex, s) = s === :c
+    SII.variable_index(::MoveIndex, s) = s === :c ? (1:576) : nothing
+    SII.variable_symbols(::MoveIndex) = [:c]
+    SII.is_parameter(ix::MoveIndex, s) = s in ix.ins
+    SII.parameter_index(ix::MoveIndex, s) = s in ix.ins ? s : nothing
+    SII.parameter_symbols(ix::MoveIndex) = ix.ins
+    SII.is_independent_variable(::MoveIndex, s) = s === :t
+    SII.independent_variable_symbols(::MoveIndex) = [:t]
+    SII.is_observed(::MoveIndex, s) = false
+    SII.is_time_dependent(::MoveIndex) = true
+    SII.constant_structure(::MoveIndex) = true
+    SII.all_variable_symbols(::MoveIndex) = [:c]
+    SII.all_symbols(ix::MoveIndex) = [:c; ix.ins; :t]
+    SII.default_values(::MoveIndex) = Dict()
+    SII.parameter_values(p::MoveParams, i::Symbol) = p.ins[i]
+    SII.set_parameter!(p::MoveParams, v, i::Symbol) = (p.ins[i] = copy(v); v)
+    function move_rhs!(du, u, p, t)
+        c, dc = reshape(u, 24, 24), reshape(du, 24, 24)
+        for j in 1:24, i in 1:24
+            x = c[i, j]
+            lap = (i > 1 ? c[i - 1, j] : x) + (i < 24 ? c[i + 1, j] : x) +
+                (j > 1 ? c[i, j - 1] : x) + (j < 24 ? c[i, j + 1] : x) - 4x
+            dc[i, j] = 4 * lap - 2x
+        end
+        return nothing
+    end
+    function Potts.SciMLBase.discretize(
+            ::Potts.ModelingToolkitBase.PDESystem, ::MoveFD; inputs
+        )
+        ins = Dict{Symbol, Any}(Symbol(k) => copy(v) for (k, v) in inputs)
+        ix = MoveIndex(collect(keys(ins)))
+        f = Potts.SciMLBase.ODEFunction{true}(move_rhs!; sys = ix)
+        return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), MoveParams(ins))
+    end
     @testset "random defaults: a redraw refuses at-init field phases it cannot repeat" begin
         # six cells of kind A on the fields' lattice
         function six(dims, side, step)
@@ -549,6 +645,13 @@ end
             @test_throws "u0 = op" remake(prob; replica = 2)
             # the exact route: a new state from the operating point
             @test rd_same(remake(prob; u0 = op, seed = 2).u0, fresh.u0)
+            # the problem's steady start dropped by the remade solver: refused too (the
+            # kept field is the one solved at the old key, which a new state does not have)
+            plain = BackwardEuler()
+            @test Array(prob.u0.site.c) != Array(
+                PottsProblem(sys, op, (0, 3); seed = 2, field_solver = plain).u0.site.c
+            )
+            @test_throws "init = :steady" remake(prob; seed = 2, field_solver = plain)
         end
         # a masked condition (`c ~ masked(kA, 1.0)`) whose input reads the drawn column, and
         # controls: the input reads no drawn column, or the field has no masked condition
@@ -585,6 +688,30 @@ end
             run(pr) = solve(pr, SequentialCPM()).u[end]
             @test rd_same(run(q), run(p2))
         end
+        # new functions that keep the problem's at-init clamp: exact
+        p1 = build(:kind, 1)
+        q = remake(p1; seed = 2, field_solver = BackwardEuler())
+        @test rd_same(
+            q.u0, PottsProblem(
+                RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
+                field_solver = BackwardEuler()
+            ).u0
+        )
+        # a discretization runs no at-init clamp: a state built with it holds the declared
+        # field, so a redraw that keeps the clamped one is refused
+        fd = PottsProblem(
+            RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
+            discretization = MoveFD(), field_solver = Tsit5()
+        )
+        @test Array(fd.u0.site.c) != Array(p1.u0.site.c)
+        @test_throws "at-init field phases" remake(
+            p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()
+        )
+        @test rd_same(
+            remake(
+                p1; u0 = opm, seed = 2, discretization = MoveFD(), field_solver = Tsit5()
+            ).u0, fd.u0
+        )
     end
 end
 

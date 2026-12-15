@@ -146,13 +146,23 @@ when the state is built, never during the run:
     including those whose defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to
     evaluate every default again.
   - `remake(prob; p)` alone keeps the state.
-  - The redraw keeps the fields' values and runs the at-init phases again. Two of them
-    start from the field as it was built, so a redraw refuses them (an `ArgumentError`):
-    a field that starts at its steady state (`init = :steady` on the field solver), and a
-    masked condition (`c ~ masked(pred, v)`) in a model whose field input reads a drawn
-    column. For these models, `remake(prob; u0 = op, seed = 2)` builds the state again
-    from the operating point and equals a fresh build at that key exactly. In an ensemble,
-    give a `prob_func` that remakes with `u0 = op`.
+  - The redraw keeps the fields' values and runs the at-init phases again. Where that
+    cannot give what a state built at the new key holds, the redraw is an
+    `ArgumentError`:
+    - a field that starts at its steady state (`init = :steady` on the field solver), in
+      the problem or in the remade problem;
+    - a remake that also changes the functions (`field_solver`, `discretization`,
+      `solvers` or `f`) so that the problem's at-init field phases no longer run (their
+      values would stay);
+    - a masked condition (`c ~ masked(pred, v)`) in a model whose field input reads a
+      drawn column. This refusal is conservative: it applies when any field input reads a
+      drawn column, also one that no masked condition reads.
+
+    For these models, `remake(prob; u0 = op, seed = 2)` builds the state again from the
+    operating point and equals a fresh build at that key. In an ensemble, give a
+    `prob_func` that remakes with `u0 = op`. The one exception is in `Float32`: a default
+    that is not drawn and reads a parameter expression that `Float32` cannot represent
+    (`w(cell) = c0 / 11`) can differ from a fresh build in the last bit (see #TODO).
 - `remake(prob; u0 = op)` takes the parameters from `p`, not from `op`. A parameter in
   `op` with a value other than the remade problem's is an error: give it with
   `remake(prob; u0 = op, p = [:pp => 0.3])`. A parameter that `op` gives as an expression
