@@ -1,6 +1,7 @@
 module MakiePottsBackendSmoke
 
 using MakiePotts
+using MakiePotts: frame_mcs
 import Makie
 
 export smoke_figure

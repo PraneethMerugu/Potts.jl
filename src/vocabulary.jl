@@ -16,6 +16,10 @@ The value is an `Entity`, as in `kind(t) [input = true, potts_entity = Builtin(:
 (`LatticePDE.pdesystem_refusal`).
 
 See also [`get_potts_entity`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct PottsEntity end
 Symbolics.option_to_metadata_type(::Val{:potts_entity}) = PottsEntity
@@ -32,6 +36,10 @@ Return the `potts_entity` metadata of `x`.
 - The `Entity` of `x`, or `nothing` when `x` has none.
 
 See also [`PottsEntity`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 get_potts_entity(x) = info(x)
 
@@ -1619,6 +1627,10 @@ PottsSystem(; name = :m, kinds, lattice, sweep, kind_classes = [KindClass(:tumor
 ```
 
 See also [`PottsSystem`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct KindClass
     name::Symbol
@@ -2412,6 +2424,10 @@ end
 
 In an `interfaces(k1, k2)` term: the distance of the pair's mean contact point from the
 long axis of cell `c` (`a` or `b`), measured from the centroid of `c`. See `interfaces`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 axis_distance(c, p) = throw(
     ArgumentError(
@@ -2713,8 +2729,10 @@ trackers and draws: `daughter` is 1 for the cell that keeps the parent's id and 
 new cell. With `clusters`,
 a compartment cluster whose root is of `kinds` divides as a unit when `when` holds at the
 root (`cluster_volume` is the cluster's); every member splits along one plane through the
-cluster centroid and the state rules apply to every member. Each rule has its own plane
-and side, also among the rules of one domain. Only a literal zero vector is refused. A
+cluster centroid and the state rules apply to every member. A cluster's plane reads what
+a cell's plane reads: the root's variables, the cluster's volume and centroid, model-scope
+and site variables, and parameters (#201). Each rule has its own plane and side, also
+among the rules of one domain. Only a literal zero vector is refused. A
 normal that is the zero vector at run time (every component exactly zero; a tiny normal
 splits as a unit one) skips the division (D-385): no daughter slot, no state rules, no
 count in `divisions` or `empty_daughters`. `stats.lifecycle.zero_normal_skips` counts the
@@ -2815,6 +2833,10 @@ The division rule of `@divide`, for models built without the macro.
 - A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
 
 See also [`Potts.transition`](@ref), [`Potts.remove`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
@@ -3016,6 +3038,10 @@ The transition rule of `@transition`, for models built without the macro.
 - A `TransitionRule`, for the `transitions` of a [`PottsSystem`](@ref).
 
 See also [`Potts.remove`](@ref), [`Potts.divide`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function transition(p::Pair, args...; when = nothing, every = nothing)
     when === nothing && throw(_missing_when("@transition", "cells(a) => b"))
@@ -3083,6 +3109,10 @@ The removal rule of `@remove`, for models built without the macro.
 - A `RemoveRule`, for the `removals` of a [`PottsSystem`](@ref).
 
 See also [`Potts.transition`](@ref), [`Potts.divide`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function remove(d, args...; when = nothing, every = nothing, writes = Any[])
     when === nothing && throw(_missing_when("@remove", "cells(a)"))
@@ -3225,6 +3255,10 @@ The creation rule of `@create`, for models built without the macro.
 - A `CreateRule`, for the `creates` of a [`PottsSystem`](@ref).
 
 See also [`Potts.remove`](@ref), [`Potts.transition`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function create(
         k, args...; when = nothing, at = nothing, frozen = :skip, every = nothing
@@ -3348,6 +3382,10 @@ Convert a layout [`LatticeSpec`](@ref) into a CorePotts `Lattice`, for `CorePott
 - `Lattice`: a lattice with the same size, boundaries, domain and geometry.
 
 See also [`LatticeSpec`](@ref), [`AbstractLayout`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function core_lattice(l::LatticeSpec)
     return Lattice(l.dims; boundary = l.boundary, domain = l.domain, geometry = l.geometry)
@@ -4453,6 +4491,10 @@ the term's per-pair store (`max_neighbors` default 16; 2D only; an unweighted ne
 Elsewhere in copy-time scopes (energies, drives, constraints, `@on_copy`, the
 temperature) the name is refused (D-392). Between sweeps the bare name is refused: write
 `common_surface_area(a, b)`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function common_surface_area(a, b)
     Threads.atomic_add!(_FOLDS_BUILT, 1)
@@ -4575,6 +4617,10 @@ end
 In a `@convert_sites` block: once per entity and pass, with the pass's conversion count `n`
 of the entity, `x[from] -= per_site * n` and `x[to] += per_site * n` (`x` a cell variable;
 nothing when `n = 0`): Σ x over the two cells is conserved.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function transfer(x, pair::Pair; per_site)
     i = info(x)

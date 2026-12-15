@@ -24,6 +24,10 @@ true
 ```
 
 See also [`LatticeMultigrid`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct VCycle
     nu1::Int

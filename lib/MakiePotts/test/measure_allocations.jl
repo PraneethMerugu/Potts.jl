@@ -1,4 +1,5 @@
 using MakiePotts
+using MakiePotts: encode_frame, render_frame_conformance
 
 include("allocation_fixture.jl")
 

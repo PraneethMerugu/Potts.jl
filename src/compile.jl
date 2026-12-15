@@ -116,6 +116,10 @@ struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     # group of all fields in Float64 is lowered here, and problems reuse it; never read by
     # codegen
     field_specs::Dict{Any, Any}
+    # whether a chain's link term, `@unlink` condition or link update is symmetric in `a`
+    # and `b` (`_symmetric_ends`), by expression: filled when the model is compiled, so
+    # codegen does not simplify again for each float type (D-398)
+    ends_symmetric::Dict{Any, Bool}
 end
 
 Base.nameof(c::CompiledPottsSystem) = nameof(getfield(c, :sys))
@@ -428,7 +432,8 @@ function _check_angle_term(E, d, relationships)
         )
     )
     _check_names(E, _ANGLE_BUILTINS, "an angle term")
-    _check_static(_strip_populations(E)[1], "an angle term")
+    _check_static(_strip_populations(E)[1], "an angle term"; exact = _AFTER_EXACT)
+    _check_after_reads(E, (:a, :b, :pivot), "an angle term")
     for (role, n) in _uses(E)
         role === :link && throw(
             PottsCompileError(
@@ -794,12 +799,22 @@ function _compile_bound(
                     throw(PottsCompileError("links($(d.relationship)): no \
                         @relationship $(d.relationship)"))
                 _check_names(e.expr, _EDGE_BUILTINS, "a link term")
-                _check_static(_strip_populations(e.expr)[1], "a link term")
+                _check_static(
+                    _strip_populations(e.expr)[1], "a link term"; exact = _AFTER_EXACT
+                )
+                _check_after_reads(e.expr, (:a, :b), "a link term")
                 _check_edge_vars(
                     e.expr, d.relationship, edge_rel,
                     "links($(d.relationship))"
                 )
-                push!(edge_terms, (d.relationship, e.expr))
+                # a chain reads `a` as the predecessor and `b` as the successor (D-398)
+                ordered = relationships[
+                    findfirst(x -> x.name === d.relationship, relationships),
+                ].ordered
+                push!(
+                    edge_terms,
+                    (d.relationship, ordered ? e.expr : _symmetrize_ends(e.expr)),
+                )
             elseif d isa AngleDomain
                 _check_angle_term(e.expr, d, relationships)
                 push!(angle_terms, (d.relationship, e.expr))
@@ -1271,8 +1286,8 @@ function _compile_bound(
     for x in scanned, n in _ANGLE_ONLY
         _uses_builtin(x, n) && throw(_angle_only_error(n, "`$(Symbolics.wrap(x))`"))
     end
-    foreach(x -> _check_orientation_dims(x, length(_p(sys, :lattice).dims)), scanned)
     append!(scanned, last.(angle_terms))
+    foreach(x -> _check_orientation_dims(x, length(_p(sys, :lattice).dims)), scanned)
     _check_relationship_queries(scanned, relationships)
     uses_surface = any(x -> _uses_builtin(x, :surface), scanned)
     uses_cluster_surface = any(x -> _uses_builtin(x, :cluster_surface), scanned)
@@ -1449,8 +1464,9 @@ function _compile_bound(
     cluster_terms = [(k, snap(E)) for (k, E) in cluster_terms]
     contact_terms = Dict{Symbol, Any}(r => snap(E) for (r, E) in contact_terms)
     site_terms = Any[snap(E) for E in site_terms]
-    edge_terms = Any[snap(E) for E in edge_terms]
-    angle_terms = Any[snap(E) for E in angle_terms]
+    # (the terms of a relationship `r`: snapshot the energy, not the pair)
+    edge_terms = Any[(r, snap(E)) for (r, E) in edge_terms]
+    angle_terms = Any[(r, snap(E)) for (r, E) in angle_terms]
     interface_terms = Tuple{InterfaceDomain, Any}[
         (d, snap(E)) for (d, E) in interface_terms
     ]
@@ -1512,7 +1528,7 @@ function _compile_bound(
         )
     )
     sys = _wrap_payload(nameof(sys), fsys, getfield(sys, :part))
-    return CompiledPottsSystem(
+    compiled = CompiledPottsSystem(
         sys, cell_terms, cluster_terms, contact_terms, site_terms, drive,
         _p(sys, :constraints), updates, fields, cell_odes, model_odes,
         _p(sys, :divisions), relationships, edge_terms, angle_terms, interface_terms,
@@ -1525,8 +1541,9 @@ function _compile_bound(
         scratch, schedule, pre_snapshots, update_pops, energy_snapshots,
         cell_ode_pops, discrete, discrete_pops,
         contact_trackers, authored, ode_systems, initialization, uses_pieces,
-        uses_pieces_full, hex, uses_birth, field_specs
+        uses_pieces_full, hex, uses_birth, field_specs, Dict{Any, Bool}()
     )
+    return _ends_symmetric!(compiled)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -1965,17 +1982,54 @@ function _all_kinds(sys::PottsSystem, kinds)
 end
 
 # Quantities a copy changes cannot appear in contact, site or link terms: their deltas are
-# derived only for cell terms.
-function _check_static(x, what)
+# derived only for cell terms. `exact`: those a term evaluates after the copy (link and
+# angle terms: `volume` and `surface`, D-398).
+function _check_static(x, what; exact = ())
     for n in (
             :volume, :surface, :cluster_volume, :cluster_surface, :euler, :euler_full,
             _PIECES_NAMES...,
         )
+        n in exact && continue
         _uses_builtin(x, n) &&
             throw(PottsCompileError("`$n` changes with the copy; it can only appear in \
                 cell terms, not in $what"))
     end
     return nothing
+end
+
+# Link and angle terms evaluate the copy's after side with the after-copy `volume`,
+# `surface` and moment descriptors of `old` and `new` (D-398), on the links and triples
+# that contain them. So these values are read only of the term's own cells (`a`, `b`,
+# `pivot`): another cell's value changes when a copy of that cell changes it, on links ΔH
+# does not visit. A population fold reads a snapshot (D-041) and is not checked.
+const _AFTER_EXACT = (:volume, :surface)
+function _check_after_reads(E, own, what)
+    names = (_AFTER_EXACT..., _SHAPE_NAMES...)
+    _walk_outside_populations(E) do y
+        (iscall(y) && operation(y) === value_at && length(arguments(y)) == 2) || return
+        i, j = info(arguments(y)[1]), info(arguments(y)[2])
+        (i !== nothing && i.role === :builtin && i.name in names) || return
+        j !== nothing && j.role === :builtin && j.name in own && return
+        throw(
+            PottsCompileError(
+                "`$(_indexed_string(y))` reads `$(i.name)` of a cell that is not one of \
+                    the term's own cells ($(join(("`$o`" for o in own), ", "))); ΔH \
+                    evaluates $what only where it contains one of the copy's two \
+                    cells, so a change of another cell's `$(i.name)` would be missing"
+            )
+        )
+    end
+    return nothing
+end
+function _walk_outside_populations(f::F, x) where {F}
+    x = _unwrap(x)
+    x isa SymbolicUtils.BasicSymbolic || return
+    iscall(x) && operation(x) === population && return
+    f(x)
+    if iscall(x) && !_is_quantity_call(info(x))
+        foreach(a -> _walk_outside_populations(f, a), arguments(x))
+    end
+    return
 end
 
 # Cell, edge and contact energies read only what a copy changes in ways ΔH applies (D-209).
@@ -2042,7 +2096,7 @@ end
 # at any index and bare (`:all`, in fold bodies) or at an explicit index only (`:explicit`),
 # or not checked (`nothing`); `cells`: on-copy cell variables (`nothing`: indexed cell
 # quantities not checked).
-function _copy_varying_read(x, sites, cells; mode = :all)
+function _copy_varying_read(x, sites, cells; mode = :all, exact = ())
     hit = Ref{Any}(nothing)
     bare = Ref{Any}(nothing)
     _walk(x) do y
@@ -2066,7 +2120,10 @@ function _copy_varying_read(x, sites, cells; mode = :all)
                 hit[] = y                                 # `act[n]`, `act[40]`
             elseif i !== nothing && cells !== nothing && !_pop_bound(a[2]) &&
                     (
-                    (i.role === :builtin && i.name in _COPY_VARYING_INDEXED) ||
+                    (
+                        i.role === :builtin && i.name in _COPY_VARYING_INDEXED &&
+                            !(i.name in exact)
+                    ) ||
                         (i.role === :cell && i.name in cells)
                 )
                 # `volume[id]`, `y[id]` with `@on_copy y[…]`
@@ -2150,9 +2207,10 @@ function _check_copy_reads(E, d, sites, cells)
     # `neighbor_kind`), indexed copy-varying cell quantities in cell terms, and copy-written
     # site variables at an explicit site, in every domain (a contact term's bare `x`, `x′`
     # read the pair and stay allowed)
+    # (an angle term evaluates `volume`, `surface` of its cells after the copy, D-398)
     r = _copy_varying_read(
         E, sites, d isa Union{CellDomain, AngleDomain, InterfaceDomain} ? cells : nothing;
-        mode = :explicit
+        mode = :explicit, exact = d isa AngleDomain ? _AFTER_EXACT : ()
     )
     r === nothing || throw(_copy_read_error(r..., ""))
     # gather bodies and filters: also copy-written site variables
@@ -2662,6 +2720,57 @@ function _symmetrize(E)
     M = isempty(flips) ? M : Symbolics.substitute(M, flips; fold = Val(false))
     return isequal(Symbolics.simplify(E - M), 0) ? E : (E + M) / 2
 end
+
+# A link term, condition or update `E` with its two cells swapped (`a ↔ b`), and whether
+# `E` equals it. Reads inside population folds are swapped too: a fold in a link rule or
+# update reads the link's `a` and `b` (a population binds only its own variable), and one in
+# a link term may not read them (its snapshot is refused otherwise).
+function _swap_ends(E)
+    swap = Dict(_unwrap(B.a) => _unwrap(B.b), _unwrap(B.b) => _unwrap(B.a))
+    return Symbolics.substitute(_unwrap(E), swap; fold = Val(false))
+end
+function _symmetric_ends(E)
+    M = _swap_ends(E)
+    isequal(_unwrap(E), M) && return true
+    D = _unwrap(E) - M
+    return _is_zero(Symbolics.simplify(D)) ||
+        _is_zero(Symbolics.simplify(D; expand = true))
+end
+# (`simplify` may return 0 as a symbolic constant)
+function _is_zero(x)
+    return isequal(x, 0) ||
+        SymbolicUtils.isconst(x) && iszero(SymbolicUtils.unwrap_const(x))
+end
+# The symmetry of `E`, cached in `c` (`_ends_symmetric!` fills it when `c` is compiled)
+function _symmetric_ends(c::CompiledPottsSystem, E)
+    return get!(() -> _symmetric_ends(E), getfield(c, :ends_symmetric), _unwrap(E))
+end
+# The symmetry of every chain link term (summed per relationship), chain `@unlink`
+# condition and chain link update of `c`, the ones codegen reads; returns `c`
+function _ends_symmetric!(c::CompiledPottsSystem)
+    any(r -> r.ordered, getfield(c, :relationships)) || return c
+    for (r, E) in _edge_energies(c)
+        _ordered(c, r) && _symmetric_ends(c, E)
+    end
+    for r in getfield(c, :link_rules)
+        r.action === :unlink && _ordered(c, r.relationship) && _symmetric_ends(c, r.when)
+    end
+    # the link-variable updates of chains (an update writes its relationship's variables)
+    ordered = Set(
+        info(x).name for (r, vs) in getfield(c, :edge_vars) if _ordered(c, r) for x in vs
+    )
+    for stages in values(getfield(c, :schedule)), stage in stages
+        stage.scope === :link || continue
+        for u in stage.updates
+            _update_name(u) in ordered && _symmetric_ends(c, u.eq.rhs)
+        end
+    end
+    return c
+end
+# A link of an unordered relationship has no first cell: a term that is not symmetric in `a`
+# and `b` is the mean of both orders, as a contact term (D-398). A symmetric term is kept
+# as written, so its code does not change.
+_symmetrize_ends(E) = _symmetric_ends(E) ? E : (_unwrap(E) + _swap_ends(E)) / 2
 
 """Kind tables referenced by contact terms (their values must be symmetric)."""
 function _contact_tables(c::CompiledPottsSystem)

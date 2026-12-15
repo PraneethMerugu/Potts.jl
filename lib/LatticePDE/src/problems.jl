@@ -1568,6 +1568,10 @@ The [`StabilityBound`](@ref) of the rate fields of `cf`.
 
 # Returns
 - The bound. Call it with a parameter vector: `b(p)` is `ρ`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function stability_bound(cf::CompiledField{N}, sys::PDESystem) where {N}
     ks = sort!(collect(keys(cf.linearity)))

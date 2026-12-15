@@ -275,6 +275,10 @@ julia> using LatticeFields; using LatticeFields.Problems: LatticeNewton
 julia> LatticeNewton(; max_iter = 4).max_iter
 4
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct LatticeNewton{K}
     κ::K
@@ -788,6 +792,10 @@ julia> using LatticeFields; using LatticeFields.Problems: ExplicitMap
 julia> LatticeFields.Problems.alg_family(ExplicitMap())
 :map
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct ExplicitMap <: AbstractFieldAlgorithm
     compute_type::Any

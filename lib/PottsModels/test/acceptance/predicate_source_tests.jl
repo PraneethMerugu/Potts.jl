@@ -588,6 +588,19 @@ end
             @test sum(Array(u.site.F)) > 0
             # control: the counters are live
             @test integ.stats.transfers > 0
+            # control on the step! path (#156): with a save per MCS (a host copy), a warm
+            # step! counts its syncs and transfers
+            integ2 = init(
+                problem(; T = Float32, tspan = (0, 8), p = (:D_F => 0.0625,)), alg; backend,
+                save_start = false,
+                save_end = false,
+                save_everystep = true
+            )
+            step!(integ2)
+            c0 = (integ2.stats.syncs, integ2.stats.transfers)
+            step!(integ2)
+            @test integ2.stats.syncs > c0[1]
+            @test integ2.stats.transfers > c0[2]
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
         end

@@ -216,6 +216,10 @@ The result `true` shows that both forms give the same energy.
 `Surface(kinds...; target, strength)` is the surface term. Use the form that reads better.
 To extend a term, use the written-out form.
 
+Inside `@potts_model`, `Volume` is always the Potts term. In the REPL, after
+`using CairoMakie`, `Volume` is Makie's plot type of the same name. For the help of the
+term, type `?Potts.Volume`.
+
 ## Per-kind parameters
 
 A parameter can be indexed by kind, like `J`. Here the target volume of dark cells is twice

@@ -6345,6 +6345,12 @@ Amended by D-370 (2026-11-30): a CPU checkerboard run on more than one thread no
   ROCm because its `init` saved every MCS (`save_everystep` defaults to
   `isempty(saveat)`). It now passes `save_everystep = false`, as the `@convert` check does,
   and expects 0 / 0 / 0 as before. No assertion changed.
+- **Test edit (2026-12-13, D-397, #156).** The quiet-MCS checks in
+  `predicate_source_tests.jl` and `convert_tests.jl` get a second positive control, on the
+  `step!` path: an integrator with `save_everystep = true` must count syncs and transfers
+  in a warm `step!`. The old control passed through the counted snapshot of
+  `current_state`, so it could not show that the per-MCS counts detect a host copy. Added
+  only: no assertion, seed, `tspan` or run length changed.
 
 ## D-366 `@convert` on the pipeline: pieces, cluster surfaces, weighted counts and exact write types (2026-11-28; user ruling on the planner removal plan)
 
@@ -7464,3 +7470,34 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 - **CUDA.** CUDA compat bumps (#186) wait until NVIDIA hardware is available to test on. The missing LatticeFields CUDA kernel-argument budget (#275) is fixed in v0.5, with a CPU test that keeps the backend extensions of CorePotts and LatticeFields in step.
 - **`plot(sol)` hint.** Plain `plot(sol)` and `plot(u)` get the same `renderframe` hint as `pottsplot` in v0.5, from a CorePotts Makie extension (no type piracy from MakiePotts).
 - **Nightly A/B.** The host gets no CPU isolation. The coordinator keeps the nightly window (about 03:00 to 05:30) free of its own commands, and a disturbed night is timed again (D-390).
+
+## D-397 v0.5 rulings: Akeeb defaults migration, correctness scope, export exceptions, Tier 3 names (2026-12-13; maintainer rulings on the coordinator's second open-decisions list; exceptions to D-143 and D-394 for the Akeeb migration and the export split)
+
+- **Akeeb `cue` and `clock` (#125 item 2).** The migration ships in v0.5 (option b). The engine first gains random per-cell initial-value defaults (`rand()`, drawn from the counter RNG) and `position` in site defaults, after a design note that the coordinator reviews. Then `akeeb_state` stops drawing `cue` and `clock`, and the model's `Potts.init` expression defaults supply them. The clock values of every run change; their distribution does not.
+  - Approved edits to frozen files, in one separate commit: `acceptance/substream_seeds_tests.jl`, `acceptance/akeeb_inventory_tests.jl`, `reproductions/10_akeeb.jl` and `test/reproductions/10_akeeb_tests.jl`.
+  - Required evidence: a same-distribution equivalence test in the style of D-082, a new papers-test band computed on the `heavy-models` lane, and a provenance note on the reproduction 10 FULL record.
+- **Correctness (D-393 phase 3).**
+  - #201: a cluster division plane may read model-scope and site variables, as a single cell's plane can.
+  - #252: fixed. Flipping its `known_broken` entry in `test/lifecycle_oracle_testsetup.jl` to a passing test is approved.
+  - #156: the additive control in the two frozen acceptance files is approved.
+  - #232: link and angle terms refuse shape-descriptor reads of `old`/`new`, and link terms refuse reads of `@on_copy`-written cell variables, at build time. A fix that computes them correctly can lift the refusal later.
+  - #242: a known issue in v0.5, with the workaround `CheckerboardCPM(; region = 3)` on a device. The fix moves to 0.6, or to the Zajac model if that comes first.
+  - #240: profile the allocations first. If KernelAbstractions 0.9's per-launch task spawning causes them, v0.5 states the limit: a warm `step!` allocates zero bytes on one thread. Revisit with KernelAbstractions 0.10.
+  - The Docs phase adds a known-issues page for #242 and #240.
+- **Export exceptions (D-396).** The coordinator's exceptions list (`research/v05/export-exceptions-2026-12-12.md`) is accepted as recommended:
+  - `contact_graph` and `contact_neighbors` stay exported.
+  - Public: `link_store`, `linked` and `link_count`; the DSL cell built-ins; `@schedule fields, sweep`; `LatticeSpec`; `graner_glazier_state`.
+  - Experimental: the DSL built-ins `minor_length`, `eccentricity`, `orientation` and `polar_moment`; `transfer`, `created`, `RandomSide` and `CanonicalSide`; `hamiltonian`, `drives`, `updates`, `inner` and `field_inputs`; the MakiePotts render-frame types (they stay exported); `kernel_argument_bytes`.
+  - An experimental name gets a note in its docstring and a row in an "Experimental API" section of the docs.
+  - Internal names leave `export` and stay reachable as qualified names. Frozen tests that relied on them get one separate commit that only adds explicit `using X: name` lines (D-394).
+- **Tier 3 names (N18 to N36).** The audit's recommendations are accepted, with one exception: `Grid` does not gain `Hexagonal()` in v0.5, because that is a new feature. From N19, only "`HEX` public, not exported" applies.
+
+## D-398 Exact link and angle terms before v0.5, in place of the #232 refusal (2026-12-14; maintainer ruling; amends D-397 "#232")
+
+- **Ruling.** Link and angle terms evaluate the copy's after side with the after-copy values of the copy's two cells, as `interfaces` terms do (D-386). The moment descriptors are exact there, and so are `volume` and `surface`, which are bound the same way. D-397's refusal of descriptor reads in link and angle terms is not added. A cell that is not one of the copy's two cells keeps its stored value, which the copy does not change.
+- **Population folds.** A population fold in a link or angle term is snapshotted once per MCS (D-041), as in every other term. Before this, those terms skipped the snapshot and evaluated the fold live at every copy. A fold that reads the term's own cells (`a`, `b` or `pivot`) cannot be a snapshot. Such a term compiled before this and was not exact; it is now refused, as in every other term.
+- **Kept.** Reads of `@on_copy`-written cell variables in link terms stay refused, as in cell and angle terms.
+- **Fixed cell ids.** In link and angle terms, `volume`, `surface` and the moment descriptors are read only of the term's own cells (`a`, `b`, `pivot`). A fixed id such as `eccentricity[3]` is refused at build time, because ΔH evaluates only the links and triples that contain the copy's two cells (maintainer approval 2026-12-14).
+- **The order of `a` and `b`.** A link of an unordered relationship has no first cell. A link term that is not symmetric in `a` and `b` means the mean of its two orders, (E + E[a↔b]) / 2, as a contact term does. On an ordered relationship (a chain), `a` is the predecessor and `b` the successor, the direction of the link x → y, in ΔH and in the total energy. Before this, ΔH read `a` as the copy's cell and the total energy as the cell with the lower id, so a term that reads them unevenly was not exact. A symmetric term keeps its code (maintainer ruling 2026-12-14). On a chain, `a` is the predecessor also in `@unlink` conditions and link-variable updates, as in `@link`. On an unordered relationship, those keep the cell with the lower id as `a`, because a condition cannot be averaged.
+- **Open.** Contact and site terms are unchanged. Whether they refuse descriptor reads, which cannot be exact there without a sum over the whole cell, is decided after this lands. PR #290 holds the refusal version.
+- **Cost.** A model generates the same code (D-390 hash check) when its link and angle terms read no `volume`, `surface` or moment descriptor, and its link terms, chain `@unlink` conditions and chain link updates are symmetric in `a` and `b`. Code changes in three cases. (1) A link or angle term that reads `volume`, `surface` or a descriptor adds a per-copy prelude that computes the after-copy descriptors of the copy's two cells, whether or not they have links. (2) On an unordered relationship, a link term that is not symmetric in `a` and `b` is averaged, also when it reads only static values such as `y[a]` or `J[kind[a], kind[b]]`; this doubles the cost of that term per copy. (3) On a chain, an asymmetric `@unlink` condition or link update changes which end runs each link (`_link_once`).

@@ -38,6 +38,8 @@ matrix of the same shape for each payload. Being cell columns, links grow with t
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: empty_links
+
 julia> keys(empty_links(4, 10, :bond; rest = Float64))
 (:links__bond, :link_rest)
 ```
@@ -152,6 +154,8 @@ Return `true` if cells `a` and `b` are nonzero and linked in the link store `sto
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: add_link!, empty_links
+
 julia> s = empty_links(2, 3);
 
 julia> add_link!(s, 1, 2), linked(s, 2, 1), linked(s, 1, 3), link_count(s, 1)
@@ -209,6 +213,8 @@ while it holds a link.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: add_link!, empty_links
 
 julia> s = empty_links(2, 3; rest = Float64);
 
@@ -308,6 +314,10 @@ It is the norm of [`centroid_separation`](@ref). Both cells must be alive.
 - `T`: the distance, in embedded lattice units.
 
 See also [`centroid_separation`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function centroid_distance(::Type{T}, cell, l::Lattice{N}, a, b) where {T, N}
     ca = centroid(T, cell, l, a)
@@ -334,6 +344,10 @@ lattice it is the nearest image on the rhombic torus. Its norm is
 - `NTuple{N, T}`: the separation vector.
 
 See also [`centroid_distance`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function centroid_separation(::Type{T}, cell, l::Lattice{N}, a, b) where {T, N}
     ca = centroid(T, cell, l, a)
@@ -572,6 +586,10 @@ are never written back.
 HostPhase((cell, st, p, ctx, mcs) -> (cell.y .+= cell.x; nothing);
           reads = (:x,), writes = (:y,))
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct HostPhase{F, R, W}
     f!::F

@@ -64,13 +64,13 @@ size(csol[c][end]), size(csol[m][end])
 
 ## A hexagonal lattice
 
-`Grid(dims; geometry = HEX)` is a 2D lattice in axial coordinates: each site has six
-neighbors.
+`Grid(dims; geometry = LatticePDE.HEX)` is a 2D lattice in axial coordinates: each site has
+six neighbors. `HEX` is public, not exported.
 
 ```@example fgrid
 @named spot = PDESystem(D(C) ~ Dc * laplacian(C) - k * C + s * src(t, x, y),
     [c(0, x, y) ~ 0.0], dom, [t, x, y], [C, src(t, x, y)], [Dc, k, s])
-hprob = discretize(spot, LatticeDiscretization(Grid((64, 64); geometry = HEX));
+hprob = discretize(spot, LatticeDiscretization(Grid((64, 64); geometry = LatticePDE.HEX));
     inputs = [src => source])
 hsol = solve(hprob, BackwardEuler(); dt = 0.5, save_everystep = false)
 round(maximum(hsol[c][end]); digits = 4)

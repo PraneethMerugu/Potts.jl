@@ -14,6 +14,7 @@
 
 @testsetup module CP_boxes
 using Test, CorePotts, Random
+using CorePotts: init_moments, recompute_contact_count, recompute_site_sum
 using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, coordinates,
     min_image, linear_index, relation, _walk_region
 include("shared/gg_model.jl")

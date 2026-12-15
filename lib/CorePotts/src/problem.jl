@@ -1367,7 +1367,7 @@ declared footprint and everything the copy step reads, `_copy_step_reach`: the c
 neighborhood and the relations the copy-step functions read, `copy_step_relations`, every
 relation by default. A relation read only at the MCS boundary does not count.)
 """
-function _preflight(prob::PottsProblem, alg::AbstractCPMAlgorithm, ctx)
+function _preflight(prob::PottsProblem, alg::AbstractCPMAlgorithm, ctx::NamedTuple)
     haskey(ctx, :surface) && has_origin(ctx.surface) &&
         throw(ArgumentError("the surface relation must not include the origin: pass a \
             neighbor relation without offset zero (such as `VonNeumann(1)` or `Moore(1)`)"))
@@ -1959,6 +1959,10 @@ mask itself is always current.
 - The integrator.
 
 See also [`frozen_sites`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 refresh_frozen!(integ::PottsIntegrator) = (_refresh_frozen!(integ); integ)
 
@@ -2009,6 +2013,10 @@ mask) it is `prob.frozen`. Use it to draw a saved state's obstacles.
 ```julia
 mask = frozen_sites(prob, sol[end])
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function frozen_sites(prob::PottsProblem, u)
     kinds = frozen_kinds(prob.f.sys)
@@ -2574,6 +2582,10 @@ julia> st[StateIndex(:cell, :volume)]
  1
  2
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct StateIndex
     scope::Symbol

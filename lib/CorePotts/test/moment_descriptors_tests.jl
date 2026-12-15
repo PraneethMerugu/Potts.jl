@@ -4,6 +4,7 @@
 
 @testsetup module CP_moments
 using Test, CorePotts
+using CorePotts: init_moments, min_image, commit_moments!
 using CorePotts: coordinates, minor_length, minor_length_after, eccentricity,
     eccentricity_after, orientation, orientation_after, polar_moment, polar_moment_after
 using LinearAlgebra: diag

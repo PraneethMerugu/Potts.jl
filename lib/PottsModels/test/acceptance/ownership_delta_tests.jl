@@ -72,6 +72,8 @@
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Test, Potts, PottsModels
 using Potts: CorePotts
+using Potts.CorePotts: EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER, EVENT_NONE, EVENT_REMOVE,
+    EVENT_TRANSITION
 const ON_DEVICE = PottsDevices.on_device()
 const DEFINE_ERRORS = Dict{Symbol, Any}()
 function define(name::Symbol, ex::Expr)

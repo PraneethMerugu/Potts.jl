@@ -142,6 +142,7 @@ include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "own_allocs.jl"))
 using Test, Potts, PottsModels
 using Potts: CorePotts
+using Potts.CorePotts: EVENT_DIVIDE, EVENT_NONE, EVENT_REMOVE, EVENT_TRANSITION
 using Statistics: mean, var
 using StableRNGs: StableRNG
 using SHA: sha256

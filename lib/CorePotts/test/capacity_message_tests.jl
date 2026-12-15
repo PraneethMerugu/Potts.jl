@@ -3,6 +3,8 @@
 
 @testsetup module CP_capacity
 using Test, CorePotts, Logging
+using CorePotts: EVENT_NONE, EVENT_DIVIDE_CLUSTER, EVENT_DIVIDE, init_moments,
+    init_clusters, with_capacity
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")
 # the warning's key words and number: exact on the CPU without `RemoveTo`

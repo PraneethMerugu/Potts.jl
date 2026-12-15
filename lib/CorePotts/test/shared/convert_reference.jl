@@ -41,6 +41,8 @@
 # candidates that waited.
 
 # the reference's compound writes: each added to its target in site order
+using CorePotts: in_domain, recompute_surface, recompute_contact_count, recompute_euler,
+    recompute_pieces, min_image, recompute_cluster_surface
 struct RefWriteSeq end
 function CorePotts.cv_write!(::RefWriteSeq, ::Val, dst, idx, w)
     (0 < idx <= length(dst)) && (dst[idx] += convert(eltype(dst), w))

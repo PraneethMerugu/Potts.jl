@@ -1,4 +1,6 @@
 # Definitions of lifecycle_tests.jl that other test files use.
+using CorePotts: with_capacity, init_moments, EVENT_DIVIDE, EVENT_NONE, EVENT_TRANSITION,
+    recompute_pieces, EVENT_REMOVE
 frozen_dynamics(st, p, prop, ctx) = false
 function lc_state(σ, kinds, lat; capacity = length(kinds), cell = (;))
     return with_capacity(

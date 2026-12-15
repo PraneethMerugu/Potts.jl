@@ -211,6 +211,10 @@ Main.paper_run("openvt_monolayer", "../") # hide
 1. **Write a layer that paints a ring of `n` square cells** around the center of the lattice.
 2. Draw the starting state that it gives the Graner–Glazier model.
 
+A layer uses `Potts.paint!`, `Potts.LayoutState`, `Potts.new_cell!`, `Potts.assign!` and
+`Potts.record!`. These names are experimental: they can change in a 0.x release (see
+[Experimental API](@ref experimental-api)).
+
 !!! details "Answer"
     ```@example workshop
     struct Ring <: AbstractLayout

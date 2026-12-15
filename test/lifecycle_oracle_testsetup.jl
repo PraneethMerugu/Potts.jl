@@ -316,12 +316,8 @@ end
 """The known failures of the oracle on `main` (#213), by fixture and float type:
 `(tracker, stage) -> Bool`."""
 function known_broken(name, T)
-    # #252: the declared Float64 site minimum (`SiteMin`) after an event round keeps the
-    # minimum's high word and a zero low word in its order key (the empty key's low word
-    # is 0, and the pass-2 atomic min of the low word keeps it): from the first division
-    # on (stage 3), the event cells' minima are below their true minima. The Float32 and
-    # Int64 minima are exact (`:declared` in Float32, `:declared_int`).
-    name === :declared && T === Float64 && return (k, s) -> k === :mins && s >= 3
+    # none: #252 (the declared Float64 site minimum below its true minimum after an event
+    # round) is fixed, and its entry is a passing test (D-397)
     return (k, s) -> false
 end
 

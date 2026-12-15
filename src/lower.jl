@@ -1375,6 +1375,9 @@ function _lower_at(args, env)
             throw(PottsCompileError("`kind[…]` needs a site (`source`, `target`) or a \
                 cell (`new`, `owner[s]`)"))
         end
+        # a link or angle term after the copy: the value after it (`_after_copy_binds`)
+        i.name in (:volume, :surface) && haskey(env.bind, :__after_cell) &&
+            return env.bind[:__after_cell](i.name, j)
         i.name === :volume && return :($(env.T)(Potts._cellval(st.cell.volume, $j)))
         i.name in (:surface, :generation) && return :(Potts._cellval(st.cell.$(i.name), $j))
         if i.name === :birth

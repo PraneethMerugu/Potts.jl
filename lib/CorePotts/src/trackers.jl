@@ -46,6 +46,8 @@ Compute `sum[c] = Σ_{σ[s] = c} values[s]` for every cell from scratch.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: recompute_site_sum
+
 julia> recompute_site_sum(Int32[1 2; 1 0], [1.0 2.0; 3.0 4.0], 2)
 2-element Vector{Float64}:
  4.0
@@ -115,6 +117,8 @@ A cell with no sites gets `typemax(eltype(minimum))`.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: recompute_site_min!
 
 julia> σ = Int32[1 2; 1 0]; v = [1.0 2.0; 3.0 4.0];
 

@@ -20,6 +20,10 @@ and `discretize` call it; a caller that keeps computed values (Potts' parameter 
 
 # Returns
 - The compiled `LatticeFields.Problems.Derivation`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function derivation(base::AbstractVector, computed::AbstractVector)
     names = Symbol[Symbol(first(c)) for c in computed]

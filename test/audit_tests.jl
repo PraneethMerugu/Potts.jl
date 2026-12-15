@@ -39,6 +39,47 @@
     end
 end
 
+# #264 F26: a bare read of a variable written in the same phase is its new value whatever
+# the line order: above the writer, in another `@after_mcs` section, from another scope; a
+# bare self-reference is the previous value
+@testitem "bare reads are new values whatever the line order (D-042, #264 F26)" setup = [
+    AuditSetup,
+] tags = [:potts, :audit] begin
+    @potts_model AuditLineOrder begin
+        @kinds medium A
+        @variables begin
+            ctr(model) = 0.0
+            above(model) = 0.0
+            below(model) = 0.0
+            other(model) = 0.0
+            self(model) = 0.0
+            seen(cell) = 0.0
+        end
+        @lattice Lattice((20, 20))
+        @energy cells => (volume - 9)^2
+        @after_mcs other ~ ctr + Pre(ctr)      # a section before the writer's
+        @after_mcs begin
+            above ~ ctr                        # above the writer of `ctr`
+            seen ~ ctr + 0.5                   # a cell update reads the model variable
+            ctr ~ Pre(ctr) + 1
+            below ~ ctr
+            self ~ self + 1                    # a bare self-reference is `Pre(self)`
+        end
+        @sweep Metropolis(; temperature = 5.0)
+    end
+    op = [ownership => audit_blocks(), kind => fill(1, 16)]
+    sol = solve(
+        PottsProblem(AuditLineOrder(; name = :o), op, (0, 3); seed = 1), SequentialCPM();
+        saveat = 1
+    )
+    @test sol[:ctr] == [0.0, 1.0, 2.0, 3.0]
+    @test sol[:above] == sol[:ctr]
+    @test sol[:below] == sol[:ctr]
+    @test sol[:other] == [0.0, 1.0, 3.0, 5.0]
+    @test sol[:self] == [0.0, 1.0, 2.0, 3.0]
+    @test all(u -> all(==(u.model.ctr[1] + 0.5), u.cell.seen[1:16]), sol.u[2:end])
+end
+
 @testitem "A-50/A-51/A-54 operating-point validation" setup = [AuditSetup] tags = [
     :potts, :audit,
 ] begin

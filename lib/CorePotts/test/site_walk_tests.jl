@@ -33,6 +33,8 @@
 
 @testsetup module CP_site_walk
 using Test, CorePotts, Random
+using CorePotts: init_moments, recompute_contact_count, recompute_site_sum,
+    recompute_site_min!, recompute_euler, recompute_pieces
 using CorePotts: AllocationScan, allocation_scan!, SiteWalk, site_walk!, WalkHooks,
     coordinates, linear_index, min_image, relation, shift, _recenter!, _accumulate!,
     _walk_region, _alloc_proceeds, _kind_bit

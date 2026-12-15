@@ -115,6 +115,10 @@ pottsboundaries!(ax, frame; color = :white)
 ```
 
 See also [`pottsplot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 Makie.@recipe(PottsBoundaries, frame) do scene
     Makie.Attributes(
@@ -135,6 +139,10 @@ The Makie plot type of [`pottsboundaries`](@ref).
   - `frame`: the render frame, read as `plt.frame`.
 
 See also [`pottsboundaries`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ PottsBoundaries
 @doc """
     pottsboundaries!(ax, frame; kwargs...) -> PottsBoundaries
@@ -155,6 +163,10 @@ Add a [`pottsboundaries`](@ref) plot to an existing Makie axis or scene.
   - [`PottsBoundaries`](@ref): the plot.
 
 See also [`pottsboundaries`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ pottsboundaries!
 
 # The recipes compute their children's inputs with `map!` on the plot's compute graph, so a
@@ -424,6 +436,10 @@ end
 ```
 
 See also [`pottsplot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function potts_theme(;
         medium_color = :gray18, obstacle_color = :gray45,
@@ -537,6 +553,10 @@ pottsvolume(renderframe(sol))
 ```
 
 See also [`pottsplot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 Makie.@recipe(PottsVolume, frame) do scene
     Makie.Attributes(
@@ -561,6 +581,10 @@ The Makie plot type of [`pottsvolume`](@ref). `plot(frame)` uses it for a 3D fra
   - `frame`: the render frame, read as `plt.frame`.
 
 See also [`pottsvolume`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ PottsVolume
 @doc """
     pottsvolume!(ax, frame; kwargs...) -> PottsVolume
@@ -581,6 +605,10 @@ Add a [`pottsvolume`](@ref) plot to an existing Makie scene.
   - [`PottsVolume`](@ref): the plot.
 
 See also [`pottsvolume`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """ pottsvolume!
 
 function Makie.plot!(plot::PottsVolume)
@@ -627,7 +655,9 @@ end
 # A state or a solution given in place of a render frame: name `renderframe` in the error,
 # not Makie's conversion failure (#265, F22). The hint follows the dimension of the state
 # (of the last saved state for a run): a 3D state in a 2D recipe gets a slice or
-# `pottsvolume`, a 2D state in `pottsvolume` gets `pottsplot`.
+# `pottsvolume`, a 2D state in `pottsvolume` gets `pottsplot`. The conversions ignore the
+# keywords that SciMLBase's `used_attributes` forwards for a solution (`idxs`, `tspan`).
+# Plain `plot(u)` and `plot(sol)` get the same hint from CorePotts' Makie extension (D-396).
 _recipe_name(::Type{<:PottsPlot}) = "pottsplot"
 _recipe_name(::Type{<:PottsBoundaries}) = "pottsboundaries"
 _recipe_name(::Type{<:PottsVolume}) = "pottsvolume"
@@ -645,8 +675,10 @@ function _not_a_frame_error(P, given, u::String)
     want = _recipe_ndims(P)
     have = _given_ndims(given)
     type = "`CorePotts.$(nameof(typeof(given)))`"
-    given_text = have === nothing ? type : "$(have)D $type"
-    hint = if have === nothing || have == want
+    given_text = have === nothing ? "$type with no saved states" : "$(have)D $type"
+    hint = if have === nothing
+        "The run saved no states, so there is nothing to draw."
+    elseif have == want
         call = "Call `renderframe($u)` first: `$name(renderframe($u))`."
         u == "sol" ? call * " It takes the last saved state, and " *
             "`renderframe(sol; index = i)` the `i`-th." : call
@@ -664,13 +696,13 @@ end
 
 function Makie.convert_arguments(
         P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}},
-        state::CorePotts.CPMState
+        state::CorePotts.CPMState; _...
     )
     throw(_not_a_frame_error(P, state, "u"))
 end
 
 function Makie.convert_arguments(
-        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}}, run::SavedRun
+        P::Type{<:Union{PottsPlot, PottsBoundaries, PottsVolume}}, run::SavedRun; _...
     )
     throw(_not_a_frame_error(P, run, "sol"))
 end

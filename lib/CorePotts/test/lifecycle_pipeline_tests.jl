@@ -18,6 +18,8 @@
 
 @testsetup module CP_lifecycle_pipeline
 using Test, CorePotts, Random
+using CorePotts: volume_delta, EVENT_REMOVE, EVENT_NONE, EVENT_DIVIDE, EVENT_TRANSITION,
+    init_moments, empty_links, add_link!, with_capacity, ContactCounts, ContactCount
 using CorePotts: RNGKey, draw, uniform, stream_id, cell_entity, coordinates, min_image,
     in_domain, recompute_contact_count, recompute_surface, LifecyclePipeline, NEXT_BIRTH,
     ruled_event, transitioning, recompute_euler

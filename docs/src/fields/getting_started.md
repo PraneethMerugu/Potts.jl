@@ -12,6 +12,13 @@ The tutorial uses these packages:
 - MakiePotts and CairoMakie, for the video;
 - OrdinaryDiffEqTsit5, for the last step.
 
+Add the packages that a page uses with `Pkg.add`. For this page:
+
+```julia
+using Pkg
+Pkg.add(["LatticePDE", "ModelingToolkitBase", "MakiePotts", "CairoMakie", "OrdinaryDiffEqTsit5"])
+```
+
 ## Step 1: Write the PDE system
 
 1. Declare the coordinates, the parameters and the field.

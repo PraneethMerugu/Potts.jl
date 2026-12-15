@@ -85,6 +85,10 @@ code.delta_H
 ```
 
 See also [`CompiledPottsSystem`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function generated_code(
         sys; T::Type = Float64, field_solver = nothing,

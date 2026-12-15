@@ -2,6 +2,8 @@
 # item of the Potts suite): random cluster models, the recount and the oracle comparison.
 # Included into a `@testsetup` module, which then includes `export_all.jl`.
 using Test, CorePotts, Random
+using CorePotts: volume_delta, EVENT_REMOVE, EVENT_NONE, EVENT_DIVIDE, EVENT_TRANSITION,
+    EVENT_DIVIDE_CLUSTER, init_clusters, init_moments, with_capacity
 using CorePotts: RNGKey, draw, uniform, stream_id, cell_entity, coordinates, min_image,
     recompute_contact_count, recompute_surface, LifecyclePipeline, NEXT_BIRTH,
     ruled_event, transitioning, recompute_cluster_volume, recompute_cluster_surface

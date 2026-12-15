@@ -2,6 +2,7 @@
 
 @testsetup module CP_hex
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: init_moments, centroid_position
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

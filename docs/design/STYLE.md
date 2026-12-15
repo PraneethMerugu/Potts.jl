@@ -9,7 +9,7 @@ are always allowed. How strictly the rules apply depends on the page tier (§1).
 | Tier | Pages | Rules that apply |
 |---|---|---|
 | **Procedural** | `getting_started.md` (from *Step 1*), `tutorials/*`, `workshop.md`, `faq.md`, the *Usage* and *Examples* parts of docstrings, run and install instructions | All of §2, §3 and §4 |
-| **Reference** | `manual/*`, `api.md`, `modelingtoolkit.md`, `coming_from.md`, `index.md`, the concept part of `getting_started.md` | §3 and §4; §2 as guidance |
+| **Reference** | `manual/*`, `api.md`, `experimental.md`, `modelingtoolkit.md`, `coming_from.md`, `index.md`, the concept part of `getting_started.md` | §3 and §4; §2 as guidance |
 | **Paper** | `models/*`, `published/*`, reproduction write-ups | §4 only, and only where the paper does not say otherwise. The paper's terms and symbols win (see *Docs paper fidelity*). Explain a paper term once with the glossary term: "the paper's *differential adhesion* (our contact energy `J`)" |
 
 ## 2. Procedural rules
@@ -74,6 +74,8 @@ Write *neighbor*, *neighborhood*, *color*, *center*, *gray*, *modeling*, *behavi
 | **target site**, **source site** | the site that changes, and the site whose cell number is copied | — | destination, origin |
 | **neighborhood** | a set of neighbor offsets (`@neighborhoods`, `@lattice … neighborhood =`) | *relation*, only in CorePotts, where it names the resolved type (`Relation`, `CorePotts.relation(spec, lattice)`, the `relation =` keyword); known exceptions in public Potts names, to be decided in the export split: the `relations` field and keyword of `Potts.PottsPart` (`Potts.part(sys)`, the `PottsSystem` constructor) and the `relation` argument of `Potts.count_contacts(contact_partner, pred, relation)` | stencil, kernel |
 | **proposal neighborhood**, **contact neighborhood** | the neighborhood for copy sources, and the neighborhood for contact energy | *copy neighborhood*, in `coming_from.md` only | — |
+| **neighbor site** | the other site of a contact pair: `neighbor(x)` reads it, `neighbor_kind` is its kind | — | neighbor cell, for a site |
+| **neighbor cell** | a cell that touches a given cell: `neighbors(r)` folds over them, `CorePotts.contact_neighbors(g, c)` lists them | — | neighbor site, for a cell |
 | **link**, **link variable** | a tie between two cells of a `@relationship`, and a variable with one value per link (`rest(bond)`, or `rest(link)` for the model's only relationship) | — | edge, edge variable |
 | **temperature** `T` | the Metropolis temperature | *motility*, only in a paper that uses it | noise, fluctuation amplitude |
 | **Metropolis rule** | accept with probability ``\min(1, e^{-\Delta H / T})`` | — | Boltzmann acceptance, Glauber (unless that rule is used) |

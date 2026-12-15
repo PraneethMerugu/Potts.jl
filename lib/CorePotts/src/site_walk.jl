@@ -752,7 +752,7 @@ function _walk_params(
         ectl = Val(_WALK_EULER_CONTROL[]),
         # the site minima's partial keys (rows: the event cell, the target)
         pmin = map(_walk_mins(trackers)) do x
-            _key_fill(b, _walk_min_key(typemax(eltype(x.min))), 2, slots)
+            _key_fill(b, _min_slot_empty(_walk_min_empty(x)), 2, slots)
         end,
         # the labels and the component sizes by site, per adjacency of `pieces`
         plab = map(
@@ -1784,6 +1784,13 @@ end
 @inline _walk_min_value(::Type{Float64}, k::Int64) = reinterpret(Float64, _walk_min_flip(k))
 # the key of an empty minimum: the key of `typemax` (`recompute_site_min!`'s empty cell)
 @inline _walk_min_empty(x) = _walk_min_key(typemax(eltype(x.min)))
+# The empty value of a slot of partial minimum keys (`pmin`) for the empty key `z`: `z`
+# for a 32-bit key. For a 64-bit key, the high word of `z` and the low word 0xFFFFFFFF
+# (#252): pass 2 lowers the low word by an atomic minimum, so it starts above every key's
+# low word. The value is `z` or above it, so the fold's minimum with `z` reads an empty
+# slot as `z`.
+@inline _min_slot_empty(z::Int32) = z
+@inline _min_slot_empty(z::Int64) = _paired_join(typemax(UInt32), _paired_hi(z))
 
 struct _MinEmpty end
 @inline (::_MinEmpty)(x) = (_walk_min_empty(x), _walk_min_empty(x))
@@ -2674,7 +2681,7 @@ struct _MinClear
     j::Int
 end
 @inline function (s::_MinClear)(x)
-    z = _walk_min_empty(x)
+    z = _min_slot_empty(_walk_min_empty(x))
     # bounds: as `_MinMerge`
     @inbounds x.pmin[1, s.j] = z
     @inbounds x.pmin[2, s.j] = z

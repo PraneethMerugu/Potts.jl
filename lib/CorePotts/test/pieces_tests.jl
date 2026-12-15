@@ -7,6 +7,7 @@
 
 @testsetup module CP_pieces
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: recompute_pieces
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift
@@ -213,6 +214,7 @@ end
 
 @testsetup module CP_pieces_lifecycle
 using Test, CorePotts
+using CorePotts: recompute_pieces
 using SciMLBase: ReturnCode, init
 using CorePotts: LifecyclePipeline
 include("shared/gg_model.jl")

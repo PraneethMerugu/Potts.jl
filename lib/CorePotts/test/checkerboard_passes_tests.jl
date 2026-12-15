@@ -8,6 +8,7 @@
 
 @testsetup module CP_checkerboard_passes
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: commit_volume!, commit_moments!, init_moments
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

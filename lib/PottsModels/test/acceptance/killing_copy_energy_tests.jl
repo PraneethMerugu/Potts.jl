@@ -50,6 +50,7 @@
 @testsetup module KillingCopyEnergySetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
+using Potts.CorePotts: remove_incident!
 # Linked fixture: blob (V₀ = 36) and doomed (λd·volume², so E(empty) = 0) cells, all linked.
 @potts_model Linked begin
     @kinds medium blob doomed

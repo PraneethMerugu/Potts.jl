@@ -36,6 +36,8 @@ the result can lie outside `(-n/2, n/2]`.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: min_image
+
 julia> l = Lattice((10,));
 
 julia> min_image(l, (9,), (1,)), min_image(l, (6,), (1,))
@@ -90,6 +92,8 @@ trackers stay valid while every cell spans less than half of each periodic axis.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: init_moments
 
 julia> l = Lattice((10, 10); boundary = Closed()); σ = zeros(Int32, 10, 10);
 
@@ -293,6 +297,8 @@ not be empty.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: init_moments
+
 julia> l = Lattice((10, 10)); σ = zeros(Int32, 10, 10); σ[[1, 10], 1] .= 1;
 
 julia> cell = merge((; volume = Int32[2]), init_moments(σ, l, 1));
@@ -302,6 +308,10 @@ julia> centroid(Float32, cell, l, 1)
 ```
 
 See also [`centroid_position`](@ref), [`init_moments`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function centroid(::Type{T}, cell, l::Lattice, c) where {T}
     return _centroid(
@@ -404,6 +414,8 @@ The entries are in row order over the pairs `d ≤ e`: `(xx, xy, yy)` in 2D, and
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: init_moments
+
 julia> l = Lattice((10, 10); boundary = Closed()); σ = zeros(Int32, 10, 10);
 
 julia> σ[3:6, 4:5] .= 1; cell = merge((; volume = Int32[8]), init_moments(σ, l, 1));
@@ -413,6 +425,10 @@ julia> covariance(Float64, cell, 1, Val(2))
 ```
 
 See also [`principal_moments`](@ref), [`cell_shape`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function covariance(::Type{T}, cell, c, ::Val{N}) where {T, N}
     # bounds: c is a cell id ≤ capacity; p ≤ npairs(N) rows of m2
@@ -453,6 +469,10 @@ julia> principal_moments((2.0, 0.0, 1.0))
 ```
 
 See also [`covariance`](@ref), [`cell_shape`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function principal_moments(C::NTuple{3, T}) where {T}
     a, b, d = C                                   # [a b; b d]
@@ -515,6 +535,8 @@ Negative eigenvalues from rounding are clamped to 0. `eccentricity` is 0 when `�
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: init_moments
+
 julia> l = Lattice((10, 10); boundary = Closed()); σ = zeros(Int32, 10, 10);
 
 julia> σ[3:6, 4:5] .= 1; cell = merge((; volume = Int32[8]), init_moments(σ, l, 1));
@@ -524,6 +546,10 @@ julia> s = cell_shape(cell, l, 1); s.minor_length, s.orientation
 ```
 
 See also [`major_length`](@ref), [`covariance`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function cell_shape(::Type{T}, cell, l::Lattice{2}, c) where {T}
     C = embed_covariance(l, covariance(T, cell, c, Val(2)))
@@ -578,6 +604,10 @@ eigenvalue. An empty cell returns zero.
 - `T`: the major length, in lattice units.
 
 See also [`major_length_after`](@ref), [`cell_shape`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function major_length(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     # bounds: c is a cell id ≤ capacity
@@ -606,6 +636,10 @@ empty returns zero.
 - `T`: the major length after the change.
 
 See also [`major_length`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function major_length_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int},
@@ -821,6 +855,10 @@ long. A larger cell overflows without a warning.
 - `T`: the minor length, in lattice units.
 
 See also `CorePotts.minor_length_after`, [`major_length`](@ref), [`cell_shape`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function minor_length(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     return _minor_length(T, l, _moments(cell, c, Val(N))...)
@@ -845,6 +883,10 @@ zero.
 - `T`: the minor length after the change.
 
 See also [`major_length_after`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function minor_length_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
@@ -881,6 +923,10 @@ direct form cancels near a round cell, where its error in `Float32` reaches abou
 - `T`: the eccentricity, in `[0, 1)`.
 
 See also `CorePotts.eccentricity_after`, [`cell_shape`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function eccentricity(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     return _eccentricity(T, l, _moments(cell, c, Val(N))...)
@@ -894,6 +940,10 @@ Return `CorePotts.eccentricity` of cell `c` if site `x` is added (`s = +1`) or r
 zero.
 
 The arguments are those of `CorePotts.minor_length_after`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function eccentricity_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
@@ -927,6 +977,10 @@ cell. The cell size is limited as for `CorePotts.minor_length`.
 - `T`: the angle, in `(−π/2, π/2]`.
 
 See also `CorePotts.orientation_after`, [`cell_shape`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function orientation(::Type{T}, cell, l::Lattice{2}, c) where {T}
     return _orientation(T, l, _moments(cell, c, Val(2))...)
@@ -940,6 +994,10 @@ Return `CorePotts.orientation` of cell `c` if site `x` is added (`s = +1`) or re
 zero. 2D lattices only.
 
 The arguments are those of `CorePotts.minor_length_after`, on a `Lattice{2}`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function orientation_after(
         ::Type{T}, cell, l::Lattice{2}, c, x::NTuple{2, Int}, s::Int
@@ -968,6 +1026,10 @@ empty cell returns zero. The cell size is limited as for `CorePotts.minor_length
 - `T`: the polar moment, in squared lattice units.
 
 See also `CorePotts.polar_moment_after`, [`covariance`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function polar_moment(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     return _polar_moment(T, l, _moments(cell, c, Val(N))...)
@@ -981,6 +1043,10 @@ Return `CorePotts.polar_moment` of cell `c` if site `x` is added (`s = +1`) or r
 zero.
 
 The arguments are those of `CorePotts.minor_length_after`.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function polar_moment_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int

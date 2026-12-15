@@ -11,6 +11,7 @@
 
 @testsetup module CP_euler
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: euler_change, recompute_euler
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

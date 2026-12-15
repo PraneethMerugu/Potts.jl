@@ -648,6 +648,10 @@ fprob = discretize(F, disc; inputs = collect(Potts.field_inputs(integ)))
 ```
 
 See also [`Potts.fields`](@ref), [`Potts.couple`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function field_inputs(integ::CorePotts.PottsIntegrator)
     return _field_inputs_at(

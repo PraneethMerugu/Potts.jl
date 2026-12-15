@@ -7,6 +7,7 @@
 
 @testsetup module CP_cell_sums
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: with_capacity, empty_contacts, contact_measure
 using SciMLBase: SciMLBase, ReturnCode, remake, init
 using ForwardDiff: ForwardDiff
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,

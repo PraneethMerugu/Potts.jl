@@ -15,6 +15,8 @@
 
 @testsetup module CP_convert_pipeline
 using Test, CorePotts, Random
+using CorePotts: volume_delta, init_moments, empty_links, recompute_euler, add_link!,
+    with_capacity, ContactCounts, ContactCount
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     min_image, in_domain, recompute_contact_count, recompute_surface, NEXT_BIRTH, shift,
     linear_index, recompute_pieces, recompute_cluster_surface,

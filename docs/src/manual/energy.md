@@ -9,8 +9,9 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 | `cells(k₁, k₂, …)`, `cells` | every live cell of those kinds (all kinds) | `volume`, `surface`, `major_length`, `minor_length`, `eccentricity`, `orientation`, `polar_moment`, `kind`, `id`, cell variables (`x`, or `x[c]`) |
 | `contacts`, `contacts(rel)` | every unordered pair of neighboring sites with different owners, once | `kind`, `neighbor_kind`, `owner`, `neighbor_owner`, `weight`; site and field variables as `x` and `neighbor(x)`; cell variables of both sides as `y[owner]`, `y[neighbor_owner]` |
 | `sites` | every lattice site | `kind`, `owner`, `position`, site and field variables |
-| `links(rel)` | every link of a relationship | `a`, `b`, `distance`, link variables |
-| `interfaces(k₁, k₂)` | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
+| `links(rel)` | every link of a relationship | `a`, `b`, `distance`, link variables; `volume`, `surface`, the moment descriptors of `a` and `b` (`eccentricity[a]`), after the copy for the copy's two cells; cell variables of `a` and `b` that no `@on_copy` update writes (`x[b]`). A term not symmetric in `a` and `b` is the mean of its two orders; on an ordered relationship, `a` is the predecessor |
+| `angles(rel)` | each member of an ordered relationship with both neighbors ([Relationships](@ref manual-relationships)) | `pivot`, `a`, `b`, `angle`, `curvature`; `volume`, `surface`, the moment descriptors of the three cells, after the copy for the copy's two cells; their cell variables that no `@on_copy` update writes |
+| `interfaces(k₁, k₂)` (experimental) | every pair of touching cells `a`, `b` of those kinds, once (2D) | `a`, `b`, `common_surface_area`, `axis_distance(a, interface_centroid)`, moment descriptors and cell variables of `a` and `b` (`eccentricity[a]`, `x[b]`) |
 | `clusters(k…)` | every compartment cluster whose root cell is of kind `k` | `cluster_volume`, `cluster_surface` |
 
 ```@example energy
@@ -84,8 +85,8 @@ Notes:
 
   2D lattices only. A model with an `interfaces` term cannot have `@divide`,
   `@transition`, `@create`, `@remove` or `@convert_sites` yet, and its `contact`
-  neighborhood must be unweighted. `interface_links` is
-  reserved for a per-link reading.
+  neighborhood must be unweighted. `interface_links`
+  (experimental) is reserved for a per-link reading.
 - The library forms `Volume(kinds…; target, strength)`, `Surface(kinds…; target,
   strength)` and `Adhesion(J)` expand to the terms above. The library terms below do the
   same.

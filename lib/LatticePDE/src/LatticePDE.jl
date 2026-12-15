@@ -74,7 +74,10 @@ export get_lattice_placement, get_lattice_storage, get_lattice_level, get_lattic
     get_lattice_input_name
 export vocabulary_issues, check_vocabulary
 export LatticeDiscretization, FiniteVolume, CompiledField, discretize, symbolic_discretize,
-    parse_bcs, linearity, Grid, HEX, Interval, lattice_domain
+    parse_bcs, linearity, Grid, Interval, lattice_domain
+# the hexagonal geometry of a `Grid` (`geometry = LatticePDE.HEX`): public, not exported
+# (D-397, audit row N19)
+public HEX
 export ExplicitEuler, ExplicitMap, LatticeNewton, BackwardEuler, CrankNicolson, BDF2,
     QuasiSteady, FieldGroups, solve, init, step!, solve!, stability_bound,
     substep_counts, steady_fields, field_series, field_report
@@ -167,6 +170,10 @@ end
 The supertype of the discretization schemes of an [`Advect`](@ref) term.
 
 See also [`Upwind1`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 abstract type AbstractAdvectionScheme end
 """
@@ -439,6 +446,10 @@ end
 Metadata key `lattice_placement`: where a field's values live on the lattice.
 
 See also [`get_lattice_placement`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct LatticePlacement end
 """
@@ -447,6 +458,10 @@ struct LatticePlacement end
 Metadata key `lattice_storage`: how a field is stored.
 
 See also [`get_lattice_storage`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct LatticeStorage end
 """
@@ -455,6 +470,10 @@ struct LatticeStorage end
 Metadata key `lattice_level`: the grid a field lives on, [`Coarse`](@ref)`(k)`.
 
 See also [`get_lattice_level`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct LatticeLevel end
 """
@@ -544,6 +563,10 @@ level_of(c::Coarse) = trailing_zeros(c.k)
 Metadata key `lattice_spacing`: marks a parameter as the grid spacing along axis `a`
 (`@parameters dx [lattice_spacing = 1]`). The discretization supplies its value from the
 grid; the tag, not the name, marks it.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct LatticeSpacing end
 """
@@ -553,6 +576,10 @@ Metadata key `lattice_input_name`: the name a user gives an input field by
 (`kind__in(t, x, y)::Int32 [input = true, lattice_input_name = "kind"]`). `discretize(…;
 inputs = [:kind => K])` takes it as well as the variable, and messages print it; a front end
 that generates its input variables (Potts' `kind__in`) sets it to the user's word.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct LatticeInputName end
 """
@@ -582,6 +609,10 @@ The `lattice_placement` metadata of the symbolic variable `x`.
 
 # Returns
 - The placement, or `nothing` when `x` has none.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 get_lattice_placement(x) = _meta(x, LatticePlacement)
 """
@@ -594,6 +625,10 @@ The `lattice_storage` metadata of the symbolic variable `x`.
 
 # Returns
 - The storage, or `nothing` when `x` has none.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 get_lattice_storage(x) = _meta(x, LatticeStorage)
 """
@@ -606,6 +641,10 @@ The `lattice_level` metadata of the symbolic variable `x`.
 
 # Returns
 - The level, a [`Coarse`](@ref), or `nothing` when `x` has none.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 get_lattice_level(x) = _meta(x, LatticeLevel)
 """
@@ -618,6 +657,10 @@ The `lattice_spacing` metadata of the parameter `x`.
 
 # Returns
 - The axis of the spacing parameter `x`, or `nothing` when `x` is not one.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 get_lattice_spacing(x) = _meta(x, LatticeSpacing)
 """
@@ -630,6 +673,10 @@ The `lattice_input_name` metadata of the input `x`, or of its operation.
 
 # Returns
 - The name as a `String`, or `nothing` when neither has one.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function get_lattice_input_name(x)
     n = _meta(x, LatticeInputName)
@@ -672,6 +719,10 @@ already `0`, so the term is gone from the equation before any scan runs.
 - A `Vector{String}`, one message per offending term, empty when the system is clean.
 
 See also [`check_vocabulary`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 vocabulary_issues(sys::PDESystem) = vocabulary_issues(get_eqs(sys), get_bcs(sys))
 function vocabulary_issues(eqs, bcs = Equation[])
@@ -696,6 +747,10 @@ Check the system against the LatticePDE surface.
 # Returns
 - `nothing` when there are no [`vocabulary_issues`](@ref). Else an `ArgumentError` listing
   every entry is thrown.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function check_vocabulary(args...)
     issues = vocabulary_issues(args...)
