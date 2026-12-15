@@ -212,6 +212,7 @@ end
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
+    using Potts: CorePotts
     for (what, body) in (
             "cells: volume, surface, a descriptor, a cell variable" => quote
                 cells(A) => λ * (volume - lag(volume, 1))^2 +
@@ -316,6 +317,24 @@ end
         sol, us = late_states(prob)
         @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
         r = selfcheck(prob, copies(prob, us))
+        @test r.finite && r.worst < 1.0e-8
+        # the copies into site 232 itself, which write `q[232]`: from each neighbor of
+        # another owner, on every saved state
+        lat = prob.lattice
+        R = CorePotts.relation(prob.contact, lat)
+        x = CorePotts.coordinates(lat, 232)
+        at232 = Tuple{Any, Any}[]
+        for u in sol.u, k in 1:length(R)
+            ins, y = CorePotts.shift(lat, x, R.offsets[k])
+            ins || continue
+            s = CorePotts.linear_index(lat, y)
+            u.ownership[s] == u.ownership[232] && continue
+            prop = CorePotts.Proposal(232, s, x, 1, u.ownership[232], u.ownership[s])
+            push!(at232, (u, prop))
+        end
+        @test length(at232) >= 3
+        @test all(((u, p),) -> after(prob, u, p).site.q[232] != u.site.q[232], at232)
+        r = selfcheck(prob, at232)
         @test r.finite && r.worst < 1.0e-8
         # the bare read stays refused
         bare = quote
@@ -772,6 +791,13 @@ end
         )
     )
     @test says(e, "`volume[2]`, read at a cell that a value names")
+    # also through `Pre` (`Pre(u[3])` is `value_at(Pre(u), 3)`)
+    e = lag_refusal(
+        quote end; extra = (
+            :(@variables q(cell) = 0.0), :(@after_mcs q ~ lag(Pre(u[3]), 1)),
+        )
+    )
+    @test says(e, "`u[3]`, read at a cell that a value names")
     # copy-scope expressions: no lag, with the reason
     e = lag_refusal(
         quote end; extra = (
@@ -779,6 +805,41 @@ end
         )
     )
     @test says(e, "`lag(x, k)`", "copy")
+end
+
+@testitem "`Pre(u[e])` at a cell that a value names: the guarded slot read" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # `Pre(u[e])` arrives as `value_at(Pre(u), e)`. With `e` a value, not a cell of the
+    # term, it reads the stored slot that `e` names (`_slot_read`), as `u[e]` does: 0 for a
+    # value that names no cell (no whole number, or past the capacity), never `u[e]` read
+    # unguarded
+    code(rhs) = string(
+        Potts.generated_code(
+            mtkcompile(
+                lag_model(
+                    quote end; extra = (
+                        :(@variables v(cell) = -1.0), :(@after_mcs v ~ $rhs),
+                    )
+                )
+            ); T = Float64
+        )
+    )
+    slots(rhs) = count("_slot_read", code(rhs))
+    @test slots(:(Pre(u[max(id - 1, 1)]))) == slots(:(u[max(id - 1, 1)])) > 0
+    # `id / 2` names a slot for an even id and no cell for an odd one (0)
+    extra = (
+        :(@variables v(cell) = -1.0), :(@variables w(cell) = -1.0),
+        :(@after_mcs v ~ Pre(u[id / 2])), :(@after_mcs w ~ u[id / 2]),
+    )
+    prob = lag_problem(lag_model(quote end; extra); tspan = (0, 3))
+    sol = solve(prob, SequentialCPM(); saveat = 1)
+    @test Symbol(sol.retcode) === :Success
+    st = sol.u[end]
+    live = findall(>(0), st.cell.volume)
+    @test st.cell.v[live] == st.cell.w[live]
+    @test all(c -> isodd(c) == (st.cell.w[c] == 0), live)
 end
 
 @testitem "lags in energies: zero allocations in a warm step (D-399)" setup = [
