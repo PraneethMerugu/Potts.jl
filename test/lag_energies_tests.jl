@@ -1,0 +1,608 @@
+# `lag(x, k)` and `window_mean(x, n)` in energies (D-399). Inside one MCS every ring an
+# energy reads is constant, so ΔH stays the exact difference of H: random copies on states
+# after several MCS boundaries and divisions, against the generated total energy after the
+# copy minus before, for each term kind, in Float64 and Float32. Lags of the built-ins
+# (`volume`, `surface`, the moment descriptors) have their own rings. The state carries the
+# MCS clock the energies read, so the host oracle reads the same slots as the run. A cell
+# made during an MCS reads its value at birth until its first boundary.
+
+@testsetup module LagEnergySetup
+using Potts, Test
+using Potts: CorePotts, PottsCompileError
+using Random: Xoshiro
+isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
+
+const NMODEL = Ref(0)
+# Dividing cells of kind A on a 32 × 32 lattice. `u` (cell) and `s` (site) are fresh
+# draws each MCS, so every lag is a different value; the cells divide every fourth MCS,
+# so their volume, surface and shape change through the run. `body`: energy terms (a
+# `quote` of `domain => energy` lines) added to a volume term and adhesion; `extra`: more
+# statements; `order`: an `@schedule` order (a tuple of phase names) or `nothing`
+function lag_model(
+        body; extra = (), order = nothing,
+        divide = :((mcs % 4 == 2) && (rand() < 0.5))
+    )
+    m = Module()
+    Core.eval(m, :(using Potts))
+    name = Symbol(:LagEnergy, NMODEL[] += 1)
+    sched = if order === nothing
+        ()
+    else
+        (Expr(:macrocall, Symbol("@schedule"), nothing, Expr(:tuple, order...)),)
+    end
+    return Core.eval(
+        m, quote
+            @potts_model $name begin
+                @kinds medium A
+                @parameters λ = 0.5
+                @variables begin
+                    u(cell) = 0.5
+                    s(site) = 0.5
+                end
+                @lattice Lattice((32, 32); boundary = Closed(), neighborhood = Moore(1))
+                $(sched...)
+                @before_mcs u ~ rand()
+                @before_mcs s ~ rand()
+                $(extra...)
+                @energy begin
+                    cells(A) => (volume - 25)^2
+                    contacts => 4.0 * (kind != neighbor_kind)
+                    $(body.args...)
+                end
+                @divide cells(A) when = $divide, along = RandomPlane()
+                @sweep Metropolis(; temperature = 6.0)
+            end
+            $name(; name = :x)
+        end
+    )
+end
+function lag_problem(sys; T = Float64, tspan = (0, 12), seed = 3)
+    σ = zeros(Int32, 32, 32)
+    σ[4:8, 4:8] .= 1
+    σ[14:18, 20:24] .= 2
+    σ[22:26, 6:10] .= 3
+    σ[12:16, 8:12] .= 4
+    return PottsProblem(
+        sys, [ownership => σ, kind => fill(:A, 4)], tspan; T, capacity = 64, seed
+    )
+end
+# The model's compile error, unwrapped, or `nothing`
+function lag_refusal(body; kw...)
+    try
+        mtkcompile(lag_model(body; kw...))
+    catch e
+        while e isa LoadError
+            e = e.error
+        end
+        return e
+    end
+    return nothing
+end
+says(e, words...) = e isa PottsCompileError &&
+    all(w -> occursin(w, sprint(showerror, e)), words)
+
+host(a) = Array(a)
+function ctx_of(prob)
+    return (;
+        lattice = prob.lattice, contact = prob.contact, prob.relations...,
+        (prob.spacing === nothing ? (;) : (; spacing = prob.spacing))...,
+    )
+end
+function after(prob, u, prop)
+    a = deepcopy(u)
+    a.ownership[prop.target] = prop.new
+    prob.f.commit!(a, prob.p, prop, ctx_of(prob))
+    return a
+end
+# `n` random copies between different owners on each state of `us`
+function copies(prob, us; n = 300, rng = Xoshiro(5))
+    lat = prob.lattice
+    R = CorePotts.relation(prob.contact, lat)
+    out = Tuple{Any, Any}[]
+    for u in us, _ in 1:n
+        t = rand(rng, 1:length(u.ownership))
+        x = CorePotts.coordinates(lat, t)
+        ins, y = CorePotts.shift(lat, x, R.offsets[rand(rng, 1:length(R))])
+        ins || continue
+        s = CorePotts.linear_index(lat, y)
+        u.ownership[t] == u.ownership[s] && continue
+        push!(out, (u, CorePotts.Proposal(t, s, x, 1, u.ownership[t], u.ownership[s])))
+    end
+    return out
+end
+# The largest |ΔH − (H(after) − H(before) + killing credit)| over `pairs`, scaled by
+# `scale(Hu, Ha)` (1 by default), and whether every ΔH is finite
+function selfcheck(prob, pairs; scale = (Hu, Ha) -> 1.0)
+    worst, finite = 0.0, true
+    for (u, prop) in pairs
+        a = after(prob, u, prop)
+        dH = energy_change(prob, u, prop)
+        finite &= isfinite(dH)
+        Hu, Ha = total_energy(prob, u), total_energy(prob, a)
+        dtot = Ha - Hu + Potts._killing_credit(prob, u, prop, a)
+        worst = max(worst, abs(dH - dtot) / scale(Hu, Ha))
+    end
+    return (; worst, finite)
+end
+# Float32: the total energy sums its terms one after another, so its rounding error is at
+# most (n − 1) eps |H| for n terms (recursive summation, Higham, §4.2), each term rounded
+# to a few eps of itself (allow 20 eps). A lag read as its current value is off by O(1).
+f32scale(n) = (Hu, Ha) -> (n + 20) * eps(Float32) * (abs(Hu) + abs(Ha))
+
+# The saved states of a run from MCS `from` on: after several boundaries and divisions
+function late_states(prob; from = 5, alg = SequentialCPM())
+    sol = solve(prob, alg; saveat = 1)
+    @test Symbol(sol.retcode) === :Success
+    @test sol.stats.lifecycle.divisions >= 2
+    return sol, sol.u[(from + 1):end]
+end
+
+# The ring of built-in cell column `n` (`#n`), its birth stamp and its fill stamp
+ring(u, n) = getfield(u.history, Symbol("#", n))
+born_stamp(u, n) = getfield(u.history, Symbol("#born_#", n))
+fill_stamp(u, n) = getfield(u.history, Symbol("#filled_#", n))
+
+# The state with every ring holding its source's current value (every lag reads `x`)
+function flat(u)
+    v = deepcopy(u)
+    for n in keys(v.history)
+        str = string(n)
+        any(p -> startswith(str, p), ("#born_", "#filled_", "#clock")) && continue
+        r = getfield(v.history, n)
+        src = if startswith(str, "#")
+            getfield(v.cell, Symbol(str[2:end]))
+        elseif hasproperty(v.cell, n)
+            getfield(v.cell, n)
+        elseif hasproperty(v.site, n)
+            getfield(v.site, n)
+        else
+            getfield(v.model, n)
+        end
+        for k in axes(r, ndims(r))
+            selectdim(r, ndims(r), k) .= src
+        end
+    end
+    return v
+end
+
+# The saved index (0 = the initial state) of the first boundary of the cell in slot `c` at
+# saved index `m`: the earliest index from which the slot holds the same generation, alive
+function birth_index(us, c, m)
+    g = host(us[m + 1].cell.generation)[c]
+    b = m
+    while b > 0 && host(us[b].cell.generation)[c] == g && host(us[b].cell.volume)[c] > 0
+        b -= 1
+    end
+    return b
+end
+# `lag(x, k)` of cell `c` in the MCS after saved index `m` (a cell made before `m`)
+oracle_lag(us, x, c, m, k) = host(getfield(us[max(m + 1 - k, birth_index(us, c, m)) + 1].cell, x))[c]
+
+# The integrator `integ` run on a copy up to the sweep of its next MCS (the entries of the
+# MCS order before the sweep: the lifecycle first under `@schedule lifecycle, sweep`)
+function before_sweep(integ)
+    w = deepcopy(integ)
+    order = w.f.phases.mcs
+    k = findfirst(e -> e isa CorePotts.SweepPhase, order)
+    foreach(e -> CorePotts._run_entry!(w, e), order[1:(k - 1)])
+    return w
+end
+clock(u) = host(getfield(u.history, Symbol("#clock")))[1]
+
+include(joinpath(@__DIR__, "shared", "export_visible.jl"))
+end
+
+@testitem "lags in energies: exact ΔH for each term kind (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    for (what, body) in (
+            "cells: volume, surface, a descriptor, a cell variable" => quote
+                cells(A) => λ * (volume - lag(volume, 1))^2 +
+                    (surface - window_mean(surface, 3))^2 / 4 +
+                    2.0 * lag(eccentricity, 2) * volume +
+                    lag(major_length, 1) * surface / 10 +
+                    lag(u, 1) * volume + window_mean(u, 3) * surface / 10
+            end,
+            "cells: a lag in a fold over cells" => quote
+                cells(A) => 0.01 * volume * sum(lag(u, 1) for c in cells)
+            end,
+            "contacts: cell and site lags" => quote
+                contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1)) +
+                    0.2 * (lag(s, 1) + lag(neighbor(s), 2)) +
+                    0.01 * (lag(volume[owner], 1) + window_mean(volume[neighbor_owner], 2))
+            end,
+            "sites" => quote
+                sites => 0.3 * lag(s, 2) * (kind == A) + 0.1 * window_mean(s, 3) * (owner > 0)
+            end,
+        )
+        @testset "$what" begin
+            prob = lag_problem(lag_model(body))
+            sol, us = late_states(prob)
+            # the energy reads rings that differ from the current values
+            @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+            r = selfcheck(prob, copies(prob, us))
+            @test r.finite && r.worst < 1.0e-8
+            # the same with CheckerboardCPM's states
+            _, us = late_states(prob; alg = CheckerboardCPM())
+            r = selfcheck(prob, copies(prob, us; n = 100))
+            @test r.finite && r.worst < 1.0e-8
+        end
+    end
+    @testset "Float32" begin
+        body = quote
+            cells(A) => λ * (volume - lag(volume, 1))^2 + 2.0 * lag(eccentricity, 2) * volume +
+                lag(u, 1) * volume
+            contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1)) +
+                0.2 * (lag(s, 1) + lag(neighbor(s), 2))
+        end
+        prob = lag_problem(lag_model(body); T = Float32)
+        sol, us = late_states(prob)
+        @test eltype(ring(us[end], :volume)) == eltype(us[end].cell.volume)
+        @test eltype(us[end].history.u) == Float32
+        # cells, contacts (Moore: 4 pairs per site) and their terms
+        n = 64 + 4 * 32 * 32
+        r = selfcheck(prob, copies(prob, us; n = 100); scale = f32scale(n))
+        @test r.finite && r.worst <= 1
+    end
+end
+
+@testitem "lags in energies: link, angle and interfaces terms (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # a chain of six cells in a zigzag (`order`: the chain's links; `ordered`: a chain or a
+    # plain relationship); the third cell divides at MCS 2 (its daughter has no links)
+    function chain(body; ordered = true, divide = true)
+        m = Module()
+        Core.eval(m, :(using Potts))
+        name = Symbol(:LagChain, LagEnergySetup.NMODEL[] += 1)
+        dv = divide ? (:(@divide cells(seg) when = (mcs == 2) && (id == 3)),) : ()
+        return Core.eval(
+            m, quote
+                @potts_model $name begin
+                    @kinds medium seg
+                    @parameters k = 1.0
+                    @variables y(cell) = 0.0
+                    @relationship chain(cell, cell) ordered = $ordered
+                    @lattice Lattice((40, 24); boundary = Closed(), neighborhood = Moore(1))
+                    @before_mcs y ~ rand()
+                    $(dv...)
+                    @energy begin
+                        cells => (volume - 25)^2
+                        contacts => 4.0
+                        $(body.args...)
+                    end
+                    @sweep Metropolis(; temperature = 8.0)
+                end
+                $name(; name = :x)
+            end
+        )
+    end
+    function zigzag()
+        σ = zeros(Int32, 40, 24)
+        for c in 1:6
+            x0, y0 = 2 + 5(c - 1), 6 + (iseven(c) ? 2 : 0)
+            σ[x0:(x0 + 4), y0:(y0 + 4)] .= c
+        end
+        return σ
+    end
+    # the predecessor has the higher id on every link
+    links = [(2, 1), (3, 2), (4, 3), (5, 4), (6, 5)]
+    problem(sys; T = Float64) = PottsProblem(
+        sys, [ownership => zigzag(), :chain => links], (0, 8); T, capacity = 12, seed = 2
+    )
+    for (what, body) in (
+            "links and angles" => quote
+                links(chain) => k * (distance - 0.1 * lag(volume[a], 1) -
+                    0.1 * window_mean(volume[b], 3))^2 / 10 +
+                    k * lag(y[a], 1) * lag(eccentricity[b], 2) * distance
+                angles(chain) => k * (
+                    lag(eccentricity[pivot], 1) + window_mean(polar_moment[a], 2) / 100
+                ) * curvature^2
+            end,
+        ), ordered in (true, false)
+        @testset "$what, ordered = $ordered" begin
+            prob = problem(chain(body; ordered))
+            sol, us = late_states(prob; from = 3)
+            @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+            r = selfcheck(prob, copies(prob, us))
+            @test r.finite && r.worst < 1.0e-8
+        end
+    end
+    # `lag(y[a], 1)`: the mean of both orders on a plain relationship, `a` the predecessor
+    # on a chain, as `y[a]` (D-398): with every ring at its current value, the lag model's
+    # energy is the energy of the model that reads `y[a]`
+    @testset "a lag in an uneven link term: the order of a and b" begin
+        for ordered in (true, false)
+            lagged = problem(chain(quote
+                links(chain) => k * lag(y[a], 1) * distance
+            end; ordered, divide = false))
+            plain = problem(chain(quote
+                links(chain) => k * y[a] * distance
+            end; ordered, divide = false))
+            swapped = problem(chain(quote
+                links(chain) => k * lag(y[b], 1) * distance
+            end; ordered, divide = false))
+            _, us = late_states(lagged; from = 3)
+            for u in us
+                @test total_energy(lagged, flat(u)) ≈ total_energy(plain, flat(u)) rtol = 1.0e-12
+                # averaged: a and b read the same on a plain relationship, not on a chain
+                same = isapprox(
+                    total_energy(lagged, u), total_energy(swapped, u); rtol = 1.0e-12
+                )
+                @test same == !ordered
+            end
+        end
+    end
+    @testset "interfaces" begin
+        prob = problem(chain(quote
+            interfaces(seg, seg) => -0.5 * common_surface_area *
+                lag(eccentricity[a], 1) * lag(eccentricity[b], 1) +
+                0.1 * common_surface_area * (lag(y[a], 1) + lag(y[b], 1))
+        end; divide = false))
+        sol, us = late_states(prob; from = 3)
+        @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+        r = selfcheck(prob, copies(prob, us))
+        @test r.finite && r.worst < 1.0e-8
+    end
+end
+
+@testitem "lags in energies: the rings and the clock (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    body = quote
+        cells(A) => λ * (volume - lag(volume, 1))^2
+    end
+    prob = lag_problem(lag_model(body))
+    # a ring for each lagged quantity, at capacity, as deep as its largest lag; one clock
+    @test size(ring(prob.u0, :volume)) == (64, 1)
+    # before the run, a lag is the initial value
+    @test ring(prob.u0, :volume)[:, 1] == prob.u0.cell.volume
+    @test total_energy(prob) == total_energy(prob, flat(prob.u0))
+    @test !hasproperty(prob.u0.history, Symbol("#surface"))
+    @test !hasproperty(prob.u0.history, Symbol("#m1"))
+    @test clock(prob.u0) == 0
+    # the term from the saved states alone: H − H(every lag at its current value) is
+    # Σ λ (V − V one boundary back) over the live cells, a daughter's from its birth on
+    sol, us = late_states(prob)
+    m0 = 5
+    for (j, u) in enumerate(us)
+        m = m0 + j - 1
+        vol = host(u.cell.volume)
+        want = sum(
+            0.5 * (vol[c] - oracle_lag(sol.u, :volume, c, m, 1))^2
+                for c in findall(>(0), vol); init = 0.0
+        )
+        @test total_energy(prob, u) - total_energy(prob, flat(u)) ≈ want rtol = 1.0e-12
+        @test want > 0 || j == 1
+    end
+    # (a) the clock is the phases' `mcs` at every MCS, also from `tspan[1] = 7`
+    for tspan in ((0, 6), (7, 13))
+        integ = init(remake(prob; tspan), SequentialCPM())
+        @test clock(integ.state) == tspan[1]
+        for _ in 1:6
+            step!(integ)
+            @test clock(integ.state) == integ.t
+        end
+    end
+    # (b) a copy of the integrator carries the clock; `reinit!` restarts it; a saved state
+    # carries it into `remake` and into the host's total energy
+    integ = init(prob, SequentialCPM())
+    foreach(_ -> step!(integ), 1:5)
+    w = deepcopy(integ)
+    @test clock(w.state) == clock(integ.state) == 5
+    step!(w)
+    @test clock(w.state) == 6 && clock(integ.state) == 5
+    reinit!(integ)
+    @test clock(integ.state) == integ.t == 0
+    u = sol.u[8]
+    @test clock(u) == sol.t[8]
+    p2 = remake(prob; u0 = u)
+    @test clock(p2.u0) == clock(u) && total_energy(p2) == total_energy(prob, u)
+    # a lag only in updates: no clock, as before
+    upd = lag_problem(lag_model(quote end; extra = (
+        :(@variables lv(cell) = 0.0), :(@after_mcs lv ~ lag(volume, 1)),
+    )))
+    @test !hasproperty(upd.u0.history, Symbol("#clock"))
+    @test hasproperty(upd.u0.history, Symbol("#volume"))
+end
+
+@testitem "lags in energies: a cell made during the MCS (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # the lifecycle before the sweep: every A cell divides at MCS 4, and the daughters'
+    # volumes change in the sweep that follows, in the same MCS
+    extra = (
+        :(@variables lv(cell) = -1.0), :(@variables lv2(cell) = -1.0),
+        :(@after_mcs lv ~ lag(volume, 1)), :(@after_mcs lv2 ~ lag(volume, 2)),
+    )
+    body = quote
+        cells(A) => λ * (volume - lag(volume, 1))^2 + lag(u, 1) * volume
+    end
+    sys = lag_model(body; extra, order = (:lifecycle, :sweep), divide = :(mcs == 4))
+    prob = lag_problem(sys; tspan = (0, 8))
+    integ = init(prob, SequentialCPM())
+    foreach(_ -> step!(integ), 1:4)
+    gen0 = copy(integ.state.cell.generation)
+    w = before_sweep(integ)
+    st = w.state
+    born = findall(c -> st.cell.generation[c] != gen0[c] && st.cell.volume[c] > 0, 1:64)
+    @test length(born) >= 3
+    # history contents: the fill wrote each newborn's value at birth into every slot and
+    # marked it; the push has not run, so the birth stamp still differs
+    filled, stamp = fill_stamp(st, :volume), born_stamp(st, :volume)
+    for c in born
+        @test all(==(st.cell.volume[c]), ring(st, :volume)[c, :])
+        @test all(==(st.cell.u[c]), st.history.u[c, :])
+        @test filled[c] == st.cell.generation[c] != stamp[c]
+    end
+    # the copies of the sweep after the birth that touch a newborn: exact
+    us = [st]
+    pairs = filter(((_, p),) -> p.old in born || p.new in born, copies(prob, us; n = 3000))
+    @test length(pairs) >= 50
+    r = selfcheck(prob, pairs)
+    @test r.finite && r.worst < 1.0e-8
+    # control: a newborn that reads its current value (the rule before D-399) is not exact
+    bad = deepcopy(st)
+    foreach(c -> fill_stamp(bad, :volume)[c] -= 1, born)
+    @test selfcheck(prob, [(bad, p) for (_, p) in pairs]).worst > 0.1
+    # the rest of the MCS: the updates after the sweep read the value at birth; at the
+    # boundary the push writes the boundary value into every slot
+    step!(integ)
+    s1 = integ.state
+    @test s1.cell.generation[born] == st.cell.generation[born]
+    @test s1.cell.lv[born] == st.cell.volume[born]
+    @test s1.cell.lv2[born] == st.cell.volume[born]
+    @test any(c -> s1.cell.volume[c] != st.cell.volume[c], born)
+    for c in born
+        @test all(==(s1.cell.volume[c]), ring(s1, :volume)[c, :])
+        @test born_stamp(s1, :volume)[c] == s1.cell.generation[c]
+    end
+    # one MCS later: lags 1 and 2 both read the first boundary, as before D-399
+    v4 = s1.cell.volume[born]
+    step!(integ)
+    @test integ.state.cell.lv[born] == v4 && integ.state.cell.lv2[born] == v4
+end
+
+@testitem "lags of a new cell inside `divide!` and `@create` (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # Inside `divide!` and an `@create` `init!`, a new cell's lags read its current value
+    # (its free slot's ring holds zeros); its birth value is fixed when the phase that made
+    # it ends. A change to this window shows here.
+    sys = let m = Module()
+        Core.eval(m, :(using Potts))
+        Core.eval(
+            m, quote
+                @potts_model LagNewInPhase begin
+                    @kinds medium A B
+                    @variables wv(cell) = -1.0
+                    @lattice Lattice((32, 32); boundary = Closed(), neighborhood = Moore(1))
+                    @energy begin
+                        cells(A, B) => (volume - 25)^2
+                        contacts => 4.0 * (kind != neighbor_kind)
+                    end
+                    @divide cells(A) when = mcs == 3, along = RandomPlane(),
+                        wv => ifelse(daughter == 2, lag(volume, 1), -1.0)
+                    @create B when = mcs == 3, at = Sphere((28.0, 4.0), 2.5),
+                        wv => lag(volume, 1)
+                    @sweep Metropolis(; temperature = 6.0)
+                end
+                LagNewInPhase(; name = :x)
+            end
+        )
+    end
+    σ = zeros(Int32, 32, 32)
+    σ[4:8, 4:8] .= 1
+    σ[14:18, 20:24] .= 2
+    prob = PottsProblem(
+        sys, [ownership => σ, kind => [:A, :A]], (0, 4); capacity = 16, seed = 1
+    )
+    sol = solve(prob, SequentialCPM(); saveat = 1)
+    @test sol.stats.lifecycle.divisions == 2 && sol.stats.lifecycle.creations == 1
+    u3, u4 = sol.u[4], sol.u[5]
+    new = findall(c -> u4.cell.volume[c] > 0 && u3.cell.volume[c] == 0, 1:16)
+    @test length(new) == 3
+    # the default order: nothing moves after the lifecycle, so the value at the boundary is
+    # the value the rule read (the slot's ring held 0)
+    for c in new
+        @test u4.cell.wv[c] == u4.cell.volume[c] > 0
+        @test ring(u3, :volume)[c, 1] == 0
+    end
+end
+
+@testitem "lags in energies: what stays refused (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    # quantities without a history
+    for (body, token) in (
+            (quote
+                cells(A) => lag(kind, 1) * volume
+            end, "`kind` has none"),
+            (quote
+                cells(A) => lag(euler, 1) * volume
+            end, "`euler` has none"),
+            (quote
+                cells(A) => lag(integral(1.0), 1) * volume
+            end, "integral"),
+        )
+        @test says(lag_refusal(body), token)
+    end
+    # a reference
+    e = lag_refusal(quote end; extra = (
+        :(@variables r(cell)::CellRef), :(@variables q(cell) = 0.0),
+        :(@after_mcs q ~ lag(volume[r], 2)),
+    ))
+    @test says(e, "reference")
+    # copy-scope expressions: no lag, with the reason
+    e = lag_refusal(quote end; extra = (
+        :(@variables n(model) = 0.0), :(@drive cells(A) => lag(n, 1) * direction[1]),
+    ))
+    @test says(e, "`lag(x, k)`", "copy")
+end
+
+@testitem "lags in energies: zero allocations in a warm step (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    body = quote
+        cells(A) => λ * (volume - lag(volume, 1))^2 + 2.0 * lag(eccentricity, 2) * volume +
+            lag(u, 1) * volume
+        contacts => 0.2 * (lag(s, 1) + lag(neighbor(s), 2))
+    end
+    prob = lag_problem(lag_model(body); tspan = (0, 40))
+    for alg in (SequentialCPM(), CheckerboardCPM())
+        integ = init(prob, alg)
+        foreach(_ -> step!(integ), 1:4)
+        bytes = [@allocated(step!(integ)) for _ in 1:4]
+        @test all(iszero, bytes)
+    end
+end
+
+@testitem "lags in energies on the device: exact ΔH bookkeeping (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :gpu, :device] begin
+    using Potts
+    using Potts: CorePotts
+    backend = PottsDevices.device_backend()
+    # no division: between two boundaries the energy changes by the sweep's copies and by
+    # the push. The state at boundary m with the rings (and clock) of boundary m − 1 is the
+    # state right before the push, so the sweep's change is H(that) − H(boundary m − 1):
+    # the energy reads no current `u` or `s`, which the updates before the sweep draw
+    body = quote
+        cells(A) => λ * (volume - lag(volume, 1))^2 + 2.0 * lag(eccentricity, 2) * volume +
+            lag(u, 1) * volume
+        contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1)) +
+            0.2 * (lag(s, 1) + lag(neighbor(s), 2))
+    end
+    sys = lag_model(body; divide = :(mcs < 0))
+    hostp = lag_problem(sys; tspan = (0, 12))
+    dev = lag_problem(sys; T = Float32, tspan = (0, 12))
+    dev = remake(dev; track = (:energy_change,))
+    prepush(now, prev) = CorePotts.CPMState(
+        now.ownership, now.cell, now.site, now.model, prev.history
+    )
+    for seed in 1:3
+        # region = 3: concurrent work items are 21 sites apart, more than a cell spans
+        sol = solve(
+            remake(dev; seed), CheckerboardCPM(; region = 3); backend, saveat = 1
+        )
+        @test Symbol(sol.retcode) === :Success
+        us = sol.u
+        dH = sum(
+            total_energy(hostp, prepush(us[m + 1], us[m])) - total_energy(hostp, us[m])
+                for m in 1:(length(us) - 1)
+        )
+        rel = (sol.stats.accepted_energy_change - dH) / abs(dH)
+        @info "lags in energies on the device: the energy bookkeeping" seed dH rel
+        # measured on ROCm (2026-12-15): rel 5.6e-7 and 5.5e-8, |dH| 40.6 (seed 1); the
+        # Float32 sum of the accepted changes over 12 MCS (`track`) sets the tolerance
+        @test abs(dH) > 10
+        @test abs(rel) <= 1.0e-5
+    end
+end
