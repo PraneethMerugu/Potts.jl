@@ -267,6 +267,14 @@ function _strip_populations(x)
         pops
 end
 
+# `x` with every `lag` and `window_mean` replaced by 0: a ring is constant in an MCS (D-399)
+function _strip_history(x)
+    hs = Any[]
+    _walk(y -> (iscall(y) && _is_history_op(operation(y)) && push!(hs, y)), x)
+    isempty(hs) && return x
+    return Symbolics.substitute(x, Dict{Any, Any}(h => 0 for h in hs); fold = Val(false))
+end
+
 # Built-in names used bare (not as the array of an explicit index like `kind[new]`).
 function _bare_builtins(x, out = Set{Symbol}())
     x = _unwrap(x)
@@ -848,7 +856,7 @@ function _compile_bound(
     end
     # energies may read on-copy-written variables only where ΔH can apply the write (D-045):
     # cell terms at the written cell (`x[new]`, `x[old]`), site and contact terms (`x`,
-    # `x′`) at the target
+    # `x′`) at the target; inside a lag, anywhere
     for u in _p(sys, :updates)
         u.phase === :on_copy || continue
         lhs = _unwrap(u.eq.lhs)
@@ -874,7 +882,9 @@ function _compile_bound(
                 readers..., last.(cell_terms)..., site_terms..., values(contact_terms)...,
             ]
         end
-        any(E -> any(==((i.role, i.name)), _uses(E)), readers) && _located(sys, u) do
+        # a lag reads its ring, which an on-copy write does not change (D-399)
+        reads(E) = any(==((i.role, i.name)), _uses(_strip_history(E)))
+        any(reads, readers) && _located(sys, u) do
             _neighbor_write(u) === nothing || throw(
                 PottsCompileError(
                     "an energy reads `$(i.name)`, which the on-copy neighbor write " *
@@ -1983,8 +1993,10 @@ end
 
 # Quantities a copy changes cannot appear in contact, site or link terms: their deltas are
 # derived only for cell terms. `exact`: those a term evaluates after the copy (link and
-# angle terms: `volume` and `surface`, D-398).
+# angle terms: `volume` and `surface`, D-398). A lag reads a ring, which no copy changes
+# (D-399), so the operands of `lag` and `window_mean` are not checked.
 function _check_static(x, what; exact = ())
+    x = _strip_history(x)
     for n in (
             :volume, :surface, :cluster_volume, :cluster_surface, :euler, :euler_full,
             _PIECES_NAMES...,
@@ -2001,7 +2013,8 @@ end
 # `surface` and moment descriptors of `old` and `new` (D-398), on the links and triples
 # that contain them. So these values are read only of the term's own cells (`a`, `b`,
 # `pivot`): another cell's value changes when a copy of that cell changes it, on links ΔH
-# does not visit. A population fold reads a snapshot (D-041) and is not checked.
+# does not visit. A population fold reads a snapshot (D-041) and a lag reads a ring
+# (D-399): neither is checked.
 const _AFTER_EXACT = (:volume, :surface)
 function _check_after_reads(E, own, what)
     names = (_AFTER_EXACT..., _SHAPE_NAMES...)
@@ -2024,7 +2037,7 @@ end
 function _walk_outside_populations(f::F, x) where {F}
     x = _unwrap(x)
     x isa SymbolicUtils.BasicSymbolic || return
-    iscall(x) && operation(x) === population && return
+    iscall(x) && (operation(x) === population || _is_history_op(operation(x))) && return
     f(x)
     if iscall(x) && !_is_quantity_call(info(x))
         foreach(a -> _walk_outside_populations(f, a), arguments(x))
@@ -2200,6 +2213,8 @@ end
 # D-209: refuse a term of domain `d` that reads something a copy changes beyond what ΔH
 # applies
 function _check_copy_reads(E, d, sites, cells)
+    # a lag reads its ring, which no copy changes (D-399); `_history_operand` checks it
+    E = _strip_history(E)
     # `kind[a]`, `kind[b]` of an `interfaces` pair read the cells' kind column, not σ
     d isa InterfaceDomain && (E = _without_pair_kinds(E))
     # σ at an explicit site, anywhere in the term (cell and link terms have no site of
@@ -2798,7 +2813,7 @@ function _cell_delta(E, dv::Int; after = Dict{Any, Any}())
         _unwrap(B.pieces_full) => DPIECES_FULL, _unwrap(B.largest_piece_full) =>
             DLARGEST_FULL, after...
     )
-    naive = Symbolics.substitute(E, sub; fold = Val(false)) - E
+    naive = Symbolics.substitute(E, sub; fold = Val(false), filterer = _outside_history) - E
     # `expand` rebuilds call terms, which strips the metadata of scoped variables and
     # built-ins `x(t)`: expand over placeholders instead
     hide, show = Dict{Any, Any}(), Dict{Any, Any}()
@@ -2819,6 +2834,12 @@ function _cell_delta(E, dv::Int; after = Dict{Any, Any}())
     )
     isempty(show) || (expanded = Symbolics.substitute(expanded, show; fold = Val(false)))
     return _nops(expanded) <= _nops(naive) ? expanded : naive
+end
+# a lag reads its ring, which a copy does not change: its operand keeps the stored values
+# (D-399)
+function _outside_history(ex)
+    return !(iscall(ex) && _is_history_op(operation(ex))) &&
+        SymbolicUtils.default_substitute_filter(ex)
 end
 function _nops(x)
     n = Ref(0)
@@ -3000,29 +3021,32 @@ end
 function _dry_lower(sys::PottsSystem, rn, fields, cell_odes)
     T = Float64
     cellenv = _cell_env(T, :c, rn; mcs = :mcs, key = :key)
-    for e in _p(sys, :energies)
-        _located(sys, e) do
-            d = e.domain
-            if d isa CellDomain
-                lower(e.expr, _cell_env(T, :c, rn))
-            elseif d isa ClusterDomain
-                lower(e.expr, _cluster_env(T, :r, rn))
-            elseif d isa ContactDomain
-                lower(
-                    _cellvars_at_owner(e.expr), _contact_env(
-                        T, :a, :ka, :n, :kn, :w, :i, :j, rn
+    # an energy's lags read the state's MCS clock (D-399)
+    _with_energy_clock() do
+        for e in _p(sys, :energies)
+            _located(sys, e) do
+                d = e.domain
+                if d isa CellDomain
+                    lower(e.expr, _cell_env(T, :c, rn))
+                elseif d isa ClusterDomain
+                    lower(e.expr, _cluster_env(T, :r, rn))
+                elseif d isa ContactDomain
+                    lower(
+                        _cellvars_at_owner(e.expr), _contact_env(
+                            T, :a, :ka, :n, :kn, :w, :i, :j, rn
+                        )
                     )
-                )
-            elseif d isa SiteDomain
-                lower(e.expr, _site_env(T, :i, rn))
-            elseif d isa EdgeDomain
-                lower(e.expr, _edge_env(T, :ea, :eb, :ek, :ed, rn))
-            elseif d isa AngleDomain
-                lower(e.expr, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
-            elseif d isa InterfaceDomain
-                lower(e.expr, _interface_env(T, rn; after = true))
-            else
-                nothing
+                elseif d isa SiteDomain
+                    lower(e.expr, _site_env(T, :i, rn))
+                elseif d isa EdgeDomain
+                    lower(e.expr, _edge_env(T, :ea, :eb, :ek, :ed, rn))
+                elseif d isa AngleDomain
+                    lower(e.expr, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+                elseif d isa InterfaceDomain
+                    lower(e.expr, _interface_env(T, rn; after = true))
+                else
+                    nothing
+                end
             end
         end
     end

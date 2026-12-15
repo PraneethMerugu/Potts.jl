@@ -7,6 +7,7 @@
 #   CellPhase(f!)   f!(st, p, ctx, key, mcs, c)   for every cell c
 #   CopyPhase(dst => src)                           publish a double-buffered result
 #   HistoryPush(:name => source)                    ring-buffer snapshot
+#   HistoryFill(:name => source; filled)            a new cell's value into its ring
 #
 # Bulk-synchronous semantics: a phase that reads neighbours of a quantity it also updates
 # writes to a scratch array and is followed by a `CopyPhase`; this is what generated code
@@ -335,6 +336,93 @@ function _history_push!(backend, births::Part, st, ring, s, slot, depth, n)
 end
 
 """
+    HistoryFill(:name => (part, array); filled)
+
+A phase that writes the current value of each new cell into every slot of its ring
+`st.history.name`, the ring of a cell quantity that a [`HistoryPush`](@ref) fills at the
+MCS boundary.
+
+`filled` names an `Int32` vector `st.history.filled`, one entry per cell slot, that holds
+each slot's generation when its ring was last filled (start it as a copy of
+`st.cell.generation`). A slot whose generation differs holds a cell made since then: the
+phase writes its current value into every slot of its ring, then copies the generations
+into `filled`. Run it after each phase that makes cells (the lifecycle, a site
+conversion), so that a lag of a new cell reads its value at birth until its first push. The
+push keeps its own birth stamp, so at that push the ring still takes the boundary value
+in every slot.
+
+# Arguments
+- `:name => (part, array)`: the ring's name in `st.history`, and the source, for example
+  `:M_hist => (:cell, :M)`.
+
+# Keywords
+- `filled`: the name in `st.history` of the fill stamp.
+
+# Examples
+```julia
+history = (; M_hist = history_buffer(M, 2), born = copy(gen), filled = copy(gen))
+phases = Phases(;
+    after_mcs = (CorePotts.HistoryFill(:M_hist => (:cell, :M); filled = :filled),),
+    end_mcs = (HistoryPush(:M_hist => (:cell, :M); births = :born),),
+)
+```
+
+See also [`HistoryPush`](@ref), [`history_buffer`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+"""
+struct HistoryFill{D <: Part, S <: Part, F <: Part}
+    ring::D
+    src::S
+    filled::F
+end
+function HistoryFill(pair::Pair; filled::Symbol)
+    return HistoryFill(
+        Part((:history, pair.first)), Part(pair.second), Part((:history, filled))
+    )
+end
+
+# bounds: i ≤ n = m * length(gen), so c ≤ length(gen) = length(stamp) (checked on the
+# host); every slot ≤ depth, so each index ≤ length(ring)
+@inline function _history_fill_body!(i, ring, src, stamp, gen, depth, n, m)
+    c = (i - 1) ÷ m + 1
+    if @inbounds(stamp[c] != gen[c])
+        @inbounds v = src[i]
+        for s in 1:depth
+            @inbounds ring[i + (s - 1) * n] = v
+        end
+    end
+    return nothing
+end
+
+function (ph::HistoryFill)(st, p, ctx, key, mcs, backend)
+    ring, s, stamp = ph.ring(st), ph.src(st), ph.filled(st)
+    gen = st.cell.generation
+    size(ring)[1:(end - 1)] == size(s) || throw(
+        DimensionMismatch(
+            "history ring $(size(ring)) does not match its source $(size(s)) plus a " *
+                "depth axis"
+        )
+    )
+    (size(s, ndims(s)) == length(gen) == length(stamp)) || throw(
+        DimensionMismatch(
+            "the fill stamp ($(length(stamp))) and the cell quantity's last axis " *
+                "($(size(s, ndims(s)))) need one entry per cell slot ($(length(gen)))"
+        )
+    )
+    n = length(s)
+    n == 0 && return 0
+    depth = size(ring, ndims(ring))
+    Exec.launch!(
+        backend, _history_fill_body!, n, (ring, s, stamp, gen, depth, n, n ÷ length(gen))
+    )
+    _device_copy!(backend, stamp, gen)
+    return 1
+end
+
+"""
     history_slot(depth, mcs, lag) -> Int
 
 Return the ring-buffer slot that holds the value pushed `lag` MCS before MCS `mcs`, as
@@ -490,8 +578,8 @@ The synchronous phases of every MCS, and the order that `step!` runs them in.
 
 A phase is a callable `phase(st, p, ctx, key, mcs, backend)` that enqueues work without
 synchronizing: [`SitePhase`](@ref), [`CellPhase`](@ref), [`ModelPhase`](@ref),
-[`CopyPhase`](@ref), [`HistoryPush`](@ref), [`CellReduce`](@ref), [`HostPhase`](@ref),
-[`FieldPhase`](@ref) or [`ContactPhase`](@ref).
+[`CopyPhase`](@ref), [`HistoryPush`](@ref), [`HistoryFill`](@ref), [`CellReduce`](@ref),
+[`HostPhase`](@ref), [`FieldPhase`](@ref) or [`ContactPhase`](@ref).
 
 Without `mcs`, the order is `(before_mcs, SweepPhase(), after_mcs, LifecyclePhase(),
 end_mcs)`, and the positional forms mean the same. With an explicit `mcs`, the three role
