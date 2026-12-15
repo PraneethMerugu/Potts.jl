@@ -854,11 +854,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
     end
     for E in getfield(c, :site_terms)
         Eafter = lower(
-            if isempty(after[:target])
-                E
-            else
-                Symbolics.substitute(E, after[:target]; fold = Val(false))
-            end,
+            isempty(after[:target]) ? E : _replace_live(E, after[:target]),
             LowerEnv(
                 T, :site,
                 Dict{Symbol, Any}(
