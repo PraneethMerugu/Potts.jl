@@ -88,6 +88,8 @@ and throws an `ArgumentError` at the MCS's read point.
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: EVENT_DIVIDE
+
 julia> CorePotts.transitioning(EVENT_DIVIDE)
 17
 ```
@@ -139,6 +141,8 @@ daughter state rule runs. When no rule fires, return [`EVENT_NONE`](@ref) itself
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: EVENT_DIVIDE
 
 julia> CorePotts.ruled_event(EVENT_DIVIDE, 2)
 513
@@ -324,6 +328,10 @@ lc = Lifecycle(divide_big; normal = RandomPlane(), every = 10)
 ```
 
 See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE, CR}
     trigger::TR
@@ -568,6 +576,10 @@ lc = Lifecycle(trigger; sums = (SiteSum(:vsum, :v),))
 ```
 
 See also [`SiteMin`](@ref), [`recompute_site_sum`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct SiteSum{S, V} end
 SiteSum(sum::Symbol, values::Symbol) = SiteSum{sum, values}()
@@ -587,6 +599,10 @@ exact.
 - `values::Symbol`: the name of the site field (`st.site`), shaped like the ownership.
 
 See also [`SiteSum`](@ref), [`recompute_site_min!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct SiteMin{M, S, V} end
 SiteMin(min::Symbol, stale::Symbol, values::Symbol) = SiteMin{min, stale, values}()
@@ -725,6 +741,10 @@ A [`Lifecycle`](@ref) evaluates it in the state's float type, whatever `T` it wa
 - `T`: the float type (`Float64` when not given).
 
 See also [`AlongMajorAxis`](@ref), [`RandomPlane`](@ref), [`principal_axis`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct AlongMinorAxis{T} end
 AlongMinorAxis() = AlongMinorAxis{Float64}()
@@ -742,6 +762,10 @@ A [`Lifecycle`](@ref) evaluates it in the state's float type, whatever `T` it wa
 - `T`: the float type (`Float64` when not given).
 
 See also [`AlongMinorAxis`](@ref), [`RandomPlane`](@ref), [`principal_axis`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct AlongMajorAxis{T} end
 AlongMajorAxis() = AlongMajorAxis{Float64}()
@@ -791,6 +815,10 @@ This is the side of a bare normal. `SidedPlane(normal, CanonicalSide())` is the 
 `normal`.
 
 See also [`RandomSide`](@ref), [`SidedPlane`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct CanonicalSide end
 
@@ -803,6 +831,10 @@ with the dividing cell, as with [`CanonicalSide`](@ref). The coin is addressed b
 seed, the MCS and the cell number and generation, so it is the same on every backend.
 
 See also [`SidedPlane`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct RandomSide end
 
@@ -823,6 +855,10 @@ A division plane functor: the plane of `normal` (a functor such as
 ```julia
 lc = Lifecycle(divide_big; normal = SidedPlane(AlongMinorAxis(), RandomSide()))
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct SidedPlane{NO, S}
     normal::NO
@@ -950,6 +986,8 @@ cell), a coordinate axis is returned.
 A bar of three sites along axis 1:
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: init_moments
 
 julia> l = Lattice((5, 5)); σ = zeros(Int32, 5, 5); σ[2:4, 3] .= 1;
 
@@ -1227,6 +1265,8 @@ error). Lifecycle models preallocate capacity this way.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: with_capacity
 
 julia> st = with_capacity(initial_state(Int32[1 0; 2 2], [1, 2]), 4);
 

@@ -1,5 +1,9 @@
 # CorePotts
 
+> **Development disclosure:** Substantial portions of this codebase, tests, and
+> documentation were developed with generative-AI assistance and remain subject to
+> maintainer review.
+
 CorePotts is the numerical layer of Potts.jl: lattices, the cellular Potts state,
 `SequentialCPM` and `CheckerboardCPM`, problems, integrators, solutions, ensembles,
 callbacks, checkpoints and the GPU kernels. Potts generates the functions that CorePotts

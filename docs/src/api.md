@@ -1,12 +1,17 @@
 # [API](@id api)
 
-Every documented public name of the packages. Potts re-exports CorePotts, so
-`using Potts` is enough for everything in the first two sections.
+Every documented public name of the packages. Potts re-exports the CorePotts exports, so
+`using Potts` brings in the names of the Potts section and of the first CorePotts section.
+A public name that is not exported is written qualified (`CorePotts.EVENT_NONE`) or
+imported (`using CorePotts: EVENT_NONE`).
 
 ```@contents
 Pages = ["api.md"]
 Depth = 2
 ```
+
+Some names are experimental: they can change in a 0.x release without deprecation. Their
+docstrings say so, and the [Experimental API](@ref experimental-api) page lists them.
 
 ## Potts
 
@@ -89,7 +94,19 @@ callbacks and checkpoints.
 ```@autodocs
 Modules = [CorePotts]
 Private = false
-Filter = t -> !Main.corepotts_interface(t)
+Filter = t -> Main.corepotts_exported(t)
+```
+
+### Public, not exported
+
+The lattice and randomness primitives, the tracker hooks, the link-store hooks and the
+trigger codes that generated code and hand-written models call. Write them qualified
+(`CorePotts.with_capacity`) or import them.
+
+```@autodocs
+Modules = [CorePotts]
+Private = false
+Filter = t -> !Main.corepotts_exported(t) && !Main.corepotts_interface(t)
 ```
 
 ### Interface for model compilers

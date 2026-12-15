@@ -2,6 +2,10 @@
 
 @testsetup module CP_compartments
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: init_clusters, recompute_cluster_volume, recompute_cluster_surface,
+    cluster_surface_change, cluster_volume_delta, cluster_surface_delta,
+    commit_cluster_volume!, commit_cluster_surface!, contact_measure, EVENT_DIVIDE_CLUSTER,
+    EVENT_NONE, init_moments, with_capacity, EVENT_DIVIDE, EVENT_REMOVE
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

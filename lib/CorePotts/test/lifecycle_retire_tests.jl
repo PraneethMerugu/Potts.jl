@@ -4,7 +4,7 @@
 @testitem "RemoveTo: invalid arguments and states are refused" setup = [
     CP_lifecycle_pipeline,
 ] tags = [:corepotts, :lifecycle] begin
-    using CorePotts: RemoveTo
+    using CorePotts: RemoveTo, EVENT_NONE
     # every removed cell retires to the medium
     to(st, p, ctx, key, mcs, c, rule) = Int32(0)
     trigger(st, p, ctx, key, mcs, c) = EVENT_NONE

@@ -1,8 +1,9 @@
 # [Fields API](@id fields-api)
 
-Every exported name of LatticePDE: what `using LatticePDE` brings in. The public names
-that front ends and solver authors build on are on the
-[Developer reference](@ref fields-developer).
+Every exported name of LatticePDE: what `using LatticePDE` brings in, and `HEX`, the
+hexagonal geometry of a `Grid`, which is public, not exported
+(`geometry = LatticePDE.HEX`). The public names that front ends and solver authors build on
+are on the [Developer reference](@ref fields-developer).
 
 ```@contents
 Pages = ["api.md"]

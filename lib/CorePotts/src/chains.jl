@@ -33,6 +33,8 @@ by [`add_link!`](@ref add_link!).
 ```jldoctest
 julia> using CorePotts
 
+julia> using CorePotts: add_chain_link!, chain_next, chain_prev, chain_rank, empty_links
+
 julia> s = empty_links(2, 4);
 
 julia> add_chain_link!(s, 1, 2), add_chain_link!(s, 2, 3), add_chain_link!(s, 3, 1)
@@ -175,6 +177,10 @@ true
 ```
 
 See also [`menger_curvature`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function pivot_angle(::Type{T}, l::Lattice, p, q, n) where {T}
     return first(_triple_geometry(T, l, p, q, n))
@@ -209,6 +215,10 @@ julia> menger_curvature(Float64, l, (1.0, 1.0), (2.0, 2.0), (3.0, 1.0))  # R = 1
 ```
 
 See also [`pivot_angle`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function menger_curvature(::Type{T}, l::Lattice, p, q, n) where {T}
     return last(_triple_geometry(T, l, p, q, n))

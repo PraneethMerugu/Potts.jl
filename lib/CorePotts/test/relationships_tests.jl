@@ -2,6 +2,9 @@
 
 @testsetup module CP_relationships
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: link_delta, empty_links, add_link!, link_slot, remove_link!,
+    remove_incident!, init_moments, commit_volume!, commit_moments!, contact_delta,
+    volume_delta, EVENT_REMOVE, EVENT_DIVIDE, EVENT_NONE, with_capacity
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

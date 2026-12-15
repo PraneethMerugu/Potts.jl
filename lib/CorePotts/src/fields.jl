@@ -86,6 +86,10 @@ number of substeps, one copy brings the scratch buffer back.
   `key => name`.
 
 See also [`field_clamp`](@ref), `phase_context`, [`table_values`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct FieldPhase{K, G, AL, A, F, PR, SP}
     group::G

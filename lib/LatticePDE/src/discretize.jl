@@ -35,14 +35,14 @@ is refused, `BigFloat` included: kernels take isbits numbers only, so BigFloat s
 host-side setup (parameter defaults and values, rounded once to the compute type).
 After `discretize`, the eltype of `u0` (and Dual parameters) decide; see `remake`.
 
-A hexagonal grid (`Grid(dims; geometry = HEX)`, 2D, axial coordinates: the neighbors of
-`(q, r)` are `(q ± 1, r)`, `(q, r ± 1)`, `(q + 1, r − 1)` and `(q − 1, r + 1)`) lowers
-`laplacian(c)` to `2/(3h²) Σₙ (cₙ − c)` over the six neighbors (`h` the spacing of axis 1;
-the axes must have equal spacing). A neighbor outside the domain reads the site itself (zero
-flux); a neighbor outside the box reads the ghost of the face condition its link leaves
-through (a diagonal link `±(e₁ − e₂)` takes axis 1's face when it leaves along axis 1, else
-axis 2's), with the condition applied along the link in lattice units. Only `laplacian` is
-defined there.
+A hexagonal grid (`Grid(dims; geometry = LatticePDE.HEX)`, 2D, axial coordinates: the
+neighbors of `(q, r)` are `(q ± 1, r)`, `(q, r ± 1)`, `(q + 1, r − 1)` and `(q − 1, r + 1)`)
+lowers `laplacian(c)` to `2/(3h²) Σₙ (cₙ − c)` over the six neighbors (`h` the spacing of
+axis 1; the axes must have equal spacing). A neighbor outside the domain reads the site
+itself (zero flux); a neighbor outside the box reads the ghost of the face condition its
+link leaves through (a diagonal link `±(e₁ − e₂)` takes axis 1's face when it leaves along
+axis 1, else axis 2's), with the condition applied along the link in lattice units. Only
+`laplacian` is defined there.
 
 `domain` names a `Bool` input field (the variable `dom`, or its key `"dom"` or `:dom`) that
 marks an irregular domain inside the box; give its values like any input
@@ -234,6 +234,10 @@ a problem's parameters do.
 - `linearity::Dict`: the class of every rate term, by field key.
 - other fields: the Robin coefficients that vary by site or in time, and the blending
   coarse fields.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct CompiledField{N}
     program::Program{N}
@@ -697,6 +701,10 @@ IR handles). Map equations `Shift(t, 1)(c) ~ rhs` become kernels `map:c` that st
 in `c`; algebraic `K ~ expr` become kernels `aux:K`. Masked conditions declare a mask field
 `mask:c`, its predicate kernel and a node-value rule; face conditions become face rules
 (a face with no condition has zero flux).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function symbolic_discretize(
         sys::PDESystem, disc::LatticeDiscretization{N};

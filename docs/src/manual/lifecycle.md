@@ -12,7 +12,7 @@ side = s, x => rule, …`, or `normal = v` in place of `along = plane`:
 | `when` | a cell-scope condition: `volume`, cell variables, component variables, `mcs`, `rand()` |
 | `along` | a named plane: `minor_axis()` (the default: the plane contains the minor axis and cuts across the long axis), `major_axis()` (the plane contains the major axis and cuts along the long axis), or `RandomPlane()` (the plane through the centroid whose normal is a uniformly random unit vector, drawn for each division) |
 | `normal` | in place of `along`: the normal vector of the plane, one component per lattice axis: fixed `normal = (1.0, 0.0)` (the plane cuts across the x axis), a cell vector `normal = o` (for `@variables o(cell)[1:2]`) or `normal = centroid() .- c₀`, an expression of the cell `normal = (cos(θ), sin(θ))`, or drawn from a set `normal = rand(((1, 0), (0, 1)))`; only the direction counts, so the vector needs no `normalize` |
-| `side` | which side of the plane the daughter takes: `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to: the `normal` vector, or for a named plane the principal axis across it, the major axis for `minor_axis()` and the minor axis for `major_axis()`, or the drawn normal for `RandomPlane()`; a drawn normal points either way with equal probability, so with `RandomPlane()` both sides give the same distribution of divisions, but `RandomSide()` adds a coin, so for one seed the divisions differ) |
+| `side` | which side of the plane the daughter takes (experimental): `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to: the `normal` vector, or for a named plane the principal axis across it, the major axis for `minor_axis()` and the minor axis for `major_axis()`, or the drawn normal for `RandomPlane()`; a drawn normal points either way with equal probability, so with `RandomPlane()` both sides give the same distribution of divisions, but `RandomSide()` adds a coin, so for one seed the divisions differ) |
 | `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `rand(set)`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter; a value that reads `daughter` is evaluated for each daughter with its own state (`daughter` is 1 for the cell that keeps the number, 2 for the new cell) |
 | `x => Halve()` | halve the parent's `x` between the daughters |
 | `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
@@ -243,6 +243,9 @@ These rules apply:
 
 ## Creation: `@create`
 
+`@create` is experimental: it can change in a 0.x release (see [Experimental
+API](@ref experimental-api)).
+
 A creation rule makes a new cell of kind `k` from the sites of a ball. The rule reads
 `@create k [Every(n)] when = condition, at = Sphere(center, r), frozen = :skip`, followed
 by state rules `x => value`:
@@ -288,6 +291,9 @@ These rules apply:
   clusters, cannot use `@create`.
 
 ## Site conversion: `@convert_sites`
+
+`@convert_sites`, `transfer` and `created` are experimental: they can change in a 0.x
+release (see [Experimental API](@ref experimental-api)).
 
 A site conversion pass moves single sites from one cell to another. Each candidate site
 converts independently, with a probability. Use it when part of a cell changes, for
@@ -422,8 +428,8 @@ sol = solve(PottsProblem(apoptosis, op, (0, 100); seed = 1), SequentialCPM(); sa
 ```
 
 Cells 1 and 2 are doomed at MCS 20 and gone soon after. A dead cell has volume 0 and drops out of
-energies, folds and plots. Its number becomes free: a later division may reuse it for a
-daughter (which starts from the parent's state), so count deaths when they happen, for
-example with a `model` variable updated in `@after_mcs` (see [Tutorial 3](@ref
-tutorial-growth)), not by counting empty cells in a saved state. `@constraint no_extinction` forbids
+energies, folds and plots. Its slot keeps volume 0 until a division or a new cell (`@create`,
+`@convert_sites`) reuses it. A daughter in a reused slot starts from the parent's state. So
+count deaths when they happen, for example with a `model` variable updated in `@after_mcs`
+(see [Tutorial 3](@ref tutorial-growth)), not by counting empty cells in a saved state. `@constraint no_extinction` forbids
 the copies that would empty a cell, for models in which cells must not die.

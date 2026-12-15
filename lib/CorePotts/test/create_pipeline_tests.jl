@@ -3,6 +3,7 @@
 
 @testsetup module CP_create
 using Test, CorePotts
+using CorePotts: EVENT_NONE
 using CorePotts: CreateCells, centroid_position
 include("shared/gg_model.jl")
 include("shared/lifecycle.jl")

@@ -59,6 +59,10 @@ true
 ```
 
 See also [`RandomPoints`](@ref), [`Eden`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 layer_rng(seed::Integer) = (_check_seed(seed, "layer_rng"); StableRNG(UInt64(seed)))
 function layer_rng(seed::Integer, stream::Union{Symbol, AbstractString})

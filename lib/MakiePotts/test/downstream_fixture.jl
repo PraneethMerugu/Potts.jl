@@ -1,6 +1,8 @@
 module DownstreamFixture
 
 using MakiePotts
+using MakiePotts: AbstractPottsRenderFrame, RenderProvenance, RenderChannelKey,
+    AbstractPottsEncoding, ContinuousEncoding, EncodedPottsFrame
 import MakiePotts: available_channels, cell_metadata, frame_channel, encode_frame,
     LegendEntry
 import MakiePotts: encoding_kind, encoding_label, frame_geometry, frame_mcs

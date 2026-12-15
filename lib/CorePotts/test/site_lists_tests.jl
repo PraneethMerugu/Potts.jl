@@ -6,6 +6,7 @@
 
 @testsetup module CP_site_lists
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: EVENT_REMOVE, EVENT_NONE
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

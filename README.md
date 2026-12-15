@@ -1,5 +1,9 @@
 # Potts.jl
 
+> **Development disclosure:** Substantial portions of this codebase, tests, and
+> documentation were developed with generative-AI assistance and remain subject to
+> maintainer review.
+
 [![Code Style: SciML](https://img.shields.io/static/v1?label=code%20style&message=SciML&color=9558b2&labelColor=389826)](https://github.com/SciML/SciMLStyle)
 [![ColPrac: Contributor's Guide on Collaborative Practices for Community Packages](https://img.shields.io/badge/ColPrac-Contributor's%20Guide-blueviolet)](https://github.com/SciML/ColPrac)
 
@@ -16,7 +20,7 @@ sol = solve(prob, SequentialCPM(); saveat = 2)
 record_potts("cell_sorting.mp4", sol; framerate = 15) # a video of the sorting
 ```
 
-This repository holds four Julia packages:
+This repository holds six Julia packages:
 
 | Package | Path | What it is |
 |---|---|---|
@@ -24,21 +28,25 @@ This repository holds four Julia packages:
 | **CorePotts** | `lib/CorePotts` | The numerical layer: lattices, `SequentialCPM` and `CheckerboardCPM`, solutions, ensembles, callbacks, GPU kernels |
 | **PottsModels** | `lib/PottsModels` | Published models as ordinary `@potts_model` constructors, with reproductions |
 | **MakiePotts** | `lib/MakiePotts` | Plotting of states and solutions with Makie |
+| **LatticePDE** | `lib/LatticePDE` | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice |
+| **LatticeFields** | `lib/LatticeFields` | The field grids, stencils and solvers that LatticePDE and CorePotts use |
 
 ## Install
 
-The packages are not registered yet. With Julia 1.12:
+With Julia 1.12 or 1.13, in a folder for your work:
 
 ```bash
-git clone https://github.com/PraneethMerugu/Potts.jl
+julia --project=.   # this folder's project, not the global environment
 ```
 
 ```julia
 using Pkg
-Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts")])
-Pkg.add("CairoMakie")   # a Makie backend, for figures and videos
+Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
+Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on its own
 ```
+
+`Pkg.add` compiles the packages for several minutes before it returns. To work on Potts.jl
+itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 GPU runs use any KernelAbstractions backend (Metal is tested): load the backend package and
 pass `backend = MetalBackend()` to `solve`.

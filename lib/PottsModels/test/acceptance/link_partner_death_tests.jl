@@ -41,6 +41,7 @@
 @testsetup module LinkPartnerDeathSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
+using Potts.CorePotts: remove_incident!
 const PARTNER_K = 2.0
 const ELL = 12.0
 @potts_model PartnerPair begin

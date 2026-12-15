@@ -105,7 +105,7 @@ predecessor and one successor, so its capacity is 2.
 | `next(chain, c)` | the successor of cell `c`, or 0 for a tail |
 | `rank(chain, c)` | the position of `c` in its chain: 1 for a head (and for a cell in no link); each read walks the chain, one step per member ahead of `c` |
 | `linked(chain, a, b)` | whether `a` and `b` are linked (any relationship) |
-| `angles(chain) => E` | an energy summed over each member with both neighbors |
+| `angles(chain) => E` (experimental) | an energy summed over each member with both neighbors |
 
 `prev` and `next` are references, as a `CellRef` variable is: read through them as
 `kind[prev(chain, id)]`, and test them with `alive(next(chain, id))`. All four read the

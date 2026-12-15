@@ -76,6 +76,10 @@ The paint so far, handed to `Potts.paint!(op::LayoutState, l, lat)`.
 constructs one. The fields are not public.
 
 See also [`AbstractLayout`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 mutable struct LayoutState{N}
     const ownership::Array{Int32, N}
@@ -122,6 +126,10 @@ Cell numbers are those of the paint so far. After the whole layout is painted,
 - `Int`: the new cell number, `ncells(op) + 1`.
 
 See also [`assign!`](@ref), [`ncells`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function new_cell!(op::LayoutState, kind)
     push!(op.kinds, kind)
@@ -147,6 +155,10 @@ two `assign!` calls, and `CorePotts.shift` maps a displaced site back.
 - `Int`: the number of sites written (1 for a site).
 
 See also [`new_cell!`](@ref), [`owner`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function assign!(op::LayoutState{N}, x::NTuple{N, Integer}, id::Integer) where {N}
     _assign_site!(op, CartesianIndex(x), _cell_id(op, id))
@@ -222,6 +234,10 @@ Return the cell that owns site `x` in the paint so far (0 is the medium).
 - `Int32`: the cell number at `x`.
 
 See also [`kindof`](@ref), [`assign!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 owner(op::LayoutState{N}, x::NTuple{N, Integer}) where {N} = op.ownership[x...]
 owner(op::LayoutState{N}, x::CartesianIndex{N}) where {N} = op.ownership[x]
@@ -239,6 +255,10 @@ Return the kind given to [`new_cell!`](@ref) for cell `id`.
 - The kind, as passed to `new_cell!`.
 
 See also [`owner`](@ref), [`ncells`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 kindof(op::LayoutState, id::Integer) = op.kinds[id]
 
@@ -256,6 +276,10 @@ This is not `CorePotts.ncells`, which counts the cells of a simulation state.
 - `Int`: the number of cells allocated, including cells that own no site yet.
 
 See also [`new_cell!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 ncells(op::LayoutState) = length(op.kinds)
 
@@ -284,6 +308,10 @@ outside a layer's `paint!`.
 - `nothing`.
 
 See also [`layout`](@ref), [`AbstractLayout`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function record!(
         op::LayoutState; requested::Integer, painted::Integer, misses::Integer = 0,
@@ -327,6 +355,10 @@ Call it from a layer's `paint!`. A second call for the same cell overwrites the 
 - `nothing`. Throws an `ArgumentError` when called outside a layer's `paint!`.
 
 See also [`Group`](@ref), [`layout`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function set_column!(op::LayoutState, name::Symbol, id::Integer, value)
     op.layer == 0 &&
@@ -377,6 +409,10 @@ state during a run, use `CorePotts.add_link!` instead.
 - `nothing`. Throws an `ArgumentError` when called outside a layer's `paint!`.
 
 See also [`Chains`](@ref), [`Rod`](@ref), [`set_column!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function link!(op::LayoutState, name::Symbol, a::Integer, b::Integer)
     op.layer == 0 &&
@@ -420,6 +456,10 @@ Return whether axis `d` of the lattice that a layout is painted on is periodic.
 - `Bool`: `true` when axis `d` is periodic.
 
 See also [`indomain`](@ref), [`AbstractLayout`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 isperiodic(lat::LatticeSpec, d::Integer) = _periodic(lat)[d]
 
@@ -439,6 +479,10 @@ Without a domain, every lattice site is in the domain. Unlike CorePotts'
 - `Bool`: `true` when `x` is a lattice site in the domain.
 
 See also [`isperiodic`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function indomain(lat::LatticeSpec{N}, x::NTuple{N, Integer}) where {N}
     return indomain(lat, CartesianIndex(x))
@@ -714,6 +758,10 @@ may report with [`record!`](@ref). Call it only from another layer's `paint!`;
 - Anything: the return value is ignored.
 
 See also [`AbstractLayout`](@ref), [`layout`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function paint! end
 
@@ -1636,6 +1684,10 @@ julia> Potts.points([Potts.Center()], (10, 10))
 ```
 
 See also [`RandomPoints`](@ref), [`Center`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function points(pattern, x)
     lat = _layout_spec(x)

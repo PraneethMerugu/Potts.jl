@@ -1,5 +1,6 @@
 using CairoMakie
 using MakiePotts
+using MakiePotts: RenderProvenance, legend_entries, assert_render_frame_conformance
 import Makie
 include(joinpath(@__DIR__, "downstream_fixture.jl"))
 using .DownstreamFixture

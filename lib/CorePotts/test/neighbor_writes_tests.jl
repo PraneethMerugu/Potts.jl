@@ -7,6 +7,7 @@
 
 @testsetup module CP_neighbor_writes
 using Test, CorePotts, StaticArrays
+using CorePotts: commit_volume!
 using SciMLBase: remake
 using CorePotts: coordinates, linear_index, shift
 include("shared/gg_model.jl")

@@ -32,6 +32,10 @@ A writer implements:
 To be read back by [`PottsFrames`](@ref), a writer or a reader object implements
 [`frame_times(source)`](@ref frame_times) and [`read_frame(source, i)`](@ref read_frame).
 [`FrameFile`](@ref) is the built-in writer and reader.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 abstract type AbstractFrameWriter end
 
@@ -55,6 +59,10 @@ earlier run at the path.
 - `nothing`.
 
 See also [`write_frame!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function open_frames!(w, u)
     return _no_frame_method(:open_frames!, w)
@@ -79,6 +87,10 @@ missing method. For a [`FrameFile`](@ref), the method comes from the JLD2 extens
 - `nothing`.
 
 See also [`open_frames!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function write_frame!(w, t, u)
     return _no_frame_method(:write_frame!, w)

@@ -48,6 +48,10 @@ w = [PottsModels.Analysis.chain_width(u.ownership) for u in sol.u]  # w[1] = 5 C
 ```
 
 See also [`openvt_chain`](@ref), [`openvt_release`](@ref), [`spring_dashpot_width`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @potts_model OpenVTChain begin
     @structural_parameters begin
@@ -103,6 +107,10 @@ julia> size(u0[1].second), length(u0[2].second)
 ```
 
 See also [`OpenVTChain`](@ref), [`openvt_release`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function openvt_chain(n::Integer = 11)
     n in (11, 21) || throw(ArgumentError("openvt_chain: n must be 11 or 21, got $n"))
@@ -139,6 +147,10 @@ true
 ```
 
 See also [`OpenVTChain`](@ref), [`openvt_chain`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function openvt_release(at::Integer = 100)
     # a parameter write: the state is unchanged, so no save of its own (`saveat` saves MCS
@@ -191,6 +203,10 @@ true
 ```
 
 See also [`OpenVTChain`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function spring_dashpot_width(
         t::Real; n::Integer = 11, rate::Real = 18.2816647214633,

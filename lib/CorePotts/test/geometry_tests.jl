@@ -2,6 +2,8 @@
 
 @testsetup module CP_geometry
 using Test, CorePotts, StaticArrays, Statistics, Random
+using CorePotts: min_image, init_moments, centroid_shift, recompute_site_min!,
+    recompute_site_sum, commit_volume!, commit_site_sum!, commit_site_min!
 using SciMLBase: SciMLBase, ReturnCode, remake
 using CorePotts: RNGKey, draw, uniform, bounded, stream_id, cell_entity, coordinates,
     linear_index, shift

@@ -223,8 +223,8 @@ struct _Count end
 Base.nameof(::_Count) = :count
 Base.show(io::IO, ::_Count) = print(io, "count")
 
-# `randn()` (two words of the draw at local index 0) and the bounded form (`bounded_normal`,
-# its status word in the model state), lowered like `rand()` (lower.jl)
+# `randn()` (two words of the draw at local index 0) and the bounded form
+# (`bounded_gaussian`, its status word in the model state), lowered like `rand()` (lower.jl)
 function _lower_normal(op, args, env)
     haskey(env.bind, :__draw) ||
         throw(PottsCompileError("`randn()` is only available in updates, equations, \
@@ -234,10 +234,10 @@ function _lower_normal(op, args, env)
         "Potts.draw.$(SymbolicUtils.unwrap_const(_unwrap(args[1])))"
     )
     op === random_normal &&
-        return :(CorePotts.normal($(env.T), CorePotts.draw($key, $mcs, $entity, $stream)))
+        return :(CorePotts.gaussian($(env.T), CorePotts.draw($key, $mcs, $entity, $stream)))
     μ, σ, lo = map(a -> lower(a, env), args[2:4])
     return :(
-        CorePotts.bounded_normal(
+        CorePotts.bounded_gaussian(
             $(env.T), $key, $mcs, $entity, $stream, $μ, $σ, $lo,
             st.model.$(CorePotts.MODEL_STATUS)
         )

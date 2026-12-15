@@ -1,6 +1,9 @@
 # Definitions of contact_pairs_tests.jl that the device items use: a Graner–Glazier model
 # that keeps the moments and the per-pair contact store, and an independent brute-force
 # oracle of the store from σ.
+using CorePotts: min_image, pair_contacts, commit_volume!, commit_moments!,
+    commit_contact_pairs!, init_moments, contact_pair_state, ContactPairs, pair_slot,
+    pair_point
 using CorePotts.KernelAbstractions: @kernel, @index
 
 # Brute force: for each cell c with an anchor column, every link (s, s′) with σ(s) = c, s′

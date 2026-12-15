@@ -58,6 +58,12 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
 - **Compound assignments.** `x += e` means `x ~ Pre(x) + e`; also `-=`, `*=`, `/=`.
 - **One equation per variable** in a phase: two updates of the same variable are an error
   that suggests `+=`. In an extension, an update of a variable replaces the base's.
+- **New and previous values.** In a phase, a bare `y` that the phase also updates reads
+  the new value of `y`, whatever the order of the lines: the update of `y` runs first.
+  This holds across sections of the same phase (two `@after_mcs` blocks) and across scopes
+  (a cell update that reads a model variable). `Pre(y)` reads the value before the phase.
+  A bare self-reference (`x ~ x + 1`) is the previous value, as `Pre(x)`. Updates that read
+  each other's new values in a cycle are an error when the model is built.
 - **Cell writes on `CheckerboardCPM`.** Two copies in flight at the same time can write the
   same cell (see [Choosing an algorithm](@ref manual-algorithms)). Each cell variable that
   `@on_copy` writes follows one rule, set by its writes:
@@ -204,7 +210,7 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   free, touching = sol[:free][end], sol[:touching_b][end]
   (corner = free[1], inner = free[6], b_contacts = touching[1:4])
   ```
-- **Neighbor cells.** Between sweeps (cell updates and cell equations, lifecycle conditions,
+- **Neighbor cells** (experimental). Between sweeps (cell updates and cell equations, lifecycle conditions,
   `@remove` destinations and values, `@transition` values, division planes, link rules,
   `@observed`), `neighbors(r)` is the fold domain of
   the distinct cells that touch the cell `r` names (`id`, a `CellRef`, a fold's cell) over

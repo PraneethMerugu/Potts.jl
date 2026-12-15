@@ -82,8 +82,24 @@ New pieces:
 - `@drive Chemotaxis(c; strength = χ)` biases copies towards higher `c` (more below).
 - The periodic `y` axis is the lattice's: every field takes the lattice's boundary.
 
+!!! note "Two sets of `@parameters` and `@variables`"
+    The `@parameters` and `@variables` lines outside `@potts_model` are ModelingToolkit's
+    macros, which `using Potts.Fields` brings in. They make the symbolic names of the
+    `PDESystem`: `@parameters Dc = 1.0` binds the Julia name `Dc` to a parameter with the
+    default 1.0, and `@variables c(..)` declares a function of time and space. The
+    `@parameters` and `@variables` sections inside `@potts_model` are Potts syntax. They
+    declare the model's own parameters and its cell, site and model variables, such as
+    `V₀ = 25.0` or `clock(cell) = 0.0`. `@fields` makes the parameters of the `PDESystem`
+    model parameters. The section [Cells that secrete](#Cells-that-secrete) runs
+    `@parameters Dc = … s = … k = …` again for a second `PDESystem`. That gives the Julia
+    names new defaults for the new system. It does not change `strip`.
+
+The field's time `t` advances by `mcs_duration` per MCS (Monte Carlo step; default 1, set
+in `@sweep`). So here `Dc` is in squared site spacings per MCS and `k` is per MCS (see the
+[FAQ](@ref faq) and [Sweep](@ref manual-sweep)).
+
 The problem must say how to integrate the field. `ExplicitEuler(substeps = 8, lower_bound = 0.0)`
-takes 8 explicit Euler time steps per MCS (Monte Carlo step). It clips negative values:
+takes 8 explicit Euler time steps per MCS. It clips negative values:
 
 ```@example chemo
 @named gradient = Gradient()
@@ -104,6 +120,13 @@ ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "c (mean over y)")
 lines!(ax, 1:80, vec(sum(c_end; dims = 2)) ./ 40)
 fig
 ```
+
+`c_end[i, j]` is the value at site `(i, j)`. The cells can read the field too: in an
+update, `integral(c) / volume` is the mean of `c` over a cell's sites. For example, a cell
+variable `c_in(cell) = 0.0` with `@after_mcs c_in ~ integral(c) / volume` follows the
+chemical that each cell sees. In the default order of an MCS the fields step after
+`@after_mcs`, so `c_in` reads the field of the MCS before (see [Updates](@ref
+manual-updates) and [Sweep](@ref manual-sweep)).
 
 !!! note "How many substeps"
     An explicit time step is stable only if it is short enough for the diffusion
@@ -164,7 +187,9 @@ fig
 - `new`, the cell gaining the target;
 - `old`, the cell losing it.
 
-Print the model to see what `Chemotaxis(c; strength = χ)` expands to:
+Print the model to see what `Chemotaxis(c; strength = χ)` expands to. In a script, write
+`display(gradient)`: `println(gradient)` prints only one line,
+`PottsSystem(gradient, 80×40, 1 cell kind)`.
 
 ```@example chemo
 gradient

@@ -38,6 +38,10 @@ InsertUntil(Bar(6, 2); kinds = [:fiber], density = 0.3, seed = 1)
 ```
 
 See also [`Rod`](@ref), [`Fibers`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Bar
     length::Float64
@@ -80,6 +84,10 @@ InsertUntil(Rod(8; length = 3, width = 2, link = :chain); kinds = [:segment], de
 ```
 
 See also [`Chains`](@ref), [`Bar`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Rod
     n::Int
@@ -528,6 +536,10 @@ overlay(Fill(:fluid), Fibers(:matrix; length = 6, width = 2, angles, density = 0
 ```
 
 See also [`Bar`](@ref), [`Fill`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Fibers{K} <: AbstractLayout
     kind::K
@@ -619,6 +631,10 @@ Chains(u; segments = 12, width = 2, kinds = [:segment], link = :chain)
 ```
 
 See also [`Rod`](@ref), [`link!`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Chains{K} <: AbstractLayout
     paths::Vector{Vector{Point}}

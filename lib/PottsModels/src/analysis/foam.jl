@@ -44,6 +44,10 @@ julia> stored_energy(σ, lattice; neighborhood = VonNeumann(1))
 ```
 
 See also [`side_counts`](@ref), [`topology_moments`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function stored_energy(
         σ::AbstractArray{<:Integer, N}, lat::Lattice{N}; neighborhood = NeighborOrder(4),
@@ -153,6 +157,10 @@ julia> side_counts(σ, lattice)
 ```
 
 See also [`topology_distribution`](@ref), [`topology_moments`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function side_counts(σ::AbstractArray, lat::Lattice; neighborhood = VonNeumann(1))
     return length.(cell_graph(σ, lat; neighborhood))
@@ -187,6 +195,10 @@ julia> topology_distribution([5, 6, 6, 7])
 ```
 
 See also [`central_moment`](@ref), [`topology_moments`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function topology_distribution(n::AbstractVector{<:Integer})
     isempty(n) && throw(ArgumentError("topology_distribution: no bubbles"))
@@ -233,6 +245,10 @@ julia> central_moment([5, 6, 6, 7])
 ```
 
 See also [`topology_moments`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function central_moment(x::AbstractVector{<:Real}, m::Integer = 2)
     isempty(x) && throw(ArgumentError("central_moment: no values"))
@@ -275,6 +291,10 @@ julia> topology_moments(σ, lattice)
 ```
 
 See also [`side_counts`](@ref), [`central_moment`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function topology_moments(
         σ::AbstractArray{<:Integer}, lat::Lattice;
@@ -326,6 +346,10 @@ julia> contact_changes([[2], [1]], [[3], Int[], [1]])
 ```
 
 See also [`t1_events`](@ref), [`cell_graph`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function contact_changes(prev::AbstractVector, next::AbstractVector)
     lost = Tuple{Int, Int}[]
@@ -378,6 +402,10 @@ julia> t1_events(prev, next), t1_events(prev, next; unit = :pairs)
 ```
 
 See also [`contact_changes`](@ref), [`mean_t1`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function t1_events(prev::AbstractVector, next::AbstractVector; unit::Symbol = :t1)
     unit in (:t1, :pairs, :bubbles) ||
@@ -483,6 +511,10 @@ julia> power_spectrum([1, -1, 1, -1])
 ```
 
 See also [`spectral_exponent`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function power_spectrum(x::AbstractVector{<:Real}; dt::Real = 1)
     L = length(x)
@@ -528,6 +560,10 @@ julia> spectral_exponent([1, 10, 100], [1, 0.01, 0.0001], (1, 100))
 ```
 
 See also [`power_spectrum`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function spectral_exponent(f::AbstractVector{<:Real}, S::AbstractVector{<:Real}, range)
     length(f) == length(S) ||
@@ -591,6 +627,10 @@ julia> mean_t1([1.0, 2.0, 1.0], 100, 0.5)
 ```
 
 See also [`t1_events`](@ref), [`yield_strain`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function mean_t1(N::AbstractVector{<:Real}, bubbles::Real, strain::Real)
     bubbles > 0 || throw(ArgumentError("mean_t1: bubbles must be positive, got $bubbles"))
@@ -631,6 +671,10 @@ julia> yield_strain([0.1, 0.2, 0.3], [0, 1, 3]; threshold = 2)
 ```
 
 See also [`mean_t1`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function yield_strain(
         strain::AbstractVector{<:Real}, N::AbstractVector{<:Real}; threshold::Real = 1,

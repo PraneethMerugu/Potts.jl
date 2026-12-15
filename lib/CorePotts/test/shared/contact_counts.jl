@@ -1,4 +1,7 @@
 # Definitions of contact_counts_tests.jl that other test files use.
+using CorePotts: commit_volume!, commit_moments!, commit_contact_count!, EVENT_TRANSITION,
+    EVENT_DIVIDE, EVENT_NONE, init_moments, recompute_contact_count, with_capacity,
+    ContactCounts, ContactCount
 function cc_brute(σ, kind, lat, rel, kinds, n)
     out = zeros(Int32, n)
     for i in 1:nsites(lat)

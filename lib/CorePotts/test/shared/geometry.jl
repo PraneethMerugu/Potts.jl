@@ -1,4 +1,5 @@
 # Definitions of geometry_tests.jl that other test files use.
+using CorePotts: min_image, commit_volume!, commit_moments!, init_moments
 using LinearAlgebra: eigvals, Symmetric
 
 """Brute-force geometry of cell c: unwrapped around its first site (cells < half box)."""

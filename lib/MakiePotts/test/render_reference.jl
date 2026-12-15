@@ -1,5 +1,6 @@
 using CairoMakie
 using MakiePotts
+using MakiePotts: CellChannelKey
 
 CairoMakie.activate!(type = "png")
 

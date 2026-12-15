@@ -7,6 +7,7 @@
 
 @testsetup module CP_division_plane
 using Test, CorePotts
+using CorePotts: EVENT_NONE, EVENT_DIVIDE
 using CorePotts: RNGKey, draw, stream_id, cell_entity, _plane, _daughter_side, random_side,
     RuledPlane, ruled_event
 include("shared/gg_model.jl")

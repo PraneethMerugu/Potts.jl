@@ -11,9 +11,27 @@ abstract type AbstractPottsRenderFrame{N} end
     MediumSite = 0x02
     ObstacleSite = 0x03
 end
-@doc "A lattice site owned by a finite, generation-aware cell." CellSite
-@doc "A mutable lattice site owned by a medium domain." MediumSite
-@doc "An immutable lattice site owned by a medium domain." ObstacleSite
+@doc """
+A lattice site owned by a finite, generation-aware cell.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+""" CellSite
+@doc """
+A mutable lattice site owned by a medium domain.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+""" MediumSite
+@doc """
+An immutable lattice site owned by a medium domain.
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+""" ObstacleSite
 
 """
     RenderOwner(kind, id)
@@ -44,6 +62,10 @@ true
 ```
 
 See also [`owner_at`](@ref), [`RenderCellIdentity`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct RenderOwner
     kind::RenderOwnerKind
@@ -91,6 +113,10 @@ false
 ```
 
 See also [`RenderCellMetadata`](@ref), [`CellChannelKey`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct RenderCellIdentity
     id::UInt32
@@ -141,6 +167,10 @@ julia> RenderCellMetadata(RenderCellIdentity(4, 1), 2).label
 ```
 
 See also [`cell_metadata`](@ref), [`PottsRenderFrame`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct RenderCellMetadata
     identity::RenderCellIdentity
@@ -208,6 +238,10 @@ julia> RenderGeometry((4, 3); spacing = (0.5, 0.5)).spacing
 ```
 
 See also [`frame_geometry`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct RenderGeometry{N, T <: AbstractFloat}
     size::NTuple{N, Int}
@@ -332,6 +366,8 @@ None public. Use the accessors above.
 ```jldoctest
 julia> using MakiePotts
 
+julia> using MakiePotts: frame_mcs
+
 julia> c, m = RenderOwner(CellSite, 1), RenderOwner(MediumSite, 1);
 
 julia> cell = RenderCellMetadata(RenderCellIdentity(1, 1), 1);
@@ -343,6 +379,10 @@ julia> frame_mcs(frame), frame_size(frame)
 ```
 
 See also [`renderframe`](@ref), [`render_frame_conformance`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct PottsRenderFrame{
         N, O <: AbstractArray{RenderOwner, N},
@@ -673,6 +713,8 @@ that throws is reported as an issue, not rethrown (except for fatal errors such 
 
 ```jldoctest
 julia> using MakiePotts
+
+julia> using MakiePotts: render_frame_conformance
 
 julia> m = RenderOwner(MediumSite, 1);
 

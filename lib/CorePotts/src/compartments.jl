@@ -31,6 +31,10 @@ julia> cluster_of(cell, 2), cluster_of(cell, 0)
 ```
 
 See also [`same_cluster`](@ref), [`init_clusters`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline cluster_of(cell, c) = c == 0 ? Int32(0) : @inbounds cell.cluster[c]
 
@@ -60,6 +64,10 @@ julia> same_cluster(cell, 1, 2), same_cluster(cell, 1, 3), same_cluster(cell, 0,
 ```
 
 See also [`cluster_of`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 @inline function same_cluster(cell, a, b)
     return a != 0 && b != 0 &&
@@ -96,6 +104,8 @@ lowest live member of the same kind if there is one.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: init_clusters
 
 julia> σ = Int32[1 2; 3 0]; l = Lattice((2, 2); boundary = Closed());
 
@@ -259,6 +269,8 @@ A volume constraint on clusters, with target volume 4 and strength 2. The copy m
 site from cluster 3 (volume 1) to cluster 1 (volume 2):
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: cluster_volume_delta
 
 julia> cell = (; cluster = Int32[1, 1, 3], cluster_volume = Int32[2, 0, 1]);
 

@@ -163,7 +163,7 @@ julia> CorePotts.draw(k, 1, 5, s) == CorePotts.draw(k, 2, 5, s)
 false
 ```
 
-See also [`uniform`](@ref), [`normal`](@ref), [`bounded_normal`](@ref).
+See also [`uniform`](@ref), [`gaussian`](@ref), [`bounded_gaussian`](@ref).
 """
 @inline function draw(
         key::RNGKey, mcs::Integer, entity::Integer, stream::UInt32,
@@ -206,7 +206,7 @@ julia> CorePotts.uniform(Float32, 0xffffffff)
 0.99999994f0
 ```
 
-See also [`draw`](@ref), [`normal`](@ref).
+See also [`draw`](@ref), [`gaussian`](@ref).
 """
 @inline uniform(::Type{Float32}, x::UInt32) = (Float32(x >> 9) + 0.5f0) * Float32(0x1p-23)
 @inline uniform(::Type{Float64}, x::UInt32) = (Float64(x) + 0.5) * 0x1p-32
@@ -288,8 +288,8 @@ julia> CorePotts.cell_entity(3, 1)
 end
 
 """
-    normal(T, a::UInt32, b::UInt32) -> T
-    normal(T, words::NTuple{4, UInt32}) -> T
+    gaussian(T, a::UInt32, b::UInt32) -> T
+    gaussian(T, words::NTuple{4, UInt32}) -> T
 
 Return a standard normal value of float type `T` made from two random words.
 
@@ -313,19 +313,19 @@ julia> using CorePotts
 
 julia> w = CorePotts.draw(CorePotts.RNGKey(1), 0, 0, CorePotts.stream_id("x"));
 
-julia> CorePotts.normal(Float64, w) == CorePotts.normal(Float64, w[1], w[2])
+julia> CorePotts.gaussian(Float64, w) == CorePotts.gaussian(Float64, w[1], w[2])
 true
 ```
 
-See also [`uniform`](@ref), [`bounded_normal`](@ref).
+See also [`uniform`](@ref), [`bounded_gaussian`](@ref).
 """
-@inline function normal(::Type{T}, a::UInt32, b::UInt32) where {T <: AbstractFloat}
+@inline function gaussian(::Type{T}, a::UInt32, b::UInt32) where {T <: AbstractFloat}
     u1 = uniform(T, a)
     u2 = uniform(T, b)
     return sqrt(-2 * log(u1)) * cos(T(6.283185307179586) * u2)
 end
 
-"""Most attempts of a bounded normal draw (`bounded_normal`)."""
+"""Most attempts of a bounded normal draw (`bounded_gaussian`)."""
 const MAX_DRAW_ATTEMPTS = 64
 """
 Status bit: a bounded draw found no value above its bound in `MAX_DRAW_ATTEMPTS` attempts.
@@ -347,13 +347,13 @@ const STATUS_CONTACT_OVERFLOW = UInt32(16)
 Name of a model's optional status word in `st.model`, the `Symbol` `Symbol("#status")`.
 
 The status word is a 1-element `UInt32` array. A model's generated code sets bits in it,
-for example when a [`bounded_normal`](@ref) draw finds no value. The integrator reads it at
-each host read point, and a nonzero word ends the run with `ReturnCode.Failure`.
+for example when a [`bounded_gaussian`](@ref) draw finds no value. The integrator reads it
+at each host read point, and a nonzero word ends the run with `ReturnCode.Failure`.
 """
 const MODEL_STATUS = Symbol("#status")
 
 """
-    bounded_normal(T, key, mcs, entity, stream, μ, σ, lower, status) -> T
+    bounded_gaussian(T, key, mcs, entity, stream, μ, σ, lower, status) -> T
 
 Return `μ + σ z`, with `z` standard normal, redrawn while the value is `≤ lower`.
 
@@ -381,12 +381,12 @@ julia> using CorePotts
 
 julia> k = CorePotts.RNGKey(1); s = CorePotts.stream_id("MyModel.size");
 
-julia> CorePotts.bounded_normal(Float64, k, 0, 1, s, 10.0, 2.0, 5.0, nothing) > 5
+julia> CorePotts.bounded_gaussian(Float64, k, 0, 1, s, 10.0, 2.0, 5.0, nothing) > 5
 true
 
 julia> st = UInt32[0];
 
-julia> isnan(CorePotts.bounded_normal(Float64, k, 0, 1, s, 1.0, -1.0, 0.0, st))
+julia> isnan(CorePotts.bounded_gaussian(Float64, k, 0, 1, s, 1.0, -1.0, 0.0, st))
 true
 
 julia> st
@@ -394,15 +394,15 @@ julia> st
  0x00000004
 ```
 
-See also [`normal`](@ref), [`MODEL_STATUS`](@ref CorePotts.MODEL_STATUS).
+See also [`gaussian`](@ref), [`MODEL_STATUS`](@ref CorePotts.MODEL_STATUS).
 """
-@inline function bounded_normal(
+@inline function bounded_gaussian(
         ::Type{T}, key::RNGKey, mcs, entity, stream::UInt32, μ, σ, lower, status
     ) where {T}
     σ < 0 && (_set_status!(status, STATUS_DRAW_NEGATIVE_SD); return T(NaN))
     for k in 0:(MAX_DRAW_ATTEMPTS - 1)
         a, b, _, _ = draw(key, mcs, entity, stream, k)
-        x = T(μ) + T(σ) * normal(T, a, b)
+        x = T(μ) + T(σ) * gaussian(T, a, b)
         x > lower && return x
     end
     _set_status!(status, STATUS_DRAW_EXHAUSTED)
@@ -489,8 +489,8 @@ function _model_status(stats, model::NamedTuple)
     end
 end
 _model_status(stats, model) = UInt32(0)
-@inline function normal(::Type{T}, w::NTuple{4, UInt32}) where {T <: AbstractFloat}
-    return normal(
+@inline function gaussian(::Type{T}, w::NTuple{4, UInt32}) where {T <: AbstractFloat}
+    return gaussian(
         T, w[1],
         w[2]
     )

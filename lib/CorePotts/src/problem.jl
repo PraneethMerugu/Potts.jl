@@ -1853,6 +1853,10 @@ mask itself is always current.
 - The integrator.
 
 See also [`frozen_sites`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 refresh_frozen!(integ::PottsIntegrator) = (_refresh_frozen!(integ); integ)
 
@@ -1903,6 +1907,10 @@ mask) it is `prob.frozen`. Use it to draw a saved state's obstacles.
 ```julia
 mask = frozen_sites(prob, sol[end])
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function frozen_sites(prob::PottsProblem, u)
     kinds = frozen_kinds(prob.f.sys)
@@ -2468,6 +2476,10 @@ julia> st[StateIndex(:cell, :volume)]
  1
  2
 ```
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct StateIndex
     scope::Symbol

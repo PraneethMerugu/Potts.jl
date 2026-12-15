@@ -3,6 +3,9 @@ using Test
 using Aqua
 using CairoMakie
 using MakiePotts
+using MakiePotts: AbstractPottsRenderFrame, RenderProvenance, render_frame_conformance,
+    assert_render_frame_conformance, cell_metadata, encode_frame, encoding_kind,
+    ContinuousEncoding, frame_mcs
 using Random
 import Makie
 import CorePotts

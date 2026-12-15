@@ -54,6 +54,10 @@ Medium 1
 ```
 
 See also [`pottsplot`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function inspection_label(
         frame::AbstractPottsRenderFrame{2},

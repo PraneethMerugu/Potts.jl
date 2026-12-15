@@ -165,6 +165,10 @@ julia> keys(st.cell)
 ```
 
 See also [`CPMState`](@ref), [`PottsProblem`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function initial_state(
         σ::AbstractArray{<:Integer}, kinds::AbstractVector{<:Integer};
@@ -228,6 +232,10 @@ The algorithms build it and pass it to every model function as `prop`.
 - `new::Int32`: the cell that would gain the target (`0` = medium).
 
 See also [`CPMFunction`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct Proposal{N}
     target::Int
@@ -268,6 +276,10 @@ julia> Footprint(; read = 2).write
 ```
 
 See also [`CPMFunction`](@ref), [`CheckerboardCPM`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 Base.@kwdef struct Footprint
     read::Int = 1
@@ -346,6 +358,10 @@ f = CPMFunction(dH; temperature = (st, p, prop, ctx) -> 10.0)
 ```
 
 See also [`PottsProblem`](@ref), [`Footprint`](@ref), [`Phases`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO}
     delta_H::DH
@@ -831,6 +847,8 @@ other cells (including the medium). The medium itself has no entry.
 # Examples
 ```jldoctest
 julia> using CorePotts
+
+julia> using CorePotts: recompute_surface
 
 julia> l = Lattice((4, 4)); σ = zeros(Int32, 4, 4); σ[2:3, 2:3] .= 1;
 

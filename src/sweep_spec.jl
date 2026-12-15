@@ -39,6 +39,10 @@ first(H[1]), last(H[1])        # cells(…) => λ * (volume - V₀)^2
 ```
 
 See also [`Potts.drives`](@ref), [`Potts.updates`](@ref), [`Potts.PottsSweepSpec`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 function hamiltonian(sys::PottsSystem)
     return Pair{
@@ -80,6 +84,10 @@ Each is a Symbolics expression in the proposal scope (`source`, `target`, `old`,
 - `Vector{Any}`: the drive expressions; empty for a model without drives.
 
 See also [`Potts.hamiltonian`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 drives(sys::PottsSystem) = Any[_wrapped(_described(d.expr)) for d in _p(sys, :drives)]
 drives(c::CompiledPottsSystem) = drives(getfield(c, :authored))
@@ -138,6 +146,10 @@ u.eq
 ```
 
 See also [`Potts.hamiltonian`](@ref), [`Potts.Every`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 updates(sys::PottsSystem) = _UpdateRule[_update_rule(u) for u in _p(sys, :updates)]
 updates(c::CompiledPottsSystem) = updates(getfield(c, :authored))
@@ -185,6 +197,10 @@ spec.temperature
 ```
 
 See also [`Potts.hamiltonian`](@ref), [`Potts.inner`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct PottsSweepSpec
     hamiltonian::Vector{Pair{Any, Any}}
