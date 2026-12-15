@@ -273,12 +273,12 @@ function CorePotts.PottsProblem(
         )
     )
     key = CorePotts.RNGKey(seed, replica, repeat)
-    # the per-entity defaults read the problem's parameters (in `T`), as `remake` does
+    # every default reads the problem's parameters (in `T`), as `remake` does (D-401);
+    # the parameters themselves are the raw values rounded once (D-117)
     st = _track_layout(
         _ode_layout(
-            _initial_state(
-                c, opd, T, capacity, values, init; key, dvals = _parameter_dict(c, p)
-            ), c, spec
+            _initial_state(c, opd, T, capacity, _parameter_dict(c, p), init; key),
+            c, spec
         ), c, track
     )
     lat = core_lattice(_p(sys, :lattice))
@@ -1595,10 +1595,13 @@ function _valtext(v)
     return string(v, " (a ", T, ")")
 end
 
+# The state a problem starts from (before its at-init phases): every default, every
+# operating-point expression, the link payloads and the initialization (D-170) read the
+# parameter values `pvals` (the problem's, in `T`: D-401), and are stored in `T`
 function _initial_state(
         c::CompiledPottsSystem, opd, T, capacity,
         pvals = Dict{Any, Any}(), init = _init_options(nothing);
-        key::CorePotts.RNGKey, dvals = pvals
+        key::CorePotts.RNGKey
     )
     sys = getfield(c, :sys)
     haskey(opd, ownership) ||
@@ -1639,9 +1642,9 @@ function _initial_state(
         # default that draws `rand()` (cells) or reads `position` (sites) per entity, by
         # one compiled host function (D-397)
         v = if i.role === :cell && !given && _default_draws(i.default)
-            _drawn_column(c, i, kinds, dvals, key)
+            _drawn_column(c, i, kinds, pvals, key)
         elseif i.role === :site && !given && _reads_position(i.default)
-            _position_column(c, i, lat, dvals)
+            _position_column(c, i, lat, pvals)
         elseif i.role === :cell && !given && _kind_default(i.default)
             [
                 _evaluate(

@@ -492,6 +492,97 @@ end
     end
 end
 
+@testitem "defaults in a Float32 problem read its parameters in Float32 (D-401)" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "defaults in a Float32 problem read its parameters in Float32 (D-401)" begin
+        # each kind of value a state is built from, reading `c0 = 0.73` (not exact in
+        # Float32): a scalar default, a literal times a parameter, a kind-conditional
+        # default, a kind table, a computed parameter, an operating-point expression, an
+        # initialization condition (D-170), model and site defaults, a link payload
+        @potts_model RDF32All begin
+            @kinds medium A B
+            @parameters begin
+                c0 = 0.73
+                k0 = c0 / 7
+                g[kind] = [0.0, 0.33, 0.65]
+            end
+            @variables begin
+                w(cell) = c0 / 11
+                lit(cell) = 0.1 * c0
+                kc(cell) = ifelse(kind == A, c0 / 13, c0 / 17)
+                kt(cell) = g[kind] / 3
+                kp(cell) = k0 / 11
+                z(cell) = 0.0
+                yi(cell)
+                m(model) = c0 / 11
+                sv(site) = c0 / 11
+                rest(bond) = 12.0
+            end
+            @relationship bond(cell, cell) capacity = 2
+            @lattice Lattice((24, 24); neighborhood = Moore(1))
+            @energy begin
+                cells => (volume - 16.0)^2
+                links(bond) => 0.01 * (distance - rest)^2
+            end
+            @initialization_equations yi ~ c0 / 11
+            @sweep Metropolis(; temperature = 2.0)
+        end
+        sys = RDF32All(; name = :all)
+        c0 = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :c0)
+        op = [rr_op(); :bond => [(1, 2)]; :z => c0 / 11; :rest => c0 / 11]
+        kinds = [1, 2, 1, 2, 1, 2, 1, 2, 1]
+        col(prob, x) = Array(getproperty(prob.u0.cell, x))[1:9]
+        function payload(prob)
+            cell = prob.u0.cell
+            k = CorePotts.link_slot(CorePotts.link_store(cell, :bond), 1, 2)
+            return Array(cell.link_rest)[k, 1]
+        end
+        for T in (Float32, Float64)
+            prob = PottsProblem(sys, op, (0, 1); seed = 1, T)
+            c = prob.p.c0
+            @test c === T(0.73)
+            # computed parameters: still the raw values rounded once (D-117)
+            @test prob.p.k0 === T(0.73 / 7)
+            # `c0 / 11` divides in `T`; `0.1 * c0` multiplies in Float64 (a Float64
+            # literal) and rounds the result once
+            @test col(prob, :w) == fill(c / 11, 9)
+            @test eltype(col(prob, :w)) === T
+            @test col(prob, :lit) == fill(T(0.1 * Float64(c)), 9)
+            @test col(prob, :kc) == [k == 1 ? c / 13 : c / 17 for k in kinds]
+            @test col(prob, :kt) == [prob.p.g[k + 1] / 3 for k in kinds]
+            @test col(prob, :kp) == fill(prob.p.k0 / 11, 9)
+            @test col(prob, :z) == fill(c / 11, 9)
+            # the initialization solves in Float64 from the parameters in `T`, and rounds
+            # the solution once (in Float64, to the solver's tolerance)
+            if T === Float32
+                @test col(prob, :yi) == fill(T(Float64(c) / 11), 9)
+            else
+                @test col(prob, :yi) ≈ fill(c / 11, 9) rtol = 1.0e-12
+            end
+            @test prob.u0.model.m == [c / 11]
+            @test all(==(c / 11), prob.u0.site.sv)
+            @test payload(prob) === c / 11
+            # `remake(prob; u0 = op)` builds the same state, at this key and another
+            @test rd_same(remake(prob; u0 = op).u0, prob.u0)
+            @test rd_same(
+                remake(prob; u0 = op, seed = 2).u0,
+                PottsProblem(sys, op, (0, 1); seed = 2, T).u0
+            )
+        end
+        # negative controls: in Float32 each value differs from the value computed from the
+        # raw parameters and rounded once (as the constructor did before D-401), and the
+        # literal is not made a Float32
+        c, k0, g = 0.73f0, Float32(0.73 / 7), Float32[0.33, 0.65]
+        @test c / 11 != Float32(0.73 / 11)
+        @test Float32(Float64(c) / 11) != Float32(0.73 / 11)
+        @test Float32(0.1 * Float64(c)) != 0.1f0 * c
+        @test c / 13 != Float32(0.73 / 13) && c / 17 != Float32(0.73 / 17)
+        @test all(g ./ 3 .!= Float32.([0.33, 0.65] ./ 3))
+        @test k0 / 11 != Float32(0.73 / 7 / 11)
+    end
+end
+
 @testitem "random defaults: remake with another solver" setup = [
     RandomDefaultsSetup,
 ] tags = [:potts, :symbolic] begin
