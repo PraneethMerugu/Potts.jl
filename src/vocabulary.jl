@@ -1238,9 +1238,11 @@ end
 MCS `k` before the current one (the MCS boundary, after the lifecycle), read from a ring
 buffer of depth `k`. `x` reads variables, `volume`, `surface` and the moment descriptors
 (D-399), indexed by the term's own cells and sites; a site variable may also be read at a
-given site (`lag(q[232], 2)`), even one that a copy writes, since a copy changes its current
-value and not its ring. `lag(x, 1)` is `Pre(x)` unless `x` changed earlier in the same
-MCS. Before the run started, the lag is the initial value. A cell made during the run (a
+given site (`lag(q[232], 2)`), even one that a copy writes, and a contact, site, link,
+angle, interfaces or cluster term may read the lag of a cell variable that an on-copy
+update writes (`lag(y[owner], 2)`): a copy changes the current value and not the ring.
+`lag(x, 1)` is `Pre(x)` unless `x` changed earlier in the same MCS. Before the run
+started, the lag is the initial value. A cell made during the run (a
 division, `@create` or `@convert_sites`) starts its own history: it reads its value at birth
 until its first MCS boundary; after it, a lag that reaches back past that boundary reads the
 value there. Inside `divide!` and an `@create` `init!`, a new cell's lags read its current
