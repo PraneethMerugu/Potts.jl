@@ -157,11 +157,12 @@ every triple that contains either is evaluated again with both shifts and with t
 angle term reads parameters, the cell variables of its three cells that no `@on_copy`
 update writes (`stiffness[pivot]`), and their `volume`, `surface` and moment descriptors
 (`eccentricity[pivot]`), but no link variable and no references.
-Every solver runs a model with an angle term. `CheckerboardCPM` reads the centroids of
-the chain members live, on the CPU and on a GPU: a copy can read the centroid of a member
-that another block moves at the same time. Its energy change is exact when the copies of
-a phase run in order, on the CPU only: on one Julia thread, or when a phase has at most
-256 blocks ([How `CheckerboardCPM` works](@ref manual-algorithms-checkerboard)).
+Every solver runs a model with an angle term. `CheckerboardCPM` reads the centroids,
+`volume`, `surface` and moment descriptors of the chain members live, on the CPU and on
+a GPU: a copy can read these values of a member that another block changes at the same
+time. Its energy change is exact when the copies of a phase run in order, on the CPU
+only: on one Julia thread, or when a phase has at most 256 blocks ([How
+`CheckerboardCPM` works](@ref manual-algorithms-checkerboard)).
 
 `prev`, `next`, `rank`, `linked` and `angles` are vocabulary names, and `pivot`, `angle`
 and `curvature` are bound only in angle terms. None of the eight can name a parameter or a
