@@ -791,6 +791,9 @@ end
             bm(:secrete, 1); seed = 2, discretization = SecreteFD(), field_solver = Tsit5()
         )
         @test rd_same(q.u0, bd(2).u0)
+        # (the remade problem is on the discretized route: an unmasked model builds the
+        # same state on both routes, its functions differ)
+        @test q.f.fingerprint == bd(2).f.fingerprint != bm(:secrete, 2).f.fingerprint
         # a discretization is refused for a masked model (its problem would not apply the
         # masked condition at init)
         @test occursin(
@@ -840,6 +843,16 @@ end
             p1 = bc(case, 1)
             @test rd_same(remake(p1; seed = 2).u0, bc(case, 2).u0)
         end
+        # the masked refusal comes before the aux-field one
+        @test occursin(
+            "masked conditions on `c`",
+            arg_msg(
+                () -> PottsProblem(
+                    RDClamp(; name = :rc, case = :aux), opm, (0, 3);
+                    discretization = SecreteFD(), field_solver = Tsit5()
+                )
+            )
+        )
         # a discretization's refusal names every masked field (`u` and `w` mask each other)
         @test occursin(
             "masked conditions on `u`, `w`",

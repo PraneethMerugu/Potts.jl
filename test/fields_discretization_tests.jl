@@ -322,6 +322,10 @@ end
     )
     # (`remake` keeps the lattice field solver, which the discretization also refuses)
     @test occursin("masked conditions", cp_msg(() -> remake(pm; discretization = fd8)))
+    @test occursin(
+        "masked conditions on `c`",
+        cp_msg(() -> Potts.generated_code(mm; discretization = fd8, field_solver = Tsit5()))
+    )
     # control: a `LatticeDiscretization` of the model's own lattice is the fused lattice
     # fields, so the masked model builds, with the clamped initial state
     ld = LP.LatticeDiscretization(LP.Grid((8, 6)))
