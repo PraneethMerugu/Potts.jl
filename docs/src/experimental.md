@@ -107,6 +107,7 @@ it calls is experimental, as are the other CorePotts shape functions.
 | `CorePotts.Footprint` | The lattice distances that a model's copy-step functions read and write. |
 | `CorePotts.frozen_sites` | Return the frozen-site mask of state `u` for problem `prob`. |
 | `CorePotts.GeometricMean` | The geometric mean, a fold of `neighborhood_mean`. |
+| `CorePotts.HistoryFill` | A phase that writes the current value of each new cell into every slot of its ring `st.history.name`. |
 | `CorePotts.HistoryPush` | A phase that pushes the current value of a state array into the ring buffer `st.history.name`. |
 | `CorePotts.HostPhase` | Construct a phase that calls a function on host copies every `every` MCS. |
 | `CorePotts.initial_state` | Build a host `CPMState` from a site array and the kinds of its cells. |

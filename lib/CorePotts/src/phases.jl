@@ -368,6 +368,10 @@ phases = Phases(;
 ```
 
 See also [`HistoryPush`](@ref), [`history_buffer`](@ref).
+
+!!! warning "Experimental"
+    This name is experimental: it can change or be removed in any 0.x release, without
+    deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
 struct HistoryFill{D <: Part, S <: Part, F <: Part}
     ring::D

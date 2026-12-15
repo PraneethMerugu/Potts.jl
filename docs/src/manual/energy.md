@@ -169,12 +169,16 @@ end
   lag stays constant in a sweep that follows a division in the same MCS (`@schedule
   lifecycle, sweep`).
 - The state stores the MCS clock that the energies read. `total_energy(prob, u)` and
-  `energy_change` on a saved state read the same ring slots as the run did.
+  `energy_change` on a saved state read the same ring slots as the run did. To continue a
+  run from a saved state, start at its time: `remake(prob; u0 = sol.u[i], tspan =
+  (sol.t[i], t_end))`. With the original `tspan[1]`, the run resets the clock, and the
+  lags can read the ring slots of other MCS until the pushes write them again.
 - Each lagged quantity has one ring, as deep as its largest lag, pushed at every MCS
   boundary. The moment descriptors share the rings of `volume` and of the moment sums.
   `lag(surface, k)` turns on surface tracking.
-- Not available: references (`volume[3]`), `integral(…)`, `kind`, `centroid(…)`, and lags
-  in drives, constraints, `@on_copy` updates and the copy-scope temperature.
+- Not available: a read at a cell other than the term's own (`volume[partner]` with a
+  `CellRef` variable `partner`, or `volume[3]`), `integral(…)`, `kind`, `centroid(…)`, and
+  lags in drives, constraints, `@on_copy` updates and the copy-scope temperature.
 
 ## Compartments
 

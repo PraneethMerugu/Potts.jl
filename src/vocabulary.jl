@@ -1212,8 +1212,8 @@ buffer of depth `k`. `x` reads variables, `volume`, `surface` and the moment des
 (D-399), indexed by the term's own cells and sites. `lag(x, 1)` is `Pre(x)` unless `x`
 changed earlier in the same MCS. Before the run started, the lag is the initial value. A
 cell made during the run (a division, `@create` or `@convert_sites`) starts its own
-history: a cell made during the run reads its value at birth until its first MCS boundary;
-after it, a lag that reaches back past that boundary reads the value there. Inside
+history: it reads its value at birth until its first MCS boundary; after it, a lag that
+reaches back past that boundary reads the value there. Inside
 `divide!` and an `@create` `init!`, a new cell's lags read its current value; its birth
 value is fixed when the phase that made it ends. A division daughter does not inherit the
 mother's history. Lags are available where the MCS clock is: energies, updates, equations,
