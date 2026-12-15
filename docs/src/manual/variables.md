@@ -18,20 +18,32 @@ operating point: `:c => c0` (an array over the lattice for site and field variab
 vector over cells for cell variables, a number for any scope).
 
 A default or an operating-point value that reads parameters (`w(cell) = c0 / 11`,
-`:z => c0 / 11`) reads the problem's parameter values, in the problem's number type `T`.
-The result is stored in `T`, or for a field in its `lattice_storage`. The expression follows
-Julia's promotion rules, so a `Float32` problem does not make its literals `Float32`:
-`c0 / 11` divides `Float32(c0)` by 11 in `Float32`, while `0.1 * c0` is computed in
-`Float64` from `Float32(c0)` and then rounded to `Float32` (it is not `0.1f0 * c0`).
-Arithmetic among parameters runs in `T`, in the order of the stored expression (a sum may
-be reordered), so a `Float32` default can differ from the correctly rounded value by one
-unit in the last place: `(1 - φ_n - φ_l) * V` with `φ_n = 0.15`, `φ_l = 0.05` is stored as
-`1 - φ_l - φ_n` and gives `0.79999995f0` before the product, not `0.8f0`. A
-computed parameter (`k0 = c0 / 7`) is computed from the values as given and rounded once to
-`T`, and a default reads that rounded value. `@initialization_equations` read the same
-parameter values in `T`, widened to `Float64`, solve in `Float64` and round the solution
-once to `T`. `PottsProblem(sys, op, tspan)` and `remake(prob; u0 = op)` evaluate in the same
-way, so they build the same state.
+`:z => c0 / 11`) reads the problem's parameter values: the values as given, rounded once
+to the problem's number type `T`. Each value is widened to `Float64`, the expression is
+computed in `Float64`, and the result is rounded once to the variable's type: `T`, or for a
+field its `lattice_storage`. The rules are:
+
+- In a `Float32` problem with `c0 = 0.73`, `w` is `Float32(Float64(0.73f0) / 11)`.
+- A literal keeps its value: `0.1 * c0` is `0.1 * Float64(0.73f0)`, rounded once, not
+  `0.1f0 * c0`.
+- A field stored as `Float64` in a `Float32` problem is not rounded again. With
+  `c0 = 0.3` it starts at `0.30000001192092896` (`Float64(0.3f0)`), not at `0.3`.
+- A computed parameter (`k0 = c0 / 7`) is computed from the values as given and rounded
+  once to `T`. A default reads that rounded value.
+- `@initialization_equations` read the same values and solve in `Float64`.
+
+`PottsProblem(sys, op, tspan)`, `remake(prob; u0 = op)`, `reinit!(integ, op)` and a redraw
+(`remake(prob; seed = 2)`) all evaluate this way, so they build the same state.
+
+In a `Float32` problem, two kinds of value follow other rules, so they can differ in the
+last bits:
+
+- `remake(prob; p = …)` and the parameter setters compute the computed parameters again
+  from the stored `Float32` values, in `Float32`. The result can differ from a fresh build
+  with the same values.
+- A cell made during the run (`@create`, `@convert_sites`) takes its defaults in the run's
+  code, in `T`. There `0.1 * c0` is `0.1f0 * c0`, and arithmetic among parameters runs in
+  `Float32`. Such a cell can start from another value than a cell built with the state.
 
 Options go in brackets after the default. The field options (`bounds`, `lattice_storage`,
 `lattice_level`) are metadata of the field's variable in its `PDESystem`, such as
@@ -45,7 +57,9 @@ Options go in brackets after the default. The field options (`bounds`, `lattice_
   bound of the field solvers takes it for a coefficient that reads the field
   (`DivKGrad(:harmonic)(c, c)`, a nonlinear reaction), so such a rate gets an automatic
   substep count (see [Equations and solvers](@ref manual-equations)). A field that starts outside
-  its bounds is an error, and so is a constant boundary or masked value outside them. During
+  its bounds is an error, and so is a constant boundary or masked value outside them. The
+  start is compared as stored, in the field's storage type: `c0 = 0.3` with
+  `bounds = (0, 0.3)` is in its bounds in a `Float32` problem. During
   the run, a field whose bounds the stability bound used is checked after each MCS on the
   CPU. On a device it is checked at the saves and at the end, so a run stepped with `step!`
   and no saves finds a leak only at its next save. A field that leaves its bounds gets one

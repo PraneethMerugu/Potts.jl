@@ -273,11 +273,11 @@ function CorePotts.PottsProblem(
         )
     )
     key = CorePotts.RNGKey(seed, replica, repeat)
-    # every default reads the problem's parameters (in `T`), as `remake` does (D-401);
-    # the parameters themselves are the raw values rounded once (D-117)
+    # every initial value reads the problem's parameters (the raw values rounded once to
+    # `T`, D-117), widened to `Float64`, as `remake` does (D-401)
     st = _track_layout(
         _ode_layout(
-            _initial_state(c, opd, T, capacity, _parameter_dict(c, p), init; key),
+            _initial_state(c, opd, T, capacity, _state_parameter_dict(c, p), init; key),
             c, spec
         ), c, track
     )
@@ -1198,13 +1198,24 @@ function _evaluate(v, values, who = "`$v`")
     return w
 end
 
-# the parameters of `p` as a `Dict` (variable → value), for evaluating defaults of state
+# the parameters of `p` as a `Dict` (variable → value)
 function _parameter_dict(c::CompiledPottsSystem, p)
     return Dict{Any, Any}(
         _unwrap(x) => getproperty(p, info(x).name)
             for x in _p(getfield(c, :sys), :parameters)
     )
 end
+# The parameter values every initial value of a state reads (D-401): the values of `p` (in
+# `T`) widened to `Float64` (a wider `T` stays), so a default, an operating-point
+# expression or a link payload is evaluated in `Float64` and its result is rounded once to
+# its variable's storage type. One rule for the constructor, `remake(prob; u0 = op)`,
+# `reinit!(integ, op)` and the redraw
+function _state_parameter_dict(c::CompiledPottsSystem, p)
+    return Dict{Any, Any}(k => _widen_float(v) for (k, v) in _parameter_dict(c, p))
+end
+_widen_float(x::AbstractFloat) = convert(promote_type(typeof(x), Float64), x)
+_widen_float(x::AbstractArray) = map(_widen_float, x)
+_widen_float(x) = x
 
 # The computed parameters: read-only and derived from the base
 # parameters through one compiled derivation (`LatticePDE.derivation`, D-117's rules), built
@@ -1597,7 +1608,9 @@ end
 
 # The state a problem starts from (before its at-init phases): every default, every
 # operating-point expression, the link payloads and the initialization (D-170) read the
-# parameter values `pvals` (the problem's, in `T`: D-401), and are stored in `T`
+# parameter values `pvals` (the problem's, widened to `Float64`: `_state_parameter_dict`,
+# D-401), and each value is rounded once to its storage type (`T`, or a field's
+# `lattice_storage`)
 function _initial_state(
         c::CompiledPottsSystem, opd, T, capacity,
         pvals = Dict{Any, Any}(), init = _init_options(nothing);
@@ -1659,7 +1672,7 @@ function _initial_state(
         if i.role === :site || i.role === :field
             # a field's own storage (Float16)
             S = get(i.options, :lattice_storage, T)
-            _check_field_bounds(i, v)
+            _check_field_bounds(i, v, S)
             # (a `Coarse(k)` field's array is its grid's)
             sd = _site_dims(i, _p(sys, :lattice).dims)
             v isa AbstractArray && sd != _p(sys, :lattice).dims && size(v) != sd && throw(
@@ -1874,9 +1887,9 @@ end
 # ---------------------------------------------------------------------------------------
 # Defaults evaluated per entity when the state is built (D-397). Each variable's default is
 # compiled once per model into a host function, lowered like the model's code in `Float64`
-# with the problem's parameter values, and run serially on the host before any backend sees
-# the state: the values are the same on every backend and thread count, and a `Float32`
-# problem stores the `Float64` values rounded. These functions are not the run's code: they
+# with the problem's parameter values widened to `Float64` (D-401), and run serially on the
+# host before any backend sees the state: the values are the same on every backend and
+# thread count, and a `Float32` problem stores the `Float64` values rounded. These functions are not the run's code: they
 # are not recorded (`_rgf`), so they enter neither the fingerprint nor `generated_code`.
 
 _host_rgf(ex) = RuntimeGeneratedFunctions.drop_expr(
@@ -2138,18 +2151,19 @@ end
 # A `CellRef` column (R6): Int32 cell ids, 0 (none) or a labelled cell
 # A field's initial values against its declared `bounds = (lo, hi)`: the stability bound
 # takes that interval for the coefficients that read the field, so a field that starts
-# outside it is refused, naming the first site
-function _check_field_bounds(i, v)
+# outside it is refused, naming the first site. Compared in the field's storage type `S`,
+# as stored: `c0 = 0.3` with `bounds = (0, 0.3)` is in its bounds in `Float32`
+function _check_field_bounds(i, v, ::Type{S}) where {S}
     b = get(i.options, :bounds, nothing)
     b === nothing && return nothing
     vals = v isa AbstractArray ? v : (v,)
-    k = findfirst(x -> !(b[1] <= x <= b[2]), vals)
+    k = findfirst(x -> !(S(b[1]) <= S(x) <= S(b[2])), vals)
     k === nothing && return nothing
     at = v isa AbstractArray ? string(" at site ", Tuple(CartesianIndices(v)[k])) : ""
     throw(
         ArgumentError(
             string(
-                "field `", i.name, "` starts at ", vals[k], at,
+                "field `", i.name, "` starts at ", S(vals[k]), at,
                 ", outside its declared bounds (",
                 _bnum(b[1]), ", ", _bnum(b[2]),
                 "): the stability bound takes that interval for the coefficients that \
@@ -2723,7 +2737,7 @@ function CorePotts.remake_state(
     old = length(prob.u0.cell.kind)
     free = count(iszero, prob.u0.cell.volume)
     ncell = maximum(Int32.(get(opd, ownership, Int32[])); init = Int32(0))
-    values = _parameter_dict(info.csys, to.p)
+    values = _state_parameter_dict(info.csys, to.p)
     init = _init_options(get(kw, :initializealg, nothing))
     key = CorePotts.RNGKey(to.seed, to.replica, to.repeat)
     st = _ode_layout(
@@ -2846,7 +2860,7 @@ function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState,
     σ = Array(pre.ownership)
     n = Int(maximum(σ; init = zero(eltype(σ))))       # the cells the state was built with
     kinds = Array(pre.cell.kind)[1:n]
-    values = _parameter_dict(c, to.p)
+    values = _state_parameter_dict(c, to.p)
     key = CorePotts.RNGKey(to.seed, to.replica, to.repeat)
     depths = Dict(_history_depths(sys))
     cell = Pair{Symbol, Any}[k => a for (k, a) in pairs(take(u0.cell, pre.cell))]

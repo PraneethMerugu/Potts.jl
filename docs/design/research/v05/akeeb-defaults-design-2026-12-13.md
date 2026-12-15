@@ -464,3 +464,7 @@ Follow-up PR, Float32 defaults (path A, D-401):
   initialization condition from the problem's parameters in `T`, as `remake` with `u0`
   and the redraw already did. The Float32 exception in variables.md is removed. The
   parameters and computed parameters are still the raw values rounded once (D-117).
+- after its review (maintainer, "T values, Float64 math"): those `T` values are widened
+  to `Float64`, every expression is evaluated in `Float64`, and the result is rounded
+  once to the storage type, so the value does not depend on the order SymbolicUtils
+  stores a sum in (a hash that changes between builds, D-107).
