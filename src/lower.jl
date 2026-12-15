@@ -576,6 +576,13 @@ function _history_operand(x)
     _history_walk!(names, _unwrap(x))
     return names
 end
+# whether `x[e]` reads `x` at the slot that the value `e` names (`_lower_slot`): not a
+# reference, which `_lower_deref` reads
+function _slot_indexed(x, e)
+    i = info(x)
+    return i !== nothing && _derefable(i) && _sort(e) === :unknown && !_plain_index(e) &&
+        !_is_ref(e)
+end
 function _is_history_index(i)
     j = info(i)
     return j !== nothing && j.role === :builtin && j.name in _HISTORY_INDICES
@@ -605,6 +612,15 @@ function _history_walk!(names, y)
         elseif op === value_at && length(args) == 2 && _is_history_index(args[2])
             # `x[owner]`, `volume[a]`: the index is the term's own cell or site
             return _history_walk!(names, _unwrap(args[1]))
+        elseif op === value_at && length(args) == 2 && _slot_indexed(args...)
+            # `volume[3]`: read at the slot a value names (`_lower_slot`), which a ring
+            # cannot address
+            throw(
+                _history_refusal(
+                    "`$(info(args[1]).name)[$(args[2])]`, read at a cell that a value \
+                        names rather than at one of the term's cells,"
+                )
+            )
         elseif !_pure_history_op(op) && op isa Function &&
                 parentmodule(op) in (@__MODULE__, LatticePDE, CorePotts)
             throw(_history_refusal(_history_op_text(op)))
@@ -1406,8 +1422,8 @@ function _lower_at(args, env)
     # read as stored at slot `root(e)`. The value is a plain read's: a dead cell's stored
     # value, or 0 (the medium's)
     # for a value that names no cell (outside the capacity, or no whole number: `_as_slot`)
-    length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
-        !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
+    length(args) == 2 && _slot_indexed(args...) &&
+        return _lower_slot(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
     if i.role === :kindtable
         # bounds: kinds are in 0:nk - 1; the problem checks nk entries per kind-table axis
