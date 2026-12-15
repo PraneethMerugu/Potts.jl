@@ -451,3 +451,10 @@ Review of PR A, round 4 (2026-12-15), the fixes:
   the remade table (a `p` that changes another entry is accepted);
 - maintainer rulings: Float32 defaults from `T` parameters (path A) and a build-time
   refusal of masked conditions under a non-lattice `discretization` are separate PRs.
+
+Review of PR A, round 5 (2026-12-15), the fixes:
+- the redraw starts from the whole built state (site, cell, model and history arrays), not
+  only its site arrays: a status word set at init by a checked fold, or a cell column an
+  at-init phase writes, no longer carries over from the old key. No built array other than
+  the drawn columns depends on the key, so the restore stays exact;
+- a redraw with no built state (the low-level `drawn` keyword) is an `ArgumentError`.
