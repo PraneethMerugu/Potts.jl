@@ -512,9 +512,15 @@ end
 # outside the branch that used it is safe (`log`, `sqrt` and powers stay in their branch)
 const _HOIST_SAFE = (+, -, *, /, exp, max, min, abs, ifelse)
 
+# `x` with the subexpressions in `sub` replaced, outside the operands of `lag` and
+# `window_mean`: an operand names the ring the lag reads (D-399)
+function _replace_live(x, sub)
+    return Symbolics.substitute(x, sub; fold = Val(false), filterer = _outside_history)
+end
+
 # A pair-only expression: parameters, constants, the bond weight and site values at the two
-# sites (`value_at(x, site)`, `value_at(x, neighbor_site)`), combined by `_HOIST_SAFE`
-# operations
+# sites (`value_at(x, site)`, `value_at(x, neighbor_site)`) and their lags, combined by
+# `_HOIST_SAFE` operations
 function _pair_only(x)
     x = _unwrap(x)
     x isa SymbolicUtils.BasicSymbolic || return true
@@ -530,6 +536,8 @@ function _pair_only(x)
         v, w = arguments(x)
         return role(v) in (:site, :field) && _pair_only(w)
     end
+    # a lag reads the ring of its operand's sites (D-399)
+    _is_history_op(op) && return _pair_only(arguments(x)[1])
     any(f -> op === f, _HOIST_SAFE) || return false
     return all(_pair_only, arguments(x))
 end
@@ -538,7 +546,8 @@ end
 # children before parents, each bound to a fresh name: returns both energies with those
 # subtrees replaced, and `[(name, subtree with its children replaced)]` in binding order.
 # The names are fixed (`__pair_<relation>_<k>`), so the generated code hashes the same every
-# build
+# build. A lag is bound whole or not at all: its operand names the ring it reads, so no
+# part of it is replaced (D-399).
 function _hoist_pair_terms(Ea, E, rel::Symbol)
     found = Any[]
     seen = Set{Any}()
@@ -548,7 +557,7 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
         # plain symbol is: only its uses are bound
         (x isa SymbolicUtils.BasicSymbolic && iscall(x) && info(x) === nothing) ||
             return nothing
-        foreach(visit, arguments(x))
+        _is_history_op(operation(x)) || foreach(visit, arguments(x))
         _pair_only(x) && !(x in seen) && (push!(seen, x); push!(found, x))
         return nothing
     end
@@ -559,15 +568,11 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
     binds = Tuple{Any, Any}[]
     for (k, x) in enumerate(found)
         v = _tag(_sym(Symbol(:__pair_, rel, :_, k)), Entity(:bound, :pair, nothing, (;)))
-        push!(
-            binds, (
-                v, isempty(sub) ? x : Symbolics.substitute(x, sub; fold = Val(false)),
-            )
-        )
+        keep = isempty(sub) || _is_history_op(operation(x))
+        push!(binds, (v, keep ? x : _replace_live(x, sub)))
         sub[x] = _unwrap(v)
     end
-    return Symbolics.substitute(_unwrap(Ea), sub; fold = Val(false)),
-        Symbolics.substitute(_unwrap(E), sub; fold = Val(false)), binds
+    return _replace_live(_unwrap(Ea), sub), _replace_live(_unwrap(E), sub), binds
 end
 
 function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
@@ -598,7 +603,8 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         Ea = if isempty(contact_after)
             E
         else
-            Symbolics.substitute(E, contact_after; fold = Val(false))
+            # a lag reads the ring, not the copy's writes (D-399)
+            _replace_live(E, contact_after)
         end
         # the pair-only parts (no kind, owner or cell value) are the same for the old and
         # the new owner: bound once per neighbor, before the energy's branches (found by
@@ -2063,8 +2069,8 @@ end
 function _history_fills(sys::PottsSystem)
     return Any[
         CorePotts.HistoryFill(
-                n => (:cell, _history_source(n)); filled = _history_filled(n)
-            )
+            n => (:cell, _history_source(n)); filled = _history_filled(n)
+        )
             for (n, _) in sort!(collect(_history_depths(sys)); by = first)
             if _history_scope(sys, n) === :cell
     ]

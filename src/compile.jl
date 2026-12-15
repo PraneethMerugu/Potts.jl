@@ -267,6 +267,14 @@ function _strip_populations(x)
         pops
 end
 
+# `x` with every `lag` and `window_mean` replaced by 0: a ring is constant in an MCS (D-399)
+function _strip_history(x)
+    hs = Any[]
+    _walk(y -> (iscall(y) && _is_history_op(operation(y)) && push!(hs, y)), x)
+    isempty(hs) && return x
+    return Symbolics.substitute(x, Dict{Any, Any}(h => 0 for h in hs); fold = Val(false))
+end
+
 # Built-in names used bare (not as the array of an explicit index like `kind[new]`).
 function _bare_builtins(x, out = Set{Symbol}())
     x = _unwrap(x)
@@ -1860,8 +1868,10 @@ end
 
 # Quantities a copy changes cannot appear in contact, site or link terms: their deltas are
 # derived only for cell terms. `exact`: those a term evaluates after the copy (link and
-# angle terms: `volume` and `surface`, D-398).
+# angle terms: `volume` and `surface`, D-398). A lag reads a ring, which no copy changes
+# (D-399), so the operands of `lag` and `window_mean` are not checked.
 function _check_static(x, what; exact = ())
+    x = _strip_history(x)
     for n in (
             :volume, :surface, :cluster_volume, :cluster_surface, :euler, :euler_full,
             _PIECES_NAMES...,
@@ -1878,7 +1888,8 @@ end
 # `surface` and moment descriptors of `old` and `new` (D-398), on the links and triples
 # that contain them. So these values are read only of the term's own cells (`a`, `b`,
 # `pivot`): another cell's value changes when a copy of that cell changes it, on links ΔH
-# does not visit. A population fold reads a snapshot (D-041) and is not checked.
+# does not visit. A population fold reads a snapshot (D-041) and a lag reads a ring
+# (D-399): neither is checked.
 const _AFTER_EXACT = (:volume, :surface)
 function _check_after_reads(E, own, what)
     names = (_AFTER_EXACT..., _SHAPE_NAMES...)
@@ -1901,7 +1912,7 @@ end
 function _walk_outside_populations(f::F, x) where {F}
     x = _unwrap(x)
     x isa SymbolicUtils.BasicSymbolic || return
-    iscall(x) && operation(x) === population && return
+    iscall(x) && (operation(x) === population || _is_history_op(operation(x))) && return
     f(x)
     if iscall(x) && !_is_quantity_call(info(x))
         foreach(a -> _walk_outside_populations(f, a), arguments(x))
