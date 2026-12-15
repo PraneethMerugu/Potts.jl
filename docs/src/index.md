@@ -28,23 +28,40 @@ Time is counted in **Monte Carlo steps** (MCS): one MCS is one copy attempt per 
 
 ## Installation
 
-Potts.jl needs [Julia 1.12](https://julialang.org/downloads/) or later. The packages are
-not registered yet, so you install them from a clone of the repository. In a terminal:
+Potts.jl needs [Julia](https://julialang.org/downloads/) 1.12 or 1.13. Make a folder for
+your work and start Julia in it from a terminal:
 
 ```
-git clone https://github.com/PraneethMerugu/Potts.jl
+julia --project=.
 ```
 
-Then start Julia in the same folder and run:
+`--project=.` makes the folder you are in the project of the Julia session. The packages go
+into that project, not into your global environment, so they do not change other work.
+Start Julia this way each time you use them. In a session that is already open,
+`using Pkg; Pkg.activate("path/to/folder")` does the same. Then run:
 
 ```
 using Pkg
-Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts")])
-Pkg.add("CairoMakie")
+Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
 ```
 
-The repository holds four packages:
+The packages:
+
+- Potts is the modeling language.
+- PottsModels holds the published models that the example below and Getting started use.
+- MakiePotts with CairoMakie draws the figures.
+
+The [Fields](@ref fields-getting-started) section uses LatticePDE on its own. For it, also
+add its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
+
+`Pkg.add` compiles the packages before it returns. This takes several minutes, so let it
+finish. In one measurement, the `Pkg.add` line above took about 10 minutes: Julia 1.13.4,
+a new Julia depot, 4 compile tasks, on an AMD Ryzen AI Max+ 395. A slower computer takes
+longer. It happens once, and again after an update of the packages. After that,
+`using Potts, PottsModels, MakiePotts, CairoMakie` takes about 9 s, and the first problem
+that you build in a session takes about a minute to compile its model.
+
+Potts.jl is six packages:
 
 | Package | What it is |
 |---|---|
@@ -52,6 +69,8 @@ The repository holds four packages:
 | **CorePotts** | The numerical layer: lattices, solvers, solutions, ensembles, callbacks, GPU kernels. |
 | **PottsModels** | Published models as ordinary `@potts_model` constructors. |
 | **MakiePotts** | Plotting of states and solutions with [Makie](https://docs.makie.org). |
+| **LatticePDE** | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice (see [Fields](@ref fields-getting-started)). |
+| **LatticeFields** | The field grids, stencils and solvers that LatticePDE and CorePotts use. |
 
 ## A complete example
 

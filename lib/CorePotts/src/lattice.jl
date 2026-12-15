@@ -60,6 +60,10 @@ struct Hexagonal <: AbstractGeometry end
 
 A Cartesian lattice of `dims` sites, with a boundary per axis and an optional domain.
 
+`@lattice Lattice(dims; …)` in a Potts model also takes `neighborhood` and `spacing`. This
+constructor does not: in CorePotts they are the `contact` and `spacing` keywords of
+[`PottsProblem`](@ref).
+
 Sites outside the domain never change their cell number and must belong to the medium.
 The domain edge is closed: [`shift`](@ref) reports a neighbor outside the domain as
 outside the lattice, so contacts, surfaces, gathers, proposals and field stencils (zero

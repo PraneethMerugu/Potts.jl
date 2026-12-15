@@ -92,7 +92,10 @@ Differences from the paper:
 - the field boundary is zero-flux; the paper's code holds `c = 0` on the outer ring
   (absorbing);
 - `L = 50` follows the paper text; the released parameter files named for Fig. 4
-  (`longcells.par`) use `L = 60`; pass `L = 60.0` for that reading.
+  (`longcells.par`) use `L = 60`; pass `L = 60.0` for that reading;
+- the field steps after the sweep (the default order); the authors' code steps it before
+  the sweep (`@schedule fields, sweep`, as in [`Merks2006`](@ref)). The papers do not give
+  the order.
 
 The field solver is a problem keyword with no default. This model's is the paper's
 schedule of 15 explicit Euler substeps per MCS (`Δt = 2 s`),

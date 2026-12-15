@@ -1,7 +1,31 @@
 # Contributing to Potts.jl
 
-Potts.jl is a single Julia workspace (`Project.toml` `[workspace]`) that requires Julia 1.12 or later.
+Potts.jl is a single Julia workspace (`Project.toml` `[workspace]`) that requires Julia 1.12 or 1.13.
 The workspace keeps one gitignored `Manifest.toml` at the repository root. Never commit a `Manifest.toml` or a nested `[workspace]`.
+
+## Use the development version
+
+The user docs install the registered packages by name. To work on the code, or to use a version that is not registered yet, develop the packages from a clone instead. In a terminal, in a folder for your work:
+
+```sh
+git clone https://github.com/PraneethMerugu/Potts.jl
+julia --project=.
+```
+
+Stay in the folder that holds the clone: in `Potts.jl` itself, `--project=.` would activate the workspace's Potts project, and the paths below would not resolve.
+
+Then, in that Julia session:
+
+```julia
+using Pkg
+Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
+             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts"),
+             PackageSpec(path = "Potts.jl/lib/LatticePDE")])
+Pkg.add(["CairoMakie", "ModelingToolkitBase"])
+Pkg.precompile()
+```
+
+LatticeFields comes with CorePotts and LatticePDE through their `[sources]`. Leave out the paths that you do not use. `Pkg.precompile()` compiles the packages, for several minutes. Without it, the first `using Potts` compiles them. To work inside the workspace itself (tests, docs), use the projects of the repository instead, as in the sections below.
 
 ## Test suites and `test_groups.toml`
 
