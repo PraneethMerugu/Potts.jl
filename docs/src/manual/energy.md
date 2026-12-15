@@ -153,6 +153,8 @@ An energy term can read `lag(x, k)` and `window_mean(x, n)` (D-399). `x` is a va
 `lag(eccentricity[a], 2)` in a link term. The value comes from a ring buffer that changes
 only at the MCS boundary. Inside one MCS, every lag that an energy reads is a constant, so
 ``\Delta H`` stays the exact difference of ``H`` for every term kind.
+`window_mean(x, n)` includes the current `x`, which follows the term's own rules: in a
+contact or site term, `window_mean(volume[owner], 2)` is refused as `volume[owner]` is.
 
 ```julia
 @energy begin
