@@ -22,7 +22,11 @@ A default or an operating-point value that reads parameters (`w(cell) = c0 / 11`
 The result is stored in `T`, or for a field in its `lattice_storage`. The expression follows
 Julia's promotion rules, so a `Float32` problem does not make its literals `Float32`:
 `c0 / 11` divides `Float32(c0)` by 11 in `Float32`, while `0.1 * c0` is computed in
-`Float64` from `Float32(c0)` and then rounded to `Float32` (it is not `0.1f0 * c0`). A
+`Float64` from `Float32(c0)` and then rounded to `Float32` (it is not `0.1f0 * c0`).
+Arithmetic among parameters runs in `T`, in the order of the stored expression (a sum may
+be reordered), so a `Float32` default can differ from the correctly rounded value by one
+unit in the last place: `(1 - φ_n - φ_l) * V` with `φ_n = 0.15`, `φ_l = 0.05` is stored as
+`1 - φ_l - φ_n` and gives `0.79999995f0` before the product, not `0.8f0`. A
 computed parameter (`k0 = c0 / 7`) is computed from the values as given and rounded once to
 `T`, and a default reads that rounded value. `@initialization_equations` read the same
 parameter values in `T`, widened to `Float64`, solve in `Float64` and round the solution
