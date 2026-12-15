@@ -420,6 +420,20 @@ function _resolve_discretized(
         c::CompiledPottsSystem, disc, field_solver, ode_solver, solvers
     )
     sys = getfield(c, :sys)
+    # (the at-init clamp of a masked condition, D-145 and D-270, is a phase of the fused
+    # lattice fields; a discretization's problem takes no mask. Checked first: no
+    # `field_solver` makes such a model build)
+    masked = _masked_fields(sys)
+    isempty(masked) || throw(
+        ArgumentError(
+            string(
+                "`discretization = ", repr(disc), "`: model `", nameof(sys),
+                "` has masked conditions on `", join(masked, "`, `"),
+                "` (`x ~ masked(cond, v)`), which the fused lattice fields apply, also to ",
+                "the initial state; leave `discretization` out"
+            )
+        )
+    )
     field_solver === nothing && throw(
         ArgumentError(
             string(
@@ -464,19 +478,6 @@ function _resolve_discretized(
                 "`discretization = ", repr(disc), "`: model `", nameof(sys),
                 "` has map fields (`Shift(t, 1)(m) ~ rhs`), which ",
                 "the fused lattice fields apply; leave `discretization` out"
-            )
-        )
-    )
-    # (the at-init clamp of a masked condition, D-145 and D-270, is a phase of the fused
-    # lattice fields; a discretization's problem takes no mask)
-    masked = _masked_fields(sys)
-    isempty(masked) || throw(
-        ArgumentError(
-            string(
-                "`discretization = ", repr(disc), "`: model `", nameof(sys),
-                "` has masked conditions (`", first(masked), " ~ masked(cond, v)`), which ",
-                "the fused lattice fields apply, also to the initial state; leave ",
-                "`discretization` out"
             )
         )
     )
