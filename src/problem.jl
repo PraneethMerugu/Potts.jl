@@ -2709,7 +2709,7 @@ end
 # from the raw values, then converted to `T` once (in `Float32`, `Float32(0.3 / 11)` is not
 # `0.3f0 / 11`); the parameters it reads must then hold their values in the remade problem.
 # A kind table's entries (`:J => [(:A, :B) => a0 / 3]`) count as such an entry when one of
-# them is an expression.
+# them is an expression; only the given entries are compared (over the remade table).
 function _check_remake_parameters(mi::PottsModelInfo, opd, p)
     sys = getfield(mi.csys, :sys)
     ps = _p(sys, :parameters)
@@ -2723,12 +2723,9 @@ function _check_remake_parameters(mi::PottsModelInfo, opd, p)
         u, i = _unwrap(x), info(x)
         symbolic = _is_symbolic(_op_values(opd[u]))
         same = try
-            if symbolic
-                as_remade(u, i)
-            else
-                v = _evaluate(_table_change(sys, i, opd[u], values[u]), values)
-                isequal(_param_value_unchecked(mi.T, v, i), values[u])
-            end
+            v = _op_entries(mi.T, i, opd[u], raw)
+            v = _table_change(sys, i, v, values[u])
+            isequal(_param_value_unchecked(mi.T, v, i), values[u])
         catch err
             err isa ArgumentError || rethrow()
             false
@@ -2758,6 +2755,18 @@ function _check_remake_parameters(mi::PottsModelInfo, opd, p)
     return nothing
 end
 
+# The value operating-point entry `v` gives parameter `i`, with each expression in it
+# evaluated from the raw values `raw` and converted to `T` once, as the constructor does; a
+# kind table's entries stay entries, set over the remade problem's table by the caller (a
+# `p` that changes other entries of the table is not a difference)
+function _op_entries(T, i::Entity, v, raw)
+    _is_symbolic(_op_values(v)) || return v
+    conv(x) = (_is_symbolic(x) ? _cpm_scalar(T, _evaluate(x, raw), i) : x)
+    _is_entry_change(v) || return v isa AbstractArray ? map(conv, v) : conv(v)
+    es = v isa Pair ? (v,) : v isa AbstractDict ? collect(pairs(v)) : v
+    return Pair{Any, Any}[first(e) => conv(last(e)) for e in es]
+end
+
 # the values an operating-point entry for a parameter gives: a kind table's entries
 # (`[(:A, :B) => v, …]`, a `Dict` or one `Pair`) by their values
 function _op_values(v)
@@ -2782,12 +2791,13 @@ end
 # inputs read no drawn column (the same sites, the same values), the aux fields, the
 # boundary refresh and the energy snapshots.
 _phase_name(::CorePotts.FieldPhase{K}) where {K} = K
-# the at-init field phases of problem function `f`: each by name, kind and arrays
-function _init_field_phases(f)
-    return Set(
-        (_phase_name(ph), ph.init, ph.start, ph.aux_only, string(ph.arrays))
-            for ph in f.phases.at_init if ph isa CorePotts.FieldPhase
-    )
+# the at-init field phases of problem function `f`; a phase by name, kind and arrays
+_init_field_phases(f) = [ph for ph in f.phases.at_init if ph isa CorePotts.FieldPhase]
+_phase_key(ph) = (_phase_name(ph), ph.init, ph.start, ph.aux_only, string(ph.arrays))
+# the fields at-init phase `ph` writes: its group's state and aux fields
+function _phase_fields(ph)
+    fs = ph.group.program.fields
+    return String[f.key for f in fs if f.role in (:state, :aux) && !occursin(':', f.key)]
 end
 function _check_redraw_fields(c::CompiledPottsSystem, old, new, drawn)
     hint = "Give `u0 = op` to build the state again (in an ensemble, a `prob_func` that \
@@ -2802,15 +2812,19 @@ function _check_redraw_fields(c::CompiledPottsSystem, old, new, drawn)
         )
     )
     if new !== old
-        gone = setdiff(_init_field_phases(old), _init_field_phases(new))
-        names = join(sort!(unique([string(g[1]) for g in gone])), ", ")
+        kept = Set(_phase_key(ph) for ph in _init_field_phases(new))
+        gone = [ph for ph in _init_field_phases(old) if !(_phase_key(ph) in kept)]
+        fields = unique(reduce(vcat, map(_phase_fields, gone); init = String[]))
+        names = join(sort!(fields), "`, `")
         isempty(gone) || throw(
             ArgumentError(
                 "`remake(prob; seed | replica | repeat)` without `u0`, with new functions \
                     (`field_solver`, `discretization`, `solvers` or `f`): the problem's \
-                    at-init field phases ($names) wrote field values that the kept state \
-                    holds, and the remade problem's do not write them again, so a redraw \
-                    would differ from a state built at the new key. " * hint
+                    at-init field phases (of the fields `$names`) wrote field values that \
+                    the kept state holds, and the remade problem's do not write them again \
+                    in the same way (a `solvers` change that groups the fields otherwise \
+                    counts too), so a redraw would differ from a state built at the new \
+                    key. " * hint
             )
         )
     end

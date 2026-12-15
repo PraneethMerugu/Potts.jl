@@ -152,22 +152,27 @@ when the state is built, never during the run:
     - a field that starts at its steady state (`init = :steady` on the field solver), in
       the problem or in the remade problem;
     - a remake that also changes the functions (`field_solver`, `discretization`,
-      `solvers` or `f`) so that the problem's at-init field phases no longer run (their
-      values would stay);
+      `solvers` or `f`) so that the problem's at-init field phases no longer run as they
+      did (their values would stay). A `solvers` change that groups the fields otherwise
+      counts too;
     - a masked condition (`c ~ masked(pred, v)`) in a model whose field input reads a
       drawn column. This refusal is conservative: it applies when any field input reads a
       drawn column, also one that no masked condition reads.
 
     For these models, `remake(prob; u0 = op, seed = 2)` builds the state again from the
-    operating point and equals a fresh build at that key. In an ensemble, give a
-    `prob_func` that remakes with `u0 = op`. The one exception is in `Float32`: a default
-    that is not drawn and reads a parameter expression that `Float32` cannot represent
-    (`w(cell) = c0 / 11`) can differ from a fresh build in the last bit (see #TODO).
+    operating point and equals a fresh build at that key (but see the `Float32` limit
+    below). In an ensemble, give a `prob_func` that remakes with `u0 = op`.
 - `remake(prob; u0 = op)` takes the parameters from `p`, not from `op`. A parameter in
   `op` with a value other than the remade problem's is an error: give it with
   `remake(prob; u0 = op, p = [:pp => 0.3])`. A parameter that `op` gives as an expression
   (`:pp => a0 / 11`) is evaluated as the constructor evaluates it. If the remade problem
   changes a parameter that the expression reads, that is an error too.
+  - In `Float32`, the state can differ from a fresh build in the last bit, for a default
+    that is not drawn and reads a parameter expression (`w(cell) = c0 / 11`). The
+    constructor evaluates such a default from the raw parameter values (as given, such
+    as `Float64`) and rounds the result once. `remake` evaluates it from the problem's stored `Float32`
+    values, so `c0` is rounded before the division. Drawn defaults are evaluated from the
+    `Float32` values in both, and agree.
 - In v0.5 a model with `@create` or `@convert_sites` cannot have a random default: a cell
   made during the run takes its declared default in the run's kernels, where it cannot be
   drawn yet (planned for 0.6). `randn()`, a random default on a `::CellRef` variable, and a

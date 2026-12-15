@@ -475,6 +475,20 @@ end
                 q.u0, PottsProblem(tsys, opt, (0, 1); seed = q.seed, T = Float32).u0
             )
         end
+        for T in (Float32, Float64)
+            pt = PottsProblem(tsys, opt, (0, 1); seed = 1, T)
+            # `p` changes another entry of the table: the given entry is compared alone
+            opb = [rr_op(); :g => [:A => ta0 / 11, :B => 7.0]]
+            fb = PottsProblem(tsys, opb, (0, 1); seed = 1, T)
+            q = remake(pt; u0 = opt, p = [:g => [:B => 7.0]])
+            @test q.p.g === fb.p.g
+            @test rd_same(q.u0, fb.u0)
+            # negative controls: `p` changes the given entry, or the parameter it reads
+            @test_throws "a value other than" remake(pt; u0 = opt, p = [:g => [:A => 1.0]])
+            @test_throws "as an expression of `a0`" remake(
+                pt; u0 = opt, p = [:a0 => 0.5]
+            )
+        end
     end
 end
 
@@ -704,7 +718,7 @@ end
             discretization = MoveFD(), field_solver = Tsit5()
         )
         @test Array(fd.u0.site.c) != Array(p1.u0.site.c)
-        @test_throws "at-init field phases" remake(
+        @test_throws "at-init field phases (of the fields `c`)" remake(
             p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()
         )
         @test rd_same(
