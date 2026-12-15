@@ -889,6 +889,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         )
     )
     push!(body, :(return $T(dH)))
+    _bind_clock!(body)
     return _share_shell(:((st, p, prop, ctx) -> $(Expr(:block, body...))))
 end
 
@@ -1022,6 +1023,8 @@ function _oncopy_after(c::CompiledPottsSystem, T, rn)
     )
     binds = Pair{Symbol, Any}[]
     vals = Any[]
+    # the variables the terms read outside their lags: a lag reads the ring, which a copy
+    # does not write (D-399)
     read = Set{Symbol}(
         n
             for E in Any[
@@ -1031,7 +1034,7 @@ function _oncopy_after(c::CompiledPottsSystem, T, rn)
                     )
                 )...,
             ]
-            for (r, n) in _uses(E) if r in SCOPES
+            for (r, n) in _uses(_strip_history(E)) if r in SCOPES
     )
     # `commit!` resets these before the writes
     for x in _p(getfield(c, :sys), :variables)
@@ -4101,6 +4104,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
         )
     end
     push!(body, :(return H))
+    _bind_clock!(body)
     return :((st, p, ctx) -> $(Expr(:block, body...)))
 end
 
@@ -4164,6 +4168,7 @@ function _vacated_energy_expr(c::CompiledPottsSystem, T)
         end
     end
     push!(body, :(return H))
+    _bind_clock!(body)
     return if refs
         :((st, sr, p, ctx, c) -> $(Expr(:block, body...)))
     else

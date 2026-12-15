@@ -446,10 +446,19 @@ end
 # phases' `mcs`.
 const _ENERGY_CLOCK = Base.ScopedValues.ScopedValue{Bool}(false)
 const _CLOCK = Symbol("#clock")
-# bounds: the clock has one entry
-_clock_read() = :(@inbounds $(Expr(:., :(st.history), QuoteNode(_CLOCK)))[1])
+# An energy's lags read the local `ˍclock`, which `_bind_clock!` reads from the state once
+const _CLOCK_LOCAL = :ˍclock
+_clock_read() = _CLOCK_LOCAL
+# `body`, an energy function's statements, with `ˍclock` read first if one of them reads it
+function _bind_clock!(body)
+    _mentions(Expr(:block, body...), _CLOCK_LOCAL) || return body
+    # bounds: the clock has one entry
+    clock = :(@inbounds $(Expr(:., :(st.history), QuoteNode(_CLOCK)))[1])
+    return pushfirst!(body, :($_CLOCK_LOCAL = $clock))
+end
+_mentions(x, s::Symbol) = x === s || x isa Expr && any(a -> _mentions(a, s), x.args)
 # Run `f()` with energy lags reading the state's clock
-_with_energy_clock(f) = Base.ScopedValues.with(f, _ENERGY_CLOCK => true)
+_with_energy_clock(f::F) where {F} = Base.ScopedValues.with(f, _ENERGY_CLOCK => true)
 
 # The clock a lag reads in `env`: the state's in an energy, the phases' `mcs` elsewhere
 function _history_clock(env::LowerEnv)
