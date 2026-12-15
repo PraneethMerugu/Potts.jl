@@ -440,3 +440,14 @@ Review of PR A, round 3 (2026-12-14), the fixes:
 - a kind table's entry given as an expression in a remake operating point is evaluated as
   the constructor evaluates it;
 - variables.md names the Float32 exception to the `u0 = op` route (a follow-up issue).
+
+Review of PR A, round 4 (2026-12-15), the fixes:
+- a redraw puts the state's site arrays back as they were before the at-init phases
+  (kept in `prob.drawn.pre`) and runs the remade problem's at-init phases, as a build at
+  the new key does. The pre-init arrays read no drawn column, so the restore is exact. It
+  replaces the round 2 and 3 refusals, and covers masks that read a parameter, each other
+  or an aux field, where a clamp run again on a clamped state differs from a build;
+- a kind table's expression entries in a remake operating point are compared alone, over
+  the remade table (a `p` that changes another entry is accepted);
+- maintainer rulings: Float32 defaults from `T` parameters (path A) and a build-time
+  refusal of masked conditions under a non-lattice `discretization` are separate PRs.
