@@ -155,6 +155,48 @@ end
             @test u.history.born == u.cell.generation
         end
 
+        @testset "HistoryFill: the ring of each new cell" begin
+            # two entries per cell slot; the fill stamp of cell 2 differs from its
+            # generation, as for a cell made since the last fill. No push runs, so the ring
+            # shows the fill alone: cell 2's whole ring, no slot of the others
+            nc = length(kinds)
+            M0 = zeros(2, nc)
+            set!(st, p, ctx, key, mcs, c) = (st.cell.M[:, c] .= (mcs + c, -c); nothing)
+            gen = initial_state(σ, kinds).cell.generation
+            filled = Int32.(gen)
+            filled[2] -= 1
+            ring0 = fill!(history_buffer(M0, 3), -7)
+            st = initial_state(
+                σ, kinds; cell = (; M = M0), history = (; Mh = ring0, filled)
+            )
+            f = CPMFunction(
+                gg_delta_H; temperature = gg_temperature,
+                phases = Phases(
+                    after_mcs = (
+                        CellPhase(set!),
+                        CorePotts.HistoryFill(:Mh => (:cell, :M); filled = :filled),
+                    )
+                )
+            )
+            u = solve(PottsProblem(f, st, lat, (0, 1), gg_params()), SequentialCPM()).u[end]
+            h = u.history.Mh
+            @test u.cell.M[:, 2] == [2, -2]
+            @test all(h[:, 2, s] == [2, -2] for s in 1:3)
+            @test all(h[:, [1; 3:nc], :] .== -7)
+            # the stamp copies the generations
+            @test u.history.filled == u.cell.generation
+            # a later fill: cell 2 is no longer new and keeps its ring; slot 3 now holds a
+            # new cell (its generation changed), which fills its whole ring
+            v = deepcopy(u)
+            v.cell.generation[3] += 1
+            w = solve(PottsProblem(f, v, lat, (1, 2), gg_params()), SequentialCPM()).u[end]
+            @test w.cell.M[:, 2] == [3, -2] && w.cell.M[:, 3] == [4, -3]
+            @test all(w.history.Mh[:, 2, s] == [2, -2] for s in 1:3)
+            @test all(w.history.Mh[:, 3, s] == [4, -3] for s in 1:3)
+            @test all(w.history.Mh[:, [1; 4:nc], :] .== -7)
+            @test w.history.filled == w.cell.generation
+        end
+
         @testset "accepted-copy affect: clear on ownership change" begin
             age!(st, p, ctx, key, mcs, i) = (@inbounds st.site.age[i] += 1; nothing)
             function commit!(st, p, prop, ctx)

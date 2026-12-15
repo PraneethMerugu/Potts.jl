@@ -276,13 +276,10 @@ function lower(x, env::LowerEnv)
         )
     end
     if _is_history_op(op)
-        (haskey(env.bind, :mcs) && env.mode !== :proposal) ||
-            throw(PottsCompileError("`lag(x, k)` and `window_mean` need the MCS clock: use \
-                them in updates, equations, division conditions or link rules (not \
-                    in $(_MODE_NAMES[env.mode]))"))
+        mcs = _history_clock(env)
         names = _history_operand(args[1])
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
-        x, mcs = lower(args[1], env), env.bind[:mcs]
+        x = lower(args[1], _history_env(env))
         op === history_lag && return _retarget_history(x, mcs, k, names)
         # `window_mean(x, 1)`: no lags (the operand and context checks above still run)
         k == 0 && return :(zero($x))
@@ -456,37 +453,122 @@ function _lower_named(x, i::Entity, env::LowerEnv)
     throw(PottsCompileError("cannot lower `$x` (role $r)"))
 end
 
+# The MCS clock of energies (D-399), set while their code is generated: ΔH and the total
+# energy have no `mcs` argument, so a lag in an energy reads the state's clock, which the
+# MCS boundary advances after the pushes (`_clock_phase`). Between two boundaries it is the
+# phases' `mcs`.
+const _ENERGY_CLOCK = Base.ScopedValues.ScopedValue{Bool}(false)
+const _CLOCK = Symbol("#clock")
+# An energy's lags read the local `ˍclock`, which `_bind_clock!` reads from the state once
+const _CLOCK_LOCAL = :ˍclock
+_clock_read() = _CLOCK_LOCAL
+# `body`, an energy function's statements, with `ˍclock` read first if one of them reads it
+function _bind_clock!(body)
+    _mentions(Expr(:block, body...), _CLOCK_LOCAL) || return body
+    # bounds: the clock has one entry
+    clock = :(@inbounds $(Expr(:., :(st.history), QuoteNode(_CLOCK)))[1])
+    return pushfirst!(body, :($_CLOCK_LOCAL = $clock))
+end
+_mentions(x, s::Symbol) = x === s || x isa Expr && any(a -> _mentions(a, s), x.args)
+# Run `f()` with energy lags reading the state's clock
+_with_energy_clock(f::F) where {F} = Base.ScopedValues.with(f, _ENERGY_CLOCK => true)
+
+# The clock a lag reads in `env`: the state's in an energy, the phases' `mcs` elsewhere
+function _history_clock(env::LowerEnv)
+    env.mode === :proposal && throw(
+        PottsCompileError(
+            "`lag(x, k)` and `window_mean` are not available in \
+                $(_MODE_NAMES[:proposal]): copy-step code reads no history ring; store the \
+                lag in a variable updated @before_mcs and read that"
+        )
+    )
+    _ENERGY_CLOCK[] && return _clock_read()
+    haskey(env.bind, :mcs) && return env.bind[:mcs]
+    throw(
+        PottsCompileError(
+            "`lag(x, k)` and `window_mean` need the MCS clock: use them in energies, \
+                updates, equations, division conditions or link rules (not in \
+                $(_MODE_NAMES[env.mode]))"
+        )
+    )
+end
+
+# The environment of a lag's operand: the stored values of the term's cells. A link or
+# angle term's after side binds the after-copy values of the copy's two cells, and an
+# interfaces term their descriptors (`__after_cell`, `__shape`); a lag reads its ring,
+# which a copy does not change (D-399).
+function _history_env(env::LowerEnv)
+    (haskey(env.bind, :__after_cell) || haskey(env.bind, :__shape)) || return env
+    bind = filter(((k, _),) -> k !== :__after_cell && k !== :__shape, env.bind)
+    return LowerEnv(env.T, env.mode, bind, env.relname, env.keys)
+end
+
 """
-The reads in `ex` of the site, cell and model variables `names` → reads of their history
-ring `k` MCS back (`k` a literal or the name of a loop variable). A cell variable's read
-also carries its birth stamp and the generations (`_CellLagView`).
+The reads in `ex` of the quantities `names` (their ring names, `_history_ring`) → reads of
+their history ring `k` MCS back (`k` a literal or the name of a loop variable). A cell
+quantity's read also carries its fill stamp and the generations (`_CellLagView`); a moment
+descriptor reads the lagged `volume`, `m1` and `m2`.
 """
 function _retarget_history(ex, mcs, k, names)
     ex isa Expr || return ex
-    if ex.head === :. && ex.args[2] isa QuoteNode && ex.args[2].value in names
+    if ex.head === :. && ex.args[2] isa QuoteNode
         name = ex.args[2].value
-        ring = :(st.history.$name)
         if ex.args[1] == :(st.cell)
-            born = Expr(:., :(st.history), QuoteNode(_history_births(name)))
-            return :(
-                Potts._CellLagView(
-                    $ring, $born, st.cell.generation, st.cell.$name, $mcs, $k
-                )
-            )
-        elseif ex.args[1] == :(st.site) || ex.args[1] == :(st.model)
-            return :(Potts._LagView($ring, $mcs, $k))
+            ring = _cell_ring(name, names)
+            ring === nothing || return _cell_lag_view(ring, name, mcs, k)
+        elseif (ex.args[1] == :(st.site) || ex.args[1] == :(st.model)) && name in names
+            return :(Potts._LagView($(Expr(:., :(st.history), QuoteNode(name))), $mcs, $k))
         end
+    end
+    # a moment descriptor `CorePotts.n(T, st.cell, lattice, c)`: of the lagged moments
+    if ex.head === :call && length(ex.args) == 5 && ex.args[3] == :(st.cell) &&
+            _is_shape_callee(ex.args[1]) && _history_ring(:m1, true) in names
+        cell = :(
+            (;
+                volume = $(_cell_lag_view(_history_ring(:volume, true), :volume, mcs, k)),
+                m1 = $(_cell_lag_view(_history_ring(:m1, true), :m1, mcs, k)),
+                m2 = $(_cell_lag_view(_history_ring(:m2, true), :m2, mcs, k)),
+            )
+        )
+        return Expr(
+            :call, ex.args[1], ex.args[2], cell, ex.args[4],
+            _retarget_history(ex.args[5], mcs, k, names)
+        )
     end
     return Expr(ex.head, (_retarget_history(a, mcs, k, names) for a in ex.args)...)
 end
+# the ring of cell column `name` among `names`: a cell variable's own name, a built-in
+# column's `#`-name; `nothing` when it is not lagged
+function _cell_ring(name::Symbol, names)
+    name in names && return name
+    b = _history_ring(name, true)
+    return b in names ? b : nothing
+end
+function _cell_lag_view(ring, name, mcs, k)
+    h(n) = Expr(:., :(st.history), QuoteNode(n))
+    return :(
+        Potts._CellLagView(
+            $(h(ring)), $(h(_history_filled(ring))), st.cell.generation, st.cell.$name,
+            $mcs, $k
+        )
+    )
+end
+_is_shape_callee(f) = f isa Expr && f.head === :. && f.args[1] === :CorePotts &&
+    f.args[2] isa QuoteNode && f.args[2].value in _SHAPE_NAMES
 
-# A lag keeps the history of variables only. Its operand may read site, field, cell and
-# model variables (each gets a ring), parameters, constants and the index of an enclosing
-# fold, through arithmetic and Base functions. Any other read has no ring and is refused:
-# built-ins (`volume`, `mcs`, `centroid(…)`, …), link variables, contact counts,
-# references, `integral(…)`, folds over cells and random draws. Returns the names lagged.
+# A lag keeps the history of variables and of the cell quantities a copy changes (D-399).
+# Its operand may read site, field, cell and model variables, `volume`, `surface` and the
+# moment descriptors (each gets a ring; a descriptor reads the rings of `volume`, `m1` and
+# `m2`), parameters, constants and the index of an enclosing fold, through arithmetic and
+# Base functions. A read `x[i]` may index by the term's cells and sites (`owner`, `a`,
+# `pivot`, `neighbor_site`, …). Any other read has no ring and is refused: other built-ins
+# (`kind`, `mcs`, `euler`, `centroid(…)`, …), link variables, contact counts, references,
+# `integral(…)`, folds over cells and random draws. Returns the ring names.
 const _HISTORY_ROLES = (:site, :field, :model, :cell)
 const _CONSTANT_ROLES = (:param, :kindtable, :bound, :bound_cell, :bound_site)
+# the built-in cell columns a lag keeps, and the indices a lagged read may take
+const _HISTORY_BUILTINS = (:volume, :surface)
+const _HISTORY_INDICES = (:owner, :neighbor_owner, :a, :b, :pivot, :site, :neighbor_site)
 # the operations defined here that only compute with their arguments and the lattice (`x[i]`
 # reads; its index is checked as a leaf: a reference or a built-in is refused there)
 function _pure_history_op(op)
@@ -503,34 +585,83 @@ function _history_op_text(op)
 end
 function _history_refusal(what)
     return PottsCompileError("`lag(x, k)` and `window_mean` keep the history of site, \
-        field, cell and model variables; $what has none: store it in a variable updated \
-            @after_mcs and lag that")
+        field, cell and model variables, `volume`, `surface` and the moment descriptors; \
+            $what has none: store it in a variable updated @after_mcs and lag that")
 end
+# The ring of quantity `n`: a variable's own name; a built-in cell column (`builtin`) is
+# named `#n`, so it never meets a variable's ring
+_history_ring(n::Symbol, builtin::Bool = false) = builtin ? Symbol("#", n) : n
+# the state column a ring keeps
+_history_source(r::Symbol) = (s = string(r); startswith(s, "#") ? Symbol(s[2:end]) : r)
 function _history_operand(x)
     names = Set{Symbol}()
-    _walk(x) do y
-        i = info(y)
-        if i !== nothing
-            if i.role === :cell && get(i.options, :reference, false) === true
-                throw(_history_refusal("the reference `$(i.name)`"))
-            elseif i.role in _HISTORY_ROLES
-                push!(names, i.name)
-            elseif !(i.role in _CONSTANT_ROLES)
-                throw(_history_refusal("`$(i.name)`"))
-            end
-        elseif iscall(y)
-            op = operation(y)
-            if op === cell_integral || op === cluster_integral_sum
-                throw(_history_refusal("`integral(…)`"))
-            elseif !_pure_history_op(op) && op isa Function &&
-                    parentmodule(op) in (@__MODULE__, LatticePDE, CorePotts)
-                throw(_history_refusal(_history_op_text(op)))
-            end
-        else
-            SymbolicUtils.isconst(y) || throw(_history_refusal("`$y`"))
-        end
-    end
+    _history_walk!(names, _unwrap(x))
     return names
+end
+# whether `x[e]` reads `x` at the slot that the value `e` names (`_lower_slot`): not a
+# reference, which `_lower_deref` reads
+function _slot_indexed(x, e)
+    i = info(_indexed_array(x))
+    return i !== nothing && _derefable(i) && _sort(e) === :unknown && !_plain_index(e) &&
+        !_is_ref(e)
+end
+# the array `x` of a read `x[e]`, without a `Pre` (`Pre(x[i])` arrives as
+# `value_at(Pre(x), i)`) or the `_nonzero` of a discrete component's Bool node
+function _indexed_array(x)
+    x = _unwrap(x)
+    while iscall(x) &&
+            (operation(x) isa ModelingToolkitBase.Pre || operation(x) === _nonzero)
+        x = _unwrap(arguments(x)[1])
+    end
+    return x
+end
+function _is_history_index(i)
+    j = info(i)
+    return j !== nothing && j.role === :builtin && j.name in _HISTORY_INDICES
+end
+function _history_walk!(names, y)
+    y isa SymbolicUtils.BasicSymbolic || return
+    i = info(y)
+    if i !== nothing
+        if i.role === :cell && get(i.options, :reference, false) === true
+            throw(_history_refusal("the reference `$(i.name)`"))
+        elseif i.role in _HISTORY_ROLES
+            push!(names, i.name)
+        elseif i.role === :builtin && i.name in _HISTORY_BUILTINS
+            push!(names, _history_ring(i.name, true))
+        elseif i.role === :builtin && i.name in _SHAPE_NAMES
+            foreach(n -> push!(names, _history_ring(n, true)), (:volume, :m1, :m2))
+        elseif !(i.role in _CONSTANT_ROLES)
+            throw(_history_refusal("`$(i.name)`"))
+        end
+        return
+    end
+    if iscall(y)
+        op = operation(y)
+        args = arguments(y)
+        if op === cell_integral || op === cluster_integral_sum
+            throw(_history_refusal("`integral(…)`"))
+        elseif op === value_at && length(args) == 2 && _is_history_index(args[2])
+            # `x[owner]`, `volume[a]`: the index is the term's own cell or site
+            return _history_walk!(names, _unwrap(args[1]))
+        elseif op === value_at && length(args) == 2 && _slot_indexed(args...)
+            # `volume[3]`: read at the slot a value names (`_lower_slot`), which a ring
+            # cannot address
+            throw(
+                _history_refusal(
+                    "`$(info(_indexed_array(args[1])).name)[$(args[2])]`, read at a cell \
+                        that a value names rather than at one of the term's cells,"
+                )
+            )
+        elseif !_pure_history_op(op) && op isa Function &&
+                parentmodule(op) in (@__MODULE__, LatticePDE, CorePotts)
+            throw(_history_refusal(_history_op_text(op)))
+        end
+        foreach(a -> _history_walk!(names, _unwrap(a)), args)
+        return
+    end
+    SymbolicUtils.isconst(y) || throw(_history_refusal("`$y`"))
+    return
 end
 
 """
@@ -551,8 +682,11 @@ Base.@propagate_inbounds Base.getindex(v::_LagView, i::Integer) = v.ring[i + v.o
 Base.eltype(::Type{_LagView{R}}) where {R} = eltype(R)
 
 """
-The lag of a cell variable: its ring slot, except for a cell made since the last push (its
-generation differs from the ring's birth stamp), whose lags read its current value.
+The lag of a cell quantity: its ring slot, except for a cell made since its ring was last
+filled (its generation differs from the ring's fill stamp, `CorePotts.HistoryFill`), whose
+lags read its current value. The fill runs right after each phase that makes cells, so
+only a read inside that phase (`divide!`, an `@create` rule) sees a new cell's current
+value; after it, the value at birth, until the first push (D-399).
 """
 struct _CellLagView{R, S, G, C}
     ring::R
@@ -565,9 +699,18 @@ end
     return _CellLagView(ring, stamp, gen, now, _LagView(ring, mcs, k).offset)
 end
 # a Potts cell column has one entry per cell slot, so `i` is the slot: the caller's bounds
-# on `now` cover `stamp` and `gen` (same length, checked by `HistoryPush`) and the ring slot
+# on `now` cover `stamp` and `gen` (same length, checked by `HistoryFill`) and the ring slot
 Base.@propagate_inbounds function Base.getindex(v::_CellLagView, i::Integer)
     return v.stamp[i] == v.gen[i] ? v.ring[i + v.offset] : v.now[i]
+end
+# a moment column (`m1`, `m2`): row `d` of cell `c`; the caller's bounds on `now[d, c]`
+# cover the ring slot's entry (the ring is `now` plus a depth axis) and `stamp[c]`, `gen[c]`
+Base.@propagate_inbounds function Base.getindex(v::_CellLagView, d::Integer, c::Integer)
+    return if v.stamp[c] == v.gen[c]
+        v.ring[(c - 1) * size(v.now, 1) + d + v.offset]
+    else
+        v.now[d, c]
+    end
 end
 Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
 
@@ -645,19 +788,30 @@ function _history_depths(sys::PottsSystem)
                 x for b in _p(sys, :discrete)
                     for x in b.next
             )...,
+            (e.expr for e in _p(sys, :energies))...,
         ]
     )
 end
-# the state part of the lagged variable `n` (`:site` for fields)
+# Whether an energy of `sys` reads a lag: then the state carries the MCS clock (D-399)
+function _energy_lags(sys::PottsSystem)
+    return any(_p(sys, :energies)) do e
+        _has_op(e.expr, history_lag) || _has_op(e.expr, history_window)
+    end
+end
+# the state part of the lagged quantity with ring `n` (`:site` for fields; a built-in
+# column's ring is a cell ring)
 function _history_scope(sys::PottsSystem, n::Symbol)
+    startswith(string(n), "#") && return :cell
     for x in _p(sys, :variables)
         i = info(x)
         i.name === n && i.role in (:model, :cell) && return i.role
     end
     return :site
 end
-# the birth stamp of a cell variable's ring (`CorePotts.HistoryPush`)
+# the birth stamp of a cell quantity's ring `n` (`CorePotts.HistoryPush`), and its fill
+# stamp (`CorePotts.HistoryFill`)
 _history_births(n::Symbol) = Symbol("#born_", n)
+_history_filled(n::Symbol) = Symbol("#filled_", n)
 
 function _history_depths(xs::Vector{Any})
     depths = Dict{Symbol, Int}()
@@ -666,10 +820,17 @@ function _history_depths(xs::Vector{Any})
             (iscall(y) && _is_history_op(operation(y))) || return
             k = Int(SymbolicUtils.unwrap_const(_unwrap(arguments(y)[2])))
             k >= 1 || return                     # `window_mean(x, 1)` reads no ring
+            deeper(n) = (depths[n] = max(get(depths, n, 0), k))
             _walk(arguments(y)[1]) do z
                 i = info(z)
-                i !== nothing && i.role in (:site, :field, :model, :cell) &&
-                    (depths[i.name] = max(get(depths, i.name, 0), k))
+                i === nothing && return
+                if i.role in (:site, :field, :model, :cell)
+                    deeper(i.name)
+                elseif i.role === :builtin && i.name in _HISTORY_BUILTINS
+                    deeper(_history_ring(i.name, true))
+                elseif i.role === :builtin && i.name in _SHAPE_NAMES
+                    foreach(n -> deeper(_history_ring(n, true)), (:volume, :m1, :m2))
+                end
             end
         end
     end
@@ -1313,8 +1474,8 @@ function _lower_at(args, env)
     # read as stored at slot `root(e)`. The value is a plain read's: a dead cell's stored
     # value, or 0 (the medium's)
     # for a value that names no cell (outside the capacity, or no whole number: `_as_slot`)
-    length(args) == 2 && _derefable(i) && _sort(args[2]) === :unknown &&
-        !_plain_index(args[2]) && return _lower_slot(i, as_ref(args[2]), env)
+    length(args) == 2 && _slot_indexed(args...) &&
+        return _lower_slot(i, as_ref(args[2]), env)
     idx = map(a -> lower(a, env), args[2:end])
     if i.role === :kindtable
         # bounds: kinds are in 0:nk - 1; the problem checks nk entries per kind-table axis

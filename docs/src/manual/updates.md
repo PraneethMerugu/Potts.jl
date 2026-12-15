@@ -88,17 +88,23 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   commits one copy at a time, so there every form gives the written value.
 - **Cadence.** `@after_mcs Every(n) …` runs at the MCS where `mcs % n == 0` (MCS are numbered
   from 0).
-- **Lags.** `lag(x, k)` is the value of a site, field, cell or model variable at the end of
-  the MCS `k` before the current one (`k` ≥ 1). It is not `Pre(x)`: `lag(x, 1)` differs from
+- **Lags.** `lag(x, k)` is the value of a site, field, cell or model variable, or of a
+  cell's `volume`, `surface` or moment descriptor (`eccentricity`, …), at the end of the MCS
+  `k` before the current one (`k` ≥ 1). It is not `Pre(x)`: `lag(x, 1)` differs from
   `Pre(x)` when `x` changed earlier in the same MCS. Before the run started, a lag is the
-  initial value. A cell made during the run (by a division or `@convert_sites`, also in a
-  slot a dead cell left) starts its own history: until its first MCS boundary, its lags read
-  its current value (as stored when the lag is read); after it, a lag that reaches back past
-  that boundary reads the value the cell had there. A division daughter does not inherit the
-  mother's history; the mother keeps hers. The operand of a lag reads variables, parameters
-  and constants only; a lag may sit in a fold, as in `sum(lag(u, 2) for c in cells)`.
-  Built-ins (`volume`, `mcs`, `centroid(…)`, …), link variables, `integral(…)`, folds over
-  cells, random draws and references have no history; store them in a variable and lag that.
+  initial value. A new cell (made by a division, `@create` or `@convert_sites`, also in a
+  slot a dead cell left) starts its own history: a cell made during the run reads its value
+  at birth until its first MCS boundary; after it, a lag that reaches back past that
+  boundary reads the value the cell had there. Inside `divide!` and an `@create`
+  `init!`, a new cell's lags read its current value; its birth value is fixed when the phase
+  that made it ends. A division daughter does not inherit the mother's history; the mother
+  keeps hers. The operand of a lag reads these quantities, parameters and constants, indexed
+  by the cells and sites of its term (`u[owner]`, `volume[a]`); a lag may sit in a fold, as
+  in `sum(lag(u, 2) for c in cells)`. Other built-ins (`kind`, `mcs`, `euler`,
+  `centroid(…)`, …), link variables, `integral(…)`, folds over cells, random draws and
+  references have no history; store them in a variable and lag that. Energies read lags
+  too ([Lags in energies](@ref lag-in-energies)); copy-step code (drives, constraints,
+  `@on_copy` updates, the copy-scope temperature) does not.
 - **Windowed means.** `window_mean(x, n)` is the mean of `x` over the last `n` MCS, the
   current value included: `(x + lag(x, 1) + … + lag(x, n - 1)) / n`. The window counts
   MCS, whatever the cadence of the update that writes `x`. Early in the run, and early in a
