@@ -79,9 +79,9 @@ end
     FieldsSetup, FieldsBoundsRolesSetup,
 ] tags = [:potts, :fields] begin
     @testset "a field's start is checked against its bounds as stored (D-401)" begin
-        # `c` starts at parameter `cb = 0.3`, the top of `bounds = (0, 0.3)`. In Float32 the
-        # start is evaluated in Float64 from `0.3f0` (0.30000001192…, above 0.3) and stored
-        # as `0.3f0`, which is in its bounds: the check compares in the storage type
+        # `c` starts at parameter `cb = 0.3`, the top of `bounds = (0, 0.3)`. In Float32
+        # the start is evaluated in Float64 from `0.3f0` (0.30000001192, above 0.3) and
+        # stored as `0.3f0`, which is in its bounds: the build compares in the storage type
         dims = (16, 16)
         sys = FbIvTop(; name = :f)
         cb = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :cb)
