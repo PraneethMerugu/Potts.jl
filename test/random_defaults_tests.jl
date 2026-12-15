@@ -544,8 +544,8 @@ end
         @test Array(fresh.u0.site.c) != Array(prob.u0.site.c)
         q = remake(prob; u0 = op, seed = 2, field_solver = start)
         @test rd_same(q.u0, fresh.u0)
-        # without `u0` a redraw cannot start the steady solve as a new state does: refused
-        @test_throws "init = :steady" remake(prob; seed = 2, field_solver = start)
+        # without `u0`: the field put back as built, then the steady solve, as a new state
+        @test rd_same(remake(prob; seed = 2, field_solver = start).u0, fresh.u0)
     end
 end
 
@@ -578,7 +578,7 @@ end
     end
 end
 
-@testitem "random defaults: a redraw refuses at-init field phases it cannot repeat" setup =
+@testitem "random defaults: a redraw runs the initialization as a build does" setup =
     [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
     using OrdinaryDiffEqTsit5: Tsit5
     const SII = Potts.SymbolicIndexingInterface
@@ -625,7 +625,7 @@ end
         f = Potts.SciMLBase.ODEFunction{true}(move_rhs!; sys = ix)
         return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), MoveParams(ins))
     end
-    @testset "random defaults: a redraw refuses at-init field phases it cannot repeat" begin
+    @testset "random defaults: a redraw runs the initialization as a build does" begin
         # six cells of kind A on the fields' lattice
         function six(dims, side, step)
             σ = zeros(Int32, dims)
@@ -635,6 +635,9 @@ end
             end
             return [ownership => σ, kind => fill(:A, 6)]
         end
+        same_run(a, b) = rd_same(
+            solve(a, SequentialCPM()).u[end], solve(b, SequentialCPM()).u[end]
+        )
         # a steady start, with and without a field input that reads the drawn column
         @potts_model RDSteady begin
             @structural_parameters reads = true
@@ -651,21 +654,27 @@ end
         end
         op = six((12, 10), 2, 4)
         start = BackwardEuler(; init = :steady)
+        plain = BackwardEuler()
+        probes = Any[]
         for reads in (true, false)
             sys = RDSteady(; name = :rs, reads)
-            prob = PottsProblem(sys, op, (0, 3); seed = 1, field_solver = start)
-            fresh = PottsProblem(sys, op, (0, 3); seed = 2, field_solver = start)
-            @test_throws "init = :steady" remake(prob; seed = 2)
-            @test_throws "u0 = op" remake(prob; replica = 2)
-            # the exact route: a new state from the operating point
-            @test rd_same(remake(prob; u0 = op, seed = 2).u0, fresh.u0)
-            # the problem's steady start dropped by the remade solver: refused too (the
-            # kept field is the one solved at the old key, which a new state does not have)
-            plain = BackwardEuler()
-            @test Array(prob.u0.site.c) != Array(
-                PottsProblem(sys, op, (0, 3); seed = 2, field_solver = plain).u0.site.c
+            bs(seed; replica = 0, field_solver = start) = PottsProblem(
+                sys, op, (0, 3); seed, replica, field_solver
             )
-            @test_throws "init = :steady" remake(prob; seed = 2, field_solver = plain)
+            prob = bs(1)
+            push!(probes, prob)
+            @test rd_same(remake(prob; seed = 2).u0, bs(2).u0)
+            @test rd_same(remake(prob; replica = 2).u0, bs(1; replica = 2).u0)
+            # the steady start dropped or added by the remade solver
+            @test Array(bs(2).u0.site.c) != Array(bs(2; field_solver = plain).u0.site.c)
+            @test rd_same(
+                remake(prob; seed = 2, field_solver = plain).u0,
+                bs(2; field_solver = plain).u0
+            )
+            @test rd_same(
+                remake(bs(1; field_solver = plain); seed = 2, field_solver = start).u0,
+                bs(2).u0
+            )
         end
         # a masked condition (`c ~ masked(kA, 1.0)`) whose input reads the drawn column, and
         # controls: the input reads no drawn column, or the field has no masked condition
@@ -686,46 +695,102 @@ end
         end
         opm = six((24, 24), 3, 6)
         ee = ExplicitEuler()
-        build(case, seed) = PottsProblem(
-            RDMasked(; name = :rm, case), opm, (0, 3); seed, field_solver = ee
+        bm(case, seed; replica = 0, field_solver = ee) = PottsProblem(
+            RDMasked(; name = :rm, case), opm, (0, 3); seed, replica, field_solver
         )
-        prob = build(:mask, 1)
-        # the masked sites differ between the keys (the case is not vacuous)
-        @test Array(prob.u0.site.c) != Array(build(:mask, 2).u0.site.c)
-        @test_throws "the field input `field1__in` reads `u`" remake(prob; seed = 2)
-        @test rd_same(remake(prob; u0 = opm, seed = 2).u0, build(:mask, 2).u0)
-        for case in (:kind, :secrete)
-            p1, p2 = build(case, 1), build(case, 2)
+        # the masked sites differ between the keys (the `:mask` case is not vacuous)
+        @test Array(bm(:mask, 1).u0.site.c) != Array(bm(:mask, 2).u0.site.c)
+        for case in (:mask, :kind, :secrete)
+            p1, p2 = bm(case, 1), bm(case, 2)
+            push!(probes, p1)
             q = remake(p1; seed = 2)
             @test Array(q.u0.cell.u) != Array(p1.u0.cell.u)
             @test rd_same(q.u0, p2.u0)
-            run(pr) = solve(pr, SequentialCPM()).u[end]
-            @test rd_same(run(q), run(p2))
+            @test same_run(q, p2)
         end
-        # new functions that keep the problem's at-init clamp: exact
-        p1 = build(:kind, 1)
-        q = remake(p1; seed = 2, field_solver = BackwardEuler())
-        @test rd_same(
-            q.u0, PottsProblem(
-                RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
-                field_solver = BackwardEuler()
-            ).u0
+        # the default ensemble (a replica per trajectory) of the masked, drawn model
+        ens = solve(
+            EnsembleProblem(bm(:mask, 1)), SequentialCPM(), EnsembleSerial();
+            trajectories = 3
         )
-        # a discretization runs no at-init clamp: a state built with it holds the declared
-        # field, so a redraw that keeps the clamped one is refused
+        for s in ens.u
+            @test rd_same(s.prob.u0, bm(:mask, 1; replica = s.prob.replica).u0)
+        end
+        @test length(unique(Array(s.prob.u0.site.c) for s in ens.u)) == 3
+        # new functions: another field solver; a discretization, which applies no masked
+        # condition (a state built with it holds the declared field)
+        be = BackwardEuler()
+        q = remake(bm(:mask, 1); seed = 2, field_solver = be)
+        @test rd_same(q.u0, bm(:mask, 2; field_solver = be).u0)
+        p1 = bm(:kind, 1)
         fd = PottsProblem(
             RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
             discretization = MoveFD(), field_solver = Tsit5()
         )
-        @test Array(fd.u0.site.c) != Array(p1.u0.site.c)
-        @test_throws "at-init field phases (of the fields `c`)" remake(
-            p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()
-        )
+        push!(probes, fd)
+        @test Array(fd.u0.site.c) != Array(bm(:kind, 2).u0.site.c)
         @test rd_same(
-            remake(
-                p1; u0 = opm, seed = 2, discretization = MoveFD(), field_solver = Tsit5()
-            ).u0, fd.u0
+            remake(p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()).u0,
+            fd.u0
         )
+        # masked conditions that read a parameter, each other or an aux field: a clamp run
+        # again on a clamped state differs from one run on the built state
+        @potts_model RDClamp begin
+            @structural_parameters case = :tmask
+            @kinds medium A[frozen]
+            @variables q(cell) = rand()
+            @lattice Lattice((24, 24); boundary = Closed())
+            @energy cells(A) => (volume - 4.0)^2
+            if case === :tmask
+                @fields FsPDE.tmask() (FsPDE.kA => kind == A)
+            elseif case === :mutual
+                @fields FsPDE.mutual() (FsPDE.kA => kind == A)
+            else
+                @fields FsPDE.auxmask() (FsPDE.kA => kind == A)
+            end
+            @sweep Metropolis(; temperature = 1.0)
+        end
+        bc(case, seed, o = opm) = PottsProblem(
+            RDClamp(; name = :rc, case), o, (0, 3); seed, field_solver = ee
+        )
+        # `t >= t_on` at `t_on = 0` clamps every site; remade with `t_on = 5`, none
+        p1 = bc(:tmask, 1)
+        f2 = bc(:tmask, 2, [opm; :t_on => 5.0])
+        @test Array(p1.u0.site.c) != Array(f2.u0.site.c)
+        @test rd_same(remake(p1; seed = 2, p = [:t_on => 5.0]).u0, f2.u0)
+        for case in (:mutual, :aux)
+            p1 = bc(case, 1)
+            push!(probes, p1)
+            @test rd_same(remake(p1; seed = 2).u0, bc(case, 2).u0)
+        end
+        # `prob.drawn` lists the drawn columns; no site arrays kept without a drawn column
+        @test p1.drawn == [:q] && sprint(show, p1.drawn) == sprint(show, [:q])
+        given = bc(:aux, 1, [opm; :q => fill(0.7, 6)])
+        @test isempty(given.drawn) && isempty(given.drawn.pre)
+        @testset "random defaults: `pre` holds every site array written at init" begin
+            # the site arrays the at-init field phases bind and the filled CPM inputs,
+            # against the arrays `prob.drawn` keeps (`_drawn_pre`)
+            parts(x) = x isa CorePotts.Part ? Any[x] :
+                x isa Tuple ? reduce(vcat, map(parts, x); init = Any[]) : Any[]
+            site_name(::CorePotts.Part{S, N}) where {S, N} = S === :site ? N : nothing
+            function written(prob)
+                ws = Set{Symbol}()
+                for ph in prob.f.phases.at_init
+                    ph isa CorePotts.FieldPhase || continue
+                    for q in parts(ph.arrays)
+                        n = site_name(q)
+                        n === nothing || push!(ws, n)
+                    end
+                end
+                foreach(x -> push!(ws, first(x)), Potts._field_inputs(prob.f.sys.csys))
+                return ws
+            end
+            for prob in probes
+                ws = written(prob)
+                @test !isempty(ws)
+                @test ws ⊆ Set(first.(prob.drawn.pre))
+            end
+        end
     end
 end
 

@@ -5,6 +5,37 @@
 const STATUS_NONFINITE = UInt32(1)
 
 """
+    Drawn(names::Vector{Symbol}, pre = Pair{Symbol, Any}[])
+
+The cell columns of a problem's state drawn from the random-stream address (`prob.drawn`),
+with the state's site arrays as they were before its at-init phases ran.
+
+A `Drawn` is a vector of the column names: it prints, iterates and compares as `names`.
+[`redraw_state`](@ref) draws the columns again and puts the site arrays back before it
+runs the at-init phases again, as a state built at the new address has them. The arrays
+are host arrays, never written: a redraw copies them.
+
+# Fields
+- `names::Vector{Symbol}`: the names of the drawn cell columns.
+- `pre::Vector{Pair{Symbol, Any}}`: `name => array` for site arrays of the state before
+  the at-init phases (empty: none kept).
+"""
+struct Drawn <: AbstractVector{Symbol}
+    names::Vector{Symbol}
+    pre::Vector{Pair{Symbol, Any}}
+end
+Drawn(names::Vector{Symbol}) = Drawn(names, Pair{Symbol, Any}[])
+Base.size(d::Drawn) = size(d.names)
+Base.getindex(d::Drawn, i::Int) = d.names[i]
+Base.IndexStyle(::Type{Drawn}) = IndexLinear()
+# a remake's own list; the arrays are shared (never written)
+Base.copy(d::Drawn) = Drawn(copy(d.names), d.pre)
+Base.show(io::IO, d::Drawn) = show(io, d.names)
+Base.show(io::IO, m::MIME"text/plain", d::Drawn) = show(io, m, d.names)
+_drawn(d::Drawn) = d
+_drawn(d) = Drawn(collect(Symbol, d))
+
+"""
     PottsProblem(f::CPMFunction, u0::CPMState, lattice::Lattice, tspan, p;
                  contact = Moore(1), proposal = VonNeumann(1), relations = (;),
                  spacing = nothing, frozen = nothing, seed = 0, replica = 0, repeat = 0,
@@ -51,7 +82,8 @@ the state, and a different `frozen` mask is an `ArgumentError`.
   derivative parts, for a run that differentiates its fields. `p` stays the primal object
   that the CPM reads, and the field groups also step the derivative parts along the run.
 - `drawn = Symbol[]`: the names of the cell columns of `u0` that the symbolic layer drew
-  from the random-stream address when it built the state. `remake` with another `seed`,
+  from the random-stream address when it built the state, or a [`Drawn`](@ref) that also
+  holds the state's site arrays before its at-init phases. `remake` with another `seed`,
   `replica` or `repeat` and no new `u0` draws them again ([`redraw_state`](@ref)).
 - `kwargs...`: `solve` keywords stored in `prob.kwargs`.
 
@@ -90,8 +122,9 @@ mutable struct PottsProblem{
     const repeat::UInt32
     const tangent::TG
     const kwargs::K                     # the problem's `solve` keywords (a NamedTuple)
-    # the cell columns of `u0` drawn from the stream address (`redraw_state`)
-    const drawn::Vector{Symbol}
+    # the cell columns of `u0` drawn from the stream address, and its site arrays before
+    # the at-init phases (`redraw_state`)
+    const drawn::Drawn
 end
 
 # `?PottsProblem` lists the methods of a symbolic layer first (#265 F20): Potts's
@@ -124,7 +157,7 @@ function PottsProblem(
     return _problem(
         f, u0, lattice, tspan, p, contact, proposal, relations,
         spacing, frozen, seed, replica, repeat, tangent,
-        NamedTuple(kwargs), collect(Symbol, drawn)
+        NamedTuple(kwargs), _drawn(drawn)
     )
 end
 
@@ -138,7 +171,7 @@ Base.@nospecializeinfer function _problem(
         @nospecialize(proposal), @nospecialize(relations), @nospecialize(spacing),
         @nospecialize(frozen), seed, replica,
         repeat, @nospecialize(tangent), @nospecialize(kwargs::NamedTuple),
-        drawn::Vector{Symbol}
+        drawn::Drawn
     )
     size(u0.ownership) == lattice.dims ||
         throw(ArgumentError("state size $(size(u0.ownership)) ≠ lattice $(lattice.dims)"))
@@ -231,20 +264,20 @@ See also [`remake_parameters`](@ref), [`redraw_state`](@ref).
 remake_state(sys, prob, u0, kwargs = prob.kwargs; to = nothing) = u0
 
 """
-    DrawnState(state, drawn::Vector{Symbol})
+    DrawnState(state, drawn::Drawn)
 
-A state built by the symbolic layer ([`remake_state`](@ref)) with the names of its cell
-columns drawn from the random-stream address. `remake` stores `state` as the problem's
-`u0` and `drawn` as its `drawn`.
+A state built by the symbolic layer ([`remake_state`](@ref)) with its cell columns drawn
+from the random-stream address. `remake` stores `state` as the problem's `u0` and `drawn`
+as its `drawn`.
 
 # Fields
 - `state`: the state.
-- `drawn::Vector{Symbol}`: the names of the cell columns of `state` drawn from the
-  random-stream address.
+- `drawn::Drawn`: the names of the cell columns of `state` drawn from the random-stream
+  address, and the state's site arrays before its at-init phases.
 """
 struct DrawnState{S}
     state::S
-    drawn::Vector{Symbol}
+    drawn::Drawn
 end
 # a hook's state, and the drawn columns it reports (`missing`: none reported)
 _drawn_of(st::DrawnState) = (st.state, st.drawn)
@@ -254,7 +287,9 @@ _drawn_of(st) = (st, missing)
     redraw_state(sys, prob, u0, to)
 
 Return the state `u0` of `prob` with the cell columns `prob.drawn` drawn again for the
-remade problem `to = (; p, seed, replica, repeat, f, kwargs)`.
+remade problem `to = (; p, seed, replica, repeat, f, kwargs)`, its site arrays put back
+as they were before the at-init phases (`prob.drawn.pre`), and the at-init phases of
+`to.f` run again.
 
 `remake` calls it when it keeps the problem's state and changes `seed`, `replica` or
 `repeat`, and `prob.drawn` is not empty. It is a hook for the symbolic layer. The default
@@ -467,7 +502,7 @@ Base.@nospecializeinfer function _remake(
     if u0 !== prob.u0
         # the new state is built with the remade problem's parameters and stream address
         u0, d = _drawn_of(remake_state(f.sys, prob, u0, solvekw; to))
-        drawn = d === missing ? Symbol[] : d
+        drawn = d === missing ? Drawn(Symbol[]) : d
         # frozen kinds: the standard rule on the new state; else the static mask stays
         (k = frozen_kinds(f.sys)) === nothing || (frozen = _standard_frozen(k, u0))
         # (the initial fields' derivative parts were the old state's)

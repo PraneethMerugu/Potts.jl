@@ -208,6 +208,31 @@ module FsPDE
             ), [C, KA]
         )
     end
+    # masked conditions a redraw must apply as a build does (random_defaults_tests.jl):
+    # one that reads a parameter, two that read each other, one that reads an aux field
+    function tmask()
+        @parameters t_on = 0.0
+        return pdesys(
+            [Dt(C) ~ 0.4 * laplacian(C) - 0.1 * C + 0.5 * KA],
+            [ic(c, 1.0), C ~ masked(t >= t_on, 0.0)], (24, 24), [C, KA], [t_on]
+        )
+    end
+    function mutual()
+        return pdesys(
+            [
+                Dt(U) ~ 0.1 * laplacian(U) - 0.1 * U + 0.2 * KA,
+                Dt(W) ~ 0.1 * laplacian(W) - 0.1 * W,
+            ],
+            [ic(u, 0.6), ic(w, 0.6), U ~ masked(W > 0.5, 0.0), W ~ masked(U < 0.5, 1.0)],
+            (24, 24), [U, W, KA]
+        )
+    end
+    function auxmask()
+        return pdesys(
+            [Dt(C) ~ 0.4 * laplacian(C) - 0.1 * C + 0.5 * KA, E ~ 1.0 - C],
+            [ic(c, 0.4), ic(e, 0.0), C ~ masked(E > 0.5, 0.0)], (24, 24), [C, E, KA]
+        )
+    end
     function secrete()
         return pdesys(
             [Dt(C) ~ 1.0 * laplacian(C) - 0.2 * C + 1.0 * KA], [ic(c)], (24, 24), [

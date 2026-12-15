@@ -300,6 +300,7 @@ function CorePotts.PottsProblem(
     _check_field_substeps(f, p; tspan)
     _check_discretized(f, st)
     frozen = _frozen_mask(sys, st)
+    drawn = _drawn_pre(c, opd, st)
     _host_init!(f, st, p, hctx, seed, replica, repeat, NamedTuple(kwargs))
     tangent = if isempty(seeds) && isempty(u0seeds)
         nothing
@@ -309,7 +310,7 @@ function CorePotts.PottsProblem(
     return CorePotts.PottsProblem(
         f, st, lat, tspan, p; contact = getfield(c, :contact_spec),
         proposal = getfield(c, :proposal_spec), relations,
-        spacing, frozen, seed, replica, repeat, tangent, drawn = _drawn_names(c, opd),
+        spacing, frozen, seed, replica, repeat, tangent, drawn,
         kwargs..., (initializealg === nothing ? (;) : (; initializealg))...
     )
 end
@@ -1972,6 +1973,27 @@ function _drawn_names(c::CompiledPottsSystem, opd)
     ]
 end
 
+# The drawn columns of state `st` (built from `opd`, before its at-init phases run), with a
+# host copy of each of its site arrays as they are now: a redraw puts them back and runs the
+# at-init phases again, as a state built at the new key runs them on these values (which no
+# drawn column reaches: a site or field default reads parameters and positions, the inputs
+# and masks start at zero). The at-init phases write these site arrays (`at_init` in
+# codegen.jl):
+# - the fill: the CPM inputs of the fields (`_field_inputs`, `field1__in`, `kind__in`, …);
+# - a field clamp, steady start or aux evaluation (`_field_phases`): the group's state and
+#   aux fields, their scratch (`c__next`) and masks (`c__mask`);
+# - (the boundary refresh and the energy snapshots write cell and model columns only.)
+# Every site array is copied, so an at-init phase that writes another one needs no change
+# here (the test "the redraw puts back every site array an at-init phase writes" checks the
+# list). None is kept for a state with no drawn column: it is never drawn again.
+function _drawn_pre(c::CompiledPottsSystem, opd, st::CorePotts.CPMState)
+    names = _drawn_names(c, opd)
+    isempty(names) && return CorePotts.Drawn(names)
+    return CorePotts.Drawn(
+        names, Pair{Symbol, Any}[k => copy(a) for (k, a) in pairs(st.site)]
+    )
+end
+
 # An operating-point value of an algebraic variable (D-170) is solved for when the state is
 # built, from the variable's definition. A redraw (`remake` at another key) does not solve
 # it again, so a definition that reads a drawn variable (directly or through other algebraic
@@ -2697,8 +2719,9 @@ function CorePotts.remake_state(
         ),
         info.csys, info.solvers
     )
+    drawn = _drawn_pre(info.csys, opd, st)
     st = _host_init!(to.f, st, to.p, info.ctx, to.seed, to.replica, to.repeat, to.kwargs)
-    return CorePotts.DrawnState(st, _drawn_names(info.csys, opd))
+    return CorePotts.DrawnState(st, drawn)
 end
 
 # A parameter in the operating point of `remake(prob; u0 = op)`: the remade problem takes
@@ -2775,89 +2798,18 @@ function _op_values(v)
     return Any[last(e) for e in es]
 end
 
-# A redraw keeps the fields' values, which the at-init phases computed when the state was
-# built, and runs the at-init phases of the remade problem's functions again. Where those
-# would not give what a state built at the new key holds, a redraw is refused, naming
-# `u0 = op` (the exact route):
-# - a steady start (`init = :steady`) in the problem or the remade problem: the kept field
-#   is the problem's solved one, not the built one (a restarted solve differs within its
-#   tolerance, a dropped one keeps the old key's steady field);
-# - new functions (`field_solver`, `discretization`, `solvers`, `f`) whose at-init field
-#   phases do not include all of the problem's: the values those wrote stay (a masked
-#   clamp's sites, aux fields);
-# - a masked condition (`c ~ masked(pred, v)`) with a field input that reads a drawn column:
-#   the old key's clamped sites stay (conservative: any input that reads a drawn column).
-# The other at-init phases are functions of the kept state: the input fill, a clamp whose
-# inputs read no drawn column (the same sites, the same values), the aux fields, the
-# boundary refresh and the energy snapshots.
-_phase_name(::CorePotts.FieldPhase{K}) where {K} = K
-# the at-init field phases of problem function `f`; a phase by name, kind and arrays
-_init_field_phases(f) = [ph for ph in f.phases.at_init if ph isa CorePotts.FieldPhase]
-_phase_key(ph) = (_phase_name(ph), ph.init, ph.start, ph.aux_only, string(ph.arrays))
-# the fields at-init phase `ph` writes: its group's state and aux fields
-function _phase_fields(ph)
-    fs = ph.group.program.fields
-    return String[f.key for f in fs if f.role in (:state, :aux) && !occursin(':', f.key)]
-end
-function _check_redraw_fields(c::CompiledPottsSystem, old, new, drawn)
-    hint = "Give `u0 = op` to build the state again (in an ensemble, a `prob_func` that \
-        remakes with `u0 = op`)"
-    starts(f) = any(ph -> ph isa CorePotts.FieldPhase && ph.start, f.phases.at_init)
-    (starts(old) || starts(new)) && throw(
-        ArgumentError(
-            "`remake(prob; seed | replica | repeat)` without `u0`: a field of the problem \
-                or of the remade problem starts at its steady state (`init = :steady`), \
-                solved from the field as it was built; the kept state holds the solved \
-                field, so a redraw would differ from a state built at the new key. " * hint
-        )
-    )
-    if new !== old
-        kept = Set(_phase_key(ph) for ph in _init_field_phases(new))
-        gone = [ph for ph in _init_field_phases(old) if !(_phase_key(ph) in kept)]
-        fields = unique(reduce(vcat, map(_phase_fields, gone); init = String[]))
-        names = join(sort!(fields), "`, `")
-        isempty(gone) || throw(
-            ArgumentError(
-                "`remake(prob; seed | replica | repeat)` without `u0`, with new functions \
-                    (`field_solver`, `discretization`, `solvers` or `f`): the problem's \
-                    at-init field phases (of the fields `$names`) wrote field values that \
-                    the kept state holds, and the remade problem's do not write them again \
-                    in the same way (a `solvers` change that groups the fields otherwise \
-                    counts too), so a redraw would differ from a state built at the new \
-                    key. " * hint
-            )
-        )
-    end
-    isempty(_masked_fields(getfield(c, :sys))) && return nothing
-    for (name, ex, _) in _field_inputs(c)
-        ex isa Symbol && continue                     # (`domain__in`: the lattice's mask)
-        hit = Ref(:none)
-        _walk(ex) do z
-            j = info(z)
-            j !== nothing && j.role === :cell && j.name in drawn && (hit[] = j.name)
-        end
-        hit[] === :none && continue
-        throw(
-            ArgumentError(
-                "`remake(prob; seed | replica | repeat)` without `u0`: the field input \
-                    `$name` reads `$(hit[])`, drawn when the state was built, and a masked \
-                    condition clamped the fields then; a redraw keeps the fields' values, \
-                    so the old clamped sites would stay. " * hint
-            )
-        )
-    end
-    return nothing
-end
-
 # `remake` with another seed, replica or repeat and the problem's own state: the cell
 # columns its random defaults filled (`prob.drawn`), drawn again with the new key, as a
 # state built from the same operating point with that key holds them (with their
-# previous-value snapshots, tick scratch and lag rings), then the at-init phases. Columns
-# given in the operating point are not in `prob.drawn` and keep their values.
+# previous-value snapshots, tick scratch and lag rings), and the site arrays put back as
+# they were before the at-init phases (`prob.drawn.pre`); then the remade problem's at-init
+# phases, so the state is the one a build at the new key gives (a steady start, a masked
+# clamp, an aux evaluation run on the values a build runs them on). Columns given in the
+# operating point are not in `prob.drawn` and keep their values; so do the other cell and
+# model columns (the at-init phases recompute those they write).
 function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState, to)
     c = m.csys
     sys = getfield(c, :sys)
-    _check_redraw_fields(c, prob.f, to.f, prob.drawn)
     σ = Array(u0.ownership)
     n = Int(maximum(σ; init = zero(eltype(σ))))       # the cells the state was built with
     kinds = Array(u0.cell.kind)[1:n]
@@ -2886,8 +2838,13 @@ function CorePotts.redraw_state(m::PottsModelInfo, prob, u0::CorePotts.CPMState,
             )
         )
     end
+    # the site arrays as the state had them before its at-init phases (`_drawn_pre`)
+    pre = Dict{Symbol, Any}(prob.drawn.pre)
+    site = NamedTuple{keys(u0.site)}(
+        Tuple(copy(get(pre, k, a)) for (k, a) in pairs(u0.site))
+    )
     st = CorePotts.CPMState(
-        copy(u0.ownership), NamedTuple(cell), map(copy, u0.site), map(copy, u0.model),
+        copy(u0.ownership), NamedTuple(cell), site, map(copy, u0.model),
         merge(map(copy, u0.history), NamedTuple(history))
     )
     return _host_init!(to.f, st, to.p, m.ctx, to.seed, to.replica, to.repeat, to.kwargs)

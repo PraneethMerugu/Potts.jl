@@ -135,33 +135,26 @@ when the state is built, never during the run:
 - `remake(prob; seed)`, `remake(prob; replica)` and `remake(prob; repeat)` without a
   `u0` (or with `u0 = nothing` or `missing`) draw these columns again at the new key, as a
   state built at that key holds them. Ensemble trajectories therefore each get their own
-  draws. `prob.drawn` lists the drawn columns.
+  draws. `prob.drawn` lists the drawn columns. It also holds a copy of the state's site
+  arrays from before the initialization, which a redraw puts back (one more copy of the
+  fields in memory).
   - A column given in the operating point is never drawn again.
   - The redraw replaces the drawn columns of `prob.u0`, so values written into them in
     place are not kept. To keep them, pass the state itself:
     `remake(prob; u0 = deepcopy(prob.u0), seed = 2)`. A state given as `u0` is never
     drawn again.
+  - The fields start again from the values they were built with, before the
+    initialization (the masked conditions, a steady start, the aux fields) ran. The
+    redraw then runs the remade problem's initialization on them, as a state built at the
+    new key does. This also holds for a remake that changes the field solvers or the
+    discretization. Values written in place into the field arrays of `prob.u0` are
+    therefore lost on a redraw, as those in the drawn columns are.
   - With a new `p` as well (`remake(prob; p = [:pp => 0.3], seed = 2)`), the drawn
-    columns are drawn with the new parameter values. The other columns keep their values,
-    including those whose defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to
-    evaluate every default again.
+    columns are drawn and the fields initialized with the new parameter values. The other
+    columns and the fields' declared initial values keep their values, including those
+    whose defaults read a parameter (`w(cell) = 2c0`): pass `u0 = op` to evaluate every
+    default again.
   - `remake(prob; p)` alone keeps the state.
-  - The redraw keeps the fields' values and runs the at-init phases again. Where that
-    cannot give what a state built at the new key holds, the redraw is an
-    `ArgumentError`:
-    - a field that starts at its steady state (`init = :steady` on the field solver), in
-      the problem or in the remade problem;
-    - a remake that also changes the functions (`field_solver`, `discretization`,
-      `solvers` or `f`) so that the problem's at-init field phases no longer run as they
-      did (their values would stay). A `solvers` change that groups the fields otherwise
-      counts too;
-    - a masked condition (`c ~ masked(pred, v)`) in a model whose field input reads a
-      drawn column. This refusal is conservative: it applies when any field input reads a
-      drawn column, also one that no masked condition reads.
-
-    For these models, `remake(prob; u0 = op, seed = 2)` builds the state again from the
-    operating point and equals a fresh build at that key (but see the `Float32` limit
-    below). In an ensemble, give a `prob_func` that remakes with `u0 = op`.
 - `remake(prob; u0 = op)` takes the parameters from `p`, not from `op`. A parameter in
   `op` with a value other than the remade problem's is an error: give it with
   `remake(prob; u0 = op, p = [:pp => 0.3])`. A parameter that `op` gives as an expression
@@ -170,9 +163,9 @@ when the state is built, never during the run:
   - In `Float32`, the state can differ from a fresh build in the last bit, for a default
     that is not drawn and reads a parameter expression (`w(cell) = c0 / 11`). The
     constructor evaluates such a default from the raw parameter values (as given, such
-    as `Float64`) and rounds the result once. `remake` evaluates it from the problem's stored `Float32`
-    values, so `c0` is rounded before the division. Drawn defaults are evaluated from the
-    `Float32` values in both, and agree.
+    as `Float64`) and rounds the result once. `remake` evaluates it from the problem's
+    stored `Float32` values, so `c0` is rounded before the division. Drawn defaults are
+    evaluated from the `Float32` values in both, and agree.
 - In v0.5 a model with `@create` or `@convert_sites` cannot have a random default: a cell
   made during the run takes its declared default in the run's kernels, where it cannot be
   drawn yet (planned for 0.6). `randn()`, a random default on a `::CellRef` variable, and a
