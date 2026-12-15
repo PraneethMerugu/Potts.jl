@@ -856,7 +856,7 @@ function _compile_bound(
     end
     # energies may read on-copy-written variables only where ΔH can apply the write (D-045):
     # cell terms at the written cell (`x[new]`, `x[old]`), site and contact terms (`x`,
-    # `x′`) at the target
+    # `x′`) at the target; inside a lag, anywhere
     for u in _p(sys, :updates)
         u.phase === :on_copy || continue
         lhs = _unwrap(u.eq.lhs)
@@ -882,7 +882,9 @@ function _compile_bound(
                 readers..., last.(cell_terms)..., site_terms..., values(contact_terms)...,
             ]
         end
-        any(E -> any(==((i.role, i.name)), _uses(E)), readers) && _located(sys, u) do
+        # a lag reads its ring, which an on-copy write does not change (D-399)
+        reads(E) = any(==((i.role, i.name)), _uses(_strip_history(E)))
+        any(reads, readers) && _located(sys, u) do
             _neighbor_write(u) === nothing || throw(
                 PottsCompileError(
                     "an energy reads `$(i.name)`, which the on-copy neighbor write " *
