@@ -232,23 +232,66 @@ function _contact_env(T, a, ka, n, kn, w, site, neighbor_site, relname; extra = 
     )
 end
 
-function _edge_env(T, a, b, k, d, relname; mcs = nothing, mode = :edge)
+# (`after`: the bindings of `_after_copy_binds`, for the link energy after a copy; `edge`:
+# the slot `(k, c)` that holds the link variables, by default `a`'s)
+function _edge_env(
+        T, a, b, k, d, relname; mcs = nothing, mode = :edge, after = (), edge = (k, a)
+    )
     return LowerEnv(
         T, mode,
         Dict{Symbol, Any}(
-            :a => a, :b => b, :distance => d, :__edge => (k, a),
-            (mcs === nothing ? () : (:mcs => mcs,))...
+            :a => a, :b => b, :distance => d, :__edge => edge,
+            (mcs === nothing ? () : (:mcs => mcs,))..., after...
         ), relname
     )
 end
 
-# An angle term's environment: the triple `a – pivot – b` and its geometry
-function _angle_env(T, p, q, n, θ, κ, relname)
+# An angle term's environment: the triple `a – pivot – b` and its geometry (`after` as for
+# `_edge_env`)
+function _angle_env(T, p, q, n, θ, κ, relname; after = ())
     return LowerEnv(
         T, :angle,
-        Dict{Symbol, Any}(:a => p, :b => n, :pivot => q, :angle => θ, :curvature => κ),
+        Dict{Symbol, Any}(
+            :a => p, :b => n, :pivot => q, :angle => θ, :curvature => κ, after...
+        ),
         relname
     )
+end
+# A link or angle term after a copy (D-398): a cell value of the copy's two cells `old` and
+# `new` is its value after the copy, of any other cell its stored value, which the copy
+# does not change. The moment descriptors of `old` and `new` come from the locals
+# `_interface_prelude` binds once per copy (their names are added to `shapes`); `volume` is
+# `V ∓ 1`, `surface` adds the copy's surface changes `δs_old`, `δs_new` (computed in the ΔH
+# body whenever a term reads `surface`). The medium (0) has no shape: 0. `used[]` is set
+# when the term reads any of them.
+function _after_copy_binds(T, shapes, used)
+    shape = function (n, j)
+        push!(shapes, n)
+        used[] = true
+        o, w = _interface_shape_local(n, :old), _interface_shape_local(n, :new)
+        stored = _shape_call(n, T, :ˍc)
+        return :(
+            let ˍc = $j
+                ˍc == 0 ? zero($T) : ˍc == old ? $o : ˍc == new ? $w : $stored
+            end
+        )
+    end
+    cellval = function (n, j)
+        used[] = true
+        n === :volume && return :(
+            let ˍc = $j
+                $T(Potts._cellval(st.cell.volume, ˍc)) +
+                    (ˍc == old ? -one($T) : ˍc == new ? one($T) : zero($T))
+            end
+        )
+        return :(
+            let ˍc = $j
+                Potts._cellval(st.cell.surface, ˍc) +
+                    (ˍc == old ? δs_old : ˍc == new ? δs_new : zero(δs_old))
+            end
+        )
+    end
+    return (:__shape => shape, :__after_cell => cellval)
 end
 # An `interfaces` term's environment (D-386): the pair `(ia, ib)` of CorePotts
 # `interface_at` or `interface_pairs` (`swap`: `a` is `ib`), its kinds `ˍka`, `ˍkb`, and its
@@ -678,12 +721,34 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         isempty(terms) || push!(body, Expr(:&&, :($side != 0), Expr(:block, terms...)))
     end
     append!(body, _cluster_delta_code(c, T))
+    # link and angle terms: the energy before the copy with stored cell values, after it
+    # with the values after it of `old` and `new` (D-398; a term that reads none of them
+    # lowers once, as before)
+    links = Any[]
+    link_shapes = Set{Symbol}()
+    function after_code(E, env::F) where {F}
+        used = Ref(false)
+        Ea = lower(E, env(_after_copy_binds(T, link_shapes, used)))
+        return used[] ? Ea : nothing
+    end
     for (r, E) in _edge_energies(c)
-        Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
+        # `ea` is the copy's cell, `eb` its partner. On a chain, a term that is not
+        # symmetric reads `a` as the predecessor: `eb` when `ek` is the slot of `ea`'s
+        # predecessor, 1 (D-398).
+        ends = _ordered_ends(c, r, E)
+        la, lb = ends ? (:ˍla, :ˍlb) : (:ea, :eb)
+        order = ends ? Any[:((ˍla, ˍlb) = ek == 1 ? (eb, ea) : (ea, eb))] : Any[]
+        Ecode = lower(E, _edge_env(T, la, lb, :ek, :ed, rn; edge = (:ek, :ea)))
+        Eafter = something(
+            after_code(
+                E, a -> _edge_env(T, la, lb, :ek, :ed, rn; after = a, edge = (:ek, :ea))
+            ),
+            Ecode
+        )
         # `CorePotts.link_delta` with the edge energy inline, not as a closure (a closure
         # here becomes an opaque closure, which a downstream package cannot precompile)
         push!(
-            body, quote
+            links, quote
                 dH += let ˍfr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop),
                         ˍstore = $(_link_store(c, r)), ˍdH = zero($T)
 
@@ -692,12 +757,13 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                             $T, ˍfr, st.cell, ctx, ˍstore, ˍside, ek
                         )
                         ˍm == 0 && continue
+                        $(order...)
                         ˍe0 = let ed = ˍd0
                             $Ecode
                         end
                         ˍdH += ˍm == 1 ? -ˍe0 : (
                                 let ed = ˍd1
-                                    $Ecode
+                                    $Eafter
                             end
                             ) - ˍe0
                     end
@@ -708,13 +774,17 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
     end
     # one frame for every angle relationship
     isempty(_angle_energies(c)) ||
-        push!(body, :(ˍafr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop)))
+        push!(links, :(ˍafr = CorePotts.link_frame($T, st.cell, ctx.lattice, prop)))
     for (r, E) in _angle_energies(c)
         Ecode = lower(E, _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn))
+        Eafter = something(
+            after_code(E, a -> _angle_env(T, :ap, :aq, :an, :aθ, :aκ, rn; after = a)),
+            Ecode
+        )
         # every triple containing `old` or `new`, with both centroid shifts (CorePotts
         # `angle_at`); the energy inline, as for edges
         push!(
-            body, quote
+            links, quote
                 dH += let ˍfr = ˍafr, ˍstore = $(_link_store(c, r)), ˍdH = zero($T)
 
                     for ˍj in 1:6
@@ -727,7 +797,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                         end
                         ˍdH += ˍm == 1 ? -ˍe0 : (
                                 let (aθ, aκ) = ˍg1
-                                    $Ecode
+                                    $Eafter
                             end
                             ) - ˍe0
                     end
@@ -736,6 +806,9 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
             end
         )
     end
+    # the descriptors of `old` and `new` after the copy, once per copy, for the link and
+    # angle terms that read them
+    append!(body, _interface_prelude(T, link_shapes), links)
     if !isempty(getfield(c, :interface_terms))
         # every cell pair whose geometry the copy changes, before and after it (CorePotts
         # `interface_at`, D-386); the energy inline, as for edges
@@ -2719,6 +2792,16 @@ end
 
 _ordered(c::CompiledPottsSystem, r::Symbol) =
     any(x -> x.name === r && x.ordered, getfield(c, :relationships))
+# Whether the link energy `E` of relationship `r` is a chain term that is not symmetric in
+# `a` and `b`, so that the order of a link's cells matters (an unordered relationship's
+# terms are symmetrized at compile time)
+function _ordered_ends(c::CompiledPottsSystem, r::Symbol, E)
+    return _ordered(c, r) && !_symmetric_ends(c, E)
+end
+# The test that visits each link of a loop over `ea` and its slots `ek` once: from its lower
+# cell, or (`ends`, a chain term that is not symmetric) from its predecessor `a`, whose slot
+# 2 holds the successor `b` (D-398)
+_link_once(ends::Bool) = ends ? :(ek == 2 && eb != 0) : :(eb > ea)
 
 function _link_phases(c::CompiledPottsSystem, T)
     rn = getfield(c, :gather_names)
@@ -2731,12 +2814,13 @@ function _link_phases(c::CompiledPottsSystem, T)
         ]
         body = if r.action === :unlink
             cond = lower(r.when, _edge_env(T, :ea, :eb, :ek, :ed, rn; mcs = :mcs))
+            once = _link_once(_ordered_ends(c, r.relationship, r.when))
             quote
                 store = $store
                 $(_drop_dead_links())
                 for ea in 1:length(cell.kind), ek in 1:size(store.links, 1)
                     eb = store.links[ek, ea]
-                    eb > ea || continue
+                    $once || continue
                     ed = CorePotts.centroid_distance($T, cell, ctx.lattice, ea, eb)
                     $cond && CorePotts.remove_link!(store, ea, eb)
                 end
@@ -2938,8 +3022,9 @@ function _cell_update_expr(c, T, us, every, rn)
 end
 
 # Edge-scope updates of one stage (D-169): once per existing link `(ea, eb)` of the written
-# variables' relationship, run by the link's lower-numbered end `ea` (one work item per
-# cell), in the environment of `links(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
+# variables' relationship, run by one end `ea` (one work item per cell): the lower-numbered
+# end, or on a chain whose updates read `a` and `b` unevenly the predecessor (D-398). It
+# runs in the environment of `links(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
 # `mcs`, the relationship's link variables at slot `ek` of `ea`'s row). Every new value of
 # the link is computed before any is written, and each is written at both stored ends (`ek`
 # in `ea`'s row, its partner slot in `eb`'s): each slot is written and read by one work item
@@ -2991,6 +3076,7 @@ function _edge_update_expr(c, T, r::Symbol, us, every, rn)
             for (j, n) in enumerate(names)
     ]
     gate = every == 1 ? nothing : :(mcs % $every == 0 || return nothing)
+    once = _link_once(any(u -> _ordered_ends(c, r, u.eq.rhs), us))
     return :(
         (st, p, ctx, key, mcs, c) -> $(
             Expr(
@@ -3002,7 +3088,7 @@ function _edge_update_expr(c, T, r::Symbol, us, every, rn)
                     for ek in 1:size(store.links, 1)
                         eb = @inbounds store.links[ek, ea]
                         # empty (0) or counted from `eb`
-                        eb > ea || continue
+                        $once || continue
                         @inbounds st.cell.volume[eb] > 0 || continue
                         ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)
                         $(vals...)
@@ -3911,11 +3997,12 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
     for (r, E) in _edge_energies(c)
         Ecode = lower(E, _edge_env(T, :ea, :eb, :ek, :ed, rn))
         L = _adjacency(r)
+        once = _link_once(_ordered_ends(c, r, E))
         push!(
             body, quote
                 for ea in 1:length(st.cell.kind), ek in 1:size($L, 1)
                     eb = $L[ek, ea]
-                    eb > ea || continue
+                    $once || continue
                     # both ends alive (D-066 item 5)
                     (st.cell.volume[ea] > 0 && st.cell.volume[eb] > 0) || continue
                     ed = CorePotts.centroid_distance($T, st.cell, ctx.lattice, ea, eb)

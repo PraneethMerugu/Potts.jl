@@ -15,9 +15,18 @@ cell. A model can declare several.
 | `@after_mcs rest ~ Pre(rest) + κ * (distance - Pre(rest))` | update a link variable on every link |
 
 In link terms and link rules, `a` and `b` are the two cells, `distance` the distance between
-their centroids, and cell quantities are read as `kind[a]`, `volume[b]`, `x[a]`. Link rules
-run at the end of the MCS. Initial links go in the operating point as
-`:bond => [(1, 2), (2, 3)]`, and a link variable's value there (`:rest => 9.0`, one number,
+their centroids, and cell quantities are read as `kind[a]`, `volume[b]`, `x[a]`. In a link
+term, the energy change of a copy is exact: a link of `old` or `new` is evaluated again with
+the cells' `volume`, `surface` and moment descriptors (`eccentricity[a]`) after the copy,
+and the other end's values as stored, which the copy does not change (D-398). A link term
+reads these values only of `a` and `b`, and no cell variable that an `@on_copy` update
+writes. A link has no first cell, so a link term that is not symmetric in `a` and `b`
+(`y[a] * distance`) is the mean of its two orders, as a contact term is. An `@unlink`
+condition or a link-variable update cannot be averaged: there `a` is the cell with the
+lower number. On an ordered relationship (below), `a` is the predecessor and `b` its
+successor in every link term, rule and update. Link rules run at the end of the MCS.
+Initial links go in the operating point as `:bond => [(1, 2), (2, 3)]`, and a link
+variable's value there (`:rest => 9.0`, one number,
 or a parameter expression evaluated at construction: a later `remake` of parameters does
 not re-seed it) is its initial value on every initial link of its relationship; without it the initial
 links start at the default. Links made by `@link` always start at the default. A cell
@@ -123,7 +132,10 @@ relationship drops its links: `prev` and `next` still name it and `rank` counts 
 relationship with no `@link` or `@unlink` rule never drops it, as for any relationship. A
 cell removed by the lifecycle loses its links at once, and daughters start unlinked.
 
-In an angle term, `pivot` is the member, `a` its predecessor and `b` its successor.
+In an angle term, `pivot` is the member, `a` its predecessor and `b` its successor. In a
+link term, an `@unlink` condition and a link-variable update, `a` is the predecessor and
+`b` the successor, as in `@link`. So a term such as `y[a] * distance` reads `y` of the
+cell ahead on each link.
 `angle` is the angle at the pivot between the centroids of `a` and `b`, in `[0, π]`, so a
 straight triple has `angle = π`. `curvature` is `1/R`, the inverse radius of the circle
 through the three centroids, which is `2 sin(angle) / |a − b|`. Both use minimum-image
@@ -140,14 +152,17 @@ end
 ```
 
 The energy change of a copy is exact: the copy moves the centroids of `old` and `new`, and
-every triple that contains either is evaluated again with both shifts. An angle term reads
-parameters and the cell variables of its three cells that no `@on_copy` update writes
-(`stiffness[pivot]`), but no link variable, nothing a copy changes and no references.
-Every solver runs a model with an angle term. `CheckerboardCPM` reads the centroids of
-the chain members live, on the CPU and on a GPU: a copy can read the centroid of a member
-that another block moves at the same time. Its energy change is exact when the copies of
-a phase run in order, on the CPU only: on one Julia thread, or when a phase has at most
-256 blocks ([How `CheckerboardCPM` works](@ref manual-algorithms-checkerboard)).
+every triple that contains either is evaluated again with both shifts and with the
+`volume`, `surface` and moment descriptors of `old` and `new` after the copy (D-398). An
+angle term reads parameters, the cell variables of its three cells that no `@on_copy`
+update writes (`stiffness[pivot]`), and their `volume`, `surface` and moment descriptors
+(`eccentricity[pivot]`), but no link variable and no references.
+Every solver runs a model with an angle term. `CheckerboardCPM` reads the centroids,
+`volume`, `surface` and moment descriptors of the chain members live, on the CPU and on
+a GPU: a copy can read these values of a member that another block changes at the same
+time. Its energy change is exact when the copies of a phase run in order, on the CPU
+only: on one Julia thread, or when a phase has at most 256 blocks ([How
+`CheckerboardCPM` works](@ref manual-algorithms-checkerboard)).
 
 `prev`, `next`, `rank`, `linked` and `angles` are vocabulary names, and `pivot`, `angle`
 and `curvature` are bound only in angle terms. None of the eight can name a parameter or a

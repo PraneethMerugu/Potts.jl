@@ -434,9 +434,11 @@ end
             @drive copy => rank(web, new)
         end
     )
+    # a copy-varying cell quantity without an after-copy value (`volume` and `surface` are
+    # exact in angle terms, D-398)
     @test_throws PottsCompileError compile(
         quote
-            @energy angles(chain) => volume[pivot] * curvature
+            @energy angles(chain) => euler[pivot] * curvature
         end
     )
     @test_throws PottsCompileError compile(
