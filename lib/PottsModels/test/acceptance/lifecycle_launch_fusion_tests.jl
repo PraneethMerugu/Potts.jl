@@ -119,7 +119,7 @@ function unfuse(prob; extra = ())
         f0, prob.u0, prob.lattice, prob.contact, prob.proposal, prob.relations,
         prob.spacing,
         prob.frozen, prob.tspan, prob.p, prob.seed, prob.replica,
-        prob.repeat, prob.tangent, prob.kwargs
+        prob.repeat, prob.tangent, prob.kwargs, prob.drawn
     )
 end
 const TRACKERS = (:anchor, :m1, :m2)

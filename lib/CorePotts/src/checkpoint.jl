@@ -230,7 +230,7 @@ function SciMLBase.reinit!(
     # (the problem's own state: its derivative parts)
     fresh = u0 === integ.prob.u0
     # symbolic maps; a state is laid out for the model's functions (e.g. Potts' ODE scratch)
-    u0 = remake_state(integ.f.sys, integ.prob, u0)
+    u0 = first(_drawn_of(remake_state(integ.f.sys, integ.prob, u0)))
     _same_shape(integ.state, u0) || throw(
         ArgumentError(
             "reinit!: the new state's arrays differ in shape from the integrator's " *
