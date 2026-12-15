@@ -22,12 +22,10 @@ const LF_NONPUBLIC = (
     :Dual, :Partials, :partials, :value,
     # the extension extends LatticeFields.Compile (declared public with the module list)
     :Compile,
-    # KernelAbstractions' Float64 capability query (Metal: false); KA declares no `public`
-    :supports_float64,
-    # KernelAbstractions' launch configuration, context and conversion of a kernel argument
-    # to its device form (the measured size of a launch's argument tuple); KA declares no
-    # `public`
-    :argconvert, :launch_config, :mkcontext,
+    # KernelAbstractions' launch configuration, launch mode, sub-groups, context and
+    # conversion of a kernel argument to its device form (the measured size of a launch's
+    # argument tuple); KA declares no `public`
+    :argconvert, :launch_config, :select_launch, :kernel_subgroups, :mkcontext,
     # Base's documented hook for a type's own `deepcopy` (LatticeRHS: a copy has no owner
     # task)
     :deepcopy_internal,

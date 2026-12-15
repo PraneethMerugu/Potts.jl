@@ -49,6 +49,10 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # extend; the checkerboard sweep and the lifecycle stages convert their run-constant
     # arguments once instead of at every launch. KA declares no public API
     :argconvert,
+    # KernelAbstractions' launch configuration, launch mode, sub-groups and context: the
+    # context type of a launch, for the device extensions' occupancy queries
+    # (`_launch_context`); KA declares no `public`
+    :launch_config, :select_launch, :kernel_subgroups, :mkcontext,
     # CorePotts' own float-parts interface of the exact sums (spatial.jl), which
     # `CorePottsForwardDiffExt` extends for a Dual of a float; internal, not modeling API
     :_PartFloat, :_nparts, :_part_type, :_get_part, :_set_part,

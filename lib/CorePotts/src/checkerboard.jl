@@ -401,7 +401,7 @@ function CheckerboardCache(
                 phases per MCS"
         )
     )
-    z(T, n) = KernelAbstractions.zeros(backend, T, n)
+    z(T, n) = KernelInterface.zeros(backend, T, n)
     tk = if f.track === nothing
         nothing
     else

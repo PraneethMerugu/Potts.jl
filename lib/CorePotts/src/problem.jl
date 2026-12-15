@@ -1132,7 +1132,7 @@ since `SequentialCPM` is CPU-only. Pass `CheckerboardCPM()` there; anything else
 function CommonSolve.init(prob::PottsProblem; backend = CPU(), kwargs...)
     backend isa CPU || throw(
         ArgumentError(
-            "no default algorithm on the $(nameof(typeof(backend))) " *
+            "no default algorithm on the $(Exec.backend_name(backend)) " *
                 "backend: pass one explicitly, e.g. `solve(prob, CheckerboardCPM(); " *
                 "backend)` (SequentialCPM, the CPU default, runs only on the CPU)"
         )
@@ -1162,7 +1162,7 @@ end
 function _device_float_notice(prob::PottsProblem, backend)
     (Exec.ishost(backend) || !_float64_problem(prob)) && return false
     @warn string(
-        "this problem was built in Float64 and runs on the ", nameof(typeof(backend)),
+        "this problem was built in Float64 and runs on the ", Exec.backend_name(backend),
         " backend: Float64 device code is several times slower than Float32 on most GPUs. \
             Give the ",
         "backend to the problem as well (`PottsProblem(sys, op, tspan; backend)` builds \
@@ -1838,11 +1838,11 @@ function _mobility_scratch(backend, prob, ::MaskMobility)
         ArgumentError(
             "this lattice has $(nsites(prob.lattice)) sites and a frozen mask that " *
                 "follows the state: its refresh counts sites in Int64 atomics, " *
-                "which $(nameof(typeof(backend))) does not have; run it on the CPU or on \
-                    ROCm or CUDA"
+                "which $(Exec.backend_name(backend)) does not have; run it on the CPU " *
+                "or on ROCm or CUDA"
         )
     )
-    return MobileCounters(KernelAbstractions.zeros(backend, I, 3), zeros(I, 3), kinds)
+    return MobileCounters(KernelInterface.zeros(backend, I, 3), zeros(I, 3), kinds)
 end
 
 # A conversion pass on 2³¹ − 1 sites or more keeps its site indices in Int64 (D-253): the
@@ -1853,8 +1853,9 @@ function _check_convert_atomics(backend, u0)
     (eltype(getfield(u0.model, CONVERT_FLAGS)) <: Int64 && !_atomic64(backend)) && throw(
         ArgumentError(
             "this lattice has $(length(u0.ownership)) sites and an @convert_sites pass: " *
-                "it keeps site indices in Int64 atomics, which $(nameof(typeof(backend))) \
-                    does not have; run it on the CPU or on ROCm or CUDA"
+                "it keeps site indices in Int64 atomics, which " *
+                "$(Exec.backend_name(backend)) does not have; run it on the CPU or " *
+                "on ROCm or CUDA"
         )
     )
     return nothing
@@ -2298,7 +2299,7 @@ function _record_fields!(integ::PottsIntegrator)
     f.backend = _backend_name(integ.backend)
     return nothing
 end
-_backend_name(b) = string(nameof(typeof(b)))
+_backend_name(b) = Exec.backend_name(b)
 
 # Integer indexing is by saved state (`sol[end]` is the final state), not
 # RecursiveArrayTools' element indexing: a state is a named collection of arrays, not an

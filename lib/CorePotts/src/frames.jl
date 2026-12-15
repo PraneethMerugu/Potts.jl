@@ -4,7 +4,7 @@
 # At a frame, the callback copies the state (or the leaves of `save_idxs`) into one of two
 # reused host buffers and hands the buffer to a writer task (`Threads.@spawn`), which
 # appends it to the file and gives the buffer back. On ROCm the buffers are pinned
-# (`KernelAbstractions.pagelock!`) and the copy is enqueued without a wait, with an event
+# (`KernelInterface.pagelock!`) and the copy is enqueued without a wait, with an event
 # that the writer task waits for (the AMDGPU extension); on other backends the copy is
 # finished when the callback returns. The run waits only when both buffers are still in
 # use. A failure of the writer task is raised on the run's task at the next frame or at the

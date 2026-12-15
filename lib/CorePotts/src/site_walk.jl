@@ -177,14 +177,15 @@ const _WALK_TOTALS = 3
     _concurrent_groups(backend, kernel, lanes, args...) -> Int
 
 The workgroups of `lanes` work items that `backend` runs at once for the compiled
-`kernel` with `args`: the walk's grid (its chunks). On the CPU it is the thread count (a
-workgroup is one lane there). A device backend answers in its package extension from the
-compiled kernel: ROCm and CUDA from their occupancy queries (compute units ×
-resident workgroups per unit), Metal from the GPU core count and the pipeline's thread
-limit (Metal has no residency query). A backend without an extension (or a query that
-fails) has no answer, and `SiteWalk` then needs `groups`.
+`kernel` with `args`: the walk's grid (its chunks). On the CPU it is the number of threads
+that KernelAbstractions runs a launch's workgroups on (one workgroup per thread at a
+time; `KernelInterface.multiprocessor_count`). A device backend answers in its package
+extension from the compiled kernel (`_launch_context`): ROCm and CUDA from their
+occupancy queries (compute units × resident workgroups per unit), Metal from the GPU core
+count and the pipeline's thread limit (Metal has no residency query). A backend without
+an extension (or a query that fails) has no answer, and `SiteWalk` then needs `groups`.
 """
-_concurrent_groups(::CPU, k, L, args...) = Threads.nthreads()
+_concurrent_groups(b::CPU, k, L, args...) = KernelInterface.multiprocessor_count(b)
 function _concurrent_groups(b, k, L, args...)
     throw(ArgumentError("no workgroup occupancy query for $b; pass `groups`"))
 end
@@ -709,7 +710,7 @@ function _walk_params(
         targets::Bool = false
     ) where {N}
     b = scan.backend
-    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
     I = site_index_type(nsites(lat))
     cap = scan.capacity
     slots = cap + G
@@ -773,7 +774,7 @@ each listed cell's units to its columns, converted once, and clears them; the re
 the next round empty the list.
 """
 function _walk_w3(b, ::Type{U}, nw, cap) where {U}
-    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
     return (;
         acc = _sum_zeros(b, U, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
         n = z(Int32, 1),
@@ -797,7 +798,7 @@ The buffers of record targets, for `cap` cell slots and `slots` partial slots:
   moment partials are about the event cell's anchor); `nothing` without moments (`m1`).
 """
 function _walk_tbufs(b, m1, N, cap, slots)
-    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
     return (;
         code = z(Int32, cap), top = z(Int32, cap), next = z(Int32, cap),
         lead = z(Bool, cap), pmom = _walk_pmom(b, m1, N, slots),
@@ -976,8 +977,8 @@ end
 function _walk_probe_args(b, p)
     q = merge(
         p, (;
-            stotals = KernelAbstractions.zeros(b, Int32, _ALLOC_TOTALS),
-            wtot = KernelAbstractions.zeros(b, eltype(p.wtot), _WALK_TOTALS),
+            stotals = KernelInterface.zeros(b, Int32, _ALLOC_TOTALS),
+            wtot = KernelInterface.zeros(b, eltype(p.wtot), _WALK_TOTALS),
         )
     )
     return q, _launch_args(_groupsize_probe!(b), q)

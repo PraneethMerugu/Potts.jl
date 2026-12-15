@@ -329,9 +329,9 @@ function _check_backend(backend, u, what)
     typeof(b) == typeof(backend) || throw(
         ArgumentError(
             string(
-                what, " is on the backend ", nameof(typeof(b)),
-                "; the problem's backend is ", nameof(typeof(backend)),
-                ": give the values on ", nameof(typeof(backend)),
+                what, " is on the backend ", Exec.backend_name(b),
+                "; the problem's backend is ", Exec.backend_name(backend),
+                ": give the values on ", Exec.backend_name(backend),
                 " (`copyto!` into an array of that backend)"
             )
         )

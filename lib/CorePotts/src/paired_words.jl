@@ -68,10 +68,10 @@ for `Int64`, else an array of `T`. The width is the array's type: a 32-bit sum k
 atomic per add.
 """
 function _sum_zeros(b, ::Type{Int64}, dims...)
-    lo = KernelAbstractions.zeros(b, UInt32, dims...)
-    return _PairedArray(lo, KernelAbstractions.zeros(b, Int32, dims...))
+    lo = KernelInterface.zeros(b, UInt32, dims...)
+    return _PairedArray(lo, KernelInterface.zeros(b, Int32, dims...))
 end
-_sum_zeros(b, ::Type{T}, dims...) where {T} = KernelAbstractions.zeros(b, T, dims...)
+_sum_zeros(b, ::Type{T}, dims...) where {T} = KernelInterface.zeros(b, T, dims...)
 
 """
     _key_fill(backend, k, dims...)

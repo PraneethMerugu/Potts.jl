@@ -610,7 +610,7 @@ function _jacobian_kw(meta::LatticeMetadata, U, lp; jac::Bool, sparse::Bool, jvp
                 string(
                     "`", sparse ? "sparse" : "jac",
                     " = true` builds a sparse matrix on the host; the ",
-                    "problem's backend is ", nameof(typeof(fp.backend)),
+                    "problem's backend is ", Exec.backend_name(fp.backend),
                     ", and no KernelAbstractions sparse matrix exists ",
                     "(a hardware limit): on a device the Jacobian is the matrix-free \
                         product (`jvp = true`, the default), ",

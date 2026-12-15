@@ -36,6 +36,22 @@ function _argconvert(k, @nospecialize(args::NamedTuple))
 end
 _argconvert_field(k, @nospecialize(x)) = KernelAbstractions.argconvert(k, x)
 
+"""
+    _launch_context(kernel, L)
+
+The context argument that KernelAbstractions passes to `kernel.f` in a launch over `L` work
+items in workgroups of `L`: its type holds the launch mode (the index type, a linear or an
+N-d grid) and the sub-groups, as in the launch itself. The device extensions compile
+`kernel.f(ctx, args...)` with it for their occupancy queries (`_concurrent_groups`), so
+the kernel they query is the one the launches run.
+"""
+function _launch_context(k, L)
+    KA = KernelAbstractions
+    nd, groupsize, iterspace, _ = KA.launch_config(k, L, L)
+    launch = KA.select_launch(k, groupsize, iterspace)
+    return KA.mkcontext(k, nd, iterspace, launch; subgroups = KA.kernel_subgroups(k))
+end
+
 """The converted arguments `a` with the round values `round` (a `NamedTuple`)."""
 _with_round(a::_LaunchArgs, round::NamedTuple) = _LaunchArgs(getfield(a, :once), round)
 

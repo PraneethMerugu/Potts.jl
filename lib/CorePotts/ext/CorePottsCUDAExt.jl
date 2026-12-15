@@ -4,7 +4,6 @@ module CorePottsCUDAExt
 
 using CorePotts: CorePotts
 using CUDA: CUDA, CUDABackend
-using KernelAbstractions: KernelAbstractions
 
 """
 The workgroups of `L` lanes that the device runs at once for the compiled kernel: CUDA's
@@ -13,8 +12,7 @@ resident blocks per multiprocessor for the kernel's registers and shared memory
 device's multiprocessors.
 """
 function CorePotts._concurrent_groups(::CUDABackend, obj, L, args...)
-    ndrange, _, iterspace, _ = KernelAbstractions.launch_config(obj, L, L)
-    ctx = KernelAbstractions.mkcontext(obj, ndrange, iterspace)
+    ctx = CorePotts._launch_context(obj, L)
     k = CUDA.@cuda launch = false obj.f(ctx, args...)
     n = CUDA.active_blocks(k.fun, L; shmem = 0)
     units = CUDA.attribute(CUDA.device(), CUDA.DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)

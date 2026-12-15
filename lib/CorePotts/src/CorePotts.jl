@@ -13,6 +13,7 @@ using CommonSolve: CommonSolve, init, solve, solve!, step!
 using KernelAbstractions: KernelAbstractions, @kernel, @index, @synchronize, CPU,
     @localmem, @groupsize, @uniform
 using KernelAbstractions.Extras: @unroll
+using KernelInterface: KernelInterface
 using Logging: @logmsg, LogLevel
 using PrecompileTools: @setup_workload, @compile_workload
 using LatticeFields: LatticeFields, Exec, Problems, isfatal

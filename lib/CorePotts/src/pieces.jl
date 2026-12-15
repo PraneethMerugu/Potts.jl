@@ -183,7 +183,7 @@ Adapt.@adapt_structure FloodScratch
 
 function FloodScratch(backend, lat::Lattice, after_slots::Integer)
     n = nsites(lat)
-    z(T, dims...) = KernelAbstractions.zeros(backend, T, dims...)   # host or device scratch
+    z(T, dims...) = KernelInterface.zeros(backend, T, dims...)   # host or device scratch
     # the stack holds sites: `site_index_type` (D-253), Int64 from 2³¹ − 1 sites
     return FloodScratch(
         z(UInt32, n), z(site_index_type(n), n), z(UInt32, 1),
