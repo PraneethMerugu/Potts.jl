@@ -7512,7 +7512,7 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
   - Drawn and `position` defaults read the `T` values before this as well. They change only where an operation on parameters and integers alone (`c0 / 11`, `a0 - b0`, `exp(c0)`) ran in `T`; it now runs in `Float64`.
   - A `Float64` problem is unchanged when its parameters are given as `Float64` values. A parameter given as another type (an integer, a `Rational` such as `1//3`) is read as its `Float64` value.
   - A field with `lattice_storage = Float64` in a `Float32` problem starts from the `Float64` value computed from the `Float32` parameter values, with no further rounding. With `c0 = 0.3` it starts at `0.30000001192092896` (`Float64(0.3f0)`), not at `0.3`. Its rates read the same `Float32` values.
-  - A field's start is compared with its `bounds` in its storage type `S`, as `S(lo) ≤ S(v) ≤ S(hi)`. So a field that starts at `c0 = 0.3` with `bounds = (0, 0.3)` is in its bounds in `Float32`.
+  - A field's start is compared with its bounds in its storage type at the build (`S(lo) ≤ S(v) ≤ S(hi)`).
   - The generated code is unchanged (D-390 hash check).
   - No published state changes: every PottsModels model and benchmark gate case, in `Float64` and `Float32`, starts from the same `u0` as before this ruling (u0 hash check, 50 of 50 identical).
 - **Not changed (known differences).**
