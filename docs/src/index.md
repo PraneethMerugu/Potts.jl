@@ -11,6 +11,11 @@ Potts.jl follows the conventions of [SciML](https://sciml.ai) and
 `ODEProblem` and `solve`, you already know the workflow. What Potts.jl takes from ModelingToolkit, and
 what it does itself, is set out in [Relation to ModelingToolkit](@ref modelingtoolkit).
 
+!!! note
+    **Development disclosure:** Substantial portions of this codebase, tests, and
+    documentation were developed with generative-AI assistance and remain subject to
+    maintainer review.
+
 ## The workflow at a glance
 
 | Step | SciML / ModelingToolkit | Potts.jl |
