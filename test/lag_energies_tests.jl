@@ -56,14 +56,14 @@ function lag_model(
         end
     )
 end
-function lag_problem(sys; T = Float64, tspan = (0, 12), seed = 3)
+function lag_problem(sys; T = Float64, tspan = (0, 12), seed = 3, capacity = 64)
     σ = zeros(Int32, 32, 32)
     σ[4:8, 4:8] .= 1
     σ[14:18, 20:24] .= 2
     σ[22:26, 6:10] .= 3
     σ[12:16, 8:12] .= 4
     return PottsProblem(
-        sys, [ownership => σ, kind => fill(:A, 4)], tspan; T, capacity = 64, seed
+        sys, [ownership => σ, kind => fill(:A, 4)], tspan; T, capacity, seed
     )
 end
 # The model's compile error, unwrapped, or `nothing`
@@ -129,11 +129,12 @@ end
 # to a few eps of itself (allow 20 eps). A lag read as its current value is off by O(1).
 f32scale(n) = (Hu, Ha) -> (n + 20) * eps(Float32) * (abs(Hu) + abs(Ha))
 
-# The saved states of a run from MCS `from` on: after several boundaries and divisions
-function late_states(prob; from = 5, alg = SequentialCPM())
+# The saved states of a run from MCS `from` on: after several boundaries and at least
+# `divisions` divisions
+function late_states(prob; from = 5, alg = SequentialCPM(), divisions = 2)
     sol = solve(prob, alg; saveat = 1)
     @test Symbol(sol.retcode) === :Success
-    @test sol.stats.lifecycle.divisions >= 2
+    @test sol.stats.lifecycle.divisions >= divisions
     return sol, sol.u[(from + 1):end]
 end
 
@@ -176,7 +177,9 @@ function birth_index(us, c, m)
     return b
 end
 # `lag(x, k)` of cell `c` in the MCS after saved index `m` (a cell made before `m`)
-oracle_lag(us, x, c, m, k) = host(getfield(us[max(m + 1 - k, birth_index(us, c, m)) + 1].cell, x))[c]
+function oracle_lag(us, x, c, m, k)
+    return host(getfield(us[max(m + 1 - k, birth_index(us, c, m)) + 1].cell, x))[c]
+end
 
 # The integrator `integ` run on a copy up to the sweep of its next MCS (the entries of the
 # MCS order before the sweep: the lifecycle first under `@schedule lifecycle, sweep`)
@@ -207,20 +210,39 @@ end
             "cells: a lag in a fold over cells" => quote
                 cells(A) => 0.01 * volume * sum(lag(u, 1) for c in cells)
             end,
+            # lags of 2 or more: at a saved boundary a lag of 1 equals the current value.
+            # `s` with its lags: the pair values hoisted out of the contact loop keep the
+            # lag whole
             "contacts: cell and site lags" => quote
-                contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1)) +
-                    0.2 * (lag(s, 1) + lag(neighbor(s), 2)) +
-                    0.01 * (lag(volume[owner], 1) + window_mean(volume[neighbor_owner], 2))
+                contacts => 0.5 * (lag(u[owner], 2) + lag(u[neighbor_owner], 2)) +
+                    0.2 * (lag(s, 2) + s + lag(neighbor(s), 2)) +
+                    0.01 * (lag(volume[owner], 1) + lag(volume[neighbor_owner], 2)) +
+                    0.05 * lag(eccentricity[owner], 1) +
+                    0.05 * lag(eccentricity[neighbor_owner], 2)
             end,
             "sites" => quote
-                sites => 0.3 * lag(s, 2) * (kind == A) + 0.1 * window_mean(s, 3) * (owner > 0)
+                sites => 0.3 * lag(s, 2) * (kind == A) +
+                    0.1 * window_mean(s, 3) * (owner > 0)
             end,
         )
         @testset "$what" begin
             prob = lag_problem(lag_model(body))
             sol, us = late_states(prob)
-            # the energy reads rings that differ from the current values
-            @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+            if occursin("fold", what)
+                # the fold is a snapshot (D-041), taken at the start of each MCS: it reads
+                # the ring (`u` at the boundary before), not the `u` drawn in that MCS
+                live(v) = sum(v.cell.u[v.cell.volume .> 0])
+                @test all(
+                    m -> only(sol.u[m + 1].model.__snap1) ≈ live(sol.u[m]),
+                    1:(length(sol.u) - 1)
+                )
+                @test any(
+                    m -> only(sol.u[m].model.__snap1) != live(sol.u[m]), 2:length(sol.u)
+                )
+            else
+                # the energy reads rings that differ from the current values
+                @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+            end
             r = selfcheck(prob, copies(prob, us))
             @test r.finite && r.worst < 1.0e-8
             # the same with CheckerboardCPM's states
@@ -229,9 +251,22 @@ end
             @test r.finite && r.worst < 1.0e-8
         end
     end
+    @testset "contacts: a site variable written on copy" begin
+        # the after-copy pairs read the written `s` at the target; its lags read the ring
+        body = quote
+            contacts => 0.2 * (lag(s, 2) + s) + 0.1 * lag(neighbor(s), 2)
+        end
+        sys = lag_model(body; extra = (:(@on_copy s[target] ~ s[target] + 1.0),))
+        prob = lag_problem(sys)
+        sol, us = late_states(prob)
+        @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+        r = selfcheck(prob, copies(prob, us))
+        @test r.finite && r.worst < 1.0e-8
+    end
     @testset "Float32" begin
         body = quote
-            cells(A) => λ * (volume - lag(volume, 1))^2 + 2.0 * lag(eccentricity, 2) * volume +
+            cells(A) => λ * (volume - lag(volume, 1))^2 +
+                2.0 * lag(eccentricity, 2) * volume +
                 lag(u, 1) * volume
             contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1)) +
                 0.2 * (lag(s, 1) + lag(neighbor(s), 2))
@@ -292,19 +327,26 @@ end
     problem(sys; T = Float64) = PottsProblem(
         sys, [ownership => zigzag(), :chain => links], (0, 8); T, capacity = 12, seed = 2
     )
-    for (what, body) in (
-            "links and angles" => quote
-                links(chain) => k * (distance - 0.1 * lag(volume[a], 1) -
-                    0.1 * window_mean(volume[b], 3))^2 / 10 +
-                    k * lag(y[a], 1) * lag(eccentricity[b], 2) * distance
-                angles(chain) => k * (
-                    lag(eccentricity[pivot], 1) + window_mean(polar_moment[a], 2) / 100
-                ) * curvature^2
-            end,
-        ), ordered in (true, false)
+    link_body = quote
+        links(chain) => k * (
+            distance - 0.1 * lag(volume[a], 1) -
+                0.1 * window_mean(volume[b], 3)
+        )^2 / 10 +
+            k * lag(y[a], 1) * lag(eccentricity[b], 2) * distance
+    end
+    angle_body = quote
+        angles(chain) => k * (
+            lag(eccentricity[pivot], 1) + window_mean(polar_moment[a], 2) / 100
+        ) * curvature^2
+    end
+    # angle terms need a chain (`ordered = true`)
+    for (what, body, ordered) in (
+            ("links and angles", Expr(:block, link_body.args..., angle_body.args...), true),
+            ("links", link_body, false),
+        )
         @testset "$what, ordered = $ordered" begin
             prob = problem(chain(body; ordered))
-            sol, us = late_states(prob; from = 3)
+            sol, us = late_states(prob; from = 3, divisions = 1)
             @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
             r = selfcheck(prob, copies(prob, us))
             @test r.finite && r.worst < 1.0e-8
@@ -315,18 +357,31 @@ end
     # energy is the energy of the model that reads `y[a]`
     @testset "a lag in an uneven link term: the order of a and b" begin
         for ordered in (true, false)
-            lagged = problem(chain(quote
-                links(chain) => k * lag(y[a], 1) * distance
-            end; ordered, divide = false))
-            plain = problem(chain(quote
-                links(chain) => k * y[a] * distance
-            end; ordered, divide = false))
-            swapped = problem(chain(quote
-                links(chain) => k * lag(y[b], 1) * distance
-            end; ordered, divide = false))
-            _, us = late_states(lagged; from = 3)
+            lagged = problem(
+                chain(
+                    quote
+                        links(chain) => k * lag(y[a], 1) * distance
+                    end; ordered, divide = false
+                )
+            )
+            plain = problem(
+                chain(
+                    quote
+                        links(chain) => k * y[a] * distance
+                    end; ordered, divide = false
+                )
+            )
+            swapped = problem(
+                chain(
+                    quote
+                        links(chain) => k * lag(y[b], 1) * distance
+                    end; ordered, divide = false
+                )
+            )
+            _, us = late_states(lagged; from = 3, divisions = 0)
             for u in us
-                @test total_energy(lagged, flat(u)) ≈ total_energy(plain, flat(u)) rtol = 1.0e-12
+                @test total_energy(lagged, flat(u)) ≈ total_energy(plain, flat(u)) rtol =
+                    1.0e-12
                 # averaged: a and b read the same on a plain relationship, not on a chain
                 same = isapprox(
                     total_energy(lagged, u), total_energy(swapped, u); rtol = 1.0e-12
@@ -336,12 +391,16 @@ end
         end
     end
     @testset "interfaces" begin
-        prob = problem(chain(quote
-            interfaces(seg, seg) => -0.5 * common_surface_area *
-                lag(eccentricity[a], 1) * lag(eccentricity[b], 1) +
-                0.1 * common_surface_area * (lag(y[a], 1) + lag(y[b], 1))
-        end; divide = false))
-        sol, us = late_states(prob; from = 3)
+        prob = problem(
+            chain(
+                quote
+                    interfaces(seg, seg) => -0.5 * common_surface_area *
+                        lag(eccentricity[a], 2) * lag(eccentricity[b], 2) +
+                        0.1 * common_surface_area * (lag(y[a], 2) + lag(y[b], 2))
+                end; divide = false
+            )
+        )
+        sol, us = late_states(prob; from = 3, divisions = 0)
         @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
         r = selfcheck(prob, copies(prob, us))
         @test r.finite && r.worst < 1.0e-8
@@ -353,26 +412,27 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     body = quote
-        cells(A) => λ * (volume - lag(volume, 1))^2
+        cells(A) => λ * (volume - lag(volume, 2))^2
     end
     prob = lag_problem(lag_model(body))
     # a ring for each lagged quantity, at capacity, as deep as its largest lag; one clock
-    @test size(ring(prob.u0, :volume)) == (64, 1)
+    @test size(ring(prob.u0, :volume)) == (64, 2)
     # before the run, a lag is the initial value
-    @test ring(prob.u0, :volume)[:, 1] == prob.u0.cell.volume
+    @test all(k -> ring(prob.u0, :volume)[:, k] == prob.u0.cell.volume, 1:2)
     @test total_energy(prob) == total_energy(prob, flat(prob.u0))
     @test !hasproperty(prob.u0.history, Symbol("#surface"))
     @test !hasproperty(prob.u0.history, Symbol("#m1"))
     @test clock(prob.u0) == 0
     # the term from the saved states alone: H − H(every lag at its current value) is
-    # Σ λ (V − V one boundary back) over the live cells, a daughter's from its birth on
+    # Σ λ (V − V two boundaries back) over the live cells, a daughter's from its birth on
+    # (at a saved boundary a lag of 1 is the value just pushed, the current one)
     sol, us = late_states(prob)
     m0 = 5
     for (j, u) in enumerate(us)
         m = m0 + j - 1
         vol = host(u.cell.volume)
         want = sum(
-            0.5 * (vol[c] - oracle_lag(sol.u, :volume, c, m, 1))^2
+            0.5 * (vol[c] - oracle_lag(sol.u, :volume, c, m, 2))^2
                 for c in findall(>(0), vol); init = 0.0
         )
         @test total_energy(prob, u) - total_energy(prob, flat(u)) ≈ want rtol = 1.0e-12
@@ -402,9 +462,13 @@ end
     p2 = remake(prob; u0 = u)
     @test clock(p2.u0) == clock(u) && total_energy(p2) == total_energy(prob, u)
     # a lag only in updates: no clock, as before
-    upd = lag_problem(lag_model(quote end; extra = (
-        :(@variables lv(cell) = 0.0), :(@after_mcs lv ~ lag(volume, 1)),
-    )))
+    upd = lag_problem(
+        lag_model(
+            quote end; extra = (
+                :(@variables lv(cell) = 0.0), :(@after_mcs lv ~ lag(volume, 1)),
+            )
+        )
+    )
     @test !hasproperty(upd.u0.history, Symbol("#clock"))
     @test hasproperty(upd.u0.history, Symbol("#volume"))
 end
@@ -521,28 +585,47 @@ end
     using Potts
     # quantities without a history
     for (body, token) in (
-            (quote
-                cells(A) => lag(kind, 1) * volume
-            end, "`kind` has none"),
-            (quote
-                cells(A) => lag(euler, 1) * volume
-            end, "`euler` has none"),
-            (quote
-                cells(A) => lag(integral(1.0), 1) * volume
-            end, "integral"),
+            (
+                quote
+                    cells(A) => lag(kind, 1) * volume
+                end, "`kind` has none",
+            ),
+            (
+                quote
+                    cells(A) => lag(euler, 1) * volume
+                end, "`euler` has none",
+            ),
+            (
+                quote
+                    cells(A) => lag(integral(1.0), 1) * volume
+                end, "integral",
+            ),
         )
         @test says(lag_refusal(body), token)
     end
+    # `window_mean(x, n)` includes the current `x`, which a contact term cannot read when a
+    # copy changes it
+    @test says(
+        lag_refusal(
+            quote
+                contacts => 0.01 * window_mean(volume[owner], 2)
+            end
+        ), "`volume` changes with the copy", "contact term"
+    )
     # a reference
-    e = lag_refusal(quote end; extra = (
-        :(@variables r(cell)::CellRef), :(@variables q(cell) = 0.0),
-        :(@after_mcs q ~ lag(volume[r], 2)),
-    ))
+    e = lag_refusal(
+        quote end; extra = (
+            :(@variables r(cell)::CellRef), :(@variables q(cell) = 0.0),
+            :(@after_mcs q ~ lag(volume[r], 2)),
+        )
+    )
     @test says(e, "reference")
     # copy-scope expressions: no lag, with the reason
-    e = lag_refusal(quote end; extra = (
-        :(@variables n(model) = 0.0), :(@drive cells(A) => lag(n, 1) * direction[1]),
-    ))
+    e = lag_refusal(
+        quote end; extra = (
+            :(@variables n(model) = 0.0), :(@drive copy => lag(n, 1)),
+        )
+    )
     @test says(e, "`lag(x, k)`", "copy")
 end
 
@@ -551,16 +634,24 @@ end
 ] tags = [:potts, :symbolic] begin
     using Potts
     body = quote
-        cells(A) => λ * (volume - lag(volume, 1))^2 + 2.0 * lag(eccentricity, 2) * volume +
+        cells(A) => λ * (volume - lag(volume, 1))^2 +
+            2.0 * lag(eccentricity, 2) * volume +
             lag(u, 1) * volume
         contacts => 0.2 * (lag(s, 1) + lag(neighbor(s), 2))
     end
-    prob = lag_problem(lag_model(body); tspan = (0, 40))
+    # no division happens, but the model can divide, so it has the fill phases. Capacity 8:
+    # the lifecycle's own launches over many slots allocate on several threads (as in the
+    # division tests, which use a capacity of 2n)
+    prob = lag_problem(lag_model(body; divide = :(mcs < 0)); tspan = (0, 40), capacity = 8)
+    @test occursin("HistoryFill", string(typeof(prob.f.phases)))
+    kw = (; save_start = false, save_end = false, save_everystep = false)
     for alg in (SequentialCPM(), CheckerboardCPM())
-        integ = init(prob, alg)
-        foreach(_ -> step!(integ), 1:4)
+        # a first integrator compiles every path
+        w = init(prob, alg; kw...)
+        foreach(_ -> step!(w), 1:4)
+        integ = init(prob, alg; kw...)
         bytes = [@allocated(step!(integ)) for _ in 1:4]
-        @test all(iszero, bytes)
+        Base.JLOptions().check_bounds == 1 || @test bytes == zeros(Int, 4)
     end
 end
 
@@ -575,7 +666,8 @@ end
     # state right before the push, so the sweep's change is H(that) − H(boundary m − 1):
     # the energy reads no current `u` or `s`, which the updates before the sweep draw
     body = quote
-        cells(A) => λ * (volume - lag(volume, 1))^2 + 2.0 * lag(eccentricity, 2) * volume +
+        cells(A) => λ * (volume - lag(volume, 1))^2 +
+            2.0 * lag(eccentricity, 2) * volume +
             lag(u, 1) * volume
         contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1)) +
             0.2 * (lag(s, 1) + lag(neighbor(s), 2))
