@@ -14,8 +14,8 @@
     @test Set(Potts._SHAPE_NAMES) == Set(names)
     # the message names the descriptor and the term, gives the alternatives, and does not
     # send the reader to a cell variable updated between sweeps
-    function refused(body, n, what)
-        e = lag_refusal(body)
+    function refused(body, n, what; kw...)
+        e = lag_refusal(body; kw...)
         msg = e === nothing ? "" : sprint(showerror, e)
         return says(
             e, "`$n` changes with every copy of the cell", what, "`lag($n[owner], 1)`",
@@ -85,6 +85,28 @@
                 sites => 0.1 * window_mean(orientation[owner], 3) * (owner > 0)
             end, :orientation, "a site term"
         )
+    end
+    # an algebraic variable that reads a descriptor stands for its definition: refused, and
+    # the message names the variable
+    @testset "a descriptor read through an algebraic variable" begin
+        body = quote
+            contacts => 0.5 * y[owner] * (kind != neighbor_kind)
+        end
+        extra = (:(@variables y(cell) = 0.0), :(@equations y ~ eccentricity))
+        @test refused(body, :eccentricity, "a contact term"; extra)
+        @test says(lag_refusal(body; extra), "algebraic variable `y ~")
+    end
+    # on a 3D lattice the lag and cell-term alternatives refuse `orientation` too: the
+    # dimension error comes first
+    @testset "orientation on a 3D lattice" begin
+        cube = :(Lattice((16, 16, 16); boundary = Closed(), neighborhood = Moore(1)))
+        e = lag_refusal(
+            quote
+                contacts => 0.5 * orientation[owner] * (kind != neighbor_kind)
+            end; lattice = cube, target = 64
+        )
+        @test says(e, "2D lattices only", "3D lattice") &&
+            !occursin("lag(orientation", sprint(showerror, e))
     end
     @testset "controls" begin
         # a lag of a descriptor (D-399), at k = 1 as the message suggests
