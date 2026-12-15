@@ -1,5 +1,9 @@
 # LatticePDE
 
+> **Development disclosure:** Substantial portions of this codebase, tests, and
+> documentation were developed with generative-AI assistance and remain subject to
+> maintainer review.
+
 LatticePDE puts a ModelingToolkit `PDESystem` on a lattice and solves it with SciML's
 `solve`. `discretize` returns an ordinary `ODEProblem` (rates) or `DiscreteProblem` (maps).
 The lattice's own field algorithms step it, and so does any OrdinaryDiffEq solver, on the

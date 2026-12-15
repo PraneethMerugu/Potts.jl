@@ -1,5 +1,9 @@
 # LatticeFields
 
+> **Development disclosure:** Substantial portions of this codebase, tests, and
+> documentation were developed with generative-AI assistance and remain subject to
+> maintainer review.
+
 LatticeFields is the field compiler under LatticePDE. It lowers lattice field programs to
 KernelAbstractions kernels, fuses them into launches, and steps them with explicit and
 implicit field solvers, multigrid and Krylov linear solvers, and Newton iterations. Its

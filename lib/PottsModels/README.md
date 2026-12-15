@@ -1,5 +1,9 @@
 # PottsModels
 
+> **Development disclosure:** Substantial portions of this codebase, tests, and
+> documentation were developed with generative-AI assistance and remain subject to
+> maintainer review.
+
 PottsModels holds published cellular Potts models as ordinary `@potts_model` constructors,
 with their initial states, analysis functions (`PottsModels.Analysis`) and reproductions of
 the papers' figures.

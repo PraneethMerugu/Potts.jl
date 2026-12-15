@@ -1,8 +1,8 @@
 # MakiePotts
 
-> **Development disclosure:** Substantial portions of this pre-release codebase,
-> tests, and documentation were developed with generative-AI assistance and
-> remain subject to maintainer review.
+> **Development disclosure:** Substantial portions of this codebase, tests, and
+> documentation were developed with generative-AI assistance and remain subject to
+> maintainer review.
 
 MakiePotts v0.3 turns explicit Potts observations into native Makie recipes.
 
