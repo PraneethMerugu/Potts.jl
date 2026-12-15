@@ -1,8 +1,9 @@
 # Lags of cell variables, `lag(x, k)`, and windowed means, `window_mean(x, n)`, against a
 # host oracle that reads only the saved states: the value of `x` at the MCS boundary `k`
 # MCS back, or, for a cell made during the run (a division or `@convert_sites`, possibly in
-# a slot a dead cell left), its value at its first boundary, and its current value before
-# it.
+# a slot a dead cell left), its value at its first boundary, and its value at birth before
+# it (D-399; here equal to its current value, which nothing changes between the birth and
+# the read: lag_energies_tests.jl reads a value that does change).
 
 @testsetup module CellLagSetup
 using Potts, Test
@@ -237,9 +238,10 @@ function lag_coverage(sol, k)
     return (; divisions = sol.stats.lifecycle.divisions, reused, early, born, born_reused)
 end
 
-# A model that lags or averages something without a history (cases 1–3, 6–9 and 11, a
-# window of one MCS), averages in @observed (4 and 12) or over a window of 0 (5), or lags
-# variables and parameters (10) and a minimum image of them (13)
+# A model that lags or averages something without a history (cases 2, 3 and 6–9), averages
+# in @observed (4 and 12) or over a window of 0 (5), lags variables and parameters (10) and
+# a minimum image of them (13), or lags `volume` (1, and 11, a window of one MCS), which has
+# a history since D-399
 @potts_model LagRefused begin
     @structural_parameters case = 1
     @kinds medium A
@@ -418,16 +420,17 @@ end
     )
     # quantities without a history, a window of 0, and the mean in @observed
     for (case, token) in (
-            (1, "`volume` has none"), (2, "integral"), (3, "reference"), (4, "@observed"),
-            (6, "`mcs` has none"), (7, "`centroid(…)` has none"), (8, "reference"),
-            (9, "`id` has none"), (11, "`volume` has none"), (12, "@observed"),
+            (2, "integral"), (3, "reference"), (4, "@observed"), (6, "`mcs` has none"),
+            (7, "`centroid(…)` has none"), (8, "reference"), (9, "`id` has none"),
+            (12, "@observed"),
         )
         e = lag_refusal(case)
         @test e isa Potts.PottsCompileError && occursin(token, sprint(showerror, e))
     end
     @test lag_refusal(5) isa ArgumentError
-    # variables, parameters and constants are fine
+    # variables, parameters and constants are fine, and `volume` has a ring (D-399)
     @test lag_refusal(10) === nothing && lag_refusal(13) === nothing
+    @test lag_refusal(1) === nothing && lag_refusal(11) === nothing
 end
 
 @testitem "cell lags and windowed means on the device (Float32)" setup = [
