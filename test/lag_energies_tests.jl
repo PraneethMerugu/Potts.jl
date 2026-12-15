@@ -17,10 +17,12 @@ const NMODEL = Ref(0)
 # draws each MCS, so every lag is a different value; the cells divide every fourth MCS,
 # so their volume, surface and shape change through the run. `body`: energy terms (a
 # `quote` of `domain => energy` lines) added to a volume term and adhesion; `extra`: more
-# statements; `order`: an `@schedule` order (a tuple of phase names) or `nothing`
+# statements; `order`: an `@schedule` order (a tuple of phase names) or `nothing`;
+# `lattice` and `target` (the cells' volume target): for other lattices
+const LATTICE = :(Lattice((32, 32); boundary = Closed(), neighborhood = Moore(1)))
 function lag_model(
         body; extra = (), order = nothing,
-        divide = :((mcs % 4 == 2) && (rand() < 0.5))
+        divide = :((mcs % 4 == 2) && (rand() < 0.5)), lattice = LATTICE, target = 25
     )
     m = Module()
     Core.eval(m, :(using Potts))
@@ -39,13 +41,13 @@ function lag_model(
                     u(cell) = 0.5
                     s(site) = 0.5
                 end
-                @lattice Lattice((32, 32); boundary = Closed(), neighborhood = Moore(1))
+                @lattice $lattice
                 $(sched...)
                 @before_mcs u ~ rand()
                 @before_mcs s ~ rand()
                 $(extra...)
                 @energy begin
-                    cells(A) => (volume - 25)^2
+                    cells(A) => (volume - $target)^2
                     contacts => 4.0 * (kind != neighbor_kind)
                     $(body.args...)
                 end
@@ -56,14 +58,19 @@ function lag_model(
         end
     )
 end
-function lag_problem(sys; T = Float64, tspan = (0, 12), seed = 3, capacity = 64)
+function blocks32()
     σ = zeros(Int32, 32, 32)
     σ[4:8, 4:8] .= 1
     σ[14:18, 20:24] .= 2
     σ[22:26, 6:10] .= 3
     σ[12:16, 8:12] .= 4
+    return σ
+end
+function lag_problem(
+        sys; T = Float64, tspan = (0, 12), seed = 3, capacity = 64, σ = blocks32()
+    )
     return PottsProblem(
-        sys, [ownership => σ, kind => fill(:A, 4)], tspan; T, capacity, seed
+        sys, [ownership => σ, kind => fill(:A, maximum(σ))], tspan; T, capacity, seed
     )
 end
 # The model's compile error, unwrapped, or `nothing`
@@ -124,10 +131,16 @@ function selfcheck(prob, pairs; scale = (Hu, Ha) -> 1.0)
     end
     return (; worst, finite)
 end
-# Float32: the total energy sums its terms one after another, so its rounding error is at
-# most (n − 1) eps |H| for n terms (recursive summation, Higham, §4.2), each term rounded
-# to a few eps of itself (allow 20 eps). A lag read as its current value is off by O(1).
-f32scale(n) = (Hu, Ha) -> (n + 20) * eps(Float32) * (abs(Hu) + abs(Ha))
+# A host copy of state `u` (a device state's arrays copied), and the same with its
+# floating-point arrays in `T`: a Float32 state as the Float64 problem reads it
+function hoststate(u, T = nothing)
+    a(x) = x isa AbstractArray ? (
+            T !== nothing && eltype(x) <: AbstractFloat ? Array{T}(x) : Array(x)
+        ) : x
+    return CorePotts.CPMState(
+        a(u.ownership), map(a, u.cell), map(a, u.site), map(a, u.model), map(a, u.history)
+    )
+end
 
 # The saved states of a run from MCS `from` on: after several boundaries and at least
 # `divisions` divisions
@@ -216,8 +229,8 @@ end
             "contacts: cell and site lags" => quote
                 contacts => 0.5 * (lag(u[owner], 2) + lag(u[neighbor_owner], 2)) +
                     0.2 * (lag(s, 2) + s + lag(neighbor(s), 2)) +
-                    0.01 * (lag(volume[owner], 1) + lag(volume[neighbor_owner], 2)) +
-                    0.05 * lag(eccentricity[owner], 1) +
+                    0.01 * (lag(volume[owner], 2) + lag(volume[neighbor_owner], 2)) +
+                    0.05 * lag(eccentricity[owner], 2) +
                     0.05 * lag(eccentricity[neighbor_owner], 2)
             end,
             "sites" => quote
@@ -263,22 +276,60 @@ end
         r = selfcheck(prob, copies(prob, us))
         @test r.finite && r.worst < 1.0e-8
     end
+    @testset "sites: a site variable cleared or written on copy" begin
+        # the after side reads the value the copy leaves at the target (the reset of a
+        # cleared variable, or the on-copy write); a lag reads the ring, which the copy does
+        # not change
+        for extra in (
+                (
+                    :(@variables q(site) = 0.5, [clear_on_ownership_change = true]),
+                    :(@before_mcs q ~ rand()),
+                ),
+                (
+                    :(@variables q(site) = 0.5), :(@before_mcs q ~ rand()),
+                    :(@on_copy q[target] ~ q[target] + 1.0),
+                ),
+            )
+            body = quote
+                sites => 0.3 * lag(q, 2) + 0.1 * q * (owner > 0)
+            end
+            prob = lag_problem(lag_model(body; extra))
+            sol, us = late_states(prob)
+            @test any(u -> total_energy(prob, u) != total_energy(prob, flat(u)), us)
+            r = selfcheck(prob, copies(prob, us))
+            @test r.finite && r.worst < 1.0e-8
+        end
+    end
     @testset "Float32" begin
         body = quote
-            cells(A) => λ * (volume - lag(volume, 1))^2 +
+            cells(A) => λ * (volume - lag(volume, 2))^2 +
                 2.0 * lag(eccentricity, 2) * volume +
-                lag(u, 1) * volume
-            contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1)) +
-                0.2 * (lag(s, 1) + lag(neighbor(s), 2))
+                lag(u, 2) * volume
+            contacts => 0.5 * (lag(u[owner], 2) + lag(u[neighbor_owner], 2)) +
+                0.2 * (lag(s, 2) + s + lag(neighbor(s), 2))
+            sites => 0.3 * lag(s, 2) * (owner > 0)
         end
-        prob = lag_problem(lag_model(body); T = Float32)
+        sys = lag_model(body)
+        prob = lag_problem(sys; T = Float32)
+        p64 = lag_problem(sys)
         sol, us = late_states(prob)
         @test eltype(ring(us[end], :volume)) == eltype(us[end].cell.volume)
         @test eltype(us[end].history.u) == Float32
-        # cells, contacts (Moore: 4 pairs per site) and their terms
-        n = 64 + 4 * 32 * 32
-        r = selfcheck(prob, copies(prob, us; n = 100); scale = f32scale(n))
-        @test r.finite && r.worst <= 1
+        # the Float64 ΔH of these states is exact, and each Float32 ΔH agrees with it: a ΔH
+        # sums a few dozen terms of at most about 10³ (the volume term), each rounded to a
+        # few eps (measured 2026-12-15: at most 4.1e-6). A Float32-only fault of the size of
+        # the hoist bug, O(0.1–1), shows (the total energy's own Float32 rounding, about 1
+        # for |H| ≈ 3000, would hide it)
+        pairs = copies(prob, us)
+        @test length(pairs) >= 50
+        r = selfcheck(p64, [(hoststate(u, Float64), prop) for (u, prop) in pairs])
+        @test r.finite && r.worst < 1.0e-8
+        worst = maximum(pairs) do (u, prop)
+            dH = energy_change(prob, u, prop)
+            isfinite(dH) || return Inf
+            abs(dH - energy_change(p64, hoststate(u, Float64), prop))
+        end
+        @test worst < 1.0e-3
     end
 end
 
@@ -329,14 +380,14 @@ end
     )
     link_body = quote
         links(chain) => k * (
-            distance - 0.1 * lag(volume[a], 1) -
+            distance - 0.1 * lag(volume[a], 2) -
                 0.1 * window_mean(volume[b], 3)
         )^2 / 10 +
-            k * lag(y[a], 1) * lag(eccentricity[b], 2) * distance
+            k * lag(y[a], 2) * lag(eccentricity[b], 2) * distance
     end
     angle_body = quote
         angles(chain) => k * (
-            lag(eccentricity[pivot], 1) + window_mean(polar_moment[a], 2) / 100
+            lag(eccentricity[pivot], 2) + window_mean(polar_moment[a], 3) / 100
         ) * curvature^2
     end
     # angle terms need a chain (`ordered = true`)
@@ -352,7 +403,7 @@ end
             @test r.finite && r.worst < 1.0e-8
         end
     end
-    # `lag(y[a], 1)`: the mean of both orders on a plain relationship, `a` the predecessor
+    # `lag(y[a], 2)`: the mean of both orders on a plain relationship, `a` the predecessor
     # on a chain, as `y[a]` (D-398): with every ring at its current value, the lag model's
     # energy is the energy of the model that reads `y[a]`
     @testset "a lag in an uneven link term: the order of a and b" begin
@@ -360,7 +411,7 @@ end
             lagged = problem(
                 chain(
                     quote
-                        links(chain) => k * lag(y[a], 1) * distance
+                        links(chain) => k * lag(y[a], 2) * distance
                     end; ordered, divide = false
                 )
             )
@@ -374,7 +425,7 @@ end
             swapped = problem(
                 chain(
                     quote
-                        links(chain) => k * lag(y[b], 1) * distance
+                        links(chain) => k * lag(y[b], 2) * distance
                     end; ordered, divide = false
                 )
             )
@@ -471,6 +522,67 @@ end
     )
     @test !hasproperty(upd.u0.history, Symbol("#clock"))
     @test hasproperty(upd.u0.history, Symbol("#volume"))
+end
+
+@testitem "lags in energies: the rings of surface and the descriptors (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :symbolic] begin
+    using Potts
+    using Potts: CorePotts
+    # H − H(every lag at its current value) from the saved states alone, as for `volume`
+    # above: Σ a (x − x two boundaries back)² over the live cells, a daughter's from its
+    # birth on. `eccentricity` reads the rings of `volume`, `m1` and `m2` (a moment column
+    # has a row per moment), so a wrong row, a transposed index or a wrong ring source
+    # shows here; `surface` has its own ring
+    surf(u, lat, c) = Float64(host(u.cell.surface)[c])
+    ecc(u, lat, c) = CorePotts.eccentricity(Float64, hoststate(u).cell, lat, c)
+    σ3 = zeros(Int32, 16, 16, 16)
+    σ3[3:6, 3:6, 3:6] .= 1
+    σ3[10:13, 3:6, 3:6] .= 2
+    σ3[3:6, 10:13, 10:13] .= 3
+    σ3[10:13, 10:13, 3:6] .= 4
+    hex = (; lattice = :(Lattice((32, 32); geometry = Hexagonal(), boundary = Closed())))
+    cube = (;
+        lattice = :(Lattice((16, 16, 16); boundary = Closed(), neighborhood = Moore(1))),
+        target = 64,
+    )
+    for (what, a, x, f, kw, σ) in (
+            ("surface", 0.5, :surface, surf, (;), blocks32()),
+            ("eccentricity", 100.0, :eccentricity, ecc, (;), blocks32()),
+            ("eccentricity, 3D", 100.0, :eccentricity, ecc, cube, σ3),
+            ("eccentricity, hexagonal", 100.0, :eccentricity, ecc, hex, blocks32()),
+        )
+        @testset "$what" begin
+            body = quote
+                cells(A) => $a * ($x - lag($x, 2))^2
+            end
+            prob = lag_problem(lag_model(body; kw...); σ)
+            lat = prob.lattice
+            sol, us = late_states(prob)
+            m0, daughters = 5, 0
+            for (j, u) in enumerate(us)
+                m = m0 + j - 1
+                vol = host(u.cell.volume)
+                live = findall(>(0), vol)
+                daughters += count(c -> birth_index(sol.u, c, m) > 0, live)
+                want = sum(
+                    a * (
+                        f(u, lat, c) - f(
+                            sol.u[max(m - 1, birth_index(sol.u, c, m)) + 1], lat, c
+                        )
+                    )^2 for c in live; init = 0.0
+                )
+                @test isapprox(
+                    total_energy(prob, u) - total_energy(prob, flat(u)), want;
+                    rtol = 1.0e-9, atol = 1.0e-8
+                )
+                @test want > 0 || j == 1
+            end
+            @test daughters > 0
+            r = selfcheck(prob, copies(prob, us; n = 100))
+            @test r.finite && r.worst < 1.0e-8
+        end
+    end
 end
 
 @testitem "lags in energies: a cell made during the MCS (D-399)" setup = [
@@ -620,6 +732,23 @@ end
         )
     )
     @test says(e, "reference")
+    # a read at a cell that a value names, not one of the term's cells: no ring addresses it
+    for body in (
+            quote
+                cells(A) => lag(volume[3], 1) * volume
+            end,
+            quote
+                cells(A) => lag(u[3], 2) * volume
+            end,
+        )
+        @test says(lag_refusal(body), "[3]`, read at a cell that a value names")
+    end
+    e = lag_refusal(
+        quote end; extra = (
+            :(@variables q(cell) = 0.0), :(@after_mcs q ~ lag(volume[2], 1)),
+        )
+    )
+    @test says(e, "`volume[2]`, read at a cell that a value names")
     # copy-scope expressions: no lag, with the reason
     e = lag_refusal(
         quote end; extra = (
@@ -696,5 +825,58 @@ end
         # Float32 sum of the accepted changes over 12 MCS (`track`) sets the tolerance
         @test abs(dH) > 10
         @test abs(rel) <= 1.0e-5
+    end
+end
+
+@testitem "lags in energies on the device: a cell made during the MCS (D-399)" setup = [
+    LagEnergySetup,
+] tags = [:potts, :gpu, :device] begin
+    using Potts
+    using Potts: CorePotts
+    backend = PottsDevices.device_backend()
+    # every A cell divides at MCS 4, before the sweep (`@schedule lifecycle, sweep`): the
+    # fill writes each daughter's value at birth into every slot of its rings on the
+    # device, and the sweep's copies around the daughters read it. The energy reads no
+    # current `u` or `s` (the updates before the lifecycle draw them)
+    body = quote
+        cells(A) => λ * (volume - lag(volume, 1))^2 +
+            2.0 * lag(eccentricity, 2) * volume +
+            lag(u, 1) * volume
+        contacts => 0.5 * (lag(u[owner], 1) + lag(u[neighbor_owner], 1))
+    end
+    sys = lag_model(body; order = (:lifecycle, :sweep), divide = :(mcs == 4))
+    hostp = lag_problem(sys; tspan = (0, 8))
+    dev = remake(lag_problem(sys; T = Float32, tspan = (0, 8)); track = (:energy_change,))
+    prepush(now, prev) = CorePotts.CPMState(
+        now.ownership, now.cell, now.site, now.model, prev.history
+    )
+    for seed in 1:2
+        integ = init(remake(dev; seed), CheckerboardCPM(; region = 3); backend)
+        foreach(_ -> step!(integ), 1:4)
+        gen0 = host(integ.state.cell.generation)
+        # the state after the lifecycle and its fill, before the sweep
+        w = hoststate(before_sweep(integ).state)
+        born = findall(c -> w.cell.generation[c] != gen0[c] && w.cell.volume[c] > 0, 1:64)
+        @test length(born) >= 3
+        for c in born
+            @test all(==(w.cell.volume[c]), ring(w, :volume)[c, :])
+            for n in (:m1, :m2)
+                r = ring(w, n)
+                @test all(k -> r[:, c, k] == getfield(w.cell, n)[:, c], axes(r, 3))
+            end
+            @test all(==(w.cell.u[c]), w.history.u[c, :])
+            g = w.cell.generation[c]
+            @test fill_stamp(w, :volume)[c] == g != born_stamp(w, :volume)[c]
+        end
+        # the sweep's energy change: the state after it with the rings before the push,
+        # less the state before it, against the accepted copies' sum
+        before = integ.stats.accepted_energy_change
+        step!(integ)
+        after_sweep = prepush(hoststate(integ.state), w)
+        dH = total_energy(hostp, after_sweep) - total_energy(hostp, w)
+        acc = integ.stats.accepted_energy_change - before
+        @info "lags in energies on the device: the MCS of the divisions" seed dH acc
+        @test abs(dH) > 1
+        @test abs(acc - dH) <= 1.0e-4 * abs(dH) + 1.0e-3
     end
 end
