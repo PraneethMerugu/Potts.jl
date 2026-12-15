@@ -565,14 +565,16 @@ end
     ) === nothing
     # random draws: not in a link term, link rule or link update, so the mean of a term's
     # two orders never draws twice
-    @test refusal(
+    e = refusal(
         quote
             links(chain) => rand() * distance
         end
-    ) isa Potts.PottsCompileError
-    @test refusal(quote end; extra = (:(@unlink chain when = rand() < 0.5),)) isa
-        Potts.PottsCompileError
-    @test refusal(
+    )
+    @test says(e, "`rand()` is only available in updates", "not in a link term")
+    e = refusal(quote end; extra = (:(@unlink chain when = rand() < 0.5),))
+    @test says(e, "`rand()` is only available in updates", "link rule")
+    e = refusal(
         quote end; extra = (:(@variables w(chain) = 0.0), :(@after_mcs w ~ rand()))
-    ) isa Potts.PottsCompileError
+    )
+    @test says(e, "`rand()` is not available in a link update")
 end

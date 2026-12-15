@@ -3022,8 +3022,9 @@ function _cell_update_expr(c, T, us, every, rn)
 end
 
 # Edge-scope updates of one stage (D-169): once per existing link `(ea, eb)` of the written
-# variables' relationship, run by the link's lower-numbered end `ea` (one work item per
-# cell), in the environment of `links(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
+# variables' relationship, run by one end `ea` (one work item per cell): the lower-numbered
+# end, or on a chain whose updates read `a` and `b` unevenly the predecessor (D-398). It
+# runs in the environment of `links(rel)` and `@unlink` (`a`, `b`, `distance`, parameters,
 # `mcs`, the relationship's link variables at slot `ek` of `ea`'s row). Every new value of
 # the link is computed before any is written, and each is written at both stored ends (`ek`
 # in `ea`'s row, its partner slot in `eb`'s): each slot is written and read by one work item

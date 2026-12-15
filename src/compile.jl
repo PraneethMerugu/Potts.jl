@@ -2622,19 +2622,25 @@ end
 function _symmetric_ends(c::CompiledPottsSystem, E)
     return get!(() -> _symmetric_ends(E), getfield(c, :ends_symmetric), _unwrap(E))
 end
-# The symmetry of every chain link term (summed per relationship), `@unlink` condition and
-# link update of `c`, as codegen reads them; returns `c`
+# The symmetry of every chain link term (summed per relationship), chain `@unlink`
+# condition and chain link update of `c`, the ones codegen reads; returns `c`
 function _ends_symmetric!(c::CompiledPottsSystem)
     any(r -> r.ordered, getfield(c, :relationships)) || return c
     for (r, E) in _edge_energies(c)
         _ordered(c, r) && _symmetric_ends(c, E)
     end
     for r in getfield(c, :link_rules)
-        _ordered(c, r.relationship) && _symmetric_ends(c, r.when)
+        r.action === :unlink && _ordered(c, r.relationship) && _symmetric_ends(c, r.when)
     end
+    # the link-variable updates of chains (an update writes its relationship's variables)
+    ordered = Set(
+        info(x).name for (r, vs) in getfield(c, :edge_vars) if _ordered(c, r) for x in vs
+    )
     for stages in values(getfield(c, :schedule)), stage in stages
         stage.scope === :link || continue
-        foreach(u -> _symmetric_ends(c, u.eq.rhs), stage.updates)
+        for u in stage.updates
+            _update_name(u) in ordered && _symmetric_ends(c, u.eq.rhs)
+        end
     end
     return c
 end
