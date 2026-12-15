@@ -588,9 +588,19 @@ end
 # whether `x[e]` reads `x` at the slot that the value `e` names (`_lower_slot`): not a
 # reference, which `_lower_deref` reads
 function _slot_indexed(x, e)
-    i = info(x)
+    i = info(_indexed_array(x))
     return i !== nothing && _derefable(i) && _sort(e) === :unknown && !_plain_index(e) &&
         !_is_ref(e)
+end
+# the array `x` of a read `x[e]`, without a `Pre` (`Pre(x[i])` arrives as
+# `value_at(Pre(x), i)`) or the `_nonzero` of a discrete component's Bool node
+function _indexed_array(x)
+    x = _unwrap(x)
+    while iscall(x) &&
+            (operation(x) isa ModelingToolkitBase.Pre || operation(x) === _nonzero)
+        x = _unwrap(arguments(x)[1])
+    end
+    return x
 end
 function _is_history_index(i)
     j = info(i)
@@ -626,8 +636,8 @@ function _history_walk!(names, y)
             # cannot address
             throw(
                 _history_refusal(
-                    "`$(info(args[1]).name)[$(args[2])]`, read at a cell that a value \
-                        names rather than at one of the term's cells,"
+                    "`$(info(_indexed_array(args[1])).name)[$(args[2])]`, read at a cell \
+                        that a value names rather than at one of the term's cells,"
                 )
             )
         elseif !_pure_history_op(op) && op isa Function &&
