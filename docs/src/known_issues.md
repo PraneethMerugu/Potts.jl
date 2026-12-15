@@ -28,21 +28,6 @@ to do about it, and the issue that tracks the fix.
   it can only appear in cell terms, …").
 - **Issue.** [#297](https://github.com/PraneethMerugu/Potts.jl/issues/297).
 
-## Contact and site terms that read a cell's shape are not exact
-
-- **Symptom.** A `contacts` or `sites` term that reads a shape descriptor
-  (`eccentricity`, `orientation`, `major_length`, `minor_length`, `polar_moment`) builds and
-  runs, but the energy change of a copy is not exact. A copy changes the shape of the whole
-  cell. That changes the term at every contact and site of the cell, but the energy change
-  evaluates a contact term only on the pairs at the target site and a site term only at the
-  target site.
-- **Who is affected.** Models with a `contacts` or `sites` term that reads a shape
-  descriptor. No model in PottsModels does.
-- **Workaround.** Read the descriptor in a cell, `interfaces`, link or angle term. These use
-  the value after the copy. Or read the value from the previous MCS with `lag` (see
-  [Energy](@ref manual-energy)).
-- **Issue.** [#TBD].
-
 ## Threaded `CheckerboardCPM` on the CPU allocates in each step
 
 - **Symptom.** With more than one Julia thread, a warm `step!` of `CheckerboardCPM` on the
