@@ -767,6 +767,7 @@ function _compile_bound(
     interface_terms = Tuple{InterfaceDomain, Any}[]
     relationships, edge_vars, edge_rel = _relationships(sys)
     copy_sites, copy_cells = _copy_written_vars(sys)
+    lattice_ndims = length(_p(sys, :lattice).dims)
     for e in _p(sys, :energies)
         d = e.domain
         _located(sys, e) do
@@ -794,6 +795,7 @@ function _compile_bound(
                 )
                 push!(cluster_terms, (_all_kinds(sys, d.kinds), e.expr))
             elseif d isa ContactDomain
+                _check_shape_reads(e.expr, "a contact term", "contact", lattice_ndims)
                 _check_names(e.expr, _CONTACT_BUILTINS, "a contact term")
                 _check_static(_strip_populations(e.expr)[1], "a contact term")
                 E = _symmetrize(_cellvars_at_owner(e.expr))
@@ -838,6 +840,7 @@ function _compile_bound(
                     )
                 )
             elseif d isa SiteDomain
+                _check_shape_reads(e.expr, "a site term", "site", lattice_ndims)
                 _check_names(e.expr, _SITE_BUILTINS, "a site term")
                 _check_static(_strip_populations(e.expr)[1], "a site term")
                 isempty(_gathers(e.expr)) || throw(
@@ -2043,6 +2046,43 @@ function _walk_outside_populations(f::F, x) where {F}
         foreach(a -> _walk_outside_populations(f, a), arguments(x))
     end
     return
+end
+
+# A copy changes the shape of the whole cell, so a contact or site term that reads a moment
+# descriptor changes at every contact or site of that cell, while ΔH evaluates the term only
+# at the copy's target (D-400). A population fold reads a snapshot (D-041) and a lag reads a
+# ring (D-399), so neither is refused; the current value inside `window_mean` is. The check
+# walks the term itself, not `_strip_populations(x)[1]`, which sets each fold to 0 and so
+# drops a read beside it in a product. Runs before `_check_names`, so a bare descriptor gets
+# this message too. On a 3D lattice, `orientation` gets the dimension error first, since the
+# alternatives below refuse it there too.
+function _check_shape_reads(x, what, place, ndims::Int)
+    used = _builtins_outside_populations(x)
+    :orientation in used && _check_orientation_dims(x, ndims)
+    for n in _SHAPE_NAMES
+        n in used && throw(
+            PottsCompileError(
+                "`$n` changes with every copy of the cell it reads, so $what that reads \
+                    it changes at every $place of that cell, but ΔH evaluates the term \
+                    only at the copy's target. Read `lag($n[owner], 1)` instead, its \
+                    value at the end of the last MCS (D-399), or read `$n` in a cell or \
+                    `interfaces` term, or in a link or angle term, which use its value \
+                    after the copy. `window_mean($n[owner], k)` includes the current \
+                    value, so it is refused too"
+            )
+        )
+    end
+    return nothing
+end
+
+# The built-in names that `x` reads outside its population folds and lag operands
+function _builtins_outside_populations(x)
+    out = Set{Symbol}()
+    _walk_outside_populations(x) do y
+        i = info(y)
+        i !== nothing && i.role === :builtin && push!(out, i.name)
+    end
+    return out
 end
 
 # Cell, edge and contact energies read only what a copy changes in ways ΔH applies (D-209).
