@@ -143,8 +143,9 @@ made a ROCm Graner–Glazier MCS read ~20, ~47 or ~2500 ns/site from run to run 
 AMDGPU 2.13's wait is cooperative and has no such slow path. Until no A/B base predates the
 KernelAbstractions 0.10 merge, a ROCm run on AMDGPU older than 2.13 (such a base) still
 spins, so the base is waited on as its own harness waited (`spins_for`, `gate.jl`; D-403).
-A device row is therefore the latency of one MCS launched on an idle GPU and waited for, not throughput: a run of MCS without a synchronize
-in between may overlap host and GPU work, which this timing excludes. Timing flags are
+A device row is therefore the latency of one MCS launched on an idle GPU and waited for,
+not throughput: a run of MCS without a synchronize in between may overlap host and GPU
+work, which this timing excludes. Timing flags are
 advisory: the gate only flags a slow row, and `ab.jl` decides it. CPU rows time
 `step!` alone and must allocate nothing.
 Before 2026-10-01 the Metal rows timed host enqueue only, so Graner–Glazier and Wortel read
