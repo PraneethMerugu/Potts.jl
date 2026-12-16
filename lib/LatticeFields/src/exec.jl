@@ -24,7 +24,7 @@ module Exec
 using KernelAbstractions: KernelAbstractions, @kernel, @index
 using KernelInterface: KernelInterface
 using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions, @RuntimeGeneratedFunction
-using Polyester: @batch
+using ThreadTeams: ThreadTeams
 
 RuntimeGeneratedFunctions.init(@__MODULE__)
 
@@ -267,10 +267,11 @@ const HOST_GRAIN = 8192
 
 Run `body(i, args...)` for `i in 1:n` on the host: a plain loop when `n ≤ HOST_GRAIN` or
 with one thread, else `ceil(n / chunk)` chunks of
-`chunk = max(cld(n, nthreads), HOST_GRAIN)` items on Polyester's persistent workers
-(`@batch`: no task is created, so a warm launch allocates nothing; nested under busy
-workers, e.g. inside `EnsembleThreads`, the chunks run serially). Under `@batch`, Polyester
-passes top-level `Array`s in `args` as `PtrArray`s, so a body compiles for both array types.
+`chunk = max(cld(n, nthreads), HOST_GRAIN)` items on the persistent workers of
+KernelAbstractions' thread team (`ThreadTeams.foreach_range`): no task is created, so a
+warm launch allocates nothing at any thread count. Nested in another team loop or a
+`Threads.@threads` loop, or while the team is busy (e.g. inside `EnsembleThreads`), the
+chunks run serially on the caller.
 
 # Arguments
 - `body`: a callable `body(i, args...)`.
@@ -321,8 +322,10 @@ end
         B, A,
     }
     nc = cld(n, chunk)
-    @batch per = thread for c in 1:nc
-        _host_chunk!(body, n, chunk, c, args)
+    ThreadTeams.foreach_range(nc) do lo, hi
+        for c in lo:hi
+            _host_chunk!(body, n, chunk, c, args)
+        end
     end
     return nothing
 end
@@ -603,8 +606,9 @@ function _host_cartesian!(body::B, R::CartesianIndices, args::A) where {B, A}
     return nothing
 end
 
-# chunks of the last axis on Polyester's persistent workers (`@batch`: no task is created,
-# so a warm launch allocates nothing; nested under busy workers it runs the chunks serially)
+# chunks of the last axis on the thread team's persistent workers
+# (`ThreadTeams.foreach_range`: no task is created, so a warm launch allocates nothing;
+# nested in a team or `@threads` loop, or with the team busy, the chunks run serially)
 @noinline function _host_cartesian_threaded!(
         body::B, nd::NTuple{N}, chunk::Integer,
         args::A
@@ -612,8 +616,10 @@ end
         B, N, A,
     }
     nc = cld(last(nd), chunk)
-    @batch per = thread for c in 1:nc
-        _host_cartesian_chunk!(body, nd, chunk, c, args)
+    ThreadTeams.foreach_range(nc) do lo, hi
+        for c in lo:hi
+            _host_cartesian_chunk!(body, nd, chunk, c, args)
+        end
     end
     return nothing
 end

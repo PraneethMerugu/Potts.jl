@@ -9,7 +9,7 @@
 # a method of CorePotts, LatticeFields, LatticePDE, Potts or PottsModels (an inlined frame
 # carries no method: then a file under one of their `src` directories). The second rule
 # keeps the call's own work on other threads, which `_measured_call` is not on: the
-# chunks of a threaded host loop (LatticeFields' `_host_threaded!`, Polyester workers) and
+# chunks of a threaded host loop (LatticeFields' `_host_threaded!`, thread-team workers) and
 # the tasks our code spawns. An allocation of another task (Revise, Kaimon, a `sleep`
 # timer) has none of these frames and is dropped (D-403). Used where the measured call
 # launches a CPU kernel; a host-only call keeps `@allocated`.

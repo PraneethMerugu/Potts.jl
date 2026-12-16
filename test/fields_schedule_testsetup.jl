@@ -14,6 +14,14 @@ module FsSchedPDE
             [c(0, x, y) ~ 0.0], (24, 20), [C, KA], [Dc]
         )
     end
+    # the same field on 120 × 100 sites: its fill phase runs over more than `HOST_GRAIN`
+    function chemo_big()
+        @parameters Dc = 0.2
+        return pdesys(
+            [Dt(C) ~ Dc * laplacian(C) + 0.5 * KA - 0.1 * C],
+            [c(0, x, y) ~ 0.0], (120, 100), [C, KA], [Dc]
+        )
+    end
     function source()
         @parameters Dc = 0.2 s = 0.05
         return pdesys(
@@ -88,6 +96,27 @@ end
 @potts_model FdSourceInter begin
     @extend base = _FdSourceBase()
     @schedule repeat(4, sweep(fraction = 1 // 4), fields)
+end
+
+# a field with a filled input (`kA`) on 120 × 100 sites: the fill phase (a site phase that
+# reads the state) and the field step are host loops above `HOST_GRAIN`, threaded at 2 or
+# more threads
+@potts_model FdChemoBig begin
+    @kinds medium A
+    @parameters χ = 400.0
+    @lattice Lattice((120, 100); boundary = Closed())
+    @energy cells(A) => (volume - 16.0)^2
+    @fields c = FsSchedPDE.chemo_big() (FsSchedPDE.kA => kind == A)
+    @drive Chemotaxis(c; strength = χ, kinds = (A,))
+    @sweep Metropolis(; temperature = 4.0)
+end
+function fd_chemo_big_op()
+    σ = zeros(Int32, 120, 100)
+    for (k, (i, j)) in enumerate(((10, 10), (60, 50), (100, 80), (30, 70)))
+        σ[i:(i + 3), j:(j + 3)] .= k
+    end
+    c0 = [0.01 * i for i in 1:120, j in 1:100]
+    return [ownership => σ, kind => fill(:A, 4), :c => c0]
 end
 
 function fd_chemo_op()

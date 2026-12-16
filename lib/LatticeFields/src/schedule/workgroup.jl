@@ -51,8 +51,9 @@ The host fast path of a reducing kernel's workgroup form (`REDUCE_PHASES` phases
 phase, then the halving tree, contract item 5), bitwise equal to `host_workgroups!`: per
 block, phase 1 for every item, then in phase `ph` only the items `t ≤ wg >> (ph − 1)` (the
 others are idle in the tree: they read and write nothing), in the same order. Blocks are
-independent, so `chunks > 1` runs contiguous ranges of blocks on Polyester's persistent
-workers (`@batch`: no task is created, a warm launch allocates nothing), chunk `c` in region
+independent, so `chunks > 1` runs contiguous ranges of blocks on the thread team's
+persistent workers (`ThreadTeams.foreach_range`: no task is created, a warm launch
+allocates nothing), chunk `c` in region
 `c` of `lds` (`chunks · ldslen` elements). Every block computes the same values in the same
 order whatever the chunk, so the result does not depend on `chunks` or the thread count.
 """
@@ -73,8 +74,10 @@ end
         body::F, ngroups, nc, wg, lds, ldslen, S, P, G
     ) where {F}
     per = cld(ngroups, nc)
-    @batch per = thread for c in 1:nc
-        _reduce_chunk!(body, c, per, ngroups, wg, lds, ldslen, S, P, G)
+    ThreadTeams.foreach_range(nc) do lo, hi
+        for c in lo:hi
+            _reduce_chunk!(body, c, per, ngroups, wg, lds, ldslen, S, P, G)
+        end
     end
     return nothing
 end

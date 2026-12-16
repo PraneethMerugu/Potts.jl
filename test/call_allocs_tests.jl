@@ -60,8 +60,8 @@
 end
 
 # The call's own work on other threads (D-403): `call_allocated` also keeps the allocations
-# whose stack has a frame of our packages, so the chunks of a threaded host loop (Polyester
-# workers, LatticeFields' `_host_threaded!`) and a task the call spawns count as
+# whose stack has a frame of our packages, so the chunks of a threaded host loop (thread
+# team workers, LatticeFields' `_host_threaded!`) and a task the call spawns count as
 # `@allocated` counts them. `_measured_call` alone would drop them: the frame filter of the
 # first version, kept here as `call_only` to show that each arm runs off the calling task.
 # Each arm is measured against the same call with a body that allocates nothing, so what
@@ -79,7 +79,7 @@ end
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     cpu = Potts.CorePotts.KernelAbstractions.CPU()
     # (a) a threaded host loop whose body allocates: n past the grain, so it runs in
-    # chunks on the Polyester workers
+    # chunks on the thread team's workers
     n = 4 * LatticeFields.Exec.HOST_GRAIN
     out = Vector{Any}(undef, n)
     body(i, out) = (out[i] = Vector{Float32}(undef, 4); nothing)

@@ -20,6 +20,34 @@
     end
 end
 
+# A warm `step!` allocates nothing at 2 or more threads when its host loops are threaded:
+# the field fill phase reads the state (an argument that is not plain data) over more than
+# `HOST_GRAIN` sites. LatticeFields' host loops run on the thread team
+# (`ThreadTeams.foreach_range`, D-403); under Polyester's `@batch` this step allocated 240
+# B (SequentialCPM) and 256 B (CheckerboardCPM) at 4 threads, a box of the argument tuple.
+# At 1 thread the loops are plain loops.
+@testitem "fields: a warm step allocates nothing at several threads" setup = [
+    FieldsSetup, FieldsScheduleSetup,
+] tags = [:potts, :fields, :multithreaded] begin
+    Threads.nthreads() >= 2 ||
+        error("This testitem requires at least 2 Julia threads \
+            (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
+    @test 120 * 100 > Potts.CorePotts.Exec.HOST_GRAIN
+    @testset "$(nameof(typeof(alg)))" for alg in (SequentialCPM(), CheckerboardCPM())
+        prob = PottsProblem(
+            FdChemoBig(; name = :b), fd_chemo_big_op(), (0, 20);
+            field_solver = ExplicitEuler()
+        )
+        integ = init(
+            prob, alg; save_start = false, save_end = false, save_everystep = false
+        )
+        step!(integ)
+        step!(integ)
+        @test [call_allocated(step!, integ) for _ in 1:3] == [0, 0, 0]
+    end
+end
+
 @testitem "@schedule repeat: n passes of 1/n sweeps" setup = [
     FieldsSetup, FieldsScheduleSetup,
 ] tags = [:potts, :fields] begin
