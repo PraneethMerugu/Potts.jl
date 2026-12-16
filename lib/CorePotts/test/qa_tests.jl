@@ -97,23 +97,21 @@ end
         @test_opt target_modules = (CorePotts,) CorePotts.checkerboard_mcs!(cargs...)
         @test_opt target_modules = (CorePotts,) step!(cinteg)
         # `checkerboard_mcs!` launches each coloring phase, so `AllocCheck` analyzes the
-        # `cache.kernel(...)` KernelAbstractions CPU launch (`Threads.@threads`
-        # / `sync_end`). Verify the CorePotts per-phase and kernel helpers directly for zero
-        # allocations, and verify every frame reported on `checkerboard_mcs!` is inside the
-        # KA/Threads launch scheduler rather than `CorePotts` or unexpected `Base` calls.
+        # `cache.kernel(...)` KernelAbstractions CPU launch too. Past KA's launch, a dynamic
+        # dispatch (`backend_launch.jl`), it reports KA's whole CPU runtime (PoCL calls, the
+        # thread pool, the compile cache) at `multiple call sites @ unknown`, with no frame
+        # naming a caller: those allocations are KA's. So the static check covers the
+        # CorePotts per-phase and kernel helpers, and every reported allocation with a
+        # `CorePotts` frame; the run-time check below covers the whole sweep.
         # a work item's stay with the arguments unpacked from the launch arguments
         largs = CorePotts._with_round(
             cinteg.cache.args, (; cinteg.p, mcs = 0, off = (0, 0), q = 1)
         )
         bs_args = ((0, 0), CorePotts._stay_args(largs)...)
         @test isempty(check_allocs(CorePotts.block_stay!, typeof.(bs_args)))
-        # `AllocCheck` collapses shared runtime callees (`sync_end`, `wait`, `enq_work`,
-        # locks, channels) at `multiple call sites @ unknown`, so every reported allocation
-        # must either pass through `KernelAbstractions` or stay inside Base's task-scheduler
-        # files with no `CorePotts` frames.
         cb_allocs = check_allocs(CorePotts.checkerboard_mcs!, typeof.(cargs))
         ka_sched_files = (
-            "cpu.jl", "threadingconstructs.jl", "task.jl", "channels.jl",
+            "backend_launch.jl", "threadingconstructs.jl", "task.jl", "channels.jl",
             "condition.jl", "lock.jl", "locks-mt.jl", "linked_list.jl", "partr.jl",
             "gcutils.jl", "Base_compiler.jl", "libuv.jl", "boot.jl", "array.jl",
             "baseext.jl",
@@ -125,18 +123,11 @@ end
                     !(top_file in ka_sched_files)
             end
         )
-        @test all(cb_allocs) do a
-            top_ok = basename(string(a.backtrace[1].file)) in ka_sched_files
-            has_ka = any(sf -> occursin("KernelAbstractions", string(sf.file)), a.backtrace)
-            has_cp = any(sf -> occursin("CorePotts", string(sf.file)), a.backtrace)
-            tail = a.backtrace[end]
-            collapsed_sched = !has_cp && tail.file === :unknown &&
-                string(tail.func) == "multiple call sites" && all(
-                sf -> basename(string(sf.file)) in ka_sched_files,
-                a.backtrace[1:(end - 1)]
-            )
-            top_ok && (has_ka || collapsed_sched)
-        end
+        # a sweep allocates nothing once compiled (a KA launch per phase)
+        mcs_bytes(c, p, t) = @allocated CorePotts.checkerboard_mcs!(c, p, t)
+        mcs_bytes(cinteg.cache, cinteg.p, 0)
+        mcs_bytes(cinteg.cache, cinteg.p, 1)
+        @test mcs_bytes(cinteg.cache, cinteg.p, 2) == 0
         # `init` is not gated: resolving a relation fixes its length K at run time, which is
         # a deliberate one-time function barrier before the (gated) hot loop.
 
