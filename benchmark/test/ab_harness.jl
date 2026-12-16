@@ -255,6 +255,15 @@ setf(sd, n, fs...) = write(joinpath(sd, n * ".txt"), join(fs, " "))
         if Sys.islinux()
             @test BenchMachine.allowed_cpus() isa Vector{Int}
             @test BenchMachine.siblings(0) isa Vector{Int}
+            # device runs also get the SMT siblings (the runtime's wait thread)
+            @test BenchMachine.timed_cpus(3) == [3]
+            @test BenchMachine.timed_cpus(3; device = true) ==
+                sort([3; BenchMachine.siblings(3)])
+            @test BenchMachine.timed_cpu([3]) == 3
+            @test BenchMachine.timed_cpu(BenchMachine.timed_cpus(3; device = true)) == 3
+            @test BenchMachine.timed_cpu(Int[]) == -1
+            @test BenchMachine.timed_cpu(collect(0:(Sys.CPU_THREADS - 1))) ==
+                (Sys.CPU_THREADS == 1 ? 0 : -1)
             @test BenchMachine.disturbances(-1, Int[]; ci = false) == String[]
             @test getpid() in BenchMachine.ancestors()
             # inside a CI job the runner's worker is an ancestor, and does not count

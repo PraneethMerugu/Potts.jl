@@ -29,8 +29,8 @@
 # (D-145).
 #
 # On a device backend `step!` only enqueues kernels, so every device timing is `step!`
-# followed by a wait for the device (`device_sync`: `KernelAbstractions.synchronize`, or on
-# ROCm a spin on the stream, below), and each sample's setup waits for its own work too
+# followed by a wait for the device (`device_sync`: `KernelAbstractions.synchronize`), and
+# each sample's setup waits for its own work too
 # (D-090): the number is the GPU's cost, not the host's enqueue cost. CPU rows
 # (`backend === nothing`) time `step!` alone.
 using BenchmarkTools, Potts, PottsModels, TOML, Printf
@@ -61,27 +61,6 @@ function load_device!(dev = DEVICE)
     end
     isdefined(@__MODULE__, :PottsDevices) ||
         include(joinpath(@__DIR__, "..", "test", "shared", "devices.jl"))
-    if dev == "rocm"
-        # `PottsDevices` may be defined by the include above: read it in the latest world
-        amdgpu = Base.invokelatest(() -> PottsDevices.device_package())
-        @eval @__MODULE__() function device_sync(::$(amdgpu).ROCBackend)
-            s = $(amdgpu).stream()
-            t0 = time_ns()
-            k = 0
-            while !$(amdgpu).HIP.isdone(s)
-                ccall(:jl_cpu_pause, Cvoid, ())
-                ccall(:jl_gc_safepoint, Cvoid, ())
-                k += 1
-                if k & 0x3fff == 0
-                    yield()
-                    time_ns() - t0 > SPIN_TIMEOUT * 1.0e9 &&
-                        error("ROCm stream not done after $(SPIN_TIMEOUT) s")
-                end
-            end
-            $(amdgpu).synchronize(; blocking = true)
-            return nothing
-        end
-    end
     _DEVICE_LOADED[] = true
     return nothing
 end
@@ -369,16 +348,9 @@ function warm_allocs(integ)
     return m
 end
 
-# Wait for all work queued on a device backend: `KernelAbstractions.synchronize`, except on
-# ROCm. AMDGPU.jl's default (non-blocking) synchronize spins 256 times and then waits for a
-# HIP host callback through Julia's event loop, whose wake-up costs a few ms: a ROCm
-# Graner–Glazier MCS read ~20, ~47 or ~2500 ns/site by which path a run's waits took
-# (2026-10-07, NucBox); the blocking form (`hipStreamSynchronize`) adds its own wake-up
-# latency (GG ~43, Akeeb ~87). Here the host spins on `hipStreamQuery` until the stream is
-# done (a GC safepoint every turn, a `yield` every 2^14 turns, an error after
-# `SPIN_TIMEOUT` s), then calls the blocking synchronize, which returns at once and raises
-# any kernel exception: GG reads 13.7 ns/site, the same as a steady run of 2000 MCS.
-const SPIN_TIMEOUT = 120.0
+# Wait for all work queued on a device backend: `KernelAbstractions.synchronize`, on every
+# backend (D-403). (Until AMDGPU 2.13 the ROCm wait was a `hipStreamQuery` spin here:
+# AMDGPU's old default wait woke up through a HIP host callback, a few ms late; D-179.)
 device_sync(backend) = (KernelAbstractions.synchronize(backend); nothing)
 if !isempty(DEVICE) && get(ENV, "POTTS_DEFER_DEVICE", "") != "1"
     load_device!(DEVICE)
@@ -437,7 +409,7 @@ end
 function main(args; baseline = BASELINE)
     Threads.nthreads() == 1 || error("run the performance gate single-threaded (no -t)")
     m = BenchMachine.machine()
-    code = BenchMachine.pin_or_reexec(m, args)
+    code = BenchMachine.pin_or_reexec(m, args; device = !isempty(DEVICE))
     code === nothing || return code
     update = "update" in args
     strict = "--strict" in args
@@ -454,8 +426,7 @@ function main(args; baseline = BASELINE)
     c = something(BenchMachine.allowed_cpus(), Int[])
     dist = if BenchMachine.pins(m)
         BenchMachine.disturbances(
-            length(c) == 1 ? only(c) : -1, m.bench; gpu = DEVICE ==
-                "rocm"
+            BenchMachine.timed_cpu(c), m.bench; gpu = DEVICE == "rocm"
         )
     else
         String[]

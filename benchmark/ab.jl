@@ -50,7 +50,9 @@
 #    MemoryMax=8G` (`POTTS_BENCH_MEMMAX` to change, 0 for none): the machine is shared.
 #  - Pinning. On a machine that pins (the NucBox, `machine.jl`), every timed process runs on
 #    one reserved logical CPU (default 12) with its SMT sibling idle; precompilation runs on
-#    the other CPUs (0-11,16-27).
+#    the other CPUs (0-11,16-27). On rocm and metal the SMT sibling is in the mask too: the
+#    device runtime waits on a helper thread, which on one logical CPU costs a scheduler
+#    time slice per wait (`machine.jl` `timed_cpus`).
 #
 # When only the workload or the parameters change, run both in one process instead
 # (`--inprocess`): <variants.jl> defines `AB_VARIANTS`, a vector of `label => T -> problem`
@@ -339,7 +341,7 @@ function child_cmd(
         use_work = false
     )
     pin = if pin_cpu >= 0
-        BenchMachine.pin_cmd(o.machine, pin_cpu)
+        BenchMachine.pin_cmd(o.machine, pin_cpu; device = o.backend != "cpu")
     elseif use_work
         BenchMachine.work_cmd(o.machine)
     else
@@ -556,7 +558,7 @@ function run_go_child!(c, reader, children, idx, o, deadline; off_cpu = -1)
         ok || push!(wait_dist, "waited until the deadline; timed while busy")
     end
     if o.pin && o.cpu >= 0
-        BenchMachine.repin!(c.child_pid[], o.cpu) ||
+        BenchMachine.repin!(c.child_pid[], o.cpu; device = o.backend != "cpu") ||
             error("failed to re-pin $(c.side) (PID $(c.child_pid[])) to CPU $(o.cpu)")
     end
     excl = [live_siblings; getpid()]
@@ -862,7 +864,7 @@ function ab_main(args)
         m.key, BenchMachine.cpu_model(), o.backend, o.variants,
         o.pin ?
             "pinned to logical CPU $(o.cpu), siblings $(BenchMachine.siblings(o.cpu)) \
-                idle" :
+                $(o.backend == "cpu" ? "idle" : "for the device wait thread")" :
             "not pinned", o.seed > 0 ? string(o.seed) : "– (off)", o.rounds, o.wait,
         o.gctrial ? "; gctrial on" : "; gctrial off", mode
     )
