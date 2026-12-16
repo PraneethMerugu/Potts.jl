@@ -10,10 +10,11 @@
 # the kernel's own state: each copy's old owner is the replayed owner of its target, and the
 # replayed ownership after the MCS is the integrator's.
 #
-# `cb_replay` refuses a lattice with more blocks per phase than one workgroup: a phase is
-# then one workgroup, whose items PoCL runs one after another on one thread, so the log's
-# order is the commit order. If lanes did interleave, or a counter increment were lost, the
-# faithfulness checks (old owners, final ownership) would fail.
+# `cb_replay` refuses to run on more than one Julia thread: on one thread KernelAbstractions
+# runs every workgroup of a phase's launch in order on the calling task, and each
+# workgroup's items one after another, so the log's order is the commit order whatever
+# workgroup size it chooses (D-403). If lanes did interleave, or a counter increment were
+# lost, the faithfulness checks (old owners, final ownership) would fail.
 
 const CL_CP = Potts.CorePotts
 
@@ -48,9 +49,8 @@ CL_CP.track_eltype(::CopyLog) = Float64
 # the state after the copy (`commit!` on a copy of `u`).
 function cb_replay(prob, log::CopyLog, mcs::Integer, after)
     integ = init(prob, CL_CP.CheckerboardCPM(); save_everystep = false)
-    nb = CL_CP.nblocks(integ.cache.layout)
-    nb <= CL_CP.BLOCK_GROUP ||
-        error("CopyLog: $nb blocks per phase, more than one workgroup")
+    Threads.nthreads() == 1 ||
+        error("CopyLog: the replay needs one Julia thread, got $(Threads.nthreads())")
     lat = prob.lattice
     worst, ncopies, faithful = 0.0, 0, true
     for _ in 1:mcs

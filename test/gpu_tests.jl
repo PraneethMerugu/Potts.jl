@@ -859,8 +859,8 @@ end
     # D-370: the device checkerboard reads other cells live, angle terms included. A chain
     # of six cells in a zigzag relaxes under a bending term β (π − angle)². The bend
     # Σ (π − angle)² after 200 MCS, from centroids recomputed from the ownership, must agree
-    # between the device (Float32) and the CPU checkerboard (Float64; the lattice has fewer
-    # blocks than one workgroup, so the CPU phases run in order and see every copy) within
+    # between the device (Float32) and the CPU checkerboard (Float64; on one Julia thread
+    # the CPU phases run in order and see every copy) within
     # 20 % of the CPU effect of a 4× weaker term (β = 40 against β = 10). This is a device
     # angle-term strength check, not a D-332 tier 2 test: it compares one observable against
     # the CPU checkerboard, not the margins of tier 2 against SequentialCPM.

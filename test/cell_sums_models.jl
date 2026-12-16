@@ -203,7 +203,7 @@ cs_bits(x) = string(hash(reinterpret(UInt32, Float32.(vec(Array(x))))); base = 1
 function cs_site_sum_digests(backend = CorePotts.CPU(); ctl::Bool = false, mcs = 80)
     CorePotts._FLOAT_ATOMICS[] = ctl
     try
-        # each phase of these small lattices is one workgroup: it runs on the calling task
+        # on one Julia thread each phase runs on the calling task
         function run(m, op, t; kw...)
             return solve(
                 PottsProblem(m, op, (0, t); T = Float32, seed = 7, capacity = 2000),

@@ -39,11 +39,13 @@
 # change. The tier-2 kinetics checks against `SequentialCPM` found no measurable effect of
 # this on the CPU (D-370).
 #
-# The CPU. A phase launches in workgroups of a fixed number of blocks (`BLOCK_GROUP`). KA's
-# CPU backend spreads them over at most one task per thread and runs each workgroup's items
-# one after another on one task, so a phase of one workgroup, or any phase on one Julia
-# thread, runs in block order. With more than one task the outcome depends on their timing,
-# as on a device (no determinism, user rulings 2026-11-04 and 2026-11-30).
+# The CPU. A phase launches with its workgroup size left to KernelAbstractions (D-403),
+# which keeps each workgroup under its host-kernel stack cap and splits a phase of more than
+# a few dozen blocks into several workgroups. It runs each workgroup's items one after
+# another on one task, and at one Julia thread every workgroup of a launch in order on the
+# calling task, so a phase of one workgroup, or any phase on one Julia thread, runs in block
+# order. With more than one task the outcome depends on their timing, as on a device (no
+# determinism, user rulings 2026-11-04, 2026-11-30 and 2026-12-16).
 #
 # Whole-cell searches. A copy whose decision needs the exact floods (cell-scope `pieces` off
 # their fast path, a `Global` without window whose local test fails) is not decided in the
@@ -353,15 +355,26 @@ Base.deepcopy_internal(c::CheckerboardCache, d::IdDict) = _deepcopy_unconverted(
 
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256
-# The workgroup size of a phase launch, in blocks, the same on every backend. KA's CPU
-# backend runs each workgroup whole on one task, with at most one task per thread, and a
-# launch of one workgroup on the calling task. With 256, the small 2D lattices (60 to 150
-# blocks per phase, about one attempt per block) run each phase on the calling task: tasks
-# spawned for them cost more than they saved (measured with 64 and with one workgroup per
-# thread). A large lattice still fills every thread, and 256 work items are a common GPU
-# workgroup. Each phase ends at a barrier, so a thread per busy core stalls on any other
-# process: leave the OS a spare CPU.
+# The workgroup size of a phase launch on a device, in blocks: 256 work items are a common
+# GPU workgroup. On the CPU, KernelAbstractions chooses it (`_phase_launch!`, D-403). Each
+# phase ends at a barrier, so a thread per busy core stalls on any other process: leave the
+# OS a spare CPU.
 const BLOCK_GROUP = 256
+
+# One phase's launch of `n` blocks. On the CPU KernelAbstractions 0.10 runs a launch on
+# Julia's threads only while the kernel's estimated stack (PoCL's private memory per work
+# item times the workgroup size) stays under 1 MiB, and otherwise on PoCL's own threads at
+# several microseconds per launch. It applies that cap to the sizes it chooses, not to a
+# given size, and a model's copy step can need over 4 KiB per item (256 items exceed the
+# cap), so the CPU leaves the size to it. A device keeps `BLOCK_GROUP`.
+function _phase_launch!(::KernelAbstractions.CPU, kernel::K, a::A, n::Int) where {K, A}
+    kernel(a; ndrange = n)
+    return nothing
+end
+function _phase_launch!(backend::B, kernel::K, a::A, n::Int) where {B, K, A}
+    kernel(a; ndrange = n, workgroupsize = BLOCK_GROUP)
+    return nothing
+end
 
 """
 The default `parts` of a `d`-dimensional lattice: about 64 phases per MCS (8 in 2D, 4 in
@@ -465,13 +478,14 @@ function checkerboard_mcs!(
     end
     l = cache.layout
     serial = _serial_pass(cache.serial, a0.f)
+    backend = KernelAbstractions.get_backend(cache.status)
     launches = 0
     j, np = part
     P = length(order)
     for q in ((j - 1) * P ÷ np + 1):(j * P ÷ np)
         ph = @inbounds order[q]                      # q ∈ 1:P (the range above)
         a = _with_round(a0, (; p, mcs = Int(mcs), off = phase_offset(l, ph), q))
-        cache.kernel(a; ndrange = nblocks(l), workgroupsize = BLOCK_GROUP)
+        _phase_launch!(backend, cache.kernel, a, nblocks(l))
         launches += 1
         serial || continue
         cache.serial!(a; ndrange = 1, workgroupsize = 1)

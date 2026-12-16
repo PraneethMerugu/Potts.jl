@@ -329,10 +329,9 @@ end
     # At every committed copy, the ΔH that CheckerboardCPM commits against the brute-force
     # change of the total energy, which recomputes every pair from σ. The kernel logs each
     # committed copy and its ΔH (`CopyLog`, plain data, D-403); the host replays the copies
-    # of each MCS and checks them (`cb_replay`). The lattice has fewer blocks than one
-    # workgroup (`cb_replay` refuses more), so the items of a phase run one after another
-    # on one thread and see each other's copies, the store included (D-370: exact on one
-    # thread or for a phase of at most 256 blocks).
+    # of each MCS and checks them (`cb_replay`). On one Julia thread (`cb_replay` refuses
+    # more) the items of a phase run one after another on the calling task and see each
+    # other's copies, the store included (D-370: exact on one thread).
     include(joinpath(@__DIR__, "shared", "cb_copy_log.jl"))
     function after(prob, u, prop)
         a = deepcopy(u)

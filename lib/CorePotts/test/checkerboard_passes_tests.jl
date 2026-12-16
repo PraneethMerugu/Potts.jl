@@ -37,7 +37,8 @@ end
         recount(u) = [count(==(c), u.ownership) for c in eachindex(kinds)]
 
         @testset "ΔH on the CPU" begin
-            # a 30² phase is one workgroup: its items run in order, so the sum is exact
+            # on one Julia thread a phase's items run in order, so the sum is exact; more
+            # threads read live columns (the tolerance of the threaded phases below)
             for kw in (
                         (;), (; region = 3), (; region = 4),
                         (; region = 5, switches = 5), (; region = 3, switches = 3),
@@ -51,7 +52,8 @@ end
                     CheckerboardCPM(; proposal = Moore(1), kw...)
                 )
                 u0, u = sol.u[1], sol.u[end]
-                @test sol.stats.accepted_energy_change ≈ H(u) - H(u0) atol = 1.0e-6
+                tol = Threads.nthreads() == 1 ? 1.0e-6 : 0.01 * abs(H(u) - H(u0))
+                @test sol.stats.accepted_energy_change ≈ H(u) - H(u0) atol = tol
                 @test abs(H(u) - H(u0)) > 100
                 @test u.cell.volume == recount(u)
             end
@@ -278,9 +280,10 @@ end
         end
 
         @testset "threaded CPU phases" begin
-            # each coloring phase is one KA launch at any size, in workgroups of a fixed
-            # number of blocks spread over the threads. On a lattice whose phases hold
-            # more blocks than one workgroup: counts and volumes equal a recount, the
+            # each coloring phase is one KA launch at any size, in workgroups spread over
+            # the threads (on the CPU KernelAbstractions sizes them and splits a phase of
+            # more than a device workgroup, `BLOCK_GROUP`, into several). On such a
+            # lattice: counts and volumes equal a recount, the
             # tracked energy change is close to the change of the energy, a Global veto
             # without window goes through the serial pass, a launched phase runs every
             # block, and a threaded ensemble nests each trajectory's workgroups in its task
@@ -291,7 +294,7 @@ end
                 tracked, initial_state(bσ, bk), bl, (0, 3), gg_params(); seed = 3
             )
             integ = init(bprob, alg; save_start = false)
-            # several workgroups per phase
+            # several workgroups per phase (more blocks than a device workgroup)
             @test CorePotts.nblocks(integ.cache.layout) > CorePotts.BLOCK_GROUP
             brecount(u) = [count(==(c), u.ownership) for c in eachindex(bk)]
             u0 = current_state(integ)
