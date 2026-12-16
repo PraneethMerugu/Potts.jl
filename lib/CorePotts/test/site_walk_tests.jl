@@ -539,6 +539,7 @@ bit for bit in the CPU walk's order)."""
 function round_ok(case, r; ordered = false)
     x = expected(case, r)
     sums = all(map((a, b) -> isapprox(a, b; rtol = 1.0f-5), r.sums, x.sums))
+    ordered && @assert r.lanes == 2 "the ordered reference is exact for 2 lanes only"
     ordered && (sums &= r.sums[1] == ordered_sums(case, r, x.σ))
     return (;
         valid = r.wtot[2] == 0, σ = r.σ == x.σ, volume = r.volume == x.volume,
