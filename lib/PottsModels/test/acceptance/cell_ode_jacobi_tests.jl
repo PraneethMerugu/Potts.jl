@@ -30,6 +30,7 @@
 # defect).
 
 @testsetup module CellODEJacobiSetup
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
@@ -224,7 +225,7 @@ function warm_allocs(prob, alg)
     step!(integ)
     m = typemax(Int)
     for _ in 1:5
-        m = min(m, @allocated step!(integ))
+        m = min(m, call_allocated(step!, integ))
     end
     return m
 end

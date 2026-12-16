@@ -90,6 +90,7 @@
 # A/S/I/V/X target fails or errors in its testset and the U and N checks pass.
 
 @testsetup module InitializationSetup
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
 using Potts: CorePotts
@@ -409,7 +410,7 @@ function warm_allocs(prob, alg)
     step!(integ)
     out = Int[]
     for _ in 1:5
-        push!(out, @allocated step!(integ))
+        push!(out, call_allocated(step!, integ))
     end
     return out
 end
