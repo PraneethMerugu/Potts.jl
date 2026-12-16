@@ -388,7 +388,8 @@ end
     cases = (
         (Lattice((24, 24)), 10, 2, (0.1, 0.3, 0.05, 0.05)),       # capacity 12
         (Lattice((20, 18)), 6, 26, (0.2, 0.3, 0.0, 0.05)),         # capacity 32
-        (Lattice((10, 10, 6)), 4, 1, (0.1, 0.4, 0.05, 0.0)),        # capacity 5
+        # 3D: cells well under half a period, so each moment has one minimal image
+        (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05)),   # capacity ≤ 19
     )
     for (lat, n, spare, r) in cases
         prob = pl_problem(rng, lat; n, spare, r)

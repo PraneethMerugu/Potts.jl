@@ -628,7 +628,9 @@ end
 @testitem "allocation scan: the serial reference on the CPU" setup = [
     CP_allocation_scan,
 ] tags = [:corepotts, :allocation_scan] begin
-    alloc_suite(CorePotts.CPU(), identity)
+    # `Array`, not `identity`: a kernel argument must be a bits type on PoCL (KA 0.10), so
+    # a `BitVector` input reaches the kernels as a `Vector{Bool}`, as a device copy does
+    alloc_suite(CorePotts.CPU(), Array)
 end
 
 @testitem "allocation scan: the CPU's small capacities run 2 lanes or more" setup = [
@@ -646,9 +648,9 @@ end
         @test s.lanes >= 2 && s.count_lanes >= 2
         for (pe, pf) in ((0.3, 0.3), (1.0, 0.0), (0.5, 0.5), (0.0, 1.0))
             events, daughters, free = alloc_input(rng, n; pe, pf, dmax = 3)
-            check_alloc(s, identity, events, daughters, free)
+            check_alloc(s, Array, events, daughters, free)
         end
-        alloc_rounds(backend, identity, s, 4, rng)
+        alloc_rounds(backend, Array, s, 4, rng)
     end
 end
 

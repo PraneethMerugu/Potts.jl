@@ -848,8 +848,10 @@ end
     @test host(integ.state) == before && bufs(pipe(integ)) == b0
     @test run!(integ, 4) == ref                     # the original continues as before
     # negative control: a copy that keeps the original's task (Base's `deepcopy` alone)
-    # passes the identity check, and its pass writes the original's arrays
+    # passes the identity check, and its pass writes the original's arrays (the original
+    # steps first, so that its arguments are converted when the copy is made)
     integ = start()
+    run!(integ, 2)
     before = host(integ.state)
     c = deepcopy(integ)
     pipe(c).task = current_task()

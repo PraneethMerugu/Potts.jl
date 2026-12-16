@@ -430,11 +430,13 @@ end
         @test c.cache.args.st === conv(c.state)
         @test integ.state.ownership == before
         # negative control: a copy that keeps the original's task (Base's `deepcopy` alone)
-        # passes the identity check and sweeps the original's arrays
-        c = deepcopy(integ)
+        # passes the identity check and sweeps the original's arrays (an integrator of its
+        # own, so that `integ` stays fresh for the checks below)
+        o = init(prob, alg)
+        c = deepcopy(o)
         c.cache.task = current_task()
         run(c, 3)
-        @test integ.state.ownership != before
+        @test o.state.ownership != before
         # a parameter write replaces `p`: the next sweep uses the new value
         cold = merge(p0, (; T = 0.5))
         ref = run(init(remake(prob; p = cold), alg), 3)
