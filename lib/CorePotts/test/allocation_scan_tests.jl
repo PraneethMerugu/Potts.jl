@@ -639,13 +639,15 @@ end
     using KernelAbstractions: KernelAbstractions as KA, @kernel, @index, @synchronize
     # The upstream reproducer (KernelAbstractions.jl#996, pocl/pocl#2418) on the CPU
     # backend (PoCL): with one work item per workgroup, the add after the barrier runs
-    # twice. A PoCL with the fix (pocl#2419) makes the broken test pass, and the 2-lane
-    # floor of the scan and the walk (`_min_lanes`) can then be revisited.
+    # twice. A PoCL with the fix (pocl#2419) makes the broken test pass, and the 2 lanes
+    # of the scan and the walk (`_min_lanes`) can then be revisited. The kernel stores
+    # `Int` values into an `Int32` array, as upstream's does: the checked conversions
+    # branch, and with `Int32` literals (no branch) PoCL 7.2.3 gives the right result.
     @kernel function after_barrier!(a)
         i = @index(Global, Linear)
-        a[i] = Int32(10)
+        a[i] = 10
         @synchronize
-        a[i] += Int32(1)
+        a[i] += 1
     end
     launched(n, wg) = (a = zeros(Int32, n); after_barrier!(KA.CPU(), wg)(a; ndrange = n); a)
     @test_broken launched(3, 1) == fill(Int32(11), 3)
