@@ -17,6 +17,34 @@ it is not declared in `@variables`. The value after `=` is the default initial v
 operating point: `:c => c0` (an array over the lattice for site and field variables, a
 vector over cells for cell variables, a number for any scope).
 
+A default or an operating-point value that reads parameters (`w(cell) = c0 / 11`,
+`:z => c0 / 11`) reads the problem's parameter values: the values as given, rounded once
+to the problem's number type `T`. Each value is widened to `Float64`, the expression is
+computed in `Float64`, and the result is rounded once to the variable's type: `T`, or for a
+field its `lattice_storage`. The rules are:
+
+- In a `Float32` problem with `c0 = 0.73`, `w` is `Float32(Float64(0.73f0) / 11)`.
+- A literal keeps its value: `0.1 * c0` is `0.1 * Float64(0.73f0)`, rounded once, not
+  `0.1f0 * c0`.
+- A field stored as `Float64` in a `Float32` problem is not rounded again. With
+  `c0 = 0.3` it starts at `0.30000001192092896` (`Float64(0.3f0)`), not at `0.3`.
+- A computed parameter (`k0 = c0 / 7`) is computed from the values as given and rounded
+  once to `T`. A default reads that rounded value.
+- `@initialization_equations` read the same values and solve in `Float64`.
+
+`PottsProblem(sys, op, tspan)`, `remake(prob; u0 = op)`, `reinit!(integ, op)` and a redraw
+(`remake(prob; seed = 2)`) all evaluate this way, so they build the same state.
+
+In a `Float32` problem, two kinds of value follow other rules, so they can differ in the
+last bits:
+
+- `remake(prob; p = …)` and the parameter setters compute the computed parameters again
+  from the stored `Float32` values, in `Float32`. The result can differ from a fresh build
+  with the same values.
+- A cell made during the run (`@create`, `@convert_sites`) takes its defaults in the run's
+  code, in `T`. There `0.1 * c0` is `0.1f0 * c0`, and arithmetic among parameters runs in
+  `Float32`. Such a cell can start from another value than a cell built with the state.
+
 Options go in brackets after the default. The field options (`bounds`, `lattice_storage`,
 `lattice_level`) are metadata of the field's variable in its `PDESystem`, such as
 `@variables c(..) = 0.5 [bounds = (0, 1)]`:
@@ -29,7 +57,9 @@ Options go in brackets after the default. The field options (`bounds`, `lattice_
   bound of the field solvers takes it for a coefficient that reads the field
   (`DivKGrad(:harmonic)(c, c)`, a nonlinear reaction), so such a rate gets an automatic
   substep count (see [Equations and solvers](@ref manual-equations)). A field that starts outside
-  its bounds is an error, and so is a constant boundary or masked value outside them. During
+  its bounds is an error, and so is a constant boundary or masked value outside them. The
+  start is compared as stored at the build, in the field's storage type: `c0 = 0.3` with
+  `bounds = (0, 0.3)` is in its bounds in a `Float32` problem. During
   the run, a field whose bounds the stability bound used is checked after each MCS on the
   CPU. On a device it is checked at the saves and at the end, so a run stepped with `step!`
   and no saves finds a leak only at its next save. A field that leaves its bounds gets one
@@ -157,12 +187,6 @@ when the state is built, never during the run:
   `remake(prob; u0 = op, p = [:pp => 0.3])`. A parameter that `op` gives as an expression
   (`:pp => a0 / 11`) is evaluated as the constructor evaluates it. If the remade problem
   changes a parameter that the expression reads, that is an error too.
-  - In `Float32`, the state can differ from a fresh build in the last bit, for a default
-    that is not drawn and reads a parameter expression (`w(cell) = c0 / 11`). The
-    constructor evaluates such a default from the raw parameter values (as given, such
-    as `Float64`) and rounds the result once. `remake` evaluates it from the problem's
-    stored `Float32` values, so `c0` is rounded before the division. Drawn defaults are
-    evaluated from the `Float32` values in both, and agree.
 - In v0.5 a model with `@create` or `@convert_sites` cannot have a random default: a cell
   made during the run takes its declared default in the run's kernels, where it cannot be
   drawn yet (planned for 0.6). `randn()`, a random default on a `::CellRef` variable, and a

@@ -303,6 +303,35 @@ end
             build(CpRepeat(; name = :m); discretization = d, field_solver = Tsit5())
         )
     )
+    # a masked condition, which the fused lattice fields also apply to the initial state
+    # (D-145, D-270): refused when the problem is built and when `remake` switches to the
+    # discretization, before the field solver is checked
+    mm = FbSelfMaskBcs(; name = :f)
+    mop = [fd_empty((8, 6)); :c => fill(0.9, 8, 6)]
+    fd8 = RefFD((8, 6))
+    @test occursin(
+        "masked conditions on `c`",
+        cp_msg(() -> build(mm, mop; discretization = fd8, field_solver = Tsit5()))
+    )
+    @test occursin("masked conditions", cp_msg(() -> build(mm, mop; discretization = fd8)))
+    pm = build(mm, mop; field_solver = ExplicitEuler())
+    @test all(==(0.8), Array(pm.u0.site.c))
+    @test occursin(
+        "masked conditions",
+        cp_msg(() -> remake(pm; discretization = fd8, field_solver = Tsit5()))
+    )
+    # (`remake` keeps the lattice field solver, which the discretization also refuses)
+    @test occursin("masked conditions", cp_msg(() -> remake(pm; discretization = fd8)))
+    @test occursin(
+        "masked conditions on `c`",
+        cp_msg(() -> Potts.generated_code(mm; discretization = fd8, field_solver = Tsit5()))
+    )
+    # control: a `LatticeDiscretization` of the model's own lattice is the fused lattice
+    # fields, so the masked model builds, with the clamped initial state
+    ld = LP.LatticeDiscretization(LP.Grid((8, 6)))
+    pl = build(mm, mop; discretization = ld, field_solver = ExplicitEuler())
+    @test Array(pl.u0.site.c) == Array(pm.u0.site.c)
+    @test Array(remake(pm; discretization = ld).u0.site.c) == Array(pm.u0.site.c)
     # the host only
     @test occursin(
         "CPU",

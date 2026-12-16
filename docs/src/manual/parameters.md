@@ -110,7 +110,8 @@ the values, such as `sqrt` of a negative number. A call on literal numbers only,
 The inputs of a computed default must be declared before it in `@parameters`.
 
 Values are converted to the problem's number type (`Float64`, or `Float32` for GPU
-problems), so a `remake` never changes the compiled code.
+problems), so a `remake` never changes the compiled code. A variable's default that reads a
+parameter reads the converted value (see [Variables](@ref manual-variables)).
 
 ## Tables by kind name
 
