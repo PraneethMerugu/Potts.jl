@@ -21,6 +21,13 @@ function (::AxisNormal{T, N})(st, p, ctx, key, mcs, c) where {T, N}
     return ntuple(q -> q == 1 ? one(T) : zero(T), Val(N))
 end
 
+"""The unit normal `e_K` of an `N`-dimensional lattice in float type `T`: plain data, as
+kernel code takes (D-403)."""
+struct UnitNormal{T, N, K} end
+function (::UnitNormal{T, N, K})(st, p, ctx, key, mcs, c) where {T, N, K}
+    return ntuple(q -> q == K ? one(T) : zero(T), Val(N))
+end
+
 """
 `n` cubes of edge 5 (squares in 2D) on a lattice of size `dims`, cell `c` numbered `c`,
 spaced 6 apart along the first axes.
@@ -254,7 +261,7 @@ end
                 isodd(c) && @test o[1] > 0
             end
             # oracle: rule 2's coin is the coin of `SidedPlane(e₂, RandomSide())`
-            e₂ = (st, p, ctx, key, mcs, c) -> ntuple(q -> Float64(q == 2), Val(N))
+            e₂ = UnitNormal{Float64, N, 2}()
             w = dp_offsets(σ, dp_run(σ, n, SidedPlane(e₂, RandomSide()); seed, alg), n)
             even = [(c, o[2] < 0) for (c, o) in offs if iseven(c)]
             @test even == [(c, o[2] < 0) for (c, o) in w if iseven(c)]

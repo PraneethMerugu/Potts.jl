@@ -327,42 +327,37 @@ end
     using Potts, Test
     using Potts: CorePotts
     # At every committed copy, the ΔH that CheckerboardCPM commits against the brute-force
-    # change of the total energy, which recomputes every pair from σ. The lattice has fewer
-    # blocks than one workgroup, so the items of a phase run one after another on the
-    # calling task and see each other's copies, the store included (D-370: exact on one
-    # thread or for a phase of at most 256 blocks).
-    struct InterfaceBrute{P}
-        prob::P
-        worst::Base.RefValue{Float64}
-        n::Base.RefValue{Int}
-    end
-    function (b::InterfaceBrute)(st, p, prop, ctx, dH)
-        a = deepcopy(st)
+    # change of the total energy, which recomputes every pair from σ. The kernel logs each
+    # committed copy and its ΔH (`CopyLog`, plain data, D-403); the host replays the copies
+    # of each MCS and checks them (`cb_replay`). The lattice has fewer blocks than one
+    # workgroup (`cb_replay` refuses more), so the items of a phase run one after another
+    # on one thread and see each other's copies, the store included (D-370: exact on one thread or for a phase of
+    # at most 256 blocks).
+    include(joinpath(@__DIR__, "shared", "cb_copy_log.jl"))
+    function after(prob, u, prop)
+        a = deepcopy(u)
         a.ownership[prop.target] = prop.new
-        b.prob.f.commit!(a, b.prob.p, prop, ctx_of(b.prob))
-        dtot = total_energy(b.prob, a) - total_energy(b.prob, st) +
-            Potts._killing_credit(b.prob, st, prop, a)
-        b.worst[] = max(b.worst[], abs(dH - dtot))
-        b.n[] += 1
-        return dH
+        prob.f.commit!(a, prob.p, prop, ctx_of(prob))
+        return a
     end
-    CorePotts.track_eltype(::InterfaceBrute) = Float64
     @testset "interfaces: CheckerboardCPM on the CPU commits the exact ΔH" begin
         for geometry in (Square(), Hexagonal())
             prob = PottsProblem(
                 ZajacI(; name = :z, geometry), tiling_op(), (0, 4); seed = 2
             )
-            worst, ncopies = Ref(0.0), Ref(0)
+            clog = CopyLog(4 * length(prob.u0.ownership))
             f = prob.f
             checked = CorePotts.CPMFunction(
                 f.delta_H; f.commit!, f.constraint, f.temperature, f.bias, f.phases,
                 f.lifecycle, f.acceptance, f.attempts, f.footprint, f.fingerprint, f.sys,
-                track = InterfaceBrute(prob, worst, ncopies), f.connectivity
+                track = clog, f.connectivity
             )
-            sol = solve(remake(prob; f = checked), CheckerboardCPM())
-            @test Symbol(sol.retcode) === :Success
-            @test ncopies[] > 200
-            @test worst[] < 1.0e-9
+            r = cb_replay(remake(prob; f = checked), clog, 4, after)
+            sol = r.sol
+            @test Symbol(r.retcode) === :Success
+            @test r.faithful
+            @test r.ncopies > 200
+            @test r.worst < 1.0e-9
             # the store after the run is the store of its σ
             u = sol.u[end]
             h = CorePotts.contact_pair_state(
