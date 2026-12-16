@@ -124,8 +124,10 @@ end
                     !(top_file in ka_sched_files)
             end
         )
-        # a sweep allocates nothing once compiled (a KA launch per phase)
+        # a sweep allocates nothing once compiled (a KA launch per phase). The plain sweep
+        # compiles the kernel outside the profiler (see `call_allocated`).
         mcs_bytes(c, p, t) = call_allocated(CorePotts.checkerboard_mcs!, c, p, t)
+        CorePotts.checkerboard_mcs!(cinteg.cache, cinteg.p, 0)
         mcs_bytes(cinteg.cache, cinteg.p, 0)
         mcs_bytes(cinteg.cache, cinteg.p, 1)
         @test mcs_bytes(cinteg.cache, cinteg.p, 2) == 0

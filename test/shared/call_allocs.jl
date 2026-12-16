@@ -90,7 +90,9 @@ function warm_host_team()
 end
 
 # the allocations of one call of `f(args...)` that `in_measured_call` keeps. Like
-# `@allocated`, it measures that one call: warm `f` first.
+# `@allocated`, it measures that one call: warm `f` first, with a plain call. A cold call
+# compiles under the profiler, and `sample_rate = 1` records every allocation of the
+# compiler: a CPU kernel's first launch then takes minutes.
 function measured_allocs(f::F, args::Vararg{Any, N}) where {F, N}
     warm_host_team()
     Profile.Allocs.clear()
