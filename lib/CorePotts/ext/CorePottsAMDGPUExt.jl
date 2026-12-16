@@ -1,12 +1,14 @@
-# ROCm: the release of the host buffers that frames pin, and the site walk's grid. Waits,
-# copies, events and pinning go through KernelInterface on every backend (D-341);
+# ROCm: the pinning and release of the host buffers that frames use, and the site walk's
+# grid. Waits, copies and events go through KernelInterface on every backend (D-341).
 # KernelInterface has no release of a pinned buffer, and AMDGPU keeps its pins until
-# `Mem.unpin`.
+# `Mem.unpin`, so frames pin only here, next to the release.
 module CorePottsAMDGPUExt
 
 using AMDGPU: AMDGPU, ROCBackend
 using CorePotts: CorePotts
+using KernelInterface: KernelInterface
 
+CorePotts._pin!(b::ROCBackend, a::Array) = (KernelInterface.pagelock!(b, a); nothing)
 CorePotts._unpin!(::ROCBackend, a::Array) = (AMDGPU.Mem.unpin(pointer(a)); nothing)
 
 """

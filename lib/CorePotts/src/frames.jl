@@ -3,19 +3,19 @@
 #
 # At a frame, the callback copies the state (or the leaves of `save_idxs`) into one of two
 # reused host buffers and hands the buffer to a writer task (`Threads.@spawn`), which
-# appends it to the file and gives the buffer back. The buffers are pinned where the
-# backend can (`KernelInterface.pagelock!`). The copy is `KernelInterface.copyto!`, which a
-# backend may run asynchronously or not (AMDGPU 2.13 uses `hipMemcpyWithStream`, which
-# blocks the host until the copy is done), followed by an event (`record_event`) that the
-# writer task waits for (`wait_event`, then `synchronize`) before it writes. So the design
-# moves the file write off the run's thread; whether the copy also overlaps the run is up
-# to the backend. The run waits for a buffer only when both are still in use. A failure of
-# the writer task is raised on the run's task at the next frame or at the end of the run
-# (`FrameWriteError`); the writer task closes the writer whatever happens, and `solve!`
-# stops the writer task when the run fails or is interrupted. Before the buffers are
-# unpinned, the run's device queue is waited for, so that no copy is still writing into
-# them. `FrameFile` writes segment files that it closes every `checkpoint` frames, so that
-# a killed process keeps the frames of the closed segments (D-300).
+# appends it to the file and gives the buffer back. On ROCm the buffers are pinned
+# (`KernelInterface.pagelock!`, in the AMDGPU extension, next to the unpin). The copy is
+# `KernelInterface.copyto!`, which a backend may run asynchronously or not (AMDGPU 2.13 uses
+# `hipMemcpyWithStream`, which blocks the host until the copy is done), followed by an event
+# (`record_event`) that the writer task waits for (`wait_event`, then `synchronize`) before
+# it writes. So the design moves the file write off the run's thread; whether the copy also
+# overlaps the run is up to the backend. The run waits for a buffer only when both are still
+# in use. A failure of the writer task is raised on the run's task at the next frame or at
+# the end of the run (`FrameWriteError`); the writer task closes the writer whatever
+# happens, and `solve!` stops the writer task when the run fails or is interrupted. Before
+# the buffers are unpinned, the run's device queue is waited for, so that no copy is still
+# writing into them. `FrameFile` writes segment files that it closes every `checkpoint`
+# frames, so that a killed process keeps the frames of the closed segments (D-300).
 
 """
     AbstractFrameWriter
@@ -250,17 +250,16 @@ function _wait_frame_copied(backend, token)
     KernelAbstractions.synchronize(backend)
     return nothing
 end
-# pin a host buffer for fast device copies (`pagelock!`: a no-op where it is not
-# implemented), and release it. KernelInterface has no release, so the backends that pin
-# release in their extension (AMDGPU)
-_pin!(backend, a::Array) = (KernelInterface.pagelock!(backend, a); nothing)
+# pin a host buffer for fast device copies, and release it: a no-op here. KernelInterface
+# has no release, so only a backend whose extension can release one pins (AMDGPU)
+_pin!(backend, a::Array) = nothing
 _unpin!(backend, a::Array) = nothing
 
 # ---------------------------------------------------------------------------------------
 # Host buffers
 
 """Adaptor: each array leaf becomes an uninitialized host array of its shape, pinned for
-`backend` (`_pin!`; a no-op on the CPU)."""
+`backend` (`_pin!`; on ROCm only)."""
 struct _PinnedBuffer{B}
     backend::B
 end
