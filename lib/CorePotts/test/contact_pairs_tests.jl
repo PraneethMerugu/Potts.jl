@@ -532,6 +532,7 @@ end
 @testitem "contact pairs: a warm step allocates nothing" setup = [CP_contact_pairs] tags = [
     :corepotts, :contact_pairs, :alloc,
 ] begin
+    include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "call_allocs.jl"))
     @testset "$(nameof(typeof(alg))), sums $sums, $dH" for alg in (
                 SequentialCPM(), CheckerboardCPM(),
             ), sums in (true, false), dH in (gg_delta_H, cp_reads_delta_H)
@@ -540,7 +541,7 @@ end
         integ = init(prob, alg; save_start = false, save_everystep = false)
         step!(integ)
         step!(integ)
-        @test minimum(_ -> (step!(integ); @allocated step!(integ)), 1:3) == 0
+        @test minimum(_ -> (step!(integ); call_allocated(step!, integ)), 1:3) == 0
     end
 end
 

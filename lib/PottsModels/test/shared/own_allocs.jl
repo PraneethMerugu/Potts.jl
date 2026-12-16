@@ -22,15 +22,18 @@
 # and `@private` memory across their barriers; with an open workgroup size,
 # KernelAbstractions' CPU backend takes that memory from the heap inside `cpu__walk_boxes!`
 # and `cpu__walk_fold!`, which is likewise excused.
+#
+# Only the allocations made under the measured call count (`measured_allocs`, the shared
+# frame filter of test/shared/call_allocs.jl). On KernelAbstractions 0.10 a CPU launch
+# longer than about 50 µs yields to other tasks while it waits, and their allocations are
+# not ours (D-403; AUTONOMY §7.3: these checks keep their meaning, our code allocates
+# nothing, and lose only other tasks' bytes).
 using Profile: Profile
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 
 function own_allocated(f::F) where {F}
     f()                                                      # compile, warm the caches
-    Profile.Allocs.clear()
-    Profile.Allocs.@profile sample_rate = 1 f()
-    r = Profile.Allocs.fetch()
-    Profile.Allocs.clear()
-    return sum(a -> scheduler_alloc(a) ? 0 : a.size, r.allocs; init = 0)
+    return sum(a -> scheduler_alloc(a) ? 0 : a.size, measured_allocs(f); init = 0)
 end
 
 function scheduler_alloc(a)

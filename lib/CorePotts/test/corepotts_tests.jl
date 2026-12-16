@@ -654,6 +654,7 @@ end
 @testitem "warm step allocation and recompilation" setup = [CP_corepotts] tags = [
     :corepotts, :core, :timing,
 ] begin
+    include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "call_allocs.jl"))
     @testset "warm step allocation and recompilation" begin
         integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
         step!(integ)
@@ -661,7 +662,7 @@ end
         integ = init(prob, CheckerboardCPM(); save_start = false, save_everystep = false)
         step!(integ)
         step!(integ)
-        @test @allocated(step!(integ)) == 0                # the host executor (PG-13)
+        @test call_allocated(step!, integ) == 0      # CPU kernel launches (D-403)
         # (a `p` other than `prob.p`: the first remake that changes the parameters compiles
         # the remake hooks, once for every problem type)
         solve(

@@ -65,6 +65,7 @@ include("shared/export_all.jl")
 end
 
 @testitem "QA" setup = [CP_qa] tags = [:corepotts, :qa] begin
+    include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "call_allocs.jl"))
     @testset "QA" begin
         σ0, kinds0 = blocks((36, 36), 5)
         prob = PottsProblem(
@@ -124,7 +125,7 @@ end
             end
         )
         # a sweep allocates nothing once compiled (a KA launch per phase)
-        mcs_bytes(c, p, t) = @allocated CorePotts.checkerboard_mcs!(c, p, t)
+        mcs_bytes(c, p, t) = call_allocated(CorePotts.checkerboard_mcs!, c, p, t)
         mcs_bytes(cinteg.cache, cinteg.p, 0)
         mcs_bytes(cinteg.cache, cinteg.p, 1)
         @test mcs_bytes(cinteg.cache, cinteg.p, 2) == 0

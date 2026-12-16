@@ -2,6 +2,7 @@
 # `solvers_canonical_tests.jl`, `solvers_validation_tests.jl`).
 
 @testsetup module SolversSetup
+include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
 using Potts, Test
 using Potts: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
@@ -133,7 +134,7 @@ function pair_oracle(n)
     return y, s
 end
 
-solver_warm(integ) = (step!(integ); @allocated step!(integ))
+solver_warm(integ) = (step!(integ); call_allocated(step!, integ))
 
 @enum SolverPredictor SolverTrivial SolverLinear
 

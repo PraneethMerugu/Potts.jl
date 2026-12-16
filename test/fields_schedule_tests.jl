@@ -93,6 +93,7 @@ end
 @testitem "@schedule repeat: a warm MCS allocates nothing" setup = [
     FieldsSetup, FieldsScheduleSetup,
 ] tags = [:potts, :fields] begin
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     @testset "@schedule repeat: a warm MCS allocates nothing" begin
         for M in (FdChemoSplit, FdChemoInter), alg in (CheckerboardCPM(), SequentialCPM())
             integ = init(
@@ -104,7 +105,7 @@ end
             )
             step!(integ)
             step!(integ)
-            @test (@allocated step!(integ)) == 0
+            @test (call_allocated(step!, integ)) == 0
         end
     end
 end

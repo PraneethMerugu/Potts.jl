@@ -3,6 +3,7 @@
 # divides or transitions in the same MCS
 
 @testsetup module RetireIntoSetup
+include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
 using Potts, Test
 using Potts: CorePotts
 
@@ -180,7 +181,7 @@ function ri_warm_allocated(prob, alg)
     integ = init(prob, alg; kw...)
     bytes = zeros(Int, 4)
     for k in 1:4
-        bytes[k] = @allocated step!(integ)
+        bytes[k] = call_allocated(step!, integ)
     end
     return bytes, integ
 end

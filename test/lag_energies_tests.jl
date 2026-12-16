@@ -906,6 +906,7 @@ end
 @testitem "lags in energies: zero allocations in a warm step (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     using Potts
     body = quote
         cells(A) => λ * (volume - lag(volume, 1))^2 +
@@ -924,7 +925,7 @@ end
         w = init(prob, alg; kw...)
         foreach(_ -> step!(w), 1:4)
         integ = init(prob, alg; kw...)
-        bytes = [@allocated(step!(integ)) for _ in 1:4]
+        bytes = [call_allocated(step!, integ) for _ in 1:4]
         Base.JLOptions().check_bounds == 1 || @test bytes == zeros(Int, 4)
     end
 end

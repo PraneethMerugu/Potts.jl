@@ -949,6 +949,7 @@ end
 @testitem "neighbor folds: warm step! allocates nothing" setup = [
     NeighborFoldsSetup,
 ] tags = [:potts, :neighbor_folds] begin
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     σ, n = nf_state((20, 20))
     for alg in (SequentialCPM(), CheckerboardCPM()), sys in (
                 NFRead(; name = :nf), NFLife(; name = :nl, dims = (20, 20)),
@@ -958,7 +959,7 @@ end
         for _ in 1:3
             step!(integ)
         end
-        bytes = [@allocated(step!(integ)) for _ in 1:3]
+        bytes = [call_allocated(step!, integ) for _ in 1:3]
         # (on several threads the lifecycle's CPU launches spawn tasks, which allocate
         # without neighbor reads too; the suite's workers run one thread)
         (Threads.nthreads() == 1 || nameof(sys) !== :nl) && @test all(iszero, bytes)
