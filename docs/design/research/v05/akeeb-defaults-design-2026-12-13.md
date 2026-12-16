@@ -459,6 +459,16 @@ Review of PR A, round 5 (2026-12-15), the fixes:
   the drawn columns depends on the key, so the restore stays exact;
 - a redraw with no built state (the low-level `drawn` keyword) is an `ArgumentError`.
 
+Follow-up PR, Float32 defaults (path A, D-401):
+- the constructor evaluates every default, operating-point expression, link payload and
+  initialization condition from the problem's parameters in `T`, as `remake` with `u0`
+  and the redraw already did. The Float32 exception in variables.md is removed. The
+  parameters and computed parameters are still the raw values rounded once (D-117).
+- after its review (maintainer, "T values, Float64 math"): those `T` values are widened
+  to `Float64`, every expression is evaluated in `Float64`, and the result is rounded
+  once to the storage type, so the value does not depend on the order SymbolicUtils
+  stores a sum in (a hash that changes between builds, D-107).
+
 Follow-up PR, masked conditions under a discretization (maintainer ruling: refuse at build):
 - a non-lattice `discretization` of a model with masked conditions is an `ArgumentError`
   at `PottsProblem` and at `remake`, as aux and map fields are (D-294). Before this, such a
