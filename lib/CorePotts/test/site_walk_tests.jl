@@ -351,7 +351,7 @@ function results(s)
         wtot = Array(s.w.buffers.wtot), σ = Array(s.σ), volume = Array(s.trk.volume),
         anchor = Array(s.trk.anchor), m1 = Array(s.trk.m1), m2 = Array(s.trk.m2),
         counts = map(x -> Array(x.count), s.trk.contacts),
-        sums = map(x -> Array(x.sum), s.trk.sums), groups = s.w.chunks,
+        sums = map(x -> Array(x.sum), s.trk.sums), groups = s.w.chunks, lanes = s.w.lanes,
         jlog = Array(s.args.jlog), jvol = Array(s.args.jvol),
         euler = haskey(s.trk, :euler) ? Array(s.trk.euler) : nothing,
         euler_full = haskey(s.trk, :euler_full) ? Array(s.trk.euler_full) : nothing,
@@ -474,8 +474,10 @@ function tree_sum(v)
     return isempty(v) ? 0.0f0 : v[1]
 end
 
-"""The site sums in the walk's order on the CPU (one lane per workgroup): per event, the
-values of its moved sites added in item order within each workgroup's items, then the
+"""The site sums in the walk's order on the CPU (`r.lanes` lanes per workgroup; exact for
+2 lanes, whose two adds to a slot commute): per event, the values of its moved sites added
+in item order within each lane's items (a lane takes `⌈Q / lanes⌉` consecutive items of
+its workgroup's `Q`), the lanes' run sums added to the workgroup's slot, then the
 workgroups' partials (`r.groups` workgroups) by the fold's tree; a set target takes the
 event's total, an add target adds the totals of its events in list order (`rev`: in
 reverse order, a wrong join)."""
@@ -486,13 +488,14 @@ function ordered_sums(case, r, σn; rev = false)
     regs = map(c -> _walk_region(boxes, c, lat), r.list)
     off = [0; cumsum([prod(t[2] for t in g) for g in regs])]
     Q = max(cld(off[end], r.groups), 1)
+    V = cld(Q, r.lanes)                 # the items of a lane (`_walk_chunk!`)
     s = copy(case.trk.sums[1].sum)
     joins = Tuple{Int, Float32}[]
     for k in eachindex(r.list)
         c, d, g = r.list[k], daughter(r, k), regs[k]
         t, add = target_of(a, c, k, d)
         w0, w1 = off[k] ÷ Q, (off[k + 1] - 1) ÷ Q
-        parts = zeros(Float32, max(w1 - w0 + 1, 0))
+        runs = zeros(Float32, r.lanes, max(w1 - w0 + 1, 0))
         for (j, I) in enumerate(CartesianIndices(ntuple(q -> g[q][2], N)))
             x = ntuple(N) do q
                 v = g[q][1] + I[q] - 1
@@ -500,9 +503,11 @@ function ordered_sums(case, r, σn; rev = false)
             end
             i = linear_index(lat, x)
             (σ[i] == c && σn[i] != c) || continue
-            w = (off[k] + j - 1) ÷ Q - w0 + 1
-            parts[w] += values[i]
+            it = off[k] + j - 1                         # the item, from 0
+            w = it ÷ Q - w0 + 1
+            runs[(it % Q) ÷ V + 1, w] += values[i]
         end
+        parts = [foldl(+, view(runs, :, w); init = 0.0f0) for w in axes(runs, 2)]
         total = 0.0f0 + tree_sum(parts)
         s[c] -= total
         add ? push!(joins, (t, total)) : t > 0 && (s[t] = total)
