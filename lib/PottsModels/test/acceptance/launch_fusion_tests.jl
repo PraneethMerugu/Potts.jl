@@ -17,6 +17,9 @@
 #      scratch is published by a `CopyPhase` (Jacobi cross-cell read,
 #      `cell_ode_jacobi_tests.jl`), and Merks with 2 and 15 substeps: 0 syncs, 0 transfers,
 #      0 B per MCS for every N. Control: the launches grow with N (the substeps ran).
+#      A wait outside the counters is checked by timing, as in (7): a quiet `step!` of the
+#      field fixture with 15 substeps and of the `CopyPhase` fixture returns behind a busy
+#      kernel, with the same negative control. Neither fixture has a lifecycle.
 #  (3) Launches. `stats.launches` of a quiet MCS of each gate model (gate sizes) lies in
 #      [floor, bound]. Re-derived for the lockless block checkerboard (D-271): an MCS is 64
 #      phase launches (2D default, 8 parts per axis; no serial pass in these models), plus
@@ -357,6 +360,22 @@ function timed_quiet_step!(integ, k, a, n, backend; tries = 3)
     end
     return nothing
 end
+"""Check that a quiet `step!` of `integ` does not wait for the device: it returns in under
+a quarter of `busy`, the time of the busy kernel `k(a, n)` (`timed_quiet_step!`).
+Negative control: `step!` and then `sync!` take at least three quarters of it."""
+function check_no_wait(name, integ, k, a, n, busy, backend)
+    t_step = timed_quiet_step!(integ, k, a, n, backend)
+    @test t_step !== nothing                 # a quiet step was timed
+    t_step === nothing || @test t_step < busy / 4
+    t_wait = @elapsed begin
+        k(a, n; ndrange = 64)
+        step!(integ)
+        CorePotts.sync!(nothing, backend)
+    end
+    @test t_wait > 3busy / 4
+    @info "launch fusion: no wait" name busy t_step t_wait
+    return nothing
+end
 function device_integ(prob; nwarm = 2)
     integ = init(
         prob, CheckerboardCPM(); backend = PottsDevices.device_backend(),
@@ -484,6 +503,18 @@ end
                 )
                 @test all(o -> o[1] == (0, 0, 0), out)
             end
+            # no wait outside the counters either (timed, as in (7)); no lifecycle here
+            backend = PottsDevices.device_backend()
+            k, a, n = calibrated_busy(backend)
+            busy = @elapsed (k(a, n; ndrange = 64); CorePotts.sync!(nothing, backend))
+            @test busy > 0.05                            # the calibration holds
+            fixtures = (
+                "field, 15 substeps" => field_problem(; T = Float32, N = 15, nmcs = 10),
+                "CopyPhase" => pair_problem(; T = Float32, nmcs = 10),
+            )
+            @testset "$name" for (name, prob) in fixtures
+                check_no_wait(name, device_integ(prob), k, a, n, busy, backend)
+            end
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
         end
@@ -505,18 +536,7 @@ end
             quiet = filter(c -> c[2].f.lifecycle === nothing, probs)
             @test length(quiet) == 3                     # GG, Wortel Act, Merks
             @testset "$name" for (name, prob) in quiet
-                integ = device_integ(prob)
-                t_step = timed_quiet_step!(integ, k, a, n, backend)
-                @test t_step !== nothing                 # a quiet step was timed
-                t_step === nothing || @test t_step < busy / 4
-                # control: a wait after the step sees the busy kernel
-                t_wait = @elapsed begin
-                    k(a, n; ndrange = 64)
-                    step!(integ)
-                    CorePotts.sync!(nothing, backend)
-                end
-                @test t_wait > 3busy / 4
-                @info "launch fusion (7)" name busy t_step t_wait
+                check_no_wait(name, device_integ(prob), k, a, n, busy, backend)
             end
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
