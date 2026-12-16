@@ -93,11 +93,13 @@
 # Tile shape: the lanes are the fewest work items that the backend picks for the compiled
 # producer, spine and compact kernels in a launch whose workgroup it chooses
 # (`_kernel_groupsize`), at most the words of the capacity; the producer's lanes, at most
-# the same pick and the slots of the capacity. KernelAbstractions' CPU backend
-# runs the items of a workgroup one after another in one task, so there one lane walks the
-# whole tile (`_scan_lanes`). The slots per lane: the fewest whole words such that the tile
-# holds at least `⌈√capacity⌉` slots (`_scan_per_lane`), so the spine is one pass over at
-# most `⌈√capacity⌉` tiles, each spine lane adding `⌈tiles / L⌉` of them. The lanes of a
+# the same pick and the slots of the capacity. Every backend has at least `_min_lanes`
+# lanes: 2 on KernelAbstractions' CPU backend (PoCL), where a workgroup of one work item
+# runs the code after a barrier twice (KernelAbstractions.jl#996, pocl/pocl#2418), so a
+# tile there may have more lanes than words (`_scan_lanes`). The slots per lane: the
+# fewest whole words such that the tile holds at least `⌈√capacity⌉` slots
+# (`_scan_per_lane`), so the spine is one pass over at most `⌈√capacity⌉` tiles, each
+# spine lane adding `⌈tiles / L⌉` of them. The lanes of a
 # workgroup are added by a scan in workgroup memory (Hillis-Steele, ping-pong buffers). The
 # producer, spine and compaction scan four `Int32` counters in two buffers: 32 KB at 1024
 # lanes, exactly Metal's limit, so no kernel holds any other workgroup memory.
@@ -238,8 +240,11 @@ function AllocationScan(
     _check_capacity(capacity)
     M = _scan_lanes(backend, _probe_groupsize(backend, capacity))
     f, args = something(producer, (_flag_slot, _flag_args(backend)))
-    C = min(M, _kernel_groupsize(backend, Val(M), f, args, something(compact, f)))
-    return AllocationScan(backend, capacity, min(C, _alloc_words(capacity)), M, C)
+    C = _lanes_at_least(
+        backend, min(M, _kernel_groupsize(backend, Val(M), f, args, something(compact, f)))
+    )
+    L = _lanes_at_least(backend, min(C, _alloc_words(capacity)))
+    return AllocationScan(backend, capacity, L, M, C)
 end
 
 """Flag inputs of one slot on `backend`, the types of `allocation_count!`'s vector form."""
@@ -261,6 +266,7 @@ AllocationScan(backend, capacity::Integer, L::Integer) =
 function AllocationScan(backend, capacity::Integer, L::Integer, M::Integer, C::Integer)
     _check_capacity(capacity)
     1 <= L <= C <= M || throw(ArgumentError("lanes must be in 1:$C ≤ $M, got $L"))
+    _check_min_lanes(backend, L)
     p = _alloc_params(backend, capacity, L, C)
     count! = _alloc_count!(backend)
     spine!, compact! = _alloc_spine!(backend), _alloc_compact!(backend)
@@ -836,9 +842,9 @@ end
     _probe_groupsize(backend, n) -> Int
 
 The workgroup size that `backend` picks for a trivial kernel over `n` items when the kernel
-leaves it open (one probe launch, then a read): KernelAbstractions' CPU grain, at most `n`;
-on a GPU, the backend's largest workgroup, at most `n`. It bounds the scan's workgroup
-memory.
+leaves it open (one probe launch, then a read): on the CPU, the size KernelAbstractions
+tunes for PoCL from `n` and the thread count; on a GPU, the backend's largest workgroup,
+at most `n`. It bounds the scan's workgroup memory.
 """
 function _probe_groupsize(backend, n::Integer)
     out = KernelInterface.zeros(backend, Int32, 1)
@@ -856,8 +862,8 @@ backend sizes it from the compiled kernel's own limit (on Metal each pipeline ha
 own). The probe's buffers have the scan's types and its sizes are zero, so the launches
 call no `f`, and read and store nothing but the workgroup size. The rounds launch the
 same kernels with their workgroup size given, so a kernel that the probe compiled for the
-rounds' argument types is the one the rounds run. With `M == 1` the answer is 1 and
-nothing is launched.
+rounds' argument types is the one the rounds run. With `M == 1` (a device only, see
+`_min_lanes`) the answer is 1 and nothing is launched.
 """
 _kernel_groupsize(b, ::Val{1}, f::F, args, c::C = f) where {F, C} = 1
 function _kernel_groupsize(b, V::Val{M}, f::F, args, c::C = f) where {M, F, C}
@@ -879,12 +885,39 @@ end
 """
     _scan_lanes(backend, tile) -> Int
 
-The work items per workgroup of the allocation scan for a tile of `tile` words: one per
-word on a device; one on KernelAbstractions' CPU backend, which runs a workgroup's items
-one after another in one task (a single lane walks the tile with no barrier steps).
+The work items per workgroup of the allocation scan (and the bound of the site walk's) for
+a tile of `tile` words: one per word, at least `_min_lanes(backend)`.
 """
-_scan_lanes(backend, tile) = tile
-_scan_lanes(::CPU, tile) = 1
+_scan_lanes(backend, tile) = _lanes_at_least(backend, tile)
+
+"""
+    _min_lanes(backend) -> Int
+
+The fewest work items per workgroup of the kernels with barriers (the allocation scan's
+and the site walk's) on `backend`: 1 on a device; 2 on KernelAbstractions' CPU backend.
+That backend is PoCL, which runs the code after a barrier twice in a workgroup of one
+work item (KernelAbstractions.jl#996, pocl/pocl#2418): a scan's counts would then be added
+twice. The kernels are correct with more lanes than a tile has words.
+"""
+_min_lanes(backend) = 1
+_min_lanes(::CPU) = 2
+
+"""`L` lanes, or `_min_lanes(backend)` if that is more (a launch of more work items than a
+compiled kernel allows then fails in KernelAbstractions' check, not in silence)."""
+_lanes_at_least(backend, L) = max(L, _min_lanes(backend))
+
+"""Refuse `L` work items per workgroup below `_min_lanes(backend)`."""
+function _check_min_lanes(backend, L)
+    m = _min_lanes(backend)
+    L >= m && return nothing
+    throw(
+        ArgumentError(
+            "lanes must be at least $m on the $(Exec.backend_name(backend)) backend, " *
+                "got $L: PoCL runs the code after a barrier twice in a workgroup of " *
+                "one work item (KernelAbstractions.jl#996, pocl/pocl#2418)"
+        )
+    )
+end
 
 """
     _scan_per_lane(capacity, L) -> Int

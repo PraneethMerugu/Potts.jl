@@ -383,7 +383,7 @@ function SiteWalk(
     M = _scan_lanes(b, _probe_groupsize(b, nsites(lat)))
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
     p = _walk_params(scan, lat, σ, kind, trackers, 1, 1; targets = _walk_targets(hooks))
-    L = min(M, _walk_groupsize(b, Val(M), p, f, g, args, hooks))
+    L = _lanes_at_least(b, min(M, _walk_groupsize(b, Val(M), p, f, g, args, hooks)))
     return SiteWalk(scan, lat, σ, kind, trackers, L, M; rule, hooks, groups, items)
 end
 
@@ -408,6 +408,7 @@ function SiteWalk(
     )
     _walk_check(scan, lat, σ, kind, trackers)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
+    _check_min_lanes(scan.backend, L)
     I = site_index_type(nsites(lat))
     items = something(items, typemax(I))
     1 <= items <= typemax(I) ||
@@ -912,8 +913,8 @@ launched over `M` items with the workgroup left open, the passes with the rule's
 and `args` and the hooks inlined (`_kernel_groupsize` of the scan, for the walk). The
 launches see no event and no tile, so they read and store nothing but the workgroup size.
 The rounds launch the same kernels with their workgroup size given, so a kernel that a
-probe compiled for the rounds' argument types is the one the rounds run. With `M == 1`
-the answer is 1 and nothing is launched.
+probe compiled for the rounds' argument types is the one the rounds run. With `M == 1` (a
+device only, see `_min_lanes`) the answer is 1 and nothing is launched.
 """
 _walk_groupsize(b, ::Val{1}, p, f::F, g::G, args, h::H) where {F, G, H} = 1
 function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G, H}

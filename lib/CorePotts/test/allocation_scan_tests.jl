@@ -384,6 +384,8 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test r.totals[2] == sum(i -> events[i] ? max(daughters[i], 0) : 0, 1:n)
     end
     @testset "$L lanes" for L in unique((1, 2, 5, 8, 64, min(a.lanes, 256), a.lanes))
+        # one lane only on a device: the CPU refuses it (KernelAbstractions.jl#996)
+        L < CorePotts._min_lanes(backend) && continue
         for n in (1, 2, 6000)
             s = AllocationScan(backend, n, L)
             @test s.lanes == L && s.per_lane % 32 == 0
@@ -398,7 +400,7 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
     end
     # producer lanes below a word: a word's bits are merged from several lanes
     @testset "$L lanes, producer up to $C" for L in (1, 2, 5), C in (2, 7, 64, 256)
-        C < L && continue
+        (C < L || L < CorePotts._min_lanes(backend)) && continue
         for n in (1, 2, 33, 100, 6000)
             s = AllocationScan(backend, n, L, C, C)
             T = s.lanes * s.per_lane
@@ -429,6 +431,11 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test_throws ArgumentError AllocationScan(backend, TMAX)
         @test_throws ArgumentError AllocationScan(backend, 10, 0)
         @test_throws ArgumentError AllocationScan(backend, 10, 4, 8, 2)
+        # a barrier kernel in a workgroup of one work item is refused on the CPU (PoCL,
+        # KernelAbstractions.jl#996)
+        if CorePotts._min_lanes(backend) > 1
+            @test_throws "KernelAbstractions.jl#996" AllocationScan(backend, 10, 1)
+        end
         s = AllocationScan(backend, 4)
         e, d, f = todev(zeros(Bool, 4)), todev(zeros(Int32, 4)), todev(zeros(Bool, 4))
         @test_throws DimensionMismatch allocation_scan!(a, e, d, f)
@@ -622,6 +629,27 @@ end
     CP_allocation_scan,
 ] tags = [:corepotts, :allocation_scan] begin
     alloc_suite(CorePotts.CPU(), identity)
+end
+
+@testitem "allocation scan: the CPU's small capacities run 2 lanes or more" setup = [
+    CP_allocation_scan,
+] tags = [:corepotts, :allocation_scan] begin
+    # PoCL runs the code after a barrier twice in a workgroup of one work item
+    # (KernelAbstractions.jl#996): a capacity of one word gave the scan one lane on the CPU.
+    # The scan takes at least 2 lanes there, more than the tile's words, and its results
+    # are the serial reference's, over several rounds.
+    backend = CorePotts.CPU()
+    rng = Xoshiro(20261215)
+    @test CorePotts._min_lanes(backend) == 2
+    @testset "capacity $n" for n in (1, 2, 31, 32, 33)
+        s = AllocationScan(backend, n)
+        @test s.lanes >= 2 && s.count_lanes >= 2
+        for (pe, pf) in ((0.3, 0.3), (1.0, 0.0), (0.5, 0.5), (0.0, 1.0))
+            events, daughters, free = alloc_input(rng, n; pe, pf, dmax = 3)
+            check_alloc(s, identity, events, daughters, free)
+        end
+        alloc_rounds(backend, identity, s, 4, rng)
+    end
 end
 
 @testitem "allocation scan: no allocation of ours on the launch paths" setup = [

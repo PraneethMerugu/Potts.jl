@@ -193,10 +193,12 @@ function ConvertPipeline(
     Ms = _scan_lanes(backend, _probe_groupsize(backend, cap))
     # the count and the compaction of the candidates, then of the events
     gp(f::F, c::C) where {F, C} = _kernel_groupsize(backend, Val(Ms), f, a0, c)
-    C = GC.@preserve stand min(
+    C0 = GC.@preserve stand min(
         Ms, gp(_cv_count, _cv_listed), gp(_cv_event_count, _cv_slot_count)
     )
-    scan = AllocationScan(backend, cap, min(C, _alloc_words(cap)), Ms, C)
+    C = _lanes_at_least(backend, C0)
+    Ls = _lanes_at_least(backend, min(C, _alloc_words(cap)))
+    scan = AllocationScan(backend, cap, Ls, Ms, C)
     hooks = (;
         walk = WalkHooks(;
             event = _cv_event!, target = _cv_target, site = _cv_site!, origin = _cv_origin
@@ -221,6 +223,7 @@ function ConvertPipeline(
         if ph.writes! !== nothing
             L = min(L, gs(hooks.wexp, Val(false)), gs(hooks.wsum, Val(false)))
         end
+        L = _lanes_at_least(backend, L)
         SiteWalk(
             scan, lat, st.ownership, st.cell.kind, tr, L, M;
             rule = (_cv_record, _cv_owner, a0), hooks = hooks.walk, items

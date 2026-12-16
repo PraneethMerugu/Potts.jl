@@ -377,6 +377,32 @@ end
     end
 end
 
+@testitem "lifecycle pipeline: one-word capacities on the CPU equal the reference" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    # A capacity of at most 32 slots is one word of the allocation scan. On the CPU (PoCL)
+    # it gave the scan and the walk workgroups of one work item, where the code after a
+    # barrier runs twice (KernelAbstractions.jl#996). They take at least 2 lanes there,
+    # and the divisions, waits, removals and transitions equal the serial reference.
+    rng = Xoshiro(20261215)
+    cases = (
+        (Lattice((24, 24)), 10, 2, (0.1, 0.3, 0.05, 0.05)),       # capacity 12
+        (Lattice((20, 18)), 6, 26, (0.2, 0.3, 0.0, 0.05)),         # capacity 32
+        (Lattice((10, 10, 6)), 4, 1, (0.1, 0.4, 0.05, 0.0)),        # capacity 5
+    )
+    for (lat, n, spare, r) in cases
+        prob = pl_problem(rng, lat; n, spare, r)
+        res = pl_compare(prob, 12)
+        D = res.integ.lcache.device
+        @test D.scan.capacity <= 32
+        @test D.scan.lanes >= 2 && D.scan.count_lanes >= 2 && D.walk.lanes >= 2
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0
+    end
+end
+
 @testitem "lifecycle pipeline: removals and transitions without moment trackers" setup = [
     CP_lifecycle_pipeline,
 ] tags = [:corepotts, :lifecycle] begin
