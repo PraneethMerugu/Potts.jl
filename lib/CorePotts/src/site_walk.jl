@@ -134,11 +134,13 @@
 # for every `a` that is a multiple of `2^l` (offsets within the event's slots), so the
 # order does not depend on the lanes. The volume, the moment sums and the contact deltas
 # of the event cell and its daughter go through the slots; the contact deltas of third
-# cells are atomic adds to their columns in pass 1. On the CPU a workgroup is one lane, so
-# each slot has one writer and the tree fixes every sum: float site sums repeat bitwise
-# for a given `G` (the thread count, so not across thread counts: the chunks, and so the
-# partials, change with it). On a device several lanes of a workgroup add to a slot
-# atomically: integer sums are exact, float sums may differ in the last bits between
+# cells are atomic adds to their columns in pass 1. On the CPU a workgroup has 2 lanes
+# (`_scan_lanes`), and a lane's items are consecutive, so it adds to an event's slot at
+# most once: each slot has at most two writers, and two adds onto a zeroed slot give the
+# same bits in either order. The tree then fixes every sum: float site sums repeat bitwise
+# for a given `G` (the thread count on the CPU, so not across thread counts: the chunks,
+# and so the partials, change with it). On a device more lanes of a workgroup add to a
+# slot atomically: integer sums are exact, float sums may differ in the last bits between
 # runs.
 #
 # Boxes. A box keeps no anchor. Per axis of length `E` it holds the least and the largest
@@ -256,7 +258,7 @@ it keeps each axis's bounds in two frames (see "Boxes" in the file header).
   (`site_index_type`), which one region never reaches (the lattice has fewer sites).
   Tests pass smaller bounds.
 
-The workgroup has the scan's lane rule (one lane on the CPU; on a device the fewest work
+The workgroup has the scan's lane rule (2 lanes on the CPU; on a device the fewest work
 items the backend picks for the compiled kernels). The box pass, the passes and the fold
 launch the same `groups` workgroups whatever the round's size, the regions one. Every
 buffer is sized by the capacity and `groups`; a round allocates nothing but what the

@@ -633,19 +633,40 @@ end
     alloc_suite(CorePotts.CPU(), Array)
 end
 
-@testitem "allocation scan: the CPU's small capacities run 2 lanes or more" setup = [
+@testitem "KA#996 canary: the code after a barrier runs twice in a one-item workgroup" tags = [
+    :corepotts, :allocation_scan,
+] begin
+    using KernelAbstractions: KernelAbstractions as KA, @kernel, @index, @synchronize
+    # The upstream reproducer (KernelAbstractions.jl#996, pocl/pocl#2418) on the CPU
+    # backend (PoCL): with one work item per workgroup, the add after the barrier runs
+    # twice. A PoCL with the fix (pocl#2419) makes the broken test pass, and the 2-lane
+    # floor of the scan and the walk (`_min_lanes`) can then be revisited.
+    @kernel function after_barrier!(a)
+        i = @index(Global, Linear)
+        a[i] = Int32(10)
+        @synchronize
+        a[i] += Int32(1)
+    end
+    launched(n, wg) = (a = zeros(Int32, n); after_barrier!(KA.CPU(), wg)(a; ndrange = n); a)
+    @test_broken launched(3, 1) == fill(Int32(11), 3)
+    @test launched(4, 2) == fill(Int32(11), 4)       # 2 work items per workgroup: correct
+end
+
+@testitem "allocation scan: the CPU runs 2 lanes" setup = [
     CP_allocation_scan,
 ] tags = [:corepotts, :allocation_scan] begin
     # PoCL runs the code after a barrier twice in a workgroup of one work item
-    # (KernelAbstractions.jl#996): a capacity of one word gave the scan one lane on the CPU.
-    # The scan takes at least 2 lanes there, more than the tile's words, and its results
+    # (KernelAbstractions.jl#996): the CPU gave the scan one lane. It takes exactly 2 lanes
+    # there at every capacity, more than the tile's words at the smallest, and its results
     # are the serial reference's, over several rounds.
     backend = CorePotts.CPU()
     rng = Xoshiro(20261215)
     @test CorePotts._min_lanes(backend) == 2
+    big = AllocationScan(backend, 100_000)
+    @test big.lanes == 2 && big.count_lanes == 2
     @testset "capacity $n" for n in (1, 2, 31, 32, 33)
         s = AllocationScan(backend, n)
-        @test s.lanes >= 2 && s.count_lanes >= 2
+        @test s.lanes == 2 && s.count_lanes == 2
         for (pe, pf) in ((0.3, 0.3), (1.0, 0.0), (0.5, 0.5), (0.0, 1.0))
             events, daughters, free = alloc_input(rng, n; pe, pf, dmax = 3)
             check_alloc(s, Array, events, daughters, free)

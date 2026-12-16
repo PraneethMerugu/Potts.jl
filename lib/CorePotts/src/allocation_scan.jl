@@ -93,10 +93,12 @@
 # Tile shape: the lanes are the fewest work items that the backend picks for the compiled
 # producer, spine and compact kernels in a launch whose workgroup it chooses
 # (`_kernel_groupsize`), at most the words of the capacity; the producer's lanes, at most
-# the same pick and the slots of the capacity. Every backend has at least `_min_lanes`
-# lanes: 2 on KernelAbstractions' CPU backend (PoCL), where a workgroup of one work item
-# runs the code after a barrier twice (KernelAbstractions.jl#996, pocl/pocl#2418), so a
-# tile there may have more lanes than words (`_scan_lanes`). The slots per lane: the
+# the same pick and the slots of the capacity. KernelAbstractions' CPU backend (PoCL) takes
+# exactly `_min_lanes` = 2 lanes, whatever the capacity and the thread count: a workgroup
+# of one work item there runs the code after a barrier twice (KernelAbstractions.jl#996,
+# pocl/pocl#2418), and with 2 lanes a slot of the site walk's partials has at most two
+# writers, whose adds commute (`_scan_lanes`; site_walk.jl, "Accumulation"). A tile there
+# may have more lanes than words. The slots per lane: the
 # fewest whole words such that the tile holds at least `⌈√capacity⌉` slots
 # (`_scan_per_lane`), so the spine is one pass over at most `⌈√capacity⌉` tiles, each
 # spine lane adding `⌈tiles / L⌉` of them. The lanes of a
@@ -897,9 +899,13 @@ end
     _scan_lanes(backend, tile) -> Int
 
 The work items per workgroup of the allocation scan (and the bound of the site walk's) for
-a tile of `tile` words: one per word, at least `_min_lanes(backend)`.
+a tile of `tile` words: one per word on a device; exactly `_min_lanes` (2) on
+KernelAbstractions' CPU backend, whatever the tile and the thread count. Two lanes avoid
+PoCL's one-item barrier bug (`_min_lanes`) and keep the site walk's float sums repeatable
+(site_walk.jl, "Accumulation"); wider CPU workgroups are left for later.
 """
 _scan_lanes(backend, tile) = _lanes_at_least(backend, tile)
+_scan_lanes(b::CPU, tile) = _min_lanes(b)
 
 """
     _min_lanes(backend) -> Int

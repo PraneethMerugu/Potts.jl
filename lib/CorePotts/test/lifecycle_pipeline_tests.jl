@@ -382,7 +382,7 @@ end
 ] tags = [:corepotts, :lifecycle] begin
     # A capacity of at most 32 slots is one word of the allocation scan. On the CPU (PoCL)
     # it gave the scan and the walk workgroups of one work item, where the code after a
-    # barrier runs twice (KernelAbstractions.jl#996). They take at least 2 lanes there,
+    # barrier runs twice (KernelAbstractions.jl#996). They take exactly 2 lanes there,
     # and the divisions, waits, removals and transitions equal the serial reference.
     rng = Xoshiro(20261215)
     cases = (
@@ -396,7 +396,7 @@ end
         res = pl_compare(prob, 12)
         D = res.integ.lcache.device
         @test D.scan.capacity <= 32
-        @test D.scan.lanes >= 2 && D.scan.count_lanes >= 2 && D.walk.lanes >= 2
+        @test D.scan.lanes == 2 && D.scan.count_lanes == 2 && D.walk.lanes == 2
         @test res.same
         @test res.recount
         @test res.stats == res.rstats
