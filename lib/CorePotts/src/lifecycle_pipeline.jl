@@ -580,6 +580,9 @@ function _relaunch!(D::LifecyclePipeline, o)
     D.task = current_task()
     return nothing
 end
+# a deep copy converts again, its scan and walk too, at its first round (see
+# `_never_current`)
+Base.deepcopy_internal(D::LifecyclePipeline, d::IdDict) = _deepcopy_unconverted(D, d)
 
 """The scan's and the walk's results that the hooks read."""
 function _lc_scan_args(scan, walk)

@@ -73,9 +73,14 @@ Base.propertynames(a::_LaunchArgs) =
 # leaf: a pointer compare per array or other mutable object, a value compare per bits
 # field, with no `jl_egal` call and no allocation.
 #
-# A `deepcopy` makes them differ on a device: GPUArrays copies a device array at each
-# reference (its `deepcopy_internal` ignores the `IdDict`), so a copy's converted arguments
-# point at the original's arrays, and its own references to one array are separate copies.
+# A `deepcopy` copies the converted arguments as they are: pointers to the original's
+# arrays, on the CPU too (KernelAbstractions 0.10 converts an `Array` to a device pointer).
+# On a device the identity check then fails, because GPUArrays copies a device array at
+# each reference (its `deepcopy_internal` ignores the `IdDict`). On the CPU the copy's
+# objects are consistent among themselves, so the check alone would pass and the copy
+# would write into the original's arrays: every owner of converted arguments gives its
+# copy a task that never runs (`_never_current`, in its `deepcopy_internal`), so the copy's
+# first launch converts again from its own objects.
 #
 # A device queue is per task (AMDGPU), and a backend orders its queues through the launches
 # that pass its arrays: a launch takes them over on its task's queue, after the queue that
@@ -85,6 +90,19 @@ Base.propertynames(a::_LaunchArgs) =
 """Whether arguments converted from the host objects `launch` in the task `task` still
 hold for the current objects `now` in the current task."""
 @inline _launch_holds(launch, task::Task, now) = task === current_task() && launch === now
+
+"""A task that never runs, so never the current one: the task of a deep copy's converted
+arguments, which `_launch_holds` then rejects."""
+_never_current() = Task(Returns(nothing))
+
+"""The generic `deepcopy` of `x` (a mutable owner of converted arguments with a field
+`task`), whose task is `_never_current()`: its first launch converts again."""
+function _deepcopy_unconverted(x, d::IdDict)
+    haskey(d, x) && return d[x]
+    y = invoke(Base.deepcopy_internal, Tuple{Any, IdDict}, x, d)
+    y.task = _never_current()
+    return y
+end
 
 # an empty launch with plain arguments `a` (see `_handoff!`)
 @kernel function handoff_kernel!(a)

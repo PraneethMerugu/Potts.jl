@@ -414,13 +414,27 @@ end
         prob = PottsProblem(GG, u0, lat, (0, 6), p0; seed = 2)
         alg = CheckerboardCPM()
         run(integ, n) = (foreach(_ -> step!(integ), 1:n); copy(integ.state.ownership))
-        # the converted arguments are the integrator's own state and context
+        # the launch arguments are the integrator's own state and context, converted
+        conv(x) = CorePotts.KernelInterface.argconvert(CorePotts.CPU(), x)
         integ = init(prob, alg)
-        @test integ.cache.args.st === integ.state && integ.cache.args.ctx === integ.ctx
-        # a copy steps its own arrays, as the original does
+        @test integ.cache.launch.st === integ.state && integ.cache.launch.ctx === integ.ctx
+        @test integ.cache.args.st === conv(integ.state) &&
+            integ.cache.args.ctx === conv(integ.ctx)
+        # a copy steps its own arrays, as the original does, and leaves the original's (on
+        # the CPU the copy starts with pointers to the original's arrays: its first sweep
+        # converts again)
+        before = copy(integ.state.ownership)
         c = deepcopy(integ)
-        @test c.cache.args.st === c.state && c.cache.args.st !== integ.state
+        @test c.cache.launch.st === c.state && c.cache.launch.st !== integ.state
         @test run(c, 3) == run(init(prob, alg), 3)
+        @test c.cache.args.st === conv(c.state)
+        @test integ.state.ownership == before
+        # negative control: a copy that keeps the original's task (Base's `deepcopy` alone)
+        # passes the identity check and sweeps the original's arrays
+        c = deepcopy(integ)
+        c.cache.task = current_task()
+        run(c, 3)
+        @test integ.state.ownership != before
         # a parameter write replaces `p`: the next sweep uses the new value
         cold = merge(p0, (; T = 0.5))
         ref = run(init(remake(prob; p = cold), alg), 3)
@@ -475,7 +489,8 @@ end
         CorePotts.sync_launch!(
             integ.cache, merge(CorePotts._sweep_objects(integ), (; st))
         )
-        @test integ.cache.args.st === st && integ.cache.launch.st === st
+        conv(x) = CorePotts.KernelInterface.argconvert(CorePotts.CPU(), x)
+        @test integ.cache.launch.st === st && integ.cache.args.st === conv(st)
         sweep!(integ)
         @test st.ownership != new                           # the sweep wrote the new arrays
         @test integ.state.ownership == old                  # and left the old ones

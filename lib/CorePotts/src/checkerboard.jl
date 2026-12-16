@@ -348,6 +348,8 @@ function _relaunch!(c::CheckerboardCache, launch)
     c.task = current_task()
     return nothing
 end
+# a deep copy converts again at its first sweep (see `_never_current`)
+Base.deepcopy_internal(c::CheckerboardCache, d::IdDict) = _deepcopy_unconverted(c, d)
 
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256

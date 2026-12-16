@@ -652,6 +652,28 @@ end
     end
 end
 
+@testitem "allocation scan: a deep copy runs on its own buffers" setup = [
+    CP_allocation_scan,
+] tags = [:corepotts, :allocation_scan] begin
+    # On the CPU the scan's converted arguments are pointers to its buffers (KA 0.10): a
+    # deep copy converts them again from its own buffers.
+    rng = Xoshiro(20261216)
+    n = 3000
+    a = AllocationScan(CorePotts.CPU(), n)
+    check_alloc(a, identity, alloc_input(rng, n; pe = 0.3, pf = 0.3)...)
+    r0 = alloc_result(a)
+    e, d, f = alloc_input(rng, n; pe = 0.5, pf = 0.2)
+    c = deepcopy(a)
+    check_alloc(c, identity, e, d, f)               # the copy's results, in its buffers
+    @test alloc_result(c) != r0
+    @test alloc_result(a) == r0                     # the original's are kept
+    # negative control: Base's `deepcopy` alone keeps the original's converted arguments,
+    # and the copy's round writes the original's buffers
+    raw = invoke(Base.deepcopy_internal, Tuple{Any, IdDict}, a, IdDict())
+    allocation_scan!(raw, e, d, f)
+    @test alloc_result(a) == alloc_result(c)
+end
+
 @testitem "allocation scan: no allocation of ours on the launch paths" setup = [
     CP_allocation_scan,
 ] tags = [:corepotts, :allocation_scan] begin

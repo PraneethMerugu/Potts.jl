@@ -1008,7 +1008,8 @@ end
     @test CorePotts._launch_holds(D.launch, D.task, merge(o, (; D.dv)))
     old, new = host(integ.state), host(st)
     CorePotts.sync_launch!(D, merge(o, (; st)))
-    @test D.launch.st === st && D.args.st === st && D.walk.buffers.σ === st.ownership
+    conv(x) = CorePotts.KernelInterface.argconvert(cpu, x)
+    @test D.launch.st === st && D.args.st === conv(st) && D.walk.buffers.σ === st.ownership
     @test D.walk.buffers.volume === st.cell.volume
     @test run!(integ, st) == 8
     @test host(st) != new                           # the stages wrote the new arrays
@@ -1036,15 +1037,32 @@ end
     start() = init(prob, alg; save_start = false, save_everystep = false, backend)
     run!(integ, n) = (foreach(_ -> step!(integ), 1:n); host(integ.state))
     ref = run!(start(), 8)
-    # a copy steps its own arrays and leaves the original's
+    # a copy steps its own arrays and leaves the original's: its state, and its scan's and
+    # walk's buffers
     integ = start()
     run!(integ, 3)
     before = host(integ.state)
+    D0 = integ.lcache.device
+    bufs(D) = map(
+        Array, (D.scan.totals, D.scan.list, D.walk.buffers.wtot, D.walk.buffers.off)
+    )
+    b0 = bufs(D0)
     c = deepcopy(integ)
     @test run!(c, 5) == ref
     @test host(integ.state) == before
+    @test bufs(D0) == b0
     @test run!(integ, 5) == ref                     # the original continues as before
     @test ref != host(start().state)                # the lifecycle changes the state
+    if !dev
+        # negative control: on the CPU a copy's converted arguments point at the original's
+        # arrays; a copy that keeps the original's task (Base's `deepcopy` alone) passes
+        # the identity check, and its stages write the original's arrays
+        c = deepcopy(integ)
+        before = host(integ.state)
+        c.lcache.device.task = current_task()
+        run!(c, 5)
+        @test host(integ.state) != before
+    end
     # negative control (a device copy splits its arrays): stages launched without the
     # identity check write the original's arrays
     if dev

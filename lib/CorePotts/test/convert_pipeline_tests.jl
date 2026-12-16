@@ -824,6 +824,39 @@ end
     ) isa CorePotts.PottsIntegrator
 end
 
+@testitem "convert pipeline: a deep copy steps its own arrays" setup = [
+    CP_convert_pipeline,
+] tags = [:corepotts, :convert] begin
+    # On the CPU a copy's converted arguments point at the original's arrays (KA 0.10
+    # converts an `Array` to a device pointer): the copy's first pass converts again, from
+    # its own state, scan and walk.
+    lat = Lattice((36, 36))
+    prob = cv_problem(Xoshiro(41), lat; n = 24, spare = 6)
+    start() = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
+    run!(integ, n) = (foreach(_ -> step!(integ), 1:n); host(integ.state))
+    pipe(integ) = CorePotts._cv_pipeline(integ.ctx, Val(:cvpass))
+    bufs(D) = map(
+        Array, (D.scan.totals, D.scan.list, D.walk.buffers.wtot, D.walk.buffers.off)
+    )
+    ref = run!(start(), 6)
+    @test ref != host(start().state)                # the pass changes the state
+    integ = start()
+    run!(integ, 2)
+    before, b0 = host(integ.state), bufs(pipe(integ))
+    c = deepcopy(integ)
+    @test run!(c, 4) == ref
+    @test host(integ.state) == before && bufs(pipe(integ)) == b0
+    @test run!(integ, 4) == ref                     # the original continues as before
+    # negative control: a copy that keeps the original's task (Base's `deepcopy` alone)
+    # passes the identity check, and its pass writes the original's arrays
+    integ = start()
+    before = host(integ.state)
+    c = deepcopy(integ)
+    pipe(c).task = current_task()
+    run!(c, 4)
+    @test host(integ.state) != before
+end
+
 @testitem "convert pipeline: repeatable, quiet rounds, no allocation of ours" setup = [
     CP_convert_pipeline,
 ] tags = [:corepotts, :convert] begin

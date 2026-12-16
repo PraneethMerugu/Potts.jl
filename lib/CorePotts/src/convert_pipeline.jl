@@ -300,6 +300,9 @@ function _relaunch!(D::ConvertPipeline, ph::ConvertPass, o)
     D.task = current_task()
     return nothing
 end
+# a deep copy converts again, its scan and walk too, at its first pass (see
+# `_never_current`)
+Base.deepcopy_internal(D::ConvertPipeline, d::IdDict) = _deepcopy_unconverted(D, d)
 
 # the walk's boxes (`boxes`, the stand-in before the walk is built) and the scan's proceed
 # bits, which the middle and cells stages read

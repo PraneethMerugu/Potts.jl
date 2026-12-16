@@ -291,6 +291,17 @@ function _reconvert(a::AllocationScan)
     )
 end
 
+# A deep copy of a scan has its own buffers, and its kernels' arguments are converted from
+# them (`_reconvert`), not the original's pointers. (A site walk is bound to its scan, the
+# lattice, the ownership and the trackers, which it does not keep in host form: its owner
+# binds a copy again, `_reconvert`, at the copy's first round.)
+function Base.deepcopy_internal(a::AllocationScan, d::IdDict)
+    haskey(d, a) && return d[a]
+    y = _reconvert(invoke(Base.deepcopy_internal, Tuple{Any, IdDict}, a, d))
+    d[a] = y
+    return y
+end
+
 """The buffers and sizes of `a` in the form of `_alloc_params`, read from its fields."""
 function _alloc_host(a::AllocationScan)
     return (;
