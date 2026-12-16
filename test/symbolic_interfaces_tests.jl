@@ -331,8 +331,8 @@ end
     # committed copy and its ΔH (`CopyLog`, plain data, D-403); the host replays the copies
     # of each MCS and checks them (`cb_replay`). The lattice has fewer blocks than one
     # workgroup (`cb_replay` refuses more), so the items of a phase run one after another
-    # on one thread and see each other's copies, the store included (D-370: exact on one thread or for a phase of
-    # at most 256 blocks).
+    # on one thread and see each other's copies, the store included (D-370: exact on one
+    # thread or for a phase of at most 256 blocks).
     include(joinpath(@__DIR__, "shared", "cb_copy_log.jl"))
     function after(prob, u, prop)
         a = deepcopy(u)
