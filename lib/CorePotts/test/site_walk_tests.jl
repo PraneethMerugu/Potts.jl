@@ -228,7 +228,8 @@ end
 sites gets an empty box."""
 exact_boxes(lat, σ, capacity) = frame_boxes(σ, lat, 1:capacity)
 
-"""The trackers on the device (`todev` copies; on the CPU, `copy`)."""
+"""The trackers on the device (`todev` copies; on the CPU, `Array`: a kernel argument must
+be a bits type on PoCL, so a `BitVector` reaches the kernels as a `Vector{Bool}`)."""
 function dev_trackers(todev, t)
     eu = (; (k => todev(t[k]) for k in (:euler, :euler_full) if haskey(t, k))...)
     dmin(x) = (; min = todev(x.min), stale = todev(x.stale), values = todev(x.values))
@@ -1439,15 +1440,15 @@ end
     :corepotts, :site_walk,
 ] begin
     walk_suite(
-        CorePotts.CPU(), copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64),
+        CorePotts.CPU(), Array; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64),
         ordered = true,
     )
-    walk_controls(CorePotts.CPU(), copy)
-    walk_rounds(CorePotts.CPU(), copy)
-    walk_bound(CorePotts.CPU(), copy)
-    walk_bound(CorePotts.CPU(), copy; lanes = 4)
+    walk_controls(CorePotts.CPU(), Array)
+    walk_rounds(CorePotts.CPU(), Array)
+    walk_bound(CorePotts.CPU(), Array)
+    walk_bound(CorePotts.CPU(), Array; lanes = 4)
     # the default grid is the thread count
-    @test setup_round(CorePotts.CPU(), copy, adjacent_case()).w.chunks == Threads.nthreads()
+    @test setup_round(CorePotts.CPU(), Array, adjacent_case()).w.chunks == Threads.nthreads()
 end
 
 @testitem "site walk: no allocation of ours on the launch paths" setup = [
@@ -1456,7 +1457,7 @@ end
     using AllocCheck: check_allocs
     # As in the allocation scan's check: an allocation counts as ours when the innermost
     # frame of its backtrace outside Base is in CorePotts' source.
-    s = setup_round(CorePotts.CPU(), copy, adjacent_case())
+    s = setup_round(CorePotts.CPU(), Array, adjacent_case())
     src = joinpath("CorePotts", "src")
     function ours(alloc)
         for sf in alloc.backtrace
@@ -1478,7 +1479,7 @@ end
     end
     # the same with record targets, and the join
     case = with_target!(adjacent_case(; ops = ()), 3, 1)
-    s = setup_round(CorePotts.CPU(), copy, case; targets = true)
+    s = setup_round(CorePotts.CPU(), Array, case; targets = true)
     W, H, A = typeof(s.w), typeof(s.hooks), typeof(s.args)
     rule = typeof.((event_data, new_owner, s.args))
     for (fn, types) in (
@@ -1496,7 +1497,7 @@ end
         targets && with_target!(case, 3, 1)
         case = with_extra(case)
         targets || (case = with_pieces(case))
-        s = setup_round(CorePotts.CPU(), copy, case; targets, site = frozen_site)
+        s = setup_round(CorePotts.CPU(), Array, case; targets, site = frozen_site)
         W, H, A = typeof(s.w), typeof(s.hooks), typeof(s.args)
         rule = typeof.((event_data, new_owner, s.args))
         for (fn, types) in (
@@ -1520,8 +1521,8 @@ end
     :corepotts, :site_walk, :pieces,
 ] begin
     cpu = CorePotts.CPU()
-    pieces_suite(cpu, copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64))
-    pieces_refusals(cpu, copy)
+    pieces_suite(cpu, Array; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64))
+    pieces_refusals(cpu, Array)
 end
 
 @testitem "site walk: record targets on the CPU" setup = [CP_site_walk] tags = [
@@ -1529,20 +1530,20 @@ end
 ] begin
     cpu = CorePotts.CPU()
     target_suite(
-        cpu, copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64),
+        cpu, Array; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64),
         ordered = true,
     )
-    target_controls(cpu, copy)
+    target_controls(cpu, Array)
     # control: a rule that reads the ownership as pass 2 writes it moves a site twice. On
     # the CPU one workgroup runs its lanes one after another, so a lane can read a site
     # that an earlier lane moved (a device may read before it writes, and miss it).
     chains = chain_cases(Xoshiro(77))
-    live(c) = round_ok(c, run_round(cpu, copy, c; groups = 1, targets = true, live = true))
+    live(c) = round_ok(c, run_round(cpu, Array, c; groups = 1, targets = true, live = true))
     @test any(c -> live(c) != ALL_OK, chains)
-    target_rounds(cpu, copy)
-    target_stress(cpu, copy; lanes = (nothing, 32), ordered = true)
-    walk_bound(cpu, copy; targets = true, cases = target_cases(Xoshiro(31)))
-    walk_bound(cpu, copy; lanes = 4, targets = true, cases = target_cases(Xoshiro(31)))
+    target_rounds(cpu, Array)
+    target_stress(cpu, Array; lanes = (nothing, 32), ordered = true)
+    walk_bound(cpu, Array; targets = true, cases = target_cases(Xoshiro(31)))
+    walk_bound(cpu, Array; lanes = 4, targets = true, cases = target_cases(Xoshiro(31)))
     # the join's sort of a target's list: any order of any length comes out in
     # increasing order, every entry once
     rng = Xoshiro(9)
@@ -1561,7 +1562,7 @@ end
     end
     # a join needs a target hook, and the hooks of a round must match the walk's
     case = with_target!(adjacent_case(; ops = ()), 3, 1)
-    s = setup_round(cpu, copy, case)
+    s = setup_round(cpu, Array, case)
     hooks = WalkHooks(; target = target_of)
     @test_throws ArgumentError site_walk!(s.w, event_data, new_owner, s.args, hooks)
     @test_throws ArgumentError SiteWalk(
@@ -1573,11 +1574,11 @@ end
     CP_site_walk,
 ] tags = [:corepotts, :site_walk] begin
     cpu = CorePotts.CPU()
-    extra_suite(cpu, copy; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64))
-    euler_controls(cpu, copy)
-    weighted_controls(cpu, copy)
-    frozen_suite(cpu, copy)
-    extra_refusals(cpu, copy)
+    extra_suite(cpu, Array; lanes = (nothing, 4, 32), groups = (nothing, 1, 3, 7, 64))
+    euler_controls(cpu, Array)
+    weighted_controls(cpu, Array)
+    frozen_suite(cpu, Array)
+    extra_refusals(cpu, Array)
 end
 
 @testitem "site walk: serial references on the device" setup = [CP_site_walk] tags = [
