@@ -492,6 +492,125 @@ end
     end
 end
 
+@testitem "defaults read a Float32 problem's parameters in Float64 math (D-401)" setup = [
+    RandomDefaultsSetup,
+] tags = [:potts, :symbolic] begin
+    @testset "defaults read a Float32 problem's parameters in Float64 math (D-401)" begin
+        # each kind of value a state is built from, reading parameters that are not exact
+        # in Float32: a scalar default, a literal times a parameter, arithmetic among
+        # parameters, a kind-conditional default, a kind table, a computed parameter, an
+        # operating-point expression, an initialization condition (D-170), model and site
+        # defaults, a link payload, a drawn default (redrawn at another key). Each reads the
+        # parameters in `T`, widened to Float64, computes in Float64 and rounds once
+        @potts_model RDF32All begin
+            @kinds medium A B
+            @parameters begin
+                c0 = 0.73
+                a0 = 0.239
+                b0 = 0.105
+                d0 = 0.166
+                k0 = c0 / 7
+                g[kind] = [0.0, 0.33, 0.65]
+            end
+            @variables begin
+                w(cell) = c0 / 11
+                lit(cell) = 0.1 * a0
+                s(cell) = 1 - b0 - d0
+                dr(cell) = rand() * (1 - b0 - d0)
+                kc(cell) = ifelse(kind == A, c0 / 13, c0 / 17)
+                kt(cell) = g[kind] / 3
+                kp(cell) = k0 / 11
+                z(cell) = 0.0
+                yi(cell)
+                m(model) = c0 / 11
+                sv(site) = c0 / 11
+                rest(bond) = 12.0
+            end
+            @relationship bond(cell, cell) capacity = 2
+            @lattice Lattice((24, 24); neighborhood = Moore(1))
+            @energy begin
+                cells => (volume - 16.0)^2
+                links(bond) => 0.01 * (distance - rest)^2
+            end
+            @initialization_equations yi ~ c0 / 11
+            @sweep Metropolis(; temperature = 2.0)
+        end
+        sys = RDF32All(; name = :all)
+        c0 = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :c0)
+        op = [rr_op(); :bond => [(1, 2)]; :z => c0 / 11; :rest => c0 / 11]
+        kinds = [1, 2, 1, 2, 1, 2, 1, 2, 1]
+        col(prob, x) = Array(getproperty(prob.u0.cell, x))[1:9]
+        function payload(prob)
+            cell = prob.u0.cell
+            k = CorePotts.link_slot(CorePotts.link_store(cell, :bond), 1, 2)
+            return Array(cell.link_rest)[k, 1]
+        end
+        for T in (Float32, Float64)
+            prob = PottsProblem(sys, op, (0, 1); seed = 1, T)
+            # the parameters: the raw values rounded once (D-117), computed ones included
+            @test prob.p.c0 === T(0.73) && prob.p.a0 === T(0.239)
+            @test prob.p.b0 === T(0.105) && prob.p.d0 === T(0.166)
+            @test prob.p.k0 === T(0.73 / 7)
+            # what an initial value reads: those values in Float64
+            c, a = Float64(prob.p.c0), Float64(prob.p.a0)
+            b, d = Float64(prob.p.b0), Float64(prob.p.d0)
+            @test col(prob, :w) == fill(T(c / 11), 9)
+            @test eltype(col(prob, :w)) === T
+            @test col(prob, :lit) == fill(T(0.1 * a), 9)
+            # (in Float64 the sum's order can move the last bit; in Float32 both orders
+            # round to one value)
+            @test allequal(col(prob, :s))
+            @test col(prob, :s)[1] in (T(1 - b - d), T(1 - d - b))
+            @test col(prob, :kc) == [k == 1 ? T(c / 13) : T(c / 17) for k in kinds]
+            @test col(prob, :kt) == [T(Float64(prob.p.g[k + 1]) / 3) for k in kinds]
+            @test col(prob, :kp) == fill(T(Float64(prob.p.k0) / 11), 9)
+            @test col(prob, :z) == fill(T(c / 11), 9)
+            # the initialization solves in Float64 and rounds the solution once (in
+            # Float64, to the solver's tolerance)
+            if T === Float32
+                @test col(prob, :yi) == fill(T(c / 11), 9)
+            else
+                @test col(prob, :yi) ≈ fill(c / 11, 9) rtol = 1.0e-12
+            end
+            @test prob.u0.model.m == [T(c / 11)]
+            @test all(==(T(c / 11)), prob.u0.site.sv)
+            @test payload(prob) === T(c / 11)
+            # `remake(prob; u0 = op)` builds the same state, at this key and another
+            @test rd_same(remake(prob; u0 = op).u0, prob.u0)
+            @test rd_same(
+                remake(prob; u0 = op, seed = 2).u0,
+                PottsProblem(sys, op, (0, 1); seed = 2, T).u0
+            )
+            # a redraw at another key (`dr` again, from the state as built) equals a build
+            # there: the drawn default reads the same Float64 values
+            @test rd_same(
+                remake(prob; seed = 2).u0, PottsProblem(sys, op, (0, 1); seed = 2, T).u0
+            )
+        end
+        # negative controls, in Float32: each value differs from the value computed from
+        # the raw parameters and rounded once (the constructor before D-401), so every case
+        # separates the rules
+        c, a = Float64(0.73f0), Float64(0.239f0)
+        b, d = Float64(0.105f0), Float64(0.166f0)
+        k0, g = Float64(Float32(0.73 / 7)), Float64.(Float32[0.33, 0.65])
+        @test Float32(c / 11) != Float32(0.73 / 11)
+        @test Float32(0.1 * a) != Float32(0.1 * 0.239)
+        @test Float32(1 - b - d) != Float32(1 - 0.105 - 0.166)
+        @test Float32(c / 13) != Float32(0.73 / 13) && Float32(c / 17) != Float32(0.73 / 17)
+        @test all(Float32.(g ./ 3) .!= Float32.([0.33, 0.65] ./ 3))
+        @test Float32(k0 / 11) != Float32(0.73 / 7 / 11)
+        # Arithmetic among parameters also differs from Float32 math in every order it can
+        # fold in (the constant first, either parameter first, or the parameters' sum
+        # first), as the problems built before this rule's Float64 math computed it; the
+        # literal is not made a Float32
+        b32, d32 = 0.105f0, 0.166f0
+        for f in (1 - b32 - d32, 1 - d32 - b32, 1 - (b32 + d32), (-b32 - d32) + 1)
+            @test Float32(1 - b - d) != f
+        end
+        @test Float32(0.1 * a) != 0.1f0 * 0.239f0
+    end
+end
+
 @testitem "random defaults: remake with another solver" setup = [
     RandomDefaultsSetup,
 ] tags = [:potts, :symbolic] begin
@@ -621,48 +740,57 @@ end
     [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
     using OrdinaryDiffEqTsit5: Tsit5
     const SII = Potts.SymbolicIndexingInterface
-    # a discretization of `FsPDE.move()` on 24 × 24 sites (`Dt(c) ~ 4Δc - 2c`, zero flux;
-    # its masked condition is not applied: a discretization has no at-init clamp)
-    struct MoveFD <: Potts.SciMLBase.AbstractDiscretization end
-    struct MoveIndex
+    # a discretization of `FsPDE.secrete()` on 24 × 24 sites (`Dt(c) ~ Δc - 0.2c + kA`, zero
+    # flux); a masked model is refused under it
+    struct SecreteFD <: Potts.SciMLBase.AbstractDiscretization end
+    struct SecreteIndex
         ins::Vector{Symbol}
     end
-    struct MoveParams
+    struct SecreteParams
         ins::Dict{Symbol, Any}
     end
-    SII.is_variable(::MoveIndex, s) = s === :c
-    SII.variable_index(::MoveIndex, s) = s === :c ? (1:576) : nothing
-    SII.variable_symbols(::MoveIndex) = [:c]
-    SII.is_parameter(ix::MoveIndex, s) = s in ix.ins
-    SII.parameter_index(ix::MoveIndex, s) = s in ix.ins ? s : nothing
-    SII.parameter_symbols(ix::MoveIndex) = ix.ins
-    SII.is_independent_variable(::MoveIndex, s) = s === :t
-    SII.independent_variable_symbols(::MoveIndex) = [:t]
-    SII.is_observed(::MoveIndex, s) = false
-    SII.is_time_dependent(::MoveIndex) = true
-    SII.constant_structure(::MoveIndex) = true
-    SII.all_variable_symbols(::MoveIndex) = [:c]
-    SII.all_symbols(ix::MoveIndex) = [:c; ix.ins; :t]
-    SII.default_values(::MoveIndex) = Dict()
-    SII.parameter_values(p::MoveParams, i::Symbol) = p.ins[i]
-    SII.set_parameter!(p::MoveParams, v, i::Symbol) = (p.ins[i] = copy(v); v)
-    function move_rhs!(du, u, p, t)
-        c, dc = reshape(u, 24, 24), reshape(du, 24, 24)
+    SII.is_variable(::SecreteIndex, s) = s === :c
+    SII.variable_index(::SecreteIndex, s) = s === :c ? (1:576) : nothing
+    SII.variable_symbols(::SecreteIndex) = [:c]
+    SII.is_parameter(ix::SecreteIndex, s) = s in ix.ins
+    SII.parameter_index(ix::SecreteIndex, s) = s in ix.ins ? s : nothing
+    SII.parameter_symbols(ix::SecreteIndex) = ix.ins
+    SII.is_independent_variable(::SecreteIndex, s) = s === :t
+    SII.independent_variable_symbols(::SecreteIndex) = [:t]
+    SII.is_observed(::SecreteIndex, s) = false
+    SII.is_time_dependent(::SecreteIndex) = true
+    SII.constant_structure(::SecreteIndex) = true
+    SII.all_variable_symbols(::SecreteIndex) = [:c]
+    SII.all_symbols(ix::SecreteIndex) = [:c; ix.ins; :t]
+    SII.default_values(::SecreteIndex) = Dict()
+    SII.parameter_values(p::SecreteParams, i::Symbol) = p.ins[i]
+    SII.set_parameter!(p::SecreteParams, v, i::Symbol) = (p.ins[i] = copy(v); v)
+    function secrete_rhs!(du, u, p, t)
+        c, dc, k = reshape(u, 24, 24), reshape(du, 24, 24), reshape(p.ins[:kA], 24, 24)
         for j in 1:24, i in 1:24
             x = c[i, j]
             lap = (i > 1 ? c[i - 1, j] : x) + (i < 24 ? c[i + 1, j] : x) +
                 (j > 1 ? c[i, j - 1] : x) + (j < 24 ? c[i, j + 1] : x) - 4x
-            dc[i, j] = 4 * lap - 2x
+            dc[i, j] = lap - 0.2x + k[i, j]
         end
         return nothing
     end
     function Potts.SciMLBase.discretize(
-            ::Potts.ModelingToolkitBase.PDESystem, ::MoveFD; inputs
+            ::Potts.ModelingToolkitBase.PDESystem, ::SecreteFD; inputs
         )
         ins = Dict{Symbol, Any}(Symbol(k) => copy(v) for (k, v) in inputs)
-        ix = MoveIndex(collect(keys(ins)))
-        f = Potts.SciMLBase.ODEFunction{true}(move_rhs!; sys = ix)
-        return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), MoveParams(ins))
+        ix = SecreteIndex(collect(keys(ins)))
+        f = Potts.SciMLBase.ODEFunction{true}(secrete_rhs!; sys = ix)
+        return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), SecreteParams(ins))
+    end
+    # the message of an `ArgumentError` thrown by `f()`
+    function arg_msg(f)
+        return try
+            f()
+            "built"
+        catch e
+            e isa ArgumentError ? sprint(showerror, e) : "wrong exception $(typeof(e))"
+        end
     end
     @testset "random defaults: a redraw runs the initialization as a build does" begin
         # six cells of kind A on the fields' lattice
@@ -768,20 +896,42 @@ end
             @test rd_same(s.prob.u0, bm(:mask, 1; replica = s.prob.replica).u0)
         end
         @test length(unique(Array(s.prob.u0.site.c) for s in ens.u)) == 3
-        # new functions: another field solver; a discretization, which applies no masked
-        # condition (a state built with it holds the declared field)
+        # new functions: another field solver; a discretization, for the unmasked
+        # `:secrete` case (its input reads the drawn column)
         be = BackwardEuler()
         q = remake(bm(:mask, 1); seed = 2, field_solver = be)
         @test rd_same(q.u0, bm(:mask, 2; field_solver = be).u0)
-        p1 = bm(:kind, 1)
-        fd = PottsProblem(
-            RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
-            discretization = MoveFD(), field_solver = Tsit5()
+        bd(seed) = PottsProblem(
+            RDMasked(; name = :rm, case = :secrete), opm, (0, 3); seed,
+            discretization = SecreteFD(), field_solver = Tsit5()
         )
-        @test Array(fd.u0.site.c) != Array(bm(:kind, 2).u0.site.c)
-        @test rd_same(
-            remake(p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()).u0,
-            fd.u0
+        @test !rd_same(bd(1).u0, bd(2).u0)
+        q = remake(
+            bm(:secrete, 1); seed = 2, discretization = SecreteFD(), field_solver = Tsit5()
+        )
+        @test rd_same(q.u0, bd(2).u0)
+        # (the remade problem is on the discretized route: an unmasked model builds the
+        # same state on both routes, its functions differ)
+        @test q.f.fingerprint == bd(2).f.fingerprint != bm(:secrete, 2).f.fingerprint
+        # a discretization is refused for a masked model (its problem would not apply the
+        # masked condition at init)
+        @test occursin(
+            "masked conditions on `c`",
+            arg_msg(
+                () -> PottsProblem(
+                    RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
+                    discretization = SecreteFD(), field_solver = Tsit5()
+                )
+            )
+        )
+        @test occursin(
+            "masked conditions on `c`",
+            arg_msg(
+                () -> remake(
+                    bm(:kind, 1); seed = 2, discretization = SecreteFD(),
+                    field_solver = Tsit5()
+                )
+            )
         )
         # masked conditions that read a parameter, each other or an aux field: a clamp run
         # again on a clamped state differs from one run on the built state
@@ -812,6 +962,26 @@ end
             p1 = bc(case, 1)
             @test rd_same(remake(p1; seed = 2).u0, bc(case, 2).u0)
         end
+        # the masked refusal comes before the aux-field one
+        @test occursin(
+            "masked conditions on `c`",
+            arg_msg(
+                () -> PottsProblem(
+                    RDClamp(; name = :rc, case = :aux), opm, (0, 3);
+                    discretization = SecreteFD(), field_solver = Tsit5()
+                )
+            )
+        )
+        # a discretization's refusal names every masked field (`u` and `w` mask each other)
+        @test occursin(
+            "masked conditions on `u`, `w`",
+            arg_msg(
+                () -> PottsProblem(
+                    RDClamp(; name = :rc, case = :mutual), opm, (0, 3);
+                    discretization = SecreteFD(), field_solver = Tsit5()
+                )
+            )
+        )
         # `prob.drawn` lists the drawn columns; no site arrays kept without a drawn column
         @test p1.drawn == [:q] && sprint(show, p1.drawn) == sprint(show, [:q])
         given = bc(:aux, 1, [opm; :q => fill(0.7, 6)])

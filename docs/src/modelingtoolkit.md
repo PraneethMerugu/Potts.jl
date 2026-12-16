@@ -203,7 +203,9 @@ with an equal discretization.
 
 A discretization of the second kind is refused, with an `ArgumentError`, in these cases:
 
-- a model with aux fields or map fields;
+- a model with aux fields, map fields or masked conditions (`c ~ masked(cond, v)`). The
+  lattice fields apply a masked condition to the initial state too, and a discretization's
+  problem takes no mask;
 - a `repeat` of the fields within one MCS;
 - field entries in `solvers`, or `FieldGroups` as `field_solver`;
 - a `field_solver` that is a lattice field solver, not a SciML algorithm, or no
