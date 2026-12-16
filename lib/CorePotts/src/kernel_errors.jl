@@ -24,6 +24,8 @@ const _FIX_NONCONST = "If it holds a plain value (a number, or a tuple of number
     declare it `const`. Pass arrays through the parameters `p`."
 const _FIX_CONSTANT = "Pass it through the parameters `p`."
 const _FIX_CAPTURE = "Pass it through the parameters `p` instead of capturing it."
+const _FIX_PARAMS = "The parameters `p` must be plain data or arrays of plain data."
+const _FIX_DATA = "A kernel takes plain data or arrays of plain data."
 
 struct _KernelDataError <: Exception
     msg::String
@@ -72,15 +74,24 @@ function _kernel_data_message(@nospecialize(err))
         found = _host_field(getfield(getfield(err, :job), :source).specTypes)
         found === nothing &&
             return "a kernel argument holds a host object, which is not plain data. " *
-            _FIX_CAPTURE
+            _FIX_DATA
         path, T, inner = found
         holds = inner === nothing ? "" :
             " whose field `$(first(inner))` is a `$(_short_type(last(inner)))`"
         what = _describe_type(T)
         return "a kernel argument is not plain data: `$path` is $what$holds, a host \
-            object. " * _FIX_CAPTURE
+            object. " * _fix_for_path(path)
     end
     return nothing
+end
+
+# the fix by the root of the argument path: the model's functions (`f`, a capture), the
+# parameters (`p`), or anything else (the state, the context)
+function _fix_for_path(path::String)
+    root = first(split(path, '.'))
+    root == "f" && return _FIX_CAPTURE
+    root == "p" && return _FIX_PARAMS
+    return _FIX_DATA
 end
 
 # the innermost frame of the compiler's backtrace outside Julia's Base and standard
@@ -92,12 +103,23 @@ function _kernel_where(bt)
     fr = bt[something(i, firstindex(bt))]
     return " (in `$(fr.func)` at $(Base.contractuser(string(fr.file))):$(fr.line))"
 end
-# Base's files print as `./name.jl`; Base and the standard libraries live under
-# `share/julia`
+# a frame of Core, Base or a standard library. GPUCompiler builds these frames from LLVM
+# debug information (name, file, line; no method instance), so the file decides: Core's and
+# Base's files print as `./name.jl`; Base's source lies under this Julia's
+# `share/julia/base` (next to `Sys.STDLIB`); a standard library's lies under `Sys.STDLIB`,
+# or, for one compiled into the system image, under the build machine's
+# `share/julia/stdlib/vX.Y`. A package in a depot (`…/share/julia/packages/…` under XDG)
+# matches none of these.
 function _julia_frame(fr)
     f = string(fr.file)
-    return startswith(f, "./") || occursin(joinpath("share", "julia", ""), f)
+    startswith(f, "./") && return true
+    occursin(_stdlib_dir_mark(), f) && return true
+    stdlib = joinpath(normpath(Sys.STDLIB), "")
+    base = joinpath(dirname(dirname(normpath(Sys.STDLIB))), "base", "")
+    return startswith(f, stdlib) || startswith(f, base)
 end
+_stdlib_dir_mark() =
+    joinpath("share", "julia", "stdlib", "v$(VERSION.major).$(VERSION.minor)", "")
 
 # The first field, depth first through tuples, named tuples and the launch types of
 # CorePotts, LatticeFields and KernelAbstractions, that is not plain data:

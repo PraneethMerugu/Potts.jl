@@ -51,3 +51,48 @@ end
     # the same commit on the host path (SequentialCPM) runs
     @test solve(prob, SequentialCPM()).retcode == ReturnCode.Success
 end
+
+@testitem "kernel data errors: a host object in the parameters" setup = [
+    CP_kernel_data,
+] tags = [:corepotts, :kernel_data] begin
+    σ, kinds = blocks((30, 30), 5)
+    lat = Lattice((30, 30))
+    # a `Dict` stays a host object (KernelAbstractions 0.10 converts a `Ref` to a device
+    # reference, which is plain data)
+    p = (; gg_params()..., k = Dict(:a => 1.0))
+    prob = PottsProblem(GG, initial_state(σ, kinds), lat, (0, 3), p)
+    err = try
+        solve(prob, CheckerboardCPM())
+        nothing
+    catch e
+        e
+    end
+    @test err isa CorePotts._KernelDataError
+    if err isa CorePotts._KernelDataError
+        line = first(split(sprint(showerror, err), '\n'))
+        @test occursin("`p.k` is a `Dict{Symbol, Float64}`", line)
+        @test occursin("a host object", line)
+        @test endswith(line, CorePotts._FIX_PARAMS)
+    end
+end
+
+@testitem "kernel data errors: other compile errors pass through" setup = [
+    CP_kernel_data,
+] tags = [:corepotts, :kernel_data] begin
+    # kernel code that fails to compile for a reason other than data (a dynamic call): the
+    # compiler's error reaches the caller as it is
+    dyn_temperature(st, p, prop, ctx) = Float64(Base.inferencebarrier(p.T))
+    σ, kinds = blocks((30, 30), 5)
+    lat = Lattice((30, 30))
+    f = CPMFunction(gg_delta_H; temperature = dyn_temperature)
+    prob = PottsProblem(f, initial_state(σ, kinds), lat, (0, 3), gg_params())
+    err = try
+        solve(prob, CheckerboardCPM())
+        nothing
+    catch e
+        e
+    end
+    @test !(err isa CorePotts._KernelDataError)
+    @test nameof(typeof(err)) === :InvalidIRError
+    @test nameof(Base.moduleroot(parentmodule(typeof(err)))) === :GPUCompiler
+end
