@@ -468,3 +468,9 @@ Follow-up PR, Float32 defaults (path A, D-401):
   to `Float64`, every expression is evaluated in `Float64`, and the result is rounded
   once to the storage type, so the value does not depend on the order SymbolicUtils
   stores a sum in (a hash that changes between builds, D-107).
+
+Follow-up PR, masked conditions under a discretization (maintainer ruling: refuse at build):
+- a non-lattice `discretization` of a model with masked conditions is an `ArgumentError`
+  at `PottsProblem` and at `remake`, as aux and map fields are (D-294). Before this, such a
+  problem built and its initial state skipped the at-init clamp that D-145 and D-270
+  promise. The redraw test that built one now checks the refusal.

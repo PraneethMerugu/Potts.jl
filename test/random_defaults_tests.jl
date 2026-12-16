@@ -740,48 +740,57 @@ end
     [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
     using OrdinaryDiffEqTsit5: Tsit5
     const SII = Potts.SymbolicIndexingInterface
-    # a discretization of `FsPDE.move()` on 24 × 24 sites (`Dt(c) ~ 4Δc - 2c`, zero flux;
-    # its masked condition is not applied: a discretization has no at-init clamp)
-    struct MoveFD <: Potts.SciMLBase.AbstractDiscretization end
-    struct MoveIndex
+    # a discretization of `FsPDE.secrete()` on 24 × 24 sites (`Dt(c) ~ Δc - 0.2c + kA`, zero
+    # flux); a masked model is refused under it
+    struct SecreteFD <: Potts.SciMLBase.AbstractDiscretization end
+    struct SecreteIndex
         ins::Vector{Symbol}
     end
-    struct MoveParams
+    struct SecreteParams
         ins::Dict{Symbol, Any}
     end
-    SII.is_variable(::MoveIndex, s) = s === :c
-    SII.variable_index(::MoveIndex, s) = s === :c ? (1:576) : nothing
-    SII.variable_symbols(::MoveIndex) = [:c]
-    SII.is_parameter(ix::MoveIndex, s) = s in ix.ins
-    SII.parameter_index(ix::MoveIndex, s) = s in ix.ins ? s : nothing
-    SII.parameter_symbols(ix::MoveIndex) = ix.ins
-    SII.is_independent_variable(::MoveIndex, s) = s === :t
-    SII.independent_variable_symbols(::MoveIndex) = [:t]
-    SII.is_observed(::MoveIndex, s) = false
-    SII.is_time_dependent(::MoveIndex) = true
-    SII.constant_structure(::MoveIndex) = true
-    SII.all_variable_symbols(::MoveIndex) = [:c]
-    SII.all_symbols(ix::MoveIndex) = [:c; ix.ins; :t]
-    SII.default_values(::MoveIndex) = Dict()
-    SII.parameter_values(p::MoveParams, i::Symbol) = p.ins[i]
-    SII.set_parameter!(p::MoveParams, v, i::Symbol) = (p.ins[i] = copy(v); v)
-    function move_rhs!(du, u, p, t)
-        c, dc = reshape(u, 24, 24), reshape(du, 24, 24)
+    SII.is_variable(::SecreteIndex, s) = s === :c
+    SII.variable_index(::SecreteIndex, s) = s === :c ? (1:576) : nothing
+    SII.variable_symbols(::SecreteIndex) = [:c]
+    SII.is_parameter(ix::SecreteIndex, s) = s in ix.ins
+    SII.parameter_index(ix::SecreteIndex, s) = s in ix.ins ? s : nothing
+    SII.parameter_symbols(ix::SecreteIndex) = ix.ins
+    SII.is_independent_variable(::SecreteIndex, s) = s === :t
+    SII.independent_variable_symbols(::SecreteIndex) = [:t]
+    SII.is_observed(::SecreteIndex, s) = false
+    SII.is_time_dependent(::SecreteIndex) = true
+    SII.constant_structure(::SecreteIndex) = true
+    SII.all_variable_symbols(::SecreteIndex) = [:c]
+    SII.all_symbols(ix::SecreteIndex) = [:c; ix.ins; :t]
+    SII.default_values(::SecreteIndex) = Dict()
+    SII.parameter_values(p::SecreteParams, i::Symbol) = p.ins[i]
+    SII.set_parameter!(p::SecreteParams, v, i::Symbol) = (p.ins[i] = copy(v); v)
+    function secrete_rhs!(du, u, p, t)
+        c, dc, k = reshape(u, 24, 24), reshape(du, 24, 24), reshape(p.ins[:kA], 24, 24)
         for j in 1:24, i in 1:24
             x = c[i, j]
             lap = (i > 1 ? c[i - 1, j] : x) + (i < 24 ? c[i + 1, j] : x) +
                 (j > 1 ? c[i, j - 1] : x) + (j < 24 ? c[i, j + 1] : x) - 4x
-            dc[i, j] = 4 * lap - 2x
+            dc[i, j] = lap - 0.2x + k[i, j]
         end
         return nothing
     end
     function Potts.SciMLBase.discretize(
-            ::Potts.ModelingToolkitBase.PDESystem, ::MoveFD; inputs
+            ::Potts.ModelingToolkitBase.PDESystem, ::SecreteFD; inputs
         )
         ins = Dict{Symbol, Any}(Symbol(k) => copy(v) for (k, v) in inputs)
-        ix = MoveIndex(collect(keys(ins)))
-        f = Potts.SciMLBase.ODEFunction{true}(move_rhs!; sys = ix)
-        return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), MoveParams(ins))
+        ix = SecreteIndex(collect(keys(ins)))
+        f = Potts.SciMLBase.ODEFunction{true}(secrete_rhs!; sys = ix)
+        return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), SecreteParams(ins))
+    end
+    # the message of an `ArgumentError` thrown by `f()`
+    function arg_msg(f)
+        return try
+            f()
+            "built"
+        catch e
+            e isa ArgumentError ? sprint(showerror, e) : "wrong exception $(typeof(e))"
+        end
     end
     @testset "random defaults: a redraw runs the initialization as a build does" begin
         # six cells of kind A on the fields' lattice
@@ -887,20 +896,42 @@ end
             @test rd_same(s.prob.u0, bm(:mask, 1; replica = s.prob.replica).u0)
         end
         @test length(unique(Array(s.prob.u0.site.c) for s in ens.u)) == 3
-        # new functions: another field solver; a discretization, which applies no masked
-        # condition (a state built with it holds the declared field)
+        # new functions: another field solver; a discretization, for the unmasked
+        # `:secrete` case (its input reads the drawn column)
         be = BackwardEuler()
         q = remake(bm(:mask, 1); seed = 2, field_solver = be)
         @test rd_same(q.u0, bm(:mask, 2; field_solver = be).u0)
-        p1 = bm(:kind, 1)
-        fd = PottsProblem(
-            RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
-            discretization = MoveFD(), field_solver = Tsit5()
+        bd(seed) = PottsProblem(
+            RDMasked(; name = :rm, case = :secrete), opm, (0, 3); seed,
+            discretization = SecreteFD(), field_solver = Tsit5()
         )
-        @test Array(fd.u0.site.c) != Array(bm(:kind, 2).u0.site.c)
-        @test rd_same(
-            remake(p1; seed = 2, discretization = MoveFD(), field_solver = Tsit5()).u0,
-            fd.u0
+        @test !rd_same(bd(1).u0, bd(2).u0)
+        q = remake(
+            bm(:secrete, 1); seed = 2, discretization = SecreteFD(), field_solver = Tsit5()
+        )
+        @test rd_same(q.u0, bd(2).u0)
+        # (the remade problem is on the discretized route: an unmasked model builds the
+        # same state on both routes, its functions differ)
+        @test q.f.fingerprint == bd(2).f.fingerprint != bm(:secrete, 2).f.fingerprint
+        # a discretization is refused for a masked model (its problem would not apply the
+        # masked condition at init)
+        @test occursin(
+            "masked conditions on `c`",
+            arg_msg(
+                () -> PottsProblem(
+                    RDMasked(; name = :rm, case = :kind), opm, (0, 3); seed = 2,
+                    discretization = SecreteFD(), field_solver = Tsit5()
+                )
+            )
+        )
+        @test occursin(
+            "masked conditions on `c`",
+            arg_msg(
+                () -> remake(
+                    bm(:kind, 1); seed = 2, discretization = SecreteFD(),
+                    field_solver = Tsit5()
+                )
+            )
         )
         # masked conditions that read a parameter, each other or an aux field: a clamp run
         # again on a clamped state differs from one run on the built state
@@ -931,6 +962,26 @@ end
             p1 = bc(case, 1)
             @test rd_same(remake(p1; seed = 2).u0, bc(case, 2).u0)
         end
+        # the masked refusal comes before the aux-field one
+        @test occursin(
+            "masked conditions on `c`",
+            arg_msg(
+                () -> PottsProblem(
+                    RDClamp(; name = :rc, case = :aux), opm, (0, 3);
+                    discretization = SecreteFD(), field_solver = Tsit5()
+                )
+            )
+        )
+        # a discretization's refusal names every masked field (`u` and `w` mask each other)
+        @test occursin(
+            "masked conditions on `u`, `w`",
+            arg_msg(
+                () -> PottsProblem(
+                    RDClamp(; name = :rc, case = :mutual), opm, (0, 3);
+                    discretization = SecreteFD(), field_solver = Tsit5()
+                )
+            )
+        )
         # `prob.drawn` lists the drawn columns; no site arrays kept without a drawn column
         @test p1.drawn == [:q] && sprint(show, p1.drawn) == sprint(show, [:q])
         given = bc(:aux, 1, [opm; :q => fill(0.7, 6)])
