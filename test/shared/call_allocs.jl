@@ -70,9 +70,29 @@ function in_measured_call(a, dirs = potts_src_dirs())
     end
 end
 
+# KernelAbstractions 0.10 runs a CPU launch on the calling thread or on a thread team
+# (ThreadTeams), chosen per launch from its timings (`host_schedule`). The first team launch
+# in a world builds ThreadTeams' job closure for host launches (128 B); the first in the
+# process also creates its slots and compiles the closure's body (about 94 KB). When that
+# first team launch falls in the measured call (a lifecycle walk that a warm-up ran
+# serially but the measured step ran on the team), the call counts KernelAbstractions'
+# one-time bytes.
+# One empty CorePotts launch of more work groups than KernelAbstractions ever runs serially
+# (8192) takes the team, in the measured call's world, before the measurement. At one thread
+# there is no team.
+function warm_host_team()
+    Threads.nthreads() > 1 || return nothing
+    cp = only(m for m in values(Base.loaded_modules) if nameof(m) === :CorePotts)
+    cp.handoff_kernel!(cp.KernelAbstractions.CPU())(
+        Int32(0); ndrange = 2 * 8192 + 1, workgroupsize = 1
+    )
+    return nothing
+end
+
 # the allocations of one call of `f(args...)` that `in_measured_call` keeps. Like
 # `@allocated`, it measures that one call: warm `f` first.
 function measured_allocs(f::F, args::Vararg{Any, N}) where {F, N}
+    warm_host_team()
     Profile.Allocs.clear()
     Profile.Allocs.@profile sample_rate = 1 _measured_call(f, args...)
     r = Profile.Allocs.fetch()
