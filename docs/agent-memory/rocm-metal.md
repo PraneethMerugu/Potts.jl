@@ -9,7 +9,7 @@ Hardware details, backend workarounds, and KA 0.10 migration conditions.
 
 ## 2. ROCm / AMDGPU Specifics
 
-- **`ROCmDeviceLibs_jll` 7.0 `double` bug (`D-256` item 4):** Held at `~6.2.1` on KA 0.9 because 7.0 injects `double` into device IR. Resolved by the KA 0.10 port (`feat/ka010-port`, `D-403`: `AMDGPU 2.13`, no `ROCmDeviceLibs_jll`).
+- **`ROCmDeviceLibs_jll` 7.0 `double` bug (`D-295`):** Held at `~6.2.1` on KA 0.9 because 7.0 injects `double` into device IR. Resolved by the KA 0.10 port (`feat/ka010-port`, `D-403`: `AMDGPU 2.13`, no `ROCmDeviceLibs_jll`).
 - **`DeviceIRScan` (`test/shared/device_ir_scan.jl`):** Matches gensymmed ReTestItems modules `r"DeviceIR(?:#\d+\")?\.gpu_devir_"`. `device_coverage.jl` runs only on an unfiltered ROCm run: at the end of `GROUP=GPU` when no name pattern, tags, file or shard narrows the items, and once after the gate's `GPU` lanes. A filtered run logs one line that says why it did not run. The runner sets `POTTS_TEST_FILTERED`, and on a filtered run the scan's "at least one kernel" assertion becomes `@test_skip` when no kernel of the suite compiled (`test/README.md`, `#199`).
 - **ROCm `small-folds` miscompile (`W0.5`):** Guarded keep-first loop (`cnt == 0 || isless(...)`) miscompiled on ROCm; avoided with a branch-free step (`~/lpwork/small-folds/rocm_min.jl` reproducer—retest after KA 0.10 / AMDGPU upgrade).
 - **ROCm F3-23 r1 & MERKS `QuasiSteady` (`D-276`, `D-278`):** `F3-23 r1` aligns with lockless checkerboard (`recompute rtol 1e-5` + σ-conditional bitwise checks); small `12×12` MERKS `QuasiSteady` fixtures must pass `:V₀ => 9.0` (or use `≥ 24×24` lattice) so cells don't consume 100% of ECM sites and make `0 = r(c)` singular (`merks-quasisteady-needs-ecm`).
