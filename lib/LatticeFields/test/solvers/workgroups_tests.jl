@@ -75,7 +75,9 @@ end
         # and SPIR-V validation refuses the kernel. A backend bug, on this test-only path:
         # the solvers on `KA.CPU()` take the host path (`Exec.ishost`). The item passes
         # again (an unexpected pass) once a fixed backend ships.
-        broken = pkgversion(KA) >= v"0.10"
+        # With `--check-bounds=yes` (`check_bounds == 1`) the kernel compiles and the item
+        # passes (CI's check-bounds job), likely as the checks stop the loop unswitching.
+        broken = pkgversion(KA) >= v"0.10" && Base.JLOptions().check_bounds != 1
         for (case, kw) in (
                 (named_case("disk128", 0.022), (;)),
                 (named_case("per128", 0.022), (;)),
