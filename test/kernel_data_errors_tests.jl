@@ -110,7 +110,7 @@ end
         Potts.SciMLBase.ReturnCode.Success
 end
 
-@testitem "kernel data errors on the device" setup = [KernelDataSetup] tags = [
+@testitem "kernel data errors on the device" setup = [GpuSetup, KernelDataSetup] tags = [
     :potts, :gpu, :device, :kernel_data,
 ] begin
     using Potts, Test

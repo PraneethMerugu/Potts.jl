@@ -83,11 +83,20 @@ function _kernel_data_message(@nospecialize(err))
     return nothing
 end
 
-# the innermost frame of the compiler's backtrace: the code that reads the global
+# the innermost frame of the compiler's backtrace outside Julia's Base and standard
+# libraries: the user code that reads the global (a constant array is read inside Base's
+# `getindex`), or the innermost frame if every frame is Julia's
 function _kernel_where(bt)
     isempty(bt) && return ""
-    fr = first(bt)
+    i = findfirst(fr -> !_julia_frame(fr), bt)
+    fr = bt[something(i, firstindex(bt))]
     return " (in `$(fr.func)` at $(Base.contractuser(string(fr.file))):$(fr.line))"
+end
+# Base's files print as `./name.jl`; Base and the standard libraries live under
+# `share/julia`
+function _julia_frame(fr)
+    f = string(fr.file)
+    return startswith(f, "./") || occursin(joinpath("share", "julia", ""), f)
 end
 
 # The first field, depth first through tuples, named tuples and the launch types of
