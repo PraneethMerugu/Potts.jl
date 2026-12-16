@@ -351,18 +351,41 @@ end
     )
 end
 
+# Element `i` of the windowed search's scratch (an `MVector` of a bits type), read and
+# written as `MVector` does. Its own bounds error takes the vector, and PoCL's device
+# `throw_boundserror` is not inlined, so under `--check-bounds=yes` (which ignores
+# `@inbounds`) the scratch escapes and is heap-allocated, and a kernel heap allocation fails
+# on PoCL. This check passes the range (a bits value) instead: the scratch stays on the
+# stack in every mode, and `@inbounds` at the call removes the check as for `MVector`.
+Base.@propagate_inbounds function _sget(v::MVector{L, T}, i::Int) where {L, T}
+    @boundscheck checkbounds(1:L, i)
+    p = Base.unsafe_convert(Ptr{T}, pointer_from_objref(v))
+    return GC.@preserve v unsafe_load(p, i)
+end
+Base.@propagate_inbounds function _sset!(v::MVector{L, T}, x, i::Int) where {L, T}
+    @boundscheck checkbounds(1:L, i)
+    p = Base.unsafe_convert(Ptr{T}, pointer_from_objref(v))
+    GC.@preserve v unsafe_store!(p, x, i)
+    return nothing
+end
+
 # i < 32 length(v)
-@inline _bit(v, i::Int) = (@inbounds(v[(i >> 5) + 1]) >> (i & 31)) & UInt32(1) != 0
+@inline _bit(v, i::Int) = (@inbounds(_sget(v, (i >> 5) + 1)) >> (i & 31)) & UInt32(1) != 0
 # bounds: i < 32 length(v), as for `_bit`
-@inline _setbit!(v, i::Int) = (@inbounds(v[(i >> 5) + 1] |= UInt32(1) << (i & 31)); nothing)
+@inline function _setbit!(v, i::Int)
+    w = (i >> 5) + 1
+    @inbounds _sset!(v, _sget(v, w) | UInt32(1) << (i & 31), w)
+    return nothing
+end
 
 """
 The windowed decision for the losing cell `c` (`GLOBAL_PASS`, `GLOBAL_WINDOW` or
 `GLOBAL_REFUSED`): its touches are connected through its own sites other than x inside the
 box |Δ| ≤ W round x; otherwise a touching piece that stays inside the box is a true split
 (refused), and if every one leaves it the copy is refused for want of window. The stack and
-the visited bits are `MVector`s sized by `CAP` (no allocation, device-safe). `CAP` bounds
-the box (`_box_size`); a larger box is refused for want of window.
+the visited bits are `MVector`s sized by `CAP`, read and written through `_sget`/`_sset!`
+(no allocation, device-safe, also under `--check-bounds=yes`). `CAP` bounds the box
+(`_box_size`); a larger box is refused for want of window.
 """
 function _keeps_window(
         σ, lat::Lattice{N}, x, t::Int, c, touch::UInt32,
@@ -400,10 +423,10 @@ function _keeps_window(
         found += 1
         top = 1
         # each box site enters once: top ≤ CAP
-        @inbounds stack[1] = I(linear_index(lat, y0))
+        @inbounds _sset!(stack, I(linear_index(lat, y0)), 1)
         escaped = false
         while top > 0
-            s = Int(@inbounds stack[top])
+            s = Int(@inbounds _sget(stack, top))
             top -= 1
             xs = coordinates(lat, s)
             for o in offs
@@ -420,7 +443,7 @@ function _keeps_window(
                 _setbit!(seen, i)
                 _bit(tmark, i) && (found += 1)
                 top += 1
-                @inbounds stack[top] = I(r)
+                @inbounds _sset!(stack, I(r), top)
             end
         end
         first && found == ntouch && return GLOBAL_PASS
