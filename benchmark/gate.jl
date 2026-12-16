@@ -22,11 +22,11 @@
 # `update`s only its own tables; a slow row is flagged `A/B`.
 #
 # On a machine that pins (the NucBox), the gate re-runs itself pinned to one reserved
-# logical CPU (`machine.jl`). Run it alone on the machine (on the Mac under
-# `tools/exclusive.sh`): it runs single-threaded, because a threaded KernelAbstractions
-# launch allocates a fixed few KB for its tasks, which would hide per-site allocations, and
-# one thread gives steadier timings. Its Tuple type cache is seeded like an A/B side
-# (D-145).
+# logical CPU, and on a device also to its SMT siblings (`machine.jl`, `timed_cpus`). Run
+# it alone on the machine (on the Mac under `tools/exclusive.sh`): it runs single-threaded,
+# so that what a threaded KernelAbstractions launch allocates (#240) cannot hide per-site
+# allocations, and one thread gives steadier timings. Its Tuple type cache is seeded like
+# an A/B side (D-145).
 #
 # On a device backend `step!` only enqueues kernels, so every device timing is `step!`
 # followed by a wait for the device (`device_sync`: `KernelAbstractions.synchronize`), and
