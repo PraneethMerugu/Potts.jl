@@ -25,8 +25,8 @@ function compiles(f)
     return instances() - c0
 end
 
-# Checked on KA 0.9.43: a static ndrange is part of the kernel type,
-# so each distinct ndrange is expected to be its own compile; a dynamic one is not.
+# A static ndrange is part of the kernel type, so each distinct ndrange is expected to be
+# its own compile; a dynamic one is not (the compile item asserts both).
 const NDRANGE_COMPILES = Dict{Symbol, Vector{Int}}()
 include("shared/export_all.jl")
 end
