@@ -857,6 +857,10 @@ setf(sd, n, fs...) = write(joinpath(sd, n * ".txt"), join(fs, " "))
     @testset "gate.jl with a mocked measure" begin
         G = Core.eval(Main, :(module GateMock end))
         Base.include(G, joinpath(REPO, "benchmark", "gate.jl"))
+        # TEMPORARY (D-403): a ROCm base older than AMDGPU 2.13 spins, nothing else does
+        @test G.spins_for("rocm", v"2.8.0") && G.spins_for("rocm", v"2.12.9")
+        @test !G.spins_for("rocm", v"2.13.0") && !G.spins_for("rocm", v"2.13.1")
+        @test !G.spins_for("metal", v"1.0.0") && !G.spins_for("", nothing)
         Core.eval(
             G, quote
                 const MOCK = Ref{Any}(nothing)

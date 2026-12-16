@@ -61,6 +61,9 @@ function load_device!(dev = DEVICE)
     end
     isdefined(@__MODULE__, :PottsDevices) ||
         include(joinpath(@__DIR__, "..", "test", "shared", "devices.jl"))
+    # `PottsDevices` may be defined by the include above: read it in the latest world
+    devpkg = Base.invokelatest(() -> PottsDevices.device_package())
+    spins_for(dev, pkgversion(devpkg)) && define_spin!(devpkg)
     _DEVICE_LOADED[] = true
     return nothing
 end
@@ -349,9 +352,43 @@ function warm_allocs(integ)
 end
 
 # Wait for all work queued on a device backend: `KernelAbstractions.synchronize`, on every
-# backend (D-403). (Until AMDGPU 2.13 the ROCm wait was a `hipStreamQuery` spin here:
-# AMDGPU's old default wait woke up through a HIP host callback, a few ms late; D-179.)
+# backend (D-403), except a ROCm run on AMDGPU older than 2.13 (below). (Until AMDGPU 2.13
+# the ROCm wait was a `hipStreamQuery` spin here: AMDGPU's old default wait woke up through
+# a HIP host callback, a few ms late; D-179.)
 device_sync(backend) = (KernelAbstractions.synchronize(backend); nothing)
+
+# TEMPORARY (D-403, coordinator ruling D3(b), 2026-12-15). An A/B runs this checkout's
+# harness for every side, each in its own environment. A base older than AMDGPU 2.13 (any
+# base that predates the KernelAbstractions 0.10 merge) would be waited on with that
+# version's default synchronize, the slow wake-up of D-179, which slows the base and hides
+# the candidate's regressions. So the ROCm wait of such a base spins on `hipStreamQuery`,
+# as its own harness did. Delete `spins_for`, `define_spin!` and `SPIN_TIMEOUT` (and
+# their test in `test/ab_harness.jl`) once no A/B base predates the merge.
+const SPIN_TIMEOUT = 120.0
+"""Whether the device wait of a run on device `dev` with device package version `version`
+spins (ROCm with AMDGPU older than 2.13)."""
+spins_for(dev, version) = dev == "rocm" && version !== nothing && version < v"2.13"
+function define_spin!(amdgpu)
+    @eval @__MODULE__() function device_sync(::$(amdgpu).ROCBackend)
+        s = $(amdgpu).stream()
+        t0 = time_ns()
+        k = 0
+        while !$(amdgpu).HIP.isdone(s)
+            ccall(:jl_cpu_pause, Cvoid, ())
+            ccall(:jl_gc_safepoint, Cvoid, ())
+            k += 1
+            if k & 0x3fff == 0
+                yield()
+                time_ns() - t0 > SPIN_TIMEOUT * 1.0e9 &&
+                    error("ROCm stream not done after $(SPIN_TIMEOUT) s")
+            end
+        end
+        $(amdgpu).synchronize(; blocking = true)
+        return nothing
+    end
+    @info "device_sync: AMDGPU $(pkgversion(amdgpu)) < 2.13, the wait spins (D-403)"
+    return nothing
+end
 if !isempty(DEVICE) && get(ENV, "POTTS_DEFER_DEVICE", "") != "1"
     load_device!(DEVICE)
 end
