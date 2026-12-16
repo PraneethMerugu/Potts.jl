@@ -82,13 +82,21 @@ end
 ] tags = [:potts, :kernel_data] begin
     using Potts, Test
     using Potts: CorePotts
+    # The energy runs first in the sweep kernel of `step!`, so `init` succeeds. A trigger
+    # runs in the lifecycle kernels, which `init` launches when it sizes their work groups
+    # (`_kernel_groupsize`), so `init`'s handler raises the error.
     cases = (
-        ("the energy, CheckerboardCPM", KdEnergy(; name = :e), CheckerboardCPM()),
-        ("a lifecycle trigger, SequentialCPM", KdTrigger(; name = :t), SequentialCPM()),
-        ("a lifecycle trigger, CheckerboardCPM", KdTrigger(; name = :t), CheckerboardCPM()),
+        ("the energy, CheckerboardCPM", KdEnergy(; name = :e), CheckerboardCPM(), false),
+        ("a trigger, SequentialCPM", KdTrigger(; name = :t), SequentialCPM(), true),
+        ("a trigger, CheckerboardCPM", KdTrigger(; name = :t), CheckerboardCPM(), true),
     )
-    @testset "$label" for (label, sys, alg) in cases
+    @testset "$label" for (label, sys, alg, at_init) in cases
         prob = kd_problem(sys)
+        if at_init
+            @test kd_error(() -> init(prob, alg)) isa CorePotts._KernelDataError
+        else
+            @test init(prob, alg) isa CorePotts.PottsIntegrator
+        end
         for run in (() -> solve(prob, alg), () -> (i = init(prob, alg); step!(i); step!(i)))
             err = kd_error(run)
             @test err isa CorePotts._KernelDataError
