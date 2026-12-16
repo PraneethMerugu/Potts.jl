@@ -87,14 +87,20 @@
         )
     end
     # an algebraic variable that reads a descriptor stands for its definition: refused, and
-    # the message names the variable
+    # the message names the variable. An algebraic variable is read bare (`y[owner]` is
+    # refused earlier, as an indexed read of an algebraic variable).
     @testset "a descriptor read through an algebraic variable" begin
-        body = quote
-            contacts => 0.5 * y[owner] * (kind != neighbor_kind)
-        end
         extra = (:(@variables y(cell) = 0.0), :(@equations y ~ eccentricity))
-        @test refused(body, :eccentricity, "a contact term"; extra)
-        @test says(lag_refusal(body; extra), "algebraic variable `y ~")
+        contact = quote
+            contacts => 0.5 * y * (kind != neighbor_kind)
+        end
+        site = quote
+            sites => 0.5 * y * (owner > 0)
+        end
+        for (body, what) in ((contact, "a contact term"), (site, "a site term"))
+            @test refused(body, :eccentricity, what; extra)
+            @test says(lag_refusal(body; extra), "algebraic variable `y ~")
+        end
     end
     # on a 3D lattice the lag and cell-term alternatives refuse `orientation` too: the
     # dimension error comes first
