@@ -7543,6 +7543,7 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
   - Each constructor refuses an explicit 1 lane on the CPU with an `ArgumentError` that names the bug. Both types are internal, so this is not an API change.
   - GPU lane counts and the `Val(1)` methods do not change. `POCL_WORK_GROUP_METHOD=cbs` is not used, because it changes every kernel.
   - Tests check the scan and compaction against the serial reference with more lanes than words, at capacities 1, 2, 31, 32 and 33 on the CPU. A lifecycle run with a capacity of 32 or less must give the reference's allocation counts and divisions.
+  - The floor is a precaution, not a fix for an observed wrong result. The bug is present in pocl_standalone_jll 7.2.3+9: the upstream reproducer fails. But our scan, count and walk kernels at 1 lane gave the reference results (scan sizes 1 to 100003; lifecycle capacities 12 to 79). The floor guards against a later kernel or PoCL change that would trigger the bug.
 - **Deep copies (CPU).** On the CPU, KernelAbstractions 0.10 converts an `Array` launch argument to a raw pointer (`CLDeviceArray`). A cache that converts its arguments once would make a deep copy write into the original's arrays.
   - `deepcopy_internal` methods for the checkerboard cache, the lifecycle pipeline and the convert pipeline give the copy a task that is never current. The copy therefore converts its arguments again at its first launch.
   - `AllocationScan` converts again at copy time. `SiteWalk` is converted again by the pipeline that owns it.
