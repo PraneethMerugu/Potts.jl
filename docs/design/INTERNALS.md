@@ -2,7 +2,7 @@
 
 Companion to `MONOREPO_MIGRATION_PLAN.md`. This is the concrete design an implementer
 follows. Versions: Julia ≥ 1.12, SciMLBase 3, ModelingToolkitBase 1, Symbolics 7,
-KernelAbstractions 0.9, RuntimeGeneratedFunctions 0.5.
+KernelAbstractions 0.10, RuntimeGeneratedFunctions 0.5.
 
 ```
 Potts (symbolic)          lib/CorePotts (numerical)
