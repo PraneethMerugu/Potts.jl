@@ -124,6 +124,7 @@ eval(Expr(:public, MODEL_COMPILER_INTERFACE...))
 
 include("rng.jl")
 include("launch_args.jl")
+include("kernel_errors.jl")
 include("paired_words.jl")
 include("lattice.jl")
 include("piff.jl")

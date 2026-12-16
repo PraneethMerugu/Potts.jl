@@ -311,7 +311,9 @@ The model, as plain Julia functions: the numerical analogue of `ODEFunction`.
 The per-copy functions take `(st, p, prop, ctx)`: the state, the parameters, the
 [`Proposal`](@ref) and the context, which holds the lattice and the relations. Symbolic
 models (`Potts.PottsProblem`) generate these functions; hand-written functions work the
-same way.
+same way. Under [`CheckerboardCPM`](@ref) the copy-step functions and `track` run in a
+kernel on every backend, the CPU included: they take plain data, constant globals, or `p`,
+and must not capture a host object or change host state.
 
 [`CheckerboardCPM`](@ref) spaces its blocks by `footprint`. It widens that spacing to the
 contact relation and to any relation in the problem that reaches farther. A symbolic layer

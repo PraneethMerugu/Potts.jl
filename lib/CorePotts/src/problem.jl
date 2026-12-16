@@ -892,7 +892,16 @@ function CommonSolve.init(prob::PottsProblem, alg::AbstractCPMAlgorithm; kwargs.
     haskey(call, :initializealg) && _check_initializealg(prob, call.initializealg)
     kw = _merge_kwargs(_without_init(prob.kwargs), _without_init(call))
     _check_keywords(kw, prob)
-    return _init_kw(prob, alg; kw...)
+    # a kernel that breaks the plain-data rule fails here at its first launch (D-403)
+    kerr = nothing
+    try
+        return _init_kw(prob, alg; kw...)
+    catch err
+        # past an inference barrier, so JET's `@test_opt` on `step!` skips the cold code
+        kerr = Base.invokelatest(_kernel_data_error, err, catch_backtrace())
+        kerr === nothing && rethrow()
+    end
+    throw(kerr)
 end
 
 function _init_kw(
@@ -1620,7 +1629,22 @@ function _status_code(st::UInt32)
     end
 end
 
+# A kernel that breaks the plain-data rule fails at its first launch, which may come at any
+# MCS (a division rule's at the first division): the public `step!` turns that error into a
+# `_KernelDataError` (D-403). One handler per call, no allocation; `solve!` steps through
+# `_step!` and catches in its own handler.
 function CommonSolve.step!(integ::PottsIntegrator)
+    kerr = nothing
+    try
+        return _step!(integ)
+    catch err
+        # past an inference barrier, so JET's `@test_opt` on `step!` skips the cold code
+        kerr = Base.invokelatest(_kernel_data_error, err, catch_backtrace())
+        kerr === nothing && rethrow()
+    end
+    throw(kerr)
+end
+function _step!(integ::PottsIntegrator)
     integ.retcode == SciMLBase.ReturnCode.Default ||
         throw(ArgumentError("integrator finished with retcode $(integ.retcode); call \
             `reinit!(integ)` to reset it before stepping again"))
@@ -2033,17 +2057,22 @@ function CommonSolve.solve!(integ::PottsIntegrator)
     return _solve!(integ)
 end
 function _solve!(integ::PottsIntegrator)
+    kerr = nothing
     try
         while integ.t < _final_stop(integ) && integ.retcode == SciMLBase.ReturnCode.Default
-            step!(integ)
+            _step!(integ)
         end
         _finish!(integ)
     catch err
         # a failed or interrupted run: callbacks that hold a file close it (frames.jl;
-        # `_abort_frames!` logs its own errors, so this run's error is the one raised)
+        # `_abort_frames!` logs its own errors, so this run's error is the one raised); a
+        # kernel that breaks the plain-data rule raises a `_KernelDataError` (D-403)
         _each(_abort_callback!, integ.callbacks)
-        rethrow()
+        # past an inference barrier, so JET's `@test_opt` on `step!` skips the cold code
+        kerr = Base.invokelatest(_kernel_data_error, err, catch_backtrace())
+        kerr === nothing && rethrow()
     end
+    kerr === nothing || throw(kerr)
     return PottsSolution(integ)
 end
 
