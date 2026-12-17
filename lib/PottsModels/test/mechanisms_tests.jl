@@ -298,7 +298,8 @@ end
         @test all(>(h0 + 0.2), sorted([0 16 16; 16 14 2; 16 2 14]))
 
         # at T → 0 only non-increasing copies are accepted: H never rises, for either
-        # algorithm (for checkerboard this checks that same-color copies' ΔH add up exactly)
+        # algorithm (for checkerboard on one thread this checks that same-color copies' ΔH
+        # add up exactly)
         cold = PottsProblem(
             GranerGlazier(; name = :gg), [
                 ownership => σ, kind => k, :T => 1.0e-9,
@@ -310,7 +311,11 @@ end
                 ),
             )
             Hs = [total_energy(cold, u) for u in solve(cold, alg; saveat = 1:20).u]
-            @test all(diff(Hs) .<= 1.0e-9)
+            # CheckerboardCPM at more than one thread runs a phase's workgroups at once and
+            # reads cells live (D-370), so two copies that grow one cell can raise H: there
+            # it gets the 1 % bound of the checkerboard tests (D-403)
+            exact = alg isa SequentialCPM || Threads.nthreads() == 1
+            @test all(diff(Hs) .<= (exact ? 1.0e-9 : 0.01 * (Hs[1] - Hs[end])))
             @test Hs[end] < Hs[1]
         end
     end
