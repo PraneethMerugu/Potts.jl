@@ -206,8 +206,9 @@ end
         # CheckerboardCPM need not repeat run to run at more than one thread (D-403)
         repeats = alg isa SequentialCPM || Threads.nthreads() == 1
         # precondition
-        repeats &&
-            @test all(Array(a.ownership) == Array(b.ownership) for (a, b) in zip(su.u, sf.u))
+        repeats && @test all(
+            Array(a.ownership) == Array(b.ownership) for (a, b) in zip(su.u, sf.u)
+        )
         for k in 2:11
             if repeats
                 a, b = su.u[k], sf.u[k]
