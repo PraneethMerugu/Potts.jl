@@ -433,11 +433,14 @@ See also [`principal_moments`](@ref), [`cell_shape`](@ref).
 @inline function covariance(::Type{T}, cell, c, ::Val{N}) where {T, N}
     # bounds: c is a cell id ≤ capacity; p ≤ npairs(N) rows of m2
     V = T(@inbounds cell.volume[c])
-    return ntuple(Val(npairs(N))) do p
+    # an inlined closure: its environment holds `cell`, which then stays off the stack of
+    # the checkerboard's block kernel (D-403)
+    @inline function entry(p)
         d, e = _unpair(N, p)
-        T(@inbounds cell.m2[p, c]) / V -
+        return T(@inbounds cell.m2[p, c]) / V -
             T(@inbounds cell.m1[d, c]) * T(@inbounds cell.m1[e, c]) / V^2
     end
+    return ntuple(entry, Val(npairs(N)))
 end
 @inline function _unpair(N, p)
     d = 1
@@ -650,10 +653,13 @@ See also [`major_length`](@ref).
     V > 0 || return zero(T)
     δ = V == 1 && s > 0 ? ntuple(_ -> 0, Val(N)) : min_image(l, x, anchor(cell, c, Val(N)))
     m1 = ntuple(d -> T(@inbounds(cell.m1[d, c]) + s * δ[d]), Val(N))
-    C = ntuple(Val(npairs(N))) do p
+    # an inlined closure: its environment holds `cell` (D-403, as in `covariance`)
+    @inline function entry(p)
         d, e = _unpair(N, p)
-        (T(@inbounds(cell.m2[p, c]) + s * δ[d] * δ[e])) / T(V) - m1[d] * m1[e] / T(V)^2
+        return (T(@inbounds(cell.m2[p, c]) + s * δ[d] * δ[e])) / T(V) -
+            m1[d] * m1[e] / T(V)^2
     end
+    C = ntuple(entry, Val(npairs(N)))
     return _major_length(l, C)
 end
 
