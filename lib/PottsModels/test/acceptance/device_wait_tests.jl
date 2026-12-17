@@ -59,10 +59,12 @@
 #      `current_state(integ)` of an independent run stepped to the same MCS. A stale read (a
 #      copy not waited for) or a wait that changed work would show up here. A wait cannot
 #      change the trajectory, so equality with the pre-change code follows: the trajectory
-#      is the kernels', and they are not touched by this item. On the device backend, every
-#      gate case (`benchmark/gate.jl`, Float32 checkerboard; D-271, not reproducible there):
-#      the save times asked for, the state moves, and every saved state and the unsaved end
-#      state are consistent in themselves (tracked volumes equal the site counts of σ).
+#      is the kernels', and they are not touched by this item. CheckerboardCPM at more than
+#      one thread need not repeat run to run (D-403), so it gets the device checks below.
+#      On the device backend, every gate case (`benchmark/gate.jl`, Float32 checkerboard;
+#      D-271, not reproducible there): the save times asked for, the state moves, and every
+#      saved state and the unsaved end state are consistent in themselves (tracked volumes
+#      equal the site counts of σ).
 #  (A) Allocations: a warm `_device_wait` allocates 0 bytes on the CPU and on ROCm, idle and
 #      with work in flight; on Metal it allocates no more than `KernelAbstractions.
 #      synchronize` (Metal.jl's own wait allocates ~240 B). (A warm `step!` stays
@@ -296,7 +298,12 @@ end
             mk = Dict(cases(Float64, (0, 10^6)))
             prob = mk["graner_glazier_72"]()
             for alg in (CheckerboardCPM(), SequentialCPM())
-                ok = results_unchanged(prob, alg, nothing)
+                # CheckerboardCPM need not repeat run to run at more than one thread (D-403)
+                ok = if alg isa SequentialCPM || Threads.nthreads() == 1
+                    results_unchanged(prob, alg, nothing)
+                else
+                    saves_consistent(prob, alg, WAIT_KA.CPU())
+                end
                 @test all(ok)
             end
         end

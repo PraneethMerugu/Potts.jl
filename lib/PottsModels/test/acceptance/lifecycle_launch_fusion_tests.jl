@@ -5,13 +5,15 @@
 #  (a) The fused `Lifecycle.before` cell update runs once per checked MCS. Oracle: the
 #      unfused twin of the same problem (`before = nothing`, the update as the last
 #      after-MCS `CellPhase`, D-101's construction).
-#        - fused  ==  unfused: equal in σ, every cell column and the model state (CPU);
+#        - fused  ==  unfused: equal in σ, every cell column and the model state (CPU, one
+#          thread);
 #        - the trackers equal a recount from σ (centroid and covariance of every live
 #          cell), and every run counts each division once; the fused problem really is
 #          fused.
 #      Negative control: a twin that applies the update twice at one MCS differs from the
 #      fused run, so the comparison detects a double application. A device (POTTS_GPU
-#      set): the same, without the comparison of the two runs (D-271).
+#      set) or the CPU at more than one thread: the same, without the comparisons of two
+#      runs (D-271, D-403); each CPU run still divides.
 #  (b) `generated_code(sys)` shows the lifecycle as Potts builds it. Contract: the result
 #      has a field `lifecycle`, `nothing` for a model without divisions, else a NamedTuple
 #      with at least `trigger` (the trigger's expression) and `before` (the expression of
@@ -208,11 +210,14 @@ function check_before(name, prob; backend = nothing)
     @test prob.f.lifecycle.before !== nothing                     # the problem is fused
     fa = lifecycle_run(prob; backend)
     un = lifecycle_run(unfuse(prob); backend)
-    # a device checkerboard is not reproducible (D-271): its runs are compared only through
-    # the recount below; the CPU runs (phases inline) carry the comparison
-    if backend === nothing
+    # a device checkerboard is not reproducible (D-271), nor a CPU one at more than one
+    # thread (D-403): those runs are checked only through the recount below; CPU runs on
+    # one thread carry the comparison
+    if backend === nothing && Threads.nthreads() == 1
         @test same(fa, un)
         @test fa.stats.lifecycle.divisions == un.stats.lifecycle.divisions > 0
+    elseif backend === nothing
+        @test fa.stats.lifecycle.divisions > 0 && un.stats.lifecycle.divisions > 0
     end
     @test trackers_exact(fa, prob.lattice) && trackers_exact(un, prob.lattice)
     # each run counts the divisions it made, once
@@ -235,24 +240,27 @@ end
                 end
             end
             # negative control: applying the update twice at one MCS is detected by the
-            # comparison
-            prob = remake(last(cases(Float64)[1]); seed = 1)
-            fa = lifecycle_run(prob)
-            at = first(prob.tspan) + 1
-            up = prob.f.lifecycle.before
-            function twice(st, p, ctx, key, mcs, c)
-                mcs == at && up(st, p, ctx, key, mcs, c)
-                return nothing
+            # comparison, which needs runs that repeat (one thread, D-403)
+            if Threads.nthreads() == 1
+                prob = remake(last(cases(Float64)[1]); seed = 1)
+                fa = lifecycle_run(prob)
+                at = first(prob.tspan) + 1
+                up = prob.f.lifecycle.before
+                function twice(st, p, ctx, key, mcs, c)
+                    mcs == at && up(st, p, ctx, key, mcs, c)
+                    return nothing
+                end
+                dbl = lifecycle_run(unfuse(prob; extra = (CorePotts.CellPhase(twice),)))
+                @test !same_but_trackers(fa, dbl)
+                # control of the control: the wrapper is inert at an MCS the run never
+                # reaches
+                function never(st, p, ctx, key, mcs, c)
+                    mcs == -7 && up(st, p, ctx, key, mcs, c)
+                    return nothing
+                end
+                inert = lifecycle_run(unfuse(prob; extra = (CorePotts.CellPhase(never),)))
+                @test same(fa, inert)
             end
-            dbl = lifecycle_run(unfuse(prob; extra = (CorePotts.CellPhase(twice),)))
-            @test !same_but_trackers(fa, dbl)
-            # control of the control: the wrapper is inert at an MCS the run never reaches
-            function never(st, p, ctx, key, mcs, c)
-                mcs == -7 && up(st, p, ctx, key, mcs, c)
-                return nothing
-            end
-            inert = lifecycle_run(unfuse(prob; extra = (CorePotts.CellPhase(never),)))
-            @test same(fa, inert)
         end
 
         if ON_DEVICE
