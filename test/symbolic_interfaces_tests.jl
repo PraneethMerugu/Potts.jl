@@ -387,10 +387,10 @@ end
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    # 3403 cells on 256²: 32 × 32 = 1024 blocks per phase, four workgroups of 256, so the
-    # threads run concurrently and read the store and the moments live (D-370: exact only
-    # on one thread or for a phase of at most 256 blocks, otherwise within 1 % of the energy
-    # change). Measured 2026-12-10: the accepted ΔH within 2e-12 of the change.
+    # 3403 cells on 256²: 32 × 32 = 1024 blocks per phase, many CPU workgroups (D-403), so
+    # the threads run concurrently and read the store and the moments live (D-370: exact
+    # only on one thread, otherwise within 1 % of the energy change). Measured 2026-12-10,
+    # with workgroups of 256: the accepted ΔH within 2e-12 of the change.
     σ = tiling((256, 256))
     n = Int(maximum(σ))
     prob = PottsProblem(

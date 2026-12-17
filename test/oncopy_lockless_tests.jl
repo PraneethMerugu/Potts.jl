@@ -80,7 +80,7 @@ end
 # Two layouts:
 # - `:stripes`, for the sums: two cells in vertical stripes 2 sites wide. Every site is on
 #   a boundary, so every block of every phase copies into one of the two cells: about
-#   9000 copies into each cell per MCS (four CPU workgroups; many device lanes). The
+#   9000 copies into each cell per MCS (many CPU workgroups; many device lanes). The
 #   volumes swing by about ±1500, so `r` leaves the float range here and is not checked.
 # - `:tiles`, for `r`: four 128² cells tile the lattice, about 350 copies into each cell
 #   per MCS. Within an MCS, `r`'s exponent follows the volume change, plus the copies
@@ -299,7 +299,7 @@ end
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
     using Potts
-    # four workgroups per phase on four threads: copies into one cell commit at once
+    # many workgroups per phase on four threads: copies into one cell commit at once
     sums = solve(ocl_counters_problem(:stripes; mcs = 40), CheckerboardCPM(); saveat = 1)
     @test Symbol(sums.retcode) === :Success
     @test all(m -> isempty(m.sum) && isempty(m.net), ocl_counter_misses(sums))
