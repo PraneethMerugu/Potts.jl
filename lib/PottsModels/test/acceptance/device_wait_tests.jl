@@ -279,7 +279,7 @@ include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
 @testitem "device wait: the library's device wait" setup = [DeviceWaitSetup] tags = [
-    :pottsmodels, :acceptance, :device,
+    :pottsmodels, :acceptance, :device, :one_thread,
 ] begin
     @testset "device wait: the library's device wait" begin
         @testset "(W) the helper exists, is internal, and waits on the CPU" begin

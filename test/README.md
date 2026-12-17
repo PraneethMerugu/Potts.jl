@@ -326,6 +326,9 @@ environment, which loads `test/runner/session.jl` with its first `ex`, then call
   that compiled the kernels.
 - `:multithreaded`: an item that needs four threads; only a group that names this tag runs
   it.
+- `:one_thread`: a PottsModels item whose exact or cross-run `CheckerboardCPM` checks run
+  only on one thread (D-403); the group `PottsModels_one_thread` runs these items, and CI
+  runs it with `julia -t 1`. The other groups run them too.
 - `:timing`, `:subprocess`: they run in the second pass.
 
 An item with `:gpu` or `:gpu_only` runs only when a device is selected (`POTTS_GPU` set, or

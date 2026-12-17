@@ -262,7 +262,9 @@ end
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
-@testitem "Graner–Glazier" setup = [MechanismsSetup] tags = [:pottsmodels, :core] begin
+@testitem "Graner–Glazier" setup = [MechanismsSetup] tags = [
+    :pottsmodels, :core, :one_thread,
+] begin
     @testset "Graner–Glazier" begin
         σ, k = graner_glazier_state()
         # dark–light fraction of cell–cell Moore bonds

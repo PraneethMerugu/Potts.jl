@@ -194,7 +194,7 @@ end
 @testitem "integral fold hoist: factored and unfactored integrals agree" setup = [
     IntegralFoldHoistSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :one_thread,
 ] begin
     # --------------------------------------------------------------------------------------
     # 1. Equal results

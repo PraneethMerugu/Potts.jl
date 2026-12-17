@@ -23,6 +23,9 @@ env = { GROUP = "gpu" }
 [test.profiles.guardrails]
 env = { GROUP = "guardrails" }
 
+[test.profiles.one_thread]
+env = { GROUP = "one_thread" }
+
 [test.profiles.qa]
 env = { GROUP = "qa" }
 

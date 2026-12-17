@@ -230,7 +230,7 @@ end
 @testitem "lifecycle launch fusion: lifecycle follow-ups" setup = [
     LifecycleLaunchFusionSetup,
 ] tags = [
-    :pottsmodels, :acceptance, :device,
+    :pottsmodels, :acceptance, :device, :one_thread,
 ] begin
     @testset "lifecycle launch fusion: lifecycle follow-ups" begin
         @testset "(a) the fused update equals its unfused twin (CPU)" begin
