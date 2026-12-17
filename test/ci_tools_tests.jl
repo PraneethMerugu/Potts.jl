@@ -202,8 +202,8 @@ end
         Set(["PottsModels", "Potts", "Multithreaded"])
     @test sel("lib/CorePotts/test/oracle_core.jl") ⊇ Set(["CorePotts", "Potts"])
     @test sel("benchmark/models.jl") == Set(["Potts", "Multithreaded"])
-    # the job table: 20 jobs, unique ids, coverage only with `cov`
-    @test length(AFF.JOBS) == 20
+    # the job table: 21 jobs, unique ids, coverage only with `cov`
+    @test length(AFF.JOBS) == 21
     @test allunique(j.id for j in AFF.JOBS)
     @test all(j -> j.pkg in every, AFF.JOBS)
     # each group (and each check-bounds package) is shards 1/n … n/n, or one job

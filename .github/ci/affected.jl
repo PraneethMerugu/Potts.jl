@@ -65,6 +65,12 @@ const JOBS = [
             "lib/PottsModels/test"; group = "PottsModels", shard = "$k/4", threads = "4"
         ) for k in 1:4
     ]...,
+    # the `:one_thread` items again on one thread, where CheckerboardCPM's exact and
+    # cross-run checks run (D-403)
+    job(
+        "PottsModels 1 thread", "pottsmodels-one-thread", "PottsModels",
+        "lib/PottsModels/test"; group = "PottsModels_one_thread", threads = "1"
+    ),
     job(
         "LatticeFields", "latticefields", "LatticeFields", "lib/LatticeFields/test";
         group = "LatticeFields", workers = "3", cov = true
