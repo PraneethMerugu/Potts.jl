@@ -2,13 +2,38 @@
 # `CorePotts.CPMFunction` (RuntimeGeneratedFunctions, `drop_expr`'d so they are isbits and
 # GPU-safe), plus the brute-force `total_energy` used for self-verification.
 
-"""Compile a function expression to a RuntimeGeneratedFunction without its expression."""
+"""
+Compile a function expression to a RuntimeGeneratedFunction without its expression, whose
+body is inlined at every call (`InlineRGF`).
+"""
 function _rgf(ex)
     log = _GENERATED[]
     log === nothing || push!(log, ex)
-    return RuntimeGeneratedFunctions.drop_expr(
-        RuntimeGeneratedFunctions.RuntimeGeneratedFunction(@__MODULE__, @__MODULE__, ex)
+    # the inline meta goes in after the log push, so the recorded expression, the
+    # fingerprint (D-016) and `generated_code` do not change
+    g = RuntimeGeneratedFunctions.drop_expr(
+        RuntimeGeneratedFunctions.RuntimeGeneratedFunction(
+            @__MODULE__, @__MODULE__, _with_inline_meta(ex)
+        )
     )
+    return InlineRGF(g)
+end
+
+# A generated function whose body is inlined where it is called (D-403). A call that is not
+# inlined builds the function's argument tuple on the stack twice, and the CPU backend
+# (PoCL) counts that stack as private memory per work item: the checkerboard's block
+# kernel then needed over 4 KiB per item, which keeps KernelAbstractions' launches off
+# Julia's threads. Both parts are needed: the inline meta lets the body inline into the
+# RuntimeGeneratedFunction's call method, and the `@inline` at the call inlines that method
+# into the caller. Isbits and of size 0, as the function it wraps.
+struct InlineRGF{G} <: Function
+    g::G
+end
+@inline (w::InlineRGF)(args::Vararg{Any, N}) where {N} = @inline w.g(args...)
+
+function _with_inline_meta(ex::Expr)
+    ex.head in (:->, :function) || error("_rgf: not a function expression: $(ex.head)")
+    return Expr(ex.head, ex.args[1], Expr(:block, Expr(:meta, :inline), ex.args[2]))
 end
 
 # The expressions compiled while building one problem (D-016 fingerprints, `generated_code`)
