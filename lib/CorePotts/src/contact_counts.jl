@@ -104,8 +104,7 @@ radius(c::ContactCounts) = maximum(x -> radius(x.relation), c.counts; init = 0)
     # unchecked, so that no check (and no throw) is in the kernels: the `u < 64` test maps
     # every kind outside 0..63, a negative one too, to 0. On KA 0.10 / AMDGPU 2.13 this is
     # not slower than the checked `UInt32(k)` (ROCm block kernel 11.96 against 12.40 µs),
-    # which threw an InexactError in the site walk's pass 1 on ROCm (issue draft "ROCm: the
-    # site walk's pass-1 kernel throws InexactError on a kind it never holds")
+    # which threw an InexactError in the site walk's pass 1 on ROCm (D-403)
     u = k % UInt32
     # the bit is 0 or 1, so it fits
     return ifelse(u < UInt32(64), (mask >> (u & 0x3f)) & UInt64(1), UInt64(0)) % Int32

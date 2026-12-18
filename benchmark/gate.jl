@@ -424,8 +424,7 @@ function measure(make, alg; backend = nothing)
     timed_step!(integ, backend)
     # measured in the world the benchmark runs in (BenchmarkTools defines new methods): in
     # an older world, the kernel lookup of KA 0.10's PoCL backend misses its fast path,
-    # which allocates 16 B per launch (issue draft "KA 0.10 PoCL: the kernel lookup
-    # allocates in an older world")
+    # which allocates 16 B per launch
     allocs = backend === nothing ? Base.invokelatest(warm_allocs, integ) : 0
     b = run(
         @benchmarkable timed_step!(
