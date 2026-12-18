@@ -24,9 +24,9 @@
 # On a machine that pins (the NucBox), the gate re-runs itself pinned to one reserved
 # logical CPU, and on a device also to its SMT siblings (`machine.jl`, `timed_cpus`). Run
 # it alone on the machine (on the Mac under `tools/exclusive.sh`): it runs single-threaded,
-# so that what a threaded KernelAbstractions launch allocates (#240) cannot hide per-site
-# allocations, and one thread gives steadier timings. Its Tuple type cache is seeded like
-# an A/B side (D-145).
+# because one thread gives steadier timings. (A warm step allocates nothing at several
+# threads too, D-404; the Multithreaded test group checks that.) Its Tuple type cache is
+# seeded like an A/B side (D-145).
 #
 # On a device backend `step!` only enqueues kernels, so every device timing is `step!`
 # followed by a wait for the device (`device_sync`: `KernelAbstractions.synchronize`), and

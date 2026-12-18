@@ -275,6 +275,26 @@ end
 # `NFLife`'s: each cell's target volume is its volume, so the sweep holds it still
 nf_life_op(σ, n) = [nf_op(σ, n); :vt => Float64[count(==(c), σ) for c in 1:n]]
 
+# The bytes of 3 warm `step!`s of `NFRead` and `NFLife` under each algorithm, by
+# `measure(step!, integ)` (`call_allocated`), after 3 warm-up steps in the same call (so in
+# the same world, D-404), as `"<algorithm> <model>" => bytes`
+function nf_warm_bytes(measure::F) where {F}
+    σ, n = nf_state((20, 20))
+    out = Pair{String, Vector{Int}}[]
+    for alg in (SequentialCPM(), CheckerboardCPM()), sys in (
+                NFRead(; name = :nf), NFLife(; name = :nl, dims = (20, 20)),
+            )
+        prob = PottsProblem(sys, nf_op(σ, n), (0, 100); seed = 1, capacity = 2n)
+        integ = init(prob, alg; save_everystep = false)
+        for _ in 1:3
+            step!(integ)
+        end
+        bytes = [measure(step!, integ) for _ in 1:3]
+        push!(out, "$(nameof(typeof(alg))) $(nameof(sys))" => bytes)
+    end
+    return out
+end
+
 """Brute force from σ: `(pairs, medium)`, the summed weights of the site pairs (s, s′),
 s′ ∈ R(s) inside the lattice, per ordered cell pair and per cell with the medium."""
 function nf_oracle(σ, lat, rel)
@@ -950,19 +970,23 @@ end
     NeighborFoldsSetup,
 ] tags = [:potts, :neighbor_folds] begin
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-    σ, n = nf_state((20, 20))
-    for alg in (SequentialCPM(), CheckerboardCPM()), sys in (
-                NFRead(; name = :nf), NFLife(; name = :nl, dims = (20, 20)),
-            )
-        prob = PottsProblem(sys, nf_op(σ, n), (0, 100); seed = 1, capacity = 2n)
-        integ = init(prob, alg; save_everystep = false)
-        for _ in 1:3
-            step!(integ)
-        end
-        bytes = [call_allocated(step!, integ) for _ in 1:3]
-        # (on several threads the lifecycle's CPU launches spawn tasks, which allocate
-        # without neighbor reads too; the suite's workers run one thread)
-        (Threads.nthreads() == 1 || nameof(sys) !== :nl) && @test all(iszero, bytes)
+    @testset "$label" for (label, bytes) in nf_warm_bytes(call_allocated)
+        @test bytes == [0, 0, 0]
+    end
+end
+
+# The same at four threads: the lifecycle's CPU launches allocate nothing at several
+# threads either (#240; D-404). A `:multithreaded` item runs only in the Multithreaded
+# group, so the item above keeps the one-thread check in the Potts group.
+@testitem "neighbor folds: warm step! allocates nothing at four threads" setup = [
+    NeighborFoldsSetup,
+] tags = [:multithreaded] begin
+    Threads.nthreads() >= 4 ||
+        error("This testitem requires at least 4 Julia threads \
+            (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
+    @testset "$label" for (label, bytes) in nf_warm_bytes(call_allocated)
+        @test bytes == [0, 0, 0]
     end
 end
 

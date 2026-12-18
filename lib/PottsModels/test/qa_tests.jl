@@ -46,6 +46,7 @@ end
             )
             step!(integ)
             @test_opt target_modules = (PottsModels, Potts, CorePotts) step!(integ)
+            # at the lanes' threads (CI: -t 4); a host-only step, so `@allocated` (D-404)
             @test (@allocated step!(integ)) == 0
             # AllocCheck static verification on pure scalar helper / warm integrator
             # accessor
