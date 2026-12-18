@@ -644,19 +644,19 @@ interacts, with the neighbor's coordinates `y` and linear index `s`. A pair that
 interact (the neighbor is outside a closed face or the domain) is skipped, as
 [`shift`](@ref) reports it.
 
-For every site the neighbors and their order are those of [`shift`](@ref) and
-[`linear_index`](@ref). The function branches once per site, and the branch is purely
-geometric: when [`interior`](@ref) holds for `x`, a loop takes each neighbor as
-`x + offset` and `t` plus the offset's linear stride, with no wrap arithmetic; otherwise
-a loop calls [`shift`](@ref) and [`linear_index`](@ref). The choice depends only on the
-site, the lattice and the relation, never on a size or a tuned value.
+The neighbors and their order are those of [`shift`](@ref) and
+[`linear_index`](@ref): every site takes the `shift` path, with no branch by geometry.
+`t` is not used; it is part of the signature. The loop over the offsets stays rolled
+(`@unroll 1`), so `f` is inlined once rather than once per offset. That keeps a kernel
+that folds a large `f` small: the site walk's unrolled pass 1 spilled enough registers
+on ROCm to read out of bounds (D-403).
 
 # Arguments
 - `f`: called as `f(acc, k, y, s)`; returns the new `acc`, of the same type.
 - `acc`: the initial value.
 - `lattice::Lattice{N}`: the lattice.
 - `x`: the coordinates of site `t`.
-- `t::Int`: the linear index of the site.
+- `t::Int`: the linear index of the site (not used).
 - `relation`: a relation from [`relation`](@ref).
 
 # Returns
@@ -672,46 +672,9 @@ julia> CorePotts.fold_neighbors((a, k, y, s) -> (a..., s), (), l, (1, 1), 1, r)
 (5, 2)
 ```
 
-See also [`neighbor_index`](@ref), [`interior`](@ref).
+See also [`shift`](@ref), [`neighbor_index`](@ref).
 """
 @inline function fold_neighbors(
-        f::F, acc, l::Lattice{N}, x, t::Int, rel::Relation{N}
-    ) where {F, N}
-    if interior(l, x, rel)
-        return _fold_neighbors(f, acc, l, x, t, rel, Val(true))
-    end
-    return _fold_neighbors(f, acc, l, x, t, rel, Val(false))
-end
-@inline function _fold_neighbors(
-        f::F, acc, l::Lattice{N}, x, t, rel, ::Val{inner}
-    ) where {F, N, inner}
-    @unroll for k in 1:length(rel)
-        # bounds: k ≤ length(rel), an offset of the relation
-        o = @inbounds rel.offsets[k]
-        if inner
-            y = ntuple(d -> x[d] + Int(o[d]), Val(N))
-            acc = f(acc, k, y, t + _linear_offset(l, o))
-        else
-            inside, y = shift(l, x, o)
-            inside && (acc = f(acc, k, y, linear_index(l, y)))
-        end
-    end
-    return acc
-end
-
-"""
-    fold_neighbors_rolled(f, acc, lattice, x, t, relation) -> acc
-
-[`fold_neighbors`](@ref) for a large `f`: the same calls `f(acc, k, y, s)`, in the same
-order of `k` and with the same arguments. `t` is not used; it keeps the signature of
-`fold_neighbors`.
-
-The loop over the offsets stays rolled, and every site takes the `shift` path, so `f` is
-inlined once. `fold_neighbors` inlines `f` once per offset and per geometric path (2 × 26
-copies for a 3D Moore relation). The site walk uses this fold because its unrolled pass-1
-kernel spilled enough registers on ROCm to read out of bounds (D-403).
-"""
-@inline function fold_neighbors_rolled(
         f::F, acc, l::Lattice{N}, x, t::Int, rel::Relation{N}
     ) where {F, N}
     # `@unroll 1` is the unroll count 1: LLVM keeps the loop rolled
