@@ -1610,7 +1610,7 @@ mutable struct GroupRuntime{ST <: FieldStore, A, B, M, CL, SC, CP, PV, S, H, DC}
     # the mask launches at both slot parities, or nothing
     masks::M
     clamps::CL                          # the masked fields' arrays and values (`_clamps`)
-    stepclamps::SC                      # those a step runs after its masks (on a device the
+    stepclamps::SC                      # those a step runs after its masks (the others the
     # mask launches clamp themselves: `_mask_fuse`)
     swaps::Vector{Int32}                # the group's two-buffer fields
     copies::CP                          # (slot 1, slot 2) of each, for `ends_in = :slot1`
@@ -1654,7 +1654,7 @@ function _bind_steps(backend, prog, sp::StepPlan, st, p, swaps, all_state, c)
 end
 function _bind_masks(backend, prog, ip::StepPlan, st, p, swaps, all_state, c, ids)
     isempty(ip.launches) && return nothing
-    fuse = Exec.ishost(backend) ? nothing : _mask_fuse(prog, st, p, ids)
+    fuse = _mask_fuse(prog, st, p, ids)
     return (
         BoundStep(backend, prog, ip, st, p; cur = _cur(st, swaps, 1, all_state), c, fuse),
         BoundStep(backend, prog, ip, st, p; cur = _cur(st, swaps, 2, all_state), c, fuse),
@@ -1708,10 +1708,11 @@ function bind_group(
     steps = _bind_steps(backend, prog, sp, st, p, swaps, all_state, c)
     masks = _bind_masks(backend, prog, ip, st, p, swaps, all_state, c, ids)
     clamps = _clamps(prog, st, ids)
-    fused = if masks === nothing || Exec.ishost(backend)
+    fused = if masks === nothing
         Int[]
     else
-        # the mask launches as bound: the plan at the device's argument budget
+        # the mask launches as bound: the plan at the backend's argument budget (none on
+        # the host)
         mp = _at_budget(
             backend, prog, ip, st, Tuple(p), _cur(st, swaps, 1, all_state), c,
             _mask_fuse(prog, st, p, ids)
@@ -2093,9 +2094,9 @@ function advance!(
     end
     if rt.masks !== nothing
         rt.masks[_parity(rt)]((t, h, k))
-        # the values the masks set now (the bound parameters): on a device the mask launches
-        # clamp the sites they mark themselves (one launch, `_mask_fuse`), so none is left
-        # here
+        # the values the masks set now (the bound parameters): the mask launches clamp the
+        # sites they mark themselves (one launch, `_mask_fuse`); only the clamps they cannot
+        # take are left here
         _clamp!(rt.stepclamps, rt.store, rt.p)
     end
     _substeps!(rt.cache, rt, t, h, k, m)
@@ -2456,25 +2457,15 @@ function _slot1!(copies::Tuple, cur, swaps, i)
     end
     return _slot1!(Base.tail(copies), cur, swaps, i + 1)
 end
-# slot 2 into slot 1: the two slots of a field never alias, so a host copy is a loop (Base's
-# `copyto!` of a view checks aliasing and may copy the source first); a device copy is one
-# kernel (a device `copyto!` may wait for the device)
+# slot 2 into slot 1, one launch: the two slots of a field never alias, so the copy is a
+# plain per-site body (Base's `copyto!` of a view checks aliasing and may copy the source
+# first; a device `copyto!` may wait for the device). On the host it is the host executor's
+# loop, on the thread team past `HOST_GRAIN` sites (`Exec.host_launch!`).
 _copy_body!(i, d, s) = (@inbounds d[i] = s[i]; nothing)       # i ≤ length(s) == length(d)
 function _copy!(d::AbstractArray, s::AbstractArray)
     length(d) == length(s) ||
         throw(DimensionMismatch("slot 1 has $(length(d)) values, slot 2 $(length(s))"))
     Exec.launch!(KA.get_backend(d), _copy_body!, length(s), (d, s))
-    return d
-end
-function _copy!(
-        d::Union{Array, SubArray{<:Any, 1, <:Array}}, s::Union{
-            Array, SubArray{<:Any, 1, <:Array},
-        }
-    )
-    # bounds: i ∈ eachindex(d, s), which checks that both have the same axes
-    @inbounds for i in eachindex(d, s)
-        d[i] = s[i]
-    end
     return d
 end
 
@@ -2539,8 +2530,9 @@ function _clamp_host!(u, m, v, vf)
     end
     return nothing
 end
-# The clamp fused into the mask launch on a device: a separate clamp kernel was one more
-# launch per step, about 4 % of a warm Merks2006 MCS at 100² on ROCm (paired A/B). A mask
+# The clamp fused into the mask launch (on every backend): a separate clamp kernel was one
+# more launch per step, about 4 % of a warm Merks2006 MCS at 100² on ROCm (paired A/B), and
+# on the host a second pass over the mask after the mask launch. A mask
 # launch that writes the mask of a masked field gets the field's current buffer and the mask
 # as an extra lane of its arrays, and its body, after it has stored the masks of a site,
 # stores the masked value at that site where the mask holds (`_MaskClamp`): the same values
@@ -2602,9 +2594,9 @@ function _mask_rules(prog::Program, ip::StepPlan, ids)
             for r in rs
     ]
 end
-# the rules a device fuses: those whose mask a launch of the plan writes over the site
-# space, when every clamp of that launch has the same array and value types (a homogeneous
-# lane)
+# the rules the mask launches fuse: those whose mask a launch of the plan writes over the
+# site space, when every clamp of that launch has the same array and value types (a
+# homogeneous lane)
 function _fused_rules(prog::Program, ip::StepPlan, st::FieldStore, ids)
     rl = _mask_rules(prog, ip, ids)
     out = Int[]

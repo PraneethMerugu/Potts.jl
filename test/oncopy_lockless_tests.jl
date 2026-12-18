@@ -362,3 +362,63 @@ end
         end
     end
 end
+
+# The commit primitives that take the context (#323 Rank 4): in the context of
+# SequentialCPM (no `lockless` entry) one copy commits at a time, so `commit_volume!` and
+# `commit_contact_pairs!` load and store; in the lockless one they add atomically and take
+# a new partner's slot by compare-and-swap. Both commit one copy to the same state.
+@testitem "SequentialCPM commits volume and contact pairs without atomics" setup = [
+    OnCopyLocklessSetup,
+] tags = [:potts, :cell_refs] begin
+    using Potts: CorePotts
+    using InteractiveUtils: code_llvm
+    C = CorePotts
+    lat = C.Lattice((8, 8))
+    σ = zeros(Int32, 8, 8)
+    σ[2:4, 2:4] .= 1
+    σ[5:7, 2:4] .= 2
+    σ[2:4, 5:7] .= 3
+    m = C.init_moments(σ, lat, 3)
+    ps = C.contact_pair_state(σ, lat, C.Moore(1), 3; degree = 8, anchor = m.anchor)
+    st0 = C.initial_state(σ, [1, 1, 1]; cell = merge(m, ps.cell), model = ps.model)
+    seq = (; lattice = lat, contact_pairs = C.relation(C.ContactPairs(C.Moore(1)), lat))
+    cb = merge(seq, (; lockless = true))
+    @test !C._lockless(seq) && C._lockless(cb)
+    # cell 1 takes the site (5, 3) of cell 2
+    t = LinearIndices(σ)[5, 3]
+    prop = C.Proposal(
+        t, LinearIndices(σ)[4, 3], C.coordinates(lat, t), 1, Int32(2), Int32(1)
+    )
+    function ir(f, types)
+        return sprint(io -> code_llvm(io, f, types; debuginfo = :none))
+    end
+    # an atomic add, a compare-and-swap, or an atomic load or store of a value (Julia's own
+    # field loads of the mutable state are `load atomic ptr … unordered`)
+    atomic = r"atomicrmw|cmpxchg|(load|store) atomic i\d+"
+    vol(ctx) = ir(C.commit_volume!, typeof.((st0, nothing, prop, ctx)))
+    pairs(ctx) = ir(C.commit_contact_pairs!, typeof.((st0, ctx, prop)))
+    @test !occursin(atomic, vol(seq)) && !occursin(atomic, pairs(seq))
+    # control: the lockless context keeps its atomic adds and the slot's compare-and-swap
+    @test occursin("atomicrmw", vol(cb))
+    @test occursin("atomicrmw", pairs(cb)) && occursin("cmpxchg", pairs(cb))
+    function commit(ctx)
+        st = deepcopy(st0)
+        st.ownership[t] = prop.new
+        C.commit_volume!(st, nothing, prop, ctx)
+        C.commit_moments!(st.cell, ctx, prop)
+        C.commit_contact_pairs!(st, ctx, prop)
+        return st
+    end
+    s, l = commit(seq), commit(cb)
+    @test s.cell.volume == l.cell.volume == Int32[10, 8, 9]
+    for k in (:pair_cell, :pair_count, :pair_sum)
+        @test getfield(s.cell, k) == getfield(l.cell, k)
+    end
+    @test s.model[C.PAIR_STATUS] == l.model[C.PAIR_STATUS] == UInt32[0]
+    # the counts of the state after the copy, from scratch
+    fresh = C.contact_pair_state(s.ownership, lat, C.Moore(1), 3; degree = 8).cell
+    @test all(
+        C.pair_contacts(s.cell, a, b) == C.pair_contacts(fresh, a, b)
+            for a in 1:3, b in 1:3 if a != b
+    )
+end

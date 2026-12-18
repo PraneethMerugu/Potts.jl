@@ -253,9 +253,10 @@ Apply an accepted copy to the per-pair contact store.
 Each link of the target moves from its pair with the losing cell to its pair with the
 gaining cell, in the rows of both cells of each pair. Call it after `σ` is written and
 after [`commit_moments!`](@ref), because the contact-point sums are relative to the moment
-anchors. The writes are atomic, and a new partner takes its slot by compare-and-swap, so
-concurrent checkerboard copies may share a pair. A full row drops the link and records the
-cell in the status word [`PAIR_STATUS`](@ref).
+anchors. On the lockless checkerboard (`ctx.lockless`) the writes are atomic, and a new
+partner takes its slot by compare-and-swap, so concurrent copies may share a pair;
+otherwise one copy commits at a time, and they are plain loads and stores. A full row
+drops the link and records the cell in the status word [`PAIR_STATUS`](@ref).
 
 # Arguments
 - `st`: the state, with the columns and the status word of [`contact_pair_state`](@ref).
@@ -269,13 +270,14 @@ cell in the status word [`PAIR_STATUS`](@ref).
 See also [`contact_pair_state`](@ref), [`ContactPairs`](@ref).
 """
 @inline function commit_contact_pairs!(st, ctx, prop)
+    # `lockless` is a type-level entry of the context: the branch compiles away
     return _commit_pairs!(
         st.cell, st.ownership, ctx.contact_pairs.relation, ctx.lattice, prop,
-        getfield(st.model, PAIR_STATUS)
+        getfield(st.model, PAIR_STATUS), Val(_lockless(ctx))
     )
 end
 
-@inline function _commit_pairs!(cell, σ, rel, lat, prop, status)
+@inline function _commit_pairs!(cell, σ, rel, lat, prop, status, lk::Val)
     o, n = prop.old, prop.new
     x = prop.x
     for k in 1:length(rel)
@@ -288,27 +290,35 @@ end
         d = min_image(lat, y, x)
         # the link (t, s′) leaves the pair (old, q) and joins the pair (new, q)
         if q != o && o != 0
-            _pair_add!(cell, status, lat, o, q, x, d, Int32(-1))
-            _pair_add!(cell, status, lat, q, o, x, d, Int32(-1))
+            _pair_add!(cell, status, lat, o, q, x, d, Int32(-1), lk)
+            _pair_add!(cell, status, lat, q, o, x, d, Int32(-1), lk)
         end
         if q != n && n != 0
-            _pair_add!(cell, status, lat, n, q, x, d, Int32(1))
-            _pair_add!(cell, status, lat, q, n, x, d, Int32(1))
+            _pair_add!(cell, status, lat, n, q, x, d, Int32(1), lk)
+            _pair_add!(cell, status, lat, q, n, x, d, Int32(1), lk)
         end
     end
     return nothing
 end
 
 # the link of site x and its neighbor x + d, by s ∈ {-1, 1}, in row c's slot for partner q
-@inline function _pair_add!(cell, status, lat, c, q, x, d, s::Int32)
-    j = _pair_slot!(cell.pair_cell, status, c, q)
+@inline function _pair_add!(cell, status, lat, c, q, x, d, s::Int32, lk::Val)
+    j = _pair_slot!(cell.pair_cell, status, c, q, lk)
     j == 0 && return nothing
-    Atomix.@atomic cell.pair_count[j, c] += s
-    _pair_sum_add!(cell, lat, c, j, x, d, s)
+    _slot_add!(cell.pair_count, j, c, s, lk)
+    _pair_sum_add!(cell, lat, c, j, x, d, s, lk)
     return nothing
 end
 
-@inline function _pair_sum_add!(cell, lat::Lattice{N}, c, j, x, d, s::Int32) where {N}
+# Add v to entry (i, c) of a store column: atomic on the lockless checkerboard
+# (`Val(true)`), else a load and a store (one copy commits at a time). i is a row of the
+# column (a slot, or a slot's sum entry) and c a cell number ≤ capacity, its columns.
+@inline _slot_add!(a, i, c, v, ::Val{true}) = (Atomix.@atomic a[i, c] += v; nothing)
+@inline _slot_add!(a, i, c, v, ::Val{false}) = (@inbounds a[i, c] += v; nothing)
+
+@inline function _pair_sum_add!(
+        cell, lat::Lattice{N}, c, j, x, d, s::Int32, lk::Val
+    ) where {N}
     _has_pair_sums(cell) || return nothing
     δ = min_image(lat, x, anchor(cell, c, Val(N)))
     for e in 1:N
@@ -318,26 +328,41 @@ end
         # fits Int32 while that product is below 2^31 (for example 10^5 links of a cell
         # 10^4 sites across).
         v = (2 * δ[e] + d[e]) % Int32
-        Atomix.@atomic cell.pair_sum[(j - 1) * N + e, c] += s * v
+        # (j - 1)·N + e ≤ degree·N, the rows of pair_sum
+        _slot_add!(cell.pair_sum, (j - 1) * N + e, c, s * v, lk)
     end
     return nothing
 end
 
 # The slot of partner q in row c, inserted at the first empty slot when it is new; 0 when
-# the row is full (its cell recorded in `status`). Lockless: see the file header.
-@inline function _pair_slot!(ids, status, c, q)
+# the row is full (its cell recorded in `status`). `Val(true)`, the default: lockless, see
+# the file header. `Val(false)`: one copy commits at a time, so plain loads and stores.
+@inline function _pair_slot!(ids, status, c, q, ::Val{L} = Val(true)) where {L}
     q32 = q % Int32                              # a cell number fits Int32 (σ's type)
     for j in 1:size(ids, 1)
-        # bounds: j over the rows of ids; c is a cell number ≤ capacity, its columns. An
-        # atomic load: another work item may be inserting into this slot.
-        cur = @inbounds Atomix.@atomic :monotonic ids[j, c]
-        cur == q32 && return j
-        if cur == Int32(0)
-            old, ok = Atomix.@atomicreplace ids[j, c] Int32(0) => q32
-            (ok || old == q32) && return j
+        if L
+            # bounds: j over the rows of ids; c is a cell number ≤ capacity, its columns.
+            # An atomic load: another work item may be inserting into this slot.
+            cur = @inbounds Atomix.@atomic :monotonic ids[j, c]
+            cur == q32 && return j
+            if cur == Int32(0)
+                old, ok = Atomix.@atomicreplace ids[j, c] Int32(0) => q32
+                (ok || old == q32) && return j
+            end
+        else
+            cur = @inbounds ids[j, c]            # bounds: as above
+            cur == q32 && return j
+            if cur == Int32(0)
+                @inbounds ids[j, c] = q32
+                return j
+            end
         end
     end
-    Atomix.@atomic status[1] max (c % UInt32)     # status has one entry
+    if L
+        Atomix.@atomic status[1] max (c % UInt32)     # status has one entry
+    else
+        status[1] = max(status[1], c % UInt32)
+    end
     return 0
 end
 

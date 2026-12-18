@@ -53,10 +53,14 @@ end
         @test Array(a.store.flat[2]) == Array(b.store.flat[1])          # the same values
         # the host parts of a step allocate nothing
         @test isempty(check_allocs(LFP._swap!, (typeof(ra.store.cur), typeof(ra.swaps))))
+        # The copy back to slot 1 is one host launch (`Exec.launch!`). Its loop is checked
+        # statically, as in exec_tests.jl; the thread team's path (ThreadTeams: runtime
+        # calls, a job slot made once) is not, and the warm `@allocated` below measures it.
+        d, s = only(rb.copies)
         @test isempty(
             check_allocs(
-                LFP._slot1!,
-                (typeof(rb.copies), typeof(rb.store.cur), typeof(rb.swaps), Int)
+                LatticeFields.Exec._host_loop!,
+                (typeof(LFP._copy_body!), Int, Tuple{typeof(d), typeof(s)})
             )
         )
         warm(rt) = (LFP.advance!(rt, (0.0, 0)); @allocated LFP.advance!(rt, (0.0, 0)))
@@ -65,5 +69,47 @@ end
             prob.group, alg, b.store, copy(prob.p); n = 3, dt = 0.05, c = 0.0,
             ends_in = :last, backend = prob.backend, options = prob.options, V = Float64
         )
+    end
+end
+
+# Past `HOST_GRAIN` sites (128 × 96 = 12,288) the copy back to slot 1 is one host launch
+# (the thread team at more than one thread): the same values, and a warm `advance!` that
+# allocates nothing.
+@testitem "GroupRuntime: ends_in = :slot1 past HOST_GRAIN, no allocation" setup = [
+    LF_problems_owned_group,
+] tags = [
+    :latticefields, :problems,
+] begin
+    using LatticeFields: Exec
+    @testset "GroupRuntime: ends_in = :slot1 past HOST_GRAIN, no allocation" begin
+        dims = (128, 96)
+        @test prod(dims) > Exec.HOST_GRAIN
+        u0 = rand(Xoshiro(6), Float32, prod(dims))
+        ix = LatticeIndex(;
+            variables = [:u => FieldSlot(1:prod(dims), dims)], parameters = [:D => 1]
+        )
+        prob = FieldProblem(
+            euler2(dims), Float64.(u0), (0.0, 0.1), [0.5];
+            state = ["u"], kind = :rate, index = ix
+        )
+        alg = ExplicitEuler(; substeps = 3)
+        a, b = init(prob, alg; dt = 0.05), init(prob, alg; dt = 0.05)
+        ra = only(a.runtimes)
+        rb = LFP.bind_group(
+            prob.group, alg, b.store, copy(prob.p); n = 3, dt = 0.05, c = 0.0,
+            ends_in = :slot1,
+            backend = prob.backend, options = prob.options, V = Float64
+        )
+        @test LFP.advance!(ra, (0.0, 0)) == ReturnCode.Success
+        @test LFP.advance!(rb, (0.0, 0)) == ReturnCode.Success
+        @test a.store.cur[1] == 2 && b.store.cur[1] == 1
+        @test Array(a.store.flat[2]) == Array(b.store.flat[1])
+        warm(rt) = (LFP.advance!(rt, (0.0, 0)); @allocated LFP.advance!(rt, (0.0, 0)))
+        @test warm(rb) == 0
+        # two more windows each: still the same values
+        for _ in 1:2
+            LFP.advance!(ra, (0.0, 0))
+        end
+        @test a.store.cur[1] == 2 && Array(a.store.flat[2]) == Array(b.store.flat[1])
     end
 end

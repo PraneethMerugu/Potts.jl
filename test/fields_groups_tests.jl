@@ -558,6 +558,9 @@ end
             field_solver = ExplicitEuler(substeps = 1)
         )
         integ = init(prob, SequentialCPM())
+        # the host mask launch clamps the sites it marks (`_mask_fuse`): no separate clamp
+        # after it
+        @test isempty(CorePotts._runtime(integ.ctx.__fields1).stepclamps)
         c0, m, moved = nothing, nothing, false
         # until the cell reaches a site that does not hold `v`
         for _ in 1:30

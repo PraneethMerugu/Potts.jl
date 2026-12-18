@@ -614,13 +614,15 @@ end
 The default `commit!` of a [`CPMFunction`](@ref): keep `st.cell.volume` up to date.
 
 The losing cell's volume decreases by one and the gaining cell's increases by one; the
-medium (`0`) has no entry. The adds are atomic, because checkerboard copies into one cell
-can commit concurrently.
+medium (`0`) has no entry. On the lockless checkerboard (`ctx.lockless`) the adds are
+atomic, because copies into one cell can commit concurrently; otherwise one copy commits
+at a time, and they are plain loads and stores.
 
 # Arguments
 - `st::CPMState`: the state.
-- `p`, `ctx`: the parameters and the context (unused).
+- `p`: the parameters (unused).
 - `prop::Proposal`: the accepted copy.
+- `ctx`: the copy-step context; only its `lockless` entry is read (a type-level constant).
 
 # Returns
 - `nothing`.
@@ -628,9 +630,15 @@ can commit concurrently.
 See also [`volume_delta`](@ref).
 """
 @inline function commit_volume!(st, p, prop, ctx)
+    v = st.cell.volume
     # bounds: nonzero owners are cell ids ≤ capacity = length(volume)
-    prop.old != 0 && @inbounds(Atomix.@atomic st.cell.volume[prop.old] -= Int32(1))
-    prop.new != 0 && @inbounds(Atomix.@atomic st.cell.volume[prop.new] += Int32(1))
+    if _lockless(ctx)
+        prop.old != 0 && @inbounds(Atomix.@atomic v[prop.old] -= Int32(1))
+        prop.new != 0 && @inbounds(Atomix.@atomic v[prop.new] += Int32(1))
+    else
+        prop.old != 0 && @inbounds(v[prop.old] -= Int32(1))
+        prop.new != 0 && @inbounds(v[prop.new] += Int32(1))
+    end
     return nothing
 end
 
