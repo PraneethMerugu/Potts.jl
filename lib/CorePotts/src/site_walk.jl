@@ -2013,7 +2013,8 @@ end
 @inline _walk_cluster_surface!(::Nothing, cl, w) = nothing
 @inline function _walk_cluster_surface!(surf, cl, w)
     f = _WalkClusterPair(w, cl.label, cl.w, cl.units)
-    fold_neighbors(f, Int32(0), w.p.lat, w.x, w.i, cl.relation)
+    # rolled: the walk's pass 1 is too large to repeat for every offset (D-403)
+    fold_neighbors_rolled(f, Int32(0), w.p.lat, w.x, w.i, cl.relation)
     return nothing
 end
 
@@ -2030,7 +2031,7 @@ struct _WalkClusterPair{W, L, C, U}
 end
 @inline function (v::_WalkClusterPair)(acc, k, y, s)
     w, lab = v.w, v.lab
-    # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
+    # bounds: fold_neighbors_rolled passes linear indices of sites, ≤ the length of σ
     q = _walk_owner(w.p.σ, s)
     qn, _, _, touched = _walk_label(w, q, s, y)
     # a pair of two touched sites is counted at its first site
@@ -2050,7 +2051,7 @@ end
 @inline _walk_pair_units(::Nothing, k) = Int64(1)
 # an integer count `δ` of pairs times the units `u` of their offset, in the units' type
 @inline _walk_umul(δ, u::U) where {U} = U(δ) * u
-# bounds: k ≤ length(relation) = length(u.q) (fold_neighbors unrolls k)
+# bounds: k ≤ length(relation) = length(u.q) (fold_neighbors_rolled passes k)
 @inline _walk_pair_units(u, k) = @inbounds u.q[k]
 """Add `x` to row `row` of label `L`'s changes and list the label (not the medium)."""
 @inline function _walk_label_units!(w, L, x, row)
@@ -2139,8 +2140,9 @@ end
 
 @inline function (w::_WalkNeighbors)(grp)
     z = map(_ -> Int32(0), grp.masks)
-    # one geometric branch per site: interior sites take their neighbors as `x + offset`
-    return fold_neighbors(_WalkPair(w, grp), (z, z), w.p.lat, w.x, w.i, grp.relation)
+    # rolled, one path for every site: the walk's pass 1 is too large to repeat for every
+    # offset (D-403)
+    return fold_neighbors_rolled(_WalkPair(w, grp), (z, z), w.p.lat, w.x, w.i, grp.relation)
 end
 
 """The pair `(x, y)` of a touched site `x` and its neighbor `y` (linear index `s`) for one
@@ -2152,7 +2154,7 @@ end
 @inline function (v::_WalkPair)(acc, k, y, s)
     w, grp = v.w, v.grp
     dc, dt = acc
-    # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
+    # bounds: fold_neighbors_rolled passes linear indices of sites, ≤ the length of σ
     q = _walk_owner(w.p.σ, s)
     qn, kqo, kqn, touched = _walk_label(w, q, s, y)
     h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
@@ -2239,7 +2241,9 @@ end
 @inline function (v::_WalkWeighted)(grp)
     w = v.w
     z = map(_ -> zero(eltype(grp.q)), grp.masks)
-    return fold_neighbors(_WalkWPair(w, grp), (z, z), w.p.lat, w.x, w.i, grp.relation)
+    # rolled, as in `_WalkNeighbors` (D-403)
+    f = _WalkWPair(w, grp)
+    return fold_neighbors_rolled(f, (z, z), w.p.lat, w.x, w.i, grp.relation)
 end
 
 struct _WalkWPair{W, R}
@@ -2249,11 +2253,11 @@ end
 @inline function (v::_WalkWPair)(acc, k, y, s)
     w, grp = v.w, v.grp
     dc, dt = acc
-    # bounds: fold_neighbors passes linear indices of sites, ≤ the length of σ
+    # bounds: fold_neighbors_rolled passes linear indices of sites, ≤ the length of σ
     q = _walk_owner(w.p.σ, s)
     qn, kqo, kqn, touched = _walk_label(w, q, s, y)
     h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
-    # bounds: k ≤ length(relation), the length of the units (fold_neighbors unrolls k)
+    # bounds: k ≤ length(relation), the length of the units (fold_neighbors_rolled passes k)
     u = @inbounds grp.q[k]
     r = map(h, grp.masks)
     dc = map(_AddUnits(u, 1), dc, r)
