@@ -44,7 +44,7 @@ end
 @testitem "fold_neighbors gives shift's neighbors in order" setup = [CP_corepotts] tags = [
     :corepotts, :core,
 ] begin
-    using CorePotts: fold_neighbors, interior, radius
+    using CorePotts: fold_neighbors, fold_neighbors_rolled, interior, radius
     # (k, y, s) of every interacting neighbor, from shift and from one branch of the fold
     by_shift(l, x, r) = [
         (k, y, linear_index(l, y)) for (k, o) in enumerate(r.offsets)
@@ -68,12 +68,13 @@ end
             hex = l.geometry isa Hexagonal
             hex && spec isa Union{VonNeumann, NeighborOrder} && continue
             r = relation(spec, l)
-            bad_fold = bad_edge = bad_inner = inner_sites = 0
+            bad_fold = bad_rolled = bad_edge = bad_inner = inner_sites = 0
             for t in 1:nsites(l)
                 x = coordinates(l, t)
                 want = by_shift(l, x, r)
                 got = fold_neighbors(collect!, Any[], l, x, t, r)
                 bad_fold += got != want
+                bad_rolled += fold_neighbors_rolled(collect!, Any[], l, x, t, r) != want
                 # the edge branch is valid at every site, the interior one where it applies
                 bad_edge += branch(l, x, t, r, false) != want
                 if interior(l, x, r)
@@ -81,7 +82,7 @@ end
                     bad_inner += branch(l, x, t, r, true) != want
                 end
             end
-            @test (bad_fold, bad_edge, bad_inner) == (0, 0, 0)
+            @test (bad_fold, bad_rolled, bad_edge, bad_inner) == (0, 0, 0, 0)
             # interior: more than the radius from every face; never with a domain mask
             rr = radius(r)
             n_inner = l.mask === nothing ? prod(d -> max(0, d - 2rr), l.dims) : 0
@@ -91,6 +92,7 @@ end
         l, none = Lattice((4, 3); boundary = Closed()), CorePotts.Relation{2, 0}(())
         @test interior(l, (1, 1), none)
         @test isempty(fold_neighbors(collect!, Any[], l, (1, 1), 1, none))
+        @test isempty(fold_neighbors_rolled(collect!, Any[], l, (1, 1), 1, none))
     end
 end
 

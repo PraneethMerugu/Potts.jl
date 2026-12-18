@@ -700,17 +700,16 @@ end
 end
 
 """
-`fold_neighbors` for a large `f`: the loop over the offsets stays rolled, and every site
-takes the `shift` path, so `f` is compiled once. `fold_neighbors` compiles it once for each
-offset and each of its two paths (2 × 26 copies for a 3D Moore relation).
+    fold_neighbors_rolled(f, acc, lattice, x, t, relation) -> acc
 
-The site walk's pass 1 calls `f` for every contact group and cluster surface, with
-`_walk_label` and the rule inlined into each copy. On ROCm (AMDGPU 2.13, 1024 lanes) the
-unrolled kernel spilled 1587 SGPRs and 410 VGPRs (528 B of scratch). A spilled SGPR pair
-read back with its high word 0, so the site walk read σ 16 GiB past its end ("retire, 3D,
-closed z"). With this fold the kernel spills 110 SGPRs and 18 VGPRs (60 B), with no
-scratch traffic for the SGPR-spill VGPRs, and passes (D-403; issue draft "ROCm: the site
-walk's pass-1 kernel throws InexactError on a kind it never holds", update of 2026-12-17).
+[`fold_neighbors`](@ref) for a large `f`: the same calls `f(acc, k, y, s)`, in the same
+order of `k` and with the same arguments. `t` is not used; it keeps the signature of
+`fold_neighbors`.
+
+The loop over the offsets stays rolled, and every site takes the `shift` path, so `f` is
+inlined once. `fold_neighbors` inlines `f` once per offset and per geometric path (2 × 26
+copies for a 3D Moore relation). The site walk uses this fold because its unrolled pass-1
+kernel spilled enough registers on ROCm to read out of bounds (D-403).
 """
 @inline function fold_neighbors_rolled(
         f::F, acc, l::Lattice{N}, x, t::Int, rel::Relation{N}
