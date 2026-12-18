@@ -921,10 +921,16 @@ setf(sd, n, fs...) = write(joinpath(sd, n * ".txt"), join(fs, " "))
             for (bk, rows) in mt
                 bk == "meta" && continue
                 @test bk in ("cpu", "metal", "rocm")
-                @test all(
-                    k -> occursin(r"^[a-z0-9_]+\.(sequential|checkerboard)$", k),
-                    keys(rows)
-                )
+                @test all(keys(rows)) do k
+                    parts = split(k, '.')
+                    length(parts) == 2 &&
+                        !isempty(parts[1]) &&
+                        all(
+                        c -> c == '_' || 'a' <= c <= 'z' || '0' <= c <= '9',
+                        parts[1]
+                    ) &&
+                        parts[2] in ("sequential", "checkerboard", "boundary")
+                end
                 bk == "cpu" || @test all(endswith(".checkerboard"), keys(rows))
                 @test all(v -> v isa Real && v > 0, values(rows))
             end
