@@ -462,6 +462,7 @@ end
 @testitem "@create: warm MCSs with no creation allocate nothing; step! is stable" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :qa] begin
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     using Potts, JET
     using Potts: CorePotts
     @testset "$(nameof(typeof(alg))) ($T)" for alg in (
@@ -480,7 +481,7 @@ end
         integ = init(prob, alg; kw...)
         bytes = zeros(Int, 4)
         for k in 1:4
-            bytes[k] = @allocated step!(integ)
+            bytes[k] = call_allocated(step!, integ)
         end
         @test integ.stats.lifecycle.creations == 1
         # the MCSs without a creation allocate nothing (its trigger runs in each)
@@ -495,7 +496,7 @@ end
         end
         integ = init(prob, alg; kw...)
         for k in 1:4
-            bytes[k] = @allocated step!(integ)
+            bytes[k] = call_allocated(step!, integ)
         end
         @test integ.stats.lifecycle.creations == 1
         @test integ.state.cell.volume[3] == count(takes)

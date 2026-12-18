@@ -13,6 +13,7 @@ include("shared/export_all.jl")
 end
 
 @testitem "drives and connectivity" setup = [CP_drives] tags = [:corepotts, :drives] begin
+    include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "call_allocs.jl"))
     @testset "drives and connectivity" begin
         @testset "proposal predicates and chemotaxis" begin
             p1 = Proposal(3, 4, (3, 1), 1, Int32(0), Int32(2))
@@ -318,7 +319,7 @@ end
                 )
                 step!(integ)
                 step!(integ)
-                @test minimum(_ -> @allocated(step!(integ)), 1:3) == 0
+                @test minimum(_ -> call_allocated(step!, integ), 1:3) == 0
             end
             # a custom track: sums on both algorithms (here the effective one,
             # `track_eltype` given); without `track_eltype` only the checkerboard refuses,

@@ -10,8 +10,9 @@
 #      Cartesian (strategy :cartesian): body(x, S, P, G)    x::NTuple{N,I}, 1-based
 #    `spec.ndrange` is `(n,)` for linear bodies and the space's dims for Cartesian ones;
 #    `spec.workgroup` is `(256,)`, `(64, 4)` or `(64, 2, 2)`. The linear wrapper guards with
-#    `if s <= G.n` (KA 0.9 refuses `return` in a kernel). A Cartesian body guards every axis
-#    itself (`x[d] <= dims[d]`) and derives `s` from `x`, so padded threads are no-ops.
+#    `if s <= G.n`, not an early `return` (KA's documented kernels have none; KA 0.9 refused
+#    one). A Cartesian body guards every axis itself (`x[d] <= dims[d]`) and derives `s`
+#    from `x`, so padded threads are no-ops.
 #    `spec.static` marks a body launched at one ndrange (eligible for a static ndrange).
 # 2. Arrays. `S` is a tuple of homogeneous lane tuples, `S[l][j]` the array bound to
 #    `spec.bind[l][j] = (id, role)`: role `:cur` / `:next` select the current or next slot

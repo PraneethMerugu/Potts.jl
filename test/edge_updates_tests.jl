@@ -229,6 +229,7 @@ end
 @testitem "edge updates: zero warm allocations" setup = [EdgeUpdatesSetup] tags = [
     :potts, :edge_updates,
 ] begin
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     @testset "edge updates: zero warm allocations" begin
         for alg in (SequentialCPM(), CheckerboardCPM())
             integ = init(
@@ -237,7 +238,7 @@ end
             )
             step!(integ)
             step!(integ)
-            @test (@allocated step!(integ)) == 0
+            @test (call_allocated(step!, integ)) == 0
         end
     end
 end

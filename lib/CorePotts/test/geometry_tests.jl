@@ -252,7 +252,9 @@ end
             @test u.cell.vmin == truth
 
             # structured (vector-valued) owner sums use the same tracker with any additive
-            # type
+            # type. The site values reach the commit through `p`: under CheckerboardCPM the
+            # commit runs in a kernel, which takes plain data or `p`, not a captured array
+            # (D-403)
             w = [SVector(Float64(i), Float64(j), 1.0) for i in 1:30, j in 1:30]
             st2 = initial_state(
                 σ, kinds; cell = (;
@@ -261,11 +263,11 @@ end
             )
             function c2!(st, p, prop, ctx)
                 commit_volume!(st, p, prop, ctx)
-                return commit_site_sum!(st.cell.wsum, prop, w[prop.target])
+                return commit_site_sum!(st.cell.wsum, prop, p.w[prop.target])
             end
             f2 = CPMFunction(gg_delta_H; commit! = c2!, temperature = gg_temperature)
             u2 = solve(
-                PottsProblem(f2, st2, lat, (0, 10), gg_params()),
+                PottsProblem(f2, st2, lat, (0, 10), merge(gg_params(), (; w))),
                 CheckerboardCPM()
             ).u[end]
             @test u2.cell.wsum ≈ recompute_site_sum(u2.ownership, w, length(kinds))

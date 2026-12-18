@@ -135,9 +135,33 @@ function user_scope_works()
 end
 
 """
+The logical CPUs a timed process on benchmark CPU `c` runs on: `c` alone, or with
+`device = true` also the SMT siblings of `c`. A device runtime may wait for the device on a
+helper thread: AMDGPU hands each wait longer than about 60 µs to a worker thread and parks
+the caller. On one logical CPU, the two threads share it, and each wait then costs a
+scheduler time slice (7 ms per ROCm step, whatever the work). The siblings are otherwise
+idle, so the physical core is still the run's alone. CPU runs keep one logical CPU: PoCL
+sizes its thread pool from the affinity mask.
+"""
+timed_cpus(c; device::Bool = false) = device ? sort([c; siblings(c)]) : [c]
+
+"""
+The benchmark CPU of a process whose affinity mask is `cs`: its CPU when `cs` is one
+logical CPU, or one logical CPU and its SMT siblings; else `-1`.
+"""
+function timed_cpu(cs)
+    isempty(cs) && return -1
+    c = minimum(cs)
+    return sort(cs) in ([c], timed_cpus(c; device = true)) ? c : -1
+end
+
+cpuspec(cs) = join(cs, ',')
+
+"""
 The prefix that pins a timed child process (empty where the machine does not pin).
 """
-pin_cmd(m, c) = pins(m) ? `taskset -c $c` : ``
+pin_cmd(m, c; device::Bool = false) =
+    pins(m) ? `taskset -c $(cpuspec(timed_cpus(c; device)))` : ``
 
 """
 The prefix for untimed work (precompilation) on this machine (empty where it does not pin).
@@ -174,15 +198,15 @@ function compile_cpus(m, n; bench = m.bench, siblings = siblings)
 end
 
 """
-Move running process `pid` (all its threads) to logical CPU `c`. Returns `true` on success
-(or where re-pinning does not apply).
+Move running process `pid` (all its threads) to logical CPU `c` (`timed_cpus(c; device)`).
+Returns `true` on success (or where re-pinning does not apply).
 """
-function repin!(pid::Integer, c::Integer)
+function repin!(pid::Integer, c::Integer; device::Bool = false)
     Sys.islinux() && c >= 0 || return true
     Sys.which("taskset") === nothing && return false
     p = run(
         pipeline(
-            ignorestatus(`taskset -a -cp $c $pid`);
+            ignorestatus(`taskset -a -cp $(cpuspec(timed_cpus(c; device))) $pid`);
             stdout = devnull, stderr = devnull
         )
     )
@@ -375,24 +399,27 @@ end
 
 """
 On a pinning machine, re-run this script pinned to its benchmark CPU unless it already is
-(or `POTTS_NO_PIN=1`). Returns the child's exit code, or `nothing` to go on in this process.
+(or `POTTS_NO_PIN=1`); with `device = true` also on its SMT siblings (`timed_cpus`).
+Returns the child's exit code, or `nothing` to go on in this process.
 """
-function pin_or_reexec(m, args)
+function pin_or_reexec(m, args; device::Bool = false)
     pins(m) || return nothing
     get(ENV, "POTTS_NO_PIN", "") == "1" &&
         (@warn "POTTS_NO_PIN=1: timing unpinned"; return nothing)
     c = bench_cpu(m)
-    allowed_cpus() == [c] && return nothing
+    allowed_cpus() == timed_cpus(c; device) && return nothing
     get(ENV, "POTTS_BENCH_PINNED", "") == "1" &&
         (
         @warn "POTTS_BENCH_PINNED=1 but this process may run on $(allowed_cpus())";
         return nothing
     )
     proj = Base.active_project()
-    cmd = `$(mem_cmd(m)) $(pin_cmd(m, c)) $(Base.julia_cmd()) --startup-file=no \
+    cmd = `$(mem_cmd(m)) $(pin_cmd(m, c; device)) $(Base.julia_cmd()) --startup-file=no \
         --project=$(dirname(proj)) $(abspath(PROGRAM_FILE)) $args`
-    println("pinning to logical CPU $c (machine $(m.key)); siblings $(siblings(c)) left \
-        idle")
+    println(
+        "pinning to logical CPU $c (machine $(m.key)); siblings $(siblings(c)) ",
+        device ? "allowed for the device runtime's wait thread" : "left idle"
+    )
     p = run(ignorestatus(setenv(cmd, merge(ENV, Dict("POTTS_BENCH_PINNED" => "1")))))
     return p.exitcode
 end

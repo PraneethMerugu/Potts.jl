@@ -13,7 +13,7 @@ using ..Compile: CompiledKernel, CompileOptions, LOWERING, compile_kernel, legal
     writes, zero_offset
 using KernelAbstractions: KernelAbstractions, @index, @kernel, @localmem, @synchronize
 using ..Exec: Exec
-using Polyester: @batch
+using ThreadTeams: ThreadTeams
 
 public plan, fusion_report
 

@@ -428,6 +428,37 @@ end
     end
 end
 
+@testitem "frames: the buffers are unpinned when the final device wait fails" setup = [
+    CP_frames,
+] tags = [:corepotts] begin
+    using CorePotts: KernelAbstractions as KA
+    # a backend whose wait fails and whose unpin counts the leaves it is given
+    struct FailingWait <: KA.Backend end
+    KA.synchronize(::FailingWait) = error("the device wait failed")
+    const UNPINNED = Ref(0)
+    CorePotts._unpin!(::FailingWait, a::Array) = (UNPINNED[] += 1; nothing)
+
+    u = frames_problem().u0
+    pinned = count(a -> a isa Array && !isempty(a), CorePotts._frame_leaves(u))
+    session() = CorePotts._FrameSession(
+        (deepcopy(u), deepcopy(u)), FailingWait(), UInt(0), Channel{Int}(2),
+        Channel{Tuple{Int, Int, Any}}(2), nothing, nothing, 0
+    )
+    fw = CorePotts._FrameWriting(
+        nothing, 1, false, false, false, nothing, ReentrantLock(), Int[], nothing,
+        nothing, false, false
+    )
+    fw.session = session()
+    @test_throws "the device wait failed" CorePotts._finish_frames!(fw)
+    @test pinned > 0
+    @test UNPINNED[] == 2 * pinned          # both buffers, every leaf
+    @test fw.session === nothing && fw.ended
+    # negative control: without a session there is nothing to wait for or unpin
+    UNPINNED[] = 0
+    @test CorePotts._finish_frames!(fw) === nothing
+    @test UNPINNED[] == 0
+end
+
 @testitem "frames: the reader indexes by frame and by MCS" setup = [CP_frames] tags = [
     :corepotts,
 ] begin

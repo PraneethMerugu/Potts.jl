@@ -384,6 +384,8 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test r.totals[2] == sum(i -> events[i] ? max(daughters[i], 0) : 0, 1:n)
     end
     @testset "$L lanes" for L in unique((1, 2, 5, 8, 64, min(a.lanes, 256), a.lanes))
+        # one lane only on a device: the CPU refuses it (KernelAbstractions.jl#996)
+        L < CorePotts._min_lanes(backend) && continue
         for n in (1, 2, 6000)
             s = AllocationScan(backend, n, L)
             @test s.lanes == L && s.per_lane % 32 == 0
@@ -398,7 +400,7 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
     end
     # producer lanes below a word: a word's bits are merged from several lanes
     @testset "$L lanes, producer up to $C" for L in (1, 2, 5), C in (2, 7, 64, 256)
-        C < L && continue
+        (C < L || L < CorePotts._min_lanes(backend)) && continue
         for n in (1, 2, 33, 100, 6000)
             s = AllocationScan(backend, n, L, C, C)
             T = s.lanes * s.per_lane
@@ -429,6 +431,11 @@ function alloc_suite(backend, todev; big = 10^6 + 17)
         @test_throws ArgumentError AllocationScan(backend, TMAX)
         @test_throws ArgumentError AllocationScan(backend, 10, 0)
         @test_throws ArgumentError AllocationScan(backend, 10, 4, 8, 2)
+        # a barrier kernel in a workgroup of one work item is refused on the CPU (PoCL,
+        # KernelAbstractions.jl#996)
+        if CorePotts._min_lanes(backend) > 1
+            @test_throws "KernelAbstractions.jl#996" AllocationScan(backend, 10, 1)
+        end
         s = AllocationScan(backend, 4)
         e, d, f = todev(zeros(Bool, 4)), todev(zeros(Int32, 4)), todev(zeros(Bool, 4))
         @test_throws DimensionMismatch allocation_scan!(a, e, d, f)
@@ -621,7 +628,75 @@ end
 @testitem "allocation scan: the serial reference on the CPU" setup = [
     CP_allocation_scan,
 ] tags = [:corepotts, :allocation_scan] begin
-    alloc_suite(CorePotts.CPU(), identity)
+    # `Array`, not `identity`: a kernel argument must be a bits type on PoCL (KA 0.10), so
+    # a `BitVector` input reaches the kernels as a `Vector{Bool}`, as a device copy does
+    alloc_suite(CorePotts.CPU(), Array)
+end
+
+@testitem "KA#996 canary: the code after a barrier runs twice in a one-item workgroup" tags = [
+    :corepotts, :allocation_scan,
+] begin
+    using KernelAbstractions: KernelAbstractions as KA, @kernel, @index, @synchronize
+    # The upstream reproducer (KernelAbstractions.jl#996, pocl/pocl#2418) on the CPU
+    # backend (PoCL): with one work item per workgroup, the add after the barrier runs
+    # twice. A PoCL with the fix (pocl#2419) makes the broken test pass, and the 2 lanes
+    # of the scan and the walk (`_min_lanes`) can then be revisited. The kernel stores
+    # `Int` values into an `Int32` array, as upstream's does: the checked conversions
+    # branch, and with `Int32` literals (no branch) PoCL 7.2.3 gives the right result.
+    @kernel function after_barrier!(a)
+        i = @index(Global, Linear)
+        a[i] = 10
+        @synchronize
+        a[i] += 1
+    end
+    launched(n, wg) = (a = zeros(Int32, n); after_barrier!(KA.CPU(), wg)(a; ndrange = n); a)
+    @test_broken launched(3, 1) == fill(Int32(11), 3)
+    @test launched(4, 2) == fill(Int32(11), 4)       # 2 work items per workgroup: correct
+end
+
+@testitem "allocation scan: the CPU runs 2 lanes" setup = [
+    CP_allocation_scan,
+] tags = [:corepotts, :allocation_scan] begin
+    # PoCL runs the code after a barrier twice in a workgroup of one work item
+    # (KernelAbstractions.jl#996): the CPU gave the scan one lane. It takes exactly 2 lanes
+    # there at every capacity, more than the tile's words at the smallest, and its results
+    # are the serial reference's, over several rounds.
+    backend = CorePotts.CPU()
+    rng = Xoshiro(20261215)
+    @test CorePotts._min_lanes(backend) == 2
+    big = AllocationScan(backend, 100_000)
+    @test big.lanes == 2 && big.count_lanes == 2
+    @testset "capacity $n" for n in (1, 2, 31, 32, 33)
+        s = AllocationScan(backend, n)
+        @test s.lanes == 2 && s.count_lanes == 2
+        for (pe, pf) in ((0.3, 0.3), (1.0, 0.0), (0.5, 0.5), (0.0, 1.0))
+            events, daughters, free = alloc_input(rng, n; pe, pf, dmax = 3)
+            check_alloc(s, Array, events, daughters, free)
+        end
+        alloc_rounds(backend, Array, s, 4, rng)
+    end
+end
+
+@testitem "allocation scan: a deep copy runs on its own buffers" setup = [
+    CP_allocation_scan,
+] tags = [:corepotts, :allocation_scan] begin
+    # On the CPU the scan's converted arguments are pointers to its buffers (KA 0.10): a
+    # deep copy converts them again from its own buffers.
+    rng = Xoshiro(20261216)
+    n = 3000
+    a = AllocationScan(CorePotts.CPU(), n)
+    check_alloc(a, identity, alloc_input(rng, n; pe = 0.3, pf = 0.3)...)
+    r0 = alloc_result(a)
+    e, d, f = alloc_input(rng, n; pe = 0.5, pf = 0.2)
+    c = deepcopy(a)
+    check_alloc(c, identity, e, d, f)               # the copy's results, in its buffers
+    @test alloc_result(c) != r0
+    @test alloc_result(a) == r0                     # the original's are kept
+    # negative control: Base's `deepcopy` alone keeps the original's converted arguments,
+    # and the copy's round writes the original's buffers
+    raw = invoke(Base.deepcopy_internal, Tuple{Any, IdDict}, a, IdDict())
+    allocation_scan!(raw, e, d, f)
+    @test alloc_result(a) == alloc_result(c)
 end
 
 @testitem "allocation scan: no allocation of ours on the launch paths" setup = [

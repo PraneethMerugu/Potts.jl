@@ -465,8 +465,9 @@ end
 @testitem "neighbor writes: warm steps allocate nothing" setup = [NeighborWritesSetup] tags = [
     :potts, :qa, :neighbor_writes,
 ] begin
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     using JET: @test_opt
-    warm(integ) = (step!(integ); @allocated step!(integ))
+    warm(integ) = (step!(integ); call_allocated(step!, integ))
     @testset "neighbor writes: warm steps allocate nothing ($alg, $T)" for alg in (
                 SequentialCPM(), CheckerboardCPM(),
             ),

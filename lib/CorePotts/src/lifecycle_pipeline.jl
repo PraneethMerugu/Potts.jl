@@ -337,7 +337,7 @@ function LifecyclePipeline(
     N = ndims(ctx.lattice)
     cap = length(st.cell.kind)
     T = Exec.default_float(backend)
-    z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
+    z(E, dims...) = KernelInterface.zeros(backend, E, dims...)
     nsite = length(st.ownership)
     dv = (;
         acc = z(Int32, _NACC), mask = z(Int64, 4),
@@ -580,6 +580,9 @@ function _relaunch!(D::LifecyclePipeline, o)
     D.task = current_task()
     return nothing
 end
+# a deep copy converts again, its scan and walk too, at its first round (see
+# `_never_current`)
+Base.deepcopy_internal(D::LifecyclePipeline, d::IdDict) = _deepcopy_unconverted(D, d)
 
 """The scan's and the walk's results that the hooks read."""
 function _lc_scan_args(scan, walk)
@@ -597,7 +600,7 @@ probe compiles a kernel for the argument types of the rounds. Keep the result al
 arguments converted from it are used.
 """
 function _lc_probe_args(backend, nsite)
-    z(E, n) = KernelAbstractions.zeros(backend, E, n)
+    z(E, n) = KernelInterface.zeros(backend, E, n)
     wtot = z(site_index_type(nsite), _WALK_TOTALS)
     return _lc_scan_args(
         _alloc_params(backend, 1, 1, 1), (; buffers = (; wtot, event_of = z(Int32, 1)))

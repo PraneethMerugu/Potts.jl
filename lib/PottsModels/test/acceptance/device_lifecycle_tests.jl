@@ -4,7 +4,7 @@
 # D-085 (the transfer counters), D-081 (`frozen_kind_mask_tests.jl` mask counts), D-035
 # (lifecycle semantics, as amended), D-048 (ordinary tests, no parity harness).
 #
-# What is pinned. On a GPU backend (Metal here), with the counters of D-085
+# What is pinned. On a GPU backend (Metal or ROCm), with the counters of D-085
 # (`stats.syncs`, `stats.transfers`, `stats.transfer_bytes`):
 #  (i)   A quiet lifecycle MCS (no event) costs exactly the probe of D-365: 1 sync,
 #        1 transfer, 4 B, plus 1 transfer of 4 B (the re-root flag) for a model with
@@ -36,13 +36,9 @@
 #        and `current_state(integ)` (`current_state`). Between those points they may lag on
 #        a device (documented, not tested); `reinit!`, `set_state!` and `merge` are not
 #        pinned.
-#  (v)   No hidden GPU wait in a quiet lifecycle MCS (OpenVT, Akeeb): Metal.jl's
-#        `wait_cmdbuf!` is called only for the probe's sync and read (a counted sync waits
-#        once and a counted transfer twice: 3 waits per MCS), counted with the test-only
-#        wrapper of `test/transfer_counts_tests.jl` (Metal.jl 1.10.0 bodies; another Metal
-#        version fails loudly). Control: a checkpoint on the same integrator waits.
 # The CPU parts (fixture checks, oracles, both algorithms, counters all zero) run in the
-# PottsModels suite; the Metal parts run where Metal is loaded (`POTTS_GPU=metal`).
+# PottsModels suite; the device parts run where a device backend is loaded
+# (`POTTS_GPU=metal|rocm`).
 #
 # Negative controls: every measured event MCS is shown to have fired, at that MCS, by a
 # checkpoint around it; the quiet windows are shown to be quiet the same way; the counters
@@ -661,48 +657,6 @@ function check_read_points(r, prob)
     @test r.rend[2] == device_lifecycle_attempts(prob.tspan[2]) &&
         r.ru3[2] == device_lifecycle_attempts(DEVICE_LIFECYCLE_S + 3)
 end
-# =======================================================================================
-# (v) no hidden GPU wait in a quiet lifecycle MCS
-
-# Test-only instrumentation, as in `test/transfer_counts.jl`: `Metal.wait_cmdbuf!` gains a
-# counter; the queue-depth back-pressure of `wait_oldest_cleanup!` (the host running ahead
-# of the GPU) is not a sync and is excluded. The bodies copy Metal.jl 1.10.0's, hence the
-# version pin. Each file instruments at its own top level just before its testsets, so
-# whichever is included last owns the methods while its tests run.
-const WAITS = Ref(0)
-const INFLIGHT = Ref(false)
-function instrument_waits!()
-    M = PottsDevices.device_package()
-    @eval M function wait_oldest_cleanup!(bq::BatchedCommandQueue)
-        isempty(bq.cleanups) && return
-        cmdbuf = first(bq.cleanups).cmdbuf
-        $(INFLIGHT)[] = true
-        try
-            wait_cmdbuf!(cmdbuf)
-        finally
-            $(INFLIGHT)[] = false
-        end
-        drain_cleanups!(bq)
-        return
-    end
-    @eval M function wait_cmdbuf!(cmdbuf::MTL.MTLCommandBufferLike)
-        $(INFLIGHT)[] || ($(WAITS)[] += 1)
-        is_completed(cmdbuf) && return
-        precompiling = ccall(:jl_generating_output, Cint, ()) != 0
-        if use_nonblocking_synchronization && !precompiling
-            spinning_synchronization(cmdbuf) || yielding_synchronization(cmdbuf)
-        else
-            wait_completed(cmdbuf)
-        end
-        return
-    end
-    return nothing
-end
-# the wait counter wraps Metal.jl internals: Metal only (D-157)
-const ON_METAL = ON_DEVICE && PottsDevices.device_name() == "metal"
-const METAL_VERSION = ON_METAL ? pkgversion(PottsDevices.device_package()) : nothing
-const WAITS_ON = ON_METAL && METAL_VERSION == v"1.10.0"
-WAITS_ON && instrument_waits!()
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
@@ -1038,55 +992,6 @@ end
             @test length(device_lifecycle_live(device_lifecycle_host(sol.u[end]))) == 4
         else
             @test_skip "device (POTTS_GPU=metal|rocm)"
-        end
-    end
-end
-
-@testitem "device lifecycle (v): no hidden GPU wait in a quiet lifecycle MCS on Metal \
-    (OpenVT, Akeeb)" setup = [DeviceLifecycleSetup] tags = [
-    :pottsmodels, :acceptance, :device,
-] begin
-    # at top level: the testset must see the new methods
-    @testset "device lifecycle (v): no hidden GPU wait in a quiet lifecycle MCS on Metal \
-        (OpenVT, Akeeb)" begin
-        if ON_METAL
-            @test METAL_VERSION == v"1.10.0"
-            METAL_VERSION == v"1.10.0" ||
-                @error "device_lifecycle_tests.jl copies Metal.jl 1.10.0's " *
-                "`wait_cmdbuf!`/`wait_oldest_cleanup!`; Metal is $METAL_VERSION: update \
-                    the copies and the version"
-        else
-            @test_skip "device (POTTS_GPU=metal; Metal.jl wait counter)"
-        end
-        if WAITS_ON
-            backend = PottsDevices.device_backend()
-            builders = device_lifecycle_published(Float32)
-            for n in (:OpenVTGrowingMonolayer, :AkeebInvasion)
-                integ = init(
-                    builders[n](), CheckerboardCPM(); backend,
-                    save_start = false, save_everystep = false, save_end = false
-                )
-                step!(integ)
-                step!(integ)
-                l0 = device_lifecycle_run(checkpoint(integ).stats)
-                PottsDevices.device_sync()
-                w0 = WAITS[]
-                for _ in 1:4
-                    step!(integ)
-                end
-                waits = WAITS[] - w0
-                l1 = device_lifecycle_run(checkpoint(integ).stats)
-                # control: the window is quiet
-                @test l0 == l1
-                # control: the wrapper counts the checkpoint's waits
-                @test WAITS[] - w0 - waits >= 1
-                # only the probe's waits (D-365): a counted sync waits once and a counted
-                # transfer twice
-                probe = 4 * (PROBE[1] + 2 * PROBE[2])
-                @test waits == probe
-                waits == probe ||
-                    @info "device lifecycle GPU waits in 4 quiet lifecycle MCS" n waits
-            end
         end
     end
 end

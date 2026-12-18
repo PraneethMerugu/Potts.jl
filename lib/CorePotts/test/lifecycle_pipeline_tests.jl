@@ -377,6 +377,33 @@ end
     end
 end
 
+@testitem "lifecycle pipeline: one-word capacities on the CPU equal the reference" setup = [
+    CP_lifecycle_pipeline,
+] tags = [:corepotts, :lifecycle] begin
+    # A capacity of at most 32 slots is one word of the allocation scan. On the CPU (PoCL)
+    # it gave the scan and the walk workgroups of one work item, where the code after a
+    # barrier runs twice (KernelAbstractions.jl#996). They take exactly 2 lanes there,
+    # and the divisions, waits, removals and transitions equal the serial reference.
+    rng = Xoshiro(20261215)
+    cases = (
+        (Lattice((24, 24)), 10, 2, (0.1, 0.3, 0.05, 0.05)),       # capacity 12
+        (Lattice((20, 18)), 6, 26, (0.2, 0.3, 0.0, 0.05)),         # capacity 32
+        # 3D: cells well under half a period, so each moment has one minimal image
+        (Lattice((12, 12, 10)), 16, 3, (0.04, 0.25, 0.05, 0.05)),   # capacity ≤ 19
+    )
+    for (lat, n, spare, r) in cases
+        prob = pl_problem(rng, lat; n, spare, r)
+        res = pl_compare(prob, 12)
+        D = res.integ.lcache.device
+        @test D.scan.capacity <= 32
+        @test D.scan.lanes == 2 && D.scan.count_lanes == 2 && D.walk.lanes == 2
+        @test res.same
+        @test res.recount
+        @test res.stats == res.rstats
+        @test res.stats.divisions > 0
+    end
+end
+
 @testitem "lifecycle pipeline: removals and transitions without moment trackers" setup = [
     CP_lifecycle_pipeline,
 ] tags = [:corepotts, :lifecycle] begin
@@ -982,7 +1009,8 @@ end
     @test CorePotts._launch_holds(D.launch, D.task, merge(o, (; D.dv)))
     old, new = host(integ.state), host(st)
     CorePotts.sync_launch!(D, merge(o, (; st)))
-    @test D.launch.st === st && D.args.st === st && D.walk.buffers.σ === st.ownership
+    conv(x) = CorePotts.KernelInterface.argconvert(cpu, x)
+    @test D.launch.st === st && D.args.st === conv(st) && D.walk.buffers.σ === st.ownership
     @test D.walk.buffers.volume === st.cell.volume
     @test run!(integ, st) == 8
     @test host(st) != new                           # the stages wrote the new arrays
@@ -1010,15 +1038,32 @@ end
     start() = init(prob, alg; save_start = false, save_everystep = false, backend)
     run!(integ, n) = (foreach(_ -> step!(integ), 1:n); host(integ.state))
     ref = run!(start(), 8)
-    # a copy steps its own arrays and leaves the original's
+    # a copy steps its own arrays and leaves the original's: its state, and its scan's and
+    # walk's buffers
     integ = start()
     run!(integ, 3)
     before = host(integ.state)
+    D0 = integ.lcache.device
+    bufs(D) = map(
+        Array, (D.scan.totals, D.scan.list, D.walk.buffers.wtot, D.walk.buffers.off)
+    )
+    b0 = bufs(D0)
     c = deepcopy(integ)
     @test run!(c, 5) == ref
     @test host(integ.state) == before
+    @test bufs(D0) == b0
     @test run!(integ, 5) == ref                     # the original continues as before
     @test ref != host(start().state)                # the lifecycle changes the state
+    if !dev
+        # negative control: on the CPU a copy's converted arguments point at the original's
+        # arrays; a copy that keeps the original's task (Base's `deepcopy` alone) passes
+        # the identity check, and its stages write the original's arrays
+        c = deepcopy(integ)
+        before = host(integ.state)
+        c.lcache.device.task = current_task()
+        run!(c, 5)
+        @test host(integ.state) != before
+    end
     # negative control (a device copy splits its arrays): stages launched without the
     # identity check write the original's arrays
     if dev

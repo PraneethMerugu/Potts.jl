@@ -22,7 +22,7 @@ PottsModelsAMDGPUExt = "AMDGPU"
 Potts = {path = "../.."}
 
 [compat]
-AMDGPU = "2"
+AMDGPU = "2.13"
 DelimitedFiles = "1"
 FFTW = "1"
 LinearAlgebra = "1"

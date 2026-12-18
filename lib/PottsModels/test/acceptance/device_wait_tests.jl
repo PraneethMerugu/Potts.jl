@@ -2,7 +2,8 @@
 # Decisions: D-171 (the paired A/B decides performance; the harness's ROCm
 # stream spin), D-157 (backend-neutral device testing; heavy compute on the PC), D-158
 # (our own code's results bitwise), D-085 (every host wait goes through `transfers.jl`),
-# D-089 (no wait on a quiet MCS), D-048 (ordinary tests, no parity harness).
+# D-089 (no wait on a quiet MCS), D-048 (ordinary tests, no parity harness), D-341 (the
+# wait is `KernelAbstractions.synchronize` on every backend).
 #
 # Measured before commit (2026-10-08, NucBox, ROCm, AMDGPU 2.8.0, pinned to CPU 12
 # under the machine lock; Float32 checkerboard gate cases):
@@ -31,33 +32,26 @@
 #
 # What is pinned.
 #  (W) A backend-neutral wait helper, internal:
-#        CorePotts._device_wait(backend; timeout = <default>) -> nothing
-#      waits until every operation queued on `backend` has finished. On the CPU it is a
-#      no-op and on Metal `KernelAbstractions.synchronize`; on ROCm it spins on the
-#      stream's `hipStreamQuery` with a GC safepoint every turn and a `yield` every few
-#      thousand turns, raises a clear error after `timeout` seconds, and ends with a
-#      blocking stream synchronize (which then returns at once and reports a stream
-#      error). Zero allocations (A) rule out AMDGPU's `HIP.isdone` and
-#      `synchronize(; blocking = true)` (16 B per call, measured); raw `hipStreamQuery` and
-#      `hipStreamSynchronize` calls through a callable struct allocate nothing (checked
-#      against a stub before commit). Its spinning core is the generic, backend-free
-#        CorePotts._spin_until(done, timeout) -> nothing
-#      which returns once `done()` is true and throws an exception whose message names
-#      the timeout (the number of seconds and the word "time") once more than `timeout`
-#      seconds have passed. Every explicit library wait (`sync!`) and every device→host
-#      copy the integrator makes (`to_host`, `counted_copy!`, `_readback`, `snapshot`) waits
-#      through `_device_wait`.
-#  (S) Spinning keeps the process alive: another task runs while `_spin_until` spins (the
-#      yield; on one thread it could not otherwise), another thread's `GC.gc()` completes
-#      while it spins (the safepoint; checked when Julia runs with more than one thread).
-#  (T) The timeout: a never-completing wait (`done = () -> false`) raises after at least
-#      `timeout` and well before a hang; the message names the timeout.
+#        CorePotts._device_wait(backend) -> nothing
+#      waits until every operation the calling task queued on `backend` has finished:
+#      `KernelAbstractions.synchronize` on every backend (D-341; a no-op on the CPU). With
+#      AMDGPU 2.13 that wait is cooperative and the slow path measured above is gone
+#      (2026-11-26, PC, ROCm: read-point medians ~133 µs on the OpenVT monolayer and
+#      ~134 µs on Merks, 0–1 of 300 reads over 1 ms; 0 B per wait, idle and busy). The
+#      earlier `hipStreamQuery` spin, its timeout and `DeviceTimeoutError` are gone. Every
+#      explicit library wait (`sync!`) waits through `_device_wait`. A device→host copy
+#      the integrator makes (`to_host`, `counted_copy!`, and through them `_readback`
+#      and `snapshot`) first drains the source's queue with `_device_wait`, then uses the
+#      backend's own `copyto!`.
 #  (H) Hostcalls (ROCm): a kernel whose every `hostcall!` waits for the host's service task
-#      to answer completes under `_device_wait` within its timeout, with the answers in
-#      place. Negative control, where the service task can only run on this thread
-#      (`Threads.maxthreadid() == 1`; Julia 1.12's default `-t 1,1` runs it on the other
-#      thread): a spin that never yields cannot finish the same kernel, and `_device_wait`
-#      then does.
+#      to answer completes under `_device_wait`, with the answers in place. Negative
+#      control, where the service task can only run on this thread (one scheduler thread:
+#      `julia -t 1,0` with `POTTS_TEST_WORKERS=0`; Julia 1.12's default `-t 1,1` runs it on
+#      the interactive thread): a spin that never yields cannot finish the same kernel, and
+#      `_device_wait` then does (it yields while it waits). The check counts scheduler
+#      threads, not `Threads.maxthreadid()`: AMDGPU 2.13 adopts a `:foreign` thread at its
+#      first wait, and that thread runs no scheduled task. Each launch and its wait run in
+#      a task that the item waits on for at most 60 s, so a hang fails the item.
 #  (R) Results unchanged (D-158), on the CPU for Graner–Glazier: a
 #      run that saves after every MCS (a wait and device→host copies every MCS), a run
 #      that saves every 4 MCS and a run stepped with no wait until the end are bitwise
@@ -65,26 +59,28 @@
 #      `current_state(integ)` of an independent run stepped to the same MCS. A stale read (a
 #      copy not waited for) or a wait that changed work would show up here. A wait cannot
 #      change the trajectory, so equality with the pre-change code follows: the trajectory
-#      is the kernels', and they are not touched by this item. On the device backend, every
-#      gate case (`benchmark/gate.jl`, Float32 checkerboard; D-271, not reproducible there):
-#      the save times asked for, the state moves, and every saved state and the unsaved end
-#      state are consistent in themselves (tracked volumes equal the site counts of σ).
+#      is the kernels', and they are not touched by this item. CheckerboardCPM at more than
+#      one thread need not repeat run to run (D-403), so it gets the device checks below.
+#      On the device backend, every gate case (`benchmark/gate.jl`, Float32 checkerboard;
+#      D-271, not reproducible there): the save times asked for, the state moves, and every
+#      saved state and the unsaved end state are consistent in themselves (tracked volumes
+#      equal the site counts of σ).
 #  (A) Allocations: a warm `_device_wait` allocates 0 bytes on the CPU and on ROCm, idle and
 #      with work in flight; on Metal it allocates no more than `KernelAbstractions.
-#      synchronize` (Metal.jl's own wait allocates ~240 B); `_spin_until` with `done`
-#      already true allocates 0. (A warm `step!` stays allocation-free on the CPU: gate.jl.)
+#      synchronize` (Metal.jl's own wait allocates ~240 B). (A warm `step!` stays
+#      allocation-free on the CPU: gate.jl.)
 #  (P) Performance (ROCm only; skipped cleanly elsewhere): on the OpenVT monolayer, Merks
 #      and OpenVT reference cases, of 300 reads `current_state(integ)` right after a
 #      `step!`, at most 6 (2 %) take over 1 ms; and of 300 `step!`s that each save, at most
 #      6 take over 3 ms (a guard: this path is fast today). Up to 3 samples are taken and
 #      the best counts (D-271, 2026-11-06): the slow path fails every sample, a burst of
-#      load does not. Today 12–100 % of the reads on the two lifecycle models take over 1 ms
-#      (table above); Merks is a control that passes today. The ROCm paired A/B
-#      (`benchmark/ab.jl <base> <cand> all cpu,rocm`, D-171) is the merge gate for "no
-#      regression" and must exit 0. Its timed expression is `step!` plus the harness's own
-#      spin, and `step!` has no library wait, so the expected A/B ratio is 1.00 within the
-#      controls; the speed-up is in runs that save: measured whole solves with `saveat`
-#      every 10 MCS are reported with the implementation.
+#      load does not. On 2026-10-08 (AMDGPU's old default wait) 12–100 % of the reads on
+#      the two lifecycle models took over 1 ms (table above); Merks is a control. The ROCm
+#      paired A/B (`benchmark/ab.jl <base> <cand> all cpu,rocm`, D-171) is the merge gate
+#      for "no regression" and must exit 0. Its timed expression is `step!` plus the
+#      harness's own wait, and `step!` has no library wait, so the expected A/B ratio is
+#      1.00 within the controls; the speed-up is in runs that save: measured whole solves
+#      with `saveat` every 10 MCS are reported with the implementation.
 #
 # Where this file lives. Under `lib/PottsModels/test/acceptance/` (not `benchmark/test/`):
 # it pins library behaviour (a CorePotts helper, the results of the published models, the
@@ -94,14 +90,11 @@
 # tests (ab.jl, gate.jl, exclusive.sh), which CI runs separately and which do not load a
 # device backend.
 #
-# Checked before commit against a stub of (W) (the spin above in `_device_wait`,
-# `sync!` and `to_host` on ROCm): CPU 17 pass + 1 skip (julia -t 2), Metal 33 pass +
-# 2 skips, ROCm 43 pass + 1 skip (the one-thread hostcall control; (P) 0 slow reads of
-# 300 per model, at most 1 slow saving step).
-#
-# Today this file fails because `CorePotts._device_wait` and `CorePotts._spin_until` do not
-# exist (W, S, T, H, A error); (R) holds today and pins what the change must keep; (P)
-# fails on ROCm for the OpenVT monolayer and reference cases.
+# Checked at the first commit (2026-10-08) against a stub of (W) (the `hipStreamQuery` spin
+# then in `_device_wait`, `sync!` and `to_host` on ROCm): CPU 17 pass + 1 skip (julia -t 2),
+# Metal 33 pass + 2 skips, ROCm 43 pass + 1 skip (the one-thread hostcall control; (P) 0
+# slow reads of 300 per model, at most 1 slow saving step). With `KernelAbstractions.
+# synchronize` (D-341, 2026-11-26): ROCm 31 pass + 1 skip (julia -t 1).
 
 @testsetup module DeviceWaitSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
@@ -282,80 +275,35 @@ if DEVICE == "rocm"
 end
 allocs_wait(backend) = @allocated CorePotts._device_wait(backend)
 allocs_ka(backend) = @allocated WAIT_KA.synchronize(backend)
-const TRUE = () -> true
-allocs_spin() = @allocated CorePotts._spin_until(TRUE, 1.0)
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
 @testitem "device wait: the library's device wait" setup = [DeviceWaitSetup] tags = [
-    :pottsmodels, :acceptance, :device,
+    :pottsmodels, :acceptance, :device, :one_thread,
 ] begin
     @testset "device wait: the library's device wait" begin
         @testset "(W) the helper exists, is internal, and waits on the CPU" begin
             @test isdefined(CorePotts, :_device_wait)
-            @test isdefined(CorePotts, :_spin_until)
-            @test !Base.ispublic(CorePotts, :_device_wait) &&
-                !Base.ispublic(CorePotts, :_spin_until)
+            @test !Base.ispublic(CorePotts, :_device_wait)
             @test CorePotts._device_wait(WAIT_KA.CPU()) === nothing
-            @test CorePotts._device_wait(WAIT_KA.CPU(); timeout = 5.0) === nothing
-            @test CorePotts._spin_until(() -> true, 1.0) === nothing
-        end
-
-        @testset "(S) spinning yields to other tasks and lets GC run" begin
-            flag = Threads.Atomic{Bool}(false)
-            t = @async (flag[] = true)
-            t0 = time()
-            CorePotts._spin_until(() -> flag[], 30.0)
-            @test flag[] && istaskdone(t) && time() - t0 < 30.0
-            # a task that needs several turns: the spin must yield repeatedly
-            n = Threads.Atomic{Int}(0)
-            t2 = @async for _ in 1:5
-                Threads.atomic_add!(n, 1)
-                yield()
-            end
-            CorePotts._spin_until(() -> n[] >= 5, 30.0)
-            @test n[] == 5
-            if Threads.maxthreadid() > 1
-                gcdone = Threads.Atomic{Bool}(false)
-                t3 = Threads.@spawn (GC.gc(); gcdone[] = true)
-                CorePotts._spin_until(() -> gcdone[], 60.0)
-                @test gcdone[]
-                wait(t3)
-            else
-                @test_skip "GC from another thread (needs a second thread)"
-            end
-        end
-
-        @testset "(T) a never-completing wait times out with a clear error" begin
-            t0 = time()
-            err = try
-                CorePotts._spin_until(() -> false, 0.25)
-                nothing
-            catch e
-                e
-            end
-            dt = time() - t0
-            @test err isa CorePotts.DeviceTimeoutError && !(err isa InterruptException)
-            @test 0.25 <= dt < 20.0
-            msg = err === nothing ? "" : sprint(showerror, err)
-            @test occursin("0.25", msg)
-            # the process is usable afterwards
-            @test CorePotts._spin_until(() -> true, 1.0) === nothing
         end
 
         @testset "(A) allocations (CPU)" begin
             b = WAIT_KA.CPU()
             allocs_wait(b)
-            allocs_spin()
             @test allocs_wait(b) == 0
-            @test allocs_spin() == 0
         end
 
         @testset "(R) results unchanged on the CPU (Graner–Glazier)" begin
             mk = Dict(cases(Float64, (0, 10^6)))
             prob = mk["graner_glazier_72"]()
             for alg in (CheckerboardCPM(), SequentialCPM())
-                ok = results_unchanged(prob, alg, nothing)
+                # CheckerboardCPM need not repeat run to run at more than one thread (D-403)
+                ok = if alg isa SequentialCPM || Threads.nthreads() == 1
+                    results_unchanged(prob, alg, nothing)
+                else
+                    saves_consistent(prob, alg, WAIT_KA.CPU())
+                end
                 @test all(ok)
             end
         end
@@ -372,7 +320,6 @@ end
                     copyto!(h, a)
                     @test all(==(Float32(k)), h)
                 end
-                @test CorePotts._device_wait(backend; timeout = 30.0) === nothing
             end
 
             @testset "(A) allocations on the device ($DEVICE)" begin
@@ -468,22 +415,29 @@ end
                     hc = hostcall_holder()
                     b = AMDGPU.ROCArray(zeros(Float32, 16))
                     launch_hostcalls(b, hc, 2)            # compile
-                    CorePotts._device_wait(backend; timeout = 300.0)
+                    CorePotts._device_wait(backend)
                     fill!(b, 0.0f0)
                     CorePotts._device_wait(backend)
-                    t0 = time()
-                    launch_hostcalls(b, hc, 16)
-                    @test CorePotts._device_wait(backend; timeout = 60.0) === nothing
-                    @test time() - t0 < 60.0
-                    @test Array(b) == Float32.(2:17)
+                    # Each launch and its wait run in one task (the wait covers the
+                    # calling task's queue); this task waits at most 60 s for it, so a
+                    # hang fails the item and does not stop the run.
+                    function within(f, secs)
+                        t = Threads.@spawn f()
+                        timedwait(() -> istaskdone(t), secs) === :ok || return :timed_out
+                        return fetch(t)
+                    end
+                    waited = within(60.0) do
+                        launch_hostcalls(b, hc, 16)
+                        return CorePotts._device_wait(backend)
+                    end
+                    @test waited === nothing
+                    waited === nothing && @test Array(b) == Float32.(2:17)
                     # negative control (one thread: the service task runs only when this one
                     # yields): a spin that never yields cannot finish the kernel; the helper
                     # then does
-                    if Threads.maxthreadid() == 1
+                    if Threads.nthreads(:default) + Threads.nthreads(:interactive) == 1
                         fill!(b, 0.0f0)
                         CorePotts._device_wait(backend)
-                        s = AMDGPU.stream()
-                        launch_hostcalls(b, hc, 16)
                         function noyield(s, timeout)
                             t0 = time_ns()
                             while !AMDGPU.HIP.isdone(s)
@@ -492,10 +446,15 @@ end
                             end
                             return true
                         end
-                        @test noyield(s, 3.0) == false
-                        @test CorePotts._device_wait(backend; timeout = 60.0) === nothing
-                        @test AMDGPU.HIP.isdone(s)
-                        @test Array(b) == Float32.(2:17)
+                        control = within(60.0) do
+                            s = AMDGPU.stream()
+                            launch_hostcalls(b, hc, 16)
+                            spun = noyield(s, 3.0)
+                            waited = CorePotts._device_wait(backend)
+                            return (spun, waited, AMDGPU.HIP.isdone(s))
+                        end
+                        @test control isa Tuple && control == (false, nothing, true)
+                        control isa Tuple && @test Array(b) == Float32.(2:17)
                     else
                         @test_skip "the non-yielding control needs one thread"
                     end

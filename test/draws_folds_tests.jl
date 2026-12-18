@@ -358,6 +358,7 @@ end
 ] tags = [
     :potts, :draws_folds,
 ] begin
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     c = _df_build(
         :(@after_mcs y ~ rand(1:6)), :(@after_mcs x ~ rand(1:10_000)),
         :(@after_mcs z ~ rand(-1.0:0.1:1.0))
@@ -392,7 +393,7 @@ end
         # warm `step!` allocates nothing
         integ = init(prob, alg; save_everystep = false)
         step!(integ)
-        @test (@allocated step!(integ)) == 0
+        @test (call_allocated(step!, integ)) == 0
     end
     # a lag of a range draw is refused as a draw (D-292), like `rand()`'s
     for ex in (:(window_mean(rand(1:6), 10)), :(lag(rand(1:6), 1)))

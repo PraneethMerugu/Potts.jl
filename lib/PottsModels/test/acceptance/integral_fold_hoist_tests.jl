@@ -28,11 +28,13 @@
 #   - items 3 and 4 pass (they pin what must not change).
 #
 # Pinned here:
-#  1. Equal results. Same seed, 10 MCS, SequentialCPM and CheckerboardCPM: σ equal at every
-#     save (precondition), and at every save 1–10 the unfactored `s`, `r` equal the factored
-#     ones within rounding (relative 1e-12; the sums are associated differently) and equal
-#     an oracle computed from the saved state: per cell k, Σ_{σ = k} w · (mean volume) and
+#  1. Equal results. Same seed, 10 MCS, SequentialCPM and CheckerboardCPM: at every save
+#     1–10, each model's `s`, `r` equal an oracle computed from its own saved state
+#     (relative 1e-12): per cell k, Σ_{σ = k} w · (mean volume) and
 #     Σ_{σ = k} (exp(-w) · Σ surface + sin(w) · Σ volume² / 1e4), over the live cells.
+#     Where a run repeats (SequentialCPM, or CheckerboardCPM on one thread), also σ equal
+#     at every save (precondition) and the unfactored `s`, `r` equal the factored ones
+#     within rounding (relative 1e-12; the sums are associated differently).
 #  2. Cost. The per-MCS time of a warm `step!` (SequentialCPM, Float64, after two warm-up
 #     steps) of the unfactored model is at most 1.2× that of the factored one. Each sample
 #     times 5 consecutive steps; the two models alternate over 10 rounds and each keeps its
@@ -115,9 +117,9 @@ end
     end
     @sweep Metropolis(; temperature = 2.0)
 end
-# `region = 2`: 13² blocks on 200², so a checkerboard phase is one workgroup, whose items
-# run in order on the calling task; the two models then make the same copies at any thread
-# count (with more workgroups, items on other threads read cell volumes live)
+# `region = 2` (13² blocks on 200²) was chosen so that a phase fit one 256-item workgroup.
+# The CPU now lets KernelAbstractions size the workgroups (D-403), so that no longer holds;
+# the value is kept so the runs stay as they were.
 const ALGS = (SequentialCPM(), CheckerboardCPM(; region = 2))
 """Ownership: an L × L lattice tiled by (L/10)² cells of 10 × 10."""
 function sigma(L)
@@ -192,7 +194,7 @@ end
 @testitem "integral fold hoist: factored and unfactored integrals agree" setup = [
     IntegralFoldHoistSetup,
 ] tags = [
-    :pottsmodels, :acceptance,
+    :pottsmodels, :acceptance, :one_thread,
 ] begin
     # --------------------------------------------------------------------------------------
     # 1. Equal results
@@ -201,29 +203,38 @@ end
         su = solve(hoist_problem(Unfactored, 200), alg; saveat = 0:10)
         sf = solve(hoist_problem(Factored, 200), alg; saveat = 0:10)
         @test length(su.u) == length(sf.u) == 11
+        # CheckerboardCPM need not repeat run to run at more than one thread (D-403)
+        repeats = alg isa SequentialCPM || Threads.nthreads() == 1
         # precondition
-        @test all(Array(a.ownership) == Array(b.ownership) for (a, b) in zip(su.u, sf.u))
+        repeats && @test all(
+            Array(a.ownership) == Array(b.ownership) for (a, b) in zip(su.u, sf.u)
+        )
         for k in 2:11
-            a, b = su.u[k], sf.u[k]
-            @test relerr(Array(a.cell.s), Array(b.cell.s)) <= 1.0e-12
-            @test relerr(Array(a.cell.r), Array(b.cell.r)) <= 1.0e-12
-            # oracle from the saved state
-            σ, w = Array(a.ownership), Array(a.site.w)
-            V, S = Array(a.cell.volume), Array(a.cell.surface)
-            live = V .> 0
-            @test count(live) == 400                       # nobody dies at this temperature
-            mv = sum(V[live]) / count(live)
-            ΣS, ΣV2 = sum(S[live]), sum(Float64.(V[live]) .^ 2)
-            s_or = [sum(w[σ .== c]) * mv for c in 1:400]
-            r_or = [
-                sum(exp.(-w[σ .== c])) * ΣS + sum(sin.(w[σ .== c])) * ΣV2 / 1.0e4
-                    for c in 1:400
-            ]
-            @test relerr(Array(a.cell.s)[1:400], s_or) <= 1.0e-12
-            @test relerr(Array(a.cell.r)[1:400], r_or) <= 1.0e-12
+            if repeats
+                a, b = su.u[k], sf.u[k]
+                @test relerr(Array(a.cell.s), Array(b.cell.s)) <= 1.0e-12
+                @test relerr(Array(a.cell.r), Array(b.cell.r)) <= 1.0e-12
+            end
+            # oracle from each run's own saved state
+            for u in (su.u[k], sf.u[k])
+                σ, w = Array(u.ownership), Array(u.site.w)
+                V, S = Array(u.cell.volume), Array(u.cell.surface)
+                live = V .> 0
+                @test count(live) == 400                   # nobody dies at this temperature
+                mv = sum(V[live]) / count(live)
+                ΣS, ΣV2 = sum(S[live]), sum(Float64.(V[live]) .^ 2)
+                s_or = [sum(w[σ .== c]) * mv for c in 1:400]
+                r_or = [
+                    sum(exp.(-w[σ .== c])) * ΣS + sum(sin.(w[σ .== c])) * ΣV2 / 1.0e4
+                        for c in 1:400
+                ]
+                @test relerr(Array(u.cell.s)[1:400], s_or) <= 1.0e-12
+                @test relerr(Array(u.cell.r)[1:400], r_or) <= 1.0e-12
+            end
         end
-        # the cells moved: the check is live
+        # the cells moved: the checks are live
         @test Array(su.u[end].ownership) != sigma(200)
+        @test Array(sf.u[end].ownership) != sigma(200)
     end
 end
 

@@ -216,10 +216,11 @@ end
             end
         end     # ignored: its cluster divides
         # the rule of each parent, by slot: the cells stage runs `divide!` on several
-        # threads, and each event writes its own entry
+        # threads, and each event writes its own entry. The record reaches the rule through
+        # `p`: lifecycle rules run in a kernel, which takes plain data or `p` (D-403)
         seen = zeros(Int32, 10)
         function rule!(st, p, ctx, key, mcs, parent, daughter, rule)
-            seen[parent] = rule
+            p.seen[parent] = rule
             st.cell.x[daughter] = rule
             return nothing
         end
@@ -229,27 +230,30 @@ end
             temperature = gg_temperature, constraint = frozen,
             lifecycle = Lifecycle(tr; divide! = rule!, rules = true)
         )
-        sol = solve(PottsProblem(f, st, lat, (0, 1), gg_params()), SequentialCPM())
+        sol = solve(
+            PottsProblem(f, st, lat, (0, 1), merge(gg_params(), (; seen))),
+            SequentialCPM()
+        )
         @test sol.stats.lifecycle.divisions == 4
         @test seen == [2, 1, 5, 5, 0, 0, 0, 0, 0, 0]
         u = sol.u[end]
         @test sort(u.cell.x[5:8]) == [1.0, 2.0, 5.0, 5.0]
         # the plain path: a 7-argument state rule, events without a rule
         plain(st, p, ctx, key, mcs, c) = mcs == 0 && c == 1 ? EVENT_DIVIDE : EVENT_NONE
-        n = Ref(0)
+        n = zeros(Int, 1)
         f7 = CPMFunction(
             gg_delta_H; commit! = gg_commit!,
             temperature = gg_temperature, constraint = frozen,
             lifecycle = Lifecycle(
                 plain;
-                divide! = (st, p, ctx, key, mcs, parent, daughter) -> (n[] += 1; nothing)
+                divide! = (st, p, ctx, key, mcs, parent, daughter) -> (p.n[1] += 1; nothing)
             )
         )
         @test solve(
-            PottsProblem(f7, st, lat, (0, 1), gg_params()),
+            PottsProblem(f7, st, lat, (0, 1), merge(gg_params(), (; n))),
             SequentialCPM()
         ).stats.lifecycle.divisions ==
-            1 && n[] == 1
+            1 && n[1] == 1
     end
 end
 

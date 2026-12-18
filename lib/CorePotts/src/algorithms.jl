@@ -264,10 +264,11 @@ of the copy are not exact, and `stats.accepted_energy_change` can differ from th
 change of the run. In the project's kinetics checks against `SequentialCPM` this had no
 measurable effect on the CPU, with cells wider than the spacing and with linked chains.
 
-On the CPU, a phase runs in workgroups of 256 blocks, spread over the Julia threads; the
-items of one workgroup run one after another on one task, so a phase of at most 256 blocks
-runs on the calling task. A run on one Julia thread is reproducible from its seed on the
-same machine. With more threads, as on a device, the outcome depends on the timing of the
+On the CPU, KernelAbstractions chooses the workgroup size of a phase (a device uses 256
+blocks) and spreads the workgroups over the Julia threads; the items of one workgroup run
+one after another on one task, and on one Julia thread every workgroup runs in order on
+the calling task. A run on one Julia thread is reproducible from its seed on the same
+machine. With more threads, as on a device, the outcome depends on the timing of the
 work items and is not reproducible. In a threaded ensemble, the workgroups of each
 trajectory's phases share the threads with the other trajectories.
 

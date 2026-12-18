@@ -43,7 +43,7 @@ In-repo memory for Potts.jl (`main`). Historical notes (77 files) are preserved 
 | `Float64` or `Int64` atomics on Metal | **Hardware Limit** — zero `Float64` in device code/structs; paired 32-bit lifecycle sums (`_FORCE_PAIRED[]`) | `D-007`, `D-253`, `D-342`, `D-364` |
 | `BigFloat` in kernels (KA 0.10 PoCL) | **Hardware Limit** — PoCL cannot compile `BigFloat`; keep `BigFloat` host-side only | `D-338` |
 | `Rational` cell-sum accumulation | **Refused** — unsupported for cell sums (`Dual` exact sums by parts allowed) | `D-369` |
-| `ROCmDeviceLibs_jll` 7.0 on KA 0.9 | **Blocked / Pinned** — 7.0 emits `double` IR; hold at `~6.2.1` until `lp/ka010` (`AMDGPU 2.13`) | `D-256` item 4, [rocm-metal.md](rocm-metal.md) |
+| `ROCmDeviceLibs_jll` 7.0 on KA 0.9 | **Blocked / Pinned** — 7.0 emits `double` IR; hold at `~6.2.1` until the KA 0.10 port merges (`AMDGPU 2.13`, no `ROCmDeviceLibs_jll`) | `D-295`, `D-403`, [rocm-metal.md](rocm-metal.md) |
 | `Local()` connectivity in 3D / 2D `:full` | **Numerical Bias** — irreversible rule causes surface locking & volume overshoot; use `Simple()`/`Global()` | [archive](archive/local-connectivity-3d-bias.md) |
 | `gpu_block_kernel!` 128-SGPR cap | **Hardware Limit** — avoid relying on LLVM noreturn-branch split; pack/reduce kernel args on KA 0.10 | `W1.8`, [rocm-metal.md](rocm-metal.md) |
 | `W1.8` `_kind_bit` `v5` (`UInt32(k)` once, `% Int32`) | **Approved Interim** — kept for ROCm (`16.38 µs` vs `18.1 µs`); re-benchmark throw-free forms on KA 0.10 | [archive](archive/rulings-2026-11-30-w18-takeover.md) |

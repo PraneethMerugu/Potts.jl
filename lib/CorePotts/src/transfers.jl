@@ -14,93 +14,28 @@
 # the CPU paths compile to what they were (no allocation, no branch). `stats` is a
 # `PottsStats` or `nothing` (a call outside an integrator: nothing is counted).
 #
-# Every wait for a device goes through `_device_wait` (D-179): `sync!`, and every
-# device→host copy (`to_host`, `counted_copy!` and with them `_readback` and `snapshot`),
-# which is enqueued without waiting (`_copy_to_host!`) and then waited for. On the CPU the
-# wait is a no-op and on Metal `KernelAbstractions.synchronize` (Metal's own copy to the
-# host waits the same way); on ROCm (the AMDGPU extension) it spins on the stream without
-# allocating: AMDGPU's default wait, which every `copyto!` to the host makes too, wakes up
-# through a HIP host callback and Julia's event loop, ~13 ms per read point on the lifecycle
-# models.
-
-"""Seconds a device wait spins before it raises (`_device_wait`): far beyond any MCS's
-queued work, well before a hang goes unnoticed."""
-const DEVICE_WAIT_TIMEOUT = 600.0
+# The library's explicit device wait is `_device_wait`, `KernelAbstractions.synchronize`
+# on every backend (D-341): `sync!` makes it, counted as one sync. A device→host copy
+# (`to_host`, `counted_copy!` and with them `_readback` and `snapshot`) first drains the
+# source's queue with `_device_wait` (a cooperative wait, so that kernels whose hostcalls
+# need the run's thread can finish; not counted: it is part of the transfer), then makes
+# the backend's own `copyto!` or `Array`, which finishes the copy before it returns.
 
 """
-    _device_wait(backend; timeout = DEVICE_WAIT_TIMEOUT) -> nothing
+    _device_wait(backend) -> nothing
 
-Wait until every operation queued on `backend` has finished. A no-op on the CPU and
-`KernelAbstractions.synchronize` on other backends; on ROCm (the AMDGPU extension) a
-non-allocating `hipStreamQuery` spin (`_spin_until`) and then a blocking stream synchronize,
-which returns at once and reports a stream error.
+Wait until every operation the calling task queued on `backend` has finished:
+`KernelAbstractions.synchronize`, which waits cooperatively (other tasks run meanwhile)
+and is a no-op on the CPU, where launches finish before they return.
 """
-function _device_wait(backend; timeout::Real = DEVICE_WAIT_TIMEOUT)
-    (KernelAbstractions.synchronize(backend); nothing)
+_device_wait(backend) = (KernelAbstractions.synchronize(backend); nothing)
+
+"""`Array(a)` for array `a`, finished on return: on a device, the source's queue is drained
+first (`_device_wait`, as in `to_host`; not counted), then the backend's `Array` copies."""
+function _host_copy(a::AbstractArray)
+    _ondevice(a) && _device_wait(KernelAbstractions.get_backend(a))
+    return Array(a)
 end
-_device_wait(::KernelAbstractions.CPU; timeout::Real = DEVICE_WAIT_TIMEOUT) = nothing
-
-"""
-    _spin_until(done, timeout) -> nothing
-
-Spin until `done()` is true: a GC safepoint every turn (another thread's collection can
-finish) and a `yield` every 2^12 turns (another task, such as AMDGPU's hostcall service,
-can run on this thread); throws once more than `timeout` seconds have passed.
-"""
-function _spin_until(done::F, timeout::Real) where {F}
-    done() && return nothing
-    t0 = time_ns()
-    limit = timeout * 1.0e9
-    k = 0
-    while !done()
-        # the CPU's spin-wait hint (x86 `pause`, ARM `yield`): Julia has no public form of
-        # it (`Base.Threads` uses this ccall in its own spin locks); an upstream gap, see
-        # D-294
-        ccall(:jl_cpu_pause, Cvoid, ())
-        GC.safepoint()
-        k += 1
-        if k & 0x0fff == 0
-            yield()
-            time_ns() - t0 > limit && _wait_timed_out(timeout)
-        end
-    end
-    return nothing
-end
-
-"""
-    DeviceTimeoutError(timeout)
-
-The exception thrown when a wait for queued device work takes more than `timeout`
-seconds.
-
-# Fields
-- `timeout::Float64`: the time limit of the wait, in seconds.
-
-See also [`sync!`](@ref).
-"""
-struct DeviceTimeoutError <: Exception
-    timeout::Float64
-end
-function Base.showerror(io::IO, e::DeviceTimeoutError)
-    return print(io, "device wait timed out after $(e.timeout) s: the work queued on the \
-        device is not done")
-end
-
-@noinline _wait_timed_out(timeout) = throw(DeviceTimeoutError(Float64(timeout)))
-
-"""`copyto!(dst, doff, src, soff, n)` from device array `src` into host array `dst`,
-finished on return: enqueued without waiting and then waited for (`_device_wait`) where the
-backend allows (ROCm: the AMDGPU extension); elsewhere the backend's own copy waits as
-`_device_wait` would."""
-function _copy_to_host!(
-        dst::AbstractArray, doff::Integer, src::AbstractArray, soff::Integer, n::Integer
-    )
-    return copyto!(dst, doff, src, soff, n)
-end
-_copy_to_host!(dst::AbstractArray, src::AbstractArray) = copyto!(dst, src)
-
-"""`Array(a)` for device array `a`, finished on return (through `_copy_to_host!`)."""
-_host_copy(a::AbstractArray) = Array(a)
 
 """Whether array `a` lives on a device (not host memory)."""
 _ondevice(::Array) = false
@@ -179,7 +114,8 @@ See also [`counted_copy!`](@ref), [`adapt_host`](@ref).
 function to_host(stats, a::AbstractArray)
     _ondevice(a) || return Array(a)
     _count_transfer!(stats, 0, 1, _nbytes(a))
-    return _host_copy(a)
+    _device_wait(KernelAbstractions.get_backend(a))
+    return Array(a)
 end
 
 """
@@ -213,7 +149,8 @@ See also [`to_host`](@ref), [`sync!`](@ref).
 function counted_copy!(stats, dst::AbstractArray, src::AbstractArray)
     d, s = _ondevice(dst), _ondevice(src)
     d == s || _count_transfer!(stats, 0, 1, _nbytes(d ? dst : src))
-    return s && !d ? _copy_to_host!(dst, src) : copyto!(dst, src)
+    s && !d && _device_wait(KernelAbstractions.get_backend(src))
+    return copyto!(dst, src)
 end
 
 """
@@ -241,11 +178,8 @@ function counted_copy!(
     )
     d, s = _ondevice(dst), _ondevice(src)
     d == s || _count_transfer!(stats, 0, 1, n * sizeof(eltype(src)))
-    return if s && !d
-        _copy_to_host!(dst, doff, src, soff, n)
-    else
-        copyto!(dst, doff, src, soff, n)
-    end
+    s && !d && _device_wait(KernelAbstractions.get_backend(src))
+    return copyto!(dst, doff, src, soff, n)
 end
 
 """The first element of a 1-element array, on the host (no copy on the CPU)."""
@@ -286,7 +220,7 @@ adapt_host(stats, x) = Adapt.adapt(_HostCopy(stats), x)
 Return a host copy of the state `st` that does not share memory with the live state.
 
 On the CPU this is a `deepcopy`, not counted. On a device each array leaf is one counted
-transfer (as [`adapt_host`](@ref)). The call does not synchronize first.
+transfer (as [`adapt_host`](@ref)); it counts no synchronization.
 
 # Arguments
 - `stats`: a `PottsStats`, or `nothing` to count nothing.

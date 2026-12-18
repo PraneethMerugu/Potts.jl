@@ -91,6 +91,7 @@
 # oracle, replay and mutant controls pass on the base.
 
 @testsetup module GlobalConnectivitySetup
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
 # ---------------------------------------------------------------------------------------
@@ -729,7 +730,7 @@ function warm_allocs(prob, alg)
     integ = init(prob, alg; save_start = false, save_end = false, save_everystep = false)
     step!(integ)
     step!(integ)
-    return [@allocated(step!(integ)) for _ in 1:5]
+    return [call_allocated(step!, integ) for _ in 1:5]
 end
 const HAS_ALLOCCHECK = Base.find_package("AllocCheck") !== nothing
 HAS_ALLOCCHECK && @eval using AllocCheck: check_allocs

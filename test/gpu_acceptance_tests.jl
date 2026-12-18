@@ -84,8 +84,7 @@ end
 end
 
 # The device-lifecycle acceptance file, whose device testsets run only where
-# a device backend is loaded (here). On Metal it wraps `Metal.wait_cmdbuf!` for its own wait
-# count; `transfer_counts.jl` below re-wraps it for its own.
+# a device backend is loaded (here).
 @testitem "device lifecycle: the acceptance file on the device" setup = [GpuSetup] tags = [
     :potts, :gpu, :device,
 ] begin
@@ -124,9 +123,8 @@ end
     @test OpenVTAlgorithmsOnDevice.N_ITEMS >= 1
 end
 
-# Launch fusion and no hidden GPU wait. The acceptance file's device
-# testsets run only where a device backend is loaded (here); on Metal it wraps
-# `Metal.wait_cmdbuf!` for its own wait count, and `transfer_counts.jl` below re-wraps it.
+# Launch fusion and no counted host traffic in device→device copies. The acceptance file's
+# device testsets run only where a device backend is loaded (here).
 @testitem "launch fusion: the acceptance file on the device" setup = [GpuSetup] tags = [
     :potts, :gpu, :device,
 ] begin

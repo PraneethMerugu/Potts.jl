@@ -645,35 +645,23 @@ end
     # At every committed copy, the ΔH that CheckerboardCPM commits against the
     # brute-force change of the generated total energy, the oracle of `SequentialCPM`'s
     # angle-term ΔH ("angle terms: exact energy change"). This checks the angle-term ΔH
-    # on the CheckerboardCPM path only: the lattice has fewer blocks than one workgroup,
-    # so the items of a phase run one after another on the calling task and see each
-    # other's copies.
-    worst = Ref(0.0)
-    ncopies = Ref(0)
-    struct BruteForce{P}
-        prob::P
-        worst::Base.RefValue{Float64}
-        n::Base.RefValue{Int}
-    end
-    function (b::BruteForce)(st, p, prop, ctx, dH)
-        a = after(b.prob, st, prop)
-        dtot = total_energy(b.prob, a) - total_energy(b.prob, st) +
-            Potts._killing_credit(b.prob, st, prop, a)
-        b.worst[] = max(b.worst[], abs(dH - dtot))
-        b.n[] += 1
-        return dH
-    end
-    CorePotts.track_eltype(::BruteForce) = Float64
+    # on the CheckerboardCPM path only. The kernel logs each committed copy and its ΔH
+    # (`CopyLog`, plain data, D-403); the host replays the copies of each MCS and checks
+    # them (`cb_replay`). On one Julia thread (`cb_replay` refuses more) the items of a
+    # phase run one after another on the calling task and see each other's copies.
+    include(joinpath(@__DIR__, "shared", "cb_copy_log.jl"))
+    clog = CopyLog(4 * length(prob.u0.ownership))
     f = prob.f
     checked = CorePotts.CPMFunction(
         f.delta_H; f.commit!, f.constraint, f.temperature, f.bias, f.phases, f.lifecycle,
         f.acceptance, f.attempts, f.footprint, f.fingerprint, f.sys,
-        track = BruteForce(prob, worst, ncopies), f.connectivity
+        track = clog, f.connectivity
     )
-    sol = solve(remake(prob; f = checked), CheckerboardCPM())
-    @test Symbol(sol.retcode) === :Success
-    @test ncopies[] > 100
-    @test worst[] < 1.0e-8
+    r = cb_replay(remake(prob; f = checked), clog, 6, after)
+    @test Symbol(r.retcode) === :Success
+    @test r.faithful
+    @test r.ncopies > 100
+    @test r.worst < 1.0e-8
     # the tracked sum reconciles with the energy of the trajectory
     tracked = remake(prob; track = (:energy_change,))
     sol = solve(tracked, CheckerboardCPM())

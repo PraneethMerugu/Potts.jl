@@ -69,6 +69,7 @@
 # "algebraic", and the U pins, the N controls and the operating-point rejection pass.
 
 @testsetup module ODEMTKCompileSetup
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
 using Potts: CorePotts
@@ -333,7 +334,7 @@ function warm_allocs(prob, alg)
     step!(integ)
     out = Int[]
     for _ in 1:5
-        push!(out, @allocated step!(integ))
+        push!(out, call_allocated(step!, integ))
     end
     return out
 end

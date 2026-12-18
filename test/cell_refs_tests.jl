@@ -94,7 +94,7 @@ function cr_oncopy_paths(sys)
 end
 
 # Two copies into one cell in one phase (#208). Four 128² cells tile a periodic 256²
-# lattice (1024 blocks per phase: four CPU workgroups, and many device lanes), so copies
+# lattice (1024 blocks per phase: many CPU workgroups, and many device lanes), so copies
 # into one cell from many blocks commit at once. Each write below is a plain store; on the
 # additive path two concurrent copies from `p0` that write `a` and `b` leave `a + b - p0`:
 # - `partner`, a reference that reads its own cell: `old`, a cell id in 1:4;
@@ -1160,7 +1160,7 @@ end
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
     using Potts
-    # Four workgroups per phase on four threads: copies into one cell commit at once. Every
+    # Many workgroups per phase on four threads: copies into one cell commit at once. Every
     # saved state holds only values that a copy wrote (#208), and the counters count every
     # copy.
     sol = solve(cr_contended_problem(; mcs = 40), CheckerboardCPM(); saveat = 1)

@@ -22,7 +22,7 @@ LatticeFields = {path = "../LatticeFields"}
 [compat]
 CommonSolve = "0.2"
 DomainSets = "0.8"
-KernelAbstractions = "0.9.42"
+KernelAbstractions = "0.10"
 LatticeFields = "0.1"
 ModelingToolkitBase = "1.81"
 PrecompileTools = "1"

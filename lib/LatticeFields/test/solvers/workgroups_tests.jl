@@ -69,12 +69,24 @@ end
     :latticefields, :solvers,
 ] begin
     @testset "device wrapper on the KA CPU backend equals the host form" begin
+        # From KernelAbstractions 0.10 the CPU backend is PoCL: kernels compile to SPIR-V
+        # through SPIRV_LLVM_Backend_jll. For the multigrid bottom body (`bottom!`) the
+        # backend emits an `OpPtrEqual` whose two pointer operands have different types,
+        # and SPIR-V validation refuses the kernel. A backend bug, on this test-only path:
+        # the solvers on `KA.CPU()` take the host path (`Exec.ishost`). The item passes
+        # again (an unexpected pass) once a fixed backend ships.
+        # With `--check-bounds=yes` (`check_bounds == 1`) the kernel compiles and the item
+        # passes (CI's check-bounds job), likely as the checks stop the loop unswitching.
+        broken = pkgversion(KA) >= v"0.10" && Base.JLOptions().check_bounds != 1
         for (case, kw) in (
                 (named_case("disk128", 0.022), (;)),
                 (named_case("per128", 0.022), (;)),
             )
-            a, b = solved(case, HostExec(); kw...), solved(case, KAExec(); kw...)
-            @test a[1] == b[1] && a[2] == b[2] && a[3] == b[3]
+            a = solved(case, HostExec(); kw...)
+            @test begin
+                b = solved(case, KAExec(); kw...)
+                a[1] == b[1] && a[2] == b[2] && a[3] == b[3]
+            end broken = broken
         end
     end
 end

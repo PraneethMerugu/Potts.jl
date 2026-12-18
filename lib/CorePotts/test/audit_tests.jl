@@ -306,14 +306,14 @@ end
 @testitem "a warm CPU checkerboard step allocates nothing" setup = [CP_audit] tags = [
     :corepotts, :audit,
 ] begin
+    include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "call_allocs.jl"))
     @testset "a warm CPU checkerboard step allocates nothing" begin
         L = Lattice((48, 48))
         σ, kinds = blocks((48, 48), 6)
         prob = PottsProblem(GG, initial_state(σ, kinds), L, (0, 20), gg_params())
-        # a checkerboard phase on one task (one workgroup): a warm step allocates nothing
-        # (the task spawns of a threaded launch are KernelAbstractions', checked in QA)
+        # a warm step allocates nothing (`call_allocated` warms KernelAbstractions' thread
+        # team first when there is one)
         a = init(prob, CheckerboardCPM(; proposal = Moore(1)); save_everystep = false)
-        @test CorePotts.nblocks(a.cache.layout) <= CorePotts.BLOCK_GROUP
-        @test minimum(_ -> (step!(a); @allocated step!(a)), 1:3) == 0
+        @test minimum(_ -> (step!(a); call_allocated(step!, a)), 1:3) == 0
     end
 end

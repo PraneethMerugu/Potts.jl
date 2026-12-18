@@ -136,15 +136,16 @@ these runs is therefore 1.0399 (CPU) and 1.0274 (ROCm); every candidate/base rea
 On a device backend `step!` only enqueues kernels. Every device timing (Metal, ROCm) in `gate.jl`
 and `ab_one.jl` is therefore `step!` followed by a wait for the device (`device_sync` in
 `timed_step!`, `gate.jl`), and each sample's setup waits too, so no setup work is still in
-flight when the clock starts. The wait is `KernelAbstractions.synchronize(backend)`, except
-on ROCm: AMDGPU.jl's default synchronize spins briefly, then waits for a HIP host callback
-through Julia's event loop, whose wake-up made a ROCm Graner–Glazier MCS read ~20, ~47 or
-~2500 ns/site from run to run; its blocking form (`hipStreamSynchronize`) read ~43. The
-benchmark wait therefore spins on `hipStreamQuery` until the stream is done (then calls the
-blocking synchronize, which returns at once and raises kernel errors): 13.7 ns/site, the
-same as a steady run of 2000 MCS. A device row is therefore the latency of one MCS
-launched on an idle GPU and waited for, not throughput: a run of MCS without a synchronize
-in between may overlap host and GPU work, which this timing excludes. Timing flags are
+flight when the clock starts. The wait is `KernelAbstractions.synchronize(backend)` on every
+backend (D-403). Until AMDGPU 2.13 the ROCm wait was a `hipStreamQuery` spin: AMDGPU.jl's
+old default synchronize woke up through a HIP host callback and Julia's event loop, which
+made a ROCm Graner–Glazier MCS read ~20, ~47 or ~2500 ns/site from run to run (D-179).
+AMDGPU 2.13's wait is cooperative and has no such slow path. Until no A/B base predates the
+KernelAbstractions 0.10 merge, a ROCm run on AMDGPU older than 2.13 (such a base) still
+spins, so the base is waited on as its own harness waited (`spins_for`, `gate.jl`; D-403).
+A device row is therefore the latency of one MCS launched on an idle GPU and waited for,
+not throughput: a run of MCS without a synchronize in between may overlap host and GPU
+work, which this timing excludes. Timing flags are
 advisory: the gate only flags a slow row, and `ab.jl` decides it. CPU rows time
 `step!` alone and must allocate nothing.
 Before 2026-10-01 the Metal rows timed host enqueue only, so Graner–Glazier and Wortel read

@@ -37,7 +37,8 @@ end
         recount(u) = [count(==(c), u.ownership) for c in eachindex(kinds)]
 
         @testset "ΔH on the CPU" begin
-            # a 30² phase is one workgroup: its items run in order, so the sum is exact
+            # on one Julia thread a phase's items run in order, so the sum is exact; more
+            # threads read live columns (the tolerance of the threaded phases below)
             for kw in (
                         (;), (; region = 3), (; region = 4),
                         (; region = 5, switches = 5), (; region = 3, switches = 3),
@@ -51,7 +52,8 @@ end
                     CheckerboardCPM(; proposal = Moore(1), kw...)
                 )
                 u0, u = sol.u[1], sol.u[end]
-                @test sol.stats.accepted_energy_change ≈ H(u) - H(u0) atol = 1.0e-6
+                tol = Threads.nthreads() == 1 ? 1.0e-6 : 0.01 * abs(H(u) - H(u0))
+                @test sol.stats.accepted_energy_change ≈ H(u) - H(u0) atol = tol
                 @test abs(H(u) - H(u0)) > 100
                 @test u.cell.volume == recount(u)
             end
@@ -278,9 +280,10 @@ end
         end
 
         @testset "threaded CPU phases" begin
-            # each coloring phase is one KA launch at any size, in workgroups of a fixed
-            # number of blocks spread over the threads. On a lattice whose phases hold
-            # more blocks than one workgroup: counts and volumes equal a recount, the
+            # each coloring phase is one KA launch at any size, in workgroups spread over
+            # the threads (on the CPU KernelAbstractions sizes them and splits a phase of
+            # more than a device workgroup, `BLOCK_GROUP`, into several). On such a
+            # lattice: counts and volumes equal a recount, the
             # tracked energy change is close to the change of the energy, a Global veto
             # without window goes through the serial pass, a launched phase runs every
             # block, and a threaded ensemble nests each trajectory's workgroups in its task
@@ -291,7 +294,7 @@ end
                 tracked, initial_state(bσ, bk), bl, (0, 3), gg_params(); seed = 3
             )
             integ = init(bprob, alg; save_start = false)
-            # several workgroups per phase
+            # several workgroups per phase (more blocks than a device workgroup)
             @test CorePotts.nblocks(integ.cache.layout) > CorePotts.BLOCK_GROUP
             brecount(u) = [count(==(c), u.ownership) for c in eachindex(bk)]
             u0 = current_state(integ)
@@ -414,13 +417,29 @@ end
         prob = PottsProblem(GG, u0, lat, (0, 6), p0; seed = 2)
         alg = CheckerboardCPM()
         run(integ, n) = (foreach(_ -> step!(integ), 1:n); copy(integ.state.ownership))
-        # the converted arguments are the integrator's own state and context
+        # the launch arguments are the integrator's own state and context, converted
+        conv(x) = CorePotts.KernelInterface.argconvert(CorePotts.CPU(), x)
         integ = init(prob, alg)
-        @test integ.cache.args.st === integ.state && integ.cache.args.ctx === integ.ctx
-        # a copy steps its own arrays, as the original does
+        @test integ.cache.launch.st === integ.state && integ.cache.launch.ctx === integ.ctx
+        @test integ.cache.args.st === conv(integ.state) &&
+            integ.cache.args.ctx === conv(integ.ctx)
+        # a copy steps its own arrays, as the original does, and leaves the original's (on
+        # the CPU the copy starts with pointers to the original's arrays: its first sweep
+        # converts again)
+        before = copy(integ.state.ownership)
         c = deepcopy(integ)
-        @test c.cache.args.st === c.state && c.cache.args.st !== integ.state
+        @test c.cache.launch.st === c.state && c.cache.launch.st !== integ.state
         @test run(c, 3) == run(init(prob, alg), 3)
+        @test c.cache.args.st === conv(c.state)
+        @test integ.state.ownership == before
+        # negative control: a copy that keeps the original's task (Base's `deepcopy` alone)
+        # passes the identity check and sweeps the original's arrays (an integrator of its
+        # own, so that `integ` stays fresh for the checks below)
+        o = init(prob, alg)
+        c = deepcopy(o)
+        c.cache.task = current_task()
+        run(c, 3)
+        @test o.state.ownership != before
         # a parameter write replaces `p`: the next sweep uses the new value
         cold = merge(p0, (; T = 0.5))
         ref = run(init(remake(prob; p = cold), alg), 3)
@@ -475,7 +494,8 @@ end
         CorePotts.sync_launch!(
             integ.cache, merge(CorePotts._sweep_objects(integ), (; st))
         )
-        @test integ.cache.args.st === st && integ.cache.launch.st === st
+        conv(x) = CorePotts.KernelInterface.argconvert(CorePotts.CPU(), x)
+        @test integ.cache.launch.st === st && integ.cache.args.st === conv(st)
         sweep!(integ)
         @test st.ownership != new                           # the sweep wrote the new arrays
         @test integ.state.ownership == old                  # and left the old ones

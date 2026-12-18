@@ -98,8 +98,8 @@ end
         # device state, indexed by symbol
         @test Array(integ[:u]) == hi[:u]
         b = @allocated (step!(integ); KA.synchronize(DEV))
-        @info "owned warm step on $gpu: $b host bytes (KA 0.9 launch cost; the host \
-            executor is 0)"
+        @info "owned warm step on $gpu: $b host bytes (KernelAbstractions launch-path \
+            allocations; the host executor is 0)"
         # the ODE right side on device arrays equals the host one
         ixr = LatticeIndex(; variables = [:u => FieldSlot(1:prod(dims), dims)])
         od = ode_problem(

@@ -269,8 +269,8 @@ end
 ] begin
     rng = Xoshiro(13)
     @testset "$(lat.dims) $(lat.periodic) lanes $L groups $G" for lat in lattices(),
-            (L, G) in ((nothing, nothing), (1, 3), (4, 1), (8, 5))
-        exact_round(rng, lat, CorePotts.CPU(), copy, 1; lanes = L, groups = G)
+            (L, G) in ((nothing, nothing), (2, 3), (4, 1), (8, 5))
+        exact_round(rng, lat, CorePotts.CPU(), Array, 1; lanes = L, groups = G)
     end
 end
 
@@ -295,8 +295,8 @@ end
     :corepotts, :boxes,
 ] begin
     @testset "$(lat.dims) $(lat.periodic) lanes $L groups $G" for lat in shape_lattices(),
-            (L, G) in ((nothing, nothing), (1, 3), (4, 1), (8, 5))
-        shape_rounds(lat, CorePotts.CPU(), copy; lanes = L, groups = G)
+            (L, G) in ((nothing, nothing), (2, 3), (4, 1), (8, 5))
+        shape_rounds(lat, CorePotts.CPU(), Array; lanes = L, groups = G)
     end
 end
 

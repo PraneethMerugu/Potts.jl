@@ -45,6 +45,7 @@
 #     guard for D-103's Metal fix), and a plain-rate control does too.
 
 @testsetup module ODEExpansionSetup
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Potts: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
@@ -277,7 +278,7 @@ function warm_allocs(prob, alg)
     step!(integ)
     out = Int[]
     for _ in 1:5
-        push!(out, @allocated step!(integ))
+        push!(out, call_allocated(step!, integ))
     end
     return out
 end

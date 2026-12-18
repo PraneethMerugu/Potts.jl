@@ -22,13 +22,14 @@ device wrapper for every device kernel. A kernel is a body `body(i, args...)` ru
 module Exec
 
 using KernelAbstractions: KernelAbstractions, @kernel, @index
+using KernelInterface: KernelInterface
 using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions, @RuntimeGeneratedFunction
-using Polyester: @batch
+using ThreadTeams: ThreadTeams
 
 RuntimeGeneratedFunctions.init(@__MODULE__)
 
-public HOST_GRAIN, COMPILE_ONLY, VERBOSE, compiling, ishost, supports, default_float,
-    kernel_argument_bytes, launch_argument_bytes,
+public HOST_GRAIN, COMPILE_ONLY, VERBOSE, compiling, ishost, backend_name, supports,
+    default_float, kernel_argument_bytes, launch_argument_bytes,
     register_float64!, float64_registered, FLOAT64_KERNELS, FLOAT64_ARRAY, host_launch!,
     launch!, compile!, compile_all!, Launch, Plan, walker
 
@@ -61,12 +62,37 @@ ishost(::KernelAbstractions.CPU) = true
 ishost(backend) = false
 
 """
+    backend_name(backend) -> String
+
+The name of `backend` in messages and reports: `"CPU"` for the KernelAbstractions CPU
+backend (whose type is `POCLBackend`), the type name for any other backend.
+
+# Arguments
+- `backend`: a KernelAbstractions backend, for example `CPU()` or `ROCBackend()`.
+
+# Returns
+- The name, for example `"CPU"` or `"ROCBackend"`.
+
+# Examples
+```jldoctest
+julia> using LatticeFields; using LatticeFields.Exec.KernelAbstractions: CPU
+
+julia> LatticeFields.Exec.backend_name(CPU())
+"CPU"
+```
+
+See also [`ishost`](@ref).
+"""
+backend_name(::KernelAbstractions.CPU) = "CPU"
+backend_name(backend) = string(nameof(typeof(backend)))
+
+"""
     supports(backend, ::Type{T}) -> Bool
 
 Capability: can kernels on `backend` compute in and store number type `T`? Kernels take
 isbits values only, so no backend runs a non-isbits type (`BigFloat`). The host executor
 runs every isbits type. A device runs `Float32`, and `Float64` where the hardware has it
-(`KernelAbstractions.supports_float64`: true on ROCm and CUDA, false on Metal). Callers ask
+(`KernelInterface.supports_float64`: true on ROCm and CUDA, false on Metal). Callers ask
 only when a choice depends on the hardware (a Float64 solver group, an explicit Float64
 problem); the type device code gets by default is [`default_float`](@ref).
 
@@ -91,7 +117,7 @@ See also [`ishost`](@ref), [`default_float`](@ref).
 function supports(backend, ::Type{T}) where {T}
     isbitstype(T) || return false
     return ishost(backend) || T <: Float32 ||
-        (T <: Float64 && KernelAbstractions.supports_float64(backend))
+        (T <: Float64 && KernelInterface.supports_float64(backend))
 end
 
 """
@@ -241,10 +267,11 @@ const HOST_GRAIN = 8192
 
 Run `body(i, args...)` for `i in 1:n` on the host: a plain loop when `n ≤ HOST_GRAIN` or
 with one thread, else `ceil(n / chunk)` chunks of
-`chunk = max(cld(n, nthreads), HOST_GRAIN)` items on Polyester's persistent workers
-(`@batch`: no task is created, so a warm launch allocates nothing; nested under busy
-workers, e.g. inside `EnsembleThreads`, the chunks run serially). Under `@batch`, Polyester
-passes top-level `Array`s in `args` as `PtrArray`s, so a body compiles for both array types.
+`chunk = max(cld(n, nthreads), HOST_GRAIN)` items on the persistent workers of
+KernelAbstractions' thread team (`ThreadTeams.foreach_range`): no task is created, so a
+warm launch allocates nothing at any thread count. Nested in another team loop or a
+`Threads.@threads` loop, or while the team is busy (e.g. inside `EnsembleThreads`), the
+chunks run serially on the caller.
 
 # Arguments
 - `body`: a callable `body(i, args...)`.
@@ -295,8 +322,10 @@ end
         B, A,
     }
     nc = cld(n, chunk)
-    @batch per = thread for c in 1:nc
-        _host_chunk!(body, n, chunk, c, args)
+    ThreadTeams.foreach_range(nc) do lo, hi
+        for c in lo:hi
+            _host_chunk!(body, n, chunk, c, args)
+        end
     end
     return nothing
 end
@@ -311,8 +340,9 @@ end
 # Device wrapper
 
 # The one generic device kernel. `unsafe_indices = true`: no implicit bounds mask; the guard
-# is the `if` (KA 0.9 refuses `return` in a kernel). Work items past `n` (the last
-# workgroup's padding, or every item of a compile launch with `n = 0`) do nothing.
+# is the `if`, not an early `return` (KA's documented kernels have none; KA 0.9 refused
+# one). Work items past `n` (the last workgroup's padding, or every item of a compile
+# launch with `n = 0`) do nothing.
 @kernel unsafe_indices = true function _kernel!(body, args, n)
     i = @index(Global, Linear)
     if i <= n
@@ -576,8 +606,9 @@ function _host_cartesian!(body::B, R::CartesianIndices, args::A) where {B, A}
     return nothing
 end
 
-# chunks of the last axis on Polyester's persistent workers (`@batch`: no task is created,
-# so a warm launch allocates nothing; nested under busy workers it runs the chunks serially)
+# chunks of the last axis on the thread team's persistent workers
+# (`ThreadTeams.foreach_range`: no task is created, so a warm launch allocates nothing;
+# nested in a team or `@threads` loop, or with the team busy, the chunks run serially)
 @noinline function _host_cartesian_threaded!(
         body::B, nd::NTuple{N}, chunk::Integer,
         args::A
@@ -585,8 +616,10 @@ end
         B, N, A,
     }
     nc = cld(last(nd), chunk)
-    @batch per = thread for c in 1:nc
-        _host_cartesian_chunk!(body, nd, chunk, c, args)
+    ThreadTeams.foreach_range(nc) do lo, hi
+        for c in lo:hi
+            _host_cartesian_chunk!(body, nd, chunk, c, args)
+        end
     end
     return nothing
 end
@@ -673,11 +706,16 @@ function launch_argument_bytes(l::CartesianLaunch)
     return _argument_bytes(l.kernel, nothing, (body, args, true))
 end
 # the call `kernel(args...; ndrange)` of a KernelAbstractions device kernel passes
-# `kernel.f(ctx, args...)`, each argument converted
+# `kernel.f(ctx, args...)`, each argument converted. The context's type depends on the
+# launch mode (the index type and whether the grid is N-d) and the sub-groups, which
+# KernelAbstractions chooses from the ndrange before it tunes the workgroup size; the
+# tuning keeps the context's type.
 function _argument_bytes(k::K, ndrange, args::A) where {K, A}
-    nd, _, iterspace, _ = KernelAbstractions.launch_config(k, ndrange, nothing)
-    ctx = KernelAbstractions.mkcontext(k, nd, iterspace)
-    conv(x) = typeof(KernelAbstractions.argconvert(k, x))
+    KA = KernelAbstractions
+    nd, groupsize, iterspace, _ = KA.launch_config(k, ndrange, nothing)
+    launch = KA.select_launch(k, groupsize, iterspace)
+    ctx = KA.mkcontext(k, nd, iterspace, launch; subgroups = KA.kernel_subgroups(k))
+    conv(x) = typeof(KA.argconvert(k, x))
     return sizeof(Tuple{conv(k.f), conv(ctx), map(conv, args)...})
 end
 

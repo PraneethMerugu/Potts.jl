@@ -72,7 +72,7 @@ end
 # --- text helpers ---
 _rtext(x::Real) = isfinite(x) ? string(_num(Float64(x))) : string(x)
 _keystext(ks) = join(ks, ", ")
-_backendtext(b) = string(nameof(typeof(b)))
+_backendtext(b) = Exec.backend_name(b)
 _plural(n, w) = string(n, " ", w, n == 1 ? "" : "s")
 _line(io, label, text) = println(io, "  ", rpad(label, 11), text)
 # an algorithm in the report's headers: `FieldGroups` by field name, a map as its canonical

@@ -185,6 +185,9 @@ end
               daughter_kind = parent_kind, remove = nothing, create = nothing)
 
 Construct the lifecycle of a model: cell division, removal, kind transition and creation.
+Every lifecycle function runs in a kernel on every backend, the CPU included, whatever the
+algorithm: it takes plain data, constant globals, or `p`, and must not capture a host
+object or change host state.
 
 Potts generates one from `@divide` rules. Removal and kind transition need a lifecycle
 written by hand. Division requires the moment trackers (`init_moments`) and a `commit!`

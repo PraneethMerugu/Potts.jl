@@ -9,7 +9,7 @@ Hardware details, backend workarounds, and KA 0.10 migration conditions.
 
 ## 2. ROCm / AMDGPU Specifics
 
-- **`ROCmDeviceLibs_jll` 7.0 `double` bug (`D-256` item 4):** Held at `~6.2.1` on KA 0.9 because 7.0 injects `double` into device IR. Resolved on `lp/ka010` (`AMDGPU 2.13.0`, no `ROCmDeviceLibs_jll`).
+- **`ROCmDeviceLibs_jll` 7.0 `double` bug (`D-295`):** Held at `~6.2.1` on KA 0.9 because 7.0 injects `double` into device IR. Resolved by the KA 0.10 port (`feat/ka010-port`, `D-403`: `AMDGPU 2.13`, no `ROCmDeviceLibs_jll`).
 - **`DeviceIRScan` (`test/shared/device_ir_scan.jl`):** Matches gensymmed ReTestItems modules `r"DeviceIR(?:#\d+\")?\.gpu_devir_"`. `device_coverage.jl` runs only on an unfiltered ROCm run: at the end of `GROUP=GPU` when no name pattern, tags, file or shard narrows the items, and once after the gate's `GPU` lanes. A filtered run logs one line that says why it did not run. The runner sets `POTTS_TEST_FILTERED`, and on a filtered run the scan's "at least one kernel" assertion becomes `@test_skip` when no kernel of the suite compiled (`test/README.md`, `#199`).
 - **ROCm `small-folds` miscompile (`W0.5`):** Guarded keep-first loop (`cnt == 0 || isless(...)`) miscompiled on ROCm; avoided with a branch-free step (`~/lpwork/small-folds/rocm_min.jl` reproducer—retest after KA 0.10 / AMDGPU upgrade).
 - **ROCm F3-23 r1 & MERKS `QuasiSteady` (`D-276`, `D-278`):** `F3-23 r1` aligns with lockless checkerboard (`recompute rtol 1e-5` + σ-conditional bitwise checks); small `12×12` MERKS `QuasiSteady` fixtures must pass `:V₀ => 9.0` (or use `≥ 24×24` lattice) so cells don't consume 100% of ECM sites and make `0 = r(c)` singular (`merks-quasisteady-needs-ecm`).
@@ -23,11 +23,11 @@ Hardware details, backend workarounds, and KA 0.10 migration conditions.
 
 ## 4. KA 0.10 Migration Conditions (`lp/ka010`, `W1.8`, `D-338`)
 
-`lp/ka010@0d6981e4` (`KA 0.10.9`, `KernelInterface 0.4.7`, `AMDGPU 2.13.0`, `Metal 1.12.1`) passed review + ROCm gate/A/B, held only for `JumpProcesses` releasing PR #684. Accepted regressions: `wortel +13 ns/site` (`LoopFullUnrollPass`), `graner +5–6 ns/site`. Known PoCL bugs marked broken: `KernelAbstractions.jl#996` / `pocl#2418`, `llvm-project#246540` / `KernelAbstractions.jl#997`.
+The port is redone from `main` on `feat/ka010-port` (PR 1 of `research/ka010/00-plan.md`, `D-403`); `lp/ka010@0d6981e4` is only its guide, and its review, gate and A/B results do not carry over. `JumpProcesses 10.2.1` allows KA 0.10. In PR 1: device waits are `KernelAbstractions.synchronize` with no timeout (`DeviceTimeoutError` removed); on the CPU, `AllocationScan`/`SiteWalk` run exactly 2 lanes and refuse 1 (`KernelAbstractions.jl#996`; probe-sized CPU lanes wait for 0.6); a deep copy of a converted-once cache resets its launch task so it converts its arguments again (on the CPU an `Array` argument is a raw pointer). Accepted regressions: `wortel +13 ns/site` (`LoopFullUnrollPass`), `graner +5–6 ns/site`. Known PoCL bugs: `KernelAbstractions.jl#996` / `pocl#2418` (worked around by the 2 CPU lanes), `llvm-project#246540` / `KernelAbstractions.jl#997` (`@test_broken` only where a fresh run shows it).
 
 **Logged conditions to satisfy at/after KA 0.10 merge (`ROADMAP.md`, `W1.8`):**
-1. Treat PoCL as multi-lane (`M > 1`, `_scan_lanes(backend, tile) = tile`, open workgroup + probe) in `AllocationScan`/`SiteWalk`.
-2. Drop static `Val(1)` `::CPU` lane kernels only if KA 0.10's `CPU()` stops heap-allocating open-workgroup launches/`@private` memory in `_walk_boxes!` (or PoCL replaces `CPU()`).
+1. Treat PoCL as multi-lane (`M > 1`, `_scan_lanes(backend, tile) = tile`, open workgroup + probe) in `AllocationScan`/`SiteWalk`. PR 1 does the correctness part only (exactly 2 CPU lanes, `D-403`).
+2. Drop static `Val(1)` `::CPU` lane kernels only if KA 0.10's `CPU()` stops heap-allocating open-workgroup launches/`@private` memory in `_walk_boxes!` (or PoCL replaces `CPU()`). PR 1's 2 CPU lanes already leave `Val(1)` unused on the CPU: `benchmark/gate.jl`'s CPU zero-warm-allocation rows for the lifecycle cases are this check (pending).
 3. Re-benchmark `_kind_bit` `v5` vs throw-free forms on KA 0.10 + AMDGPU/PoCL and pack `gpu_block_kernel!` arguments.
 4. Benchmark `workgroup = nothing` vs `BLOCK_GROUP` (`256`) at 1/4/8 PoCL threads; keep whichever is faster as the single path.
 5. Re-run `D-370` Tier-2 CPU kinetics check under PoCL scheduling, then replace `LatticeFields` Polyester host loops with KA.

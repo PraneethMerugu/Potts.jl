@@ -131,6 +131,7 @@
 # rewritten with today's site-variable workaround): every testset passes.
 
 @testsetup module CopyDirectionSetup
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 using Test, Potts, PottsModels
 using Potts: CorePotts
@@ -489,7 +490,7 @@ function warm_alloc(prob, alg)
     step!(integ)
     m = typemax(Int)
     for _ in 1:5
-        m = min(m, @allocated step!(integ))
+        m = min(m, call_allocated(step!, integ))
     end
     return m
 end

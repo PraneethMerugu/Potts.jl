@@ -87,7 +87,7 @@ function ab_disturbances(; exclude = Int[])
         return BenchMachine.busy_reasons(; gpu = AB_GPU, ci = AB_WAIT == "all", exclude)
     c = something(BenchMachine.allowed_cpus(), Int[])
     return BenchMachine.disturbances(
-        length(c) == 1 ? only(c) : -1, m.bench;
+        BenchMachine.timed_cpu(c), m.bench;
         gpu = AB_GPU, ci = AB_WAIT == "all", exclude
     )
 end
@@ -215,7 +215,7 @@ function ab_wait_go()
     end
     if target_cpu >= 0 && BenchMachine.pins(BenchMachine.machine())
         allowed = BenchMachine.allowed_cpus()
-        allowed == [target_cpu] ||
+        allowed == BenchMachine.timed_cpus(target_cpu; device = AB_GPU) ||
             error("child $(getpid()) expected CPU $target_cpu, got $allowed")
     end
     return (; target_cpu, exclude_pids)

@@ -134,11 +134,13 @@
 # for every `a` that is a multiple of `2^l` (offsets within the event's slots), so the
 # order does not depend on the lanes. The volume, the moment sums and the contact deltas
 # of the event cell and its daughter go through the slots; the contact deltas of third
-# cells are atomic adds to their columns in pass 1. On the CPU a workgroup is one lane, so
-# each slot has one writer and the tree fixes every sum: float site sums repeat bitwise
-# for a given `G` (the thread count, so not across thread counts: the chunks, and so the
-# partials, change with it). On a device several lanes of a workgroup add to a slot
-# atomically: integer sums are exact, float sums may differ in the last bits between
+# cells are atomic adds to their columns in pass 1. On the CPU a workgroup has 2 lanes
+# (`_scan_lanes`), and a lane's items are consecutive, so it adds to an event's slot at
+# most once: each slot has at most two writers, and two adds onto a zeroed slot give the
+# same bits in either order. The tree then fixes every sum: float site sums repeat bitwise
+# for a given `G` (the thread count on the CPU, so not across thread counts: the chunks,
+# and so the partials, change with it). On a device more lanes of a workgroup add to a
+# slot atomically: integer sums are exact, float sums may differ in the last bits between
 # runs.
 #
 # Boxes. A box keeps no anchor. Per axis of length `E` it holds the least and the largest
@@ -177,14 +179,15 @@ const _WALK_TOTALS = 3
     _concurrent_groups(backend, kernel, lanes, args...) -> Int
 
 The workgroups of `lanes` work items that `backend` runs at once for the compiled
-`kernel` with `args`: the walk's grid (its chunks). On the CPU it is the thread count (a
-workgroup is one lane there). A device backend answers in its package extension from the
-compiled kernel: ROCm and CUDA from their occupancy queries (compute units ×
-resident workgroups per unit), Metal from the GPU core count and the pipeline's thread
-limit (Metal has no residency query). A backend without an extension (or a query that
-fails) has no answer, and `SiteWalk` then needs `groups`.
+`kernel` with `args`: the walk's grid (its chunks). On the CPU it is the number of threads
+that KernelAbstractions runs a launch's workgroups on (one workgroup per thread at a
+time; `KernelInterface.multiprocessor_count`). A device backend answers in its package
+extension from the compiled kernel (`_launch_context`): ROCm and CUDA from their
+occupancy queries (compute units × resident workgroups per unit), Metal from the GPU core
+count and the pipeline's thread limit (Metal has no residency query). A backend without
+an extension (or a query that fails) has no answer, and `SiteWalk` then needs `groups`.
 """
-_concurrent_groups(::CPU, k, L, args...) = Threads.nthreads()
+_concurrent_groups(b::CPU, k, L, args...) = KernelInterface.multiprocessor_count(b)
 function _concurrent_groups(b, k, L, args...)
     throw(ArgumentError("no workgroup occupancy query for $b; pass `groups`"))
 end
@@ -255,7 +258,7 @@ it keeps each axis's bounds in two frames (see "Boxes" in the file header).
   (`site_index_type`), which one region never reaches (the lattice has fewer sites).
   Tests pass smaller bounds.
 
-The workgroup has the scan's lane rule (one lane on the CPU; on a device the fewest work
+The workgroup has the scan's lane rule (2 lanes on the CPU; on a device the fewest work
 items the backend picks for the compiled kernels). The box pass, the passes and the fold
 launch the same `groups` workgroups whatever the round's size, the regions one. Every
 buffer is sized by the capacity and `groups`; a round allocates nothing but what the
@@ -382,7 +385,7 @@ function SiteWalk(
     M = _scan_lanes(b, _probe_groupsize(b, nsites(lat)))
     f, g, args = something(rule, (_walk_keep_event, _walk_keep_site, nothing))
     p = _walk_params(scan, lat, σ, kind, trackers, 1, 1; targets = _walk_targets(hooks))
-    L = min(M, _walk_groupsize(b, Val(M), p, f, g, args, hooks))
+    L = _lanes_at_least(b, min(M, _walk_groupsize(b, Val(M), p, f, g, args, hooks)))
     return SiteWalk(scan, lat, σ, kind, trackers, L, M; rule, hooks, groups, items)
 end
 
@@ -407,6 +410,7 @@ function SiteWalk(
     )
     _walk_check(scan, lat, σ, kind, trackers)
     1 <= L <= M || throw(ArgumentError("lanes must be in 1:$M, got $L"))
+    _check_min_lanes(scan.backend, L)
     I = site_index_type(nsites(lat))
     items = something(items, typemax(I))
     1 <= items <= typemax(I) ||
@@ -709,7 +713,7 @@ function _walk_params(
         targets::Bool = false
     ) where {N}
     b = scan.backend
-    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
     I = site_index_type(nsites(lat))
     cap = scan.capacity
     slots = cap + G
@@ -773,7 +777,7 @@ each listed cell's units to its columns, converted once, and clears them; the re
 the next round empty the list.
 """
 function _walk_w3(b, ::Type{U}, nw, cap) where {U}
-    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
     return (;
         acc = _sum_zeros(b, U, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
         n = z(Int32, 1),
@@ -797,7 +801,7 @@ The buffers of record targets, for `cap` cell slots and `slots` partial slots:
   moment partials are about the event cell's anchor); `nothing` without moments (`m1`).
 """
 function _walk_tbufs(b, m1, N, cap, slots)
-    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
+    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
     return (;
         code = z(Int32, cap), top = z(Int32, cap), next = z(Int32, cap),
         lead = z(Bool, cap), pmom = _walk_pmom(b, m1, N, slots),
@@ -911,8 +915,8 @@ launched over `M` items with the workgroup left open, the passes with the rule's
 and `args` and the hooks inlined (`_kernel_groupsize` of the scan, for the walk). The
 launches see no event and no tile, so they read and store nothing but the workgroup size.
 The rounds launch the same kernels with their workgroup size given, so a kernel that a
-probe compiled for the rounds' argument types is the one the rounds run. With `M == 1`
-the answer is 1 and nothing is launched.
+probe compiled for the rounds' argument types is the one the rounds run. With `M == 1` (a
+device only, see `_min_lanes`) the answer is 1 and nothing is launched.
 """
 _walk_groupsize(b, ::Val{1}, p, f::F, g::G, args, h::H) where {F, G, H} = 1
 function _walk_groupsize(b, V::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G, H}
@@ -976,8 +980,8 @@ end
 function _walk_probe_args(b, p)
     q = merge(
         p, (;
-            stotals = KernelAbstractions.zeros(b, Int32, _ALLOC_TOTALS),
-            wtot = KernelAbstractions.zeros(b, eltype(p.wtot), _WALK_TOTALS),
+            stotals = KernelInterface.zeros(b, Int32, _ALLOC_TOTALS),
+            wtot = KernelInterface.zeros(b, eltype(p.wtot), _WALK_TOTALS),
         )
     )
     return q, _launch_args(_groupsize_probe!(b), q)
@@ -2046,7 +2050,7 @@ end
 @inline _walk_pair_units(::Nothing, k) = Int64(1)
 # an integer count `δ` of pairs times the units `u` of their offset, in the units' type
 @inline _walk_umul(δ, u::U) where {U} = U(δ) * u
-# bounds: k ≤ length(relation) = length(u.q) (fold_neighbors unrolls k)
+# bounds: k ≤ length(relation) = length(u.q) (fold_neighbors passes k)
 @inline _walk_pair_units(u, k) = @inbounds u.q[k]
 """Add `x` to row `row` of label `L`'s changes and list the label (not the medium)."""
 @inline function _walk_label_units!(w, L, x, row)
@@ -2135,7 +2139,6 @@ end
 
 @inline function (w::_WalkNeighbors)(grp)
     z = map(_ -> Int32(0), grp.masks)
-    # one geometric branch per site: interior sites take their neighbors as `x + offset`
     return fold_neighbors(_WalkPair(w, grp), (z, z), w.p.lat, w.x, w.i, grp.relation)
 end
 
@@ -2249,7 +2252,7 @@ end
     q = _walk_owner(w.p.σ, s)
     qn, kqo, kqn, touched = _walk_label(w, q, s, y)
     h = _WalkEdge(q, qn, kqo, kqn, w.c, w.n, w.kc, w.kn)
-    # bounds: k ≤ length(relation), the length of the units (fold_neighbors unrolls k)
+    # bounds: k ≤ length(relation), the length of the units (fold_neighbors passes k)
     u = @inbounds grp.q[k]
     r = map(h, grp.masks)
     dc = map(_AddUnits(u, 1), dc, r)

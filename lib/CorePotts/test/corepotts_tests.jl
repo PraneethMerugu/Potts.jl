@@ -35,8 +35,6 @@ end
         @test issorted([sum(abs2, o) for o in r.offsets])
         # aliasing on small periodic axes is rejected; closed axes are fine
         @test_throws ArgumentError relation(Moore(1), Lattice((2, 10)))
-        @test_throws CorePotts.DeviceTimeoutError CorePotts._wait_timed_out(0.1)
-        @test occursin("0.25", sprint(showerror, CorePotts.DeviceTimeoutError(0.25)))
         @test length(relation(Moore(1), Lattice((2, 10); boundary = Closed()))) == 8
         @test length(relation(EuclideanBall(1.5), l2)) == 8
         @test length(relation(Stencil([(1, 0), (0, 1)]), l2)) == 2
@@ -46,15 +44,13 @@ end
 @testitem "fold_neighbors gives shift's neighbors in order" setup = [CP_corepotts] tags = [
     :corepotts, :core,
 ] begin
-    using CorePotts: fold_neighbors, interior, radius
-    # (k, y, s) of every interacting neighbor, from shift and from one branch of the fold
+    using CorePotts: fold_neighbors, interior, neighbor_index, radius
+    # (k, y, s) of every interacting neighbor, from shift
     by_shift(l, x, r) = [
         (k, y, linear_index(l, y)) for (k, o) in enumerate(r.offsets)
             for (inside, y) in (shift(l, x, o),) if inside
     ]
     collect!(a, k, y, s) = push!(a, (k, y, s))
-    branch(l, x, t, r, inner) =
-        CorePotts._fold_neighbors(collect!, Any[], l, x, t, r, Val(inner))
     @testset "fold_neighbors gives shift's neighbors in order" begin
         P, C = Periodic(), Closed()
         lattices = (
@@ -70,20 +66,21 @@ end
             hex = l.geometry isa Hexagonal
             hex && spec isa Union{VonNeumann, NeighborOrder} && continue
             r = relation(spec, l)
-            bad_fold = bad_edge = bad_inner = inner_sites = 0
+            bad_fold = bad_index = inner_sites = 0
             for t in 1:nsites(l)
                 x = coordinates(l, t)
                 want = by_shift(l, x, r)
-                got = fold_neighbors(collect!, Any[], l, x, t, r)
-                bad_fold += got != want
-                # the edge branch is valid at every site, the interior one where it applies
-                bad_edge += branch(l, x, t, r, false) != want
-                if interior(l, x, r)
-                    inner_sites += 1
-                    bad_inner += branch(l, x, t, r, true) != want
+                bad_fold += fold_neighbors(collect!, Any[], l, x, t, r) != want
+                interior(l, x, r) || continue
+                inner_sites += 1
+                # the interior fast path (`t` plus the offset's linear stride) gives shift's
+                # neighbor
+                for k in 1:length(r)
+                    s = linear_index(l, shift(l, x, r.offsets[k])[2])
+                    bad_index += neighbor_index(l, x, t, r, k, true) != (true, s)
                 end
             end
-            @test (bad_fold, bad_edge, bad_inner) == (0, 0, 0)
+            @test (bad_fold, bad_index) == (0, 0)
             # interior: more than the radius from every face; never with a domain mask
             rr = radius(r)
             n_inner = l.mask === nothing ? prod(d -> max(0, d - 2rr), l.dims) : 0
@@ -656,6 +653,7 @@ end
 @testitem "warm step allocation and recompilation" setup = [CP_corepotts] tags = [
     :corepotts, :core, :timing,
 ] begin
+    include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "call_allocs.jl"))
     @testset "warm step allocation and recompilation" begin
         integ = init(prob, SequentialCPM(); save_start = false, save_everystep = false)
         step!(integ)
@@ -663,7 +661,7 @@ end
         integ = init(prob, CheckerboardCPM(); save_start = false, save_everystep = false)
         step!(integ)
         step!(integ)
-        @test @allocated(step!(integ)) == 0                # the host executor (PG-13)
+        @test call_allocated(step!, integ) == 0      # CPU kernel launches (D-403)
         # (a `p` other than `prob.p`: the first remake that changes the parameters compiles
         # the remake hooks, once for every problem type)
         solve(

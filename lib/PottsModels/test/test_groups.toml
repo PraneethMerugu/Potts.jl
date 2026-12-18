@@ -34,6 +34,12 @@ dirs = ["reproductions"]
 [guardrails]
 files = ["guardrails_tests.jl"]
 
+# the items whose exact or cross-run CheckerboardCPM checks run only on one thread (D-403):
+# CI's "PottsModels 1 thread" job runs them with `julia -t 1`; the 4-thread shards run them
+# too
+[one_thread]
+tags = ["one_thread"]
+
 # the device testsets of the acceptance files and of the algorithms integration test, on
 # the device
 [gpu]

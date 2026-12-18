@@ -2,6 +2,7 @@
 # without allocation (AllocCheck), and package hygiene (Aqua).
 
 @testsetup module QaSetup
+include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
 using Potts, Test
 using Potts: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
@@ -78,7 +79,7 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
-_qa_warm_allocated(integ) = (step!(integ); @allocated step!(integ))
+_qa_warm_allocated(integ) = (step!(integ); call_allocated(step!, integ))
 
 # Discrete components' tick phases (kind-gated, fused with couplings, clocked, model
 # scope) are type stable, allocation free and, in Float32, free of Float64.

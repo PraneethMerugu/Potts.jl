@@ -22,15 +22,15 @@
 # `update`s only its own tables; a slow row is flagged `A/B`.
 #
 # On a machine that pins (the NucBox), the gate re-runs itself pinned to one reserved
-# logical CPU (`machine.jl`). Run it alone on the machine (on the Mac under
-# `tools/exclusive.sh`): it runs single-threaded, because a threaded KernelAbstractions
-# launch allocates a fixed few KB for its tasks, which would hide per-site allocations, and
-# one thread gives steadier timings. Its Tuple type cache is seeded like an A/B side
-# (D-145).
+# logical CPU, and on a device also to its SMT siblings (`machine.jl`, `timed_cpus`). Run
+# it alone on the machine (on the Mac under `tools/exclusive.sh`): it runs single-threaded,
+# so that what a threaded KernelAbstractions launch allocates (#240) cannot hide per-site
+# allocations, and one thread gives steadier timings. Its Tuple type cache is seeded like
+# an A/B side (D-145).
 #
 # On a device backend `step!` only enqueues kernels, so every device timing is `step!`
-# followed by a wait for the device (`device_sync`: `KernelAbstractions.synchronize`, or on
-# ROCm a spin on the stream, below), and each sample's setup waits for its own work too
+# followed by a wait for the device (`device_sync`: `KernelAbstractions.synchronize`), and
+# each sample's setup waits for its own work too
 # (D-090): the number is the GPU's cost, not the host's enqueue cost. CPU rows
 # (`backend === nothing`) time `step!` alone.
 using BenchmarkTools, Potts, PottsModels, TOML, Printf
@@ -61,27 +61,9 @@ function load_device!(dev = DEVICE)
     end
     isdefined(@__MODULE__, :PottsDevices) ||
         include(joinpath(@__DIR__, "..", "test", "shared", "devices.jl"))
-    if dev == "rocm"
-        # `PottsDevices` may be defined by the include above: read it in the latest world
-        amdgpu = Base.invokelatest(() -> PottsDevices.device_package())
-        @eval @__MODULE__() function device_sync(::$(amdgpu).ROCBackend)
-            s = $(amdgpu).stream()
-            t0 = time_ns()
-            k = 0
-            while !$(amdgpu).HIP.isdone(s)
-                ccall(:jl_cpu_pause, Cvoid, ())
-                ccall(:jl_gc_safepoint, Cvoid, ())
-                k += 1
-                if k & 0x3fff == 0
-                    yield()
-                    time_ns() - t0 > SPIN_TIMEOUT * 1.0e9 &&
-                        error("ROCm stream not done after $(SPIN_TIMEOUT) s")
-                end
-            end
-            $(amdgpu).synchronize(; blocking = true)
-            return nothing
-        end
-    end
+    # `PottsDevices` may be defined by the include above: read it in the latest world
+    devpkg = Base.invokelatest(() -> PottsDevices.device_package())
+    spins_for(dev, pkgversion(devpkg)) && define_spin!(devpkg)
     _DEVICE_LOADED[] = true
     return nothing
 end
@@ -369,17 +351,44 @@ function warm_allocs(integ)
     return m
 end
 
-# Wait for all work queued on a device backend: `KernelAbstractions.synchronize`, except on
-# ROCm. AMDGPU.jl's default (non-blocking) synchronize spins 256 times and then waits for a
-# HIP host callback through Julia's event loop, whose wake-up costs a few ms: a ROCm
-# Graner–Glazier MCS read ~20, ~47 or ~2500 ns/site by which path a run's waits took
-# (2026-10-07, NucBox); the blocking form (`hipStreamSynchronize`) adds its own wake-up
-# latency (GG ~43, Akeeb ~87). Here the host spins on `hipStreamQuery` until the stream is
-# done (a GC safepoint every turn, a `yield` every 2^14 turns, an error after
-# `SPIN_TIMEOUT` s), then calls the blocking synchronize, which returns at once and raises
-# any kernel exception: GG reads 13.7 ns/site, the same as a steady run of 2000 MCS.
-const SPIN_TIMEOUT = 120.0
+# Wait for all work queued on a device backend: `KernelAbstractions.synchronize`, on every
+# backend (D-403), except a ROCm run on AMDGPU older than 2.13 (below). (Until AMDGPU 2.13
+# the ROCm wait was a `hipStreamQuery` spin here: AMDGPU's old default wait woke up through
+# a HIP host callback, a few ms late; D-179.)
 device_sync(backend) = (KernelAbstractions.synchronize(backend); nothing)
+
+# TEMPORARY (D-403, coordinator ruling D3(b), 2026-12-15). An A/B runs this checkout's
+# harness for every side, each in its own environment. A base older than AMDGPU 2.13 (any
+# base that predates the KernelAbstractions 0.10 merge) would be waited on with that
+# version's default synchronize, the slow wake-up of D-179, which slows the base and hides
+# the candidate's regressions. So the ROCm wait of such a base spins on `hipStreamQuery`,
+# as its own harness did. Delete `spins_for`, `define_spin!` and `SPIN_TIMEOUT` (and
+# their test in `test/ab_harness.jl`) once no A/B base predates the merge.
+const SPIN_TIMEOUT = 120.0
+"""Whether the device wait of a run on device `dev` with device package version `version`
+spins (ROCm with AMDGPU older than 2.13)."""
+spins_for(dev, version) = dev == "rocm" && version !== nothing && version < v"2.13"
+function define_spin!(amdgpu)
+    @eval @__MODULE__() function device_sync(::$(amdgpu).ROCBackend)
+        s = $(amdgpu).stream()
+        t0 = time_ns()
+        k = 0
+        while !$(amdgpu).HIP.isdone(s)
+            ccall(:jl_cpu_pause, Cvoid, ())
+            ccall(:jl_gc_safepoint, Cvoid, ())
+            k += 1
+            if k & 0x3fff == 0
+                yield()
+                time_ns() - t0 > SPIN_TIMEOUT * 1.0e9 &&
+                    error("ROCm stream not done after $(SPIN_TIMEOUT) s")
+            end
+        end
+        $(amdgpu).synchronize(; blocking = true)
+        return nothing
+    end
+    @info "device_sync: AMDGPU $(pkgversion(amdgpu)) < 2.13, the wait spins (D-403)"
+    return nothing
+end
 if !isempty(DEVICE) && get(ENV, "POTTS_DEFER_DEVICE", "") != "1"
     load_device!(DEVICE)
 end
@@ -413,7 +422,10 @@ function measure(make, alg; backend = nothing)
     prob = make()
     integ = fresh_integrator(prob, alg, backend)
     timed_step!(integ, backend)
-    allocs = backend === nothing ? warm_allocs(integ) : 0
+    # measured in the world the benchmark runs in (BenchmarkTools defines new methods): in
+    # an older world, the kernel lookup of KA 0.10's PoCL backend misses its fast path,
+    # which allocates 16 B per launch
+    allocs = backend === nothing ? Base.invokelatest(warm_allocs, integ) : 0
     b = run(
         @benchmarkable timed_step!(
             i,
@@ -437,7 +449,7 @@ end
 function main(args; baseline = BASELINE)
     Threads.nthreads() == 1 || error("run the performance gate single-threaded (no -t)")
     m = BenchMachine.machine()
-    code = BenchMachine.pin_or_reexec(m, args)
+    code = BenchMachine.pin_or_reexec(m, args; device = !isempty(DEVICE))
     code === nothing || return code
     update = "update" in args
     strict = "--strict" in args
@@ -454,8 +466,7 @@ function main(args; baseline = BASELINE)
     c = something(BenchMachine.allowed_cpus(), Int[])
     dist = if BenchMachine.pins(m)
         BenchMachine.disturbances(
-            length(c) == 1 ? only(c) : -1, m.bench; gpu = DEVICE ==
-                "rocm"
+            BenchMachine.timed_cpu(c), m.bench; gpu = DEVICE == "rocm"
         )
     else
         String[]
