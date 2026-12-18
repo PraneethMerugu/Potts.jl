@@ -44,7 +44,7 @@ end
 @testitem "fold_neighbors gives shift's neighbors in order" setup = [CP_corepotts] tags = [
     :corepotts, :core,
 ] begin
-    using CorePotts: fold_neighbors, interior, radius
+    using CorePotts: fold_neighbors, interior, neighbor_index, radius
     # (k, y, s) of every interacting neighbor, from shift
     by_shift(l, x, r) = [
         (k, y, linear_index(l, y)) for (k, o) in enumerate(r.offsets)
@@ -66,14 +66,21 @@ end
             hex = l.geometry isa Hexagonal
             hex && spec isa Union{VonNeumann, NeighborOrder} && continue
             r = relation(spec, l)
-            bad_fold = inner_sites = 0
+            bad_fold = bad_index = inner_sites = 0
             for t in 1:nsites(l)
                 x = coordinates(l, t)
                 want = by_shift(l, x, r)
                 bad_fold += fold_neighbors(collect!, Any[], l, x, t, r) != want
-                inner_sites += interior(l, x, r)
+                interior(l, x, r) || continue
+                inner_sites += 1
+                # the interior fast path (`t` plus the offset's linear stride) gives shift's
+                # neighbor
+                for k in 1:length(r)
+                    s = linear_index(l, shift(l, x, r.offsets[k])[2])
+                    bad_index += neighbor_index(l, x, t, r, k, true) != (true, s)
+                end
             end
-            @test bad_fold == 0
+            @test (bad_fold, bad_index) == (0, 0)
             # interior: more than the radius from every face; never with a domain mask
             rr = radius(r)
             n_inner = l.mask === nothing ? prod(d -> max(0, d - 2rr), l.dims) : 0

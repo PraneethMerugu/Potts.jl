@@ -648,8 +648,8 @@ The neighbors and their order are those of [`shift`](@ref) and
 [`linear_index`](@ref): every site takes the `shift` path, with no branch by geometry.
 `t` is not used; it is part of the signature. The loop over the offsets stays rolled
 (`@unroll 1`), so `f` is inlined once rather than once per offset. That keeps a kernel
-that folds a large `f` small: the site walk's unrolled pass 1 spilled enough registers
-on ROCm to read out of bounds (D-403).
+that folds a large `f` small: the site walk's unrolled pass 1 spilled heavily on ROCm, and
+the run read out of bounds (D-403).
 
 # Arguments
 - `f`: called as `f(acc, k, y, s)`; returns the new `acc`, of the same type.
