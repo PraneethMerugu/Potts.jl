@@ -313,7 +313,11 @@ end
 # Add v to entry (i, c) of a store column: atomic on the lockless checkerboard
 # (`Val(true)`), else a load and a store (one copy commits at a time). i is a row of the
 # column (a slot, or a slot's sum entry) and c a cell number ≤ capacity, its columns.
-@inline _slot_add!(a, i, c, v, ::Val{true}) = (Atomix.@atomic a[i, c] += v; nothing)
+@inline function _slot_add!(a, i, c, v, ::Val{true})
+    # bounds: i ≤ the rows of the column and c ≤ capacity, its columns (the callers')
+    @inbounds Atomix.@atomic a[i, c] += v
+    return nothing
+end
 @inline _slot_add!(a, i, c, v, ::Val{false}) = (@inbounds a[i, c] += v; nothing)
 
 @inline function _pair_sum_add!(
@@ -346,7 +350,8 @@ end
             cur = @inbounds Atomix.@atomic :monotonic ids[j, c]
             cur == q32 && return j
             if cur == Int32(0)
-                old, ok = Atomix.@atomicreplace ids[j, c] Int32(0) => q32
+                # bounds: as above
+                old, ok = @inbounds Atomix.@atomicreplace ids[j, c] Int32(0) => q32
                 (ok || old == q32) && return j
             end
         else
@@ -359,7 +364,7 @@ end
         end
     end
     if L
-        Atomix.@atomic status[1] max (c % UInt32)     # status has one entry
+        @inbounds Atomix.@atomic status[1] max (c % UInt32)     # status has one entry
     else
         status[1] = max(status[1], c % UInt32)
     end

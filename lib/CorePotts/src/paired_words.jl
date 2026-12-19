@@ -98,24 +98,38 @@ end
 Add `v` to `a[I...]` atomically: one atomic add for an array, two 32-bit atomic adds for a
 [`_PairedArray`](@ref) (the high word only when it changes). `I` must be in bounds.
 """
-@inline _atomic_add!(a::AbstractArray, I::Tuple, v) = (Atomix.@atomic a[I...] += v; nothing)
+@inline function _atomic_add!(a::AbstractArray, I::Tuple, v)
+    k = _linear(a, I)
+    @inbounds Atomix.@atomic a[k] += v                   # bounds: k is a[I...], I in bounds
+    return nothing
+end
 @inline function _atomic_add!(a::_PairedArray, I::Tuple, v)
     q = v % Int64
     q == 0 && return nothing
     lo = _paired_lo(q)
     hi = _paired_hi(q)
-    new = Atomix.@atomic a.lo[I...] += lo
+    k = _linear(a.lo, I)                                 # a.hi has the size of a.lo
+    new = @inbounds Atomix.@atomic a.lo[k] += lo         # bounds: k is a.lo[I...]
     hi += (new < lo) % Int32                              # the low word's carry
-    hi != 0 && Atomix.@atomic a.hi[I...] += hi
+    hi != 0 && @inbounds Atomix.@atomic a.hi[k] += hi    # bounds: as above
     return nothing
 end
+
+# The linear index of the in-bounds index `I` of `a`, unchecked. An atomic takes it, not
+# `I`: Atomix checks the bounds of a multi-index `a[I...]` (`LinearIndices`) even under
+# `@inbounds`, and a check is a throw in device code.
+@inline _linear(a, I::Tuple) = @inbounds LinearIndices(a)[I...]
 
 """
     _key_min!(a, I::Tuple, k) -> nothing
 
 `a[I...]` lowered to key `k` by one atomic minimum (a 32-bit key array).
 """
-@inline _key_min!(a::AbstractArray, I::Tuple, k) = (Atomix.@atomic a[I...] min k; nothing)
+@inline function _key_min!(a::AbstractArray, I::Tuple, k)
+    j = _linear(a, I)
+    @inbounds Atomix.@atomic a[j] min k                  # bounds: j is a[I...], I in bounds
+    return nothing
+end
 
 """
     _key_min_high!(a::_PairedArray, I::Tuple, k) -> nothing
@@ -123,7 +137,8 @@ end
 The first pass of a 64-bit key minimum: the high word of `a[I...]` lowered to `k`'s.
 """
 @inline function _key_min_high!(a::_PairedArray, I::Tuple, k::Int64)
-    Atomix.@atomic a.hi[I...] min _paired_hi(k)
+    j = _linear(a.hi, I)
+    @inbounds Atomix.@atomic a.hi[j] min _paired_hi(k)   # bounds: j is a.hi[I...]
     return nothing
 end
 
@@ -134,8 +149,9 @@ The second pass of a 64-bit key minimum, in a launch after the first: the low wo
 `a[I...]` lowered to `k`'s when `k`'s high word is the least (`_key_admits`).
 """
 @inline function _key_min_low!(a::_PairedArray, I::Tuple, k::Int64)
-    # bounds: I is in bounds of both words (the caller's)
-    _key_admits(@inbounds(a.hi[I...]), k) && Atomix.@atomic a.lo[I...] min _paired_lo(k)
+    # bounds: I is in bounds of both words (the caller's), so j is a.lo[I...]
+    j = _linear(a.lo, I)
+    _key_admits(@inbounds(a.hi[j]), k) && @inbounds Atomix.@atomic a.lo[j] min _paired_lo(k)
     return nothing
 end
 
