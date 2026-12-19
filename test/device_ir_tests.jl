@@ -144,3 +144,96 @@ end
         @test isempty(runtime_calls(ok_sym * "\n" * ok_trap))
     end
 end
+
+# CLAUDE.md: no `throw` inside kernels (a kernel sets a status word). A checked conversion,
+# a checked division or a bounds check in device code is a branch to the kernel's
+# `exception` block, or a call of a `julia_throw_*` function; either keeps the exception
+# arguments live in every work item, and on ROCm the sweep kernel spilled registers for
+# them (the kernel shrink, PR 1). The sweep kernel of these models and pass 1 of the
+# lifecycle walk of the growing monolayer have neither. (Pass 1 of a walk with third-cell
+# lists, axes or reverse pairs still has some: a later shrink.)
+@testitem "device IR: the sweep and lifecycle pass 1 have no throw exit" setup = [
+    DeviceIR,
+] tags = [
+    :potts, :device_ir, :gpu, :rocm, :device,
+] begin
+    using Potts, PottsModels
+    # contact pairs, moments and their anchors (the Zajac term of
+    # gpu_interfaces_tests.jl on a smaller tiling)
+    @potts_model DevIrZajac begin
+        @kinds medium cell
+        @parameters begin
+            λ = 2.0
+            V₀ = 18.0
+            J[kind, kind] = [0 8; 8 4]
+            α = 1.5
+        end
+        @lattice Lattice((24, 24); neighborhood = Moore(1))
+        @energy begin
+            cells(cell) => λ * (volume - V₀)^2
+            contacts => J[kind, neighbor_kind]
+            interfaces(cell, cell) => -common_surface_area *
+                (α * eccentricity[a] * axis_distance(a, interface_centroid)) *
+                (α * eccentricity[b] * axis_distance(b, interface_centroid))
+        end
+        @sweep Metropolis(; temperature = 6.0)
+    end
+    zσ = zeros(Int32, 24, 24)
+    for i in 0:2, j in 0:2
+        zσ[3 + 6i .+ (1:5), 3 + 6j .+ (1:5)] .= 3i + j + 1
+    end
+    gg = graner_glazier_state()
+    wσ = zeros(Int32, 40, 40)
+    wσ[15:25, 15:25] .= 1
+    problems = [
+        "GranerGlazier" => PottsProblem(
+            GranerGlazier(; name = :gg), [ownership => gg[1], kind => gg[2]], (0, 10);
+            T = Float32
+        ),
+        "WortelAct" => PottsProblem(
+            WortelAct(; name = :w, lattice = (40, 40)), [ownership => wσ, kind => [:cell]],
+            (0, 10); T = Float32
+        ),
+        "Zajac term" => PottsProblem(
+            DevIrZajac(; name = :z), [ownership => zσ, kind => fill(:cell, 9)], (0, 10);
+            T = Float32
+        ),
+        "OpenVTReferenceMonolayer" => PottsProblem(
+            OpenVTReferenceMonolayer(; name = :r, lattice = (48, 48)),
+            openvt_reference_state(; lattice = (48, 48)), (0, 10); T = Float32,
+            capacity = 128
+        ),
+        "OpenVTGrowingMonolayer" => PottsProblem(
+            OpenVTGrowingMonolayer(; name = :o, lattice = (48, 48)),
+            openvt_monolayer_state(; lattice = (48, 48)), (0, 10); T = Float32,
+            capacity = 64
+        ),
+    ]
+    # the exits to the exception block and the throw calls of an LLVM module
+    exits(ir) = filter(
+        l -> occursin(r"\blabel %exception\b|\bcall\b.*@julia_\w*throw\w*", l),
+        split(ir, '\n')
+    )
+    backend = PottsDevices.device_backend()
+    for (name, prob) in problems
+        @testset "$name" begin
+            ir = kernels_ir() do
+                integ = init(prob, CheckerboardCPM(); backend, save_everystep = false)
+                step!(integ)
+                step!(integ)
+            end
+            sweep = filter(k -> occursin("gpu_block_kernel!", first(k)), ir)
+            @test !isempty(sweep)
+            for (sig, m) in sweep
+                @test isempty(exits(m))
+            end
+            if name == "OpenVTGrowingMonolayer"
+                pass1 = filter(k -> occursin("gpu__walk_pass1!", first(k)), ir)
+                @test !isempty(pass1)
+                for (sig, m) in pass1
+                    @test isempty(exits(m))
+                end
+            end
+        end
+    end
+end

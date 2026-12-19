@@ -429,12 +429,14 @@ See also [`linear_index`](@ref).
     end
 end
 
-# Unsigned division and remainder by a divisor b ≥ 1 (the caller's invariant). `max(b, 1)`
-# proves b ≠ 0 to the compiler, so the division has no zero-divisor check: a check is a
-# throw, and a throw in a kernel holds the exception arguments live and spills registers
-# on a GPU. The result for b = 0 (a broken invariant) is that for b = 1, not an error.
-@inline _udiv(a::T, b::T) where {T <: Unsigned} = div(a, max(b, one(T)))
-@inline _urem(a::T, b::T) where {T <: Unsigned} = rem(a, max(b, one(T)))
+# Unsigned division and remainder by a divisor b ≥ 1 (the caller's invariant), with no
+# zero-divisor check: a check is a throw, and a throw in a kernel holds the exception
+# arguments live and spills registers on a GPU. These are the LLVM instructions
+# (`udiv`, `urem`): `div(a, max(b, 1))` has no check either and runs as fast on ROCm, but
+# a CPU sweep with it was slower (wortel_act_100: +1 to +2 %, against -1 % with these).
+# b = 0 is undefined (an x86 CPU traps), so every caller states why its divisor is ≥ 1.
+@inline _udiv(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.udiv_int(a, b)
+@inline _urem(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.urem_int(a, b)
 
 """
     shift(lattice, x, offset) -> (inside::Bool, y)
