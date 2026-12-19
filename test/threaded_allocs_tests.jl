@@ -125,12 +125,11 @@ end
     end
 end
 
-# The host field step of a coupled model (#323 Rank 3): the mask launch clamps the sites it
-# marks (`_mask_fuse`, as on a device), and an odd substep count copies slot 2 back to
-# slot 1 (`ends_in = :slot1`) by one host launch, so both take the thread team past
-# `HOST_GRAIN` sites. At 100² (10,000 sites) a warm step allocates nothing and equals a
-# hand step: the mask clamped at the window's start, then three FTCS substeps, each
-# storing the masked value.
+# The host field step of a coupled model (#323 Rank 3): an odd substep count copies slot 2
+# back to slot 1 (`ends_in = :slot1`) by one host launch, which takes the thread team past
+# `HOST_GRAIN` sites, as the mask launch does. At 100² (10,000 sites) a warm step allocates
+# nothing and equals a hand step: the mask clamped at the window's start, then three FTCS
+# substeps, each storing the masked value.
 @testitem "a warm masked field step allocates nothing at four threads" tags = [
     :multithreaded,
 ] begin
@@ -171,8 +170,7 @@ end
         save_everystep = false
     )
     rt = CorePotts._runtime(integ.ctx.__fields1)
-    # the clamp is in the mask launch; the copy back to slot 1 runs every step
-    @test isempty(rt.stepclamps)
+    # the copy back to slot 1 runs every step, over more than HOST_GRAIN sites
     @test rt.ends_in === :slot1 && rt.n == 3 && !isempty(rt.copies)
     @test length(first(first(rt.copies))) > LatticeFields.Exec.HOST_GRAIN
     # one window: the masked value at the sites of `m`, then three FTCS substeps (closed

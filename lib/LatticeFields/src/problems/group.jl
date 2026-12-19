@@ -1610,7 +1610,7 @@ mutable struct GroupRuntime{ST <: FieldStore, A, B, M, CL, SC, CP, PV, S, H, DC}
     # the mask launches at both slot parities, or nothing
     masks::M
     clamps::CL                          # the masked fields' arrays and values (`_clamps`)
-    stepclamps::SC                      # those a step runs after its masks (the others the
+    stepclamps::SC                      # those a step runs after its masks (on a device the
     # mask launches clamp themselves: `_mask_fuse`)
     swaps::Vector{Int32}                # the group's two-buffer fields
     copies::CP                          # (slot 1, slot 2) of each, for `ends_in = :slot1`
@@ -1654,7 +1654,10 @@ function _bind_steps(backend, prog, sp::StepPlan, st, p, swaps, all_state, c)
 end
 function _bind_masks(backend, prog, ip::StepPlan, st, p, swaps, all_state, c, ids)
     isempty(ip.launches) && return nothing
-    fuse = _mask_fuse(prog, st, p, ids)
+    # The host does not fuse: a host launch is a call, so fusing saves no launch, and the
+    # fused body costs more than the separate clamp's loop (Merks2006 at 100², one thread:
+    # 19.1 µs for the fused mask launch, 4.0 µs for the launch and the clamp; #323)
+    fuse = Exec.ishost(backend) ? nothing : _mask_fuse(prog, st, p, ids)
     return (
         BoundStep(backend, prog, ip, st, p; cur = _cur(st, swaps, 1, all_state), c, fuse),
         BoundStep(backend, prog, ip, st, p; cur = _cur(st, swaps, 2, all_state), c, fuse),
@@ -1708,11 +1711,10 @@ function bind_group(
     steps = _bind_steps(backend, prog, sp, st, p, swaps, all_state, c)
     masks = _bind_masks(backend, prog, ip, st, p, swaps, all_state, c, ids)
     clamps = _clamps(prog, st, ids)
-    fused = if masks === nothing
+    fused = if masks === nothing || Exec.ishost(backend)
         Int[]
     else
-        # the mask launches as bound: the plan at the backend's argument budget (none on
-        # the host)
+        # the mask launches as bound: the plan at the device's argument budget
         mp = _at_budget(
             backend, prog, ip, st, Tuple(p), _cur(st, swaps, 1, all_state), c,
             _mask_fuse(prog, st, p, ids)
@@ -2094,9 +2096,9 @@ function advance!(
     end
     if rt.masks !== nothing
         rt.masks[_parity(rt)]((t, h, k))
-        # the values the masks set now (the bound parameters): the mask launches clamp the
-        # sites they mark themselves (one launch, `_mask_fuse`); only the clamps they cannot
-        # take are left here
+        # the values the masks set now (the bound parameters): on a device the mask launches
+        # clamp the sites they mark themselves (one launch, `_mask_fuse`), so none is left
+        # here
         _clamp!(rt.stepclamps, rt.store, rt.p)
     end
     _substeps!(rt.cache, rt, t, h, k, m)
@@ -2530,9 +2532,8 @@ function _clamp_host!(u, m, v, vf)
     end
     return nothing
 end
-# The clamp fused into the mask launch (on every backend): a separate clamp kernel was one
-# more launch per step, about 4 % of a warm Merks2006 MCS at 100² on ROCm (paired A/B), and
-# on the host a second pass over the mask after the mask launch. A mask
+# The clamp fused into the mask launch on a device: a separate clamp kernel was one more
+# launch per step, about 4 % of a warm Merks2006 MCS at 100² on ROCm (paired A/B). A mask
 # launch that writes the mask of a masked field gets the field's current buffer and the mask
 # as an extra lane of its arrays, and its body, after it has stored the masks of a site,
 # stores the masked value at that site where the mask holds (`_MaskClamp`): the same values
@@ -2594,9 +2595,9 @@ function _mask_rules(prog::Program, ip::StepPlan, ids)
             for r in rs
     ]
 end
-# the rules the mask launches fuse: those whose mask a launch of the plan writes over the
-# site space, when every clamp of that launch has the same array and value types (a
-# homogeneous lane)
+# the rules a device fuses: those whose mask a launch of the plan writes over the site
+# space, when every clamp of that launch has the same array and value types (a homogeneous
+# lane)
 function _fused_rules(prog::Program, ip::StepPlan, st::FieldStore, ids)
     rl = _mask_rules(prog, ip, ids)
     out = Int[]
