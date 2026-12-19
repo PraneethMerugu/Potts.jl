@@ -199,10 +199,10 @@ end
 # a checked division or a bounds check in device code is a throw exit (`THROW_EXIT`); it
 # keeps the exception arguments live in every work item, and on ROCm the sweep kernel
 # spilled registers for them (the kernel shrink, PR #320). The sweep kernel of these
-# models and pass 1 of the lifecycle walk of the growing monolayer have none, except the
-# Zajac term: `interface_at` indexes the neighbor tuple `fr.nb[k]` with a check (a later
-# shrink, with its scratch). (Pass 1 of a walk with third-cell lists, axes or reverse
-# pairs still has some exits: a later shrink too.)
+# models has none, the Zajac term included (its neighbor owners are read by selects over
+# constant indices, not by a checked `fr.nb[k]`), and neither has pass 1 of the lifecycle
+# walk of the growing monolayer, the reference monolayer (reverse pairs) and Fortuna
+# (third-cell lists and moment pairs, 3D).
 @testitem "device IR: the sweep and lifecycle pass 1 have no throw exit" setup = [
     DeviceIR,
 ] tags = [
@@ -236,6 +236,8 @@ end
     gg = graner_glazier_state()
     wσ = zeros(Int32, 40, 40)
     wσ[15:25, 15:25] .= 1
+    # 3D, a cluster of two cells: pass 1 lists third cells and folds moment pairs
+    fs = FortunaMigration(; name = :f, lattice = fortuna_dims(6, 0.05))
     problems = [
         "GranerGlazier" => PottsProblem(
             GranerGlazier(; name = :gg), [ownership => gg[1], kind => gg[2]], (0, 10);
@@ -259,6 +261,10 @@ end
             openvt_monolayer_state(; lattice = (48, 48)), (0, 10); T = Float32,
             capacity = 64
         ),
+        "Fortuna" => PottsProblem(
+            fs, [fortuna_state(6, fs); :R => 6.0; :φ_l => 0.05], (0, 10); T = Float32,
+            field_solver = ExplicitEuler(substeps = 1)
+        ),
     ]
     backend = PottsDevices.device_backend()
     for (name, prob) in problems
@@ -271,13 +277,9 @@ end
             sweep = filter(k -> occursin("gpu_block_kernel!", first(k)), ir)
             @test !isempty(sweep)
             for (sig, m) in sweep
-                if name == "Zajac term"
-                    @test_broken isempty(throw_exits(m))
-                else
-                    @test isempty(throw_exits(m))
-                end
+                @test isempty(throw_exits(m))
             end
-            if name == "OpenVTGrowingMonolayer"
+            if name in ("OpenVTGrowingMonolayer", "OpenVTReferenceMonolayer", "Fortuna")
                 pass1 = filter(k -> occursin("gpu__walk_pass1!", first(k)), ir)
                 @test !isempty(pass1)
                 for (sig, m) in pass1

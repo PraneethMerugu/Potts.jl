@@ -1288,14 +1288,15 @@ end
     return lo
 end
 
-"""The axes `(d, e)`, `d ≤ e`, of moment pair `q` (the inverse of `_pair`)."""
+"""The axes `(d, e)`, `d ≤ e`, of moment pair `q` (the inverse of `_pair`). A closed form,
+not a loop: for a constant `q` (an `ntuple` entry) it folds to constants, so the tuple
+reads at `d` and `e` need no bounds check (a throw exit in device code). Row `j` of the
+upper triangle ends at pair `jN - j(j - 1)/2`, so `d` is 1 plus the rows that end before
+`q`."""
 @inline function _pair_axes(::Val{N}, q) where {N}
-    d, r = 1, q
-    while r > N - d + 1
-        r -= N - d + 1
-        d += 1
-    end
-    return d, d + r - 1
+    before = ntuple(j -> Int(q > j * N - ((j * (j - 1)) >> 1)), Val(N - 1))
+    d = 1 + foldl(+, before; init = 0)
+    return d, q - (d - 1) * N + (((d - 1) * (d - 2)) >> 1) + d - 1
 end
 
 # ---------------------------------------------------------------------------------------
@@ -2193,8 +2194,9 @@ end
 @inline function (r::_WalkReverse)(count, mask)
     h = r.h
     δ = ifelse(h.q != h.n, _kind_bit(mask, h.kn), Int32(0)) - _kind_bit(mask, h.kc)
-    # bounds: q is an owner from the ownership, ≤ the capacity = length(count)
-    δ != Int32(0) && Atomix.@atomic count[h.q] += δ % eltype(count)
+    # bounds: q ≠ 0 (the caller's test) is an owner from the ownership, ≤ the capacity =
+    # length(count)
+    δ != Int32(0) && @inbounds Atomix.@atomic count[h.q] += δ % eltype(count)
     return nothing
 end
 
@@ -2294,9 +2296,9 @@ most pairs meet a cell already listed)."""
     # bounds: q ≤ the capacity, the length of mark and list; n has 1 entry, and each
     # cell is listed once, so n ≤ the capacity
     @inbounds(w3.mark[q]) != Int32(0) && return nothing
-    prev = Atomix.@atomicswap w3.mark[q] = Int32(1)
+    prev = @inbounds Atomix.@atomicswap w3.mark[q] = Int32(1)
     if prev == Int32(0)
-        j = Atomix.@atomic w3.n[1] += Int32(1)
+        j = @inbounds Atomix.@atomic w3.n[1] += Int32(1)
         @inbounds w3.list[j] = q
     end
     return nothing

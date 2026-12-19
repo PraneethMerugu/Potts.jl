@@ -689,25 +689,43 @@ The store is read with monotonic atomic loads and the moments with plain loads, 
 See also [`interface_frame`](@ref), [`pair_point`](@ref).
 """
 @inline function interface_at(::Type{T}, fr, cell, ctx, side::Int, k::Int) where {T}
-    o, w = fr.o, fr.w
-    if side <= 2
-        c, other = side == 1 ? (o, w) : (w, o)
-        c == 0 && return _no_interface(T)
-        # bounds: k ≤ fr.slots, the rows of pair_cell; c ≠ 0 is a cell of the copy ≤
-        # capacity. An atomic load: another work item may be inserting into this slot.
-        q = @inbounds Atomix.@atomic :monotonic cell.pair_cell[k, c]
-        ((q == Int32(0)) | (q == other)) && return _no_interface(T)
-        return _interface_pair(T, fr, cell, ctx, c, q, k)
+    o, w, x, lat = fr.o, fr.w, fr.x, ctx.lattice
+    # Each side passes the frames of its two cells, not a select between the frames of
+    # `old` and `new`: on ROCm that select kept a third frame live and the sweep spilled
+    # registers (PR 2 of the kernel shrink). A partner q on sides 1 to 3 is neither `old`
+    # nor `new`: a row does not hold its own cell, and `other` and side 3's tests exclude
+    # the other one.
+    if side == 1
+        q = _row_partner(cell, o, w, k)
+        q == Int32(0) && return _no_interface(T)
+        qg = _third_cell(T, cell, ctx, lat, q, x)
+        return _interface_pair(T, fr, cell, ctx, o, q, k, fr.og, qg)
+    elseif side == 2
+        q = _row_partner(cell, w, o, k)
+        q == Int32(0) && return _no_interface(T)
+        qg = _third_cell(T, cell, ctx, lat, q, x)
+        return _interface_pair(T, fr, cell, ctx, w, q, k, fr.wg, qg)
     elseif side == 3
-        q = first(fr.nb[k])
+        q = _tuple_at(fr.nb, k)
         ((w == 0) | (q == Int32(0)) | (q == w) | (q == o)) && return _no_interface(T)
         _owned_before(fr.nb, q, k) && return _no_interface(T)
         pair_slot(cell, w, q) == 0 || return _no_interface(T)   # side 2 visits it
-        return _interface_pair(T, fr, cell, ctx, w, q, 0)
+        qg = _third_cell(T, cell, ctx, lat, q, x)
+        return _interface_pair(T, fr, cell, ctx, w, q, 0, fr.wg, qg)
     else
         ((o == 0) | (w == 0)) && return _no_interface(T)
-        return _interface_pair(T, fr, cell, ctx, o, w, pair_slot(cell, o, w))
+        return _interface_pair(T, fr, cell, ctx, o, w, pair_slot(cell, o, w), fr.og, fr.wg)
     end
+end
+
+# The partner in slot k of the row of c, a cell of the copy, or 0: none, c is the medium,
+# or the partner is `other`
+@inline function _row_partner(cell, c, other, k)
+    c == 0 && return Int32(0)
+    # bounds: k ≤ fr.slots, the rows of pair_cell; c ≠ 0 is a cell of the copy ≤
+    # capacity. An atomic load: another work item may be inserting into this slot.
+    q = @inbounds Atomix.@atomic :monotonic cell.pair_cell[k, c]
+    return ifelse(q == other, Int32(0), q)
 end
 
 @inline function _no_interface(::Type{T}) where {T}
@@ -716,41 +734,50 @@ end
 end
 @inline _no_geometry(::Type{T}) where {T} = (Int32(0), zero(T), zero(T), zero(T), zero(T))
 
-# whether a neighbor before the k-th has owner q
-@inline function _owned_before(nb, q, k)
-    for j in 1:(k - 1)
-        first(nb[j]) == q && return true
-    end
-    return false
+# Entry k of the neighbor owners `nb`, and whether an entry before it is q: each a fold
+# over the constant indices 1:K, not a read at the run-time index k. A tuple read at a
+# run-time index is a bounds check (a throw exit) and a private copy of the tuple (192 B
+# of scratch per work item in the Zajac sweep on ROCm). An index outside 1:K reads 0.
+@inline function _tuple_at(nb::NTuple{K, Int32}, k::Int) where {K}
+    return foldl(|, ntuple(j -> ifelse(j == k, nb[j], Int32(0)), Val(K)); init = Int32(0))
+end
+@inline function _owned_before(nb::NTuple{K, Int32}, q, k::Int) where {K}
+    return foldl(|, ntuple(j -> (j < k) & (nb[j] == q), Val(K)); init = false)
 end
 
-# The owners of the target's neighbors over the store's relation (0 outside the lattice)
-# with their offsets, as `_commit_pairs!` reads them
+# The owners of the target's neighbors over the store's relation (0 outside the lattice),
+# as `_commit_pairs!` reads them. The link offsets are not kept: `_copy_links` computes
+# them again, so the frame holds K words and not 5K.
 @inline function _store_neighbors(σ, lat, rel::Relation{N, K}, x) where {N, K}
     return ntuple(Val(K)) do k
         inside, y = shift(lat, x, rel.offsets[k])
         # bounds: y is inside the lattice, so its linear index ≤ nsites = length(σ)
-        q = inside ? (@inbounds σ[linear_index(lat, y)]) % Int32 : Int32(0)
-        (q, min_image(lat, y, x))
+        inside ? (@inbounds σ[linear_index(lat, y)]) % Int32 : Int32(0)
     end
 end
 
 # A cell of the copy (s = -1: old, s = +1: new) before and after it: volume, first moments,
 # (axis, eccentricity), and the target's offset in the frame of the cell's sums. The
-# medium (c = 0) has none.
+# medium (c = 0) has none. The volumes and the offset are kept as Int32, as the pair
+# values of `_slot_load` are: the frames stay live through the ΔH's loop over the pairs,
+# and on ROCm 64-bit values there spilled registers. Both fit: V ≤ 2³¹ - 1, as a 2D cell
+# leaves the range of the moment descriptors at about 4·10⁶ sites (`_scaled_covariance`),
+# and |δx| ≤ n/2 on an axis of n < 2³² sites. `_interface_pair` computes in Int.
 @inline function _copy_cell(::Type{T}, cell, lat::Lattice{2}, c, x, s::Int) where {T}
     if c == 0
-        z = (0, 0)
+        z = (Int32(0), Int32(0))
         ax = ((one(T), zero(T)), zero(T))
-        return (; V0 = 0, m0 = z, ax0 = ax, V1 = 0, m1 = z, ax1 = ax, δx = z)
+        m = (0, 0)
+        return (; V0 = Int32(0), m0 = m, ax0 = ax, V1 = Int32(0), m1 = m, ax1 = ax, δx = z)
     end
     V0, a1, a2 = _moments(cell, c, Val(2))
     V1, b1, b2 = _moments_after(cell, lat, c, x, s)
     # a cell that gains its first site is anchored there (`_moments_after`)
     δx = (s > 0) & (V0 == 0) ? (0, 0) : min_image(lat, x, anchor(cell, c, Val(2)))
     return (;
-        V0, m0 = a1, ax0 = _cell_axis(T, lat, V0, a1, a2),
-        V1, m1 = b1, ax1 = _cell_axis(T, lat, V1, b1, b2), δx,
+        V0 = V0 % Int32, m0 = a1, ax0 = _cell_axis(T, lat, V0, a1, a2),
+        V1 = V1 % Int32, m1 = b1, ax1 = _cell_axis(T, lat, V1, b1, b2),
+        δx = map(v -> v % Int32, δx),
     )
 end
 
@@ -762,33 +789,34 @@ end
     m1 = ntuple(d -> Int(@inbounds cell.m1[d, q]), Val(2))
     m2 = ntuple(p -> Int(@inbounds cell.m2[p, q]), Val(3))
     ax = _cell_axis(T, lat, V, m1, m2)
-    δx = min_image(lat, x, anchor(cell, q, Val(2)))
-    return (; V0 = V, m0 = m1, ax0 = ax, V1 = V, m1, ax1 = ax, δx)
+    δx = map(v -> v % Int32, min_image(lat, x, anchor(cell, q, Val(2))))
+    return (; V0 = V % Int32, m0 = m1, ax0 = ax, V1 = V % Int32, m1, ax1 = ax, δx)
 end
 
-# The pair (c, q), c ∈ {old, new}, with jc the slot of q in c's row (0: none)
-@inline function _interface_pair(::Type{T}, fr, cell, ctx, c, q, jc) where {T}
+# The pair (c, q), c ∈ {old, new}, with jc the slot of q in c's row (0: none), and the
+# frames cg of c and qg of q (`_copy_cell`, `_third_cell`)
+@inline function _interface_pair(::Type{T}, fr, cell, ctx, c, q, jc, cg, qg) where {T}
     lat = ctx.lattice
-    cg = c == fr.o ? fr.og : fr.wg
-    qg = q == fr.o ? fr.og : q == fr.w ? fr.wg : _third_cell(T, cell, ctx, lat, q, fr.x)
     nc, Sc = _slot_load(cell, c, jc)
     nq, Sq = _slot_load(cell, q, pair_slot(cell, q, c))
-    dn, D = _copy_links(fr, c, q)
+    dn, D = _copy_links(fr, ctx.contact_pairs.relation, lat, c, q)
     live0 = (nc > 0) & (cg.V0 > 0) & (qg.V0 > 0)
     g0 = if live0
-        sc, sq = (nc, Sc, cg.V0, cg.m0, cg.ax0), (nq, Sq, qg.V0, qg.m0, qg.ax0)
+        sc = (Int(nc), map(Int, Sc), Int(cg.V0), cg.m0, cg.ax0)
+        sq = (Int(nq), map(Int, Sq), Int(qg.V0), qg.m0, qg.ax0)
         _pair_geometry(T, lat, sc, sq)
     else
         _no_geometry(T)
     end
     # after the copy: each row's sums move by 2·dn·δ_f(x) + D in its own frame
-    nc1 = nc + dn
-    nq1 = nq + dn
-    Sc1 = ntuple(e -> Sc[e] + 2 * dn * cg.δx[e] + D[e], Val(2))
-    Sq1 = ntuple(e -> Sq[e] + 2 * dn * qg.δx[e] + D[e], Val(2))
+    nc1 = Int(nc) + Int(dn)
+    nq1 = Int(nq) + Int(dn)
+    Sc1 = ntuple(e -> Int(Sc[e]) + 2 * Int(dn) * Int(cg.δx[e]) + Int(D[e]), Val(2))
+    Sq1 = ntuple(e -> Int(Sq[e]) + 2 * Int(dn) * Int(qg.δx[e]) + Int(D[e]), Val(2))
     live1 = (nc1 > 0) & (cg.V1 > 0) & (qg.V1 > 0)
     g1 = if live1
-        sc1, sq1 = (nc1, Sc1, cg.V1, cg.m1, cg.ax1), (nq1, Sq1, qg.V1, qg.m1, qg.ax1)
+        sc1 = (nc1, Sc1, Int(cg.V1), cg.m1, cg.ax1)
+        sq1 = (nq1, Sq1, Int(qg.V1), qg.m1, qg.ax1)
         _pair_geometry(T, lat, sc1, sq1)
     else
         _no_geometry(T)
@@ -796,35 +824,35 @@ end
     return (c, q, Int(live0) + 2 * Int(live1), g0, g1)
 end
 
-# The count and the sums of slot j of row c (j = 0: none), by monotonic atomic loads
+# The count and the sums of slot j of row c (j = 0: none), by monotonic atomic loads, as
+# Int32: the store's columns are Int32 (`contact_pair_state`)
 @inline function _slot_load(cell, c, j)
-    j == 0 && return 0, (0, 0)
+    j == 0 && return Int32(0), (Int32(0), Int32(0))
     # bounds: 1 ≤ j ≤ the slots (`pair_slot` or a row scan) and c ≠ 0 a cell ≤ capacity;
     # pair_count is as pair_cell, and pair_sum has 2 × the slots rows (preflight)
-    n = Int(@inbounds Atomix.@atomic :monotonic cell.pair_count[j, c])
-    S = ntuple(
-        e -> Int(@inbounds Atomix.@atomic :monotonic cell.pair_sum[(j - 1) * 2 + e, c]),
-        Val(2)
-    )
+    n = (@inbounds Atomix.@atomic :monotonic cell.pair_count[j, c]) % Int32
+    S = ntuple(Val(2)) do e
+        (@inbounds Atomix.@atomic :monotonic cell.pair_sum[(j - 1) * 2 + e, c]) % Int32
+    end
     return n, S
 end
 
-# The copy's change of the count of the pair {c, q} and of the sum of its link offsets d
-@inline function _copy_links(fr, c, q)
-    o, w = fr.o, fr.w
-    dn = 0
-    D1 = 0
-    D2 = 0
-    for k in 1:length(fr.nb)
-        u, d = fr.nb[k]
-        u == Int32(0) && continue
-        s = 0
-        (u != o) && _same_pair(o, u, c, q) && (s -= 1)    # the link leaves (o, u)
-        (u != w) && _same_pair(w, u, c, q) && (s += 1)    # the link joins (w, u)
-        dn += s
-        D1 += s * d[1]
-        D2 += s * d[2]
+# The copy's change of the count of the pair {c, q} and of the sum of its link offsets d,
+# as Int32 (at most K links of offsets within the relation's reach). Each offset d is
+# computed as `_commit_pairs!` computes it, from the relation; `inside` is not read (an
+# owner outside is 0, which counts for no pair), so the mask is not loaded.
+@inline function _copy_links(fr, rel::Relation{N, K}, lat, c, q) where {N, K}
+    o, w, x = fr.o, fr.w, fr.x
+    t = ntuple(Val(K)) do k
+        u = fr.nb[k]
+        _, y = shift(lat, x, rel.offsets[k])
+        d = min_image(lat, y, x)
+        leaves = (u != Int32(0)) & (u != o) & _same_pair(o, u, c, q)  # leaves (o, u)
+        joins = (u != Int32(0)) & (u != w) & _same_pair(w, u, c, q)   # joins (w, u)
+        s = Int32(joins) - Int32(leaves)
+        (s, s * (d[1] % Int32), s * (d[2] % Int32))
     end
+    dn, D1, D2 = foldl((a, b) -> map(+, a, b), t; init = (Int32(0), Int32(0), Int32(0)))
     return dn, (D1, D2)
 end
 @inline _same_pair(a, b, c, q) = ((a == c) & (b == q)) | ((a == q) & (b == c))
