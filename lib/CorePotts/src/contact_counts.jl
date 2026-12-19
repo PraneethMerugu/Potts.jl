@@ -156,12 +156,14 @@ See also [`recompute_contact_count`](@ref), [`ContactCount`](@ref).
         # new: gains (t, s′); loses (s′, t) if s′ is in new
         δn += ifelse(q == n, -bo, bq)
         if q != 0 && q != o && q != n && bn != bo
-            # a third cell: partner old → new
-            Atomix.@atomic count[q] += bn - bo
+            # a third cell: partner old → new. bounds: q ≠ 0 is a cell ≤ capacity, the
+            # length of count
+            @inbounds Atomix.@atomic count[q] += bn - bo
         end
     end
-    o != 0 && δo != 0 && Atomix.@atomic count[o] += δo
-    n != 0 && δn != 0 && Atomix.@atomic count[n] += δn
+    # bounds: o, n ≠ 0 are the copy's cells ≤ capacity
+    o != 0 && δo != 0 && @inbounds Atomix.@atomic count[o] += δo
+    n != 0 && δn != 0 && @inbounds Atomix.@atomic count[n] += δn
     return nothing
 end
 

@@ -243,8 +243,10 @@ See also [`cluster_volume_delta`](@ref).
 @inline function commit_cluster_volume!(cell, prop)
     a, b = cluster_of(cell, prop.old), cluster_of(cell, prop.new)
     a == b && return nothing
-    a != 0 && (Atomix.@atomic cell.cluster_volume[a] -= one(eltype(cell.cluster_volume)))
-    b != 0 && (Atomix.@atomic cell.cluster_volume[b] += one(eltype(cell.cluster_volume)))
+    # bounds: a and b are cluster labels, cell numbers ≤ capacity, the length of the column
+    T = eltype(cell.cluster_volume)
+    a != 0 && (@inbounds Atomix.@atomic cell.cluster_volume[a] -= one(T))
+    b != 0 && (@inbounds Atomix.@atomic cell.cluster_volume[b] += one(T))
     return nothing
 end
 
@@ -390,8 +392,9 @@ See also [`recompute_cluster_surface`](@ref).
 @inline function commit_cluster_surface!(cell, prop, δ)
     a, b = cluster_of(cell, prop.old), cluster_of(cell, prop.new)
     a == b && return nothing
-    a != 0 && (Atomix.@atomic cell.cluster_surface[a] += δ[1])
-    b != 0 && (Atomix.@atomic cell.cluster_surface[b] += δ[2])
+    # bounds: a and b are cluster labels, cell numbers ≤ capacity, the length of the column
+    a != 0 && (@inbounds Atomix.@atomic cell.cluster_surface[a] += δ[1])
+    b != 0 && (@inbounds Atomix.@atomic cell.cluster_surface[b] += δ[2])
     return nothing
 end
 

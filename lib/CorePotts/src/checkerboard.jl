@@ -161,7 +161,7 @@ end
     i = @inbounds sl.filled[blk] += UInt32(1)
     # bounds: i ≤ cap, so (blk - 1) * cap + i ≤ nblocks * cap = length(lid)
     @inbounds sl.lid[(blk - 1) * sl.cap + i] = lid
-    Atomix.@atomic sl.count[1] += UInt32(1)              # count has one entry
+    @inbounds Atomix.@atomic sl.count[1] += UInt32(1)    # count has one entry
     return nothing
 end
 
@@ -213,7 +213,8 @@ end
             code = _post(f)(st, p, prop, ctx, GlobalSearch())
         end
         if code != GLOBAL_PASS
-            code == GLOBAL_WINDOW && Atomix.@atomic sl.deferred[1] += UInt32(1)
+            # bounds: deferred has one entry
+            code == GLOBAL_WINDOW && @inbounds Atomix.@atomic sl.deferred[1] += UInt32(1)
             return nothing
         end
     end
