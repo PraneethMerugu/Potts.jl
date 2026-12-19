@@ -124,3 +124,83 @@ end
         @test integ.stats.lifecycle.divisions == 0
     end
 end
+
+# The host field step of a coupled model (PR #319): an odd substep count copies slot 2
+# back to slot 1 (`ends_in = :slot1`) by one host launch, which takes the thread team past
+# `HOST_GRAIN` sites, as the mask launch does. At 100² (10,000 sites) a warm step allocates
+# nothing and equals a hand step: the mask clamped at the window's start, then three FTCS
+# substeps, each storing the masked value.
+@testitem "a warm masked field step allocates nothing at four threads" tags = [
+    :multithreaded,
+] begin
+    Threads.nthreads() >= 4 ||
+        error("This testitem requires at least 4 Julia threads \
+            (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
+    using Potts, Test
+    using Potts: CorePotts, LatticeFields
+    include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
+    include(joinpath(@__DIR__, "shared", "field_pde.jl"))
+    using .FieldPDE: FieldPDE
+    tc, tka = FieldPDE.@variables tmc(..) tmk(..)::Bool [input = true]
+    tv = only(FieldPDE.@parameters tmv = 1.0)
+    X = (FieldPDE.t, FieldPDE.x, FieldPDE.y)
+    sys = FieldPDE.pdesys(
+        [FieldPDE.Dt(tc(X...)) ~ 0.2 * FieldPDE.laplacian(tc(X...))],
+        [tc(0, X[2], X[3]) ~ 0.0, tc(X...) ~ FieldPDE.masked(tka(X...), tv)],
+        (100, 100), [tc(X...), tka(X...)], [tv]
+    )
+    @potts_model ThreadedMask begin
+        @kinds medium A
+        @lattice Lattice((100, 100); boundary = Closed())
+        @energy cells(A) => (volume - 25.0)^2
+        @fields sys (tka => kind == A)
+        @sweep Metropolis(; temperature = 20.0)
+    end
+    # 5² cells on a 10-site pitch
+    σ = zeros(Int32, 100, 100)
+    for i in 0:9, j in 0:9
+        σ[10i .+ (3:7), 10j .+ (3:7)] .= 10i + j + 1
+    end
+    prob = PottsProblem(
+        ThreadedMask(; name = :m), [ownership => σ, kind => fill(:A, 100)], (0, 100);
+        seed = 3, field_solver = ExplicitEuler(substeps = 3)
+    )
+    integ = init(
+        prob, SequentialCPM(); save_start = false, save_end = false,
+        save_everystep = false
+    )
+    rt = CorePotts._runtime(integ.ctx.__fields1)
+    # the copy back to slot 1 runs every step, over more than HOST_GRAIN sites
+    @test rt.ends_in === :slot1 && rt.n == 3 && !isempty(rt.copies)
+    @test length(first(first(rt.copies))) > LatticeFields.Exec.HOST_GRAIN
+    # one window: the masked value at the sites of `m`, then three FTCS substeps (closed
+    # boundary), each storing the value there
+    function hand(c0, m)
+        c = ifelse.(m, 1.0, c0)
+        for _ in 1:3
+            new = similar(c)
+            for j in 1:100, i in 1:100
+                lap = 0.0
+                for (a, b) in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1))
+                    (1 <= a <= 100 && 1 <= b <= 100) && (lap += c[a, b] - c[i, j])
+                end
+                new[i, j] = c[i, j] + 1 / 3 * (0.2 * lap)
+            end
+            c = ifelse.(m, 1.0, new)
+        end
+        return c
+    end
+    function warm_bytes(integ)
+        for _ in 1:3
+            step!(integ)
+        end
+        return [call_allocated(step!, integ) for _ in 1:3]
+    end
+    @test warm_bytes(integ) == [0, 0, 0]
+    c0 = copy(current_state(integ).site.tmc)
+    step!(integ)
+    m = current_state(integ).ownership .!= 0
+    # control: the mask moved onto sites that did not hold the value
+    @test any(m .& (c0 .!= 1.0))
+    @test maximum(abs.(current_state(integ).site.tmc .- hand(c0, m))) < 1.0e-14
+end

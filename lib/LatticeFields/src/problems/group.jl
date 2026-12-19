@@ -1654,6 +1654,9 @@ function _bind_steps(backend, prog, sp::StepPlan, st, p, swaps, all_state, c)
 end
 function _bind_masks(backend, prog, ip::StepPlan, st, p, swaps, all_state, c, ids)
     isempty(ip.launches) && return nothing
+    # The host does not fuse: a host launch is a call, so fusing saves no launch, and the
+    # fused body cost more than the separate clamp's loop (PR #319: a warm merks2006_100
+    # step at one thread was 1.7 to 2.4 % slower with the host fusion)
     fuse = Exec.ishost(backend) ? nothing : _mask_fuse(prog, st, p, ids)
     return (
         BoundStep(backend, prog, ip, st, p; cur = _cur(st, swaps, 1, all_state), c, fuse),
@@ -2456,25 +2459,15 @@ function _slot1!(copies::Tuple, cur, swaps, i)
     end
     return _slot1!(Base.tail(copies), cur, swaps, i + 1)
 end
-# slot 2 into slot 1: the two slots of a field never alias, so a host copy is a loop (Base's
-# `copyto!` of a view checks aliasing and may copy the source first); a device copy is one
-# kernel (a device `copyto!` may wait for the device)
+# slot 2 into slot 1, one launch: the two slots of a field never alias, so the copy is a
+# plain per-site body (Base's `copyto!` of a view checks aliasing and may copy the source
+# first; a device `copyto!` may wait for the device). On the host it is the host executor's
+# loop, on the thread team past `HOST_GRAIN` sites (`Exec.host_launch!`).
 _copy_body!(i, d, s) = (@inbounds d[i] = s[i]; nothing)       # i ≤ length(s) == length(d)
 function _copy!(d::AbstractArray, s::AbstractArray)
     length(d) == length(s) ||
         throw(DimensionMismatch("slot 1 has $(length(d)) values, slot 2 $(length(s))"))
     Exec.launch!(KA.get_backend(d), _copy_body!, length(s), (d, s))
-    return d
-end
-function _copy!(
-        d::Union{Array, SubArray{<:Any, 1, <:Array}}, s::Union{
-            Array, SubArray{<:Any, 1, <:Array},
-        }
-    )
-    # bounds: i ∈ eachindex(d, s), which checks that both have the same axes
-    @inbounds for i in eachindex(d, s)
-        d[i] = s[i]
-    end
     return d
 end
 
