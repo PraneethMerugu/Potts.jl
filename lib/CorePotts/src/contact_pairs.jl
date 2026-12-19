@@ -722,8 +722,9 @@ end
 # or the partner is `other`
 @inline function _row_partner(cell, c, other, k)
     c == 0 && return Int32(0)
-    # bounds: k ≤ fr.slots, the rows of pair_cell; c ≠ 0 is a cell of the copy ≤
-    # capacity. An atomic load: another work item may be inserting into this slot.
+    # bounds: k ≤ size(cell.pair_cell, 1), the caller's `interface_slots`; c ≠ 0 is a
+    # cell of the copy ≤ capacity. An atomic load: another work item may be inserting
+    # into this slot.
     q = @inbounds Atomix.@atomic :monotonic cell.pair_cell[k, c]
     return ifelse(q == other, Int32(0), q)
 end
