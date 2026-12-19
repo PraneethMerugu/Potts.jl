@@ -389,18 +389,56 @@ end
     prop = C.Proposal(
         t, LinearIndices(σ)[4, 3], C.coordinates(lat, t), 1, Int32(2), Int32(1)
     )
-    function ir(f, types)
-        return sprint(io -> code_llvm(io, f, types; debuginfo = :none))
+    ir_check = raw"""
+    let C = CorePotts
+        lat = C.Lattice((8, 8))
+        σ = zeros(Int32, 8, 8)
+        σ[2:4, 2:4] .= 1
+        σ[5:7, 2:4] .= 2
+        σ[2:4, 5:7] .= 3
+        m = C.init_moments(σ, lat, 3)
+        ps = C.contact_pair_state(σ, lat, C.Moore(1), 3; degree = 8, anchor = m.anchor)
+        st0 = C.initial_state(σ, [1, 1, 1]; cell = merge(m, ps.cell), model = ps.model)
+        seq = (;
+            lattice = lat,
+            contact_pairs = C.relation(C.ContactPairs(C.Moore(1)), lat),
+        )
+        cb = merge(seq, (; lockless = true))
+        t = LinearIndices(σ)[5, 3]
+        prop = C.Proposal(
+            t, LinearIndices(σ)[4, 3], C.coordinates(lat, t), 1, Int32(2), Int32(1)
+        )
+        ir(f, types) = sprint(io -> code_llvm(io, f, types; debuginfo = :none))
+        # an atomic add, a compare-and-swap, or an atomic load or store of a value (Julia's
+        # own field loads of the mutable state are `load atomic ptr … unordered`)
+        atomic = r"atomicrmw|cmpxchg|(load|store) atomic i\d+"
+        vol(ctx) = ir(C.commit_volume!, typeof.((st0, nothing, prop, ctx)))
+        pairs(ctx) = ir(C.commit_contact_pairs!, typeof.((st0, ctx, prop)))
+        (
+            !occursin(atomic, vol(seq)) && !occursin(atomic, pairs(seq)),
+            occursin("atomicrmw", vol(cb)),
+            occursin("atomicrmw", pairs(cb)) && occursin("cmpxchg", pairs(cb)),
+        )
     end
-    # an atomic add, a compare-and-swap, or an atomic load or store of a value (Julia's own
-    # field loads of the mutable state are `load atomic ptr … unordered`)
-    atomic = r"atomicrmw|cmpxchg|(load|store) atomic i\d+"
-    vol(ctx) = ir(C.commit_volume!, typeof.((st0, nothing, prop, ctx)))
-    pairs(ctx) = ir(C.commit_contact_pairs!, typeof.((st0, ctx, prop)))
-    @test !occursin(atomic, vol(seq)) && !occursin(atomic, pairs(seq))
+    """
+    seq_ok, cb_vol_ok, cb_pairs_ok = if Base.JLOptions().code_coverage == 0
+        include_string(@__MODULE__, ir_check)
+    else
+        # `--code-coverage` adds `atomicrmw add` counter bumps to every line in `src/`,
+        # matching `atomic`; inspect un-instrumented IR in a coverage-free child.
+        child = "using Potts: CorePotts\nusing InteractiveUtils: code_llvm\n" *
+            "println(join((" * ir_check * "), ' '))"
+        out = read(
+            `$(Base.julia_cmd()) --startup-file=no --code-coverage=none
+                --project=$(Base.active_project()) -e $child`,
+            String
+        )
+        parse.(Bool, split(strip(out)))
+    end
+    @test seq_ok
     # control: the lockless context keeps its atomic adds and the slot's compare-and-swap
-    @test occursin("atomicrmw", vol(cb))
-    @test occursin("atomicrmw", pairs(cb)) && occursin("cmpxchg", pairs(cb))
+    @test cb_vol_ok
+    @test cb_pairs_ok
     function commit(ctx)
         st = deepcopy(st0)
         st.ownership[t] = prop.new
