@@ -748,13 +748,15 @@ end
 
 # The owners of the target's neighbors over the store's relation (0 outside the lattice),
 # as `_commit_pairs!` reads them. The link offsets are not kept: `_copy_links` computes
-# them again, so the frame holds K words and not 5K.
+# them again, so the frame holds K words and not 5K. An inlined closure, as in
+# `covariance`: on the host Julia did not inline the do-block form (a call per neighbor).
 @inline function _store_neighbors(σ, lat, rel::Relation{N, K}, x) where {N, K}
-    return ntuple(Val(K)) do k
+    @inline function owner(k)
         inside, y = shift(lat, x, rel.offsets[k])
         # bounds: y is inside the lattice, so its linear index ≤ nsites = length(σ)
-        inside ? (@inbounds σ[linear_index(lat, y)]) % Int32 : Int32(0)
+        return inside ? (@inbounds σ[linear_index(lat, y)]) % Int32 : Int32(0)
     end
+    return ntuple(owner, Val(K))
 end
 
 # A cell of the copy (s = -1: old, s = +1: new) before and after it: volume, first moments,
@@ -841,18 +843,22 @@ end
 # The copy's change of the count of the pair {c, q} and of the sum of its link offsets d,
 # as Int32 (at most K links of offsets within the relation's reach). Each offset d is
 # computed as `_commit_pairs!` computes it, from the relation; `inside` is not read (an
-# owner outside is 0, which counts for no pair), so the mask is not loaded.
+# owner outside is 0, which counts for no pair), so the mask is not loaded. An inlined
+# closure over the values it reads, not the frame: on the host Julia did not inline the
+# do-block form, and each of its calls (K per pair) passed the whole frame by pointer
+# (`zajac_150.sequential` +32%, PR #321's CPU A/B).
 @inline function _copy_links(fr, rel::Relation{N, K}, lat, c, q) where {N, K}
-    o, w, x = fr.o, fr.w, fr.x
-    t = ntuple(Val(K)) do k
-        u = fr.nb[k]
+    o, w, x, nb = fr.o, fr.w, fr.x, fr.nb
+    @inline function link(k)
+        u = nb[k]
         _, y = shift(lat, x, rel.offsets[k])
         d = min_image(lat, y, x)
         leaves = (u != Int32(0)) & (u != o) & _same_pair(o, u, c, q)  # leaves (o, u)
         joins = (u != Int32(0)) & (u != w) & _same_pair(w, u, c, q)   # joins (w, u)
         s = Int32(joins) - Int32(leaves)
-        (s, s * (d[1] % Int32), s * (d[2] % Int32))
+        return (s, s * (d[1] % Int32), s * (d[2] % Int32))
     end
+    t = ntuple(link, Val(K))
     dn, D1, D2 = foldl((a, b) -> map(+, a, b), t; init = (Int32(0), Int32(0), Int32(0)))
     return dn, (D1, D2)
 end
