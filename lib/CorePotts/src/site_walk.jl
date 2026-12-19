@@ -1248,9 +1248,10 @@ end
 
 """The offsets of point `r` (0-based) of a region, per axis (the first axis fastest)."""
 @inline function _walk_decode(reg::NTuple{N}, r::Int) where {N}
+    # unsigned: 0 ≤ r < the region's size, so every side is at least 1 (no throw)
     return ntuple(Val(N)) do k
-        stride = prod(ntuple(m -> m < k ? reg[m][2] : 1, Val(N)))
-        rem(div(r, stride), reg[k][2])
+        stride = prod(ntuple(m -> m < k ? reg[m][2] : 1, Val(N))) % UInt
+        _urem(_udiv(r % UInt, stride), reg[k][2] % UInt) % Int
     end
 end
 
@@ -1725,8 +1726,9 @@ calls `_walk_event!` on each event's run of them.
     # a round the regions found invalid writes nothing; one that pass 1 makes invalid
     # (some lanes may still add their third cells' deltas) writes no owner
     _walk_valid(p) || return nothing
-    Q = cld(S, p.G)
-    V = cld(Q, p.W)
+    # unsigned: S > 0, and G, W ≥ 1 (`SiteWalk`), so no zero check (no throw)
+    Q = _udiv((S - 1) % UInt, p.G % UInt) % Int + 1      # cld(S, G)
+    V = _udiv((Q - 1) % UInt, p.W % UInt) % Int + 1      # cld(Q, W)
     lo = (wg - 1) * Q + (t - 1) * V
     hi = min(lo + V, wg * Q, S)
     lo < hi || return nothing
@@ -1956,7 +1958,7 @@ event's slot of workgroup `wg`."""
     reg = _walk_region(p.boxes, c, p.lat)
     o = _walk_decode(reg, r0)
     acc = _walk_zero(p, p.lat)
-    for _ in r0:(r1 - 1)
+    for _ in 1:(r1 - r0)                                 # r1 > r0 (`_walk_chunk!`)
         x = _walk_coords(o, reg)
         i = linear_index(p.lat, x)
         if _walk_owner(p.σ, i) == c

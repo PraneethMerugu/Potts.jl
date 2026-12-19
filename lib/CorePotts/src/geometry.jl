@@ -250,7 +250,10 @@ end
     if prop.new != 0
         if @inbounds(cell.volume[prop.new]) == 1   # first site: anchor there
             for d in 1:N
-                @inbounds cell.anchor[d, prop.new] = prop.x[d]
+                # bounds: d ≤ N, the rows of anchor; prop.new ≤ capacity, its columns.
+                # unchecked: x[d] is a coordinate in 1:dims[d] ≤ typemax(Int32)
+                # (`BlockLayout`), so it fits the anchor's type (as in `_recenter!`)
+                @inbounds cell.anchor[d, prop.new] = prop.x[d] % eltype(cell.anchor)
             end
         end
         _accumulate_atomic!(
@@ -263,9 +266,11 @@ end
 
 @inline function _accumulate_atomic!(m1, m2, c, δ::NTuple{N, Int}, s::Int) where {N}
     for d in 1:N
-        Atomix.@atomic m1[d, c] += convert(eltype(m1), s * δ[d])
+        # bounds: c ≤ capacity; d, e ≤ N index the N rows of m1 and npairs(N) of m2
+        @inbounds Atomix.@atomic m1[d, c] += convert(eltype(m1), s * δ[d])
         for e in d:N
-            Atomix.@atomic m2[_pair(N, d, e), c] += convert(eltype(m2), s * δ[d] * δ[e])
+            @inbounds Atomix.@atomic m2[_pair(N, d, e), c] +=
+                convert(eltype(m2), s * δ[d] * δ[e])
         end
     end
     return nothing

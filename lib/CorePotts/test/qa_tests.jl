@@ -26,6 +26,10 @@ using ExplicitImports: ExplicitImports, check_no_implicit_imports,
 const COREPOTTS_NONPUBLIC_EXPLICIT = (:Dual, :Partials, :partials, :value)
 
 const COREPOTTS_NONPUBLIC_QUALIFIED = (
+    # Core.Intrinsics' unsigned division and remainder (`_udiv`, `_urem`): a division in a
+    # kernel with no zero-divisor check (no throw); `div` by a divisor proven nonzero runs
+    # as fast on ROCm but slows a CPU sweep
+    :Intrinsics, :udiv_int, :urem_int,
     # Adapt's documented struct-adaptor macro; Adapt declares no public API
     Symbol("@adapt_structure"),
     # Atomix's documented atomics (GPU-portable); not declared public

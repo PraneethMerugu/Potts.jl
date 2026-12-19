@@ -61,8 +61,20 @@ struct BlockLayout{N}
     box::NTuple{N, Int}
 end
 
+# The kernels compute block numbers, block coordinates and sub-region bounds in 32 bits and
+# divide by block counts and sub-region sides without a zero check (`block_coords`,
+# `block_region`, `block_site`): every axis is in 1:typemax(Int32), and so are the blocks.
 function BlockLayout(dims::NTuple{N, Int}, b::Int, k::Int = 2) where {N}
+    (b >= 1 && k >= 1 && all(n -> 1 <= n <= typemax(Int32), dims)) || throw(
+        ArgumentError(
+            "BlockLayout: region $b and parts $k must be at least 1 and every axis of \
+                $dims in 1:$(typemax(Int32))"
+        )
+    )
     nb = ntuple(d -> max(1, dims[d] ÷ (k * b)), N)
+    prod(big, nb) <= typemax(Int32) || throw(
+        ArgumentError("BlockLayout: $(prod(big, nb)) blocks exceed $(typemax(Int32))")
+    )
     base = ntuple(d -> dims[d] ÷ (k * nb[d]), N)
     r = ntuple(d -> dims[d] - k * nb[d] * base[d], N)
     return BlockLayout{N}(k, nb, base, r, ntuple(d -> base[d] + (r[d] > 0), N))
@@ -75,17 +87,21 @@ function phase_offset(l::BlockLayout{N}, ph::Int) where {N}
     return ntuple(d -> rem(div(ph - 1, l.k^(d - 1)), l.k), Val(N))
 end
 
-# block number `blk` (1-based, first axis fastest) and its coordinates `bc` (0-based)
+# block number `blk` (1-based, first axis fastest) and its coordinates `bc` (0-based), in
+# 32 bits: blk ≤ nblocks ≤ typemax(Int32) (`BlockLayout`)
 @inline function block_index(l::BlockLayout{N}, bc::NTuple{N, Int}) where {N}
-    return 1 +
-        foldl((a, d) -> a * l.nblocks[d] + bc[d], ntuple(d -> N + 1 - d, Val(N)); init = 0)
+    i = foldl(ntuple(d -> N + 1 - d, Val(N)); init = Int32(0)) do a, d
+        a * (l.nblocks[d] % Int32) + bc[d] % Int32
+    end
+    return Int(i) + 1
 end
-block_coords(l::BlockLayout, blk::Int) = _coords(blk - 1, l.nblocks)
-# one `divrem` per axis but the last
-@inline _coords(r::Int, ::Tuple{Int}) = (r,)
-@inline function _coords(r::Int, nb::Tuple{Int, Int, Vararg{Int}})
-    q, c = divrem(r, first(nb))
-    return (c, _coords(q, Base.tail(nb))...)
+block_coords(l::BlockLayout, blk::Int) = _coords((blk - 1) % UInt32, l.nblocks)
+# one division per axis but the last, unsigned: every axis has at least one block
+@inline _coords(r::UInt32, ::Tuple{Int}) = (Int(r),)
+@inline function _coords(r::UInt32, nb::Tuple{Int, Int, Vararg{Int}})
+    b = first(nb) % UInt32
+    q = _udiv(r, b)
+    return (Int(r - q * b), _coords(q, Base.tail(nb))...)
 end
 
 # the active sub-region of the block at `bc` in a phase with offset `off`: its start
@@ -96,8 +112,10 @@ end
         }
     ) where {N}
     rs = ntuple(Val(N)) do d
-        j = l.k * bc[d] + off[d]                         # sub-region, 0-based
-        (j * l.base[d] + min(j, l.rem[d]), l.base[d] + (j < l.rem[d]))
+        # in 32 bits: the sub-region's start and side are at most the axis (`BlockLayout`)
+        j = (l.k % Int32) * (bc[d] % Int32) + off[d] % Int32   # sub-region, 0-based
+        b, r = l.base[d] % Int32, l.rem[d] % Int32
+        (Int(j * b + min(j, r)), Int(b + (j < r)))
     end
     return map(first, rs), map(last, rs)
 end
@@ -110,19 +128,24 @@ end
 @inline function block_site(lo::NTuple{N, Int}, side::NTuple{N, Int}, r::UInt32) where {N}
     n = prod(side)
     n == 1 && return map(a -> a + 1, lo)
-    u = bounded(r, n)                                    # 0:n - 1
+    # 0:n - 1, n < 2^16 (`CheckerboardCache`); with n ≥ 2 every side is at least 1
+    u = bounded(r, n) % UInt32
     return ntuple(Val(N)) do d
-        s = prod(ntuple(e -> e < d ? side[e] : 1, Val(N)))
-        lo[d] + rem(div(u, s), side[d]) + 1
+        s = prod(ntuple(e -> e < d ? side[e] : 1, Val(N))) % UInt32
+        lo[d] + Int(_urem(_udiv(u, s), side[d] % UInt32)) + 1
     end
 end
 
 # attempts in one stay: n / s, the fractional part rounded up with probability rem(n, s) / s
-@inline _stay_attempts(n, s, r::UInt32) = div(n, s) + (bounded(r, s) < rem(n, s))
+# (n < 2^16 sites and s ≥ 1 switches, `CheckerboardCache`)
+@inline function _stay_attempts(n, s, r::UInt32)
+    a, b = n % UInt32, s % UInt32
+    return Int(_udiv(a, b)) + (bounded(r, s) < Int(_urem(a, b)))
+end
 
 # draw local index of attempt k (1:n; 0 draws the stay's length) in the MCS's phase number q
 # (1:P): both < 2^16 (checked)
-@inline _block_lid(q, k) = UInt32(q) << 16 | UInt32(k)
+@inline _block_lid(q, k) = (q % UInt32) << 16 | (k % UInt32)
 
 # blk ≤ nblocks: one work item per block in a phase, and the serial pass runs alone
 @inline _count!(cnt, blk) = (@inbounds cnt[blk] += Int32(1); nothing)
@@ -138,7 +161,7 @@ end
     i = @inbounds sl.filled[blk] += UInt32(1)
     # bounds: i ≤ cap, so (blk - 1) * cap + i ≤ nblocks * cap = length(lid)
     @inbounds sl.lid[(blk - 1) * sl.cap + i] = lid
-    Atomix.@atomic sl.count[1] += UInt32(1)              # count has one entry
+    @inbounds Atomix.@atomic sl.count[1] += UInt32(1)    # count has one entry
     return nothing
 end
 
@@ -190,7 +213,8 @@ end
             code = _post(f)(st, p, prop, ctx, GlobalSearch())
         end
         if code != GLOBAL_PASS
-            code == GLOBAL_WINDOW && Atomix.@atomic sl.deferred[1] += UInt32(1)
+            # bounds: deferred has one entry
+            code == GLOBAL_WINDOW && @inbounds Atomix.@atomic sl.deferred[1] += UInt32(1)
             return nothing
         end
     end

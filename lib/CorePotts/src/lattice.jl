@@ -421,11 +421,22 @@ See also [`linear_index`](@ref).
 """
 @inline function coordinates(l::Lattice{N}, i::Int) where {N}
     # Stride of axis d is prod(dims[1:d-1]); no captured mutable state (it would be boxed).
+    # Unsigned: i ≥ 1 and every axis ≥ 1 (`Lattice`), so the divisors are at least 1 and
+    # the quotients and remainders fit Int (no check and no throw in device code).
     return ntuple(Val(N)) do d
-        stride = prod(ntuple(e -> e < d ? l.dims[e] : 1, Val(N)))
-        rem(div(i - 1, stride), l.dims[d]) + 1
+        stride = prod(ntuple(e -> e < d ? l.dims[e] : 1, Val(N))) % UInt
+        _urem(_udiv((i - 1) % UInt, stride), l.dims[d] % UInt) % Int + 1
     end
 end
+
+# Unsigned division and remainder by a divisor b ≥ 1 (the caller's invariant), with no
+# zero-divisor check: a check is a throw, and a throw in a kernel holds the exception
+# arguments live and spills registers on a GPU. These are the LLVM instructions
+# (`udiv`, `urem`): `div(a, max(b, 1))` has no check either and runs as fast on ROCm, but
+# a CPU sweep with it was slower (measured in PR #320).
+# b = 0 is undefined (an x86 CPU traps), so every caller states why its divisor is ≥ 1.
+@inline _udiv(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.udiv_int(a, b)
+@inline _urem(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.urem_int(a, b)
 
 """
     shift(lattice, x, offset) -> (inside::Bool, y)
