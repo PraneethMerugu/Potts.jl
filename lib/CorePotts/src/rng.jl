@@ -212,8 +212,9 @@ See also [`draw`](@ref), [`gaussian`](@ref).
 @inline uniform(::Type{Float64}, x::UInt32) = (Float64(x) + 0.5) * 0x1p-32
 @inline uniform(::Type{T}, x::UInt32) where {T <: AbstractFloat} = T(uniform(Float64, x))
 
-"""Lemire multiply-shift draw on `0:n-1` (bias ≤ n / 2³²), `n ≥ 1`. Unchecked (no
-throw in device code): `n` is a count of choices, and the product is below 2⁶⁴."""
+"""Lemire multiply-shift draw on `0:n-1` (bias ≤ n / 2³²), `1 ≤ n ≤ 2³²`. Unchecked (no
+throw in device code): `n` is a count of choices, and `x < 2³²` with `n ≤ 2³²` keeps
+`x * n` below 2⁶⁴."""
 @inline bounded(x::UInt32, n::Integer) = ((UInt64(x) * (n % UInt64)) >> 32) % Int
 
 """

@@ -83,6 +83,17 @@ const RUNTIME_CALL =
 """The lines of `ir` calling runtime Julia allocation, dynamic dispatch, or throw."""
 runtime_calls(ir) = filter(l -> occursin(RUNTIME_CALL, l), split(ir, '\n'))
 
+# A throw exit on ROCm: a branch to the block of a checked conversion or bounds check
+# (`exception`) or of a checked division (`fail`), a call of a `julia_*throw*` function,
+# or the end of the wave that AMDGPU's exception report inlines (`llvm.amdgcn.endpgm`).
+const THROW_EXIT = Regex(
+    raw"\blabel %(?:exception|fail)[\w.]*|" *
+        raw"\bcall\b.*@(?:julia_\w*throw\w*|llvm\.amdgcn\.endpgm)\b"
+)
+
+"""The lines of `ir` that are a throw exit (`THROW_EXIT`)."""
+throw_exits(ir) = filter(l -> occursin(THROW_EXIT, l), split(ir, '\n'))
+
 # --- negative controls ----------------------------------------------------------------
 KA.@kernel function devir_f64_literal!(a)
     i = KA.@index(Global, Linear)
@@ -97,6 +108,22 @@ end
 KA.@kernel function devir_f32!(a)
     i = KA.@index(Global, Linear)
     @inbounds a[i] = a[i] * 1.000000001f0
+end
+
+# a checked division (zero divisor), a checked conversion, and an unchecked division
+KA.@kernel function devir_div!(a, b)
+    i = KA.@index(Global, Linear)
+    @inbounds a[i] = div(a[i], b[i])
+end
+
+KA.@kernel function devir_convert!(a, x)
+    i = KA.@index(Global, Linear)
+    @inbounds a[i] = Int32(x[i])
+end
+
+KA.@kernel function devir_udiv!(a, b)
+    i = KA.@index(Global, Linear)
+    @inbounds a[i] = CorePotts._udiv(a[i], b[i])
 end
 
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
@@ -145,13 +172,37 @@ end
     end
 end
 
+@testitem "device IR: the throw-exit scan flags a checked division" setup = [
+    DeviceIR,
+] tags = [
+    :potts, :device_ir, :gpu, :rocm, :device,
+] begin
+    # negative control of the next item: the scan must see a throw exit when there is one
+    backend = AMDGPU.ROCBackend()
+    for (k, x, flagged) in (
+            (devir_div!, Int32[2, 3], true),
+            (devir_convert!, [1, 2], true),
+            (devir_udiv!, UInt32[2, 3], false),
+        )
+        a = AMDGPU.ROCArray(eltype(x) == UInt32 ? UInt32[4, 6] : Int32[4, 6])
+        irs = kernels_ir(() -> k(backend)(a, AMDGPU.ROCArray(x); ndrange = 2))
+        @test length(irs) == 1
+        @test !isempty(throw_exits(last(only(irs)))) == flagged
+        @test Array(a) == (k === devir_convert! ? [1, 2] : [2, 2])
+    end
+    # an exit label with a suffix, as LLVM names a block it copies
+    @test length(throw_exits("  br i1 %c, label %exception12, label %L5")) == 1
+    @test isempty(throw_exits("gpu_exception_site.exit:  ; No predecessors!"))
+end
+
 # CLAUDE.md: no `throw` inside kernels (a kernel sets a status word). A checked conversion,
-# a checked division or a bounds check in device code is a branch to the kernel's
-# `exception` block, or a call of a `julia_throw_*` function; either keeps the exception
-# arguments live in every work item, and on ROCm the sweep kernel spilled registers for
-# them (the kernel shrink, PR 1). The sweep kernel of these models and pass 1 of the
-# lifecycle walk of the growing monolayer have neither. (Pass 1 of a walk with third-cell
-# lists, axes or reverse pairs still has some: a later shrink.)
+# a checked division or a bounds check in device code is a throw exit (`THROW_EXIT`); it
+# keeps the exception arguments live in every work item, and on ROCm the sweep kernel
+# spilled registers for them (the kernel shrink, PR #320). The sweep kernel of these
+# models and pass 1 of the lifecycle walk of the growing monolayer have none, except the
+# Zajac term: `interface_at` indexes the neighbor tuple `fr.nb[k]` with a check (a later
+# shrink, with its scratch). (Pass 1 of a walk with third-cell lists, axes or reverse
+# pairs still has some exits: a later shrink too.)
 @testitem "device IR: the sweep and lifecycle pass 1 have no throw exit" setup = [
     DeviceIR,
 ] tags = [
@@ -209,11 +260,6 @@ end
             capacity = 64
         ),
     ]
-    # the exits to the exception block and the throw calls of an LLVM module
-    exits(ir) = filter(
-        l -> occursin(r"\blabel %exception\b|\bcall\b.*@julia_\w*throw\w*", l),
-        split(ir, '\n')
-    )
     backend = PottsDevices.device_backend()
     for (name, prob) in problems
         @testset "$name" begin
@@ -225,13 +271,17 @@ end
             sweep = filter(k -> occursin("gpu_block_kernel!", first(k)), ir)
             @test !isempty(sweep)
             for (sig, m) in sweep
-                @test isempty(exits(m))
+                if name == "Zajac term"
+                    @test_broken isempty(throw_exits(m))
+                else
+                    @test isempty(throw_exits(m))
+                end
             end
             if name == "OpenVTGrowingMonolayer"
                 pass1 = filter(k -> occursin("gpu__walk_pass1!", first(k)), ir)
                 @test !isempty(pass1)
                 for (sig, m) in pass1
-                    @test isempty(exits(m))
+                    @test isempty(throw_exits(m))
                 end
             end
         end

@@ -130,6 +130,13 @@ end
                     1:CorePotts.nblocks(l)
                 )
             end
+            # the kernels' 32-bit block math and unchecked divisions need a region and
+            # parts of at least 1, every axis and the block count in 1:typemax(Int32)
+            @test_throws ArgumentError CorePotts.BlockLayout((4, 4), 0, 2)
+            @test_throws ArgumentError CorePotts.BlockLayout((4, 4), 1, 0)
+            @test_throws ArgumentError CorePotts.BlockLayout((2^31, 4), 1, 2)
+            @test_throws ArgumentError CorePotts.BlockLayout((2^31 - 1, 2^31 - 1), 1, 2)
+            @test CorePotts.nblocks(CorePotts.BlockLayout((2^31 - 1, 1), 1, 2)) == 2^30 - 1
         end
 
         @testset "counts" begin

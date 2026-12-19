@@ -433,7 +433,7 @@ end
 # zero-divisor check: a check is a throw, and a throw in a kernel holds the exception
 # arguments live and spills registers on a GPU. These are the LLVM instructions
 # (`udiv`, `urem`): `div(a, max(b, 1))` has no check either and runs as fast on ROCm, but
-# a CPU sweep with it was slower (wortel_act_100: +1 to +2 %, against -1 % with these).
+# a CPU sweep with it was slower (measured in PR #320).
 # b = 0 is undefined (an x86 CPU traps), so every caller states why its divisor is ≥ 1.
 @inline _udiv(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.udiv_int(a, b)
 @inline _urem(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.urem_int(a, b)
