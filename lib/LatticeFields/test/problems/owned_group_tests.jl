@@ -54,8 +54,9 @@ end
         # the host parts of a step allocate nothing
         @test isempty(check_allocs(LFP._swap!, (typeof(ra.store.cur), typeof(ra.swaps))))
         # The copy back to slot 1 is one host launch (`Exec.launch!`). Its loop is checked
-        # statically, as in exec_tests.jl; the thread team's path (ThreadTeams: runtime
-        # calls, a job slot made once) is not, and the warm `@allocated` below measures it.
+        # statically, as in exec_tests.jl. The thread team's path (ThreadTeams: runtime
+        # calls, a job slot made once) is not AllocCheck-clean, and 12 × 10 sites never
+        # take it; test/threaded_allocs_tests.jl checks its 0 B at four threads.
         d, s = only(rb.copies)
         @test isempty(
             check_allocs(
@@ -72,9 +73,10 @@ end
     end
 end
 
-# Past `HOST_GRAIN` sites (128 × 96 = 12,288) the copy back to slot 1 is one host launch
-# (the thread team at more than one thread): the same values, and a warm `advance!` that
-# allocates nothing.
+# Past `HOST_GRAIN` sites (128 × 96 = 12,288) the copy back to slot 1 is one host launch,
+# which takes the thread team at more than one thread. This suite runs at one thread, so
+# here it is the plain loop; test/threaded_allocs_tests.jl checks the team's 0 B at four
+# threads. The same values, and a warm `advance!` that allocates nothing.
 @testitem "GroupRuntime: ends_in = :slot1 past HOST_GRAIN, no allocation" setup = [
     LF_problems_owned_group,
 ] tags = [
@@ -106,7 +108,7 @@ end
         @test Array(a.store.flat[2]) == Array(b.store.flat[1])
         warm(rt) = (LFP.advance!(rt, (0.0, 0)); @allocated LFP.advance!(rt, (0.0, 0)))
         @test warm(rb) == 0
-        # two more windows each: still the same values
+        # `warm` advanced `rb` two more windows; `ra` takes the same two: still equal
         for _ in 1:2
             LFP.advance!(ra, (0.0, 0))
         end

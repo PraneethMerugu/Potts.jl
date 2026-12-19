@@ -363,7 +363,7 @@ end
     end
 end
 
-# The commit primitives that take the context (#323 Rank 4): in the context of
+# The commit primitives that take the context (PR #319): in the context of
 # SequentialCPM (no `lockless` entry) one copy commits at a time, so `commit_volume!` and
 # `commit_contact_pairs!` load and store; in the lockless one they add atomically and take
 # a new partner's slot by compare-and-swap. Both commit one copy to the same state.

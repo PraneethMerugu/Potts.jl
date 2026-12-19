@@ -622,7 +622,8 @@ at a time, and they are plain loads and stores.
 - `st::CPMState`: the state.
 - `p`: the parameters (unused).
 - `prop::Proposal`: the accepted copy.
-- `ctx`: the copy-step context; only its `lockless` entry is read (a type-level constant).
+- `ctx`: the copy-step context; only whether it has a `:lockless` key is read (a
+  type-level constant: a `lockless = false` entry still counts as lockless).
 
 # Returns
 - `nothing`.

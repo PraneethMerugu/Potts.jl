@@ -125,7 +125,7 @@ end
     end
 end
 
-# The host field step of a coupled model (#323 Rank 3): an odd substep count copies slot 2
+# The host field step of a coupled model (PR #319): an odd substep count copies slot 2
 # back to slot 1 (`ends_in = :slot1`) by one host launch, which takes the thread team past
 # `HOST_GRAIN` sites, as the mask launch does. At 100² (10,000 sites) a warm step allocates
 # nothing and equals a hand step: the mask clamped at the window's start, then three FTCS

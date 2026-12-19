@@ -1655,8 +1655,8 @@ end
 function _bind_masks(backend, prog, ip::StepPlan, st, p, swaps, all_state, c, ids)
     isempty(ip.launches) && return nothing
     # The host does not fuse: a host launch is a call, so fusing saves no launch, and the
-    # fused body costs more than the separate clamp's loop (Merks2006 at 100², one thread:
-    # 19.1 µs for the fused mask launch, 4.0 µs for the launch and the clamp; #323)
+    # fused body cost more than the separate clamp's loop (PR #319: a warm merks2006_100
+    # step at one thread was 1.7 to 2.4 % slower with the host fusion)
     fuse = Exec.ishost(backend) ? nothing : _mask_fuse(prog, st, p, ids)
     return (
         BoundStep(backend, prog, ip, st, p; cur = _cur(st, swaps, 1, all_state), c, fuse),
