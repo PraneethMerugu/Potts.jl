@@ -277,36 +277,71 @@ See also [`contact_pair_state`](@ref), [`ContactPairs`](@ref).
     )
 end
 
-@inline function _commit_pairs!(cell, σ, rel, lat, prop, status, lk::Val)
+# Each link (x, y) of the target x leaves the pair (old, σ(y)) and joins the pair
+# (new, σ(y)). The links are grouped by partner: the links to one partner q change the
+# slots of q once, at the first neighbor that q owns, by their number and the sum of their
+# offsets. So each row finds its slot and adds once per distinct partner, not once per
+# link. The sums are integers, so the result is the result of the adds link by link, and
+# new partners take their slots in the order of their first neighbor, as link by link.
+@inline function _commit_pairs!(
+        cell, σ, rel::Relation{N, K}, lat, prop, status, lk::Val
+    ) where {N, K}
     o, n = prop.old, prop.new
     x = prop.x
-    for k in 1:length(rel)
-        # bounds: k ≤ length(rel), the number of offsets
-        inside, y = shift(lat, x, @inbounds rel.offsets[k])
-        inside || continue
-        # bounds: y is inside the lattice, so its linear index ≤ nsites = length(σ)
-        q = @inbounds σ[linear_index(lat, y)]
-        q == 0 && continue                       # the medium is no partner
-        d = min_image(lat, y, x)
-        # the link (t, s′) leaves the pair (old, q) and joins the pair (new, q)
-        if q != o && o != 0
-            _pair_add!(cell, status, lat, o, q, x, d, Int32(-1), lk)
-            _pair_add!(cell, status, lat, q, o, x, d, Int32(-1), lk)
-        end
-        if q != n && n != 0
-            _pair_add!(cell, status, lat, n, q, x, d, Int32(1), lk)
-            _pair_add!(cell, status, lat, q, n, x, d, Int32(1), lk)
-        end
+    # the owners of the target's neighbors (0 outside the lattice), read once
+    nb = _store_neighbors(σ, lat, rel, x)
+    for k in 1:K
+        _commit_partner!(cell, status, rel, lat, nb, o, n, x, k, lk)
     end
     return nothing
 end
 
-# the link of site x and its neighbor x + d, by s ∈ {-1, 1}, in row c's slot for partner q
-@inline function _pair_add!(cell, status, lat, c, q, x, d, s::Int32, lk::Val)
+# The links of the target x to the owner q of its k-th neighbor, all at once, when k is
+# the first neighbor that q owns. The partner is read by a fold over the constant indices
+# of `nb` (`_tuple_at`), not at the run-time index k. A function of k, not the loop body:
+# the loop counter stays out of the folds' closures.
+@inline function _commit_partner!(cell, status, rel, lat, nb, o, n, x, k, lk::Val)
+    q = _tuple_at(nb, k)
+    q == Int32(0) && return nothing               # the medium is no partner
+    _owned_before(nb, q, k) && return nothing     # counted at q's first neighbor
+    m, D = _links_to(nb, rel, lat, x, q)
+    # the m links leave the pair (old, q) and join the pair (new, q)
+    if q != o && o != 0
+        _pair_add!(cell, status, lat, o, q, x, m, D, Int32(-1), lk)
+        _pair_add!(cell, status, lat, q, o, x, m, D, Int32(-1), lk)
+    end
+    if q != n && n != 0
+        _pair_add!(cell, status, lat, n, q, x, m, D, Int32(1), lk)
+        _pair_add!(cell, status, lat, q, n, x, m, D, Int32(1), lk)
+    end
+    return nothing
+end
+
+# The links of the target x to partner q: their number m and the sum D of their offsets
+# y - x (each by `min_image`, as a link's offset in the sums), as Int32. A fold over the
+# constant indices 1:K; an owner outside the lattice is 0, which is never q. Unchecked:
+# m ≤ K and |D| ≤ K × the relation's reach.
+@inline function _links_to(
+        nb::NTuple{K, Int32}, rel::Relation{N, K}, lat, x, q
+    ) where {N, K}
+    @inline function link(k)
+        _, y = shift(lat, x, rel.offsets[k])
+        d = min_image(lat, y, x)
+        hit = nb[k] == q
+        return (Int32(hit), ntuple(e -> ifelse(hit, d[e] % Int32, Int32(0)), Val(N)))
+    end
+    t = ntuple(link, Val(K))
+    zero_links = (Int32(0), ntuple(_ -> Int32(0), Val(N)))
+    return foldl((a, b) -> (a[1] + b[1], map(+, a[2], b[2])), t; init = zero_links)
+end
+
+# The m links of site x to partner q, with offset sum D, by s ∈ {-1, 1}, in row c's slot
+# for q
+@inline function _pair_add!(cell, status, lat, c, q, x, m, D, s::Int32, lk::Val)
     j = _pair_slot!(cell.pair_cell, status, c, q, lk)
     j == 0 && return nothing
-    _slot_add!(cell.pair_count, j, c, s, lk)
-    _pair_sum_add!(cell, lat, c, j, x, d, s, lk)
+    _slot_add!(cell.pair_count, j, c, s * m, lk)
+    _pair_sum_add!(cell, lat, c, j, x, m, D, s, lk)
     return nothing
 end
 
@@ -321,17 +356,18 @@ end
 @inline _slot_add!(a, i, c, v, ::Val{false}) = (@inbounds a[i, c] += v; nothing)
 
 @inline function _pair_sum_add!(
-        cell, lat::Lattice{N}, c, j, x, d, s::Int32, lk::Val
+        cell, lat::Lattice{N}, c, j, x, m, D, s::Int32, lk::Val
     ) where {N}
     _has_pair_sums(cell) || return nothing
     δ = min_image(lat, x, anchor(cell, c, Val(N)))
     for e in 1:N
-        # unchecked: |δ| ≤ the lattice side (the minimum image), so |2δ + d| ≤ 2 × the side
-        # + the relation radius fits Int32. The slot's sum adds one such value per link and
-        # stays within count × (2 × the cell's extent about its anchor + the radius), which
-        # fits Int32 while that product is below 2^31 (for example 10^5 links of a cell
-        # 10^4 sites across).
-        v = (2 * δ[e] + d[e]) % Int32
+        # The sum of the m links' values 2δ + d. Unchecked: |δ| ≤ the lattice side (the
+        # minimum image) and m ≤ K, so |2mδ + D| ≤ K × (2 × the side + the relation
+        # radius) fits Int32. The slot's sum adds one such value per link and stays within
+        # count × (2 × the cell's extent about its anchor + the radius), which fits Int32
+        # while that product is below 2^31 (for example 10^5 links of a cell 10^4 sites
+        # across). The values wrap as the adds of each link would.
+        v = (2 * Int(m) * δ[e] + Int(D[e])) % Int32
         # (j - 1)·N + e ≤ degree·N, the rows of pair_sum
         _slot_add!(cell.pair_sum, (j - 1) * N + e, c, s * v, lk)
     end
@@ -614,13 +650,16 @@ resolved [`ContactPairs`](@ref).
 - `(; o, w, x, nb, og, wg, slots)`.
 
 # Examples
-The loop of a ΔH:
+The loop of a ΔH (two loops: a `break` in `for side in 1:4, k in …` would end both):
 ```julia
 fr = interface_frame(T, st, ctx, prop)
-for side in 1:4, k in 1:interface_slots(fr, side)
-    a, b, mode, g0, g1 = interface_at(T, fr, st.cell, ctx, side, k)
-    mode & 2 == 0 || (dH += E(a, b, g1))       # the pair after the copy
-    mode & 1 == 0 || (dH -= E(a, b, g0))       # the pair before it
+for side in 1:4
+    for k in 1:interface_slots(fr, side)
+        a, b, mode, g0, g1 = interface_at(T, fr, st.cell, ctx, side, k)
+        mode < 0 && break                      # the end of the row
+        mode & 2 == 0 || (dH += E(a, b, g1))   # the pair after the copy
+        mode & 1 == 0 || (dH -= E(a, b, g0))   # the pair before it
+    end
 end
 ```
 """
@@ -639,7 +678,8 @@ end
 
 Return the number of indices `k` of one side of the frame `fr` from
 [`interface_frame`](@ref): the row length for sides 1 and 2, the number of the relation's
-offsets for side 3, and 1 for side 4.
+offsets for side 3, and 1 for side 4. On sides 1 and 2, [`interface_at`](@ref) can end the
+side before this bound (`mode == -1`).
 """
 @inline function interface_slots(fr, side::Int)
     return side <= 2 ? fr.slots : side == 3 ? length(fr.nb) : 1
@@ -668,8 +708,17 @@ A pair counts only with a count above 0 and two cells with sites: `mode` has bit
 the pair counts before the copy and bit 2 when it counts after it (0: nothing to count).
 A geometry that does not count is all zeros. A slot of count 0 that the compaction has not
 removed yet does not count; on a copy that kills `old`, every pair of `old` counts
-before and not after. Each point is taken from its own cell's row, so a partner's
-geometry needs a scan of its row.
+before and not after.
+
+On sides 1 and 2, `mode == -1` marks the end of the row: slot `k` is empty, or the cell
+is the medium (no row). The filled slots of a row come first and no slot empties during a
+sweep, so the later slots of the side are empty too: stop the side's loop there, before
+the bits are read (`mode < 0 && break`; -1 has both bits). A slot of count 0 is not empty
+and does not end the row. Sides 3 and 4 never return -1.
+
+Each point is taken about its own cell's anchor. On a lattice with a periodic axis, a
+partner's count and sums come from a scan of its row; on a lattice without one, they
+follow from the slot in the row of `old` or `new` and the two anchors.
 
 The store is read with monotonic atomic loads and the moments with plain loads, as
 [`pair_point`](@ref) reads them, with the same caveats for reads during a sweep on
@@ -686,7 +735,8 @@ The store is read with monotonic atomic loads and the moments with plain loads, 
 
 # Returns
 - `(a, b, mode, g0, g1)`: the pair's cells (`a` is `old` or `new`; both 0 when there is
-  nothing to count), the mode, and the geometry before and after the copy.
+  nothing to count), the mode (-1 to 3; -1: the end of the row), and the geometry before
+  and after the copy.
 
 See also [`interface_frame`](@ref), [`pair_point`](@ref).
 """
@@ -698,12 +748,14 @@ See also [`interface_frame`](@ref), [`pair_point`](@ref).
     # nor `new`: a row does not hold its own cell, and `other` and side 3's tests exclude
     # the other one.
     if side == 1
-        q = _row_partner(cell, o, w, k)
+        q, ended = _row_partner(cell, o, w, k)
+        ended && return _end_of_row(T)
         q == Int32(0) && return _no_interface(T)
         qg = _third_cell(T, cell, ctx, lat, q, x)
         return _interface_pair(T, fr, cell, ctx, o, q, k, fr.og, qg)
     elseif side == 2
-        q = _row_partner(cell, w, o, k)
+        q, ended = _row_partner(cell, w, o, k)
+        ended && return _end_of_row(T)
         q == Int32(0) && return _no_interface(T)
         qg = _third_cell(T, cell, ctx, lat, q, x)
         return _interface_pair(T, fr, cell, ctx, w, q, k, fr.wg, qg)
@@ -720,20 +772,29 @@ See also [`interface_frame`](@ref), [`pair_point`](@ref).
     end
 end
 
-# The partner in slot k of the row of c, a cell of the copy, or 0: none, c is the medium,
-# or the partner is `other`
+# The partner in slot k of the row of c, a cell of the copy, or 0 (none, or `other`), and
+# whether the row ends at slot k: an empty slot, or c the medium (no row). The filled
+# slots of a row are its first ones and no slot empties during a sweep (the file header),
+# so the slots after an empty one are empty too. On the lockless checkerboard an insert
+# can fill slot k after this load: the side then reads the row as it was before that
+# insert, a state the row had (a read of the later slots could mix two states).
 @inline function _row_partner(cell, c, other, k)
-    c == 0 && return Int32(0)
+    c == 0 && return Int32(0), true
     # bounds: k ≤ size(cell.pair_cell, 1), the caller's `interface_slots`; c ≠ 0 is a
     # cell of the copy ≤ capacity. An atomic load: another work item may be inserting
     # into this slot.
     q = @inbounds Atomix.@atomic :monotonic cell.pair_cell[k, c]
-    return ifelse(q == other, Int32(0), q)
+    return ifelse(q == other, Int32(0), q), q == Int32(0)
 end
 
 @inline function _no_interface(::Type{T}) where {T}
     g = _no_geometry(T)
     return (Int32(0), Int32(0), 0, g, g)
+end
+# the end of a row (sides 1 and 2): mode -1, nothing to count
+@inline function _end_of_row(::Type{T}) where {T}
+    g = _no_geometry(T)
+    return (Int32(0), Int32(0), -1, g, g)
 end
 @inline _no_geometry(::Type{T}) where {T} = (Int32(0), zero(T), zero(T), zero(T), zero(T))
 
@@ -803,7 +864,9 @@ end
 @inline function _interface_pair(::Type{T}, fr, cell, ctx, c, q, jc, cg, qg) where {T}
     lat = ctx.lattice
     nc, Sc = _slot_load(cell, c, jc)
-    nq, Sq = _slot_load(cell, q, pair_slot(cell, q, c))
+    # one assignment: a variable that the closures below capture and that two branches
+    # assign would be boxed
+    nq, Sq = _partner_slot(cell, lat, c, q, nc, Sc, cg, qg)
     dn, D = _copy_links(fr, ctx.contact_pairs.relation, lat, c, q)
     live0 = (nc > 0) & (cg.V0 > 0) & (qg.V0 > 0)
     g0 = if live0
@@ -827,6 +890,35 @@ end
         _no_geometry(T)
     end
     return (c, q, Int(live0) + 2 * Int(live1), g0, g1)
+end
+
+# The count and the sums of c's slot in the row of q, for the pair (c, q) whose slot in
+# c's row holds (nc, Sc), with cg and qg the frames of c and q.
+#
+# On a lattice without a periodic axis, from (nc, Sc), without a scan of q's row: both
+# slots hold the same links, and a link (s, s′) adds 2(s - a_c) + (s′ - s) to c's sum and
+# 2(s′ - a_q) + (s - s′) to q's, with a_c and a_q the anchors (`min_image` is the plain
+# difference). So Sq = Sc + 2·nc·(a_c - a_q), and a_c - a_q = δx_q - δx_c, the frames'
+# offsets of the target x. This holds whenever the sums are those of the slots' links
+# about the current anchors (a re-centering shifts them, `_shift_pair_sums!`, and a slot
+# of count 0 sums to 0), so a slot of count 0 that the compaction has not removed gives
+# (0, 0), as its load would. The frame offset of a cell that gains its first site is not
+# its anchor (`_copy_cell`), but such a cell has no links: nc = 0. On the lockless
+# checkerboard the anchors of cells with sites stay fixed during a sweep (`ContactPairs`
+# refuses a lifecycle; `recenter_kernel!` runs between sweeps), and c's count and sums
+# are read once, so q's values are those of the same read.
+#
+# On a periodic axis the minimum images do not add up this way: x can lie more than half
+# the axis from a_q (a partner of old or new need not touch x), where δx_q wraps and a
+# link's terms do not. Any periodic axis therefore scans q's row and loads the slot. The
+# flag is the same for every work item, so the branch does not diverge on a device.
+@inline function _partner_slot(cell, lat::Lattice{2}, c, q, nc, Sc, cg, qg)
+    any(lat.periodic) && return _slot_load(cell, q, pair_slot(cell, q, c))
+    Sq = ntuple(Val(2)) do e
+        # unchecked: the result is the stored sum of q's slot, an Int32
+        (Int(Sc[e]) + 2 * Int(nc) * (Int(qg.δx[e]) - Int(cg.δx[e]))) % Int32
+    end
+    return nc, Sq
 end
 
 # The count and the sums of slot j of row c (j = 0: none), by monotonic atomic loads, as
@@ -887,10 +979,14 @@ end
 function _interface_delta(::Type{T}, st, ctx, prop::Proposal, E::F) where {T, F}
     fr = interface_frame(T, st, ctx, prop)
     dH = zero(T)
-    for side in 1:4, k in 1:interface_slots(fr, side)
-        a, b, mode, g0, g1 = interface_at(T, fr, st.cell, ctx, side, k)
-        mode & 2 == 0 || (dH += E(a, b, g1))
-        mode & 1 == 0 || (dH -= E(a, b, g0))
+    # two loops: the `break` at the end of a row ends only the side's loop
+    for side in 1:4
+        for k in 1:interface_slots(fr, side)
+            a, b, mode, g0, g1 = interface_at(T, fr, st.cell, ctx, side, k)
+            mode < 0 && break
+            mode & 2 == 0 || (dH += E(a, b, g1))
+            mode & 1 == 0 || (dH -= E(a, b, g0))
+        end
     end
     return dH
 end

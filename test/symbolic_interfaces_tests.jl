@@ -42,6 +42,7 @@ refusal_text(f) = (e = refusal(f); e === nothing ? "" : sprint(showerror, e))
     @structural_parameters begin
         lattice = (36, 30)
         geometry = Square()
+        boundary = Periodic()
     end
     @kinds medium cell
     @parameters begin
@@ -51,7 +52,7 @@ refusal_text(f) = (e = refusal(f); e === nothing ? "" : sprint(showerror, e))
         J[kind, kind] = [0 8; 8 4]
         α[kind] = [0.0, 1.5]
     end
-    @lattice Lattice(lattice; geometry, neighborhood = Moore(1))
+    @lattice Lattice(lattice; geometry, boundary, neighborhood = Moore(1))
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -191,6 +192,14 @@ end
             )
             @test total_energy(p, p.u0) < total_energy(p0, p.u0) - 1
             @test selfcheck(p; n = 400) < 1.0e-9
+            # no periodic axis: the partner's sums follow from the anchors (CorePotts
+            # `_partner_slot`), and the rows end at their first empty slot
+            pc = PottsProblem(
+                ZajacI(; name = :z, geometry, boundary = Closed()), tiling_op(), (0, 10);
+                seed = 3
+            )
+            @test !any(pc.lattice.periodic)
+            @test selfcheck(pc; n = 400) < 1.0e-9
         end
         # descriptors after the copy (orientation, lengths, polar moment) and cell
         # variables of both cells
