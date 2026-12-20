@@ -275,3 +275,94 @@ end
         end
     end
 end
+
+# The moments' re-centering without checks (`_recenter!`, PR #323): its floor division and
+# wrap (`_fld`, `_mod1`, by a divisor ≥ 1) against Base's, and the re-centering against a
+# plain-loop reference with `fld`, `mod1` and the pair loops, on periodic, closed and mixed
+# axes in 1D, 2D and 3D, with negative means and means at exact multiples of 2V.
+@testitem "geometry: unchecked floor division and the re-centering" setup = [
+    CP_geometry,
+] tags = [:corepotts, :geometry] begin
+    using CorePotts: _fld, _mod1, _recenter!, npairs
+    @testset "_fld and _mod1 equal fld and mod1 ($T)" for T in (Int32, Int64)
+        as = T[-50:50; typemin(T) + 1; typemax(T)]
+        for b in T(1):T(7), a in as
+            @test _fld(a, b) === fld(a, b)
+            @test _mod1(a, b) === mod1(a, b)
+        end
+    end
+
+    # the reference: main's `_recenter!` before PR #323, as plain loops
+    function ref_recenter!(cell, dims, per, c, V)
+        N = length(dims)
+        V > 0 || return nothing
+        shift = [fld(2 * cell.m1[d, c] + V, 2V) for d in 1:N]
+        any(s -> abs(s) >= 2, shift) || return nothing       # RECENTER = 2
+        if haskey(cell, :pair_sum)
+            for j in axes(cell.pair_cell, 1)
+                cell.pair_cell[j, c] == 0 && break
+                n = Int(cell.pair_count[j, c])
+                for e in 1:N
+                    cell.pair_sum[(j - 1) * N + e, c] -= (2 * n * shift[e]) % Int32
+                end
+            end
+        end
+        p = 0
+        for d in 1:N, e in d:N
+            p += 1
+            cell.m2[p, c] += -shift[d] * cell.m1[e, c] - shift[e] * cell.m1[d, c] +
+                V * shift[d] * shift[e]
+        end
+        for d in 1:N
+            cell.m1[d, c] -= V * shift[d]
+            a = cell.anchor[d, c] + shift[d]
+            cell.anchor[d, c] = per[d] ? mod1(a, dims[d]) : a
+        end
+        return nothing
+    end
+
+    rng = Xoshiro(323)
+    # the means: random (negative too), on the rounding ties (2m1 + V an exact multiple
+    # of 2V, an even V) and at multiples of V
+    function means(V, n)
+        h = V ÷ 2
+        return [
+            rand(rng, (-3 * V * n):(3 * V * n)); [k * V - h for k in -6:6];
+            [k * V for k in -6:6]; [-h, h, -V, V, 0];
+        ]
+    end
+    @testset "_recenter! equals the reference ($(N)-D, $kind)" for N in 1:3,
+            kind in (:periodic, :closed, :mixed)
+        ntrials = 0
+        nmoved = 0
+        for trial in 1:400
+            dims = ntuple(_ -> rand(rng, 1:40), N)
+            per = ntuple(d -> kind === :periodic || (kind === :mixed && isodd(d)), N)
+            l = CorePotts.Lattice{N}(dims, per)
+            V = rand(rng, (Int32(1), Int32(2), Int32(4), rand(rng, Int32(1):Int32(500))))
+            ms = means(Int(V), maximum(dims))
+            S = 3                                      # pair-sum slots, two in use
+            m1 = reshape(Int64[rand(rng, ms) for _ in 1:N], N, 1)
+            m2 = reshape(Int64.(rand(rng, (-10^6):(10^6), npairs(N))), npairs(N), 1)
+            anchor = reshape(Int32[rand(rng, 1:dims[d]) for d in 1:N], N, 1)
+            pairs = (;
+                pair_cell = reshape(Int32[2, 3, 0], S, 1),
+                pair_count = reshape(Int32.(rand(rng, 1:9, S)), S, 1),
+                pair_sum = reshape(Int32.(rand(rng, -500:500, N * S)), N * S, 1),
+            )
+            for with_pairs in (false, true)
+                base = (; anchor, m1, m2)
+                with_pairs && (base = merge(base, pairs))
+                a = map(copy, base)
+                b = map(copy, base)
+                ref_recenter!(a, dims, per, 1, V)
+                _recenter!(b, l, 1, V)
+                ntrials += 1
+                nmoved += a.m1 != base.m1
+                @test a == b
+            end
+        end
+        # the cases move anchors, not only keep them
+        @test nmoved > ntrials ÷ 4
+    end
+end

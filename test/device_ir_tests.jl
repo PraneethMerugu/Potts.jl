@@ -203,8 +203,9 @@ end
 # constant indices, not by a checked `fr.nb[k]`), and neither has pass 1 of the lifecycle
 # walk of the growing monolayer, the reference monolayer (reverse pairs) and Fortuna
 # (third-cell lists and moment pairs, 3D). The fold of the walk (its moments re-centered)
-# of the reference monolayer and Fortuna has none, and neither has pass 2 of Fortuna's
-# conversion walk (`_cv_*` hooks: the flags and the write lists by atomics).
+# and the re-centering between sweeps of the reference monolayer and Fortuna have none,
+# and neither have Fortuna's join and pass 2 of its conversion walk (`_cv_*` hooks: the
+# flags and the write lists by atomics).
 @testitem "device IR: the sweep and the lifecycle walk have no throw exit" setup = [
     DeviceIR,
 ] tags = [
@@ -294,8 +295,20 @@ end
                 for (sig, m) in fold
                     @test isempty(throw_exits(m))
                 end
+                # the moments re-centered between sweeps (`_recenter!`)
+                rc = filter(k -> occursin("gpu_recenter_kernel!", first(k)), ir)
+                @test !isempty(rc)
+                for (sig, m) in rc
+                    @test isempty(throw_exits(m))
+                end
             end
             if name == "Fortuna"
+                # the join of the add targets (it re-centers them)
+                joins = filter(k -> occursin("gpu__walk_join!", first(k)), ir)
+                @test !isempty(joins)
+                for (sig, m) in joins
+                    @test isempty(throw_exits(m))
+                end
                 pass2 = filter(ir) do k
                     occursin("gpu__walk_pass2!", first(k)) && occursin("_cv_", first(k))
                 end

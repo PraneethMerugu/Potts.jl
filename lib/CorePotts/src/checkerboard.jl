@@ -348,7 +348,8 @@ end
 # lifecycle's rebuild list (`_sweep_strip`)
 function _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
     return merge(
-        launch, (; ctx = _sweep_strip(launch.ctx), layout, s = switches, tk, cnt, status, sl)
+        launch,
+        (; ctx = _sweep_strip(launch.ctx), layout, s = switches, tk, cnt, status, sl),
     )
 end
 # The run context as the sweep reads it: `ctx` without `contact_counts`, the contact counts
