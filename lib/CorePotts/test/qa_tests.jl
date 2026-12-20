@@ -116,7 +116,7 @@ end
         # `CorePotts` frame; the run-time check below covers the whole sweep.
         # a work item's stay with the arguments unpacked from the launch arguments
         largs = CorePotts._with_round(
-            cinteg.cache.args, CorePotts._sweep_round(cinteg.p, 0, (0, 0), 1)
+            cinteg.cache.args, (; cinteg.p, mcs = 0, off = (0, 0), q = 1)
         )
         bs_args = ((0, 0), CorePotts._stay_args(largs)...)
         @test isempty(check_allocs(CorePotts.block_stay!, typeof.(bs_args)))

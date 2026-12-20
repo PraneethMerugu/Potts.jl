@@ -165,14 +165,18 @@ end
     shift = map(m -> Int(_fld(promote(2 * m + V, 2V)...)), m1)
     any(s -> abs(s) >= RECENTER, shift) || return nothing
     _shift_pair_sums!(cell, c, shift)      # the contact-point sums are about the anchor
-    # Σ(δ−s)(δ−s)ᵀ = m2 − s m1ᵀ − m1 sᵀ + V s sᵀ, pair p = (d, e), d ≤ e
-    @inline function moved_pair(p)
-        d, e = _unpair(N, p)
-        @inbounds cell.m2[p, c] += -shift[d] * m1[e] - shift[e] * m1[d] +
-            V * shift[d] * shift[e]
+    # Σ(δ−s)(δ−s)ᵀ = m2 − s m1ᵀ − m1 sᵀ + V s sᵀ, pair (d, e), d ≤ e
+    @inline function moved_row(d)
+        @inline function moved_pair(e)
+            e >= d || return nothing
+            @inbounds cell.m2[_pair(N, d, e), c] += -shift[d] * m1[e] -
+                shift[e] * m1[d] + V * shift[d] * shift[e]
+            return nothing
+        end
+        ntuple(moved_pair, Val(N))
         return nothing
     end
-    ntuple(moved_pair, Val(npairs(N)))
+    ntuple(moved_row, Val(N))
     @inline function moved_axis(d)
         @inbounds cell.m1[d, c] = m1[d] - V * shift[d]
         a = @inbounds(cell.anchor[d, c]) + shift[d]
