@@ -66,6 +66,12 @@ A problem with a `Lifecycle` or a conversion pass and a store is refused: neithe
 the store yet. `init` refuses a state whose store does not match its `σ`, for example
 after a host edit of `σ`: call [`rebuild_trackers!`](@ref) on the state first.
 
+The problem resolves the store against its lattice (`relation(store, lattice)`). The
+resolved store is a `ContactPairs{R, C}`, with `C = true` for a lattice without a periodic
+axis: its interface reads (`interfaces(k, k)`) then compute a partner's slot from the slot
+of `old` or `new` instead of reading the partner's row. `ContactPairs(relation)` has
+`C = false`, which is correct on every lattice.
+
 # Arguments
 - `relation`: a symmetric relation without the zero offset, for example `Moore(1)`.
 
@@ -77,11 +83,21 @@ prob = PottsProblem(f, st, lattice, (0, 100), p; relations)
 
 See also [`contact_pair_state`](@ref), [`commit_contact_pairs!`](@ref).
 """
-struct ContactPairs{R}
+struct ContactPairs{R, C}
     relation::R
+    # C: the lattice has no periodic axis (`_closed_pairs`); false unless resolved
+    ContactPairs(relation::R) where {R} = new{R, false}(relation)
+    ContactPairs{R, C}(relation::R) where {R, C} = new{R, C}(relation)
 end
-# resolved without the weights: each link counts once
-relation(c::ContactPairs, l::Lattice) = ContactPairs(_pairs(relation(c.relation, l)))
+# Resolved without the weights (each link counts once), and typed by whether the lattice
+# has a periodic axis: two types, closed or not. Lattice boundary metadata, as the
+# relation's dimension and size are (D-046), not model content.
+function relation(c::ContactPairs, l::Lattice)
+    r = _pairs(relation(c.relation, l))
+    return ContactPairs{typeof(r), !any(l.periodic)}(r)
+end
+# whether the store was resolved against a lattice without a periodic axis (type-level)
+_closed_pairs(::ContactPairs{R, C}) where {R, C} = C
 radius(c::ContactPairs) = radius(c.relation)
 # the store of a context: a `ContactPairs` under the name `contact_pairs`, else `nothing`
 _contact_pairs(ctx) = haskey(ctx, :contact_pairs) ? _as_pairs(ctx.contact_pairs) : nothing
@@ -716,9 +732,10 @@ sweep, so the later slots of the side are empty too: stop the side's loop there,
 the bits are read (`mode < 0 && break`; -1 has both bits). A slot of count 0 is not empty
 and does not end the row. Sides 3 and 4 never return -1.
 
-Each point is taken about its own cell's anchor. On a lattice with a periodic axis, a
-partner's count and sums come from a scan of its row; on a lattice without one, they
-follow from the slot in the row of `old` or `new` and the two anchors.
+Each point is taken about its own cell's anchor. With the store resolved against a lattice
+without a periodic axis (as a problem resolves it, see [`ContactPairs`](@ref)), a
+partner's count and sums follow from the slot in the row of `old` or `new` and the two
+anchors; otherwise they come from a scan of the partner's row.
 
 The store is read with monotonic atomic loads and the moments with plain loads, as
 [`pair_point`](@ref) reads them, with the same caveats for reads during a sweep on
@@ -866,7 +883,7 @@ end
     nc, Sc = _slot_load(cell, c, jc)
     # one assignment: a variable that the closures below capture and that two branches
     # assign would be boxed
-    nq, Sq = _partner_slot(cell, lat, c, q, nc, Sc, cg, qg)
+    nq, Sq = _partner_slot(ctx.contact_pairs, cell, c, q, nc, Sc, cg, qg)
     dn, D = _copy_links(fr, ctx.contact_pairs.relation, lat, c, q)
     live0 = (nc > 0) & (cg.V0 > 0) & (qg.V0 > 0)
     g0 = if live0
@@ -895,30 +912,37 @@ end
 # The count and the sums of c's slot in the row of q, for the pair (c, q) whose slot in
 # c's row holds (nc, Sc), with cg and qg the frames of c and q.
 #
-# On a lattice without a periodic axis, from (nc, Sc), without a scan of q's row: both
-# slots hold the same links, and a link (s, s′) adds 2(s - a_c) + (s′ - s) to c's sum and
-# 2(s′ - a_q) + (s - s′) to q's, with a_c and a_q the anchors (`min_image` is the plain
-# difference). So Sq = Sc + 2·nc·(a_c - a_q), and a_c - a_q = δx_q - δx_c, the frames'
-# offsets of the target x. This holds whenever the sums are those of the slots' links
-# about the current anchors (a re-centering shifts them, `_shift_pair_sums!`, and a slot
-# of count 0 sums to 0), so a slot of count 0 that the compaction has not removed gives
-# (0, 0), as its load would. The frame offset of a cell that gains its first site is not
-# its anchor (`_copy_cell`), but such a cell has no links: nc = 0. On the lockless
-# checkerboard the anchors of cells with sites stay fixed during a sweep (`ContactPairs`
-# refuses a lifecycle; `recenter_kernel!` runs between sweeps), and c's count and sums
-# are read once, so q's values are those of the same read.
+# A store resolved against a lattice without a periodic axis (`ContactPairs{R, true}`)
+# computes them from (nc, Sc), without a scan of q's row: both slots hold the same links,
+# and a link (s, s′) adds 2(s - a_c) + (s′ - s) to c's sum and 2(s′ - a_q) + (s - s′) to
+# q's, with a_c and a_q the anchors (`min_image` is the plain difference). So Sq = Sc +
+# 2·nc·(a_c - a_q), and a_c - a_q = δx_q - δx_c, the frames' offsets of the target x. This
+# holds whenever the sums are those of the slots' links about the current anchors (a
+# re-centering shifts them, `_shift_pair_sums!`, and a slot of count 0 sums to 0), so a
+# slot of count 0 that the compaction has not removed gives (0, 0), as its load would. The
+# frame offset of a cell that gains its first site is not its anchor (`_copy_cell`), but
+# such a cell has no links: nc = 0. On the lockless checkerboard the anchors of cells with
+# sites stay fixed during a sweep (`ContactPairs` refuses a lifecycle; `recenter_kernel!`
+# runs between sweeps), and c's count and sums are read once, so q's values are those of
+# the same read.
 #
-# On a periodic axis the minimum images do not add up this way: x can lie more than half
-# the axis from a_q (a partner of old or new need not touch x), where δx_q wraps and a
-# link's terms do not. Any periodic axis therefore scans q's row and loads the slot. The
-# flag is the same for every work item, so the branch does not diverge on a device.
-@inline function _partner_slot(cell, lat::Lattice{2}, c, q, nc, Sc, cg, qg)
-    any(lat.periodic) && return _slot_load(cell, q, pair_slot(cell, q, c))
+# Any other store scans q's row and loads the slot. On a periodic axis the minimum images
+# do not add up as above: x can lie more than half the axis from a_q (a partner of old or
+# new need not touch x), where δx_q wraps and a link's terms do not. The choice is by
+# type, so each kernel holds one of the two paths.
+@inline function _partner_slot(
+        ::ContactPairs{R, true}, cell, c, q, nc, Sc, cg, qg
+    ) where {R}
     Sq = ntuple(Val(2)) do e
         # unchecked: the result is the stored sum of q's slot, an Int32
         (Int(Sc[e]) + 2 * Int(nc) * (Int(qg.δx[e]) - Int(cg.δx[e]))) % Int32
     end
     return nc, Sq
+end
+@inline function _partner_slot(
+        ::ContactPairs{R, false}, cell, c, q, nc, Sc, cg, qg
+    ) where {R}
+    return _slot_load(cell, q, pair_slot(cell, q, c))
 end
 
 # The count and the sums of slot j of row c (j = 0: none), by monotonic atomic loads, as

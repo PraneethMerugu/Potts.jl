@@ -1,7 +1,8 @@
 # The interface leaves on lattices with and without periodic axes, the end of a row, and
-# a cell that gains its first site (`interface_at`, D-386). Without a periodic axis the
-# partner's count and sums follow from the slot of `old` or `new` and the anchors, with no
-# read of the partner's row; with one, the partner's row is read. Each case against the
+# a cell that gains its first site (`interface_at`, D-386). With the store resolved
+# against a lattice without a periodic axis (`ContactPairs{R, true}`) the partner's count
+# and sums follow from the slot of `old` or `new` and the anchors, with no read of the
+# partner's row; any other store reads the partner's row. Each case against the
 # brute force of `interfaces_tests.jl` (`if_check`).
 
 @testitem "interfaces: closed, periodic and mixed lattices against a brute force" setup = [
@@ -51,10 +52,12 @@ end
 @testitem "interfaces: without a periodic axis the partner's row is not read" setup = [
     CP_interfaces,
 ] tags = [:corepotts, :contact_pairs, :interfaces] begin
-    # The slots of every cell but `old` and `new` overwritten: without a periodic axis the
-    # pairs of a copy do not change; with one they do (the partner's row is read)
-    function moved(b)
+    # The slots of every cell but `old` and `new` overwritten: with the store resolved
+    # without a periodic axis the pairs of a copy do not change; with one, or with a store
+    # not resolved against the lattice, they do (the partner's row is read)
+    function moved(b; resolved = true)
         st, lat, rel, ctx = if_state(Square(); boundary = b)
+        resolved || (ctx = merge(ctx, (; contact_pairs = ContactPairs(rel))))
         props = filter(p -> p.old != 0 && p.new != 0, if_copies(st.ownership, lat, rel))
         nmoved = 0
         for prop in props[1:5:end]
@@ -78,10 +81,59 @@ end
     n, total = moved(Closed())
     @test total > 50
     @test n == 0
-    # control: with a periodic axis the overwritten rows change the pairs
-    for b in ((Periodic(), Closed()), Periodic())
-        n, total = moved(b)
+    # control: with a periodic axis, or a store built from the resolved relation
+    # (`ContactPairs(r)`, the scan), the overwritten rows change the pairs
+    for (b, resolved) in (
+            ((Periodic(), Closed()), true), (Periodic(), true), (Closed(), false),
+        )
+        n, total = moved(b; resolved)
         @test n > total ÷ 2
+    end
+end
+
+@testitem "interfaces: the store is typed by whether the lattice is closed" setup = [
+    CP_interfaces,
+] tags = [:corepotts, :contact_pairs, :interfaces] begin
+    closed(c) = CorePotts._closed_pairs(c)
+    @testset "resolution" begin
+        for (b, want) in (
+                (Closed(), true), ((Closed(), Periodic()), false),
+                ((Periodic(), Closed()), false), (Periodic(), false),
+            )
+            lat = Lattice((12, 10); boundary = b)
+            c = relation(ContactPairs(Moore(1)), lat)
+            @test c isa ContactPairs
+            @test closed(c) === want
+            # resolving a resolved store again keeps its type
+            @test typeof(relation(c, lat)) === typeof(c)
+            # built from a resolved relation: the scan, on every lattice
+            @test closed(ContactPairs(c.relation)) === false
+            @test closed(ContactPairs(Moore(1))) === false
+        end
+    end
+    @testset "$(nameof(typeof(g))), closed: the scan equals the derivation" for g in
+        (Square(), Hexagonal())
+        st, lat, rel, ctx = if_state(g; boundary = Closed())
+        @test closed(ctx.contact_pairs)
+        cscan = merge(ctx, (; contact_pairs = ContactPairs(ctx.contact_pairs.relation)))
+        @test !closed(cscan.contact_pairs)
+        before = if_pairs(st.ownership, lat, rel)
+        props = if_copies(st.ownership, lat, rel; stride = 7)
+        @test length(props) > 40
+        visits(c, prop) = begin
+            fr = CorePotts.interface_frame(Float64, st, c, prop)
+            [
+                CorePotts.interface_at(Float64, fr, st.cell, c, side, k)
+                    for side in 1:4 for k in 1:CorePotts.interface_slots(fr, side)
+            ]
+        end
+        @test all(p -> visits(ctx, p) == visits(cscan, p), props)
+        nbad = 0
+        for prop in props
+            bad, _, _, _ = if_check(st, lat, rel, cscan, prop, before)
+            nbad += !isempty(bad)
+        end
+        @test nbad == 0
     end
 end
 

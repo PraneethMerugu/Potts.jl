@@ -199,6 +199,8 @@ end
                 seed = 3
             )
             @test !any(pc.lattice.periodic)
+            @test CorePotts._closed_pairs(pc.relations.contact_pairs)
+            @test !CorePotts._closed_pairs(p.relations.contact_pairs)
             @test selfcheck(pc; n = 400) < 1.0e-9
         end
         # descriptors after the copy (orientation, lengths, polar moment) and cell
