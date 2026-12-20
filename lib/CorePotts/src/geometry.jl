@@ -157,26 +157,38 @@ end
 
 @inline function _recenter!(cell, l::Lattice{N}, c, V) where {N}
     V > 0 || return nothing
-    # round(mean)
-    shift = ntuple(d -> Int(fld(2 * @inbounds(cell.m1[d, c]) + V, 2V)), Val(N))
+    # bounds: c ≤ the capacity, the columns of m1, m2 and the anchors; d ≤ N and p ≤
+    # npairs(N), their rows. Every tuple index below is a constant (an unrolled `ntuple`),
+    # so no index is checked and no tuple goes to the stack
+    m1 = ntuple(d -> @inbounds(cell.m1[d, c]), Val(N))
+    # round(mean): a floor division by 2V ≥ 2 (V > 0 above), with no zero check
+    shift = map(m -> Int(_fld(promote(2 * m + V, 2V)...)), m1)
     any(s -> abs(s) >= RECENTER, shift) || return nothing
     _shift_pair_sums!(cell, c, shift)      # the contact-point sums are about the anchor
-    for d in 1:N                           # Σ(δ−s)(δ−s)ᵀ = m2 − s m1ᵀ − m1 sᵀ + V s sᵀ
-        for e in d:N
-            p = _pair(N, d, e)
-            @inbounds cell.m2[p, c] += -shift[d] * cell.m1[e, c] -
-                shift[e] * cell.m1[d, c] +
-                V * shift[d] * shift[e]
+    # Σ(δ−s)(δ−s)ᵀ = m2 − s m1ᵀ − m1 sᵀ + V s sᵀ, pair (d, e), d ≤ e
+    @inline function moved_row(d)
+        @inline function moved_pair(e)
+            e >= d || return nothing
+            @inbounds cell.m2[_pair(N, d, e), c] += -shift[d] * m1[e] -
+                shift[e] * m1[d] + V * shift[d] * shift[e]
+            return nothing
         end
+        ntuple(moved_pair, Val(N))
+        return nothing
     end
-    for d in 1:N
-        @inbounds cell.m1[d, c] -= V * shift[d]
+    ntuple(moved_row, Val(N))
+    @inline function moved_axis(d)
+        @inbounds cell.m1[d, c] = m1[d] - V * shift[d]
         a = @inbounds(cell.anchor[d, c]) + shift[d]
+        # unchecked: the axis has n ≥ 1 sites (`Lattice`), and the anchor stays a
+        # coordinate in 1:n (wrapped on a periodic axis; on a closed one it is the rounded
+        # mean of coordinates in 1:n), so it fits its type
         n = l.dims[d]
-        # unchecked: the anchor stays a coordinate in 1:n (wrapped on a periodic axis; on
-        # a closed one it is the rounded mean of coordinates in 1:n), so it fits its type
-        @inbounds cell.anchor[d, c] = (l.periodic[d] ? mod1(a, n) : a) % eltype(cell.anchor)
+        @inbounds cell.anchor[d, c] = (l.periodic[d] ? _mod1(a, n) : a) %
+            eltype(cell.anchor)
+        return nothing
     end
+    ntuple(moved_axis, Val(N))
     return nothing
 end
 

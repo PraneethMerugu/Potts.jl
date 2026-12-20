@@ -881,7 +881,11 @@ function _walk_fill(b, v, dims...)
 end
 
 """Single packed argument for `SiteWalk` kernels so KernelAbstractions' varargs CPU
-launcher specializes `Kernel{CPU}(c)` without heap-allocating `arg_tuple`."""
+launcher specializes `Kernel{CPU}(c)` without heap-allocating `arg_tuple`.
+
+The hooks' `args` are stored without the keys of `_WALK_SHARED` (`_walk_unshared`), and
+`c.args` reads them from the walk's own arguments `p` (`_WalkArgs`), so a launch passes
+each of them once."""
 struct _WalkCall{M, P, F, G, A, H}
     p::P
     f::F
@@ -890,7 +894,8 @@ struct _WalkCall{M, P, F, G, A, H}
     h::H
 end
 function _WalkCall(::Val{M}, p, f::F, g::G, args, h::H) where {M, F, G, H}
-    return _WalkCall{M, typeof(p), F, G, typeof(args), H}(p, f, g, args, h)
+    a = _walk_unshared(args)
+    return _WalkCall{M, typeof(p), F, G, typeof(a), H}(p, f, g, a, h)
 end
 function _WalkCall(p, f::F, g::G, args, h::H) where {F, G, H}
     return _WalkCall(Val(0), p, f, g, args, h)
@@ -898,13 +903,51 @@ end
 function Adapt.adapt_structure(to, c::_WalkCall{M}) where {M}
     return _WalkCall(
         Val(M),
-        Adapt.adapt(to, c.p),
-        Adapt.adapt(to, c.f),
-        Adapt.adapt(to, c.g),
-        Adapt.adapt(to, c.args),
-        Adapt.adapt(to, c.h),
+        Adapt.adapt(to, getfield(c, :p)),
+        Adapt.adapt(to, getfield(c, :f)),
+        Adapt.adapt(to, getfield(c, :g)),
+        Adapt.adapt(to, getfield(c, :args)),
+        Adapt.adapt(to, getfield(c, :h)),
     )
 end
+@inline function Base.getproperty(c::_WalkCall, k::Symbol)
+    k === :args && return _walk_args(getfield(c, :args), getfield(c, :p))
+    return getfield(c, k)
+end
+
+# The keys of the hooks' arguments that the walk's arguments hold too, the same values:
+# the scan's results, the walk's totals, event map and boxes, and the lattice. The
+# pipelines take them from the scan and the walk they launch (`_lc_scan_args`,
+# `_cv_walk_args`, `lat = ctx.lattice`), so a launch passes them in `p` alone (about
+# 300 bytes of kernel arguments on ROCm).
+const _WALK_SHARED = (
+    :list, :first, :free, :proceed, :stotals, :wtot, :event_of, :boxes, :lat,
+)
+_walk_unshared(args) = args
+_walk_unshared(a::NamedTuple) = Base.structdiff(a, NamedTuple{_WALK_SHARED})
+function _walk_unshared(a::_LaunchArgs)
+    return _LaunchArgs(_walk_unshared(getfield(a, :once)), getfield(a, :round))
+end
+
+"""The hooks' arguments `a` of a walk kernel (`c.args`): a key that `a` lacks, one of
+`_WALK_SHARED`, is read from the walk's arguments `p`."""
+struct _WalkArgs{A, P}
+    a::A
+    p::P
+end
+@inline _walk_args(::Nothing, p) = nothing
+@inline _walk_args(a, p) = _WalkArgs(a, p)
+@inline function Base.getproperty(w::_WalkArgs, k::Symbol)
+    a = getfield(w, :a)
+    return _walk_has(a, k) ? getproperty(a, k) : getproperty(getfield(w, :p), k)
+end
+# whether the stored arguments hold key `k` (a constant after inlining); arguments of
+# another type keep every key (`_walk_unshared`)
+@inline _walk_has(a::NamedTuple, k::Symbol) = isdefined(a, k)
+@inline function _walk_has(a::_LaunchArgs, k::Symbol)
+    return isdefined(getfield(a, :round), k) || _walk_has(getfield(a, :once), k)
+end
+@inline _walk_has(a, k::Symbol) = true
 
 """
     _walk_groupsize(backend, Val(M), params, f, g, args, hooks) -> Int
@@ -2971,7 +3014,8 @@ levels are separated by barriers, so every merge adds the same two slots as a se
         # bounds: 1 ≤ u ≤ nb ≤ the rows of slots
         n, j0 = Int(@inbounds slots[u, 1]), Int(@inbounds slots[u, 2])
         a = s - j0
-        (a % 2h == 0) & (a + h < n) && _walk_slot_merge!(p, s, s + h)
+        # a mask for `a % 2h == 0`, with no division: h = 2^(lv - 1) ≥ 1 (the caller)
+        iszero(a & (2h - 1)) & (a + h < n) && _walk_slot_merge!(p, s, s + h)
         s += W
     end
     return nothing
@@ -3008,8 +3052,12 @@ end
 @inline function _walk_event_slots(p, k, Q)
     # bounds: k ≤ m, and off holds m + 1 entries
     b0, b1 = Int(@inbounds p.off[k]), Int(@inbounds p.off[k + 1])
-    n = ifelse(b1 > b0, (b1 - 1) ÷ Q - b0 ÷ Q + 1, 0)
-    return k + b0 ÷ Q, n
+    # unsigned: Q ≥ 1 (`_walk_fold!`), and off holds item counts from 0 up, so b0 ≥ 0
+    # and b1 - 1 ≥ 0 when b1 > b0 (no zero check, no throw; the other branch's value is
+    # not used)
+    q, U = _udiv(b0 % UInt, Q % UInt) % Int, Q % UInt
+    n = ifelse(b1 > b0, _udiv((b1 - 1) % UInt, U) % Int - q + 1, 0)
+    return k + q, n
 end
 
 """The partial slots of event `k` cleared, unread (a round that pass 1 made invalid)."""
@@ -3146,7 +3194,8 @@ end
     return nothing
 end
 @inline function _walk_fold_deep_max!(deep, idx, v, ::Val)
-    Atomix.@atomic deep[idx] max v
+    # bounds: idx ∈ 1:2, deep has 2 words (the caller passes `b % 2 + 1`, `b ≥ 0`)
+    @inbounds Atomix.@atomic deep[idx] max v
     return nothing
 end
 
@@ -3174,10 +3223,13 @@ lanes clear the events' partial slots instead, so the next round does not read t
     # bounds: wtot has 3 entries
     S = @uniform Int(@inbounds c.p.wtot[_WALK_ITEMS])
     m = @uniform ifelse(S > 0, _walk_walked(c.p), 0)
-    Q = @uniform ifelse(S > 0, cld(S, max(c.p.G, 1)), 1)
+    # cld(S, G) as `_walk_chunk!` (the same Q), unsigned: G, W ≥ 1 (`SiteWalk`), so no
+    # zero check (no throw); for S ≤ 0 the value is not used
+    Q = @uniform ifelse(S > 0, _udiv((S - 1) % UInt, c.p.G % UInt) % Int + 1, 1)
     # the same count of batches in every workgroup (uniform), so a workgroup may run a
-    # last batch without events
-    batches = @uniform cld(m, c.p.G * c.p.W)
+    # last batch without events: cld(m, G·W), m ≥ 0 and G·W ≥ 1
+    GW = @uniform c.p.G * c.p.W
+    batches = @uniform _udiv((m + GW - 1) % UInt, GW % UInt) % Int
     for b in 0:(batches - 1)
         wb = @index(Group, Linear)
         tb = @index(Local, Linear)

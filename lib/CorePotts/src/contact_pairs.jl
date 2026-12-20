@@ -421,11 +421,13 @@ end
         # bounds: j over the slots; c ≤ capacity, the columns
         @inbounds(cell.pair_cell[j, c]) == Int32(0) && break
         n = Int(@inbounds cell.pair_count[j, c])   # bounds: pair_count is as pair_cell
-        for e in 1:N
+        # e a constant (an unrolled `ntuple`), so `shift` stays off the stack
+        ntuple(Val(N)) do e
             # bounds: e ≤ N and j ≤ degree, so (j - 1)·N + e ≤ N × degree, the rows of
             # pair_sum (preflight). Unchecked overflow: the shifted sum is again a sum of
             # in-range contact points
             @inbounds cell.pair_sum[(j - 1) * N + e, c] -= (2 * n * shift[e]) % Int32
+            return nothing
         end
     end
     return nothing

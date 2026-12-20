@@ -437,6 +437,14 @@ end
 # b = 0 is undefined (an x86 CPU traps), so every caller states why its divisor is ≥ 1.
 @inline _udiv(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.udiv_int(a, b)
 @inline _urem(a::T, b::T) where {T <: Unsigned} = Core.Intrinsics.urem_int(a, b)
+# `fld(a, b)` and `mod1(a, b)` for every `a` and a divisor b ≥ 1, signed, with no check
+# (the LLVM `sdiv` and `srem`, as `_udiv`; every caller states why b ≥ 1). `sdiv` rounds
+# toward zero, one above the floor for a negative `a` with a remainder.
+@inline function _fld(a::T, b::T) where {T <: Signed}
+    q, r = Core.Intrinsics.sdiv_int(a, b), Core.Intrinsics.srem_int(a, b)
+    return q - T((r != zero(T)) & (a < zero(T)))
+end
+@inline _mod1(a::T, b::T) where {T <: Signed} = a - b * _fld(a - one(T), b)
 
 """
     shift(lattice, x, offset) -> (inside::Bool, y)

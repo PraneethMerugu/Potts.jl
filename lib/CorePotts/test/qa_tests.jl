@@ -30,6 +30,12 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # kernel with no zero-divisor check (no throw); `div` by a divisor proven nonzero runs
     # as fast on ROCm but slows a CPU sweep
     :Intrinsics, :udiv_int, :urem_int,
+    # and the signed ones (`_fld`, `_mod1`: the moments' re-centering, by a divisor ≥ 1)
+    :sdiv_int, :srem_int,
+    # Base.structdiff: a `NamedTuple` without some keys, inferred from the types (the
+    # sweep's context without `contact_counts`, and the walk hooks' arguments without the
+    # walk's own, `_walk_unshared`), so a launch builds it with no allocation
+    :structdiff,
     # Adapt's documented struct-adaptor macro; Adapt declares no public API
     Symbol("@adapt_structure"),
     # Atomix's documented atomics (GPU-portable); not declared public

@@ -344,10 +344,22 @@ mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, L, A}
 end
 
 # the sweep's run-constant arguments: `launch` (`(; st, f, ctx, law, key)`, the
-# integrator's) with the cache's own layout and arrays
+# integrator's) with the cache's own layout and arrays; the context without the
+# lifecycle's rebuild list (`_sweep_strip`)
 function _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
-    return merge(launch, (; layout, s = switches, tk, cnt, status, sl))
+    return merge(
+        launch,
+        (; ctx = _sweep_strip(launch.ctx), layout, s = switches, tk, cnt, status, sl),
+    )
 end
+# The run context as the sweep reads it: `ctx` without `contact_counts`, the contact counts
+# that the lifecycle recomputes (`_contact_counts`). A copy updates each count through its
+# relation (`commit_contact_count!` with `ctx.<relation>`, generated), and nothing in a
+# sweep, the moments' re-centering or the pair rows' compaction reads the list (the name
+# is reserved), so the launch leaves it out: its relations' offsets are kernel arguments
+# otherwise. `integ.ctx` keeps it for the lifecycle and the phases.
+_sweep_strip(ctx) = ctx
+_sweep_strip(ctx::NamedTuple) = Base.structdiff(ctx, NamedTuple{(:contact_counts,)})
 function _sweep_launch(c::CheckerboardCache, launch)
     return _sweep_launch(launch, c.layout, c.switches, c.track, c.cnt, c.status, c.serial)
 end
