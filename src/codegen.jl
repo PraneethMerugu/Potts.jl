@@ -537,13 +537,14 @@ end
 # outside the branch that used it is safe (`log`, `sqrt` and powers stay in their branch)
 const _HOIST_SAFE = (+, -, *, /, exp, max, min, abs, ifelse)
 
-# Code that may run for a contact pair whose term is then discarded (`_contact_loop`): a
+# Code that may run for a contact pair whose term is then discarded (`_contact_pair`): a
 # neighbor outside the lattice (read at the target itself), the copy's own cell (`n == new`,
 # `n == old`), or the medium on both sides. Its reads are valid there (cell ids in
 # `0:capacity`, sites in `1:nsites`, kinds in `0:nk - 1`), so it is safe when nothing in it
 # can throw or write: generated code of these forms only, with these calls. Anything else
-# (`sqrt`, `log`, a real power, integer division, folds, which can set a status bit, cell
-# references, registered functions) keeps the contact loop's branches.
+# (`sqrt`, `log`, a real power, integer division, a fold that sets a status bit, cell
+# references, registered functions) keeps the contact loop's branches. A fold over cells
+# that the sweep reads from its snapshot (`st.model`) is a plain read.
 const _SPECULATION_SAFE_OPS = (
     +, -, *, /, exp, max, min, abs, ifelse, ==, !=, <, <=, >, >=, !, &, |, xor, isless,
     zero, one,
