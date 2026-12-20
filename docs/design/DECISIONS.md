@@ -7626,3 +7626,19 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
   - A measurement's warm-up and its measured steps must run in one world. The first steps define a method, and the first launch of a kernel in a newer world fills KernelAbstractions' lookup cache for it once (456 B of `GPUCompiler.LookupCacheEntry` and its key at 768², D-403). The checkerboard item warms up and measures inside one function for this reason.
   - The other zero-byte checks (03 §1.4): the Potts and CorePotts checks run on one-thread workers, and PottsModels' QA check (`qa_tests.jl`, `SequentialCPM`, host only) runs at the lanes' `-t 4`. `benchmark/gate.jl` stays at one thread, for steadier timings only.
 - **Limits.** The team rule is internal to KernelAbstractions. The checkerboard item asserts its block count, so a change that ran such phases on the calling thread would show up; a higher serial cutoff would not. The lifecycle item's team path depends on KernelAbstractions' timing estimate.
+
+## D-405 The per-pair contact store is typed by whether its lattice has a periodic axis (`ContactPairs{R, C}`) (2026-12-20; maintainer ruling on #324; under D-046; follows D-386 and D-370)
+
+- **Ruling.** The resolved store is `ContactPairs{R, C}` with `C::Bool`. `relation(c::ContactPairs, l::Lattice)` sets `C = !any(l.periodic)`, so a problem's store has one of exactly two types. `ContactPairs(relation)` stays the public constructor and gives `C = false`. A `C` that is not a `Bool` is refused, and so is a `C = true` store on a lattice with a periodic axis (`init`, `ArgumentError`).
+- **D-046.** Whether the lattice has a periodic axis is lattice boundary metadata, as the dimension and size a resolved relation carries are. It is not model content: it gives two specializations, the same for every model.
+- **Why a type and not a runtime branch.** The interface reads (`interfaces(k, k)`) need the count and the sums of the partner's slot. On a lattice without a periodic axis they follow from the slot in the row of `old` or `new` and the two anchors, with no scan of the partner's row (`_partner_slot`). On a periodic axis the minimum images do not add up, so the partner's row is scanned. The first revision of #324 chose by a runtime branch on `any(lat.periodic)`. With the choice by type, each kernel holds one of the two paths.
+- **Measurements** (`zajac_150`, a closed lattice; direct probe runs on the shared machine, fresh process per run, main 931e92623; not `ab` A/Bs).
+
+  | | ROCm Float32 CB, ns/site | VGPR spills | scratch per lane | CPU Float64 CB `-t 1`, ns/site |
+  |---|---|---|---|---|
+  | main | 219.2–221.1 | 0 | 0 B | 46.6–47.4 |
+  | runtime branch | 146–147 | 63 | 256 B | 46.1–49.9 |
+  | typed store | 142–143 | 88 | 356 B | 40.3–40.4 |
+
+- **Spills accepted.** PR #321 brought the Zajac sweep to 0 VGPR spills. With the grouped commit of #324 they return, and the typed store raises them from 63 to 88 (356 B scratch per lane, 122 scratch ops; SGPR spills 138 to 147). They are accepted for the measured gain. The device store was checked against a host brute force of σ at MCS 5, 8, 20, 40 and 60 on ROCm with this build: 0 key, count or sum mismatches, 0 stale slots, status 0.
+- **Tests.** The resolution per boundary and the two refusals (`contact_pairs_tests.jl`, `interfaces_rows_tests.jl`); on closed lattices the scan store (`C = false`) equals the derived store (`C = true`); the problem's store type in the symbolic selfcheck and the device-IR test; the exact ΔH of CheckerboardCPM on the CPU (one thread) and on the device (`region = 3`) on periodic and closed lattices.

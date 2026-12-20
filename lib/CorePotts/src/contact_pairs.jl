@@ -70,7 +70,8 @@ The problem resolves the store against its lattice (`relation(store, lattice)`).
 resolved store is a `ContactPairs{R, C}`, with `C = true` for a lattice without a periodic
 axis: its interface reads (`interfaces(k, k)`) then compute a partner's slot from the slot
 of `old` or `new` instead of reading the partner's row. `ContactPairs(relation)` has
-`C = false`, which is correct on every lattice.
+`C = false`, which is correct on every lattice. `init` refuses a store with `C = true` on
+a lattice with a periodic axis.
 
 # Arguments
 - `relation`: a symmetric relation without the zero offset, for example `Moore(1)`.
@@ -87,7 +88,16 @@ struct ContactPairs{R, C}
     relation::R
     # C: the lattice has no periodic axis (`_closed_pairs`); false unless resolved
     ContactPairs(relation::R) where {R} = new{R, false}(relation)
-    ContactPairs{R, C}(relation::R) where {R, C} = new{R, C}(relation)
+    function ContactPairs{R, C}(relation::R) where {R, C}
+        C isa Bool || throw(
+            ArgumentError(
+                "`ContactPairs{R, C}`: `C` is whether the lattice has no periodic axis, \
+                    a `Bool`, got $(repr(C)); build the store with \
+                    `ContactPairs(relation)` and let the problem resolve it"
+            )
+        )
+        return new{R, C}(relation)
+    end
 end
 # Resolved without the weights (each link counts once), and typed by whether the lattice
 # has a periodic axis: two types, closed or not. Lattice boundary metadata, as the
@@ -793,8 +803,11 @@ end
 # whether the row ends at slot k: an empty slot, or c the medium (no row). The filled
 # slots of a row are its first ones and no slot empties during a sweep (the file header),
 # so the slots after an empty one are empty too. On the lockless checkerboard an insert
-# can fill slot k after this load: the side then reads the row as it was before that
-# insert, a state the row had (a read of the later slots could mix two states).
+# can fill slot k after this load, and the side ends without the new partner. Each side
+# reads its rows separately, so this is not one snapshot of the copy: side 3 reads the
+# row of `new` again (`pair_slot`), and a partner inserted into it after side 2 ended can
+# be skipped by both sides. A full scan of the row had the same race (D-370): a load of a
+# slot before the insert missed the partner too.
 @inline function _row_partner(cell, c, other, k)
     c == 0 && return Int32(0), true
     # bounds: k ≤ size(cell.pair_cell, 1), the caller's `interface_slots`; c ≠ 0 is a
@@ -1149,6 +1162,16 @@ function _check_contact_pairs(prob, cp::ContactPairs)
         )
     )
     _check_pair_relation(cp.relation)
+    # a store resolved for a lattice without a periodic axis derives the partner's sums
+    # from the anchors (`_partner_slot`), which a periodic axis breaks
+    _closed_pairs(cp) && any(prob.lattice.periodic) && throw(
+        ArgumentError(
+            "the contact pair store was resolved for a lattice without a periodic axis \
+                (`ContactPairs{R, true}`) and the problem's lattice has one: pass \
+                `ContactPairs(relation)` and let the problem resolve it against its \
+                lattice"
+        )
+    )
     prob.f.lifecycle === nothing || throw(
         ArgumentError(
             "the contact pair store is not rebuilt by the lifecycle yet: a model with a \

@@ -9,7 +9,10 @@
     using Statistics: mean
     # the Zajac term on the 36-cell tiling of the tier-2 test (interfaces_kinetics_tests.jl)
     @potts_model DeviceZajac begin
-        @structural_parameters lattice = (36, 30)
+        @structural_parameters begin
+            lattice = (36, 30)
+            boundary = Periodic()
+        end
         @kinds medium cell
         @parameters begin
             λ = 2.0
@@ -17,7 +20,7 @@
             J[kind, kind] = [0 8; 8 4]
             α[kind] = [0.0, 1.5]
         end
-        @lattice Lattice(lattice; neighborhood = Moore(1))
+        @lattice Lattice(lattice; boundary, neighborhood = Moore(1))
         @energy begin
             cells(cell) => λ * (volume - V₀)^2
             contacts => J[kind, neighbor_kind]
@@ -89,27 +92,46 @@
         # the total change (mean −0.98 %), 4.7 to 13 % of the term's own change; with
         # region = 3, 3e-7. On 36 × 30 at the default, up to 10.8 % (seeds 1:3: −10.2,
         # +6.8 and −10.8 %).
-        function bookkeeping(dims, alg, seeds)
+        # On a closed lattice the store derives a partner's sums from the anchors
+        # (`ContactPairs{R, true}`); the tiling is moved to the corner, so cells touch the
+        # lattice's edges from the start.
+        function bookkeeping(dims, alg, seeds; boundary = Periodic())
             σb = tiling(dims)
+            closed = boundary isa Closed
+            closed && (σb = circshift(σb, (-3, -3)))
             ob = [ownership => σb, kind => fill(1, Int(maximum(σb)))]
-            host = PottsProblem(DeviceZajac(; name = :h, lattice = dims), ob, (0, 20))
-            d = PottsProblem(
-                DeviceZajac(; name = :e, lattice = dims), ob, (0, 20); T = Float32,
-                track = (:energy_change,)
+            host = PottsProblem(
+                DeviceZajac(; name = :h, lattice = dims, boundary), ob, (0, 20)
             )
+            d = PottsProblem(
+                DeviceZajac(; name = :e, lattice = dims, boundary), ob, (0, 20);
+                T = Float32, track = (:energy_change,)
+            )
+            @test CorePotts._closed_pairs(d.relations.contact_pairs) === closed
             return map(seeds) do seed
                 sol = solve(remake(d; seed), alg; backend, save_everystep = false)
+                own = Array(sol.u[end].ownership)
+                edge = count(!=(0), own[[1, end], :]) + count(!=(0), own[:, [1, end]])
+                closed && @test edge > 0
                 dH = total_energy(host, sol.u[end]) - total_energy(host, sol.u[1])
                 ((sol.stats.accepted_energy_change - dH) / abs(dH), dH)
             end
         end
         exact = bookkeeping((256, 256), CheckerboardCPM(; region = 3), 1:3)
+        exact_closed = bookkeeping(
+            (256, 256), CheckerboardCPM(; region = 3), 1:3; boundary = Closed()
+        )
         default = bookkeeping((256, 256), CheckerboardCPM(), 1:3)
         small = bookkeeping((36, 30), CheckerboardCPM(), 1:3)
-        @info "interfaces on the device: the energy bookkeeping" exact default small
+        @info(
+            "interfaces on the device: the energy bookkeeping", exact, exact_closed,
+            default, small
+        )
         # 3403 cells: a large change, so the relative checks are not trivial
         @test all(x -> abs(x[2]) > 1.0e4, exact) && all(x -> abs(x[2]) > 1.0e4, default)
+        @test all(x -> abs(x[2]) > 1.0e4, exact_closed)
         @test all(x -> abs(x[1]) <= 1.0e-4, exact)
+        @test all(x -> abs(x[1]) <= 1.0e-4, exact_closed)
         # the documented bound at the default (256², the worst of 16 seeds was 1.43 %)
         @test all(x -> abs(x[1]) <= 0.02, default)
         # D-370's 1 % does not hold at the default on the device

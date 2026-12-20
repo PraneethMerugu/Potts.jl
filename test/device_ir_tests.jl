@@ -277,6 +277,10 @@ end
             field_solver = ExplicitEuler(substeps = 1)
         ),
     ]
+    # the closed Zajac problem's store derives the partner's slot; the periodic one scans
+    zs = Dict(problems)
+    @test Potts.CorePotts._closed_pairs(zs["Zajac term, closed"].relations.contact_pairs)
+    @test !Potts.CorePotts._closed_pairs(zs["Zajac term"].relations.contact_pairs)
     backend = PottsDevices.device_backend()
     for (name, prob) in problems
         @testset "$name" begin

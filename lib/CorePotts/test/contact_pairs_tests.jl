@@ -191,6 +191,17 @@ end
         )
         err = @test_throws ArgumentError init(remake(prob; f), CheckerboardCPM())
         @test occursin("ConvertPass", err.value.msg)
+        # a store typed for a lattice without a periodic axis on one with a periodic axis
+        # (the problem resolves its store again, so only a store built by hand gets here)
+        @test any(lat.periodic)
+        r = prob.relations.contact_pairs.relation
+        closed = ContactPairs{typeof(r), true}(r)
+        err = @test_throws ArgumentError CorePotts._check_contact_pairs(prob, closed)
+        @test occursin("periodic", err.value.msg)
+        @test CorePotts._check_contact_pairs(prob, prob.relations.contact_pairs) === nothing
+        # the type parameter is a Bool
+        err = @test_throws ArgumentError ContactPairs{typeof(r), 1}(r)
+        @test occursin("Bool", err.value.msg)
         # control: the problem itself is accepted
         @test init(prob, SequentialCPM()) isa SciMLBase.DEIntegrator
     end

@@ -350,11 +350,17 @@ end
         prob.f.commit!(a, prob.p, prop, ctx_of(prob))
         return a
     end
+    # On a closed lattice the store derives a partner's sums from the anchors
+    # (`ContactPairs{R, true}`); the tiling is moved to the corner, so cells touch the
+    # lattice's edges from the start.
     @testset "interfaces: CheckerboardCPM on the CPU commits the exact ΔH" begin
-        for geometry in (Square(), Hexagonal())
+        for geometry in (Square(), Hexagonal()), boundary in (Periodic(), Closed())
+            closed = boundary isa Closed
+            op = closed ? tiling_op(circshift(tiling(), (-3, -3))) : tiling_op()
             prob = PottsProblem(
-                ZajacI(; name = :z, geometry), tiling_op(), (0, 4); seed = 2
+                ZajacI(; name = :z, geometry, boundary), op, (0, 4); seed = 2
             )
+            @test CorePotts._closed_pairs(prob.relations.contact_pairs) === closed
             clog = CopyLog(4 * length(prob.u0.ownership))
             f = prob.f
             checked = CorePotts.CPMFunction(
