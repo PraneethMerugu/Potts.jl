@@ -94,6 +94,12 @@ const THROW_EXIT = Regex(
 """The lines of `ir` that are a throw exit (`THROW_EXIT`)."""
 throw_exits(ir) = filter(l -> occursin(THROW_EXIT, l), split(ir, '\n'))
 
+"""The number of atomic Int32 loads of `ir` with the LLVM ordering `order`
+(`"unordered"`, `"monotonic"`, ...)."""
+atomic_loads(ir, order) = count(
+    l -> occursin(Regex("= load atomic i32, .*\\b" * order * "\\b"), l), split(ir, '\n')
+)
+
 # --- negative controls ----------------------------------------------------------------
 KA.@kernel function devir_f64_literal!(a)
     i = KA.@index(Global, Linear)
@@ -206,6 +212,12 @@ end
 # and the re-centering between sweeps of the reference monolayer and Fortuna have none,
 # and neither have Fortuna's join and pass 2 of its conversion walk (`_cv_*` hooks: the
 # flags and the write lists by atomics).
+#
+# The Zajac sweep also checks the loads of the per-pair contact store
+# (`contact_pairs.jl`, "Lockless reads"): the copy step reads the store with `unordered`
+# atomic loads, which keep no per-location order and on ROCm read through the L0 cache,
+# and the commit keeps its `monotonic` slot scan, the compare-and-swap of a slot id and
+# the atomic adds.
 @testitem "device IR: the sweep and the lifecycle walk have no throw exit" setup = [
     DeviceIR,
 ] tags = [
@@ -293,6 +305,19 @@ end
             @test !isempty(sweep)
             for (sig, m) in sweep
                 @test isempty(throw_exits(m))
+            end
+            if startswith(name, "Zajac term")
+                for (sig, m) in sweep
+                    @test atomic_loads(m, "unordered") > 0      # the copy step
+                    @test atomic_loads(m, "monotonic") > 0      # the commit's slot scan
+                    @test occursin(r"= cmpxchg\b", m)          # a new partner's slot
+                    @test occursin(r"= atomicrmw add\b", m)    # counts and sums
+                end
+            elseif name == "GranerGlazier"
+                # negative control: no store, no store loads
+                for (sig, m) in sweep
+                    @test atomic_loads(m, "unordered") == 0
+                end
             end
             if name in ("OpenVTGrowingMonolayer", "OpenVTReferenceMonolayer", "Fortuna")
                 pass1 = filter(k -> occursin("gpu__walk_pass1!", first(k)), ir)

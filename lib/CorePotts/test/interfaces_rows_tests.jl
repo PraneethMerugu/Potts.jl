@@ -263,3 +263,55 @@ end
         @test cp_matches(st, lat, rel)
     end
 end
+
+@testitem "interfaces: the loads of the store, lockless and one copy at a time" setup = [
+    CP_interfaces,
+] tags = [:corepotts, :contact_pairs, :interfaces] begin
+    using InteractiveUtils: code_llvm
+    # The copy step reads the store with `unordered` atomic loads on the lockless
+    # checkerboard (`ctx.lockless`) and with plain loads when one copy runs at a time
+    # (contact_pairs.jl, "Lockless reads"); never with `monotonic` loads, which the commit
+    # keeps. The public queries have no context and load `unordered`. The load changes no
+    # value: both contexts read the same pairs.
+    # Int32 loads only: Julia loads the arrays' pointers with `unordered` loads itself
+    loads(ir, order) = count(
+        l -> occursin(Regex("= load atomic i32, .*\\b$order\\b"), l), split(ir, '\n')
+    )
+    ir(f, types) = sprint(io -> code_llvm(io, f, types; debuginfo = :none))
+    @testset "$b" for b in (Closed(), Periodic())
+        st, lat, rel, ctx = if_state(Square(); boundary = b)
+        lctx = merge(ctx, (; lockless = true))
+        props = filter(p -> p.old != 0 && p.new != 0, if_copies(st.ownership, lat, rel))
+        fr = CorePotts.interface_frame(Float64, st, ctx, first(props))
+        # side and k at run time: one function holds all four sides
+        at(c) = ir(
+            CorePotts.interface_at,
+            (Type{Float64}, typeof(fr), typeof(st.cell), typeof(c), Int, Int),
+        )
+        one_copy, lockless = at(ctx), at(lctx)
+        @test !occursin("load atomic i32", one_copy)
+        @test loads(lockless, "unordered") > 0
+        @test loads(lockless, "monotonic") == 0
+        # the public queries
+        q(f, a...) = ir(f, typeof.(a))
+        for s in (
+                q(CorePotts.pair_slot, st.cell, Int32(1), Int32(2)),
+                q(CorePotts.pair_contacts, st.cell, Int32(1), Int32(2)),
+            )
+            @test loads(s, "unordered") > 0 && loads(s, "monotonic") == 0
+        end
+        pp = ir(
+            CorePotts.pair_point, (Type{Float64}, typeof(st.cell), typeof(lat), Int, Int)
+        )
+        @test loads(pp, "unordered") > 0 && loads(pp, "monotonic") == 0
+        visits(c, prop) = begin
+            f = CorePotts.interface_frame(Float64, st, c, prop)
+            [
+                CorePotts.interface_at(Float64, f, st.cell, c, side, k)
+                    for side in 1:4 for k in 1:CorePotts.interface_slots(f, side)
+            ]
+        end
+        @test length(props) > 40
+        @test all(p -> visits(ctx, p) == visits(lctx, p), props)
+    end
+end

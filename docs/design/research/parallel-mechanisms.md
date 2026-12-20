@@ -706,7 +706,12 @@ replaces the plan's "typed error at the next sync". A decision is recorded at me
 - The store is allocated only for models whose terms read contact neighbors.
 - Compaction runs between sweeps: on the checkerboard in the per-cell re-centering kernel,
   on `SequentialCPM` in a host loop after the sweep.
-- Reads of the store's columns in the copy step are monotonic atomic loads. A read can see
+- Reads of the store's columns in the copy step are `unordered` atomic loads on the
+  lockless checkerboard and plain loads on `SequentialCPM`; the commit keeps `monotonic`
+  loads, the compare-and-swap and atomic adds. An `unordered` load never gives a torn
+  word or `undef`, but it does not keep the per-location order of a `monotonic` load, and
+  on ROCm it can hit a stale L0 line from earlier in the phase. That is the risk class of
+  the plain tracker reads below (D-370, #200). A read can see
   a slot of count 0, a count and sums from different moments, and slots in insert order.
   `pair_point` reads the count once and gives the zero offset for a count of 0, so a ΔH
   stays finite.

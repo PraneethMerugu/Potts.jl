@@ -31,6 +31,24 @@
 # row with no free slot drops the link and records the cell in the status word
 # `PAIR_STATUS`; the integrator fails the run at its next host read point.
 #
+# Lockless reads. The copy step reads the store while other work items of its phase commit
+# to it. On the lockless checkerboard each of these reads is an `unordered` atomic load
+# (`_store_load`); on `SequentialCPM` one copy runs at a time, and they are plain loads. An
+# `unordered` load of an Int32 entry gives a value that a write stored there, never a torn
+# word and never LLVM's `undef` (the result of a plain load that races a write), and LLVM
+# does not split it or load it again. It does not order the loads of one entry: two loads
+# of a slot in one copy step can see its writes out of order, and LLVM can reorder them.
+# On ROCm the load can hit a line of the compute unit's L0 cache that was filled earlier in
+# the phase (`global_load` without `glc`; a `monotonic` load bypasses the L0). So a read can
+# miss a commit of the same phase, as a read of the live state may (D-370), and as the copy
+# step's plain loads of the cell trackers (`volume`, the moments, `read_cell`, #200) can.
+# Kernels launched in order on one stream see the writes of the earlier ones, so a read
+# sees at least the store that the previous phase left. When side 2 of `interface_at`
+# sees a partner that side 3's scan of the same row misses, both count the pair once, a
+# race of the same window as the miss of both sides that `_row_partner` describes. The
+# commit does not change: `monotonic` loads and the compare-and-swap in `_pair_slot!`, and
+# atomic adds in `_slot_add!`. The store's exactness rests on those, not on these reads.
+#
 # Lifecycle events and conversion passes rewrite σ outside the copy commit, and neither
 # rebuilds the store yet: a problem with both is refused (`_check_contact_pairs`).
 # `init` also refuses a state whose store is not the store of its σ (`_check_pair_store`).
@@ -515,8 +533,9 @@ compaction after the sweep. It works on the device and on the host.
 # Reads during a sweep
 Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
 A slot may hold a count of 0 until the compaction after the sweep. On `CheckerboardCPM`,
-another work item may change a slot while it is read: each count and each sum is read
-atomically, but a count and its sums are not read together. The slot order follows the
+another work item may change a slot while it is read: each id, count and sum is read whole
+(an `unordered` atomic load, never a torn value), but a count and its sums are not read
+together, and a read can miss a commit of the same phase. The slot order follows the
 order of the inserts, so it can differ between runs and backends; look partners up by
 number, not by slot. Between sweeps the rows are compacted and exact.
 
@@ -529,18 +548,32 @@ number, not by slot. Between sweeps the rows are compacted and exact.
 
 See also [`pair_contacts`](@ref), [`pair_point`](@ref).
 """
-@inline function pair_slot(cell, c, n)
+@inline pair_slot(cell, c, n) = _find_slot(cell, c, n, Val(true))
+
+# `pair_slot` with the load of `_store_load`: `Val(true)` on the lockless checkerboard and
+# from the public functions, which have no context; `Val(false)` when one copy runs at a
+# time
+@inline function _find_slot(cell, c, n, lk::Val)
     ((c == 0) | (n == 0)) && return 0              # the medium has no row and no slot
     ids = cell.pair_cell
     for j in 1:size(ids, 1)
-        # bounds: j over the slots; c ≠ 0 is a cell id ≤ capacity, the columns. An atomic
-        # load: another work item may be inserting into this slot.
-        id = @inbounds Atomix.@atomic :monotonic ids[j, c]
+        # j over the slots; c ≠ 0 is a cell id ≤ capacity, the columns. Another work item
+        # may be inserting into this slot.
+        id = _store_load(ids, j, c, lk)
         id == n && return j
         id == Int32(0) && return 0
     end
     return 0
 end
+
+# A copy-step load of entry (i, c) of a store column (the file header, "Lockless reads"):
+# an `unordered` atomic load on the lockless checkerboard (`Val(true)`), else a plain
+# load. i is a row of the column (a slot, or a slot's sum entry) and c a cell number ≤
+# capacity, its columns.
+@inline function _store_load(a, i, c, ::Val{true})
+    return @inbounds Atomix.@atomic :unordered a[i, c]   # bounds: the callers' (i, c)
+end
+@inline _store_load(a, i, c, ::Val{false}) = @inbounds a[i, c]   # bounds: as above
 
 """
     pair_contacts(cell, c, n) -> Int32
@@ -551,8 +584,9 @@ they do not touch, or if `c` or `n` is the medium). It works on the device and o
 # Reads during a sweep
 Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
 A slot may hold a count of 0 until the compaction after the sweep. On `CheckerboardCPM`,
-another work item may change a slot while it is read: each count and each sum is read
-atomically, but a count and its sums are not read together. The slot order follows the
+another work item may change a slot while it is read: each id, count and sum is read whole
+(an `unordered` atomic load, never a torn value), but a count and its sums are not read
+together, and a read can miss a commit of the same phase. The slot order follows the
 order of the inserts, so it can differ between runs and backends; look partners up by
 number, not by slot. Between sweeps the rows are compacted and exact.
 
@@ -569,9 +603,9 @@ See also [`pair_slot`](@ref), [`pair_point`](@ref).
     j = pair_slot(cell, c, n)
     j == 0 && return Int32(0)
     cnt = cell.pair_count
-    # bounds: 0 < j ≤ the slots and c ≠ 0 (`pair_slot`); pair_count has the size of
-    # pair_cell (preflight). An atomic load: another work item may change the count.
-    return @inbounds Atomix.@atomic :monotonic cnt[j, c]
+    # 0 < j ≤ the slots and c ≠ 0 (`pair_slot`); pair_count has the size of pair_cell
+    # (preflight). Another work item may change the count.
+    return _store_load(cnt, j, c, Val(true))
 end
 
 """
@@ -613,9 +647,9 @@ See also [`pair_slot`](@ref), [`centroid`](@ref).
     ((c < 1) | (j < 1)) && return none
     cnt = cell.pair_count
     S = cell.pair_sum
-    # bounds: 1 ≤ c ≤ capacity, a cell id, and 1 ≤ j ≤ degree, a slot (`pair_slot`). One
-    # atomic load of the count: another work item may change it (it is checked here).
-    n = Int64(@inbounds Atomix.@atomic :monotonic cnt[j, c])
+    # 1 ≤ c ≤ capacity, a cell id, and 1 ≤ j ≤ degree, a slot (`pair_slot`). One load of
+    # the count: another work item may change it (it is checked here).
+    n = Int64(_store_load(cnt, j, c, Val(true)))
     # `volume` and `m1` are plain loads, as every copy-step read of the cell trackers is
     # (`centroid`, `centroid_shift`, `read_cell`, a ΔH's volume term), although commits add
     # to them atomically (#200). An atomic load here alone would not make the copy step
@@ -628,8 +662,8 @@ See also [`pair_slot`](@ref), [`centroid`](@ref).
     V = Int64(@inbounds cell.volume[c])        # bounds: 1 ≤ c ≤ capacity, the cells
     ((n <= 0) | (V <= 0)) && return none
     return ntuple(Val(N)) do e
-        # bounds: e ≤ N, so (j - 1)·N + e ≤ N × degree, the rows of pair_sum (preflight)
-        s = Int64(@inbounds Atomix.@atomic :monotonic S[(j - 1) * N + e, c])
+        # e ≤ N, so (j - 1)·N + e ≤ N × degree, the rows of pair_sum (preflight)
+        s = Int64(_store_load(S, (j - 1) * N + e, c, Val(true)))
         m = Int64(@inbounds cell.m1[e, c])     # bounds: e ≤ N, the rows of m1
         # Σ/(2n) − m1/V over one denominator, in integers; n, V > 0
         T(V * s - 2 * n * m) / T(2 * n * V)
@@ -747,9 +781,10 @@ without a periodic axis (as a problem resolves it, see [`ContactPairs`](@ref)), 
 partner's count and sums follow from the slot in the row of `old` or `new` and the two
 anchors; otherwise they come from a scan of the partner's row.
 
-The store is read with monotonic atomic loads and the moments with plain loads, as
-[`pair_point`](@ref) reads them, with the same caveats for reads during a sweep on
-`CheckerboardCPM`. The function does not allocate and does not throw.
+On `CheckerboardCPM` the store is read with `unordered` atomic loads, as
+[`pair_point`](@ref) reads it, and on `SequentialCPM` with plain loads; the moments are
+read with plain loads. The caveats for reads during a sweep on `CheckerboardCPM` are
+those of [`pair_point`](@ref). The function does not allocate and does not throw.
 
 # Arguments
 - `T::Type`: the float type of the distances.
@@ -774,14 +809,15 @@ See also [`interface_frame`](@ref), [`pair_point`](@ref).
     # registers (PR 2 of the kernel shrink). A partner q on sides 1 to 3 is neither `old`
     # nor `new`: a row does not hold its own cell, and `other` and side 3's tests exclude
     # the other one.
+    lk = Val(_lockless(ctx))               # the store's loads (`_store_load`)
     if side == 1
-        q, ended = _row_partner(cell, o, w, k)
+        q, ended = _row_partner(cell, o, w, k, lk)
         ended && return _end_of_row(T)
         q == Int32(0) && return _no_interface(T)
         qg = _third_cell(T, cell, ctx, lat, q, x)
         return _interface_pair(T, fr, cell, ctx, o, q, k, fr.og, qg)
     elseif side == 2
-        q, ended = _row_partner(cell, w, o, k)
+        q, ended = _row_partner(cell, w, o, k, lk)
         ended && return _end_of_row(T)
         q == Int32(0) && return _no_interface(T)
         qg = _third_cell(T, cell, ctx, lat, q, x)
@@ -790,12 +826,13 @@ See also [`interface_frame`](@ref), [`pair_point`](@ref).
         q = _tuple_at(fr.nb, k)
         ((w == 0) | (q == Int32(0)) | (q == w) | (q == o)) && return _no_interface(T)
         _owned_before(fr.nb, q, k) && return _no_interface(T)
-        pair_slot(cell, w, q) == 0 || return _no_interface(T)   # side 2 visits it
+        _find_slot(cell, w, q, lk) == 0 || return _no_interface(T)   # side 2 visits it
         qg = _third_cell(T, cell, ctx, lat, q, x)
         return _interface_pair(T, fr, cell, ctx, w, q, 0, fr.wg, qg)
     else
         ((o == 0) | (w == 0)) && return _no_interface(T)
-        return _interface_pair(T, fr, cell, ctx, o, w, pair_slot(cell, o, w), fr.og, fr.wg)
+        jw = _find_slot(cell, o, w, lk)
+        return _interface_pair(T, fr, cell, ctx, o, w, jw, fr.og, fr.wg)
     end
 end
 
@@ -805,15 +842,14 @@ end
 # so the slots after an empty one are empty too. On the lockless checkerboard an insert
 # can fill slot k after this load, and the side ends without the new partner. Each side
 # reads its rows separately, so this is not one snapshot of the copy: side 3 reads the
-# row of `new` again (`pair_slot`), and a partner inserted into it after side 2 ended can
+# row of `new` again (`_find_slot`), and a partner inserted into it after side 2 ended can
 # be skipped by both sides. A full scan of the row had the same race (D-370): a load of a
-# slot before the insert missed the partner too.
-@inline function _row_partner(cell, c, other, k)
+# slot before the insert missed the partner too. lk: the load of `_store_load`.
+@inline function _row_partner(cell, c, other, k, lk::Val)
     c == 0 && return Int32(0), true
-    # bounds: k ≤ size(cell.pair_cell, 1), the caller's `interface_slots`; c ≠ 0 is a
-    # cell of the copy ≤ capacity. An atomic load: another work item may be inserting
-    # into this slot.
-    q = @inbounds Atomix.@atomic :monotonic cell.pair_cell[k, c]
+    # k ≤ size(cell.pair_cell, 1), the caller's `interface_slots`; c ≠ 0 is a cell of the
+    # copy ≤ capacity. Another work item may be inserting into this slot.
+    q = _store_load(cell.pair_cell, k, c, lk)
     return ifelse(q == other, Int32(0), q), q == Int32(0)
 end
 
@@ -893,10 +929,11 @@ end
 # frames cg of c and qg of q (`_copy_cell`, `_third_cell`)
 @inline function _interface_pair(::Type{T}, fr, cell, ctx, c, q, jc, cg, qg) where {T}
     lat = ctx.lattice
-    nc, Sc = _slot_load(cell, c, jc)
+    lk = Val(_lockless(ctx))
+    nc, Sc = _slot_load(cell, c, jc, lk)
     # one assignment: a variable that the closures below capture and that two branches
     # assign would be boxed
-    nq, Sq = _partner_slot(ctx.contact_pairs, cell, c, q, nc, Sc, cg, qg)
+    nq, Sq = _partner_slot(ctx.contact_pairs, cell, c, q, nc, Sc, cg, qg, lk)
     dn, D = _copy_links(fr, ctx.contact_pairs.relation, lat, c, q)
     live0 = (nc > 0) & (cg.V0 > 0) & (qg.V0 > 0)
     g0 = if live0
@@ -944,7 +981,7 @@ end
 # new need not touch x), where δx_q wraps and a link's terms do not. The choice is by
 # type, so each kernel holds one of the two paths.
 @inline function _partner_slot(
-        ::ContactPairs{R, true}, cell, c, q, nc, Sc, cg, qg
+        ::ContactPairs{R, true}, cell, c, q, nc, Sc, cg, qg, lk::Val
     ) where {R}
     Sq = ntuple(Val(2)) do e
         # unchecked: the result is the stored sum of q's slot, an Int32
@@ -953,21 +990,19 @@ end
     return nc, Sq
 end
 @inline function _partner_slot(
-        ::ContactPairs{R, false}, cell, c, q, nc, Sc, cg, qg
+        ::ContactPairs{R, false}, cell, c, q, nc, Sc, cg, qg, lk::Val
     ) where {R}
-    return _slot_load(cell, q, pair_slot(cell, q, c))
+    return _slot_load(cell, q, _find_slot(cell, q, c, lk), lk)
 end
 
-# The count and the sums of slot j of row c (j = 0: none), by monotonic atomic loads, as
-# Int32: the store's columns are Int32 (`contact_pair_state`)
-@inline function _slot_load(cell, c, j)
+# The count and the sums of slot j of row c (j = 0: none), by the loads of `_store_load`
+# (lk), as Int32: the store's columns are Int32 (`contact_pair_state`)
+@inline function _slot_load(cell, c, j, lk::Val)
     j == 0 && return Int32(0), (Int32(0), Int32(0))
-    # bounds: 1 ≤ j ≤ the slots (`pair_slot` or a row scan) and c ≠ 0 a cell ≤ capacity;
+    # 1 ≤ j ≤ the slots (`_find_slot` or a row scan) and c ≠ 0 a cell ≤ capacity;
     # pair_count is as pair_cell, and pair_sum has 2 × the slots rows (preflight)
-    n = (@inbounds Atomix.@atomic :monotonic cell.pair_count[j, c]) % Int32
-    S = ntuple(Val(2)) do e
-        (@inbounds Atomix.@atomic :monotonic cell.pair_sum[(j - 1) * 2 + e, c]) % Int32
-    end
+    n = _store_load(cell.pair_count, j, c, lk) % Int32
+    S = ntuple(e -> _store_load(cell.pair_sum, (j - 1) * 2 + e, c, lk) % Int32, Val(2))
     return n, S
 end
 
