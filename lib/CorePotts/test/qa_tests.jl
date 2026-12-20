@@ -30,6 +30,12 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # kernel with no zero-divisor check (no throw); `div` by a divisor proven nonzero runs
     # as fast on ROCm but slows a CPU sweep
     :Intrinsics, :udiv_int, :urem_int,
+    # and the signed ones (`_fld`, `_mod1`: the moments' re-centering, by a divisor ≥ 1)
+    :sdiv_int, :srem_int,
+    # Base.structdiff: a `NamedTuple` without some keys, inferred from the types (the
+    # sweep's context without `contact_counts`, and the walk hooks' arguments without the
+    # walk's own, `_walk_unshared`), so a launch builds it with no allocation
+    :structdiff,
     # Adapt's documented struct-adaptor macro; Adapt declares no public API
     Symbol("@adapt_structure"),
     # Atomix's documented atomics (GPU-portable); not declared public
@@ -110,7 +116,7 @@ end
         # `CorePotts` frame; the run-time check below covers the whole sweep.
         # a work item's stay with the arguments unpacked from the launch arguments
         largs = CorePotts._with_round(
-            cinteg.cache.args, (; cinteg.p, mcs = 0, off = (0, 0), q = 1)
+            cinteg.cache.args, CorePotts._sweep_round(cinteg.p, 0, (0, 0), 1)
         )
         bs_args = ((0, 0), CorePotts._stay_args(largs)...)
         @test isempty(check_allocs(CorePotts.block_stay!, typeof.(bs_args)))

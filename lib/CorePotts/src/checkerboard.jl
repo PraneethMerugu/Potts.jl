@@ -82,6 +82,22 @@ end
 boxsize(l::BlockLayout) = prod(l.box)
 nblocks(l::BlockLayout) = prod(l.nblocks)
 
+# The layout as the kernels read it (`_sweep_launch`): the parts, and the blocks, the base
+# side and the longer sub-regions per axis, in 32 bits (each in 1:typemax(Int32) or
+# 0:typemax(Int32), `BlockLayout`; the parts k < 2^16, `CheckerboardCache`), without the
+# box. Every function below reads either form and computes in 32 bits from it.
+struct _BlockGrid{N}
+    k::Int32
+    nblocks::NTuple{N, Int32}
+    base::NTuple{N, Int32}
+    rem::NTuple{N, Int32}
+end
+function _BlockGrid(l::BlockLayout{N}) where {N}
+    i32(t) = map(x -> x % Int32, t)
+    return _BlockGrid{N}(l.k % Int32, i32(l.nblocks), i32(l.base), i32(l.rem))
+end
+const _Blocks{N} = Union{BlockLayout{N}, _BlockGrid{N}}
+
 # the offset of phase `ph` (1:k^N) per axis: the base-k digits of `ph - 1` (host)
 function phase_offset(l::BlockLayout{N}, ph::Int) where {N}
     return ntuple(d -> rem(div(ph - 1, l.k^(d - 1)), l.k), Val(N))
@@ -89,16 +105,16 @@ end
 
 # block number `blk` (1-based, first axis fastest) and its coordinates `bc` (0-based), in
 # 32 bits: blk ≤ nblocks ≤ typemax(Int32) (`BlockLayout`)
-@inline function block_index(l::BlockLayout{N}, bc::NTuple{N, Int}) where {N}
+@inline function block_index(l::_Blocks{N}, bc::NTuple{N, Int}) where {N}
     i = foldl(ntuple(d -> N + 1 - d, Val(N)); init = Int32(0)) do a, d
         a * (l.nblocks[d] % Int32) + bc[d] % Int32
     end
     return Int(i) + 1
 end
-block_coords(l::BlockLayout, blk::Int) = _coords((blk - 1) % UInt32, l.nblocks)
+block_coords(l::_Blocks, blk::Int) = _coords((blk - 1) % UInt32, l.nblocks)
 # one division per axis but the last, unsigned: every axis has at least one block
-@inline _coords(r::UInt32, ::Tuple{Int}) = (Int(r),)
-@inline function _coords(r::UInt32, nb::Tuple{Int, Int, Vararg{Int}})
+@inline _coords(r::UInt32, ::Tuple{Integer}) = (Int(r),)
+@inline function _coords(r::UInt32, nb::Tuple{Integer, Integer, Vararg{Integer}})
     b = first(nb) % UInt32
     q = _udiv(r, b)
     return (Int(r - q * b), _coords(q, Base.tail(nb))...)
@@ -107,9 +123,7 @@ end
 # the active sub-region of the block at `bc` in a phase with offset `off`: its start
 # (0-based) and side per axis
 @inline function block_region(
-        l::BlockLayout{N}, bc::NTuple{N, Int}, off::NTuple{
-            N, Int,
-        }
+        l::_Blocks{N}, bc::NTuple{N, Int}, off::NTuple{N, Integer}
     ) where {N}
     rs = ntuple(Val(N)) do d
         # in 32 bits: the sub-region's start and side are at most the axis (`BlockLayout`)
@@ -344,10 +358,25 @@ mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, L, A}
 end
 
 # the sweep's run-constant arguments: `launch` (`(; st, f, ctx, law, key)`, the
-# integrator's) with the cache's own layout and arrays
+# integrator's) with the cache's own layout (its kernel form, `_BlockGrid`) and arrays;
+# the context without the lifecycle's rebuild list (`_sweep_strip`)
 function _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
-    return merge(launch, (; layout, s = switches, tk, cnt, status, sl))
+    return merge(
+        launch,
+        (;
+            ctx = _sweep_strip(launch.ctx), layout = _BlockGrid(layout), s = switches, tk,
+            cnt, status, sl,
+        ),
+    )
 end
+# The run context as the sweep reads it: `ctx` without `contact_counts`, the contact counts
+# that the lifecycle recomputes (`_contact_counts`). A copy updates each count through its
+# relation (`commit_contact_count!` with `ctx.<relation>`, generated), and nothing in a
+# sweep, the moments' re-centering or the pair rows' compaction reads the list (the name
+# is reserved), so the launch leaves it out: its relations' offsets are kernel arguments
+# otherwise. `integ.ctx` keeps it for the lifecycle and the phases.
+_sweep_strip(ctx) = ctx
+_sweep_strip(ctx::NamedTuple) = Base.structdiff(ctx, NamedTuple{(:contact_counts,)})
 function _sweep_launch(c::CheckerboardCache, launch)
     return _sweep_launch(launch, c.layout, c.switches, c.track, c.cnt, c.status, c.serial)
 end
@@ -508,7 +537,8 @@ function checkerboard_mcs!(
     P = length(order)
     for q in ((j - 1) * P ÷ np + 1):(j * P ÷ np)
         ph = @inbounds order[q]                      # q ∈ 1:P (the range above)
-        a = _with_round(a0, (; p, mcs = Int(mcs), off = phase_offset(l, ph), q))
+        # the round values in 32 bits (`_sweep_round`)
+        a = _with_round(a0, _sweep_round(p, mcs, phase_offset(l, ph), q))
         _phase_launch!(backend, cache.kernel, a, nblocks(l))
         launches += 1
         serial || continue
@@ -521,6 +551,17 @@ function checkerboard_mcs!(
         launches += 1
     end
     return launches
+end
+
+# The round values of a phase launch: `p`, and the MCS, the phase's offset and its number
+# in 32 bits (fewer kernel argument bytes). The draws read the MCS's low 32 bits alone
+# (`draw`); the copy functions read it as `ctx.mcs`, an `Int` (`sweep_ctx`), so a run
+# stops before 2^32 MCS rather than wrap it. Offsets are below k < 2^16 and q ≤ P < 2^16
+# (`CheckerboardCache`).
+function _sweep_round(p, mcs::Integer, off::NTuple{N, Int}, q::Int) where {N}
+    0 <= mcs <= typemax(UInt32) ||
+        throw(ArgumentError("CheckerboardCPM: the MCS count exceeds 2^32 - 1"))
+    return (; p, mcs = mcs % UInt32, off = map(x -> x % Int32, off), q = q % UInt32)
 end
 
 _fold_track_cache!(stats, cache::CheckerboardCache, count_stats = stats) =

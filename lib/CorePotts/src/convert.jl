@@ -245,7 +245,8 @@ See also [`ConvertPass`](@ref).
     T = eltype(dst)
     _has_part(T, m.part) || return nothing
     v = _cr_work(_part_type(T))(_get_part(convert(T, w), m.part))
-    # j ≤ rows, idx ≤ capacity: in bounds
+    # bounds of the three atomics below: j ≤ rows, idx ≤ capacity, so r ≤ the length of
+    # wexp and of wflag (both `writes × capacity`, `convert_scratch`)
     r = _wrow(m.sc, j, idx)
     if !isfinite(v)
         bit = if isnan(v)
@@ -255,10 +256,11 @@ See also [`ConvertPass`](@ref).
         else
             Int32(4)
         end
-        Atomix.@atomic m.sc.wflag[r] |= bit
+        @inbounds Atomix.@atomic m.sc.wflag[r] |= bit
     elseif !iszero(v)
         b = _cr_biased(v)
-        b > (Atomix.@atomic :monotonic m.sc.wexp[r]) && Atomix.@atomic m.sc.wexp[r] max b
+        b > (@inbounds Atomix.@atomic :monotonic m.sc.wexp[r]) &&
+            @inbounds Atomix.@atomic m.sc.wexp[r] max b
     end
     return nothing
 end

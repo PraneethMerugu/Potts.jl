@@ -625,8 +625,10 @@ the target's hit."""
     _cv_hit!(cv.pc, a, t)
     _atomic_add!(cv.cnt, (c,), one(eltype(cv.cnt)))
     _cv_low_first!(cv.low, c, i % eltype(cv.low))
-    Atomix.@atomic a.flag[_FLAG_CONVERTED] += one(eltype(a.flag))
-    t == 0 && Atomix.@atomic a.flag[_FLAG_ALLOCATE] += one(eltype(a.flag))
+    # bounds: the flags have 2 entries (`convert_scratch`), _FLAG_CONVERTED = 1 and
+    # _FLAG_ALLOCATE = 2
+    @inbounds Atomix.@atomic a.flag[_FLAG_CONVERTED] += one(eltype(a.flag))
+    t == 0 && @inbounds Atomix.@atomic a.flag[_FLAG_ALLOCATE] += one(eltype(a.flag))
     return nothing
 end
 
@@ -693,9 +695,11 @@ end
     _has_part(eltype(dst), w.m.part) || return nothing
     cv = w.cv
     # bounds: 0 < idx ≤ length(dst) ≤ the capacity (a cell column, or a model variable's
-    # slot 1); the list has the capacity's length and takes each slot once
-    if @inbounds(cv.seen[idx]) == 0 && (Atomix.@atomicswap cv.seen[idx] = Int32(1)) == 0
-        q = Atomix.@atomic cv.wn[1] += Int32(1)
+    # slot 1), the length of seen; wn has 1 entry; the list has the capacity's length and
+    # takes each slot once, so q ≤ the capacity
+    if @inbounds(cv.seen[idx]) == 0 &&
+            (@inbounds Atomix.@atomicswap cv.seen[idx] = Int32(1)) == 0
+        q = @inbounds Atomix.@atomic cv.wn[1] += Int32(1)
         @inbounds cv.list[q] = idx % Int32
     end
     return cv_write!(w.m, Val(j), dst, idx, v)
