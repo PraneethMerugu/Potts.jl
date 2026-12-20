@@ -455,3 +455,116 @@ end
         end
     end
 end
+
+@testitem "compartments: branch-free medium reads and cluster surface change" setup = [
+    CP_compartments,
+] tags = [:corepotts, :compartments] begin
+    using JET: @test_opt
+    using CorePotts: cluster_of, Weighted
+    # An array whose reads are bounds-checked also under `@inbounds`: a read outside it
+    # throws whatever `--check-bounds` is
+    struct StrictArray{T, N} <: AbstractArray{T, N}
+        a::Array{T, N}
+    end
+    Base.size(v::StrictArray) = size(v.a)
+    Base.IndexStyle(::Type{<:StrictArray}) = IndexLinear()
+    Base.getindex(v::StrictArray, i::Int) = (checkbounds(v.a, i); v.a[i])
+    # the loop before the change: a pair that does not interact is skipped
+    function skip_reference(σ, cell, ctx, prop, ::Type{T}) where {T}
+        r = ctx.surface
+        a, b = cluster_of(cell, prop.old), cluster_of(cell, prop.new)
+        δa = δb = zero(T)
+        a == b && return δa, δb
+        for k in 1:length(r)
+            inside, y = shift(ctx.lattice, prop.x, r.offsets[k])
+            inside || continue
+            n = cluster_of(cell, σ[linear_index(ctx.lattice, y)])
+            w = T(CorePotts.weight(r, k))
+            δa += ifelse(n == a, w, -w)
+            δb += ifelse(n == b, -w, w)
+        end
+        return δa, δb
+    end
+    surface_bytes(σ, cell, ctx, prop, T) =
+        @allocated cluster_surface_change(σ, cell, ctx, prop; T)
+    @testset "branch-free medium reads and cluster surface change" begin
+        @testset "cluster_of reads no slot outside the column" begin
+            cell = (; cluster = StrictArray(Int32[1, 1, 3]))
+            @test cluster_of(cell, 0) === Int32(0)
+            @test cluster_of(cell, Int32(0)) === Int32(0)
+            @test cluster_of(cell, 2) === Int32(1)
+            @test cluster_of(cell, Int32(3)) === Int32(3)
+            # a state without cell slots: only the medium, and no read
+            empty = (; cluster = StrictArray(Int32[]))
+            @test cluster_of(empty, 0) === Int32(0)
+            @test cluster_of(empty, Int32(0)) === Int32(0)
+            @test !same_cluster(empty, 0, 0)
+            @test_throws BoundsError cluster_of(cell, 4)       # negative control
+            @test_opt cluster_of(cell, Int32(2))
+        end
+
+        lattices = (
+            "square, closed" => Lattice((6, 5); boundary = Closed()),
+            "square, closed × periodic" =>
+                Lattice((6, 5); boundary = (Closed(), Periodic())),
+            "square, periodic" => Lattice((6, 6)),
+            "hexagonal, closed" =>
+                Lattice((6, 6); geometry = Hexagonal(), boundary = Closed()),
+            "3D, closed" => Lattice((4, 4, 3); boundary = Closed()),
+        )
+        @testset "$label, $(nameof(typeof(spec))), $T" for (label, lat) in lattices,
+                spec in (
+                    Moore(1), VonNeumann(1), Weighted(Moore(1), o -> 1 / sum(abs2, o)),
+                ),
+                T in (Float32, Float64)
+
+            r = relation(spec, lat)
+            ctx = (; lattice = lat, surface = r)
+            rng = Random.Xoshiro(11)
+            tried = exact = brute = 0
+            for trial in 1:300
+                σ = Int32.(rand(rng, 0:4, lat.dims...))
+                c0 = init_clusters(σ, rand(rng, 1:4, 4), lat; relation = r, T)
+                cell = merge(c0, (; cluster = StrictArray(c0.cluster)))
+                t = rand(rng, 1:nsites(lat))
+                new = Int32(rand(rng, 0:4))
+                new == σ[t] && continue
+                prop = Proposal(t, t, coordinates(lat, t), 1, σ[t], new)
+                tried += 1
+                δ = cluster_surface_change(StrictArray(σ), cell, ctx, prop; T)
+                exact += δ === skip_reference(σ, cell, ctx, prop, T)
+                # brute force: the surfaces of the two clusters before and after the copy
+                # (the medium has no surface term: its change is not read)
+                σ2 = copy(σ)
+                σ2[t] = new
+                s1 = recompute_cluster_surface(σ, cell.cluster.a, lat, r; T = Float64)
+                s2 = recompute_cluster_surface(σ2, cell.cluster.a, lat, r; T = Float64)
+                a, b = cluster_of(cell, prop.old), cluster_of(cell, prop.new)
+                ok(δ, k) = k == 0 || isapprox(δ, a == b ? 0.0 : s2[k] - s1[k]; atol = 1.0e-4)
+                brute += ok(δ[1], a) && ok(δ[2], b)
+            end
+            # every trial agrees with both oracles: bitwise with the loop that skips the
+            # pairs, and with the brute-force surfaces
+            @test tried > 200 && exact == tried && brute == tried
+            σ = Int32.(rand(rng, 0:4, lat.dims...))
+            cell = init_clusters(σ, Int32[1, 1, 3, 4], lat; relation = r, T)
+            prop = Proposal(1, 1, coordinates(lat, 1), 1, σ[1], Int32(σ[1] == 3 ? 4 : 3))
+            surface_bytes(σ, cell, ctx, prop, T)
+            @test surface_bytes(σ, cell, ctx, prop, T) == 0
+            @test_opt cluster_surface_change(σ, cell, ctx, prop; T)
+        end
+
+        @testset "all medium, no cell slots" begin
+            lat = Lattice((5, 5); boundary = Closed())
+            r = relation(Moore(1), lat)
+            σ = StrictArray(zeros(Int32, 5, 5))
+            cell = (; cluster = StrictArray(Int32[]))
+            ctx = (; lattice = lat, surface = r)
+            for t in (1, 7, 25)
+                prop = Proposal(t, t, coordinates(lat, t), 1, Int32(0), Int32(0))
+                @test cluster_surface_change(σ, cell, ctx, prop; T = Float32) ===
+                    (0.0f0, 0.0f0)
+            end
+        end
+    end
+end

@@ -713,6 +713,8 @@ Base.@propagate_inbounds function Base.getindex(v::_CellLagView, d::Integer, c::
     end
 end
 Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
+# whether the state has no cell slots (`_cellval` reads no slot then)
+Base.isempty(v::_CellLagView) = isempty(v.now)
 
 # the first lag of a window sum, promoted as the sum's `+` promotes it
 @inline _window_start(x) = x + zero(x)
@@ -969,12 +971,28 @@ function _is_site_position(x)
     return i !== nothing && i.role === :builtin && i.name === :position
 end
 
-# bounds: c ≠ 0 is a cell id from σ or a copy, ≤ capacity = length(a)
-"""Value of a cell array at `c`, zero for the medium (`c == 0`)."""
-@inline _cellval(a, c) = c == 0 ? zero(eltype(a)) : @inbounds a[c]
-# bounds: c ≠ 0 is a cell id from σ or a copy, ≤ capacity
-"""Kind of cell `c` (`0` for the medium)."""
-@inline _cellkind(st, c) = c == 0 ? Int32(0) : Int32(@inbounds st.cell.kind[c])
+"""
+Value of a cell array at `c`, zero for the medium (`c == 0`).
+
+The read takes slot `max(c, 1)` and selects the medium's zero after it, without a branch on
+`c` (a branch and its dependent load cost a memory round trip on a GPU). The only branch is
+on an empty array (a state without cell slots), which is the same for every site.
+"""
+@inline function _cellval(a, c)
+    isempty(a) && return zero(eltype(a))
+    # bounds: c is a cell id from σ or a copy, 0 ≤ c ≤ capacity = length(a), and
+    # length(a) ≥ 1, so slot max(c, 1) is in 1:length(a)
+    v = @inbounds a[max(c, one(c))]
+    return ifelse(c == zero(c), zero(v), v)
+end
+"""Kind of cell `c` (`0` for the medium), read as `_cellval` reads."""
+@inline function _cellkind(st, c)
+    a = st.cell.kind
+    isempty(a) && return Int32(0)
+    # bounds: as in `_cellval`: 0 ≤ c ≤ capacity = length(a) and length(a) ≥ 1
+    v = Int32(@inbounds a[max(c, one(c))])
+    return ifelse(c == zero(c), Int32(0), v)
+end
 
 # ---------------------------------------------------------------------------------------
 # Cell references (R6; D-066 item 5, D-231)

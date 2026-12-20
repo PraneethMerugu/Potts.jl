@@ -5,7 +5,6 @@
 # surface are trackers indexed by cluster id; `EVENT_DIVIDE_CLUSTER` divides a
 # cluster as a unit.
 
-# bounds: c is a cell id from σ or a copy proposal, ≤ capacity
 """
     cluster_of(cell, c) -> Int32
 
@@ -36,7 +35,18 @@ See also [`same_cluster`](@ref), [`init_clusters`](@ref).
     This name is experimental: it can change or be removed in any 0.x release, without
     deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
-@inline cluster_of(cell, c) = c == 0 ? Int32(0) : @inbounds cell.cluster[c]
+@inline function cluster_of(cell, c)
+    a = cell.cluster
+    # a state without cell slots has only the medium (c == 0). The branch is uniform
+    # (one array), so it costs no load and no divergence
+    isempty(a) && return zero(eltype(a))
+    # bounds: c is a cell id from σ or a copy proposal, 0 ≤ c ≤ capacity = length(a), and
+    # length(a) ≥ 1, so slot max(c, 1) is in 1:length(a). The read needs no branch on c,
+    # and the medium's 0 is selected after it: a branch and its dependent load cost a
+    # memory round trip on a GPU
+    v = @inbounds a[max(c, one(c))]
+    return ifelse(c == zero(c), zero(v), v)
+end
 
 """
     same_cluster(cell, a, b) -> Bool
@@ -331,9 +341,13 @@ See also [`cluster_surface_delta`](@ref), [`commit_cluster_surface!`](@ref).
     for k in 1:length(relation)
         # bounds: k ≤ length(relation); inside sites have linear indices ≤ nsites
         inside, y = shift(ctx.lattice, prop.x, @inbounds relation.offsets[k])
-        inside || continue
-        n = cluster_of(cell, @inbounds σ[linear_index(ctx.lattice, y)])
-        w = T(weight(relation, k))
+        # a pair that does not interact reads the target itself, a valid index, and adds
+        # ±0: no branch, so the reads of all neighbors can be in flight at once. The sums
+        # are exact: neither sum is ever -0, so adding ±0 leaves it unchanged
+        s = ifelse(inside, linear_index(ctx.lattice, y), prop.target)
+        # bounds: s is an inside neighbor or the target, ≤ nsites
+        n = cluster_of(cell, @inbounds σ[s])
+        w = ifelse(inside, T(weight(relation, k)), zero(T))
         δa += ifelse(n == a, w, -w)
         δb += ifelse(n == b, -w, w)
     end

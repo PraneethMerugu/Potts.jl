@@ -537,6 +537,62 @@ end
 # outside the branch that used it is safe (`log`, `sqrt` and powers stay in their branch)
 const _HOIST_SAFE = (+, -, *, /, exp, max, min, abs, ifelse)
 
+# Code that may run for a contact pair whose term is then discarded (`_contact_loop`): a
+# neighbor outside the lattice (read at the target itself), the copy's own cell (`n == new`,
+# `n == old`), or the medium on both sides. Its reads are valid there (cell ids in
+# `0:capacity`, sites in `1:nsites`, kinds in `0:nk - 1`), so it is safe when nothing in it
+# can throw or write: generated code of these forms only, with these calls. Anything else
+# (`sqrt`, `log`, a real power, integer division, folds, which can set a status bit, cell
+# references, registered functions) keeps the contact loop's branches.
+const _SPECULATION_SAFE_OPS = (
+    +, -, *, /, exp, max, min, abs, ifelse, ==, !=, <, <=, >, >=, !, &, |, xor, isless,
+    zero, one,
+)
+const _SPECULATION_SAFE_NAMES = (
+    :+, :-, :*, :/, :exp, :max, :min, :abs, :ifelse, :(==), :!=, :<, :<=, :>, :>=, :!,
+    :&, :|, :xor, :isless, :zero, :one, :size, :(:),
+)
+# qualified helpers (`Potts._cellval`, …): reads with a bounds proof for every cell id in
+# `0:capacity` and site in `1:nsites`, and conversions that cannot throw
+const _SPECULATION_SAFE_HELPERS = (
+    "Potts._cellval", "Potts._cellkind", "Potts._tofloat", "Potts._nonzero",
+    "Potts._coarse_site", "Potts._LagView", "Potts._CellLagView", "Potts._window_start",
+    "Potts.LatticeFields.Compile.powi", "CorePotts.cluster_of", "CorePotts.same_cluster",
+    "CorePotts.owner_kind", "CorePotts.weight",
+)
+function _speculation_safe(ex)
+    ex isa Union{Symbol, Number, QuoteNode, LineNumberNode, Nothing, Type} && return true
+    ex isa Expr || return false
+    h, a = ex.head, ex.args
+    h in (:block, :let, :if, :elseif, :&&, :||, :tuple, :ref, :for) &&
+        return all(_speculation_safe, a)
+    h === :. && return length(a) == 2 && a[2] isa QuoteNode && _speculation_safe(a[1])
+    h === :(=) && return a[1] isa Symbol && _speculation_safe(a[2])
+    h === :macrocall &&
+        return a[1] === Symbol("@inbounds") && all(_speculation_safe, a[2:end])
+    h === :call || return false
+    f = a[1]
+    # `Int(k)` of a kind (a kind table's index): `k_new`, `k_old`, `k_n` or a kind read
+    f === :Int && return length(a) == 2 && _is_kind_code(a[2])
+    ok = if f isa Symbol
+        f in _SPECULATION_SAFE_NAMES
+    elseif f isa Type
+        # a conversion to a float type (the model's scalar type) cannot throw
+        f <: AbstractFloat
+    elseif f isa Expr
+        f.head === :. && string(f) in _SPECULATION_SAFE_HELPERS
+    else
+        any(g -> f === g, _SPECULATION_SAFE_OPS)
+    end
+    return ok && all(_speculation_safe, a[2:end])
+end
+
+_is_kind_code(x) = x isa Integer || x in (:k_new, :k_old, :k_n) || (
+    x isa Expr && x.head === :call && x.args[1] isa Expr &&
+        string(x.args[1]) in ("Potts._cellkind", "CorePotts.owner_kind") &&
+        all(_speculation_safe, x.args[2:end])
+)
+
 # `x` with the subexpressions in `sub` replaced, outside the operands of `lag` and
 # `window_mean`: an operand names the ring the lag reads (D-399)
 function _replace_live(x, sub)
@@ -600,6 +656,44 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
     return _replace_live(_unwrap(Ea), sub), _replace_live(_unwrap(E), sub), binds
 end
 
+# The body of the contact loop for neighbor `kk` (`ins`, `sn` from
+# `CorePotts.neighbor_index`). A pair adds `Enew` unless the neighbor is the new owner and
+# subtracts `Eold` unless it is the old owner. When every term is `_speculation_safe`
+# (`spec`), the loop has no branch: a neighbor that does not interact reads the target
+# itself (`sn == target`), and `ifelse` adds 0 for each term that does not apply, so the
+# loads of all neighbors can be in flight at once (a branch and its dependent loads cost a
+# memory round trip each on a GPU). The sums are exact: `dH` and the surface changes start
+# at +0 and are never -0, so adding 0 leaves them unchanged, and `ifelse` discards a NaN
+# or Inf of a term that does not apply.
+function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
+    spec || return quote
+        if ins
+            # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
+            n = @inbounds st.ownership[sn]
+            w = CorePotts.weight($R, kk)
+            k_n = Potts._cellkind(st, n)
+            $(pairbinds...)
+            n != new && (dH += $Enew)
+            n != old && (dH -= $Eold)
+            $surfacc
+        end
+    end
+    return quote
+        # bounds: sn is an inside neighbor of the copy's target, or the target itself when
+        # the pair does not interact (`neighbor_index`), ≤ nsites
+        n = @inbounds st.ownership[sn]
+        ˍw = CorePotts.weight($R, kk)
+        w = ifelse(ins, ˍw, zero(ˍw))
+        k_n = Potts._cellkind(st, n)
+        $(pairbinds...)
+        ˍenew = $Enew
+        ˍeold = $Eold
+        dH += ifelse(ins & (n != new), ˍenew, zero(ˍenew))
+        dH -= ifelse(ins & (n != old), ˍeold, zero(ˍeold))
+        $surfacc
+    end
+end
+
 function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
     # a lag in an energy reads the state's MCS clock (D-399)
     _ENERGY_CLOCK[] || return _with_energy_clock(() -> _delta_H_expr(c, T; drives))
@@ -658,6 +752,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         # kernel)
         # fixed names: the code's hash must not change between builds
         inner = Symbol(:__interior_, rel)
+        spec = all(_speculation_safe, (Enew, Eold, pairbinds...))
         push!(
             body, quote
                 $inner = CorePotts.interior(ctx.lattice, prop.x, $R)
@@ -665,16 +760,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                     ins, sn = CorePotts.neighbor_index(
                         ctx.lattice, prop.x, prop.target, $R, kk, $inner
                     )
-                    if ins
-                        # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
-                        n = @inbounds st.ownership[sn]
-                        w = CorePotts.weight($R, kk)
-                        k_n = Potts._cellkind(st, n)
-                        $(pairbinds...)
-                        n != new && (dH += $Enew)
-                        n != old && (dH -= $Eold)
-                        $surfacc
-                    end
+                    $(_contact_pair(spec, R, Enew, Eold, pairbinds, surfacc))
                 end
             end
         )
