@@ -145,11 +145,11 @@ end
         mcs_bytes(cinteg.cache, cinteg.p, 1)
         @test mcs_bytes(cinteg.cache, cinteg.p, 2) == 0
         # the fused MCS, a device's path (`fused_mcs_kernel!`), forced on the CPU: one
-        # launch, nothing allocated once compiled
+        # launch. No byte check here: the one launch runs every phase, so on a loaded
+        # machine it outlasts the 50 µs spin of KA's wait, whose slow path allocates in the
+        # waiting task. The device item checks that a warm fused step allocates nothing.
         CorePotts._fuse_mcs!(cinteg.cache, CorePotts.nblocks(cinteg.cache.layout))
         @test CorePotts.checkerboard_mcs!(cinteg.cache, cinteg.p, 3) == 1
-        mcs_bytes(cinteg.cache, cinteg.p, 4)
-        @test mcs_bytes(cinteg.cache, cinteg.p, 5) == 0
         CorePotts._fuse_mcs!(cinteg.cache, 0)
         # `init` is not gated: resolving a relation fixes its length K at run time, which is
         # a deliberate one-time function barrier before the (gated) hot loop.

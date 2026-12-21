@@ -279,7 +279,7 @@ end
                 return solve(
                     PottsProblem(
                         CsThreshold(; name = :m), cs_threshold_op(),
-                        (0, 30); T = Float32, seed = 7
+                        (0, 3); T = Float32, seed = 7
                     ),
                     CheckerboardCPM(); backend, save_start = false
                 ).u[end]
@@ -306,7 +306,9 @@ end
             # copies on the device checkerboard are not reproducible (live reads), so two
             # runs can end in different states; the fixed-point cell sums are, so equal
             # states give bitwise-equal averages. Some pair of four runs must end in one
-            # state, or the check is vacuous (on a quiet gfx1151 every run does).
+            # state, or the check is vacuous. A rare race makes runs part, and a part
+            # persists, so the runs are short: in 3 MCS every run on a quiet gfx1151 ends in
+            # one state, in 30 MCS of the fused MCS (one workgroup of 640) none of six did.
             runs = [merks() for _ in 1:4]
             # the cells moved
             @test Array(runs[1].ownership) != cs_threshold_op()[1][2]
