@@ -703,6 +703,11 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
     _ENERGY_CLOCK[] || return _with_energy_clock(() -> _delta_H_expr(c, T; drives))
     rn = getfield(c, :gather_names)
     body = Any[_PROP_LOCALS, :(dH = zero($T))]
+    # the host energy change (`energy_change`, no drives) may be asked about a state without
+    # cell slots. It has only the medium, so every proposal keeps the owner and changes
+    # nothing; the contact reads assume a cell slot (`_slotval`), so return before them.
+    # A sweep never runs ΔH there (it skips `old == new`)
+    drives || pushfirst!(body, :(isempty(st.cell.kind) && return zero($T)))
     surf_rel = getfield(c, :uses_surface) ? :surface : nothing
     fused_surface = false
     if getfield(c, :uses_surface)

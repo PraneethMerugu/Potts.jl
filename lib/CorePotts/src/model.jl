@@ -321,7 +321,10 @@ may narrow it to the relations that its generated copy-step functions read
 ([`copy_step_relations`](@ref)), but only while every copy-step function is its own.
 
 # Arguments
-- `delta_H`: the energy change of accepting `prop`, plus any energy-like drives.
+- `delta_H`: the energy change of accepting `prop`, plus any energy-like drives. The
+  sweep algorithms call the per-copy functions only for a copy that changes the owner
+  (`prop.old != prop.new`), so one of the two is a cell (`≥ 1`) and the state has a cell
+  slot.
 
 # Keywords
 - `commit! = commit_volume!`: the effects of an accepted copy beyond the `ownership`

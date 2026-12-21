@@ -80,8 +80,8 @@ function branchless_problem(dims; kw...)
 end
 
 # one contact term per `form`: those `_speculation_safe` accepts (a fold over cells is read
-# from its snapshot in `st.model`), and those that keep the contact loop's branches (a call
-# that can throw, a registered function)
+# from its snapshot in `st.model`; the clusters of a compartment model), and those that
+# keep the contact loop's branches (a call that can throw, a registered function)
 @potts_model ContactForms begin
     @structural_parameters form = :kinds
     @kinds medium A B
@@ -104,6 +104,10 @@ end
         @energy contacts => J[kind, neighbor_kind] + br_zero(x[owner])
     elseif form === :fold
         @energy contacts => J[kind, neighbor_kind] + 0.1 * sum(x[c] for c in cells(A))
+    elseif form === :cluster
+        @energy contacts => ifelse(
+            cluster[owner] == cluster[neighbor_owner], 1.0, J[kind, neighbor_kind]
+        )
     end
     @sweep Metropolis(; temperature = 5.0)
 end
@@ -190,6 +194,7 @@ end
         @testset "$form" for (form, free) in (
                 :kinds => true, :weighted => true, :quotient => true, :sqrt => false,
                 :log => false, :power => false, :registered => false, :fold => true,
+                :cluster => true,
             )
             @test contact_branchy(ContactForms(; name = :cf, form)) == !free
         end
@@ -256,19 +261,31 @@ end
         @test !occursin("Potts._cellval(st.cell.x, n)", code)
 
         # an all-medium problem has cell columns of length 0. No copy changes an owner
-        # there, so the sweeps never run ΔH, and `energy_change` returns 0 without it (a
-        # read outside a column throws under --check-bounds=yes)
+        # there, so the sweeps never run ΔH, and `energy_change` returns 0 before its
+        # contact reads. The columns are bounds-checked on every read here, whatever
+        # `--check-bounds` is
         σ = zeros(Int32, 12, 12)
         sys = BranchlessContacts(; name = :bc)
         prob = PottsProblem(
             sys, [ownership => σ, kind => Symbol[], :cue => rand(12, 12)], (0, 2)
         )
         @test isempty(prob.u0.cell.kind) && isempty(prob.u0.cell.x)
+        u0 = prob.u0
+        strict = CorePotts.CPMState(
+            u0.ownership, map(c -> c isa Array ? StrictArray(c) : c, u0.cell), u0.site,
+            u0.model, u0.history
+        )
+        @test strict.cell.kind isa StrictArray && strict.cell.x isa StrictArray
         lat = prob.lattice
         for t in (1, 12, 13, 144)
             x = CorePotts.coordinates(lat, t)
             prop = CorePotts.Proposal(t, t, x, 1, Int32(0), Int32(0))
-            @test energy_change(prob, prob.u0, prop) === 0.0
+            @test energy_change(prob, u0, prop) === 0.0
+            @test energy_change(prob, strict, prop) === 0.0
+            @inferred energy_change(prob, strict, prop)
+            # negative control: the sweep's ΔH has no such return (a sweep never calls it
+            # here), and its contact reads leave the empty columns
+            @test_throws BoundsError prob.f.delta_H(strict, prob.p, prop, br_ctx(prob))
         end
         for alg in (SequentialCPM(), CheckerboardCPM())
             @test solve(prob, alg).u[end].ownership == σ
