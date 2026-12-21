@@ -107,11 +107,13 @@ function cp_moments(σ, lat::Lattice{N}, anchor) where {N}
 end
 
 # A tiled state, cells straddling the periodic seam of axis 1, a few cells removed (medium),
-# anchors `off` sites from the cells' centers on axis 1
+# anchors `off` sites from the cells' centers on axis 1. With `boundary`, the lattice's
+# boundaries instead (on a closed axis 1 the shifted cells are cut at the faces)
 function cp_state(
-        dims::NTuple{N}, side, rel; degree, off = 3, sums = true, geometry = Square()
+        dims::NTuple{N}, side, rel; degree, off = 3, sums = true, geometry = Square(),
+        boundary = (Periodic(), ntuple(_ -> Closed(), N - 1)...)
     ) where {N}
-    lat = Lattice(dims; boundary = (Periodic(), ntuple(_ -> Closed(), N - 1)...), geometry)
+    lat = Lattice(dims; boundary, geometry)
     σ, kinds = blocks(dims, side; gap = 0)
     σ = circshift(σ, ntuple(d -> d == 1 ? 2 : 0, N))
     for c in (3, 8)

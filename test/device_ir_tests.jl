@@ -213,8 +213,12 @@ end
 ] begin
     using Potts, PottsModels
     # contact pairs, moments and their anchors (the Zajac term of
-    # gpu_interfaces_tests.jl on a smaller tiling)
+    # gpu_interfaces_tests.jl on a smaller tiling); on a closed lattice the store derives
+    # a partner's slot instead of a scan of its row (`ContactPairs{R, true}`)
     @potts_model DevIrZajac begin
+        @structural_parameters begin
+            boundary = Periodic()
+        end
         @kinds medium cell
         @parameters begin
             λ = 2.0
@@ -222,7 +226,7 @@ end
             J[kind, kind] = [0 8; 8 4]
             α = 1.5
         end
-        @lattice Lattice((24, 24); neighborhood = Moore(1))
+        @lattice Lattice((24, 24); boundary, neighborhood = Moore(1))
         @energy begin
             cells(cell) => λ * (volume - V₀)^2
             contacts => J[kind, neighbor_kind]
@@ -254,6 +258,10 @@ end
             DevIrZajac(; name = :z), [ownership => zσ, kind => fill(:cell, 9)], (0, 10);
             T = Float32
         ),
+        "Zajac term, closed" => PottsProblem(
+            DevIrZajac(; name = :zc, boundary = Closed()),
+            [ownership => zσ, kind => fill(:cell, 9)], (0, 10); T = Float32
+        ),
         "OpenVTReferenceMonolayer" => PottsProblem(
             OpenVTReferenceMonolayer(; name = :r, lattice = (48, 48)),
             openvt_reference_state(; lattice = (48, 48)), (0, 10); T = Float32,
@@ -269,6 +277,10 @@ end
             field_solver = ExplicitEuler(substeps = 1)
         ),
     ]
+    # the closed Zajac problem's store derives the partner's slot; the periodic one scans
+    zs = Dict(problems)
+    @test Potts.CorePotts._closed_pairs(zs["Zajac term, closed"].relations.contact_pairs)
+    @test !Potts.CorePotts._closed_pairs(zs["Zajac term"].relations.contact_pairs)
     backend = PottsDevices.device_backend()
     for (name, prob) in problems
         @testset "$name" begin
