@@ -502,6 +502,17 @@ end
             @test_throws BoundsError cluster_of(cell, 4)       # negative control
             @test_opt cluster_of(cell, Int32(2))
         end
+        @testset "_slot_cluster: no branch, for a column with a slot" begin
+            slot = CorePotts._slot_cluster
+            a = StrictArray(Int32[1, 1, 3])
+            @test slot(a, 0) === Int32(0) && slot(a, Int32(0)) === Int32(0)
+            @test slot(a, 2) === Int32(1) && slot(a, Int32(3)) === Int32(3)
+            @test_throws BoundsError slot(a, 4)                 # negative control
+            # it needs the slot: `cluster_surface_change` returns before its loop when
+            # the state has none (a == b == 0)
+            @test_throws BoundsError slot(StrictArray(Int32[]), 0)
+            @test_opt slot(a, Int32(2))
+        end
 
         lattices = (
             "square, closed" => Lattice((6, 5); boundary = Closed()),
@@ -540,7 +551,8 @@ end
                 s1 = recompute_cluster_surface(σ, cell.cluster.a, lat, r; T = Float64)
                 s2 = recompute_cluster_surface(σ2, cell.cluster.a, lat, r; T = Float64)
                 a, b = cluster_of(cell, prop.old), cluster_of(cell, prop.new)
-                ok(δ, k) = k == 0 || isapprox(δ, a == b ? 0.0 : s2[k] - s1[k]; atol = 1.0e-4)
+                ok(δ, k) =
+                    k == 0 || isapprox(δ, a == b ? 0.0 : s2[k] - s1[k]; atol = 1.0e-4)
                 brute += ok(δ[1], a) && ok(δ[2], b)
             end
             # every trial agrees with both oracles: bitwise with the loop that skips the

@@ -5,6 +5,7 @@
 # surface are trackers indexed by cluster id; `EVENT_DIVIDE_CLUSTER` divides a
 # cluster as a unit.
 
+# bounds: c is a cell id from σ or a copy proposal, ≤ capacity
 """
     cluster_of(cell, c) -> Int32
 
@@ -35,18 +36,12 @@ See also [`same_cluster`](@ref), [`init_clusters`](@ref).
     This name is experimental: it can change or be removed in any 0.x release, without
     deprecation. The Experimental API page of the Potts docs lists every experimental name.
 """
-@inline function cluster_of(cell, c)
-    a = cell.cluster
-    # a state without cell slots has only the medium (c == 0)
-    isempty(a) && return zero(eltype(a))
-    return _slot_cluster(a, c)
-end
+@inline cluster_of(cell, c) = c == 0 ? Int32(0) : @inbounds cell.cluster[c]
 
-# `cluster_of` in a state with at least one cell slot, which the caller proves: no branch.
-# The read takes slot max(c, 1) and selects the medium's 0 after it: a branch and its
-# dependent load cost a memory round trip on a GPU. The emptiness test of `cluster_of` is
-# a branch too, around the load, and in a loop it keeps the loads of different neighbors
-# from being in flight at once (ISA-measured)
+# `cluster_of` in a state with at least one cell slot, which the caller proves: the read
+# takes slot max(c, 1) and selects the medium's 0 after it, without a branch on c
+# (`cluster_of` branches before its load). In a loop over neighbors, this lets their loads
+# be in flight at once
 @inline function _slot_cluster(a, c)
     # bounds: c is a cell id from σ or a copy proposal, 0 ≤ c ≤ capacity = length(a), and
     # length(a) ≥ 1 (the caller), so slot max(c, 1) is in 1:length(a)

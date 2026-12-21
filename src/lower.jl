@@ -714,8 +714,6 @@ Base.@propagate_inbounds function Base.getindex(v::_CellLagView, d::Integer, c::
     end
 end
 Base.eltype(::Type{<:_CellLagView{R}}) where {R} = eltype(R)
-# whether the state has no cell slots (`_cellval` reads no slot then)
-Base.isempty(v::_CellLagView) = isempty(v.now)
 
 # the first lag of a window sum, promoted as the sum's `+` promotes it
 @inline _window_start(x) = x + zero(x)
@@ -972,33 +970,24 @@ function _is_site_position(x)
     return i !== nothing && i.role === :builtin && i.name === :position
 end
 
-"""
-Value of a cell array at `c`, zero for the medium (`c == 0`).
-
-A state without cell slots has only the medium: the value is zero there. Otherwise the read
-is `_slotval`'s.
-"""
-@inline function _cellval(a, c)
-    isempty(a) && return zero(eltype(a))
-    return _slotval(a, c)
-end
-"""Kind of cell `c` (`0` for the medium), read as `_cellval` reads."""
-@inline function _cellkind(st, c)
-    isempty(st.cell.kind) && return Int32(0)
-    return _slotkind(st, c)
-end
+# bounds: c ≠ 0 is a cell id from σ or a copy, ≤ capacity = length(a)
+"""Value of a cell array at `c`, zero for the medium (`c == 0`)."""
+@inline _cellval(a, c) = c == 0 ? zero(eltype(a)) : @inbounds a[c]
+# bounds: c ≠ 0 is a cell id from σ or a copy, ≤ capacity
+"""Kind of cell `c` (`0` for the medium)."""
+@inline _cellkind(st, c) = c == 0 ? Int32(0) : Int32(@inbounds st.cell.kind[c])
 
 """
 Value of a cell array at `c`, zero for the medium (`c == 0`), in a state with at least one
 cell slot.
 
-The read takes slot `max(c, 1)` and selects the medium's zero after it, without a branch: a
-branch and its dependent load cost a memory round trip on a GPU. The emptiness test of
-`_cellval` is a branch too, around the load, and in the contact loop it keeps the loads of
-different neighbors from being in flight at once (ISA-measured). Code lowered for a contact
-pair reads with this: it runs for a pair of two different owners (`total_energy`) or within
-a copy, whose old and new owners differ (every sweep skips a copy of an owner onto
-itself). Either way one of the owners is a cell id ≥ 1, so the state has a slot.
+The read takes slot `max(c, 1)` and selects the medium's zero after it, without a branch on
+`c` (`_cellval` branches before its load). In the contact loop without branches
+(`_contact_pair`), this lets the loads of different neighbors be in flight at once. Code
+lowered for a contact pair reads with this: it runs for a pair of two different owners
+(`total_energy`) or within a copy, whose old and new owners differ (every sweep skips a
+copy of an owner onto itself). Either way one of the owners is a cell id ≥ 1, so the
+state has a slot.
 """
 @inline function _slotval(a, c)
     # bounds: c is a cell id from σ or a copy, 0 ≤ c ≤ capacity = length(a), and
@@ -1009,8 +998,8 @@ end
 """Kind of cell `c` (`0` for the medium), read as `_slotval` reads."""
 @inline _slotkind(st, c) = Int32(_slotval(st.cell.kind, c))
 
-# The reads of cell values and kinds in code lowered with `env`: without the emptiness test
-# in code for a contact pair (`_slotval`)
+# The reads of cell values and kinds in code lowered with `env`: without a branch in code
+# for a contact pair (`_slotval`)
 _cellread(env::LowerEnv) = env.mode === :contact ? :(Potts._slotval) : :(Potts._cellval)
 _kindread(env::LowerEnv) = env.mode === :contact ? :(Potts._slotkind) : :(Potts._cellkind)
 

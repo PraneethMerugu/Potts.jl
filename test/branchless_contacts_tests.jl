@@ -1,6 +1,6 @@
-# The contact loop without branches (`_contact_pair`) and the medium reads without a branch
-# on the cell id (`_cellval`, `_cellkind`, `CorePotts.cluster_of`): exact ΔH, the forms that
-# keep their branches, and no read outside a cell column.
+# The contact loop with `ifelse` (`_contact_pair`), with or without its `if ins`, and the
+# medium reads without a branch on the cell id (`_slotval`, `_slotkind`): exact ΔH, the form
+# each contact term gets, and no read outside a cell column.
 
 @testsetup module BranchlessSetup
 using Potts, Test
@@ -24,7 +24,8 @@ Symbolics.@register_symbolic br_zero(v)
 
 # a pair term that is NaN (0 / 0) for the medium on both sides, a pair that never interacts
 # and that the loop without branches evaluates and discards; `cue′` reads the target itself
-# for a neighbor outside a closed face
+# for a neighbor outside a closed face. `simple`: a kind table only, whose loop keeps its
+# `if ins` (`_contact_pair`)
 @potts_model BranchlessContacts begin
     @structural_parameters begin
         dims = (12, 12)
@@ -32,6 +33,7 @@ Symbolics.@register_symbolic br_zero(v)
         boundary = Closed()
         near = Moore(1)
         branches = false
+        simple = false
     end
     @kinds medium A B
     @parameters begin
@@ -43,7 +45,17 @@ Symbolics.@register_symbolic br_zero(v)
         cue(site) = 0.0
     end
     @lattice Lattice(dims; geometry, boundary, neighborhood = near)
-    if branches
+    if simple && branches
+        @energy begin
+            cells(A, B) => (volume - 9)^2
+            contacts => J[kind, neighbor_kind] + br_zero(cue)
+        end
+    elseif simple
+        @energy begin
+            cells(A, B) => (volume - 9)^2
+            contacts => J[kind, neighbor_kind]
+        end
+    elseif branches
         @energy begin
             cells(A, B) => (volume - 9)^2 + 0.3 * (surface - 12)^2
             contacts => J[kind, neighbor_kind] +
@@ -81,7 +93,9 @@ end
 
 # one contact term per `form`: those `_speculation_safe` accepts (a fold over cells is read
 # from its snapshot in `st.model`; the clusters of a compartment model), and those that
-# keep the contact loop's branches (a call that can throw, a registered function)
+# keep the contact loop's branches (a call that can throw, a registered function). Of the
+# first, a term that branches or reads a cell column, or a fused surface change, drops the
+# loop's `if ins`
 @potts_model ContactForms begin
     @structural_parameters form = :kinds
     @kinds medium A B
@@ -108,6 +122,12 @@ end
         @energy contacts => ifelse(
             cluster[owner] == cluster[neighbor_owner], 1.0, J[kind, neighbor_kind]
         )
+    elseif form === :surface
+        # a kind table, with the surface change fused into the contact loop
+        @energy begin
+            cells(A, B) => 0.3 * (surface - 12)^2
+            contacts => J[kind, neighbor_kind]
+        end
     end
     @sweep Metropolis(; temperature = 5.0)
 end
@@ -118,7 +138,13 @@ function branchy(ex)
     ex.head === :if && ex.args[1] === :ins && return true
     return any(branchy, ex.args)
 end
-contact_branchy(sys) = branchy(Potts.generated_code(sys).delta_H)
+# the form of the contact loop (`_contact_pair`): `:branches` (`&&` in `if ins`),
+# `:keep_ins` (`ifelse` in `if ins`) or `:no_ins` (`ifelse`, no `if ins`)
+function loop_form(sys)
+    ex = Potts.generated_code(sys).delta_H
+    occursin("ˍenew", string(ex)) || return :branches
+    return branchy(ex) ? :keep_ins : :no_ins
+end
 
 function br_ctx(prob)
     return (; lattice = prob.lattice, contact = prob.contact, prob.relations...)
@@ -173,31 +199,44 @@ end
                 ("hexagonal, closed", (12, 12), (; geometry = Hexagonal(), near = Hex(1))),
                 ("3D, closed", (7, 7, 7), (;)),
             )
-            prob, sys = branchless_problem(dims; kw...)
-            ref, rsys = branchless_problem(dims; branches = true, kw...)
-            @test !contact_branchy(sys) && contact_branchy(rsys)
-            r = every_copy(prob, ref)
-            # ΔH is the value of the loop with branches, bit for bit; finite although the
-            # discarded medium-medium term is NaN; and equal to H(after) − H(before)
-            @test r.n > 500 && r.same == r.n && r.finite == r.n
-            @test r.worst < 1.0e-9
+            # every term (cell values, a site value pair) drops `if ins`; a kind table
+            # alone keeps it
+            @testset "$(simple ? "kind table" : "cell values")" for simple in (false, true)
+                prob, sys = branchless_problem(dims; simple, kw...)
+                ref, rsys = branchless_problem(dims; branches = true, simple, kw...)
+                @test loop_form(sys) === (simple ? :keep_ins : :no_ins)
+                @test loop_form(rsys) === :branches
+                r = every_copy(prob, ref)
+                # ΔH is the value of the loop with branches, bit for bit; finite although
+                # the discarded medium-medium term is NaN; and equal to H(after) − H(before)
+                @test r.n > 500 && r.same == r.n && r.finite == r.n
+                @test r.worst < 1.0e-9
+            end
         end
     end
 end
 
-@testitem "branch-free contact loop: the forms that keep their branches" setup = [
+@testitem "branch-free contact loop: the form of each contact term" setup = [
     BranchlessSetup,
 ] tags = [:potts, :symbolic] begin
     using Potts
     using Potts: CorePotts
-    @testset "branch-free contact loop: the forms that keep their branches" begin
-        @testset "$form" for (form, free) in (
-                :kinds => true, :weighted => true, :quotient => true, :sqrt => false,
-                :log => false, :power => false, :registered => false, :fold => true,
-                :cluster => true,
+    @testset "branch-free contact loop: the form of each contact term" begin
+        @testset "$form" for (form, shape) in (
+                :kinds => :keep_ins, :weighted => :keep_ins, :fold => :keep_ins,
+                :quotient => :no_ins, :cluster => :no_ins, :surface => :no_ins,
+                :sqrt => :branches, :log => :branches, :power => :branches,
+                :registered => :branches,
             )
-            @test contact_branchy(ContactForms(; name = :cf, form)) == !free
+            @test loop_form(ContactForms(; name = :cf, form)) === shape
         end
+        # the terms that drop the loop's `if ins`: a branch or a read of a cell column
+        has = Potts._has_branch_or_cellread
+        @test !has(:(@inbounds p.J[Int(k_new) + 1, Int(k_n) + 1])) && !has(:(w * 3.0))
+        @test has(:(Potts._slotval(st.cell.x, n))) && has(:(Potts._slotkind(st, r)))
+        @test has(:(Potts._slotval(st.cell.cluster, n) == 1))
+        @test has(Expr(:call, ifelse, :a, :b, :c)) && has(:(ifelse(a, b, c)))
+        @test has(:(a && b)) && has(:(a || b)) && has(:(a ? b : c))
         safe = Potts._speculation_safe
         @test safe(:(@inbounds p.J[Int(k_new) + 1, Int(k_n) + 1]))
         x, c = :(Potts._cellval(st.cell.x, n)), :(CorePotts.cluster_of(st.cell, n))

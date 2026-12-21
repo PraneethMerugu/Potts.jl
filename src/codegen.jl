@@ -659,16 +659,42 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
     return _replace_live(_unwrap(Ea), sub), _replace_live(_unwrap(E), sub), binds
 end
 
+# Whether contact energy code `ex` branches (`if`, `&&`, `||`, `ifelse`) or reads a cell
+# column (a cell value, kind or cluster): the forms whose loads or branches the contact
+# loop without `if ins` hides behind those of other neighbors (`_contact_pair`)
+const _CELL_READS = (
+    "Potts._slotval", "Potts._slotkind", "Potts._cellval", "Potts._cellkind",
+    "CorePotts.cluster_of", "CorePotts.same_cluster", "CorePotts._slot_cluster",
+)
+function _has_branch_or_cellread(ex)
+    ex isa Expr || return false
+    ex.head in (:if, :elseif, :&&, :||) && return true
+    if ex.head === :call
+        f = ex.args[1]
+        (f === :ifelse || f === ifelse) && return true
+        f isa Expr && string(f) in _CELL_READS && return true
+    end
+    return any(_has_branch_or_cellread, ex.args)
+end
+
 # The body of the contact loop for neighbor `kk` (`ins`, `sn` from
 # `CorePotts.neighbor_index`). A pair adds `Enew` unless the neighbor is the new owner and
-# subtracts `Eold` unless it is the old owner. When every term is `_speculation_safe`
-# (`spec`), the loop has no branch: a neighbor that does not interact reads the target
-# itself (`sn == target`), and `ifelse` adds 0 for each term that does not apply, so the
-# loads of all neighbors can be in flight at once (a branch and its dependent loads cost a
-# memory round trip each on a GPU). The sums are exact: `dH` and the surface changes start
-# at +0 and are never -0, so adding 0 leaves them unchanged, and `ifelse` discards a NaN
-# or Inf of a term that does not apply. The loop runs within a copy (`old != new`), so the
-# state has a cell slot and the cell values are read without an emptiness test (`_slotval`).
+# subtracts `Eold` unless it is the old owner. The loop runs within a copy (`old != new`),
+# so the state has a cell slot and the cell values are read without a branch on the cell
+# id (`_slotval`).
+#
+# When every term is `_speculation_safe` (`spec`), the terms are added with `ifelse`, which
+# adds 0 for a term that does not apply, instead of `&&`. The sums are exact: `dH` and the
+# surface changes start at +0 and are never -0, so adding or subtracting 0 leaves them
+# unchanged (the sum is bit for bit the one with branches), and `ifelse` discards a NaN or
+# Inf of a term that does not apply.
+#
+# The loop also drops its `if ins` (`drop_ins`) when a term branches or reads a cell
+# column, or the surface change is fused: a neighbor that does not interact reads the target
+# itself (`sn == target`) with weight 0, so the loads of all neighbors can be in flight at
+# once (a branch and its dependent loads cost a memory round trip each on a GPU). For a
+# plain kind table (`J[kind, neighbor_kind]`) the work saved is less than the reads of a
+# neighbor that does not interact, measured on the CPU: those keep `if ins`.
 function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
     spec || return quote
         if ins
@@ -680,6 +706,21 @@ function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
             n != new && (dH += $Enew)
             n != old && (dH -= $Eold)
             $surfacc
+        end
+    end
+    drop_ins = surfacc !== nothing || _has_branch_or_cellread(Enew) ||
+        _has_branch_or_cellread(Eold)
+    drop_ins || return quote
+        if ins
+            # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
+            n = @inbounds st.ownership[sn]
+            w = CorePotts.weight($R, kk)
+            k_n = Potts._slotkind(st, n)
+            $(pairbinds...)
+            ˍenew = $Enew
+            ˍeold = $Eold
+            dH += ifelse(n != new, ˍenew, zero(ˍenew))
+            dH -= ifelse(n != old, ˍeold, zero(ˍeold))
         end
     end
     return quote
