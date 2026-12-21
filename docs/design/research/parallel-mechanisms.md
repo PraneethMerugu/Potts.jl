@@ -710,8 +710,9 @@ replaces the plan's "typed error at the next sync". A decision is recorded at me
   lockless checkerboard and plain loads on `SequentialCPM`; the commit keeps `monotonic`
   loads, the compare-and-swap and atomic adds. An `unordered` load never gives a torn
   word or `undef`, but it does not keep the per-location order of a `monotonic` load, and
-  on ROCm it can hit a stale L0 line from earlier in the phase. That is the risk class of
-  the plain tracker reads below (D-370, #200). A read can see
+  on ROCm it can hit a stale L0 line from earlier in the phase. GPUCompiler makes it a
+  plain load for SPIR-V (the CPU checkerboard on PoCL) and Metal. That is the risk class
+  of the plain tracker reads below (D-370, #200). A read can see
   a slot of count 0, a count and sums from different moments, and slots in insert order.
   `pair_point` reads the count once and gives the zero offset for a count of 0, so a ΔH
   stays finite.

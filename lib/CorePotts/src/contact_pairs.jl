@@ -36,8 +36,11 @@
 # (`_store_load`); on `SequentialCPM` one copy runs at a time, and they are plain loads. An
 # `unordered` load of an Int32 entry gives a value that a write stored there, never a torn
 # word and never LLVM's `undef` (the result of a plain load that races a write), and LLVM
-# does not split it or load it again. It does not order the loads of one entry: two loads
-# of a slot in one copy step can see its writes out of order, and LLVM can reorder them.
+# does not split it or load it again. GPUCompiler turns `unordered` loads into plain loads
+# for SPIR-V (KernelAbstractions' CPU backend, PoCL) and Metal, so there they are plain
+# loads, as the copy step's tracker reads are everywhere (#200). No load of the copy step
+# orders the loads of one entry: two loads of a slot in one copy step can see its writes
+# out of order, and the compiler can reorder them.
 # On ROCm the load can hit a line of the compute unit's L0 cache that was filled earlier in
 # the phase (`global_load` without `glc`; a `monotonic` load bypasses the L0). So a read can
 # miss a commit of the same phase, as a read of the live state may (D-370), and as the copy
@@ -533,9 +536,9 @@ compaction after the sweep. It works on the device and on the host.
 # Reads during a sweep
 Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
 A slot may hold a count of 0 until the compaction after the sweep. On `CheckerboardCPM`,
-another work item may change a slot while it is read: each id, count and sum is read whole
-(an `unordered` atomic load, never a torn value), but a count and its sums are not read
-together, and a read can miss a commit of the same phase. The slot order follows the
+another work item may change a slot while it is read: each id, count and sum is read whole,
+in one 32-bit load, but a count and its sums are not read together, and a read can miss a
+commit of the same phase. The slot order follows the
 order of the inserts, so it can differ between runs and backends; look partners up by
 number, not by slot. Between sweeps the rows are compacted and exact.
 
@@ -584,9 +587,9 @@ they do not touch, or if `c` or `n` is the medium). It works on the device and o
 # Reads during a sweep
 Read in the copy step (`delta_H`), the store holds the copies committed so far in the MCS.
 A slot may hold a count of 0 until the compaction after the sweep. On `CheckerboardCPM`,
-another work item may change a slot while it is read: each id, count and sum is read whole
-(an `unordered` atomic load, never a torn value), but a count and its sums are not read
-together, and a read can miss a commit of the same phase. The slot order follows the
+another work item may change a slot while it is read: each id, count and sum is read whole,
+in one 32-bit load, but a count and its sums are not read together, and a read can miss a
+commit of the same phase. The slot order follows the
 order of the inserts, so it can differ between runs and backends; look partners up by
 number, not by slot. Between sweeps the rows are compacted and exact.
 
