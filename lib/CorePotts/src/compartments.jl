@@ -37,13 +37,19 @@ See also [`same_cluster`](@ref), [`init_clusters`](@ref).
 """
 @inline function cluster_of(cell, c)
     a = cell.cluster
-    # a state without cell slots has only the medium (c == 0). The branch is uniform
-    # (one array), so it costs no load and no divergence
+    # a state without cell slots has only the medium (c == 0)
     isempty(a) && return zero(eltype(a))
+    return _slot_cluster(a, c)
+end
+
+# `cluster_of` in a state with at least one cell slot, which the caller proves: no branch.
+# The read takes slot max(c, 1) and selects the medium's 0 after it: a branch and its
+# dependent load cost a memory round trip on a GPU. The emptiness test of `cluster_of` is
+# a branch too, around the load, and in a loop it keeps the loads of different neighbors
+# from being in flight at once (ISA-measured)
+@inline function _slot_cluster(a, c)
     # bounds: c is a cell id from σ or a copy proposal, 0 ≤ c ≤ capacity = length(a), and
-    # length(a) ≥ 1, so slot max(c, 1) is in 1:length(a). The read needs no branch on c,
-    # and the medium's 0 is selected after it: a branch and its dependent load cost a
-    # memory round trip on a GPU
+    # length(a) ≥ 1 (the caller), so slot max(c, 1) is in 1:length(a)
     v = @inbounds a[max(c, one(c))]
     return ifelse(c == zero(c), zero(v), v)
 end
@@ -337,6 +343,8 @@ See also [`cluster_surface_delta`](@ref), [`commit_cluster_surface!`](@ref).
     a, b = cluster_of(cell, prop.old), cluster_of(cell, prop.new)
     δa = zero(T)
     δb = δa
+    # a state without cell slots has only the medium, so a == b == 0 there. Past this
+    # test, a or b is a cluster id ≥ 1, and the cluster column has a slot
     a == b && return δa, δb
     for k in 1:length(relation)
         # bounds: k ≤ length(relation); inside sites have linear indices ≤ nsites
@@ -345,8 +353,8 @@ See also [`cluster_surface_delta`](@ref), [`commit_cluster_surface!`](@ref).
         # ±0: no branch, so the reads of all neighbors can be in flight at once. The sums
         # are exact: neither sum is ever -0, so adding ±0 leaves it unchanged
         s = ifelse(inside, linear_index(ctx.lattice, y), prop.target)
-        # bounds: s is an inside neighbor or the target, ≤ nsites
-        n = cluster_of(cell, @inbounds σ[s])
+        # bounds: s is an inside neighbor or the target, ≤ nsites; the column has a slot
+        n = _slot_cluster(cell.cluster, @inbounds σ[s])
         w = ifelse(inside, T(weight(relation, k)), zero(T))
         δa += ifelse(n == a, w, -w)
         δb += ifelse(n == b, -w, w)

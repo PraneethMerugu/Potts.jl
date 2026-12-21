@@ -235,8 +235,29 @@ end
         lag = Potts._CellLagView(none, Int32[], Int32[], none, 0)
         @test Potts._cellval(lag, 0) === 0.0f0
 
-        # an all-medium problem has cell columns of length 0: ΔH and runs read no slot
-        # (a read outside a column throws under --check-bounds=yes)
+        # the reads of contact code: no emptiness test, for a state with a cell slot
+        @test Potts._slotval(a, 0) === 0.0 && Potts._slotval(a, Int32(0)) === 0.0
+        @test Potts._slotval(a, Int32(2)) === 3.0
+        @test Potts._slotkind(st, 0) === Int32(0)
+        @test Potts._slotkind(st, Int32(1)) === Int32(2)
+        @test_throws BoundsError Potts._slotval(a, 3)     # negative control
+        # (they need the slot: a state without one has no copy, so no contact code runs)
+        @test_throws BoundsError Potts._slotval(StrictArray(Float64[]), 0)
+        env(mode) = Potts.LowerEnv(Float64, mode, Dict{Symbol, Any}(), Dict{Any, Symbol}())
+        @test Potts._cellread(env(:contact)) == :(Potts._slotval)
+        @test Potts._kindread(env(:contact)) == :(Potts._slotkind)
+        for mode in (:site, :cell, :proposal, :model)
+            @test Potts._cellread(env(mode)) == :(Potts._cellval)
+            @test Potts._kindread(env(mode)) == :(Potts._cellkind)
+        end
+        code = string(Potts.generated_code(BranchlessContacts(; name = :bc)).delta_H)
+        @test occursin("Potts._slotkind(st, n)", code)
+        @test occursin("Potts._slotval(st.cell.x, n)", code)
+        @test !occursin("Potts._cellval(st.cell.x, n)", code)
+
+        # an all-medium problem has cell columns of length 0. No copy changes an owner
+        # there, so the sweeps never run ΔH, and `energy_change` returns 0 without it (a
+        # read outside a column throws under --check-bounds=yes)
         σ = zeros(Int32, 12, 12)
         sys = BranchlessContacts(; name = :bc)
         prob = PottsProblem(

@@ -556,7 +556,8 @@ const _SPECULATION_SAFE_NAMES = (
 # qualified helpers (`Potts._cellval`, …): reads with a bounds proof for every cell id in
 # `0:capacity` and site in `1:nsites`, and conversions that cannot throw
 const _SPECULATION_SAFE_HELPERS = (
-    "Potts._cellval", "Potts._cellkind", "Potts._tofloat", "Potts._nonzero",
+    "Potts._cellval", "Potts._cellkind", "Potts._slotval", "Potts._slotkind",
+    "Potts._tofloat", "Potts._nonzero",
     "Potts._coarse_site", "Potts._LagView", "Potts._CellLagView", "Potts._window_start",
     "Potts.LatticeFields.Compile.powi", "CorePotts.cluster_of", "CorePotts.same_cluster",
     "CorePotts.owner_kind", "CorePotts.weight",
@@ -590,7 +591,8 @@ end
 
 _is_kind_code(x) = x isa Integer || x in (:k_new, :k_old, :k_n) || (
     x isa Expr && x.head === :call && x.args[1] isa Expr &&
-        string(x.args[1]) in ("Potts._cellkind", "CorePotts.owner_kind") &&
+        string(x.args[1]) in
+        ("Potts._cellkind", "Potts._slotkind", "CorePotts.owner_kind") &&
         all(_speculation_safe, x.args[2:end])
 )
 
@@ -665,14 +667,15 @@ end
 # loads of all neighbors can be in flight at once (a branch and its dependent loads cost a
 # memory round trip each on a GPU). The sums are exact: `dH` and the surface changes start
 # at +0 and are never -0, so adding 0 leaves them unchanged, and `ifelse` discards a NaN
-# or Inf of a term that does not apply.
+# or Inf of a term that does not apply. The loop runs within a copy (`old != new`), so the
+# state has a cell slot and the cell values are read without an emptiness test (`_slotval`).
 function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
     spec || return quote
         if ins
             # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
             n = @inbounds st.ownership[sn]
             w = CorePotts.weight($R, kk)
-            k_n = Potts._cellkind(st, n)
+            k_n = Potts._slotkind(st, n)
             $(pairbinds...)
             n != new && (dH += $Enew)
             n != old && (dH -= $Eold)
@@ -685,7 +688,7 @@ function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
         n = @inbounds st.ownership[sn]
         ˍw = CorePotts.weight($R, kk)
         w = ifelse(ins, ˍw, zero(ˍw))
-        k_n = Potts._cellkind(st, n)
+        k_n = Potts._slotkind(st, n)
         $(pairbinds...)
         ˍenew = $Enew
         ˍeold = $Eold
@@ -2245,11 +2248,13 @@ function _reads_own_only(ex, writes)
             return
         elseif x.head === :ref && length(x.args) == 2 && own(x.args[1], x.args[2])
             return
-        elseif x.head === :call && string(x.args[1]) == "Potts._cellval" &&
+        elseif x.head === :call &&
+                string(x.args[1]) in ("Potts._cellval", "Potts._slotval") &&
                 length(x.args) == 3 &&
                 own(x.args[2], x.args[3])
             return
-        elseif x.head === :call && string(x.args[1]) == "Potts._cellkind" &&
+        elseif x.head === :call &&
+                string(x.args[1]) in ("Potts._cellkind", "Potts._slotkind") &&
                 length(x.args) == 3 && x.args[2] === :st
             :kind in writes && (ok[] = false)
             visit(x.args[3])
@@ -2462,7 +2467,8 @@ function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
                     length(x.args) >= 2 && leaf(x.args[2]) !== nothing
                 foreach(visit, x.args[3:end])           # the shape only
             elseif x.head === :call &&
-                    string(x.args[1]) in ("Potts._cellkind", "CorePotts.owner_kind") &&
+                    string(x.args[1]) in
+                    ("Potts._cellkind", "Potts._slotkind", "CorePotts.owner_kind") &&
                     length(x.args) >= 2 && x.args[2] === :st
                 push!(parts[:cell], :kind)
                 string(x.args[1]) == "CorePotts.owner_kind" && (σ[] = true)

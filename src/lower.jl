@@ -220,7 +220,8 @@ function lower(x, env::LowerEnv)
         haskey(env.bind, :__cell) ||
             throw(PottsCompileError("`integral(x)` is per cell: use it in cell updates, \
                 division conditions or observed quantities"))
-        return :(Potts._cellval(st.cell.$(_integral_name(args[1])), $(env.bind[:__cell])))
+        col = _integral_name(args[1])
+        return :($(_cellread(env))(st.cell.$col, $(env.bind[:__cell])))
     end
     # the E7 geometry helpers (D-243)
     if op === cluster_integral_sum
@@ -434,7 +435,7 @@ function _lower_named(x, i::Entity, env::LowerEnv)
         haskey(env.bind, :__cell) ||
             throw(PottsCompileError("cell variable `$(i.name)` needs a cell: write \
                 `$(i.name)[new]` or `$(i.name)[owner[target]]`"))
-        return :(Potts._cellval(st.cell.$(i.name), $(env.bind[:__cell])))
+        return :($(_cellread(env))(st.cell.$(i.name), $(env.bind[:__cell])))
     elseif r === :model
         # bounds: every model column has one entry
         return :(@inbounds st.model.$(i.name)[1])
@@ -448,7 +449,7 @@ function _lower_named(x, i::Entity, env::LowerEnv)
         haskey(env.bind, :__cell) ||
             throw(PottsCompileError("`count(… for _ in contacts)` is per cell: use it in \
                 cell updates, division conditions or observed quantities"))
-        return :($(env.T)(Potts._cellval(st.cell.$(i.name), $(env.bind[:__cell]))))
+        return :($(env.T)($(_cellread(env))(st.cell.$(i.name), $(env.bind[:__cell]))))
     end
     throw(PottsCompileError("cannot lower `$x` (role $r)"))
 end
@@ -974,25 +975,44 @@ end
 """
 Value of a cell array at `c`, zero for the medium (`c == 0`).
 
-The read takes slot `max(c, 1)` and selects the medium's zero after it, without a branch on
-`c` (a branch and its dependent load cost a memory round trip on a GPU). The only branch is
-on an empty array (a state without cell slots), which is the same for every site.
+A state without cell slots has only the medium: the value is zero there. Otherwise the read
+is `_slotval`'s.
 """
 @inline function _cellval(a, c)
     isempty(a) && return zero(eltype(a))
-    # bounds: c is a cell id from σ or a copy, 0 ≤ c ≤ capacity = length(a), and
-    # length(a) ≥ 1, so slot max(c, 1) is in 1:length(a)
-    v = @inbounds a[max(c, one(c))]
-    return ifelse(c == zero(c), zero(v), v)
+    return _slotval(a, c)
 end
 """Kind of cell `c` (`0` for the medium), read as `_cellval` reads."""
 @inline function _cellkind(st, c)
-    a = st.cell.kind
-    isempty(a) && return Int32(0)
-    # bounds: as in `_cellval`: 0 ≤ c ≤ capacity = length(a) and length(a) ≥ 1
-    v = Int32(@inbounds a[max(c, one(c))])
-    return ifelse(c == zero(c), Int32(0), v)
+    isempty(st.cell.kind) && return Int32(0)
+    return _slotkind(st, c)
 end
+
+"""
+Value of a cell array at `c`, zero for the medium (`c == 0`), in a state with at least one
+cell slot.
+
+The read takes slot `max(c, 1)` and selects the medium's zero after it, without a branch: a
+branch and its dependent load cost a memory round trip on a GPU. The emptiness test of
+`_cellval` is a branch too, around the load, and in the contact loop it keeps the loads of
+different neighbors from being in flight at once (ISA-measured). Code lowered for a contact
+pair reads with this: it runs for a pair of two different owners (`total_energy`) or within
+a copy, whose old and new owners differ (every sweep skips a copy of an owner onto
+itself). Either way one of the owners is a cell id ≥ 1, so the state has a slot.
+"""
+@inline function _slotval(a, c)
+    # bounds: c is a cell id from σ or a copy, 0 ≤ c ≤ capacity = length(a), and
+    # length(a) ≥ 1 (the caller), so slot max(c, 1) is in 1:length(a)
+    v = @inbounds a[max(c, one(c))]
+    return ifelse(c == zero(c), zero(v), v)
+end
+"""Kind of cell `c` (`0` for the medium), read as `_slotval` reads."""
+@inline _slotkind(st, c) = Int32(_slotval(st.cell.kind, c))
+
+# The reads of cell values and kinds in code lowered with `env`: without the emptiness test
+# in code for a contact pair (`_slotval`)
+_cellread(env::LowerEnv) = env.mode === :contact ? :(Potts._slotval) : :(Potts._cellval)
+_kindread(env::LowerEnv) = env.mode === :contact ? :(Potts._slotkind) : :(Potts._cellkind)
 
 # ---------------------------------------------------------------------------------------
 # Cell references (R6; D-066 item 5, D-231)
@@ -1510,7 +1530,7 @@ function _lower_at(args, env)
         s === :site &&
             throw(PottsCompileError("cell variable `$(i.name)` indexed by a site; use \
                 `$(i.name)[owner[s]]`"))
-        return :(Potts._cellval(st.cell.$(i.name), $j))
+        return :($(_cellread(env))(st.cell.$(i.name), $j))
     elseif i.role === :builtin
         i.name === :owner && return :(@inbounds st.ownership[$j])
         if i.name === :position
@@ -1550,15 +1570,16 @@ function _lower_at(args, env)
                     j === c && return k
                 end
             end
-            s === :cell && return :(Potts._cellkind(st, $j))
+            s === :cell && return :($(_kindread(env))(st, $j))
             throw(PottsCompileError("`kind[…]` needs a site (`source`, `target`) or a \
                 cell (`new`, `owner[s]`)"))
         end
         # a link or angle term after the copy: the value after it (`_after_copy_binds`)
         i.name in (:volume, :surface) && haskey(env.bind, :__after_cell) &&
             return env.bind[:__after_cell](i.name, j)
-        i.name === :volume && return :($(env.T)(Potts._cellval(st.cell.volume, $j)))
-        i.name in (:surface, :generation) && return :(Potts._cellval(st.cell.$(i.name), $j))
+        i.name === :volume && return :($(env.T)($(_cellread(env))(st.cell.volume, $j)))
+        i.name in (:surface, :generation) &&
+            return :($(_cellread(env))(st.cell.$(i.name), $j))
         if i.name === :birth
             s === :site &&
                 throw(PottsCompileError("`birth[…]` needs a cell (`old`, `new`, a \
@@ -1569,18 +1590,19 @@ function _lower_at(args, env)
             s === :site &&
                 throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
                     `owner[s]`), not a site"))
-            return :($(env.T)(Potts._cellval(st.cell.$(_euler_column(i.name)), $j)))
+            return :($(env.T)($(_cellread(env))(st.cell.$(_euler_column(i.name)), $j)))
         end
         if i.name in _PIECES_NAMES
             s === :site &&
                 throw(PottsCompileError("`$(i.name)[…]` needs a cell (`old`, `new`, \
                     `owner[s]`), not a site"))
-            return :($(env.T)(Potts._cellval(st.cell.$(_pieces_column(i.name)), $j)))
+            return :($(env.T)($(_cellread(env))(st.cell.$(_pieces_column(i.name)), $j)))
         end
         if i.name === :cluster
             s === :site &&
                 throw(PottsCompileError("`cluster[…]` needs a cell; write \
                     `cluster[owner[s]]`"))
+            env.mode === :contact && return :(Potts._slotval(st.cell.cluster, $j))
             return :(CorePotts.cluster_of(st.cell, $j))
         end
         if i.name in _SHAPE_NAMES

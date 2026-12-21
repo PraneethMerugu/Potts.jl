@@ -2299,7 +2299,12 @@ drives.
 See also [`total_energy`](@ref).
 """
 function energy_change(prob::CorePotts.PottsProblem, u, prop)
-    return prob.f.sys.delta_E(u, prob.p, prop, _host_ctx(prob))
+    info = prob.f.sys
+    # a state without cell slots has only the medium, so `prop` keeps the owner. The
+    # generated ΔH runs only for a copy that changes the owner (its contact reads assume a
+    # cell slot, `_slotval`): there is nothing to change here
+    isempty(u.cell.kind) && return zero(info.T)
+    return info.delta_E(u, prob.p, prop, _host_ctx(prob))
 end
 
 """
