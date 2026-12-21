@@ -42,6 +42,7 @@ refusal_text(f) = (e = refusal(f); e === nothing ? "" : sprint(showerror, e))
     @structural_parameters begin
         lattice = (36, 30)
         geometry = Square()
+        boundary = Periodic()
     end
     @kinds medium cell
     @parameters begin
@@ -51,7 +52,7 @@ refusal_text(f) = (e = refusal(f); e === nothing ? "" : sprint(showerror, e))
         J[kind, kind] = [0 8; 8 4]
         α[kind] = [0.0, 1.5]
     end
-    @lattice Lattice(lattice; geometry, neighborhood = Moore(1))
+    @lattice Lattice(lattice; geometry, boundary, neighborhood = Moore(1))
     @energy begin
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
@@ -191,6 +192,16 @@ end
             )
             @test total_energy(p, p.u0) < total_energy(p0, p.u0) - 1
             @test selfcheck(p; n = 400) < 1.0e-9
+            # no periodic axis: the partner's sums follow from the anchors (CorePotts
+            # `_partner_slot`), and the rows end at their first empty slot
+            pc = PottsProblem(
+                ZajacI(; name = :z, geometry, boundary = Closed()), tiling_op(), (0, 10);
+                seed = 3
+            )
+            @test !any(pc.lattice.periodic)
+            @test CorePotts._closed_pairs(pc.relations.contact_pairs)
+            @test !CorePotts._closed_pairs(p.relations.contact_pairs)
+            @test selfcheck(pc; n = 400) < 1.0e-9
         end
         # descriptors after the copy (orientation, lengths, polar moment) and cell
         # variables of both cells
@@ -339,11 +350,17 @@ end
         prob.f.commit!(a, prob.p, prop, ctx_of(prob))
         return a
     end
+    # On a closed lattice the store derives a partner's sums from the anchors
+    # (`ContactPairs{R, true}`); the tiling is moved to the corner, so cells touch the
+    # lattice's edges from the start.
     @testset "interfaces: CheckerboardCPM on the CPU commits the exact ΔH" begin
-        for geometry in (Square(), Hexagonal())
+        for geometry in (Square(), Hexagonal()), boundary in (Periodic(), Closed())
+            closed = boundary isa Closed
+            op = closed ? tiling_op(circshift(tiling(), (-3, -3))) : tiling_op()
             prob = PottsProblem(
-                ZajacI(; name = :z, geometry), tiling_op(), (0, 4); seed = 2
+                ZajacI(; name = :z, geometry, boundary), op, (0, 4); seed = 2
             )
+            @test CorePotts._closed_pairs(prob.relations.contact_pairs) === closed
             clog = CopyLog(4 * length(prob.u0.ownership))
             f = prob.f
             checked = CorePotts.CPMFunction(

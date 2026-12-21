@@ -110,30 +110,41 @@ function if_check(st, lat, rel, ctx, prop, before; atol = 1.0e-10)
     fr = CorePotts.interface_frame(Float64, st, ctx, prop)
     fr32 = CorePotts.interface_frame(Float32, st, ctx, prop)
     seen = Set{Tuple{Int, Int}}()
-    for side in 1:4, k in 1:CorePotts.interface_slots(fr, side)
-        a, b, m, g0, g1 = CorePotts.interface_at(Float64, fr, st.cell, ctx, side, k)
-        r32 = CorePotts.interface_at(Float32, fr32, st.cell, ctx, side, k)
-        r32[1:3] == (a, b, m) || push!(bad, "Float32 visit $(r32[1:3]) ≠ $((a, b, m))")
-        m == 0 && continue
-        key = minmax(Int(a), Int(b))
-        key in seen && push!(bad, "pair $key visited twice")
-        push!(seen, key)
-        for (bit, g, g32, ref) in ((1, g0, r32[4], before), (2, g1, r32[5], after))
-            if m & bit == 0
-                haskey(ref, key) && push!(bad, "pair $key left out ($bit) but counts")
-                g == (Int32(0), 0.0, 0.0, 0.0, 0.0) || push!(bad, "pair $key: $g not 0")
-                continue
+    for side in 1:4
+        # sides 1 and 2: the row's cell, and its first empty slot (the end of the row)
+        rc = side == 1 ? prop.old : prop.new
+        stop = rc == 0 ? 1 : something(findfirst(==(0), st.cell.pair_cell[:, rc]), 0)
+        for k in 1:CorePotts.interface_slots(fr, side)
+            a, b, m, g0, g1 = CorePotts.interface_at(Float64, fr, st.cell, ctx, side, k)
+            r32 = CorePotts.interface_at(Float32, fr32, st.cell, ctx, side, k)
+            r32[1:3] == (a, b, m) || push!(bad, "Float32 visit $(r32[1:3]) ≠ $((a, b, m))")
+            # the end of the row: sides 1 and 2 only, exactly at the first empty slot
+            ends = side <= 2 && k == stop
+            (m == -1) == ends || push!(bad, "side $side slot $k: mode $m, end $ends")
+            m < 0 && break
+            m == 0 && continue
+            key = minmax(Int(a), Int(b))
+            key in seen && push!(bad, "pair $key visited twice")
+            push!(seen, key)
+            for (bit, g, g32, ref) in ((1, g0, r32[4], before), (2, g1, r32[5], after))
+                if m & bit == 0
+                    haskey(ref, key) && push!(bad, "pair $key left out ($bit) but counts")
+                    g == (Int32(0), 0.0, 0.0, 0.0, 0.0) ||
+                        push!(bad, "pair $key: $g not 0")
+                    continue
+                end
+                if !haskey(ref, key)
+                    push!(bad, "pair $key counted ($bit) but absent")
+                    continue
+                end
+                want = if_oriented(ref, Int(a), Int(b))
+                g[1] == want[1] || push!(bad, "pair $key ($bit): n $(g[1]) ≠ $(want[1])")
+                all(i -> abs(g[i] - want[i]) <= atol, 2:5) ||
+                    push!(bad, "pair $key ($bit): $g ≠ $(Float64.(want))")
+                close32 = all(i -> abs(g32[i] - g[i]) <= 2.0e-5 * (1 + abs(g[i])), 2:5)
+                (g32[1] == g[1] && close32) ||
+                    push!(bad, "pair $key ($bit): Float32 $g32 ≠ $g")
             end
-            if !haskey(ref, key)
-                push!(bad, "pair $key counted ($bit) but absent")
-                continue
-            end
-            want = if_oriented(ref, Int(a), Int(b))
-            g[1] == want[1] || push!(bad, "pair $key ($bit): n $(g[1]) ≠ $(want[1])")
-            all(i -> abs(g[i] - want[i]) <= atol, 2:5) ||
-                push!(bad, "pair $key ($bit): $g ≠ $(Float64.(want))")
-            close32 = all(i -> abs(g32[i] - g[i]) <= 2.0e-5 * (1 + abs(g[i])), 2:5)
-            (g32[1] == g[1] && close32) || push!(bad, "pair $key ($bit): Float32 $g32 ≠ $g")
         end
     end
     # every pair of old or new, before or after, is visited
@@ -178,11 +189,11 @@ function if_copies(σ, lat, rel; stride = 1)
 end
 
 # A fixture state after a few MCS (shapes no longer square, so the cells have axes), with
-# its context
-function if_state(geometry; tmax = 4)
+# its context; `boundary` as in `cp_state` (default: axis 1 periodic)
+function if_state(geometry; tmax = 4, boundary = (Periodic(), Closed()))
     hex = geometry isa Hexagonal
     spec = hex ? Hex(1) : Moore(1)
-    st, lat = cp_state((30, 24), 5, spec; degree = 16, geometry)
+    st, lat = cp_state((30, 24), 5, spec; degree = 16, geometry, boundary)
     prob = cp_problem(st, lat, spec; proposal = spec, tmax)
     u = deepcopy(solve(prob, SequentialCPM(); save_everystep = false).u[end])
     ctx = (; lattice = lat, contact_pairs = relation(ContactPairs(spec), lat))
@@ -321,6 +332,7 @@ end
             modes = Int[]
             for side in 1:4, k in 1:CorePotts.interface_slots(fr, side)
                 a, b, m, _, _ = CorePotts.interface_at(Float64, fr, st.cell, ctx, side, k)
+                # past the end of a row (-1) the slots are empty: nothing of cell 3
                 (a == 3 || b == 3) && push!(modes, m)
             end
             @test length(modes) == count(k -> 3 in k, keys(before))

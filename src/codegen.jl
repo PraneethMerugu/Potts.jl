@@ -949,23 +949,27 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                         ˍdH = zero($T)
 
                     $(_interface_prelude(T, shapes)...)
-                    for ˍside in 1:4, ˍik in 1:CorePotts.interface_slots(ˍifr, ˍside)
-                        (ia, ib, ˍm, ˍg0, ˍg1) = CorePotts.interface_at(
-                            $T, ˍifr, st.cell, ctx, ˍside, ˍik
-                        )
-                        ˍm == 0 && continue
-                        ˍka = Potts._cellkind(st, ia)
-                        ˍkb = Potts._cellkind(st, ib)
-                        ˍm & 1 == 0 || (
-                            ˍdH -= let ˍg = ˍg0
-                                $Ebefore
-                            end
-                        )
-                        ˍm & 2 == 0 || (
-                            ˍdH += let ˍg = ˍg1
-                                $Eafter
-                            end
-                        )
+                    # two loops: the end of a row (mode -1) ends only its side's loop
+                    for ˍside in 1:4
+                        for ˍik in 1:CorePotts.interface_slots(ˍifr, ˍside)
+                            (ia, ib, ˍm, ˍg0, ˍg1) = CorePotts.interface_at(
+                                $T, ˍifr, st.cell, ctx, ˍside, ˍik
+                            )
+                            ˍm < 0 && break
+                            ˍm == 0 && continue
+                            ˍka = Potts._cellkind(st, ia)
+                            ˍkb = Potts._cellkind(st, ib)
+                            ˍm & 1 == 0 || (
+                                ˍdH -= let ˍg = ˍg0
+                                    $Ebefore
+                                end
+                            )
+                            ˍm & 2 == 0 || (
+                                ˍdH += let ˍg = ˍg1
+                                    $Eafter
+                                end
+                            )
+                        end
                     end
                     ˍdH
                 end
