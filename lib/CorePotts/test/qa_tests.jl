@@ -60,6 +60,9 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # context type of a launch, for the device extensions' occupancy queries
     # (`_launch_context`); KA declares no `public`
     :launch_config, :select_launch, :kernel_subgroups, :mkcontext,
+    # and the argument types and compiler options of a launch, to compile the kernel it
+    # runs and read its workgroup limit (`_max_group`, the fused checkerboard MCS)
+    :prepare_arguments, :compiler_options,
     # Base.deepcopy_internal: the extension point `deepcopy`'s docstring names; a deep
     # copy of an owner of converted launch arguments converts them again
     :deepcopy_internal,
@@ -141,6 +144,13 @@ end
         mcs_bytes(cinteg.cache, cinteg.p, 0)
         mcs_bytes(cinteg.cache, cinteg.p, 1)
         @test mcs_bytes(cinteg.cache, cinteg.p, 2) == 0
+        # the fused MCS, a device's path (`fused_mcs_kernel!`), forced on the CPU: one
+        # launch, nothing allocated once compiled
+        CorePotts._fuse_mcs!(cinteg.cache, CorePotts.nblocks(cinteg.cache.layout))
+        @test CorePotts.checkerboard_mcs!(cinteg.cache, cinteg.p, 3) == 1
+        mcs_bytes(cinteg.cache, cinteg.p, 4)
+        @test mcs_bytes(cinteg.cache, cinteg.p, 5) == 0
+        CorePotts._fuse_mcs!(cinteg.cache, 0)
         # `init` is not gated: resolving a relation fixes its length K at run time, which is
         # a deliberate one-time function barrier before the (gated) hot loop.
 

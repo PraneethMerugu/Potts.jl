@@ -52,6 +52,22 @@ function _launch_context(k, L)
     return KA.mkcontext(k, nd, iterspace, launch; subgroups = KA.kernel_subgroups(k))
 end
 
+"""
+    _max_group(backend, kernel, L, args) -> Int
+
+The largest workgroup of the compiled `kernel` with the argument `args` on `backend`
+(`KernelInterface.max_work_group_size` of the kernel that a launch over `L` work items in
+workgroups of `L` runs; on every backend, and below the device's limit when the kernel's
+registers or memory hold it there, as on Metal). Compiles that kernel through
+KernelAbstractions' own path, so its launches find it compiled.
+"""
+function _max_group(backend, k, L, args)
+    KA = KernelAbstractions
+    _, tt = KA.prepare_arguments(backend, k.f, _launch_context(k, L), (args,))
+    kf = KernelInterface.kernel_function(backend, k.f, tt; KA.compiler_options(k)...)
+    return KernelInterface.max_work_group_size(kf)
+end
+
 """The converted arguments `a` with the round values `round` (a `NamedTuple`)."""
 _with_round(a::_LaunchArgs, round::NamedTuple) = _LaunchArgs(getfield(a, :once), round)
 

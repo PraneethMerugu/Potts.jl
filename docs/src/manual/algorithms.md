@@ -63,7 +63,11 @@ count, whatever its radius. A `region` you pass that is too small for the model 
 error.
 
 On a GPU, a phase with fewer than 256 blocks leaves the device mostly idle, and Potts
-warns once; such a lattice runs as fast or faster on the CPU.
+warns once; such a lattice runs as fast or faster on the CPU. When all of a lattice's
+blocks fit in one GPU workgroup (usually up to 1024), each MCS is one launch instead of one
+per phase: the phases run in one kernel, apart by workgroup barriers, with the same
+attempts in the same phases. A model with copies decided after their phase (a `Global`
+veto without a window) keeps one launch per phase.
 
 ## [Kinetics of `CheckerboardCPM`](@id manual-algorithms-checkerboard-time)
 

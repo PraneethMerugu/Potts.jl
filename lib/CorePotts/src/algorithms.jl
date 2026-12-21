@@ -255,14 +255,19 @@ whose decision needs a whole-cell search (a `Global` veto without a window, or p
 their local fast path) is decided after its phase by one work item, with no copy in
 flight.
 
-Every phase is one launch on every backend. Nothing checks whether two work items touch
-one cell. A cell wider than `(parts - 1) · region + 1` can hold active sites of two items,
-and a copy step can read cells away from its own two (the link partners of a link energy,
-the chain neighbors of an angle term, referenced cells, a fold over the cells). Such a read
-sees the cell as it is while another item may be changing it, so it and the energy change
-of the copy are not exact, and `stats.accepted_energy_change` can differ from the energy
-change of the run. In the project's kinetics checks against `SequentialCPM` this had no
-measurable effect on the CPU, with cells wider than the spacing and with linked chains.
+On the CPU every phase is one launch. On a GPU, when every block fits in one workgroup of
+the sweep's compiled kernel (at most the device's limit, usually 1024), the whole MCS is one
+launch, its phases apart by workgroup barriers, with the same attempts in the same phases;
+otherwise, and for a model with copies decided after their phase, every phase is one launch.
+
+Nothing checks whether two work items touch one cell. A cell wider than
+`(parts - 1) · region + 1` can hold active sites of two items, and a copy step can read
+cells away from its own two (the link partners of a link energy, the chain neighbors of an
+angle term, referenced cells, a fold over the cells). Such a read sees the cell as it is
+while another item may be changing it, so it and the energy change of the copy are not
+exact, and `stats.accepted_energy_change` can differ from the energy change of the run. In
+the project's kinetics checks against `SequentialCPM` this had no measurable effect on the
+CPU, with cells wider than the spacing and with linked chains.
 
 On the CPU, KernelAbstractions chooses the workgroup size of a phase (a device uses 256
 blocks) and spreads the workgroups over the Julia threads; the items of one workgroup run

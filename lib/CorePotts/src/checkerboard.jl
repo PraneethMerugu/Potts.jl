@@ -23,8 +23,8 @@
 # attempts in a row), which slowed Akeeb invasion and the OpenVT chain relaxation
 # (docs/design/research/checkerboard-kinetics.md).
 #
-# Lockless cells. Nothing is claimed or checked, on any backend, and every phase is one KA
-# launch. Per-cell totals change by atomic adds. The context carries `lockless = true`, so
+# Lockless cells. Nothing is claimed or checked, on any backend. Per-cell totals change by
+# atomic adds. The context carries `lockless = true`, so
 # the commit hooks that would otherwise overwrite a cell value use atomic deltas: moments
 # accumulate atomically and re-center once per MCS (`recenter_kernel!`), pieces trackers add
 # their changes, and an `@on_copy` write that reads its own cell value adds the difference.
@@ -52,6 +52,21 @@
 # phase: its work item lists it in its block's segment of the serial list, and one work
 # item runs the list after the phase (`serial_kernel!`), block after block and each block's
 # copies in draw order, against the state the phase left, with nothing in flight.
+#
+# Launches. On the CPU every phase is one KA launch (and the serial pass and the
+# re-centering one each). On a device a phase of few blocks is a launch of a few
+# microseconds, and an MCS of small lattice is a chain of 64 of them, bound by the launch
+# latency and the gaps between kernels, not by their work (#268). There, when every block
+# fits in one workgroup of the compiled kernel, the whole MCS is one launch of one
+# workgroup (`fused_mcs_kernel!`): work item i runs block i's stay, the phases follow one
+# another in a loop with a workgroup barrier after each, and the re-centering follows the
+# last phase. The phase offsets are drawn in the kernel from the same stream as on the
+# host, so the blocks make the same attempts in the same phases as the per-phase launches.
+# A model whose copies go through the serial pass keeps one launch per phase: a second copy
+# of the attempt, with the exact floods, in the same kernel exceeds the AMDGPU back-end's
+# register scavenger (an LLVM error) and would add its registers to every work item. The
+# CPU keeps one launch per phase too: it runs a workgroup's items one after another on one
+# task, so one workgroup would run the whole sweep on one thread.
 
 struct BlockLayout{N}
     k::Int                            # sub-regions per block along each axis
@@ -317,8 +332,55 @@ end
     return nothing
 end
 @inline _has_anchor(::NamedTuple{K}) where {K} = :anchor in K
+# whether an MCS ends with the re-centering (a type-level choice): moments with anchors, or
+# the per-pair contact store
+_recenters(cell, ctx) = _has_anchor(cell) || _contact_pairs(ctx) !== nothing
 
-mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, L, A}
+# The offset of phase number q (1:P) of MCS `mcs + 1`, on any backend: the draw of
+# `checkerboard_mcs!` (one of the k^N offsets, `kN`) as its base-k digits (`phase_offset`)
+function _drawn_offset(l::BlockLayout{N}, key, mcs, q, kN) where {N}
+    r, _, _, _ = draw(key, mcs, q, STREAM_COLOR_ORDER, 2)
+    return _coords(bounded(r, kN) % UInt32, ntuple(_ -> l.k, Val(N)))
+end
+
+# the arguments of a work item's stay (as `_stay_args`) in phase number `q` with offset
+# `off` of a fused MCS
+function _fused_stay_args(a, q, off)
+    return (
+        a.st, a.f, a.p, sweep_ctx(a.ctx, a.mcs), a.law, a.key, a.mcs, a.layout, off, a.s,
+        q, a.tk, a.cnt, a.status, a.sl,
+    )
+end
+
+# The phases `q0:q1` of MCS `mcs + 1` in one launch of one workgroup (see "Launches" in the
+# file header), with the round values `p`, `mcs`, `q0`, `q1` and `kN` (the k^N phase
+# offsets), for a model without the serial pass. Work item i ≤ nblocks runs block i's
+# stay; the barrier after each phase makes its writes visible to the workgroup before the
+# next phase reads them. The loop around the barrier is uniform (its bounds are round
+# values), and the local index is read inside it, so no value lives across a barrier.
+# After the last phase the work items re-center the cells, `c`, `c + G`, … (G the
+# workgroup size).
+@kernel function fused_mcs_kernel!(a)
+    for q in (a.q0):(a.q1)
+        i = @index(Local, Linear)
+        off = _drawn_offset(a.layout, a.key, a.mcs, q, a.kN)
+        if i <= nblocks(a.layout)
+            block_stay!(block_coords(a.layout, i), _fused_stay_args(a, q, off)...)
+        end
+        @synchronize
+    end
+    if _recenters(a.st.cell, a.ctx)
+        c = @index(Local, Linear)
+        G = prod(@groupsize())
+        # bounds: c ≤ length(volume), the capacity (see `_between_sweeps!`)
+        while c <= length(a.st.cell.volume)
+            _between_sweeps!(a.st.cell, a.ctx, c)
+            c += G
+        end
+    end
+end
+
+mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, K4, L, A}
     const layout::BlockLayout{N}
     const switches::Int               # a stay makes n / switches attempts (n sites)
     const order::Vector{Int}          # the MCS's phase offsets (1:k^N), P of them
@@ -332,6 +394,10 @@ mutable struct CheckerboardCache{N, B, TK, CN, SL, K1, K2, K3, L, A}
     const kernel::K1
     const serial!::K2
     const recenter!::K3
+    # the fused MCS (`fused_mcs_kernel!`) and its workgroup size: 0 runs the per-phase
+    # launches (`_fused_group`, chosen once at construction)
+    const fused::K4
+    group::Int
     # The run-constant launch arguments: `launch`, the host objects (the state, the device
     # functions, the context, the law, the key, the layout and the arrays above), and
     # `args`, the same converted once (`_LaunchArgs`) in the task `task`. `p` is a round
@@ -420,11 +486,12 @@ default_parts(N::Int) = max(2, round(Int, 64^(1 / N)))
 
 # `launch`: the sweep's run-constant kernel arguments `(; st, f, ctx, law, key)` (the
 # integrator's state, device functions, context, law and key), converted once with the
-# cache's own into `args`
+# cache's own into `args`; `p`: the parameters, a round value (their type picks the fused
+# kernel whose workgroup limit `_fused_group` reads)
 function CheckerboardCache(
         backend, lat::Lattice{N}, f::CPMFunction, proposal; region = nothing,
         parts = nothing,
-        switches = 1, min_read = 0, launch
+        switches = 1, min_read = 0, launch, p
     ) where {N}
     r, w = reach(f.footprint, proposal)
     r = max(r, min_read, _window(f.connectivity))
@@ -480,12 +547,57 @@ function CheckerboardCache(
     c = CheckerboardCache(
         layout, switches, zeros(Int, P), status, tk,
         cnt, sl, need, kernel, serial_kernel!(backend), recenter_kernel!(backend),
-        full, _launch_args(kernel, full), current_task()
+        fused_mcs_kernel!(backend), 0, full, _launch_args(kernel, full), current_task()
     )
-    # fourteen positional fields are easy to permute (two defects of that shape once):
+    # sixteen positional fields are easy to permute (two defects of that shape once):
     # read back the ones a swap would corrupt, once per `init`
     @assert c.layout === layout && c.switches == switches && c.reach == need &&
-        c.serial === sl
+        c.serial === sl && c.group == 0
+    if !_serial_pass(sl, f)
+        a = _with_round(c.args, _fused_round(c, p, 0, 1, P))
+        c.group = _fused_group(backend, c.fused, n, a)
+    end
+    return c
+end
+
+"""
+    _fused_group(backend, kernel, n, args) -> Int
+
+The workgroup size of a fused MCS of `n` blocks (`fused_mcs_kernel!` as `kernel`, with the
+launch arguments `args`), or 0 for one launch per phase, for a model without the serial
+pass. The CPU always launches per phase (see "Launches" in the file header). A device
+fuses when the `n` blocks fit in one workgroup of the compiled kernel
+(`KernelInterface.max_work_group_size`, which a kernel's registers can hold below the
+device's limit; `_max_group`), with the size rounded up to whole sub-groups (warps or
+wavefronts) within that limit. A device whose limit is below
+`n` (a large lattice, or a kernel heavy in registers) launches per phase.
+"""
+_fused_group(::KernelAbstractions.CPU, kernel, n, args) = 0
+function _fused_group(backend, kernel, n, args)
+    lim = KernelInterface.max_work_group_size(backend)
+    n <= lim || return 0                 # no compile for a lattice the device cannot fuse
+    w = KernelInterface.supports_subgroups(backend) ?
+        KernelInterface.sub_group_size(backend) : 1
+    G = min(cld(n, w) * w, lim)
+    G = min(G, _max_group(backend, kernel, G, args))
+    return G >= n ? G : 0
+end
+
+"""
+    _fuse_mcs!(cache::CheckerboardCache, group::Int)
+
+Run the MCS of `cache` fused in one workgroup of `group` work items (at least the blocks,
+at most the compiled kernel's limit), or per phase (`group = 0`), whatever `_fused_group`
+chose: internal, for the tests that compare the two paths and compile both kernels. A
+model with the serial pass has no fused MCS.
+"""
+function _fuse_mcs!(c::CheckerboardCache, group::Int)
+    group == 0 || group >= nblocks(c.layout) || throw(
+        ArgumentError("a fused MCS needs a workgroup of at least $(nblocks(c.layout))")
+    )
+    group == 0 || !_serial_pass(c.serial, c.args.f) ||
+        throw(ArgumentError("a model with the serial pass has no fused MCS"))
+    c.group = group
     return c
 end
 
@@ -500,12 +612,14 @@ _serial_pass(sl, f) = has_defer(f) || (has_post(f) && sl.exact)
 
 # The sweep of MCS `mcs + 1` with parameters `p`. `part = (j, n)`: pass `j` of `n` of a
 # sub-MCS `Repeat`, the phases `(j-1)·P÷n+1 : j·P÷n` of the MCS's `P` (the whole MCS is
-# `(1, 1)`); each pass ends with the moments re-centered. Every phase is one launch on every
-# backend, with the cache's converted `args` and the round values `p`, `mcs`, `off` and
-# `q`, followed by the serial pass when the model defers copies to it.
+# `(1, 1)`); each pass ends with the moments re-centered. With `cache.group > 0` the pass is
+# one launch (`fused_mcs_kernel!`). Otherwise every phase is one launch, with the cache's
+# converted `args` and the round values `p`, `mcs`, `off` and `q`, followed by the serial
+# pass when the model defers copies to it. Returns the number of launches.
 function checkerboard_mcs!(
         cache::CheckerboardCache{N}, p, mcs::Integer, part::NTuple{2, Int} = (1, 1)
     ) where {N}
+    cache.group > 0 && return _fused_mcs!(cache, p, mcs, part)
     a0 = cache.args
     order = cache.order
     for q in eachindex(order)
@@ -528,11 +642,25 @@ function checkerboard_mcs!(
         launches += 1
     end
     # the moments re-center, the contact pair rows compact
-    if _has_anchor(a0.st.cell) || _contact_pairs(a0.ctx) !== nothing
+    if _recenters(a0.st.cell, a0.ctx)
         cache.recenter!(a0; ndrange = length(a0.st.cell.volume))
         launches += 1
     end
     return launches
+end
+
+# The round values of a fused pass over the phases `q0:q1` (see `fused_mcs_kernel!`)
+function _fused_round(cache::CheckerboardCache{N}, p, mcs::Integer, q0, q1) where {N}
+    return (; p, mcs = Int(mcs), q0, q1, kN = cache.layout.k^N)
+end
+function _fused_mcs!(cache::CheckerboardCache, p, mcs::Integer, part::NTuple{2, Int})
+    j, np = part
+    P = length(cache.order)
+    q0, q1 = (j - 1) * P ÷ np + 1, j * P ÷ np
+    a = _with_round(cache.args, _fused_round(cache, p, mcs, q0, q1))
+    G = cache.group
+    cache.fused(a; ndrange = G, workgroupsize = G)
+    return 1
 end
 
 _fold_track_cache!(stats, cache::CheckerboardCache, count_stats = stats) =

@@ -467,7 +467,9 @@ end
 @inline function _move_pair_sum!(cell, c, w, j)
     _has_pair_sums(cell) || return nothing
     S = cell.pair_sum
-    N = size(S, 1) ÷ size(cell.pair_cell, 1)
+    # unsigned, with no zero check (a checked division is a throw exit in the kernels that
+    # compact rows): a row has a slot w ≥ 1 to move into, so the store has at least one
+    N = _udiv(size(S, 1) % UInt, size(cell.pair_cell, 1) % UInt) % Int
     for e in 1:N
         # bounds: w, j ≤ the slots, so (w - 1)·N + e ≤ N × slots = the rows of S
         @inbounds S[(w - 1) * N + e, c] = j == 0 ? Int32(0) : S[(j - 1) * N + e, c]
