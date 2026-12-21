@@ -532,9 +532,11 @@ end
         # `init` in one task, the steps in another
         integ = fetch(Threads.@spawn init(prob, alg; backend))
         task = integ.cache.task
+        group = integ.cache.group               # a device fuses these 36 blocks' MCS
         @test task !== current_task()
         @test run!(integ) == ref && ref != σ
         @test integ.cache.task === current_task()           # converted again in this task
+        @test integ.cache.group == group
     end
 end
 
@@ -695,19 +697,20 @@ end
             # the CPU launches per phase
             @test CorePotts._fused_group(b, c.fused, nb, a) == 0 && c.group == 0
             # a device's choice (the generic method, here with PoCL's limits): the blocks
-            # rounded up to whole sub-groups within the compiled kernel's limit, or 0 past
-            # it
+            # rounded up to whole sub-groups within the compiled kernel's limit and
+            # `FUSED_GROUP_MAX`, or 0 past them
             device(n) = invoke(
                 CorePotts._fused_group, Tuple{Any, Any, Any, Any}, b, c.fused, n, a
             )
             lim = KI.max_work_group_size(b)
             m = CorePotts._max_group(b, c.fused, nb, a)
+            cap = min(m, CorePotts.FUSED_GROUP_MAX)
             w = KI.supports_subgroups(b) ? KI.sub_group_size(b) : 1
             @test 0 < m <= lim
             G = device(nb)
-            @test nb <= G <= m && (G % w == 0 || G == m)
-            @test device(m) == m
-            @test device(lim + 1) == 0
+            @test nb <= G <= cap && (G % w == 0 || G == cap)
+            @test device(cap) == cap
+            @test device(CorePotts.FUSED_GROUP_MAX + 1) == device(lim + 1) == 0
             # the hook refuses a workgroup smaller than the blocks; 0 is the per-phase path
             @test_throws ArgumentError CorePotts._fuse_mcs!(c, nb - 1)
             @test CorePotts._fuse_mcs!(c, 0).group == 0

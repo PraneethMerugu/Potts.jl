@@ -55,13 +55,16 @@
 #
 # Launches. On the CPU every phase is one KA launch (and the serial pass and the
 # re-centering one each). On a device a phase of few blocks is a launch of a few
-# microseconds, and an MCS of small lattice is a chain of 64 of them, bound by the launch
+# microseconds, and an MCS of a small lattice is a chain of 64 of them, bound by the launch
 # latency and the gaps between kernels, not by their work (#268). There, when every block
 # fits in one workgroup of the compiled kernel, the whole MCS is one launch of one
 # workgroup (`fused_mcs_kernel!`): work item i runs block i's stay, the phases follow one
 # another in a loop with a workgroup barrier after each, and the re-centering follows the
 # last phase. The phase offsets are drawn in the kernel from the same stream as on the
 # host, so the blocks make the same attempts in the same phases as the per-phase launches.
+# One workgroup runs on one compute unit, so the fused MCS is capped at `FUSED_GROUP_MAX`
+# work items: past it a kernel heavy in registers runs slower than the per-phase launches,
+# which spread each phase over several compute units.
 # A model whose copies go through the serial pass keeps one launch per phase: a second copy
 # of the attempt, with the exact floods, in the same kernel exceeds the AMDGPU back-end's
 # register scavenger (an LLVM error) and would add its registers to every work item. The
@@ -444,6 +447,9 @@ function sync_launch!(c::CheckerboardCache, launch)
         Base.invokelatest(_relaunch!, c, launch)
     return nothing
 end
+# The fused workgroup size (`group`) stays valid: the converted arguments keep their types
+# (the cache's parameter `A`) and `p` keeps the integrator's type, so the launch compiles
+# the same fused kernel, with the same workgroup limit, as the one `_fused_group` queried.
 function _relaunch!(c::CheckerboardCache, launch)
     full = _sweep_launch(c, launch)
     _handoff!(KernelAbstractions.get_backend(c.status), full)
@@ -457,6 +463,12 @@ Base.deepcopy_internal(c::CheckerboardCache, d::IdDict) = _deepcopy_unconverted(
 
 # fewer work items per phase than this leave a GPU mostly idle (a warning, not a refusal)
 const DEVICE_MIN_BLOCKS = 256
+# The largest workgroup of a fused MCS, in work items. One workgroup runs on one compute
+# unit, while a phase launch spreads its workgroups of `BLOCK_GROUP` over several: past a
+# few hundred blocks a kernel heavy in registers loses more there than it saves on the
+# launches. Measured on gfx1151 (D-406), fused against per-phase latency: Zajac 1.03× at
+# 625 blocks, 1.00× at 729, 0.90× at 1024; Graner–Glazier still 1.19× at 1024.
+const FUSED_GROUP_MAX = 640
 # The workgroup size of a phase launch on a device, in blocks: 256 work items are a common
 # GPU workgroup. On the CPU, KernelAbstractions chooses it (`_phase_launch!`, D-403). Each
 # phase ends at a barrier, so a thread per busy core stalls on any other process: leave the
@@ -542,17 +554,18 @@ function CheckerboardCache(
             (blocks $(layout.nblocks)) leave the GPU mostly idle; a lattice this small \
                 runs as fast or faster on the CPU" maxlog = 1
     status = z(UInt32, 1)
-    kernel = block_kernel!(backend)
+    kernel, serial = block_kernel!(backend), serial_kernel!(backend)
+    recenter, fused = recenter_kernel!(backend), fused_mcs_kernel!(backend)
     full = _sweep_launch(launch, layout, switches, tk, cnt, status, sl)
     c = CheckerboardCache(
-        layout, switches, zeros(Int, P), status, tk,
-        cnt, sl, need, kernel, serial_kernel!(backend), recenter_kernel!(backend),
-        fused_mcs_kernel!(backend), 0, full, _launch_args(kernel, full), current_task()
+        layout, switches, zeros(Int, P), status, tk, cnt, sl, need, kernel, serial,
+        recenter, fused, 0, full, _launch_args(kernel, full), current_task()
     )
     # sixteen positional fields are easy to permute (two defects of that shape once):
     # read back the ones a swap would corrupt, once per `init`
     @assert c.layout === layout && c.switches == switches && c.reach == need &&
-        c.serial === sl && c.group == 0
+        c.serial === sl && c.group == 0 && c.kernel === kernel && c.serial! === serial &&
+        c.recenter! === recenter && c.fused === fused
     if !_serial_pass(sl, f)
         a = _with_round(c.args, _fused_round(c, p, 0, 1, P))
         c.group = _fused_group(backend, c.fused, n, a)
@@ -568,13 +581,13 @@ launch arguments `args`), or 0 for one launch per phase, for a model without the
 pass. The CPU always launches per phase (see "Launches" in the file header). A device
 fuses when the `n` blocks fit in one workgroup of the compiled kernel
 (`KernelInterface.max_work_group_size`, which a kernel's registers can hold below the
-device's limit; `_max_group`), with the size rounded up to whole sub-groups (warps or
-wavefronts) within that limit. A device whose limit is below
-`n` (a large lattice, or a kernel heavy in registers) launches per phase.
+device's limit; `_max_group`) of at most `FUSED_GROUP_MAX` work items, with the size
+rounded up to whole sub-groups (warps or wavefronts) within that limit. A larger lattice,
+or a kernel whose limit is below `n`, launches per phase.
 """
 _fused_group(::KernelAbstractions.CPU, kernel, n, args) = 0
 function _fused_group(backend, kernel, n, args)
-    lim = KernelInterface.max_work_group_size(backend)
+    lim = min(KernelInterface.max_work_group_size(backend), FUSED_GROUP_MAX)
     n <= lim || return 0                 # no compile for a lattice the device cannot fuse
     w = KernelInterface.supports_subgroups(backend) ?
         KernelInterface.sub_group_size(backend) : 1

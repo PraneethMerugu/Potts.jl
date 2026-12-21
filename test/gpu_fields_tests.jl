@@ -306,9 +306,15 @@ end
             # copies on the device checkerboard are not reproducible (live reads), so two
             # runs can end in different states; the fixed-point cell sums are, so equal
             # states give bitwise-equal averages. Some pair of four runs must end in one
-            # state, or the check is vacuous. A rare race makes runs part, and a part
-            # persists, so the runs are short: in 3 MCS every run on a quiet gfx1151 ends in
-            # one state, in 30 MCS of the fused MCS (one workgroup of 640) none of six did.
+            # state, or the check is vacuous, so the runs are short. These 625 blocks run
+            # as one fused workgroup of 640 (20 waves on one compute unit), where the
+            # copies' live reads of cell volumes other work items write interleave
+            # differently from run to run (D-370): a rare different read makes two runs
+            # part, and they stay apart. On a quiet gfx1151, 6 of 6 runs end in one state
+            # after 3 MCS and none after 30, while 6 of 6 order-independent runs on 625
+            # blocks in that workgroup (no volume term, or region = 3) repeat over 30 MCS
+            # and equal the per-phase launches bitwise (lockless checkerboard device item
+            # "twenty waves").
             runs = [merks() for _ in 1:4]
             # the cells moved
             @test Array(runs[1].ownership) != cs_threshold_op()[1][2]

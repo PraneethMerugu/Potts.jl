@@ -713,8 +713,9 @@ end
 # `_fuse_mcs!(cache, 0)`), so the GPU group compiles every sweep kernel. A model whose
 # copies read nothing another work item writes (no volume term) runs the same in any
 # order of the work items, so the two paths are compared bitwise on the device; the
-# others by their invariants, and with region = 3 (work items 21 sites apart) the tracked
-# energy change is the energy's change (D-370).
+# others by their invariants. With region = 3 (work items 21 sites apart) the dynamics of
+# small cells are order-independent too, and the tracked energy change is the energy's
+# change (D-370); both controls run on 625 blocks, a workgroup of 640.
 @testitem "lockless checkerboard on the device: one launch per MCS" setup = [
     CP_gpu,
 ] tags = [
@@ -746,9 +747,16 @@ end
                 c.args, CorePotts._fused_round(c, free.p, 0, 1, length(c.order))
             )
             m = CorePotts._max_group(backend, c.fused, c.group, a)
-            @test nb <= c.group <= min(m, KI.max_work_group_size(backend))
-            @test c.group % w == 0 || c.group == m
-            # past the device's workgroup limit: one launch per phase
+            cap = min(m, KI.max_work_group_size(backend), CorePotts.FUSED_GROUP_MAX)
+            @test nb <= c.group <= cap
+            @test c.group % w == 0 || c.group == cap
+            # past `FUSED_GROUP_MAX` (729 blocks), and past the device's workgroup limit:
+            # one launch per phase
+            mσ, mk = blocks((216, 216), 6)
+            mlat = Lattice((216, 216))
+            mprob = PottsProblem(gg, initial_state(mσ, mk), mlat, (0, 2), pf(1.0f0))
+            mc = dinit(mprob).cache
+            @test CorePotts.nblocks(mc.layout) == 729 && mc.group == 0
             big = Lattice((400, 400))
             bσ, bk = blocks((400, 400), 6)
             bprob = PottsProblem(gg, initial_state(bσ, bk), big, (0, 2), pf(1.0f0))
@@ -782,23 +790,65 @@ end
             end
         end
 
-        @testset "region = 3: the tracked energy change is exact" begin
-            tprob = PottsProblem(
-                CPMFunction(
+        @testset "twenty waves: the same run, repeated, and the exact energy change" begin
+            # A workgroup of 640 (20 waves of 32) runs its phases on several SIMDs at once,
+            # so a missing barrier or a late write would show here and not with a few
+            # waves. Two order-independent runs of 625 blocks over 30 MCS: no volume term
+            # (200²), and a volume term with region = 3 on 600², where the work items are
+            # 21 sites apart and no cell (6 × 6) reaches two of them (D-370). Each is equal
+            # bitwise on both paths and on a second fused run, and with region = 3 the
+            # tracked energy change is the energy's change.
+            function wide(d, λ, r; seed)
+                wσ, wk = blocks((d, d), 6)
+                f = CPMFunction(
                     gg_delta_H; temperature = gg_temperature,
                     track = CorePotts.TrackEnergyChange{Float32}()
-                ), initial_state(σ, kinds), lat, (0, 20), pf(1.0f0); seed = 4
-            )
-            r3 = CheckerboardCPM(; proposal = Moore(1), region = 3)
-            for integ in (dinit(tprob, r3), unfused(tprob, r3))
-                u0 = host(current_state(integ))
-                foreach(_ -> step!(integ), 1:20)
-                u = host(current_state(integ))
-                dH = total_H(u, lat, tprob.contact, tprob.p) -
-                    total_H(u0, lat, tprob.contact, tprob.p)
-                @test abs(dH) > 100
-                @test integ.stats.accepted_energy_change ≈ dH rtol = 1.0e-4
-                @test u.cell.volume == recount(u)
+                )
+                prob = PottsProblem(
+                    f, initial_state(wσ, wk), Lattice((d, d)), (0, 30), pf(λ); seed
+                )
+                return prob, CheckerboardCPM(; proposal = Moore(1), region = r), wσ
+            end
+            function vols(u)
+                v = zeros(Int32, length(u.cell.volume))
+                for c in u.ownership
+                    c > 0 && (v[c] += 1)
+                end
+                return v
+            end
+            for (d, λ, r) in ((200, 0.0f0, 1), (600, 1.0f0, 3))
+                prob, a, wσ = wide(d, λ, r; seed = 11)
+                fz, ref, fz2 = dinit(prob, a), unfused(prob, a), dinit(prob, a)
+                nb = CorePotts.nblocks(fz.cache.layout)
+                @test nb == 625
+                c0 = fz.cache
+                if c0.group == 0        # a device whose compiled kernel holds fewer items
+                    P0 = length(c0.order)
+                    a0 = CorePotts._with_round(
+                        c0.args, CorePotts._fused_round(c0, prob.p, 0, 1, P0)
+                    )
+                    @test CorePotts._max_group(backend, c0.fused, nb, a0) < nb
+                    continue
+                end
+                @test fz.cache.group >= 640
+                lat_d = Lattice((d, d))
+                u0 = host(current_state(fz))
+                for _ in 1:30
+                    step!(fz)
+                    step!(ref)
+                    step!(fz2)
+                    @test Array(fz.state.ownership) == Array(ref.state.ownership)
+                end
+                @test Array(fz2.state.ownership) == Array(fz.state.ownership) != wσ
+                for integ in (fz, ref)
+                    u = host(current_state(integ))
+                    @test u.cell.volume == vols(u)
+                    r == 3 || continue
+                    dH = total_H(u, lat_d, prob.contact, prob.p) -
+                        total_H(u0, lat_d, prob.contact, prob.p)
+                    @test abs(dH) > 1000
+                    @test integ.stats.accepted_energy_change ≈ dH rtol = 1.0e-4
+                end
             end
         end
 

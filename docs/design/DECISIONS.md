@@ -7642,3 +7642,37 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 
 - **Spills accepted.** PR #321 brought the Zajac sweep to 0 VGPR spills. With the grouped commit of #324 they return, and the typed store raises them from 63 to 88 (356 B scratch per lane, 122 scratch ops; SGPR spills 138 to 147). They are accepted for the measured gain. The device store was checked against a host brute force of σ at MCS 5, 8, 20, 40 and 60 on ROCm with this build: 0 key, count or sum mismatches, 0 stale slots, status 0.
 - **Tests.** The resolution per boundary and the two refusals (`contact_pairs_tests.jl`, `interfaces_rows_tests.jl`); on closed lattices the scan store (`C = false`) equals the derived store (`C = true`); the problem's store type in the symbolic selfcheck and the device-IR test; the exact ΔH of CheckerboardCPM on the CPU (one thread) and on the device (`region = 3`) on periodic and closed lattices.
+
+## D-406 A device `CheckerboardCPM` MCS of at most 640 blocks is one launch of one workgroup (2026-12-21; proposed in PR #327 for #268 and #243, pending the maintainer's ruling; amends D-271 (launches per MCS), D-343 "Fixed workgroup size" (the device workgroup) and D-370 (one launch per phase))
+
+- **Rule (proposed).** On a device, a `CheckerboardCPM` MCS, or one pass of a sub-MCS `Repeat`, is one launch of `fused_mcs_kernel!` in one workgroup of G work items when the model has no serial pass and its blocks fit: G is the block count rounded up to whole sub-groups (`KernelInterface.sub_group_size`), at most the compiled kernel's limit (`KernelInterface.max_work_group_size` of the kernel) and at most `FUSED_GROUP_MAX = 640`. Work item i runs block i's stay, a workgroup barrier follows each phase, and the moment and contact-pair re-centering follows the last phase. The phase offsets are drawn in the kernel from the host's stream (`STREAM_COLOR_ORDER`, local index 2), so both paths make the same attempts in the same phases. Otherwise the MCS launches per phase, as before. The CPU always launches per phase: it runs a workgroup's items one after another on one task. The choice is made once at `init` (`_fused_group`) and stored in the cache (`group`, 0 for per phase). It needs no backend branch in CorePotts (D-046).
+- **Amends D-271.** The launch counts per MCS that D-271 pins (64 phases, plus model phases and one re-centering) hold on the CPU and on the per-phase device path. A fused MCS counts 1 launch, plus its model phases (`stats.launches`).
+- **Amends D-343 "Fixed workgroup size".** A device phase launch keeps workgroups of `BLOCK_GROUP = 256`. A fused MCS uses its one workgroup of G.
+- **Amends D-370.** "Every phase is one launch" holds on the CPU and on the per-phase device path.
+- **Models with the serial pass launch per phase.** These are a `Global` veto without a window and pieces off their local fast path. With the serial pass inside the fused kernel, the AMDGPU back-end failed (`LLVM ERROR: Cannot scavenge register in FI elimination!`), and the pass would add its registers to every work item. A veto in a window is decided in the phase, so it fuses.
+- **Why: launch latency.** An MCS of a small lattice is 64 phase launches of about 5 µs each, with about 2 µs of idle device time between them (rocprofv3, #268 spike). Fused against per-phase latency per MCS on gfx1151 (probe runs on the shared machine, fresh process, 3 interleaved rounds; not `ab` A/Bs): `graner_glazier_72` 0.233 against 0.393 ms (1.68×), `wortel_act_100` 1.42×, `merks2008_202` (625 blocks, G = 640) 1.30×, `compartments_100` 1.18×, `zajac_150` 1.10× to 1.12×. Warm allocations are 0 B on both paths.
+- **Why 640.** One workgroup runs on one compute unit, while a phase launch spreads its workgroups of 256 over several. Fused against per-phase latency by block count:
+
+  | blocks (G) | Zajac (192 VGPRs, spills) | Graner–Glazier |
+  |---|---|---|
+  | 324 (352) | 1.10× | |
+  | 484 (512) | 1.07× | |
+  | 529 (544) | 1.05× | |
+  | 625 (640) | 1.03× | 1.41× |
+  | 729 (736) | 1.00× | 1.32× |
+  | 961 (992) | 0.96× | 1.24× |
+  | 1024 (1024) | 0.90× | 1.19× |
+
+  The cap gives up the light kernels' gain above 640 blocks so that no measured kernel runs slower than per phase. A cap that depends on the kernel's registers would need a backend query that `KernelInterface` does not have. The value was measured on gfx1151 only. Metal and CUDA devices, with other compute-unit sizes, can move the crossover.
+- **Correctness on ROCm (branch head).**
+  - The fused kernels have no throw exits (`device_ir_tests.jl`).
+  - The Zajac contact-pair store equals the host brute force at MCS 5, 8, 20, 40 and 60 on both paths.
+  - The tracked ΔH is exact with `region = 3`.
+  - Order-independent runs in a workgroup of 640 (625 blocks, 30 MCS: no volume term on 200², and `region = 3` on 600²) repeat in 6 of 6 runs and equal the per-phase launches bitwise.
+  - Kinetics: the K1 sort and K2 foam harness (`benchmark/kinetics.jl`, 64 seeds × 1000 MCS against CPU `SequentialCPM`) passes every pre-registered margin on both paths, on 144² (G = 352) and on 216² (729 blocks, fused in one workgroup of 736 by the build before the cap; per phase under the cap).
+- **Repeatability.** Device runs are not repeatable by contract (D-271, D-370). A model whose copies read cell values that other work items write repeats less often in one workgroup of 640: `CsThreshold` 200² ended in 6 distinct states of 6 after 30 MCS fused, against 1 of 6 per phase, and in 1 of 6 on both paths after 3 MCS. `merks2008_202` already ended in 3 of 6 per phase. The ROCm cell-averages test, which needs two equal end states, runs 3 MCS.
+- **Tests.**
+  - CPU: the fused MCS forced on PoCL equals the per-phase launches bitwise at one thread (no volume term, Graner–Glazier, moments re-centered, a windowed `Global` veto, sub-MCS passes), and the path choice (`checkerboard_passes_tests.jl`).
+  - Device (`gpu_lockless_ir_tests.jl`): the path choice and the cap, bitwise equality, the 640-wide controls, the exact ΔH, the vetoes and the re-centering, and a warm fused step with 0 B. A step from another task keeps the fused path.
+  - `device_ir_tests.jl`: no throw exit in either sweep kernel.
+- **Pending.** The D-390 `ab` A/B. Metal and CUDA runs, which rest on the KernelInterface contracts (`@synchronize` as a workgroup barrier with global and local memory visible; `max_work_group_size` of a compiled kernel; `sub_group_size`). The header of `launch_fusion_tests.jl` (3) in the acceptance directory still describes the old floors; its assertions pass.

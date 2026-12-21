@@ -256,9 +256,11 @@ their local fast path) is decided after its phase by one work item, with no copy
 flight.
 
 On the CPU every phase is one launch. On a GPU, when every block fits in one workgroup of
-the sweep's compiled kernel (at most the device's limit, usually 1024), the whole MCS is one
-launch, its phases apart by workgroup barriers, with the same attempts in the same phases;
-otherwise, and for a model with copies decided after their phase, every phase is one launch.
+the sweep's compiled kernel of at most 640 work items (and the kernel's own limit), the
+whole MCS is one launch, its phases apart by workgroup barriers, with the same attempts in
+the same phases; otherwise, and for a model with copies decided after their phase, every
+phase is one launch. One workgroup runs on one compute unit, so past 640 blocks a kernel
+heavy in registers is faster per phase.
 
 Nothing checks whether two work items touch one cell. A cell wider than
 `(parts - 1) · region + 1` can hold active sites of two items, and a copy step can read

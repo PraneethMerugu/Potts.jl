@@ -284,19 +284,31 @@ end
     @test Potts.CorePotts._closed_pairs(zs["Zajac term, closed"].relations.contact_pairs)
     @test !Potts.CorePotts._closed_pairs(zs["Zajac term"].relations.contact_pairs)
     backend = PottsDevices.device_backend()
+    CP = Potts.CorePotts
     for (name, prob) in problems
         @testset "$name" begin
-            # these lattices fuse their MCS into one launch (`fused_mcs_kernel!`) unless
-            # the model has the serial pass; the per-phase launches of a larger lattice are
-            # forced on a second run
+            # an MCS is one launch (`fused_mcs_kernel!`) when the model has no serial pass
+            # and its blocks fit in one workgroup of the compiled fused kernel; the
+            # per-phase launches of a larger lattice are forced on a second run
             fusable = Ref(false)
             ir = kernels_ir() do
                 for fused in (true, false)
                     integ = init(prob, CheckerboardCPM(); backend, save_everystep = false)
                     c = integ.cache
-                    fusable[] = !Potts.CorePotts._serial_pass(c.serial, c.args.f)
+                    nb = CP.nblocks(c.layout)
+                    lim = min(
+                        CP.KernelInterface.max_work_group_size(backend), CP.FUSED_GROUP_MAX
+                    )
+                    fusable[] = !CP._serial_pass(c.serial, c.args.f) && nb <= lim &&
+                        nb <= CP._max_group(
+                        backend, c.fused, lim,
+                        CP._with_round(
+                            c.args, CP._fused_round(c, integ.p, 0, 1, length(c.order))
+                        )
+                    )
                     @test (c.group > 0) == fusable[]
-                    fused || Potts.CorePotts._fuse_mcs!(c, 0)
+                    @test c.group == 0 || nb <= c.group <= lim
+                    fused || CP._fuse_mcs!(c, 0)
                     step!(integ)
                     step!(integ)
                 end
