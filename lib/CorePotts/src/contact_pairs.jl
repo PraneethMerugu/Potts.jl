@@ -31,26 +31,26 @@
 # row with no free slot drops the link and records the cell in the status word
 # `PAIR_STATUS`; the integrator fails the run at its next host read point.
 #
-# Lockless reads. The copy step reads the store while other work items of its phase commit
-# to it. On the lockless checkerboard each of these reads is an `unordered` atomic load
-# (`_store_load`); on `SequentialCPM` one copy runs at a time, and they are plain loads. An
-# `unordered` load of an Int32 entry gives a value that a write stored there, never a torn
-# word and never LLVM's `undef` (the result of a plain load that races a write), and LLVM
-# does not split it or load it again. GPUCompiler turns `unordered` loads into plain loads
-# for SPIR-V (KernelAbstractions' CPU backend, PoCL) and Metal, so there they are plain
-# loads, as the copy step's tracker reads are everywhere (#200). No load of the copy step
-# orders the loads of one entry: two loads of a slot in one copy step can see its writes
-# out of order, and the compiler can reorder them.
-# On ROCm the load can hit a line of the compute unit's L0 cache that was filled earlier in
-# the phase (`global_load` without `glc`; a `monotonic` load bypasses the L0). So a read can
-# miss a commit of the same phase, as a read of the live state may (D-370), and as the copy
-# step's plain loads of the cell trackers (`volume`, the moments, `read_cell`, #200) can.
-# Kernels launched in order on one stream see the writes of the earlier ones, so a read
-# sees at least the store that the previous phase left. When side 2 of `interface_at`
-# sees a partner that side 3's scan of the same row misses, both count the pair once, a
-# race of the same window as the miss of both sides that `_row_partner` describes. The
-# commit does not change: `monotonic` loads and the compare-and-swap in `_pair_slot!`, and
-# atomic adds in `_slot_add!`. The store's exactness rests on those, not on these reads.
+# Lockless reads (D-406). The copy step reads the store while other work items of its phase
+# commit to it. On the lockless checkerboard each of these reads is an `unordered` atomic
+# load (`_store_load`); on `SequentialCPM` one copy runs at a time, and they are plain
+# loads. An `unordered` load of an Int32 entry gives a value that a write stored there,
+# never a torn word and never LLVM's `undef` (the result of a plain load that races a
+# write), and LLVM does not split it or load it again. GPUCompiler turns `unordered` loads
+# into plain loads for SPIR-V (KernelAbstractions' CPU backend, PoCL) and Metal, so there
+# they are plain loads, as the copy step's tracker reads are everywhere (#200). No load of
+# the copy step orders the loads of one entry: two loads of a slot in one copy step can see
+# its writes out of order, and the compiler can reorder them. On ROCm the load can hit a
+# line of the compute unit's L0 cache that was filled earlier in the phase (`global_load`
+# without `glc`; a `monotonic` load bypasses the L0). So a read can miss a commit of the
+# same phase, as a read of the live state may (D-370), and as the copy step's plain loads of
+# the cell trackers (`volume`, the moments, `read_cell`, #200) can. Kernels launched in
+# order on one stream see the writes of the earlier ones, so a read sees at least the store
+# that the previous phase left. When side 2 of `interface_at` sees a partner that side 3's
+# scan of the same row misses, both count the pair once, a race of the same window as the
+# miss of both sides that `_row_partner` describes. The commit does not change: `monotonic`
+# loads and the compare-and-swap in `_pair_slot!`, and atomic adds in `_slot_add!`. The
+# store's exactness rests on those, not on these reads.
 #
 # Lifecycle events and conversion passes rewrite σ outside the copy commit, and neither
 # rebuilds the store yet: a problem with both is refused (`_check_contact_pairs`).
@@ -651,7 +651,8 @@ See also [`pair_slot`](@ref), [`centroid`](@ref).
     cnt = cell.pair_count
     S = cell.pair_sum
     # 1 ≤ c ≤ capacity, a cell id, and 1 ≤ j ≤ degree, a slot (`pair_slot`). One load of
-    # the count: another work item may change it (it is checked here).
+    # the count: another work item may change it (it is checked here). On SPIR-V and
+    # Metal it is a plain load, and "one load" holds as it does for V below (D-406).
     n = Int64(_store_load(cnt, j, c, Val(true)))
     # `volume` and `m1` are plain loads, as every copy-step read of the cell trackers is
     # (`centroid`, `centroid_shift`, `read_cell`, a ΔH's volume term), although commits add

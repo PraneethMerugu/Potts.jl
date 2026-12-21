@@ -308,9 +308,13 @@ end
             end
             if startswith(name, "Zajac term")
                 for (sig, m) in sweep
+                    # the commit's slot scan: one `monotonic` load per compare-and-swap
+                    # of a new partner's slot; a `monotonic` load in the copy step would
+                    # add to them
+                    ncas = count(l -> occursin(r"= cmpxchg\b", l), split(m, '\n'))
+                    @test ncas > 0
+                    @test atomic_loads(m, "monotonic") == ncas
                     @test atomic_loads(m, "unordered") > 0      # the copy step
-                    @test atomic_loads(m, "monotonic") > 0      # the commit's slot scan
-                    @test occursin(r"= cmpxchg\b", m)          # a new partner's slot
                     @test occursin(r"= atomicrmw add\b", m)    # counts and sums
                 end
             elseif name == "GranerGlazier"
