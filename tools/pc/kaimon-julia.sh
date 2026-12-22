@@ -19,6 +19,9 @@
 # show it while the run waits (it shows only "0 testsets done").
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+# HIP reads the hardware queue count when AMDGPU loads: 8 queues for the streams of a device
+# ensemble instead of 4 (D-407)
+export GPU_MAX_HW_QUEUES="${GPU_MAX_HW_QUEUES:-8}"
 
 [ -n "${KAIMON_TEST_RUN_ID:-}" ] || exec systemd-run --user --scope -q \
     --unit="kaimon-session-$$" -p MemoryMax="${POTTS_MEMMAX:-40G}" \

@@ -2545,12 +2545,19 @@ end
     solve(ens::EnsembleProblem, alg::AbstractCPMAlgorithm; backend = CPU(), trajectories, …)
 
 An ensemble solved without an ensemble algorithm runs `EnsembleThreads()`, with `backend`
-forwarded to every trajectory's `solve`: as many trajectories run at once as Julia has
-threads. On a device each trajectory's task has its own queue, so their kernels overlap
-(OpenVT monolayer, 1400², ROCm: about 720 MCS/s one at a time, 1,900 in total with 4 or 8 at
-once). A waiting trajectory spins on its CPU thread, so start Julia with no more threads
-than free CPUs. `EnsembleSerial()` runs them one after another. Each trajectory has its own
-random stream, whichever ensemble runs it.
+forwarded to every trajectory's `solve`. `EnsembleSerial()` runs the trajectories one after
+another. Each trajectory has its own random stream, whichever ensemble runs it.
+
+On the CPU, as many trajectories run at once as Julia has threads. Use `SequentialCPM` and
+start Julia with all hardware threads, SMT threads included (`--threads=auto`). A CPU
+`CheckerboardCPM` trajectory in an ensemble runs its phases on its own thread. It is slower
+per site than `SequentialCPM`.
+
+On a device, as many trajectories run at once as Julia has threads, each on its own queue,
+so their kernels overlap. A waiting trajectory yields its CPU thread. On ROCm, HIP puts all
+queues of a process on 4 hardware queues by default. Export `GPU_MAX_HW_QUEUES=8` (or `16`)
+before Julia loads AMDGPU. Set from Julia after `using AMDGPU`, it has no effect. On an
+AMD Radeon 8060S, about 8 queues run at once. Other GPUs are not measured.
 """
 function SciMLBase.__solve(
         prob::SciMLBase.AbstractEnsembleProblem,
