@@ -367,7 +367,11 @@ end
                 count(!=(0), u.ownership)
         end
         d0 = drift(stA)
-        n_act = max(16, required_n(sqrt(2) * 0.02, 0.03; alpha = 1.0e-3, power = 0.9))
+        # measured on ROCm, 1920 seeds per side: sd 0.024 on each side, CPU-device
+        # offset 0.0005 (se 0.0008). At n = 19 (sd 0.02, power 0.9) these seeds gave
+        # z = 3.09, on the cutoff, and device timing flipped the result. Power 0.999
+        # gives n = 53 and z = 7.0.
+        n_act = required_n(sqrt(2) * 0.024, 0.03; alpha = 1.0e-3, power = 0.999)
         xs = [
             drift(
                 solve(
