@@ -90,10 +90,9 @@ second in total. A run that waits for the GPU yields its CPU thread. Pass
 On AMD GPUs, HIP puts all GPU queues of a process on 4 hardware queues by default. Export
 `GPU_MAX_HW_QUEUES=8` (or `16`) before Julia loads AMDGPU, for example
 `GPU_MAX_HW_QUEUES=8 julia -t 16`. Set from Julia after `using AMDGPU`, it has no effect.
-On an AMD Radeon 8060S, 64 trajectories of a 72² Graner–Glazier model on 16 Julia threads
-gave 6.0 times the MCS per second of one run with the default, and 8.5 times with
-`GPU_MAX_HW_QUEUES=8`. On an AMD Radeon 8060S, about 8 queues run at once. Other GPUs are
-not measured.
+On an AMD Radeon 8060S, about 8 queues run at once. There, 64 trajectories of a 72²
+Graner–Glazier model on 16 Julia threads gave 6.0 times the MCS per second of one run with
+the default. With `GPU_MAX_HW_QUEUES=8` they gave 8.5 times. Other GPUs are not measured.
 
 On the CPU, use the same calls without `backend`, as above:
 
