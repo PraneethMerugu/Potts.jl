@@ -24,6 +24,8 @@ suites=suites
 [ "${PUEUE_GROUP:-}" = suites ] && suites=""         # a suites task: not its own lane
 wait_and_lock exclusive gate "$suites"
 export GROUP=Gate POTTS_SLICE=potts-gates.slice
+# HIP reads the hardware queue count when AMDGPU loads (4 by default; D-407)
+export GPU_MAX_HW_QUEUES="${GPU_MAX_HW_QUEUES:-8}"
 export POTTS_LANE_JULIA="$HERE/lane-julia.sh" POTTS_LANE_CPUS="$POTTS_GATE_CPUS"
 export POTTS_GATE_LOGS=${POTTS_GATE_LOGS:-/tmp/gate-$(basename "$WT")}
 export POTTS_SCOPE_TIMEOUT=${GATE_TIMEOUT:-14400}

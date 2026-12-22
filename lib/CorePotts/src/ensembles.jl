@@ -1,4 +1,4 @@
-# Batched device ensembles (D-XXX): R trajectories of a fused `CheckerboardCPM` MCS in one
+# Batched device ensembles (D-408): R trajectories of a fused `CheckerboardCPM` MCS in one
 # launch of R workgroups, and their site, cell, model, copy and history phases in one
 # launch each.
 #

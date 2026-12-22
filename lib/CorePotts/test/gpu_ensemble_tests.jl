@@ -1,4 +1,4 @@
-# Batched device ensembles (`EnsembleBatched`, D-XXX): R replicas of a fused MCS
+# Batched device ensembles (`EnsembleBatched`, D-408): R replicas of a fused MCS
 # (`fused_mcs_kernel!` with `_ArenaSlice`) in one launch of R workgroups, their state in one
 # arena, and the batched site, cell, model, copy and history phases. A model whose copies
 # read nothing another work item writes (no volume term) runs the same in any order of the

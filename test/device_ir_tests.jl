@@ -404,7 +404,7 @@ end
     end
 end
 
-# The batched specializations of the same kernels (`EnsembleBatched`, D-XXX): the fused MCS
+# The batched specializations of the same kernels (`EnsembleBatched`, D-408): the fused MCS
 # with the arena slice (`_ArenaSlice`: replica r's arrays rebuilt at an offset, its key and,
 # in a temperature sweep, its parameters read from device vectors) and the batched phase
 # bodies (WortelAct's Act `SitePhase` through `_replica_body!`) have no throw exit, as the

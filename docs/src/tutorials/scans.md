@@ -112,8 +112,12 @@ dashed line is the paper's value.
 
 !!! tip "Threads"
     On the CPU, an ensemble runs its trajectories on all of Julia's threads. To use every
-    core, start Julia with `julia --threads=auto`. To run the trajectories one after another,
-    use `solve(ens, SequentialCPM(), EnsembleSerial(); trajectories = n, save_everystep = false)`.
+    core, start Julia with `julia --threads=auto`. This also uses the SMT threads. On a
+    16-core CPU, 32 threads gave 15–29% more MCS per second than 16 on most models. Use
+    `SequentialCPM` for CPU ensembles. A `CheckerboardCPM` trajectory runs its phases on
+    its own thread and is 1.4–1.9 times slower per site. To run the trajectories one after
+    another, use
+    `solve(ens, SequentialCPM(), EnsembleSerial(); trajectories = n, save_everystep = false)`.
 
 !!! note "What `remake` cannot change cheaply"
     Changing the model's structure (a new term, another lattice size) needs a new model.

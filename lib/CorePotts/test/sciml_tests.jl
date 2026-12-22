@@ -110,6 +110,24 @@ end
     end
 end
 
+# More trajectories than threads: `EnsembleThreads` gives each trajectory its own replica,
+# so the ensemble equals `EnsembleSerial` trajectory by trajectory (D-407)
+@testitem "EnsembleThreads equals EnsembleSerial on 10 trajectories" setup = [
+    CP_sciml,
+] tags = [:corepotts, :sciml] begin
+    @testset "EnsembleThreads equals EnsembleSerial on 10 trajectories" begin
+        σ, kinds = blocks((24, 24), 4)
+        prob = PottsProblem(
+            GG, initial_state(σ, kinds), Lattice((24, 24)), (0, 4), gg_params(); seed = 5
+        )
+        alg = SequentialCPM(; proposal = Moore(1))
+        ser = solve(EnsembleProblem(prob), alg, EnsembleSerial(); trajectories = 10)
+        thr = solve(EnsembleProblem(prob), alg; trajectories = 10)
+        @test length(thr.u) == 10
+        @test all(i -> thr.u[i].u[end].ownership == ser.u[i].u[end].ownership, 1:10)
+    end
+end
+
 @testitem "CallbackSet of differently typed callbacks with saveat" setup = [
     CP_sciml,
 ] tags = [

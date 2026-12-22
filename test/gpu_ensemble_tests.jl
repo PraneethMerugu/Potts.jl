@@ -1,4 +1,4 @@
-# Batched device ensembles (`EnsembleBatched`, D-XXX) on symbolic models: 16 replicas of
+# Batched device ensembles (`EnsembleBatched`, D-408) on symbolic models: 16 replicas of
 # 40 MCS against solo runs of the same replicas. Graner–Glazier without a volume term is
 # order-independent, so every replica equals its solo run bitwise; the volume- and
 # cluster-coupled models (Graner–Glazier, compartments, WortelAct with its batched Act

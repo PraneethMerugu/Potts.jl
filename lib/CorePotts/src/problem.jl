@@ -2552,13 +2552,23 @@ end
     solve(ens::EnsembleProblem, alg::AbstractCPMAlgorithm; backend = CPU(), trajectories, …)
 
 An ensemble solved without an ensemble algorithm, with `backend` forwarded to every
-trajectory's `solve`. On a device, a `CheckerboardCPM` ensemble of at least two
-trajectories runs as one batch ([`EnsembleBatched`](@ref)): each MCS of all of them is one
-kernel launch. An ensemble that cannot batch (a callback, a host phase, a lattice whose
-blocks do not fit in one workgroup, trajectories of different sizes) runs with
-`EnsembleThreads()`: as many trajectories at once as Julia has threads, each with its own
-device queue. `EnsembleSerial()` runs them one after another. Each trajectory has its own
-random stream, whichever ensemble runs it.
+trajectory's `solve`. `EnsembleSerial()` runs the trajectories one after another. Each
+trajectory has its own random stream, whichever ensemble runs it.
+
+On the CPU, the ensemble runs `EnsembleThreads()`: as many trajectories at once as Julia
+has threads. Use `SequentialCPM` and start Julia with all hardware threads, SMT threads
+included (`--threads=auto`). A CPU `CheckerboardCPM` trajectory in an ensemble runs its
+phases on its own thread. It is slower per site than `SequentialCPM`.
+
+On a device, a `CheckerboardCPM` ensemble of at least two trajectories runs as one batch
+([`EnsembleBatched`](@ref)): each MCS of all of them is one kernel launch. An ensemble that
+cannot batch (a callback, a host phase, a lattice whose blocks do not fit in one
+workgroup, trajectories of different sizes) runs `EnsembleThreads()`: as many trajectories
+at once as Julia has threads, each on its own queue, so their kernels overlap. A waiting
+trajectory yields its CPU thread. On ROCm, HIP puts all queues of a process on 4 hardware
+queues by default. Export `GPU_MAX_HW_QUEUES=8` (or `16`) before Julia loads AMDGPU. Set
+from Julia after `using AMDGPU`, it has no effect. On an AMD Radeon 8060S, about 8 queues
+run at once. Other GPUs are not measured.
 """
 function SciMLBase.__solve(
         prob::SciMLBase.AbstractEnsembleProblem,

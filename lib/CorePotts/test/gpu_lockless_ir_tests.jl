@@ -700,8 +700,9 @@ end
             runs
         )
         @test allunique([s.u[end].ownership for s in runs])
-        # EnsembleThreads by default
-        ens = solve(EnsembleProblem(prob), alg; backend, trajectories = 3)
+        # EnsembleThreads by default, more trajectories than threads (D-407)
+        ens = solve(EnsembleProblem(prob), alg; backend, trajectories = 10)
+        @test length(ens.u) == 10
         @test all(s -> s.u[end].cell.volume == recount(s.u[end]), ens.u) &&
             allunique([s.u[end].ownership for s in ens.u])
     end
