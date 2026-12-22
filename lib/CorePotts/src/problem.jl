@@ -1240,7 +1240,7 @@ Base.@nospecializeinfer function _init(
         CheckerboardCache(
             backend, lat, prob.f, ctx.proposal;
             alg.region, alg.parts, alg.switches, min_read = _copy_step_reach(prob, ctx),
-            launch = (; st = state, f = kf, ctx, law, key)
+            launch = (; st = state, f = kf, ctx, law, key), p
         ) :
         _skips_interior(alg) ?
         BoundaryCache(state.ownership, ctx.mobility, ctx.lattice, ctx.proposal) :

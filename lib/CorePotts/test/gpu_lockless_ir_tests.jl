@@ -707,6 +707,235 @@ end
     end
 end
 
+# The fused MCS (`fused_mcs_kernel!`): on a device an MCS whose blocks fit in one
+# workgroup of the compiled kernel is one launch, its phases apart by workgroup barriers;
+# a larger lattice launches per phase. Both paths run here (the per-phase one forced by
+# `_fuse_mcs!(cache, 0)`), so the GPU group compiles every sweep kernel. A model whose
+# copies read nothing another work item writes (no volume term) runs the same in any
+# order of the work items, so the two paths are compared bitwise on the device; the
+# others by their invariants. With region = 3 (work items 21 sites apart) the dynamics of
+# small cells are order-independent too, and the tracked energy change is the energy's
+# change (D-370); both controls run on 625 blocks, a workgroup of 640.
+@testitem "lockless checkerboard on the device: one launch per MCS" setup = [
+    CP_gpu,
+] tags = [
+    :corepotts, :gpu, :device, :gpu_only,
+] begin
+    @testset "lockless checkerboard on the device: one launch per MCS" begin
+        backend = PottsDevices.device_backend()
+        KI = CorePotts.KernelInterface
+        lat = Lattice((96, 96))
+        σ, kinds = blocks((96, 96), 6)
+        n = length(kinds)
+        pf(λ) = (; J = SMatrix{3, 3, Float32}(gg_params().J), λ, V0 = 36.0f0, T = 10.0f0)
+        recount(u) = [count(==(c), u.ownership) for c in 1:n]
+        pieces(o) = first(CorePotts.recompute_pieces(o, lat, Val(false), n))
+        host(u) = CorePotts.Adapt.adapt(Array, u)
+        alg = CheckerboardCPM(; proposal = Moore(1))
+        dinit(prob, a = alg) = init(
+            prob, a; backend, save_start = false, save_everystep = false, save_end = false
+        )
+        unfused(prob, a = alg) = (i = dinit(prob, a); CorePotts._fuse_mcs!(i.cache, 0); i)
+        gg = CPMFunction(gg_delta_H; temperature = gg_temperature)
+        free = PottsProblem(gg, initial_state(σ, kinds), lat, (0, 10), pf(0.0f0); seed = 2)
+
+        @testset "the choice of the path" begin
+            c = dinit(free).cache
+            nb = CorePotts.nblocks(c.layout)
+            w = KI.sub_group_size(backend)
+            a = CorePotts._with_round(
+                c.args, CorePotts._fused_round(c, free.p, 0, 1, length(c.order))
+            )
+            m = CorePotts._max_group(backend, c.fused, c.group, a)
+            cap = min(m, KI.max_work_group_size(backend), CorePotts.FUSED_GROUP_MAX)
+            @test nb <= c.group <= cap
+            @test c.group % w == 0 || c.group == cap
+            # past `FUSED_GROUP_MAX` (729 blocks), and past the device's workgroup limit:
+            # one launch per phase
+            mσ, mk = blocks((216, 216), 6)
+            mlat = Lattice((216, 216))
+            mprob = PottsProblem(gg, initial_state(mσ, mk), mlat, (0, 2), pf(1.0f0))
+            mc = dinit(mprob).cache
+            @test CorePotts.nblocks(mc.layout) == 729 && mc.group == 0
+            big = Lattice((400, 400))
+            bσ, bk = blocks((400, 400), 6)
+            bprob = PottsProblem(gg, initial_state(bσ, bk), big, (0, 2), pf(1.0f0))
+            bc = dinit(bprob).cache
+            @test CorePotts.nblocks(bc.layout) > KI.max_work_group_size(backend)
+            @test bc.group == 0
+        end
+
+        @testset "the same run as the per-phase launches" begin
+            fz, ref = dinit(free), unfused(free)
+            @test fz.cache.group > 0 && ref.cache.group == 0
+            P = length(fz.cache.order)
+            for _ in 1:10
+                lf, lr = fz.stats.launches, ref.stats.launches
+                step!(fz)
+                step!(ref)
+                @test fz.stats.launches - lf == 1
+                @test ref.stats.launches - lr == P
+                @test Array(fz.state.ownership) == Array(ref.state.ownership)
+            end
+            @test Array(fz.state.ownership) != σ
+            u = host(current_state(fz))
+            @test u.cell.volume == recount(u)
+            @test fz.stats.committed == ref.stats.committed > 0
+            # the passes of a sub-MCS Repeat: pass j of 4 runs its quarter of the phases
+            fz, ref = dinit(free), unfused(free)
+            for t in 0:1, j in 1:4
+                @test CorePotts.checkerboard_mcs!(fz.cache, fz.p, t, (j, 4)) == 1
+                @test CorePotts.checkerboard_mcs!(ref.cache, ref.p, t, (j, 4)) == P ÷ 4
+                @test Array(fz.state.ownership) == Array(ref.state.ownership)
+            end
+        end
+
+        @testset "twenty waves: the same run, repeated, and the exact energy change" begin
+            # A workgroup of 640 (20 waves of 32) runs its phases on several SIMDs at once,
+            # so a missing barrier or a late write would show here and not with a few
+            # waves. Two order-independent runs of 625 blocks over 30 MCS: no volume term
+            # (200²), and a volume term with region = 3 on 600², where the work items are
+            # 21 sites apart and no cell (6 × 6) reaches two of them (D-370). Each is equal
+            # bitwise on both paths and on a second fused run, and with region = 3 the
+            # tracked energy change is the energy's change.
+            function wide(d, λ, r; seed)
+                wσ, wk = blocks((d, d), 6)
+                f = CPMFunction(
+                    gg_delta_H; temperature = gg_temperature,
+                    track = CorePotts.TrackEnergyChange{Float32}()
+                )
+                prob = PottsProblem(
+                    f, initial_state(wσ, wk), Lattice((d, d)), (0, 30), pf(λ); seed
+                )
+                return prob, CheckerboardCPM(; proposal = Moore(1), region = r), wσ
+            end
+            function vols(u)
+                v = zeros(Int32, length(u.cell.volume))
+                for c in u.ownership
+                    c > 0 && (v[c] += 1)
+                end
+                return v
+            end
+            for (d, λ, r) in ((200, 0.0f0, 1), (600, 1.0f0, 3))
+                prob, a, wσ = wide(d, λ, r; seed = 11)
+                fz, ref, fz2 = dinit(prob, a), unfused(prob, a), dinit(prob, a)
+                nb = CorePotts.nblocks(fz.cache.layout)
+                @test nb == 625
+                c0 = fz.cache
+                if c0.group == 0        # a device whose compiled kernel holds fewer items
+                    P0 = length(c0.order)
+                    a0 = CorePotts._with_round(
+                        c0.args, CorePotts._fused_round(c0, prob.p, 0, 1, P0)
+                    )
+                    @test CorePotts._max_group(backend, c0.fused, nb, a0) < nb
+                    continue
+                end
+                @test fz.cache.group >= 640
+                lat_d = Lattice((d, d))
+                u0 = host(current_state(fz))
+                for _ in 1:30
+                    step!(fz)
+                    step!(ref)
+                    step!(fz2)
+                    @test Array(fz.state.ownership) == Array(ref.state.ownership)
+                end
+                @test Array(fz2.state.ownership) == Array(fz.state.ownership) != wσ
+                for integ in (fz, ref)
+                    u = host(current_state(integ))
+                    @test u.cell.volume == vols(u)
+                    r == 3 || continue
+                    dH = total_H(u, lat_d, prob.contact, prob.p) -
+                        total_H(u0, lat_d, prob.contact, prob.p)
+                    @test abs(dH) > 1000
+                    @test integ.stats.accepted_energy_change ≈ dH rtol = 1.0e-4
+                end
+            end
+        end
+
+        @testset "a Global veto, the serial pass and the re-centering" begin
+            # a veto in a window is decided in the phase, so the MCS fuses; an exact veto
+            # goes through the serial pass, which keeps the per-phase launches
+            function post_w(st, p, prop, ctx, stage)
+                if CorePotts.global_gains(st.ownership, ctx, prop, Val(false))
+                    return CorePotts.global_keeps(
+                        st.ownership, ctx, prop, Val(false), Val(2), Val(25), stage
+                    )
+                else
+                    return Int32(2)
+                end
+            end
+            function post_x(st, p, prop, ctx, stage)
+                if CorePotts.global_gains(st.ownership, ctx, prop, Val(false))
+                    return CorePotts.global_keeps(
+                        st.ownership, ctx, prop, Val(false), Val(nothing), Val(0), stage
+                    )
+                else
+                    return Int32(2)
+                end
+            end
+            veto(hooks) = PottsProblem(
+                CPMFunction(gg_delta_H; temperature = gg_temperature, connectivity = hooks),
+                initial_state(σ, kinds), lat, (0, 20), pf(1.0f0); seed = 7
+            )
+            wprob = veto(
+                CorePotts.ConnectivityHooks(; post = post_w, uses_global = true, window = 2)
+            )
+            xprob = veto(
+                CorePotts.ConnectivityHooks(;
+                    post = post_x, uses_global = true, exact_veto = true
+                )
+            )
+            function commit_m!(st, p, prop, ctx)
+                commit_volume!(st, p, prop, ctx)
+                return commit_moments!(st.cell, ctx, prop)
+            end
+            mprob = PottsProblem(
+                CPMFunction(gg_delta_H; temperature = gg_temperature, commit! = commit_m!),
+                initial_state(σ, kinds; cell = init_moments(σ, lat, n)), lat, (0, 20),
+                pf(1.0f0); seed = 5
+            )
+            pieces0 = pieces(σ)
+            @test !CorePotts._serial_pass(dinit(wprob).cache.serial, wprob.f)
+            @test CorePotts._serial_pass(dinit(xprob).cache.serial, xprob.f)
+            for (integ, fused) in (
+                    (dinit(wprob), true), (unfused(wprob), false), (dinit(xprob), false),
+                )
+                @test (integ.cache.group > 0) == fused
+                foreach(_ -> step!(integ), 1:20)
+                u = host(current_state(integ))
+                @test u.cell.volume == recount(u)
+                @test all(pieces(u.ownership) .<= pieces0)      # no cell splits
+                @test integ.stats.committed > 1000
+                @test integ.retcode == ReturnCode.Default
+            end
+            for integ in (dinit(mprob), unfused(mprob))
+                @test CorePotts._recenters(integ.cache.args.st.cell, integ.cache.args.ctx)
+                foreach(_ -> step!(integ), 1:20)
+                u = host(current_state(integ))
+                @test u.cell.volume == recount(u)
+                ref = merge(init_moments(u.ownership, lat, n), (; volume = u.cell.volume))
+                @test all(
+                    c -> all(
+                        isapprox.(
+                            centroid(u.cell, lat, c), centroid(ref, lat, c); atol = 1.0e-6
+                        )
+                    ),
+                    1:n
+                )
+            end
+        end
+
+        @testset "a warm fused step allocates nothing" begin
+            wprob = PottsProblem(gg, initial_state(σ, kinds), lat, (0, 100), pf(1.0f0))
+            integ = dinit(wprob)
+            @test integ.cache.group > 0
+            stepped(integ) = @allocated step!(integ)
+            foreach(_ -> stepped(integ), 1:3)
+            @test stepped(integ) == 0
+        end
+    end
+end
+
 # A float cell sum on the device equals the host bitwise (exact fixed point), in the
 # Int64 form and in the paired 32-bit form of backends without 64-bit atomics (Metal),
 # forced here. Negative control: the float atomics of the code before integer cell sums

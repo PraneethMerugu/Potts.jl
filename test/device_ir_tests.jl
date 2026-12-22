@@ -201,12 +201,14 @@ end
 # spilled registers for them (the kernel shrink, PR #320). The sweep kernel of these
 # models has none, the Zajac term included (its neighbor owners are read by selects over
 # constant indices, not by a checked `fr.nb[k]`) and compartments (the cluster reads and
-# the contact loop without branches), and neither has pass 1 of the lifecycle
-# walk of the growing monolayer, the reference monolayer (reverse pairs) and Fortuna
-# (third-cell lists and moment pairs, 3D). The fold of the walk (its moments re-centered)
-# and the re-centering between sweeps of the reference monolayer and Fortuna have none,
-# and neither have Fortuna's join and pass 2 of its conversion walk (`_cv_*` hooks: the
-# flags and the write lists by atomics).
+# the contact loop without branches), in its per-phase form and fused into one launch per
+# MCS (`fused_mcs_kernel!`, the re-centering inlined), and neither has pass 1 of the
+# lifecycle walk of the growing monolayer, the reference monolayer (reverse pairs) and
+# Fortuna (third-cell lists and moment pairs, 3D). The fold of the walk (its moments
+# re-centered) and the re-centering between sweeps of the reference monolayer, Fortuna and
+# the Zajac term (its contact pair rows compacted by an unchecked division) have none, and
+# neither have Fortuna's join and pass 2 of its conversion walk (`_cv_*` hooks: the flags
+# and the write lists by atomics).
 @testitem "device IR: the sweep and the lifecycle walk have no throw exit" setup = [
     DeviceIR,
 ] tags = [
@@ -319,17 +321,43 @@ end
     @test Potts.CorePotts._closed_pairs(zs["Zajac term, closed"].relations.contact_pairs)
     @test !Potts.CorePotts._closed_pairs(zs["Zajac term"].relations.contact_pairs)
     backend = PottsDevices.device_backend()
+    CP = Potts.CorePotts
     for (name, prob) in problems
         @testset "$name" begin
+            # an MCS is one launch (`fused_mcs_kernel!`) when the model has no serial pass
+            # and its blocks fit in one workgroup of the compiled fused kernel; the
+            # per-phase launches of a larger lattice are forced on a second run
+            fusable = Ref(false)
             ir = kernels_ir() do
-                integ = init(prob, CheckerboardCPM(); backend, save_everystep = false)
-                step!(integ)
-                step!(integ)
+                for fused in (true, false)
+                    integ = init(prob, CheckerboardCPM(); backend, save_everystep = false)
+                    c = integ.cache
+                    nb = CP.nblocks(c.layout)
+                    lim = min(
+                        CP.KernelInterface.max_work_group_size(backend), CP.FUSED_GROUP_MAX
+                    )
+                    fusable[] = !CP._serial_pass(c.serial, c.args.f) && nb <= lim &&
+                        nb <= CP._max_group(
+                        backend, c.fused, lim,
+                        CP._with_round(
+                            c.args, CP._fused_round(c, integ.p, 0, 1, length(c.order))
+                        )
+                    )
+                    @test (c.group > 0) == fusable[]
+                    @test c.group == 0 || nb <= c.group <= lim
+                    fused || CP._fuse_mcs!(c, 0)
+                    step!(integ)
+                    step!(integ)
+                end
             end
-            sweep = filter(k -> occursin("gpu_block_kernel!", first(k)), ir)
-            @test !isempty(sweep)
-            for (sig, m) in sweep
-                @test isempty(throw_exits(m))
+            kernels = fusable[] ? ("gpu_block_kernel!", "gpu_fused_mcs_kernel!") :
+                ("gpu_block_kernel!",)
+            for kname in kernels
+                sweep = filter(k -> occursin(kname, first(k)), ir)
+                @test !isempty(sweep)
+                for (sig, m) in sweep
+                    @test isempty(throw_exits(m))
+                end
             end
             if name in ("OpenVTGrowingMonolayer", "OpenVTReferenceMonolayer", "Fortuna")
                 pass1 = filter(k -> occursin("gpu__walk_pass1!", first(k)), ir)
@@ -344,7 +372,13 @@ end
                 for (sig, m) in fold
                     @test isempty(throw_exits(m))
                 end
-                # the moments re-centered between sweeps (`_recenter!`)
+            end
+            recentered = (
+                "OpenVTReferenceMonolayer", "Fortuna", "Zajac term", "Zajac term, closed",
+            )
+            if name in recentered
+                # the moments re-centered and the contact pair rows compacted between
+                # sweeps (`_recenter!`, `_compact_pairs!`)
                 rc = filter(k -> occursin("gpu_recenter_kernel!", first(k)), ir)
                 @test !isempty(rc)
                 for (sig, m) in rc
