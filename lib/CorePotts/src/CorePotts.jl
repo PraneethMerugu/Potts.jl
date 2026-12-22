@@ -18,7 +18,7 @@ using Logging: @logmsg, LogLevel
 using PrecompileTools: @setup_workload, @compile_workload
 using LatticeFields: LatticeFields, Exec, Problems, isfatal
 using SciMLBase: SciMLBase, remake, reinit!, derivative_discontinuity!, EnsembleProblem,
-    EnsembleSerial, EnsembleThreads,
+    EnsembleSerial, EnsembleThreads, EnsembleContext,
     DiscreteCallback, CallbackSet, terminate!
 using Serialization: Serialization
 using StaticArrays: MVector, SMatrix
@@ -50,6 +50,8 @@ export init, solve, solve!, step!, remake, CPU
 # SciML ensembles and callbacks, as solver packages re-export them
 export EnsembleProblem, EnsembleSerial, EnsembleThreads, DiscreteCallback, CallbackSet,
     terminate!, derivative_discontinuity!
+# batched device ensembles (ensembles.jl)
+export EnsembleBatched
 export PottsCheckpoint, checkpoint, save_checkpoint, load_checkpoint, reinit!
 export read_piff, write_piff
 export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameWriteError,
@@ -157,6 +159,7 @@ include("sequential.jl")
 include("boundary_site.jl")
 include("checkerboard.jl")
 include("problem.jl")
+include("ensembles.jl")
 include("checkpoint.jl")
 include("frames.jl")
 include("precompile.jl")

@@ -807,7 +807,7 @@ function _check_keywords(kw::NamedTuple, prob)
         k
             for k in keys(kw)
             if !(k in SOLVE_KEYWORDS) && !(ln && k in (:abstol, :reltol)) &&
-            k !== :_rng_seeds
+            k !== :_rng_seeds && k !== :_arena
     ]
     isempty(bad) && return nothing
     if !ln && any(in((:abstol, :reltol)), bad) && _has_implicit_field_phase(prob.f.phases)
@@ -914,7 +914,7 @@ function _init_kw(
         verbose::Bool = true, progress::Bool = false, progress_steps::Integer = 1000,
         progress_name = "CPM",
         progress_id = :CorePotts, alias = nothing, dense::Bool = false, abstol = nothing,
-        reltol = nothing, _rng_seeds::Bool = true
+        reltol = nothing, _rng_seeds::Bool = true, _arena = nothing
     )
     atol, rtol = Problems.resolve_tols(abstol, reltol)
     dense && throw(
@@ -956,12 +956,14 @@ function _init_kw(
         abstol = atol, reltol = rtol,
     )
     verbose || return Base.ScopedValues.with(Exec.VERBOSE => false) do
-        _init_run(prob, alg, backend, checkpoint, callback, o)
+        _init_run(prob, alg, backend, checkpoint, callback, o, _arena)
     end
-    return _init_run(prob, alg, backend, checkpoint, callback, o)
+    return _init_run(prob, alg, backend, checkpoint, callback, o, _arena)
 end
 
-function _init_run(prob, alg, backend, checkpoint, callback, o)
+# `arena`: `nothing`, or the `_ArenaAlloc` of a batch that holds the run's state, frozen
+# mask and sweep arrays (ensembles.jl)
+function _init_run(prob, alg, backend, checkpoint, callback, o, arena = nothing)
     if checkpoint !== nothing
         prob = _from_checkpoint(prob, checkpoint)
         # the accumulator continues only into an equally tracked run (a hand-written model
@@ -979,13 +981,13 @@ function _init_run(prob, alg, backend, checkpoint, callback, o)
             )
         )
         # a restored state is no fresh one: its at-init phases skip the field clamps (D-145)
-        integ = _init(prob, alg, false, backend, _options(prob, o), callback)
+        integ = _init(prob, alg, false, backend, _options(prob, o), callback, arena)
         _restore_stats!(_stats(integ), checkpoint.stats)
         # the event log read before the checkpoint (the same model: same serial layout)
         (r = _log_records(integ)) === nothing || append!(r, checkpoint.log)
         return integ
     end
-    return _init(prob, alg, true, backend, _options(prob, o), callback)
+    return _init(prob, alg, true, backend, _options(prob, o), callback, arena)
 end
 
 # The run's options at the problem's time span (a checkpoint's span starts at its MCS)
@@ -1190,7 +1192,7 @@ end
 Base.@nospecializeinfer function _init(
         @nospecialize(prob::PottsProblem), @nospecialize(alg::AbstractCPMAlgorithm),
         fresh::Bool,
-        backend, opts::PottsOptions, @nospecialize(callback)
+        backend, opts::PottsOptions, @nospecialize(callback), @nospecialize(arena = nothing)
     )
     alg isa SequentialCPM && !(backend isa CPU) &&
         throw(ArgumentError("SequentialCPM runs on the host; use CheckerboardCPM \
@@ -1205,7 +1207,7 @@ Base.@nospecializeinfer function _init(
         lattice = _to_backend(backend, lat),
         proposal = relation(proposal_relation(proposal), lat),
         contact = prob.contact,
-        mobility = _backend_mobility(backend, mobility(prob.frozen, lat)),
+        mobility = _alloc_mobility(arena, backend, mobility(prob.frozen, lat)),
         prob.relations..., _law_ctx(proposal)...,
     )
     prob.spacing === nothing || (ctx = merge(ctx, (; spacing = prob.spacing)))
@@ -1220,7 +1222,7 @@ Base.@nospecializeinfer function _init(
     # the lockless checkerboard: commit hooks add their changes atomically (`_lockless`)
     alg isa CheckerboardCPM && (ctx = merge(ctx, (; lockless = true)))
     _preflight(prob, alg, ctx)
-    state = _to_backend(backend, deepcopy(prob.u0))
+    state = _alloc_state(arena, backend, prob.u0)
     p = _to_backend(backend, prob.p)
     # the trajectory's launch state of its phases (field steps bind to the state's arrays)
     ctx = merge(
@@ -1240,7 +1242,7 @@ Base.@nospecializeinfer function _init(
         CheckerboardCache(
             backend, lat, prob.f, ctx.proposal;
             alg.region, alg.parts, alg.switches, min_read = _copy_step_reach(prob, ctx),
-            launch = (; st = state, f = kf, ctx, law, key), p
+            launch = (; st = state, f = kf, ctx, law, key), p, arena
         ) :
         _skips_interior(alg) ?
         BoundaryCache(state.ownership, ctx.mobility, ctx.lattice, ctx.proposal) :
@@ -1655,6 +1657,11 @@ function _step!(integ::PottsIntegrator)
     # recursion here; zero allocations, where `sum` and `foldl` with a closure allocated on
     # SequentialCPM)
     _run_mcs!(integ, integ.f.phases.mcs)
+    return _after_mcs!(integ, attempts)
+end
+# The end of an MCS of `attempts` attempts: the clock, the counts, the stops, the
+# callbacks and the saves (`step!`; a batched MCS ends each of its runs with it)
+function _after_mcs!(integ::PottsIntegrator, attempts::Int)
     # a field or adaptive ODE solve that failed ends the run
     (c = _phase_failed_code(_stats(integ))) != SciMLBase.ReturnCode.Default &&
         (integ.retcode = c)
@@ -2544,19 +2551,21 @@ end
 """
     solve(ens::EnsembleProblem, alg::AbstractCPMAlgorithm; backend = CPU(), trajectories, …)
 
-An ensemble solved without an ensemble algorithm runs `EnsembleThreads()`, with `backend`
-forwarded to every trajectory's `solve`: as many trajectories run at once as Julia has
-threads. On a device each trajectory's task has its own queue, so their kernels overlap
-(OpenVT monolayer, 1400², ROCm: about 720 MCS/s one at a time, 1,900 in total with 4 or 8 at
-once). A waiting trajectory spins on its CPU thread, so start Julia with no more threads
-than free CPUs. `EnsembleSerial()` runs them one after another. Each trajectory has its own
+An ensemble solved without an ensemble algorithm, with `backend` forwarded to every
+trajectory's `solve`. On a device, a `CheckerboardCPM` ensemble of at least two
+trajectories runs as one batch ([`EnsembleBatched`](@ref)): each MCS of all of them is one
+kernel launch. An ensemble that cannot batch (a callback, a host phase, a lattice whose
+blocks do not fit in one workgroup, trajectories of different sizes) runs with
+`EnsembleThreads()`: as many trajectories at once as Julia has threads, each with its own
+device queue. `EnsembleSerial()` runs them one after another. Each trajectory has its own
 random stream, whichever ensemble runs it.
 """
 function SciMLBase.__solve(
         prob::SciMLBase.AbstractEnsembleProblem,
         alg::AbstractCPMAlgorithm; backend = CPU(), kwargs...
     )
-    return SciMLBase.__solve(prob, alg, EnsembleThreads(); backend, kwargs...)
+    ens = _default_ensemble(prob, alg, backend, NamedTuple(kwargs))
+    return SciMLBase.__solve(prob, alg, ens; backend, kwargs...)
 end
 
 # SciMLBase hands every trajectory an `rng`; it seeds the trajectories only when the

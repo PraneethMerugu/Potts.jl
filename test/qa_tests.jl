@@ -176,6 +176,9 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     # --- Potts -> CorePotts: the model's names in CorePotts's error about an unknown name
     # (`sol[:x]`, `setp`; #265 F23), the seam its `NamedTuple` parameter objects use too
     :_names_hint,
+    # --- Potts -> CorePotts: how a Potts phase runs in a batched ensemble
+    # (`EnsembleBatched`): an adaptive ODE refuses a batch, a gated phase runs per replica
+    :_batch_phase_kind,
     # --- Potts -> MTKBase: discrete components. The clock of a compiled discrete
     # system is only available as this variable metadata; no public accessor exists.
     :VariableTimeDomain,  # metadata key holding a discrete variable's clock

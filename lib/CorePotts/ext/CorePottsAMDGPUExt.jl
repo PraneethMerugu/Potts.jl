@@ -27,4 +27,21 @@ function CorePotts._concurrent_groups(::ROCBackend, obj, L, args...)
     return Int(n[]) * Int(units)
 end
 
+# Batched ensembles (ensembles.jl): the arena's arrays are views of its memory
+# (`GPUArrays.derive`, the arena's own buffer, no copy), and a device array moves by a byte
+# offset to another replica's record. The moved array keeps the size limit that the
+# replica's own array converts with (`maxsize - offset` of its parent), so the two are
+# equal bit for bit.
+CorePotts._arena_supported(::ROCBackend) = true
+function CorePotts._arena_slice_array(
+        arena::AMDGPU.ROCArray{UInt8, 1}, ::Type{T}, dims::Dims, off::Int
+    ) where {T}
+    return AMDGPU.GPUArrays.derive(T, arena, dims, div(off, sizeof(T)))
+end
+@inline function CorePotts._slice_device_array(
+        a::AMDGPU.ROCDeviceArray{T, N, A}, off::Int
+    ) where {T, N, A}
+    return AMDGPU.ROCDeviceArray{T, N, A}(a.dims, a.ptr + off, a.maxsize - off)
+end
+
 end # module CorePottsAMDGPUExt

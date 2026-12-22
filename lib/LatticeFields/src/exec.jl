@@ -9,6 +9,7 @@ device wrapper for every device kernel. A kernel is a body `body(i, args...)` ru
   large `n`. The KernelAbstractions CPU backend never runs production work.
 - **Device wrapper** (`_kernel!`): `unsafe_indices = true` with an `if i <= n` guard.
 - **Launches**: [`launch!`](@ref) for a dynamic launch from a runtime `n`;
+  [`launch_batched!`](@ref) for `R` replicas of one in a single launch;
   [`Launch`](@ref) for a prebuilt, type-stable launch (static ndrange for bodies that run at
   one size); [`Plan`](@ref) for a zero-allocation walk over a tuple of launches.
 - **Compile before enqueue**: [`compile!`](@ref) compiles a kernel by a launch with `n = 0`
@@ -31,7 +32,8 @@ RuntimeGeneratedFunctions.init(@__MODULE__)
 public HOST_GRAIN, COMPILE_ONLY, VERBOSE, compiling, ishost, backend_name, supports,
     default_float, kernel_argument_bytes, launch_argument_bytes,
     register_float64!, float64_registered, FLOAT64_KERNELS, FLOAT64_ARRAY, host_launch!,
-    launch!, compile!, compile_all!, Launch, Plan, walker
+    launch!, compile!, compile_all!, Launch, Plan, walker, launch_batched!,
+    compile_batched!
 
 # ---------------------------------------------------------------------------------------
 # Capabilities
@@ -432,6 +434,105 @@ See also [`compile_all!`](@ref), [`compiling`](@ref).
 function compile!(backend, body::B, args::A) where {B, A}
     ishost(backend) && return nothing
     _kernel!(backend)(body, args, 0; ndrange = 1, workgroupsize = 1)
+    return nothing
+end
+
+# ---------------------------------------------------------------------------------------
+# Batched launches
+
+# The batched device kernel: work item `(i, r)` of an `(n, R)` grid runs `body(i, r,
+# args...)`. The workgroups are `(w, 1)`, so `r ≤ R` holds without a guard and only the
+# first axis is padded (`unsafe_indices = true`, the guard is the `if`, as in `_kernel!`).
+@kernel unsafe_indices = true function _batched_kernel!(body, args, n)
+    i, r = @index(Global, NTuple)
+    if i <= n
+        body(i, r, args...)
+    end
+end
+
+# the device workgroup of a batched launch along the item axis
+const BATCH_GROUP = 256
+
+# `body(i, r, args...)` as a one-replica host body: `body(i, args...)` of replica `r`
+struct _ReplicaBody{B}
+    body::B
+    r::Int
+end
+(b::_ReplicaBody)(i, args::Vararg{Any, N}) where {N} = b.body(i, b.r, args...)
+
+"""
+    launch_batched!(backend, body, n, args, R)
+
+Run `body(i, r, args...)` for `i in 1:n` and `r in 1:R` on `backend`, without
+synchronizing: `R` replicas of a launch of `n` work items in one launch. The body maps the
+replica number `r` to the replica's data (its arrays, its key, its parameters). On the host
+the replicas run one after another, each as [`host_launch!`](@ref). On a device one
+dynamic launch over an `(n, R)` grid in workgroups of `(min(n, 256), 1)` runs them (one
+compile per body and argument types, whatever `n` and `R`). Nothing runs for `n ≤ 0` or
+`R ≤ 0`. In compile mode ([`compiling`](@ref)) a device launch compiles the kernel
+instead ([`compile_batched!`](@ref)).
+
+# Arguments
+- `backend`: a KernelAbstractions backend.
+- `body`: a callable `body(i, r, args...)`.
+- `n`: the number of work items per replica.
+- `args`: the tuple of extra arguments passed to every call.
+- `R`: the number of replicas.
+
+# Returns
+- `nothing`.
+
+# Examples
+```jldoctest
+julia> using LatticeFields; using LatticeFields.Exec.KernelAbstractions: CPU
+
+julia> a = zeros(Int, 2, 3);
+
+julia> LatticeFields.Exec.launch_batched!(CPU(), (i, r, a) -> (a[i, r] = 10r + i; nothing),
+                                          2, (a,), 3)
+
+julia> a
+2×3 Matrix{Int64}:
+ 11  21  31
+ 12  22  32
+```
+
+See also [`launch!`](@ref), [`compile_batched!`](@ref).
+"""
+function launch_batched!(backend, body::B, n::Integer, args::A, R::Integer) where {B, A}
+    if ishost(backend)
+        for r in 1:R
+            host_launch!(_ReplicaBody(body, Int(r)), n, args)
+        end
+    elseif compiling()
+        compile_batched!(backend, body, args)
+    elseif n > 0 && R > 0
+        _batched_kernel!(backend)(
+            body, args, Int(n); ndrange = (Int(n), Int(R)),
+            workgroupsize = (min(Int(n), BATCH_GROUP), 1)
+        )
+    end
+    return nothing
+end
+
+"""
+    compile_batched!(backend, body, args)
+
+Compile the kernel that [`launch_batched!`](@ref)`(backend, body, n, args, R)` runs, by a
+launch of one work item with `n = 0` (it passes no guard, so nothing is written). Nothing
+on the host executor. Does not synchronize.
+
+# Arguments
+- `backend`: a KernelAbstractions backend.
+- `body`: the kernel body, as given to [`launch_batched!`](@ref).
+- `args`: the tuple of extra arguments, as given to [`launch_batched!`](@ref).
+
+# Returns
+- `nothing`.
+"""
+function compile_batched!(backend, body::B, args::A) where {B, A}
+    ishost(backend) && return nothing
+    _batched_kernel!(backend)(body, args, 0; ndrange = (1, 1), workgroupsize = (1, 1))
     return nothing
 end
 

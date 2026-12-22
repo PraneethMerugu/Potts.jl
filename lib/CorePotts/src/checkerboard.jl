@@ -346,38 +346,52 @@ function _drawn_offset(l::BlockLayout{N}, key, mcs, q, kN) where {N}
     return _coords(bounded(r, kN) % UInt32, ntuple(_ -> l.k, Val(N)))
 end
 
-# the arguments of a work item's stay (as `_stay_args`) in phase number `q` with offset
-# `off` of a fused MCS
-function _fused_stay_args(a, q, off)
+# The arguments of a work item's stay (as `_stay_args`) in phase number `q` with offset
+# `off` of a fused MCS, for replica `r` with key `key`: the per-replica arrays through the
+# slice `a.m` (`_rs`), the parameters through `_rp`. A solo MCS has `m = _NoSlice()`, so
+# every argument is the one in the launch arguments (ensembles.jl).
+function _fused_stay_args(a, q, off, r, key)
+    m = a.m
     return (
-        a.st, a.f, a.p, sweep_ctx(a.ctx, a.mcs), a.law, a.key, a.mcs, a.layout, off, a.s,
-        q, a.tk, a.cnt, a.status, a.sl,
+        _rs(a.st, r, m), a.f, _rp(a.ps, a.p, r), sweep_ctx(_rs_ctx(a.ctx, r, m), a.mcs),
+        a.law, key, a.mcs, a.layout, off, a.s, q, _rs(a.tk, r, m), _rs(a.cnt, r, m),
+        _rs(a.status, r, m), _rs(a.sl, r, m),
     )
 end
 
-# The phases `q0:q1` of MCS `mcs + 1` in one launch of one workgroup (see "Launches" in the
-# file header), with the round values `p`, `mcs`, `q0`, `q1` and `kN` (the k^N phase
-# offsets), for a model without the serial pass. Work item i ≤ nblocks runs block i's
-# stay; the barrier after each phase makes its writes visible to the workgroup before the
-# next phase reads them. The loop around the barrier is uniform (its bounds are round
+# The phases `q0:q1` of MCS `mcs + 1` in one launch of one workgroup per replica (see
+# "Launches" in the file header), with the round values `p`, `mcs`, `q0`, `q1` and `kN` (the
+# k^N phase offsets), for a model without the serial pass. Work item i ≤ nblocks runs block
+# i's stay; the barrier after each phase makes its writes visible to the workgroup before
+# the next phase reads them. The loop around the barrier is uniform (its bounds are round
 # values), and the local index is read inside it, so no value lives across a barrier.
 # After the last phase the work items re-center the cells, `c`, `c + G`, … (G the
 # workgroup size).
+#
+# Replicas (`EnsembleBatched`, ensembles.jl): workgroup r runs replica r, with the round
+# values `m` (the slice: `_NoSlice()` for one run, `_ArenaSlice` for a batch), `keys` (the
+# replicas' keys, or `nothing`: `a.key`) and `ps` (their parameters, or `nothing`: `a.p`).
+# The marker types choose the code at compile time: a solo run compiles to the kernel
+# without them.
 @kernel function fused_mcs_kernel!(a)
     for q in (a.q0):(a.q1)
+        r = @index(Group, Linear)
         i = @index(Local, Linear)
-        off = _drawn_offset(a.layout, a.key, a.mcs, q, a.kN)
+        key = _rk(a.keys, a.key, r)
+        off = _drawn_offset(a.layout, key, a.mcs, q, a.kN)
         if i <= nblocks(a.layout)
-            block_stay!(block_coords(a.layout, i), _fused_stay_args(a, q, off)...)
+            block_stay!(block_coords(a.layout, i), _fused_stay_args(a, q, off, r, key)...)
         end
         @synchronize
     end
     if _recenters(a.st.cell, a.ctx)
+        r = @index(Group, Linear)
+        cell = _rs(a.st.cell, r, a.m)
         c = @index(Local, Linear)
         G = prod(@groupsize())
         # bounds: c ≤ length(volume), the capacity (see `_between_sweeps!`)
-        while c <= length(a.st.cell.volume)
-            _between_sweeps!(a.st.cell, a.ctx, c)
+        while c <= length(cell.volume)
+            _between_sweeps!(cell, a.ctx, c)
             c += G
         end
     end
@@ -503,7 +517,7 @@ default_parts(N::Int) = max(2, round(Int, 64^(1 / N)))
 function CheckerboardCache(
         backend, lat::Lattice{N}, f::CPMFunction, proposal; region = nothing,
         parts = nothing,
-        switches = 1, min_read = 0, launch, p
+        switches = 1, min_read = 0, launch, p, arena = nothing
     ) where {N}
     r, w = reach(f.footprint, proposal)
     r = max(r, min_read, _window(f.connectivity))
@@ -531,7 +545,8 @@ function CheckerboardCache(
                 phases per MCS"
         )
     )
-    z(T, n) = KernelInterface.zeros(backend, T, n)
+    # the per-run arrays: in the run's record of a batch's arena (ensembles.jl), or plain
+    z(T, n) = _alloc_zeros(arena, backend, T, n)
     tk = if f.track === nothing
         nothing
     else
@@ -662,9 +677,13 @@ function checkerboard_mcs!(
     return launches
 end
 
-# The round values of a fused pass over the phases `q0:q1` (see `fused_mcs_kernel!`)
+# The round values of a fused pass over the phases `q0:q1` (see `fused_mcs_kernel!`): one
+# run, so no slice and the launch's own key and parameters
 function _fused_round(cache::CheckerboardCache{N}, p, mcs::Integer, q0, q1) where {N}
-    return (; p, mcs = Int(mcs), q0, q1, kN = cache.layout.k^N)
+    return (;
+        p, mcs = Int(mcs), q0, q1, kN = cache.layout.k^N, m = _NoSlice(), keys = nothing,
+        ps = nothing,
+    )
 end
 function _fused_mcs!(cache::CheckerboardCache, p, mcs::Integer, part::NTuple{2, Int})
     j, np = part
