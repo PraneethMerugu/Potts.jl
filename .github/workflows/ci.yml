@@ -123,6 +123,8 @@ jobs:
           POTTS_GATE_LOGS: ${{ runner.temp }}/gate
         run: |
           unset HSA_OVERRIDE_GFX_VERSION
+          # HIP reads the hardware queue count when AMDGPU loads (4 by default; D-407)
+          export GPU_MAX_HW_QUEUES="${GPU_MAX_HW_QUEUES:-8}"
           $PIN julia --startup-file=no --project=test test/runtests.jl 'GPU'
       - name: Lane logs
         if: ${{ !cancelled() }}

@@ -110,6 +110,56 @@ end
     end
 end
 
+# D-407: a device `EnsembleThreads` ensemble runs at most `DEVICE_MAX_STREAMS` trajectories
+# at once (about 8 HIP hardware queues are resident; more streams time-slice). The CPU
+# keeps one task per thread.
+@testitem "EnsembleThreads: device trajectories at once are capped" setup = [
+    CP_sciml,
+] tags = [:corepotts, :sciml] begin
+    @testset "EnsembleThreads: device trajectories at once are capped" begin
+        cap = CorePotts.DEVICE_MAX_STREAMS
+        @test cap == 8
+        tasks = CorePotts._device_stream_tasks
+        @test tasks(CPU(), 32, 64) == 32 && tasks(CPU(), 32, 5) == 5
+        @test tasks(TestDevice(), 32, 64) == cap
+        @test tasks(TestDevice(), 4, 64) == 4 && tasks(TestDevice(), 32, 3) == 3
+
+        # the capped map: every trajectory once, in order, at most `ntasks` at once
+        active = Threads.Atomic{Int}(0)
+        peak = Threads.Atomic{Int}(0)
+        busy = function (i)
+            Threads.atomic_max!(peak, Threads.atomic_add!(active, 1) + 1)
+            sleep(0.002)
+            Threads.atomic_sub!(active, 1)
+            return 10i
+        end
+        out = CorePotts._stream_map(busy, 3:22, 2)
+        @test out == 10 .* (3:22) && out isa Vector{Int}
+        @test 1 <= peak[] <= 2
+        # a failing trajectory fails the batch, and the other tasks take no new work
+        seen = Threads.Atomic{Int}(0)
+        failing = function (i)
+            Threads.atomic_add!(seen, 1)
+            i == 2 && error("trajectory 2")
+            sleep(0.002)
+            return i
+        end
+        @test_throws CompositeException CorePotts._stream_map(failing, 1:100, 2)
+        @test seen[] < 100
+
+        # the CPU path is SciMLBase's: threads equal serial, trajectory by trajectory
+        σ, kinds = blocks((24, 24), 4)
+        prob = PottsProblem(
+            GG, initial_state(σ, kinds), Lattice((24, 24)), (0, 4), gg_params(); seed = 5
+        )
+        alg = SequentialCPM(; proposal = Moore(1))
+        ser = solve(EnsembleProblem(prob), alg, EnsembleSerial(); trajectories = 10)
+        thr = solve(EnsembleProblem(prob), alg; trajectories = 10)
+        @test length(thr.u) == 10
+        @test all(i -> thr.u[i].u[end].ownership == ser.u[i].u[end].ownership, 1:10)
+    end
+end
+
 @testitem "CallbackSet of differently typed callbacks with saveat" setup = [
     CP_sciml,
 ] tags = [

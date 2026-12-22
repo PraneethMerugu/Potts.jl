@@ -72,6 +72,10 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # `?PottsProblem` lists a symbolic layer's method first (#265 F20): the docsystem's
     # dynamic docstring hook and the binding it reads (in the manual, not declared public)
     :getdoc, :Binding,
+    # SciMLBase's ensemble batch (not declared public): `EnsembleThreads` of a CPM
+    # algorithm on a device runs at most `DEVICE_MAX_STREAMS` trajectories at once
+    # (D-407), each through SciMLBase's own per-trajectory function
+    :solve_batch, :batch_func,
 )
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "qa_common.jl"))
 include("shared/export_all.jl")

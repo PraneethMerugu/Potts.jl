@@ -2545,12 +2545,21 @@ end
     solve(ens::EnsembleProblem, alg::AbstractCPMAlgorithm; backend = CPU(), trajectories, …)
 
 An ensemble solved without an ensemble algorithm runs `EnsembleThreads()`, with `backend`
-forwarded to every trajectory's `solve`: as many trajectories run at once as Julia has
-threads. On a device each trajectory's task has its own queue, so their kernels overlap
-(OpenVT monolayer, 1400², ROCm: about 720 MCS/s one at a time, 1,900 in total with 4 or 8 at
-once). A waiting trajectory spins on its CPU thread, so start Julia with no more threads
-than free CPUs. `EnsembleSerial()` runs them one after another. Each trajectory has its own
-random stream, whichever ensemble runs it.
+forwarded to every trajectory's `solve`. `EnsembleSerial()` runs the trajectories one after
+another. Each trajectory has its own random stream, whichever ensemble runs it.
+
+On the CPU, as many trajectories run at once as Julia has threads. Use `SequentialCPM` and
+start Julia with all hardware threads, SMT threads included (`--threads=auto`). A CPU
+`CheckerboardCPM` trajectory in an ensemble runs its phases on its own thread. It is slower
+per site than `SequentialCPM`.
+
+On a device, each trajectory's task has its own queue, so their kernels overlap. The
+device runs about 8 queues at a time, and more queues take turns. So at most 8 trajectories
+run at once (`CorePotts.DEVICE_MAX_STREAMS`), also with more Julia threads. A waiting
+trajectory yields its CPU thread. On ROCm, HIP puts all streams of a process on 4 hardware
+queues by default. Set `GPU_MAX_HW_QUEUES=8` (or `16`) in the environment before
+`using AMDGPU`, so that 8 trajectories run at once. Set after AMDGPU loads, it has no
+effect.
 """
 function SciMLBase.__solve(
         prob::SciMLBase.AbstractEnsembleProblem,
@@ -2573,6 +2582,63 @@ function SciMLBase.__solve(
         },
         prob, alg, ensemble; kwargs..., _rng_seeds = seeded
     )
+end
+
+# D-407: the most trajectories of a device `EnsembleThreads` ensemble that run at once. Each
+# trajectory's task has its own stream; gfx1151 runs about 8 hardware queues at a time and
+# time-slices more (kernel p99 3.6–6.3 ms against a 0.21 ms median at 16 and 32 streams),
+# so more concurrent trajectories add no throughput and keep more CPU threads busy.
+const DEVICE_MAX_STREAMS = 8
+
+# The number of tasks that run the `ntraj` trajectories of a batch on `nthreads` threads.
+_device_stream_tasks(::CPU, nthreads, ntraj) = min(nthreads, ntraj)
+_device_stream_tasks(backend, nthreads, ntraj) = min(nthreads, ntraj, DEVICE_MAX_STREAMS)
+
+# `EnsembleThreads` of a CPM algorithm: SciMLBase's threaded batch (one task per thread),
+# unless a device backend would run more than `DEVICE_MAX_STREAMS` trajectories at once.
+function SciMLBase.solve_batch(
+        prob::SciMLBase.AbstractEnsembleProblem, alg::AbstractCPMAlgorithm,
+        ensemblealg::EnsembleThreads, II, pmap_batch_size, ensemble_rng_state;
+        worker_id = 0, backend = CPU(), kwargs...
+    )
+    ntasks = _device_stream_tasks(backend, Threads.nthreads(), length(II))
+    ntasks == min(Threads.nthreads(), length(II)) && return invoke(
+        SciMLBase.solve_batch, Tuple{Any, Any, EnsembleThreads, Any, Any, Any},
+        prob, alg, ensemblealg, II, pmap_batch_size, ensemble_rng_state;
+        worker_id, backend, kwargs...
+    )
+    # as SciMLBase's batch: `batch_func` runs trajectory `i` (its context, `prob_func`,
+    # `output_func` and reruns); a PottsProblem is no JumpProblem, so no per-task copy
+    trajectory = i -> SciMLBase.batch_func(
+        i, prob, alg, ensemble_rng_state, nothing; worker_id, backend, kwargs...
+    )
+    return _stream_map(trajectory, II, ntasks)
+end
+
+# `[f(i) for i in II]` on `ntasks` tasks, each taking the next trajectory when its last one
+# ends; a failure stops the others from taking new ones and fails the batch.
+function _stream_map(f::F, II, ntasks::Int) where {F}
+    out = Vector{Any}(undef, length(II))
+    next = Threads.Atomic{Int}(1)
+    Threads.@threads for w in 1:ntasks
+        _stream_worker!(out, f, II, next)
+    end
+    return map(identity, out)   # the narrowest element type, as SciMLBase's batches
+end
+
+function _stream_worker!(out, f::F, II, next) where {F}
+    n = length(out)
+    while true
+        k = Threads.atomic_add!(next, 1)
+        k > n && return nothing
+        try
+            out[k] = f(II[k])
+        catch
+            next[] = n + 1
+            rethrow()
+        end
+    end
+    return nothing
 end
 
 struct _ReplicaProbFunc{F}

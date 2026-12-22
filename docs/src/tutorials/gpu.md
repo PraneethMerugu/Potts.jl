@@ -74,20 +74,27 @@ sol = solve(prob, CheckerboardCPM(); backend = MetalBackend(), saveat = 25)
 Everything else is unchanged. The state lives on the GPU during the run. Potts.jl
 transfers every saved state back to the host, so `sol.u`, `sol[:volume]`, `record_potts`
 and the rest work as on the CPU. Ensembles take the backend too. They run as many
-trajectories at once as Julia has threads, each on its own GPU queue:
+trajectories at once as Julia has threads, up to 8, each on its own GPU queue:
 
 **GPU only**:
 
 ```julia
-# start Julia with, for example, `julia -t 4`
-solve(EnsembleProblem(prob), CheckerboardCPM(); backend = MetalBackend(), trajectories = 8, save_everystep = false)
+# start Julia with, for example, `julia -t 8`
+solve(EnsembleProblem(prob), CheckerboardCPM(); backend = MetalBackend(), trajectories = 32, save_everystep = false)
 ```
 
 One run alone often leaves the GPU partly idle, so several at once give more MCS per
-second in total. On an AMD Ryzen AI Max+ 395, the OpenVT monolayer (1400²) ran at about
-720 MCS/s alone and about 1,900 MCS/s in total with 4 or 8 runs at once. A run waiting for
-the GPU keeps its CPU thread busy, so use no more threads than free CPUs. Pass
-`EnsembleSerial()` to run the trajectories one after another.
+second in total. The GPU runs about 8 queues at a time, and more queues take turns. So an
+ensemble runs at most 8 trajectories at once, also with more Julia threads. A run that
+waits for the GPU yields its CPU thread. Pass `EnsembleSerial()` to run the trajectories
+one after another.
+
+On AMD GPUs, HIP puts all GPU queues of a process on 4 hardware queues by default. Set
+`GPU_MAX_HW_QUEUES=8` (or more) in the environment before Julia loads AMDGPU, for example
+`GPU_MAX_HW_QUEUES=8 julia -t 8`. A value set from Julia after `using AMDGPU` has no
+effect. An example on an AMD Ryzen AI Max+ 395 (Radeon 8060S): 32 trajectories of a 72²
+Graner–Glazier model ran 8 at a time. In total they ran at about 5 times the MCS per
+second of one run with the default, and about 8 times with `GPU_MAX_HW_QUEUES=16`.
 
 On the CPU, use the same calls without `backend`, as above:
 
@@ -105,7 +112,7 @@ ens.u
 - **Big lattices pay off.** A GPU is fast when there are many blocks to run at once. Small
   lattices are often faster on the CPU.
 - **Run ensembles for many seeds.** Several runs at once fill the GPU better than one run
-  alone (see above).
+  alone (see above). On AMD GPUs, set `GPU_MAX_HW_QUEUES=8` before `using AMDGPU`.
 - **Use the same model.** Everything a model can express runs on the GPU: fields, cell and
   model ODEs with fixed-step solvers, divisions, links and components. An `Adaptive` ODE
   solver integrates on the host and transfers the state once per MCS.

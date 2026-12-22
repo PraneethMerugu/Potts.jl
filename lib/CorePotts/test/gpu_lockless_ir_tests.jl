@@ -700,10 +700,17 @@ end
             runs
         )
         @test allunique([s.u[end].ownership for s in runs])
-        # EnsembleThreads by default
-        ens = solve(EnsembleProblem(prob), alg; backend, trajectories = 3)
+        # EnsembleThreads by default; more trajectories than DEVICE_MAX_STREAMS (D-407)
+        ens = solve(EnsembleProblem(prob), alg; backend, trajectories = 10)
+        @test length(ens.u) == 10
         @test all(s -> s.u[end].cell.volume == recount(s.u[end]), ens.u) &&
             allunique([s.u[end].ownership for s in ens.u])
+        # the capped map runs device trajectories on 2 tasks at any thread count
+        capped = CorePotts._stream_map(
+            i -> solve(remake(prob; replica = i), alg; backend), 11:14, 2
+        )
+        @test all(s -> s.u[end].cell.volume == recount(s.u[end]), capped) &&
+            allunique([s.u[end].ownership for s in [ens.u; capped]])
     end
 end
 

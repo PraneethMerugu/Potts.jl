@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-406`)
+# Decision Index (`D-001`–`D-407`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -37,6 +37,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-404` | **#240 close-out**: a warm `step!` allocates zero bytes at 1, 2, 4 and 8 threads on KernelAbstractions 0.10 (checkerboard sweep and lifecycle launches; no per-launch task spawn); `:multithreaded` zero-byte items for a 768² checkerboard (more than 8192 blocks per phase, so on the thread team) and the quiet lifecycle round at capacities 64, 4096 and 65536; the neighbor-folds check covers the lifecycle model, at 1 thread (Potts) and in a 4-thread twin (Multithreaded) | **Active** (amends `D-397` "#240": drops the one-thread limit; follows `D-403`). |
 | `D-405` | **`ContactPairs{R, C}`**: the resolved per-pair contact store is typed by `C = !any(l.periodic)` (two specializations; lattice boundary metadata under `D-046`); the closed type derives the partner's slot from the anchors, the other scans the partner's row; ROCm `zajac_150` 142–143 ns/site with 88 VGPR spills (356 B scratch) against 146–147 and 63 with a runtime branch, CPU CB 40.3–40.4 against 46.1–49.9; the return of spills after #321 accepted | **Active** (under `D-046`; follows `D-386`, `D-370`). |
 | `D-406` | **Fused device MCS**: on a device, a `CheckerboardCPM` MCS whose blocks fit one workgroup of at most 640 work items (`FUSED_GROUP_MAX`) and the compiled kernel's limit is one launch (`fused_mcs_kernel!`, barriers between phases, offsets drawn in the kernel); the CPU and serial-pass models launch per phase; `pr327-ab` ROCm `0.4903–0.9021` on fusable cases (`fortuna_80` `0.9999`), CPU `pass` (`0.9912–1.0057`), Zajac `0.90×` at 1024 blocks (why the cap); Metal and CUDA pending | **Active** (maintainer-approved in PR #327 with `FUSED_GROUP_MAX = 640`; amends `D-271` launches per MCS, `D-343` "Fixed workgroup size" on a device, `D-370` one launch per phase). |
+| `D-273`, `D-407` | **Device ensembles**: `EnsembleThreads` on every backend (`D-273`); a device ensemble runs at most `DEVICE_MAX_STREAMS = 8` trajectories at once, and the PC scripts and CI export `GPU_MAX_HW_QUEUES=8` (HIP's default of 4 hardware queues was the limit after `D-406`; about 8 run at once on gfx1151); `_device_wait` no longer spins (AMDGPU 2.13, GPUToolbox 3.10); CPU ensembles use `SequentialCPM` on all SMT threads | **Active** (`D-407` amends `D-273`: its spin and 2.6× plateau claims are superseded; batched replicas not done). |
 
 ## 3. Lifecycle, Ownership, Connectivity & DSL Semantics
 
