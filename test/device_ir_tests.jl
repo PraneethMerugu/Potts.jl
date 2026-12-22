@@ -198,9 +198,10 @@ end
 # CLAUDE.md: no `throw` inside kernels (a kernel sets a status word). A checked conversion,
 # a checked division or a bounds check in device code is a throw exit (`THROW_EXIT`); it
 # keeps the exception arguments live in every work item, and on ROCm the sweep kernel
-# spilled registers for them (the kernel shrink, PR #320). The sweep kernel of these models
-# has none, the Zajac term included (its neighbor owners are read by selects over constant
-# indices, not by a checked `fr.nb[k]`), in its per-phase form and fused into one launch per
+# spilled registers for them (the kernel shrink, PR #320). The sweep kernel of these
+# models has none, the Zajac term included (its neighbor owners are read by selects over
+# constant indices, not by a checked `fr.nb[k]`) and compartments (the cluster reads and
+# the contact loop without branches), in its per-phase form and fused into one launch per
 # MCS (`fused_mcs_kernel!`, the re-centering inlined), and neither has pass 1 of the
 # lifecycle walk of the growing monolayer, the reference monolayer (reverse pairs) and
 # Fortuna (third-cell lists and moment pairs, 3D). The fold of the walk (its moments
@@ -242,6 +243,36 @@ end
     for i in 0:2, j in 0:2
         zσ[3 + 6i .+ (1:5), 3 + 6j .+ (1:5)] .= 3i + j + 1
     end
+    # compartments: the medium reads of `cluster`, `kind` and the cell columns without a
+    # branch on the cell id, and the contact loop and the cluster surface change without
+    # a branch on the neighbor (the compartments gate case on a smaller lattice)
+    @potts_model DevIrCompartments begin
+        @kinds medium cytoplasm nucleus
+        @parameters begin
+            J[kind, kind] = [0 16 16; 16 14 30; 16 30 14]
+            Jint = 2.0
+            V₀[kind] = [0.0, 48.0, 16.0]
+            Vc = 64.0
+            Sc = 32.0
+        end
+        @lattice Lattice((32, 32); neighborhood = Moore(1))
+        @energy begin
+            cells => (volume - V₀[kind])^2
+            contacts => ifelse(
+                cluster[owner] == cluster[neighbor_owner], Jint, J[kind, neighbor_kind]
+            )
+            clusters(cytoplasm) =>
+                (cluster_volume - Vc)^2 + 0.1 * (cluster_surface - Sc)^2
+        end
+        @constraint no_extinction
+        @sweep Metropolis(; temperature = 10.0)
+    end
+    cσ = zeros(Int32, 32, 32)
+    for i in 0:2, j in 0:2
+        c = 3i + j + 1
+        cσ[2 + 10i .+ (1:8), 2 + 10j .+ (1:8)] .= c
+        cσ[4 + 10i .+ (1:4), 4 + 10j .+ (1:4)] .= c + 9
+    end
     gg = graner_glazier_state()
     wσ = zeros(Int32, 40, 40)
     wσ[15:25, 15:25] .= 1
@@ -263,6 +294,12 @@ end
         "Zajac term, closed" => PottsProblem(
             DevIrZajac(; name = :zc, boundary = Closed()),
             [ownership => zσ, kind => fill(:cell, 9)], (0, 10); T = Float32
+        ),
+        "Compartments" => PottsProblem(
+            DevIrCompartments(; name = :c), [
+                ownership => cσ, kind => [fill(:cytoplasm, 9); fill(:nucleus, 9)],
+                cluster => [1:9; 1:9],
+            ], (0, 10); T = Float32
         ),
         "OpenVTReferenceMonolayer" => PottsProblem(
             OpenVTReferenceMonolayer(; name = :r, lattice = (48, 48)),

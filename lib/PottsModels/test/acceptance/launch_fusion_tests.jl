@@ -20,23 +20,17 @@
 #      A wait outside the counters is checked by timing, as in (7): a quiet `step!` of the
 #      field fixture with 15 substeps and of the `CopyPhase` fixture returns behind a busy
 #      kernel, with the same negative control. Neither fixture has a lifecycle.
-#  (3) Launches. `stats.launches` of a quiet MCS of each gate model (gate sizes) lies in
-#      [floor, bound]. Re-derived for the lockless block checkerboard (D-271): an MCS is 64
-#      phase launches (2D default, 8 parts per axis; no serial pass in these models), plus
-#      the model's own phases, plus one moment re-centering (`recenter_kernel!`) for models
-#      that track moments. Measured on ROCm 2026-11-05 (5 quiet MCS, constant): GG 64,
-#      Wortel 65, Merks 95, OpenVT 66, Akeeb 66.
-#        Graner–Glazier 72  64 phases. Floor = bound = 64.
-#        Wortel Act 100     64 + the `act` decay `SitePhase` (F6, not assigned). Floor 64,
-#                           bound 65.
-#        Merks 100          64 + 15 substeps × (field kernel + copy) + 1 re-centering
-#                           (`major_length`). Floor 64 + 15 + 1 (one field kernel per
-#                           substep), bound 95.
-#        OpenVT mono. 100   64 + one launch for the `V_target` `CellPhase` and the lifecycle
-#                           together (F1) + 1 re-centering. Floor = bound = 66.
-#        Akeeb 99×60        64 + one launch for the `V_target`/`clock` `CellPhase` and the
-#                           lifecycle (F1) + 1 re-centering. Floor = bound = 66.
-#      The floors keep the launch counter honest: every phase still needs its kernel.
+#  (3) Launches. `stats.launches` of a quiet MCS of each gate model (gate sizes) is positive
+#      (per-phase models count their phase launches plus model phases and re-centering;
+#      under D-406 a device sweep with `blocks <= min(max_wg, 640)` and no serial pass
+#      fuses all 64 phases and re-centering into 1 launch, giving GG 1, Wortel 2, Merks
+#      1 + 30 max, OpenVT 2, Akeeb 2). On the per-phase path (CPU, serial-pass models,
+#      and > 640 blocks): Graner-Glazier 72 = 64, Wortel Act 100 = 64 + 1 SitePhase,
+#      Merks 100 = 64 + 15 * (field + copy) + 1 recenter (bounds [64+15+1, 95]),
+#      OpenVT mono. 100 = 64 + 1 CellPhase/lifecycle (F1) + 1 recenter = 66,
+#      Akeeb 99x60 = 64 + 1 CellPhase/lifecycle (F1) + 1 recenter = 66.
+#      Note: the runtime test asserts `launches > 0` on every gate model and
+#      `launches[15] > launches[3] > launches[1]` on the Merks substep sweep.
 #  (4) An MCS with two consecutive adaptive-ODE host phases (a cell and a
 #      model ODE, both `Adaptive`) makes exactly one counted sync (today two; the second
 #      waits on an idle queue). Controls: a single adaptive phase makes one sync (the

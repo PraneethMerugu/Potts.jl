@@ -537,6 +537,65 @@ end
 # outside the branch that used it is safe (`log`, `sqrt` and powers stay in their branch)
 const _HOIST_SAFE = (+, -, *, /, exp, max, min, abs, ifelse)
 
+# Code that may run for a contact pair whose term is then discarded (`_contact_pair`): a
+# neighbor outside the lattice (read at the target itself), the copy's own cell (`n == new`,
+# `n == old`), or the medium on both sides. Its reads are valid there (cell ids in
+# `0:capacity`, sites in `1:nsites`, kinds in `0:nk - 1`), so it is safe when nothing in it
+# can throw or write: generated code of these forms only, with these calls. Anything else
+# (`sqrt`, `log`, a real power, integer division, a fold that sets a status bit, cell
+# references, registered functions) keeps the contact loop's branches. A fold over cells
+# that the sweep reads from its snapshot (`st.model`) is a plain read.
+const _SPECULATION_SAFE_OPS = (
+    +, -, *, /, exp, max, min, abs, ifelse, ==, !=, <, <=, >, >=, !, &, |, xor, isless,
+    zero, one,
+)
+const _SPECULATION_SAFE_NAMES = (
+    :+, :-, :*, :/, :exp, :max, :min, :abs, :ifelse, :(==), :!=, :<, :<=, :>, :>=, :!,
+    :&, :|, :xor, :isless, :zero, :one, :size, :(:),
+)
+# qualified helpers (`Potts._cellval`, …): reads with a bounds proof for every cell id in
+# `0:capacity` and site in `1:nsites`, and conversions that cannot throw
+const _SPECULATION_SAFE_HELPERS = (
+    "Potts._cellval", "Potts._cellkind", "Potts._slotval", "Potts._slotkind",
+    "Potts._tofloat", "Potts._nonzero",
+    "Potts._coarse_site", "Potts._LagView", "Potts._CellLagView", "Potts._window_start",
+    "Potts.LatticeFields.Compile.powi", "CorePotts.cluster_of", "CorePotts.same_cluster",
+    "CorePotts.owner_kind", "CorePotts.weight",
+)
+function _speculation_safe(ex)
+    ex isa Union{Symbol, Number, QuoteNode, LineNumberNode, Nothing, Type} && return true
+    ex isa Expr || return false
+    h, a = ex.head, ex.args
+    h in (:block, :let, :if, :elseif, :&&, :||, :tuple, :ref, :for) &&
+        return all(_speculation_safe, a)
+    h === :. && return length(a) == 2 && a[2] isa QuoteNode && _speculation_safe(a[1])
+    h === :(=) && return a[1] isa Symbol && _speculation_safe(a[2])
+    h === :macrocall &&
+        return a[1] === Symbol("@inbounds") && all(_speculation_safe, a[2:end])
+    h === :call || return false
+    f = a[1]
+    # `Int(k)` of a kind (a kind table's index): `k_new`, `k_old`, `k_n` or a kind read
+    f === :Int && return length(a) == 2 && _is_kind_code(a[2])
+    ok = if f isa Symbol
+        f in _SPECULATION_SAFE_NAMES
+    elseif f isa Type
+        # a conversion to a float type (the model's scalar type) cannot throw
+        f <: AbstractFloat
+    elseif f isa Expr
+        f.head === :. && string(f) in _SPECULATION_SAFE_HELPERS
+    else
+        any(g -> f === g, _SPECULATION_SAFE_OPS)
+    end
+    return ok && all(_speculation_safe, a[2:end])
+end
+
+_is_kind_code(x) = x isa Integer || x in (:k_new, :k_old, :k_n) || (
+    x isa Expr && x.head === :call && x.args[1] isa Expr &&
+        string(x.args[1]) in
+        ("Potts._cellkind", "Potts._slotkind", "CorePotts.owner_kind") &&
+        all(_speculation_safe, x.args[2:end])
+)
+
 # `x` with the subexpressions in `sub` replaced, outside the operands of `lag` and
 # `window_mean`: an operand names the ring the lag reads (D-399)
 function _replace_live(x, sub)
@@ -600,11 +659,96 @@ function _hoist_pair_terms(Ea, E, rel::Symbol)
     return _replace_live(_unwrap(Ea), sub), _replace_live(_unwrap(E), sub), binds
 end
 
+# Whether contact energy code `ex` branches (`if`, `&&`, `||`, `ifelse`) or reads a cell
+# column (a cell value, kind or cluster): the forms whose loads or branches the contact
+# loop without `if ins` hides behind those of other neighbors (`_contact_pair`)
+const _CELL_READS = (
+    "Potts._slotval", "Potts._slotkind", "Potts._cellval", "Potts._cellkind",
+    "CorePotts.cluster_of", "CorePotts.same_cluster", "CorePotts._slot_cluster",
+)
+function _has_branch_or_cellread(ex)
+    ex isa Expr || return false
+    ex.head in (:if, :elseif, :&&, :||) && return true
+    if ex.head === :call
+        f = ex.args[1]
+        (f === :ifelse || f === ifelse) && return true
+        f isa Expr && string(f) in _CELL_READS && return true
+    end
+    return any(_has_branch_or_cellread, ex.args)
+end
+
+# The body of the contact loop for neighbor `kk` (`ins`, `sn` from
+# `CorePotts.neighbor_index`). A pair adds `Enew` unless the neighbor is the new owner and
+# subtracts `Eold` unless it is the old owner. The loop runs within a copy (`old != new`),
+# so the state has a cell slot and the cell values are read without a branch on the cell
+# id (`_slotval`).
+#
+# When every term is `_speculation_safe` (`spec`), the terms are added with `ifelse`, which
+# adds 0 for a term that does not apply, instead of `&&`. The sums are exact: `dH` and the
+# surface changes start at +0 and are never -0, so adding or subtracting 0 leaves them
+# unchanged (the sum is bit for bit the one with branches), and `ifelse` discards a NaN or
+# Inf of a term that does not apply.
+#
+# The loop also drops its `if ins` (`drop_ins`) when a term branches or reads a cell
+# column, or the surface change is fused: a neighbor that does not interact reads the target
+# itself (`sn == target`) with weight 0, so the loads of all neighbors can be in flight at
+# once (a branch and its dependent loads cost a memory round trip each on a GPU). For a
+# plain kind table (`J[kind, neighbor_kind]`) the work saved is less than the reads of a
+# neighbor that does not interact, measured on the CPU: those keep `if ins`.
+function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
+    spec || return quote
+        if ins
+            # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
+            n = @inbounds st.ownership[sn]
+            w = CorePotts.weight($R, kk)
+            k_n = Potts._slotkind(st, n)
+            $(pairbinds...)
+            n != new && (dH += $Enew)
+            n != old && (dH -= $Eold)
+            $surfacc
+        end
+    end
+    drop_ins = surfacc !== nothing || _has_branch_or_cellread(Enew) ||
+        _has_branch_or_cellread(Eold)
+    drop_ins || return quote
+        if ins
+            # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
+            n = @inbounds st.ownership[sn]
+            w = CorePotts.weight($R, kk)
+            k_n = Potts._slotkind(st, n)
+            $(pairbinds...)
+            ˍenew = $Enew
+            ˍeold = $Eold
+            dH += ifelse(n != new, ˍenew, zero(ˍenew))
+            dH -= ifelse(n != old, ˍeold, zero(ˍeold))
+        end
+    end
+    return quote
+        # bounds: sn is an inside neighbor of the copy's target, or the target itself when
+        # the pair does not interact (`neighbor_index`), ≤ nsites
+        n = @inbounds st.ownership[sn]
+        ˍw = CorePotts.weight($R, kk)
+        w = ifelse(ins, ˍw, zero(ˍw))
+        k_n = Potts._slotkind(st, n)
+        $(pairbinds...)
+        ˍenew = $Enew
+        ˍeold = $Eold
+        dH += ifelse(ins & (n != new), ˍenew, zero(ˍenew))
+        dH -= ifelse(ins & (n != old), ˍeold, zero(ˍeold))
+        $surfacc
+    end
+end
+
 function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
     # a lag in an energy reads the state's MCS clock (D-399)
     _ENERGY_CLOCK[] || return _with_energy_clock(() -> _delta_H_expr(c, T; drives))
     rn = getfield(c, :gather_names)
     body = Any[_PROP_LOCALS, :(dH = zero($T))]
+    # the host energy change (`energy_change`, no drives) may be asked about a state without
+    # cell slots. It has only the medium, so every proposal keeps the owner and changes
+    # nothing; the contact reads assume a cell slot (`_slotval`), so return before them.
+    # A sweep never runs ΔH there (it skips `old == new`)
+    drives || pushfirst!(body, :(isempty(st.cell.kind) && return zero($T)))
     surf_rel = getfield(c, :uses_surface) ? :surface : nothing
     fused_surface = false
     if getfield(c, :uses_surface)
@@ -658,6 +802,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
         # kernel)
         # fixed names: the code's hash must not change between builds
         inner = Symbol(:__interior_, rel)
+        spec = all(_speculation_safe, (Enew, Eold, pairbinds...))
         push!(
             body, quote
                 $inner = CorePotts.interior(ctx.lattice, prop.x, $R)
@@ -665,16 +810,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                     ins, sn = CorePotts.neighbor_index(
                         ctx.lattice, prop.x, prop.target, $R, kk, $inner
                     )
-                    if ins
-                        # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
-                        n = @inbounds st.ownership[sn]
-                        w = CorePotts.weight($R, kk)
-                        k_n = Potts._cellkind(st, n)
-                        $(pairbinds...)
-                        n != new && (dH += $Enew)
-                        n != old && (dH -= $Eold)
-                        $surfacc
-                    end
+                    $(_contact_pair(spec, R, Enew, Eold, pairbinds, surfacc))
                 end
             end
         )
@@ -2162,11 +2298,13 @@ function _reads_own_only(ex, writes)
             return
         elseif x.head === :ref && length(x.args) == 2 && own(x.args[1], x.args[2])
             return
-        elseif x.head === :call && string(x.args[1]) == "Potts._cellval" &&
+        elseif x.head === :call &&
+                string(x.args[1]) in ("Potts._cellval", "Potts._slotval") &&
                 length(x.args) == 3 &&
                 own(x.args[2], x.args[3])
             return
-        elseif x.head === :call && string(x.args[1]) == "Potts._cellkind" &&
+        elseif x.head === :call &&
+                string(x.args[1]) in ("Potts._cellkind", "Potts._slotkind") &&
                 length(x.args) == 3 && x.args[2] === :st
             :kind in writes && (ok[] = false)
             visit(x.args[3])
@@ -2379,7 +2517,8 @@ function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
                     length(x.args) >= 2 && leaf(x.args[2]) !== nothing
                 foreach(visit, x.args[3:end])           # the shape only
             elseif x.head === :call &&
-                    string(x.args[1]) in ("Potts._cellkind", "CorePotts.owner_kind") &&
+                    string(x.args[1]) in
+                    ("Potts._cellkind", "Potts._slotkind", "CorePotts.owner_kind") &&
                     length(x.args) >= 2 && x.args[2] === :st
                 push!(parts[:cell], :kind)
                 string(x.args[1]) == "CorePotts.owner_kind" && (σ[] = true)
