@@ -2288,6 +2288,9 @@ end
 Return the authored energy change of proposal `prop` in state `u`: the model's ΔH without
 drives.
 
+A state without cell slots has only the medium, so every proposal keeps the owner: the
+energy change is `0`.
+
 # Arguments
 - `prob::PottsProblem`: a problem built from a `@potts_model`.
 - `u`: a host state.
@@ -2299,6 +2302,8 @@ drives.
 See also [`total_energy`](@ref).
 """
 function energy_change(prob::CorePotts.PottsProblem, u, prop)
+    # (the generated function returns 0 in a state without cell slots, as the problem's
+    # scalar type)
     return prob.f.sys.delta_E(u, prob.p, prop, _host_ctx(prob))
 end
 

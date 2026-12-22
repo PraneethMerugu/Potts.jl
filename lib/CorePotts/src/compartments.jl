@@ -38,6 +38,17 @@ See also [`same_cluster`](@ref), [`init_clusters`](@ref).
 """
 @inline cluster_of(cell, c) = c == 0 ? Int32(0) : @inbounds cell.cluster[c]
 
+# `cluster_of` in a state with at least one cell slot, which the caller proves: the read
+# takes slot max(c, 1) and selects the medium's 0 after it, without a branch on c
+# (`cluster_of` branches before its load). In a loop over neighbors, this lets their loads
+# be in flight at once
+@inline function _slot_cluster(a, c)
+    # bounds: c is a cell id from σ or a copy proposal, 0 ≤ c ≤ capacity = length(a), and
+    # length(a) ≥ 1 (the caller), so slot max(c, 1) is in 1:length(a)
+    v = @inbounds a[max(c, one(c))]
+    return ifelse(c == zero(c), zero(v), v)
+end
+
 """
     same_cluster(cell, a, b) -> Bool
 
@@ -327,13 +338,19 @@ See also [`cluster_surface_delta`](@ref), [`commit_cluster_surface!`](@ref).
     a, b = cluster_of(cell, prop.old), cluster_of(cell, prop.new)
     δa = zero(T)
     δb = δa
+    # a state without cell slots has only the medium, so a == b == 0 there. Past this
+    # test, a or b is a cluster id ≥ 1, and the cluster column has a slot
     a == b && return δa, δb
     for k in 1:length(relation)
         # bounds: k ≤ length(relation); inside sites have linear indices ≤ nsites
         inside, y = shift(ctx.lattice, prop.x, @inbounds relation.offsets[k])
-        inside || continue
-        n = cluster_of(cell, @inbounds σ[linear_index(ctx.lattice, y)])
-        w = T(weight(relation, k))
+        # a pair that does not interact reads the target itself, a valid index, and adds
+        # ±0: no branch, so the reads of all neighbors can be in flight at once. The sums
+        # are exact: neither sum is ever -0, so adding ±0 leaves it unchanged
+        s = ifelse(inside, linear_index(ctx.lattice, y), prop.target)
+        # bounds: s is an inside neighbor or the target, ≤ nsites; the column has a slot
+        n = _slot_cluster(cell.cluster, @inbounds σ[s])
+        w = ifelse(inside, T(weight(relation, k)), zero(T))
         δa += ifelse(n == a, w, -w)
         δb += ifelse(n == b, -w, w)
     end
