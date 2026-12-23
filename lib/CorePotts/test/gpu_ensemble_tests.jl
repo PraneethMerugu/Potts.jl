@@ -94,7 +94,8 @@
             free = PottsProblem(
                 gg, initial_state(σ, kinds), lat, (0, 100), pf(0.0f0); seed = 6
             )
-            temp(r) = 10.0f0 * (0.5f0 + r / R)
+            # Float32 throughout: `r / R` alone is a Float64, which the kernel must not see
+            temp(r) = 10.0f0 * (0.5f0 + Float32(r) / Float32(R))
             probs = [remake(rep(free, r); p = pf(0.0f0, temp(r))) for r in 1:R]
             B = compare(probs)
             @test B.ps !== nothing
@@ -169,6 +170,30 @@
                 stepped(B) = @allocated CP._bstep!(B)
                 foreach(_ -> stepped(B), 1:3)
                 @test stepped(B) == 0
+            end
+        end
+
+        @testset "a trajectory that ends early: the others finish to their end" begin
+            free = PottsProblem(
+                gg, initial_state(σ, kinds), lat, (0, 20), pf(0.0f0); seed = 11
+            )
+            probs = [rep(free, r) for r in 1:4]
+            B = batch(probs)
+            foreach(_ -> CP._bstep!(B), 1:5)
+            # trajectory 2 ends at MCS 5 (as `maxiters` would end it): the batch stops, and
+            # every trajectory finishes on its own task (`_batch_solve!`)
+            B.integs[2].retcode = ReturnCode.MaxIters
+            sols = CP._batch_solve!(B)
+            @test length(sols) == 4
+            @test B.integs[2].t == 5 && sols[2].retcode == ReturnCode.MaxIters
+            for r in (1, 3, 4)
+                s = solo(probs[r])
+                foreach(_ -> step!(s), 1:20)
+                b = B.integs[r]
+                @test sols[r].retcode == ReturnCode.Success && b.t == 20
+                @test own(b) == own(s) && b.stats.committed == s.stats.committed
+                u = host(b)
+                @test u.cell.volume == recount(u)
             end
         end
 

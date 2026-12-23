@@ -7729,9 +7729,10 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
     | `wortel_act_100` | 234,396 | 20,068 | 11.7× | batched |
     | `zajac_150` | 11,599 | 3,414 | 3.4× | batched |
   - The default's choice on the same head: `merks2008_202` and `merks_100` run `EnsembleThreads()` (a `FieldPhase`), `openvt_monolayer_100` and `openvt_reference_100` run `EnsembleThreads()` (a lifecycle).
+  - Paired A/Bs of the solo paths, base `a1a57fa21` against candidate `a93e112d4`: `pr330-ab-rocm` (`~/potts-ci/pr330-ab-rocm.log`, 8 rounds): `verdict (paired): pass` on all 14 ROCm cases, candidate/base `0.9740` (`merks2008_202`) to `1.0096` (`fortuna_80`), margin `<= 1.0386` (largest control deviation `0.0114`). `pr330-ab-cpu` (`~/potts-ci/pr330-ab-cpu.log`, 16 rounds): `verdict (paired): pass` on all 28 `(case, alg)` arms, `0.9857` (`openvt_monolayer_100.sequential`) to `1.0133` (`openvt_reference_100.sequential`), margin `<= 1.0359` (largest control deviation `0.0141`).
+  - The `HistoryPush` births kernel's cell index now divides with `_udiv`, which removes a checked division's throw exit from the solo and batched kernels. No benchmark or `PottsModels` case uses a cell lag, so the A/Bs above do not time it; the GPU tests cover it.
 - **Amends D-273 and D-407.** D-273's "not done: batched replicas" is done for fused models. A device ensemble without an ensemble algorithm now batches on ROCm when its whole MCS batches; `EnsembleThreads()` (D-407, with `GPU_MAX_HW_QUEUES=8`) is its fallback and stays the explicit choice. CorePotts adds `SciMLBase.solve_batch` for `EnsembleBatched` (non-public in SciMLBase; on the CorePotts QA allowlist).
 - **Pending.**
   - Metal: the arena and the slice are written for `MtlDeviceArray` but not run on a Mac; the default does not batch on Metal until they are.
-  - The paired `ab` run of the gate cases that compile the edited fused kernel (every fused gate case) or the `HistoryPush` births kernel (its cell index now divides with `_udiv`, which removes a checked division's throw exit from the solo and batched kernels) before merge.
   - The full `GPU` gate.
   - A maintainer ruling on the default's eligibility: the whole-MCS rule. The four cases it batches measured 3.4× to 12.6× faster; the models it leaves to `EnsembleThreads()` (field phases, a lifecycle) were not measured batched on this head.
