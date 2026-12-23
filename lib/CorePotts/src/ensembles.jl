@@ -664,7 +664,7 @@ function _brun_phase!(B::_EnsembleBatch, ph::P, part) where {P}
     return nothing
 end
 # one launch for every replica: the phase's body on replica r's slice, key and parameters
-function _brun_body!(B::_EnsembleBatch, body::BD, f!::F, n::Int) where {BD, F}
+function _brun_batched!(B::_EnsembleBatch, body::BD, f!::F, n::Int) where {BD, F}
     ig = first(B.integs)
     n > 0 && Exec.launch_batched!(
         ig.backend, _replica_body!, n,
@@ -676,15 +676,15 @@ function _brun_body!(B::_EnsembleBatch, body::BD, f!::F, n::Int) where {BD, F}
 end
 function _brun_phase!(B::_EnsembleBatch, ph::SitePhase{F}, part) where {F}
     B.phases || return invoke(_brun_phase!, Tuple{_EnsembleBatch, Any, Any}, B, ph, part)
-    return _brun_body!(B, _site_phase_body!, ph.f!, nsites(first(B.integs).ctx.lattice))
+    return _brun_batched!(B, _site_phase_body!, ph.f!, nsites(first(B.integs).ctx.lattice))
 end
 function _brun_phase!(B::_EnsembleBatch, ph::CellPhase{F}, part) where {F}
     B.phases || return invoke(_brun_phase!, Tuple{_EnsembleBatch, Any, Any}, B, ph, part)
-    return _brun_body!(B, _cell_phase_body!, ph.f!, ncells(first(B.integs).state))
+    return _brun_batched!(B, _cell_phase_body!, ph.f!, ncells(first(B.integs).state))
 end
 function _brun_phase!(B::_EnsembleBatch, ph::ModelPhase{F}, part) where {F}
     B.phases || return invoke(_brun_phase!, Tuple{_EnsembleBatch, Any, Any}, B, ph, part)
-    return _brun_body!(B, _model_phase_body!, ph.f!, 1)
+    return _brun_batched!(B, _model_phase_body!, ph.f!, 1)
 end
 
 # array-only bodies (copies, history pushes) on replica r's slice of every array argument
