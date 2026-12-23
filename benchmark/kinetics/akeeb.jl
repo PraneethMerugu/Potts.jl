@@ -43,17 +43,30 @@ res = Dict{Tuple{Symbol, String}, Vector{Dict{String, Float64}}}()
 for pt in PTS, (a, (name, alg, gpu)) in enumerate(ARMS)
     name in USE || continue
     seed(i) = 218_000_000 + 100_000 * a + 1000 * findfirst(==(pt), keys(POINTS)) + i
-    run_one(pt, alg, gpu, seed(0))                         # compile
-    v = Vector{Dict{String, Float64}}(undef, NRUN)
-    wall = @elapsed if gpu
-        for i in 1:NRUN
-            v[i] = run_one(pt, alg, gpu, seed(i))
-        end
-    else
-        Threads.@threads :dynamic for i in 1:NRUN
-            v[i] = run_one(pt, alg, gpu, seed(i))
-        end
+    base = problem(pt, seed(0))
+    kw = gpu ? (; backend = ROCBackend()) : (;)
+    function output_func(sol, ctx)
+        o = akeeb_observables(sol.u[end])
+        return (Dict(String(m) => Float64(getproperty(o, m)) for m in METRICS), false)
     end
+    # compile outside the timed ensemble
+    solve(
+        EnsembleProblem(base; output_func), alg;
+        trajectories = 1, save_start = false, save_everystep = false, kw...
+    )
+    ens = EnsembleProblem(
+        base;
+        prob_func = (q, ctx) -> begin
+            s = seed(ctx.sim_id)
+            return remake(
+                q; u0 = akeeb_state(; pp = POINTS[pt][3], seed = 0x05cd2609 + s), seed = s
+            )
+        end,
+        output_func
+    )
+    wall = @elapsed v = solve(
+        ens, alg; trajectories = NRUN, save_start = false, save_everystep = false, kw...
+    ).u
     res[(pt, name)] = v
     open(joinpath(OUT, "$(pt)_$(name).tsv"), "w") do io
         println(io, join(("seed", METRICS...), '\t'))

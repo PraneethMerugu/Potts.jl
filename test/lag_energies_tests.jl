@@ -954,11 +954,11 @@ end
     prepush(now, prev) = CorePotts.CPMState(
         now.ownership, now.cell, now.site, now.model, prev.history
     )
-    for seed in 1:3
-        # region = 3: concurrent work items are 21 sites apart, more than a cell spans
-        sol = solve(
-            remake(dev; seed), CheckerboardCPM(; region = 3); backend, saveat = 1
-        )
+    ens = solve(
+        EnsembleProblem(dev; prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id)),
+        CheckerboardCPM(; region = 3); backend, trajectories = 3, saveat = 1
+    )
+    for (seed, sol) in enumerate(ens.u)
         @test Symbol(sol.retcode) === :Success
         us = sol.u
         dH = sum(

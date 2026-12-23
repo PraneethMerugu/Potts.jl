@@ -420,24 +420,29 @@ end
                 for j in axes(cell.pair_cell, 1) if cell.pair_count[j, c] > 0
         ]
     )
-    @testset "interfaces: the threaded checkerboard, seed $seed" for seed in 1:3
-        sol = solve(remake(prob; seed), CheckerboardCPM(); saveat = 0:5:20)
-        @test Symbol(sol.retcode) === :Success
-        @test length(sol.u) == 5
-        for u in sol.u
-            own = Array(u.ownership)
-            volume = zeros(Int, n)
-            foreach(s -> s > 0 && (volume[s] += 1), own)
-            @test u.cell.volume[1:n] == volume
-            h = CorePotts.contact_pair_state(
-                own, prob.lattice, Moore(1), size(u.cell.pair_cell, 2);
-                degree = 16, anchor = Array(u.cell.anchor)
-            ).cell
-            @test all(c -> row(u.cell, c) == row(h, c), axes(h.pair_cell, 2))
+    @testset "interfaces: the threaded checkerboard" begin
+        ens = solve(
+            EnsembleProblem(prob; prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id)),
+            CheckerboardCPM(); trajectories = 3, saveat = 0:5:20
+        )
+        for sol in ens.u
+            @test Symbol(sol.retcode) === :Success
+            @test length(sol.u) == 5
+            for u in sol.u
+                own = Array(u.ownership)
+                volume = zeros(Int, n)
+                foreach(s -> s > 0 && (volume[s] += 1), own)
+                @test u.cell.volume[1:n] == volume
+                h = CorePotts.contact_pair_state(
+                    own, prob.lattice, Moore(1), size(u.cell.pair_cell, 2);
+                    degree = 16, anchor = Array(u.cell.anchor)
+                ).cell
+                @test all(c -> row(u.cell, c) == row(h, c), axes(h.pair_cell, 2))
+            end
+            dH = total_energy(prob, sol.u[end]) - total_energy(prob, sol.u[1])
+            @test abs(dH) > 1000
+            @test isapprox(sol.stats.accepted_energy_change, dH; rtol = 0.01)
         end
-        dH = total_energy(prob, sol.u[end]) - total_energy(prob, sol.u[1])
-        @test abs(dH) > 1000
-        @test isapprox(sol.stats.accepted_energy_change, dH; rtol = 0.01)
     end
 end
 

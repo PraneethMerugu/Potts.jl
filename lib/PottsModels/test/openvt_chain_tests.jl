@@ -83,23 +83,27 @@ state_kinds(st) = collect(only(p.second for p in st if p.first === kind))
 function chain_runs(λ, seeds; tmax, release = true)
     prob = PottsProblem(
         OpenVTChain(; name = :chain11, λ = Float64(λ)), openvt_chain(11),
-        (0, BURNIN + tmax); seed = first(seeds)
+        (0, BURNIN + tmax); seed = 0
     )
     saves = BURNIN:(BURNIN + tmax)
-    W = fill(NaN, length(saves), length(seeds))
-    area = fill(NaN, 2, length(seeds))
-    Threads.@threads for j in eachindex(seeds)
-        sol = solve(
-            remake(prob; seed = seeds[j]), ALG; saveat = saves, save_start = false,
-            callback = release ? openvt_release(BURNIN) : nothing
-        )
-        for (k, u) in enumerate(sol.u)
-            W[k, j] = CHAIN_A.chain_width(u.ownership; CD = CHAIN_CD)
+    ens = EnsembleProblem(
+        prob;
+        prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id]),
+        output_func = (sol, ctx) -> begin
+            w = Float64[CHAIN_A.chain_width(u.ownership; CD = CHAIN_CD) for u in sol.u]
+            ar = Float64[
+                mean(count(==(c), u.ownership) for c in 1:11)
+                    for u in (sol.u[1], sol.u[end])
+            ]
+            return ((w, ar), false)
         end
-        for (r, u) in ((1, sol.u[1]), (2, sol.u[end]))
-            area[r, j] = mean(count(==(c), u.ownership) for c in 1:11)
-        end
-    end
+    )
+    res = solve(
+        ens, ALG; trajectories = length(seeds), saveat = saves, save_start = false,
+        callback = release ? openvt_release(BURNIN) : nothing
+    ).u
+    W = reduce(hcat, first.(res))
+    area = reduce(hcat, last.(res))
     return (; t = collect(0:tmax), W, area)
 end
 # the mean of the replicate-mean curve over the MCS window `r`

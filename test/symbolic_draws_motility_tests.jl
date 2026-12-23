@@ -244,13 +244,17 @@ end
         s = solve(p, SequentialCPM())
         @test s[:x][end][1] ≈ s.u[end].cell.cx[1]
         function travel(μ)
-            d = map(1:6) do seed
-                u = solve(
-                    remake(p; p = [:μ => μ], tspan = (0, 60), seed),
-                    SequentialCPM()
-                ).u[end]
-                hypot(u.cell.cx[1] - 24, u.cell.cy[1] - 24)
-            end
+            d = solve(
+                EnsembleProblem(
+                    remake(p; p = [:μ => μ], tspan = (0, 60), seed = 0);
+                    prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                    output_func = (sol, ctx) -> (
+                        hypot(sol.u[end].cell.cx[1] - 24, sol.u[end].cell.cy[1] - 24),
+                        false,
+                    )
+                ),
+                SequentialCPM(); trajectories = 6, save_start = false
+            ).u
             return sum(d) / length(d)
         end
         @test travel(1000.0) > 2 * travel(0.0)

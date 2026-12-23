@@ -617,23 +617,27 @@ end
         G = 40
         cue = [0.05 * x for x in 1:G, y in 1:G]
         function drift(χ)
-            return map(1:8) do seed
-                s = blockstate((G, G), (18:23, 18:23))
-                u = solve(
-                    PottsProblem(
-                        MerksVasculogenesis(; name = :m, lattice = (G, G)),
-                        [
-                            ownership => s, kind => [:endothelial], :c => copy(cue),
-                            :Dc => 0.0, :δc => 0.0, :σc => 0.0,
-                            :χ => χ, :V₀ => 36.0, :λ => 1.0, :λ_L => 0.0,
-                            :T => 6.0, :J => zeros(2, 2),
-                        ], (0, 200); seed,
-                        field_solver = MERKS_SOLVER
-                    ),
-                    SequentialCPM()
-                ).u[end]
-                mean(i[1] for i in findall(==(1), u.ownership)) - 20.5
-            end
+            s = blockstate((G, G), (18:23, 18:23))
+            prob = PottsProblem(
+                MerksVasculogenesis(; name = :m, lattice = (G, G)),
+                [
+                    ownership => s, kind => [:endothelial], :c => copy(cue),
+                    :Dc => 0.0, :δc => 0.0, :σc => 0.0,
+                    :χ => χ, :V₀ => 36.0, :λ => 1.0, :λ_L => 0.0,
+                    :T => 6.0, :J => zeros(2, 2),
+                ],
+                (0, 200);
+                field_solver = MERKS_SOLVER
+            )
+            ens = EnsembleProblem(
+                prob;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> (
+                    mean(i[1] for i in findall(==(1), sol.u[end].ownership)) - 20.5,
+                    false,
+                )
+            )
+            return solve(ens, SequentialCPM(); trajectories = 8, save_start = false).u
         end
         @test mean(drift(100.0)) > 10
         @test abs(mean(drift(0.0))) < 4
@@ -780,27 +784,32 @@ end
         # periodic minimum image
         mi(a) = a - G * round(a / G)
         function net(λ_act)
-            map(1:8) do seed
-                s = blockstate((G, G), (35:44, 35:44))
-                sol = solve(
-                    PottsProblem(
-                        WortelAct(; name = :w, lattice = (G, G)),
-                        [
-                            ownership => s, kind => [:cell], :J => [0.0 20.0; 20.0 0.0],
-                            :λ => 5.0, :V₀ => 100.0,
-                            :λₛ => 0.5, :S₀ => 150.0, :T => 20.0, :λ_act => λ_act,
-                            :max_act =>
-                                40.0,
-                        ], (0, 300); seed
-                    ),
-                    SequentialCPM(); saveat = 0:10:300
-                )
-                cs = [(circ(u.ownership, 1), circ(u.ownership, 2)) for u in sol.u]
-                hypot(
-                    sum(k -> mi(cs[k + 1][1] - cs[k][1]), 1:(length(cs) - 1)),
-                    sum(k -> mi(cs[k + 1][2] - cs[k][2]), 1:(length(cs) - 1))
-                )
-            end
+            s = blockstate((G, G), (35:44, 35:44))
+            prob = PottsProblem(
+                WortelAct(; name = :w, lattice = (G, G)),
+                [
+                    ownership => s, kind => [:cell], :J => [0.0 20.0; 20.0 0.0],
+                    :λ => 5.0, :V₀ => 100.0,
+                    :λₛ => 0.5, :S₀ => 150.0, :T => 20.0, :λ_act => λ_act,
+                    :max_act => 40.0,
+                ],
+                (0, 300)
+            )
+            ens = EnsembleProblem(
+                prob;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> begin
+                    cs = [(circ(u.ownership, 1), circ(u.ownership, 2)) for u in sol.u]
+                    return (
+                        hypot(
+                            sum(k -> mi(cs[k + 1][1] - cs[k][1]), 1:(length(cs) - 1)),
+                            sum(k -> mi(cs[k + 1][2] - cs[k][2]), 1:(length(cs) - 1))
+                        ),
+                        false,
+                    )
+                end
+            )
+            return solve(ens, SequentialCPM(); trajectories = 8, saveat = 0:10:300).u
         end
         on, off = net(200.0), net(0.0)
         @test median(on) > 8
@@ -838,18 +847,22 @@ end
         @test u.cell.mass[1] == u.cell.mass[d] == 4.0
         # under the normal dynamics the trigger reads the area after MCS 0's sweep, which is
         # what MCS 1 shows: one cell iff that area was below V₀, else two summing to it
-        outcomes = map(1:40) do seed
-            v = solve(
-                PottsProblem(
-                    SingleDivisionFixture(; name = :o), [
-                        ownership => σ0, kind => [:epithelial], :V₀ => 7.0,
-                    ],
-                    (0, 1); capacity = 4, seed
-                ), SequentialCPM(; proposal = Moore(1))
-            ).u[end].cell.volume
-            live = filter(>(0), v)
-            (length(live), sum(live))
-        end
+        prob_div = PottsProblem(
+            SingleDivisionFixture(; name = :o),
+            [ownership => σ0, kind => [:epithelial], :V₀ => 7.0],
+            (0, 1); capacity = 4
+        )
+        outcomes = solve(
+            EnsembleProblem(
+                prob_div;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> begin
+                    live = filter(>(0), sol.u[end].cell.volume)
+                    return ((length(live), sum(live)), false)
+                end
+            ),
+            SequentialCPM(; proposal = Moore(1)); trajectories = 40, save_start = false
+        ).u
         @test all(((n, a),) -> n == 1 ? a < 7 : (n == 2 && a >= 7), outcomes)
         @test any(o -> o[1] == 1, outcomes) && any(o -> o[1] == 2, outcomes)
         # no division after MCS 0
@@ -979,34 +992,54 @@ end
         # mechanism: leaders climb the cue and lead the invasion; without the cue they stay
         # in the slab. Proliferation needs mitotic clocks (pp = 0: no division).
         function invade(μ; pp = 0.5, nmcs = 200)
-            map(1:3) do seed
-                o = akeeb_state(; lattice = (99, 60), pp, seed)
-                u = solve(
-                    PottsProblem(
-                        AkeebInvasion(; name = :a, lattice = (99, 60)), [o; :μ => μ], (
-                            0, nmcs,
-                        );
-                        capacity = 1000, seed
-                    ), SequentialCPM(; proposal = VonNeumann(1))
-                ).u[end]
-                akeeb_metrics(u.ownership, u.cell.kind .== 1, length(o[2].second))
-            end
+            o0 = akeeb_state(; lattice = (99, 60), pp, seed = 1)
+            base = PottsProblem(
+                AkeebInvasion(; name = :a, lattice = (99, 60)), [o0; :μ => μ], (0, nmcs);
+                capacity = 1000
+            )
+            ens = EnsembleProblem(
+                base;
+                prob_func = (q, ctx) -> remake(
+                    q; u0 = akeeb_state(; lattice = (99, 60), pp, seed = ctx.sim_id),
+                    seed = ctx.sim_id
+                ),
+                output_func = (sol, ctx) -> begin
+                    u = sol.u[end]
+                    nc = something(findlast(>(0), sol.prob.u0.cell.volume), 0)
+                    return (
+                        akeeb_metrics(u.ownership, u.cell.kind .== 1, nc),
+                        false,
+                    )
+                end
+            )
+            return solve(
+                ens, SequentialCPM(; proposal = VonNeumann(1));
+                trajectories = 3, save_start = false
+            ).u
         end
         on, off = invade(30.0), invade(0.0)
         @test all(m -> m.leader_mean_y > 28, on) && all(m -> m.leader_mean_y < 20, off)
         # CC3D connectivity keeps every cell in one piece under copies (the legacy `:merks`
         # rule split 4–6). Without clocks (pp = 0): a random-plane division may cut a
         # non-convex follower into pieces, as in CC3D
-        for seed in 1:3
-            o = akeeb_state(; lattice = (99, 60), seed, pp = 0.0)
-            u = solve(
-                PottsProblem(
-                    AkeebInvasion(; name = :a, lattice = (99, 60)),
-                    o, (0, 200); capacity = 1000, seed
-                ),
-                SequentialCPM(; proposal = VonNeumann(1))
-            ).u[end]
-            @test split_cells(u.ownership, (true, false)) == 0
+        nop_base = PottsProblem(
+            AkeebInvasion(; name = :a, lattice = (99, 60)),
+            akeeb_state(; lattice = (99, 60), seed = 1, pp = 0.0), (0, 200);
+            capacity = 1000
+        )
+        nop_ens = solve(
+            EnsembleProblem(
+                nop_base;
+                prob_func = (q, ctx) -> remake(
+                    q; u0 = akeeb_state(; lattice = (99, 60), seed = ctx.sim_id, pp = 0.0),
+                    seed = ctx.sim_id
+                )
+            ),
+            SequentialCPM(; proposal = VonNeumann(1));
+            trajectories = 3, save_start = false
+        )
+        for sol in nop_ens.u
+            @test split_cells(sol.u[end].ownership, (true, false)) == 0
         end
         # with clocks, every cell that becomes split does so in an MCS where it took part in
         # a division. The lifecycle runs after the sweep and `@divide` resets both clocks to
@@ -1015,15 +1048,21 @@ end
         # daughter. (A majority-of-sites attribution misses a non-convex mother whose sites
         # gained in the sweep go to the daughter.) 300 MCS: divisions start near MCS 200; by
         # 300, 28 of 30 seeds hold a split cell
-        newly = map(1:4) do seed
-            o = akeeb_state(; lattice = (99, 60), seed)
-            sol = solve(
-                PottsProblem(
-                    AkeebInvasion(; name = :a, lattice = (99, 60)), o, (0, 300);
-                    capacity = 1000,
-                    seed
-                ), SequentialCPM(; proposal = VonNeumann(1)); saveat = 1
-            )
+        clk_base = PottsProblem(
+            AkeebInvasion(; name = :a, lattice = (99, 60)),
+            akeeb_state(; lattice = (99, 60), seed = 1), (0, 300); capacity = 1000
+        )
+        clk_ens = solve(
+            EnsembleProblem(
+                clk_base;
+                prob_func = (q, ctx) -> remake(
+                    q; u0 = akeeb_state(; lattice = (99, 60), seed = ctx.sim_id),
+                    seed = ctx.sim_id
+                )
+            ),
+            SequentialCPM(; proposal = VonNeumann(1)); trajectories = 4, saveat = 1
+        )
+        newly = map(clk_ens.u) do sol
             n = 0
             for t in 2:length(sol.u)
                 a, b = sol.u[t - 1], sol.u[t]

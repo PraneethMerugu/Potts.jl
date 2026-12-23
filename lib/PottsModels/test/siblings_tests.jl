@@ -330,19 +330,25 @@ const SIBLINGS = Dict(
     :MerksVasculogenesis => (
         "saturating chemotaxis", function ()
             cue = [0.05 * x for x in 1:40, y in 1:40]
-            drift = map(1:4) do seed
-                p = PottsProblem(
-                    SaturatingChemotaxis(; name = :s), [
-                        ownership => block((40, 40), (18:23, 18:23)),
-                        kind => [:cell], :c => copy(cue),
-                    ],
-                    (0, 150);
-                    seed
-                )
-                seed == 1 && @test selfcheck(p) < 1.0e-9
-                u = solve(p, SequentialCPM()).u[end]
-                mean(i[1] for i in findall(==(1), u.ownership)) - 20.5
-            end
+            p = PottsProblem(
+                SaturatingChemotaxis(; name = :s), [
+                    ownership => block((40, 40), (18:23, 18:23)),
+                    kind => [:cell], :c => copy(cue),
+                ],
+                (0, 150)
+            )
+            @test selfcheck(remake(p; seed = 1)) < 1.0e-9
+            drift = solve(
+                EnsembleProblem(
+                    p;
+                    prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                    output_func = (sol, ctx) -> (
+                        mean(i[1] for i in findall(==(1), sol.u[end].ownership)) - 20.5,
+                        false,
+                    )
+                ),
+                SequentialCPM(); trajectories = 4, save_start = false
+            ).u
             @test mean(drift) > 3
         end
     ),
@@ -371,19 +377,25 @@ const SIBLINGS = Dict(
         "CC3D chemotaxis towards the medium only", function ()
             cue = [0.05 * x for x in 1:40, y in 1:40]
             function drift(χ)
-                return map(1:4) do seed
-                    p = PottsProblem(
-                        MediumOnlyChemotaxis(; name = :m), [
-                            ownership => block((40, 40), (18:22, 18:22)),
-                            kind => [:cell], :c => copy(cue), :χ => χ,
-                        ],
-                        (0, 150);
-                        seed
-                    )
-                    seed == 1 && χ > 0 && @test selfcheck(p) < 1.0e-9
-                    u = solve(p, SequentialCPM()).u[end]
-                    mean(i[1] for i in findall(==(1), u.ownership)) - 20.0
-                end
+                p = PottsProblem(
+                    MediumOnlyChemotaxis(; name = :m), [
+                        ownership => block((40, 40), (18:22, 18:22)),
+                        kind => [:cell], :c => copy(cue), :χ => χ,
+                    ],
+                    (0, 150)
+                )
+                χ > 0 && @test selfcheck(remake(p; seed = 1)) < 1.0e-9
+                return solve(
+                    EnsembleProblem(
+                        p;
+                        prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                        output_func = (sol, ctx) -> (
+                            mean(i[1] for i in findall(==(1), sol.u[end].ownership)) - 20.0,
+                            false,
+                        )
+                    ),
+                    SequentialCPM(); trajectories = 4, save_start = false
+                ).u
             end
             # extensions alone carry the cell up the cue
             @test mean(drift(300.0)) > 3 && abs(mean(drift(0.0))) < 2.5
@@ -1114,13 +1126,21 @@ end
         # seeds (calibration, three disjoint seed sets: 0.37, 0.41, 0.45 with the term
         # against 0.18, 0.22, 0.28 without)
         function order(α)
-            return mean(1:8) do seed
-                sol = solve(
-                    remake(p; tspan = (0, 300), p = [:α => α], seed), SequentialCPM();
-                    saveat = 200:20:300
-                )
-                mean(k -> hypot(mean(sol[:nx][k]), mean(sol[:ny][k])), eachindex(sol.u))
-            end
+            d = solve(
+                EnsembleProblem(
+                    remake(p; tspan = (0, 300), p = [:α => α]);
+                    prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                    output_func = (sol, ctx) -> (
+                        mean(
+                            k -> hypot(mean(sol[:nx][k]), mean(sol[:ny][k])),
+                            eachindex(sol.u)
+                        ),
+                        false,
+                    )
+                ),
+                SequentialCPM(); trajectories = 8, saveat = 200:20:300
+            ).u
+            return mean(d)
         end
         aligned, free = order(1.0), order(0.0)
         @test aligned > 0.3

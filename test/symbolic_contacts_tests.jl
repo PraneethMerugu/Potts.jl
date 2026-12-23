@@ -378,13 +378,12 @@ end
     @testset "checkerboard equals sequential; Float32 never touches Float64" begin
         prob = site_contact_problem(SiteContacts(; name = :sq), (24, 24); tspan = (0, 60))
         function H(alg, seeds)
-            return [
-                total_energy(
-                    prob,
-                    solve(remake(prob; seed), alg; save_start = false).u[end]
-                )
-                    for seed in seeds
-            ]
+            ens = EnsembleProblem(
+                prob;
+                prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id]),
+                output_func = (sol, ctx) -> (total_energy(prob, sol.u[end]), false)
+            )
+            return solve(ens, alg; trajectories = length(seeds), save_start = false).u
         end
         n_sc = max(12, required_n(sqrt(2) * 150.0, 300.0; alpha = 1.0e-3, power = 0.9))
         xs, ys = H(SequentialCPM(), 1:n_sc), H(CheckerboardCPM(), 101:(100 + n_sc))

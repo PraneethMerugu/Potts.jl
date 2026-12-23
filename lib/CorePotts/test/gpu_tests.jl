@@ -149,21 +149,17 @@ end
             sum(abs.(u.cell.volume .- 36)) / length(u.cell.volume)
         end
         n_ep = max(24, required_n(sqrt(2) * 0.4, 0.6; alpha = 1.0e-3, power = 0.9))
-        xs = [
-            energy_proxy(
-                solve(remake(prob; seed), CheckerboardCPM(); save_start = false).u[end]
-            )
-                for seed in 1:n_ep
-        ]
-        ys = [
-            energy_proxy(
-                solve(
-                    remake(prob; seed), CheckerboardCPM(); backend,
-                    save_start = false
-                ).u[end]
-            )
-                for seed in 101:(100 + n_ep)
-        ]
+        ep_ens(offset) = EnsembleProblem(
+            prob;
+            prob_func = (q, ctx) -> remake(q; seed = offset + ctx.sim_id),
+            output_func = (sol, ctx) -> (energy_proxy(sol.u[end]), false)
+        )
+        xs = solve(
+            ep_ens(0), CheckerboardCPM(); trajectories = n_ep, save_start = false
+        ).u
+        ys = solve(
+            ep_ens(100), CheckerboardCPM(); backend, trajectories = n_ep, save_start = false
+        ).u
         res = stat_accept(xs, ys; margin = 0.6, alpha = 1.0e-3)
         @info "CPU vs device" cpu = mean(xs) device = mean(
             ys
@@ -372,24 +368,18 @@ end
         # z = 3.09, on the cutoff, and device timing flipped the result. Power 0.999
         # gives n = 53 and z = 7.0.
         n_act = required_n(sqrt(2) * 0.024, 0.03; alpha = 1.0e-3, power = 0.999)
-        xs = [
-            drift(
-                solve(
-                    remake(probA; seed), CheckerboardCPM();
-                    save_start = false
-                ).u[end]
-            ) -
-                d0 for seed in 1:n_act
-        ]
-        ys = [
-            drift(
-                solve(
-                    remake(probA; seed), CheckerboardCPM(); backend,
-                    save_start = false
-                ).u[end]
-            ) -
-                d0 for seed in 101:(100 + n_act)
-        ]
+        act_ens(offset) = EnsembleProblem(
+            probA;
+            prob_func = (q, ctx) -> remake(q; seed = offset + ctx.sim_id),
+            output_func = (sol, ctx) -> (drift(sol.u[end]) - d0, false)
+        )
+        xs = solve(
+            act_ens(0), CheckerboardCPM(); trajectories = n_act, save_start = false
+        ).u
+        ys = solve(
+            act_ens(100), CheckerboardCPM(); backend, trajectories = n_act,
+            save_start = false
+        ).u
         @test mean(xs) > 0 && mean(ys) > 0
         res = stat_accept(xs, ys; margin = 0.03, alpha = 1.0e-3)
         @info "Act/chemotaxis drift CPU vs device" cpu = mean(xs) device = mean(
@@ -425,24 +415,19 @@ end
         @test u.cell.volume == [count(==(c), u.ownership) for c in eachindex(kM)]
         @test u.ownership != σM
         n_bk = max(16, required_n(sqrt(2) * 1.2, 2.0; alpha = 1.0e-3, power = 0.9))
-        xs = [
-            mean(
-                solve(
-                    remake(prob; seed), CheckerboardCPM(acceptance = Barker());
-                    save_start = false
-                ).u[end].cell.volume
-            )
-                for seed in 1:n_bk
-        ]
-        ys = [
-            mean(
-                solve(
-                    remake(prob; seed), CheckerboardCPM(acceptance = Barker());
-                    backend, save_start = false
-                ).u[end].cell.volume
-            )
-                for seed in 101:(100 + n_bk)
-        ]
+        bk_ens(offset) = EnsembleProblem(
+            prob;
+            prob_func = (q, ctx) -> remake(q; seed = offset + ctx.sim_id),
+            output_func = (sol, ctx) -> (mean(sol.u[end].cell.volume), false)
+        )
+        xs = solve(
+            bk_ens(0), CheckerboardCPM(acceptance = Barker());
+            trajectories = n_bk, save_start = false
+        ).u
+        ys = solve(
+            bk_ens(100), CheckerboardCPM(acceptance = Barker());
+            backend, trajectories = n_bk, save_start = false
+        ).u
         @test stat_accept(xs, ys; margin = 2.0, alpha = 1.0e-3).pass
         @test !stat_accept(xs, ys .+ 4.0; margin = 2.0, alpha = 1.0e-3).pass
     end
@@ -545,15 +530,17 @@ end
             J = SMatrix{3, 3, Float32}(gg_params().J),
             λ = 1.0f0, V0 = 36.0f0, T = 10.0f0, k = 2.0f0,
         )
-        ds = map(1:20) do seed
-            u = solve(
-                PottsProblem(
-                    f, initial_state(σL, [1, 1]; cell = cellL), latL, (0, 1000), pL; seed
-                ),
-                CheckerboardCPM(); backend
-            ).u[end]
-            centroid_distance(Float64, u.cell, latL, 1, 2)
-        end
+        probL = PottsProblem(f, initial_state(σL, [1, 1]; cell = cellL), latL, (0, 1000), pL)
+        ds = solve(
+            EnsembleProblem(
+                probL;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> (
+                    centroid_distance(Float64, sol.u[end].cell, latL, 1, 2), false,
+                )
+            ),
+            CheckerboardCPM(); backend, trajectories = 20, save_start = false
+        ).u
         @test stat_accept(ds; mu0 = 12.0, margin = 3.0, alpha = 1.0e-3).pass
         @test !stat_accept(ds; mu0 = 20.0, margin = 3.0, alpha = 1.0e-3).pass
 
@@ -634,11 +621,12 @@ end
         )
         st0 = initial_state(σD, [1, 1, 1]; cell = cellD)
         @test st0.cell.volume[3] == 0
-        ds = map(1:4) do seed
-            sol = solve(
-                PottsProblem(f, st0, latD, (0, 1000), pD; seed), CheckerboardCPM();
-                backend
-            )
+        probD = PottsProblem(f, st0, latD, (0, 1000), pD)
+        sols = solve(
+            EnsembleProblem(probD; prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id)),
+            CheckerboardCPM(); backend, trajectories = 4, save_start = false
+        ).u
+        ds = map(sols) do sol
             # a NaN ΔH would fail the run
             @test sol.retcode == ReturnCode.Success
             u = sol.u[end]
@@ -707,11 +695,11 @@ end
         # the spring leaves with the cell
         @test dHK(p0.u0, pK, kill, ctxK) < -40
         @test all(q -> dHK(p0.u0, pK, q, ctxK) > 30, props)          # growth never pays
-        for seed in 1:3
-            sol = solve(
-                remake(p0; seed), CheckerboardCPM(; proposal = Moore(1)); backend,
-                saveat = 1
-            )
+        kill_ens = solve(
+            EnsembleProblem(p0; prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id)),
+            CheckerboardCPM(; proposal = Moore(1)); backend, trajectories = 3, saveat = 1
+        )
+        for sol in kill_ens.u
             @test sol.retcode == ReturnCode.Success
             @test sol.u[1].cell.volume[2] == 1 && sol.u[end].cell.volume[2] == 0
             @test all(u -> u.cell.volume[1] > 0, sol.u)
