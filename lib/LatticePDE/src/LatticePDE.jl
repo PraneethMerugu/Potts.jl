@@ -42,7 +42,7 @@ using LatticeFields.IR: F16, Grid, Program, ProgramBuilder, Coef, FaceRule, Node
     RESTRICT, Space, FULL
 using CommonSolve: solve, init, step!, solve!
 using KernelAbstractions: KernelAbstractions
-using LatticeFields: Exec, Problems, isfatal
+using LatticeFields: Exec, Problems, isfatal, fieldplot, fieldplot!
 using LatticeFields.Solvers: LatticePCG, LatticeGMRES, LatticeMultigrid, LatticeBlockSolve,
     VCycle
 using LatticeFields.Compile: CompileOptions, fingerprint_text, fuse_update, promote_dual,
@@ -85,6 +85,8 @@ public HEX
 export ExplicitEuler, ExplicitMap, LatticeNewton, BackwardEuler, CrankNicolson, BDF2,
     QuasiSteady, FieldGroups, solve, init, step!, solve!, stability_bound,
     substep_counts, steady_fields, field_series, field_report
+# the field plot (its methods are in LatticeFields' Makie extension)
+export fieldplot, fieldplot!
 # the linear solvers (LinearSolve algorithms; `linsolve = …`); `VCycle` is public
 export LatticePCG, LatticeGMRES, LatticeMultigrid
 # coupled block preconditioner (LinearSolve `precs` function)

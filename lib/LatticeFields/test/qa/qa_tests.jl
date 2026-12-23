@@ -49,6 +49,9 @@ const LF_NONPUBLIC = (
     # `public`
     :SciMLLinearSolveAlgorithm, :default_alias_A, :default_alias_b,
     :update_tolerances_internal!,
+    # Base's documented hint for a `MethodError`, and the function a call with keywords
+    # fails in: a plot function without a Makie backend says what to load (`_makie_hint`)
+    :Experimental, :register_error_hint, :kwcall,
 )
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "qa_common.jl"))
 include("../shared/export_all.jl")

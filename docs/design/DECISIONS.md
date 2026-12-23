@@ -91,6 +91,8 @@ Decision: init-once integrators coupled via SII; per-cell ODEs batched; Metal vi
 `EnsembleGPUKernel`. Scheduling phases kept.
 
 ## D-018 MakiePotts
+Amended by D-410 (proposed 2026-12-23): `lib/MakiePotts` is removed; the recipes are Makie extensions of CorePotts and LatticeFields, the render-frame contract goes, and `plot(sol; idxs)` is SciML's time-series plot.
+
 Decision: stays `lib/MakiePotts`; reads through public accessors; gains `plot(sol)`.
 Its `SPLIT_PROVENANCE.md` and render-frame contract are kept.
 
@@ -5600,6 +5602,8 @@ Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any threa
 
 ## D-292 Error tests check exception types and at most one identifying token (2026-11-16; amends D-284 and D-285)
 
+Amended by D-410 (proposed 2026-12-23): `MakiePotts.RecordingError` goes with its package; the extensions throw `ArgumentError`.
+
 - **Amends D-284 and D-285.** Error tests across the six packages assert only the thrown exception type (`@test_throws ArgumentError f()`, `PottsCompileError`, `IRError`, `DeviceTimeoutError`, `RecordingError`, etc.) plus at most one identifying token (a single key word or symbol name via a regex or substring match), rather than D-284's multi-part diagnosis-and-remedy message assertions or D-285's three message-string checks (`p6_0av_mcs_duration.jl`, `p6_0b_relationships.jl`, `p6_3d_merks_split.jl`).
 - **Messages keep their guidance.** Error and refusal messages themselves still state both what is wrong and how to fix it; only the test suite stops pinning the phrasing so messages remain clear to improve without breaking unrelated tests.
 - **Typed exceptions (`PottsCompileError` vs `PottsSolveError` vs `ArgumentError` rule).** Untyped `error(...)` and `ErrorException` calls across all six packages are replaced by:
@@ -5857,6 +5861,8 @@ Branch `lp/f5-features` from 1db3d3bf, one commit per package per item.
   - PottsModels `boundary_schedule_tests.jl`, "@boundary and @schedule errors name the offender": expected a Dirichlet face on the periodic y axis to be refused. Now checks the run against the file's hand FTCS step with y closed, and that the step with y wrapped misses it.
 
 ## D-302 MakiePotts frame recipes redraw on any attribute change (2026-11-21)
+
+Amended by D-410 (proposed 2026-12-23): the recipes that redraw on any attribute change are the extensions' (`PottsPlot`, `FieldPlot`); `PottsVolume` and `InvalidRenderFrameError` go.
 
 `PottsPlot`, `PottsVolume` and `PottsBoundaries` build their children's inputs with `map!` on Makie's compute graph instead of `lift`. Before, a change of a non-argument attribute after plotting (`medium_color`) did not reach the image or the volume's colormap; a test now checks that it does. The graph is lazy, so the frame and attributes given at creation are checked when the plot is made and throw their own error (`InvalidRenderFrameError`, `ArgumentError`). An invalid value set after creation throws when the plot next resolves, wrapped in Makie's `ResolveException`. The recipe docstrings say so. The repository has no NEWS file, so this note stands for one.
 
@@ -7416,6 +7422,8 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 
 ## D-393 v0.5: a feature freeze and a phased roadmap to the first registered release (2026-12-11; maintainer; amends ROADMAP (the Phase 6 model waves move to the milestone "Paper models (toward 1.0)") and AUTONOMY §7.2 (work comes from the v0.5 milestones, not the first unchecked Phase 6 item))
 
+Amended by D-410 (proposed 2026-12-23): five packages are registered, not six (no MakiePotts); the plotting redesign is a freeze exception.
+
 - **Goal.** Register the six packages in Julia's General registry, tag v0.5.0, and mint a Zenodo DOI. The focus is the most stable API and the best developer experience for modelers: Jiang lab members and new PhD students. Versions follow 0.x semver: a minor release may break, with a changelog. 1.0 is reserved for the reproduction paper.
 - **Freeze.** No new features unless a paper model or a named lab user needs one. The maintainer rules on each exception, and each exception gets one DECISIONS line. Agents do not start or propose other features.
 - **No dates.** Each phase ends on an exit criterion:
@@ -7432,6 +7440,8 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 - **Preprint.** A software paper after v0.5 that cites it.
 
 ## D-394 v0.5 Tier 1 renames (N1-N8) and mechanical renames in frozen files (2026-12-11; maintainer rulings on the v0.5 name audit sheet (rows N1-N8; kept outside the repo); code in #258, #259 and #260; amends D-384, D-377, D-355, D-028 (AUTHORING §12 names), D-057, D-062, D-288 (Layouts), D-058, D-127, and the wording of D-344 and D-376)
+
+Amended by D-410 (proposed 2026-12-23): the plotting calls of the frozen reproductions 01, 09 and 10, and item (i) of `01_merks_page_tests.jl`, may change beyond a rename, in one separate commit.
 
 - **N1.** `@divide … along =` takes named planes only (`minor_axis()`, `major_axis()`, `RandomPlane()`). A vector plane is `normal = v` (`normal = (1.0, 0.0)`, `normal = o`), and the `normal(v)` wrapper goes. Why: a named plane names an axis the plane contains, while a vector was the plane's normal, so one keyword read two ways 90° apart.
 - **N2.** `Pre(x, k)` becomes `lag(x, k)`. One-argument `Pre(x)` stays ModelingToolkit's (the value before the update).
@@ -7464,6 +7474,8 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 
 ## D-396 v0.5 dev-ex and scope rulings: outlines by default, export split accepted, #122 and #125 scope, CUDA, `plot(sol)` hint (2026-12-12; maintainer rulings on the coordinator's open-decisions list; amends D-156 "Rendering" and D-393 (phase 2 export split; one freeze exception); moves part of #122 to 0.6)
 
+Amended by D-410 (proposed 2026-12-23): the `plot(sol)` hint names `idxs` and `pottsplot`, not `renderframe`, and moves from Makie's `plottype` to `SciMLBase.plottable_indices`. The outline default stays.
+
 - **Cell outlines (#265 F5).** `pottsplot` defaults to `boundaries = true`. D-156's rendering rule now covers publication output only: the paper-model pages (`docs/models`), the paper-run videos (`docs/paper_runs`) and the reproduction figures (`lib/PottsModels/reproductions`). These pass `boundaries = false` explicitly. Getting started, the tutorials and the manual may show outlines. Why: the first walkthrough's student could not tell cells of one kind apart in the default plot.
 - **Frozen reproductions 01, 09 and 10.** Their `pottsplot`/`record_potts` calls get `boundaries = false` in one separate commit that adds only that keyword. This is an exception to D-394's mechanical-only rule, approved for this change alone. Why: without it the published figures would gain outlines.
 - **Export split (D-393 phase 2).** The proposed statuses in the audit's export sheet (public, experimental, internal) are accepted in bulk. The maintainer rules only on an exceptions list that the coordinator prepares; that ruling, including how "experimental" is marked, gets its own entry.
@@ -7474,6 +7486,8 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 - **Nightly A/B.** The host gets no CPU isolation. The coordinator keeps the nightly window (about 03:00 to 05:30) free of its own commands, and a disturbed night is timed again (D-390).
 
 ## D-397 v0.5 rulings: Akeeb defaults migration, correctness scope, export exceptions, Tier 3 names (2026-12-13; maintainer rulings on the coordinator's second open-decisions list; exceptions to D-143 and D-394 for the Akeeb migration and the export split)
+
+Amended by D-410 (proposed 2026-12-23): the experimental MakiePotts render-frame types are removed, not kept.
 
 - **Akeeb `cue` and `clock` (#125 item 2).** The migration ships in v0.5 (option b). The engine first gains random per-cell initial-value defaults (`rand()`, drawn from the counter RNG) and `position` in site defaults, after a design note that the coordinator reviews. Then `akeeb_state` stops drawing `cue` and `clock`, and the model's `Potts.init` expression defaults supply them. The clock values of every run change; their distribution does not.
   - Approved edits to frozen files, in one separate commit: `acceptance/substream_seeds_tests.jl`, `acceptance/akeeb_inventory_tests.jl`, `reproductions/10_akeeb.jl` and `test/reproductions/10_akeeb_tests.jl`.
@@ -7768,3 +7782,21 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
   3. **The caches grow by 113 MB** (MB, base → branch): CorePotts 35.5 → 41.4, Potts 211.6 → 233.4, PottsAMDGPUExt 44.2 → 57.5, PottsModels 88.0 → 131.6 (Fortuna), PottsModelsAMDGPUExt 49.6 → 78.0, LatticePDE 179.6 → 179.5. The Fortuna Float32 checkerboard workload is kept: on the host, Fortuna's Float32 `mtkcompile` + `PottsProblem` + checkerboard `init` + first MCS (R = 10) take 17.27 s on base and 2.61 s on the branch (median of 3, `/tmp/ttfx-after/results/*__fortuna_f32.log`). An earlier figure, 14.6 → 1.6 s for the branch without and with this workload, was not logged.
   4. **A clean precompile of the six Potts packages takes longer** (+18.1 s: 405.6 → 423.7 s; total wall 525.8 → 515.8 s, within noise). From a clean depot (`packages`, `artifacts` and `registries` shared, `compiled` empty), `Pkg.precompile` of CorePotts, Potts, PottsModels and AMDGPU, with both AMDGPU extensions, `JULIA_NUM_PRECOMPILE_TASKS=8`, 3 interleaved runs per side (`/tmp/ttfx-after/run_precompile.sh`). The wall time does not change beyond its noise (base 474.9–537.6 s, branch 513.4–662.7 s; the 662.7 s run was slow only in the Potts packages). Per package: PottsModels 53.9 → 72.1 s, PottsModelsAMDGPUExt 40.5 → 49.4 s, PottsAMDGPUExt 44.6 → 50.2 s, CorePotts 15.7 → 16.9 s, Potts 145.5 → 143.1 s, LatticePDE 97.6 → 92.8 s (medians per package). The compiled depot grows from 1,451 to 1,564 MB.
 - **Not changed.** At base `aeda02609`, Potts' own methods invalidate 249 of the 86,404 method instances that `using Potts` invalidates (`remake_tangent` 1, `redraw_state` 1, `iscomplete` 4, `get_iv` 3, `report_run` 3; the largest are `getmetadata(::PottsSystem, …)` 93 and the `LinearProblem` constructor 76), and GeometryBasics invalidates 46,155. No measured redundancy was found among the LatticePDE, Potts, PottsModels and extension workloads, so none was removed. No hot kernel (`sequential_mcs!`, `block_stay!`, `fused_mcs_kernel!`) changed.
+
+## D-410 Plotting is two Makie package extensions; `lib/MakiePotts` is removed (proposed 2026-12-23; maintainer rulings on #344 of 2026-12-23 and on #124 of 2026-12-02; amends D-018, D-292, D-302, D-393, D-394, D-396 and D-397)
+
+- **Status.** Proposed. The rulings below are the maintainer's. The entry becomes active when the implementation of #344 merges.
+- **Two extensions.** `using Potts, CairoMakie` is enough to plot.
+  - `CorePottsMakieExt` holds the recipes of `pottsplot`, `pottsboundaries` and `contactmap`. CorePotts owns and exports the functions, and Potts re-exports them.
+  - `LatticeFieldsMakieExt` holds the recipe of `fieldplot`. LatticeFields owns and exports it, and LatticePDE and Potts re-export it.
+  - There is no `PottsMakieExt`. CorePotts reads the kind names of legends and axes through a hook, `CorePotts._kind_names`, that Potts extends (#309).
+- **Stubs.** A parent package declares each plot function with a docstring and no method. A recipe defines `pottsplot(args...; kw...)`; a fallback method in the parent would be overwritten, and the extension could not precompile. An error hint on the `MethodError` says to load CairoMakie or GLMakie.
+- **One lattice plot.** `pottsplot` draws 2D and 3D runs. 3D uses Makie's `voxels`, and `slice = :z => k` draws a plane. `color` is one attribute for kinds, cells, clusters, model quantities and arrays. It replaces the encodings, channels and keys.
+- **Fields.** `fieldplot` reads every source through `LatticeFields.field_frame(source, field, index)`, which gives the grid, its node centers and the saves of the color range. LatticeFields and CorePotts add the methods for their solution types. `sol[c]` stays one array per save, and `field_series` stays the time-first view.
+- **Time series.** `plot(sol; idxs)` is SciMLBase's recipe. `PottsSolution` gains `tslocation`, always 0. `sol(ts; idxs)` returns a `RecursiveArrayTools.DiffEqArray` when `idxs` is a vector or a tuple; the other calls keep their return types. `SciMLBase.plottable_indices(::CPMState)` throws the hint for a bare `plot(sol)`.
+- **Removed, with no shims (D-254).** `lib/MakiePotts`, the render-frame contract (`renderframe`, requests, channels, encodings, conformance), `record_potts`, `record_field`, `explore_potts`, `potts_legend`, `potts_theme`, `pottsvolume` and the package's exception types. Users call `Makie.record` with `plt.index = i`, `axislegend(ax)` and `Colorbar(fig[1, 2], plt)`.
+- **Kept.** The identity colors of D-172, the live attributes of D-302, the outline default of D-396, outline-free publication figures (D-156) and D-372.
+- **Freeze exception (D-393).** The redesign and `contactmap` ship in v0.5: the plotting names must settle before the first registered release.
+- **Frozen files (exception to D-394).** The plotting calls of the reproductions 01, 09 and 10, and item (i) of `test/reproductions/01_merks_page_tests.jl`, move to the new API in one separate commit. The commit changes plotting lines only: no target, tolerance, seed, replicate count, run length or record. The recorded `videos.toml` and data files stay as they are.
+- **Open.** `lib/MakiePotts/test/acceptance/cell_colors.jl` (D-172) is an acceptance test that calls MakiePotts internals. Where it moves, and which edits it gets, needs its own maintainer approval (#344).
+- **Deferred to 0.6.** `potts-inspector` and the extra analysis recipes.

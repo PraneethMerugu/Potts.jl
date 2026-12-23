@@ -24,7 +24,7 @@ using CorePotts: CorePotts, Footprint, Lattice, embed, PottsProblem, Periodic, C
 using CorePotts: Metropolis, RandomPlane, VonNeumann
 using JumpProcesses: JumpProcesses
 using KernelAbstractions: KernelAbstractions
-using LatticeFields: LatticeFields, isfatal
+using LatticeFields: LatticeFields, isfatal, fieldplot, fieldplot!
 using LatticeFields.Problems: ExplicitEuler, ExplicitMap, LatticeNewton, BackwardEuler,
     CrankNicolson, BDF2, QuasiSteady, FieldGroups,
     AbstractFieldAlgorithm,
@@ -81,6 +81,8 @@ export @potts_model, @named, PottsSystem, CompiledPottsSystem, mtkcompile, compo
     ExplicitEuler, ExplicitMap, BackwardEuler, CrankNicolson, BDF2, QuasiSteady,
     LatticeNewton, FieldGroups, substep_counts, steady_fields, field_series, field_report,
     LatticePCG, LatticeGMRES, LatticeMultigrid, LatticeBlockSolve, Coarse
+# the field plot, beside CorePotts' `pottsplot` (the methods are in Makie extensions)
+export fieldplot, fieldplot!
 # `LatticeMultigrid(; cycle = VCycle(ν₁, ν₂))` (not exported: a short name)
 public VCycle
 # the declared parameters and variables of a model (MTK's `parameters` lists the compiled
@@ -148,6 +150,9 @@ include("components.jl")
 include("odes.jl")
 include("initialization.jl")
 include("precompile.jl")
+
+# the kind names in the legends and on the axes of the Makie recipes (CorePotts' hook)
+CorePotts._kind_names(m::PottsModelInfo) = kind_names(m)
 
 """
     kind
