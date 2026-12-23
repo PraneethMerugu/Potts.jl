@@ -12,8 +12,8 @@ using PrecompileTools: @setup_workload, @compile_workload
 using SciMLBase: SciMLBase
 
 # (full docstring: the stub's)
-"The recipe of `fieldplot`: a line in 1D, a heatmap in 2D, a volume in 3D."
 # (typed, so that Makie takes the arguments as they are)
+"The recipe of `fieldplot`: a line in 1D, a heatmap in 2D, a volume in 3D."
 Makie.@recipe FieldPlot (source::Any, field::Any) begin
     "The number of the save to draw. The default is the last save."
     index = Makie.automatic
