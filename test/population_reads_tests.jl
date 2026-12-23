@@ -9,10 +9,12 @@
 using Potts, Test
 using Potts: Symbolics
 const FOLD = :(mean(volume for c in cells))
-# a product whose other factor is a fold, a difference of folds, a lag, and both
+# a product whose other factor is a fold, a difference of folds, a lag, both, and their
+# difference (the checks replace folds and lags in two passes: the symbols of the two
+# passes must differ, or the difference is 0)
 const FACTORS = (
     FOLD, :($FOLD - mean(surface for c in cells)), :(lag(u[owner], 1)),
-    :($FOLD * lag(u[owner], 1)),
+    :($FOLD * lag(u[owner], 1)), :($FOLD - lag(u[owner], 1)),
 )
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
@@ -45,6 +47,20 @@ end
                 end
             ), "`volume` changes with the copy"
         )
+    end
+    # a model's own name does not cancel with a symbol that stands for a fold
+    @testset "a parameter named as a placeholder" begin
+        extra = (:(@parameters __blank₁ = 0.3),)
+        for body in (
+                quote
+                    contacts => 0.1 * volume[owner] * ($FOLD - __blank₁)
+                end,
+                quote
+                    sites => 0.1 * volume[owner] * ($FOLD - __blank₁)
+                end,
+            )
+            @test says(lag_refusal(body; extra), "`volume` changes with the copy")
+        end
     end
     # a name the term may not read
     @testset "names" begin
@@ -111,6 +127,9 @@ end
             "cells: volume * fold" => quote
                 cells(A) => 0.01 * volume * $FOLD + 0.01 * surface * $FOLD
             end,
+            "cells: volume * (fold - lag)" => quote
+                cells(A) => 0.01 * volume * ($FOLD - lag(u, 1))
+            end,
             "contacts and sites: static reads * fold" => quote
                 contacts => 0.1 * (u[owner] + u[neighbor_owner]) * $FOLD
                 sites => 0.1 * s * $FOLD * (owner > 0)
@@ -119,6 +138,25 @@ end
         prob = lag_problem(lag_model(body))
         for alg in (SequentialCPM(), CheckerboardCPM())
             _, us = late_states(prob; alg)
+            r = selfcheck(prob, copies(prob, us; n = 100))
+            @test r.finite && r.worst < 1.0e-8
+        end
+    end
+    # ΔH applies an on-copy write only to the variables the terms read outside their lags:
+    # `w`, read only beside a lag, is one of them
+    @testset "an on-copy write read beside a lag" begin
+        extra = (:(@variables w(site) = 0.0), :(@on_copy w[target] ~ w[target] + 1.0))
+        for body in (
+                quote
+                    sites => 0.1 * w * lag(s, 2) * (owner > 0)
+                end,
+                quote
+                    contacts => 0.1 * w * lag(s, 2) * (owner != neighbor_owner)
+                end,
+            )
+            prob = lag_problem(lag_model(body; extra))
+            _, us = late_states(prob)
+            @test any(u -> any(>(0), u.site.w), us)
             r = selfcheck(prob, copies(prob, us; n = 100))
             @test r.finite && r.worst < 1.0e-8
         end
@@ -168,6 +206,14 @@ end
     )
     sol2, _ = late_states(lag_problem(sys2))
     @test sol2[sys2.i1 - sys2.i2, 3] ≈ sol2[sys2.i1, 3] .- sol2[sys2.i2, 3]
+    # a fold and an integral, replaced in two passes, do not cancel either: the site
+    # variable they multiply gives the scope
+    sys3 = lag_model(
+        :(begin end); extra = (:(@observed m ~ $FOLD), :(@observed i1(cell) ~ integral(s)))
+    )
+    scope(x) = Potts._observed_scope(Potts._expand_observed(mtkcompile(sys3), x))
+    @test scope(sys3.s) === scope(sys3.s * (sys3.m - sys3.i1)) === :site
+    @test scope(sys3.m - sys3.i1) === :cell && scope(sys3.m) === :model
 end
 
 # A model variable's algebraic equation folds cell quantities; a bare read of a cell
@@ -180,5 +226,18 @@ end
     )
     @test says(alg(:u), "`u` bare")
     @test says(alg(:(u * $FOLD)), "`u` bare")
+    # the same for a site variable in a cell variable's equation, beside a fold and an
+    # integral (replaced in two passes)
+    celleq(rhs) = lag_refusal(
+        :(begin end); extra = (:(@variables q(cell) = 0.0), :(@equations q ~ $rhs))
+    )
+    @test says(celleq(:(s * ($FOLD - integral(s)))), "`s` bare")
+    @test celleq(:(u * ($FOLD - integral(s)))) === nothing
+    outside(x) = Potts._bare_vars(Potts._outside_folds(x))
+    sys = lag_model(
+        :(begin end); extra = (:(@observed m ~ $FOLD), :(@observed i1(cell) ~ integral(s)))
+    )
+    x = Potts._expand_observed(mtkcompile(sys), sys.u * (sys.m - sys.i1))
+    @test any(v -> Potts.info(v).name === :u, outside(x))
     @test alg(:(λ * $FOLD)) === nothing
 end

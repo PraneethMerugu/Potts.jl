@@ -557,9 +557,12 @@ end
 
 The coordinates of the site centers on each spatial axis of a lattice solution, in axis
 order (one range per axis, as `sol[x]` reads one axis), or `nothing` when the solution
-carries no coordinates (a `FieldSolution` of a `FieldProblem` built without a system). On a
-coupled run they are the centers of the lattice's sites, `(i - 1/2) h` with the lattice's
-spacing `h`: the nodes of the model's fields.
+carries no coordinates (a `FieldSolution` of a `FieldProblem` built without a system).
+
+On a coupled run, site `i` of an axis has its center at `(i - 1/2) h`, with the lattice's
+spacing `h`. These centers are the nodes of the model's fields. On a hexagonal lattice they
+are axial coordinates, not Cartesian ones. If both axes have the same spacing,
+`CorePotts.embed` maps them to Cartesian coordinates.
 
 # Arguments
 - `sol`: a `FieldSolution`, a `LatticeSolution` or a CorePotts `PottsSolution`.

@@ -261,14 +261,17 @@ end
 # `x` with each of its subterms `nodes` replaced by a symbol that names no quantity, for a
 # check of what `x` reads outside them. Not by a number: Symbolics simplifies the parent it
 # rebuilds, so `volume[owner] * 0` is 0 and the read beside the subterm is lost (#297). Each
-# subterm has its own symbol: with one for all, `(f₁ - f₂) * volume[owner]` is 0 too.
+# subterm has its own symbol: with one for all, `(f₁ - f₂) * volume[owner]` is 0 too. The
+# names are unique across calls, since the checks blank folds, then lags or integrals, and
+# since a model may use any name. The result is only read by checks: it never reaches the
+# generated code or a cache key, which must not depend on a `gensym`.
 function _blank(x, nodes)
     isempty(nodes) && return x
     subs = Dict{Any, Any}()
     for n in nodes
         haskey(subs, n) && continue
         T = SymbolicUtils.symtype(n)
-        subs[n] = _unwrap(Symbolics.variable(:__blank, length(subs) + 1; T))
+        subs[n] = _unwrap(Symbolics.variable(gensym(:blank); T))
     end
     return _unwrap(Symbolics.substitute(_unwrap(x), subs; fold = Val(false)))
 end
