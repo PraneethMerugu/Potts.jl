@@ -1873,7 +1873,7 @@ function _mobility_scratch(backend, prob, ::MaskMobility)
                 "or on ROCm or CUDA"
         )
     )
-    return MobileCounters(KernelInterface.zeros(backend, I, 3), zeros(I, 3), kinds)
+    return MobileCounters(KernelAbstractions.zeros(backend, I, 3), zeros(I, 3), kinds)
 end
 
 # A conversion pass on 2³¹ − 1 sites or more keeps its site indices in Int64 (D-253): the

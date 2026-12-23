@@ -713,7 +713,7 @@ function _walk_params(
         targets::Bool = false
     ) where {N}
     b = scan.backend
-    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
+    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     I = site_index_type(nsites(lat))
     cap = scan.capacity
     slots = cap + G
@@ -777,7 +777,7 @@ each listed cell's units to its columns, converted once, and clears them; the re
 the next round empty the list.
 """
 function _walk_w3(b, ::Type{U}, nw, cap) where {U}
-    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
+    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     return (;
         acc = _sum_zeros(b, U, nw, cap), mark = z(Int32, cap), list = z(Int32, cap),
         n = z(Int32, 1),
@@ -801,7 +801,7 @@ The buffers of record targets, for `cap` cell slots and `slots` partial slots:
   moment partials are about the event cell's anchor); `nothing` without moments (`m1`).
 """
 function _walk_tbufs(b, m1, N, cap, slots)
-    z(T, dims...) = KernelInterface.zeros(b, T, dims...)
+    z(T, dims...) = KernelAbstractions.zeros(b, T, dims...)
     return (;
         code = z(Int32, cap), top = z(Int32, cap), next = z(Int32, cap),
         lead = z(Bool, cap), pmom = _walk_pmom(b, m1, N, slots),
@@ -1023,8 +1023,8 @@ end
 function _walk_probe_args(b, p)
     q = merge(
         p, (;
-            stotals = KernelInterface.zeros(b, Int32, _ALLOC_TOTALS),
-            wtot = KernelInterface.zeros(b, eltype(p.wtot), _WALK_TOTALS),
+            stotals = KernelAbstractions.zeros(b, Int32, _ALLOC_TOTALS),
+            wtot = KernelAbstractions.zeros(b, eltype(p.wtot), _WALK_TOTALS),
         )
     )
     return q, _launch_args(_groupsize_probe!(b), q)

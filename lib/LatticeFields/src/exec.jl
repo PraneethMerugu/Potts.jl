@@ -23,7 +23,6 @@ device wrapper for every device kernel. A kernel is a body `body(i, args...)` ru
 module Exec
 
 using KernelAbstractions: KernelAbstractions, @kernel, @index
-using KernelInterface: KernelInterface
 using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions, @RuntimeGeneratedFunction
 using ThreadTeams: ThreadTeams
 
@@ -94,7 +93,7 @@ backend_name(backend) = string(nameof(typeof(backend)))
 Capability: can kernels on `backend` compute in and store number type `T`? Kernels take
 isbits values only, so no backend runs a non-isbits type (`BigFloat`). The host executor
 runs every isbits type. A device runs `Float32`, and `Float64` where the hardware has it
-(`KernelInterface.supports_float64`: true on ROCm and CUDA, false on Metal). Callers ask
+(`KernelAbstractions.supports_float64`: true on ROCm and CUDA, false on Metal). Callers ask
 only when a choice depends on the hardware (a Float64 solver group, an explicit Float64
 problem); the type device code gets by default is [`default_float`](@ref).
 
@@ -119,7 +118,7 @@ See also [`ishost`](@ref), [`default_float`](@ref).
 function supports(backend, ::Type{T}) where {T}
     isbitstype(T) || return false
     return ishost(backend) || T <: Float32 ||
-        (T <: Float64 && KernelInterface.supports_float64(backend))
+        (T <: Float64 && KernelAbstractions.supports_float64(backend))
 end
 
 """

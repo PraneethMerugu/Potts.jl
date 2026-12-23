@@ -236,16 +236,19 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
 
     """
         qa_explicit_imports(mod; nonpublic_explicit = (), nonpublic_qualified = (),
-                            skip_owners = false)
+                            skip_owners = false, owner_skip = ())
 
     Run the five `ExplicitImports` hygiene checks on `mod` (including any loaded
-    extensions).
+    extensions). `owner_skip` adds module-pair exemptions (`From => Owner`) to
+    `check_all_qualified_accesses_via_owners`'s and
+    `check_all_qualified_accesses_are_public`'s `skip` lists alongside their defaults.
     """
     function qa_explicit_imports(
             mod::Module;
             nonpublic_explicit = (),
             nonpublic_qualified = (),
-            skip_owners = false
+            skip_owners = false,
+            owner_skip = ()
         )
         EI = Base.require(
             Base.PkgId(
@@ -263,16 +266,30 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
             nothing
         Test.@test Base.invokelatest(EI.check_no_stale_explicit_imports, mod) === nothing
         if !skip_owners
-            Test.@test Base.invokelatest(
-                EI.check_all_qualified_accesses_via_owners,
-                mod
-            ) ===
-                nothing
+            if isempty(owner_skip)
+                Test.@test Base.invokelatest(
+                    EI.check_all_qualified_accesses_via_owners,
+                    mod
+                ) === nothing
+            else
+                skip = (EI.get_default_skip_pairs()..., owner_skip...)
+                Test.@test Base.invokelatest(
+                    EI.check_all_qualified_accesses_via_owners,
+                    mod; skip
+                ) === nothing
+            end
         end
-        Test.@test Base.invokelatest(
-            EI.check_all_qualified_accesses_are_public,
-            mod; ignore = nonpublic_qualified
-        ) === nothing
+        if isempty(owner_skip)
+            Test.@test Base.invokelatest(
+                EI.check_all_qualified_accesses_are_public,
+                mod; ignore = nonpublic_qualified
+            ) === nothing
+        else
+            Test.@test Base.invokelatest(
+                EI.check_all_qualified_accesses_are_public,
+                mod; ignore = nonpublic_qualified, skip = (Base => Core, owner_skip...)
+            ) === nothing
+        end
         return nothing
     end
 

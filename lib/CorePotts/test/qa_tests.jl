@@ -220,7 +220,10 @@ end
     @testset "QA: ExplicitImports (CorePotts)" begin
         qa_explicit_imports(
             CorePotts; nonpublic_explicit = COREPOTTS_NONPUBLIC_EXPLICIT,
-            nonpublic_qualified = COREPOTTS_NONPUBLIC_QUALIFIED
+            nonpublic_qualified = COREPOTTS_NONPUBLIC_QUALIFIED,
+            owner_skip = (
+                CorePotts.KernelAbstractions => CorePotts.KernelInterface,
+            )
         )
     end
 end

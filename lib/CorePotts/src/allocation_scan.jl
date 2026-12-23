@@ -251,7 +251,7 @@ end
 
 """Flag inputs of one slot on `backend`, the types of `allocation_count!`'s vector form."""
 function _flag_args(b)
-    e, d = KernelInterface.zeros(b, Bool, 1), KernelInterface.zeros(b, Int32, 1)
+    e, d = KernelAbstractions.zeros(b, Bool, 1), KernelAbstractions.zeros(b, Int32, 1)
     return (; events = e, daughters = d, free = e)
 end
 
@@ -319,7 +319,7 @@ end
 """The buffers and sizes of a scan over `capacity` slots with `L` lanes and at most `C`
 producer lanes, each built once."""
 function _alloc_params(backend, capacity, L, C)
-    z(T, dims...) = KernelInterface.zeros(backend, T, dims...)
+    z(T, dims...) = KernelAbstractions.zeros(backend, T, dims...)
     K = _scan_per_lane(capacity, L)
     tiles = cld(capacity, L * K)
     words = cld(capacity, _ALLOC_BITS)
@@ -860,7 +860,7 @@ tunes for PoCL from `n` and the thread count; on a GPU, the backend's largest wo
 at most `n`. It bounds the scan's workgroup memory.
 """
 function _probe_groupsize(backend, n::Integer)
-    out = KernelInterface.zeros(backend, Int32, 1)
+    out = KernelAbstractions.zeros(backend, Int32, 1)
     _groupsize_probe!(backend)(out; ndrange = Int(n))
     return Int(only(_host_copy(out)))
 end

@@ -160,7 +160,7 @@ function ConvertPipeline(
     )
     _cv_wscratch_check(getfield(st.cell, _CV_WEXP), length(ph.wcols))
     _cv_wtype_check(ph.wcols, st)
-    z(E, dims...) = KernelInterface.zeros(backend, E, dims...)
+    z(E, dims...) = KernelAbstractions.zeros(backend, E, dims...)
     I = eltype(getfield(st.cell, _CV_FIRST))
     # with pieces: the round's possible add targets (`aim`), the walked targets that
     # receive a site (`hit`), both by stamp

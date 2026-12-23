@@ -3,6 +3,7 @@
 
 @testsetup module LF_qa_qa
 using Test, LatticeFields
+using KernelAbstractions: KernelAbstractions
 # imports an earlier file made in the old single Main
 using LatticeFields: Compile
 using ForwardDiff: Dual
@@ -68,7 +69,8 @@ end
         qa_explicit_imports(
             LatticeFields;
             nonpublic_explicit = LF_NONPUBLIC,
-            nonpublic_qualified = LF_NONPUBLIC
+            nonpublic_qualified = LF_NONPUBLIC,
+            owner_skip = (KernelAbstractions => KernelAbstractions.KernelInterface,)
         )
     end
 end
