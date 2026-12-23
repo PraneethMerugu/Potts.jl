@@ -10,7 +10,8 @@
 # AMDGPU after Potts invalidates more of Potts' code than a cache check of Potts after
 # AMDGPU rejects, so with AMDGPU first here, a Potts-first session recompiled about 7 s of
 # the symbolic pipeline (construct, `mtkcompile`, `PottsProblem`). A session that loads
-# AMDGPU first recompiles less than 1 s (Potts' initial state).
+# AMDGPU first now recompiles 1.11 s in its first `PottsProblem` (0.48 → 2.83 s) and
+# 0.56 s in `init`; its total to the first MCS still drops (D-409, cost 2).
 module PottsAMDGPUExt
 
 using Potts: Potts
