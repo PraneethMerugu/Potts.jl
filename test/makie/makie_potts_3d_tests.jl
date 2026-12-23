@@ -25,6 +25,9 @@
         return Set(I for I in occupied(σ) if !hidden(I))
     end
     fig, ax, plt = pottsplot(sol; colormap = KINDS, index = 1)
+    # an `Axis3` clips its plots to its limits, and the limits are set at display: only
+    # then is it known that nothing shows the inside
+    image(fig)
     @test ax isa Axis3 && ax.aspect[] === :data
     @test plt isa Makie.Plot{pottsplot}
     for i in 1:n
@@ -43,7 +46,8 @@
     σ = ownership(sol.u[n])
     @test length(exposed(σ)) < length(occupied(σ))
     @test length(voxels_of(plt)) < length(occupied(σ))
-    glass = pottsplot(sol; colormap = KINDS, alpha = 0.5).plot
+    glass_fig, _, glass = pottsplot(sol; colormap = KINDS, alpha = 0.5)
+    image(glass_fig)
     @test Set(keys(voxels_of(glass))) == occupied(σ)
     # so the picture is the same as with all the voxels (`alpha` just below 1 keeps them)
     solid, full = map((1.0, 0.9999)) do alpha
@@ -56,6 +60,11 @@
     @test Set(keys(voxels_of(plt))) == occupied(σ)
     plt.alpha = 1.0
     @test Set(keys(voxels_of(plt))) != occupied(σ)
+    # limits that cut through the cells show the inside, so no voxel is left out
+    cut_fig, cut_ax, cut = pottsplot(sol; colormap = KINDS)
+    limits!(cut_ax, 0, 4, 0, 9, 0, 8)
+    image(cut_fig)
+    @test Set(keys(voxels_of(cut))) == occupied(σ)
     # the sites are at the same coordinates as in 2D: `[0, dims]`
     box = Makie.data_limits(plt)
     @test all(isapprox.(Makie.minimum(box), 0; atol = 1.0e-4))

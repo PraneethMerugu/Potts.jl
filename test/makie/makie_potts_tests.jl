@@ -616,6 +616,42 @@ end
     @test same_colors(drawn(sol.u[n]), kind_oracle(sol.u[n]))
 end
 
+@testitem "a hand-written model: the state's own columns are its quantities" setup = [
+    MakieSetup,
+] tags = [:makie] begin
+    using .MakieSetup
+    # a `CPMFunction` whose `sys` names no quantities (a type of the user, or none), beside
+    # a compiled model, whose names come from `sys`
+    prob = released_problem()
+    dims = (30, 30)
+    u = prob.u0
+    plain = PottsProblem(
+        CorePotts.CPMFunction(prob.f.delta_H; temperature = prob.f.temperature), u,
+        prob.lattice, prob.tspan, prob.p
+    )
+    @test plain.f.sys === nothing && prob.f.sys isa ReleasedKind
+    lims = (0, 72)
+    for p in (prob, plain)
+        fig, _, _ = site_figure(
+            p; dims, color = :volume, colormap = GRAY, colorrange = lims,
+            medium_color = MEDIUM, obstacle_color = MEDIUM
+        )
+        @test same_colors(
+            site_colors(fig, dims), cell_oracle(u, CorePotts.volumes(u), lims)
+        )
+        @test_throws ArgumentError pottsplot(p; color = :nothere)
+        # no names: the kinds have numbers
+        _, ax, _ = pottsplot(p)
+        labels = [
+            string(to_value(e.label)) for (_, g) in axislegend(ax).entrygroups[] for e in g
+        ]
+        @test "Kind 1" in labels && "Kind 2" in labels
+    end
+    # the compiled model keeps its names: an observable is not a column of the state
+    @test !haskey(sheet().u[1].cell, :dark_volume)
+    @test pottsplot(sheet(); color = MakiePDE.c) isa Makie.FigureAxisPlot
+end
+
 @testitem "the lattice spacing scales the axes" setup = [MakieSetup] tags = [
     :makie,
 ] begin
