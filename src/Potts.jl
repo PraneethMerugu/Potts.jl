@@ -7,17 +7,21 @@ Models are authored as a global Hamiltonian with `@potts_model` (see
 """
 module Potts
 
+# First, on purpose: Symbolics loads before CorePotts' KernelAbstractions stack, whose CEnum
+# (through GPUCompiler and LLVM) would invalidate the cached `Symbolics.__init__`, which
+# then recompiled at every load (1.5 s of `using Potts`; see LatticePDE).
+using Symbolics: Symbolics, Num
+using ADTypes: AutoFiniteDiff
+using ConstructionBase: ConstructionBase
 # The bare `using CorePotts` only backs the re-export loop below (`export $name` needs each
 # exported CorePotts name to resolve in Potts); every name Potts itself uses is listed
 # explicitly on the next line (ExplicitImports).
-using ADTypes: AutoFiniteDiff
-using ConstructionBase: ConstructionBase
 using CorePotts
 using CorePotts: CorePotts, Footprint, Lattice, embed, PottsProblem, Periodic, Closed,
     Moore, init, solve, step!, saturating, saturating_linear,
     ownership
 # the compile workload's `@potts_model` body names these (precompile.jl)
-using CorePotts: Metropolis, RandomPlane
+using CorePotts: Metropolis, RandomPlane, VonNeumann
 using JumpProcesses: JumpProcesses
 using KernelAbstractions: KernelAbstractions
 using LatticeFields: LatticeFields, isfatal
@@ -39,7 +43,6 @@ using SimpleNonlinearSolve: SimpleNonlinearSolve, SimpleNewtonRaphson
 using StableRNGs: StableRNG
 using StaticArrays: StaticArrays, SMatrix, SVector
 using SymbolicUtils: SymbolicUtils, iscall, operation, arguments, issym
-using Symbolics: Symbolics, Num
 using SymbolicIndexingInterface: SymbolicIndexingInterface
 # Last, on purpose (D-138): GeometryBasics' `OffsetInteger` `convert` methods invalidate the
 # symbolic stack's cached code when GeometryBasics loads before it (`using Potts` 4.8 → 6.2

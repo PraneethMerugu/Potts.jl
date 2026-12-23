@@ -55,11 +55,11 @@ include("benchmarks/openvt_analysis.jl")
 # Precompile the models (D-047; in this file because the guardrails build every other src
 # file from `using Potts` alone): every constructor and its `mtkcompile`, and for the
 # published models the first `PottsProblem` and sequential MCS in their usual configuration
-# (Akeeb also in Float32, sequential and checkerboard), so a session's first construction,
-# problem and MCS reuse cached code. The generated code does not depend on the lattice size
-# and RGF ids are content hashes, so the small lattices here compile the same functions as
-# any other. Developers switch it off with the PrecompileTools preference
-# `precompile_workload = false`.
+# (Akeeb also in Float32, sequential and checkerboard; Merks and Fortuna also in Float32
+# under checkerboard), so a session's first construction, problem and MCS reuse cached
+# code. The generated code does not depend on the lattice size and RGF ids are content
+# hashes, so the small lattices here compile the same functions as any other. Developers
+# switch it off with the PrecompileTools preference `precompile_workload = false`.
 function _first_mcs(c, op, alg = SequentialCPM(); kw...)
     prob = PottsProblem(c, op, (0, 10); kw...)
     step!(init(prob, alg; save_start = false, save_everystep = false))
@@ -121,6 +121,15 @@ function _precompile_workload()
     _first_mcs(a, op; capacity = 1000)
     _first_mcs(a, op; T = Float32, capacity = 1000)
     _first_mcs(a, op, CheckerboardCPM(); T = Float32, capacity = 1000)
+    # 3D, compartments and `@convert_sites`: Fortuna at R = 6 (48×48×12), sequential and
+    # Float32 checkerboard
+    fsys = FortunaMigration(; name = :ft, lattice = fortuna_dims(6, 0.05))
+    fop = [fortuna_state(6, fsys); :R => 6.0; :φ_l => 0.05]
+    ft = mtkcompile(fsys)
+    _first_mcs(ft, fop; field_solver = ExplicitEuler(substeps = 1))
+    _first_mcs(
+        ft, fop, CheckerboardCPM(); T = Float32, field_solver = ExplicitEuler(substeps = 1)
+    )
     return nothing
 end
 PrecompileTools.@setup_workload begin

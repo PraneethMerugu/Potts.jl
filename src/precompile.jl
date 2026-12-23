@@ -11,8 +11,10 @@
 # conditions only (MTK's observed values). Initialization changes no kernel, so the second
 # build reuses the first one's compiled code. Its field `c` is a plain PDESystem coupled
 # with `@fields` (`_precompile_fields`), whose input `src` is bound to `kind == cell`; it
-# runs a first MCS with `ExplicitEuler` and with `BackwardEuler`, and prints its
-# `field_report`.
+# runs a first MCS with `ExplicitEuler` and with `BackwardEuler`, prints its
+# `field_report`, and is remade with new parameters, a new state, a new seed and a new field
+# solver. `_PrecompileCompartments` takes the first compartment model (`cluster`) and
+# `@convert_sites` pass of a session.
 #
 # The field of the precompile models: `D(c) ~ D_c Δc + src − c` on an `N`-dimensional
 # lattice (the domain is left out: each axis takes the lattice's interval)
@@ -75,6 +77,32 @@ end
     @divide cells(cell) when = volume >= 2V₀, along = RandomPlane(), V_target => V₀
     @sweep Metropolis(; temperature = T)
 end
+# The compartment model of the workload: a cytoplasm cell in a cluster that converts its
+# medium-facing sites into a lamellipodium compartment (`@convert_sites`), with a neighbor
+# fold, a read of the sibling's volume and an integral over the cluster
+@potts_model _PrecompileCompartments begin
+    @kinds medium cytoplasm lamellipodium
+    @parameters begin
+        T = 10.0
+        c = 0.5
+        J[kind, kind] = [0.0 16.0 8.0; 16.0 2.0 4.0; 8.0 4.0 2.0]
+    end
+    @variables births(model) = 0.0
+    @lattice Lattice((16, 16); boundary = Closed(), neighborhood = Moore(1))
+    touches_medium(s) = count(true for n in VonNeumann(1)(s) if kind[n] == medium) > 0
+    @energy begin
+        cells(cytoplasm, lamellipodium) => (volume - 16.0)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    @convert_sites protrusion clusters(cytoplasm) begin
+        to = sibling(lamellipodium)
+        at = touches_medium(site)
+        p = c * (1 - volume[to] / 8.0)
+        births += created
+    end
+    @observed lam(cell) ~ integral(kind == lamellipodium; over = cluster)
+    @sweep Metropolis(; temperature = T)
+end
 # The workload: also run by the AMDGPU extension (PottsAMDGPUExt), since loading AMDGPU
 # invalidates much of this cache (Symbolics, GPUArrays and BFloat16s methods; PG-11)
 function _precompile_workload()
@@ -123,15 +151,29 @@ function _precompile_workload()
     # the coupled `@fields` model: init and a first MCS with each owned field algorithm, and
     # its field report
     csys2 = mtkcompile(_PrecompileModel(; name = :precompile))
+    op = [CorePotts.ownership => σ, B.kind => [:cell]]
     for fs in (ExplicitEuler(), BackwardEuler())
-        prob = PottsProblem(
-            csys2, [CorePotts.ownership => σ, B.kind => [:cell]],
-            (0, 1); field_solver = fs, capacity = 8
-        )
+        prob = PottsProblem(csys2, op, (0, 1); field_solver = fs, capacity = 8)
         integ = init(prob, CorePotts.SequentialCPM(); save_start = false)
         step!(integ)
         field_report(devnull, integ)
     end
+    # `remake` with new parameters, a new state, a new seed and a new field solver (the
+    # symbolic layer's part of `remake` is compiled once for every model)
+    prob = PottsProblem(csys2, op, (0, 1); field_solver = ExplicitEuler(), capacity = 8)
+    step!(init(SciMLBase.remake(prob; p = [:T => 12.0]), CorePotts.SequentialCPM()))
+    SciMLBase.remake(prob; u0 = op)
+    SciMLBase.remake(prob; seed = 2)
+    SciMLBase.remake(prob; field_solver = BackwardEuler())
+    # compartments: a cluster and a `@convert_sites` pass
+    σc = zeros(Int32, 16, 16)
+    σc[5:10, 5:10] .= 1
+    probc = PottsProblem(
+        mtkcompile(_PrecompileCompartments(; name = :precompile)),
+        [CorePotts.ownership => σc, B.kind => [:cytoplasm], B.cluster => [1]], (0, 1);
+        capacity = 8
+    )
+    step!(init(probc, CorePotts.SequentialCPM(); save_start = false))
     # Float32 on a 3D lattice under CheckerboardCPM (the device configuration, run here on
     # the host): the field compiler's 3D Float32 lowering and the checkerboard sweep
     σ3 = zeros(Int32, 8, 8, 8)
@@ -142,6 +184,7 @@ function _precompile_workload()
         field_solver = ExplicitEuler(), capacity = 8
     )
     step!(init(prob3, CorePotts.CheckerboardCPM(); save_start = false))
+    SciMLBase.remake(prob3; p = [:T => 12.0])
     PottsProblem(
         mtkcompile(_PrecompileModel(; name = :precompile, explicit_init = true)),
         [CorePotts.ownership => σ, B.kind => [:cell]], (0, 1);

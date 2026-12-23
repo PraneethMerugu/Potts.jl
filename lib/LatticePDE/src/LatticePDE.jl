@@ -20,6 +20,13 @@ ModelingToolkitBase, LatticePDE`.
 """
 module LatticePDE
 
+# First, on purpose: Symbolics loads before LatticeFields' KernelAbstractions stack. CEnum
+# (loaded through KernelAbstractions, GPUCompiler and LLVM) adds a `>>` method that
+# invalidates the cached `Symbolics.__init__` when CEnum loads first, and that `__init__`
+# then recompiled at every load (1.5 s of `using LatticePDE` and of `using Potts`).
+using Symbolics: Symbolics, Differential, Equation, Num, VarDomainPairing,
+    @register_symbolic,
+    unwrap, substitute
 using DomainSets: Interval, leftendpoint, rightendpoint
 using LatticeFields.IR: F16, Grid, Program, ProgramBuilder, Coef, FaceRule, NodeValueRule,
     MaskDecl,
@@ -53,9 +60,6 @@ using ModelingToolkitBase: ModelingToolkitBase, PDESystem, Pre, ShiftIndex, Shif
 using PrecompileTools: @setup_workload, @compile_workload
 using SciMLBase: AbstractDiscretization, NullParameters, remake
 using SymbolicIndexingInterface: getp, getu, setp, parameter_index
-using Symbolics: Symbolics, Differential, Equation, Num, VarDomainPairing,
-    @register_symbolic,
-    unwrap, substitute
 using SymbolicUtils: SymbolicUtils, arguments, iscall, operation, unwrap_const
 using SymbolicUtils.Code: toexpr
 using TermInterface: TermInterface
