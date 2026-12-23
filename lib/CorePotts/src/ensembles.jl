@@ -187,7 +187,7 @@ _arena_record(a::_ArenaAlloc) = max(cld(a.used, a.align), 1) * a.align
 """A zeroed array of `T` and size `dims` in the record (a plain one in a sizing run)."""
 function _arena_zeros!(a::_ArenaAlloc, backend, ::Type{T}, dims::Dims) where {T}
     off = _arena_take!(a, T, dims)
-    a.arena === nothing && return KernelInterface.zeros(backend, T, dims)
+    a.arena === nothing && return KernelAbstractions.zeros(backend, T, dims)
     # the arena is zeroed when it is made, and each byte is in one array only
     return _arena_slice_array(a.arena, T, dims, a.base + off)
 end
@@ -238,7 +238,7 @@ function _alloc_mobility(a::_ArenaAlloc, backend, m::MaskMobility)
     return MaskMobility(_arena_copy!(a, backend, m.frozen), nothing)
 end
 function _alloc_zeros(::Nothing, backend, ::Type{T}, n) where {T}
-    return KernelInterface.zeros(backend, T, n)
+    return KernelAbstractions.zeros(backend, T, n)
 end
 function _alloc_zeros(a::_ArenaAlloc, backend, ::Type{T}, n) where {T}
     return _arena_zeros!(a, backend, T, (Int(n),))
@@ -488,7 +488,7 @@ function _batch_build(
     (r = _batch_integ_refusal(sizing)) === nothing || throw(_BatchIneligible(r))
     S = _arena_record(plan)
     R = min(R, _batch_replica_max(_device_free_memory(backend), S, cap))
-    arena = KernelInterface.zeros(backend, UInt8, R * S)
+    arena = KernelAbstractions.zeros(backend, UInt8, R * S)
     rec(k) = _ArenaAlloc(arena, (k - 1) * S, S)
     ig1 = init(prob1, alg; kw..., kw1..., backend, _arena = rec(1))
     integs = [ig1]

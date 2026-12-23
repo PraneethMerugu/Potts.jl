@@ -3,6 +3,7 @@
 
 @testsetup module LF_qa_qa
 using Test, LatticeFields
+using KernelAbstractions: KernelAbstractions
 # imports an earlier file made in the old single Main
 using LatticeFields: Compile
 using ForwardDiff: Dual
@@ -24,8 +25,10 @@ const LF_NONPUBLIC = (
     :Compile,
     # KernelAbstractions' launch configuration, launch mode, sub-groups, context and
     # conversion of a kernel argument to its device form (the measured size of a launch's
-    # argument tuple); KA declares no `public`
+    # argument tuple), plus `supports_float64` (re-exported from KernelInterface without
+    # `public` in KA 0.10); KA declares no `public`
     :argconvert, :launch_config, :select_launch, :kernel_subgroups, :mkcontext,
+    :supports_float64,
     # Base's documented hook for a type's own `deepcopy` (LatticeRHS: a copy has no owner
     # task)
     :deepcopy_internal,
@@ -68,7 +71,8 @@ end
         qa_explicit_imports(
             LatticeFields;
             nonpublic_explicit = LF_NONPUBLIC,
-            nonpublic_qualified = LF_NONPUBLIC
+            nonpublic_qualified = LF_NONPUBLIC,
+            owner_skip = (KernelAbstractions => KernelAbstractions.KernelInterface,)
         )
     end
 end

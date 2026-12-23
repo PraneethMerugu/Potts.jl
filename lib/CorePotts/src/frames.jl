@@ -4,8 +4,8 @@
 # At a frame, the callback copies the state (or the leaves of `save_idxs`) into one of two
 # reused host buffers and hands the buffer to a writer task (`Threads.@spawn`), which
 # appends it to the file and gives the buffer back. On ROCm the buffers are pinned
-# (`KernelInterface.pagelock!`, in the AMDGPU extension, next to the unpin). The copy is
-# `KernelInterface.copyto!`, which a backend may run asynchronously or not (AMDGPU 2.13 uses
+# (`KernelAbstractions.pagelock!`, in the AMDGPU extension, next to the unpin). The copy is
+# `KernelAbstractions.copyto!`, which a backend may run asynchronously or not (AMDGPU 2.13 uses
 # `hipMemcpyWithStream`, which blocks the host until the copy is done), followed by an event
 # (`record_event`) that the writer task waits for (`wait_event`, then `synchronize`) before
 # it writes. So the design moves the file write off the run's thread; whether the copy also
@@ -233,25 +233,25 @@ function Base.showerror(io::IO, e::FrameWriteError)
 end
 
 # ---------------------------------------------------------------------------------------
-# Device copies and their wait (KernelInterface, every backend)
+# Device copies and their wait (KernelAbstractions, every backend)
 
 # `dst` (a host buffer) gets the values of `src`: enqueued on this task's queue, finished
 # once the token of `_frame_copied` is waited for (on the CPU, finished on return)
 function _frame_copy_async!(backend, dst::Array, src::AbstractArray)
-    KernelInterface.copyto!(backend, dst, src)
+    KernelAbstractions.copyto!(backend, dst, src)
     return nothing
 end
 # a token for the work enqueued so far on this task's queue (`record_event`)
-_frame_copied(backend) = KernelInterface.record_event(backend)
+_frame_copied(backend) = KernelAbstractions.record_event(backend)
 # wait (on the writer task) until the work of `token` is done: the writer's queue is
 # ordered after it, then waited for
 function _wait_frame_copied(backend, token)
-    KernelInterface.wait_event(backend, token)
+    KernelAbstractions.wait_event(backend, token)
     KernelAbstractions.synchronize(backend)
     return nothing
 end
-# pin a host buffer for fast device copies, and release it: a no-op here. KernelInterface
-# has no release, so only a backend whose extension can release one pins (AMDGPU)
+# pin a host buffer for fast device copies, and release it: a no-op here.
+# KernelAbstractions has no release, so only a backend whose extension can release one pins (AMDGPU)
 _pin!(backend, a::Array) = nothing
 _unpin!(backend, a::Array) = nothing
 

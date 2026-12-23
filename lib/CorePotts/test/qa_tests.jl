@@ -75,6 +75,9 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # `?PottsProblem` lists a symbolic layer's method first (#265 F20): the docsystem's
     # dynamic docstring hook and the binding it reads (in the manual, not declared public)
     :getdoc, :Binding,
+    # KernelAbstractions' re-exports from KernelInterface not declared `public` in KA 0.10:
+    # array zero allocation, async copies/events, and pinned host memory (AMDGPU ext)
+    :zeros, :copyto!, :record_event, :wait_event, :pagelock!,
     # SciMLBase.solve_batch: the method an ensemble algorithm adds to run a batch of
     # trajectories (`EnsembleBatched`, ensembles.jl), as SciMLBase's own algorithms do;
     # SciMLBase does not declare it public
@@ -220,7 +223,10 @@ end
     @testset "QA: ExplicitImports (CorePotts)" begin
         qa_explicit_imports(
             CorePotts; nonpublic_explicit = COREPOTTS_NONPUBLIC_EXPLICIT,
-            nonpublic_qualified = COREPOTTS_NONPUBLIC_QUALIFIED
+            nonpublic_qualified = COREPOTTS_NONPUBLIC_QUALIFIED,
+            owner_skip = (
+                CorePotts.KernelAbstractions => CorePotts.KernelInterface,
+            )
         )
     end
 end
