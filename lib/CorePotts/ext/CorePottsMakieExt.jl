@@ -799,12 +799,20 @@ function _draw_voxels!(plot)
         :voxel_site_colors
     )
     # The inside shows through transparent voxels and through a clip plane: one that the
-    # user gives, or one of the box that an `Axis3` clips its plots to.
+    # user gives, or one of the box that an `Axis3` clips its plots to. Before an `Axis3`
+    # displays, its theme clip planes still hold the placeholder `[0, 1]^3` box; ignore that
+    # placeholder until the axis updates limits.
     given = !isempty(Makie.to_value(get(plot.kw, :clip_planes, ())))
+    scene = Makie.parent_scene(plot)
     map!(
         plot, [:alpha, :clip_planes, :model, :xspan, :yspan, :zspan], :solid
     ) do alpha, clip, model, spans...
         alpha >= 1 && !given || return false
+        if scene !== nothing && clip == scene.theme.clip_planes[] &&
+                spans != ((0.0, 1.0), (0.0, 1.0), (0.0, 1.0)) &&
+                Tuple(model) == (2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1)
+            return true
+        end
         return all(x -> _visible(clip, model, x), Iterators.product(spans...))
     end
     map!(_voxels, plot, [:voxel_site_colors, :solid], [:voxel_ids, :voxel_palette])

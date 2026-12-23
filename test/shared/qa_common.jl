@@ -272,7 +272,7 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
                     mod
                 ) === nothing
             else
-                skip = (EI.get_default_skip_pairs()..., owner_skip...)
+                skip = (Base.invokelatest(EI.get_default_skip_pairs)..., owner_skip...)
                 Test.@test Base.invokelatest(
                     EI.check_all_qualified_accesses_via_owners,
                     mod; skip
