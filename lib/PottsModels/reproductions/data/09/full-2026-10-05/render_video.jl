@@ -11,7 +11,7 @@
 # `annealed`, copied verbatim). Stills: the frame nearest 10, 10², 10³, 10⁴ and 2×10⁴ paper MCS.
 #
 #     julia --project=docs lib/PottsModels/reproductions/data/09/full-2026-10-05/render_video.jl <outdir>
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 using Dates, TOML
 CairoMakie.activate!(type = "png")
 
@@ -38,10 +38,12 @@ q1 = remake(prob; tspan = (0, PAPER_MCS * last(ts)), replica = prob.replica + 1)
 q1 = remake(q1; u0 = [ownership => σ0, kind => k0])
 wall = @elapsed video = solve(q1, alg; saveat = video_t)
 file = joinpath(OUT, "09_cell_sorting_full-2026-10-05_replicate1.mp4")
-rec = @elapsed record_potts(
-    file, video; framerate = 12, title = "", figure = (; size = (420, 420)),
-    plot = (; boundaries = false)
+video_fig, _, video_plt = pottsplot(
+    video; index = 1, boundaries = false, figure = (; size = (420, 420))
 )
+rec = @elapsed record(video_fig, file, eachindex(video.t); framerate = 12) do i
+    video_plt.index = i
+end
 
 ## trajectory check against the recorded time series (page helpers, verbatim)
 function bond_counts(σ, k)
@@ -89,7 +91,7 @@ for tp in (10, 100, 1000, 10_000, last(ts))
     fig = Figure(size = (420, 440))
     ax = Axis(fig[1, 1]; aspect = DataAspect(), title = "replicate 1, t = $(round(Int, video.t[i] / PAPER_MCS)) paper MCS")
     hidedecorations!(ax)
-    pottsplot!(ax, renderframe(video.u[i]); boundaries = false)
+    pottsplot!(ax, video; index = i, boundaries = false)
     png = joinpath(OUT, "09_cell_sorting_full-2026-10-05_replicate1_t$(tp).png")
     save(png, fig)
     push!(stills, basename(png))

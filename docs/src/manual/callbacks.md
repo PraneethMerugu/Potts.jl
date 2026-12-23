@@ -70,8 +70,8 @@ close(frames)
 
 The callback does not change what the solution saves. Pass `save_everystep = false` or
 `saveat` to the solve, so that the states are on disk only. `PottsFrames` reads one frame at
-a time, when you index it. MakiePotts records and explores it one frame at a time:
-`record_potts("run.mp4", frames)`.
+a time, when you index it. `pottsplot(frames; index = i)` draws one frame, so a
+[video](@ref manual-plotting-videos) of the run also reads one frame at a time.
 
 Put `FrameWritingCallback` first in a `CallbackSet`, so that it writes the state before
 other callbacks change it. A `FrameFile` holds one run. A second run with the same callback

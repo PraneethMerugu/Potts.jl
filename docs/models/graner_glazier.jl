@@ -186,15 +186,18 @@ sol = solve(prob, SequentialCPM(); saveat = 0:32:1600)
 
 # ## The run as a movie
 #
-# MakiePotts draws saved states, one color per kind (dark cells blue, light cells green,
-# medium black). `record_potts` writes the whole solution as a movie:
+# `pottsplot` draws a saved state, one color per kind (dark cells blue, light cells green,
+# medium black). Makie's `record` writes the whole solution as a movie:
 
-using MakiePotts, CairoMakie
+using CairoMakie
 mkpath("graner_glazier") #hide
-record_potts(
-    "graner_glazier/sorting.mp4", sol; framerate = 10, title = "Cell sorting, 200 cells",
-    figure = (; size = (400, 400)), plot = (; boundaries = false)
+fig, ax, plt = pottsplot(
+    sol; index = 1, boundaries = false,
+    figure = (; size = (400, 400)), axis = (; title = "Cell sorting, 200 cells")
 )
+record(fig, "graner_glazier/sorting.mp4", eachindex(sol.t); framerate = 10) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html
@@ -203,7 +206,7 @@ nothing #hide
 #
 # Same-kind clusters form and merge, and light cells collect at the medium: the start of
 # the engulfment the PRL describes. (A single saved state is drawn with
-# `pottsplot(renderframe(sol.u[k]))`.)
+# `pottsplot(sol; index = k)`.)
 #
 # ## Measuring sorting
 #

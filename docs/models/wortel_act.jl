@@ -176,15 +176,15 @@ function act_window(i)            # activity inside the cell, centered on it, 80
     return circshift(a, (L ÷ 2 - c[1], L ÷ 2 - c[2]))[61:140, 61:140]
 end
 
-# `record_potts` draws one panel; for two we use Makie's `record` directly, with an
-# `Observable` frame index that both panels follow:
+# The movie has two panels. Both follow one `Observable` frame index, which Makie's
+# `record` changes:
 
-using MakiePotts, CairoMakie
+using CairoMakie
 mkpath("wortel_act") #hide
 k = Observable(1)
 fig = Figure(size = (760, 380))
 ax = Axis(fig[1, 1]; title = @lift("cell, MCS $(sol.t[$k])"), aspect = DataAspect())
-pottsplot!(ax, @lift(renderframe(sol.u[$k])); boundaries = false)
+pottsplot!(ax, sol; index = k, boundaries = false)
 hidedecorations!(ax)
 ax = Axis(
     fig[1, 2]; title = "activity in the cell", aspect = DataAspect(),

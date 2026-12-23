@@ -27,7 +27,7 @@ end
 
 const CORE_SRC = [
     "src", "lib/CorePotts/src", "lib/LatticeFields/src", "lib/LatticePDE/src",
-    "lib/MakiePotts/src",
+    "lib/CorePotts/ext", "lib/LatticeFields/ext",
 ]
 const DEVICE_SRC = [
     "src", "lib/CorePotts/src", "lib/LatticeFields/src", "lib/LatticePDE/src",
@@ -41,8 +41,8 @@ const STATS = [
     "lines over $WIDTH columns" => "tracked `.jl` files",
     "raw host transfers" => "`src` of Potts, CorePotts, LatticeFields, LatticePDE, \
         outside the counting helpers",
-    "model or author names in code" => "`src` of the core packages, outside comments \
-        and docstrings",
+    "model or author names in code" => "`src` of the core packages and `ext` of CorePotts \
+        and LatticeFields, outside comments and docstrings",
     "`error` / `ErrorException` calls" => "`src` and `ext` of every package",
     "bare `catch`" => "`src` and `ext` of every package",
     "\"please report\" invariants" => "`src` and `ext` of every package",

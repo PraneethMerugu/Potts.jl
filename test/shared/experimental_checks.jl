@@ -1,7 +1,7 @@
 # The two-way check of the Experimental API page (`docs/src/experimental.md`, D-397): every
 # listed name with a docstring carries the experimental note, and every docstring with the
 # note is listed. The root names test checks Potts, CorePotts, the field libraries and
-# PottsModels; the MakiePotts names test includes this file for MakiePotts.
+# PottsModels.
 
 const EXPERIMENTAL_NOTE = "This name is experimental: it can change or be removed in any \
 0.x release, without deprecation."

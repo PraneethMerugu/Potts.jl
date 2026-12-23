@@ -12,7 +12,7 @@ const TESTDIRS = Dict(
     "Potts" => joinpath(ROOT, "test"),
     (
         p => joinpath(ROOT, "lib", p, "test") for p in
-            ("CorePotts", "LatticeFields", "LatticePDE", "MakiePotts", "PottsModels")
+            ("CorePotts", "LatticeFields", "LatticePDE", "PottsModels")
     )...,
 )
 
@@ -197,7 +197,7 @@ end
 @testitem "test runner: qa = false drops the qa groups from All" setup = [
     TestRunnerSetup,
 ] tags = [:potts, :test_runner] begin
-    for pkg in ("CorePotts", "LatticeFields", "LatticePDE", "MakiePotts", "PottsModels")
+    for pkg in ("CorePotts", "LatticeFields", "LatticePDE", "PottsModels")
         t = PottsTestRunner.load_groups(TESTDIRS[pkg])
         @test "qa" in PottsTestRunner.all_groups(t, true)
         @test !("qa" in PottsTestRunner.all_groups(t, false))
@@ -223,6 +223,15 @@ end
     @test !selected([root.groups["Potts"]], [:potts, :qa]; qa = false)
     @test selected([root.groups["Potts"]], [:potts, :qa]; qa = true)
     @test selected([root.groups["Potts"]], [:potts, :units]; qa = false)
+    # the :makie items run in the Makie group only, whatever other tags they have
+    makie = root.groups["Makie"]
+    for tags in ([:makie], [:potts, :makie], [:potts, :makie, :qa])
+        @test selected([makie], tags)
+        for g in ("Potts", "Potts_core", "Potts_fields", "Potts_symbolic", "Potts_qa")
+            @test !selected([root.groups[g]], tags)
+        end
+    end
+    @test !selected([makie], [:potts, :units])
     # a file run (no group) follows qa
     @test !selected([], [:potts, :qa]; qa = false)
     @test selected([], [:potts, :qa]; qa = true)
@@ -491,7 +500,7 @@ end
     end
     test_table(pkg) = TOML.parse(PottsTestRunner.kaimon_toml(TESTDIRS[pkg]))["test"]
     @test test_table("Potts")["env"]["GROUP"] == "Potts_core"
-    for pkg in ("CorePotts", "LatticePDE", "MakiePotts", "PottsModels")
+    for pkg in ("CorePotts", "LatticePDE", "PottsModels")
         @test test_table(pkg)["env"]["GROUP"] == "core"
     end
     @test !haskey(test_table("LatticeFields"), "env")            # it has no core group
@@ -509,7 +518,7 @@ end
     t = PottsTestRunner.load_groups(TESTDIRS["Potts"])
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     models = ["PottsModels-$k-of-3" for k in 1:3]
-    tail = ["LatticeFields", "MakiePotts", "Multithreaded"]
+    tail = ["LatticeFields", "Makie", "Multithreaded"]
     # longest first: a free core set takes the next lane, so the short ones fill the tail
     @test [l.name for l in lanes] == [
         "GPU-CorePDE", "Potts", "GPU-Potts", "LatticePDE", "CorePotts", models..., tail...,
@@ -560,7 +569,7 @@ end
     @test envs[1] == t.testdir
     @test Set(envs[2:end]) == Set(
         PottsTestRunner.package_dir(t, p) for p in
-            ("CorePotts", "LatticeFields", "LatticePDE", "MakiePotts", "PottsModels")
+            ("CorePotts", "LatticeFields", "LatticePDE", "PottsModels")
     )
 
     base = "all = [\"a\"]\n[a]\ntags = [\"x\"]\n[b]\ntags = [\"y\"]\n[Gate]\n"
@@ -609,7 +618,7 @@ end
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     pick(p) = [l.name for l in PottsTestRunner.select_lanes(lanes, p)]
     models = ["PottsModels-$k-of-3" for k in 1:3]
-    tail = ["LatticeFields", "MakiePotts", "Multithreaded"]
+    tail = ["LatticeFields", "Makie", "Multithreaded"]
     libs = ["LatticePDE", "CorePotts", tail...]
     @test pick(nothing) == ["Potts", "LatticePDE", "CorePotts", models..., tail...]
     @test pick(r"GPU") == ["GPU-CorePDE", "GPU-Potts"]

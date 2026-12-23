@@ -90,7 +90,7 @@
 #
 using Potts, PottsModels
 using Potts.Layouts
-using MakiePotts, CairoMakie
+using CairoMakie
 mkpath("openvt") #hide
 
 # Two rules use DSL forms of their own. The free-surface fraction is a contact count, kept
@@ -128,11 +128,14 @@ sol_ref = solve(prob_ref, SequentialCPM(); saveat = 0:15:(3 * 775), callback = g
 
 # The colony, colored by cell:
 
-record_potts(
-    "openvt/reference.mp4", sol_ref; framerate = 15, title = "Table S1 monolayer",
-    encoding = CellIdentityEncoding(), figure = (; size = (440, 440)),
-    axis = (; limits = (20, 100, 20, 100)), plot = (; boundaries = false)
+fig, ax, plt = pottsplot(
+    sol_ref; index = 1, color = :cell, boundaries = false,
+    figure = (; size = (440, 440)),
+    axis = (; title = "Table S1 monolayer", limits = (20, 100, 20, 100))
 )
+record(fig, "openvt/reference.mp4", eachindex(sol_ref.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html
@@ -280,15 +283,18 @@ sol = solve(prob, SequentialCPM(); saveat = 0:8:840)
 
 # ### The run as a movie
 #
-# All cells are of one kind, so the movie colors them by identity
-# (`CellIdentityEncoding`), and zooms in on the central 180 × 180 sites, where the colony
+# All cells are of one kind, so the movie gives each cell its own color
+# (`color = :cell`), and zooms in on the central 180 × 180 sites, where the colony
 # grows, through the `axis` limits:
 
-record_potts(
-    "openvt/monolayer.mp4", sol; framerate = 15, title = "Growing monolayer",
-    encoding = CellIdentityEncoding(), figure = (; size = (440, 440)),
-    axis = (; limits = (110, 290, 110, 290)), plot = (; boundaries = false)
+fig, ax, plt = pottsplot(
+    sol; index = 1, color = :cell, boundaries = false,
+    figure = (; size = (440, 440)),
+    axis = (; title = "Growing monolayer", limits = (110, 290, 110, 290))
 )
+record(fig, "openvt/monolayer.mp4", eachindex(sol.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html

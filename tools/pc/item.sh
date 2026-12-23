@@ -98,7 +98,7 @@ fail=0
 # as CI's precompile step: the workspace, then each test project, so the parallel processes
 # only read the depot's compile cache
 step inst $PIN bash -c '"$JULIA" --project=. -e "using Pkg; Pkg.instantiate(); Pkg.precompile()" &&
-    for p in test lib/CorePotts/test lib/MakiePotts/test lib/PottsModels/test benchmark docs; do
+    for p in test lib/CorePotts/test lib/PottsModels/test benchmark docs; do
         "$JULIA" --project=$p -e "using Pkg; Pkg.precompile()" || exit 1
     done' || exit 1
 step frozen $PIN "$JULIA" --project=lib/PottsModels/test -e 'using Test; include("lib/PottsModels/test/frozen.jl")' || fail=1

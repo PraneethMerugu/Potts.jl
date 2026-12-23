@@ -1,5 +1,5 @@
-# Shared 6-package QA helpers (Potts, CorePotts, LatticeFields, LatticePDE,
-# MakiePotts, PottsModels). Included by each package's QA test file/setup.
+# Shared 5-package QA helpers (Potts, CorePotts, LatticeFields, LatticePDE, PottsModels).
+# Included by each package's QA test file/setup.
 
 if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
     const _POTTS_QA_COMMON_DEFINED = true

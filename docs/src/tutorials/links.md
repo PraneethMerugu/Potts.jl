@@ -11,9 +11,8 @@ in a mechanical model. You will learn:
 The models on this page are generic teaching models.
 
 ```@example links
-using Potts, MakiePotts, CairoMakie
+using Potts, CairoMakie
 using Potts.Layouts
-using PottsModels.Analysis: centroids
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```
@@ -60,7 +59,10 @@ n = length(op[2].second)                          # number of cells
 neighbors = [(i, i + 1) for i in 1:(n - 1)]
 prob = PottsProblem(chain, [op; :bond => neighbors], (0, 600); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 10)
-record_potts("links_chain.mp4", sol; framerate = 12, title = "", figure = (; size = (600, 330)))
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (600, 330)))
+record(fig, "links_chain.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 
@@ -83,24 +85,14 @@ store = CorePotts.link_store(sol.u[end].cell, :bond)
 [CorePotts.linked(store, i, i + 1) for i in 1:(n - 1)]
 ```
 
-To draw the links, connect the centroids of linked cells. `centroids` from
-`PottsModels.Analysis` takes the matrix of cell numbers. The plot draws a site `i` between
-`i - 1` and `i`, hence the `- 0.5`:
+To draw the links, pass the name of the relationship to `pottsplot`. Each link is a line
+between the centroids of its two cells:
 
 ```@example links
-function draw_links!(ax, u, name)
-    store = CorePotts.link_store(u.cell, name)
-    xy = centroids(ownership(u))
-    for a in eachindex(xy), b in (a + 1):length(xy)
-        CorePotts.linked(store, a, b) || continue
-        lines!(ax, [xy[a][1], xy[b][1]] .- 0.5, [xy[a][2], xy[b][2]] .- 0.5; color = :white, linewidth = 2)
-    end
-end
 fig = Figure(size = (600, 330))
 ax = Axis(fig[1, 1]; aspect = DataAspect(), title = "MCS 600, links in white")
 hidedecorations!(ax)
-pottsplot!(ax, renderframe(sol.u[end]))
-draw_links!(ax, sol.u[end], :bond)
+pottsplot!(ax, sol; links = :bond, linkcolor = :white, linkwidth = 2)
 fig
 ```
 
@@ -140,7 +132,10 @@ end
 op = layout(Scattered(40, (4, 4); kinds = [:cell], seed = 2, gap = 2), sticky)
 prob = PottsProblem(sticky, op, (0, 1500); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 25)
-record_potts("links_sticky.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (420, 420)))
+record(fig, "links_sticky.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 

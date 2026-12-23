@@ -31,14 +31,17 @@ samples the same model with kinetics close to `SequentialCPM`'s (see
 `CheckerboardCPM` runs on the CPU too:
 
 ```@example gpu
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 CairoMakie.activate!(type = "png") # hide
 
 σ0, kinds0 = graner_glazier_state(2)                  # the paper's aggregate, 2×2 tiles
 @named gg = GranerGlazier(; lattice = size(σ0))
 prob = PottsProblem(gg, [ownership => σ0, kind => kinds0], (0, 1600); seed = 1, T = Float32)
 sol = solve(prob, CheckerboardCPM(); saveat = 25)
-record_potts("gpu_checkerboard.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (420, 420)))
+record(fig, "gpu_checkerboard.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 
@@ -73,7 +76,7 @@ sol = solve(prob, CheckerboardCPM(); backend = MetalBackend(), saveat = 25)
 ```
 
 Everything else is unchanged. The state lives on the GPU during the run. Potts.jl
-transfers every saved state back to the host, so `sol.u`, `sol[:volume]`, `record_potts`
+transfers every saved state back to the host, so `sol.u`, `sol[:volume]`, `pottsplot`
 and the rest work as on the CPU. Ensembles take the backend too:
 
 **GPU only**:

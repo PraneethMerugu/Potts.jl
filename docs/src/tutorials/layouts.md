@@ -11,7 +11,7 @@ state as a stack of simple layers. You will learn:
 - how to write your own layer.
 
 ```@example layouts
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
@@ -40,7 +40,7 @@ function show_layout(op; title = "")
     fig = Figure(size = (300, 300))
     ax = Axis(fig[1, 1]; title, aspect = DataAspect())
     hidedecorations!(ax)
-    pottsplot!(ax, renderframe(PottsProblem(tissue, op, (0, 0)).u0))
+    pottsplot!(ax, PottsProblem(tissue, op, (0, 0)))
     return fig
 end
 nothing # hide
@@ -196,9 +196,10 @@ op = layout(
 )
 prob = PottsProblem(tissue, op, (0, 1500); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 25)
-record_potts(
-    "layouts_border.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420))
-)
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (420, 420)))
+record(fig, "layouts_border.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 

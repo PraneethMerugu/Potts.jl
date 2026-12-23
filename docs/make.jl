@@ -14,7 +14,8 @@
 # `[…](@ref model-merks)` reaches the paper's page in both builds.
 # `POTTS_FULL_REPRODUCTION=true` makes the reproduction pages run their full-size ensembles.
 using Documenter, Literate, TOML
-using Potts, CorePotts, PottsModels, MakiePotts, LatticePDE, LatticeFields
+using Potts, CorePotts, PottsModels, LatticePDE, LatticeFields
+using CairoMakie: CairoMakie   # loads the Makie extensions of CorePotts and LatticeFields
 
 const SRC = joinpath(@__DIR__, "src")
 const REPRODUCTIONS = joinpath(dirname(@__DIR__), "lib", "PottsModels", "reproductions")
@@ -337,7 +338,6 @@ makedocs(;
     sitename = "Potts.jl",
     modules = [
         Potts, CorePotts, LatticePDE, LatticeFields, PottsModels, PottsModels.Analysis,
-        MakiePotts,
     ],
     remotes = nothing,
     format = Documenter.HTML(;

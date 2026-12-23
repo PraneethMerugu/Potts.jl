@@ -104,7 +104,7 @@ A kind marked `[frozen]` never moves: its sites never change owner and never cop
 neighbors. Use it for walls, obstacles and substrates. The medium cannot be frozen.
 
 ```@example kinds
-using Potts, MakiePotts, CairoMakie
+using Potts, CairoMakie
 using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 
@@ -126,10 +126,10 @@ sol = solve(PottsProblem(obstacles, op, (0, 100); seed = 1), SequentialCPM(); sa
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
-pottsplot!(ax, renderframe(sol))
+pottsplot!(ax, sol)
 fig
 ```
 
-`renderframe(sol)` draws the last state with frozen sites as obstacles. Whether a site is
-frozen follows its owner's kind: a cell whose kind changes to a frozen kind (by a
+`pottsplot(sol)` draws the last state. The pillars have the color of their kind. Whether a
+site is frozen follows its owner's kind: a cell whose kind changes to a frozen kind (by a
 callback, say) stops moving from the next MCS.

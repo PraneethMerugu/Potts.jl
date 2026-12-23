@@ -62,6 +62,15 @@ LatticePDE.steady_fields
 LatticePDE.field_jacobian_sparsity
 ```
 
+### Plots
+
+`fieldplot` needs a Makie backend: `using CairoMakie` or `using GLMakie`.
+
+```@docs
+LatticePDE.fieldplot
+LatticePDE.fieldplot!
+```
+
 ### Reports
 
 ```@docs

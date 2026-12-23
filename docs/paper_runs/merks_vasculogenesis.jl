@@ -34,7 +34,7 @@ sol, info = paper_run(
     # each cell its own color (D-172); the one-site frozen border is cropped from the view
     panels = [
         Panel(
-            ""; encoding = CellIdentityEncoding(), plot = (; medium_color = :white),
+            ""; color = :cell, plot = (; medium_color = :white),
             limits = (1.5, LAT[1] - 0.5, 1.5, LAT[2] - 0.5)
         ),
     ],

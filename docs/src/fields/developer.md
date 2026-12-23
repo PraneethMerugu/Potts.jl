@@ -19,12 +19,23 @@ Filter = t -> Main.latticepde_section(t) === :interface
 
 ## LatticeFields
 
-The numerical layer under LatticePDE. It exports nothing; its submodules declare their
-names public.
+The numerical layer under LatticePDE. It exports [`fieldplot`](@ref) and `fieldplot!`
+only; its submodules declare their names public.
 
 ```@docs
 LatticeFields
 LatticeFields.isfatal
+```
+
+### Plotted grids
+
+`fieldplot` reads the grid of a solution through these functions. A package adds a method
+of `field_frame` for its own solution type.
+
+```@docs
+LatticeFields.field_frame
+LatticeFields.frame_index
+LatticeFields.frame_centers
 ```
 
 ### Problems

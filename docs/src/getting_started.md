@@ -60,8 +60,7 @@ change** of a copy (``\Delta H``) and generates the simulation code.
 ```@example start
 using Potts            # the modeling language and the solvers
 using PottsModels      # published models and their initial states
-using MakiePotts       # plotting of Potts states
-using CairoMakie       # a Makie backend that draws figures and videos to files
+using CairoMakie       # the plots: a Makie backend that draws figures and videos to files
 CairoMakie.activate!(type = "png") # hide
 ```
 
@@ -191,10 +190,16 @@ sol.t[1:5]
 
 ## Step 6: watch the run
 
-Turn the saved states into a video with `record_potts`. It makes one frame per saved state:
+Turn the saved states into a video:
+
+1. Draw the first saved state with `pottsplot`. It returns the figure, the axis and the plot.
+2. Call Makie's `record`. For each saved state `i`, set `plt.index = i` to draw it.
 
 ```@example start
-record_potts("getting_started_sorting.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (420, 420)))
+record(fig, "getting_started_sorting.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 
@@ -204,14 +209,13 @@ nothing # hide
 
 The dark cells (blue) gather into a growing cluster. The light cells (green) cover them.
 
-For a single picture, `renderframe` turns one saved state into a frame, and `pottsplot`
-draws it. The cells are outlined (`boundaries = false` turns the outlines off).
-`potts_legend` adds a legend of the kinds. It numbers them in the order of `@kinds` after
-the medium (Kind 1 = dark, Kind 2 = light). Makie's `save` writes the figure to a file:
+For a single picture, `pottsplot(sol)` draws the last saved state. It outlines the cells
+(`boundaries = false` turns the outlines off). Makie's `axislegend` adds a legend with the
+names of the kinds, and `save` writes the figure to a file:
 
 ```@example start
-fig, ax, plt = pottsplot(renderframe(sol.u[end]); figure = (; size = (420, 340)))
-potts_legend(fig[1, 2], plt)
+fig, ax, plt = pottsplot(sol; figure = (; size = (420, 420)))
+axislegend(ax)
 save("sorting.png", fig)
 fig
 ```
@@ -320,7 +324,7 @@ Replicate `i` is reproducible on its own. It equals
 
 - A model is a `@potts_model` block: kinds, parameters, a lattice, energy terms and a sweep.
 - `PottsProblem` compiles the model with an initial state. `solve` runs it.
-- `record_potts` makes a video.
+- `pottsplot` draws a saved state, and Makie's `record` makes a video.
 - `sol[:name]` reads any model quantity, and `sol.u` holds the saved states.
 - `remake` changes parameters without recompiling.
 - `EnsembleProblem` runs replicates.

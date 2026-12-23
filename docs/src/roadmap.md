@@ -51,4 +51,4 @@ Stochastic per-cell components: noise (`@brownians`) and jumps (`JumpSystem`).
 ## Initial states and I/O
 
 - More layouts: a staggered (brick-wall) tiling, and layouts from an image or a mask.
-- A MorpheusML importer, and live parameter steering in MakiePotts.
+- A MorpheusML importer, and live parameter steering in a plot window.

@@ -76,8 +76,6 @@ projects = [
     "lib/LatticeFields/test",
     "lib/LatticePDE",
     "lib/LatticePDE/test",
-    "lib/MakiePotts",
-    "lib/MakiePotts/test",
     "lib/PottsModels",
     "lib/PottsModels/test",
 ]

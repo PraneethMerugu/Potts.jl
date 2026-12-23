@@ -19,7 +19,6 @@ const PACKAGES = [
     ("CorePotts", ["lib/CorePotts/src", "lib/CorePotts/ext"]),
     ("LatticeFields", ["lib/LatticeFields/src", "lib/LatticeFields/ext"]),
     ("LatticePDE", ["lib/LatticePDE/src"]),
-    ("MakiePotts", ["lib/MakiePotts/src"]),
 ]
 
 # the `.cov` files of the source file `base` in `dir`, which need not exist

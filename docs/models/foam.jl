@@ -28,7 +28,7 @@
 # (`skip_interior = true`), close to the paper's protocol (see the reproduction page).
 
 using Potts, PottsModels
-using MakiePotts, CairoMakie
+using CairoMakie
 mkpath("foam") #hide
 
 L = (128, 96)
@@ -63,10 +63,12 @@ bare = (;
     bottomspinevisible = false,
 )
 frame = (; size = 4 .* L, figure_padding = 0)
-record_potts(
-    "foam/boundary_shear.mp4", sheared; framerate = 20, encoding = CellIdentityEncoding(),
-    plot = (; boundaries = false), figure = frame, axis = bare
+fig, ax, plt = pottsplot(
+    sheared; index = 1, color = :cell, boundaries = false, figure = frame, axis = bare
 )
+record(fig, "foam/boundary_shear.mp4", eachindex(sheared.t); framerate = 20) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html
@@ -169,10 +171,12 @@ bulk = solve(
         tspan = (0, 1500)
     ), alg; saveat = 0:20:1500
 )
-record_potts(
-    "foam/bulk_shear.mp4", bulk; framerate = 20, encoding = CellIdentityEncoding(),
-    plot = (; boundaries = false), figure = frame, axis = bare
+fig, ax, plt = pottsplot(
+    bulk; index = 1, color = :cell, boundaries = false, figure = frame, axis = bare
 )
+record(fig, "foam/bulk_shear.mp4", eachindex(bulk.t); framerate = 20) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html

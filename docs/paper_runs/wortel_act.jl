@@ -23,17 +23,13 @@ alg = SequentialCPM()                      # the model declares Moore(1) proposa
 
 title = "Niculescu et al. (2015) Act model, amoeboid cell — $(G)×$(G) torus, $(T_END) " *
     "MCS, seed $SEED\nλ_act = 200, max_act = 20; one frame every $EVERY MCS"
-act_key = SiteChannelKey(:act, Float64)
 panels = [
-    Panel("cell"; plot = (; category_palette = [:orangered3], medium_color = :white)),
+    Panel("cell"; plot = (; colormap = [:cell => :orangered3], medium_color = :white)),
     Panel(
-        "actin activity (act)"; encoding = ChannelEncoding(act_key),
-        plot = (; colormap = :inferno, colorrange = (0, 20), nan_color = :white),
+        "actin activity (act)";
         # medium sites (always 0) are left blank so the cell's inactive body shows dark
-        channels = u ->
-        (
-            RenderChannel(act_key, ifelse.(u.ownership .== 0, NaN, Float64.(u.site.act))),
-        ),
+        color = u -> ifelse.(u.ownership .== 0, NaN, Float64.(u.site.act)),
+        plot = (; colormap = :inferno, colorrange = (0, 20), nan_color = :white),
         colorbar = ("act", :inferno, (0, 20))
     ),
 ]

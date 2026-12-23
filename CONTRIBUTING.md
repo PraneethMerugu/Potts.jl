@@ -19,8 +19,7 @@ Then, in that Julia session:
 ```julia
 using Pkg
 Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/MakiePotts"),
-             PackageSpec(path = "Potts.jl/lib/LatticePDE")])
+             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/LatticePDE")])
 Pkg.add(["CairoMakie", "ModelingToolkitBase"])
 Pkg.precompile()
 ```
@@ -39,9 +38,10 @@ POTTS_TEST_NAME="coarse field" GROUP=Potts julia --project=test test/runtests.jl
 
 | `GROUP` | Scope |
 |---|---|
-| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `MakiePotts`, `Potts`, `PottsModels` |
-| `Potts` | Every item of `test/` |
-| `CorePotts`, `LatticeFields`, `LatticePDE`, `MakiePotts`, `PottsModels` | The `All` group of that package |
+| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `Potts`, `Makie`, `PottsModels` |
+| `Potts` | Every item of `test/`, without the plots |
+| `Makie` | The plots: the items of `test/makie/`, with their QA |
+| `CorePotts`, `LatticeFields`, `LatticePDE`, `PottsModels` | The `All` group of that package |
 | `<Package>_<group>` | One group of `lib/<Package>/test` (for example `CorePotts_qa`, `LatticeFields_solvers`, `PottsModels_acceptance`) |
 | `Potts_core`, `Potts_fields`, `Potts_symbolic`, `Potts_qa`, `Potts_gpu` | Parts of `Potts` |
 | `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `Potts_gpu` on one device (`POTTS_GPU=metal\|rocm`); `PottsModels_gpu` is opt-in |
@@ -95,15 +95,15 @@ GROUP=Potts_qa julia --project=test test/runtests.jl
 GROUP=CorePotts_qa julia --project=test test/runtests.jl
 GROUP=LatticeFields_qa julia --project=test test/runtests.jl
 GROUP=LatticePDE_qa julia --project=test test/runtests.jl
-GROUP=MakiePotts_qa julia --project=test test/runtests.jl
+GROUP=Makie julia --project=test test/runtests.jl      # the Makie extensions, QA included
 GROUP=PottsModels_qa julia --project=test test/runtests.jl
 ```
 
-The unified 6-package QA suites check `Aqua.jl` hygiene (including method ambiguities), `JET.jl` type stability, `AllocCheck.jl` zero-allocation hot paths, `ExplicitImports.jl` clean imports with extension loading, `Docs.undocumented_names` plus `docs/src` API documentation coverage, and core-package model-name and host-transfer guards.
+The unified 5-package QA suites check `Aqua.jl` hygiene (including method ambiguities), `JET.jl` type stability, `AllocCheck.jl` zero-allocation hot paths, `ExplicitImports.jl` clean imports with extension loading, `Docs.undocumented_names` plus `docs/src` API documentation coverage, and core-package model-name and host-transfer guards.
 
 ## Formatting (`Runic.jl`)
 
-The repository adopts [Runic.jl](https://github.com/fredrikekre/Runic.jl) for new and modified Julia code (matching `lib/MakiePotts/CONTRIBUTING.md`).
+The repository adopts [Runic.jl](https://github.com/fredrikekre/Runic.jl) for new and modified Julia code.
 Format only the Julia files you edit; do not mechanically reformat unrelated files in feature or bugfix PRs.
 
 ```sh

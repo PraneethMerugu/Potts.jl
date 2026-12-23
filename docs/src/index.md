@@ -47,35 +47,38 @@ Start Julia this way each time you use them. In a session that is already open,
 
 ```
 using Pkg
-Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
+Pkg.add(["Potts", "PottsModels", "CairoMakie"])
 ```
 
 The packages:
 
 - Potts is the modeling language.
 - PottsModels holds the published models that the example below and Getting started use.
-- MakiePotts with CairoMakie draws the figures.
+- CairoMakie draws the figures. Potts.jl plots with [Makie](https://docs.makie.org), and
+  CairoMakie is the Makie backend for files and notebooks.
 
 The [Fields](@ref fields-getting-started) section uses LatticePDE on its own. For it, also
 add its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
 
 `Pkg.add` compiles the packages before it returns. This takes several minutes, so let it
-finish. In one measurement, the `Pkg.add` line above took about 10 minutes: Julia 1.13.4,
-a new Julia depot, 4 compile tasks, on an AMD Ryzen AI Max+ 395. A slower computer takes
-longer. It happens once, and again after an update of the packages. After that,
-`using Potts, PottsModels, MakiePotts, CairoMakie` takes about 9 s, and the first problem
-that you build in a session takes about a minute to compile its model.
+finish. In one measurement, this step took about 10 minutes: Julia 1.13.4, a new Julia
+depot, 4 compile tasks, on an AMD Ryzen AI Max+ 395. A slower computer takes longer. It
+happens once, and again after an update of the packages. In the same measurement, loading
+the packages then took about 9 s. Both times date from when plotting was a separate
+package, and have not been measured again. The first problem that you build in a session
+takes about a minute to compile its model.
 
-Potts.jl is six packages:
+Potts.jl is five packages:
 
 | Package | What it is |
 |---|---|
 | **Potts** | The modeling language: `@potts_model`, `PottsProblem`, layouts, components. It re-exports CorePotts. |
 | **CorePotts** | The numerical layer: lattices, solvers, solutions, ensembles, callbacks, GPU kernels. |
 | **PottsModels** | Published models as ordinary `@potts_model` constructors. |
-| **MakiePotts** | Plotting of states and solutions with [Makie](https://docs.makie.org). |
 | **LatticePDE** | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice (see [Fields](@ref fields-getting-started)). |
 | **LatticeFields** | The field grids, stencils and solvers that LatticePDE and CorePotts use. |
+
+The [plots](@ref manual-plotting) are part of these packages. They need a Makie backend.
 
 ## A complete example
 
@@ -86,7 +89,7 @@ out with the paper's parameters (it is the same model as the shipped constructor
 `GranerGlazier`), started from the paper's aggregate of 64 cells:
 
 ```@example home
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 
 @potts_model CellSorting begin
     @kinds medium dark light
@@ -109,7 +112,10 @@ end
 σ0, kinds0 = graner_glazier_state()                      # the paper's 64-cell aggregate
 prob = PottsProblem(sorting, [ownership => σ0, kind => kinds0], (0, 3200); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 50)
-record_potts("home_sorting.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (420, 420)))
+record(fig, "home_sorting.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 

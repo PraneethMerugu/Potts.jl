@@ -13,7 +13,7 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   profile="<group>", pattern="<regex>")`. The profile is the test group: each package root
   has a generated `kaimon.toml` with one profile per group of its `test_groups.toml`. Without
   a profile, a run is the package's `kaimon_default`: `Potts_core` at the root, `core` in
-  CorePotts, LatticePDE, MakiePotts and PottsModels, and `All` in LatticeFields. Examples:
+  CorePotts, LatticePDE and PottsModels, and `All` in LatticeFields. Examples:
   `project_path=<wt>/lib/CorePotts, profile="qa"`; `project_path=<wt>, profile="Potts_qa"`;
   ROCm: `project_path=<wt>/lib/<Pkg>, profile="gpu", pattern="<regex>"` or
   `project_path=<wt>, profile="GPU", pattern="<regex>"`. A `pattern="group=..."` throws.
