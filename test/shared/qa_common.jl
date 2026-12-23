@@ -240,7 +240,8 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
 
     Run the five `ExplicitImports` hygiene checks on `mod` (including any loaded
     extensions). `owner_skip` adds module-pair exemptions (`From => Owner`) to
-    `check_all_qualified_accesses_via_owners`'s `skip` list alongside its defaults.
+    `check_all_qualified_accesses_via_owners`'s and
+    `check_all_qualified_accesses_are_public`'s `skip` lists alongside their defaults.
     """
     function qa_explicit_imports(
             mod::Module;
@@ -278,10 +279,17 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
                 ) === nothing
             end
         end
-        Test.@test Base.invokelatest(
-            EI.check_all_qualified_accesses_are_public,
-            mod; ignore = nonpublic_qualified
-        ) === nothing
+        if isempty(owner_skip)
+            Test.@test Base.invokelatest(
+                EI.check_all_qualified_accesses_are_public,
+                mod; ignore = nonpublic_qualified
+            ) === nothing
+        else
+            Test.@test Base.invokelatest(
+                EI.check_all_qualified_accesses_are_public,
+                mod; ignore = nonpublic_qualified, skip = (Base => Core, owner_skip...)
+            ) === nothing
+        end
         return nothing
     end
 

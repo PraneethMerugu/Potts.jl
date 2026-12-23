@@ -181,13 +181,13 @@ const _WALK_TOTALS = 3
 The workgroups of `lanes` work items that `backend` runs at once for the compiled
 `kernel` with `args`: the walk's grid (its chunks). On the CPU it is the number of threads
 that KernelAbstractions runs a launch's workgroups on (one workgroup per thread at a
-time; `Threads.nthreads(:default)`). A device backend answers in its package
+time; `KernelInterface.multiprocessor_count`). A device backend answers in its package
 extension from the compiled kernel (`_launch_context`): ROCm and CUDA from their
 occupancy queries (compute units × resident workgroups per unit), Metal from the GPU core
 count and the pipeline's thread limit (Metal has no residency query). A backend without
 an extension (or a query that fails) has no answer, and `SiteWalk` then needs `groups`.
 """
-_concurrent_groups(b::CPU, k, L, args...) = Threads.nthreads(:default)
+_concurrent_groups(b::CPU, k, L, args...) = KernelInterface.multiprocessor_count(b)
 function _concurrent_groups(b, k, L, args...)
     throw(ArgumentError("no workgroup occupancy query for $b; pass `groups`"))
 end
