@@ -36,6 +36,9 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # sweep's context without `contact_counts`, and the walk hooks' arguments without the
     # walk's own, `_walk_unshared`), so a launch builds it with no allocation
     :structdiff,
+    # Base.aligned_sizeof: an array element's stride, the size of an arena array of a
+    # batched ensemble (`_esize`)
+    :aligned_sizeof,
     # Adapt's documented struct-adaptor macro; Adapt declares no public API
     Symbol("@adapt_structure"),
     # Atomix's documented atomics (GPU-portable); not declared public
@@ -72,6 +75,10 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # `?PottsProblem` lists a symbolic layer's method first (#265 F20): the docsystem's
     # dynamic docstring hook and the binding it reads (in the manual, not declared public)
     :getdoc, :Binding,
+    # SciMLBase.solve_batch: the method an ensemble algorithm adds to run a batch of
+    # trajectories (`EnsembleBatched`, ensembles.jl), as SciMLBase's own algorithms do;
+    # SciMLBase does not declare it public
+    :solve_batch,
 )
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "qa_common.jl"))
 include("shared/export_all.jl")

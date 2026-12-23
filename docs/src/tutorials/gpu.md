@@ -73,26 +73,44 @@ sol = solve(prob, CheckerboardCPM(); backend = MetalBackend(), saveat = 25)
 
 Everything else is unchanged. The state lives on the GPU during the run. Potts.jl
 transfers every saved state back to the host, so `sol.u`, `sol[:volume]`, `record_potts`
-and the rest work as on the CPU. Ensembles take the backend too. They run as many
-trajectories at once as Julia has threads, each on its own GPU queue:
+and the rest work as on the CPU. Ensembles take the backend too:
 
 **GPU only**:
 
 ```julia
-# start Julia with, for example, `julia -t 4`
-solve(EnsembleProblem(prob), CheckerboardCPM(); backend = MetalBackend(), trajectories = 8, save_everystep = false)
+solve(EnsembleProblem(prob), CheckerboardCPM(); backend = MetalBackend(), trajectories = 64, saveat = 100)
 ```
 
-One run alone often leaves the GPU partly idle, so several at once give more MCS per
-second in total. A run that waits for the GPU yields its CPU thread. Pass
-`EnsembleSerial()` to run the trajectories one after another.
+On an AMD GPU (ROCm), an ensemble of a `CheckerboardCPM` problem can run as one batch
+(`EnsembleBatched`): each MCS of all its trajectories is one kernel launch, with one
+workgroup per trajectory, and each site, cell, model, copy and history phase is one launch
+for all of them. One run of a small lattice leaves most of the GPU idle; a batch fills it
+with the workgroups of the other trajectories. Each trajectory keeps its own random
+stream. A batch holds at most 512 trajectories (fewer when they do not fit in half of
+the free GPU memory); more trajectories run as consecutive batches.
 
-On AMD GPUs, HIP puts all GPU queues of a process on 4 hardware queues by default. Export
-`GPU_MAX_HW_QUEUES=8` (or `16`) before Julia loads AMDGPU, for example
-`GPU_MAX_HW_QUEUES=8 julia -t 16`. Set from Julia after `using AMDGPU`, it has no effect.
-On an AMD Radeon 8060S, about 8 queues run at once. There, 64 trajectories of a 72²
-Graner–Glazier model on 16 Julia threads gave 6.0 times the MCS per second of one run with
-the default. With `GPU_MAX_HW_QUEUES=8` they gave 8.5 times. Other GPUs are not measured.
+Without an ensemble algorithm, `solve` batches only when the whole MCS of the model
+batches: a lattice whose blocks fit in one workgroup (at most 640 blocks), no `callback`,
+trajectories of one size (a `prob_func` may change the seed and the parameter values, not
+the capacity), and only sweeps and site, cell, model, copy and history phases (no field
+phase, no lifecycle, no `HostPhase`). Every other ensemble, and every ensemble on another
+GPU, runs with `EnsembleThreads()`: several runs at once, each on its own GPU queue. A
+run that waits for the GPU yields its CPU thread. So the `MetalBackend()` call above runs
+`EnsembleThreads()`.
+
+Pass an ensemble algorithm to choose. `EnsembleBatched()` also batches a model with other
+phases (they run once per trajectory, which can be slower than `EnsembleThreads()`), and on
+Metal (written, but not yet tested on a Mac). It throws an error that names the reason
+when the ensemble cannot batch. `EnsembleThreads()` always runs trajectories side by side,
+and `EnsembleSerial()` runs them one after another.
+
+With `EnsembleThreads()` on AMD GPUs, HIP puts all GPU queues of a process on 4 hardware
+queues by default. Export `GPU_MAX_HW_QUEUES=8` (or `16`) before Julia loads AMDGPU, for
+example `GPU_MAX_HW_QUEUES=8 julia -t 16`. Set from Julia after `using AMDGPU`, it has no
+effect. On an AMD Radeon 8060S, about 8 queues run at once. There, 64 trajectories of a
+72² Graner–Glazier model under `EnsembleThreads()` on 16 Julia threads gave 6.0 times the
+MCS per second of one run with the default. With `GPU_MAX_HW_QUEUES=8` they gave 8.5
+times. Other GPUs are not measured.
 
 On the CPU, use the same calls without `backend`, as above:
 
@@ -109,8 +127,9 @@ ens.u
   `output_func`.
 - **Big lattices pay off.** A GPU is fast when there are many blocks to run at once. Small
   lattices are often faster on the CPU.
-- **Run ensembles for many seeds.** Several runs at once fill the GPU better than one run
-  alone (see above). On AMD GPUs, export `GPU_MAX_HW_QUEUES=8` before Julia loads AMDGPU.
+- **Run ensembles for many seeds.** Many runs at once fill the GPU better than one run
+  alone (see above). On AMD GPUs, export `GPU_MAX_HW_QUEUES=8` before Julia loads AMDGPU
+  for ensembles that run with `EnsembleThreads()`.
 - **Use the same model.** Everything a model can express runs on the GPU: fields, cell and
   model ODEs with fixed-step solvers, divisions, links and components. An `Adaptive` ODE
   solver integrates on the host and transfers the state once per MCS.

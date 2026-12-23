@@ -103,6 +103,7 @@ it calls is experimental, as are the other CorePotts shape functions.
 | `CorePotts.eccentricity` | Return the eccentricity of a cell. |
 | `CorePotts.eccentricity_after` | Return the eccentricity of a cell if a site is added or removed, without changing the trackers. |
 | `CorePotts.embed` | Map a vector in lattice coordinates to Cartesian coordinates. |
+| `CorePotts.EnsembleBatched` | A SciML ensemble algorithm that runs the trajectories of a `CheckerboardCPM` ensemble on a device as one batch. |
 | `CorePotts.FieldPhase` | Construct a phase that steps a group of fields with algorithm `alg` over one MCS. |
 | `CorePotts.Footprint` | The lattice distances that a model's copy-step functions read and write. |
 | `CorePotts.frozen_sites` | Return the frozen-site mask of state `u` for problem `prob`. |

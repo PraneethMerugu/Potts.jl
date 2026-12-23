@@ -182,3 +182,33 @@ end
         )
     end
 end
+
+# The batched launch (`launch_batched!`): `body(i, r, args...)` for every item `i` of every
+# replica `r`, on the host as R host launches of n items, with nothing for n ≤ 0 or R ≤ 0
+@testitem "Exec: launch_batched! on the host" setup = [LF_exec] tags = [
+    :latticefields, :exec,
+] begin
+    @testset "Exec: launch_batched! on the host" begin
+        bput!(i, r, a, k) = (a[i, r] += i + k * r; nothing)
+        for (n, R) in ((1, 1), (7, 3), (Exec.HOST_GRAIN + 5, 2))
+            a = zeros(Int, n + 1, R + 1)
+            Exec.launch_batched!(KA.CPU(), bput!, n, (a, 100), R)
+            @test a[1:n, 1:R] == [i + 100r for i in 1:n, r in 1:R]
+            @test all(iszero, a[n + 1, :]) && all(iszero, a[:, R + 1])
+        end
+        a = zeros(Int, 4, 4)
+        Exec.launch_batched!(KA.CPU(), bput!, 0, (a, 1), 4)
+        Exec.launch_batched!(KA.CPU(), bput!, 4, (a, 1), 0)
+        @test all(iszero, a)
+        # compile mode has no host work: the host runs the launch as usual
+        Base.ScopedValues.with(Exec.COMPILE_ONLY => true) do
+            Exec.launch_batched!(KA.CPU(), bput!, 2, (a, 1), 2)
+        end
+        @test a[1:2, 1:2] == [2 3; 3 4]
+        # a warm launch allocates nothing
+        b = zeros(Float32, 100, 3)
+        Exec.launch_batched!(KA.CPU(), batched_add!, 100, (b,), 3)
+        @test (@allocated Exec.launch_batched!(KA.CPU(), batched_add!, 100, (b,), 3)) == 0
+        @test b == fill(2.0f0, 100, 3)
+    end
+end

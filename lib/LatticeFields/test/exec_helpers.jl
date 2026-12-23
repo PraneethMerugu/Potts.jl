@@ -12,6 +12,8 @@ struct Tick{K} end
 (::Tick)() = nothing
 visit!(i, cnt) = (@inbounds cnt[i] += 1; nothing)                    # i ≤ n ≤ length(cnt)
 scale!(i, out, k) = (@inbounds out[i] = k * i; nothing)              # i ≤ n ≤ length(out)
+# a batched body: i ≤ n = size(a, 1), r ≤ R = size(a, 2)
+batched_add!(i, r, a) = (@inbounds a[i, r] += 1; nothing)
 
 # a mock device: not the host executor; `synchronize` is a no-op
 struct MockDevice <: KA.Backend end

@@ -2567,6 +2567,10 @@ struct _AdaptiveODE{F, A, K, R}
     lock::ReentrantLock
 end
 
+# an adaptive solve runs on the host: an ensemble with one does not batch
+# (`EnsembleBatched`)
+CorePotts._batch_phase_kind(::_AdaptiveODE) = :refuse
+
 function (ph::_AdaptiveODE)(st, p, ctx, key, mcs, backend)
     return CorePotts.run_phase(ph, st, p, ctx, key, mcs, backend, nothing)
 end
@@ -3165,6 +3169,10 @@ struct _Gated{P}
     phase::P
 end
 _Gated(every::Integer, phase) = _Gated(every, 0, phase)
+# a gated phase runs once per replica in a batch, unless the phase it gates refuses one
+function CorePotts._batch_phase_kind(g::_Gated)
+    return CorePotts._batch_phase_kind(g.phase) === :refuse ? :refuse : :replica
+end
 function (g::_Gated{P})(st, p, ctx, key, mcs, backend) where {P}
     return CorePotts.run_phase(g, st, p, ctx, key, mcs, backend, nothing)
 end

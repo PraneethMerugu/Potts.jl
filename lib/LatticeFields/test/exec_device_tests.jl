@@ -206,3 +206,40 @@ end
         @test Array(a) == [2.0f0 .* (1:70); zeros(Float32, 30)]
     end
 end
+
+# The batched launch on a device: one launch over an (n, R) grid, the guard at n on the
+# first axis (a ragged last workgroup), every replica's column once; the compile launch
+# writes nothing and later launches at other n and R reuse its compile; a warm launch
+# allocates as few host bytes as the plain launch
+@testitem "Exec device (gpu): launch_batched! runs each (item, replica) once" setup = [
+    LF_exec_device,
+] tags = [
+    :latticefields, :exec, :gpu_only,
+] begin
+    using .LF_exec_device: compiles
+    @testset "Exec device ($gpu): launch_batched! runs each (item, replica) once" begin
+        a = devarray(zeros(Float32, 300, 9))
+        @test compiles(() -> Exec.compile_batched!(DEV, batched_add!, (a,))) == 1
+        @test all(iszero, Array(a))
+        for (n, R) in ((1, 1), (255, 3), (257, 8), (300, 9))
+            a = devarray(zeros(Float32, 300, 9))
+            @test compiles(() -> Exec.launch_batched!(DEV, batched_add!, n, (a,), R)) == 0
+            h = Array(a)
+            @test all(==(1.0f0), h[1:n, 1:R])
+            @test all(iszero, h[(n + 1):end, :]) && all(iszero, h[:, (R + 1):end])
+        end
+        # compile mode compiles and runs nothing
+        b = devarray(zeros(Float32, 4, 2))
+        Base.ScopedValues.with(Exec.COMPILE_ONLY => true) do
+            Exec.launch_batched!(DEV, batched_add!, 4, (b,), 2)
+        end
+        @test all(iszero, Array(b))
+        warm(f) = (f(); devsync(); f(); devsync(); x = @allocated f(); devsync(); x)
+        c = devarray(zeros(Float32, 256))
+        d = devarray(zeros(Float32, 128, 2))
+        plain = warm(() -> Exec.launch!(DEV, AddK{3}(), 256, (c,)))
+        batched = warm(() -> Exec.launch_batched!(DEV, batched_add!, 128, (d,), 2))
+        @info "a warm launch on $gpu: plain $plain B, batched $batched B"
+        @test batched <= plain
+    end
+end

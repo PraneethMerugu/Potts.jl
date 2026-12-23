@@ -403,3 +403,112 @@ end
         end
     end
 end
+
+# The batched specializations of the same kernels (`EnsembleBatched`, D-408): the fused MCS
+# with the arena slice (`_ArenaSlice`: replica r's arrays rebuilt at an offset, its key and,
+# in a temperature sweep, its parameters read from device vectors) and the batched phase
+# bodies (WortelAct's Act `SitePhase` through `_replica_body!`; the history pushes and
+# copies of a model with lags through `_replica_arrays_body!`) have no throw exit, as the
+# solo kernels (`_NoSlice`) above.
+@testitem "device IR: the batched sweep and phases have no throw exit" setup = [
+    DeviceIR,
+] tags = [
+    :potts, :device_ir, :gpu, :rocm, :device,
+] begin
+    using Potts, PottsModels
+    # a site lag (a history push) and a cell lag (a push with birth stamps and their copy)
+    @potts_model BatchLags begin
+        @kinds medium A
+        @variables begin
+            w(site) = 0.0
+            wlag(site) = 0.0
+            u(cell) = 0.0
+            ulag(cell) = 0.0
+        end
+        @lattice Lattice((40, 40))
+        @after_mcs begin
+            w ~ Pre(w) + 1
+            wlag ~ lag(w, 2)
+            u ~ Pre(u) + 0.5
+            ulag ~ lag(u, 2)
+        end
+        @sweep Metropolis(; temperature = 1.0)
+    end
+    CP = Potts.CorePotts
+    backend = PottsDevices.device_backend()
+    gg = graner_glazier_state()
+    wσ = zeros(Int32, 40, 40)
+    wσ[15:25, 15:25] .= 1
+    gprob = PottsProblem(
+        GranerGlazier(; name = :gb), [ownership => gg[1], kind => gg[2]], (0, 10);
+        T = Float32
+    )
+    wprob = PottsProblem(
+        WortelAct(; name = :wb, lattice = (40, 40)), [ownership => wσ, kind => [:cell]],
+        (0, 10); T = Float32
+    )
+    rep(prob, r) = remake(prob; replica = prob.replica + UInt32(r))
+    for (name, probs) in (
+            "GranerGlazier" => [rep(gprob, r) for r in 1:3],
+            "WortelAct" => [rep(wprob, r) for r in 1:3],
+        )
+        @testset "$name" begin
+            ir = kernels_ir() do
+                B = CP._batch_build(
+                    probs, CheckerboardCPM(); backend, save_everystep = false
+                )
+                CP._bstep!(B)
+                CP._bstep!(B)
+            end
+            fused = filter(k -> occursin("gpu_fused_mcs_kernel!", first(k)), ir)
+            batched = filter(k -> occursin("_ArenaSlice", first(k)), fused)
+            @test !isempty(batched)
+            for (sig, m) in batched
+                @test isempty(throw_exits(m))
+            end
+            if name == "WortelAct"
+                bodies = filter(k -> occursin("_replica_body!", first(k)), ir)
+                @test !isempty(bodies)
+                for (sig, m) in bodies
+                    @test isempty(throw_exits(m))
+                end
+            end
+        end
+    end
+    @testset "per-replica parameters" begin
+        # a temperature sweep: the parameters differ, so each replica reads its own
+        probs = [remake(rep(gprob, r); p = [:T => 5.0 * r]) for r in 1:3]
+        ir = kernels_ir() do
+            B = CP._batch_build(probs, CheckerboardCPM(); backend, save_everystep = false)
+            @test B.ps !== nothing
+            CP._bstep!(B)
+        end
+        batched = filter(
+            k -> occursin("gpu_fused_mcs_kernel!", first(k)) &&
+                occursin("_ArenaSlice", first(k)),
+            ir
+        )
+        @test !isempty(batched)
+        for (sig, m) in batched
+            @test isempty(throw_exits(m))
+        end
+    end
+    @testset "history pushes and copies" begin
+        lprob = PottsProblem(
+            BatchLags(; name = :lb), [ownership => wσ, kind => [1]], (0, 10); T = Float32
+        )
+        probs = [rep(lprob, r) for r in 1:3]
+        ir = kernels_ir() do
+            B = CP._batch_build(probs, CheckerboardCPM(); backend, save_everystep = false)
+            @test B.phases
+            CP._bstep!(B)
+            CP._bstep!(B)
+        end
+        bodies = filter(k -> occursin("_replica_arrays_body!", first(k)), ir)
+        # the site push, the cell push with births, and the stamps' copy
+        @test length(bodies) >= 3
+        for (sig, m) in bodies
+            @test isempty(throw_exits(m))
+        end
+    end
+end
