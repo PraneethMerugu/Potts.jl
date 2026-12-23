@@ -85,10 +85,10 @@
 #     "author-questions") and no local reference path ("docs/references"; D-183: sources by
 #     DOI or public URL only). The changelog has a row dated 2026-10-08 or later naming the
 #     record directory.
-# (i) Rendering (D-156, D-172). No `boundaries = true`, no `pottsboundaries`, no
-#     `ChannelEncoding`; every `record_potts(` call passes `encoding =
-#     CellIdentityEncoding()`; every `pottsplot` call names CellIdentityEncoding or
-#     KindEncoding.
+# (i) Rendering (D-156, D-172; the plotting calls amended under D-410). No
+#     `boundaries = true`, no `pottsboundaries`; every `pottsplot(` call (the cell videos)
+#     passes `color = :cell`; every `pottsplot!(` call passes `color = :cell` or
+#     `color = :kind`, so no cell is colored by a quantity.
 # (j) Docs. The page parses; `docs/make.jl` renders every reproductions script. Opt-in
 #     (`POTTS_DOCS_BUILD=true`): the docs build succeeds and the built page has every
 #     check's ours and result and every video URL.
@@ -1210,7 +1210,6 @@ end
         @test !isempty(SRC)
         @test !occursin(r"boundaries\s*=\s*true", SRC)
         @test !occursin("pottsboundaries", SRC)
-        @test !occursin("ChannelEncoding", SRC)
         # each call's text: from the name to its closing parenthesis
         function calls(name)
             out = String[]
@@ -1227,17 +1226,18 @@ end
             end
             return out
         end
-        rp = calls("record_potts")
+        @test !isempty(calls("record"))
+        rp = calls("pottsplot")
         @test !isempty(rp)
         for c in rp
-            ok = occursin(r"encoding\s*=\s*CellIdentityEncoding\(\)", c)
+            ok = occursin(r"\bcolor\s*=\s*:cell\b", c)
             ok ||
-                @info "01 merks page: record_potts without per-cell \
+                @info "01 merks page: pottsplot without per-cell \
                     colours: $(first(c, 120))"
             @test ok
         end
-        for c in calls("pottsplot")
-            @test occursin(r"CellIdentityEncoding|KindEncoding", c)
+        for c in calls("pottsplot!")
+            @test occursin(r"\bcolor\s*=\s*:(cell|kind)\b", c)
         end
     end
 end
