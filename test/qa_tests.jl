@@ -687,7 +687,6 @@ end
             Potts, CorePotts,
             pkg("LatticeFields", "27141c10-c94d-4a11-8a68-94c33ddb5bc4"),
             pkg("LatticePDE", "8c13e429-a5cc-4e77-8f91-d2d1c866aeb6"),
-            pkg("MakiePotts", "95794c00-c762-4965-bf31-de18bcca2bc9"),
             pkg("PottsModels", "7ddeed3b-134f-4313-a104-79862f0bd557"),
         )
         upstream = (
