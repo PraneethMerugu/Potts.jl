@@ -392,6 +392,7 @@ Maintainer rulings of 2026-12-09 (D-387, D-388). These items hold nothing in thi
 | FBA part of G2: the FBA operator and the random-order write-back (08b p.287) | deferred (#202) | A dynamic-FBA library in its own repository (AbstractFBCModels/SBMLFBCModels I/O, one persistent HiGHS model per instance, a fixed-step stepper first), coupled through a Potts package extension. D-332 Q2 (host FBA on device runs) and the cell priority rounds go with it. |
 | U5 membrane-restricted fields (#177) | deferred (D-388) | No paper model in the plan needs it. |
 | U8 stochastic field noise (#179) | deferred (D-388) | No paper model in the plan needs it. The noise scale is σ·sqrt(dt/hᵈ) (correction on #179). |
+| Batched device ensembles v2 (`v0.7`): `CellReduce`, explicit `FieldPhase`, `ConvertPass` / active `LifecyclePhase`, device observables (`GE8`), native batched setup & early-exit masking | deferred (`v0.7`, user ruling 2026-12-23) | Builds on `D-408` (`#330`). `CellReduce` is small and localized (`spatial.jl`, `ensembles.jl`); explicit `FieldPhase` (`ExplicitEuler` / `ExplicitMap` in `LatticeFields` + `fields.jl`) is medium; `ConvertPass` and active `LifecyclePhase` require intrusive changes to multi-stage `AllocationScan` / `SiteWalk` / pipeline caches and wait unless small-lattice OpenVT / Akeeb GPU ensembles need scaling beyond 8 HIP queues (`D-407`). `HostPhase` stays on `EnsembleThreads()`. |
 
 ### Machine time
 
