@@ -520,6 +520,55 @@ end
     end
 end
 
+# D-409: the precompile caches depend on the load order. Symbolics loads before the
+# KernelAbstractions stack in Potts and LatticePDE, GeometryBasics loads last in Potts
+# (D-138), and each AMDGPU extension loads its parent package before AMDGPU.
+@testitem "QA: package load order (D-409, D-138)" setup = [QaSetup] tags = [:potts, :qa] begin
+    # the outermost `module` expression in `ex` (a docstring can wrap it)
+    function outer_module(ex)
+        Meta.isexpr(ex, :module) && return ex
+        ex isa Expr || return nothing
+        for a in ex.args
+            m = outer_module(a)
+            m === nothing || return m
+        end
+        return nothing
+    end
+    # the packages of the module's top-level `using` and `import` lines, in source order
+    function loaded_packages(path)
+        mod = outer_module(Meta.parseall(read(path, String)))
+        pkgs = Symbol[]
+        for ex in mod.args[3].args
+            Meta.isexpr(ex, (:using, :import)) || continue
+            for arg in ex.args
+                dotted = Meta.isexpr(arg, :(:)) ? arg.args[1] : arg
+                push!(pkgs, dotted.args[1])
+            end
+        end
+        return pkgs
+    end
+    @testset "QA: package load order (D-409, D-138)" begin
+        root = pkgdir(Potts)
+        potts = loaded_packages(joinpath(root, "src", "Potts.jl"))
+        @test first(potts) === :Symbolics
+        @test last(potts) === :GeometryBasics
+        @test :CorePotts in potts && :KernelAbstractions in potts
+        lpde = loaded_packages(joinpath(root, "lib", "LatticePDE", "src", "LatticePDE.jl"))
+        @test first(lpde) === :Symbolics
+        @test :KernelAbstractions in lpde
+        for (file, parent) in (
+                (joinpath(root, "ext", "PottsAMDGPUExt.jl"), :Potts),
+                (
+                    joinpath(root, "lib", "PottsModels", "ext", "PottsModelsAMDGPUExt.jl"),
+                    :PottsModels,
+                ),
+            )
+            pkgs = loaded_packages(file)
+            @test findfirst(==(parent), pkgs) < findfirst(==(:AMDGPU), pkgs)
+        end
+    end
+end
+
 @testitem "QA: Docs and extensions (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: Docs and extensions (Potts)" begin
         qa_api_docs(
