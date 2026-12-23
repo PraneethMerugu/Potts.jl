@@ -115,6 +115,7 @@
         end
 
         @testset "batched site, cell, model, copy and history phases, and a Repeat" begin
+            # the cell phase reads the temperature, which differs per replica (`_rp`)
             stream = UInt32(7)
             function noise!(st, p, ctx, key, mcs, i)
                 r, _, _, _ = draw(key, mcs, i, stream, 0)
@@ -123,7 +124,7 @@
                 return nothing
             end
             grow!(st, p, ctx, key, mcs, c) =
-                (@inbounds st.cell.g[c] += 1.0f0 + mcs; nothing)
+                (@inbounds st.cell.g[c] += p.T + mcs; nothing)
             total!(st, p, ctx, key, mcs) =
                 (@inbounds st.model.m[1] += st.cell.g[1]; nothing)
             u = zeros(Float32, 96, 96)
@@ -154,9 +155,10 @@
                 )
                 f = CPMFunction(gg_delta_H; temperature = gg_temperature, phases)
                 prob = PottsProblem(f, st0, lat, (0, 100), pf(0.0f0); seed = 9)
-                probs = [rep(prob, r) for r in 1:4]
+                probs = [remake(rep(prob, r); p = pf(0.0f0, 9.0f0 + r)) for r in 1:4]
                 B = compare(probs; nmcs = 10)
-                @test B.phases
+                @test B.phases && B.ps !== nothing
+                @test host(B.integs[1]).cell.g != host(B.integs[2]).cell.g
                 for (r, q) in enumerate(probs)
                     s = solo(q)
                     foreach(_ -> step!(s), 1:10)
@@ -212,18 +214,30 @@ end
         @test same(auto)
         @test same(solve(e, alg, EnsembleBatched(); kw...))
         @test same(solve(e, alg, EnsembleBatched(); kw..., batch_size = 8))
+        # batches of at most 5 replicas (the private cap), in order: 5, 5, 5 and 1, and
+        # within SciMLBase batches of 8: 5 and 3 twice
+        capped = CP.EnsembleBatched(false, false, 5)
+        rec5 = (:debug, r"EnsembleBatched: 5 replicas")
+        c5 = @test_logs rec5 min_level = dbg match_mode = :any solve(e, alg, capped; kw...)
+        @test same(c5)
+        @test same(solve(e, alg, capped; kw..., batch_size = 8))
         # an ensemble seed seeds every trajectory as EnsembleSerial does
         s1 = solve(e, alg, EnsembleBatched(); kw..., seed = 5)
         s2 = solve(e, alg, EnsembleSerial(); kw..., seed = 5)
         @test all(i -> s1.u[i] == s2.u[i], 1:16) && s1.u[1] != ref.u[1]
-        # a rerun that output_func requests runs that trajectory again, alone
+        # a rerun that output_func requests runs that trajectory again, alone, as
+        # EnsembleSerial reruns it (the same ensemble seed: the same run)
         reruns = Ref(0)
         function again(sol, ctx)
             ctx.sim_id == 3 && ctx.repeat == 1 && (reruns[] += 1; return (0, true))
-            return ((ctx.sim_id, ctx.repeat), false)
+            return ((ctx.sim_id, ctx.repeat, out(sol, ctx)[1]), false)
         end
-        r = solve(EnsembleProblem(free; output_func = again), alg, EnsembleBatched(); kw...)
-        @test reruns[] == 1 && r.u[3] == (3, 2) && r.u[4] == (4, 1)
+        ea = EnsembleProblem(free; output_func = again)
+        r = solve(ea, alg, EnsembleBatched(); kw..., seed = 5)
+        @test reruns[] == 1 && r.u[3][1:2] == (3, 2) && r.u[4][1:2] == (4, 1)
+        rs = solve(ea, alg, EnsembleSerial(); kw..., seed = 5)
+        @test reruns[] == 2 && all(i -> r.u[i] == rs.u[i], 1:16)
+        @test r.u[3][3] == rs.u[3][3] && r.u[3][3][2] != r.u[4][3][2]
         # past FUSED_GROUP_MAX: explicit is refused naming EnsembleThreads(); the default
         # runs EnsembleThreads
         mσ, mk = blocks((216, 216), 6)

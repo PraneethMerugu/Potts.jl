@@ -4,8 +4,9 @@
 # cluster-coupled models (Graner–Glazier, compartments, WortelAct with its batched Act
 # `SitePhase`) by their invariants, their mean acceptance and at least 2 replicas bitwise
 # (D-370: device runs of such a model are not repeatable; two solo runs of a λ = 1 model
-# agreed in 12 of 16 replicas, `lib/CorePotts/test/gpu_ensemble_tests.jl`). The Zajac term (coupled contact pairs) by its store against
-# a rebuild and by its acceptance rate against solo runs.
+# agreed in 12 of 16 replicas, `lib/CorePotts/test/gpu_ensemble_tests.jl`). The Zajac
+# term (coupled contact pairs) by its store against a rebuild and by its acceptance rate
+# against solo runs.
 
 @testitem "EnsembleBatched on the device: symbolic models against solo runs" setup = [
     GpuSetup,

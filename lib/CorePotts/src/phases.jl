@@ -283,9 +283,10 @@ end
 end
 
 # bounds: i ≤ n = m * length(gen), so c ≤ length(gen) = length(stamp) (checked on the
-# host); every slot ≤ depth, so each index ≤ length(ring)
+# host); every slot ≤ depth, so each index ≤ length(ring). m ≥ 1: the body runs for n > 0
+# only, and n = m * length(gen) (`_udiv`: no zero-divisor check, so no throw exit)
 @inline function _history_births_body!(i, ring, src, stamp, gen, slot, depth, n, m)
-    c = (i - 1) ÷ m + 1
+    c = Int(_udiv((i - 1) % UInt, m % UInt)) + 1
     @inbounds v = src[i]
     if @inbounds(stamp[c] != gen[c])
         for s in 1:depth

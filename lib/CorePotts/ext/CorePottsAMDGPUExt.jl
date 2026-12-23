@@ -33,10 +33,14 @@ end
 # replica's own array converts with (`maxsize - offset` of its parent), so the two are
 # equal bit for bit.
 CorePotts._arena_supported(::ROCBackend) = true
+# tested: `solve` without an ensemble algorithm may batch on ROCm (`_default_ensemble`)
+CorePotts._auto_batched_supported(::ROCBackend) = true
+# the free device memory bounds the replicas of one batch (`_batch_replica_max`)
+CorePotts._device_free_memory(::ROCBackend) = AMDGPU.info()[1]
 function CorePotts._arena_slice_array(
         arena::AMDGPU.ROCArray{UInt8, 1}, ::Type{T}, dims::Dims, off::Int
     ) where {T}
-    return AMDGPU.GPUArrays.derive(T, arena, dims, div(off, sizeof(T)))
+    return AMDGPU.GPUArrays.derive(T, arena, dims, div(off, CorePotts._esize(T)))
 end
 @inline function CorePotts._slice_device_array(
         a::AMDGPU.ROCDeviceArray{T, N, A}, off::Int

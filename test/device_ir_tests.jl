@@ -407,7 +407,8 @@ end
 # The batched specializations of the same kernels (`EnsembleBatched`, D-408): the fused MCS
 # with the arena slice (`_ArenaSlice`: replica r's arrays rebuilt at an offset, its key and,
 # in a temperature sweep, its parameters read from device vectors) and the batched phase
-# bodies (WortelAct's Act `SitePhase` through `_replica_body!`) have no throw exit, as the
+# bodies (WortelAct's Act `SitePhase` through `_replica_body!`; the history pushes and
+# copies of a model with lags through `_replica_arrays_body!`) have no throw exit, as the
 # solo kernels (`_NoSlice`) above.
 @testitem "device IR: the batched sweep and phases have no throw exit" setup = [
     DeviceIR,
@@ -415,6 +416,24 @@ end
     :potts, :device_ir, :gpu, :rocm, :device,
 ] begin
     using Potts, PottsModels
+    # a site lag (a history push) and a cell lag (a push with birth stamps and their copy)
+    @potts_model BatchLags begin
+        @kinds medium A
+        @variables begin
+            w(site) = 0.0
+            wlag(site) = 0.0
+            u(cell) = 0.0
+            ulag(cell) = 0.0
+        end
+        @lattice Lattice((40, 40))
+        @after_mcs begin
+            w ~ Pre(w) + 1
+            wlag ~ lag(w, 2)
+            u ~ Pre(u) + 0.5
+            ulag ~ lag(u, 2)
+        end
+        @sweep Metropolis(; temperature = 1.0)
+    end
     CP = Potts.CorePotts
     backend = PottsDevices.device_backend()
     gg = graner_glazier_state()
@@ -471,6 +490,24 @@ end
         )
         @test !isempty(batched)
         for (sig, m) in batched
+            @test isempty(throw_exits(m))
+        end
+    end
+    @testset "history pushes and copies" begin
+        lprob = PottsProblem(
+            BatchLags(; name = :lb), [ownership => wσ, kind => [1]], (0, 10); T = Float32
+        )
+        probs = [rep(lprob, r) for r in 1:3]
+        ir = kernels_ir() do
+            B = CP._batch_build(probs, CheckerboardCPM(); backend, save_everystep = false)
+            @test B.phases
+            CP._bstep!(B)
+            CP._bstep!(B)
+        end
+        bodies = filter(k -> occursin("_replica_arrays_body!", first(k)), ir)
+        # the site push, the cell push with births, and the stamps' copy
+        @test length(bodies) >= 3
+        for (sig, m) in bodies
             @test isempty(throw_exits(m))
         end
     end

@@ -13,9 +13,22 @@ struct Twelve
     b::Int32
     c::Int32
 end
-# a device backend for the default ensemble's choice (no kernel runs on it)
+# a device backend for the default ensemble's choice (no kernel runs on it), and one with
+# an arena whose batches are untested (as Metal): only an explicit EnsembleBatched()
 struct BatchDevice <: KernelAbstractions.Backend end
 CorePotts._arena_supported(::BatchDevice) = true
+CorePotts._auto_batched_supported(::BatchDevice) = true
+struct UntestedDevice <: KernelAbstractions.Backend end
+CorePotts._arena_supported(::UntestedDevice) = true
+# a field phase for the default's choice of MCS order (never run: placeholder plans)
+function stub_field_phase()
+    return CorePotts.FieldPhase{
+        :stub, Nothing, Nothing, Tuple{}, Nothing, Nothing, Nothing,
+    }(
+        nothing, nothing, nothing, nothing, nothing, (), Pair{Int, Symbol}[], Symbol[],
+        nothing, 1.0, 1.0, false, false, false, Pair{String, Symbol}[], nothing, Float32
+    )
+end
 include("shared/export_all.jl")
 end
 
@@ -27,6 +40,14 @@ end
         cpu = KernelAbstractions.CPU()
         @test CP._arena_align(Float32) == 256 && CP._arena_align(Int64) == 256
         @test CP._arena_align(Twelve) == 768
+        @test CP._esize(Twelve) == 12 && CP._esize(Float64) == 8
+        # the replicas of one batch: the cap, else BATCH_REPLICA_MAX, and half the free
+        # device memory when it is known; at least one
+        @test CP._batch_replica_max(nothing, 1000, 0) == CP.BATCH_REPLICA_MAX
+        @test CP._batch_replica_max(10_000, 1000, 0) == 5
+        @test CP._batch_replica_max(10_000, 1000, 3) == 3
+        @test CP._batch_replica_max(100, 1000, 0) == 1
+        @test CP._device_free_memory(cpu) === nothing
         @test !CP._arena_supported(cpu)
         # the sizing run: plain arrays, the record's offsets aligned per element type
         plan = CP._ArenaAlloc(nothing, 0, 0)
@@ -87,6 +108,7 @@ end
         ens = EnsembleProblem(prob)
         @test EnsembleBatched() isa SciMLBase.BasicEnsembleAlgorithm
         @test !EnsembleBatched().fallback && EnsembleBatched(; fallback = true).fallback
+        @test !EnsembleBatched().auto && EnsembleBatched().cap == 0
         # explicit on an ineligible run: an ArgumentError that names the alternative
         for alg in (CheckerboardCPM(), SequentialCPM())
             err = try
@@ -117,26 +139,44 @@ end
         @test occursin("callback", CP._batch_kwargs_refusal((; callback = cb)))
         @test CP._batch_kwargs_refusal((; callback = nothing)) === nothing
         @test CP._batch_kwargs_refusal((; checkpoint = 1)) !== nothing
-        # the default ensemble: EnsembleThreads on the CPU, for one trajectory, for a
-        # SequentialCPM and for an ineligible model; else batched with the fallback
+        # the default ensemble: EnsembleThreads on the CPU, on a device whose batches are
+        # untested, for one trajectory, for a SequentialCPM, and for a model whose MCS
+        # order does not batch whole (a host phase, a field phase, a lifecycle); else
+        # batched, `auto`, with the fallback
         cb_alg = CheckerboardCPM()
         def(alg, backend, kw) = CP._default_ensemble(ens, alg, backend, kw)
         @test def(cb_alg, cpu, (; trajectories = 4)) isa EnsembleThreads
         @test def(cb_alg, BatchDevice(), (; trajectories = 1)) isa EnsembleThreads
+        @test def(cb_alg, UntestedDevice(), (; trajectories = 4)) isa EnsembleThreads
+        @test !CP._auto_batched_supported(cpu)
         @test def(alg, BatchDevice(), (; trajectories = 4)) isa EnsembleThreads
         @test def(cb_alg, BatchDevice(), (; trajectories = 4, callback = cb)) isa
             EnsembleThreads
         e = def(cb_alg, BatchDevice(), (; trajectories = 4))
-        @test e isa EnsembleBatched && e.fallback
-        hprob = remake(
-            prob; f = CPMFunction(
-                gg_delta_H; temperature = gg_temperature,
-                phases = Phases(; after_mcs = (host,))
-            )
+        @test e isa EnsembleBatched && e.fallback && e.auto
+        @test CP._auto_order_refusal(prob.f) === nothing
+        model(; kw...) = remake(
+            prob; f = CPMFunction(gg_delta_H; temperature = gg_temperature, kw...)
         )
-        @test CP._default_ensemble(
-            EnsembleProblem(hprob), cb_alg, BatchDevice(),
-            (; trajectories = 4)
-        ) isa EnsembleThreads
+        ddef(q) = CP._default_ensemble(
+            EnsembleProblem(q), cb_alg, BatchDevice(), (; trajectories = 4)
+        )
+        field = Phases(; after_mcs = (stub_field_phase(),))
+        @test CP._batch_phase_refusal(field) === nothing      # explicit: permissive
+        lc = Lifecycle((st, p, ctx, key, mcs, c) -> EVENT_NONE)
+        batched = Phases(; mcs = (Repeat(2, ((site,), SweepPhase())), LifecyclePhase()))
+        for (name, q) in (
+                "host phase" => model(; phases = Phases(; after_mcs = (host,))),
+                "field phase" => model(; phases = field),
+                "lifecycle" => model(; lifecycle = lc),
+            )
+            @testset "$name" begin
+                @test CP._auto_order_refusal(q.f) !== nothing
+                @test ddef(q) isa EnsembleThreads
+            end
+        end
+        @test occursin("FieldPhase", CP._auto_order_refusal(model(; phases = field).f))
+        @test occursin("lifecycle", CP._auto_order_refusal(model(; lifecycle = lc).f))
+        @test ddef(model(; phases = batched)) isa EnsembleBatched
     end
 end

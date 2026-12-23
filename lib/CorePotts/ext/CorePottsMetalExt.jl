@@ -25,12 +25,13 @@ end
 
 # Batched ensembles (ensembles.jl), as on ROCm: the arena's arrays are views of its
 # memory, and a device array moves by a byte offset to another replica's record. Untested:
-# written without a Mac.
+# written without a Mac, so a Metal ensemble batches only with an explicit
+# `EnsembleBatched()` (no `_auto_batched_supported` method).
 CorePotts._arena_supported(::MetalBackend) = true
 function CorePotts._arena_slice_array(
         arena::Metal.MtlArray{UInt8, 1}, ::Type{T}, dims::Dims, off::Int
     ) where {T}
-    return Metal.GPUArrays.derive(T, arena, dims, div(off, sizeof(T)))
+    return Metal.GPUArrays.derive(T, arena, dims, div(off, CorePotts._esize(T)))
 end
 @inline function CorePotts._slice_device_array(
         a::Metal.MtlDeviceArray{T, N, A}, off::Int

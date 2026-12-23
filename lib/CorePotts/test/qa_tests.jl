@@ -36,6 +36,9 @@ const COREPOTTS_NONPUBLIC_QUALIFIED = (
     # sweep's context without `contact_counts`, and the walk hooks' arguments without the
     # walk's own, `_walk_unshared`), so a launch builds it with no allocation
     :structdiff,
+    # Base.aligned_sizeof: an array element's stride, the size of an arena array of a
+    # batched ensemble (`_esize`)
+    :aligned_sizeof,
     # Adapt's documented struct-adaptor macro; Adapt declares no public API
     Symbol("@adapt_structure"),
     # Atomix's documented atomics (GPU-portable); not declared public

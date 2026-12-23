@@ -104,9 +104,45 @@ extensions (ROCm, Metal) say so. The CPU does not batch: `SequentialCPM` under
 """
 _arena_supported(backend) = false
 
+"""
+    _auto_batched_supported(backend) -> Bool
+
+Whether `solve(ens, CheckerboardCPM(); backend)` without an ensemble algorithm may batch on
+`backend`: the device extensions whose batches are tested say so (ROCm). A backend with an
+arena but no tested batch (Metal) batches only with an explicit `EnsembleBatched()`.
+"""
+_auto_batched_supported(backend) = false
+
+"""
+    _device_free_memory(backend) -> Union{Int, Nothing}
+
+The free device memory of `backend` in bytes, or `nothing` without a query (the device
+extensions add one: ROCm).
+"""
+_device_free_memory(backend) = nothing
+
+"""The most replicas in one batch: past it, more replicas do not fill the device more."""
+const BATCH_REPLICA_MAX = 512
+
+"""
+    _batch_replica_max(free, S, cap) -> Int
+
+The most replicas of `S` bytes each in one batch: `cap` when it is positive, else
+`BATCH_REPLICA_MAX`; and at most half of the `free` device memory (when it is known) in
+the arena. At least one.
+"""
+function _batch_replica_max(free, S::Integer, cap::Integer)
+    n = cap > 0 ? Int(cap) : BATCH_REPLICA_MAX
+    free === nothing || (n = min(n, fld(Int(free) ÷ 2, max(Int(S), 1))))
+    return max(n, 1)
+end
+
+# The size of an element of `T` in an array (its stride)
+_esize(::Type{T}) where {T} = Base.aligned_sizeof(T)
+
 # The alignment of an array of `T` in the arena: 256 bytes, and a whole number of elements
 # from the arena's start, so the array is the arena's memory at an element offset
-_arena_align(::Type{T}) where {T} = lcm(256, max(sizeof(T), 1))
+_arena_align(::Type{T}) where {T} = lcm(256, max(_esize(T), 1))
 
 """
     _ArenaAlloc(arena, base, record)
@@ -133,7 +169,7 @@ function _arena_take!(a::_ArenaAlloc, ::Type{T}, dims::Dims) where {T}
     )
     al = _arena_align(T)
     off = cld(a.used, al) * al
-    nb = prod(dims; init = 1) * sizeof(T)
+    nb = prod(dims; init = 1) * _esize(T)
     a.record > 0 && off + nb > a.record && throw(
         _BatchIneligible(
             "a trajectory needs more device memory than the first ($(off + nb) bytes \
@@ -172,10 +208,11 @@ end
 
 The arena's memory from byte `off` as an array of `T` and size `dims`: the device
 extensions derive an array of the backend's own type (`GPUArrays.derive`, `off` a
-multiple of `T`'s size). On the host, a reinterpreted view (for tests of the layout).
+multiple of `T`'s element size, `_esize`). On the host, a reinterpreted view (for tests
+of the layout).
 """
 function _arena_slice_array(arena::Array{UInt8}, ::Type{T}, dims::Dims, off::Int) where {T}
-    v = view(arena, (off + 1):(off + prod(dims; init = 1) * sizeof(T)))
+    v = view(arena, (off + 1):(off + prod(dims; init = 1) * _esize(T)))
     return reshape(reinterpret(T, v), dims)
 end
 
@@ -230,13 +267,30 @@ Each trajectory is the run that `EnsembleThreads()` makes, with its own random s
 model whose copies read cells that other work items write is not repeatable on a device
 (D-370), so such a trajectory can differ from a solo run of it in individual copies.
 
-`solve(ens, CheckerboardCPM(); backend)` without an ensemble algorithm uses
-`EnsembleBatched(; fallback = true)` on a device when the ensemble has at least two
-trajectories and no callback or host phase.
+A phase without a batched form (a field phase, a lifecycle, a conversion, a cell
+reduction) runs once per trajectory, one after another. Such a model can run slower in a
+batch than with `EnsembleThreads()`.
+
+`solve(ens, CheckerboardCPM(); backend)` without an ensemble algorithm batches only when
+the whole MCS order batches: on ROCm (Metal is untested and needs an explicit
+`EnsembleBatched()`), with at least two trajectories, no callback, and only sweeps and
+site, cell, model, copy and history phases that batch (no active lifecycle). Every other
+ensemble runs with `EnsembleThreads()`.
+
+A batch holds at most `$(BATCH_REPLICA_MAX)` trajectories, and at most as many as half of
+the free device memory holds (ROCm). A larger set of trajectories (SciMLBase's
+`batch_size`) runs as consecutive batches, in order; `output_func`, `reduction` and
+`batch_size` see the trajectories as without the split.
+
+When a trajectory ends early (a failed status, `maxiters`), the batch stops, and the
+other trajectories finish their runs concurrently, one task each, as with
+`EnsembleThreads()`.
 
 # Keywords
 - `fallback = false`: with `true`, an ensemble that cannot batch runs with
   `EnsembleThreads()`; with `false` it throws an `ArgumentError` that names the reason.
+  The check builds the trajectories first, so a fallback calls `prob_func` and `rng_func`
+  again for the trajectories that it had already built.
 
 # Examples
 ```julia
@@ -253,8 +307,12 @@ See also [`CheckerboardCPM`](@ref).
 """
 struct EnsembleBatched <: SciMLBase.BasicEnsembleAlgorithm
     fallback::Bool
+    # private: the default's choice (a batch only when the whole MCS order batches), and
+    # the most replicas in one batch (0: `BATCH_REPLICA_MAX` and the device memory)
+    auto::Bool
+    cap::Int
 end
-EnsembleBatched(; fallback::Bool = false) = EnsembleBatched(fallback)
+EnsembleBatched(; fallback::Bool = false) = EnsembleBatched(fallback, false, 0)
 
 """How a phase runs in a batch: `:batched` (one launch for every replica), `:replica` (once
 per replica, on its own arrays) or `:refuse` (no batch: the phase runs on the host). A
@@ -305,6 +363,37 @@ function _entry_refusal(e::Tuple)
     return nothing
 end
 
+# The reason the default does not batch the MCS order of `f` (its phases, its lifecycle),
+# or `nothing`: every entry must batch (a sweep, a phase of `:batched` kind, a `Repeat` of
+# them, a lifecycle entry only without a lifecycle)
+function _auto_order_refusal(f)
+    for e in f.phases.mcs
+        r = _auto_entry_refusal(e, f.lifecycle)
+        r === nothing || return r
+    end
+    return nothing
+end
+_auto_entry_refusal(e, lifecycle) = "the MCS entry $(nameof(typeof(e))) does not batch"
+_auto_entry_refusal(::SweepPhase, lifecycle) = nothing
+_auto_entry_refusal(::LifecyclePhase, ::Nothing) = nothing
+function _auto_entry_refusal(::LifecyclePhase, lifecycle)
+    return "the lifecycle runs once per trajectory"
+end
+function _auto_entry_refusal(e::Repeat, lifecycle)
+    for x in e.entries
+        r = _auto_entry_refusal(x, lifecycle)
+        r === nothing || return r
+    end
+    return nothing
+end
+function _auto_entry_refusal(e::Tuple, lifecycle)
+    for ph in e
+        _batch_phase_kind(ph) === :batched ||
+            return "the phase $(nameof(typeof(ph))) runs once per trajectory"
+    end
+    return nothing
+end
+
 # the reason an integrator (the sizing run's) prevents a batch, or `nothing`
 function _batch_integ_refusal(ig::PottsIntegrator)
     isempty(ig.callbacks) ||
@@ -319,21 +408,24 @@ function _batch_integ_refusal(ig::PottsIntegrator)
 end
 
 """
-The ensemble that `solve(ens, alg; backend)` runs without an ensemble algorithm:
-`EnsembleBatched(; fallback = true)` for a `CheckerboardCPM` ensemble of at least two
-trajectories on a device with batch support and without callbacks or host phases;
-`EnsembleThreads()` otherwise.
+The ensemble that `solve(ens, alg; backend)` runs without an ensemble algorithm: a
+batch (`EnsembleBatched` with `fallback` and `auto`) for a `CheckerboardCPM` ensemble of
+at least two trajectories on a device whose batches are tested
+(`_auto_batched_supported`), without callbacks, and whose whole MCS order batches
+(`_auto_order_refusal`); `EnsembleThreads()` otherwise. In a batch, `auto` also needs the
+phases to run as batched launches (`_EnsembleBatch.phases`), else it falls back.
 """
 function _default_ensemble(prob, alg, backend, kw::NamedTuple)
     alg isa CheckerboardCPM || return EnsembleThreads()
     get(kw, :trajectories, 1) >= 2 || return EnsembleThreads()
     _batch_backend_refusal(backend) === nothing || return EnsembleThreads()
+    _auto_batched_supported(backend) || return EnsembleThreads()
     _batch_kwargs_refusal(kw) === nothing || return EnsembleThreads()
     p = prob.prob
     p isa PottsProblem || return EnsembleThreads()
     _batch_kwargs_refusal(p.kwargs) === nothing || return EnsembleThreads()
-    _batch_phase_refusal(p.f.phases) === nothing || return EnsembleThreads()
-    return EnsembleBatched(; fallback = true)
+    _auto_order_refusal(p.f) === nothing || return EnsembleThreads()
+    return EnsembleBatched(true, true, 0)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -361,18 +453,24 @@ mutable struct _EnsembleBatch{I, A, K, PS}
 end
 
 """
-    _batch_build(probs, alg; backend, kwargs...) -> _EnsembleBatch
-    _batch_build(next, R, alg; backend, kwargs...) -> _EnsembleBatch
+    _batch_build(probs, alg; backend, whole = false, cap = 0, kwargs...) -> _EnsembleBatch
+    _batch_build(next, R, alg; backend, whole = false, cap = 0, kwargs...) -> _EnsembleBatch
 
-The batch of the problems `probs` (or of the `R` problems `next(k)` returns, with its extra
-`init` keywords: `next(k) = (prob_k, kw_k)`, called once for each `k` in order), each
-initialized with `init(prob, alg; backend, kwargs...)`. Throws a `_BatchIneligible` that
-names the reason when they cannot batch.
+The batch of the problems `probs` (or of the first of the `R` problems `next(k)` returns,
+with its extra `init` keywords: `next(k) = (prob_k, kw_k)`, called once for each `k` in
+order), each initialized with `init(prob, alg; backend, kwargs...)`. The batch holds the
+first `_batch_replica_max(free, S, cap)` of them (S the record size, `free` the free
+device memory), all `R` when they fit. Throws a `_BatchIneligible` that names the reason
+when they cannot batch; with `whole`, also when a phase of the MCS order would run once
+per trajectory (`_auto_order_refusal`, `_EnsembleBatch.phases`).
 """
 function _batch_build(probs::AbstractVector, alg; backend = CPU(), kwargs...)
     return _batch_build(k -> (probs[k], (;)), length(probs), alg; backend, kwargs...)
 end
-function _batch_build(next::F, R::Int, alg; backend = CPU(), kwargs...) where {F}
+function _batch_build(
+        next::F, R::Int, alg; backend = CPU(), whole::Bool = false, cap::Int = 0,
+        kwargs...
+    ) where {F}
     R >= 1 || throw(ArgumentError("a batch needs at least one trajectory"))
     (r = _batch_backend_refusal(backend)) === nothing || throw(_BatchIneligible(r))
     alg isa CheckerboardCPM || throw(_BatchIneligible("only `CheckerboardCPM` batches"))
@@ -380,6 +478,7 @@ function _batch_build(next::F, R::Int, alg; backend = CPU(), kwargs...) where {F
     (r = _batch_kwargs_refusal(kw)) === nothing || throw(_BatchIneligible(r))
     prob1, kw1 = next(1)
     (r = _batch_phase_refusal(prob1.f.phases)) === nothing || throw(_BatchIneligible(r))
+    whole && (r = _auto_order_refusal(prob1.f)) !== nothing && throw(_BatchIneligible(r))
     # trajectory 1 with plain arrays measures the record (no random draw, no save)
     plan = _ArenaAlloc(nothing, 0, 0)
     sizing = init(
@@ -388,6 +487,7 @@ function _batch_build(next::F, R::Int, alg; backend = CPU(), kwargs...) where {F
     )
     (r = _batch_integ_refusal(sizing)) === nothing || throw(_BatchIneligible(r))
     S = _arena_record(plan)
+    R = min(R, _batch_replica_max(_device_free_memory(backend), S, cap))
     arena = KernelInterface.zeros(backend, UInt8, R * S)
     rec(k) = _ArenaAlloc(arena, (k - 1) * S, S)
     ig1 = init(prob1, alg; kw..., kw1..., backend, _arena = rec(1))
@@ -400,7 +500,12 @@ function _batch_build(next::F, R::Int, alg; backend = CPU(), kwargs...) where {F
         )
         push!(integs, ig)
     end
-    return _batch_check(integs, arena, S, backend)
+    B = _batch_check(integs, arena, S, backend)
+    whole && !B.phases && throw(
+        _BatchIneligible("the phases run once per trajectory (their context holds arrays \
+            outside the arena)")
+    )
+    return B
 end
 
 function _batch_check(integs::Vector{I}, arena, S, backend) where {I}
@@ -472,9 +577,11 @@ end
 # arena) each phase runs once per replica.
 function _batch_phases_ok(integs, m, kernel)
     conv(ig) = _argconvert(kernel, (; st = ig.state, ctx = ig.ctx))
+    # a context that does not convert to device form (a host array) does not batch
     a1 = try
         conv(first(integs))
-    catch
+    catch err
+        err isa Union{MethodError, ArgumentError} || rethrow()
         return false
     end
     isbits(a1) || return false
@@ -658,9 +765,10 @@ end
     _batch_solve!(B::_EnsembleBatch) -> Vector{PottsSolution}
 
 Run the batch to its end: batched MCS while every trajectory runs on, then each one to
-its own end as `solve!` does (a trajectory whose run ended early, by a failed status
-or `maxiters`, leaves the batch, and the others finish one after another), with the end
-of the run of each.
+its own end as `solve!` does, with the end of the run of each. When a trajectory's run
+ends early (a failed status, `maxiters`), the batch stops: after a device wait, the
+trajectories finish concurrently, one task each, as with `EnsembleThreads()` (each
+writes only its own record of the arena).
 """
 function _batch_solve!(B::_EnsembleBatch)
     integs = B.integs
@@ -676,7 +784,20 @@ function _batch_solve!(B::_EnsembleBatch)
         kerr === nothing && rethrow()
     end
     kerr === nothing || throw(kerr)
-    return map(solve!, integs)
+    # every trajectory at its final stop: only the end of each run is left
+    _batch_running(integs) && return map(solve!, integs)
+    # the batch's launches are on this task's queue; the tasks wait on their own
+    _device_wait(ig1.backend)
+    tasks = map(ig -> Threads.@spawn(solve!(ig)), integs)
+    return map(_fetch_unwrapped, tasks)
+end
+function _fetch_unwrapped(t::Task)
+    try
+        return fetch(t)
+    catch err
+        err isa TaskFailedException && throw(err.task.exception)
+        rethrow()
+    end
 end
 function _batch_running(integs)
     for ig in integs
@@ -713,8 +834,9 @@ function _output(prob, sol, ctx)
     return (x, false)
 end
 
-# The trajectories `II` as one batch (or, past a refusal, as `EnsembleThreads()` with
-# `fallback = true`); the outputs of `output_func`, a requested rerun as a solo run.
+# The trajectories `II` as consecutive batches of at most `_batch_replica_max` replicas, in
+# order (or, past a refusal, as `EnsembleThreads()` with `fallback = true`); the outputs
+# of `output_func`, a requested rerun as a solo run.
 function SciMLBase.solve_batch(
         prob::SciMLBase.AbstractEnsembleProblem, alg::AbstractCPMAlgorithm,
         ens::EnsembleBatched, II, pmap_batch_size, ensemble_rng_state;
@@ -730,7 +852,9 @@ function SciMLBase.solve_batch(
     # trajectory reseeds before a rerun runs
     snaps = Vector{Any}(undef, R)
     function next(k)
-        k > 1 && (snaps[k - 1] = _rng_snapshot(ctxs[k - 1].rng))
+        if k > 1 && !isassigned(snaps, k - 1)
+            snaps[k - 1] = _rng_snapshot(ctxs[k - 1].rng)
+        end
         i = II[k]
         seed = sim_seeds === nothing ? nothing : sim_seeds[i]
         rng = rng_func(EnsembleContext(i, 1, worker_id, seed, nothing, master))
@@ -739,37 +863,57 @@ function SciMLBase.solve_batch(
         base = prob.safetycopy ? deepcopy(prob.prob) : prob.prob
         return prob.prob_func(base, ctx), _trajectory_kwargs(mode, rng, seed, ctx, kw)
     end
-    B = try
-        _batch_build(next, R, alg; kw...)
-    catch err
-        err isa _BatchIneligible || rethrow()
-        ens.fallback && return SciMLBase.solve_batch(
-            prob, alg, EnsembleThreads(), II, pmap_batch_size, ensemble_rng_state;
-            worker_id, kwargs...
-        )
-        throw(
-            ArgumentError(
-                "EnsembleBatched: $(err.msg); run this ensemble with `EnsembleThreads()` \
-                    (or `EnsembleBatched(; fallback = true)`)"
+    outs = Vector{Any}(undef, R)
+    lo = 1
+    while lo <= R
+        B = try
+            _batch_build(
+                k -> next(lo + k - 1), R - lo + 1, alg; kw..., whole = ens.auto,
+                cap = ens.cap
             )
-        )
-    end
-    snaps[R] = _rng_snapshot(ctxs[R].rng)
-    @debug "EnsembleBatched: $R replicas of $(B.G) work items in one launch per MCS"
-    sols = _batch_solve!(B)
-    return map(1:R) do k
-        ctx = ctxs[k]
-        out, rerun = _output(prob, sols[k], ctx)
-        while rerun
-            ctx = EnsembleContext(
-                ctx.sim_id, ctx.repeat + 1, ctx.worker_id, ctx.sim_seed, snaps[k],
-                ctx.master_rng
+        catch err
+            err isa _BatchIneligible || rethrow()
+            ens.fallback || throw(
+                ArgumentError(
+                    "EnsembleBatched: $(err.msg); run this ensemble with \
+                        `EnsembleThreads()` (or `EnsembleBatched(; fallback = true)`)"
+                )
             )
-            base = prob.safetycopy ? deepcopy(prob.prob) : prob.prob
-            q = prob.prob_func(base, ctx)
-            tk = _trajectory_kwargs(mode, ctx.rng, ctx.sim_seed, ctx, kw)
-            out, rerun = _output(prob, solve(q, alg; kw..., tk...), ctx)
+            # the trajectories from `lo` on (a refusal comes at the first batch, before
+            # any trajectory ran, unless a later one differs from the first)
+            rest = SciMLBase.solve_batch(
+                prob, alg, EnsembleThreads(), II[lo:R], pmap_batch_size,
+                ensemble_rng_state; worker_id, kwargs...
+            )
+            outs[lo:R] .= rest
+            break
         end
-        out
+        n = length(B.integs)
+        hi = lo + n - 1
+        snaps[hi] = _rng_snapshot(ctxs[hi].rng)
+        @debug "EnsembleBatched: $n replicas of $(B.G) work items in one launch per MCS"
+        sols = _batch_solve!(B)
+        for k in lo:hi
+            sol = sols[k - lo + 1]
+            outs[k] = _batch_output(prob, alg, sol, ctxs[k], snaps[k], mode, kw)
+        end
+        lo = hi + 1
     end
+    return [x for x in outs]    # the outputs' own element type, as a `map` gives
+end
+
+# trajectory `ctx.sim_id`'s output, a requested rerun as a solo run from its random
+# stream after its `init` (`snap`)
+function _batch_output(prob, alg, sol, ctx, snap, mode, kw)
+    out, rerun = _output(prob, sol, ctx)
+    while rerun
+        ctx = EnsembleContext(
+            ctx.sim_id, ctx.repeat + 1, ctx.worker_id, ctx.sim_seed, snap, ctx.master_rng
+        )
+        base = prob.safetycopy ? deepcopy(prob.prob) : prob.prob
+        q = prob.prob_func(base, ctx)
+        tk = _trajectory_kwargs(mode, ctx.rng, ctx.sim_seed, ctx, kw)
+        out, rerun = _output(prob, solve(q, alg; kw..., tk...), ctx)
+    end
+    return out
 end

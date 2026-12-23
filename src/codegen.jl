@@ -2567,7 +2567,8 @@ struct _AdaptiveODE{F, A, K, R}
     lock::ReentrantLock
 end
 
-# an adaptive solve runs on the host: an ensemble with one does not batch (`EnsembleBatched`)
+# an adaptive solve runs on the host: an ensemble with one does not batch
+# (`EnsembleBatched`)
 CorePotts._batch_phase_kind(::_AdaptiveODE) = :refuse
 
 function (ph::_AdaptiveODE)(st, p, ctx, key, mcs, backend)
