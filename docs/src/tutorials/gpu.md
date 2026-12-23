@@ -61,7 +61,8 @@ Apple GPUs have no double precision at all. Other GPUs are much faster in single
 
 ## Moving to the GPU
 
-1. Load the GPU package.
+1. Load the GPU package. Load it after Potts and PottsModels, as on this page. On AMD
+   GPUs, Potts caches its compiled code for this order, so the first problem compiles less.
 2. Pass its backend to `solve`.
 
 **GPU only** (not run when the documentation is built):

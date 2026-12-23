@@ -2727,8 +2727,16 @@ CorePotts.check_initializealg(::PottsModelInfo, a) = (_init_options(a); nothing)
 # `p`, `seed`, `replica`, `repeat`, `f` and `kwargs` (`nothing`: the problem's own, with
 # `kw`), which the defaults and the at-init phases of the new state read
 function CorePotts.remake_state(
-        info::PottsModelInfo, prob, u0::_SymbolicMap,
+        info::PottsModelInfo, @nospecialize(prob), u0::_SymbolicMap,
         kw = prob.kwargs; to = nothing
+    )
+    return _remake_state_map(info, prob, u0, kw, to)
+end
+# compiled once for every model: specialized on the problem and `to` it was 0.34 s of
+# compile at each model's first `remake(prob; u0 = op)`
+Base.@nospecializeinfer function _remake_state_map(
+        @nospecialize(info::PottsModelInfo), @nospecialize(prob), @nospecialize(u0),
+        @nospecialize(kw), @nospecialize(to)
     )
     # (`reinit!(integ, op)` gives no `to` and keeps only the state: no pre-init copy)
     keep = to !== nothing
@@ -2742,15 +2750,19 @@ function CorePotts.remake_state(
                     tspan)`)"
         )
     )
+    # (`getfield`: `to` is not specialized on, and a field read compiles nothing)
+    p, f, solvekw = getfield(to, :p), getfield(to, :f), getfield(to, :kwargs)
+    seed, replica = getfield(to, :seed), getfield(to, :replica)
+    repeat = getfield(to, :repeat)
     opd = _operating_point(getfield(info.csys, :sys), u0)
-    _check_remake_parameters(info, opd, to.p)
+    _check_remake_parameters(info, opd, p)
     # keep the old capacity and the old number of free slots (room for divisions)
     old = length(prob.u0.cell.kind)
     free = count(iszero, prob.u0.cell.volume)
     ncell = maximum(Int32.(get(opd, ownership, Int32[])); init = Int32(0))
-    values = _state_parameter_dict(info.csys, to.p)
+    values = _state_parameter_dict(info.csys, p)
     init = _init_options(get(kw, :initializealg, nothing))
-    key = CorePotts.RNGKey(to.seed, to.replica, to.repeat)
+    key = CorePotts.RNGKey(seed, replica, repeat)
     st = _ode_layout(
         _initial_state(
             info.csys, opd, info.T, max(old, ncell + free), values, init; key
@@ -2762,7 +2774,7 @@ function CorePotts.remake_state(
     else
         CorePotts.Drawn(_drawn_names(info.csys, opd))
     end
-    st = _host_init!(to.f, st, to.p, info.ctx, to.seed, to.replica, to.repeat, to.kwargs)
+    st = _host_init!(f, st, p, info.ctx, seed, replica, repeat, solvekw)
     return CorePotts.DrawnState(st, drawn)
 end
 
@@ -2775,7 +2787,9 @@ end
 # `0.3f0 / 11`); the parameters it reads must then hold their values in the remade problem.
 # A kind table's entries (`:J => [(:A, :B) => a0 / 3]`) count as such an entry when one of
 # them is an expression; only the given entries are compared (over the remade table).
-function _check_remake_parameters(mi::PottsModelInfo, opd, p)
+Base.@nospecializeinfer function _check_remake_parameters(
+        @nospecialize(mi::PottsModelInfo), @nospecialize(opd), @nospecialize(p)
+    )
     sys = getfield(mi.csys, :sys)
     ps = _p(sys, :parameters)
     values = _parameter_dict(mi.csys, p)

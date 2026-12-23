@@ -974,3 +974,32 @@ end
     @test on.pass
     @test !weak.pass                      # negative control: a 4× weaker term
 end
+
+# D-409: PottsAMDGPUExt and PottsModelsAMDGPUExt load their parent before AMDGPU, so their
+# caches hold the code that `using Potts, PottsModels, AMDGPU` invalidates. With AMDGPU
+# first in the extensions, the first model of such a session recompiled the symbolic
+# pipeline (construct, `mtkcompile`, `PottsProblem`). This item measures it in a fresh
+# process: 10.79 s on `main` `aeda02609`, before this order, and 0.07 s after (PR #334).
+@testitem "device: the first model after AMDGPU recompiles little (ROCm, D-409)" setup = [
+    GpuSetup,
+] tags = [:potts, :gpu, :device, :subprocess] begin
+    if PottsDevices.device_name() == "rocm"
+        @testset "device: the first model after AMDGPU recompiles little (ROCm, \
+            D-409)" begin
+            code = """
+            using Potts, PottsModels, AMDGPU
+            σ, kinds = graner_glazier_state()
+            Base.cumulative_compile_timing(true)
+            r0 = last(Base.cumulative_compile_time_ns())
+            sys = mtkcompile(GranerGlazier(; name = :gg))
+            u0 = [ownership => σ, kind => kinds]
+            PottsProblem(sys, u0, (0, 1); backend = ROCBackend())
+            print((last(Base.cumulative_compile_time_ns()) - r0) / 1.0e9)
+            """
+            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(@__DIR__) -e $code`
+            recompile = parse(Float64, read(cmd, String))
+            @info "recompile of the first model after AMDGPU (s)" recompile
+            @test recompile < 0.5
+        end
+    end
+end

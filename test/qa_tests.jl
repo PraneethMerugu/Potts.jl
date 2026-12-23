@@ -520,6 +520,35 @@ end
     end
 end
 
+# D-409: Symbolics loads before CEnum, which KernelAbstractions brings in through
+# GPUCompiler and LLVM, so CEnum's `>>` method does not invalidate the cached
+# `Symbolics.__init__`; GeometryBasics loads after the symbolic stack (D-138). Each check
+# loads one package in a fresh process; `Base.loaded_modules_array()` keeps the load order.
+@testitem "QA: Symbolics loads before CEnum (D-409, D-138)" setup = [QaSetup] tags = [
+    :potts, :qa, :subprocess,
+] begin
+    # the load positions of `names` (0: not loaded) after `load`, in a fresh process
+    function load_positions(load, names)
+        code = """
+        $load
+        mods = nameof.(Base.loaded_modules_array())
+        print(join((something(findfirst(==(n), mods), 0) for n in $(repr(names))), " "))
+        """
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(@__DIR__) -e $code`
+        return parse.(Int, split(read(cmd, String)))
+    end
+    @testset "QA: Symbolics loads before CEnum (D-409, D-138)" begin
+        names = (:Symbolics, :CEnum, :ModelingToolkitBase, :GeometryBasics)
+        sym, cenum, mtk, gb = load_positions("using Potts", names)
+        @test 0 < sym < cenum
+        @test 0 < mtk < gb
+        uuid = "8c13e429-a5cc-4e77-8f91-d2d1c866aeb6"
+        lpde = "Base.require(Base.PkgId(Base.UUID(\"$uuid\"), \"LatticePDE\"))"
+        sym, cenum = load_positions(lpde, names[1:2])
+        @test 0 < sym < cenum
+    end
+end
+
 @testitem "QA: Docs and extensions (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: Docs and extensions (Potts)" begin
         qa_api_docs(
