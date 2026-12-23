@@ -6,6 +6,8 @@
 using Test, Potts, CairoMakie, SciMLBase
 using Potts: CorePotts, LatticeFields, LatticePDE
 using CairoMakie: Makie
+# loaded here: `qa_explicit_imports` calls it from the world age of its caller
+using ExplicitImports: ExplicitImports
 include(joinpath(@__DIR__, "..", "shared", "qa_common.jl"))
 
 extension(parent, name) = Base.get_extension(parent, name)
@@ -38,8 +40,10 @@ end
         # the packages above export the same function
         @test Base.isexported(Potts, name) && getglobal(Potts, name) === f
         # the documentation is the stub's: a recipe adds "No docstring defined." without one
+        # (a comment between the docstring and `@recipe` detaches the docstring)
         text = string(Base.Docs.doc(Base.Docs.Binding(parent, name)))
-        @test occursin("# Arguments", text) && !occursin("No docstring defined", text)
+        @test (name, occursin("# Arguments", text)) == (name, true)
+        @test (name, occursin("No docstring defined", text)) == (name, false)
     end
     @test Makie.Plot{pottsplot} <: Makie.Plot && Makie.Plot{fieldplot} <: Makie.Plot
 end
@@ -64,9 +68,6 @@ end
     # only with the reason.
     makie_hooks = (
         :automatic, :Automatic,      # the sentinel of an attribute with no value
-        :convert_arguments,          # the conversion of a source for a plot type
-        :used_attributes,            # the keywords that a conversion takes
-        :plottype,                   # the default plot type of a source
         :preferred_axis_type,        # `Axis` or `Axis3`
         :preferred_axis_attributes,  # the aspect of a new axis
         :mixin_colormap_attributes, :mixin_generic_plot_attributes, # Makie's attributes
@@ -77,21 +78,18 @@ end
         :legendelements,             # the patch of a legend entry
         :show_data, :parent_scene, :position_on_plot, :update_tooltip_alignment!,
         # (the tooltip of `DataInspector`)
-        :data_limits, :boundingbox,  # the limits of the axis
-        :ResolveException,           # the wrapper of an error in a recipe (D-302)
+        # the argument types of Makie's conversions of a vector with a distribution or an
+        # ECDF, which `heatmap(sol, c)` must not be ambiguous with
+        :Distributions, :StatsBase,
         :CURRENT_FIGURE,             # reset after the precompile workload
         :update_state_before_display!,          # the workload draws without a backend
     )
-    # the extension depends on Makie alone, so it reaches the packages of Makie's own
-    # interface through it
-    through = (
-        Makie => Makie.ColorTypes, Makie => Makie.GeometryBasics,
-        Makie => Makie.ComputePipeline,
-    )
+    # the extension depends on Makie alone, so it reaches `Colorant` through it
+    through = (Makie => Makie.ColorTypes,)
     for (parent, name) in EXTENSIONS
         qa_explicit_imports(
-            extension(parent, name); nonpublic_explicit = makie_hooks,
-            nonpublic_qualified = makie_hooks, owner_skip = through
+            extension(parent, name); nonpublic_qualified = makie_hooks,
+            owner_skip = through
         )
     end
 end
@@ -100,7 +98,6 @@ end
     :makie,
 ] begin
     using .MakieQA: EXTENSIONS, extension, Makie, SciMLBase, CorePotts, LatticeFields
-    using Aqua: Aqua
     exts = [extension(parent, name) for (parent, name) in EXTENSIONS]
     sciml = Base.get_extension(SciMLBase, :SciMLBaseMakieExt)
     @test sciml isa Module
@@ -108,16 +105,7 @@ end
         Makie, SciMLBase, sciml, CorePotts, LatticeFields, exts...; recursive = true
     )
     of_ours(m) = parentmodule(m) in exts
-    # A conversion of a solution for every plot type is ambiguous with Makie's conversions
-    # of any argument for one plot type (`qqnorm(sol)`). SciMLBase's recipe has the same
-    # pairs for every solution, so they are not ours to resolve.
-    recipe = Aqua.Piracy.all_methods(sciml)
-    inherited(m) = any(s -> Base.isambiguous(s, m), recipe)
-    ambiguous = filter(found) do (a, b)
-        (of_ours(a) || of_ours(b)) || return false
-        of_ours(a) && of_ours(b) && return true
-        return !inherited(of_ours(a) ? b : a)
-    end
+    ambiguous = filter(((a, b),) -> of_ours(a) || of_ours(b), found)
     isempty(ambiguous) || @error "ambiguous methods" ambiguous
     @test isempty(ambiguous)
     # control: the search finds a planted pair
