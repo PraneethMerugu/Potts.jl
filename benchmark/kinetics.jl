@@ -109,67 +109,90 @@ end
 
 minimage(d, L) = d - L * round(d / L)
 
-function run_one(case, arm, seed)
-    σ0, kinds = case_state(case)
-    f = arm_clock(arm)
-    every, nmcs = round(Int, EVERY * f), round(Int, NMCS * f)
-    lat = Lattice(size(σ0))
-    prob = PottsProblem(
-        GRANER, initial_state(σ0, kinds), lat, (0, nmcs), graner_params();
-        contact = Moore(1), seed
-    )
-    alg = arm_alg(arm)
-    # (no saves; `save_everystep` only where `init` takes it, so that an older base runs
-    # this file)
-    nosave = if hasmethod(init, Tuple{typeof(prob), typeof(alg)}, (:save_everystep,))
-        (; save_everystep = false)
-    else
-        (;)
-    end
-    integ = init(prob, alg; save_start = false, save_end = false, nosave...)
-    st = integ.state
+mutable struct KineticsRecorder
+    const kinds::Vector{Int32}
+    const ncell::Int
+    const L1::Int
+    const L2::Int
+    const f::Float64
+    const every::Int
+    const burn_int::Int
+    const het0::Int
+    const prev::Matrix{Int32}
+    const cen::Tuple{Vector{Float64}, Vector{Float64}}
+    const pos::Tuple{Vector{Float64}, Vector{Float64}}
+    const vols::Vector{Vector{Int32}}
+    const pers::Vector{Vector{Int}}
+    const xs::Vector{Vector{Float64}}
+    const ys::Vector{Vector{Float64}}
+    const hets::Vector{Int}
+    changed::Int
+    counted::Int
+    t0::UInt64
+    wall::Float64
+end
+
+function make_recorder(σ0, kinds, f, every)
     ncell = length(kinds)
     L1, L2 = size(σ0)
-    prev = copy(st.ownership)
-    _, het0, cen = snapshot(st.ownership, kinds, ncell)
-    pos = (copy(cen[1]), copy(cen[2]))         # unwrapped centroids
-    vols, pers, xs, ys, hets = Vector{Int32}[],
-        Vector{Int}[], Vector{Float64}[], Vector{Float64}[], Int[]
-    changed, counted = 0, 0
-    wall = @elapsed for k in 1:nmcs
-        copyto!(prev, st.ownership)
-        step!(integ)
-        if k > BURN * f
-            changed += nchanged(st.ownership, prev)
-            counted += 1
-        end
-        if k % every == 0
-            per, het, c = snapshot(st.ownership, kinds, ncell)
-            for a in 1:2
-                pos[a] .+= minimage.(c[a] .- cen[a], a == 1 ? L1 : L2)
-                cen[a] .= c[a]
+    _, het0, cen = snapshot(σ0, kinds, ncell)
+    rec = KineticsRecorder(
+        kinds, ncell, L1, L2, f, every, floor(Int, BURN * f), het0,
+        copy(σ0), (copy(cen[1]), copy(cen[2])), (copy(cen[1]), copy(cen[2])),
+        Vector{Int32}[], Vector{Int}[], Vector{Float64}[], Vector{Float64}[], Int[],
+        0, 0, UInt64(0), 0.0
+    )
+    cb = DiscreteCallback(
+        (u, t, integ) -> true,
+        integ -> begin
+            k = integ.t
+            st = integ.state
+            if k > BURN * rec.f
+                rec.changed += nchanged(st.ownership, rec.prev)
+                rec.counted += 1
             end
-            push!(vols, copy(st.cell.volume))
-            push!(pers, per)
-            push!(hets, het)
-            push!(xs, copy(pos[1]))
-            push!(ys, copy(pos[2]))
-        end
-    end
-    obs = Dict{String, Float64}("committed" => f * changed / counted, "wall" => wall / NMCS)
+            if k >= rec.burn_int
+                copyto!(rec.prev, st.ownership)
+            end
+            if k % rec.every == 0
+                per, het, c = snapshot(st.ownership, rec.kinds, rec.ncell)
+                for a in 1:2
+                    rec.pos[a] .+= minimage.(c[a] .- rec.cen[a], a == 1 ? rec.L1 : rec.L2)
+                    rec.cen[a] .= c[a]
+                end
+                push!(rec.vols, copy(st.cell.volume))
+                push!(rec.pers, per)
+                push!(rec.hets, het)
+                push!(rec.xs, copy(rec.pos[1]))
+                push!(rec.ys, copy(rec.pos[2]))
+            end
+            return nothing
+        end;
+        save_positions = (false, false),
+        initialize = (c, u, t, integ) -> (rec.t0 = time_ns(); nothing),
+        finalize = (c, u, t, integ) -> (rec.wall = (time_ns() - rec.t0) * 1.0e-9; nothing)
+    )
+    return rec, cb
+end
+
+function finish_obs(rec::KineticsRecorder)
+    obs = Dict{String, Float64}(
+        "committed" => rec.f * rec.changed / rec.counted,
+        "wall" => rec.wall / NMCS
+    )
     for t in CHECKPOINTS
-        obs["H$(t)"] = hets[t ÷ EVERY] / het0
+        obs["H$(t)"] = rec.hets[t ÷ EVERY] / rec.het0
     end
-    keep = (BURN ÷ EVERY + 1):length(vols)
-    alive = [c for c in 1:ncell if all(v -> v[c] > 0, vols)]
-    v = [Float64(vols[s][c]) for s in keep for c in alive]
-    p = [Float64(pers[s][c]) for s in keep for c in alive]
+    keep = (BURN ÷ EVERY + 1):length(rec.vols)
+    alive = [c for c in 1:rec.ncell if all(v -> v[c] > 0, rec.vols)]
+    v = [Float64(rec.vols[s][c]) for s in keep for c in alive]
+    p = [Float64(rec.pers[s][c]) for s in keep for c in alive]
     obs["vol_mean"], obs["vol_sd"] = mean(v), std(v)
     obs["per_mean"], obs["per_sd"] = mean(p), std(p)
     # MSD over time origins in the stationary part, a linear fit over LAGS (labelled MCS)
     msd = map(LAGS) do l
         mean(
-            (xs[s + l][c] - xs[s][c])^2 + (ys[s + l][c] - ys[s][c])^2
+            (rec.xs[s + l][c] - rec.xs[s][c])^2 + (rec.ys[s + l][c] - rec.ys[s][c])^2
                 for s in first(keep):(last(keep) - l) for c in alive
         )
     end
@@ -178,7 +201,7 @@ function run_one(case, arm, seed)
     # integrated autocorrelation time of each cell's volume, cut at the first non-positive
     # lag
     obs["tauV"] = mean(alive) do c
-        x = [Float64(vols[s][c]) for s in keep]
+        x = [Float64(rec.vols[s][c]) for s in keep]
         x .-= mean(x)
         v0 = sum(abs2, x)
         v0 == 0 && return 0.0
@@ -193,15 +216,47 @@ function run_one(case, arm, seed)
     return obs
 end
 
+function run_arm_seeds(case, arm, seeds)
+    σ0, kinds = case_state(case)
+    f = arm_clock(arm)
+    every, nmcs = round(Int, EVERY * f), round(Int, NMCS * f)
+    lat = Lattice(size(σ0))
+    prob = PottsProblem(
+        GRANER, initial_state(σ0, kinds), lat, (0, nmcs), graner_params();
+        contact = Moore(1)
+    )
+    alg = arm_alg(arm)
+    # (no saves; `save_everystep` only where `solve` takes it, so that an older base runs
+    # this file)
+    nosave = if hasmethod(init, Tuple{typeof(prob), typeof(alg)}, (:save_everystep,))
+        (; save_everystep = false)
+    else
+        (;)
+    end
+    recs = Vector{KineticsRecorder}(undef, length(seeds))
+    ens = EnsembleProblem(
+        prob;
+        prob_func = (q, ctx) -> begin
+            rec, cb = make_recorder(σ0, kinds, f, every)
+            recs[ctx.sim_id] = rec
+            return remake(q; seed = seeds[ctx.sim_id], callback = cb)
+        end,
+        output_func = (sol, ctx) -> (finish_obs(recs[ctx.sim_id]), false)
+    )
+    return solve(
+        ens, alg; trajectories = length(seeds), save_start = false, save_end = false,
+        nosave...
+    ).u
+end
+
+run_one(case, arm, seed) = only(run_arm_seeds(case, arm, [seed]))
+
 outfile(out, case, arm) = joinpath(out, "$(case)_$(arm).tsv")
 
 function run_arm(case, arm, nseeds, out)
     mkpath(out)
     run_one(case, arm, arm_seed(arm, 0))      # compile outside the timed runs
-    res = Vector{Dict{String, Float64}}(undef, nseeds)
-    Threads.@threads :dynamic for i in 1:nseeds
-        res[i] = run_one(case, arm, arm_seed(arm, i))
-    end
+    res = run_arm_seeds(case, arm, [arm_seed(arm, i) for i in 1:nseeds])
     cols = sort(collect(keys(res[1])))
     open(outfile(out, case, arm), "w") do io
         println(io, join(vcat("seed", cols), '\t'))

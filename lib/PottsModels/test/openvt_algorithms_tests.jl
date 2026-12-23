@@ -91,26 +91,17 @@ end
 function by_metric(ms)
     return Dict(k => [Float64(m[k]) for m in ms] for k in keys(first(ms)))
 end
-# one arm: `alg` on `seeds`; SequentialCPM runs one seed per thread, CheckerboardCPM uses
-# the threads itself
 function mono_arm(alg, seeds; α = 1.0, T = Float64, kw...)
     prob = mono_prob(; α, T)
-    ms = Vector{Dict{String, Float64}}(undef, length(seeds))
-    run(j) = (
-        ms[j] = mono_metrics(
-            solve(
-                remake(prob; seed = seeds[j]), alg; saveat = MONO_SAVES,
-                save_start = false, kw...
-            )
-        )
+    ens = EnsembleProblem(
+        prob;
+        prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id]),
+        output_func = (sol, ctx) -> (mono_metrics(sol), false)
     )
-    if alg isa SequentialCPM
-        Threads.@threads for j in eachindex(seeds)
-            run(j)
-        end
-    else
-        foreach(run, eachindex(seeds))
-    end
+    ms = solve(
+        ens, alg; trajectories = length(seeds), saveat = MONO_SAVES,
+        save_start = false, kw...
+    ).u
     return by_metric(ms)
 end
 mono_seeds(arm) = 372_000 + 1000arm .+ (1:MONO_N)
@@ -133,23 +124,19 @@ function chain_T(alg, seeds; λ = 2.0)
         (0, CHAIN_BURNIN + CHAIN_TMAX); seed = 1
     )
     saves = CHAIN_BURNIN:(CHAIN_BURNIN + CHAIN_TMAX)
-    T = Vector{Float64}(undef, length(seeds))
-    run(j) = begin
-        sol = solve(
-            remake(prob; seed = seeds[j]), alg; saveat = saves, save_start = false,
-            callback = openvt_release(CHAIN_BURNIN)
-        )
-        w = [ALG_A.chain_width(Array(u.ownership)) for u in sol.u]
-        tc = ALG_A.crossing_time(collect(0:CHAIN_TMAX), w, 9.0)
-        T[j] = tc === nothing ? NaN : tc
-    end
-    if alg isa SequentialCPM
-        Threads.@threads for j in eachindex(seeds)
-            run(j)
+    ens = EnsembleProblem(
+        prob;
+        prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id]),
+        output_func = (sol, ctx) -> begin
+            w = [ALG_A.chain_width(Array(u.ownership)) for u in sol.u]
+            tc = ALG_A.crossing_time(collect(0:CHAIN_TMAX), w, 9.0)
+            return (tc === nothing ? NaN : Float64(tc), false)
         end
-    else
-        foreach(run, eachindex(seeds))
-    end
+    )
+    T = solve(
+        ens, alg; trajectories = length(seeds), saveat = saves, save_start = false,
+        callback = openvt_release(CHAIN_BURNIN)
+    ).u
     return Dict("T" => T)
 end
 chain_seeds(arm) = 373_000 + 1000arm .+ (1:CHAIN_N)

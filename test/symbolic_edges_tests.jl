@@ -49,10 +49,19 @@
             )
         end
         @test worst < 1.0e-9
-        ds = map(1:4) do seed
-            u = solve(remake(prob; seed), CheckerboardCPM()).u[end]
-            CorePotts.centroid_distance(Float64, u.cell, prob.lattice, 1, 2)
-        end
+        ds = solve(
+            EnsembleProblem(
+                prob;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> (
+                    CorePotts.centroid_distance(
+                        Float64, sol.u[end].cell, prob.lattice, 1, 2
+                    ),
+                    false,
+                )
+            ),
+            CheckerboardCPM(); trajectories = 4, save_start = false
+        ).u
         # relaxes from 25 to the rest length
         @test abs(sum(ds) / 4 - 12.0) < 2.5
 

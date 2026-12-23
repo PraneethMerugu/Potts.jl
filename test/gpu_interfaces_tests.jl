@@ -63,10 +63,11 @@
         ]
     end
     @testset "the store against a rebuild from σ at each save" begin
-        for seed in 1:3
-            sol = solve(
-                remake(dev; seed), CheckerboardCPM(); backend, saveat = 0:5:20
-            )
+        ens = solve(
+            EnsembleProblem(dev; prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id)),
+            CheckerboardCPM(); backend, trajectories = 3, saveat = 0:5:20
+        )
+        for sol in ens.u
             @test Symbol(sol.retcode) === :Success
             @test length(sol.u) == 5
             for u in sol.u
@@ -108,8 +109,13 @@
                 T = Float32, track = (:energy_change,)
             )
             @test CorePotts._closed_pairs(d.relations.contact_pairs) === closed
-            return map(seeds) do seed
-                sol = solve(remake(d; seed), alg; backend, save_everystep = false)
+            sols = solve(
+                EnsembleProblem(
+                    d; prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id])
+                ),
+                alg; backend, trajectories = length(seeds), save_everystep = false
+            ).u
+            return map(sols) do sol
                 own = Array(sol.u[end].ownership)
                 edge = count(!=(0), own[[1, end], :]) + count(!=(0), own[:, [1, end]])
                 closed && @test edge > 0
@@ -145,19 +151,23 @@
             links = sum(g[1] for (_, _, g) in CorePotts.interface_pairs(Float64, u, ctx))
             return (total_energy(cpu, u), ε, Float64(links))
         end
-        run(p, alg, seed, α; kw...) = observe(
-            solve(
-                remake(p; seed, p = [:α => [0, α]]), alg; save_everystep = false, kw...
-            ).u[end]
-        )
+        function run_arm(p, alg, offset, α, n; kw...)
+            return solve(
+                EnsembleProblem(
+                    p;
+                    prob_func = (q, ctx) -> remake(
+                        q; seed = offset + ctx.sim_id, p = [:α => [0, α]]
+                    ),
+                    output_func = (sol, ctx) -> (observe(sol.u[end]), false)
+                ),
+                alg; trajectories = n, save_everystep = false, kw...
+            ).u
+        end
         N = 64
-        cpu_on = [run(cpu, CheckerboardCPM(), s, 1.5) for s in 1:N]
-        cpu_off = [run(cpu, CheckerboardCPM(), s, 0.0) for s in (N + 1):(2N)]
-        dev_on = [run(dev, CheckerboardCPM(), s, 1.5f0; backend) for s in 101:(100 + N)]
-        dev_half = [
-            run(dev, CheckerboardCPM(), s, 1.5f0 / sqrt(2.0f0); backend)
-                for s in 101:(100 + N)
-        ]
+        cpu_on = run_arm(cpu, CheckerboardCPM(), 0, 1.5, N)
+        cpu_off = run_arm(cpu, CheckerboardCPM(), N, 0.0, N)
+        dev_on = run_arm(dev, CheckerboardCPM(), 100, 1.5f0, N; backend)
+        dev_half = run_arm(dev, CheckerboardCPM(), 100, 1.5f0 / sqrt(2.0f0), N; backend)
         for k in 1:3
             x, y = getindex.(cpu_on, k), getindex.(cpu_off, k)
             effect = abs(mean(x) - mean(y))

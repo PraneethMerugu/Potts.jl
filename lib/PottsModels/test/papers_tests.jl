@@ -25,6 +25,19 @@ end
                 ), SequentialCPM(; proposal = Moore(1)); kw...
             )
         end
+        function sim_many(pars, nmcs, seeds; kw...)
+            prob = PottsProblem(
+                GranerGlazier(; name = :gg), [ownership => σ0, kind => k, pars...],
+                (0, nmcs)
+            )
+            return solve(
+                EnsembleProblem(
+                    prob; prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id])
+                ),
+                SequentialCPM(; proposal = Moore(1));
+                trajectories = length(seeds), kw...
+            ).u
+        end
         # boundary classes over periodic Moore bonds, each pair once
         function bonds(σ)
             n = Dict(:dd => 0, :ll => 0, :dl => 0, :dM => 0, :lM => 0)
@@ -71,8 +84,8 @@ end
 
         # light cells engulf the dark ones: dark–medium boundary below 0.003 by 10³ paper
         # MCS (PRE Fig. 13b; PRL Fig. 2b)
-        for seed in 1:3
-            σ = sim([], 16_000; seed).u[end].ownership
+        for sol in sim_many([], 16_000, 1:3; save_start = false)
+            σ = sol.u[end].ownership
             @test medium_fraction(σ, :dM) < 0.003 && radius_ratio(σ) < 0.75
         end
         # partial sorting (PRE §III E: J_ll = 11, J_dl = 14, T = 5) never forms the
@@ -80,27 +93,22 @@ end
         # engulfment)
         partial = [:J => [0 16 16; 16 2 14; 16 14 11], :T => 5.0]
         @test all(
-            s -> medium_fraction(
-                sim(partial, 10_000; seed = s).u[end].ownership, :dM,
-                partial
-            ) >
-                0.03,
-            1:3
+            sol -> medium_fraction(sol.u[end].ownership, :dM, partial) > 0.03,
+            sim_many(partial, 10_000, 1:3; save_start = false)
         )
         # checkerboard when heterotypic bonds are cheapest (PRE §III A, Fig. 8b): about half
         # of all boundaries (medium included) are heterotypic, twice the sorting run's share
         checker = [:J => [0 12 12; 12 8 6; 12 6 10]]
         @test all(
-            s -> hetero(sim(checker, 1000; seed = s).u[end].ownership, checker) >
-                0.45, 1:3
+            sol -> hetero(sol.u[end].ownership, checker) > 0.45,
+            sim_many(checker, 1000, 1:3; save_start = false)
         )
         # sorting is logarithmic in time (PRL Fig. 2a): heterotypic fraction linear in ln t
         # over 4–512 paper MCS (our 64-cell aggregate levels off near 0.18 after that; the
         # paper's 1000 cells keep sorting to 10⁴)
         ts = 16 .* [4, 8, 16, 32, 64, 128, 256, 512]
         H = zeros(length(ts))
-        for seed in 1:4
-            sol = sim([], ts[end]; seed, saveat = ts)
+        for sol in sim_many([], ts[end], 1:4; saveat = ts, save_start = false)
             H .+= [hetero(sol.u[findfirst(==(t), sol.t)].ownership) for t in ts] ./ 4
         end
         x = log.(ts)
@@ -134,8 +142,8 @@ end
         # expensive light–medium bonds reverse the layers: dark cells outside (PRE §III D,
         # Fig. 20)
         reversed = [:J => [0 16 30; 16 2 11; 30 11 14]]
-        rev = map(1:3) do seed
-            σ = sim(reversed, 4000; seed).u[end].ownership
+        rev = map(sim_many(reversed, 4000, 1:3; save_start = false)) do sol
+            σ = sol.u[end].ownership
             (medium_fraction(σ, :lM, reversed), radius_ratio(σ))
         end
         @test all(r -> r[1] < 0.005 && r[2] > 1.15, rev) && mean(last, rev) > 1.3
@@ -158,17 +166,20 @@ end
             return mod(atan(mean(sin.(θ)), mean(cos.(θ))) * G / 2π, G)
         end
         mi(a) = a - G * round(a / G)
-        function sim(pars, nmcs; seed)
+        function sim_ens(pars, nmcs, seeds)
             s = zeros(Int32, G, G)
             s[39:61, 39:61] .= 1                      # a 23² cell (area 529)
-            return solve(
-                PottsProblem(
-                    WortelAct(; name = :w, lattice = (G, G)), vcat(
-                        [ownership => s, kind => [:cell]],
-                        base, pars
-                    ), (0, nmcs); seed
-                ), SequentialCPM(; proposal = Moore(1)); saveat = 0:5:nmcs
+            prob = PottsProblem(
+                WortelAct(; name = :w, lattice = (G, G)),
+                vcat([ownership => s, kind => [:cell]], base, pars), (0, nmcs)
             )
+            return solve(
+                EnsembleProblem(
+                    prob; prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id])
+                ),
+                SequentialCPM(; proposal = Moore(1));
+                trajectories = length(seeds), saveat = 0:5:nmcs
+            ).u
         end
         # steps every 5 MCS
         function track(sol; burn = 20)
@@ -185,8 +196,9 @@ end
         end
         # speed and persistence rise together with λ_act (UCSP; Wortel 2021 Fig. 2B, C)
         runs = [
-            (λ, track(sim([:λ_act => λ, :max_act => 20.0], 1500; seed)))
-                for λ in (100.0, 200.0, 400.0) for seed in 1:4
+            (λ, track(sol))
+                for λ in (100.0, 200.0, 400.0)
+                for sol in sim_ens([:λ_act => λ, :max_act => 20.0], 1500, 1:4)
         ]
         m(λ, i) = mean(r[2][i] for r in runs if r[1] == λ)
         @test m(100.0, 1) < m(200.0, 1) < m(400.0, 1)
@@ -197,13 +209,13 @@ end
         # (Niculescu Fig. 4B)
         @test abs(
             mean(
-                track(sim([:λ_act => 0.0, :max_act => 20.0], 1500; seed))[2]
-                    for seed in 1:4
+                track(sol)[2]
+                    for sol in sim_ens([:λ_act => 0.0, :max_act => 20.0], 1500, 1:4)
             )
         ) < 0.1
         @test all(
-            seed -> track(sim([:λ_act => 10.0, :max_act => 20.0], 1500; seed))[3] <
-                10, 1:4
+            sol -> track(sol)[3] < 10,
+            sim_ens([:λ_act => 10.0, :max_act => 20.0], 1500, 1:4)
         )
         # amoeboid (max_act 20) moves along its long axis; keratocyte-like (max_act 80) is
         # wider than long in the direction of motion (Niculescu Figs. 4A, 5C)
@@ -235,14 +247,8 @@ end
             end
             return mean(angs), mean(elong)
         end
-        amoeboid = [
-            orientation(sim([:λ_act => 200.0, :max_act => 20.0], 2000; seed))
-                for seed in 1:4
-        ]
-        keratocyte = [
-            orientation(sim([:λ_act => 200.0, :max_act => 80.0], 2000; seed))
-                for seed in 1:4
-        ]
+        amoeboid = orientation.(sim_ens([:λ_act => 200.0, :max_act => 20.0], 2000, 1:4))
+        keratocyte = orientation.(sim_ens([:λ_act => 200.0, :max_act => 80.0], 2000, 1:4))
         @test mean(first, amoeboid) < 40 && mean(first, keratocyte) > 50
         @test mean(last, keratocyte) > mean(last, amoeboid)
     end
@@ -254,33 +260,50 @@ end
     :pottsmodels, :core,
 ] begin
     @testset "Akeeb, Marcus & Jiang (2026): leader/follower invasion" begin
-        function sim(;
+        function sim_batch(;
                 μ = 24.0, jlf = 2.0, pp = 0.5, nmcs = 150,
-                seed = 1, W = 99, H = 90, capacity = 1000
+                seeds = 1:4, W = 99, H = 90, capacity = 1000
             )
-            o = akeeb_state(; lattice = (W, H), pp, seed)
-            u = solve(
-                PottsProblem(
-                    AkeebInvasion(; name = :a, lattice = (W, H)), [
-                        o; :μ => μ;
-                        :J => akeeb_contacts(jlf)
-                    ],
-                    (0, nmcs); capacity, seed
-                ), SequentialCPM(; proposal = VonNeumann(1))
-            ).u[end]
-            return merge(
-                akeeb_metrics(u.ownership, u.cell.kind .== 1, length(o[2].second)),
-                core_singles(u.ownership)
+            o0 = akeeb_state(; lattice = (W, H), pp, seed = 1)
+            base = PottsProblem(
+                AkeebInvasion(; name = :a, lattice = (W, H)),
+                [o0; :μ => μ; :J => akeeb_contacts(jlf)], (0, nmcs); capacity
             )
+            ens = EnsembleProblem(
+                base;
+                prob_func = (q, ctx) -> begin
+                    seed_i = seeds[ctx.sim_id]
+                    return remake(
+                        q; u0 = akeeb_state(; lattice = (W, H), pp, seed = seed_i),
+                        seed = seed_i
+                    )
+                end,
+                output_func = (sol, ctx) -> begin
+                    u = sol.u[end]
+                    nc = something(findlast(>(0), sol.prob.u0.cell.volume), 0)
+                    return (
+                        merge(
+                            akeeb_metrics(u.ownership, u.cell.kind .== 1, nc),
+                            core_singles(u.ownership)
+                        ),
+                        false,
+                    )
+                end
+            )
+            return solve(
+                ens, SequentialCPM(; proposal = VonNeumann(1));
+                trajectories = length(seeds), save_start = false
+            ).u
         end
         # motility grades the invasion (the strongest correlate of invasive area in the
         # paper)
-        for seed in 1:3
-            y = [sim(; μ, seed).leader_mean_y for μ in (0.0, 15.0, 30.0)]
-            @test y[1] < y[2] < y[3]
+        by_mu = [sim_batch(; μ, seeds = 1:3) for μ in (0.0, 15.0, 30.0)]
+        for i in 1:3
+            @test by_mu[1][i].leader_mean_y < by_mu[2][i].leader_mean_y <
+                by_mu[3][i].leader_mean_y
         end
         # leader–follower adhesion decides collective vs single-cell escape
-        s(jlf) = [sim(; jlf, seed) for seed in 1:4]
+        s(jlf) = sim_batch(; jlf, seeds = 1:4)
         strong, mid, weak = s(-5.0), s(2.0), s(5.0)
         @test all(m -> m.singles == 0 && m.detached == 0, strong)
         # the paper's ordering: strong 0 < mid, and mid > 0 < weak. The old `>= 2` floor sat
@@ -296,10 +319,9 @@ end
         se_div = 16.4 / sqrt(n_full)
         band = (585.0 - 3.5 * se_div, 585.0 + 3.5 * se_div)
         @test band[1] <= 578 <= band[2]
-        full_runs = [
-            sim(; μ = 24.0, W = 500, H = 300, nmcs = 700, capacity = 4000, seed)
-                for seed in 1:n_full
-        ]
+        full_runs = sim_batch(;
+            μ = 24.0, W = 500, H = 300, nmcs = 700, capacity = 4000, seeds = 1:n_full
+        )
         @test band[1] <= mean(r -> r.divisions, full_runs) <= band[2]
         @test all(r -> 150 <= r.singles <= 300, full_runs)
         # a leader leads

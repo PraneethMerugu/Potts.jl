@@ -47,11 +47,11 @@
     backend = PottsDevices.device_backend()
     # region = 3: concurrent work items are 21 sites apart, more than any link or triple
     # spans, so no two copies in flight share a link or a triple (D-370)
-    for seed in 1:3
-        sol = solve(
-            remake(dev; seed), CheckerboardCPM(; region = 3); backend,
-            save_everystep = false
-        )
+    ens = solve(
+        EnsembleProblem(dev; prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id)),
+        CheckerboardCPM(; region = 3); backend, trajectories = 3, save_everystep = false
+    )
+    for (seed, sol) in enumerate(ens.u)
         @test Symbol(sol.retcode) === :Success
         dH = total_energy(host, sol.u[end]) - total_energy(host, sol.u[1])
         rel = (sol.stats.accepted_energy_change - dH) / abs(dH)

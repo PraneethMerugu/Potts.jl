@@ -12,23 +12,18 @@
         u = solve(prob, CheckerboardCPM(); backend).u[end]
         @test u.cell.volume == [count(==(c), u.ownership) for c in eachindex(kinds)]
         n_gg = max(8, required_n(sqrt(2) * 220.0, 800.0; alpha = 1.0e-3, power = 0.9))
-        xs = [
-            total_energy(
-                prob,
-                solve(remake(prob; seed), CheckerboardCPM(); save_start = false).u[end]
-            )
-                for seed in 1:n_gg
-        ]
-        ys = [
-            total_energy(
-                prob,
-                solve(
-                    remake(prob; seed), CheckerboardCPM(); backend,
-                    save_start = false
-                ).u[end]
-            )
-                for seed in 11:(10 + n_gg)
-        ]
+        gg_ens(p, offset) = EnsembleProblem(
+            remake(p; seed = 0);
+            prob_func = (q, ctx) -> remake(q; seed = offset + ctx.sim_id),
+            output_func = (sol, ctx) -> (total_energy(prob, sol.u[end]), false)
+        )
+        xs = solve(
+            gg_ens(prob, 0), CheckerboardCPM(); trajectories = n_gg, save_start = false
+        ).u
+        ys = solve(
+            gg_ens(prob, 10), CheckerboardCPM();
+            backend, trajectories = n_gg, save_start = false
+        ).u
         margin = 0.03 * abs(mean(xs))
         res = stat_accept(xs, ys; margin, alpha = 1.0e-3)
         @info "symbolic Graner H, CPU vs device" cpu = mean(xs) device = mean(
@@ -36,16 +31,10 @@
         ) z = res.statistic pvalue = res.pvalue
         @test res.pass
         # negative control: a wrong temperature is rejected
-        xs_hot = [
-            total_energy(
-                prob,
-                solve(
-                    remake(prob; seed, p = [:T => 50.0f0]), CheckerboardCPM();
-                    save_start = false
-                ).u[end]
-            )
-                for seed in 1:n_gg
-        ]
+        xs_hot = solve(
+            gg_ens(remake(prob; p = [:T => 50.0f0]), 0), CheckerboardCPM();
+            trajectories = n_gg, save_start = false
+        ).u
         @test !stat_accept(xs, xs_hot; margin, alpha = 1.0e-3).pass
         for (label, p) in (
                 (
@@ -131,12 +120,19 @@
             (0, 1000); T = Float32
         )
         n_spring = max(12, required_n(1.5, 2.0; alpha = 1.0e-3, power = 0.9))
-        ds = [
-            CorePotts.centroid_distance(
-                Float64, solve(remake(sp; seed), CheckerboardCPM(); backend).u[end].cell,
-                sp.lattice, 1, 2
-            ) for seed in 1:n_spring
-        ]
+        ds = solve(
+            EnsembleProblem(
+                sp;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> (
+                    CorePotts.centroid_distance(
+                        Float64, sol.u[end].cell, sp.lattice, 1, 2
+                    ),
+                    false,
+                )
+            ),
+            CheckerboardCPM(); backend, trajectories = n_spring, save_start = false
+        ).u
         @test stat_accept(ds; mu0 = 12.0, margin = 3.0, alpha = 1.0e-3).pass
         @test !stat_accept(ds; mu0 = 20.0, margin = 3.0, alpha = 1.0e-3).pass
         # model-scope updates run as a single-item kernel on the device
@@ -381,16 +377,25 @@ end
         @test eltype(mp.u0.cell.link_rest) == Float32 &&
             eltype(mp.u0.cell.link_len) == Float32
         n_ms = max(16, required_n(1.5, 1.9; alpha = 1.0e-3, power = 0.9))
-        d = map(1:n_ms) do seed
-            u = solve(remake(mp; seed), CheckerboardCPM(); backend).u[end]
-            @test Array(u.cell.volume) == [count(==(c), Array(u.ownership)) for c in 1:3]
-            # sweeps never touch links
-            @test Array(u.cell.links__bond) == mp.u0.cell.links__bond
-            (
-                CorePotts.centroid_distance(Float64, u.cell, mp.lattice, 1, 2),
-                CorePotts.centroid_distance(Float64, u.cell, mp.lattice, 2, 3),
-            )
-        end
+        ms_res = solve(
+            EnsembleProblem(
+                mp;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> begin
+                    u = sol.u[end]
+                    vol_ok = Array(u.cell.volume) ==
+                        [count(==(c), Array(u.ownership)) for c in 1:3]
+                    links_ok = Array(u.cell.links__bond) == mp.u0.cell.links__bond
+                    d12 = CorePotts.centroid_distance(Float64, u.cell, mp.lattice, 1, 2)
+                    d23 = CorePotts.centroid_distance(Float64, u.cell, mp.lattice, 2, 3)
+                    return ((vol_ok, links_ok, (d12, d23)), false)
+                end
+            ),
+            CheckerboardCPM(); backend, trajectories = n_ms, save_start = false
+        ).u
+        @test all(r -> r[1], ms_res)
+        @test all(r -> r[2], ms_res)
+        d = [r[3] for r in ms_res]
         @info "two relationships on the device" bond = mean(first.(d)) tether = mean(
             last.(d)
         )
@@ -409,27 +414,42 @@ end
     @testset "Akeeb invasion on the device (Float32) agrees with the CPU (Float64)" begin
         # A-77: leaders' mean height after 150 MCS (the invasion) and the trackers
         lat = (99, 60)
-        function leader_y(backend, T, seed)
-            op = PottsModels.akeeb_state(; lattice = lat, seed)
-            prob = PottsProblem(
+        function leader_ys(backend, T, offset, n_ak)
+            op0 = PottsModels.akeeb_state(; lattice = lat, seed = offset + 1)
+            base = PottsProblem(
                 PottsModels.AkeebInvasion(; name = :a, lattice = lat),
-                op, (0, 150); capacity = 1000, seed, T
+                op0, (0, 150); capacity = 1000, seed = 0, T
             )
-            u = solve(prob, CheckerboardCPM(; proposal = VonNeumann(1)); backend).u[end]
-            σ = Array(u.ownership)
-            kinds = Array(u.cell.kind)
-            vol = Array(u.cell.volume)
-            @test vol == [count(==(c), σ) for c in eachindex(vol)]
-            @test all(>(0), vol[1:length(op[2].second)])                    # no extinction
-            ys = [i[2] for i in CartesianIndices(σ) if σ[i] > 0 && kinds[σ[i]] == 1]
-            return mean(ys)
+            ens = EnsembleProblem(
+                base;
+                prob_func = (q, ctx) -> begin
+                    s = offset + ctx.sim_id
+                    op = PottsModels.akeeb_state(; lattice = lat, seed = s)
+                    return remake(q; u0 = op, seed = s)
+                end,
+                output_func = (sol, ctx) -> begin
+                    u = sol.u[end]
+                    σ = Array(u.ownership)
+                    kinds = Array(u.cell.kind)
+                    vol = Array(u.cell.volume)
+                    n_init = something(findlast(>(0), Array(sol.prob.u0.cell.volume)), 0)
+                    vol_ok = vol == [count(==(c), σ) for c in eachindex(vol)]
+                    alive_ok = all(>(0), vol[1:n_init])                    # no extinction
+                    ys = [i[2] for i in CartesianIndices(σ) if σ[i] > 0 && kinds[σ[i]] == 1]
+                    return ((vol_ok, alive_ok, mean(ys)), false)
+                end
+            )
+            res = solve(
+                ens, CheckerboardCPM(; proposal = VonNeumann(1));
+                backend, trajectories = n_ak, save_start = false
+            ).u
+            @test all(r -> r[1], res)
+            @test all(r -> r[2], res)
+            return Float64[r[3] for r in res]
         end
         n_ak = max(12, required_n(sqrt(2) * 1.6, 3.0; alpha = 1.0e-3, power = 0.9))
-        cpu = [leader_y(CorePotts.CPU(), Float64, s) for s in 1:n_ak]
-        gpu = [
-            leader_y(PottsDevices.device_backend(), Float32, s)
-                for s in 101:(100 + n_ak)
-        ]
+        cpu = leader_ys(CorePotts.CPU(), Float64, 0, n_ak)
+        gpu = leader_ys(PottsDevices.device_backend(), Float32, 100, n_ak)
         res = stat_accept(cpu, gpu; margin = 3.0, alpha = 1.0e-3)
         @info "Akeeb leader height, CPU vs device" cpu = mean(cpu) device = mean(
             gpu
@@ -455,23 +475,18 @@ end
         @test Array(u.cell.volume) ==
             [count(==(c), Array(u.ownership)) for c in eachindex(Array(u.cell.volume))]
         n_sc = max(12, required_n(sqrt(2) * 150.0, 300.0; alpha = 1.0e-3, power = 0.9))
-        xs = [
-            total_energy(
-                p64,
-                solve(remake(p64; seed), CheckerboardCPM(); save_start = false).u[end]
-            )
-                for seed in 1:n_sc
-        ]
-        ys = [
-            total_energy(
-                p64,
-                solve(
-                    remake(p32; seed), CheckerboardCPM(); backend,
-                    save_start = false
-                ).u[end]
-            )
-                for seed in 101:(100 + n_sc)
-        ]
+        sc_ens(p, offset) = EnsembleProblem(
+            remake(p; seed = 0);
+            prob_func = (q, ctx) -> remake(q; seed = offset + ctx.sim_id),
+            output_func = (sol, ctx) -> (total_energy(p64, sol.u[end]), false)
+        )
+        xs = solve(
+            sc_ens(p64, 0), CheckerboardCPM(); trajectories = n_sc, save_start = false
+        ).u
+        ys = solve(
+            sc_ens(p32, 100), CheckerboardCPM();
+            backend, trajectories = n_sc, save_start = false
+        ).u
         margin = 0.1 * abs(mean(xs))
         res = stat_accept(xs, ys; margin, alpha = 1.0e-3)
         @info "site-value contacts H, CPU vs device" cpu = mean(xs) device = mean(
@@ -910,22 +925,44 @@ end
         )
     end
     backend = PottsDevices.device_backend()
-    function on_device(seed, β)
-        sol = solve(remake(dev; seed, p = [:β => β]), CheckerboardCPM(); backend)
-        @test Symbol(sol.retcode) === :Success
-        u = sol.u[end]
-        @test Array(u.cell.volume)[1:6] == [count(==(c), Array(u.ownership)) for c in 1:6]
-        @test Array(u.cell.links__chain) == dev.u0.cell.links__chain
-        return bend(u)
+    function dev_arm(β, offset, n)
+        res = solve(
+            EnsembleProblem(
+                dev;
+                prob_func = (q, ctx) -> remake(
+                    q; seed = offset + ctx.sim_id, p = [:β => β]
+                ),
+                output_func = (sol, ctx) -> begin
+                    u = sol.u[end]
+                    ok = Symbol(sol.retcode) === :Success &&
+                        Array(u.cell.volume)[1:6] ==
+                        [count(==(c), Array(u.ownership)) for c in 1:6] &&
+                        Array(u.cell.links__chain) == dev.u0.cell.links__chain
+                    return ((ok, bend(u)), false)
+                end
+            ),
+            CheckerboardCPM(); backend, trajectories = n, save_start = false
+        ).u
+        @test all(first, res)
+        return Float64[last(r) for r in res]
     end
-    function on_cpu(seed, β)
-        return bend(solve(remake(cpu; seed, p = [:β => β]), CheckerboardCPM()).u[end])
+    function cpu_arm(β, offset, n)
+        return solve(
+            EnsembleProblem(
+                cpu;
+                prob_func = (q, ctx) -> remake(
+                    q; seed = offset + ctx.sim_id, p = [:β => β]
+                ),
+                output_func = (sol, ctx) -> (bend(sol.u[end]), false)
+            ),
+            CheckerboardCPM(); trajectories = n, save_start = false
+        ).u
     end
     n = 64
-    cpu_on = [on_cpu(seed, 40.0) for seed in 1:n]
-    cpu_weak = [on_cpu(seed, 10.0) for seed in 1:n]
-    dev_on = [on_device(seed, 40.0f0) for seed in 101:(100 + n)]
-    dev_weak = [on_device(seed, 10.0f0) for seed in 101:(100 + n)]
+    cpu_on = cpu_arm(40.0, 0, n)
+    cpu_weak = cpu_arm(10.0, 0, n)
+    dev_on = dev_arm(40.0f0, 100, n)
+    dev_weak = dev_arm(10.0f0, 100, n)
     effect = mean(cpu_weak) - mean(cpu_on)
     margin = 0.2 * effect
     on = stat_accept(dev_on, cpu_on; margin, alpha = 1.0e-3)

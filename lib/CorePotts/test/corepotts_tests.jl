@@ -306,10 +306,11 @@ end
         prob = PottsProblem(on, initial_state(σ, kinds), lat, (0, 15), gg_params())
         H(u) = total_H(u, lat, prob.contact, gg_params())
         for alg in (SequentialCPM(), SequentialCPM(; skip_interior = true))
-            base = [solve(remake(prob; seed), alg) for seed in 1:12]
+            ens_prob = EnsembleProblem(prob; prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id))
+            base = solve(ens_prob, alg; trajectories = 12).u
             CorePotts._FORCE_TWO_WORD_PICK[] = true
             wide = try
-                [solve(remake(prob; seed), alg) for seed in 1:12]
+                solve(ens_prob, alg; trajectories = 12).u
             finally
                 CorePotts._FORCE_TWO_WORD_PICK[] = false
             end
@@ -329,13 +330,14 @@ end
             ).pass
             # negative control: a colder temperature T = 5.0 drops accepted copies outside
             # margin
-            cold = [
-                solve(
-                    remake(prob; seed, p = merge(gg_params(), (; T = 5.0))),
-                    alg
-                ).stats.accepted
-                    for seed in 1:12
-            ]
+            cold = solve(
+                EnsembleProblem(
+                    remake(prob; p = merge(gg_params(), (; T = 5.0)));
+                    prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                    output_func = (sol, ctx) -> (sol.stats.accepted, false)
+                ),
+                alg; trajectories = 12
+            ).u
             @test !stat_accept(
                 Float64.(cold) .- base_acc; mu0 = 0.0,
                 margin = 0.05 * mean(base_acc), alpha = 1.0e-3
@@ -723,8 +725,13 @@ end
             merge(gg_params(), (; V0 = 36.0))
         )
         h0 = hetero(initial_state(σr, kr))
-        hs = [hetero(solve(remake(sprob; seed), SequentialCPM()).u[end]) for seed in 1:4]
-        hc = [hetero(solve(remake(sprob; seed), CheckerboardCPM()).u[end]) for seed in 1:4]
+        s_ens = EnsembleProblem(
+            sprob;
+            prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+            output_func = (sol, ctx) -> (hetero(sol.u[end]), false)
+        )
+        hs = solve(s_ens, SequentialCPM(); trajectories = 4, save_start = false).u
+        hc = solve(s_ens, CheckerboardCPM(); trajectories = 4, save_start = false).u
         @test mean(hs) < h0 - 0.05
         @test mean(hc) < h0 - 0.05
     end

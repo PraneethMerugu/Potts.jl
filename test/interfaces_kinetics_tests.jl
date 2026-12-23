@@ -53,10 +53,12 @@
     end
     # per-seed (ε, links) of one arm
     function arm(α, alg, seeds)
-        obs = map(seeds) do s
-            q = remake(prob; p = [:α => [0.0, α]], seed = s)
-            observe(solve(q, alg; save_everystep = false).u[end])
-        end
+        ens = EnsembleProblem(
+            remake(prob; p = [:α => [0.0, α]]);
+            prob_func = (q, ctx) -> remake(q; seed = seeds[ctx.sim_id]),
+            output_func = (sol, ctx) -> (observe(sol.u[end]), false)
+        )
+        obs = solve(ens, alg; trajectories = length(seeds), save_everystep = false).u
         return first.(obs), Float64.(last.(obs))
     end
     avg(a) = (mean(a[1]), mean(a[2]))

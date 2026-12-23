@@ -594,14 +594,13 @@ end
             @test g.u[end].cell.volume == recount(g.u[end])
             @test g.stats.committed == g.stats.accepted > 0
             n_cb = max(10, required_n(sqrt(2) * 250.0, 1000.0; alpha = 1.0e-3, power = 0.9))
-            cg = Float64[
-                solve(remake(prob; seed), alg; backend).stats.committed
-                    for seed in 1:n_cb
-            ]
-            cc = Float64[
-                solve(remake(prob; seed), alg).stats.committed
-                    for seed in 11:(10 + n_cb)
-            ]
+            cb_ens(offset) = EnsembleProblem(
+                prob;
+                prob_func = (q, ctx) -> remake(q; seed = offset + ctx.sim_id),
+                output_func = (sol, ctx) -> (Float64(sol.stats.committed), false)
+            )
+            cg = solve(cb_ens(0), alg; backend, trajectories = n_cb, save_start = false).u
+            cc = solve(cb_ens(10), alg; trajectories = n_cb, save_start = false).u
             margin = 0.05 * mean(cc)
             @test stat_accept(cg, cc; margin, alpha = 1.0e-3).pass
             @test !stat_accept(0.5 .* cg, cc; margin, alpha = 1.0e-3).pass

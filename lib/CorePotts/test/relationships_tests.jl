@@ -168,15 +168,20 @@ end
         end
         f = CPMFunction(dH; commit!, temperature = gg_temperature)
         d0 = centroid_distance(Float64, initial_state(σ, [1, 1]; cell).cell, lat, 1, 2)
-        ds = map(1:20) do seed
-            u = solve(
-                PottsProblem(
-                    f, initial_state(σ, [1, 1]; cell), lat, (0, 1000),
-                    merge(gg_params(), (; V0 = 36.0, k = 2.0)); seed
-                ), CheckerboardCPM()
-            ).u[end]
-            centroid_distance(Float64, u.cell, lat, 1, 2)
-        end
+        prob = PottsProblem(
+            f, initial_state(σ, [1, 1]; cell), lat, (0, 1000),
+            merge(gg_params(), (; V0 = 36.0, k = 2.0))
+        )
+        ds = solve(
+            EnsembleProblem(
+                prob;
+                prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+                output_func = (sol, ctx) -> (
+                    centroid_distance(Float64, sol.u[end].cell, lat, 1, 2), false,
+                )
+            ),
+            CheckerboardCPM(); trajectories = 20, save_start = false
+        ).u
         @test d0 ≈ 25.0 atol = 5                             # periodic min image: 35 → 25
         @test stat_accept(ds; mu0 = 12.0, margin = 3.0, alpha = 1.0e-3).pass
         # negative control
@@ -386,20 +391,22 @@ end
         end
         f = CPMFunction(dH; commit!, temperature = gg_temperature)
         p = merge(gg_params(), (; V0 = 36.0, k = 2.0))
-        for alg in (SequentialCPM(), CheckerboardCPM())
-            ds = map(1:20) do seed
-                u = solve(
-                    PottsProblem(
-                        f, initial_state(σ, [1, 1, 1]; cell = deepcopy(cell)),
-                        lat, (0, 1500), p; seed
-                    ),
-                    alg
-                ).u[end]
+        prob = PottsProblem(
+            f, initial_state(σ, [1, 1, 1]; cell = deepcopy(cell)), lat, (0, 1500), p
+        )
+        ens = EnsembleProblem(
+            prob;
+            prob_func = (q, ctx) -> remake(q; seed = ctx.sim_id),
+            output_func = (sol, ctx) -> (
                 (
-                    centroid_distance(Float64, u.cell, lat, 1, 2),
-                    centroid_distance(Float64, u.cell, lat, 2, 3),
-                )
-            end
+                    centroid_distance(Float64, sol.u[end].cell, lat, 1, 2),
+                    centroid_distance(Float64, sol.u[end].cell, lat, 2, 3),
+                ),
+                false,
+            )
+        )
+        for alg in (SequentialCPM(), CheckerboardCPM())
+            ds = solve(ens, alg; trajectories = 20, save_start = false).u
             @test stat_accept(first.(ds); mu0 = 12.0, margin = 3.0, alpha = 1.0e-3).pass
             @test stat_accept(last.(ds); mu0 = 18.0, margin = 3.0, alpha = 1.0e-3).pass
             @test !stat_accept(first.(ds); mu0 = 20.0, margin = 3.0, alpha = 1.0e-3).pass
