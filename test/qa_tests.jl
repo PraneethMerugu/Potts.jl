@@ -525,7 +525,7 @@ end
 # `Symbolics.__init__`; GeometryBasics loads after the symbolic stack (D-138). Each check
 # loads one package in a fresh process; `Base.loaded_modules_array()` keeps the load order.
 @testitem "QA: Symbolics loads before CEnum (D-409, D-138)" setup = [QaSetup] tags = [
-    :potts, :qa,
+    :potts, :qa, :subprocess,
 ] begin
     # the load positions of `names` (0: not loaded) after `load`, in a fresh process
     function load_positions(load, names)

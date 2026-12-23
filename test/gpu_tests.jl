@@ -977,11 +977,12 @@ end
 
 # D-409: PottsAMDGPUExt and PottsModelsAMDGPUExt load their parent before AMDGPU, so their
 # caches hold the code that `using Potts, PottsModels, AMDGPU` invalidates. With AMDGPU
-# first in the extensions, the first model of such a session recompiled about 7 s
-# (construct, `mtkcompile`, `PottsProblem`); now about 0.06 s. A fresh process measures it.
+# first in the extensions, the first model of such a session recompiled the symbolic
+# pipeline (construct, `mtkcompile`, `PottsProblem`). This item measures it in a fresh
+# process: 10.79 s on `main` `aeda02609`, before this order, and 0.07 s after (PR #334).
 @testitem "device: the first model after AMDGPU recompiles little (ROCm, D-409)" setup = [
     GpuSetup,
-] tags = [:potts, :gpu, :device] begin
+] tags = [:potts, :gpu, :device, :subprocess] begin
     if PottsDevices.device_name() == "rocm"
         @testset "device: the first model after AMDGPU recompiles little (ROCm, \
             D-409)" begin
