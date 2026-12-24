@@ -34,7 +34,7 @@
 # single-threaded. `--dry-run` runs the gate, lists the jobs and the cost estimate, and runs
 # nothing. `--only <regex>` runs only the jobs whose key matches (a check run); the record is
 # assembled only once every job is done.
-using Potts, PottsModels, Test, TOML, Dates, Serialization, SHA
+using PottsDynamics, PottsModels, Test, TOML, Dates, Serialization, SHA
 using Statistics: mean
 
 # ------------------------------------------------------------------------------------------

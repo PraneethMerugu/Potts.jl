@@ -9,8 +9,8 @@
 # Usage, from the checkout root:
 #
 #   julia --project=lib/PottsModels/test lib/PottsModels/reproductions/data/14/timing.jl
-using Potts, PottsModels, Printf
-using Potts: CorePotts, LatticeFields
+using PottsDynamics, PottsModels, Printf
+using PottsDynamics: CorePotts, LatticeFields
 
 median_of(xs) = sort(xs)[cld(length(xs), 2)]
 const R, φ = 15, 0.1

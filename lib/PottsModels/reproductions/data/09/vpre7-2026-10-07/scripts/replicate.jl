@@ -11,7 +11,7 @@
 #
 # usage: julia -t 1 --project=docs replicate.jl <outfile> <start_seed> <run_seed> <T> [t_end]
 #   (t_end, default 10⁴, truncates the save grid; used only for the pre-launch probe)
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 
 const PAPER_MCS = 16
 const MARGIN = 60

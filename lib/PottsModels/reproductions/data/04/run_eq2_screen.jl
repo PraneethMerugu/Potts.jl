@@ -20,7 +20,7 @@
 #
 # `--tiny N` runs the first N jobs of the schedule with the cap cut to 30 paper MCS into
 # <out>/jobs-tiny/ (a harness check, not a result) and writes no tables.
-using Potts, PottsModels, Test, TOML, Dates, Serialization, SHA
+using PottsDynamics, PottsModels, Test, TOML, Dates, Serialization, SHA
 using Statistics: mean, median
 
 const USAGE = "usage: --out <dir> [--threads N] [--only r2|r3|r3h] [--dry-run] [--tiny N]"

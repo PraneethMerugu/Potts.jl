@@ -11,7 +11,7 @@
 # `annealed`, copied verbatim). Stills: the frame nearest 10, 10², 10³, 10⁴ and 2×10⁴ paper MCS.
 #
 #     julia --project=docs lib/PottsModels/reproductions/data/09/full-2026-10-05/render_video.jl <outdir>
-using Potts, PottsModels, CairoMakie
+using PottsDynamics, PottsModels, CairoMakie
 using Dates, TOML
 CairoMakie.activate!(type = "png")
 
