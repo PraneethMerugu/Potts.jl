@@ -124,6 +124,8 @@ Build the documentation and run all doctests offline from the repository root:
 julia --project=docs docs/make.jl
 ```
 
+The build writes the site to `docs/build` and never deploys it. CI hosts the docs on the `gh-pages` branch: a push to `main` updates [`dev/`](https://praneethmerugu.github.io/PottsDynamics.jl/dev/), and a tag `v*` adds its version and moves `stable/`.
+
 Follow [docs/design/STYLE.md](docs/design/STYLE.md) for prose, docstrings, and terminology (American spelling, no em dashes).
 
 ## CI workflows
@@ -133,5 +135,5 @@ Follow [docs/design/STYLE.md](docs/design/STYLE.md) for prose, docstrings, and t
 - `.github/workflows/pr-tests.yml` ("PR CPU Tests"): runs on pull requests to `main` on `ubuntu-latest`. It runs the CPU test jobs that the change affects (`.github/ci/affected.jl`: the CPU groups in file shards, plus `LatticeFields` and `CorePotts` under `--check-bounds=yes`), and reports one check, "CPU tests", which auto-merge requires.
 - `.github/workflows/ci-cpu.yml` ("CI (CPU)"): runs the same 21 jobs with coverage on `ubuntu-latest` on pushes to `main` that can affect a test, and on manual dispatch. It is the authority for the CPU suites of `main`.
 - `.github/workflows/ci.yml` ("CI"): runs on pushes to `main` (ignoring `docs/design/**` and `docs/agent-memory/**`) on the self-hosted ROCm runner: the ROCm `GPU` group (`GROUP=Gate 'GPU'`) and the benchmark tooling tests. A second job on `ubuntu-latest` saves the dependency lock when this run and the CI (CPU) run of the commit passed with the same `Manifest.toml`.
-- `.github/workflows/docs.yml`: builds documentation and runs doctests (`doctest = true`) on pushes to `main` in its own concurrency group so docs failures never mask test failures.
+- `.github/workflows/docs.yml`: builds documentation and runs doctests (`doctest = true`) on pushes to `main` and on tags `v*`, in its own concurrency group so docs failures never mask test failures. The build job runs on the self-hosted runner with a read-only token and uploads the site as an artifact. The `deploy` job on `ubuntu-latest` then pushes the site to `gh-pages`. A tag that another workflow pushes with `GITHUB_TOKEN` starts no run: dispatch this workflow on the tag.
 - `.github/workflows/compat-1.12.yml`: runs `GROUP=PottsDynamics` and `GROUP=PottsModels` on Julia 1.12 on a weekly schedule and manual dispatch. Julia 1.10 LTS is out of range because `Project.toml` sets `compat julia = "1.12 - 1.13"`.

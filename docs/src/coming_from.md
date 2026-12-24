@@ -142,7 +142,7 @@ copy that breaks its rule. It reads no type, so it applies to every cell. `Local
 rule.
 
 - **Versions 4.3.1 to 4.6.0** use the `<Penalty>` of the XML file as `penalty`.
-- **The veto** `@constraint connectivity(k)` is the limit ``T \to 0`` of the penalty form. It
+- **The veto** `@constraint connectivity()` is the limit ``T \to 0`` of the penalty form. It
   is not the plugin: at `T = 64`, the penalty lets through a share ``e^{-1}`` of the copies
   that have ``\Delta H = 0`` without it.
 - **Closed edges.** At a closed edge, the plugin reads the site (0, 0, 0) in place of each

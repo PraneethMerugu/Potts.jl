@@ -155,5 +155,5 @@ The full run of the sorting model, as long as in the paper:
 Main.paper_run("graner_glazier", "../../") # hide
 ```
 
-You have finished the tutorials. The [Workshop](@ref workshop) has exercises to practice
-with, and the [Manual](@ref manual-models) describes every part of the model language.
+Next, [Tutorial 9](@ref tutorial-tumor-3d) builds a 3D tumor with a nutrient field, growth,
+division and death.

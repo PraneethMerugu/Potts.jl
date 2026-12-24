@@ -59,15 +59,21 @@ Metal (Apple GPUs) is supported through Metal.jl but not tested in CI.
 
 ## Documentation
 
-Build the documentation locally:
+The documentation covers getting started, tutorials, the modeling language, and the published
+models, each built step by step from its public constructor. CI hosts it on GitHub Pages:
+
+- [dev](https://praneethmerugu.github.io/PottsDynamics.jl/dev/): the `main` branch;
+- [stable](https://praneethmerugu.github.io/PottsDynamics.jl/stable/): the last release, from
+  the first registered release on.
+
+To build it locally, run
 
 ```bash
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'
 julia --project=docs docs/make.jl
 ```
 
-and open `docs/build/index.html`. It covers getting started, tutorials, the modeling
-language, and the published models, each built step by step from its public constructor.
+and open `docs/build/index.html`.
 
 ## History
 

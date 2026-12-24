@@ -207,8 +207,8 @@ Like the folds, `ring_cells` reads an out-of-domain position as nothing.
 
 | You used | Write |
 |---|---|
-| CompuCell3D `Connectivity`, versions 4.3.1–4.6.0 | `@drive connectivity(k; rule = Local(), penalty = P)` with the XML's `<Penalty>` P. A large P (Akeeb et al. use 10⁵ at T = 10) is a veto: `@constraint connectivity(k)`, the T → 0 limit of the penalty form |
-| CompuCell3D `Connectivity`, version 4.7.0 and later | `@drive connectivity(k; rule = Local(), penalty = 64.0)`. These versions ignore `<Penalty>` and return a hard-coded 64 |
+| CompuCell3D `Connectivity`, versions 4.3.1–4.6.0 | `@drive connectivity(; rule = Local(), penalty = P)` with the XML's `<Penalty>` P. A large P (Akeeb et al. use 10⁵ at T = 10) is a veto: `@constraint connectivity()`, the T → 0 limit of the penalty form |
+| CompuCell3D `Connectivity`, version 4.7.0 and later | `@drive connectivity(; rule = Local(), penalty = 64.0)`. These versions ignore `<Penalty>` and return a hard-coded 64 |
 | CompuCell3D `ConnectivityGlobal` | `@constraint connectivity(k; rule = Global())` (CompuCell3D's hole heuristic is not reproduced) |
 | Morpheus `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` (close: Morpheus' 3D test is a face count plus first-order conditions) |
 | Artistoo `LocalConnectivityConstraint` | `@constraint connectivity(k; rule = Local(; gain = false))` (Artistoo joins diagonal shell sites, so it is slightly less strict) |
@@ -224,6 +224,7 @@ and master. Apart from the penalty, its `changeEnergy` is the same in every vers
 - rule 1: the gaining cell, the medium included, must own a face neighbor of the target;
 - rule 2: the losing cell must form exactly one arc on the clockwise 8-ring, so a full ring
   is refused;
+- it reads no cell type, so the rows above name no kind: the rule applies to every cell;
 - in 3D the plugin throws.
 
 `Local()` with its defaults is rules 1 and 2. The plugin is 2D only.
