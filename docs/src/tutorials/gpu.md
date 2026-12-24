@@ -13,8 +13,10 @@ learn:
     the CPU, except the two blocks marked **GPU only**. These two blocks show the lines to
     add.
 
-GPU runs use any [KernelAbstractions](https://github.com/JuliaGPU/KernelAbstractions.jl)
-backend. PottsDynamics.jl is tested on Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl).
+GPU runs use a [KernelAbstractions](https://github.com/JuliaGPU/KernelAbstractions.jl)
+backend. ROCm (AMD GPUs, through [AMDGPU.jl](https://github.com/JuliaGPU/AMDGPU.jl)) is tested
+in CI. Metal (Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl)) is
+supported but not tested in CI.
 
 ## The checkerboard algorithm
 

@@ -168,7 +168,7 @@ How fields and ODEs are integrated is part of the problem, compiled into its cod
 - `field_solver = ExplicitEuler(; substeps, lower_bound)` integrates the fields, and is an
   error when the model has none. The default is `ExplicitEuler()`: the automatic substep
   count from the stability bound, no clip. A published model's docstring gives the paper's
-  value (e.g. `ExplicitEuler(substeps = 2, lower_bound = 0.0)` for `MerksVasculogenesis`).
+  value (e.g. `ExplicitEuler(substeps = 15, lower_bound = 0.0)` for `MerksVasculogenesis`).
   It steps each field over one MCS in `substeps` explicit Euler steps, clipping each result
   at `lower_bound` if given (legacy Potts clips concentrations at 0); the window is the MCS.
   `substeps = nothing` takes the smallest count `n` with `mcs_duration / n · ρ ≤ 1.8`, where

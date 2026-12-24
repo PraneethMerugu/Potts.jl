@@ -53,8 +53,9 @@ Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on
 `Pkg.add` compiles the packages for several minutes before it returns. To work on PottsDynamics.jl
 itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-GPU runs use any KernelAbstractions backend (Metal is tested): load the backend package and
-pass `backend = MetalBackend()` to `solve`.
+GPU runs use a KernelAbstractions backend: load the backend package and pass its backend to
+`solve`, for example `backend = ROCBackend()` with AMDGPU.jl. ROCm (AMD GPUs) is tested in CI.
+Metal (Apple GPUs) is supported through Metal.jl but not tested in CI.
 
 ## Documentation
 

@@ -18,10 +18,17 @@ The operating point is a vector of pairs:
 
 | Keyword | Meaning |
 |---|---|
-| `seed`, `replica`, `repeat` | the random stream (`seed` for a study, `replica` per ensemble trajectory) |
+| `seed`, `replica`, `repeat` | the random stream (`seed` for a study, `replica` per ensemble trajectory); each is 0 by default |
 | `T` | number type of the state and code: `Float64` (default) or `Float32` (GPUs) |
 | `capacity` | cell slots reserved for divisions |
 | `field_solver`, `ode_solver`, `solvers` | integrators, see [Equations and solvers](@ref manual-equations) |
+
+!!! warning "The default seed is 0, not a random number"
+    Two problems built without a `seed` use the same random stream. A loop that builds and
+    solves the same problem again therefore repeats one run, and does not give replicates.
+    For replicates, use an `EnsembleProblem`, which gives each trajectory its own `replica`
+    (see [Tutorial 7](@ref tutorial-scans)), or change the stream yourself with
+    `remake(prob; replica = i)`.
 
 ## Algorithms
 

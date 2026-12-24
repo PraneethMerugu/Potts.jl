@@ -20,7 +20,6 @@ changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 
 ## Energies and acceptance
 
-- Contact and surface energies per unit boundary length: `contacts(; per_length = true)`.
 - `elongation` (`major_length / minor_length`) as a built-in, and an `orientation` for 3D
   cells.
 
@@ -29,16 +28,6 @@ changes a cell's kind, and `@create` makes a cell from the sites of a ball (see
 The copy-scope names `normal` and `velocity[c]`, and the library term `PersistentMotion`.
 Today persistent motion is written with `displacement(c)`, `centroid(k)` and
 `DirectedMotion` (see [Drives](@ref manual-drive)).
-
-## Neighbor cells
-
-```julia
-# NOT YET AVAILABLE
-@observed signal(cell) ~ sum(delta[n] * contact(c, n) for n in neighbors(c)) / surface
-```
-
-Iteration over the cells touching a cell, weighted by the shared interface length, for
-juxtacrine signaling and contact-dependent rules.
 
 ## Fields
 
@@ -50,5 +39,5 @@ Stochastic per-cell components: noise (`@brownians`) and jumps (`JumpSystem`).
 
 ## Initial states and I/O
 
-- More layouts: a staggered (brick-wall) tiling, and layouts from an image or a mask.
+- Layouts from an image or a mask.
 - A MorpheusML importer, and live parameter steering in a plot window.

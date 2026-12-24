@@ -157,16 +157,14 @@ const BUILD_ORDER = [
         "Foam (model 04)",
         [
             (
-                "Copy scopes", "open",
+                "Copy scopes", "done",
                 "copy-scope `direction`, `time`, `mcs`; initialization at `at_init`",
             ),
-            ("Proposal laws", "open", "general proposal laws with Hastings acceptance"),
+            ("Proposal laws", "done", "general proposal laws with Hastings acceptance"),
+            ("Cell lifecycle events", "done", "`@remove`, `@transition`, `@create`"),
+            ("Stop conditions", "planned", "discrete events, `@terminate`"),
             (
-                "Cell lifecycle events", "open",
-                "`@remove`, `@transition`, discrete events, `@terminate`",
-            ),
-            (
-                "Brick-wall tilings", "open",
+                "Brick-wall tilings", "done",
                 "brick-wall tilings; T1 counts and topology moments",
             ),
             (
@@ -203,13 +201,13 @@ const BUILD_ORDER = [
             ("ECM topography", "planned", "Bauer 2009 ECM topography (05)"),
             ("2D multiscale", "planned", "Andasari / Jafari Nivlouei multiscale (11)"),
             ("3D avascular tumour", "planned", "Jiang 2005 tumour, 3D (06)"),
-            ("Flux balance analysis", "planned", "FBCA (08)"),
         ],
     ),
     (
         "After all paper models",
         [
             ("Metal verification", "open", "Metal verification batch"),
+            ("Flux balance analysis", "planned", "FBCA (08), after the paper"),
         ],
     ),
 ]
@@ -217,15 +215,17 @@ const BUILD_ORDER = [
 const STATUS_HEADER = """
 # [Paper models: status](@id paper-status)
 
-One row per model of the PottsDynamics.jl paper: the 12 reference models and the OpenVT monolayer
-benchmark. The PASS, FAIL and PARKED counts are computed from the committed verdict tables
-of the full reproduction runs (`lib/PottsModels/reproductions/data/<NN>/`) each time these
-docs are built, so they always match the records. The status and the open deviations are
-kept by hand in `docs/status/models.toml`.
+One row per reference model, 12 in all, and one for the OpenVT monolayer benchmark. The
+PottsDynamics.jl paper covers 11 of the 12. The PASS, FAIL and PARKED counts are computed
+from the committed verdict tables of the full reproduction runs
+(`lib/PottsModels/reproductions/data/<NN>/`) each time these docs are built, so they always
+match the records. The status and the open deviations are kept by hand in
+`docs/status/models.toml`.
 
 !!! note "Policy"
-    - **All 12 models.** The paper covers all 12 reference models; there is no reduced
-      fallback set.
+    - **11 of the 12 models.** The paper covers every reference model except flux balance
+      analysis (08), which is deferred until after the paper. There is no smaller fallback
+      set.
     - **Provisional defaults.** No open question to a paper's authors holds a model back.
       The model ships with a labelled provisional default, and every provisional default is
       a row of the deviations table on that model's page, with its author-question status.
