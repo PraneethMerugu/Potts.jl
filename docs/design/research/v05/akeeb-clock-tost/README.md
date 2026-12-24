@@ -58,7 +58,18 @@ The campaign ran once, at commit `cce940f71`, on the PC (Julia 1.13.4, 12 thread
 
 - **Negative control.** Arm C (`pp = 0.45`) against arm O has mean d = −59.07 divisions and z = −48.0. It fails the TOST, as it must.
 - **Pilot seeds.** The pilot sets n and the singles margin, and its seeds are also in the test. Without them (seeds 41:503), z is 4.59 for divisions and 4.98 for singles, so both verdicts stay the same.
-- **Band re-baseline** (arm N, seeds 1:200). Divisions are 588.3 ± 17.5 (mean ± SD), so the band of a four-run mean is [557.6, 618.9]. It was [556.3, 613.7]. The paper's 578 and the mean of seeds 1:4 (582.25) are inside. Singles are between 174 and 226, and a leader leads in all 200 runs.
+- **Band re-baseline** (arm N, seeds 1:200). Divisions are 588.3 ± 17.5 (mean ± SD), so the band of a four-run mean is [557.6, 618.9]. It was [556.3, 613.7]. This band uses the unrounded values, 588.275 ± 1.75 · 17.521. `papers_tests.jl` and D-397 use the rounded 588.3 and 17.5, which give [557.7, 618.9]. The paper's 578 and the mean of seeds 1:4 (582.25) are inside. Singles are between 174 and 226, and a leader leads in all 200 runs.
+
+### Generated code
+
+`main` at `2c560f599` and this branch at `cce940f71` have the same code hashes, so D-390 asks for no A/B. For the gate case `akeeb_99x60`:
+
+| | Fingerprint, both sides | `sizeof(p)`, `main` | `sizeof(p)`, branch |
+|---|---|---|---|
+| `Float64` | `0xa22253adeea9111f` | 120 bytes | 128 bytes |
+| `Float32` | `0x8d0de5522fc17a02` | 60 bytes | 64 bytes |
+
+The parameter object `p` grows by one number, `pp`. The effect on speed was not timed.
 
 ### Continuity with D-082 (reported, not tested)
 

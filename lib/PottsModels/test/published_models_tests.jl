@@ -129,9 +129,10 @@ end
             n0 = length(op[2].second)
             @test count(==(:follower), op[2].second) == 231 &&
                 70 <= count(==(:leader), op[2].second) <= 77
-            # 300 MCS: about 1 in 4 state seeds has no division by MCS 200 (MersenneTwister
-            # and StableRNG states alike, 120 seeds each); by 300 every seed has divided a
-            # layout carries no lattice (D-091): on a wider lattice the 99-wide slab is
+            # 300 MCS: about 1 in 2 seeds has no division by MCS 200 (old clocks 58 of 120,
+            # the model's default 59 of 120: docs/design/research/v05/akeeb-clock-tost,
+            # D-397); by 300 every seed has divided.
+            # A layout carries no lattice (D-091): on a wider lattice the 99-wide slab is
             # painted and the rest stays medium
             wide = layout(akeeb_layout(; lattice = (99, 60)), (500, 300))[1].second
             @test all(>(0), wide[1:99, 1:21]) && all(==(0), wide[100:end, :]) &&
